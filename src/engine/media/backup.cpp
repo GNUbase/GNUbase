@@ -83,7 +83,7 @@ namespace gnubase::engine
 		void copyFile(const fs::path& from, const fs::path& to, const std::function<void(size_t)>& copied)
 		{
 			// Opened as the readers open files, so that the file can be replaced or deleted while the backup reads
-			// it, on Windows too: these are the project's media and freeze files, which the user or another program
+			// it, on Windows too: these are project files that the user or another program
 			// may move while the job runs; the copy reads the old file to its end (#963).
 			const detail::File input = detail::openFile(from.u8string(), "rb");
 			if (!input)
@@ -339,6 +339,7 @@ namespace gnubase::engine
 					fs::remove(*made, ignored); // the innermost first
 				fs::remove(m_audio, ignored);   // only if it's empty
 				fs::remove(m_folder / "Freeze", ignored);
+				fs::remove(m_folder / "Track Pictures", ignored);
 				if (m_createdFolder)
 					fs::remove(m_folder, ignored);
 			}
@@ -503,11 +504,12 @@ namespace gnubase::engine
 		std::vector<std::string> made;
 		try
 		{
-			// Media files go into folder, freeze files into Freeze next to it; each folder is listed once.
+			// Media go into folder, freeze files and pictures into their own folders next to it; each is listed once.
 			std::map<fs::path, std::set<std::string>> taken;
 			const auto folderOf = [&folder, &taken](const MediaCopy& file)
 			{
-				fs::path target = file.tracks.empty() ? folder : folder.parent_path() / "Freeze";
+				fs::path target =
+					file.tracks.empty() ? folder : folder.parent_path() / (file.picture ? "Track Pictures" : "Freeze");
 				if (taken.count(target) == 0)
 				{
 					std::error_code error;
@@ -595,18 +597,21 @@ namespace gnubase::engine
 					removeFiles(copies());
 					throw;
 				}
-				// Media files are relinked with media.relink, frozen tracks with track.relinkFreeze, in one step.
+				// Media, freeze files and pictures are relinked by their guarded commands, in one undo step.
 				Json relink = Json::array();
 				Json relinkFreezes = Json::array();
+				Json relinkPictures = Json::array();
 				Json missing = Json::array();
 				std::vector<std::string> made;
-				// An entry of the result for file: its media file, or the frozen tracks that play it.
+				// An entry of the result for file: its media file, or the tracks that use it.
 				const auto resultEntry = [](const MediaCopy& file, Json fields)
 				{
 					if (file.tracks.empty())
 						fields["media"] = file.media;
 					else
 						fields["tracks"] = file.tracks;
+					if (file.picture)
+						fields["picture"] = true;
 					return fields;
 				};
 				for (const MediaCopy& file : files)
@@ -619,12 +624,14 @@ namespace gnubase::engine
 					if (file.tracks.empty())
 						relink.push_back({{"media", file.media}, {"from", file.from}, {"path", file.to}});
 					for (const ObjectId track : file.tracks)
-						relinkFreezes.push_back({{"track", track}, {"from", file.from}, {"path", file.to}});
+						(file.picture ? relinkPictures : relinkFreezes)
+							.push_back({{"track", track}, {"from", file.from}, {"path", file.to}});
 					made.push_back(file.to);
 				}
 
-				std::set<ObjectId> skipped;       // media
-				std::set<ObjectId> skippedTracks; // frozen tracks
+				std::set<ObjectId> skipped;         // media
+				std::set<ObjectId> skippedTracks;   // frozen tracks
+				std::set<ObjectId> skippedPictures; // tracks whose pictures changed
 				try
 				{
 					job.checkCancelled();
@@ -635,21 +642,31 @@ namespace gnubase::engine
 					if (!relinkFreezes.empty())
 						commands.push_back({{"command", "track.relinkFreeze"},
 							{"parameters", {{"files", relinkFreezes}, {"project", project}}}});
+					if (!relinkPictures.empty())
+						commands.push_back({{"command", "track.relinkPicture"},
+							{"parameters", {{"files", relinkPictures}, {"project", project}}}});
 					if (!commands.empty() && !projectStillOpen(job, project))
 					{
 						for (const Json& entry : relink)
 							skipped.insert(entry.at("media").get<ObjectId>());
 						for (const Json& entry : relinkFreezes)
 							skippedTracks.insert(entry.at("track").get<ObjectId>());
+						for (const Json& entry : relinkPictures)
+							skippedPictures.insert(entry.at("track").get<ObjectId>());
 					}
 					else if (!commands.empty())
 					{
 						const Json result =
 							job.command("history.transaction", {{"description", action}, {"commands", commands}});
 						for (size_t i = 0; i < commands.size(); ++i)
+						{
+							const std::string command = commands.at(i).at("command").get<std::string>();
+							auto& skippedIds = command == "media.relink"
+								? skipped
+								: (command == "track.relinkPicture" ? skippedPictures : skippedTracks);
 							for (const Json& id : result.at("results").at(i).at("skipped"))
-								(commands.at(i).at("command") == "media.relink" ? skipped : skippedTracks)
-									.insert(id.get<ObjectId>());
+								skippedIds.insert(id.get<ObjectId>());
+						}
 					}
 				}
 				catch (...)
@@ -658,10 +675,10 @@ namespace gnubase::engine
 					throw;
 				}
 
-				// A freeze file's copy is used if one of its tracks plays it.
+				// A track file's copy is used if one of its tracks still uses it.
 				Json copied = Json::array();
 				Json changed = Json::array();
-				Json changedTracks = Json::array();
+				std::set<ObjectId> changedTracks;
 				std::vector<std::string> unused;
 				for (const MediaCopy& file : files)
 				{
@@ -672,8 +689,8 @@ namespace gnubase::engine
 					relinked.tracks.clear();
 					for (const ObjectId track : file.tracks)
 					{
-						if (skippedTracks.count(track) != 0)
-							changedTracks.push_back(track);
+						if ((file.picture ? skippedPictures : skippedTracks).count(track) != 0)
+							changedTracks.insert(track);
 						else
 							relinked.tracks.push_back(track);
 					}
@@ -701,6 +718,16 @@ namespace gnubase::engine
 				tracks[track.frozen->path].push_back(id);
 		for (auto& [path, ids] : tracks)
 			files.push_back({0, path, {}, std::move(ids)});
+	}
+
+	void addPictureCopies(const Project& project, const fs::path& folder, bool inside, std::vector<MediaCopy>& files)
+	{
+		std::map<std::string, std::vector<ObjectId>> tracks;
+		for (const auto& [id, track] : project.trackById)
+			if (!track.picture.empty() && isInside(track.picture, folder) == inside)
+				tracks[track.picture].push_back(id);
+		for (auto& [path, ids] : tracks)
+			files.push_back({0, path, {}, std::move(ids), true});
 	}
 
 	bool projectStillOpen(JobContext& job, uint64_t project)
@@ -806,15 +833,19 @@ namespace gnubase::engine
 			total += plan.bytes;
 			plans.push_back(plan);
 		}
-		// Frozen tracks' freeze files (docs/features/render-in-place.md) go along whole, into the folder Freeze, each
-		// once, also when several tracks play it (a duplicated frozen track).
-		std::map<std::string, std::uintmax_t> freezes; // freeze file -> its size
-		for (const auto& [id, track] : project.trackById)
-			if (track.frozen && freezes.count(track.frozen->path) == 0)
-			{
-				const std::uintmax_t size = fs::file_size(pathOf(track.frozen->path), error);
-				total += freezes[track.frozen->path] = error ? 0 : size;
-			}
+		// Freeze files and track pictures go along whole, once per path and kind.
+		std::vector<MediaCopy> trackFiles;
+		addFreezeCopies(project, folder, false, trackFiles);
+		addFreezeCopies(project, folder, true, trackFiles);
+		addPictureCopies(project, folder, false, trackFiles);
+		addPictureCopies(project, folder, true, trackFiles);
+		std::vector<std::uintmax_t> trackSizes;
+		for (const MediaCopy& file : trackFiles)
+		{
+			const std::uintmax_t size = fs::file_size(pathOf(file.from), error);
+			trackSizes.push_back(error ? 0 : size);
+			total += trackSizes.back();
+		}
 
 		// The files and folders in the project's Mixdown folder as they are now, without the backup's own folder.
 		// Files and folders that can't be read are reported as missing, as media are, and the backup goes on.
@@ -919,39 +950,45 @@ namespace gnubase::engine
 			++files;
 		}
 
-		std::set<std::string> takenFreezes;
-		std::map<std::string, std::string> freezeCopies; // freeze file -> its copy
-		for (const auto& [path, bytes] : freezes)
+		std::map<fs::path, std::set<std::string>> takenTrackFiles;
+		// A missing source may point into the empty destination. Don't give its name to another track's copy.
+		for (const MediaCopy& file : trackFiles)
+			if (isInside(file.from, folder))
+				takenTrackFiles[folder / (file.picture ? "Track Pictures" : "Freeze")].insert(
+					foldedName(pathOf(file.from).filename()));
+		for (size_t i = 0; i < trackFiles.size(); ++i)
 		{
+			const MediaCopy& file = trackFiles[i];
 			job.checkCancelled();
-			const fs::path source = pathOf(path);
+			const fs::path source = pathOf(file.from);
 			detail = source.filename().u8string();
 			job.progress(static_cast<double>(done) / static_cast<double>(total), detail);
 			if (const detail::File readable = detail::openFile(source.u8string(), "rb");
-				!readable || fs::is_directory(source, error))
+				!readable || !fs::is_regular_file(source, error))
 			{
-				done += bytes;
+				for (const ObjectId id : file.tracks)
+				{
+					Json entry = {{"track", id}, {"path", file.from}};
+					if (file.picture)
+						entry["picture"] = true;
+					missing.push_back(std::move(entry));
+				}
+				done += trackSizes[i];
 				continue;
 			}
-			const fs::path frozenFolder = folder / "Freeze";
-			fs::create_directories(frozenFolder, error);
+			const fs::path targetFolder = folder / (file.picture ? "Track Pictures" : "Freeze");
+			fs::create_directories(targetFolder, error);
 			if (error)
-				throw std::runtime_error("can't create " + frozenFolder.u8string() + ": " + error.message());
-			const fs::path target = createFreeFile(frozenFolder, source.filename(), takenFreezes);
+				throw std::runtime_error("can't create " + targetFolder.u8string() + ": " + error.message());
+			const fs::path target = createFreeFile(targetFolder, source.filename(), takenTrackFiles[targetFolder]);
 			cleanup.add(target);
 			copyFile(source, target, advance);
-			freezeCopies[path] = target.u8string();
+			for (const ObjectId id : file.tracks)
+			{
+				Track& track = project.trackById.at(id);
+				(file.picture ? track.picture : track.frozen->path) = target.u8string();
+			}
 			++files;
-		}
-		// Each track that plays a file that couldn't be read is reported.
-		for (auto& [id, track] : project.trackById)
-		{
-			if (!track.frozen)
-				continue;
-			if (const auto copy = freezeCopies.find(track.frozen->path); copy != freezeCopies.end())
-				track.frozen->path = copy->second;
-			else
-				missing.push_back({{"track", id}, {"path", track.frozen->path}});
 		}
 
 		// Files and folders under free names, as media: names that differ only in case, from a file system that tells

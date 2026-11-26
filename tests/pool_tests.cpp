@@ -1564,3 +1564,145 @@ TEST_CASE("audioFile.import with clipsOnly adds files to the pool without tracks
 				   {{"files", {utf8(song.library / "a.wav")}}, {"clipsOnly", true}, {"oneTrack", true}}),
 		ContainsSubstring("clipsOnly"));
 }
+
+TEST_CASE("archive picture copies keep edits made while the job runs", "[integration]")
+{
+	SavedProject song;
+	fs::create_directories(song.library);
+	const fs::path picture = song.library / "guitar.png";
+	std::ofstream(picture) << "picture";
+	const ObjectId track = run(song.client, "track.add", {{"type", "audio"}}).at("track").at("id").get<ObjectId>();
+	run(song.client, "track.set", {{"track", track}, {"picture", utf8(picture)}});
+	SECTION("picture changed")
+	{
+		const Json finished = test::whileHeld(song.engine, song.client, "media.prepareArchive", Json::object(),
+			[&](uint64_t) { run(song.client, "track.set", {{"track", track}, {"picture", ""}}); });
+		REQUIRE(finished.at("state") == "done");
+		CHECK(finished.at("result").at("changedTracks") == Json::array({track}));
+		CHECK(finished.at("result").at("copied").empty());
+		CHECK(run(song.client, "project.get").at("tracks").at(0).at("picture") == "");
+		CHECK(!fs::exists(song.folder / "Track Pictures" / "guitar.png"));
+	}
+	SECTION("one of two tracks changes")
+	{
+		const ObjectId shared = run(song.client, "track.add", {{"type", "audio"}}).at("track").at("id").get<ObjectId>();
+		run(song.client, "track.set", {{"track", shared}, {"picture", utf8(picture)}});
+		const Json finished = test::whileHeld(song.engine, song.client, "media.prepareArchive", Json::object(),
+			[&](uint64_t) { run(song.client, "track.set", {{"track", track}, {"picture", ""}}); });
+		REQUIRE(finished.at("state") == "done");
+		CHECK(finished.at("result").at("changedTracks") == Json::array({track}));
+		REQUIRE(finished.at("result").at("copied").size() == 1);
+		CHECK(finished.at("result").at("copied").at(0).at("tracks") == Json::array({shared}));
+		CHECK(test::readText(song.folder / "Track Pictures" / "guitar.png") == "picture");
+	}
+	SECTION("track removed")
+	{
+		const Json finished = test::whileHeld(song.engine, song.client, "media.prepareArchive", Json::object(),
+			[&](uint64_t) { run(song.client, "track.remove", {{"track", track}}); });
+		REQUIRE(finished.at("state") == "done");
+		CHECK(finished.at("result").at("changedTracks") == Json::array({track}));
+		CHECK(!fs::exists(song.folder / "Track Pictures" / "guitar.png"));
+	}
+	SECTION("cancelled")
+	{
+		const Json before = run(song.client, "project.get");
+		const Json finished = test::whileHeld(song.engine, song.client, "media.prepareArchive", Json::object(),
+			[&](uint64_t job) { run(song.client, "job.cancel", {{"job", job}}); });
+		CHECK(finished.at("state") == "cancelled");
+		CHECK(run(song.client, "project.get") == before);
+		CHECK(!fs::exists(song.folder / "Track Pictures" / "guitar.png"));
+	}
+
+	SECTION("another project opened")
+	{
+		const Json finished = test::whileHeld(
+			song.engine, song.client, "media.prepareArchive", Json::object(), [&](uint64_t) { song.reopen(); });
+		REQUIRE(finished.at("state") == "done");
+		CHECK(finished.at("result").at("changedTracks") == Json::array({track}));
+		CHECK(!run(song.client, "project.revision").at("modified").get<bool>());
+		CHECK(!fs::exists(song.folder / "Track Pictures" / "guitar.png"));
+	}
+	SECTION("saved in another folder")
+	{
+		const fs::path moved = song.dir.path() / "other" / "Song.dawproject";
+		fs::create_directories(moved.parent_path());
+		const Json finished = test::whileHeld(song.engine, song.client, "media.prepareArchive", Json::object(),
+			[&](uint64_t) { run(song.client, "project.save", {{"path", utf8(moved)}, {"embedMedia", false}}); });
+		REQUIRE(finished.at("state") == "done");
+		CHECK(run(song.client, "project.get").at("tracks").at(0).at("picture") ==
+			utf8(moved.parent_path() / "Track Pictures" / "guitar.png"));
+		CHECK(!fs::exists(song.folder / "Track Pictures" / "guitar.png"));
+	}
+}
+
+TEST_CASE("track picture relinking checks its source and destination before applying", "[integration]")
+{
+	SavedProject song;
+	fs::create_directories(song.library);
+	const fs::path original = song.library / "original.png";
+	const fs::path copy = song.library / "copy.png";
+	std::ofstream(original) << "original";
+	std::ofstream(copy) << "copy";
+	const ObjectId track = run(song.client, "track.add", {{"type", "audio"}}).at("track").at("id").get<ObjectId>();
+	run(song.client, "track.set", {{"track", track}, {"picture", utf8(original)}});
+	Json entry = {{"track", track}, {"from", utf8(original)}, {"path", utf8(copy)}};
+	Json parameters = {{"files", Json::array({entry})}};
+	bool applies = false;
+	SECTION("matching source")
+	{
+		applies = true;
+	}
+	SECTION("changed source")
+	{
+		parameters["files"][0]["from"] = "elsewhere.png";
+	}
+	SECTION("unknown track")
+	{
+		parameters["files"][0]["track"] = 999999;
+	}
+	SECTION("missing destination")
+	{
+		fs::remove(copy);
+	}
+	SECTION("directory destination")
+	{
+		fs::remove(copy);
+		fs::create_directory(copy);
+	}
+	SECTION("unreadable destination")
+	{
+		const test::Unreadable locked(copy);
+		if (!locked.active())
+			SKIP("the file system cannot prevent this file from being read");
+		const Json result = run(song.client, "track.relinkPicture", parameters);
+		CHECK(result.at("skipped") == Json::array({track}));
+		CHECK(run(song.client, "project.get").at("tracks").at(0).at("picture") == utf8(original));
+		return;
+	}
+
+	SECTION("another project")
+	{
+		parameters["project"] = run(song.client, "project.revision").at("project").get<uint64_t>() + 1;
+	}
+	SECTION("empty destination refuses the whole edit")
+	{
+		entry["path"] = "";
+		parameters["files"].push_back(entry);
+		const Json before = run(song.client, "project.get");
+		CHECK_THAT(reject(song.client, "track.relinkPicture", parameters), ContainsSubstring("empty"));
+		CHECK(run(song.client, "project.get") == before);
+		return;
+	}
+	const Json before = run(song.client, "project.get");
+	const Json result = run(song.client, "track.relinkPicture", parameters);
+	CHECK(result.at(applies ? "relinked" : "skipped") == Json::array({parameters["files"][0]["track"]}));
+	CHECK(result.at(applies ? "skipped" : "relinked").empty());
+	CHECK(run(song.client, "project.get").at("tracks").at(0).at("picture") == utf8(applies ? copy : original));
+	if (applies)
+	{
+		run(song.client, "history.undo");
+		CHECK(run(song.client, "project.get") == before);
+		run(song.client, "history.redo");
+		CHECK(run(song.client, "project.get").at("tracks").at(0).at("picture") == utf8(copy));
+	}
+}

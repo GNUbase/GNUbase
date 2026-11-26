@@ -2,6 +2,7 @@
 #include "engine/document/projectmodel.h"
 
 #include "engine/audiofile/audiofile.h"
+#include "engine/audiofile/file.h"
 #include "engine/audiofile/resampler.h"
 #include "engine/dawproject/dawproject.h"
 #include "engine/document/audiofunctions.h"
@@ -5340,18 +5341,17 @@ namespace gnubase::engine
 		const Json missing = objectSchema({{"media", integerSchema}, {"path", stringSchema}});
 		addControl(engine,
 			{"media.prepareArchive", 1,
-				"Makes the project self-contained, so that its folder can be archived or moved: copies every media "
-				"file from outside the project folder into its media folder and every freeze file of a frozen track "
-				"from outside it into its Freeze folder, and points the media and tracks at the copies. The "
-				"copies run as a job: this returns at once, job.progress and job.finished events follow, and "
-				"job.cancel stops it and removes the copies. Once they are done, the media and tracks are pointed at "
-				"them as one undo step (media.relink, track.relinkFreeze). The job's result lists the copies as "
-				"copied ({media or tracks, from, to}), files that couldn't be read as missing ({media or tracks, "
-				"path}; they keep their paths), and media and tracks whose path changed while the job ran as changed "
-				"and changedTracks (they keep the new path). The project must have been saved; save it again without "
-				"embedding media to keep "
-				"the new paths. media limits it to those media files, without freeze files, such as the ones "
-				"track.import added (Copy to Active Project Folder, reference manual p. 205).",
+				"Makes the project self-contained, so that its folder can be archived or moved: copies media files, "
+				"freeze files and track pictures from outside its folder into Audio, Freeze and Track Pictures "
+				"respectively, each once per path and kind. Copies run as a job: this returns at once, job.progress "
+				"and job.finished follow, and job.cancel stops it and removes the copies. Once done, media and "
+				"tracks point at the copies as one undo step (media.relink, track.relinkFreeze, "
+				"track.relinkPicture). The job lists copied ({media or tracks, from, to}) and missing ({media or "
+				"tracks, path}), with picture: true on picture entries. Unreadable files keep their paths. Media and "
+				"tracks whose paths changed meanwhile keep their new paths and are listed as changed and "
+				"changedTracks (unique track ids). The project must have been saved; save it again without embedding "
+				"to keep the new paths. media limits copying to those media files, without freeze files or pictures, "
+				"such as the ones track.import added (Copy to Active Project Folder, reference manual p. 205).",
 				objectSchema({{"media", {{"type", "array"}, {"items", integerSchema}}}}),
 				objectSchema({{"job", Jobs::schema()}}, {"job"}), false},
 			[this, &jobs](CommandContext& context)
@@ -5374,11 +5374,57 @@ namespace gnubase::engine
 					if (chosen(id) && !isInside(media.path, file.parent_path()))
 						files.push_back({id, media.path, {}, {}});
 				if (!parameters.contains("media"))
+				{
 					addFreezeCopies(m_project, file.parent_path(), false, files);
+					addPictureCopies(m_project, file.parent_path(), false, files);
+				}
 				return Json{{"job",
 					startMediaCopy(jobs, "media.prepareArchive", std::move(files), mediaFolderFor(file),
 						"Prepare archive", m_openedRevision)}};
 			});
+		const Json pictureEntry = objectSchema(
+			{{"track", integerSchema}, {"from", stringSchema}, {"path", stringSchema}}, {"track", "from", "path"});
+		const Json trackIds = {{"type", "array"}, {"items", integerSchema}};
+		addEdit(engine,
+			{"track.relinkPicture", 1,
+				"Points tracks at picture copies as one undo step. An entry applies only if its track still has "
+				"the picture from and path is a readable regular file; otherwise it is skipped. Paths are kept "
+				"absolute, as in track.set. With project, every entry is skipped unless that project is still open "
+				"(project.revision's project). Returns the tracks relinked and skipped; emits track.changed.",
+				objectSchema(
+					{{"files", {{"type", "array"}, {"items", pictureEntry}}}, {"project", integerSchema}}, {"files"}),
+				objectSchema({{"relinked", trackIds}, {"skipped", trackIds}}, {"relinked", "skipped"}), false},
+			"Relink track pictures",
+			[this](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const bool otherProject =
+					parameters.contains("project") && parameters.at("project").get<uint64_t>() != m_openedRevision;
+				Json relinked = Json::array();
+				Json skipped = Json::array();
+				for (const Json& entry : parameters.at("files"))
+				{
+					const auto id = entry.at("track").get<ObjectId>();
+					const std::string path = entry.at("path").get<std::string>();
+					require(!path.empty(), "path must not be empty");
+					const auto track = project.trackById.find(id);
+					std::error_code error;
+					const auto absolute = std::filesystem::absolute(std::filesystem::u8path(path), error);
+					if (otherProject || track == project.trackById.end() ||
+						track->second.picture != entry.at("from").get<std::string>() || error ||
+						!std::filesystem::is_regular_file(absolute, error) ||
+						!detail::openFile(absolute.u8string(), "rb"))
+					{
+						skipped.push_back(id);
+						continue;
+					}
+					track->second.picture = absolute.lexically_normal().u8string();
+					context.emit("track.changed", {{"track", toJson(track->second)}});
+					relinked.push_back(id);
+				}
+				return Json{{"relinked", std::move(relinked)}, {"skipped", std::move(skipped)}};
+			});
+
 		addControl(engine,
 			{"project.revision", 1,
 				"A number that grows with every change of the project: every edit, undo and redo, and loading or "
@@ -5405,8 +5451,10 @@ namespace gnubase::engine
 			{"project.backup", 1,
 				"Backs the project up as it is now into folder, which must be empty or new: the project file, named "
 				"name (by default after the project file, or else the project), and copies of its media in the "
-				"folder Audio, and of its frozen tracks' freeze files in the folder Freeze, which the project file "
-				"refers to relative to itself, so that the folder opens on another machine. The files in the Mixdown "
+				"folder Audio, of its frozen tracks' freeze files in Freeze, and of track pictures in Track Pictures, "
+				"each once per path and kind. The project file "
+				"refers to these copies relative to itself, so that the folder opens on another machine. The files in "
+				"the Mixdown "
 				"folder of the project's folder, where File > Export > "
 				"Audio Mixdown puts mixdowns, go along into the folder Mixdown, unless skipMixdown is true. The "
 				"project itself stays as it is. minimize keeps only the ranges of audio files "
@@ -5418,7 +5466,8 @@ namespace gnubase::engine
 				"job.progress and job.finished events follow, and job.cancel stops it and removes what it wrote. A "
 				"folder that a running job writes into can't be used. The job's result is {file, files, missing, "
 				"activated, activationError}: missing lists the media files ({media, path}) and freeze files ({track, "
-				"path}) that couldn't be read and keep their old paths, and the files ({path}) and folders ({path, "
+				"path}) and track pictures ({track, path, picture: true}) that couldn't be read and keep their old "
+				"paths, and the files ({path}) and folders ({path, "
 				"folder: true}) of the Mixdown folder that couldn't be read and were left out; activated says whether "
 				"the backup was "
 				"opened, and activationError why not, if it was asked to be.",

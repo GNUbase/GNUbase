@@ -254,6 +254,141 @@ TEST_CASE("a backup opens on a clean machine", "[integration]")
 	CHECK(render(client, 60000) == played);
 }
 
+TEST_CASE("a backup takes track pictures to a clean machine", "[integration]")
+{
+	const test::TempDir dir;
+	const fs::path library = dir.path() / "library";
+	fs::create_directories(library / "other");
+	std::ofstream(library / "guitar.png") << "first picture";
+	std::ofstream(library / "other" / "guitar.png") << "second picture";
+	Song song;
+	const ObjectId shared = idOf(run(song.client, "track.add", {{"type", "folder"}}), "track");
+	const ObjectId other = idOf(run(song.client, "track.add", {{"type", "audio"}}), "track");
+	const ObjectId missing = idOf(run(song.client, "track.add", {{"type", "audio"}}), "track");
+	for (const ObjectId track : {song.track, shared})
+		run(song.client, "track.set", {{"track", track}, {"picture", utf8(library / "guitar.png")}});
+	run(song.client, "track.set", {{"track", other}, {"picture", utf8(library / "other" / "guitar.png")}});
+	const std::string gone = utf8(library / "gone.png");
+	run(song.client, "track.set", {{"track", missing}, {"picture", gone}});
+	const Json before = run(song.client, "project.get");
+	const fs::path folder = dir.path() / "backup";
+	const Json result = backup(song.client, {{"folder", utf8(folder)}, {"name", "Pictures"}});
+	CHECK(result.at("files") == 2);
+	CHECK(result.at("missing") == Json::array({{{"track", missing}, {"path", gone}, {"picture", true}}}));
+	CHECK(run(song.client, "project.get") == before);
+	CHECK(filesIn(folder) ==
+		std::set<std::string>{"Pictures.dawproject", "Track Pictures/guitar.png", "Track Pictures/guitar-2.png"});
+	const Json saved = Json::parse(readZip(utf8(folder / "Pictures.dawproject")).at("gnubase.json"));
+	CHECK(saved.at("pictures").at(std::to_string(song.track)) == "Track Pictures/guitar.png");
+	const fs::path moved = dir.path() / "moved";
+	fs::rename(folder, moved);
+	fs::remove_all(library);
+	run(song.client, "project.load", {{"path", utf8(moved / "Pictures.dawproject")}});
+	const Json tracks = run(song.client, "project.get").at("tracks");
+	CHECK(tracks.at(0).at("picture") == utf8(moved / "Track Pictures" / "guitar.png"));
+	CHECK(tracks.at(1).at("picture") == tracks.at(0).at("picture"));
+	CHECK(test::readText(fs::u8path(tracks.at(0).at("picture").get<std::string>())) == "first picture");
+	CHECK(test::readText(fs::u8path(tracks.at(2).at("picture").get<std::string>())) == "second picture");
+	CHECK(tracks.at(3).at("picture") == gone);
+}
+
+TEST_CASE("preparing an archive gathers track pictures as one undo step", "[integration]")
+{
+	const test::TempDir dir;
+	const fs::path library = dir.path() / "library";
+	const fs::path folder = dir.path() / "project";
+	fs::create_directories(library / "other");
+	fs::create_directories(folder / "Track Pictures");
+	std::ofstream(library / "guitar.png") << "first picture";
+	std::ofstream(library / "other" / "guitar.png") << "second picture";
+	std::ofstream(folder / "Track Pictures" / "guitar.png") << "existing picture";
+	Song song;
+	const auto add = [&] { return idOf(run(song.client, "track.add", {{"type", "audio"}}), "track"); };
+	const ObjectId shared = add();
+	const ObjectId other = add();
+	const ObjectId insideTrack = add();
+	const ObjectId missing = add();
+	for (const ObjectId track : {song.track, shared})
+		run(song.client, "track.set", {{"track", track}, {"picture", utf8(library / "guitar.png")}});
+	run(song.client, "track.set", {{"track", other}, {"picture", utf8(library / "other" / "guitar.png")}});
+	run(song.client, "track.set",
+		{{"track", insideTrack}, {"picture", utf8(folder / "Track Pictures" / "guitar.png")}});
+	const std::string gone = utf8(library / "gone.png");
+	run(song.client, "track.set", {{"track", missing}, {"picture", gone}});
+	writeNoise(library / "take.wav", 48);
+	const ObjectId media = song.addMedia(library / "take.wav");
+	const fs::path file = folder / "Pictures.dawproject";
+	run(song.client, "project.save", {{"path", utf8(file)}, {"embedMedia", false}});
+	const Json before = run(song.client, "project.get");
+	CHECK(runJob(song.client, "media.prepareArchive", {{"media", Json::array()}}).at("copied").empty());
+	const Json result = runJob(song.client, "media.prepareArchive", Json::object());
+	REQUIRE(result.at("copied").size() == 3);
+	CHECK(result.at("missing") == Json::array({{{"tracks", {missing}}, {"path", gone}, {"picture", true}}}));
+	const Json after = run(song.client, "project.get");
+	CHECK(after.at("tracks").at(0).at("picture") == utf8(folder / "Track Pictures" / "guitar-2.png"));
+	CHECK(after.at("tracks").at(1).at("picture") == after.at("tracks").at(0).at("picture"));
+	CHECK(after.at("tracks").at(2).at("picture") == utf8(folder / "Track Pictures" / "guitar-3.png"));
+	CHECK(after.at("tracks").at(3) == before.at("tracks").at(3));
+	CHECK(after.at("media").at(0).at("id") == media);
+	run(song.client, "history.undo");
+	CHECK(run(song.client, "project.get") == before);
+	run(song.client, "history.redo");
+	CHECK(run(song.client, "project.get") == after);
+	run(song.client, "project.save", {{"path", utf8(file)}, {"embedMedia", false}});
+	const fs::path moved = dir.path() / "moved";
+	fs::rename(folder, moved);
+	fs::remove_all(library);
+	run(song.client, "project.load", {{"path", utf8(moved / "Pictures.dawproject")}});
+	const Json tracks = run(song.client, "project.get").at("tracks");
+	CHECK(test::readText(fs::u8path(tracks.at(0).at("picture").get<std::string>())) == "first picture");
+	CHECK(test::readText(fs::u8path(tracks.at(2).at("picture").get<std::string>())) == "second picture");
+	CHECK(test::readText(fs::u8path(tracks.at(3).at("picture").get<std::string>())) == "existing picture");
+}
+
+TEST_CASE("backups and archives report unreadable track pictures", "[integration]")
+{
+	const test::TempDir dir;
+	const fs::path picture = dir.path() / "locked.png";
+	std::ofstream(picture) << "picture";
+	Song song;
+	run(song.client, "track.set", {{"track", song.track}, {"picture", utf8(picture)}});
+	fs::create_directories(dir.path() / "project");
+	run(song.client, "project.save",
+		{{"path", utf8(dir.path() / "project" / "Song.dawproject")}, {"embedMedia", false}});
+	const Json before = run(song.client, "project.get");
+	const test::Unreadable locked(picture);
+	if (!locked.active())
+		SKIP("the file system cannot prevent this file from being read");
+	const Json backed = backup(song.client, {{"folder", utf8(dir.path() / "backup")}});
+	CHECK(backed.at("files") == 0);
+	CHECK(backed.at("missing") == Json::array({{{"track", song.track}, {"path", utf8(picture)}, {"picture", true}}}));
+	const Json archived = runJob(song.client, "media.prepareArchive", Json::object());
+	CHECK(archived.at("copied").empty());
+	CHECK(archived.at("missing") ==
+		Json::array({{{"tracks", {song.track}}, {"path", utf8(picture)}, {"picture", true}}}));
+	CHECK(run(song.client, "project.get") == before);
+}
+
+TEST_CASE("a backup reports a missing picture inside its destination without replacing it", "[integration]")
+{
+	const test::TempDir dir;
+	const fs::path picture = dir.path() / "guitar.png";
+	std::ofstream(picture) << "picture";
+	const fs::path folder = dir.path() / "backup";
+	const fs::path missing = folder / "Track Pictures" / "guitar.png";
+	Song song;
+	run(song.client, "track.set", {{"track", song.track}, {"picture", utf8(missing)}});
+	const ObjectId existing = idOf(run(song.client, "track.add", {{"type", "audio"}}), "track");
+	run(song.client, "track.set", {{"track", existing}, {"picture", utf8(picture)}});
+	const Json result = backup(song.client, {{"folder", utf8(folder)}, {"name", "Pictures"}});
+	CHECK(result.at("missing") == Json::array({{{"track", song.track}, {"path", utf8(missing)}, {"picture", true}}}));
+	CHECK(!fs::exists(missing));
+	run(song.client, "project.load", {{"path", utf8(folder / "Pictures.dawproject")}});
+	const Json tracks = run(song.client, "project.get").at("tracks");
+	CHECK(tracks.at(0).at("picture") == utf8(missing));
+	CHECK(test::readText(fs::u8path(tracks.at(1).at("picture").get<std::string>())) == "picture");
+}
+
 TEST_CASE("a backup names its project and file", "[integration]")
 {
 	const test::TempDir dir;

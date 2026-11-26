@@ -47,16 +47,17 @@ namespace gnubase::engine
 	std::filesystem::path createFreeFile(
 		const std::filesystem::path& folder, const std::filesystem::path& name, std::set<std::string>& taken);
 
-	// A media file, or a freeze file that frozen tracks play, and its copy.
+	// A media file, freeze file or track picture, and its copy.
 	struct MediaCopy
 	{
 		ObjectId media = 0;
 		std::string from;             // the file's path
 		std::string to;               // the copy's path; empty if from couldn't be read
-		std::vector<ObjectId> tracks; // for a freeze file, the frozen tracks that play it; empty for a media file
+		std::vector<ObjectId> tracks; // the tracks that use a freeze file or picture; empty for a media file
+		bool picture = false;         // a track picture rather than a freeze file
 	};
 
-	// Copies media files into folder and freeze files into Freeze next to it, which it creates if needed, each under
+	// Copies media into folder, freeze files into Freeze and pictures into Track Pictures next to it, each under
 	// its own name or a free one (see createFreeFile), in chunks, reporting progress to the job and stopping when it is
 	// cancelled. Sets each copy's to, or leaves it empty for a file that can't be read. If it doesn't complete, it
 	// removes the copies it made. Throws JobCancelled or std::runtime_error.
@@ -67,14 +68,20 @@ namespace gnubase::engine
 	void addFreezeCopies(
 		const Project& project, const std::filesystem::path& folder, bool inside, std::vector<MediaCopy>& files);
 
-	// Copies media files into the media folder and freeze files into Freeze next to it as a job, then points the media
-	// and frozen tracks at their copies with one transaction named action (media.relink, track.relinkFreeze), so that
-	// it is one undo step of project, the project open when it started (ProjectModel::openedRevision). Media and tracks
-	// whose path changed while the job copied, or that were removed, keep their path, and copies that none of them
-	// plays are removed; so are all of them if another project was opened meanwhile. If the project was saved in
-	// another folder meanwhile, the files are copied again into its media folder (project.location), except those
-	// inside that folder, and the earlier copies are removed. The job's result is {copied:
+	// Adds the track pictures inside folder (inside true) or outside it, each once with the tracks that use it.
+	void addPictureCopies(
+		const Project& project, const std::filesystem::path& folder, bool inside, std::vector<MediaCopy>& files);
+
+	// Copies media, freeze files and pictures into Audio, Freeze and Track Pictures as a job, then points the media
+	// and tracks at their copies in one transaction named action (media.relink, track.relinkFreeze,
+	// track.relinkPicture), so that it is one undo step of project, the project open when it started
+	// (ProjectModel::openedRevision). Media and tracks whose path changed while the job copied, or that were removed,
+	// keep their path, and copies that none of them plays are removed; so are all of them if another project was opened
+	// meanwhile. If the project was saved in another folder meanwhile, the files are copied again into its media folder
+	// (project.location), except those inside that folder, and the earlier copies are removed. The job's result is
+	// {copied:
 	// [{media or tracks, from, to}], missing: [{media or tracks, path}], changed: [media], changedTracks: [track]}.
+	// Picture entries have picture: true; changedTracks lists each track once, whether its freeze or picture changed.
 	// Returns the job.
 	Json startMediaCopy(Jobs& jobs, std::string kind, std::vector<MediaCopy> files, std::filesystem::path folder,
 		std::string action, uint64_t project);
@@ -119,13 +126,13 @@ namespace gnubase::engine
 		std::string mixdownFolder;        // the project's Mixdown folder, copied into <folder>/Mixdown; empty for none
 	};
 
-	// Writes <folder>/<name>.dawproject, media into Audio, freeze files into Freeze, and the files and folders from
-	// mixdownFolder into Mixdown, leaving out the backup's own folder. Media, freeze files and Mixdown files get free
-	// names (createFreeFile). The project refers to media and freeze files relatively. Unreadable media or freeze files
-	// are reported and keep their paths; unreadable files and folders of mixdownFolder are reported and left out.
+	// Writes <folder>/<name>.dawproject, media into Audio, freeze files into Freeze, pictures into Track Pictures, and
+	// the files and folders from mixdownFolder into Mixdown, leaving out the backup's own folder. All get free names
+	// (createFreeFile). The project refers to these files relatively. Unreadable media or track
+	// files are reported and keep their paths; unreadable files and folders of mixdownFolder are reported and left out.
 	// Reports progress and stops on cancellation; if incomplete, removes what it wrote. Returns {file, files, missing:
-	// [{media, path}, {track, path} or {path}]}. Throws JobCancelled, DawProjectError, AudioFileError or
-	// std::runtime_error.
+	// [{media, path}, {track, path}, {track, path, picture: true} or {path}]}. Throws JobCancelled, DawProjectError,
+	// AudioFileError or std::runtime_error.
 	//
 	// Minimized files start their ranges on the resampling grid of their sample rate in the project's, so that
 	// they play sample for sample as the originals do. They keep every sample: files whose samples GNUbase can't
