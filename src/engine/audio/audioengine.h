@@ -184,6 +184,7 @@ namespace gnubase::engine
 			std::shared_ptr<InstrumentChannel> channel;
 			std::shared_ptr<MidiSequencer> departed; // or a MIDI send of another track that played there:
 			std::shared_ptr<MidiSendTap> departedSend;
+			std::shared_ptr<metronome::Metronome> departedClick;    // or the MIDI click
 			std::vector<std::shared_ptr<MidiSequencer>> staying;    // the MIDI tracks still routed to the instrument
 			std::vector<std::shared_ptr<MidiSendTap>> stayingSends; // the other tracks' MIDI sends still playing there
 			// The notes the staying tracks' strips let through, in their order (InstrumentChannel::PassedNotes).
@@ -262,7 +263,8 @@ namespace gnubase::engine
 			ObjectId source = 0;     // the MIDI channel that left it
 			std::shared_ptr<InstrumentChannel> channel;
 			std::shared_ptr<MidiSequencer> departed;
-			std::shared_ptr<MidiSendTap> departedSend; // or the MIDI send of source's channel that left it
+			std::shared_ptr<MidiSendTap> departedSend;           // or the MIDI send of source's channel that left it
+			std::shared_ptr<metronome::Metronome> departedClick; // or the MIDI click, which left it
 			size_t sendSlot = 0;
 			uint64_t generation = 0; // the first program that has it
 		};
@@ -350,6 +352,10 @@ namespace gnubase::engine
 		void record(bool on);
 		// Cues where a recording from stop starts playback and returns its count-in (length 0 for none).
 		graph::CountIn cueCountIn();
+		// The count-in of a recording whose playback starts at from (length 0 for none).
+		graph::CountIn countInAt(time::Samples from) const;
+		// The count-in again from where playback now starts, for one that runs: the cue thread cues there.
+		void restartCountIn();
 		// New transport settings; a count-in that runs starts again if they move where playback starts.
 		void setTransportSettings(const TransportSettings& settings);
 		// The count-in before a recording from stop, as the metronome's settings have it, or length 0 for none: it ends
@@ -408,7 +414,7 @@ namespace gnubase::engine
 		void attachStrips(const RenderSnapshot& snapshot, graph::GraphDesc& desc, const std::vector<GoingSend>& going);
 		// Adds the metronome's node, always, with its audio and MIDI routing, and compiles what it plays
 		// when that changed.
-		void attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc);
+		void attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation);
 		// Brings the slots' plugins in line with the snapshot and gives the slot nodes those that are ready.
 		void attachSlots(const RenderSnapshot& snapshot, graph::GraphDesc& desc);
 		// Emits plugin.changed for the slots whose plugin's status changed since the last call, e.g. to or from
@@ -568,6 +574,9 @@ namespace gnubase::engine
 		std::shared_ptr<metronome::Metronome> m_metronome = std::make_shared<metronome::Metronome>();
 		metronome::SoundLibrary m_clickSounds;
 		std::optional<ClickSource> m_clickSource; // what m_metronome's config was compiled from
+		// The instrument the MIDI click plays on (0 for none) and its channel, as the last rebuild connected it.
+		ObjectId m_clickInstrument = 0;
+		std::shared_ptr<InstrumentChannel> m_clickChannel;
 
 		std::unique_ptr<rt::SnapshotPublisher<Program>> m_programs;
 		uint64_t m_generation = 0;          // the newest program's
@@ -639,6 +648,18 @@ namespace gnubase::engine
 			uint64_t startRequests = 0;
 			// Where a locate goes that the command thread cues exactly and hasn't sent yet (-1 for none, cueLocate).
 			time::Samples locate = -1;
+
+			// Where the audio thread plays on from while a locate's cue gets voices elsewhere, or -1 while it stands:
+			// where a count-in (countInStart) or a start cued here starts playback, until it plays from there, so that
+			// a count-in that ends meanwhile has its voices; else the cursor (#747).
+			time::Samples playsOn(uint64_t applied, time::Samples countInStart, time::Samples position) const
+			{
+				if (!playing)
+					return -1;
+				if (countInStart >= 0)
+					return countInStart;
+				return start >= 0 && applied < startRequests ? start : position;
+			}
 		};
 		std::mutex m_cueMutex;             // guards m_cueState, held only to read or change it
 		std::mutex m_cueOrderMutex;        // held while the cue thread cues; cueStart and cueLocate before m_cueMutex

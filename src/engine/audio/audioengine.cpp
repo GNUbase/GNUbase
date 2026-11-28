@@ -366,7 +366,7 @@ namespace gnubase::engine
 						// playback starts after it; either may begin while this cues: the voice it reads stays.
 						if (state.locate >= 0)
 						{
-							cue.playsOn = cue.playing ? cue.position : -1;
+							cue.playsOn = state.playsOn(applied, countInStart, cue.position);
 							cue.position = state.locate;
 							cue.playing = false;
 						}
@@ -764,7 +764,7 @@ namespace gnubase::engine
 		std::vector<std::vector<int>> ports = devicePorts(snapshot.busses, m_inputPorts, m_outputPorts);
 		if (m_directMonitoring)
 			monitorDirectly(snapshot, desc, ports);
-		attachMetronome(snapshot, desc);
+		attachMetronome(snapshot, desc, generation);
 
 		auto program = std::make_unique<Program>(desc, format.sampleRate, format.blockSize);
 		program->tempo = snapshot.tempo;
@@ -1036,7 +1036,7 @@ namespace gnubase::engine
 					for (const ObjectId source : instrument.sources)
 						if (from.count(source) == 0)
 							m_releases.push_back({channel.id, source, instrument.channel, m_sequencers.at(source),
-								nullptr, 0, generation});
+								nullptr, nullptr, 0, generation});
 				}
 				else
 				{
@@ -1116,7 +1116,7 @@ namespace gnubase::engine
 				continue;
 			for (const auto& [key, tap] : old.sends)
 				if (now->second.sends.count(key) == 0)
-					m_releases.push_back({id, key.first, old.channel, nullptr, tap, key.second, generation});
+					m_releases.push_back({id, key.first, old.channel, nullptr, tap, nullptr, key.second, generation});
 		}
 		m_sequencers = std::move(sequencers);
 		m_inputTransformers = std::move(transformers);
@@ -1397,7 +1397,7 @@ namespace gnubase::engine
 		m_channelStates.swap(states);
 	}
 
-	void AudioEngine::attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc)
+	void AudioEngine::attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation)
 	{
 		// Always there, so the metronome switch (transport.set metronome) clicks without a rebuild.
 		const metronome::MetronomeSettings& settings = snapshot.metronome;
@@ -1447,6 +1447,16 @@ namespace gnubase::engine
 				desc.audio.push_back({node, output});
 		if (settings.midi && destination >= 0)
 			desc.events.push_back({node, destination});
+
+		// A note the MIDI click started where it no longer plays ends there, as a MIDI track's that leaves (#747).
+		const auto instrument =
+			settings.midi && destination >= 0 ? m_instruments.find(settings.destination) : m_instruments.end();
+		const std::shared_ptr<InstrumentChannel> channel =
+			instrument != m_instruments.end() ? instrument->second.channel : nullptr;
+		if (m_clickChannel && channel != m_clickChannel)
+			m_releases.push_back({m_clickInstrument, 0, m_clickChannel, nullptr, nullptr, m_metronome, 0, generation});
+		m_clickInstrument = channel ? settings.destination : 0;
+		m_clickChannel = channel;
 	}
 
 	namespace
@@ -1524,15 +1534,19 @@ namespace gnubase::engine
 	std::vector<AudioEngine::Release> AudioEngine::releases()
 	{
 		// Done once the audio thread started a program that has them; not needed if the instrument is gone or
-		// replaced, or the MIDI track came back.
+		// replaced, or the MIDI track, send or click came back.
 		const uint64_t started = m_started.load(std::memory_order_acquire);
 		const auto done = [this, started](const PendingRelease& pending)
 		{
 			const auto instrument = m_instruments.find(pending.instrument);
-			return pending.generation <= started || instrument == m_instruments.end() ||
-				instrument->second.channel != pending.channel ||
-				(pending.departedSend ? instrument->second.sends.count({pending.source, pending.sendSlot}) != 0
-									  : instrument->second.sources.count(pending.source) != 0);
+			if (pending.generation <= started || instrument == m_instruments.end() ||
+				instrument->second.channel != pending.channel)
+				return true;
+			if (pending.departedSend)
+				return instrument->second.sends.count({pending.source, pending.sendSlot}) != 0;
+			if (pending.departedClick)
+				return m_clickChannel == pending.channel;
+			return instrument->second.sources.count(pending.source) != 0;
 		};
 		m_releases.erase(std::remove_if(m_releases.begin(), m_releases.end(), done), m_releases.end());
 
@@ -1540,7 +1554,7 @@ namespace gnubase::engine
 		result.reserve(m_releases.size());
 		for (const PendingRelease& pending : m_releases)
 		{
-			Release release{pending.channel, pending.departed, pending.departedSend, {}, {}, {}};
+			Release release{pending.channel, pending.departed, pending.departedSend, pending.departedClick, {}, {}, {}};
 			const Instrument& instrument = m_instruments.at(pending.instrument);
 			for (const ObjectId source : instrument.sources)
 			{
@@ -1583,6 +1597,9 @@ namespace gnubase::engine
 				if (release.departedSend)
 					release.channel->releaseNotesOf(
 						*release.departedSend, release.staying, release.stayingSends, release.passed);
+				else if (release.departedClick)
+					release.channel->releaseNotesOf(
+						*release.departedClick, release.staying, release.stayingSends, release.passed);
 				else
 					release.channel->releaseNotesOf(
 						*release.departed, release.staying, release.stayingSends, release.passed);
@@ -3315,10 +3332,23 @@ namespace gnubase::engine
 			cueStart(from, -1);
 			cue(from, false, m_device->format().blockSize, true);
 		}
+		return countInAt(from);
+	}
+
+	graph::CountIn AudioEngine::countInAt(time::Samples from) const
+	{
 		const TransportSettings& settings = m_transport.settings();
 		const time::Samples start =
 			settings.startMode == StartMode::CycleStart ? settings.left : m_transport.position();
 		return countInFrom(from, Transport::recordStart(settings, start, from));
+	}
+
+	void AudioEngine::restartCountIn()
+	{
+		// Not cued here as from stop: the cue thread follows the count-in's new start (countInStart). A count-in that
+		// ended on the audio thread before the command thread saw it plays on, and the audio thread ignores this
+		// request (Transport::apply); a cue as from stop would take the voices of the streams that play (#747).
+		sent(m_transport.record(true, countInAt(m_transport.startPosition())));
 	}
 
 	void AudioEngine::record(bool on)
@@ -3341,7 +3371,7 @@ namespace gnubase::engine
 		const time::Samples before = m_transport.startPosition();
 		sent(m_transport.set(settings));
 		if (m_transport.countingIn() && m_transport.startPosition() != before)
-			sent(m_transport.record(true, cueCountIn()));
+			restartCountIn();
 	}
 
 	Json AudioEngine::transportStatus() const
@@ -3566,8 +3596,15 @@ namespace gnubase::engine
 			cueLocate(position);
 			try
 			{
+				const CueState state = [this]
+				{
+					const std::scoped_lock lock(m_cueMutex);
+					return m_cueState;
+				}();
+				const uint64_t applied = m_transport.appliedRequests(); // in the order the cue thread reads them
+				const time::Samples countInStart = m_transport.countInStart();
 				cue(position, false, m_device->format().blockSize, true, -1,
-					m_transport.playing() ? m_transport.position() : -1);
+					state.playsOn(applied, countInStart, m_transport.position()));
 				std::function<void()> hook;
 				{
 					const std::scoped_lock lock(m_locateCuedHookMutex);
@@ -3584,7 +3621,7 @@ namespace gnubase::engine
 		}
 		sent(m_transport.locate(position));
 		if (m_transport.countingIn()) // again, so that it ends on the bar line where playback now starts
-			sent(m_transport.record(true, cueCountIn()));
+			restartCountIn();
 	}
 
 	void AudioEngine::setTransport(const Json& parameters)
