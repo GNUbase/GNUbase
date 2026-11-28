@@ -280,6 +280,12 @@ namespace gnubase::ui
 					m_wheelVolume = wheel->get<bool>();
 					m_wheelVolumeKnown = true;
 				}
+				if (const auto splits = values.find("editing.rangeToolSplitsPartlySelectedEvents");
+					splits != values.end())
+				{
+					m_rangeSplits = splits->get<bool>();
+					m_rangeSplitsKnown = true;
+				}
 				if (const auto muted = values.find("editing.treatMutedAudioLikeDeleted"); muted != values.end())
 				{
 					m_treatMutedKnown = true;
@@ -366,6 +372,12 @@ namespace gnubase::ui
 			{
 				if (!alive.expired() && result.ok() && !m_wheelVolumeKnown)
 					m_wheelVolume = result.value.at("value").get<bool>();
+			});
+		m_binding.send("settings.get", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}},
+			[this, alive](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && !m_rangeSplitsKnown)
+					m_rangeSplits = result.value.at("value").get<bool>();
 			});
 		m_binding.send("settings.get", {{"key", "editing.treatMutedAudioLikeDeleted"}},
 			[this, alive](const engine::Result& result)
@@ -873,6 +885,8 @@ namespace gnubase::ui
 			if (std::any_of(m_events.begin(), m_events.end(), [id](const Shown& shown) { return shown.id == id; }))
 				selection.push_back(id);
 		m_selection = std::move(selection);
+		if (!std::binary_search(m_selection.begin(), m_selection.end(), m_curveEvent))
+			m_curvePoints.clear(); // the selected curve points go with their event
 		setLanes();
 		showSelection();
 		m_length = project.value("length", g_defaultProjectLength);
