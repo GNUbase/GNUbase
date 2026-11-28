@@ -2,6 +2,7 @@
 #include "engine/audio/sequencer.h"
 
 #include "engine/graph/graph.h"
+#include "engine/metronome/metronome.h"
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/midivalues.h"
 #include "engine/plugins/pluginslot.h"
@@ -1779,6 +1780,14 @@ namespace gnubase::engine
 	}
 
 	void InstrumentChannel::releaseNotesOf(MidiSendTap& departed,
+		const std::vector<std::shared_ptr<MidiSequencer>>& staying,
+		const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends, const std::vector<PassedNotes>& passed) noexcept
+	{
+		release(departed, staying, stayingSends, passed);
+		departed.forget();
+	}
+
+	void InstrumentChannel::releaseNotesOf(metronome::Metronome& departed,
 		const std::vector<std::shared_ptr<MidiSequencer>>& staying,
 		const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends, const std::vector<PassedNotes>& passed) noexcept
 	{

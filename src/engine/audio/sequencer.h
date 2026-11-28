@@ -23,6 +23,11 @@
 #include <string_view>
 #include <vector>
 
+namespace gnubase::engine::metronome
+{
+	class Metronome;
+}
+
 namespace gnubase::engine
 {
 	// The events of one kind, in time order, for chasing: a run of an index's events, or of an order vector.
@@ -640,6 +645,10 @@ namespace gnubase::engine
 			const std::vector<PassedNotes>& passed = {}) noexcept;
 		// The same for another track's MIDI send that played here and goes: the notes it holds here end.
 		void releaseNotesOf(MidiSendTap& departed, const std::vector<std::shared_ptr<MidiSequencer>>& staying,
+			const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends,
+			const std::vector<PassedNotes>& passed = {}) noexcept;
+		// And for the metronome's MIDI click, gone elsewhere or off (#747).
+		void releaseNotesOf(metronome::Metronome& departed, const std::vector<std::shared_ptr<MidiSequencer>>& staying,
 			const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends,
 			const std::vector<PassedNotes>& passed = {}) noexcept;
 

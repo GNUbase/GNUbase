@@ -108,6 +108,11 @@ namespace gnubase::engine::metronome
 		void process(const graph::ProcessContext& context) noexcept override;
 		void reset() noexcept override; // silences the clicks that ring
 
+		// Audio thread: whether the MIDI click's note is on, by channel * 128 + pitch. forget lets it go without a
+		// note-off, for an instrument it no longer plays on that ends it (InstrumentChannel::releaseNotesOf).
+		bool holds(uint16_t index) const noexcept { return m_noteOn && index == (m_noteChannel * 128) + m_noteKey; }
+		void forget() noexcept { m_noteOn = false; }
+
 	private:
 		struct Voice
 		{
