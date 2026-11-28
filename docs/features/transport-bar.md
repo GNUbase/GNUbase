@@ -54,7 +54,9 @@ display at 150 % (#1450).
   `transport.locate` `by` each frame). A key ends winding when it goes up, whatever modifiers are still down, and so
   does the window losing the keyboard focus ([key-commands.md](key-commands.md)). Each key or button winds as its own:
   one that goes up leaves the others that are still down winding, the one pressed last first, and the focus lost also
-  ends the buttons held. Run from a menu item or a script (`KeyCommands::run`), they step once and don't wind on.
+  ends the buttons held. Run from a menu item or a script (`KeyCommands::run`), they step once and don't wind on:
+  the Transport menu has Rewind, Forward, Fast Rewind and Fast Forward, and Nudge Cursor Left and Right, before Go to
+  Project Start (p. 300; #566).
 - **The mouse wheel** changes a display's value: up for later, by a beat in Bars+Beats, a frame in Timecode and fps
   (User), a second in Seconds and Samples, never before the project start or past the largest project position. On
   the locator range it moves the right locator, not before the left one; on the pre-roll and post-roll amounts it

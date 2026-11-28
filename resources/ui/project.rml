@@ -666,6 +666,13 @@
 			</menu>
 		</menuitem>
 		<menuseparator/>
+		<!-- Run from the menu, the wind commands step once (reference manual p. 300) -->
+		<menuitem command="wind.rewind">Rewind</menuitem>
+		<menuitem command="wind.forward">Forward</menuitem>
+		<menuitem command="wind.fastRewind">Fast Rewind</menuitem>
+		<menuitem command="wind.fastForward">Fast Forward</menuitem>
+		<menuitem command="locate.nudgeCursorLeft">Nudge Cursor Left</menuitem>
+		<menuitem command="locate.nudgeCursorRight">Nudge Cursor Right</menuitem>
 		<menuitem command="transport.locate" parameters='{"target": "projectStart"}'>Go to Project Start</menuitem>
 		<menuseparator/>
 		<menuitem id="locators-submenu">Locators

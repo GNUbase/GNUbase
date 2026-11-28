@@ -105,6 +105,7 @@ A reduced menu for the sample editor's window, which isn't a docking window yet;
 menu; items show their keys per platform; Transport > Locators > Go to Right Locator Position sends `transport.locate`
 with its parameters through the UI's client; Edit > Select > All and Edit > Delete run the event display's commands;
 Transport > Audio Record Mode and MIDI Record Mode set the modes and check the one set, also when another client set it;
+Transport > Rewind, Forward, Fast Rewind, Fast Forward and Nudge Cursor Left and Right step the cursor once;
 Undo and Redo are disabled and enabled as the history changes, and a disabled item ignores clicks; Edit > Select > All
 and None, and a Ctrl-click on a part that takes it out of the selection on the release, enable and disable Quantize
 right after the click; a click listener of the item, or of the document added before the menu, that lets the item's

@@ -288,6 +288,31 @@ TEST_CASE("Transport > MIDI Record Mode sets the transport's MIDI cycle record m
 	CHECK(checked(app, "#midi-record-mode-new-parts"));
 }
 
+TEST_CASE(
+	"Transport > Rewind, Forward, Fast Rewind, Fast Forward and Nudge Cursor step the project cursor once", "[ui]")
+{
+	// Reference manual p. 300. Nothing ends winding that a menu item starts, so it steps once (#566).
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	app.call("transport.locate", {{"position", 480000}});
+	app.shell().step(std::chrono::milliseconds(0));
+	const auto run = [&app](const std::string& command, int64_t position)
+	{
+		INFO(command);
+		click(app, "#menu-bar button[menu=transport-menu]");
+		click(app, "#transport-menu > menuitem[command=\"" + command + "\"]");
+		REQUIRE(app.waitUntil([&app, position] { return app.call("transport.get").at("position") == position; }));
+	};
+	run("wind.forward", 528000);     // a second
+	run("wind.fastForward", 720000); // four
+	run("wind.rewind", 672000);
+	run("wind.fastRewind", 480000);
+	run("locate.nudgeCursorRight", 576000); // a bar, the grid, at 120 BPM
+	run("locate.nudgeCursorLeft", 480000);
+	app.shell().step(std::chrono::milliseconds(50));
+	CHECK(app.call("transport.get").at("position") == 480000); // no winding goes on
+}
+
 TEST_CASE("main menu items are disabled while their command can't run", "[ui]")
 {
 	test::UiApp app({900, 640});
