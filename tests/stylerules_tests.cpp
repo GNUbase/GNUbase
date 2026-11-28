@@ -30,15 +30,16 @@ namespace
 	// color is the data itself: the color picker's field (its hue) and swatches, the track colors of the track list
 	// and the mixer's strips, the swatches of the project's color set in the color menu and the project colors setup
 	// dialog (#94) and the color tool's color on its button, the sound slots' colors of an articulation map in the
-	// Articulations lane (#1112), the drum pads' colors (#1567), and the key editor's notes in the colors of the Event
+	// Articulations lane (#1112), the drum pads' colors (#1567), the key editor's notes in the colors of the Event
 	// Colors menu (their velocities', pitches', channels', parts' or sound slots') with the swatches of the event
-	// colors setup dialog (#553). Event colors are data that <event-lanes> draws (docs/features/canvas.md), not a style
-	// property.
+	// colors setup dialog (#553), and the note expressions' Parameter Colors on the inspector's swatch and the key
+	// editor's expression lines (#2120). Event colors are data that <event-lanes> draws (docs/features/canvas.md), not
+	// a style property.
 	std::set<std::string> dataColors(const std::filesystem::path& file)
 	{
 		static const std::set<std::string> files = {"colorwidgets.cpp", "colormenu.cpp", "controllerlanes.cpp",
-			"drummachinepanel.cpp", "event-colors.rml", "keyeditor.cpp", "mixer.cpp", "project-colors.rml",
-			"tracklist.cpp"};
+			"drummachinepanel.cpp", "event-colors.rml", "inspector.cpp", "keyeditor.cpp", "mixer.cpp",
+			"project-colors.rml", "tracklist.cpp"};
 		if (files.count(file.filename().string()) != 0)
 			return {"background-color"};
 		return {};

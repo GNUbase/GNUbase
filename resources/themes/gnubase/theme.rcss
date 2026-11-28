@@ -950,7 +950,7 @@
 	{
 		color: #000000;
 	}
-	.mixer-meter-scale span
+	.mixer-meter-scale span, .meter-display .meter-scale span
 	{
 		font-size: 8dp;
 	}
@@ -1049,8 +1049,8 @@
 	}
 	.key-expression-step
 	{
-		border-top-width: 1px;
-		border-top-color: #f1f4ff;
+		height: 1px;
+		background-color: #f1f4ff;
 	}
 	.key-expression-editor
 	{
@@ -1060,7 +1060,7 @@
 	}
 	.key-expression-editor .key-expression-step
 	{
-		border-top-color: #e12ad8;
+		background-color: #e12ad8;
 	}
 	.in-place-editor
 	{
@@ -1564,6 +1564,10 @@
 	.meter-display .meter-values span.over
 	{
 		color: #ff5270;
+	}
+	.meter-headroom
+	{
+		background-color: #ff5270;
 	}
 	.info-line.multiple .info-field
 	{
