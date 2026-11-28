@@ -911,8 +911,10 @@ namespace gnubase::engine::settings
 					Json{{"type", "boolean"}}, true},
 				{"render.options",
 					"The Render Tracks and Render Selection dialogs' options (reference manual pp. 1471-1477), which "
-					"Render (with Current Settings) renders with too: track.renderInPlace's mode, processing, tail, "
-					"sampleFormat, sourceTracks, hideSourceTracks, sourceEvents and name.",
+					"Render (with Current Settings) renders with too: track.renderInPlace's mode, processing, tail "
+					"(Tail Mode Seconds) or tailBars (Bars & Beats; neither is Off), sampleFormat, sourceTracks, "
+					"hideSourceTracks, sourceEvents, name, folder (File Path) and mixdown (Mix down to One Audio "
+					"File, for several tracks that don't render dry).",
 					Json{{"type", "object"}, {"additionalProperties", false},
 						{"properties",
 							{{"mode", {{"type", "string"}, {"enum", {"oneEvent", "separateEvents", "blockEvents"}}}},
@@ -924,7 +926,10 @@ namespace gnubase::engine::settings
 								{"sourceTracks", {{"type", "string"}, {"enum", {"keep", "mute", "disable", "remove"}}}},
 								{"hideSourceTracks", {{"type", "boolean"}}},
 								{"sourceEvents", {{"type", "string"}, {"enum", {"keep", "mute"}}}},
-								{"name", {{"type", "string"}, {"minLength", 1}}}}}},
+								{"name", {{"type", "string"}, {"minLength", 1}}},
+								{"tailBars", {{"type", "number"}, {"minimum", 0}, {"maximum", 16}}},
+								{"folder", {{"type", "string"}, {"minLength", 1}}},
+								{"mixdown", {{"type", "boolean"}}}}}},
 					Json::object()},
 				{"transport.cycleFollowsMarkers",
 					"Locating to a marker sets the left and right locators to it (marker.locate, marker.locateNext, "
@@ -1114,7 +1119,8 @@ namespace gnubase::engine::settings
 					"(audio, instrument "
 					"and MIDI tracks), read (automation), timeBase, midiChannel (MIDI tracks: their channel.set "
 					"midiChannel, Any or "
-					"1 to 16), editInPlace (MIDI and instrument tracks: Edit In-Place, which opens and closes "
+					"1 to 16), program (MIDI tracks: Programs, their channel.set program and bank, by their device's "
+					"patches with one), editInPlace (MIDI and instrument tracks: Edit In-Place, which opens and closes "
 					"the track's in-place editor), on the tempo track tempoTrack (Activate Tempo "
 					"Track), currentTempo (Current Tempo) and tempoType (Type of New Tempo Points), for marker tracks "
 					"addPositionMarker (Add Position Marker), addCycleMarker (Add Cycle Marker), activateMarkerTrack "
@@ -1146,7 +1152,7 @@ namespace gnubase::engine::settings
 												"activateMarkerTrack", "markerLocate", "markerCycle", "markerZoom",
 												"groupEditing", "signatureLock", "signatureOptions", "arrangerChain",
 												"arrangerItem", "arrangerRepeat", "arrangerMode", "arrangerEditor",
-												"editInPlace"}}}}}}},
+												"editInPlace", "program"}}}}}}},
 					Json{{"audio", {"mute", "solo", "record", "monitor", "read"}},
 						{"instrument", {"mute", "solo", "record", "monitor", "read"}},
 						{"midi", {"mute", "solo", "record", "monitor", "read"}}, {"group", {"mute", "solo", "read"}},
