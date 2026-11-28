@@ -180,9 +180,11 @@ at the cursor, Mod and the arrows nudge, and so on.
   as the release leaves them, at the clip's limits and the snap included. The release sends one `event.resize`, one
   undo step; the preview stays until the project shows the resize. The preview is asked again when the modifier keys
   change (Disable Snapping) or the project changes during the drag, e.g. by another client. A release after the
-  pressed event went sends nothing. Escape cancels the drag: the events show their size again and the release sends
-  nothing. The project window doesn't draw notes in parts or an info tip during
-  drags yet, so a part's preview is its box.
+  pressed event went sends nothing, and so does one the display didn't see: the next press ends the drag. Either way
+  the preview goes, and no later project asks it again. Escape cancels the drag: the events show their size again,
+  the release sends nothing, and the key commands don't get the Escape. A part's notes show as the answer has them,
+  moved with the start by sizing that moves the contents. Every step copies the whole project, on the command thread
+  and in the display; the project window has no info tip during drags yet.
 - **The arrow keys** (pp. 218, 253): Left and Right (`edit.selectPrevious`, `edit.selectNext`) select the event
   before the first selected one or after the last on its track; at the first or last event, or with no event
   selected, they do nothing. Up and Down always step the track selection (`track.selectPrevious`,
@@ -224,7 +226,10 @@ Not yet: the info line (#89, which `event.get` feeds), and scrolling an event th
   drag of an audio event's end and start showing, at every step, the box, waveform, fades and volume line the release
   leaves: both edges in both sizing modes, snapped and with Disable Snapping pressed and released mid-drag, while
   another client moves the event; an audio event and a MIDI part selected together, and a second drag pressed before the
-  display has the first one's project; a locked event staying as it is; Escape cancelling it. With the engine held,
+  display has the first one's project; a locked event staying as it is; Escape cancelling it without reaching the key
+  commands; an edge on a zero crossing with Snap to Zero Crossing; a MIDI part's note drawn where the release puts it,
+  in both modes; a drag whose release the display didn't see, and one whose pressed event went, ending without their
+  preview. With the engine held,
   a second release before the first one's project reaches the display, and the project that lands a release coming in
   during the next drag with another client's move in it, which asks that drag's preview again.
 - `tests/uiapp_tests.cpp` presses the default keys in the app's project window: select all, duplicate, mute, nudge
