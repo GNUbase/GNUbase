@@ -3,6 +3,7 @@
 // tools drive it: opening it, the part display with its lanes, events and waveforms, every tool, the info line and
 // opening an event in the sample editor. tests/audioparteditor_tests.cpp checks the engine's side.
 #include "engine/time/tempomap.h"
+#include "testutils/commandholds.h"
 #include "ui/audioparteditor.h"
 #include "ui/enginebinding.h"
 #include "ui/keycommands.h"
@@ -965,16 +966,7 @@ TEST_CASE(
 	REQUIRE(std::abs(f.shownX(f.first) - pointOf(f.at(0.5, 0)).x) <= 2.0);
 	// From MCP or Lua, with the button held: the pressed event off the grid, to 0.075 seconds.
 	f.app.call("event.move", {{"events", {f.first}}, {"delta", (g_second * 3) / 40}});
-	REQUIRE(f.app.waitUntil(
-		[&]
-		{
-			const ui::AudioPartEditor* editor = f.audioPartEditor();
-			if (editor == nullptr)
-				return false;
-			const Json known = editor->project().value("audioEvents", Json::array());
-			return std::any_of(known.begin(), known.end(), [&](const Json& each)
-				{ return each.at("id") == f.first && each.at("position") == (g_second * 3) / 40; });
-		}));
+	f.knows(f.first, [](const Json& each) { return each.at("position") == (g_second * 3) / 40; });
 	// The command's move doesn't carry the move along: the quarter second pressed is still under the mouse, the event
 	// at 0.52 seconds, on the grid 0.5, where the release takes it.
 	CHECK(std::abs(f.shownX(f.first) - pointOf(f.at(0.5, 0)).x) <= 2.0);
@@ -995,16 +987,7 @@ TEST_CASE("a move of the audio part editor keeps its pressed point under the mou
 	// A second to the right, from MCP or Lua, with the button held: the events go with the part and the display's range
 	// with them, so that nothing moves on the display.
 	f.app.call("event.move", {{"events", {f.part}}, {"delta", g_second}});
-	REQUIRE(f.app.waitUntil(
-		[&]
-		{
-			const ui::AudioPartEditor* editor = f.audioPartEditor();
-			if (editor == nullptr)
-				return false;
-			const Json known = editor->project().value("audioEvents", Json::array());
-			return std::any_of(known.begin(), known.end(),
-				[&](const Json& each) { return each.at("id") == f.first && each.at("position") == g_second; });
-		}));
+	f.knows(f.first, [](const Json& each) { return each.at("position") == g_second; });
 	// The event at 1.5 seconds now, half a second from its part's start as before, under the mouse and not a second
 	// further.
 	CHECK(std::abs(f.shownX(f.first) - pointOf(f.at(0.5, 0)).x) <= 2.0);
@@ -1184,10 +1167,12 @@ TEST_CASE("a Ctrl drag of the audio part editor keeps its element in order and g
 }
 
 // The press is kept as a time in the pressed event's clip, so that a resize or a split of the event during the drag
-// doesn't take the pressed point away from the mouse either (#1226).
+// doesn't take the pressed point away from the mouse either (#1226), nor does a command that moves the content in the
+// event without moving its start (#1293): the content pressed stays under the mouse.
 TEST_CASE("a move of the audio part editor goes on when a command resizes or splits its event during the drag", "[ui]")
 {
-	const std::string how = GENERATE("normal sizing", "sizing moves contents", "split");
+	const std::string how =
+		GENERATE("normal sizing", "sizing moves contents", "split", "end, sizing moves contents", "offset");
 	CAPTURE(how);
 	Fixture f;
 	f.open();
@@ -1196,11 +1181,22 @@ TEST_CASE("a move of the audio part editor goes on when a command resizes or spl
 	f.moveTo(f.at(0.77, 0));
 	REQUIRE(std::abs(f.shownX(f.first) - pointOf(f.at(0.5, 0)).x) <= 2.0);
 	// From MCP or Lua, with the button held: the pressed event's start an eighth of a second later, or the event split
-	// there, before the pressed point.
+	// there, before the pressed point; or its end an eighth of a second earlier with the contents, or its offset an
+	// eighth of a second further into the clip, which both move the content an eighth of a second earlier in the
+	// event and leave its start.
 	if (how == "split")
 	{
 		f.app.call("event.split", {{"events", {f.first}}, {"positions", {g_second / 8}}});
 		REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-event").size() == 3; }));
+	}
+	else if (how == "end, sizing moves contents" || how == "offset")
+	{
+		if (how == "offset")
+			f.app.call("audioEvent.set", {{"event", f.first}, {"offset", g_second / 8}});
+		else
+			f.app.call("event.resize",
+				{{"events", {f.first}}, {"edge", "end"}, {"delta", -g_second / 8}, {"mode", "moveContents"}});
+		f.knows(f.first, [](const Json& each) { return each.at("offset") == g_second / 8; });
 	}
 	else
 	{
@@ -1210,10 +1206,11 @@ TEST_CASE("a move of the audio part editor goes on when a command resizes or spl
 		f.knows(f.first, [](const Json& each) { return each.at("position") == g_second / 8; });
 	}
 	// Normal sizing leaves the content where it is: the pressed point is an eighth of a second into the event now, and
-	// under the mouse it takes the start to 0.645 seconds, on the grid 0.625. Sizing that moves the contents moves the
-	// pressed point with the start, which goes to 0.5 as before; so does the event before the split, which the press
-	// is past now.
-	const double to = how == "normal sizing" ? 0.625 : 0.5;
+	// under the mouse it takes the start to 0.645 seconds, on the grid 0.625. The end's resize with the contents and
+	// the offset move the pressed point as far into the event, and the start goes there too. Sizing the start that
+	// moves the contents moves the pressed point with the start, which goes to 0.5 as before; so does the event before
+	// the split, which the press is past now.
+	const double to = how == "sizing moves contents" || how == "split" ? 0.5 : 0.625;
 	CHECK(std::abs(f.shownX(f.first) - pointOf(f.at(to, 0)).x) <= 2.0);
 	const Json before = f.event(f.first).at("position");
 	f.release();
@@ -1320,27 +1317,39 @@ TEST_CASE("a move of the audio part editor on a musical track keeps its pressed 
 	CHECK(f.event(f.first).at("position") == 0);
 }
 
+// The offsets of the two clips are each in their own clip's samples: a new clip at another sample rate tells them
+// apart.
 TEST_CASE(
 	"a move of the audio part editor keeps its pressed point under the mouse when its event's clip changes", "[ui]")
 {
+	const int rate = GENERATE(48000, 24000); // the new clip's
+	CAPTURE(rate);
 	Fixture f;
+	Json media = f.app.call("project.get").at("clips").at(0).at("media");
+	if (rate != g_second)
+	{
+		test::Audio slower;
+		slower.sampleRate = rate;
+		slower.samples.assign(static_cast<size_t>(rate) * 2, 0.25F);
+		const std::filesystem::path other = f.dir.path() / "slower.wav";
+		test::writeWav(other, slower);
+		media = f.app.call("media.add", {{"path", other.u8string()}}).at("media").at("id");
+	}
 	f.open();
-	// The first event pressed a quarter second into it.
-	f.press(f.at(0.25, 0));
-	f.moveTo(f.at(0.77, 0));
-	REQUIRE(std::abs(f.shownX(f.first) - pointOf(f.at(0.5, 0)).x) <= 2.0);
-	// From MCP or Lua, with the button held: the event plays another clip of the file from half a second on, where it
-	// is, as when it is flattened into a new file.
-	const auto other = f.app.call("clip.add", {{"media", f.app.call("project.get").at("clips").at(0).at("media")}})
-						   .at("clip")
-						   .at("id");
-	f.app.call("audioEvent.set", {{"event", f.first}, {"clip", other}, {"offset", g_second / 2}});
-	f.knows(f.first, [&](const Json& each) { return each.at("clip") == other; });
-	// The press keeps its place in the event: the event stays at 0.5 seconds, and the release takes it there.
-	CHECK(std::abs(f.shownX(f.first) - pointOf(f.at(0.5, 0)).x) <= 2.0);
+	// The second event, which plays its clip from a second on, pressed a quarter second into it.
+	f.press(f.at(1.25, 0));
+	f.moveTo(f.at(1.77, 0));
+	REQUIRE(std::abs(f.shownX(f.second) - pointOf(f.at(1.5, 0)).x) <= 2.0);
+	// From MCP or Lua, with the button held: the event plays half a second of another clip from half a second on,
+	// where it is, as when it is flattened into a new file.
+	const auto other = f.app.call("clip.add", {{"media", media}}).at("clip").at("id");
+	f.app.call("audioEvent.set", {{"event", f.second}, {"clip", other}, {"offset", rate / 2}, {"length", rate / 2}});
+	f.knows(f.second, [&](const Json& each) { return each.at("clip") == other; });
+	// The press keeps its place in the event: the event stays at 1.5 seconds, and the release takes it there.
+	CHECK(std::abs(f.shownX(f.second) - pointOf(f.at(1.5, 0)).x) <= 2.0);
 	f.release();
-	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") != 0; }));
-	CHECK(f.event(f.first).at("position") == g_second / 2);
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.second).at("position") != g_second; }));
+	CHECK(f.event(f.second).at("position") == (g_second * 3) / 2);
 	f.settle();
 }
 
@@ -1372,7 +1381,8 @@ TEST_CASE("a move of the audio part editor pressed on its event's edge keeps the
 	CAPTURE(edge, ctrl, scale);
 	Fixture f;
 	// The first event on lane 1, with nothing on lane 0 above it: a move read a lane up or down from there shows.
-	f.app.call("event.set", {{"events", {f.first}}, {"lane", 1}});
+	int lane = 1;
+	f.app.call("event.set", {{"events", {f.first}}, {"lane", lane}});
 	const float ratio = f.app.main().context().GetDensityIndependentPixelRatio();
 	f.app.call("settings.set", {{"key", "ui.scale"}, {"value", scale}});
 	f.open();
@@ -1381,27 +1391,52 @@ TEST_CASE("a move of the audio part editor pressed on its event's edge keeps the
 	f.settle();
 	const int modifiers = ctrl ? Rml::Input::KM_CTRL : 0;
 	// The event's first or last pixel row, from its box as RmlUi has it: the DOM tool rounds it.
-	Rml::Element* shown = f.context().GetDocument(0)->QuerySelector(eventSelector(f.first));
-	REQUIRE(shown != nullptr);
-	const float top = shown->GetAbsoluteOffset(Rml::BoxArea::Border).y;
-	const float bottom = top + shown->GetBox().GetSize(Rml::BoxArea::Border).y;
-	const int row = static_cast<int>(edge == "top" ? std::ceil(top) : std::floor(bottom));
+	const auto row = [&]
+	{
+		Rml::Element* shown = f.context().GetDocument(0)->QuerySelector(eventSelector(f.first));
+		REQUIRE(shown != nullptr);
+		const float top = shown->GetAbsoluteOffset(Rml::BoxArea::Border).y;
+		const float bottom = top + shown->GetBox().GetSize(Rml::BoxArea::Border).y;
+		return static_cast<int>(edge == "top" ? std::ceil(top) : std::floor(bottom));
+	};
+	if (edge == "top" && scale != 1.0)
+	{
+		// The lane a row reads as by the editor's rule for the mouse, in float as it has it (AudioPartEditor::at()).
+		Rml::Element* display = f.context().GetDocument(0)->QuerySelector(".ape-display");
+		REQUIRE(display != nullptr);
+		const auto readAs = [&](int y)
+		{
+			const float dp = (static_cast<float>(y) - display->GetAbsoluteOffset(Rml::BoxArea::Padding).y) /
+				f.context().GetDensityIndependentPixelRatio();
+			return static_cast<int>(std::floor(static_cast<double>(dp) / 48.0));
+		};
+		// At 1.2 a lane's top is on a whole pixel only where the display's top and the lane's 57.6 px times its number
+		// add up to one, and five lanes in a row cover every fifth of a pixel. There the rule reads its top row as the
+		// lane above: the event goes onto such a lane.
+		while (readAs(row()) == lane && lane < 5)
+		{
+			f.app.call("event.set", {{"events", {f.first}}, {"lane", ++lane}});
+			f.settle();
+		}
+		REQUIRE(readAs(row()) == lane - 1);
+	}
+	const int pressed = row();
 	const auto onRow = [&](double seconds, int y)
-	{ return ui::Target{"", 0, ui::Point{pointOf(f.at(seconds, 1)).x, y}}; };
+	{ return ui::Target{"", 0, ui::Point{pointOf(f.at(seconds, lane)).x, y}}; };
 	if (scale == 1.0 && edge != "top")
-		REQUIRE(f.laneUnder(onRow(0.25, row), 3) == 2); // the row is the next lane's first
-	f.press(onRow(0.25, row), modifiers);
-	const ui::Target along = onRow(0.77, edge == "bottom, dragged a pixel up" ? row - 1 : row);
+		REQUIRE(f.laneUnder(onRow(0.25, pressed), lane + 2) == lane + 1); // the row is the next lane's first
+	f.press(onRow(0.25, pressed), modifiers);
+	const ui::Target along = onRow(0.77, edge == "bottom, dragged a pixel up" ? pressed - 1 : pressed);
 	f.moveTo(along, modifiers);
-	CHECK(f.onLane(f.first, 1));
+	CHECK(f.onLane(f.first, lane));
 	if (!ctrl)
-		CHECK(std::abs(f.shownX(f.first) - pointOf(f.at(0.5, 1)).x) <= 2.0);
+		CHECK(std::abs(f.shownX(f.first) - pointOf(f.at(0.5, lane)).x) <= 2.0);
 	// The press is a pixel at most into the event's lane: the middle of the lane beyond the edge takes the event there.
-	const int beyond = edge == "top" ? 0 : 2;
+	const int beyond = edge == "top" ? lane - 1 : lane + 1;
 	f.moveTo(f.at(0.77, beyond), modifiers);
 	CHECK(f.onLane(f.first, beyond));
 	f.moveTo(along, modifiers);
-	CHECK(f.onLane(f.first, 1));
+	CHECK(f.onLane(f.first, lane));
 	const size_t before = f.steps();
 	f.release(modifiers);
 	if (ctrl)
@@ -1415,8 +1450,165 @@ TEST_CASE("a move of the audio part editor pressed on its event's edge keeps the
 		REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") != 0; }));
 		CHECK(f.event(f.first).at("position") == g_second / 2);
 	}
+	CHECK(f.event(f.first).at("lane") == lane);
+	f.settle();
+}
+
+// Until the editor shows the engine's answer to a move, the moved events' elements stay where the move took them: a
+// press on one there goes from where it shows, in time and lane (#1293).
+TEST_CASE(
+	"a move of the audio part editor pressed before the editor shows its last move goes from where it shows", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.press(f.at(0.25, 0));
+	f.moveTo(f.at(0.77, 1));
+	REQUIRE(f.onLane(f.first, 1));
+	REQUIRE(std::abs(f.shownX(f.first) - pointOf(f.at(0.5, 1)).x) <= 2.0);
+	// Released, and pressed again a quarter second into the event where it shows, without a step of the shell in
+	// between: the editor can't have shown the release's move yet.
+	const ui::Target again = f.at(0.75, 1);
+	f.context().ProcessMouseButtonUp(0, 0);
+	f.context().ProcessMouseMove(pointOf(again).x, pointOf(again).y, 0);
+	f.context().ProcessMouseButtonDown(0, 0);
+	REQUIRE(f.audioPartEditor() != nullptr);
+	const Json known = f.audioPartEditor()->project().at("audioEvents");
+	REQUIRE(std::any_of(known.begin(), known.end(),
+		[&](const Json& each) { return each.at("id") == f.first && each.at("position") == 0; }));
+	// A quarter second further along the lane: the event goes a quarter second on from where it shows, before and
+	// after the editor shows the engine's answer.
+	f.moveTo(f.at(1.02, 1));
+	CHECK(f.onLane(f.first, 1));
+	CHECK(std::abs(f.shownX(f.first) - pointOf(f.at(0.75, 1)).x) <= 2.0);
+	f.knows(f.first, [](const Json& each) { return each.at("position") == g_second / 2; });
+	CHECK(f.onLane(f.first, 1));
+	CHECK(std::abs(f.shownX(f.first) - pointOf(f.at(0.75, 1)).x) <= 2.0);
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") != g_second / 2; }));
+	CHECK(f.event(f.first).at("position") == (g_second * 3) / 4);
 	CHECK(f.event(f.first).at("lane") == 1);
 	f.settle();
+}
+
+// As above, but the second drag ends while the engine still holds the first move: its preview and its own move go from
+// where the element showed at the press, and a Ctrl drag keeps the element's time (#1293).
+TEST_CASE(
+	"a move of the audio part editor released before the engine answers the last move goes from where it shows", "[ui]")
+{
+	const bool ctrl = GENERATE(false, true);
+	CAPTURE(ctrl);
+	test::CommandHolds holds; // declared before the fixture: its engine's command thread waits in hold()
+	Fixture f;
+	const test::ReleaseHolds releaseHolds{holds};
+	f.app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	engine::Client holder(f.app.engine(), "holder");
+	const ui::EngineBinding& binding = f.app.appUi().binding();
+	f.open();
+	// No read is out that would show the project again while the engine is held.
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return binding.waiting("project.get") == 0 && binding.waiting("editor.get") == 0 &&
+				binding.waiting("editor.set") == 0;
+		}));
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	f.press(f.at(0.25, 0));
+	f.moveTo(f.at(0.77, 1));
+	REQUIRE(f.onLane(f.first, 1));
+	REQUIRE(std::abs(f.shownX(f.first) - pointOf(f.at(0.5, 1)).x) <= 2.0);
+	f.release();
+	// Pressed again a quarter second into the event where it shows, dragged and released, all while the first move
+	// queues behind the hold: a quarter second further along the lane, or with Ctrl back to lane 0.
+	const int modifiers = ctrl ? Rml::Input::KM_CTRL : 0;
+	f.press(f.at(0.75, 1), modifiers);
+	f.moveTo(ctrl ? f.at(0.75, 0) : f.at(1.02, 1), modifiers);
+	const Json known = f.audioPartEditor()->project().at("audioEvents");
+	REQUIRE(std::any_of(known.begin(), known.end(),
+		[&](const Json& each) { return each.at("id") == f.first && each.at("position") == 0; }));
+	const int lane = ctrl ? 0 : 1;
+	const double seconds = ctrl ? 0.5 : 0.75;
+	CHECK(f.onLane(f.first, lane));
+	CHECK(std::abs(f.shownX(f.first) - pointOf(f.at(seconds, lane)).x) <= 2.0);
+	f.release(modifiers);
+	holds.release(1);
+	const auto expected = static_cast<int64_t>(std::llround(seconds * g_second));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.event(f.first).at("position") == expected && f.event(f.first).at("lane") == lane; }));
+	f.settle();
+	CHECK(f.event(f.first).at("position") == expected);
+	CHECK(f.event(f.first).at("lane") == lane);
+}
+
+// The lanes go as the time does: the pressed event to the lane under the mouse, whatever moves it during the drag, and
+// the other selected events by as many lanes, none above lane 0 (#1293).
+TEST_CASE("a move of the audio part editor goes on with its event's new lane and the others by as many lanes", "[ui]")
+{
+	const int lane = GENERATE(0, 2); // the second event's
+	CAPTURE(lane);
+	Fixture f;
+	f.app.call("event.set", {{"events", {f.second}}, {"lane", lane}});
+	f.open();
+	f.click(f.at(0.25, 0));
+	f.selects({f.first});
+	f.click(f.at(1.25, lane), 1, {"shift"});
+	f.selects({f.first, f.second});
+	f.press(f.at(0.25, 0));
+	f.moveTo(f.at(0.77, 1));
+	REQUIRE(f.onLane(f.first, 1));
+	REQUIRE(f.onLane(f.second, lane + 1));
+	// From MCP or Lua, with the button held: the pressed event two lanes down, a lane below the mouse.
+	f.app.call("event.set", {{"events", {f.first}}, {"lane", 2}});
+	f.knows(f.first, [](const Json& each) { return each.at("lane") == 2; });
+	// It shows on the lane under the mouse, and the other event a lane up from its own, or on lane 0 where it is.
+	const int other = std::max(lane - 1, 0);
+	CHECK(f.onLane(f.first, 1));
+	CHECK(f.onLane(f.second, other));
+	CHECK(std::abs(f.shownX(f.first) - pointOf(f.at(0.5, 1)).x) <= 2.0);
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") != 0; }));
+	CHECK(f.event(f.first).at("position") == g_second / 2);
+	CHECK(f.event(f.first).at("lane") == 1);
+	CHECK(f.event(f.second).at("position") == (g_second * 3) / 2);
+	CHECK(f.event(f.second).at("lane") == other);
+	f.settle();
+}
+
+// RmlUi places the lanes and the events in the display's padding box, inside a border a theme may give it (#1293).
+TEST_CASE("the audio part editor reads the mouse inside a border of its display", "[ui]")
+{
+	Fixture f;
+	f.open();
+	Rml::Element* display = f.context().GetDocument(0)->QuerySelector(".ape-display");
+	REQUIRE(display != nullptr);
+	display->SetProperty("border-left-width", "40dp");
+	display->SetProperty("border-top-width", "30dp");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.box(".ape-lane[lane=\"0\"]").at("x").get<double>() >= f.box(".ape-display").at("x").get<double>() + 39.0);
+	// Points from the lanes' boxes, which are as wide as the padding box.
+	const auto on = [&](double seconds, int lane)
+	{
+		const Json row = f.box(".ape-lane[lane=\"" + std::to_string(lane) + "\"]");
+		const double x = row.at("x").get<double>() + (seconds / 2.0 * row.at("width").get<double>());
+		const double y = row.at("y").get<double>() + (row.at("height").get<double>() / 2.0);
+		return ui::Target{"", 0, ui::Point{static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y))}};
+	};
+	// A move along the lane stays on it: read 30 dp lower, it would go onto the next one.
+	f.press(on(0.25, 0));
+	f.moveTo(on(0.77, 0));
+	CHECK(f.onLane(f.first, 0));
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") != 0; }));
+	CHECK(f.event(f.first).at("position") == g_second / 2);
+	CHECK(f.event(f.first).at("lane") == 0);
+	// The split tool cuts where the mouse is, 0.3 seconds into the second event, on the grid 0.25: read 40 dp further
+	// right, it would cut at 0.375.
+	f.tool("split");
+	f.click(on(1.3, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.events().size() == 3; }));
+	CHECK(f.event(f.second).at("length") == g_second / 4);
 }
 
 TEST_CASE("a move of the audio part editor ends without its effect when its event goes during the drag", "[ui]")

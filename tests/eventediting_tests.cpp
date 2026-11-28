@@ -12,6 +12,7 @@
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
 #include "ui/fonts.h"
+#include "ui/keycommands.h"
 #include "ui/rmlui.h"
 #include "ui/shell.h"
 
@@ -21,6 +22,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Input.h>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -616,6 +618,157 @@ TEST_CASE("a drag of an event's edge shows the size the release gives it at ever
 	CHECK(f.audioEvents()[0].at("length") == 105600);                                         // 2 to 4.2 seconds
 	REQUIRE(settled());
 	CHECK(bothEnds(3.7, 4.2));
+}
+
+namespace
+{
+	// The end of the event drawn on the first lane from start seconds, or -1.
+	double drawnEnd(Fixture& f, double start)
+	{
+		for (const auto& shown : f.lanes("events")[0].events)
+			if (std::abs(shown.start - start) < 1e-6)
+				return shown.end();
+		return -1.0;
+	}
+
+	// Whether the display has the project as the engine has it, and no preview or project is on its way.
+	bool resizeSettled(Fixture& f)
+	{
+		return f.binding.waiting("event.previewResize") == 0 && f.binding.waiting("project.get") == 0 &&
+			f.display.project().at("audioEvents") == f.audioEvents();
+	}
+}
+
+// Escape cancels a drag of edges and does nothing else then: the key commands don't get it, as they do otherwise
+// (#799).
+TEST_CASE("Escape during a drag of an event's edge doesn't reach the key commands", "[unit]")
+{
+	Fixture f;
+	ui::KeyCommands keys(f.engine, f.binding);
+	int escaped = 0;
+	keys.add(
+		{"test.escape", "Counts its runs.", [&escaped](ui::Window& /*window*/, Rml::Element* /*zone*/) { ++escaped; }});
+	keys.bind({"Escape", "test.escape"});
+	// As the app hands the keys that nothing in the window used to the key commands.
+	f.ui.shell.onUnusedKey([&keys](ui::Window& window, const ui::KeyPress& pressed) { keys.press(window, pressed); });
+	const std::shared_ptr<void> unhook(nullptr, [&f](void*) { f.ui.shell.onUnusedKey({}); });
+	f.display.select({f.event});
+	f.automation.press(std::nullopt, f.at(248, 35), ui::MouseButton::Left);
+	f.automation.move(std::nullopt, f.at(268, 35));
+	REQUIRE(f.waitUntil([&f] { return std::abs(drawnEnd(f, 2.0) - 2.7) < 1e-6; }));
+	f.automation.key(std::nullopt, "Escape");
+	CHECK(escaped == 0);
+	REQUIRE(f.waitUntil([&f] { return std::abs(drawnEnd(f, 2.0) - 2.5) < 1e-6; }));
+	f.automation.release(std::nullopt, f.at(268, 35), ui::MouseButton::Left);
+	f.automation.key(std::nullopt, "Escape");
+	CHECK(escaped == 1);
+}
+
+// With Snap to Zero Crossing, the preview moves a dragged edge to the zero crossing that the release moves it to
+// (#799).
+TEST_CASE("a drag of an audio event's edge shows it at the zero crossing that the release gives it", "[unit]")
+{
+	// A sine that crosses zero every 100 frames, in an audio event from 6 to 7 seconds playing from frame 30.
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "sine.wav";
+	test::Audio sine;
+	for (int frame = 0; frame < 96000; ++frame)
+		sine.samples.push_back(static_cast<float>(0.5 * std::sin(frame * 3.14159265358979323846 / 100.0)));
+	test::writeWav(file, sine);
+	Fixture f;
+	const uint64_t audio = f.call("project.get").at("tracks")[0].at("id").get<uint64_t>();
+	const Json media = f.call("media.add", {{"path", file.u8string()}}).at("media");
+	const Json clip = f.call("clip.add", {{"media", media.at("id")}}).at("clip");
+	const auto event =
+		f.call("audioEvent.add",
+			 {{"track", audio}, {"clip", clip.at("id")}, {"position", 288000}, {"offset", 30}, {"length", 48000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	f.call("snap.set", {{"zeroCrossing", true}});
+	REQUIRE(f.waitUntil([&f] { return f.display.snap().zeroCrossing && drawnEnd(f, 6.0) > 0.0; }));
+	f.display.select({event});
+	// The end dragged to 7.1 seconds, frame 52830 of the file: the crossing at frame 52800 puts it at 340770 samples.
+	f.automation.press(std::nullopt, f.at(698, 35), ui::MouseButton::Left);
+	f.automation.move(std::nullopt, f.at(708, 35));
+	REQUIRE(f.waitUntil([&f] { return std::abs(drawnEnd(f, 6.0) - (340770.0 / 48000.0)) < 1e-6; }));
+	f.automation.release(std::nullopt, f.at(708, 35), ui::MouseButton::Left);
+	REQUIRE(f.waitUntil(
+		[&f, event]
+		{
+			const Json events = f.audioEvents();
+			return std::any_of(events.begin(), events.end(),
+				[event](const Json& each) { return each.at("id") == event && each.at("length") == 52770; });
+		}));
+}
+
+// A drag of edges ends without its effect when the display doesn't see its release, and when the pressed event goes
+// during the drag: its preview goes, and no later project asks it again (#799).
+TEST_CASE("a drag of an event's edge ends without its effect when its release is lost or its event goes", "[unit]")
+{
+	Fixture f;
+	f.display.select({f.event});
+	const size_t steps = f.call("history.get").at("steps").size();
+	f.automation.press(std::nullopt, f.at(248, 35), ui::MouseButton::Left);
+	f.automation.move(std::nullopt, f.at(268, 35));
+	REQUIRE(f.waitUntil([&f] { return std::abs(drawnEnd(f, 2.0) - 2.7) < 1e-6; }));
+	SECTION("a press whose release the display didn't see")
+	{
+		// The button went up outside the window: the next press, on an empty spot, comes without a release before it.
+		f.click(700, 20);
+		REQUIRE(f.waitUntil([&f] { return resizeSettled(f); }));
+		CHECK(std::abs(drawnEnd(f, 2.0) - 2.5) < 1e-6);
+		CHECK(f.call("history.get").at("steps").size() == steps);
+	}
+	SECTION("the pressed event removed during the drag")
+	{
+		f.call("event.remove", {{"events", {f.event}}});
+		REQUIRE(f.waitUntil([&f] { return f.display.project().at("audioEvents").empty(); }));
+		f.automation.release(std::nullopt, f.at(268, 35), ui::MouseButton::Left);
+		CHECK(f.binding.waiting("event.resize") == 0);
+		// Undone, the event comes back as it was: no preview of the ended drag shows it at the dragged size.
+		f.call("history.undo");
+		REQUIRE(f.waitUntil([&f] { return resizeSettled(f) && !f.audioEvents().empty(); }));
+		CHECK(std::abs(drawnEnd(f, 2.0) - 2.5) < 1e-6);
+	}
+	CHECK(f.audioEvents()[0].at("length") == 24000);
+}
+
+// The project window draws a MIDI part's notes (#1313): while its edge is dragged, as the release leaves them (#799).
+TEST_CASE("a drag of a MIDI part's start shows its notes where the release puts them", "[unit]")
+{
+	// With sizing that moves the contents, the note goes with the start a quarter second later; without, it stays.
+	const bool moves = GENERATE(true, false);
+	CAPTURE(moves);
+	Fixture f;
+	f.call("note.add",
+		{{"part", f.part},
+			{"notes", {{{"position", g_quarter}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}}}}});
+	const auto* contents = dynamic_cast<ui::PartContents*>(f.document.QuerySelector("part-contents"));
+	REQUIRE(contents != nullptr);
+	// The part's first and its note's start, in seconds, as drawn.
+	const auto drawn = [contents](double start, double note)
+	{
+		return contents->lanes().size() == 2 && contents->lanes()[1].parts.size() == 1 &&
+			std::abs(contents->lanes()[1].parts[0].start - start) < 1e-6 &&
+			contents->lanes()[1].parts[0].notes.size() == 1 &&
+			std::abs(contents->lanes()[1].parts[0].notes[0].start - note) < 1e-6;
+	};
+	REQUIRE(f.waitUntil([&drawn] { return drawn(1.0, 1.5); }));
+	f.display.select({f.part});
+	f.display.setSizingMovesContents(moves);
+	f.automation.press(std::nullopt, f.at(102, 60), ui::MouseButton::Left);
+	f.automation.move(std::nullopt, f.at(127, 60));
+	REQUIRE(f.waitUntil([&drawn, moves] { return drawn(1.25, moves ? 1.75 : 1.5); }));
+	CHECK(f.parts()[0].at("position") == 2 * g_quarter); // nothing changed yet
+	f.automation.release(std::nullopt, f.at(127, 60), ui::MouseButton::Left);
+	REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("position") == (5 * g_quarter) / 2; }));
+	REQUIRE(f.waitUntil(
+		[&f, &drawn, moves]
+		{
+			return f.binding.waiting("project.get") == 0 && f.display.project().at("midiParts") == f.parts() &&
+				drawn(1.25, moves ? 1.75 : 1.5);
+		}));
 }
 
 namespace
