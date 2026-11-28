@@ -120,12 +120,14 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   can't have turned into "_" ("AC/DC: live" writes "AC_DC_ live.wav"): each track renders alone from the start of the earliest range
   to the end of the latest, in 32-bit float, and the job sums the files in the tracks' order into the file, in
   `sampleFormat` (integer formats rounded, without dither), as long as the longest, then removes them. The source
-  options apply to every track. It needs `oneEvent`, tracks that play through one output, whose format the file has,
-  and processing that isn't `dry` (p. 280). With `completeSignalPath` the file is the sum of the tracks' renders, and
+  options apply to every track. It needs `oneEvent`, tracks that play through one output, and processing that isn't
+  `dry` (p. 280). The file has the format the tracks' panners put out, which must be the same for all of them: on a
+  mono output a stereo track keeps two channels and a mono track has one, so the command refuses them up front
+  (tested). With `completeSignalPath` the file is the sum of the tracks' renders, and
   the main mix stays as it was with the sources muted (tested). With `channelSettings` one new track can't take the
   fader and pan of several tracks: each track renders at `panner`, after its panner without its fader and mute, and the
   new track gets no settings of its own, centred at 0 dB without sends (tested: the same as the complete signal paths
-  with the faders at 0 dB). While it renders, the tracks' pans are locked too.
+  with the faders at 0 dB, pan automation included). While it renders, the tracks' pans are locked too.
 - `mode` (pp. 1472, 1475): `oneEvent` (the default) combines the input into one file; `separateEvents` writes a file per
   audio event, audio part or MIDI part; `blockEvents` combines adjacent or overlapping events and parts into one file
   per block. All files of a source go onto one destination track, in time order, each at its source range's start. Parts
@@ -173,8 +175,9 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   selection never changes its tracks: Render Selection has no Source Tracks and Hide Source Tracks, and Render (with
   Current Settings) leaves out the saved ones for a selection, and the saved Source Events for anything but selected
   events and parts (tested). A mixdown renders one event, so it renders without the saved Mode, and only several
-  tracks that don't render dry mix down (p. 1473): for one track, or with Dry, the saved Mix down to One Audio File is
-  left out (tested).
+  tracks that don't render dry mix down (pp. 280, 1473): for one track the dialog has no Mix down to One Audio File, and
+  under Dry the checkbox is disabled (tested); both leave the saved one out. In Bars & Beats Tail Size goes up to
+  16 bars, `tailBars`' limit, in Seconds up to 60 (tested).
 - Edit > Freeze/Unfreeze > Selected Tracks... (`track.freezeSelectedSettings`, p. 992), which is also Freeze/Unfreeze
   Selected Tracks in the track list's context menu (pp. 219-220, [track-list.md](track-list.md)), opens Freeze Channel
   Options (`freeze-options.rml`) with Tail Size and Include Inserts for Instrument Tracks for the selected tracks that
@@ -218,7 +221,8 @@ is centred at 0 dB without sends. `tests/tracklist_tests.cpp` renders a selected
 range and, with neither, the selected track through the Edit menu's Render, and checks that the render and freeze
 dialogs' options reach the commands, are saved for the commands with current settings, and leave a selection's tracks
 as they are; Tail Mode in bars, a File Path chosen in the folder dialog and Mix down to One Audio File render one file
-there, and one track renders without the mixdown. `tests/mixdown_ui_tests.cpp` uses the real app's automation API to check the rendering state class,
+there, Dry disables the mixdown, Off renders without the saved tail, one track renders without the mixdown, and the
+dialog closes with the track list that opened it. `tests/mixdown_ui_tests.cpp` uses the real app's automation API to check the rendering state class,
 progress and Cancel for all three background render commands.
 
 A shutdown regression in `tests/renderinplace_tests.cpp` stops command posting during an active multi-track freeze or

@@ -2259,21 +2259,44 @@ TEST_CASE("The render dialog's Tail Mode, File Path and Mix down to One Audio Fi
 	{ tracks.app.keys().run(command, Json::object(), tracks.app.main(), nullptr); };
 	const auto shown = [&tracks](const char* selector)
 	{ return tracks.app.waitUntil([&] { return elements(tracks.app, selector).size() == 1; }); };
+	const auto choose = [&tracks](const char* select, const char* key, int times)
+	{
+		tracks.click(select);
+		for (int i = 0; i < times; ++i)
+			tracks.app.ui().key(std::nullopt, key);
+		tracks.click(select);
+	};
+	const auto tail = [&tracks](const char* text)
+	{
+		tracks.click("#render-tail", {}, 2);
+		tracks.app.ui().key(std::nullopt, "Mod+A");
+		tracks.app.ui().text(std::nullopt, text);
+		tracks.app.ui().key(std::nullopt, "Enter");
+		tracks.app.shell().step(std::chrono::milliseconds(0));
+		return std::stod(elements(tracks.app, "#render-tail").at(0).at("attributes").at("value").get<std::string>());
+	};
+	const auto disabled = [&tracks]
+	{ return elements(tracks.app, "#render-mixdown").at(0).value("attributes", Json::object()).contains("disabled"); };
 	const std::chrono::seconds rendering(60);
 	const gnubase::test::TempDir folder;
 
-	// Off, the default, renders without a tail.
+	// Tail Mode is Off at first; Bars & Beats takes at most 16 bars, track.renderInPlace's limit.
 	tracks.list.select(synths);
 	run("track.renderSettings");
 	REQUIRE(shown("#render-settings-dialog"));
-	tracks.click("#render-tail-mode");
-	tracks.app.ui().key(std::nullopt, "Up");
-	tracks.app.ui().key(std::nullopt, "Up"); // Bars & Beats
-	tracks.click("#render-tail-mode");
-	tracks.click("#render-tail", {}, 2);
-	tracks.app.ui().key(std::nullopt, "Mod+A");
-	tracks.app.ui().text(std::nullopt, "2");
-	tracks.app.ui().key(std::nullopt, "Enter");
+	CHECK(elements(tracks.app, "#render-tail-mode").at(0).at("value") == "off");
+	CHECK(tail("30") == 30.0);
+	choose("#render-tail-mode", "Up", 2); // Bars & Beats
+	CHECK(
+		std::stod(elements(tracks.app, "#render-tail").at(0).at("attributes").at("value").get<std::string>()) == 16.0);
+	CHECK(tail("20") == 16.0);
+	CHECK(tail("2") == 2.0);
+	// Nothing mixes down under Dry (p. 280).
+	CHECK(!disabled());
+	choose("#render-processing", "Up", 1); // Dry
+	CHECK(disabled());
+	choose("#render-processing", "Down", 1); // Channel Settings
+	CHECK(!disabled());
 	tracks.click("#render-folder-choose");
 	REQUIRE(tracks.app.waitUntil([&tracks] { return tracks.app.shell().fileDialogs().size() == 1; }));
 	const auto [dialog, chooser] = *tracks.app.shell().fileDialogs().begin();
@@ -2307,6 +2330,27 @@ TEST_CASE("The render dialog's Tail Mode, File Path and Mix down to One Audio Fi
 	expected.erase("mixdown");
 	CHECK(ran().back() == expected);
 	CHECK(tracks.app.call("settings.get", {{"key", "render.options"}}).at("value") == options);
+
+	// Off renders without the saved tail.
+	tracks.list.select({synths.front()});
+	run("track.renderSettings");
+	REQUIRE(shown("#render-settings-dialog"));
+	CHECK(elements(tracks.app, "#render-tail-mode").at(0).at("value") == "bars");
+	choose("#render-tail-mode", "Down", 2); // Off
+	tracks.click("#render-settings-render");
+	tracks.rows(5, rendering);
+	CHECK(!ran().back().contains("tail"));
+	CHECK(!ran().back().contains("tailBars"));
+	CHECK(!tracks.app.call("settings.get", {{"key", "render.options"}}).at("value").contains("tailBars"));
+
+	// The dialog listens to its button and options: a new track list closes it, and nothing listens to the old one.
+	tracks.list.select({synths.front()});
+	run("track.renderSettings");
+	REQUIRE(shown("#render-settings-dialog"));
+	tracks.app.appUi().showProject();
+	for (int i = 0; i < 3; ++i)
+		tracks.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(elements(tracks.app, "#render-settings-dialog").empty());
 }
 
 TEST_CASE(

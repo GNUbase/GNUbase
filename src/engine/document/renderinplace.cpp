@@ -809,7 +809,8 @@ namespace gnubase::engine
 				"of the earliest range to the end of the latest into one file on one new track, named name and "
 				"(Rendered), or Mixdown (Rendered), below the first track; it needs several tracks that play "
 				"through one output, oneEvent and no dry processing. With channelSettings it renders after the "
-				"panners, without the faders and mutes, and the new track gets no settings: centred at 0 dB.",
+				"panners, without the faders and mutes, and the new track gets no settings: centred at 0 dB. The "
+				"tracks' panners must put out one format, the file's.",
 				{{"type", "object"}, {"additionalProperties", false},
 					{"properties",
 						{{"tracks", ids}, {"events", {{"type", "array"}, {"items", integer}, {"minItems", 1}}},
@@ -860,6 +861,21 @@ namespace gnubase::engine
 					for (const ObjectId id : tracks)
 						require(
 							output(id) == output(tracks.front()), "mixdown needs tracks that play through one output");
+					// After the panners each file has the format its panner puts out, which the files must share to
+					// sum: a stereo track keeps two channels on a mono output, where a mono track has one.
+					const std::vector<RenderChannel>& channels = m_snapshots.latest().channels;
+					const auto format = [&channels](ObjectId id)
+					{
+						const auto channel = std::find_if(channels.begin(), channels.end(),
+							[id](const RenderChannel& candidate) { return candidate.track == id; });
+						if (channel == channels.end())
+							return ChannelFormat::None;
+						const ChannelFormat panned = pannerOutput(channel->panner);
+						return panned == ChannelFormat::None ? channel->format : panned;
+					};
+					for (const ObjectId id : tracks)
+						require(format(id) == format(tracks.front()),
+							"mixdown needs tracks whose panners put out one format");
 				}
 				if (parameters.contains("events"))
 				{

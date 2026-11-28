@@ -55,6 +55,35 @@ namespace gnubase::ui
 			{{"render-mode", "mode"}, {"render-processing", "processing"}, {"render-format", "sampleFormat"},
 				{"render-source", "sourceTracks"}, {"render-source-events", "sourceEvents"}}};
 
+		// What the render settings dialog listens to besides its closing: File Path's button, and the options that
+		// limit others.
+		constexpr std::array<Rml::EventId, 2> g_renderDialogEvents = {Rml::EventId::Click, Rml::EventId::Change};
+
+		// The render settings dialog's options that depend on others (reference manual pp. 280, 1473, 1476): nothing
+		// mixes down while Processing is Dry, and a tail in bars and beats is at most 16 bars, track.renderInPlace's
+		// limit, one in seconds at most 60.
+		void limitRenderOptions(Rml::Element& dialog)
+		{
+			if (const auto* processing =
+					dynamic_cast<Rml::ElementFormControlSelect*>(dialog.GetElementById("render-processing")))
+				if (Rml::Element* mixdown = dialog.GetElementById("render-mixdown"))
+				{
+					if (processing->GetValue() == "dry")
+						mixdown->SetAttribute("disabled", "");
+					else
+						mixdown->RemoveAttribute("disabled");
+				}
+			if (const auto* mode =
+					dynamic_cast<Rml::ElementFormControlSelect*>(dialog.GetElementById("render-tail-mode")))
+				if (Rml::Element* tail = dialog.GetElementById("render-tail"))
+				{
+					const double limit = mode->GetValue() == "bars" ? 16.0 : 60.0;
+					tail->SetAttribute("max", limit);
+					if (tail->GetAttribute<double>("value", 0.0) > limit)
+						tail->SetAttribute("value", limit);
+				}
+		}
+
 		// track.renderInPlace's parameters for what Render renders (target) with options (render.options): a
 		// selection leaves its tracks as they are, only selected events and parts can be muted, and only several tracks
 		// that don't render dry mix down, into one event (reference manual pp. 1473, 1476).
@@ -952,6 +981,8 @@ namespace gnubase::ui
 		}
 		if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_renderDialog.get()))
 		{
+			for (const Rml::EventId id : g_renderDialogEvents)
+				dialog->RemoveEventListener(id, this);
 			dialog->RemoveEventListener(g_dialogCloseEvent, this);
 			closeDialog(*dialog, "cancel");
 		}
@@ -2570,8 +2601,10 @@ namespace gnubase::ui
 		m_renderTarget = std::move(target);
 		m_renderOptions = options;
 		m_renderDialog = dialog->GetObserverPtr();
+		limitRenderOptions(*dialog);
 		dialog->AddEventListener(g_dialogCloseEvent, this);
-		dialog->AddEventListener(Rml::EventId::Click, this);
+		for (const Rml::EventId id : g_renderDialogEvents)
+			dialog->AddEventListener(id, this);
 		dialog->Show(Rml::ModalFlag::Modal);
 	}
 
@@ -2591,11 +2624,17 @@ namespace gnubase::ui
 				});
 			return;
 		}
+		if (event.GetId() == Rml::EventId::Change)
+		{
+			limitRenderOptions(*m_renderDialog.get());
+			return;
+		}
 		if (event.GetType() != g_dialogCloseEvent)
 			return;
 		Rml::Element* dialog = m_renderDialog.get();
 		dialog->RemoveEventListener(g_dialogCloseEvent, this);
-		dialog->RemoveEventListener(Rml::EventId::Click, this);
+		for (const Rml::EventId id : g_renderDialogEvents)
+			dialog->RemoveEventListener(id, this);
 		m_renderDialog.reset();
 		Json parameters = std::exchange(m_renderTarget, Json());
 		Json options = std::exchange(m_renderOptions, Json());
@@ -2627,7 +2666,7 @@ namespace gnubase::ui
 			if (tailMode->GetValue() == "seconds")
 				options["tail"] = size;
 			else if (tailMode->GetValue() == "bars")
-				options["tailBars"] = std::min(size, 16.0); // track.renderInPlace's limit
+				options["tailBars"] = size; // limitRenderOptions keeps it within track.renderInPlace's limit
 		}
 		options.erase("folder");
 		if (const auto* folder = dynamic_cast<Rml::ElementFormControlInput*>(dialog->GetElementById("render-folder"));

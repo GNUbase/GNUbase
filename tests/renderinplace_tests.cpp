@@ -1779,6 +1779,14 @@ TEST_CASE(
 	const Session::Track two = project.addTrack("Two", 1);
 	run(project.client, "channel.set", {{"channel", one.channel}, {"volume", -3.0}, {"mute", true}});
 	run(project.client, "channel.set", {{"channel", two.channel}, {"volume", -6.0}, {"pan", -0.5}});
+	// Two's pan automation plays in the file too.
+	const ObjectId lane =
+		run(project.client, "automationLane.add", {{"track", two.track}, {"target", {{"type", "pan"}}}})
+			.at("lane")
+			.at("id")
+			.get<ObjectId>();
+	run(project.client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 1000}, {"value", -1.0}}, {{"position", 3000}, {"value", 1.0}}}}});
 	const Json effect = run(project.client, "track.add", {{"type", "effect"}});
 	run(project.client, "channel.set",
 		{{"channel", two.channel},
@@ -1808,6 +1816,16 @@ TEST_CASE(
 	const Json complete = run(project.client, "track.renderInPlace",
 		{{"tracks", {one.track, two.track}}, {"processing", "completeSignalPath"}, {"mixdown", true}});
 	CHECK(nullTest(panned, samplesOf(mediaPath(project, complete.at("media").at(0)))) < 1e-6f);
+
+	// On a mono output a stereo track's balance keeps two channels, a mono track has one: they can't be summed.
+	const Session::Track mono = project.addTrack("Mono", 1);
+	const Json group = run(project.client, "track.add", {{"type", "group"}, {"format", "mono"}});
+	for (const ObjectId routed : {one.channel, mono.channel})
+		run(project.client, "channel.set", {{"channel", routed}, {"output", group.at("channel").at("id")}});
+	for (const char* processing : {"channelSettings", "completeSignalPath"})
+		CHECK_THAT(reject(project.client, "track.renderInPlace",
+					   {{"tracks", {one.track, mono.track}}, {"processing", processing}, {"mixdown", true}}),
+			ContainsSubstring("one format"));
 }
 
 TEST_CASE("a frozen instrument track's MIDI send to another instrument track stays out of the graph", "[integration]")
