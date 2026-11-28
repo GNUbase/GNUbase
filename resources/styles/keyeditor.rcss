@@ -487,6 +487,13 @@
 	display: flex;
 }
 
+/* The in-place editor's toolbar shows all its items: the three rows are for the lower zone's editor (#2169). */
+.in-place-editor .key-editor-toolbar
+{
+	max-height: none;
+	overflow: visible;
+}
+
 /* The parts' row as wide as the grid, which the note display's scroll bar (base.rcss) narrows: the parts lie on the
    timeline too. */
 .in-place-editor .editor-parts

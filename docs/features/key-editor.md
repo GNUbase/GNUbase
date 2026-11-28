@@ -75,6 +75,7 @@ the edits of several parts go in one `history.transaction`.
 ```
 .key-editor[tool=objectSelection|draw|line|erase|trim|split|glue|mute]
   .toolbar.key-editor-toolbar         its items wrap onto three rows at most; the rest is hidden, the last first (#2169)
+                                      (the in-place editor's shows them all)
     button.key-tool[key-tool]         the tools; .checked for the current one; the chosen line tool opens
                                       #key-line-menu with its modes (controller-lanes.md)
     button.key-transpose[semitones]   Move Up, Move Down, Move Up More, Move Down More (+1, -1, +12, -12)
