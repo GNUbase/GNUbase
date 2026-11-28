@@ -373,6 +373,8 @@ namespace gnubase::app
 		void addMidiFunctions();
 		// File > Import > Tracks, File > Export > Selected Tracks and the track preset commands (#164).
 		void addTrackFileCommands();
+		// Lock Record's dialog for the stops that the engine refused (docs/features/recording.md).
+		void watchLockRecord();
 		// The OS's file dialog for objects of the project: chosen gets the file unless a project.reset came while it
 		// was open, as the ids it acts on are the old project's then (#1586, #1648).
 		void chooseProjectFile(const ui::FileDialog& dialog, std::function<void(const std::filesystem::path&)> chosen);
@@ -382,6 +384,12 @@ namespace gnubase::app
 		// and drumMap.export.
 		void saveDrumMap(ui::WindowId parent, const std::string& editor = "window");
 		void chooseDrumMapFile(ui::WindowId parent, uint64_t map);
+		// The project window's inspector panel in the element, with a Choose Track Color pane of its own in a window of
+		// its own (#2026).
+		std::shared_ptr<void> createInspector(Rml::Element& element);
+		// The inspector's Load (save false) and Save Input Assignment (reference manual p. 1304): asks for the file in
+		// the inspector's window, then runs noteExpression.loadInputs or noteExpression.saveInputs for the track.
+		void chooseInputAssignment(uint64_t track, bool save);
 		// The Drum Map Setup (resources/ui/drum-maps.rml, #882), showing the drum map of the editor window's active
 		// track, else the lower zone's, if it has one.
 		void openDrumMaps(ui::Window& window);
@@ -539,7 +547,7 @@ namespace gnubase::app
 		engine::Json m_editorViews = engine::Json::object(); // the engine's, by editor
 		std::set<std::string> m_closing;                     // the editors closeEditor closes, until the engine answers
 		std::vector<uint64_t> m_followed;                    // the selection the editors last followed
-		bool m_editorTabShown = false;                       // in the last followSelection
+		bool m_emptyEditorTab = false; // the Editor tab in front with its view closed, in the last followSelection
 		std::vector<ui::Subscription> m_editorSubscriptions;
 		// The key commands dialog (#161) and the user's key commands and macros, ui.keyCommands and ui.macros.
 		void addKeyCommandsDialog();

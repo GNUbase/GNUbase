@@ -981,8 +981,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".mixer-channel", {"border-right-width": f"{widths['hairline']}dp", "border-right-color": c["border"]}),
         (".mixer-channel-name.colored", {"color": "#ffffff", "border-radius": f"{theme['radii']['small']}dp"}),
         (".mixer-channel-name.colored.bright", {"color": "#000000"}),
-        # The channel meters' scale marks, small enough that each fits between its neighbors
-        (".mixer-meter-scale span", {"font-size": "8dp"}),
+        # The meter scales' marks, small enough that each fits between its neighbors
+        (".mixer-meter-scale span, .meter-display .meter-scale span", {"font-size": "8dp"}),
         # The MIDI editors (docs/features/midi-editors.md): parts outside the part editing mode dimmed, the active part
         # and track lit, and the Visibility tab's checks: a check mark, or a rectangle while some parts show
         (".midi-editor .editor-part, .in-place-editor .editor-part",
@@ -1018,11 +1018,12 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".key-editor-velocity", {"color": c["text"]}),
         (".key-editor-step-cursor", {"background-color": c["accent"]}),
         # Per-note expression (docs/features/note-expression.md): its steps as lines over the notes and in the
-        # expression editor, which lies over the note display
-        (".key-expression-step", {"border-top-width": f"{widths['hairline']}px", "border-top-color": c["text"]}),
+        # expression editor, which lies over the note display. A line is the step's background, so that an
+        # expression's Parameter Color, which code sets as its background-color, replaces the theme's (#2120)
+        (".key-expression-step", {"height": f"{widths['hairline']}px", "background-color": c["text"]}),
         (".key-expression-editor", {"background-color": c["surfaceRaised"],
                                     "border-width": f"{widths['hairline']}px", "border-color": c["accent"]}),
-        (".key-expression-editor .key-expression-step", {"border-top-color": c["accent2"]}),
+        (".key-expression-editor .key-expression-step", {"background-color": c["accent2"]}),
         # The in-place editor (docs/features/in-place-editor.md): opaque over its track's events, a line below it
         (".in-place-editor", {"background-color": c["background"], "border-bottom-width": f"{widths['hairline']}px",
                               "border-bottom-color": c["border"]}),
@@ -1198,6 +1199,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".status-line .mismatch, #silent-device", {"color": c["warning"]}),
         ("#lost-device", {"color": c["danger"]}),
         (".meter-display .meter-values span.over", {"color": c["danger"]}),
+        # A meter scale's headroom (reference manual p. 534): a red line
+        (".meter-headroom", {"background-color": c["danger"]}),
         # The info line and the inspector (docs/features/inspector.md): the info line's values in another color with
         # several events selected, bypassed and deactivated inserts dimmed
         (".info-line.multiple .info-field", {"color": c["accent"]}),
