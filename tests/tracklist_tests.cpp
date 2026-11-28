@@ -1558,6 +1558,32 @@ TEST_CASE("the track controls settings dialog offers MIDI Channel for MIDI track
 		[&] { return elements(tracks.app, row(midi) + " select[control=midiChannel]").size() == 1; }));
 }
 
+TEST_CASE("the track controls settings dialog offers Programs for MIDI tracks only", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t midi = tracks.add({{"type", "midi"}});
+	tracks.rows(1);
+
+	// Programs is among the hidden controls of MIDI tracks (reference manual p. 195), not of audio or instrument
+	// tracks.
+	const auto open = [&tracks] { return !elements(tracks.app, "#track-controls-dialog").empty(); };
+	tracks.click("#track-controls-settings");
+	REQUIRE(tracks.app.waitUntil(open));
+	CHECK(elements(tracks.app, "#hidden-controls > [value=program]").empty()); // audio, the first type
+	tracks.click("#controls-types > [value=instrument]");
+	CHECK(elements(tracks.app, "#hidden-controls > [value=program]").empty());
+	tracks.click("#controls-types > [value=midi]");
+	tracks.click("#hidden-controls > [value=program]");
+	tracks.click("#controls-add");
+	CHECK(elements(tracks.app, "#visible-controls > [value=program]").size() == 1);
+	tracks.click("#controls-ok");
+	REQUIRE(tracks.app.waitUntil([&] { return !open(); }));
+
+	CHECK(tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value").at("midi").back() == "program");
+	CHECK(
+		tracks.app.waitUntil([&] { return elements(tracks.app, row(midi) + " select[control=program]").size() == 1; }));
+}
+
 TEST_CASE("the track controls settings dialog keeps the tempo track's controls and chooses them", "[ui]")
 {
 	Tracks tracks;
