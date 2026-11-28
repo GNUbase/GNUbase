@@ -112,14 +112,15 @@ than it, leaves that selection as it is.
 
 ## Not yet
 
-The setup panes of the toolbar and the info line (p. 1575), which only the project window and the key, drum and in-place editors have so far
-([docking.md](docking.md)); Solo Editor, Audition and Audition Loop, auto-scroll and Link Project and Lower Zone Editor
-Cursors; the Combine Selection, Range Selection, Draw (volume curves), Zoom, Comp and Time Warp tools; the selection
-rectangle and resizing events with the mouse; Show Part Borders, Activate Next Part and Previous Part and the search
-field of the Activate Part for Editing menu; nudging, a Snap switch of its own, the snap and grid types and Snap to Zero
-Crossing; quantizing, event colors and the independent track loop; the ruler and its time format, Show/Hide Info and the
-toolbar's context menu; horizontal zoom and scrolling; the toolbox on a right click; shared copies of audio parts
-(audio parts have none yet). The waveforms follow a change of the window's size, not yet one of the lower zone's.
+The setup panes of the toolbar and the info line (p. 1575), which only the project window and the key, drum and in-place
+editors have so far ([docking.md](docking.md)); Solo Editor, Audition and Audition Loop, auto-scroll and Link Project
+and Lower Zone Editor Cursors; the Combine Selection, Range Selection, Draw (volume curves), Zoom, Comp and Time Warp
+tools; the selection rectangle and resizing events with the mouse; Show Part Borders, Activate Next Part and Previous
+Part and the search field of the Activate Part for Editing menu; nudging, a Snap switch of its own, the snap and grid
+types and Snap to Zero Crossing; quantizing, event colors and the independent track loop; the ruler and its time format,
+Show/Hide Info and the toolbar's context menu; horizontal zoom and scrolling; the toolbox on a right click; shared
+copies of audio parts (audio parts have none yet). The waveforms follow a change of the window's size, not yet one of
+the lower zone's.
 
 ## Checks
 

@@ -88,8 +88,6 @@ namespace gnubase::ui
 			return length == "drumMap" ? "Drum-Map Link" : nullptr;
 		}
 
-		// The drum editor's tools (p. 1224): no trim, split or glue; the draw tool is the drumstick. The mute tool
-		// mutes on the Articulations lane, as the key editor's (#1684).
 		// A setup pane of the sections of the set (docs/features/docking.md), as the project window's toolbar has.
 		std::string setupPane(const std::string& id, const std::string& set)
 		{
@@ -99,6 +97,8 @@ namespace gnubase::ui
 				R"("/></menu>)";
 		}
 
+		// The drum editor's tools (p. 1224): no trim, split or glue; the draw tool is the drumstick. The mute tool
+		// mutes on the Articulations lane, as the key editor's (#1684).
 		bool drumTool(KeyTool tool)
 		{
 			return tool != KeyTool::Trim && tool != KeyTool::Split && tool != KeyTool::Glue;

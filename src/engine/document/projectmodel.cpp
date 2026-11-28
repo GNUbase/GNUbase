@@ -4693,17 +4693,16 @@ namespace gnubase::engine
 				"played into the track (midi.inject, its MIDI input): a trigger key or program doesn't play but sends "
 				"the slot's output events, and the notes after it get the slot's channel, transpose and velocity. "
 				"nameList, for a MIDI or instrument track, is its name list (reference manual p. 1239), which names "
-				"its "
-				"pitches in the editors while it has no drum map: gm for GM Default, General MIDI's percussion sounds, "
-				"pads for the names of the pads of the drum machine it plays (drum.create), none for No Names. lock, "
-				"for the signature track, is its Lock (reference manual p. 163): "
+				"its pitches in the editors while it has no drum map: gm for GM Default, General MIDI's percussion "
+				"sounds, pads for the names of the pads of the drum machine it plays (drum.create), none for No "
+				"Names. lock, for the signature track, is its Lock (reference manual p. 163): "
 				"while it is on, signature.add, signature.set and signature.remove are refused.",
 				objectSchema(
 					{{"track", idSchema}, {"name", stringSchema}, {"color", color}, {"timeBase", timeBases},
 						{"timeFormat", timeFormats}, {"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema},
 						{"enabled", booleanSchema}, {"groupChannel", booleanSchema}, {"groupEditing", booleanSchema},
 						{"picture", stringSchema}, {"drumMap", idSchema}, {"articulationMap", idSchema},
-						{"nameList", {{"type", "string"}, {"enum", {"none", "gm", "pads"}}}}, {"lock", booleanSchema}},
+						{"nameList", enumSchema({"none", "gm", "pads"})}, {"lock", booleanSchema}},
 					{"track"}),
 				resultSchema({"track"}), false},
 			setTrack);

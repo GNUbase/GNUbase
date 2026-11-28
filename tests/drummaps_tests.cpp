@@ -379,6 +379,32 @@ TEST_CASE("a GNUbase entry with a note pitch beyond 0-127 or a channel beyond 0-
 	CHECK(f.notes()[0].at("channel") == 0);
 }
 
+TEST_CASE("a track saved with gmNames before name lists loads with GM Default, and an unknown name list doesn't",
+	"[integration]")
+{
+	const auto [entry, loaded] = GENERATE(std::make_pair(Json{{"gmNames", true}}, std::string("gm")),
+		std::make_pair(Json{{"nameList", "device"}}, std::string("none")));
+	INFO(entry.dump());
+	Fixture f;
+	f.call("track.set", {{"track", f.track}, {"nameList", "gm"}});
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "names.dawproject").u8string();
+	f.call("project.save", {{"path", file}});
+	std::map<std::string, std::string> entries = test::readZip(file);
+	Json extension = Json::parse(entries.at("gnubase.json"));
+	for (Json& track : extension.at("project").at("tracks"))
+	{
+		track.erase("nameList");
+		track.update(entry);
+	}
+	entries["gnubase.json"] = extension.dump();
+	test::writeZip(file, entries);
+	// An unknown name list damages the GNUbase entry, so the project loads from project.xml, which has none.
+	f.call("project.load", {{"path", file}});
+	f.track = f.call("project.get").at("tracks").at(0).at("id").get<uint64_t>();
+	CHECK(f.trackJson().at("nameList") == loaded);
+}
+
 TEST_CASE("O-Note Conversion gives notes their sounds' O-notes as pitches", "[unit]")
 {
 	Fixture f;

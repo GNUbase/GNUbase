@@ -50,10 +50,10 @@ until release; `tests/sampleeditor_ui_tests.cpp` does so for the snap point and 
 `tests/hitpoints_ui_tests.cpp` for Edit Hitpoints' modifiers, also while the mouse rests,
 `tests/audioparteditor_ui_tests.cpp` for the audio part editor's tools, `tests/drumeditor_ui_tests.cpp` for the
 drumstick, `tests/controllerlanes_ui_tests.cpp` for pitchbend events and the tools on the lanes
-(`tests/pointers_ui_tests.cpp` in the drum and in-place editors, also with the project window's draw tool chosen), `tests/listeditor_ui_tests.cpp` and
-`tests/patterneditor_ui_tests.cpp` for those editors' tools and the pattern editor's Alt. `tests/svg_tests.cpp` checks
-that every `cursor` name in the style sheets and documents is one of the OS's pointers or one of GNUbase's with a
-picture and a hotspot.
+(`tests/pointers_ui_tests.cpp` in the drum and in-place editors, also with the project window's draw tool chosen),
+`tests/listeditor_ui_tests.cpp` and `tests/patterneditor_ui_tests.cpp` for those editors' tools and the pattern editor's
+Alt. `tests/svg_tests.cpp` checks that every `cursor` name in the style sheets and documents is one of the OS's pointers
+or one of GNUbase's with a picture and a hotspot.
 
 **Not yet** (left in #1857): drag and drop's not-allowed and copy pointers; the pointing hand where the reference shows
 one and GNUbase doesn't have the gesture yet: the ruler's locator range (p. 315) and the segments of the sample editor's

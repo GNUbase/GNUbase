@@ -157,18 +157,19 @@ every Reset All, also of a set that had its defaults, so the app can fit the win
   that adds containers asks for this, rather than the docking system looking for new ones: RmlUi reports no changes to
   the document, and searching every document in each frame would cost time on a large mixer.
 
-The transport bar and the transport panel (a docking window `transportPanel` of its own) have the sections of the
-set `transport`, with a setup pane as their context menu ([transport-bar.md](transport-bar.md)). The project window's toolbar has the
-sections of the set `toolbar` (`.toolbar-section`: Tool Buttons, Auto-Scroll, Zoom Presets, Snap, Grid Type, Quantize,
-Color Menu, Track Visibility Configurations, State Buttons, Project Root Key and Window Zone Controls, pp. 57–65) with the setup pane
-`#toolbar-setup` as its context menu (p. 57), and the info line has its fields as the sections of the set `infoLine`,
-with `#info-line-setup` ([inspector.md](inspector.md)), whose buttons name the fields as the info line does: Description
-and Position for its name and start with markers selected (p. 430), Name and Start otherwise. The mixer's channels
-are such containers ([mixer-window.md](mixer-window.md)), and so are the MIDI editors' toolbars and info lines
-([key-editor.md](key-editor.md)): code that builds such containers without the `Docking` at hand, as the key editor
-does each time it builds its toolbar, sends the event `sectionsadded` (`ui::sectionsAdded`) from the container and from
-each of its setup panes, and the docking window's document hears it and arranges them; `tests/data/ui/sections.rml` is a test window with sections,
-and `tests/data/ui/sections-later.rml` one whose channels only come after `attach`.
+The transport bar and the transport panel (a docking window `transportPanel` of its own) have the sections of the set
+`transport`, with a setup pane as their context menu ([transport-bar.md](transport-bar.md)). The project window's
+toolbar has the sections of the set `toolbar` (`.toolbar-section`: Tool Buttons, Auto-Scroll, Zoom Presets, Snap, Grid
+Type, Quantize, Color Menu, Track Visibility Configurations, State Buttons, Project Root Key and Window Zone Controls,
+pp. 57–65) with the setup pane `#toolbar-setup` as its context menu (p. 57), and the info line has its fields as the
+sections of the set `infoLine`, with `#info-line-setup` ([inspector.md](inspector.md)), whose buttons name the fields as
+the info line does: Description and Position for its name and start with markers selected (p. 430), Name and Start
+otherwise. The mixer's channels are such containers ([mixer-window.md](mixer-window.md)), and so are the MIDI editors'
+toolbars and info lines ([key-editor.md](key-editor.md)): code that builds such containers without the `Docking` at
+hand, as the key editor does each time it builds its toolbar, sends the event `sectionsadded` (`ui::sectionsAdded`) from
+the container and from each of its setup panes, and the docking window's document hears it and arranges them;
+`tests/data/ui/sections.rml` is a test window with sections, and `tests/data/ui/sections-later.rml` one whose channels
+only come after `attach`.
 
 ## Splitters
 
@@ -257,8 +258,8 @@ Double-click opens Editor in a Window the last two open the editor window instea
 
 ## Not yet
 
-Removing and renaming setup pane presets; the setup panes of the editors' toolbars and info lines (p. 1575: the key,
-drum, list, audio part and in-place editors), which have no sections yet; the toolbar's Left and Right Divider (p. 65),
+Removing and renaming setup pane presets; the setup panes of the list and audio part editors' toolbars and info lines
+(p. 1575), which have no sections yet; the toolbar's Left and Right Divider (p. 65),
 sections with `divider` as the transport bar has. Sections in a panel that shows in a window of its own keep the
 document's order; the Channel zone's contents (p. 73) with the channel strip (#107), shown as its zone's one tab until
 then; a theme look for tabs at the bottom, whose active tab has its marker on the side away from the panels; dragging a

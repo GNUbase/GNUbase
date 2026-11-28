@@ -343,9 +343,6 @@ namespace gnubase::engine
 			return view;
 		}
 
-		// Show Drum Sounds in Use by Instrument (#1493, p. 1234): the pitches of the track's drum sounds whose pads its
-		// instrument plays, the built-in drum machine of a drum track or of the instrument track a MIDI track plays to,
-		// through the track's drum map's O-notes; null for an instrument that can't tell.
 		// The channel of the built-in drum machine the track plays: a drum track's own, or the instrument track's that
 		// a MIDI track plays to; null for none.
 		const Channel* playedDrums(const Project& project, ObjectId track)
@@ -360,6 +357,9 @@ namespace gnubase::engine
 			return drums;
 		}
 
+		// Show Drum Sounds in Use by Instrument (#1493, p. 1234): the pitches of the track's drum sounds whose pads its
+		// instrument plays, the built-in drum machine of a drum track or of the instrument track a MIDI track plays to,
+		// through the track's drum map's O-notes; null for an instrument that can't tell.
 		Json soundsInUse(const Project& project, ObjectId track)
 		{
 			const Channel* drums = playedDrums(project, track);
@@ -856,9 +856,10 @@ namespace gnubase::engine
 			"(through its drum map's O-notes) whose pads its instrument plays, the built-in drum machine of a drum "
 			"track (drum.create) or of the instrument track a MIDI track plays to, null for an instrument that can't "
 			"tell; with inUse the selection leaves out the notes of the sounds it hides. soundNames: the names of the "
-			"active track's drum sounds by pitch (p. 1239), its drum map's, else with its GM Default name list "
-			"(track.set nameList) General MIDI's or the names of the pads that play something on the drum machine "
-			"it plays, else null; the editors show them. soloInstrument (Solo Instrument, "
+			"active track's drum sounds by pitch (p. 1239), its drum map's, else by its name list (track.set "
+			"nameList), General MIDI's with gm, with pads the names of the pads that play something on the drum "
+			"machine it plays and empty strings for the other pitches, else null; the editors show them. "
+			"soloInstrument (Solo Instrument, "
 			"p. 1223) plays, of the tracks with a drum map "
 			"that its selected notes are on, only the notes of the selected notes' sounds, while it is open with "
 			"content drum, also of the sounds played in through the I-notes (midi.inject without drumSounds), while "

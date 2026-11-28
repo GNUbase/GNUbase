@@ -109,12 +109,12 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
     .key-input[setting=pitchVisibility], #drum-pitch-options (menu #drum-pitch-menu with
                                     menuitem[visible-sounds=withEvents] and menuitem[setting=reverseSounds]),
                                     .key-input[setting=soloInstrument], #drum-names (menu #drum-names-menu with
-                                    menuitem[gm-names=false|true]), .key-input[setting=showNoteLength],
+                                    menuitem[name-list=none|gm|pads]), .key-input[setting=showNoteLength],
                                     #drum-grid-type (menu #drum-grid-menu with menuitem[grid-type])
   .key-editor-body
     .key-editor-keys                the drum sound list: a .key-editor-key.drum-sound[pitch] per sound in the map's
                                     order (.selected for selected notes) with .drum-sound-pitch, without a map and
-                                    with GM Default span.drum-sound-name; with a map also
+                                    with GM Default or Pad Names span.drum-sound-name; with a map also
                                     button.drum-sound-mute (.checked while muted), textdisplay.drum-sound-name and
                                     textdisplay.drum-sound-field[sound-field=snap|iNote|oNote|channel|output]
     .key-editor-grid                a .key-editor-row per sound; the notes .key-note.drum-note, diamonds at their
@@ -135,10 +135,10 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
   sounds the list hides aren't shown, neither in the note display nor in the controller lanes, leave the selection,
   and the editor's edits leave them out. The first scroll goes to the middle of the rows of the notes the list shows.
 - **Names** (p. 1239): the Names menu chooses the active track's name list, No Names, GM Default or Pad Names
-  (`track.set nameList`). Without a map the name list names the list's sounds; the key editor's keys show the active track's drum sound
-  names (the view's `soundNames`) as their text and title, and the keyboard is wider then (`.key-editor.named-keys`,
-  with the parts' row and the controller lanes' header as wide, so that they line up with the notes). In the drum
-  editor the parts' row and the controller lanes' header are as wide as the drum sound list.
+  (`track.set nameList`). Without a map the name list names the list's sounds; the key editor's keys show the active
+  track's drum sound names (the view's `soundNames`) as their text and title, and the keyboard is wider then
+  (`.key-editor.named-keys`, with the parts' row and the controller lanes' header as wide, so that they line up with the
+  notes). In the drum editor the parts' row and the controller lanes' header are as wide as the drum sound list.
 - **Solo Instrument** (p. 1223) switches the view's `soloInstrument`: the sounds of the selected notes, which the list
   marks, play alone. It requires a drum map: without one the button is disabled and unlit.
 - **Drumstick** (pp. 1240-1242). A click inserts a note at the snapped position, as long as Insert Length says; a drag
@@ -236,9 +236,9 @@ reference's own drum map files.
   and Save... and Load... through the file dialogs; the MIDI menu's Drum Map Setup and O-Note Conversion; Show Drum
   Sounds with Events listing and gridding only the notes' sounds, the notes on their rows and the drumstick inserting on
   one, Solo Instrument's button, disabled and unlit without a map, and the Names menu's GM Default naming the list's
-  sounds without a map and the key editor's keys, and its Pad Names naming none without a drum machine; Show Drum Sounds in Use by Instrument disabled without a drum machine
-  and listing a drum track's kit, the editor opening scrolled to the rows of the notes the list shows, not to a note of
-  a sound it hides, hiding the notes of the other sounds from the note display and the velocity lane and
-  the transposition palette leaving them as they were; Adapt to Zoom snapping the drumstick to the note value that the
-  grid's width chooses, its notes as long as the quantize grid's value; named keys, and the drum editor's sound list,
-  lining up the notes with their velocity bars and parts.
+  sounds without a map and the key editor's keys, and its Pad Names naming none without a drum machine; Show Drum Sounds
+  in Use by Instrument disabled without a drum machine and listing a drum track's kit, the editor opening scrolled to
+  the rows of the notes the list shows, not to a note of a sound it hides, hiding the notes of the other sounds from the
+  note display and the velocity lane and the transposition palette leaving them as they were; Adapt to Zoom snapping the
+  drumstick to the note value that the grid's width chooses, its notes as long as the quantize grid's value; named keys,
+  and the drum editor's sound list, lining up the notes with their velocity bars and parts.
