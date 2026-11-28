@@ -750,18 +750,30 @@ TEST_CASE("a MIDI click's note ends where it plays once the MIDI click goes else
 		{{"audio", {{"enabled", false}}}, {"midi", {{"enabled", true}, {"destination", instruments[0]}}}});
 	run(client, "transport.play");
 	run(client, "audio.render", {{"frames", 384}});
-	const bool rerouted = GENERATE(true, false);
-	INFO((rerouted ? "rerouted" : "turned off"));
-	run(client, "metronome.set",
-		{{"midi", rerouted ? Json{{"destination", instruments[1]}} : Json{{"enabled", false}}}});
+	const std::string change = GENERATE(as<std::string>{}, "rerouted", "turned off", "rerouted and back");
+	INFO(change);
+	if (change == "turned off")
+		run(client, "metronome.set", {{"midi", {{"enabled", false}}}});
+	else
+		run(client, "metronome.set", {{"midi", {{"destination", instruments[1]}}}});
+	if (change == "rerouted and back") // before the audio thread starts the graph in between
+		run(client, "metronome.set", {{"midi", {{"destination", instruments[0]}}}});
 	run(client, "audio.render", {{"frames", 4000 - 384 + 1}});
 
 	// The probes: how many notes are on, on both instruments together (channel 0).
 	const std::vector<float> count = capture(client, 0, 4001);
 	CHECK(count[383] == 1.0f);
-	CHECK(count[384] == 0.0f); // from the new graph's first block on
+	if (change == "rerouted and back")
+	{
+		CHECK(count[799] == 1.0f); // it ends after its 50 ms, as without the reroute
+		CHECK(count[800] == 0.0f);
+	}
+	else
+	{
+		CHECK(count[384] == 0.0f); // from the new graph's first block on
+	}
 	CHECK(count[3999] == 0.0f);
-	CHECK(count[4000] == (rerouted ? 1.0f : 0.0f));
+	CHECK(count[4000] == (change == "turned off" ? 0.0f : 1.0f));
 }
 
 TEST_CASE("the audio click plays through the chosen output busses", "[integration]")

@@ -110,7 +110,8 @@ namespace gnubase::engine::metronome
 
 		// Audio thread: whether the MIDI click's note is on, by channel * 128 + pitch. forget lets it go without a
 		// note-off, for an instrument it no longer plays on that ends it (InstrumentChannel::releaseNotesOf).
-		bool holds(uint16_t index) const noexcept { return m_noteOn && index == (m_noteChannel * 128) + m_noteKey; }
+		bool holds(uint16_t index) const noexcept { return m_noteOn && index == noteIndex(); }
+		uint16_t noteIndex() const noexcept { return static_cast<uint16_t>((m_noteChannel * 128) + m_noteKey); }
 		void forget() noexcept { m_noteOn = false; }
 
 	private:

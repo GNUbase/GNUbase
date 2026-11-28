@@ -1514,11 +1514,12 @@ TEST_CASE("recording from stop with a count-in starts without a dropout", "[inte
 	CHECK(run(song.client, "audio.get").at("playbackDropouts") == 0);
 }
 
-TEST_CASE("a locate while counting in or just after plays on without a dropout", "[integration][realtime]")
+TEST_CASE(
+	"a count-in that starts again, or a locate just after it, plays on without a dropout", "[integration][realtime]")
 {
-	// A locate starts the count-in again from where playback now starts, which the cue thread cues. And one that
-	// comes after the count-in ended on the audio thread, before the command thread saw it, doesn't cue the playing
-	// streams as if the transport stood (#747).
+	// A locate, or transport settings that move the start, start the count-in again from where playback now starts,
+	// which the cue thread cues. And a locate that comes after the count-in ended on the audio thread, before the
+	// command thread saw it, doesn't cue the playing streams as if the transport stood (#747).
 	const gnubase::test::TempDir dir;
 	Song song(256);
 	const TestTrack track = song.addTrack(2);
@@ -1556,6 +1557,13 @@ TEST_CASE("a locate while counting in or just after plays on without a dropout",
 			});
 		run(song.client, "transport.locate", {{"position", 60000}});
 		engine.setLocateCuedHook({});
+	}
+	SECTION("new transport settings during the count-in")
+	{
+		run(song.client, "transport.locate", {{"position", 48000}});
+		playUntil(song, played(song) + 960);
+		run(song.client, "transport.record");
+		run(song.client, "transport.set", {{"preRollAmount", 12000}}); // the start moves from 24000 to 36000
 	}
 	playUntil(song, played(song) + 6000 + 4800);
 	const Json transport = run(song.client, "transport.get");
