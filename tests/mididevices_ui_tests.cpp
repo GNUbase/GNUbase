@@ -611,6 +611,24 @@ TEST_CASE("the track list's program selector chooses a MIDI track's program or i
 	CHECK(app.waitUntil([&] { return channel(app).at("program").is_null(); }));
 }
 
+TEST_CASE("the track list's program selector lists the patches of a device installed before the project opens", "[ui]")
+{
+	// midi.devices is a user setting that stays from one session to the next, so the devices are usually there before
+	// the track list is: it reads them with settings.get (reference manual p. 1113).
+	test::UiApp app{{1200, 600}};
+	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", {{"midi", {"mute", "solo", "program"}}}}});
+	app.call("midiDevice.install", {{"name", "Sound Module"}, {"template", "gm"}});
+	app.call("track.add", {{"type", "midi"}});
+	app.call("channel.set", {{"channel", channel(app).at("id")}, {"device", "Sound Module"}, {"program", 0}});
+	app.shell().step(std::chrono::milliseconds(0)); // the commands' events, which no project window gets
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	REQUIRE(app.waitUntil([&] { return display.project().at("tracks").size() == 1; }));
+	const std::string list = ".track-list select[control=program]";
+	REQUIRE(app.waitUntil([&] { return elements(app, list).size() == 1; }));
+	CHECK(app.waitUntil([&] { return selected(app, list) == "Piano / Acoustic Grand Piano"; }));
+}
+
 TEST_CASE("the MIDI device manager's Bank Assignment gives a MIDI channel one bank in the program selector", "[ui]")
 {
 	// Reference manual p. 1109: a device with several banks shows the bank assigned to the track's MIDI channel.
