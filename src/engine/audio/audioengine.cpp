@@ -1617,6 +1617,7 @@ namespace gnubase::engine
 		for (graph::EventBuffer& buffer : m_portInputs.events)
 			buffer.clear();
 		m_midi.take(block, format.sampleRate, m_midiInput, m_padOutput, program.chordPadKeys, m_portInputs);
+		m_midi.notesPlayed(m_midiInput, m_padOutput); // for the key editors' step and MIDI input (#2154)
 		const size_t bytes = block.frames * sizeof(float);
 		for (const BusLink& link : program.inputs)
 		{
