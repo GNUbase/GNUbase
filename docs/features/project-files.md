@@ -77,8 +77,11 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   next untitled project, the first series that no file in the folder has yet, in any case (#635). So one untitled
   project, or one opened from an auto save, never overwrites another one's auto saves, which may be the ones the user
   wants to recover, also after a restart. The series stays while the project is untitled and keeps its name; a new or
-  opened project, or a new name, starts another. Old series stay until the user deletes
-  them, and two GNUbase processes that share a settings folder can pick the same free series. Without a settings
+  opened project, or a new name, starts another. A series goes once its project is saved as a file, which auto saves
+  next to it then, and at an untitled project's first auto save every `.bak` there older than a week goes (#2142;
+  the manual only rotates the files of a series): a series the user may still want to recover stays for a week after
+  its last auto save, and the folder doesn't fill up with the projects that were never saved. Two GNUbase processes
+  that share a settings folder can pick the same free series. Without a settings
   folder an untitled project isn't auto saved. Auto saves don't copy media and don't save the project: it stays
   modified, and its file stays as it is.
   The engine's clock (`engine/clock.h`) ticks every 30 seconds on a thread of its own, and each tick
@@ -221,7 +224,8 @@ question opens once, in the window where it was asked.
 as for `übung-01` next to `Übung`, and of a file saved under a name with a dot), revert, auto save rotation, opening
 auto saves (also of untitled projects and of projects whose file is gone, and under paths in other case or with `.`),
 the project file they were made of, and where their media and next auto saves go, each untitled project's series of
-auto saves, also after a restart and next to a series in other case, the engine's own auto saves once the interval
+auto saves, also after a restart and next to a series in other case, which goes once its project is saved as a file,
+the untitled auto saves older than a week deleted and the younger ones kept, the engine's own auto saves once the interval
 passed and failing ones with their events and log entries, also when the reason or only the file changes
 (`Engine::advanceClock` moves the clock forward and returns once its tick ran, so no test waits), recent projects across
 restarts and their names, the media folder a load extracts into, versions and auto saves of a file named `...` (where it

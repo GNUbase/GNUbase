@@ -120,26 +120,55 @@ namespace gnubase::engine
 			return oldest;
 		}
 
+		// How long the settings folder's Auto Saves keeps the auto saves of untitled projects that weren't saved as a
+		// file: until a week after they were written (#2142).
+		constexpr std::chrono::hours g_untitledAutoSaveAge{24 * 7};
+
+		// The .bak files in folder whose name starts with prefix, in any case: each with the rest of its name, in lower
+		// case.
+		std::vector<std::pair<fs::path, std::string>> autoSavesOf(const fs::path& folder, const std::string& prefix)
+		{
+			const std::string key = foldedName(fs::u8path(prefix));
+			std::vector<std::pair<fs::path, std::string>> files;
+			std::error_code error;
+			for (const fs::directory_entry& entry : fs::directory_iterator(folder, error))
+				if (const std::string stem = foldedName(entry.path().stem());
+					foldedName(entry.path().extension()) == ".bak" && stem.compare(0, key.size(), key) == 0)
+					files.emplace_back(entry.path(), stem.substr(key.size()));
+			return files;
+		}
+
+		// Deletes the auto saves of the series name ("Untitled1-01.bak" and on) in folder.
+		void removeSeries(const fs::path& folder, const std::string& name)
+		{
+			static const std::regex number(R"(-\d{1,9})");
+			for (const auto& [file, rest] : autoSavesOf(folder, name))
+				if (std::regex_match(rest, number))
+				{
+					std::error_code error;
+					fs::remove(file, error);
+				}
+		}
+
 		// The first series of auto saves of untitled projects named name that folder doesn't have yet: name1, then
 		// name2 and so on, as the reference numbers unsaved projects (UntitledX-xx, manual pp. 134, 1608), whatever
 		// case the files are written in, so that one untitled project doesn't overwrite another one's auto saves
-		// (#635).
+		// (#635). Auto saves there older than g_untitledAutoSaveAge go first, whatever their name (#2142).
 		std::string freeSeries(const fs::path& folder, const std::string& name)
 		{
-			static const std::regex series(R"((\d{1,9})-\d{1,9})");
-			const std::string key = foldedName(fs::u8path(name));
-			std::set<int> taken;
-			std::error_code error;
-			for (const fs::directory_entry& entry : fs::directory_iterator(folder, error))
+			const fs::file_time_type now = fs::file_time_type::clock::now();
+			for (const auto& [file, rest] : autoSavesOf(folder, ""))
 			{
-				const std::string stem = foldedName(entry.path().stem());
-				std::smatch match;
-				if (foldedName(entry.path().extension()) == ".bak" && stem.size() > key.size() &&
-					stem.compare(0, key.size(), key) == 0 &&
-					std::regex_match(
-						stem.cbegin() + static_cast<std::ptrdiff_t>(key.size()), stem.cend(), match, series))
-					taken.insert(std::stoi(match[1].str()));
+				std::error_code error;
+				if (const fs::file_time_type written = fs::last_write_time(file, error);
+					!error && now - written > g_untitledAutoSaveAge)
+					fs::remove(file, error);
 			}
+			static const std::regex series(R"((\d{1,9})-\d{1,9})");
+			std::set<int> taken;
+			for (const auto& [file, rest] : autoSavesOf(folder, name))
+				if (std::smatch match; std::regex_match(rest, match, series))
+					taken.insert(std::stoi(match[1].str()));
 			int number = 1;
 			while (taken.count(number) != 0)
 				++number;
@@ -222,6 +251,9 @@ namespace gnubase::engine
 
 	void ProjectModel::saved(const std::string& file, CommandContext& context)
 	{
+		// An untitled project's auto saves are done with once it is in a file, next to which it auto saves (#2142).
+		if (!m_autoSaveSeries.empty())
+			removeSeries(m_settingsDirectory / g_autoSaves, m_autoSaveSeries);
 		m_file = file;
 		m_autoSaveOf.clear();
 		m_autoSaveSeries.clear();
@@ -334,7 +366,9 @@ namespace gnubase::engine
 				"the user setting project.autoSaveFiles, after which the oldest is overwritten. A project without a "
 				"file goes to Auto Saves in the user settings' folder, named after the project and numbered in a "
 				"series of its own that no file there has yet, <name>1-01.bak, and <name>2-01.bak for the next "
-				"untitled project; it isn't auto saved without that folder. Media files aren't copied, and the project "
+				"untitled project; it isn't auto saved without that folder. A series goes once its project is saved "
+				"as a file, and a new series first deletes the auto saves there older than a week. Media files "
+				"aren't copied, and the project "
 				"itself stays unsaved. project.load opens an auto save without a file and with unsaved changes, so "
 				"that "
 				"saving asks for a path; project.location's autoSaveOf names the project file it was made of. With "
