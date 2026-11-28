@@ -730,6 +730,52 @@ TEST_CASE("the MIDI click plays its notes on the destination instrument", "[inte
 	run(client, "metronome.set", {{"midi", {{"channel", 2}}}}); // the settings can still change
 }
 
+TEST_CASE("a MIDI click's note ends where it plays once the MIDI click goes elsewhere or off", "[integration]")
+{
+	// Within the 50 ms of the note that beat 1 starts, metronome.set takes the destination's graph edge away: the
+	// instrument ends the note when the new graph starts, not at the next stop (#747).
+	const test::TempDir dir;
+	Session session;
+	Client& client = session.client;
+	countInProject(session, dir);
+	std::vector<ObjectId> instruments;
+	for (int i = 0; i < 2; ++i)
+	{
+		const auto track = run(client, "track.add", {{"type", "instrument"}}).at("track").at("id").get<ObjectId>();
+		instruments.push_back(channelOf(client, track));
+		run(client, "channel.set", {{"channel", instruments.back()}, {"instrument", "noteProbe"}});
+	}
+	run(client, "transport.set", {{"metronome", true}});
+	run(client, "metronome.set",
+		{{"audio", {{"enabled", false}}}, {"midi", {{"enabled", true}, {"destination", instruments[0]}}}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 384}});
+	const std::string change = GENERATE(as<std::string>{}, "rerouted", "turned off", "rerouted and back");
+	INFO(change);
+	if (change == "turned off")
+		run(client, "metronome.set", {{"midi", {{"enabled", false}}}});
+	else
+		run(client, "metronome.set", {{"midi", {{"destination", instruments[1]}}}});
+	if (change == "rerouted and back") // before the audio thread starts the graph in between
+		run(client, "metronome.set", {{"midi", {{"destination", instruments[0]}}}});
+	run(client, "audio.render", {{"frames", 4000 - 384 + 1}});
+
+	// The probes: how many notes are on, on both instruments together (channel 0).
+	const std::vector<float> count = capture(client, 0, 4001);
+	CHECK(count[383] == 1.0f);
+	if (change == "rerouted and back")
+	{
+		CHECK(count[799] == 1.0f); // it ends after its 50 ms, as without the reroute
+		CHECK(count[800] == 0.0f);
+	}
+	else
+	{
+		CHECK(count[384] == 0.0f); // from the new graph's first block on
+	}
+	CHECK(count[3999] == 0.0f);
+	CHECK(count[4000] == (change == "turned off" ? 0.0f : 1.0f));
+}
+
 TEST_CASE("the audio click plays through the chosen output busses", "[integration]")
 {
 	Session session(128, 4);

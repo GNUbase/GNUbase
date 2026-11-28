@@ -184,6 +184,7 @@ namespace gnubase::engine
 			std::shared_ptr<InstrumentChannel> channel;
 			std::shared_ptr<MidiSequencer> departed; // or a MIDI send of another track that played there:
 			std::shared_ptr<MidiSendTap> departedSend;
+			std::shared_ptr<metronome::Metronome> departedClick;    // or the MIDI click
 			std::vector<std::shared_ptr<MidiSequencer>> staying;    // the MIDI tracks still routed to the instrument
 			std::vector<std::shared_ptr<MidiSendTap>> stayingSends; // the other tracks' MIDI sends still playing there
 			// The notes the staying tracks' strips let through, in their order (InstrumentChannel::PassedNotes).
@@ -199,6 +200,14 @@ namespace gnubase::engine
 		{
 			std::shared_ptr<processors::InputTransformerProcessor> processor;
 			std::vector<midi::LogicalRules> rules;
+		};
+
+		// A MIDI channel on a MIDI output port (Program::midiOutputs, Program::portReleases).
+		struct PortOutput
+		{
+			int node = -1; // the channel's graph node; -1 for a release
+			int slot = 0;
+			std::shared_ptr<MidiPorts::HeldNotes> held;
 		};
 
 		struct Program
@@ -218,18 +227,33 @@ namespace gnubase::engine
 			std::vector<Release> releases;
 			MidiTap::Sequencers sequencers;     // of the MIDI and instrument channels, for midi.inject
 			std::vector<uint64_t> destinations; // per sequencer, where it plays (MidiSequencer::playOn)
-			std::vector<uint8_t> thru;          // per sequencer, 1 if it plays all MIDI inputs (MidiTap::thru)
+			// Per sequencer, 1 if it plays all MIDI inputs (MidiTap::thru), 2 + n if it plays the port ports[n] (#641).
+			std::vector<uint8_t> thru;
+			std::array<uint64_t, PortInputs::g_max> ports{}; // the single ports that sequencers play (PortInputs)
 			// Per chord pads player, per sequencer: 1 if it plays that player's notes (#1089).
 			std::array<std::vector<uint8_t>, ChordPadKeys::g_maxPlayers> padThru;
 			ChordPadKeys chordPadKeys; // what MIDI inputs' notes on the chord pads' remote keys play
 			// Per sequencer, its input transformer, which changes its input after the MIDI thru.
 			std::vector<InputTransform> inputTransformers;
 			MidiTap::Instruments instruments; // for midi.capture
-			std::vector<int> mainPorts;       // the main mix's device channels, for auditioning and listening
-			int mainOutput = -1;              // the main mix's index in outputs, or -1
-			int listenNode = -1;              // the listen bus (graph::NodeKind::ListenBus), or -1
-			bool listening = false;           // a channel listens; the listen bus may also have channels gliding out
+			// The MIDI channels that play to a MIDI output port: their node, the port's slot and the notes they hold
+			// there (MidiPorts::send), in the order of the channels.
+			std::vector<PortOutput> midiOutputs;
+			// The channels that left a port, whose notes there end before the first block (MidiPorts::release).
+			std::vector<PortOutput> portReleases;
+			std::vector<int> mainPorts; // the main mix's device channels, for auditioning and listening
+			int mainOutput = -1;        // the main mix's index in outputs, or -1
+			int listenNode = -1;        // the listen bus (graph::NodeKind::ListenBus), or -1
+			bool listening = false;     // a channel listens; the listen bus may also have channels gliding out
 			ListenGains listen;
+		};
+
+		// A channel that left a port, waiting for the audio thread to start a program that releases its notes there.
+		struct PendingPortRelease
+		{
+			std::pair<ObjectId, int> channelAndSlot;
+			std::shared_ptr<MidiPorts::HeldNotes> held;
+			uint64_t generation = 0; // the first program that has it
 		};
 
 		// A release waiting for the audio thread to start a program that has it.
@@ -239,7 +263,8 @@ namespace gnubase::engine
 			ObjectId source = 0;     // the MIDI channel that left it
 			std::shared_ptr<InstrumentChannel> channel;
 			std::shared_ptr<MidiSequencer> departed;
-			std::shared_ptr<MidiSendTap> departedSend; // or the MIDI send of source's channel that left it
+			std::shared_ptr<MidiSendTap> departedSend;           // or the MIDI send of source's channel that left it
+			std::shared_ptr<metronome::Metronome> departedClick; // or the MIDI click, which left it
 			size_t sendSlot = 0;
 			uint64_t generation = 0; // the first program that has it
 		};
@@ -285,6 +310,8 @@ namespace gnubase::engine
 		void set(const Json& changes);              // audio.set
 		int64_t recordOffset() const;               // from the device's latency and the record shift
 		bool updateLatency(const Json& parameters); // audio.updateLatency; true if anything changed
+		// The MIDI channels of the program that play to MIDI output ports, and the releases of those that left one.
+		void attachPorts(const RenderSnapshot& snapshot, Program& program, uint64_t generation);
 		Json devices() const;
 		Json ports() const;                                    // audio.ports
 		Json setPort(Engine& engine, CommandContext& context); // audio.setPort
@@ -325,6 +352,10 @@ namespace gnubase::engine
 		void record(bool on);
 		// Cues where a recording from stop starts playback and returns its count-in (length 0 for none).
 		graph::CountIn cueCountIn();
+		// The count-in of a recording whose playback starts at from (length 0 for none).
+		graph::CountIn countInAt(time::Samples from) const;
+		// The count-in again from where playback now starts, for one that runs: the cue thread cues there.
+		void restartCountIn();
 		// New transport settings; a count-in that runs starts again if they move where playback starts.
 		void setTransportSettings(const TransportSettings& settings);
 		// The count-in before a recording from stop, as the metronome's settings have it, or length 0 for none: it ends
@@ -383,7 +414,7 @@ namespace gnubase::engine
 		void attachStrips(const RenderSnapshot& snapshot, graph::GraphDesc& desc, const std::vector<GoingSend>& going);
 		// Adds the metronome's node, always, with its audio and MIDI routing, and compiles what it plays
 		// when that changed.
-		void attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc);
+		void attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation);
 		// Brings the slots' plugins in line with the snapshot and gives the slot nodes those that are ready.
 		void attachSlots(const RenderSnapshot& snapshot, graph::GraphDesc& desc);
 		// Emits plugin.changed for the slots whose plugin's status changed since the last call, e.g. to or from
@@ -476,6 +507,9 @@ namespace gnubase::engine
 		// input + output latency - record shift, from 0 to g_maxRecordOffset. Written by the command thread, taken by
 		// the audio thread at the start of each block.
 		std::atomic<int64_t> m_recordOffset{0};
+		// The device's output latency in frames, for MIDI output, which goes out that far ahead. Written by the
+		// command thread with the record offset, read by the audio thread in each block.
+		std::atomic<uint32_t> m_outputLatency{0};
 		PlayedPositions m_played; // audio thread; for any record offset
 		bool m_directMonitoring = false;
 		std::string m_silenceReason;                   // the device's, as audio.changed last announced it
@@ -521,6 +555,10 @@ namespace gnubase::engine
 		};
 		std::map<ObjectId, RenderTap> m_renderTaps;
 		std::vector<PendingRelease> m_releases;
+		// By MIDI channel and output slot, the notes of the channels the newest program plays to MIDI output ports,
+		// and those of the channels that left a port, until the audio thread started a program that releases them.
+		std::map<std::pair<ObjectId, int>, std::shared_ptr<MidiPorts::HeldNotes>> m_portNotes;
+		std::vector<PendingPortRelease> m_portReleases;
 		uint64_t m_instrumentSerial = 0; // the last InstrumentChannel::serial given, counting up from 1
 
 		// The metronome lasts across rebuilds; its sounds are compiled again only when they change.
@@ -536,6 +574,9 @@ namespace gnubase::engine
 		std::shared_ptr<metronome::Metronome> m_metronome = std::make_shared<metronome::Metronome>();
 		metronome::SoundLibrary m_clickSounds;
 		std::optional<ClickSource> m_clickSource; // what m_metronome's config was compiled from
+		// The instrument the MIDI click plays on (0 for none) and its channel, as the last rebuild connected it.
+		ObjectId m_clickInstrument = 0;
+		std::shared_ptr<InstrumentChannel> m_clickChannel;
 
 		std::unique_ptr<rt::SnapshotPublisher<Program>> m_programs;
 		uint64_t m_generation = 0;          // the newest program's
@@ -552,7 +593,9 @@ namespace gnubase::engine
 		std::map<ObjectId, int> m_sourceNodes;          // rebuild: per channel
 		Transport m_transport;                          // advanced by the audio thread
 		MidiPorts m_midi;
-		graph::EventBuffer m_midiInput;    // the block's events from all MIDI inputs, for MIDI thru (MidiTap::thru)
+		// The block's events from all MIDI inputs: MIDI thru (MidiTap::thru), the recorder.
+		graph::EventBuffer m_midiInput;
+		PortInputs m_portInputs;           // and from the single ports that tracks play
 		MidiPorts::PadBuffers m_padOutput; // and the chord pads' notes, by player
 		// Which wait for the grid with Snap Playback to Musical Grid, by player.
 		std::array<midi::PadSnap, ChordPadKeys::g_maxPlayers> m_padSnap;
@@ -605,6 +648,18 @@ namespace gnubase::engine
 			uint64_t startRequests = 0;
 			// Where a locate goes that the command thread cues exactly and hasn't sent yet (-1 for none, cueLocate).
 			time::Samples locate = -1;
+
+			// Where the audio thread plays on from while a locate's cue gets voices elsewhere, or -1 while it stands:
+			// where a count-in (countInStart) or a start cued here starts playback, until it plays from there, so that
+			// a count-in that ends meanwhile has its voices; else the cursor (#747).
+			time::Samples playsOn(uint64_t applied, time::Samples countInStart, time::Samples position) const
+			{
+				if (!playing)
+					return -1;
+				if (countInStart >= 0)
+					return countInStart;
+				return start >= 0 && applied < startRequests ? start : position;
+			}
 		};
 		std::mutex m_cueMutex;             // guards m_cueState, held only to read or change it
 		std::mutex m_cueOrderMutex;        // held while the cue thread cues; cueStart and cueLocate before m_cueMutex

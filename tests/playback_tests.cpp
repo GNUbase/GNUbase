@@ -1514,6 +1514,67 @@ TEST_CASE("recording from stop with a count-in starts without a dropout", "[inte
 	CHECK(run(song.client, "audio.get").at("playbackDropouts") == 0);
 }
 
+TEST_CASE(
+	"a count-in that starts again, or a locate just after it, plays on without a dropout", "[integration][realtime]")
+{
+	// A locate, or transport settings that move the start, start the count-in again from where playback now starts,
+	// which the cue thread cues. And a locate that comes after the count-in ended on the audio thread, before the
+	// command thread saw it, doesn't cue the playing streams as if the transport stood (#747).
+	const gnubase::test::TempDir dir;
+	Song song(256);
+	const TestTrack track = song.addTrack(2);
+	const ObjectId clip = song.addClip(writeRamp(dir, "stereo", 2, 96000));
+	song.add({track.id, 0, 0, 96000, 2}, clip);
+	run(song.client, "transport.set", {{"preRoll", true}, {"preRollAmount", 24000}});
+	run(song.client, "metronome.set",
+		{{"countIn",
+			{{"enabled", true}, {"bars", 1}, {"signature", "custom"},
+				{"customSignature", {{"numerator", 1}, {"denominator", 16}}}}}}); // 6000 frames
+	run(song.client, "audio.start");
+
+	SECTION("during the count-in")
+	{
+		run(song.client, "transport.locate", {{"position", 48000}});
+		playUntil(song, played(song) + 960);
+		run(song.client, "transport.record");
+		run(song.client, "transport.locate", {{"position", 60000}});
+	}
+	SECTION("after the count-in ended on the audio thread")
+	{
+		run(song.client, "transport.locate", {{"position", 48000}});
+		playUntil(song, played(song) + 960);
+		run(song.client, "transport.record");
+		// In the locate, before the command thread syncs the transport: until playback runs after the count-in, from
+		// 24000 on.
+		Engine& engine = song.engine;
+		engine.setLocateCuedHook(
+			[&engine]
+			{
+				const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+				while ((engine.playbackPosition() <= 24000 || engine.playbackPosition() >= 48000) &&
+					std::chrono::steady_clock::now() < deadline)
+					std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			});
+		run(song.client, "transport.locate", {{"position", 60000}});
+		engine.setLocateCuedHook({});
+	}
+	SECTION("new transport settings during the count-in")
+	{
+		run(song.client, "transport.locate", {{"position", 48000}});
+		playUntil(song, played(song) + 960);
+		run(song.client, "transport.record");
+		run(song.client, "transport.set", {{"preRollAmount", 12000}}); // the start moves from 24000 to 36000
+	}
+	playUntil(song, played(song) + 6000 + 4800);
+	const Json transport = run(song.client, "transport.get");
+	CHECK(transport.at("playing") == true);
+	CHECK(transport.at("countingIn") == false);
+	CHECK(transport.at("position").get<int64_t>() > 36000);
+	run(song.client, "transport.stop");
+	run(song.client, "audio.stop");
+	CHECK(run(song.client, "audio.get").at("playbackDropouts") == 0);
+}
+
 TEST_CASE("an audition that starts while another plays starts without a dropout", "[integration][realtime]")
 {
 	// audition.start twice without audition.stop: the cue thread, which cues the streams for the first, keeps away

@@ -23,6 +23,7 @@
 #include <array>
 #include <cmath>
 #include <exception>
+#include <filesystem>
 #include <limits>
 #include <map>
 #include <tuple>
@@ -429,11 +430,14 @@ namespace gnubase::ui
 						R"("><menuitem type="toggle" gm-names="false">No Names</menuitem>)"
 						R"(<menuitem type="toggle" gm-names="true">GM Default</menuitem></menu>)"
 				  : R"(<menu id="key-expression-menu)" + m_menuSuffix + R"(">)" + expressions + "</menu>") +
-			// The Event Colors menu (pp. 1133-1134).
+			// The Event Colors menu (pp. 1133-1134), and Setup for the schemes with colors of their own.
 			R"(<menu id="key-event-colors-menu)" + m_menuSuffix +
-			R"("><menuitem type="toggle" event-colors="default">Default</menuitem>)"
+			R"("><menuitem type="toggle" event-colors="velocity">Velocity</menuitem>)"
+			R"(<menuitem type="toggle" event-colors="pitch">Pitch</menuitem>)"
+			R"(<menuitem type="toggle" event-colors="channel">Channel</menuitem>)"
 			R"(<menuitem type="toggle" event-colors="part">Part</menuitem>)"
-			R"(<menuitem type="toggle" event-colors="soundSlot">Sound Slot</menuitem></menu>)"
+			R"(<menuitem type="toggle" event-colors="soundSlot">Sound Slot</menuitem>)"
+			R"(<menuitem event-colors-setup="">Setup...</menuitem></menu>)"
 			// The info line's attributes (renderInfo), the last menu.
 			R"(<menu id="key-articulations-menu)" +
 			m_menuSuffix + R"("/>)");
@@ -465,7 +469,15 @@ namespace gnubase::ui
 					m_toolboxKnown = true;
 					showToolbox();
 				}
+				if (const auto colors = values.find("ui.eventColors"); colors != values.end())
+					showSchemeColors(*colors);
 			}));
+		m_binding.send("settings.get", {{"key", "ui.eventColors"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && m_schemeColors.empty()) // newer changes win
+					showSchemeColors(result.value.at("value"));
+			});
 		m_binding.send("settings.get", {{"key", "ui.toolboxOnRightClick"}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
@@ -475,6 +487,14 @@ namespace gnubase::ui
 				showToolbox();
 			});
 		showToolbox();
+	}
+
+	void KeyEditor::showSchemeColors(const Json& colors)
+	{
+		m_schemeColors = colors;
+		const Json project = m_project;
+		const Json view = m_view;
+		show(project, view, m_read);
 	}
 
 	void KeyEditor::showToolbox()
@@ -576,19 +596,20 @@ namespace gnubase::ui
 		m_parts.clear();
 		m_notes.clear();
 		m_hiddenExpressions.clear();
+		m_expressionColors.clear();
 		if (!m_project.contains("tracks") || !m_view.contains("parts"))
 			return;
 		const TimeContext time = projectTime(m_project);
 		std::map<uint64_t, const Json*> tracks;
 		for (const Json& track : m_project.at("tracks"))
 			tracks[track.at("id").get<uint64_t>()] = &track;
-		std::map<uint64_t, Json> hidden; // by channel, the expressions its setup hides
+		std::map<uint64_t, Json> setups; // by channel, its note expression setup
 		for (const Json& channel : m_project.value("channels", Json::array()))
 			if (channel.contains("noteExpression"))
-				hidden[channel.at("id").get<uint64_t>()] = channel.at("noteExpression").value("hidden", Json::array());
+				setups[channel.at("id").get<uint64_t>()] = channel.at("noteExpression");
 		const Json& editable = m_view.at("editable");
 		m_noteColors.clear();
-		const std::string colors = m_view.value("eventColors", std::string("default"));
+		const std::string colors = m_view.value("eventColors", std::string("velocity"));
 		std::map<uint64_t, const Json*> maps;
 		if (const auto found = m_project.find("articulationMaps"); found != m_project.end())
 			for (const Json& map : *found)
@@ -606,9 +627,14 @@ namespace gnubase::ui
 					std::find(editable.begin(), editable.end(), id) != editable.end()};
 				m_parts.push_back(item);
 				noteColors(colors, part, track, maps);
-				if (const auto found = hidden.find(track.value("channel", uint64_t{0})); found != hidden.end())
-					for (const Json& type : found->second)
+				if (const auto found = setups.find(track.value("channel", uint64_t{0})); found != setups.end())
+				{
+					for (const Json& type : found->second.value("hidden", Json::array()))
 						m_hiddenExpressions.emplace(item.id, type.get<std::string>());
+					for (const Json& color : found->second.value("colors", Json::array()))
+						m_expressionColors[{item.id, color.at("type").get<std::string>()}] =
+							color.at("color").get<std::string>();
+				}
 				for (const Json& note : part.at("notes"))
 					m_notes.push_back({item.id, note.at("id").get<uint64_t>(),
 						item.start + note.at("position").get<int64_t>(), note.at("length").get<int64_t>(),
@@ -802,12 +828,27 @@ namespace gnubase::ui
 		}
 	}
 
-	// The colors of a part's notes for the Event Colors menu (pp. 1133-1134, 1269): part, the part's own color or else
-	// its track's; soundSlot, the color of the slot of its track's articulation map that each note plays.
+	// The colors of a part's notes for the Event Colors menu (pp. 1133-1134, 1269): velocity, pitch and channel, the
+	// color ui.eventColors gives each note's velocity range of 16, pitch class or channel; part, the part's own color
+	// or else its track's; soundSlot, the color of the slot of its track's articulation map that each note plays.
 	void KeyEditor::noteColors(
 		const std::string& colors, const Json& part, const Json& track, const std::map<uint64_t, const Json*>& maps)
 	{
 		const auto id = part.at("id").get<uint64_t>();
+		if (const auto scheme = m_schemeColors.find(colors); scheme != m_schemeColors.end())
+		{
+			for (const Json& note : part.at("notes"))
+			{
+				auto index = note.at("channel").get<size_t>();
+				if (colors == "velocity")
+					index = static_cast<size_t>(std::lround(note.at("velocity").get<double>() * g_maxVelocity)) / 16;
+				else if (colors == "pitch")
+					index = note.at("pitch").get<size_t>() % 12;
+				if (index < scheme->size())
+					m_noteColors[{id, note.at("id").get<uint64_t>()}] = scheme->at(index).get<std::string>();
+			}
+			return;
+		}
 		if (colors == "part")
 		{
 			Json own = part.value("color", Json());
@@ -826,6 +867,24 @@ namespace gnubase::ui
 		for (const auto& [note, slot] : engine::midi::soundSlots(*map->second, part))
 			if (slot < slots.size() && !slots.at(slot).value("color", std::string()).empty())
 				m_noteColors[{id, note}] = slots.at(slot).at("color").get<std::string>();
+	}
+
+	void KeyEditor::openColorsSetup()
+	{
+		const Rml::Element* root = m_root.get();
+		if (root == nullptr || root->GetContext() == nullptr)
+			return;
+		const std::string path = std::filesystem::u8path(root->GetOwnerDocument()->GetSourceURL())
+									 .replace_filename("event-colors.rml")
+									 .generic_u8string();
+		Rml::ElementDocument* dialog = root->GetContext()->LoadDocument(path);
+		if (dialog == nullptr)
+		{
+			logging::warning("The key editor can't open the dialog {}", path);
+			return;
+		}
+		dialog->SetAttribute("scheme", m_view.value("eventColors", std::string("velocity")));
+		dialog->Show(Rml::ModalFlag::Modal);
 	}
 
 	// The parts by track, a row per track in the editor's order (the reference's track display, p. 1154): each part
@@ -885,7 +944,8 @@ namespace gnubase::ui
 				std::to_string(note.id) + R"(">)";
 			for (const char* type : engine::g_expressionNames)
 				if (expression && !expressionHidden(note.part, type))
-					rml += stepsRml(note.expressions, type, 0, note.length, note.length, pixel);
+					rml += stepsRml(
+						note.expressions, type, 0, note.length, note.length, pixel, expressionColor(note.part, type));
 			rml += "</div>";
 		}
 		// Compared with what was set last: the element's own RML has the classes set since.
@@ -915,7 +975,7 @@ namespace gnubase::ui
 					else
 					{
 						shown->SetAttribute("color", wanted);
-						shown->SetProperty("background-color", wanted); // the part's or slot's color, user data
+						shown->SetProperty("background-color", wanted); // the note's event color, user data
 					}
 				}
 		placeItems();
@@ -1035,10 +1095,19 @@ namespace gnubase::ui
 			// width.
 			setClass(root, "named-keys", any);
 		}
-		const std::string colors = m_view.value("eventColors", std::string("default"));
+		const std::string colors = m_view.value("eventColors", std::string("velocity"));
 		for (const Rml::ObserverPtr<Rml::Element>& menu : m_menus)
 			if (Rml::Element* element = menu.get())
 			{
+				// Part and Sound Slot have no setup (p. 1134).
+				if (Rml::Element* setup = element->QuerySelector("menuitem[event-colors-setup]");
+					setup != nullptr && (colors == "part" || colors == "soundSlot") != setup->HasAttribute("disabled"))
+				{
+					if (setup->HasAttribute("disabled"))
+						setup->RemoveAttribute("disabled");
+					else
+						setup->SetAttribute("disabled", "");
+				}
 				Rml::ElementList items;
 				element->QuerySelectorAll(items, "menuitem[event-colors]");
 				for (Rml::Element* item : items)
@@ -1263,8 +1332,8 @@ namespace gnubase::ui
 		return width > 0.0F ? static_cast<int64_t>(static_cast<double>(m_to - m_from) / width) : 0;
 	}
 
-	std::string KeyEditor::stepsRml(
-		const Json& points, const std::string& type, int64_t offset, int64_t span, int64_t length, int64_t minimum)
+	std::string KeyEditor::stepsRml(const Json& points, const std::string& type, int64_t offset, int64_t span,
+		int64_t length, int64_t minimum, const std::string& color)
 	{
 		const auto [low, high] = expressionRange(type);
 		const auto percentOf = [span](int64_t ticks)
@@ -1291,7 +1360,9 @@ namespace gnubase::ui
 			if (start >= end)
 				continue;
 			rml += R"(<div class="key-expression-step" style="left: )" + percentOf(offset + start) +
-				"%; width: " + percentOf(end - start) + "%; top: " + std::to_string((1.0 - value) * 100.0) + R"(%;"/>)";
+				"%; width: " + percentOf(end - start) + "%; top: " + std::to_string((1.0 - value) * 100.0) + "%;" +
+				// The expression's Parameter Color (#2120), user data; without one the theme's.
+				(color.empty() ? "" : " background-color: " + color + ";") + R"("/>)";
 		}
 		return rml;
 	}
@@ -1314,6 +1385,12 @@ namespace gnubase::ui
 	bool KeyEditor::expressionHidden(uint64_t part, const std::string& type) const
 	{
 		return m_hiddenExpressions.count({part, type}) != 0;
+	}
+
+	std::string KeyEditor::expressionColor(uint64_t part, const std::string& type) const
+	{
+		const auto found = m_expressionColors.find({part, type});
+		return found != m_expressionColors.end() ? found->second : std::string();
 	}
 
 	void KeyEditor::renderExpression()
@@ -1374,7 +1451,7 @@ namespace gnubase::ui
 		const int64_t pixel = ticksPerPixel();
 		for (const Note* note : notes)
 			rml += stepsRml(m_gesture == Gesture::Expression ? edited(*note) : note->expressions, type,
-				note->start - from, to - from, note->length, pixel);
+				note->start - from, to - from, note->length, pixel, expressionColor(note->part, type));
 		// Compared with what was set last, as the notes are: the element's own RML never equals it, and rebuilding the
 		// lines would free one that a mouse event still goes through.
 		if (Rml::Element* area = editor->QuerySelector(".key-expression-area");
@@ -1698,6 +1775,14 @@ namespace gnubase::ui
 		return row >= 0 && row < static_cast<int>(m_order.size()) ? m_order.at(static_cast<size_t>(row)) : -1;
 	}
 
+	bool KeyEditor::step(int steps)
+	{
+		if (!m_view.value("stepInput", false))
+			return false;
+		m_binding.send("editor.step", {{"editor", m_name}, {"steps", steps}});
+		return true;
+	}
+
 	void KeyEditor::removeSelected()
 	{
 		std::map<uint64_t, Json> notes;
@@ -1877,6 +1962,10 @@ namespace gnubase::ui
 		else if (target.HasAttribute("event-colors"))
 		{
 			setView({{"eventColors", attribute(target, "event-colors")}});
+		}
+		else if (target.HasAttribute("event-colors-setup") && !target.HasAttribute("disabled"))
+		{
+			openColorsSetup();
 		}
 		else if (target.HasAttribute("grid-type"))
 		{

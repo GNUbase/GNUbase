@@ -512,6 +512,7 @@ namespace gnubase::engine
 			channel.instrumentParameters.clear();
 			channel.samples.clear();
 			channel.midiThru = false;
+			channel.midiPort = 0;
 			channel.padThru = false;
 			channel.autoFades = AutoFades();
 			if (frozen.inserts)
@@ -854,6 +855,7 @@ namespace gnubase::engine
 			render.program = channel.program;
 			render.bank = channel.bank;
 			render.midiChannel = static_cast<uint8_t>(channel.midiChannel.value_or(0));
+			render.midiOutputPort = channel.midiPort;
 			render.inputChannel = static_cast<int8_t>(midi::trackMidiChannel(project, trackId).value_or(-1));
 			render.modifiers = channel.modifiers;
 			render.expressionBypass = channel.noteExpression.bypass;
@@ -877,6 +879,9 @@ namespace gnubase::engine
 				channel.midiInput == "all" && (channel.monitor || channel.recordEnable);
 			render.padThru = (track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
 				channel.midiInput == "chordPads" && (channel.monitor || channel.recordEnable);
+			if ((track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
+				channel.midiInput.find("/in/") != std::string::npos && (channel.monitor || channel.recordEnable))
+				render.midiPort = chordPadPortHash(channel.midiInput);
 			for (size_t player = 0; player < project.chordPads.players.size(); ++player)
 				if (project.chordPads.players[player].track == track.id && track.id != 0)
 					render.padPlayer = static_cast<int>(player);

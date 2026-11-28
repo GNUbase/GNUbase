@@ -501,7 +501,16 @@ namespace gnubase::ui
 
 	Json Automation::arrange(std::optional<WindowId> window, const std::string& action)
 	{
-		const WindowId id = resolve(window).id();
+		Window& shown = resolve(window);
+		const WindowId id = shown.id();
+		if (action == "deactivate") // as the window system reports the focus going to another window (#2143)
+		{
+			KeyPress lost;
+			lost.focusLost = true;
+			m_shell.keyReleased(shown, lost);
+			m_shell.inputHandled();
+			return Json::object();
+		}
 		if (action == "activate")
 			m_shell.raise(id);
 		else if (action == "minimize")
@@ -509,7 +518,7 @@ namespace gnubase::ui
 		else if (action == "restore")
 			m_shell.restore(id);
 		else
-			throw std::invalid_argument("action is activate, minimize or restore, not " + action);
+			throw std::invalid_argument("action is activate, deactivate, minimize or restore, not " + action);
 		return Json::object();
 	}
 

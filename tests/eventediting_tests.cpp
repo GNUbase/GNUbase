@@ -12,6 +12,7 @@
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
 #include "ui/fonts.h"
+#include "ui/keycommands.h"
 #include "ui/rmlui.h"
 #include "ui/shell.h"
 
@@ -21,6 +22,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Input.h>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -616,6 +618,157 @@ TEST_CASE("a drag of an event's edge shows the size the release gives it at ever
 	CHECK(f.audioEvents()[0].at("length") == 105600);                                         // 2 to 4.2 seconds
 	REQUIRE(settled());
 	CHECK(bothEnds(3.7, 4.2));
+}
+
+namespace
+{
+	// The end of the event drawn on the first lane from start seconds, or -1.
+	double drawnEnd(Fixture& f, double start)
+	{
+		for (const auto& shown : f.lanes("events")[0].events)
+			if (std::abs(shown.start - start) < 1e-6)
+				return shown.end();
+		return -1.0;
+	}
+
+	// Whether the display has the project as the engine has it, and no preview or project is on its way.
+	bool resizeSettled(Fixture& f)
+	{
+		return f.binding.waiting("event.previewResize") == 0 && f.binding.waiting("project.get") == 0 &&
+			f.display.project().at("audioEvents") == f.audioEvents();
+	}
+}
+
+// Escape cancels a drag of edges and does nothing else then: the key commands don't get it, as they do otherwise
+// (#799).
+TEST_CASE("Escape during a drag of an event's edge doesn't reach the key commands", "[unit]")
+{
+	Fixture f;
+	ui::KeyCommands keys(f.engine, f.binding);
+	int escaped = 0;
+	keys.add(
+		{"test.escape", "Counts its runs.", [&escaped](ui::Window& /*window*/, Rml::Element* /*zone*/) { ++escaped; }});
+	keys.bind({"Escape", "test.escape"});
+	// As the app hands the keys that nothing in the window used to the key commands.
+	f.ui.shell.onUnusedKey([&keys](ui::Window& window, const ui::KeyPress& pressed) { keys.press(window, pressed); });
+	const std::shared_ptr<void> unhook(nullptr, [&f](void*) { f.ui.shell.onUnusedKey({}); });
+	f.display.select({f.event});
+	f.automation.press(std::nullopt, f.at(248, 35), ui::MouseButton::Left);
+	f.automation.move(std::nullopt, f.at(268, 35));
+	REQUIRE(f.waitUntil([&f] { return std::abs(drawnEnd(f, 2.0) - 2.7) < 1e-6; }));
+	f.automation.key(std::nullopt, "Escape");
+	CHECK(escaped == 0);
+	REQUIRE(f.waitUntil([&f] { return std::abs(drawnEnd(f, 2.0) - 2.5) < 1e-6; }));
+	f.automation.release(std::nullopt, f.at(268, 35), ui::MouseButton::Left);
+	f.automation.key(std::nullopt, "Escape");
+	CHECK(escaped == 1);
+}
+
+// With Snap to Zero Crossing, the preview moves a dragged edge to the zero crossing that the release moves it to
+// (#799).
+TEST_CASE("a drag of an audio event's edge shows it at the zero crossing that the release gives it", "[unit]")
+{
+	// A sine that crosses zero every 100 frames, in an audio event from 6 to 7 seconds playing from frame 30.
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "sine.wav";
+	test::Audio sine;
+	for (int frame = 0; frame < 96000; ++frame)
+		sine.samples.push_back(static_cast<float>(0.5 * std::sin(frame * 3.14159265358979323846 / 100.0)));
+	test::writeWav(file, sine);
+	Fixture f;
+	const uint64_t audio = f.call("project.get").at("tracks")[0].at("id").get<uint64_t>();
+	const Json media = f.call("media.add", {{"path", file.u8string()}}).at("media");
+	const Json clip = f.call("clip.add", {{"media", media.at("id")}}).at("clip");
+	const auto event =
+		f.call("audioEvent.add",
+			 {{"track", audio}, {"clip", clip.at("id")}, {"position", 288000}, {"offset", 30}, {"length", 48000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	f.call("snap.set", {{"zeroCrossing", true}});
+	REQUIRE(f.waitUntil([&f] { return f.display.snap().zeroCrossing && drawnEnd(f, 6.0) > 0.0; }));
+	f.display.select({event});
+	// The end dragged to 7.1 seconds, frame 52830 of the file: the crossing at frame 52800 puts it at 340770 samples.
+	f.automation.press(std::nullopt, f.at(698, 35), ui::MouseButton::Left);
+	f.automation.move(std::nullopt, f.at(708, 35));
+	REQUIRE(f.waitUntil([&f] { return std::abs(drawnEnd(f, 6.0) - (340770.0 / 48000.0)) < 1e-6; }));
+	f.automation.release(std::nullopt, f.at(708, 35), ui::MouseButton::Left);
+	REQUIRE(f.waitUntil(
+		[&f, event]
+		{
+			const Json events = f.audioEvents();
+			return std::any_of(events.begin(), events.end(),
+				[event](const Json& each) { return each.at("id") == event && each.at("length") == 52770; });
+		}));
+}
+
+// A drag of edges ends without its effect when the display doesn't see its release, and when the pressed event goes
+// during the drag: its preview goes, and no later project asks it again (#799).
+TEST_CASE("a drag of an event's edge ends without its effect when its release is lost or its event goes", "[unit]")
+{
+	Fixture f;
+	f.display.select({f.event});
+	const size_t steps = f.call("history.get").at("steps").size();
+	f.automation.press(std::nullopt, f.at(248, 35), ui::MouseButton::Left);
+	f.automation.move(std::nullopt, f.at(268, 35));
+	REQUIRE(f.waitUntil([&f] { return std::abs(drawnEnd(f, 2.0) - 2.7) < 1e-6; }));
+	SECTION("a press whose release the display didn't see")
+	{
+		// The button went up outside the window: the next press, on an empty spot, comes without a release before it.
+		f.click(700, 20);
+		REQUIRE(f.waitUntil([&f] { return resizeSettled(f); }));
+		CHECK(std::abs(drawnEnd(f, 2.0) - 2.5) < 1e-6);
+		CHECK(f.call("history.get").at("steps").size() == steps);
+	}
+	SECTION("the pressed event removed during the drag")
+	{
+		f.call("event.remove", {{"events", {f.event}}});
+		REQUIRE(f.waitUntil([&f] { return f.display.project().at("audioEvents").empty(); }));
+		f.automation.release(std::nullopt, f.at(268, 35), ui::MouseButton::Left);
+		CHECK(f.binding.waiting("event.resize") == 0);
+		// Undone, the event comes back as it was: no preview of the ended drag shows it at the dragged size.
+		f.call("history.undo");
+		REQUIRE(f.waitUntil([&f] { return resizeSettled(f) && !f.audioEvents().empty(); }));
+		CHECK(std::abs(drawnEnd(f, 2.0) - 2.5) < 1e-6);
+	}
+	CHECK(f.audioEvents()[0].at("length") == 24000);
+}
+
+// The project window draws a MIDI part's notes (#1313): while its edge is dragged, as the release leaves them (#799).
+TEST_CASE("a drag of a MIDI part's start shows its notes where the release puts them", "[unit]")
+{
+	// With sizing that moves the contents, the note goes with the start a quarter second later; without, it stays.
+	const bool moves = GENERATE(true, false);
+	CAPTURE(moves);
+	Fixture f;
+	f.call("note.add",
+		{{"part", f.part},
+			{"notes", {{{"position", g_quarter}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}}}}});
+	const auto* contents = dynamic_cast<ui::PartContents*>(f.document.QuerySelector("part-contents"));
+	REQUIRE(contents != nullptr);
+	// The part's first and its note's start, in seconds, as drawn.
+	const auto drawn = [contents](double start, double note)
+	{
+		return contents->lanes().size() == 2 && contents->lanes()[1].parts.size() == 1 &&
+			std::abs(contents->lanes()[1].parts[0].start - start) < 1e-6 &&
+			contents->lanes()[1].parts[0].notes.size() == 1 &&
+			std::abs(contents->lanes()[1].parts[0].notes[0].start - note) < 1e-6;
+	};
+	REQUIRE(f.waitUntil([&drawn] { return drawn(1.0, 1.5); }));
+	f.display.select({f.part});
+	f.display.setSizingMovesContents(moves);
+	f.automation.press(std::nullopt, f.at(102, 60), ui::MouseButton::Left);
+	f.automation.move(std::nullopt, f.at(127, 60));
+	REQUIRE(f.waitUntil([&drawn, moves] { return drawn(1.25, moves ? 1.75 : 1.5); }));
+	CHECK(f.parts()[0].at("position") == 2 * g_quarter); // nothing changed yet
+	f.automation.release(std::nullopt, f.at(127, 60), ui::MouseButton::Left);
+	REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("position") == (5 * g_quarter) / 2; }));
+	REQUIRE(f.waitUntil(
+		[&f, &drawn, moves]
+		{
+			return f.binding.waiting("project.get") == 0 && f.display.project().at("midiParts") == f.parts() &&
+				drawn(1.25, moves ? 1.75 : 1.5);
+		}));
 }
 
 namespace
@@ -2710,6 +2863,70 @@ TEST_CASE("the edit commands edit the selection range, and paste pastes at its s
 	REQUIRE(f.waitUntil([&f] { return !f.display.canRun("edit.paste"); }));
 }
 
+TEST_CASE("with Range Tool Splits Partly Selected Events, mute, unmute and Range Start and End to Cursor cut the "
+		  "events at the range's edges",
+	"[unit]")
+{
+	// Reference manual pp. 259, 277, 293, 1595.
+	Fixture f;
+	const Json tracks = f.call("project.get").at("tracks");
+	const auto audio = tracks[0].at("id").get<uint64_t>();
+	const auto midi = tracks[1].at("id").get<uint64_t>();
+	const auto mutes = [](const Json& items)
+	{
+		std::vector<bool> result;
+		for (const Json& item : items)
+			result.push_back(item.value("mute", false));
+		return result;
+	};
+	const auto range = [&f] { return f.display.range().value_or(ui::RangeSelection{}); };
+	// From 1.5 to 2.25 seconds on both tracks: the event reaches out of its end, the part out of both edges.
+	f.display.setTool(ui::Tool::RangeSelection);
+	f.display.setRange(ui::RangeSelection{72000, 108000, {audio, midi}});
+	const size_t before = f.call("history.get").at("steps").size();
+	// Off by default: mute works on the selected events, here none.
+	f.run("edit.mute");
+	f.call("settings.set", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}, {"value", true}});
+	f.step();
+	CHECK(f.call("history.get").at("steps").size() == before);
+
+	// On, what lies in the range is cut out and muted, in one undo step, and unmute unmutes it.
+	f.run("edit.mute");
+	REQUIRE(f.waitUntil([&f] { return f.parts().size() == 3; }));
+	CHECK(mutes(f.parts()) == std::vector<bool>{false, true, false});
+	CHECK(mutes(f.audioEvents()) == std::vector<bool>{true, false});
+	CHECK(f.call("history.get").at("steps").size() == before + 1);
+	f.run("edit.unmute");
+	REQUIRE(f.waitUntil([&f, mutes] { return mutes(f.parts()) == std::vector<bool>{false, false, false}; }));
+	f.call("history.undo");
+	f.call("history.undo");
+	REQUIRE(f.waitUntil([&f] { return f.parts().size() == 1; }));
+
+	// Range Start to Cursor moves what lies in the range to the cursor at 5 seconds, and the range with it.
+	f.call("transport.locate", {{"position", 240000}});
+	REQUIRE(f.waitUntil([&f] { return f.display.cursor() == 5.0; }));
+	f.run("edit.moveStartToCursor");
+	REQUIRE(f.waitUntil([&f] { return f.parts().size() == 3; }));
+	CHECK(range().start == 240000);
+	CHECK(range().end == 276000);
+	REQUIRE(f.waitUntil(
+		[&f]
+		{
+			const Json events = f.audioEvents();
+			return events.size() == 2 && (events[0].at("position") == 264000 || events[1].at("position") == 264000);
+		}));
+	// Range End to Cursor puts the range's end there, and moves the audio event's piece from 264000 to 228000.
+	f.run("edit.moveEndToCursor");
+	CHECK(range().start == 204000);
+	CHECK(range().end == 240000);
+	REQUIRE(f.waitUntil(
+		[&f]
+		{
+			const Json events = f.audioEvents();
+			return events.size() == 2 && (events[0].at("position") == 228000 || events[1].at("position") == 228000);
+		}));
+}
+
 TEST_CASE("without a range, cut and copy take the selected events, and Paste Relative to Cursor keeps their distance",
 	"[unit]")
 {
@@ -3536,6 +3753,59 @@ TEST_CASE(
 	CHECK(eventVolume(f.audioEvents()[0]) == 0.0);
 }
 
+TEST_CASE(
+	"an audio event's waveform is drawn with its volume and volume curve, also while the volume is dragged", "[unit]")
+{
+	// Reference manual pp. 399, 402: the waveform image changes with the volume.
+	Fixture f;
+	const auto waveVolume = [&f]() -> const ui::VolumeLine*
+	{
+		Rml::ElementList waves;
+		f.document.QuerySelectorAll(waves, ".waveforms waveform");
+		const auto* wave = waves.size() == 1 ? dynamic_cast<ui::Waveform*>(waves[0]) : nullptr;
+		return wave != nullptr ? &wave->volume() : nullptr;
+	};
+	f.call("audioEvent.set", {{"event", f.event}, {"volume", -6.0}});
+	f.call("audioEvent.setVolumeCurve",
+		{{"event", f.event}, {"points", {{{"position", 100}, {"volume", -6.0}, {"curve", 0.0}}}}});
+	REQUIRE(f.waitUntil(
+		[&]
+		{
+			const ui::VolumeLine* volume = waveVolume();
+			return volume != nullptr && volume->points.size() == 1 && std::abs(volume->gain - 0.5) < 0.01;
+		}));
+	CHECK(std::abs(waveVolume()->points[0].gain - 0.5) < 0.01);
+	CHECK(waveVolume()->rate > 0.0);
+	// At 0 dB without a curve, it is drawn as the peaks are.
+	f.call("history.undo");
+	f.call("history.undo");
+	REQUIRE(f.waitUntil([&] { return waveVolume() != nullptr && waveVolume()->rate == 0.0; }));
+
+	// While the event volume control is dragged 10 dp down the 40 dp lane, it follows: -6 dB.
+	f.display.select({f.event});
+	f.step();
+	f.automation.press(std::nullopt, f.at(216, 36), ui::MouseButton::Left);
+	f.automation.move(std::nullopt, f.at(216, 46));
+	f.step();
+	CHECK(std::abs(waveVolume()->gain - 0.5) < 0.01);
+	f.automation.release(std::nullopt, f.at(216, 46), ui::MouseButton::Left);
+	REQUIRE(f.waitUntil([&f] { return std::abs(eventVolume(f.audioEvents()[0]) + 6.0) < 0.1; }));
+	CHECK(f.waitUntil([&] { return std::abs(waveVolume()->gain - 0.5) < 0.01; }));
+
+	// And while the draw tool drags a curve point: one at 0 dB, a quarter up, 5 dp up is 0.75 in all, the point 1.5.
+	f.call("audioEvent.setVolumeCurve",
+		{{"event", f.event}, {"points", {{{"position", 9600}, {"volume", 0.0}, {"curve", 0.0}}}}});
+	REQUIRE(f.waitUntil([&] { return waveVolume()->points.size() == 1; }));
+	f.display.setTool(ui::Tool::Draw);
+	f.automation.press(std::nullopt, f.at(220, 30), ui::MouseButton::Left);
+	f.automation.move(std::nullopt, f.at(220, 25));
+	f.step();
+	CHECK(std::abs(waveVolume()->points[0].gain - 1.5) < 0.01);
+	f.automation.release(std::nullopt, f.at(220, 25), ui::MouseButton::Left);
+	REQUIRE(f.waitUntil(
+		[&f] { return std::abs(f.audioEvents()[0].at("volumeCurve")[0].at("volume").get<double>() - 3.52) < 0.05; }));
+}
+
 TEST_CASE("a selected audio event too narrow for its volume control shows none", "[unit]")
 {
 	// The control sits 16 dp in from the start, so an event under 32 dp has no room for it beside its edges: 30 dp
@@ -3713,6 +3983,63 @@ TEST_CASE("the draw tool adds and drags volume curve points, the erase tool remo
 	// An unselected event shows no points, so the erase tool there removes the event, not a point (#670).
 	f.display.select({});
 	f.click(240, 20);
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents().empty(); }));
+}
+
+TEST_CASE("the draw tool selects curve points, with Shift several, and Delete removes them", "[unit]")
+{
+	// Reference manual p. 400: a click on a point selects it, Shift and a click adds one, Delete removes them.
+	Fixture f;
+	f.display.setTool(ui::Tool::Draw);
+	f.call("audioEvent.setVolumeCurve",
+		{{"event", f.event},
+			{"points",
+				{{{"position", 4800}, {"volume", -6.0}, {"curve", 0.0}},
+					{{"position", 9600}, {"volume", -6.0}, {"curve", 0.0}},
+					{{"position", 14400}, {"volume", -6.0}, {"curve", 0.0}}}}});
+	f.display.select({f.event});
+	// Which points the volume line draws as selected.
+	const auto selected = [&f](std::vector<size_t> points, size_t of = 3)
+	{
+		return f.waitUntil(
+			[&f, &points, of]
+			{
+				const std::vector<ui::VolumeLine>& lines = fadeLines(f).lanes()[0].volumes;
+				return lines.size() == 1 && lines[0].points.size() == of && lines[0].selected == points;
+			});
+	};
+	REQUIRE(selected({}));
+	// The points at 0.1, 0.2 and 0.3 seconds into the event from 2 seconds, a quarter up the 40 dp lane.
+	f.click(210, 30);
+	CHECK(selected({0}));
+	f.click(230, 30);
+	CHECK(selected({2}));
+	f.click(210, 30, {"shift"});
+	CHECK(selected({0, 2}));
+	f.click(230, 30, {"shift"}); // again: no longer
+	CHECK(selected({0}));
+	f.click(230, 30, {"shift"});
+	CHECK(f.audioEvents()[0].at("volumeCurve").size() == 3); // selecting changes nothing
+
+	// Delete removes the selected points rather than the event, as one undo step.
+	f.run("edit.delete");
+	REQUIRE(
+		f.waitUntil([&f] { return f.audioEvents().size() == 1 && f.audioEvents()[0].at("volumeCurve").size() == 1; }));
+	CHECK(f.audioEvents()[0].at("volumeCurve")[0].at("position") == 9600);
+	CHECK(f.waitUntil(
+		[&f]
+		{
+			const std::vector<ui::VolumeLine>& lines = fadeLines(f).lanes()[0].volumes;
+			return lines.size() == 1 && lines[0].points.size() == 1 && lines[0].selected.empty();
+		}));
+	// The selected points go when their event leaves the selection: selected again, Delete removes the event.
+	f.click(220, 30);
+	CHECK(selected({0}, 1));
+	f.display.setTool(ui::Tool::ObjectSelection);
+	f.click(150, 60); // the MIDI part
+	f.click(240, 20);
+	CHECK(selected({}, 1));
+	f.run("edit.delete");
 	REQUIRE(f.waitUntil([&f] { return f.audioEvents().empty(); }));
 }
 
@@ -3924,8 +4251,11 @@ TEST_CASE("the draw tool moves a curve point drawn clipped at the lane's top fro
 	f.call("audioEvent.setVolumeCurve", {{"event", f.event}, {"points", {{{"position", 9600}, {"volume", 6.0}}}}});
 	REQUIRE(shows(6.0));
 	f.display.setTool(ui::Tool::Draw);
-	// A drag up leaves the point as it is and makes no undo step.
+	// A drag up leaves the point as it is and sends no edit: the project's revision stays, and it stays modified as it
+	// was.
+	const Json before = f.call("project.revision");
 	f.drag(220, 4, 220, 0);
+	CHECK(f.call("project.revision") == before);
 	// 4 dp down a 40 dp lane takes a tenth of the lane off its real height: +8.36 dB in all, the point +5.36 dB, not
 	// a tenth below the top (+2.1 dB).
 	f.drag(220, 1, 220, 5);
@@ -3961,6 +4291,43 @@ TEST_CASE("the draw tool moves a curve point drawn clipped at the lane's top fro
 	REQUIRE(f.waitUntil([&] { return pointVolume() != -3.0; }));
 	CHECK(std::abs(pointVolume() - 3.0) < 0.05);
 	CHECK(f.audioEvents()[0].at("volumeCurve").size() == 1);
+}
+
+TEST_CASE("below 0 dB of event volume, the draw tool takes a curve point no higher than +6 dB", "[unit]")
+{
+	// #829: a point goes up to +6 dB, so with the event at -12 dB the line reaches -6 dB at most, a quarter up the
+	// 40 dp lane, whose top stays +6 dB for every event. A click or drag above that puts the point at +6 dB.
+	Fixture f;
+	const auto pointVolume = [&f] { return f.audioEvents()[0].at("volumeCurve")[0].at("volume").get<double>(); };
+	// Waits until the display shows the event's line with points, at most at gain in all.
+	const auto shows = [&f](size_t points, double gain)
+	{
+		return f.waitUntil(
+			[&f, points, gain]
+			{
+				const std::vector<ui::FadeLines::Lane>& lanes = fadeLines(f).lanes();
+				if (lanes.empty() || lanes[0].volumes.size() != 1 || lanes[0].volumes[0].points.size() != points)
+					return false;
+				const ui::VolumeLine& line = lanes[0].volumes[0];
+				return std::abs((line.gain * (points != 0 ? line.points[0].gain : 1.0)) - gain) < 0.01;
+			});
+	};
+	f.call("audioEvent.set", {{"event", f.event}, {"volume", -12.0}});
+	REQUIRE(shows(0, 0.25));
+	f.display.setTool(ui::Tool::Draw);
+	f.click(220, 2);
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("volumeCurve").size() == 1; }));
+	CHECK(pointVolume() == 6.0);
+	REQUIRE(shows(1, 0.5));
+	// Dragged up to the top, it stays as it is and sends no edit.
+	const Json before = f.call("project.revision");
+	f.drag(220, 30, 220, 0);
+	CHECK(f.call("project.revision") == before);
+	CHECK(pointVolume() == 6.0);
+	// 5 dp down from there: an eighth of the lane, -12 dB in all, the point 0 dB.
+	f.drag(220, 30, 220, 35);
+	REQUIRE(f.waitUntil([&] { return pointVolume() != 6.0; }));
+	CHECK(std::abs(pointVolume()) < 0.1);
 }
 
 TEST_CASE("Remove Volume Curve removes the selected events' curves, or resets them in the selection range", "[unit]")

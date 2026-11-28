@@ -411,13 +411,12 @@ namespace gnubase::engine
 					ids[event->id] = project.newId();
 					events.push_back(*event);
 				}
+				// Their crossfades and quantize origins name the copies of the events (#2166).
 				for (AudioEvent& event : events)
 				{
-					const auto from = ids.find(event.crossfade.from);
-					if (from == ids.end())
+					remapCopiedEvent(event, ids);
+					if (event.crossfade.from == 0)
 						event.crossfade = Crossfade();
-					else
-						event.crossfade.from = from->second;
 					event.id = ids.at(event.id);
 					event.front = 0;
 					event.part = copy.id;
@@ -3600,6 +3599,9 @@ namespace gnubase::engine
 				copy.part = part.id;
 				copy.position = rebased(project,
 					shifted(project, copy.position, gap.shift(copy.position.base, 1), false), part.position.base);
+				// It keeps the source's quantize origin with the crossfades from the copies of the events (#2166). As
+				// for a moved part, the origin counts only where quantizing left the source: in the same place.
+				remapCopiedEvent(copy, ids);
 				noSliceOrigin(copy);
 				const auto existing = project.audioEvents.find(copy.id);
 				if (const auto from = ids.find(event->crossfade.from); from != ids.end())
@@ -3692,6 +3694,32 @@ namespace gnubase::engine
 			}
 			if (changed)
 				context.emit("midiPart.changed", {{"part", toJson(part)}});
+		}
+	}
+
+	void syncStashedSharedParts(Track& track)
+	{
+		for (TrackVersion& version : track.versions)
+		{
+			std::map<ObjectId, AudioEvent> events;
+			for (const AudioEvent& event : version.audioEvents)
+				events[event.id] = event;
+			std::map<ObjectId, const AudioPart*> sources; // the copy with the lowest id of each group
+			for (const AudioPart& part : version.audioParts)
+				if (part.shared != 0)
+					if (const AudioPart*& source = sources[part.shared]; source == nullptr || part.id < source->id)
+						source = &part;
+			for (const AudioPart& part : version.audioParts)
+			{
+				if (part.shared == 0 || sources.at(part.shared) == &part)
+					continue;
+				const AudioPart& source = *sources.at(part.shared);
+				for (const auto& [from, to] : pairedEvents(events, source, events, part))
+					events.at(to).position.value =
+						part.position.value + events.at(from).position.value - source.position.value;
+			}
+			for (AudioEvent& event : version.audioEvents)
+				event = events.at(event.id);
 		}
 	}
 
@@ -3966,6 +3994,34 @@ namespace gnubase::engine
 					"so do locked ones. splitNotes as in range.split. Returns the cropped events.",
 				schema(rangeParameters, {}), eventsResult(), false},
 			"Crop Range", cropRange);
+
+		// Range Tool Splits Partly Selected Events (#1910): the event display's Mute and Unmute on a range.
+		Json withMute = rangeParameters;
+		withMute["mute"] = boolean();
+		addEdit(engine,
+			{"range.set", 1,
+				"Splits the audio events and MIDI parts on " + range +
+					" at its edges as range.split does (splitNotes too), then mutes or unmutes (mute) those in it as "
+					"event.set does: Mute and Unmute on a selection range with Range Tool Splits Partly Selected "
+					"Events (reference manual pp. 277, 293, 1595). Locked events stay whole and are set only when they "
+					"lie wholly in the range. Returns the events it set.",
+				schema(withMute, {"mute"}), eventsResult(), false},
+			"Change events",
+			[this](Project& project, CommandContext& context)
+			{
+				const Range range = rangeFrom(project, context, true);
+				splitRange(project, context);
+				Json set = Json::array();
+				for (const Item& item : within(project, range.tracks, range.start, range.end, true))
+					if (!item.locked() ||
+						(samples(project, item.position()) >= range.start &&
+							samples(project, endOf(project, item)) <= range.end))
+						set.push_back(item.id());
+				if (set.empty())
+					return Json{{"events", set}};
+				return runEdit(
+					"event.set", project, {{"events", set}, {"mute", context.parameters().at("mute")}}, context);
+			});
 
 		addEdit(engine,
 			{"range.delete", 1,

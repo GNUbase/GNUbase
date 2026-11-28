@@ -620,6 +620,7 @@ namespace gnubase::engine
 					point.position = time::rebase(point.position, base, project.tempo, project.sampleRate);
 				context.emit("automationLane.changed", {{"lane", toJson(lane)}});
 			}
+		syncStashedSharedParts(track);
 		track.timeOffset =
 			time::rebase({track.timeBase, track.timeOffset}, base, project.tempo, project.sampleRate).value;
 		track.timeBase = base;
@@ -671,12 +672,15 @@ namespace gnubase::engine
 				context->emit("automationLane.changed", {{"lane", toJson(lane)}});
 		}
 		for (auto& [id, track] : project.trackById)
+		{
+			syncStashedSharedParts(track);
 			if (track.type == TrackType::Ruler && track.timeBase == time::TimeBase::Linear)
 			{
 				track.timeOffset = rescale(track.timeOffset, factor);
 				if (context != nullptr)
 					context->emit("track.changed", {{"track", toJson(track)}});
 			}
+		}
 		project.sampleRate = sampleRate;
 		// At a lower rate, a short cycle marker may become shorter than a sample, in either time base.
 		for (auto& [id, marker] : project.markers)
@@ -1201,6 +1205,17 @@ namespace gnubase::engine
 			{
 				changed.output = parameters.at("output").get<ObjectId>();
 				checkOutput(project, changed, changed.output);
+				if (changed.output != 0)
+					changed.midiPort.clear();
+			}
+			if (parameters.contains("midiPort"))
+			{
+				changed.midiPort = parameters.at("midiPort").get<std::string>();
+				require(type == TrackType::Midi || changed.midiPort.empty(), "only MIDI channels play to a MIDI port");
+				require(changed.midiPort.empty() || changed.output == 0 || !parameters.contains("output"),
+					"a MIDI channel plays to an instrument or to a MIDI port, not both");
+				if (!changed.midiPort.empty())
+					changed.output = 0;
 			}
 			if (parameters.contains("instrument"))
 			{
@@ -2192,6 +2207,9 @@ namespace gnubase::engine
 				require(type == TrackType::Midi || type == TrackType::Instrument,
 					"only MIDI and instrument tracks have midiInput");
 				changed.midiInput = parameters.at("midiInput").get<std::string>();
+				require(changed.midiInput == "all" || changed.midiInput == "chordPads" || changed.midiInput == "none" ||
+						changed.midiInput.find("/in/") != std::string::npos,
+					"midiInput must be all, chordPads, none or a MIDI input's midi.portSettings key");
 			}
 			changed.mute = parameters.value("mute", changed.mute);
 			changed.solo = parameters.value("solo", changed.solo);
@@ -4780,7 +4798,13 @@ namespace gnubase::engine
 				"sent. midiChannel is the MIDI channel they go out on, 0 to 15, or null (Any, the default) for MIDI "
 				"channel 1. A MIDI track set to a channel also plays its parts' notes and controller events, what its "
 				"input plays and its MIDI automation on it; Any keeps their own channels. device names the "
-				"installed MIDI device (midiDevice.install) whose patches choose them, or is empty. monitor and "
+				"installed MIDI device (midiDevice.install) whose patches choose them, or is empty. midiPort is the "
+				"MIDI output port a MIDI channel plays to instead of an instrument, by its key in midi.portSettings "
+				"(backend/out/id, see midi.ports), or empty for none, the default: its events go there at the times "
+				"of their frames, one output latency ahead, and are dropped while the port isn't connected, which "
+				"keeps "
+				"the routing; setting it "
+				"clears output, and an output clears it. monitor and "
 				"recordEnable are an audio track's buttons: monitor hears the input bus, recordEnable arms the track "
 				"for recording "
 				"and, by the user setting audio.autoMonitoring, monitors too: manual never, whileRecordEnabled always, "
@@ -4788,7 +4812,9 @@ namespace gnubase::engine
 				"Monitoring glides in and out over one audio block. MIDI and instrument tracks have them too: "
 				"recordEnable arms the track for MIDI recording, and while either is on, the track plays what comes "
 				"from its MIDI input, midiInput: all (all MIDI inputs, the default), chordPads (only the chord pads, "
-				"which play into it also with Chord Pad Output Mode off, chordPads.set outputMode) or none. "
+				"which play into it also with Chord Pad Output Mode off, chordPads.set outputMode), none, or a single "
+				"MIDI input port, by its midi.portSettings key such as dummy/in/Keys (reference manual p. 348), also "
+				"one outside all MIDI inputs or not there now. "
 				"inputTransformer (MIDI "
 				"and instrument tracks): {mode, modules}, mode off, track (its own modules) or project (those of "
 				"midi.setInputTransformer), modules as midi.setInputTransformer takes them; the modules that are on "
@@ -4860,8 +4886,8 @@ namespace gnubase::engine
 						{"midiVolume", {{"type", {"integer", "null"}}}}, {"midiPan", {{"type", {"integer", "null"}}}},
 						{"program", {{"type", {"integer", "null"}}}}, {"bank", {{"type", {"integer", "null"}}}},
 						{"midiChannel", {{"type", {"integer", "null"}}}}, {"device", stringSchema},
-						{"volume", numberSchema}, {"pan", numberSchema}, {"monitor", booleanSchema},
-						{"recordEnable", booleanSchema}, {"midiInput", enumSchema({"all", "chordPads", "none"})},
+						{"midiPort", stringSchema}, {"volume", numberSchema}, {"pan", numberSchema},
+						{"monitor", booleanSchema}, {"recordEnable", booleanSchema}, {"midiInput", stringSchema},
 						{"mute", booleanSchema}, {"solo", booleanSchema}, {"exclusive", booleanSchema},
 						{"soloDefeat", booleanSchema}, {"listen", booleanSchema}, {"notes", stringSchema},
 						{"linked", booleanSchema}, {"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]},

@@ -635,6 +635,18 @@ TEST_CASE("ui_window activates, minimizes and restores a window, as the Windows 
 	fixture.call("ui_window", {{"window", other}, {"action", "activate"}});
 	CHECK(!fixture.ui.windows.minimized(other));
 	CHECK(fixture.ui.windows.front() == other);
+	// deactivate takes the keyboard focus away, as the window system reports it: every key of that window goes up
+	// (#2143).
+	std::vector<ui::WindowId> lost;
+	fixture.ui.shell.onKeyReleased(
+		[&lost](ui::Window& window, const ui::KeyPress& keys)
+		{
+			if (keys.focusLost)
+				lost.push_back(window.id());
+		});
+	fixture.call("ui_window", {{"window", other}, {"action", "deactivate"}});
+	CHECK(lost == std::vector<ui::WindowId>{other});
+	fixture.ui.shell.onKeyReleased({});
 	CHECK_THAT(fixture.fail("ui_window", {{"window", other}, {"action", "maximize"}}), ContainsSubstring("action"));
 	CHECK_THAT(fixture.fail("ui_window", {{"window", 99}, {"action", "restore"}}), ContainsSubstring("no window 99"));
 }

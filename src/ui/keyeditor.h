@@ -112,6 +112,10 @@ namespace gnubase::ui
 		void transpose(int semitones);
 		// Deletes the selected notes (keyEditor.delete).
 		void removeSelected();
+		// Right and Left Arrow in step input (keyEditor.stepRight and stepLeft, p. 1220): moves the step input cursor
+		// by steps of the quantize grid, or makes the chord whose keys are held that much longer or shorter
+		// (editor.step). False while step input is off.
+		bool step(int steps);
 
 	private:
 		struct Note
@@ -232,15 +236,17 @@ namespace gnubase::ui
 		void renderInfo();
 		// Per-note expression (#1512, pp. 1303-1313): the steps of a note's points of the type, as lines at their
 		// values in percent of a span of ticks that starts offset ticks before the note. Steps narrower than minimum
-		// ticks join the next ones.
+		// ticks join the next ones. A color ("#rrggbb") is the expression's Parameter Color, empty for the theme's.
 		static std::string stepsRml(const engine::Json& points, const std::string& type, int64_t offset, int64_t span,
-			int64_t length, int64_t minimum);
+			int64_t length, int64_t minimum, const std::string& color);
 		// The expression editor: open on the selected notes, from the first one's start to the last one's end, it
 		// shows their points of the view's expressionType.
 		void renderExpression();
 		std::pair<int64_t, int64_t> expressionSpan() const;
 		// Whether the note expression setup of a part's track hides an expression (#2120, p. 1301).
 		bool expressionHidden(uint64_t part, const std::string& type) const;
+		// The Parameter Color its track's setup gives the expression over a part's notes, or empty (#2120).
+		std::string expressionColor(uint64_t part, const std::string& type) const;
 		// The draw tool's points or the erase tool's sweep at the mouse in the expression editor.
 		void paint(const Rml::Event& event);
 		// Ends its gesture: the selected notes it reached get the points it drew in the range it swept, as
@@ -271,6 +277,8 @@ namespace gnubase::ui
 		void editSound(int pitch, const std::string& field, const std::string& text);
 		void place(Rml::Element& element, int64_t start, int64_t length, int pitch) const;
 		std::string partsRml() const;
+		void showSchemeColors(const engine::Json& colors); // ui.eventColors, and the notes in them
+		void openColorsSetup(); // the Event Colors menu's Setup (pp. 1134-1136): resources/ui/event-colors.rml
 		void noteColors(const std::string& colors, const engine::Json& part, const engine::Json& track,
 			const std::map<uint64_t, const engine::Json*>& maps);
 
@@ -359,9 +367,12 @@ namespace gnubase::ui
 		// The notes' colors that the Event Colors menu chooses (pp. 1133-1134), by part and note: none for the style
 		// sheets' color.
 		std::map<std::pair<uint64_t, uint64_t>, std::string> m_noteColors;
-		std::string m_expressionRml;                                    // the expression editor's lines as last set
+		engine::Json m_schemeColors = engine::Json::object(); // ui.eventColors: velocity, pitch and channel colors
+		std::string m_expressionRml;                          // the expression editor's lines as last set
 		std::set<std::pair<uint64_t, std::string>> m_hiddenExpressions; // by part, as its track's setup hides them
-		std::string m_expressionItems;                                  // Parameter Selection's items as last set
+		// By part and expression, the Parameter Colors of its track's setup (#2120).
+		std::map<std::pair<uint64_t, std::string>, std::string> m_expressionColors;
+		std::string m_expressionItems; // Parameter Selection's items as last set
 
 		Gesture m_gesture = Gesture::None;
 		std::pair<double, int> m_pressedAt;
