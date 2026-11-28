@@ -129,8 +129,9 @@ namespace gnubase::ui
 		engine::Json close(std::optional<WindowId> window, bool quit);
 
 		// What the Windows dialog does to a window (#163): action "activate" brings it to the front with the focus,
-		// restored (Shell::raise), "minimize" minimizes it, "restore" restores it. Returns an empty object; throws
-		// std::invalid_argument for another action.
+		// restored (Shell::raise), "minimize" minimizes it, "restore" restores it. "deactivate" makes it lose the
+		// keyboard focus as the window system reports it (KeyPress::focusLost), which ends the keys and buttons held
+		// there, e.g. winding (#2143). Returns an empty object; throws std::invalid_argument for another action.
 		engine::Json arrange(std::optional<WindowId> window, const std::string& action);
 
 	private:

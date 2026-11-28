@@ -1206,6 +1206,25 @@ namespace gnubase::ui
 		m_unsaved = true;
 	}
 
+	std::optional<float> Docking::boundsScale(const std::string& name) const
+	{
+		const Json* scale = find(m_layout, {"windows", name, "uiScale"});
+		if (scale == nullptr || !scale->is_number() || !(scale->get<float>() > 0.0F))
+			return std::nullopt;
+		return scale->get<float>();
+	}
+
+	void Docking::setBoundsScale(const std::string& name, float scale)
+	{
+		Json& entry = m_layout["windows"][name];
+		if (!entry.is_object())
+			entry = Json::object();
+		if (entry.value("uiScale", Json()) == scale)
+			return;
+		entry["uiScale"] = scale;
+		m_unsaved = true;
+	}
+
 	bool Docking::savedMaximized(const std::string& name) const
 	{
 		const Json* maximized = find(m_layout, {"windows", name, "maximized"});

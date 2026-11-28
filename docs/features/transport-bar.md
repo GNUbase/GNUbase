@@ -158,7 +158,10 @@ the same pane for its own sections (Set up Transport Panel, p. 295). Both are ke
   `AppUi` sizes the window with the window's dp ratio and the pixels of a coordinate of the window system, opens it at
   the saved size, and follows `ui.scale` (`Shell::onUiScale`): a window at a preset's size goes to that size at the
   new scale, one that the user sized keeps its proportions. A new size from `ui.timeDisplay`, not another option such
-  as Show Beat Count Only, sets the size; a window with saved bounds opens with them (#566, #569).
+  as Show Beat Count Only, sets the size; a window with saved bounds opens with them (#566, #569). Its entry in
+  `ui.layout` keeps the UI scale those bounds were saved at (`uiScale`, `Docking::boundsScale`), so a window closed
+  while the scale changed, before a restart or in a workspace saved at another scale, opens with its bounds scaled to
+  the scale now (#2143).
 
 ## Key commands
 

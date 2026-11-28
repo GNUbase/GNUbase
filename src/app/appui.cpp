@@ -1869,16 +1869,18 @@ namespace gnubase::app
 	}
 
 	// The time display window grows and shrinks with the UI scale, as its digits do (#566): a window at the size of one
-	// of its presets stays at that one, one the user sized keeps its proportions. Closed, it keeps the change for when
-	// it opens with the bounds it was closed with.
+	// of its presets stays at that one, one the user sized keeps its proportions. ui.layout keeps the UI scale with its
+	// bounds, so that a window closed meanwhile, also before a restart or in a workspace, opens scaled from the one it
+	// was saved at (#2143).
 	void AppUi::scaleTimeDisplay(float before, float after)
 	{
 		if (!(before > 0.0F))
 			return;
 		if (const ui::Window* window = timeDisplay(); window != nullptr && m_timeDisplay.controls)
+		{
 			scaleTimeDisplayBounds(*window, m_timeDisplay.controls->size(), after / before);
-		else
-			m_timeDisplayScaling *= after / before;
+			m_docking.setBoundsScale("timeDisplay", after);
+		}
 	}
 
 	void AppUi::scaleTimeDisplayBounds(const ui::Window& window, int size, float factor)
@@ -1917,7 +1919,8 @@ namespace gnubase::app
 		{
 			if (saved)
 			{
-				scaleTimeDisplayBounds(*window, size, m_timeDisplayScaling);
+				const float scale = m_shell.uiScale();
+				scaleTimeDisplayBounds(*window, size, scale / m_docking.boundsScale("timeDisplay").value_or(scale));
 			}
 			else if (ui::Rect bounds = m_shell.bounds(window->id());
 				!(bounds.size() == timeDisplaySize(m_shell, *window, size, window->dpRatio())))
@@ -1927,7 +1930,7 @@ namespace gnubase::app
 				bounds.height = timeDisplaySize(m_shell, *window, size, window->dpRatio()).height;
 				m_shell.setBounds(window->id(), bounds);
 			}
-			m_timeDisplayScaling = 1.0F;
+			m_docking.setBoundsScale("timeDisplay", m_shell.uiScale());
 		}
 		m_docking.saveWindows();
 	}

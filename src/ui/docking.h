@@ -183,6 +183,11 @@ namespace gnubase::ui
 		// which saves it also when no window moved.
 		std::optional<int> fittedWidth(const std::string& name) const;
 		void setFittedWidth(const std::string& name, int width);
+		// The UI scale the window's bounds in ui.layout were saved at, kept in its entry as uiScale, for a window whose
+		// size follows the UI scale, such as the time display window (#2143). None if ui.layout has none. Like a
+		// fitted width, a scale set goes to the engine with the next save.
+		std::optional<float> boundsScale(const std::string& name) const;
+		void setBoundsScale(const std::string& name, float scale);
 
 		// Whether a panel shows: in a window of its own, or as its zone's active tab while the zone shows. What create
 		// returned stays while the panel's tab is hidden behind another one or its zone is, e.g. to refresh it only

@@ -352,9 +352,7 @@ TEST_CASE("the on-screen keyboard plays computer keys by their places, labels th
 	app.shell().unusedKey(app.main(), ui::KeyPress{KI_M, 0});
 	app.shell().keyReleased(app.main(), ui::KeyPress{KI_UNKNOWN, 0});
 	CHECK(keyElement(app, 11).IsClassSet("pressed"));
-	ui::KeyPress lost;
-	lost.focusLost = true;
-	app.shell().keyReleased(app.main(), lost);
+	app.ui().arrange(std::nullopt, "deactivate"); // the window loses the keyboard focus
 	CHECK(!keyElement(app, 11).IsClassSet("pressed"));
 
 	// The octave and velocity are user settings, which last across restarts.
