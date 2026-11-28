@@ -79,7 +79,9 @@ if the pressed point were still in it. An event that plays another clip after a 
 or flattening it into a new file) keeps the press where it was in the event. A drag with Ctrl that ends over the pressed
 event's own lane moves nothing and leaves the selection as it is: only a click with Ctrl adds the event or takes it out.
 The other selected events go by as many lanes as the pressed one, none above lane 0. A press on an event whose element
-still shows a move the editor hasn't shown the engine's answer to goes from where the element shows, in time and lane.
+still shows a move the editor hasn't shown the engine's answer to goes from where the element shows, in time and lane,
+also when it ends before that answer: its preview and its own move start from there, and a drag with Ctrl keeps the
+element's time.
 The mouse is read in the display's padding box, where RmlUi places the lanes and the events, so a border a theme gives
 the display doesn't shift them.
 A press on the pixel row at an event's bottom edge, which RmlUi's hit test gives the event and the display's lanes the
@@ -160,8 +162,9 @@ don't follow the warp yet (#1293).
   events by as many lanes and not above lane 0, the Ctrl drag's element in order and the selection as it was, and a
   Ctrl drag along its event's lane moving nothing and selecting nothing; a move and a Ctrl drag pressed on their event's
   top or bottom row keeping its lane, at scale 1 and at 1.2 on a lane whose top row reads as the lane above; a press on
-  an event before the editor shows its last move going from where it shows; a border on the display; a move ending without its effect when its event is removed or
-  leaves the part editing mode, and a Ctrl drag of an event that isn't selected moving nothing when its part leaves the
-  part editing mode; a view the engine answered before a click leaving the click's selection, and a selection from the
-  engine showing once the click's is answered.
+  an event before the editor shows its last move going from where it shows, also a move and a Ctrl drag released
+  while the engine still holds that move; a border on the display; a move ending without its effect when its event is
+  removed or leaves the part editing mode, and a Ctrl drag of an event that isn't selected moving nothing when its part
+  leaves the part editing mode; a view the engine answered before a click leaving the click's selection, and a selection
+  from the engine showing once the click's is answered.
 - `tests/eventediting_tests.cpp`: a double click on an audio part opens it in the audio part editor.

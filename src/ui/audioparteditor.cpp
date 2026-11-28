@@ -302,6 +302,9 @@ namespace gnubase::ui
 		if (found->clip != m_pressed->clip)
 			m_pressedInClip += (static_cast<double>(found->offset) / found->rate) -
 				(static_cast<double>(m_pressed->offset) / m_pressed->rate);
+		// The project shown has the move the element showed at the press, or one of its own: the move goes from there.
+		if (found->start != m_pressed->start || found->lane != m_pressed->lane)
+			m_pressedAhead = {0.0, 0};
 		// The move goes on from the event as it is now; render() works it out again once the display is laid out.
 		m_pressed = *found;
 	}
@@ -313,7 +316,8 @@ namespace gnubase::ui
 		if (!m_pressed)
 			return;
 		const auto [seconds, lane] = movedAt(m_draggedTo);
-		m_moved = {m_gesture == Gesture::Move ? movedBy(*m_pressed, seconds) : 0.0, lane - m_pressed->lane};
+		m_moved = {
+			m_gesture == Gesture::Move ? movedBy(*m_pressed, seconds) : m_pressedAhead.first, lane - m_pressed->lane};
 	}
 
 	// RmlUi's hit test takes in both edges of a box, so the pressed event also gets the pixel row at its bottom edge,
@@ -457,6 +461,7 @@ namespace gnubase::ui
 					setClass(events->GetChild(i), "outside", found->outside);
 				}
 		}
+		m_aheadEvents.clear();
 		moveAgain(true); // a render while a move drags, as when the selection comes back, keeps showing it
 		if (m_waveforms && display != nullptr)
 		{
@@ -808,15 +813,18 @@ namespace gnubase::ui
 		if (pressed != nullptr)
 			m_pressed = *pressed;
 		m_pressedInClip = 0.0;
+		m_pressedAhead = {0.0, 0};
 		m_intoEvent = 0.0F;
 		if (Rml::Element* element = withAttribute(target, "event", root); pressed != nullptr && element != nullptr)
 		{
 			// The press's place in the pressed event's element: its time in the clip, and px kept half a pixel off the
-			// element's edges (movedAt()). From the element, not the event: until the engine has answered a move, the
-			// element shows where the move took it, in time and lane.
-			const Rml::Vector2f corner = element->GetAbsoluteOffset(Rml::BoxArea::Border);
+			// element's edges (movedAt()). From the element, not the event: until the editor shows the engine's answer
+			// to a move, the element shows where the move took it, in time and lane.
+			if (std::find(m_aheadEvents.begin(), m_aheadEvents.end(), pressed->id) != m_aheadEvents.end())
+				m_pressedAhead = m_ahead;
 			m_pressedInClip = (static_cast<double>(pressed->offset) / pressed->rate) +
-				(pressed->shownStart - pressed->start) + (seconds - at(corner).first);
+				(seconds - (pressed->start + m_pressedAhead.first));
+			const Rml::Vector2f corner = element->GetAbsoluteOffset(Rml::BoxArea::Border);
 			const float height = element->GetBox().GetSize(Rml::BoxArea::Border).y;
 			const float inEvent = m_pressedMouse.y - corner.y;
 			m_intoEvent =
@@ -944,12 +952,17 @@ namespace gnubase::ui
 			return;
 		// What release() moves: the selected events, or with Ctrl the pressed one if it isn't selected.
 		const bool alone = m_gesture == Gesture::MoveVertical && !selected(*m_pressed);
+		m_ahead = m_moved;
+		m_aheadEvents.clear();
 		for (int i = 0; i < events->GetNumChildren(); ++i)
 		{
 			Rml::Element* element = events->GetChild(i);
 			const Event* shown = eventOf(element);
 			if (shown != nullptr && (alone ? shown->id == m_pressed->id : selected(*shown)))
+			{
 				place(*element, shown->shownStart + dt, shown->shownEnd + dt, std::max(shown->lane + dl, 0));
+				m_aheadEvents.push_back(shown->id);
+			}
 		}
 	}
 
@@ -969,7 +982,10 @@ namespace gnubase::ui
 			return;
 		const auto [seconds, lane] =
 			movedAt(Rml::Vector2f(event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)));
-		const double dt = gesture == Gesture::Move && isDrag ? movedBy(*m_pressed, seconds) : 0.0;
+		// The time from the event as the engine will have it by then: a move the element showed at the press and the
+		// project shown doesn't have yet is queued before this one.
+		const double dt =
+			gesture == Gesture::Move && isDrag ? movedBy(*m_pressed, seconds) - m_pressedAhead.first : 0.0;
 		const int dl = isDrag ? lane - m_pressed->lane : 0;
 		if (gesture == Gesture::MoveVertical && !isDrag)
 		{
@@ -995,7 +1011,8 @@ namespace gnubase::ui
 		for (const auto& [id, from] : moved)
 		{
 			ids.push_back(id);
-			if (dl != 0)
+			// Also back to the lane the project shown has, from the one a queued move takes the events to.
+			if (isDrag && (dl != 0 || m_pressedAhead.second != 0))
 				lanes[std::max(from + dl, 0)].push_back(id);
 		}
 		Json commands = Json::array();

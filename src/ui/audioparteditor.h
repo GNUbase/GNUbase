@@ -170,6 +170,13 @@ namespace gnubase::ui
 		double m_pressedInClip = 0.0;
 		Rml::Vector2f m_pressedMouse; // px
 		float m_intoEvent = 0.0F;     // px that bring the press into its event's element (movedAt())
+		// Seconds and lanes the pressed event's element shows on from the event in the project shown, by a move the
+		// editor sent and doesn't show the engine's answer to yet; none once it does (updateMove()).
+		std::pair<double, int> m_pressedAhead;
+		// Seconds and lanes the last preview() moved these events' elements by, from where the project shown has them;
+		// render() puts them back there.
+		std::pair<double, int> m_ahead;
+		std::vector<uint64_t> m_aheadEvents;
 		bool m_dragged = false;
 		Rml::Vector2f m_draggedTo;                 // px, the mouse's last place in a dragged move
 		std::pair<double, int> m_moved;            // a dragged move's seconds and lanes

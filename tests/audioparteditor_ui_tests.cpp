@@ -3,6 +3,7 @@
 // tools drive it: opening it, the part display with its lanes, events and waveforms, every tool, the info line and
 // opening an event in the sample editor. tests/audioparteditor_tests.cpp checks the engine's side.
 #include "engine/time/tempomap.h"
+#include "testutils/commandholds.h"
 #include "ui/audioparteditor.h"
 #include "ui/enginebinding.h"
 #include "ui/keycommands.h"
@@ -1487,6 +1488,58 @@ TEST_CASE(
 	CHECK(f.event(f.first).at("position") == (g_second * 3) / 4);
 	CHECK(f.event(f.first).at("lane") == 1);
 	f.settle();
+}
+
+// As above, but the second drag ends while the engine still holds the first move: its preview and its own move go from
+// where the element showed at the press, and a Ctrl drag keeps the element's time (#1293).
+TEST_CASE(
+	"a move of the audio part editor released before the engine answers the last move goes from where it shows", "[ui]")
+{
+	const bool ctrl = GENERATE(false, true);
+	CAPTURE(ctrl);
+	test::CommandHolds holds; // declared before the fixture: its engine's command thread waits in hold()
+	Fixture f;
+	const test::ReleaseHolds releaseHolds{holds};
+	f.app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	engine::Client holder(f.app.engine(), "holder");
+	const ui::EngineBinding& binding = f.app.appUi().binding();
+	f.open();
+	// No read is out that would show the project again while the engine is held.
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return binding.waiting("project.get") == 0 && binding.waiting("editor.get") == 0 &&
+				binding.waiting("editor.set") == 0;
+		}));
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	f.press(f.at(0.25, 0));
+	f.moveTo(f.at(0.77, 1));
+	REQUIRE(f.onLane(f.first, 1));
+	REQUIRE(std::abs(f.shownX(f.first) - pointOf(f.at(0.5, 1)).x) <= 2.0);
+	f.release();
+	// Pressed again a quarter second into the event where it shows, dragged and released, all while the first move
+	// queues behind the hold: a quarter second further along the lane, or with Ctrl back to lane 0.
+	const int modifiers = ctrl ? Rml::Input::KM_CTRL : 0;
+	f.press(f.at(0.75, 1), modifiers);
+	f.moveTo(ctrl ? f.at(0.75, 0) : f.at(1.02, 1), modifiers);
+	const Json known = f.audioPartEditor()->project().at("audioEvents");
+	REQUIRE(std::any_of(known.begin(), known.end(),
+		[&](const Json& each) { return each.at("id") == f.first && each.at("position") == 0; }));
+	const int lane = ctrl ? 0 : 1;
+	const double seconds = ctrl ? 0.5 : 0.75;
+	CHECK(f.onLane(f.first, lane));
+	CHECK(std::abs(f.shownX(f.first) - pointOf(f.at(seconds, lane)).x) <= 2.0);
+	f.release(modifiers);
+	holds.release(1);
+	const auto expected = static_cast<int64_t>(std::llround(seconds * g_second));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.event(f.first).at("position") == expected && f.event(f.first).at("lane") == lane; }));
+	f.settle();
+	CHECK(f.event(f.first).at("position") == expected);
+	CHECK(f.event(f.first).at("lane") == lane);
 }
 
 // The lanes go as the time does: the pressed event to the lane under the mouse, whatever moves it during the drag, and
