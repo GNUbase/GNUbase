@@ -1123,10 +1123,10 @@ namespace gnubase::ui
 		}
 	}
 
-	void Docking::addWindow(
-		const std::string& name, std::function<WindowId()> current, std::function<void(bool open)> setOpen)
+	void Docking::addWindow(const std::string& name, std::function<WindowId()> current,
+		std::function<void(bool open)> setOpen, std::function<void()> placed)
 	{
-		AppWindow window{name, std::move(current), std::move(setOpen), false, {}, false};
+		AppWindow window{name, std::move(current), std::move(setOpen), std::move(placed), false, {}, false};
 		const WindowId id = window.current();
 		window.open = id != 0 && m_shell.find(id) != nullptr;
 		if (window.open)
@@ -1181,6 +1181,8 @@ namespace gnubase::ui
 				m_shell.setMaximized(id, false); // the saved bounds are the normal ones
 				m_shell.setBounds(id, *saved);
 				window.bounds = m_shell.bounds(id);
+				if (window.placed)
+					window.placed(); // bounds it changes go into ui.layout with the next saveWindows
 			}
 			m_shell.setMaximized(id, maximized);
 			window.maximized = maximized;

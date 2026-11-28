@@ -1883,6 +1883,18 @@ namespace gnubase::app
 		}
 	}
 
+	// Another client's ui.layout, such as a workspace's, gave the open window bounds saved at another UI scale.
+	void AppUi::placeTimeDisplay()
+	{
+		const ui::Window* window = timeDisplay();
+		if (window == nullptr || !m_timeDisplay.controls)
+			return;
+		const float scale = m_shell.uiScale();
+		scaleTimeDisplayBounds(
+			*window, m_timeDisplay.controls->size(), scale / m_docking.boundsScale("timeDisplay").value_or(scale));
+		m_docking.setBoundsScale("timeDisplay", scale);
+	}
+
 	void AppUi::scaleTimeDisplayBounds(const ui::Window& window, int size, float factor)
 	{
 		ui::Rect bounds = m_shell.bounds(window.id());

@@ -233,6 +233,7 @@ namespace gnubase::app
 		void toggleTransportPanel();
 		void toggleTimeDisplay();
 		void scaleTimeDisplay(float before, float after); // the UI scale changed
+		void placeTimeDisplay();                          // another ui.layout placed the open window
 		void scaleTimeDisplayBounds(const ui::Window& window, int size, float factor);
 		// window.maxRecordTime: the Max. Record Time window (resources/ui/max-record-time.rml, #645).
 		void toggleMaxRecordTime();

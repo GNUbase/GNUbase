@@ -232,10 +232,11 @@ position, locator and range displays in three formats, and past the largest proj
 and a length typed stop too, also for turns far larger than a wheel's; a drag and wheel turns on the tempo field as one
 undo step each, in fixed tempo mode and in tempo track mode; a tempo with more decimals than the field shows, kept when
 the field is left untouched and set when its number is typed; the position typed back into the primary display during
-playback; Show Beat Count Only and the window sizes, kept for the window opened again; and the setup panes of the
-transport bar and the panel, each with its own sections, and Show All. A button or menu item with a command that doesn't
-exist, parameters it doesn't take or parameters that aren't JSON makes `TransportControls` throw; without a check, only
-the last. `tests/mainmenu_tests.cpp` opens the transport panel and the time display window from a copy of the resources
-with a control that is refused: the window closes again, also when it is opened a second time, `transportPanel()` or
-`timeDisplay()` stays null, and the other window still opens. `tests/keycommands_tests.cpp` checks held keys,
-`tests/theme_tests.cpp` the themes' time display sizes.
+playback; Show Beat Count Only and the window sizes, kept for the window opened again; the time display window's bounds
+scaled from the UI scale they were saved at, when it opens after a restart and when another layout places it open; and
+the setup panes of the transport bar and the panel, each with its own sections, and Show All. A button or menu item with
+a command that doesn't exist, parameters it doesn't take or parameters that aren't JSON makes `TransportControls` throw;
+without a check, only the last. `tests/mainmenu_tests.cpp` opens the transport panel and the time display window from a
+copy of the resources with a control that is refused: the window closes again, also when it is opened a second time,
+`transportPanel()` or `timeDisplay()` stays null, and the other window still opens. `tests/keycommands_tests.cpp` checks
+held keys, `tests/theme_tests.cpp` the themes' time display sizes.

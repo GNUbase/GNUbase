@@ -2384,6 +2384,29 @@ TEST_CASE(
 	CHECK(app.appUi().docking().layout().at("windows").at("timeDisplay").at("uiScale") == 2.0);
 }
 
+TEST_CASE("an open time display window scales a layout's bounds from the UI scale they were saved at (#2143)", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.appUi().showProject();
+	app.call("settings.set", {{"key", "ui.scale"}, {"value", 2.0}});
+	REQUIRE(app.waitUntil([&app] { return app.shell().uiScale() == 2.0F; }));
+	ui::Window& display = openTimeDisplay(app);
+	app.appUi().docking().saveWindows();
+
+	// A workspace, or another client, sets a layout whose bounds were saved at a UI scale of 1.
+	Json layout = app.appUi().docking().layout();
+	Json& entry = layout["windows"]["timeDisplay"];
+	entry["bounds"]["width"] = 400;
+	entry["bounds"]["height"] = 100;
+	entry["uiScale"] = 1.0;
+	app.call("settings.set", {{"key", "ui.layout"}, {"value", layout}});
+	REQUIRE(app.waitUntil([&app, &display] { return app.shell().bounds(display.id()).size() == ui::Size{800, 200}; }));
+	CHECK(digitsFit(app, display));
+	CHECK(app.appUi().docking().layout().at("windows").at("timeDisplay").at("uiScale") == 2.0);
+	app.appUi().docking().saveWindows();
+	CHECK(app.appUi().docking().layout().at("windows").at("timeDisplay").at("bounds").at("width") == 800);
+}
+
 TEST_CASE("a setup pane's buttons keep Space, also in the transport bar (#653)", "[ui]")
 {
 	test::UiApp app({1024, 700});

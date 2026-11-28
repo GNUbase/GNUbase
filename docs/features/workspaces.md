@@ -32,7 +32,9 @@ now also keeps the app's top-level windows under `windows`, by name, next to the
   When GNUbase starts, a window that `ui.layout` from the last session has open but that is closed gets `open: false`
   at once (and the other way round), so that a workspace added then has the windows as they are. Panels in windows
   of their own keep their monitor too. The transport panel's entry also has `fittedWidth`, the width it last took from
-  its sections, which it follows while its bounds have that width ([transport-bar.md](transport-bar.md)).
+  its sections, which it follows while its bounds have that width, and the time display window's has `uiScale`, the UI
+  scale its bounds were saved at, from which they are scaled to the one now when it opens or a workspace places it
+  ([transport-bar.md](transport-bar.md)).
 - **Maximized.** A maximized window gets `maximized: true` and keeps its normal bounds, the ones it had before; it
   loses the flag when it has its normal size again. It opens maximized again (the main window when GNUbase starts),
   and a layout that has it maximized maximizes it where it is open (`WindowSystem::maximized`, `setMaximized`).
@@ -125,4 +127,5 @@ mode, which acts on a window's associated windows, and Reset Layout.
   dialog, Close Windows disabled for the project window, activating and closing the
   selected one, and closing all but the project window; its Mode select and buttons one column of one width inside
   the dialog in every theme; the script console opened and closed by workspaces.
-- `tests/uitools_tests.cpp`: `ui_window` minimizing, restoring and activating a window, on the fake window system.
+- `tests/uitools_tests.cpp`: `ui_window` minimizing, restoring, activating and deactivating a window, on the fake window
+  system.
