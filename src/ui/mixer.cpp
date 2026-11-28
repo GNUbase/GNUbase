@@ -3,6 +3,7 @@
 
 #include "engine/analysis/analysis.h"
 #include "engine/document/channelformat.h"
+#include "platform/text.h"
 #include "ui/docking.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
@@ -1413,12 +1414,6 @@ namespace gnubase::ui
 
 	void Mixer::find(const std::string& text)
 	{
-		const auto lower = [](std::string name)
-		{
-			std::transform(name.begin(), name.end(), name.begin(),
-				[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-			return name;
-		};
 		const auto menu = std::find_if(m_menus.begin(), m_menus.end(),
 			[](const Rml::ObserverPtr<Rml::Element>& each) { return each && each->GetId() == "mixer-find-menu"; });
 		if (menu == m_menus.end())
@@ -1431,7 +1426,9 @@ namespace gnubase::ui
 				const auto channel = std::find_if(
 					m_channels.begin(), m_channels.end(), [id](const MixerChannel& each) { return each.id == id; });
 				item->SetClass("hidden",
-					channel == m_channels.end() || lower(channel->name).find(lower(text)) == std::string::npos);
+					channel == m_channels.end() ||
+						gnubase::text::asciiLower(channel->name).find(gnubase::text::asciiLower(text)) ==
+							std::string::npos);
 			}
 	}
 
