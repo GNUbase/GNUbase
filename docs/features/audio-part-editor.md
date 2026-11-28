@@ -68,14 +68,20 @@ again. A move keeps the press as a time in the pressed event's clip and takes th
 mouse, on the grid as it is now, and onto the lane under the mouse; the other selected events move by as much. So the
 pressed point stays under the mouse on both axes whatever else changes during the drag: the display's range (an event
 moved out of its part), the event itself (`event.move`, `event.set` with a `lane` or `event.resize` of its start from
-MCP or Lua; normal sizing moves the event's start and leaves its content where it is) and both together (a move of the
-part, or its undo, which moves its events and the range; on a musical track a tempo change, which changes the events'
-time and the display's scale): the display shows what it showed and the event goes where the mouse is, not that much
+MCP or Lua; normal sizing moves the event's start and leaves its content where it is), the content in the event
+without its start (`event.resize` of its end with sizing that moves the contents, `audioEvent.set` with an `offset`: the
+event goes along by as much, so that the content pressed stays under the mouse) and both together (a move of the part,
+or its undo, which moves its events and the range; on a musical track a tempo change, which changes the events' time
+and the display's scale): the display shows what it showed and the event goes where the mouse is, not that much
 further. A command that moves the pressed event doesn't carry the move along, so the other selected events go back by as
 much as it moved it. A split of the pressed event goes on with the piece before the cut, which keeps the event's id, as
 if the pressed point were still in it. An event that plays another clip after a command (`audioEvent.set` with a `clip`,
 or flattening it into a new file) keeps the press where it was in the event. A drag with Ctrl that ends over the pressed
 event's own lane moves nothing and leaves the selection as it is: only a click with Ctrl adds the event or takes it out.
+The other selected events go by as many lanes as the pressed one, none above lane 0. A press on an event whose element
+still shows a move the editor hasn't shown the engine's answer to goes from where the element shows, in time and lane.
+The mouse is read in the display's padding box, where RmlUi places the lanes and the events, so a border a theme gives
+the display doesn't shift them.
 A press on the pixel row at an event's bottom edge, which RmlUi's hit test gives the event and the display's lanes the
 next lane, or on its top row, which at a scale whose pixels aren't whole dp may read as the lane above, counts as on
 the lane the event shows on: a drag along that row leaves the event there, with and without Ctrl.
@@ -120,6 +126,8 @@ field of the Activate Part for Editing menu; nudging, a Snap switch of its own, 
 Crossing; quantizing, event colors and the independent track loop; the ruler and its time format, Show/Hide Info and the
 toolbar's context menu; horizontal zoom and scrolling; the toolbox on a right click; shared copies of audio parts
 (audio parts have none yet). The waveforms follow a change of the window's size, not yet one of the lower zone's.
+Events of clips with real-time warping show and move as if unstretched: their length and the press's time in the clip
+don't follow the warp yet (#1293).
 
 ## Checks
 
@@ -146,10 +154,13 @@ toolbar's context menu; horizontal zoom and scrolling; the toolbox on a right cl
   moves its event off the grid, resizes its start (normal sizing and sizing that moves the contents), splits it or gives
   it another clip, when the part moves with its events (a command, an undo) and when the tempo changes on a musical
   track, and after a wheel scroll of the lanes during a move and during a Ctrl drag, a new lane's scrollbar and a window
-  that changes its size; the other selected events going back by what a command moves the pressed one; a Ctrl drag going
-  on with its event's new lane, on the lane under the mouse, its element in order and the selection as it was, and a
+  that changes its size; a resize of the end with the contents and a new offset keeping the pressed content under the
+  mouse, a new clip at another sample rate; the other selected events going back by what a command moves the pressed
+  one; a move and a Ctrl drag going on with their event's new lane, on the lane under the mouse, the other selected
+  events by as many lanes and not above lane 0, the Ctrl drag's element in order and the selection as it was, and a
   Ctrl drag along its event's lane moving nothing and selecting nothing; a move and a Ctrl drag pressed on their event's
-  top or bottom row keeping its lane, at scale 1 and 1.2; a move ending without its effect when its event is removed or
+  top or bottom row keeping its lane, at scale 1 and at 1.2 on a lane whose top row reads as the lane above; a press on
+  an event before the editor shows its last move going from where it shows; a border on the display; a move ending without its effect when its event is removed or
   leaves the part editing mode, and a Ctrl drag of an event that isn't selected moving nothing when its part leaves the
   part editing mode; a view the engine answered before a click leaving the click's selection, and a selection from the
   engine showing once the click's is answered.

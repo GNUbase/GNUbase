@@ -589,8 +589,9 @@ namespace gnubase::ui
 		Rml::Element* display = m_root.get()->QuerySelector(".ape-display");
 		if (display == nullptr)
 			return {0.0, 0};
-		const Rml::Vector2f origin = display->GetAbsoluteOffset(Rml::BoxArea::Border);
-		const float width = std::max(display->GetBox().GetSize(Rml::BoxArea::Border).x, 1.0F);
+		// The padding box, which RmlUi places the lanes and the events in: a border of the display isn't part of it.
+		const Rml::Vector2f origin = display->GetAbsoluteOffset(Rml::BoxArea::Padding);
+		const float width = std::max(display->GetBox().GetSize(Rml::BoxArea::Padding).x, 1.0F);
 		const double x = (mouse.x - origin.x) / width;
 		const double y = (mouse.y - origin.y) / dpRatio();
 		return {m_from + (x * (m_to - m_from)), std::max(0, static_cast<int>(std::floor(y / g_laneHeight)))};
@@ -806,17 +807,18 @@ namespace gnubase::ui
 		m_pressed.reset();
 		if (pressed != nullptr)
 			m_pressed = *pressed;
-		m_pressedInClip = pressed != nullptr
-			? (static_cast<double>(pressed->offset) / pressed->rate) + (seconds - pressed->start)
-			: 0.0;
+		m_pressedInClip = 0.0;
 		m_intoEvent = 0.0F;
 		if (Rml::Element* element = withAttribute(target, "event", root); pressed != nullptr && element != nullptr)
 		{
-			// The press's place in the pressed event's element, px, kept half a pixel off its edges (movedAt()). From
-			// the element, not the event's lane: until the engine has answered a move, the element shows on the lane
-			// the move took it to.
+			// The press's place in the pressed event's element: its time in the clip, and px kept half a pixel off the
+			// element's edges (movedAt()). From the element, not the event: until the engine has answered a move, the
+			// element shows where the move took it, in time and lane.
+			const Rml::Vector2f corner = element->GetAbsoluteOffset(Rml::BoxArea::Border);
+			m_pressedInClip = (static_cast<double>(pressed->offset) / pressed->rate) +
+				(pressed->shownStart - pressed->start) + (seconds - at(corner).first);
 			const float height = element->GetBox().GetSize(Rml::BoxArea::Border).y;
-			const float inEvent = m_pressedMouse.y - element->GetAbsoluteOffset(Rml::BoxArea::Border).y;
+			const float inEvent = m_pressedMouse.y - corner.y;
 			m_intoEvent =
 				std::clamp(inEvent, std::min(0.5F, height / 2.0F), std::max(height - 0.5F, height / 2.0F)) - inEvent;
 		}
