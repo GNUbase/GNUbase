@@ -14,6 +14,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Rml
@@ -58,6 +59,14 @@ namespace gnubase::ui
 		// nothing while neither changed. The Track Versions section works on every one of the tracks that has versions.
 		// The project must stay until the next call.
 		void update(const std::vector<uint64_t>& tracks, const engine::Json& project, uint64_t loads, uint64_t read);
+
+		// What Load (save false) and Save Input Assignment of the Note Expression section's Show Additional Functions
+		// run for the track shown (reference manual p. 1304): asking for the file, then noteExpression.loadInputs or
+		// noteExpression.saveInputs.
+		void setInputAssignmentFile(std::function<void(uint64_t track, bool save)> choose)
+		{
+			m_inputAssignmentFile = std::move(choose);
+		}
 
 	private:
 		void ProcessEvent(Rml::Event& event) override;
@@ -128,6 +137,7 @@ namespace gnubase::ui
 		std::function<void(uint64_t track)> m_setupArticulations;
 		std::function<void(uint64_t track, bool project)> m_openInputTransformer;
 		std::function<void()> m_openArranger;
+		std::function<void(uint64_t track, bool save)> m_inputAssignmentFile;
 		uint64_t m_track = 0;
 		std::vector<uint64_t> m_selected; // the tracks the inspector shows, the first one's details
 		uint64_t m_loads = 0;
@@ -155,8 +165,10 @@ namespace gnubase::ui
 		engine::Json m_arrangerChain = engine::Json::object(); // the active chain's id and steps, as the list shows
 		Rml::ObserverPtr<Rml::Element> m_stepMenu;             // the chain list's context menu
 		Rml::ObserverPtr<Rml::Element> m_retrospectiveMenu;    // Retrospective Recording's pop-up menu
-		Rml::ObserverPtr<Rml::Element> m_expressionMenu;       // Note Expression's Show Additional Functions
-		int m_touchedStep = -1;                                // the step right-clicked, for Remove Touched
+		uint64_t m_retrospectiveOpened =
+			0; // how often it opened: midi.getRetrospective answers of earlier ones go unused
+		Rml::ObserverPtr<Rml::Element> m_expressionMenu; // Note Expression's Show Additional Functions
+		int m_touchedStep = -1;                          // the step right-clicked, for Remove Touched
 		std::vector<int> m_selectedSteps; // the steps selected, by index, for Remove Selected; a chain edit clears them
 		int m_stepAnchor = -1;            // the step clicked last, where Shift selects from
 		// A step or an arranger event pressed in the lists, which a release over the chain list drops there.
@@ -169,7 +181,11 @@ namespace gnubase::ui
 		std::set<std::string> m_usedExpressions; // the expressions the track's notes have points of
 		Subscription m_activity;                 // midi.activity, for MIDI Learn
 		std::set<std::string> m_notInAllInputs;  // "backend id" of the MIDI inputs that aren't among all MIDI inputs
-		Subscription m_portsChanged;             // midi.changed, for them
+		// The visible MIDI inputs, by midi.portSettings key, with the names they show as, for a track's MIDI input
+		// (#641); asked for once a MIDI or instrument track shows.
+		std::vector<std::pair<std::string, std::string>> m_inputPorts;
+		bool m_portsAsked = false;
+		Subscription m_portsChanged; // midi.changed, for them
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 	};
 }
