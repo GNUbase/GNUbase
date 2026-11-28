@@ -17,6 +17,7 @@
 #include <RmlUi/Core/Input.h>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -46,6 +47,24 @@ namespace
 		const Json& box = found[0].at("box");
 		return point(box.at("x").get<int>() + (box.at("width").get<int>() / 2),
 			box.at("y").get<int>() + (box.at("height").get<int>() / 2));
+	}
+
+	// The middle of the part of an element that a scrolling container shows, for an element larger than the
+	// container: scrolling it into view only lines up one of its edges, which leaves its middle hidden.
+	ui::Target middleShown(test::UiApp& app, const std::string& selector, const std::string& container)
+	{
+		const auto box = [&](const std::string& matching)
+		{ return app.ui().dom(std::nullopt, matching, 0).at("elements").at(0).at("box"); };
+		const Json shown = box(selector);
+		const Json view = box(container);
+		const auto centre = [&](const char* start, const char* length)
+		{
+			const int from = std::max(shown.at(start).get<int>(), view.at(start).get<int>());
+			const int to = std::min(shown.at(start).get<int>() + shown.at(length).get<int>(),
+				view.at(start).get<int>() + view.at(length).get<int>());
+			return from + ((to - from) / 2);
+		};
+		return point(centre("x", "width"), centre("y", "height"));
 	}
 
 	// The pointer that shows, by the name the style sheets give it: empty for the OS's arrow.
@@ -328,9 +347,12 @@ TEST_CASE("the project window's tool pointer doesn't show through the in-place e
 		at(".track-list listitem[value=\"" + std::to_string(track) + "\"] .in-place-toolbar-toggle"),
 		ui::MouseButton::Left, 1, {});
 	app.shell().step(std::chrono::milliseconds(0));
-	CHECK(pointerOver(app, at(grid)).empty()); // the in-place object selection tool
+	// Where the note display shows the grid: in a window smaller than asked for, such as CI's, the display is shorter
+	// than the grid's 128 pitch rows.
+	const std::string body = editor + " .key-editor-body";
+	CHECK(pointerOver(app, middleShown(app, grid, body)).empty()); // the in-place object selection tool
 	CHECK(pointerOver(app, at(area)).empty());
 	app.ui().click(std::nullopt, at(editor + " .key-tool[key-tool=erase]"), ui::MouseButton::Left, 1, {});
 	CHECK(pointerOver(app, at(area)).empty()); // no controller event there to erase
-	CHECK(pointerOver(app, at(grid)) == "tool-erase");
+	CHECK(pointerOver(app, middleShown(app, grid, body)) == "tool-erase");
 }
