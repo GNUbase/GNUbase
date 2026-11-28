@@ -306,7 +306,10 @@ TEST_CASE("Space and NumEnter run their key commands after a click on the info l
 	{
 		app.setDpRatio(0.75F); // the whole info line
 		app.appUi().docking().setVisible("project", "infoLine", true);
-		display.select({addPart("midi", Json::object()).second});
+		const uint64_t part = addPart("midi", Json::object()).second;
+		// A project update from before the part came would take it out of the selection again.
+		REQUIRE(app.waitUntil([&display] { return display.project().at("midiParts").size() == 1; }));
+		display.select({part});
 		for (const std::string button : {"#info-line button[field=mute]", "#info-line button[field=lock]"})
 		{
 			REQUIRE(shown(button, std::nullopt));
