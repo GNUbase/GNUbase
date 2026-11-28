@@ -2,6 +2,7 @@
 #include "engine/audio/sequencer.h"
 
 #include "engine/graph/graph.h"
+#include "engine/metronome/metronome.h"
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/midivalues.h"
 #include "engine/plugins/pluginslot.h"
@@ -1789,6 +1790,19 @@ namespace gnubase::engine
 	{
 		release(departed, staying, stayingSends, passed);
 		departed.forget();
+	}
+
+	void InstrumentChannel::releaseNotesOf(metronome::Metronome& departed,
+		const std::vector<std::shared_ptr<MidiSequencer>>& staying,
+		const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends, const std::vector<PassedNotes>& passed) noexcept
+	{
+		// Forgotten only where it played: rerouted elsewhere and back within one block, the program's release is for
+		// an instrument that never got the note, and the note-off must still reach the one that holds it.
+		const uint16_t index = departed.noteIndex();
+		const bool here = index < m_held.size() && m_held[index] && departed.holds(index);
+		release(departed, staying, stayingSends, passed);
+		if (here)
+			departed.forget();
 	}
 
 	MidiSendTap::MidiSendTap(std::shared_ptr<MidiSequencer> source, size_t slot)

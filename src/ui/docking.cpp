@@ -1130,10 +1130,10 @@ namespace gnubase::ui
 		}
 	}
 
-	void Docking::addWindow(
-		const std::string& name, std::function<WindowId()> current, std::function<void(bool open)> setOpen)
+	void Docking::addWindow(const std::string& name, std::function<WindowId()> current,
+		std::function<void(bool open)> setOpen, std::function<void()> placed)
 	{
-		AppWindow window{name, std::move(current), std::move(setOpen), false, {}, false};
+		AppWindow window{name, std::move(current), std::move(setOpen), std::move(placed), false, {}, false};
 		const WindowId id = window.current();
 		window.open = id != 0 && m_shell.find(id) != nullptr;
 		if (window.open)
@@ -1188,6 +1188,8 @@ namespace gnubase::ui
 				m_shell.setMaximized(id, false); // the saved bounds are the normal ones
 				m_shell.setBounds(id, *saved);
 				window.bounds = m_shell.bounds(id);
+				if (window.placed)
+					window.placed(); // bounds it changes go into ui.layout with the next saveWindows
 			}
 			m_shell.setMaximized(id, maximized);
 			window.maximized = maximized;
@@ -1210,6 +1212,25 @@ namespace gnubase::ui
 		if (entry.value("fittedWidth", Json()) == width)
 			return;
 		entry["fittedWidth"] = width;
+		m_unsaved = true;
+	}
+
+	std::optional<float> Docking::boundsScale(const std::string& name) const
+	{
+		const Json* scale = find(m_layout, {"windows", name, "uiScale"});
+		if (scale == nullptr || !scale->is_number() || !(scale->get<float>() > 0.0F))
+			return std::nullopt;
+		return scale->get<float>();
+	}
+
+	void Docking::setBoundsScale(const std::string& name, float scale)
+	{
+		Json& entry = m_layout["windows"][name];
+		if (!entry.is_object())
+			entry = Json::object();
+		if (entry.value("uiScale", Json()) == scale)
+			return;
+		entry["uiScale"] = scale;
 		m_unsaved = true;
 	}
 

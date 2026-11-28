@@ -121,6 +121,11 @@ namespace gnubase::ui
 		void onMarker(std::function<void(uint64_t marker, bool rename)> listener) { m_onMarker = std::move(listener); }
 		// The arranger track's Open Arranger Editor (arrangerEditor, reference manual p. 164) calls the listener.
 		void onArrangerEditor(std::function<void()> listener) { m_onArrangerEditor = std::move(listener); }
+		// How the render dialog's File Path chooses a folder: in a file dialog, then calls back with it.
+		void onChooseFolder(std::function<void(std::function<void(const std::string&)>)> chooser)
+		{
+			m_chooseFolder = std::move(chooser);
+		}
 
 	private:
 		// A track as the list shows it, from the event display's project.
@@ -192,6 +197,8 @@ namespace gnubase::ui
 		void rulerChange(Rml::Element& control, const std::string& value);
 		// The MIDI channel a MIDI track's row chose (channel.set midiChannel).
 		void midiChannelChange(Rml::Element& control, const std::string& value);
+		// The patch a MIDI track's Programs chose (channel.set program and bank).
+		void programChange(Rml::Element& control, const std::string& value);
 		void step(int direction);
 		void reveal(uint64_t track); // scrolls the display so that the track's lane shows
 		void finishRename(bool keep);
@@ -282,6 +289,8 @@ namespace gnubase::ui
 		engine::Json m_widths = engine::Json::object();        // ui.trackWidths
 		engine::Json m_defaultWidths = engine::Json::object(); // ui.trackWidths defaults by type
 		std::string m_tempoType = "auto";                      // editing.tempoType
+		engine::Json m_devices = engine::Json::object();       // midi.devices, for Programs
+		bool m_devicesKnown = false;                           // settings.changed came before settings.get's answer
 		// The rows' Current Tempo and Type of New Tempo Points, kept by showState so that a frame doesn't search for
 		// them (#1406); one whose row went is null.
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_tempoFields;
@@ -330,6 +339,7 @@ namespace gnubase::ui
 		std::map<std::string, std::function<void()>> m_actions;
 		std::function<void(uint64_t, bool)> m_onMarker;
 		std::function<void()> m_onArrangerEditor;
+		std::function<void(std::function<void(const std::string&)>)> m_chooseFolder;
 		std::vector<Subscription> m_subscriptions;
 		std::optional<Subscription> m_playback; // while playing, Current Tempo follows the cursor (#831)
 		bool m_playing = false;                 // the transport status followTransport last heard

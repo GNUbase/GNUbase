@@ -14,7 +14,9 @@
 }
 
 /* The toolbar wraps button by button, as it did before it had sections: they are inline in its lines, so that a
-   narrow editor doesn't move a whole section to the next line (#1766). */
+   narrow editor doesn't move a whole section to the next line (#1766). It wraps onto three rows of the 24 dp buttons
+   at most, below its 4 dp padding: a narrower editor hides those that don't fit, the last first, so that it keeps its
+   note display and its lanes' footer, also at a dp ratio of 2 (#2169). */
 .key-editor-toolbar
 {
 	display: block;
@@ -22,6 +24,8 @@
 	height: auto;
 	min-height: 32dp;
 	padding: 4dp 6dp 0 6dp;
+	max-height: 76dp;
+	overflow: hidden;
 }
 
 .key-editor-toolbar .toolbar-section
@@ -498,6 +502,13 @@
 .in-place-editor.toolbar-shown .key-editor-info
 {
 	display: flex;
+}
+
+/* The in-place editor's toolbar shows all its items: the three rows are for the lower zone's editor (#2169). */
+.in-place-editor .key-editor-toolbar
+{
+	max-height: none;
+	overflow: visible;
 }
 
 /* The parts' row as wide as the grid, which the note display's scroll bar (base.rcss) narrows: the parts lie on the

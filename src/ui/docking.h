@@ -174,9 +174,10 @@ namespace gnubase::ui
 		// it is closed; setOpen opens or closes it, and is empty for the main window, which is always open and takes
 		// its bounds from ui.layout at once. ui.layout gets a window's bounds once it opens, moves or resizes, and
 		// whether it is open when that changes. Another client's ui.layout, such as a workspace's
-		// (workspace.activate), opens, closes and places the windows as it says.
-		void addWindow(
-			const std::string& name, std::function<WindowId()> current, std::function<void(bool open)> setOpen = {});
+		// (workspace.activate), opens, closes and places the windows as it says; placed then runs for an open window
+		// it gave the bounds of that ui.layout, e.g. to scale them to the UI scale now (#2143).
+		void addWindow(const std::string& name, std::function<WindowId()> current,
+			std::function<void(bool open)> setOpen = {}, std::function<void()> placed = {});
 		// Where the window should open: its bounds in ui.layout, on a connected monitor (restore in ui/displays.h);
 		// none if ui.layout has none.
 		std::optional<Rect> bounds(const std::string& name) const;
@@ -189,6 +190,11 @@ namespace gnubase::ui
 		// which saves it also when no window moved.
 		std::optional<int> fittedWidth(const std::string& name) const;
 		void setFittedWidth(const std::string& name, int width);
+		// The UI scale the window's bounds in ui.layout were saved at, kept in its entry as uiScale, for a window whose
+		// size follows the UI scale, such as the time display window (#2143). None if ui.layout has none. Like a
+		// fitted width, a scale set goes to the engine with the next save.
+		std::optional<float> boundsScale(const std::string& name) const;
+		void setBoundsScale(const std::string& name, float scale);
 
 		// Whether a panel shows: in a window of its own, or as its zone's active tab while the zone shows. What create
 		// returned stays while the panel's tab is hidden behind another one or its zone is, e.g. to refresh it only
@@ -309,6 +315,7 @@ namespace gnubase::ui
 			std::string name;
 			std::function<WindowId()> current;
 			std::function<void(bool open)> setOpen;
+			std::function<void()> placed;
 			bool open = false;
 			Rect bounds; // its normal bounds, also while it is maximized
 			bool maximized = false;

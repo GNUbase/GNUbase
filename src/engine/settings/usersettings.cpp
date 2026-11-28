@@ -80,7 +80,8 @@ namespace gnubase::engine::settings
 						{"sections", {{"type", "object"}, {"additionalProperties", sections}}},
 						{"sizes", {{"type", "object"}, {"additionalProperties", {{"type", "number"}, {"minimum", 0}}}}},
 						{"open", {{"type", "boolean"}}}, {"maximized", {{"type", "boolean"}}}, {"bounds", bounds},
-						{"monitor", text}, {"fittedWidth", size}}}};
+						{"monitor", text}, {"fittedWidth", size},
+						{"uiScale", {{"type", "number"}, {"exclusiveMinimum", 0}}}}}};
 			const Json panel = {{"type", "object"},
 				{"properties", {{"floating", {{"type", "boolean"}}}, {"bounds", bounds}, {"monitor", text}}}};
 			return {{"type", "object"},
@@ -137,6 +138,19 @@ namespace gnubase::engine::settings
 			return {{"type", "object"},
 				{"properties", {{"keyCommands", keyCommandsSchema()}, {"macros", macrosSchema()}}},
 				{"required", Json::array({"keyCommands", "macros"})}};
+		}
+
+		// ui.eventColors: a fixed number of #rrggbb colors per scheme.
+		Json eventColorsSchema()
+		{
+			const auto colors = [](int count)
+			{
+				return Json{{"type", "array"}, {"minItems", count}, {"maxItems", count},
+					{"items", {{"type", "string"}, {"pattern", "^#[0-9A-Fa-f]{6}$"}, {"maxLength", 7}}}};
+			};
+			return {{"type", "object"},
+				{"properties", {{"velocity", colors(8)}, {"pitch", colors(12)}, {"channel", colors(16)}}},
+				{"required", {"velocity", "pitch", "channel"}}, {"additionalProperties", false}};
 		}
 
 		Json markerColumnsSchema()
@@ -911,8 +925,10 @@ namespace gnubase::engine::settings
 					Json{{"type", "boolean"}}, true},
 				{"render.options",
 					"The Render Tracks and Render Selection dialogs' options (reference manual pp. 1471-1477), which "
-					"Render (with Current Settings) renders with too: track.renderInPlace's mode, processing, tail, "
-					"sampleFormat, sourceTracks, hideSourceTracks, sourceEvents and name.",
+					"Render (with Current Settings) renders with too: track.renderInPlace's mode, processing, tail "
+					"(Tail Mode Seconds) or tailBars (Bars & Beats; neither is Off), sampleFormat, sourceTracks, "
+					"hideSourceTracks, sourceEvents, name, folder (File Path) and mixdown (Mix down to One Audio "
+					"File, for several tracks that don't render dry).",
 					Json{{"type", "object"}, {"additionalProperties", false},
 						{"properties",
 							{{"mode", {{"type", "string"}, {"enum", {"oneEvent", "separateEvents", "blockEvents"}}}},
@@ -924,7 +940,10 @@ namespace gnubase::engine::settings
 								{"sourceTracks", {{"type", "string"}, {"enum", {"keep", "mute", "disable", "remove"}}}},
 								{"hideSourceTracks", {{"type", "boolean"}}},
 								{"sourceEvents", {{"type", "string"}, {"enum", {"keep", "mute"}}}},
-								{"name", {{"type", "string"}, {"minLength", 1}}}}}},
+								{"name", {{"type", "string"}, {"minLength", 1}}},
+								{"tailBars", {{"type", "number"}, {"minimum", 0}, {"maximum", 16}}},
+								{"folder", {{"type", "string"}, {"minLength", 1}}},
+								{"mixdown", {{"type", "boolean"}}}}}},
 					Json::object()},
 				{"transport.cycleFollowsMarkers",
 					"Locating to a marker sets the left and right locators to it (marker.locate, marker.locateNext, "
@@ -936,6 +955,21 @@ namespace gnubase::engine::settings
 					Json{{"type", "string"},
 						{"enum", {"auto", "selection", "playbackStart", "cursor", "project", "display"}}},
 					"auto"},
+				{"ui.eventColors",
+					"The colors of the MIDI editors' Event Colors schemes, which their setup dialogs set (reference "
+					"manual pp. 1133-1136): velocity, 8 colors for the velocities 0-15 up to 112-127; pitch, 12 for "
+					"the "
+					"pitch classes from C; channel, 16 for the MIDI channels from 1. Colors are #rrggbb.",
+					eventColorsSchema(),
+					Json{{"velocity",
+							 {"#3050c0", "#3080d0", "#30b0b0", "#40c050", "#a0c830", "#e0c030", "#e08030", "#e03030"}},
+						{"pitch",
+							{"#e03838", "#e08c38", "#e0e038", "#8ce038", "#38e038", "#38e08c", "#38e0e0", "#388ce0",
+								"#3838e0", "#8c38e0", "#e038e0", "#e0388c"}},
+						{"channel",
+							{"#e64545", "#e68145", "#e6bd45", "#d1e645", "#95e645", "#59e645", "#45e66d", "#45e6a9",
+								"#45e6e6", "#45a9e6", "#456de6", "#5945e6", "#9545e6", "#d145e6", "#e645bd",
+								"#e64581"}}}},
 				{"ui.folderData",
 					"When folder tracks show the events and parts of the tracks inside them as data blocks in the "
 					"event display: always, never, or hideWhenExpanded (only while the folder is folded).",
@@ -1114,7 +1148,8 @@ namespace gnubase::engine::settings
 					"(audio, instrument "
 					"and MIDI tracks), read (automation), timeBase, midiChannel (MIDI tracks: their channel.set "
 					"midiChannel, Any or "
-					"1 to 16), editInPlace (MIDI and instrument tracks: Edit In-Place, which opens and closes "
+					"1 to 16), program (MIDI tracks: Programs, their channel.set program and bank, by their device's "
+					"patches with one), editInPlace (MIDI and instrument tracks: Edit In-Place, which opens and closes "
 					"the track's in-place editor), on the tempo track tempoTrack (Activate Tempo "
 					"Track), currentTempo (Current Tempo) and tempoType (Type of New Tempo Points), for marker tracks "
 					"addPositionMarker (Add Position Marker), addCycleMarker (Add Cycle Marker), activateMarkerTrack "
@@ -1146,7 +1181,7 @@ namespace gnubase::engine::settings
 												"activateMarkerTrack", "markerLocate", "markerCycle", "markerZoom",
 												"groupEditing", "signatureLock", "signatureOptions", "arrangerChain",
 												"arrangerItem", "arrangerRepeat", "arrangerMode", "arrangerEditor",
-												"editInPlace"}}}}}}},
+												"editInPlace", "program"}}}}}}},
 					Json{{"audio", {"mute", "solo", "record", "monitor", "read"}},
 						{"instrument", {"mute", "solo", "record", "monitor", "read"}},
 						{"midi", {"mute", "solo", "record", "monitor", "read"}}, {"group", {"mute", "solo", "read"}},

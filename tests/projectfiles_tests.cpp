@@ -381,11 +381,54 @@ TEST_CASE("each untitled project auto saves in a series of its own, which the ne
 	CHECK(test::readText(autoSaves / "Untitled1-01.bak") == first);
 	CHECK(test::readText(autoSaves / "Untitled1-02.bak") == second);
 
-	// Saved, it auto saves next to its file; untitled again, it starts a new series.
+	// Saved, it auto saves next to its file, and its untitled series goes (#2142); untitled again, it starts a new
+	// series, which takes the number that became free.
 	run(client, "project.save", {{"path", utf8(dir.path() / "Song.dawproject")}});
+	CHECK(!fs::exists(autoSaves / "Untitled5-01.bak"));
+	CHECK(fs::exists(autoSaves / "Untitled4-01.bak"));
 	CHECK(autoSave(client) == utf8(dir.path() / "Auto Saves" / "Song-01.bak"));
 	run(client, "project.new");
-	CHECK(autoSave(client) == utf8(autoSaves / "Untitled6-01.bak"));
+	CHECK(autoSave(client) == utf8(autoSaves / "Untitled5-01.bak"));
+}
+
+TEST_CASE("untitled projects' auto saves go a week after they were written, or once their project is saved as a file",
+	"[integration]")
+{
+	// The reference manual (pp. 134, 1608) only rotates the files of a series; nothing else would ever delete the
+	// series of untitled projects that the user didn't save (#2142).
+	const test::TempDir dir;
+	const fs::path autoSaves = dir.path() / "settings" / "Auto Saves";
+	fs::create_directories(autoSaves);
+	const auto write = [&autoSaves](const std::string& name, std::chrono::hours age)
+	{
+		const fs::path file = autoSaves / name;
+		std::ofstream(file) << "auto save";
+		fs::last_write_time(file, fs::file_time_type::clock::now() - age);
+	};
+	write("Untitled1-01.bak", std::chrono::hours(24 * 8)); // older than a week
+	write("Untitled1-02.bak", std::chrono::hours(24 * 6)); // younger, still worth recovering
+	write("Untitled-03.bak", std::chrono::hours(24 * 8));  // the files of every untitled project before #635
+	write("Demo2-01.bak", std::chrono::hours(24 * 30));
+	write("notes.txt", std::chrono::hours(24 * 30)); // not an auto save
+
+	// At the first auto save of an untitled project, the old ones go.
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "track.add", {{"type", "audio"}});
+	CHECK(run(client, "project.autoSave").at("file") == utf8(autoSaves / "Untitled2-01.bak"));
+	CHECK(!fs::exists(autoSaves / "Untitled1-01.bak"));
+	CHECK(fs::exists(autoSaves / "Untitled1-02.bak"));
+	CHECK(!fs::exists(autoSaves / "Untitled-03.bak"));
+	CHECK(!fs::exists(autoSaves / "Demo2-01.bak"));
+	CHECK(fs::exists(autoSaves / "notes.txt"));
+
+	// Saved as a file, its whole series goes, not the others.
+	run(client, "track.add", {{"type", "audio"}});
+	CHECK(run(client, "project.autoSave").at("file") == utf8(autoSaves / "Untitled2-02.bak"));
+	run(client, "project.save", {{"path", utf8(dir.path() / "Song.dawproject")}});
+	CHECK(!fs::exists(autoSaves / "Untitled2-01.bak"));
+	CHECK(!fs::exists(autoSaves / "Untitled2-02.bak"));
+	CHECK(fs::exists(autoSaves / "Untitled1-02.bak"));
 }
 
 TEST_CASE("auto saves are named after the project file as its versions are", "[integration]")
@@ -511,10 +554,10 @@ TEST_CASE("a project opened from an auto save goes on untitled, outside Auto Sav
 	CHECK(run(client, "project.autoSave").at("file") == utf8(dir.path() / "Song" / "Auto Saves" / "Song-02.bak"));
 
 	// The auto save of a project that never had a file, and one whose project file is gone, open untitled too: the
-	// first belongs to no project file, the second still to the one it was made of.
+	// first belongs to no project file, the second still to the one it was made of. (Untitled1 went with the save.)
 	run(client, "project.new");
 	run(client, "track.add", {{"type", "midi"}});
-	const fs::path untitled = dir.path() / "settings" / "Auto Saves" / "Untitled2-01.bak";
+	const fs::path untitled = dir.path() / "settings" / "Auto Saves" / "Untitled1-01.bak";
 	REQUIRE(run(client, "project.autoSave").at("file") == utf8(untitled));
 	fs::remove(file);
 	for (const fs::path& path : {untitled, autoSave})

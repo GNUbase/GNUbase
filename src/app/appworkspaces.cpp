@@ -57,7 +57,8 @@ namespace gnubase::app
 			opener([this] { return transportPanel() != nullptr; }, [this] { toggleTransportPanel(); }));
 		m_docking.addWindow(
 			"timeDisplay", [this] { return m_timeDisplay.window; },
-			opener([this] { return timeDisplay() != nullptr; }, [this] { toggleTimeDisplay(); }));
+			opener([this] { return timeDisplay() != nullptr; }, [this] { toggleTimeDisplay(); }),
+			[this] { placeTimeDisplay(); });
 		m_docking.addWindow(
 			"maxRecordTime", [this] { return m_maxRecordTimeWindow; },
 			opener(

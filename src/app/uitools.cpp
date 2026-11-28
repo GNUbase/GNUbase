@@ -372,9 +372,11 @@ namespace gnubase::app
 
 		tools.push_back({"ui_window",
 			"Does what the Windows dialog does to a window: activate brings it to the front with the keyboard focus, "
-			"restored if it is minimized; minimize minimizes it; restore restores it if it is minimized.",
+			"restored if it is minimized; minimize minimizes it; restore restores it if it is minimized. deactivate "
+			"makes it lose the keyboard focus, as when another application comes to the front: keys and buttons "
+			"held there go up, e.g. Forward stops winding.",
 			object({{"window", windowProperty()},
-					   {"action", {{"type", "string"}, {"enum", {"activate", "minimize", "restore"}}}}},
+					   {"action", {{"type", "string"}, {"enum", {"activate", "deactivate", "minimize", "restore"}}}}},
 				{"action"}),
 			object(Json::object()), false,
 			run([](ui::Automation& ui, const Json& arguments)
