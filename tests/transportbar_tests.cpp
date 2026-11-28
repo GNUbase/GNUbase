@@ -1666,9 +1666,7 @@ TEST_CASE("Rewind and Forward wind while their key or button is held", "[ui]")
 	app.ui().move(std::nullopt, at("#forward"));
 	mouseButton(app, true);
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("position") > 4 * 48000; }));
-	ui::KeyPress lost;
-	lost.focusLost = true;
-	app.shell().keyReleased(app.main(), lost);
+	app.ui().arrange(std::nullopt, "deactivate"); // the window loses the keyboard focus
 	stopped(app);
 	mouseButton(app, false);
 
@@ -1724,9 +1722,7 @@ TEST_CASE("each held Rewind or Forward key and button winds as its own, and a ke
 	app.ui().move(std::nullopt, at("#forward"));
 	mouseButton(app, true);
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("position") > 2 * 48000; }));
-	ui::KeyPress lost;
-	lost.focusLost = true;
-	app.shell().keyReleased(app.main(), lost);
+	app.ui().arrange(std::nullopt, "deactivate"); // the window loses the keyboard focus
 	stopped(app);
 	app.ui().key(std::nullopt, "Num+", ui::KeyAction::Down);
 	mouseButton(app, false);
@@ -2357,6 +2353,58 @@ TEST_CASE("the time display window opens at the saved size, and a window the use
 	ui::Window& preset = openTimeDisplay(app);
 	CHECK(app.shell().bounds(preset.id()).size() == ui::Size{720, 180});
 	CHECK(digitsFit(app, preset));
+}
+
+TEST_CASE(
+	"the time display window opens scaled from the UI scale its bounds were saved at, also after a restart (#2143)",
+	"[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.appUi().showProject();
+	const ui::Window& display = openTimeDisplay(app);
+	ui::Rect bounds = app.shell().bounds(display.id());
+	bounds.width = 400; // as the user sized it, at a UI scale of 1
+	bounds.height = 100;
+	app.shell().setBounds(display.id(), bounds);
+	app.keys().run("window.timeDisplay", Json::object(), app.main(), nullptr);
+	REQUIRE(app.appUi().timeDisplay() == nullptr);
+	CHECK(app.appUi().docking().layout().at("windows").at("timeDisplay").at("uiScale") == 1.0);
+
+	// The UI scale changes while it is closed, and GNUbase starts again with the same settings.
+	app.call("settings.set", {{"key", "ui.scale"}, {"value", 2.0}});
+	REQUIRE(app.waitUntil([&app] { return app.shell().uiScale() == 2.0F; }));
+	REQUIRE(app.waitUntil([&app]
+		{ return app.call("settings.get", {{"key", "ui.layout"}}).at("value") == app.appUi().docking().layout(); }));
+	app.restart();
+	app.appUi().showProject();
+	REQUIRE(app.waitUntil([&app] { return app.shell().uiScale() == 2.0F; }));
+	ui::Window& scaled = openTimeDisplay(app);
+	CHECK(app.shell().bounds(scaled.id()).size() == ui::Size{800, 200});
+	CHECK(digitsFit(app, scaled));
+	CHECK(app.appUi().docking().layout().at("windows").at("timeDisplay").at("uiScale") == 2.0);
+}
+
+TEST_CASE("an open time display window scales a layout's bounds from the UI scale they were saved at (#2143)", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.appUi().showProject();
+	app.call("settings.set", {{"key", "ui.scale"}, {"value", 2.0}});
+	REQUIRE(app.waitUntil([&app] { return app.shell().uiScale() == 2.0F; }));
+	ui::Window& display = openTimeDisplay(app);
+	app.appUi().docking().saveWindows();
+
+	// A workspace, or another client, sets a layout whose bounds were saved at a UI scale of 1.
+	Json layout = app.appUi().docking().layout();
+	Json& entry = layout["windows"]["timeDisplay"];
+	entry["bounds"]["width"] = 400;
+	entry["bounds"]["height"] = 100;
+	entry["uiScale"] = 1.0;
+	app.call("settings.set", {{"key", "ui.layout"}, {"value", layout}});
+	REQUIRE(app.waitUntil([&app, &display] { return app.shell().bounds(display.id()).size() == ui::Size{800, 200}; }));
+	CHECK(digitsFit(app, display));
+	CHECK(app.appUi().docking().layout().at("windows").at("timeDisplay").at("uiScale") == 2.0);
+	app.appUi().docking().saveWindows();
+	CHECK(app.appUi().docking().layout().at("windows").at("timeDisplay").at("bounds").at("width") == 800);
 }
 
 TEST_CASE("a setup pane's buttons keep Space, also in the transport bar (#653)", "[ui]")

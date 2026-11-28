@@ -54,7 +54,9 @@ display at 150 % (#1450).
   `transport.locate` `by` each frame). A key ends winding when it goes up, whatever modifiers are still down, and so
   does the window losing the keyboard focus ([key-commands.md](key-commands.md)). Each key or button winds as its own:
   one that goes up leaves the others that are still down winding, the one pressed last first, and the focus lost also
-  ends the buttons held. Run from a menu item or a script (`KeyCommands::run`), they step once and don't wind on.
+  ends the buttons held. Run from a menu item or a script (`KeyCommands::run`), they step once and don't wind on:
+  the Transport menu has Rewind, Forward, Fast Rewind and Fast Forward, and Nudge Cursor Left and Right, before Go to
+  Project Start (p. 300; #566).
 - **The mouse wheel** changes a display's value: up for later, by a beat in Bars+Beats, a frame in Timecode and fps
   (User), a second in Seconds and Samples, never before the project start or past the largest project position. On
   the locator range it moves the right locator, not before the left one; on the pre-roll and post-roll amounts it
@@ -156,7 +158,10 @@ the same pane for its own sections (Set up Transport Panel, p. 295). Both are ke
   `AppUi` sizes the window with the window's dp ratio and the pixels of a coordinate of the window system, opens it at
   the saved size, and follows `ui.scale` (`Shell::onUiScale`): a window at a preset's size goes to that size at the
   new scale, one that the user sized keeps its proportions. A new size from `ui.timeDisplay`, not another option such
-  as Show Beat Count Only, sets the size; a window with saved bounds opens with them (#566, #569).
+  as Show Beat Count Only, sets the size; a window with saved bounds opens with them (#566, #569). Its entry in
+  `ui.layout` keeps the UI scale those bounds were saved at (`uiScale`, `Docking::boundsScale`), so a window closed
+  while the scale changed, before a restart or in a workspace saved at another scale, opens with its bounds scaled to
+  the scale now (#2143).
 
 ## Key commands
 
@@ -227,10 +232,11 @@ position, locator and range displays in three formats, and past the largest proj
 and a length typed stop too, also for turns far larger than a wheel's; a drag and wheel turns on the tempo field as one
 undo step each, in fixed tempo mode and in tempo track mode; a tempo with more decimals than the field shows, kept when
 the field is left untouched and set when its number is typed; the position typed back into the primary display during
-playback; Show Beat Count Only and the window sizes, kept for the window opened again; and the setup panes of the
-transport bar and the panel, each with its own sections, and Show All. A button or menu item with a command that doesn't
-exist, parameters it doesn't take or parameters that aren't JSON makes `TransportControls` throw; without a check, only
-the last. `tests/mainmenu_tests.cpp` opens the transport panel and the time display window from a copy of the resources
-with a control that is refused: the window closes again, also when it is opened a second time, `transportPanel()` or
-`timeDisplay()` stays null, and the other window still opens. `tests/keycommands_tests.cpp` checks held keys,
-`tests/theme_tests.cpp` the themes' time display sizes.
+playback; Show Beat Count Only and the window sizes, kept for the window opened again; the time display window's bounds
+scaled from the UI scale they were saved at, when it opens after a restart and when another layout places it open; and
+the setup panes of the transport bar and the panel, each with its own sections, and Show All. A button or menu item with
+a command that doesn't exist, parameters it doesn't take or parameters that aren't JSON makes `TransportControls` throw;
+without a check, only the last. `tests/mainmenu_tests.cpp` opens the transport panel and the time display window from a
+copy of the resources with a control that is refused: the window closes again, also when it is opened a second time,
+`transportPanel()` or `timeDisplay()` stays null, and the other window still opens. `tests/keycommands_tests.cpp` checks
+held keys, `tests/theme_tests.cpp` the themes' time display sizes.

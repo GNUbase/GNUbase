@@ -385,9 +385,7 @@ TEST_CASE("a command that runs while its key is held ends when the key goes up",
 	// nothing (#569).
 	app.shell().keyReleased(app.main(), ui::KeyPress{Rml::Input::KI_UNKNOWN, 0});
 	CHECK(released == 2);
-	ui::KeyPress lost;
-	lost.focusLost = true;
-	app.shell().keyReleased(app.main(), lost);
+	app.ui().arrange(std::nullopt, "deactivate"); // the window loses the keyboard focus
 	CHECK(released == 3);
 
 	// A button that starts it ends it the same way.

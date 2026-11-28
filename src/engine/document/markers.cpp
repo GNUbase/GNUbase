@@ -9,6 +9,7 @@
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "platform/text.h"
 
 #include <algorithm>
 #include <array>
@@ -579,13 +580,6 @@ namespace gnubase::engine
 			return first < last ? std::string(first, last) : std::string();
 		}
 
-		std::string lowered(std::string text)
-		{
-			std::transform(text.begin(), text.end(), text.begin(),
-				[](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
-			return text;
-		}
-
 		// A time in beats or seconds as ticks or samples.
 		int64_t fromCsvTime(
 			const Project& project, time::TimeBase base, std::string text, const char* column, bool decimalComma)
@@ -619,7 +613,7 @@ namespace gnubase::engine
 				return found != columns.end() && found->second < record.size() ? record[found->second] : std::string();
 			};
 			const std::string name = trimmed(field("track"));
-			const std::string baseName = lowered(trimmed(field("time base")));
+			const std::string baseName = gnubase::text::asciiLower(trimmed(field("time base")));
 			require(baseName.empty() || baseName == "musical" || baseName == "linear",
 				"Time Base must be Musical or Linear");
 			const time::TimeBase base = timeBaseFromName(baseName);
@@ -637,7 +631,7 @@ namespace gnubase::engine
 			require(track->base == base, "the markers of a track must have one Time Base");
 			require(track->name == name, "the markers of a track must have one Track name");
 
-			const std::string type = lowered(trimmed(field("type")));
+			const std::string type = gnubase::text::asciiLower(trimmed(field("type")));
 			if (type == "track")
 			{
 				for (const char* column : {"id", "position", "end", "description", "color"})
@@ -674,7 +668,7 @@ namespace gnubase::engine
 			// Choose the separator by the Position header, not punctuation in a quoted description or column name.
 			const bool decimalComma = !records.empty() &&
 				std::none_of(records[0].begin(), records[0].end(),
-					[](const std::string& column) { return lowered(trimmed(column)) == "position"; });
+					[](const std::string& column) { return gnubase::text::asciiLower(trimmed(column)) == "position"; });
 			if (decimalComma)
 				records = csvRecords(text, ';');
 
@@ -682,7 +676,7 @@ namespace gnubase::engine
 			std::map<std::string, size_t> columns;
 			if (!records.empty())
 				for (size_t i = 0; i < records[0].size(); ++i)
-					columns.emplace(lowered(trimmed(records[0][i])), i);
+					columns.emplace(gnubase::text::asciiLower(trimmed(records[0][i])), i);
 			require(columns.count("position") != 0, path + " has no header row with a Position column");
 
 			std::vector<CsvTrack> tracks;
