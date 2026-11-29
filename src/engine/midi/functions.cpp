@@ -1114,15 +1114,58 @@ namespace gnubase::engine::midi
 			return slots;
 		}
 
-		// Plays notes through MIDI effects, each playing what the one before it played, as a track's sequencer runs
-		// them from the first note on, with the slots' values and the project's tempo map. Offline, in blocks of a
-		// fixed size, so that the same notes give the same result every time (rule 6); the effects play the same for
-		// every block size anyway. The notes' expression plays into them as the sequencer sends it, and what they play
-		// of it goes to the notes it lands on, as do the attributes of the note whose note-on played them. A note-on of
-		// a channel and pitch that sounds already ends the note there. It stops once the notes that start before until
-		// have ended: what starts later isn't merged.
+		// An event as the sequencer plays it into a track's MIDI effects, or as they play it, in project samples.
+		struct Timed
+		{
+			time::Samples at;
+			graph::ProcessEvent event;
+		};
+
+		// The controller types that play through a track's MIDI effects, by their events' types, as the sequencer
+		// sends them (controllerEvent in sequencer.cpp): SysEx and the directions don't, merge keeps them as stored.
+		constexpr std::array<std::pair<ControllerType, graph::ProcessEvent::Type>, 5> g_effectControllers = {{
+			{ControllerType::Control, graph::ProcessEvent::Type::Controller},
+			{ControllerType::PitchBend, graph::ProcessEvent::Type::PitchBend},
+			{ControllerType::ChannelPressure, graph::ProcessEvent::Type::ChannelPressure},
+			{ControllerType::PolyPressure, graph::ProcessEvent::Type::PolyPressure},
+			{ControllerType::Program, graph::ProcessEvent::Type::Program},
+		}};
+
+		// The event type a controller type plays through the effects as, if it does.
+		std::optional<graph::ProcessEvent::Type> effectEvent(ControllerType type)
+		{
+			for (const auto& [controller, event] : g_effectControllers)
+				if (controller == type)
+					return event;
+			return std::nullopt;
+		}
+
+		// The controller type of an event the effects play, if it is one.
+		std::optional<ControllerType> effectController(graph::ProcessEvent::Type type)
+		{
+			for (const auto& [controller, event] : g_effectControllers)
+				if (event == type)
+					return controller;
+			return std::nullopt;
+		}
+
+		// Whether a controller type keeps its number in an event's key: pitch bend and channel pressure have none.
+		bool keyed(ControllerType type)
+		{
+			return type != ControllerType::PitchBend && type != ControllerType::ChannelPressure;
+		}
+
+		// Plays notes, and the controllers given, through MIDI effects, each playing what the one before it played,
+		// as a track's sequencer runs them from the first event on, with the slots' values and the project's tempo map.
+		// Offline, in blocks of a fixed size, so that the same notes give the same result every time (rule 6); the
+		// effects play the same for every block size anyway. The notes' expression plays into them as the sequencer
+		// sends it, and what they play of it goes to the notes it lands on, as do the attributes of the note whose
+		// note-on played them. A note-on of a channel and pitch that sounds already ends the note there. The controller
+		// events the effects play go to controllersOut. It stops once the notes that start before until have ended:
+		// what starts later isn't merged.
 		std::vector<PlayedNote> runEffects(const Project& project, const std::vector<const EffectSlot*>& chain,
-			std::vector<PlayedNote> notes, time::Samples until)
+			std::vector<PlayedNote> notes, time::Samples until, const std::vector<Timed>& controllers = {},
+			std::vector<Timed>* controllersOut = nullptr)
 		{
 			using Type = graph::ProcessEvent::Type;
 			constexpr uint32_t block = 256;
@@ -1145,15 +1188,10 @@ namespace gnubase::engine::midi
 			notes.erase(std::remove_if(
 							notes.begin(), notes.end(), [](const PlayedNote& note) { return note.end <= note.start; }),
 				notes.end());
-			if (chain.empty() || notes.empty())
+			if (chain.empty() || (notes.empty() && controllers.empty()))
 				return notes;
-			struct Timed
-			{
-				time::Samples at;
-				graph::ProcessEvent event;
-			};
 			std::vector<Timed> in;
-			in.reserve(2 * notes.size());
+			in.reserve((2 * notes.size()) + controllers.size());
 			for (const PlayedNote& note : notes)
 			{
 				graph::ProcessEvent event;
@@ -1176,6 +1214,8 @@ namespace gnubase::engine::midi
 				event.velocity = 0;
 				in.push_back({note.end, event});
 			}
+			// After the note-ons at the same sample, so that poly pressure finds its note.
+			in.insert(in.end(), controllers.begin(), controllers.end());
 			// Note-offs before note-ons at the same sample, as the sequencer sends them.
 			std::stable_sort(in.begin(), in.end(),
 				[](const Timed& a, const Timed& b)
@@ -1255,6 +1295,10 @@ namespace gnubase::engine::midi
 						played[note - 1].expressions.push_back({static_cast<plugin::NoteExpression>(event.parameter),
 							project.tempo.toTicks(sample, project.sampleRate), event.parameterValue});
 					}
+					else if (controllersOut != nullptr && effectController(event.type).has_value())
+					{
+						controllersOut->push_back({sample, event});
+					}
 				}
 			}
 			return played;
@@ -1324,7 +1368,7 @@ namespace gnubase::engine::midi
 		std::vector<Controller> controllers;
 		// Poly pressure in the range presses the key of its note as playback does (#2158): where the merged note
 		// it became is stored, in that note's part, and nothing if the note is left out; without a note, the key
-		// moved by the transposition. Pressure of a track whose inserts play its notes keeps its stored key.
+		// moved by the transposition.
 		struct Pressure
 		{
 			Controller controller; // as the destination stores it
@@ -1333,6 +1377,9 @@ namespace gnubase::engine::midi
 			Ticks sourceAt;
 		};
 		std::vector<Pressure> pressures;
+		// The controllers in the range of a track whose inserts play its notes, on the channels they play on, which
+		// play into the inserts with the notes (#2186): what the inserts play of them is merged.
+		std::vector<Pressure> intoInserts;
 		// The directions of the merged tracks by their maps' groups, and where parts start in the range a reset of each
 		// group, as they play from the default slot.
 		struct GroupEvent
@@ -1472,7 +1519,13 @@ namespace gnubase::engine::midi
 					for (const Articulation& each : articulations->articulations)
 						if (each.name == controller.articulation)
 							group = each.group;
-				if (inRange(at) && controller.type == ControllerType::PolyPressure && !insertsPlay)
+				if (inRange(at) && insertsPlay && effectEvent(controller.type).has_value())
+				{
+					const Note* note =
+						controller.type == ControllerType::PolyPressure ? pressed.find(controller) : nullptr;
+					intoInserts.push_back({copy, &part, note != nullptr ? note->id : 0, at});
+				}
+				else if (inRange(at) && controller.type == ControllerType::PolyPressure && !insertsPlay)
 				{
 					const Note* note = pressed.find(controller);
 					pressures.push_back({written, &part, note != nullptr ? note->id : 0, at});
@@ -1693,8 +1746,10 @@ namespace gnubase::engine::midi
 		// What the effects of the tracks with effects play, which make new notes of their own: the notes as playback
 		// plays them into the effects (compilePart and the sequencer), with their play probability and velocity
 		// variance drawn, the global transposition in the pitch. Of a track whose notes no insert plays, only what its
-		// sends play: its own notes are written above.
-		const auto play = [&](const Candidate& candidate, std::vector<PlayedNote>& into)
+		// sends play: its own notes are written above. Where each note plays into the effects, by its source part and
+		// id, goes to keys: its pitch and channel, which its poly pressure presses.
+		using Keys = std::map<std::pair<const MidiPart*, ObjectId>, std::pair<uint8_t, uint8_t>>;
+		const auto play = [&](const Candidate& candidate, std::vector<PlayedNote>& into, Keys* keys)
 		{
 			const MidiPart& source = *candidate.source;
 			if (candidate.note.length <= 0 || !notePlays(candidate.note, source.id))
@@ -1705,6 +1760,8 @@ namespace gnubase::engine::midi
 			uint16_t velocity = playedVelocity(candidate.note, source.id);
 			if (!modifyNote(with, candidate.seed, pitch, velocity))
 				return;
+			if (keys != nullptr)
+				(*keys)[{&source, candidate.id}] = {pitch, candidate.note.channel};
 			const Ticks end = candidate.note.position + candidate.note.length;
 			PlayedNote played{sampleOf(candidate.note.position), sampleOf(end), candidate.note.channel, pitch, velocity,
 				&candidate.note, {}};
@@ -1723,18 +1780,53 @@ namespace gnubase::engine::midi
 			std::vector<PlayedNote> notes;
 			std::vector<PlayedNote> before; // for sends with Pre: without the modifiers
 			Ticks from = std::numeric_limits<Ticks>::max();
+			Keys keys;
 			for (const Candidate& candidate : candidates)
 				if (candidate.source->track == track)
 				{
-					play(candidate, notes);
+					play(candidate, notes, &keys);
 					from = std::min(from, partStart(project, *candidate.source));
 				}
 			for (const Candidate& candidate : unmodified)
 				if (candidate.source->track == track)
-					play(candidate, before);
+					play(candidate, before, nullptr);
+			// The controllers as the sequencer sends them: poly pressure on the key its note plays, or without a note
+			// moved by the transposition and the track's modifiers, as compilePart moves it.
+			std::vector<Timed> controllersIn;
+			for (const Pressure& each : intoInserts)
+			{
+				if (each.source->track != track)
+					continue;
+				Controller controller = each.controller;
+				if (controller.type == ControllerType::PolyPressure && each.note != 0)
+				{
+					const auto key = keys.find({each.source, each.note});
+					if (key == keys.end())
+						continue; // its note didn't play
+					std::tie(controller.number, controller.channel) = key->second;
+				}
+				else if (controller.type == ControllerType::PolyPressure)
+				{
+					const int key = controller.number + playedAt(project, *each.source, each.sourceAt) +
+						trackModifiers(project, track).transpose;
+					if (key < 0 || key > 127)
+						continue;
+					controller.number = static_cast<uint8_t>(key);
+				}
+				const std::optional<graph::ProcessEvent::Type> type = effectEvent(controller.type);
+				if (!type.has_value())
+					continue;
+				graph::ProcessEvent event;
+				event.type = *type;
+				event.channel = controller.channel;
+				event.key = keyed(controller.type) ? controller.number : 0;
+				event.value = controller.value;
+				controllersIn.push_back({sampleOf(controller.position), event});
+			}
 			std::vector<PlayedNote> out;
+			std::vector<Timed> controllersOut;
 			if (!playing.inserts.empty())
-				out = runEffects(project, playing.inserts, notes, settings.end);
+				out = runEffects(project, playing.inserts, notes, settings.end, controllersIn, &controllersOut);
 			// Each send on what the inserts played, not on another send's notes; without Include Inserts nothing
 			// changed the notes before the sends.
 			std::vector<PlayedNote> sent = playing.inserts.empty() ? notes : out;
@@ -1778,7 +1870,35 @@ namespace gnubase::engine::midi
 				note.pitch = static_cast<uint8_t>(destinationPitches.stored(pitch, note.channel, note.position, pitch));
 				note.channel = destinationPitches.storedChannel(note.channel, note.channel, note.pitch);
 			}
-			if (written.empty())
+			// The controllers the inserts played in the range, poly pressure in the part of the notes and stored as
+			// they are.
+			for (const Timed& each : controllersOut)
+			{
+				const std::optional<ControllerType> type = effectController(each.event.type);
+				if (!type.has_value() || each.at < settings.start || each.at >= settings.end)
+					continue;
+				Controller controller;
+				controller.position = project.tempo.toTicks(each.at, project.sampleRate);
+				controller.type = *type;
+				controller.number = keyed(controller.type) ? each.event.key : 0;
+				controller.value = each.event.value;
+				controller.channel = each.event.channel;
+				if (controller.type != ControllerType::PolyPressure)
+				{
+					controller.channel = destinationPitches.storedChannel(controller.channel, controller.channel);
+					controllers.push_back(controller);
+					continue;
+				}
+				const int pitch = controller.number - globalAt(project, setting.global, controller.position);
+				if (pitch < 0 || pitch > 127)
+					continue;
+				controller.number = static_cast<uint8_t>(
+					destinationPitches.stored(pitch, controller.channel, controller.position, pitch));
+				controller.channel =
+					destinationPitches.storedChannel(controller.channel, controller.channel, controller.number);
+				pressing[setting].push_back(controller);
+			}
+			if (written.empty() && pressing.count(setting) == 0)
 				continue;
 			std::vector<Note>& into = made[setting];
 			into.insert(into.end(), written.begin(), written.end());
