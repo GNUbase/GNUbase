@@ -1456,6 +1456,84 @@ TEST_CASE("sampler.normalize sets the sample gain so that the peak reaches the l
 	CHECK_THAT(reject(client, "sampler.normalize", {{"track", track}}), ContainsSubstring("missing"));
 }
 
+TEST_CASE("sampler.switchSettings switches between the A and B settings, which the project keeps", "[integration]")
+{
+	// Switch between A/B Settings (reference manual p. 713, #1122).
+	Session session;
+	Client& client = session.client;
+	const Json created = run(client, "sampler.create", {{"clip", session.clip}});
+	const auto track = created.at("track").at("id");
+	const auto channel = created.at("channel").at("id");
+	CHECK(created.at("channel").at("settingsB") == false);
+	const auto setParameter = [&](uint32_t id, double value)
+	{
+		run(client, "parameter.set",
+			{{"channel", channel}, {"target", {{"type", "instrument"}, {"parameter", id}}}, {"value", value}});
+	};
+	const auto channelOf = [&](const Json& project)
+	{
+		for (const Json& item : project.at("channels"))
+			if (item.at("id") == channel)
+				return item;
+		return Json();
+	};
+	setParameter(Sampler::Volume, -12.0);
+
+	// B starts as a copy of A; each keeps its own changes.
+	Json switched = run(client, "sampler.switchSettings", {{"track", track}});
+	CHECK(switched.at("channel").at("settingsB") == true);
+	CHECK(instrumentParameter(switched.at("channel"), Sampler::Volume) == -12.0);
+	setParameter(Sampler::Volume, -6.0);
+	switched = run(client, "sampler.switchSettings", {{"track", track}});
+	CHECK(switched.at("channel").at("settingsB") == false);
+	CHECK(instrumentParameter(switched.at("channel"), Sampler::Volume) == -12.0);
+	switched = run(client, "sampler.switchSettings", {{"track", track}});
+	CHECK(instrumentParameter(switched.at("channel"), Sampler::Volume) == -6.0);
+
+	// One undo step each.
+	run(client, "history.undo");
+	Json now = channelOf(run(client, "project.get"));
+	CHECK(now.at("settingsB") == false);
+	CHECK(instrumentParameter(now, Sampler::Volume) == -12.0);
+	run(client, "history.redo");
+
+	// The project keeps both.
+	const std::string path = (session.folder.path() / "ab.dawproject").u8string();
+	run(client, "project.save", {{"path", path}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", path}});
+	now = channelOf(run(client, "project.get"));
+	CHECK(now.at("settingsB") == true);
+	CHECK(instrumentParameter(now, Sampler::Volume) == -6.0);
+	switched = run(client, "sampler.switchSettings", {{"track", track}});
+	CHECK(instrumentParameter(switched.at("channel"), Sampler::Volume) == -12.0);
+
+	// Loading a sample sets the settings anew: A again, and B starts as a copy of it.
+	setParameter(Sampler::Volume, -3.0);
+	run(client, "sampler.switchSettings", {{"track", track}});
+	Json loaded = run(client, "sampler.load", {{"track", track}, {"clip", session.clip}});
+	CHECK(loaded.at("channel").at("settingsB") == false);
+	CHECK(loaded.at("channel").at("otherParameters").is_null());
+	// With Lock Parameter Settings both keep what isn't the sample's.
+	setParameter(Sampler::RootKey, 48.0);
+	run(client, "sampler.switchSettings", {{"track", track}});
+	setParameter(Sampler::Volume, -9.0);
+	loaded = run(client, "sampler.load", {{"track", track}, {"clip", session.clip}, {"keepSettings", true}});
+	CHECK(loaded.at("channel").at("settingsB") == true);
+	CHECK(instrumentParameter(loaded.at("channel"), Sampler::Volume) == -9.0);
+	CHECK(instrumentParameter(loaded.at("channel"), Sampler::RootKey) == -1.0);
+	switched = run(client, "sampler.switchSettings", {{"track", track}});
+	CHECK(instrumentParameter(switched.at("channel"), Sampler::Volume) == -1.0);
+	CHECK(instrumentParameter(switched.at("channel"), Sampler::RootKey) == -1.0);
+
+	// Another instrument drops both.
+	run(client, "channel.set", {{"channel", channel}, {"instrument", "testSynth"}});
+	now = channelOf(run(client, "project.get"));
+	CHECK(now.at("settingsB") == false);
+	CHECK(now.at("otherParameters").is_null());
+	CHECK_THAT(reject(client, "sampler.switchSettings", {{"track", track}}), ContainsSubstring("no sampler track"));
+}
+
 TEST_CASE("sampler.zeroCrossings moves positions to where the sample crosses zero", "[integration]")
 {
 	Session session;

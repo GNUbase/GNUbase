@@ -1038,6 +1038,8 @@ namespace gnubase::engine
 			}
 			channel.instrument = sound.instrument;
 			channel.instrumentParameters = sound.instrumentParameters;
+			channel.settingsB = false; // the preset's settings are A
+			channel.otherParameters.reset();
 			if (sound.instrument == "sampler") // its sample, as copies take it (#1503)
 				channel.sample = copier.clip(sound.sample, samplerPoolFolder);
 			if (sound.instrument == "drumMachine") // the pads with their names and samples, as copies take them (#1361)
