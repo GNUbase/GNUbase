@@ -8,6 +8,7 @@
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
 
+#include <bitset>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -83,6 +84,8 @@ namespace gnubase::ui
 		// The Note Expression section (pp. 1300-1302): shows the channel's noteExpression with the expression selected
 		// (m_expression) in Parameter Details, and sends a change of that one's input (noteExpression.set).
 		void showNoteExpression(const engine::Json& setup);
+		// Input without the controllers of ui.hiddenControllers (#2120).
+		void hideControllers(const engine::Json& hidden);
 		void sendExpressionInput(engine::Json change);
 		// Turns MIDI Learn on or off, listening to the MIDI inputs (midi.activityListen) while it is on.
 		void learn(bool on);
@@ -149,12 +152,14 @@ namespace gnubase::ui
 		bool m_showing = false;  // while show sets the controls, whose changes aren't the user's
 		bool m_dropping = false; // while dropEdits ends edits, which then aren't taken
 		SoloHold m_soloHold;
-		bool m_stale = false;          // a change was refused: show again
-		int m_dividerTo = -1;          // while the divider is dragged, where it goes
-		engine::Json m_dividerChannel; // and the id of the channel whose divider it is
-		Subscription m_reset;          // project.reset
-		Subscription m_devicesChanged; // settings.changed with midi.devices
-		bool m_devicesKnown = false;   // settings.changed came before settings.get's answer
+		bool m_stale = false;                 // a change was refused: show again
+		int m_dividerTo = -1;                 // while the divider is dragged, where it goes
+		engine::Json m_dividerChannel;        // and the id of the channel whose divider it is
+		Subscription m_reset;                 // project.reset
+		Subscription m_devicesChanged;        // settings.changed with midi.devices or ui.hiddenControllers
+		bool m_devicesKnown = false;          // settings.changed came before settings.get's answer
+		std::bitset<128> m_hiddenControllers; // the user setting ui.hiddenControllers
+		bool m_hiddenKnown = false;
 		std::set<uint64_t> m_inPlace;  // the tracks whose in-place editors are open (#131)
 		Subscription m_inPlaceChanged; // editor.changed of in-place editors
 		Subscription m_historyChanged; // history.changed, for m_inPlace

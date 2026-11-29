@@ -2,7 +2,8 @@
 // The key editor's expression editor (#1512, docs/features/note-expression.md) while the engine's answers come late:
 // edits made before the project read of the last one arrived (#1795). tests/keyeditor_ui_tests.cpp checks its
 // gestures, tests/noteexpression_tests.cpp the engine's note.replaceExpression. Also MIDI > Note Expression (#1515) and
-// the expressions the inspector hides, their Parameter Colors and Load and Save Input Assignment (#2120).
+// the expressions the inspector hides, their Parameter Colors, Load and Save Input Assignment and MIDI Controller
+// Setup (#2120).
 #include "engine/time/tempomap.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
@@ -16,6 +17,7 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -485,4 +487,26 @@ TEST_CASE("the inspector's Note Expression section sets the expressions' visibil
 			const Json inputs = setup().at("inputs");
 			return inputs.size() == 1 && inputs.at(0).at("input") == "cc10";
 		}));
+
+	// Input doesn't offer the controllers the MIDI Controller Setup hides (p. 1302), but the input set, pan's CC 10;
+	// Show Additional Functions' MIDI Controller Setup opens its dialog.
+	const auto offers = [&](const std::string& value)
+	{
+		Rml::Context& context = app.main().context();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(
+					context.GetDocument(i)->QuerySelector(section + "select[control=noteExpression-input]")))
+				for (int option = 0; option < select->GetNumOptions(); ++option)
+					if (select->GetOption(option)->GetAttribute<Rml::String>("value", "") == value)
+						return true;
+		return false;
+	};
+	REQUIRE(app.waitUntil([&] { return offers("cc5"); }));
+	app.call("settings.set", {{"key", "ui.hiddenControllers"}, {"value", {5, 10}}});
+	REQUIRE(app.waitUntil([&] { return !offers("cc5"); }));
+	CHECK(offers("cc10"));
+	CHECK(offers("cc11"));
+	click(section + ".inspector-expression-functions");
+	click("#inspector-expression-menu .expression-controller-setup");
+	REQUIRE(app.waitUntil([&] { return elements("#hidden-controllers > listitem").size() == 2; }));
 }
