@@ -3002,7 +3002,8 @@ TEST_CASE("Range to Selected Track sends the top track's destination, and a refu
 	selected = {midi};
 	f.display.setRange(ui::RangeSelection{72000, 108000, {audio}});
 	f.step();
-	f.run("edit.toSelectedTrack");
+	// Without a step, so that the engine's refusal can't come back before the check.
+	f.display.actions().at("edit.toSelectedTrack")();
 	CHECK(f.display.range().value_or(ui::RangeSelection{}).tracks == std::vector<uint64_t>{midi});
 	REQUIRE(f.waitUntil(
 		[&] { return f.display.range().value_or(ui::RangeSelection{}).tracks == std::vector<uint64_t>{audio}; }));
