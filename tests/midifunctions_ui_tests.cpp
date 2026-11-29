@@ -277,20 +277,17 @@ TEST_CASE(
 	};
 	REQUIRE(f.app.waitUntil([&] { return shows(60); }));
 
-	// The press and each repeat transpose by a semitone, with Shift by an octave (p. 1214).
+	// The press and each repeat transpose by a semitone, with Shift by an octave (p. 1214), also when the repeats come
+	// before the project read that shows the last step, as the OS's do every 25 to 50 ms.
 	f.app.ui().key(window, "Up", ui::KeyAction::Down);
-	REQUIRE(f.app.waitUntil([&] { return shows(61); }));
-	for (const int pitch : {62, 63})
-	{
-		f.app.ui().key(window, "Up", ui::KeyAction::Repeat);
-		REQUIRE(f.app.waitUntil([&] { return shows(pitch); }));
-	}
+	f.app.ui().key(window, "Up", ui::KeyAction::Repeat);
+	f.app.ui().key(window, "Up", ui::KeyAction::Repeat);
 	f.app.ui().key(window, "Up", ui::KeyAction::Up);
+	REQUIRE(f.app.waitUntil([&] { return shows(63); }));
 	f.app.ui().key(window, "Shift+Down", ui::KeyAction::Down);
-	REQUIRE(f.app.waitUntil([&] { return shows(51); }));
 	f.app.ui().key(window, "Shift+Down", ui::KeyAction::Repeat);
-	REQUIRE(f.app.waitUntil([&] { return shows(39); }));
 	f.app.ui().key(window, "Shift+Down", ui::KeyAction::Up);
+	REQUIRE(f.app.waitUntil([&] { return shows(39); }));
 	CHECK(f.notesOf(f.part).at(1).at("pitch") == 64);
 }
 

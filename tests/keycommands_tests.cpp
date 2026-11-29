@@ -444,4 +444,26 @@ TEST_CASE("the OS's key repeats run only the commands that ask for them, such as
 	CHECK(std::count_if(log.begin(), log.end(),
 			  [](const Json& entry) { return entry.at("command") == "transport.toggle"; }) == 1);
 	CHECK(playing(app));
+
+	// The OS's repeats come the same way, with SDL's repeat flag: F6's runs nothing, F5's runs again.
+	const auto sdlKey = [&app](SDL_EventType type, SDL_Keycode key, SDL_Scancode place, bool repeat)
+	{
+		SDL_Event event{};
+		event.type = type;
+		event.key.windowID = app.main().id();
+		event.key.key = key;
+		event.key.scancode = place;
+		event.key.down = type == SDL_EVENT_KEY_DOWN;
+		event.key.repeat = repeat;
+		REQUIRE(SDL_PushEvent(&event));
+	};
+	for (const auto& [key, place] : {std::pair{SDLK_F6, SDL_SCANCODE_F6}, std::pair{SDLK_F5, SDL_SCANCODE_F5}})
+	{
+		sdlKey(SDL_EVENT_KEY_DOWN, key, place, false);
+		sdlKey(SDL_EVENT_KEY_DOWN, key, place, true);
+		sdlKey(SDL_EVENT_KEY_DOWN, key, place, true);
+		sdlKey(SDL_EVENT_KEY_UP, key, place, false);
+	}
+	REQUIRE(app.waitUntil([&repeated] { return repeated == 6; })); // F5's come after F6's
+	CHECK(once == 2);
 }

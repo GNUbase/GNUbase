@@ -331,10 +331,8 @@ namespace gnubase::app
 			"command key: Cmd on macOS, Ctrl elsewhere), Ctrl, Shift, Alt and Meta (Cmd). A key that the focused "
 			"element doesn't use runs its key command, e.g. Space starts or stops playback. With action down the key "
 			"stays pressed until an action up for it, e.g. Num+, Forward, winds until then; action repeat after it is "
-			"one of "
-			"the OS's key repeats, which only some key commands run again, such as the key editor's Up and Down. Keys "
-			"don't type text: use "
-			"ui_text for that. Returns the element with the keyboard focus.",
+			"one of the OS's key repeats, which only some key commands run again, such as the key editor's Up and "
+			"Down. Keys don't type text: use ui_text for that. Returns the element with the keyboard focus.",
 			object({{"window", windowProperty()}, {"keys", {{"type", "string"}}},
 					   {"action",
 						   {{"type", "string"}, {"enum", {"press", "down", "up", "repeat"}},

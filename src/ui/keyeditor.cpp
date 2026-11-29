@@ -1794,22 +1794,27 @@ namespace gnubase::ui
 		edit("Remove notes", std::move(commands));
 	}
 
+	// Relative to the pitches the engine has (note.move within each part), not to those shown: the OS's key repeats of
+	// Up and Down come faster than the project read that shows the last step, and each must transpose once more
+	// (#2109). The engine refuses a move past the pitches 0 to 127 for all of them, too.
 	void KeyEditor::transpose(int semitones)
 	{
-		std::map<uint64_t, Json> changes;
+		std::map<uint64_t, Json> notes;
 		for (const Note* note : selectedNotes())
 		{
 			const int pitch = note->pitch + semitones;
 			if (pitch < 0 || pitch >= g_pitches)
 				return; // the palette moves all or none
-			Json change = noteChange(note->id);
-			change["pitch"] = pitch;
-			changes[note->part].push_back(change);
+			notes[note->part].push_back(note->id);
 		}
+		if (notes.empty())
+			return;
 		Json commands = Json::array();
-		for (auto& [part, notes] : changes)
-			commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", notes}}}});
-		edit("Change notes", std::move(commands));
+		for (auto& [part, ids] : notes)
+			commands.push_back({{"command", "note.move"},
+				{"parameters", {{"part", part}, {"notes", ids}, {"target", part}, {"semitones", semitones}}}});
+		// A transaction also for one part, so that the undo step is "Change notes", as for the other note edits.
+		m_binding.send("history.transaction", {{"description", "Change notes"}, {"commands", std::move(commands)}});
 	}
 
 	// Edits on the info line go to every selected note, relative to the first one's value; the channel is the same
