@@ -2883,6 +2883,53 @@ TEST_CASE("the inspector routes a MIDI or instrument track's MIDI input from all
 	CHECK(window.shows(".inspector select[control=input]", "dummy/in/Keys"));
 }
 
+TEST_CASE(
+	"Shift+Alt in the inspector's Input Routing sets the MIDI input of every selected MIDI or instrument track", "[ui]")
+{
+	// Reference manual p. 348 (#2182), in one undo step; the selected audio track has no MIDI input.
+	Window window;
+	const uint64_t keys = window.addTrack({{"type", "instrument"}, {"name", "Keys"}});
+	const uint64_t bass = window.addTrack({{"type", "midi"}, {"name", "Bass"}});
+	const uint64_t vox = window.addTrack({{"type", "audio"}, {"name", "Vox"}});
+	const uint64_t lead = window.addTrack({{"type", "instrument"}, {"name", "Lead"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 4; }));
+	window.list.select({keys, bass, vox});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	// Chord Pads, the list's second choice, clicked holding the modifiers.
+	const auto chooseChordPads = [&](const std::vector<std::string>& modifiers)
+	{
+		REQUIRE(window.shows(".inspector select[control=input]", "all"));
+		window.click(".inspector select[control=input]");
+		Rml::Element* option = nullptr;
+		Rml::Context& context = window.app.main().context();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(
+					context.GetDocument(i)->QuerySelector(".inspector select[control=input]")))
+				option = select->GetOption(1);
+		REQUIRE(option != nullptr);
+		const Rml::Vector2f at =
+			option->GetAbsoluteOffset(Rml::BoxArea::Border) + (option->GetBox().GetSize(Rml::BoxArea::Border) / 2.0F);
+		window.app.ui().click(std::nullopt,
+			{"", 0, ui::Point{static_cast<int>(std::lround(at.x)), static_cast<int>(std::lround(at.y))}},
+			ui::MouseButton::Left, 1, modifiers);
+		window.app.shell().step(std::chrono::milliseconds(0));
+	};
+	// Without them, only the track the inspector shows.
+	chooseChordPads({});
+	REQUIRE(window.app.waitUntil([&] { return window.channel(keys).at("midiInput") == "chordPads"; }));
+	CHECK(window.channel(bass).at("midiInput") == "all");
+	window.call("history.undo");
+	const int64_t position = window.historyPosition();
+	chooseChordPads({"shift", "alt"});
+	REQUIRE(window.app.waitUntil([&] { return window.channel(bass).at("midiInput") == "chordPads"; }));
+	CHECK(window.channel(keys).at("midiInput") == "chordPads");
+	CHECK(window.channel(lead).at("midiInput") == "all");
+	CHECK(window.historyPosition() == position + 1);
+	window.call("history.undo");
+	CHECK(window.channel(keys).at("midiInput") == "all");
+	CHECK(window.channel(bass).at("midiInput") == "all");
+}
+
 TEST_CASE("the inspector's MIDI Inserts and MIDI Sends sections show and change the track's MIDI effects", "[ui]")
 {
 	Window window;
