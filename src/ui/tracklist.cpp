@@ -86,7 +86,7 @@ namespace gnubase::ui
 		}
 
 		// track.renderInPlace's parameters for what Render renders (target) with options (render.options): a
-		// selection leaves its tracks as they are, only selected events and parts can be muted, and only several tracks
+		// selection leaves its tracks as they are, only its events and parts can be muted, and only several tracks
 		// that don't render dry mix down, into one event (reference manual pp. 1473, 1476).
 		Json renderParameters(Json target, const Json& options)
 		{
@@ -101,7 +101,7 @@ namespace gnubase::ui
 				target.erase("sourceTracks");
 				target.erase("hideSourceTracks");
 			}
-			if (!target.contains("events"))
+			if (!target.contains("events") && !target.contains("start"))
 				target.erase("sourceEvents");
 			return target;
 		}
@@ -571,7 +571,20 @@ namespace gnubase::ui
 						[tail, then](const Json& inserts) { then({{"tail", tail}, {"includeInserts", inserts}}); });
 				});
 		};
-		m_actions["track.freezeSelected"] = [this, freezable, withFreezeOptions]
+		// track.unfreeze's deleteFiles from the user setting (Unfreeze Channel Options, p. 993).
+		const auto unfreeze = [this, withSetting](std::vector<uint64_t> tracks, bool ask)
+		{
+			withSetting("render.deleteFreezeFiles",
+				[this, tracks = std::move(tracks), ask](const Json& deleteFiles)
+				{
+					const Json target = {{"tracks", tracks}};
+					if (ask)
+						openRenderDialog("unfreeze-options.rml", target, {{"deleteFiles", deleteFiles}});
+					else
+						m_binding.send("track.unfreeze", {{"tracks", tracks}, {"deleteFiles", deleteFiles}});
+				});
+		};
+		m_actions["track.freezeSelected"] = [this, freezable, withFreezeOptions, unfreeze]
 		{
 			auto [unfrozen, frozen] = freezable();
 			if (!unfrozen.empty())
@@ -583,16 +596,16 @@ namespace gnubase::ui
 						m_binding.send("track.freeze", parameters);
 					});
 			else if (!frozen.empty())
-				m_binding.send("track.unfreeze", {{"tracks", frozen}});
+				unfreeze(std::move(frozen), false);
 		};
-		m_actions["track.freezeSelectedSettings"] = [this, freezable, withFreezeOptions]
+		m_actions["track.freezeSelectedSettings"] = [this, freezable, withFreezeOptions, unfreeze]
 		{
 			auto [unfrozen, frozen] = freezable();
 			if (!unfrozen.empty())
 				withFreezeOptions([this, tracks = std::move(unfrozen)](const Json& options)
 					{ openRenderDialog("freeze-options.rml", {{"tracks", tracks}}, options); });
 			else if (!frozen.empty())
-				m_binding.send("track.unfreeze", {{"tracks", frozen}});
+				unfreeze(std::move(frozen), true);
 		};
 		// What Render renders: the selected events and parts, else the selection range, else the selected tracks
 		// (reference manual pp. 1474-1477), on audio and instrument tracks; null for nothing.
@@ -2660,16 +2673,23 @@ namespace gnubase::ui
 		if (Rml::Element* inserts = dialog->GetElementById("freeze-inserts");
 			inserts != nullptr && !options.value("includeInserts", true))
 			inserts->RemoveAttribute("checked");
+		if (Rml::Element* remove = dialog->GetElementById("unfreeze-delete");
+			remove != nullptr && options.value("deleteFiles", false))
+		{
+			remove->SetAttribute("checked", "");
+			if (Rml::Element* keep = dialog->GetElementById("unfreeze-keep"))
+				keep->RemoveAttribute("checked");
+		}
 		if (dialog->GetElementById("render-settings-dialog") != nullptr)
 		{
 			// A selection renders without changing its tracks: Render Selection has no Source Tracks and Hide Source
-			// Tracks, and Source Events only for selected events and parts, which it mutes (pp. 1473, 1476).
+			// Tracks, and Source Events, which mutes the selection's events and parts (pp. 1473, 1476), only there.
 			const bool selection = target.contains("events") || target.contains("start");
 			if (Rml::Element* title = dialog->GetElementById("render-settings-title"); title != nullptr && selection)
 				title->SetInnerRML("Render Selection");
 			for (const auto& [row, removed] :
 				{std::make_pair("render-source-row", selection), std::make_pair("render-hide-row", selection),
-					std::make_pair("render-source-events-row", !target.contains("events"))})
+					std::make_pair("render-source-events-row", !selection)})
 				if (Rml::Element* found = dialog->GetElementById(row); found != nullptr && removed)
 					found->GetParentNode()->RemoveChild(found);
 			if (Rml::Element* hide = dialog->GetElementById("render-hide");
@@ -2757,6 +2777,13 @@ namespace gnubase::ui
 			parameters["tail"] = seconds;
 			parameters["includeInserts"] = included;
 			m_binding.send("track.freeze", parameters);
+			return;
+		}
+		if (const Rml::Element* remove = dialog->GetElementById("unfreeze-delete"))
+		{
+			parameters["deleteFiles"] = remove->HasAttribute("checked");
+			m_binding.send("settings.set", {{"key", "render.deleteFreezeFiles"}, {"value", parameters["deleteFiles"]}});
+			m_binding.send("track.unfreeze", parameters);
 			return;
 		}
 		for (const auto& [id, key] : g_renderSelects)

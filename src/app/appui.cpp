@@ -380,12 +380,13 @@ namespace gnubase::app
 			{"track.freezeSelected",
 				"Freezes the selected audio and instrument tracks with the Tail Size of render.freezeTail and the "
 				"Include Inserts for Instrument Tracks of render.freezeInserts, or unfreezes them if every one is "
-				"frozen.",
+				"frozen, deleting the freeze files as render.deleteFreezeFiles says.",
 				nullptr},
 			{"track.freezeSelectedSettings",
 				"Opens Freeze Channel Options for the selected audio and instrument tracks that aren't frozen, and "
 				"freezes them with its Tail Size and Include Inserts for Instrument Tracks (render.freezeTail, "
-				"render.freezeInserts); unfreezes them if every one is frozen.",
+				"render.freezeInserts); if every one is frozen, opens Unfreeze Channel Options and unfreezes them, "
+				"deleting the freeze files or keeping them (render.deleteFreezeFiles).",
 				nullptr},
 			{"track.renderSelected",
 				"Renders in place with the options of the user setting render.options: the selected audio events, "

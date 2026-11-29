@@ -1,0 +1,55 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The Unfreeze Channel Options dialog (docs/features/render-in-place.md, reference manual p. 993): ui::TrackList
+     opens it with Edit > Freeze/Unfreeze > Selected Tracks when every selected audio and instrument track is frozen,
+     with Delete Freeze Files or Keep Freeze Files as the user setting render.deleteFreezeFiles says. OK saves it
+     there, for Selected Tracks (with Current Settings) too, and unfreezes them with track.unfreeze's deleteFiles. -->
+<rml>
+<head>
+	<title>Unfreeze Channel Options</title>
+	<style>
+		dialog
+		{
+			width: 300dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row label
+		{
+			margin-left: 6dp;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+</head>
+<body>
+	<dialog id="unfreeze-options-dialog">
+		<div class="dialog-titlebar">Unfreeze Channel Options</div>
+		<div class="row">
+			<input type="radio" id="unfreeze-delete" name="unfreeze-files" value="delete"/>
+			<label for="unfreeze-delete">Delete Freeze Files</label>
+		</div>
+		<div class="row">
+			<input type="radio" id="unfreeze-keep" name="unfreeze-files" value="keep" checked=""/>
+			<label for="unfreeze-keep">Keep Freeze Files</label>
+		</div>
+		<div class="row buttons">
+			<button result="cancel">Cancel</button>
+			<button id="unfreeze-options-ok" class="primary" result="ok">OK</button>
+		</div>
+	</dialog>
+</body>
+</rml>

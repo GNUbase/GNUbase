@@ -24,7 +24,7 @@ changes nothing if it fails; `range.copy` changes nothing in the project at all.
 | `range.cut` | `range.copy`, then `range.delete`; `time` (Cut Time) closes the gap; with `events` it copies and removes those | pp. 292, 425 |
 | `range.paste` | Pastes the clipboard at `position` (default the cursor) or `positionTicks`, with `origin` (Paste at Origin) at the copied range's start, or with `relative` (Paste Relative to Cursor) as far from the cursor as it was when copied; `time` (Paste Time) first makes room; `selectedTrack` and `snap` paste events as Paste does | pp. 270, 292 |
 | `range.move` | Moves what is in the range to `position` or `positionTicks`, on the same tracks or from `track` on, without the clipboard; `copy` leaves it and pastes a copy | pp. 291, 432 |
-| `range.set` | Splits at the range's edges and mutes or unmutes (`mute`) what is in it, as `event.set` does; locked events only when they lie wholly in it | pp. 277, 293 |
+| `range.set` | Splits at the range's edges and mutes or unmutes (`mute`) what is in it, as `event.set` does; locked events only when they lie wholly in it. `whole` splits nothing and sets every event the range reaches into, for Mute Source Events of a range ([render-in-place.md](render-in-place.md)) | pp. 277, 293, 1476 |
 
 - **Cuts at the edges.** Events and parts that cross an edge are split there first, as `event.split` splits them, so
   only what lies in the range is affected (p. 291). A MIDI part's notes across an edge stay in the part they start in,
@@ -198,9 +198,12 @@ what lies in it out at its edges and mute or unmute that (`range.set`, p. 277), 
 cursor (`range.move`), where the range goes (p. 259); Mod+clicking the toolbar's Move Left and Move Right
 (`edit.nudgeContentsLeft`, `edit.nudgeContentsRight`, p. 257) moves it a grid step, and Range to Selected Track
 (`edit.toSelectedTrack`, pp. 259-260) onto the tracks from the first selected one on, the range's top track onto it,
-with the range in both. Off, these work on the selected events, as without a range. The manual describes only the
-preference on. Dragging the range's contents and Duplicate cut at the edges either way, and the nudges move the range,
-not its contents (p. 290). Invert Phase (p. 276) isn't in GNUbase yet: it should follow the preference too (#2178).
+with the range in both. Off, these work on the selected events, as without a range. Mute Source Events of a range
+render (p. 1476, [render-in-place.md](render-in-place.md)) follows it too: on, it mutes what lies in the range, cut at
+its edges (`range.set`); off, every event and part the range reaches into, whole (`range.set` with `whole`). The manual
+describes only the preference on. Dragging the range's contents and Duplicate cut at the edges either way, and the
+nudges move the range, not its contents (p. 290). Invert Phase (p. 276) isn't in GNUbase yet: it should follow the
+preference too (#2178).
 
 Not yet: the range in the editors (it comes with its ticket).
 
