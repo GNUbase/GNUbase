@@ -388,3 +388,34 @@ TEST_CASE("the on-screen keyboard plays computer keys by their places, labels th
 	REQUIRE(velocity.size() == 1);
 	CHECK(velocity[0].value("text", std::string()) == "80");
 }
+
+TEST_CASE("a computer key held down plays one note, whatever the OS's key repeats (#2109)", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	app.ui().key(std::nullopt, "Alt+K");
+	REQUIRE(app.waitUntil([&app] { return app.appUi().keyboard() != nullptr; }));
+	// The note-ons and note-offs the keyboard sent.
+	const auto sent = [&app](int status)
+	{
+		const Json log = app.call("engine.commandLog").at("commands");
+		return std::count_if(log.begin(), log.end(),
+			[status](const Json& entry)
+			{
+				return entry.at("command") == "midi.keyboard" &&
+					entry.at("parameters").at("messages").at(0).at("bytes").at(0) == status;
+			});
+	};
+
+	// Z down, two repeats and up.
+	app.ui().key(std::nullopt, "Z", ui::KeyAction::Down);
+	app.ui().key(std::nullopt, "Z", ui::KeyAction::Repeat);
+	app.ui().key(std::nullopt, "Z", ui::KeyAction::Repeat);
+	CHECK(keyElement(app, 0).IsClassSet("pressed"));
+	app.ui().key(std::nullopt, "Z", ui::KeyAction::Up);
+	CHECK(!keyElement(app, 0).IsClassSet("pressed"));
+	REQUIRE(app.waitUntil([&sent] { return sent(0x80) == 1; }));
+	render(app);
+	CHECK(sent(0x90) == 1);
+	CHECK(sent(0x80) == 1);
+}
