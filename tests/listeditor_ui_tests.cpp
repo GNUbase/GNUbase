@@ -1363,11 +1363,14 @@ TEST_CASE("list editor value drags keep their undo name over one part and two", 
 	checkGestureUndoName("values", GENERATE(as<std::string>(), "notes", "controllers", "events"));
 }
 
-TEST_CASE("list editor moves and resizes keep their undo name over one part and two", "[ui]")
+TEST_CASE("list editor moves keep their undo name over one part and two", "[ui]")
 {
-	const auto [gesture, kind] = GENERATE(table<std::string, std::string>(
-		{{"move", "notes"}, {"move", "controllers"}, {"move", "events"}, {"resize", "notes"}}));
-	checkGestureUndoName(gesture, kind);
+	checkGestureUndoName("move", GENERATE(as<std::string>(), "notes", "controllers", "events"));
+}
+
+TEST_CASE("list editor resizes keep their undo name over one part and two", "[ui]")
+{
+	checkGestureUndoName("resize", "notes");
 }
 
 TEST_CASE("list editor copies keep their undo name over one part and two", "[ui]")
