@@ -111,10 +111,10 @@ namespace gnubase::engine
 
 		// Audio thread, after the graph processed the block: queues the events that a channel played in it for an
 		// output slot, each at time, the host time of the block's first frame, plus its offset at the sample rate,
-		// and keeps the notes it holds there in held. The sender thread passes them on to the port, which sends them
-		// then. What doesn't fit is dropped.
-		void send(
-			int slot, const graph::EventBuffer& events, HostTime time, double sampleRate, HeldNotes& held) noexcept;
+		// and keeps the notes it holds there in held. With only, just the events of those notes (graph::noteKey). The
+		// sender thread passes them on to the port, which sends them then. What doesn't fit is dropped.
+		void send(int slot, const graph::EventBuffer& events, HostTime time, double sampleRate, HeldNotes& held,
+			const HeldNotes* only = nullptr) noexcept;
 		// Audio thread: a channel left the output slot. Queues note-offs at time for the notes in held that staying,
 		// those of the channels still playing there, doesn't hold, and forgets held's notes.
 		void release(int slot, HeldNotes& held, const HeldNotes& staying, HostTime time) noexcept;

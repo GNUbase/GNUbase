@@ -11,6 +11,7 @@
 
 #include <array>
 #include <atomic>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -467,6 +468,15 @@ namespace gnubase::engine
 		bool active(bool playing, bool recording) const noexcept;
 	};
 
+	// A MIDI track's notes that its drum sounds play on MIDI output ports of their own (RenderChannel::soundPorts):
+	// their keys (graph::noteKey), and in each block the events of those notes, which its ChannelStrip took out of
+	// what the channel plays, for the audio engine to send there after the graph.
+	struct SoundPortEvents
+	{
+		std::bitset<size_t{16} * 128> keys;
+		graph::EventBuffer events{graph::g_maxEventsPerBlock};
+	};
+
 	// The processor of a channel node: the channel's source (a track player, a sequencer or an instrument, or
 	// nothing for a group or effect channel) with the automation events added to its input, the strip's sections
 	// (the pre section after the source, the others before the fader), then the fader and its panner. A new strip is
@@ -546,6 +556,9 @@ namespace gnubase::engine
 			m_midiOutput = output;
 			m_sentAgain = graph::EventBuffer(graph::g_maxEventsPerBlock);
 		}
+		// Command thread, before the graph compiles, MIDI tracks: in every block, after the mute and the meter, the
+		// events of the notes in sounds' keys leave the strip's output for sounds' events.
+		void playsSoundPorts(std::shared_ptr<SoundPortEvents> sounds) { m_soundPorts = std::move(sounds); }
 
 		// Scales the block's first channels from gain to target, frame by frame, and keeps target as the gain; a gain
 		// below 0 (before the first block) starts at the target.
@@ -590,9 +603,10 @@ namespace gnubase::engine
 		bool m_keepChase = false;
 		std::vector<graph::ProcessEvent> m_channelKinds; // see chasedWhenHeard
 		std::shared_ptr<const MidiSequencer> m_chaser;
-		uint64_t m_project = 0;         // see playsProject
-		ObjectId m_midiOutput = 0;      // this graph's MIDI destination (playsMidiTrack)
-		std::vector<float> m_midiLevel; // a block of meterMidi's levels, on a MIDI track's strip
+		uint64_t m_project = 0;                        // see playsProject
+		ObjectId m_midiOutput = 0;                     // this graph's MIDI destination (playsMidiTrack)
+		std::vector<float> m_midiLevel;                // a block of meterMidi's levels, on a MIDI track's strip
+		std::shared_ptr<SoundPortEvents> m_soundPorts; // see playsSoundPorts
 	};
 
 	// The processor of a send node (graph::NodeKind::Send): a post-fader send's input is its channel's output, a

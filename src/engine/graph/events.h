@@ -56,6 +56,17 @@ namespace gnubase::engine::graph
 			(event.type == ProcessEvent::Type::Controller && holdsNotes(event.key) && event.value < 0x80000000U);
 	}
 
+	// The note an event belongs to, as MIDI channel * 128 + pitch: a note-on or note-off, poly pressure or note
+	// expression. -1 for the others.
+	inline int noteKey(const ProcessEvent& event)
+	{
+		using Type = ProcessEvent::Type;
+		if (event.type != Type::NoteOn && event.type != Type::NoteOff && event.type != Type::PolyPressure &&
+			event.type != Type::NoteExpression)
+			return -1;
+		return ((event.channel & 15) * 128) + (event.key & 127);
+	}
+
 	// The events of one block from one or more sources, sorted by offset. Each source's events keep their order, so a
 	// note of no length or a note-on followed by pressure on it arrives as sent. At one offset a source's events go
 	// before the earlier sources' events that rank after them: note-offs first, then the other events, then note-ons,

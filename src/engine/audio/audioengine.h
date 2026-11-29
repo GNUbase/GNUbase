@@ -208,6 +208,9 @@ namespace gnubase::engine
 			int node = -1; // the channel's or the MIDI click's graph node; -1 for a release
 			int slot = 0;
 			std::shared_ptr<MidiPorts::HeldNotes> held;
+			// For the port of some of a MIDI track's drum sounds: what its strip took out for them, and their notes.
+			std::shared_ptr<const SoundPortEvents> sounds;
+			MidiPorts::HeldNotes keys;
 		};
 
 		struct Program
@@ -559,6 +562,8 @@ namespace gnubase::engine
 		// and those of the channels that left a port, until the audio thread started a program that releases them.
 		std::map<std::pair<ObjectId, int>, std::shared_ptr<MidiPorts::HeldNotes>> m_portNotes;
 		std::vector<PendingPortRelease> m_portReleases;
+		// The newest program's MIDI tracks whose drum sounds play on MIDI output ports of their own, by channel.
+		std::map<ObjectId, std::shared_ptr<SoundPortEvents>> m_soundPorts;
 		uint64_t m_instrumentSerial = 0; // the last InstrumentChannel::serial given, counting up from 1
 
 		// The metronome lasts across rebuilds; its sounds are compiled again only when they change.

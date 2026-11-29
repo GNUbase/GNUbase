@@ -897,6 +897,29 @@ namespace gnubase::engine
 					plays(map->sounds.at(pitch), !soundPlays(map, soloed, pitch));
 				for (const DrumSound& sound : map->sounds)
 					plays(sound, sound.mute);
+				// Sounds that play the same O-note on the same MIDI channel share the output of the first of them by
+				// pitch.
+				if (track.type == TrackType::Midi)
+				{
+					std::bitset<size_t{16} * 128> taken;
+					for (const DrumSound& sound : map->sounds)
+					{
+						if (sound.mute)
+							continue;
+						// The sound's channel, else the track's, else any: the note's own.
+						const int fixed = sound.channel >= 0 ? sound.channel : render.inputChannel;
+						for (int midiChannel = std::max(fixed, 0); midiChannel < (fixed >= 0 ? fixed + 1 : 16);
+							++midiChannel)
+						{
+							const size_t key = (static_cast<size_t>(midiChannel) * 128) + sound.oNote;
+							if (taken.test(key))
+								continue;
+							taken.set(key);
+							if (!sound.output.empty() && sound.output != channel.midiPort)
+								render.soundPorts[sound.output].set(key);
+						}
+					}
+				}
 			}
 			render.autoFades = track.autoFades.value_or(project.autoFades);
 			if (const auto input = busIndex.find(channel.input); input != busIndex.end())
