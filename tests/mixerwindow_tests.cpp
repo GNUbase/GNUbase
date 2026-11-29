@@ -1460,8 +1460,7 @@ TEST_CASE("the VCA fader's pop-up menu edits the settings of the group it contro
 		REQUIRE(app.waitUntil([&] { return has(element(app, window, menu), "open"); }));
 	};
 
-	// Without a group to control, Edit Link Group Settings is off and no channels are linked (reference manual p.
-	// 516).
+	// With no group, Edit Link Group Settings is off and no channels are linked (reference manual p. 516).
 	openMenu();
 	REQUIRE(elements(app, window, menu + " > menuitem").size() == 1);
 	CHECK(element(app, window, menu + " > menuitem[link=settings]").at("attributes").contains("disabled"));

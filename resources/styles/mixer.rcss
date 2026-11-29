@@ -86,7 +86,6 @@ menu input.mixer-find-search
 /* A VCA fader's link group, and its pop-up menu's button. */
 .mixer-vca
 {
-	flex-wrap: nowrap;
 	align-self: stretch;
 	margin-bottom: 4dp;
 }
