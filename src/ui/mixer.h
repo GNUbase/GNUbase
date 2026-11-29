@@ -179,9 +179,9 @@ namespace gnubase::ui
 		// A user setting the mixer shows: audio.defaultSendLevel, or a Global Meter Setting.
 		void setting(const std::string& key, const engine::Json& value);
 		void showMeters(const std::vector<std::vector<std::string>>& shown);
-		// The display line's pop-up menu (reference manual p. 459), filled for the channel as it opens; link does what
-		// its item says.
-		void showLinkMenu(uint64_t channel);
+		// The display line's pop-up menu (reference manual p. 459), or with vca the VCA fader's (p. 516), filled for
+		// the channel as it opens; link does what its item says.
+		void showLinkMenu(uint64_t channel, bool vca = false);
 		// Find Track/Channel (reference manual pp. 449-450): fills its selector with a search field and the channels
 		// that the type filter doesn't hide; find narrows it to the names with the text, reveal shows the channel
 		// picked, again if it was hidden, and scrolls its strip into view once it is there.
@@ -226,7 +226,8 @@ namespace gnubase::ui
 		bool m_stale = false;
 		uint64_t m_dragged = 0;     // the channel whose name a mouse button went down on
 		int m_viewSends = 0;        // its mixer.set commands not answered yet
-		uint64_t m_linkChannel = 0; // the channel whose display line's menu opened last
+		uint64_t m_linkChannel = 0; // the channel whose display line's or VCA fader's menu opened last
+		bool m_linkVca = false;     // the VCA fader's menu, for the group the channel controls
 		uint64_t m_revealing = 0;   // the channel Find Track/Channel picked, until its strip is in view
 		Rml::ObserverPtr<Rml::Element> m_linkDialog; // link-group-settings.rml while open
 		uint64_t m_linkDialogGroup = 0;              // the group it is for

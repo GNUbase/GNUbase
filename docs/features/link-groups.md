@@ -80,7 +80,9 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
   Selection aren't there, as link groups don't link them yet.
 - A VCA strip (`type` `vca`) has a fader with its meter, M, S and L, and instead of the panner a drop-down
   list `.mixer-vca-group` (VCA Channel Controls Link Group, p. 515) with None and the link groups, which sends
-  `linkGroup.set`. The channel type filter has VCA Channels.
+  `linkGroup.set`. Beside it, the VCA fader's pop-up menu `.mixer-vca-menu` (p. 516) has Edit Link Group Settings,
+  which opens the Link Group Settings dialog for the group the VCA fader controls (off while it controls none), and
+  Linked Channels, the names of that group's channels. The channel type filter has VCA Channels.
 - The add track dialog has a VCA page with Add to Project 'VCA' Folder, the name and the count (p. 154). The track
   list's context menu has VCA Track to Selected Tracks (`track.addVcaToSelected`), which opens it for the selected
   tracks ([add-track.md](add-track.md)). The inspector shows a VCA track's fader,
@@ -114,7 +116,8 @@ Channels, and the channels' automation tracks showing the combined curve (pp. 51
   checked and picking it again sending nothing, Linked Channels and Unlink Selected Channels, renaming a group by a
   double click, and no display line without a group; the Link Group Settings dialog from the menu and from a double
   click with Ctrl, showing the group's settings, Use VCA Fader turning Volume off, OK sending the settings and Cancel
-  nothing.
+  nothing; the VCA fader's pop-up menu with Edit Link Group Settings off without a group, and with one Linked Channels
+  and the group's dialog.
 - `tests/dawproject_tests.cpp`: VCA fader loops in a file are left out; groups whose VCA fader is an audio channel, a
   channel that isn't there or one that controls an earlier group lose it and link the volume again; another
   application's VCA channel loses its pan, sends and destination, and one in a hand-edited GNUbase entry its audio

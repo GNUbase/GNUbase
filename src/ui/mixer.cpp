@@ -929,8 +929,11 @@ namespace gnubase::ui
 					   R"(default="-1" step="0.01"/>)"
 					   R"(<knob class="mixer-pan mixer-pan-side" param="panRight" title="Pan Right" min="-1" max="1" )"
 					   R"(default="1" step="0.01"/></div>)";
-			if (vca) // instead of the panner, the link group it controls
-				rml += R"(<select class="mixer-vca-group" title="VCA Channel Controls Link Group"/>)";
+			if (vca) // instead of the panner, the link group it controls, and its pop-up menu (p. 516)
+				rml += R"(<div class="mixer-row mixer-vca"><select class="mixer-vca-group" )"
+					   R"(title="VCA Channel Controls Link Group"/><button class="mixer-vca-menu icon-only" )"
+					   R"(menu="mixer-link-menu" title="VCA Fader Settings">)"
+					   R"(<svg class="icon" src="../icons/general-menu.svg"/></button></div>)";
 			if (channel->channel != nullptr)
 				rml +=
 					R"(<div class="mixer-buttons"><button class="toggle mute" control="mute" title="Mute">M</button>)"
@@ -1450,32 +1453,40 @@ namespace gnubase::ui
 		m_revealing = 0;
 	}
 
-	void Mixer::showLinkMenu(uint64_t channel)
+	void Mixer::showLinkMenu(uint64_t channel, bool vca)
 	{
 		const auto menu = std::find_if(m_menus.begin(), m_menus.end(),
 			[](const Rml::ObserverPtr<Rml::Element>& each) { return each && each->GetId() == "mixer-link-menu"; });
 		if (menu == m_menus.end())
 			return;
 		m_linkChannel = channel;
-		const Json* group = linkGroup(m_project, channel, "channels").first;
+		m_linkVca = vca;
+		const Json* group = linkGroup(m_project, channel, vca ? "vca" : "channels").first;
 		const auto item = [](const std::string& link, const std::string& label, bool checked)
 		{
 			return R"(<menuitem type="toggle" link=")" + link + '"' + (checked ? R"( checked="")" : "") + ">" +
 				encode(label) + "</menuitem>";
 		};
-		// Unlink Selected Channels unlinks the line's group, as the mixer has no channel selection yet.
-		std::string rml = group != nullptr ? R"(<menuitem link="unlink">Unlink Selected Channels</menuitem>)"
-											 R"(<menuitem link="settings">Edit Link Group Settings</menuitem>)"
-										   : "";
-		rml += "<menuitem>Included in Link Group: " +
-			encode(group != nullptr ? group->at("name").get<std::string>() : "<None>") + "<menu>" +
-			item("0", "None", group == nullptr);
-		size_t number = 0;
-		for (const Json& each : m_project.value("linkGroups", Json::array()))
-			if (++number; each.at("vca") != channel) // a VCA fader can't be in the group it controls
-				rml += item(each.at("id").dump(), std::to_string(number) + " " + each.at("name").get<std::string>(),
-					group != nullptr && each.at("id") == group->at("id"));
-		rml += "</menu></menuitem>";
+		std::string rml;
+		if (vca) // the group the VCA fader controls, which the strip's drop-down list picks
+			rml = std::string(group != nullptr ? "<menuitem" : R"(<menuitem disabled="")") +
+				R"( link="settings">Edit Link Group Settings</menuitem>)";
+		else
+		{
+			// Unlink Selected Channels unlinks the line's group, as the mixer has no channel selection yet.
+			if (group != nullptr)
+				rml = R"(<menuitem link="unlink">Unlink Selected Channels</menuitem>)"
+					  R"(<menuitem link="settings">Edit Link Group Settings</menuitem>)";
+			rml += "<menuitem>Included in Link Group: " +
+				encode(group != nullptr ? group->at("name").get<std::string>() : "<None>") + "<menu>" +
+				item("0", "None", group == nullptr);
+			size_t number = 0;
+			for (const Json& each : m_project.value("linkGroups", Json::array()))
+				if (++number; each.at("vca") != channel) // a VCA fader can't be in the group it controls
+					rml += item(each.at("id").dump(), std::to_string(number) + " " + each.at("name").get<std::string>(),
+						group != nullptr && each.at("id") == group->at("id"));
+			rml += "</menu></menuitem>";
+		}
 		if (group != nullptr)
 		{
 			const Json& channels = group->at("channels");
@@ -1492,7 +1503,7 @@ namespace gnubase::ui
 	// which goes with its last channel; Unlink Selected Channels removes the group.
 	void Mixer::link(const std::string& item)
 	{
-		const Json* group = linkGroup(m_project, m_linkChannel, "channels").first;
+		const Json* group = linkGroup(m_project, m_linkChannel, m_linkVca ? "vca" : "channels").first;
 		if (item == "settings")
 		{
 			if (group != nullptr)
@@ -1850,12 +1861,16 @@ namespace gnubase::ui
 			if (target->GetId() == "mixer-find" ||
 				(target->GetParentNode() != nullptr && target->GetParentNode()->GetId() == "mixer-find"))
 				showFindMenu(); // before the popup behavior opens it on the click
-			// The press fills the display line's menu, which the popup behavior opens on the click, as the list
-			// editor's menus do.
+			// The press fills the display line's or the VCA fader's menu, which the popup behavior opens on the click,
+			// as the list editor's menus do.
 			if (Rml::Element* line = closest(target, "mixer-link", m_root.get());
 				line != nullptr && event.GetParameter("button", 0) == 0)
 				if (const MixerChannel* pressed = channelOf(line); pressed != nullptr && pressed->channel != nullptr)
 					showLinkMenu(pressed->id);
+			if (Rml::Element* button = closest(target, "mixer-vca-menu", m_root.get());
+				button != nullptr && event.GetParameter("button", 0) == 0)
+				if (const MixerChannel* pressed = channelOf(button))
+					showLinkMenu(pressed->id, true);
 			break;
 		}
 		case Rml::EventId::Mouseup: // anywhere in the window

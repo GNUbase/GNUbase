@@ -1444,6 +1444,55 @@ TEST_CASE("a VCA strip has a fader and buttons and picks the link group it contr
 	REQUIRE(app.waitUntil([&] { return element(app, window, select).at("attributes").at("value") == "0"; }));
 }
 
+TEST_CASE("the VCA fader's pop-up menu edits the settings of the group it controls and lists its channels", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added bass = addTrack(app, "audio", "Bass");
+	const Added vca = addTrack(app, "vca", "Band");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 5; }));
+	const std::string menu = "#mixer-link-menu";
+	const auto openMenu = [&]
+	{
+		click(app, window, strip(vca.channel) + " .mixer-vca-menu");
+		REQUIRE(app.waitUntil([&] { return has(element(app, window, menu), "open"); }));
+	};
+
+	// Without a group to control, Edit Link Group Settings is off and no channels are linked (reference manual p.
+	// 516).
+	openMenu();
+	REQUIRE(elements(app, window, menu + " > menuitem").size() == 1);
+	CHECK(element(app, window, menu + " > menuitem[link=settings]").at("attributes").contains("disabled"));
+	app.ui().key(window, "Escape");
+
+	// Linked Channels shows the channels of the group it controls, Edit Link Group Settings opens that group's dialog.
+	const uint64_t group =
+		app.call("linkGroup.add", {{"channels", {guitar.channel, bass.channel}}, {"name", "Rhythm"}, {"vca", vca.channel}})
+			.at("group")
+			.at("id")
+			.get<uint64_t>();
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return element(app, window, strip(vca.channel) + " .mixer-vca-group").at("attributes").at("value") ==
+				std::to_string(group);
+		}));
+	openMenu();
+	const Json linked = elements(app, window, menu + " menu menuitem[disabled]");
+	REQUIRE(linked.size() == 2);
+	CHECK(linked[0].at("text") == "Guitar");
+	CHECK(linked[1].at("text") == "Bass");
+	click(app, window, menu + " > menuitem[link=settings]");
+	const std::string dialog = "#link-group-settings-dialog";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).size() == 1; }));
+	CHECK(element(app, window, dialog + " [link=name]").at("attributes").at("value") == "Rhythm");
+	CHECK(element(app, window, dialog + " [link=vca]").at("attributes").contains("checked"));
+	click(app, window, dialog + " button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).empty(); }));
+}
+
 TEST_CASE("the display line's Edit Link Group Settings and a modifier double click open the Link Group Settings dialog",
 	"[ui]")
 {
