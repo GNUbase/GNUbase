@@ -1405,12 +1405,19 @@ TEST_CASE("the toolbar's setup pane shows, hides and orders its sections, with p
 TEST_CASE("the toolbar's Nudge section nudges, and with Mod Move Left and Move Right nudge a range's contents", "[ui]")
 {
 	// Reference manual pp. 62-63, 257 (#2178). Hidden by default, as the setup pane shows it.
-	Window window(1300);
+	Window window(1024);
 	CHECK(hasClass(window.app, "#toolbar [section=nudge]", "hidden"));
 	window.app.appUi().docking().setSectionHidden("project", "toolbar", "nudge", false);
+	// First in the toolbar, so that it has room in a window as narrow as the CI runners' monitors.
+	window.app.appUi().docking().moveSection("project", "toolbar", "nudge", "tools");
 	const uint64_t track = window.addTrack({{"type", "midi"}});
 	const uint64_t part = window.addPart(track, 4 * g_quarter, 4 * g_quarter, "Part");
-	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, "#toolbar [section=nudge]", "hidden"); }));
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return !hasClass(window.app, "#toolbar [section=nudge]", "hidden") &&
+				!hasClass(window.app, "#toolbar [section=nudge]", "no-room");
+		}));
 	const auto click = [&window](const char* button, const std::vector<std::string>& modifiers = {})
 	{
 		window.app.ui().click(std::nullopt, {std::string("#toolbar button[nudge=") + button + "]", 0, std::nullopt},
