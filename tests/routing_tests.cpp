@@ -63,8 +63,9 @@ namespace
 		return {{"channel", channel}, {"sends", std::move(items)}};
 	}
 
-	// An audio track that passes a sine from the dummy device's input to the stereo output, and an effect channel on
-	// the same output, so the output shows what a send adds. The track is stereo unless format says otherwise.
+	// An audio track that monitors a sine from the dummy device's input and passes it to the stereo output (a new
+	// track doesn't monitor, tests/monitoring_tests.cpp), and an effect channel on the same output, so the output shows
+	// what a send adds. The track is stereo unless format says otherwise.
 	class Sends
 	{
 	public:
@@ -80,6 +81,7 @@ namespace
 			track = channelOf(added);
 			trackId = added.at("track").at("id").get<ObjectId>();
 			effect = channelOf(run(client, "track.add", {{"type", "effect"}}));
+			set({{"monitor", true}});
 		}
 
 		void set(Json parameters)
@@ -107,14 +109,17 @@ namespace
 		return added.at("track").at("id").get<ObjectId>();
 	}
 
-	// The sine as the track alone passes it on.
+	// The sine as the track alone passes it on, which is never silent: a silent reference would pass any gain.
 	const std::vector<float>& sine()
 	{
 		static const std::vector<float> samples = []
 		{
 			Sends mixer;
 			run(mixer.client, "audio.render", {{"frames", 1000}});
-			return mixer.output(1000);
+			std::vector<float> output = mixer.output(1000);
+			REQUIRE(std::count_if(output.begin(), output.end(), [](float sample) { return std::abs(sample) > 0.1f; }) >
+				100);
+			return output;
 		}();
 		return samples;
 	}
@@ -153,8 +158,7 @@ namespace
 		return strip == Strip::Mono ? "mono" : "stereo";
 	}
 
-	// The main output while the track, a channel of that strip that monitors its input, plays from the start, after
-	// setUp.
+	// The main output while the track, a channel of that strip, plays from the start, after setUp.
 	std::vector<float> played(int blockSize, Strip strip, const std::function<void(Sends&)>& setUp, int64_t frames)
 	{
 		Sends mixer(blockSize, strip == Strip::Mono ? "mono" : "");
@@ -166,7 +170,6 @@ namespace
 					.at("id");
 			gnubase::test::waitForPlugin(mixer.client, slot);
 		}
-		mixer.set({{"monitor", true}});
 		setUp(mixer);
 		run(mixer.client, "transport.play");
 		run(mixer.client, "audio.render", {{"frames", frames}});
@@ -444,9 +447,10 @@ TEST_CASE("soloing a channel keeps the effect channels it sends to heard", "[int
 	Sends mixer;
 	const ObjectId other = channelOf(run(mixer.client, "track.add", {{"type", "audio"}}));
 	mixer.set({{"solo", true}, {"sends", {{{"send", 1}, {"destination", mixer.effect}, {"on", true}}}}});
-	// The other track's pre-fader send stays silent while it isn't heard.
+	// The other track, which monitors the same input, and its pre-fader send stay silent while it isn't heard.
 	run(mixer.client, "channel.set",
-		sends(other, {{{"send", 1}, {"destination", mixer.effect}, {"on", true}, {"preFader", true}}}));
+		{{"channel", other}, {"monitor", true},
+			{"sends", {{{"send", 1}, {"destination", mixer.effect}, {"on", true}, {"preFader", true}}}}});
 	run(mixer.client, "audio.render", {{"frames", 1000}});
 	checkGain(mixer.output(1000), 2.0);
 }
@@ -556,7 +560,7 @@ TEST_CASE(
 	INFO("block size " << blockSize);
 	const auto block = static_cast<int64_t>(blockSize);
 	Sends mixer(blockSize);
-	mixer.set({{"monitor", true}, {"mute", true}});
+	mixer.set({{"mute", true}});
 	sendPreFader(mixer);
 	run(mixer.client, "transport.play");
 	run(mixer.client, "audio.render", {{"frames", 2 * block}});
@@ -604,7 +608,6 @@ TEST_CASE("Mute Pre-Send when Mute switched on or off under mute automation glid
 	INFO("block size " << blockSize);
 	const auto block = static_cast<int64_t>(blockSize);
 	Sends mixer(blockSize);
-	mixer.set({{"monitor", true}});
 	sendPreFader(mixer);
 	automateMute(mixer, {{0, 1.0}});
 	run(mixer.client, "transport.play");
@@ -654,7 +657,6 @@ TEST_CASE("Mute Pre-Send when Mute: a send that becomes pre-fader under mute aut
 	const auto block = static_cast<int64_t>(blockSize);
 	Sends mixer(blockSize);
 	run(mixer.client, "settings.set", {{"key", "audio.mutePreSends"}, {"value", true}});
-	mixer.set({{"monitor", true}});
 	if (!added)
 		mixer.set({{"sends", {{{"send", 1}, {"destination", mixer.effect}, {"on", true}, {"level", -6.0}}}}});
 	automateMute(mixer, {{0, 1.0}});
@@ -681,7 +683,7 @@ TEST_CASE("Mute Pre-Send when Mute: handing over between the mute button and mut
 	const int64_t step = int64_t{4} * blockSize;
 	Sends mixer(blockSize);
 	run(mixer.client, "settings.set", {{"key", "audio.mutePreSends"}, {"value", true}});
-	mixer.set({{"monitor", true}, {"mute", true}});
+	mixer.set({{"mute", true}});
 	sendPreFader(mixer);
 	run(mixer.client, "transport.play");
 	run(mixer.client, "audio.render", {{"frames", step}});
@@ -735,12 +737,8 @@ TEST_CASE("a send wider than its destination is converted like an output", "[int
 	REQUIRE(send != graph.at("nodes").end());
 	CHECK(send->at("format") == "stereo");
 	run(mixer.client, "audio.render", {{"frames", 1000}});
-	const std::vector<float> output = mixer.output(1000);
-	const double merge = 0.70794578438413791; // -3.01 dB, and the -3 dB pan law's center
-	size_t wrong = 0;
-	for (size_t i = 0; i < output.size(); ++i)
-		wrong += std::abs(output[i] - (sine()[i] * 2.0 * merge * merge)) > 1e-5 ? 1 : 0;
-	CHECK(wrong == 0);
+	// L and R at -3.01 dB (1/sqrt(2)) each, then the -3 dB pan law's center.
+	checkGain(mixer.output(1000), 2.0 * std::sqrt(0.5) * gain(-3.0));
 }
 
 TEST_CASE("a new group or effect track for selected tracks takes their outputs or sends", "[unit]")
