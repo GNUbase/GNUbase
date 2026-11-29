@@ -2900,6 +2900,9 @@ TEST_CASE(
 	{
 		REQUIRE(window.shows(".inspector select[control=input]", "all"));
 		window.click(".inspector select[control=input]");
+		// RmlUi lays an open list out when it draws it, and the shell doesn't draw a hidden window on every step
+		// everywhere (Linux CI): a screenshot draws it.
+		window.app.screenshot("inspector-input-list-open", {200, 200});
 		Rml::Element* option = nullptr;
 		Rml::Context& context = window.app.main().context();
 		for (int i = 0; i < context.GetNumDocuments(); ++i)
