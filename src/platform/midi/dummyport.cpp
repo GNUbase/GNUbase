@@ -13,6 +13,7 @@ namespace gnubase::midi
 	{
 		std::mutex mutex; // guards everything below; receivers are called with it held
 		std::vector<std::string> loopbacks;
+		std::map<std::string, int> unplugged;                   // how often each loopback was removed
 		std::map<int, std::pair<std::string, Receiver>> inputs; // the open inputs: their loopback and receiver
 		int nextInput = 0;
 
@@ -47,14 +48,14 @@ namespace gnubase::midi
 		{
 		public:
 			DummyOutput(std::shared_ptr<DummyBackend::State> state, std::string name)
-				: m_state(std::move(state)), m_name(std::move(name))
+				: m_state(std::move(state)), m_name(std::move(name)), m_unplugged(m_state->unplugged[m_name])
 			{
 			}
 
 			void send(const audio::MidiMessage& message, HostTime time) override
 			{
 				const std::scoped_lock lock(m_state->mutex);
-				if (!m_state->has(m_name))
+				if (!m_state->has(m_name) || m_state->unplugged[m_name] != m_unplugged)
 					return;
 				for (const auto& [number, input] : m_state->inputs)
 					if (input.first == m_name)
@@ -64,6 +65,7 @@ namespace gnubase::midi
 		private:
 			std::shared_ptr<DummyBackend::State> m_state;
 			std::string m_name;
+			int m_unplugged; // the loopback's removals when it opened
 		};
 	}
 
@@ -123,6 +125,7 @@ namespace gnubase::midi
 			if (found == loopbacks.end())
 				return;
 			loopbacks.erase(found);
+			++m_state->unplugged[name];
 		}
 		portsChanged();
 	}
