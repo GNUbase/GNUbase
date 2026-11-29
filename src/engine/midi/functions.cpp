@@ -1122,7 +1122,8 @@ namespace gnubase::engine::midi
 		};
 
 		// The controller types that play through a track's MIDI effects, by their events' types, as the sequencer
-		// sends them (controllerEvent in sequencer.cpp): SysEx and the directions don't, merge keeps them as stored.
+		// sends them (controllerEvent in sequencer.cpp). Merge keeps SysEx as stored, since the built-in effects pass
+		// it unchanged, and the directions, since they never play.
 		constexpr std::array<std::pair<ControllerType, graph::ProcessEvent::Type>, 5> g_effectControllers = {{
 			{ControllerType::Control, graph::ProcessEvent::Type::Controller},
 			{ControllerType::PitchBend, graph::ProcessEvent::Type::PitchBend},
@@ -1192,6 +1193,9 @@ namespace gnubase::engine::midi
 				return notes;
 			std::vector<Timed> in;
 			in.reserve((2 * notes.size()) + controllers.size());
+			// The controllers first, so that at one sample they stay after the note-offs and before the note-ons, as
+			// the sequencer sends them.
+			in.insert(in.end(), controllers.begin(), controllers.end());
 			for (const PlayedNote& note : notes)
 			{
 				graph::ProcessEvent event;
@@ -1214,8 +1218,6 @@ namespace gnubase::engine::midi
 				event.velocity = 0;
 				in.push_back({note.end, event});
 			}
-			// After the note-ons at the same sample, so that poly pressure finds its note.
-			in.insert(in.end(), controllers.begin(), controllers.end());
 			// Note-offs before note-ons at the same sample, as the sequencer sends them.
 			std::stable_sort(in.begin(), in.end(),
 				[](const Timed& a, const Timed& b)
@@ -1368,10 +1370,11 @@ namespace gnubase::engine::midi
 		std::vector<Controller> controllers;
 		// Poly pressure in the range presses the key of its note as playback does (#2158): where the merged note
 		// it became is stored, in that note's part, and nothing if the note is left out; without a note, the key
-		// moved by the transposition.
+		// moved by the transposition. intoInserts holds every controller type that plays through the inserts, as it
+		// plays: on the channel it plays on, not the one the destination stores.
 		struct Pressure
 		{
-			Controller controller; // as the destination stores it
+			Controller controller; // as the destination stores it; in intoInserts, as it plays
 			const MidiPart* source;
 			ObjectId note; // the note it presses, 0 if none
 			Ticks sourceAt;

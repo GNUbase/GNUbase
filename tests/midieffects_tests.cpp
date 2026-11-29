@@ -453,7 +453,9 @@ TEST_CASE("merging with Include Inserts plays the controllers and poly pressure 
 	"[integration]")
 {
 	// The sequencer sends a part's controllers through the inserts with its notes, its poly pressure on the key that
-	// playback presses (#2186): a note's through the part's transpose, else moved by it.
+	// playback presses (#2186): a note's through the part's transpose, else moved by it. Pressure at its note's start
+	// reaches the inserts before the note-on, so the transformer doesn't move it; the pressure of a note that doesn't
+	// play is left out.
 	struct Case
 	{
 		const char* name;
@@ -465,7 +467,8 @@ TEST_CASE("merging with Include Inserts plays the controllers and poly pressure 
 			{{"slots", {slot("transformer", {{"action", "Set velocity"}, {"value", 90}})}}}, {" a0 3e ", " a0 48 "}},
 		// The transformer moves the pressure of the notes it transposes with them, the one without a note stays.
 		{"a transformer insert that moves the notes' poly pressure with them",
-			{{"slots", {slot("transformer", {{"action", "Transpose"}, {"value", 12}})}}}, {" a0 4a ", " a0 48 "}},
+			{{"slots", {slot("transformer", {{"action", "Transpose"}, {"value", 12}})}}},
+			{"0 a0 3e ", " a0 4a ", " a0 48 "}},
 	};
 	for (const Case& each : cases)
 		DYNAMIC_SECTION(each.name)
@@ -473,10 +476,18 @@ TEST_CASE("merging with Include Inserts plays the controllers and poly pressure 
 			const auto setUp = [&each](EffectTrack& track)
 			{
 				track.add({{0, 2, 60, 100}});
+				run(track.client, "note.add",
+					{{"part", track.part},
+						{"notes",
+							{{{"position", 2 * g_beatTicks}, {"length", g_beatTicks}, {"pitch", 64}, {"velocity", 0.5},
+								{"probability", 0.0}}}}});
 				run(track.client, "controller.add",
 					{{"part", track.part},
 						{"controllers",
-							{{{"position", g_beatTicks / 2}, {"type", "controller"}, {"number", 1}, {"value", 0.5}},
+							{{{"position", 0}, {"type", "polyPressure"}, {"number", 60}, {"value", 0.5}},
+								{{"position", g_beatTicks / 2}, {"type", "controller"}, {"number", 1}, {"value", 0.5}},
+								{{"position", 5 * g_beatTicks / 2}, {"type", "polyPressure"}, {"number", 64},
+									{"value", 0.5}},
 								{{"position", g_beatTicks}, {"type", "polyPressure"}, {"number", 60}, {"value", 0.25}},
 								{{"position", g_beatTicks}, {"type", "polyPressure"}, {"number", 70}, {"value", 0.75}},
 								{{"position", 3 * g_beatTicks}, {"type", "pitchBend"}, {"value", 0.75}}}}});
@@ -492,6 +503,7 @@ TEST_CASE("merging with Include Inserts plays the controllers and poly pressure 
 				CHECK_THAT(expected, ContainsSubstring(pressure));
 			CHECK_THAT(expected, ContainsSubstring(" b0 01 "));
 			CHECK_THAT(expected, ContainsSubstring(" e0 "));
+			CHECK_THAT(expected, !ContainsSubstring(" a0 42 ") && !ContainsSubstring(" a0 4e "));
 
 			EffectTrack merged;
 			setUp(merged);
