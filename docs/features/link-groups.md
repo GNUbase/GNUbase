@@ -83,6 +83,8 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
   `linkGroup.set`. Beside it, the VCA fader's pop-up menu `.mixer-vca-menu` (p. 516) has Edit Link Group Settings,
   which opens the Link Group Settings dialog for the group the VCA fader controls (off while it controls none), and
   Linked Channels, the names of that group's channels. The channel type filter has VCA Channels.
+- A right click in the mixer's fader section opens its context menu with Add VCA Track (p. 516), which adds a VCA
+  track that controls no group with `track.add`.
 - The add track dialog has a VCA page with Add to Project 'VCA' Folder, the name and the count (p. 154). The track
   list's context menu has VCA Track to Selected Tracks (`track.addVcaToSelected`), which opens it for the selected
   tracks ([add-track.md](add-track.md)). The inspector shows a VCA track's fader,
@@ -94,8 +96,7 @@ The Link Group Settings dialog for new groups and the mixer toolbar's Link, Edit
 and Abs buttons, which need channels selected in the mixer; linking inserts, automation read and write, routing and
 selection (p. 458); the Abs button's absolute instead of relative changes (p. 460): without it the equalizers', the dynamics' and the send
 levels' changes should go on by as much as they moved, as the fader and the pan do, but they go on as the values given;
-Add VCA Track in the mixer's context menu, and Add VCA Track to Selected Tracks for channels selected there
-(pp. 516-517); Combine Automation of VCA and Linked
+Add VCA Track to Selected Tracks for channels selected in the mixer (p. 517); Combine Automation of VCA and Linked
 Channels, and the channels' automation tracks showing the combined curve (pp. 516, 519); VCA mute automation.
 
 ## Checks
@@ -117,7 +118,7 @@ Channels, and the channels' automation tracks showing the combined curve (pp. 51
   double click, and no display line without a group; the Link Group Settings dialog from the menu and from a double
   click with Ctrl, showing the group's settings, Use VCA Fader turning Volume off, OK sending the settings and Cancel
   nothing; the VCA fader's pop-up menu with Edit Link Group Settings off without a group, and with one Linked Channels
-  and the group's dialog.
+  and the group's dialog; Add VCA Track in the fader section's context menu.
 - `tests/dawproject_tests.cpp`: VCA fader loops in a file are left out; groups whose VCA fader is an audio channel, a
   channel that isn't there or one that controls an earlier group lose it and link the volume again; another
   application's VCA channel loses its pan, sends and destination, and one in a hand-edited GNUbase entry its audio

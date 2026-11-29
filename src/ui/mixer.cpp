@@ -554,7 +554,8 @@ namespace gnubase::ui
 				   R"(title="Show/Hide Left Zone"><svg class="icon" src="../icons/layout-left-zone.svg"/></button>)";
 		rml += R"(<button id="mixer-layout" menu="mixer-layout-pane" class="icon-only" title="Set up Window Layout">)"
 			   R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
-			   R"(<div class="mixer-channels"/></div>)";
+			   R"(<div class="mixer-channels")" +
+			std::string(settings ? "" : R"( contextmenu="mixer-channels-menu")") + "/></div>";
 		root.SetInnerRML(rml);
 		m_strips = root.QuerySelector(".mixer-channels")->GetObserverPtr();
 		if (Rml::Element* filter = root.QuerySelector("#mixer-filter"))
@@ -580,6 +581,8 @@ namespace gnubase::ui
 				R"(<menuitem agent="undo">Undo Visibility Change</menuitem>)"
 				R"(<menuitem agent="redo">Redo Visibility Change</menuitem>)"},
 			{R"(<menu id="mixer-find-menu">)", ""}, // showFindMenu fills it
+			// The fader section's context menu (reference manual p. 516).
+			{R"(<menu id="mixer-channels-menu">)", R"(<menuitem add-track="vca">Add VCA Track</menuitem>)"},
 		};
 		if (settings)
 			menus = {{R"(<menu id="settings-functions-menu">)",
@@ -1779,6 +1782,10 @@ namespace gnubase::ui
 			else if (target->HasAttribute("link"))
 			{
 				link(attribute(*target, "link"));
+			}
+			else if (target->HasAttribute("add-track"))
+			{
+				m_binding.send("track.add", {{"type", attribute(*target, "add-track")}});
 			}
 			else if (target->HasAttribute("find"))
 			{
