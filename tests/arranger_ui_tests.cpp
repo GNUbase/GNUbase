@@ -1136,6 +1136,71 @@ TEST_CASE("arranger events dragged from the lane drop into the inspector's Curre
 	CHECK(window.events() == before);
 }
 
+TEST_CASE("arranger events dragged from the lane drop into the arranger editor's Current Arranger Chain list", "[ui]")
+{
+	// Reference manual p. 409: the arranger editor is a window of its own, which a drag from the project window's
+	// lane reaches across the windows. The events stay where they are on the lane.
+	Window window;
+	const auto add = [&window](int64_t from, int64_t to)
+	{ return window.app.call("arranger.add", {{"position", from}, {"end", to}}).at("event").at("id").get<uint64_t>(); };
+	const uint64_t a = add(0, 4 * g_quarter);
+	const uint64_t b = add(4 * g_quarter, 8 * g_quarter);
+	const uint64_t c = add(8 * g_quarter, 12 * g_quarter);
+	window.app.call("arranger.setChain", {{"steps", {{{"event", a}}, {{"event", b}}}}});
+	const auto order = [&window]
+	{
+		const Json arranger = window.app.call("arranger.get");
+		std::vector<uint64_t> events;
+		for (const Json& chain : arranger.at("chains"))
+			if (chain.at("id") == arranger.at("chain"))
+				for (const Json& step : chain.at("steps"))
+					events.push_back(step.at("event").get<uint64_t>());
+		return events;
+	};
+	REQUIRE(window.app.waitUntil([&] { return window.shown(".arranger-lane-event") == 3; }));
+	app::AppUi& appUi = window.app.appUi();
+	appUi.toggleArranger();
+	const ui::WindowId editor = appUi.arrangerWindow();
+	const ui::WindowId project = window.app.main().id();
+	const auto rows = [&] { return window.app.ui().dom(editor, "#chain-steps .arranger-row", 0).at("elements"); };
+	REQUIRE(window.app.waitUntil([&] { return rows().size() == 2; }));
+	// The project window below, the editor above it.
+	const ui::Rect screen = window.app.shell().displays().front().usable;
+	window.app.shell().setBounds(project, {screen.x, screen.y + (screen.height / 2), screen.width, screen.height / 2});
+	window.app.shell().setBounds(editor, {screen.x, screen.y, screen.width, screen.height / 2});
+	window.app.shell().step(std::chrono::milliseconds(0));
+	// A point of a step's row in the editor, a quarter (or three quarters) down it, in the project window's pixels:
+	// captured mouse input stays in the window pressed.
+	const auto onStep = [&](int index, double down)
+	{
+		const Json box = rows().at(index).at("box");
+		const ui::Rect from = window.app.shell().bounds(editor);
+		const ui::Rect to = window.app.shell().bounds(project);
+		const ui::Size fromPixels = window.app.shell().find(editor)->pixelSize();
+		const ui::Size toPixels = window.app.main().pixelSize();
+		const double x = from.x +
+			((box.at("x").get<double>() + (box.at("width").get<double>() / 2)) * from.width / fromPixels.width);
+		const double y = from.y +
+			((box.at("y").get<double>() + (box.at("height").get<double>() * down)) * from.height / fromPixels.height);
+		return ui::Point{static_cast<int>(std::lround((x - to.x) * toPixels.width / to.width)),
+			static_cast<int>(std::lround((y - to.y) * toPixels.height / to.height))};
+	};
+	const Json before = window.events();
+
+	// C dropped on A's upper half goes before it, and stays where it is on the lane.
+	window.app.ui().drag(project, {"", 0, window.at(5.0)}, {"", 0, onStep(0, 0.25)}, {});
+	REQUIRE(window.app.waitUntil([&] { return order() == std::vector<uint64_t>{c, a, b}; }));
+	window.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(window.events() == before);
+
+	// A dropped on the last step's lower half goes after it.
+	REQUIRE(window.app.waitUntil([&] { return rows().size() == 3; }));
+	window.app.ui().drag(project, {"", 0, window.at(1.0)}, {"", 0, onStep(2, 0.75)}, {});
+	REQUIRE(window.app.waitUntil([&] { return order() == std::vector<uint64_t>{c, a, b, a}; }));
+	window.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(window.events() == before);
+}
+
 TEST_CASE("arranger events selected on the lane deselect the automation points and points deselect them", "[ui]")
 {
 	// #2076: automation points are among the selections that arranger events selected deselect, and back.

@@ -1204,6 +1204,9 @@ meter .meter-peak
 	padding: 2dp 3dp;
 	white-space: nowrap;
 	overflow: hidden;
+	/* So that a release outside the window, which hovers nothing, still ends the drag (dragend): the arranger editor's
+	   window takes events dropped on it (p. 409). */
+	drag: drag;
 }
 
 /* An arranger event's edges, which a drag resizes it by. */

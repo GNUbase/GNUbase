@@ -50,6 +50,18 @@ namespace gnubase::app
 			return ui::Themes(resources);
 		}
 
+		// A point in one window's pixels, also outside it as captured mouse input is, in another window's pixels.
+		std::optional<Rml::Vector2f> inWindow(const ui::Rect& from, const ui::Size& fromPixels, const ui::Rect& to,
+			const ui::Size& toPixels, float x, float y)
+		{
+			if (fromPixels.width <= 0 || fromPixels.height <= 0 || to.width <= 0 || to.height <= 0)
+				return std::nullopt;
+			const double screenX = from.x + (static_cast<double>(x) * from.width / fromPixels.width);
+			const double screenY = from.y + (static_cast<double>(y) * from.height / fromPixels.height);
+			return Rml::Vector2f(static_cast<float>((screenX - to.x) * toPixels.width / to.width),
+				static_cast<float>((screenY - to.y) * toPixels.height / to.height));
+		}
+
 		// The tracks that track.import or track.export left out (skipped) for the message that tells, or empty.
 		std::string leftOut(const engine::Json& result)
 		{
@@ -2053,6 +2065,8 @@ namespace gnubase::app
 		m_chordLane = std::make_unique<ui::GlobalEventLane>(*m_eventDisplay, m_binding, ui::LaneKind::Chord);
 		m_scaleLane = std::make_unique<ui::GlobalEventLane>(*m_eventDisplay, m_binding, ui::LaneKind::Scale);
 		m_arrangerLane = std::make_unique<ui::GlobalEventLane>(*m_eventDisplay, m_binding, ui::LaneKind::Arranger);
+		m_arrangerLane->onDropElsewhere(
+			[this](const std::string& events, float x, float y) { return dropArrangerEvents(events, x, y); });
 		m_rulerLanes = std::make_unique<ui::RulerLanes>(*m_eventDisplay);
 		m_inPlace = std::make_unique<ui::InPlaceEditors>(*m_eventDisplay, m_binding);
 		if (m_infoLine)
@@ -3496,16 +3510,24 @@ namespace gnubase::app
 		if (pixels.width <= 0 || pixels.height <= 0 ||
 			(mouseX >= 0 && mouseY >= 0 && mouseX < pixels.width && mouseY < pixels.height))
 			return;
-		const ui::Rect from = m_shell.bounds(source->id());
-		const ui::Rect to = m_shell.bounds(m_main.id());
-		const ui::Size targetPixels = m_main.pixelSize();
-		if (to.width <= 0 || to.height <= 0)
-			return;
-		const double screenX = from.x + (mouseX * from.width / pixels.width);
-		const double screenY = from.y + (mouseY * from.height / pixels.height);
-		const auto targetX = static_cast<float>((screenX - to.x) * targetPixels.width / to.width);
-		const auto targetY = static_cast<float>((screenY - to.y) * targetPixels.height / to.height);
-		m_eventDisplay->dropRegion(region, targetX, targetY);
+		if (const std::optional<Rml::Vector2f> point =
+				inWindow(m_shell.bounds(source->id()), pixels, m_shell.bounds(m_main.id()), m_main.pixelSize(), x, y))
+			m_eventDisplay->dropRegion(region, point->x, point->y);
+	}
+
+	bool AppUi::dropArrangerEvents(const std::string& events, float x, float y)
+	{
+		const ui::Window* editor = m_shell.find(m_arrangerWindow);
+		if (editor == nullptr)
+			return false;
+		const std::optional<Rml::Vector2f> point = inWindow(
+			m_shell.bounds(m_main.id()), m_main.pixelSize(), m_shell.bounds(editor->id()), editor->pixelSize(), x, y);
+		if (!point)
+			return false;
+		Rml::Element* target = editor->context().GetElementAtPoint(*point);
+		return target != nullptr &&
+			!target->DispatchEvent(
+				ui::g_arrangerDrop, {{"events", Rml::Variant(events)}, {"mouse_y", Rml::Variant(point->y)}});
 	}
 
 	void AppUi::openAudioFunction(const std::string& file, bool sampleEditor, const std::string& clips)
