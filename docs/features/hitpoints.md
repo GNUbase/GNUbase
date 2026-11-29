@@ -42,6 +42,7 @@ DAWproject has no place for. Each command is one undo step and emits `clip.chang
 | `clip.setHitpoint` | Moves (and so locks and measures) one, locks, disables or resets it | p. 640 |
 | `clip.removeHitpoints` | Remove All | p. 638 |
 | `event.fromHitpoints` | The Create section, with `create`: | pp. 638-647 |
+| `track.locateNextHitpoint`, `track.locatePreviousHitpoint` | Locate to the next or previous hitpoint of a track's audio events | p. 641 |
 
 `event.fromHitpoints` uses the hitpoints that count inside the section the event plays, and runs the commands that
 make such things as part of it (`ProjectModel::runEdit`), so that it is one undo step with their events:
@@ -141,15 +142,24 @@ display's gestures edit hitpoints instead of the tool's (pp. 636, 639-640):
 | Alt and a click elsewhere | Insert Hitpoint |
 | A click between two | Play back Slice: plays the slice of the clip, as the play tool does (`audition.start` with the `clip`), from the hitpoint that counts before to the one after |
 
+Tab plays the next slice while Edit Hitpoints is on (p. 640): the one after the slice played last, by a click or Tab,
+or the first one; nothing after the last. The sample editor's root hears Tab before the document moves the focus with
+it, which it still does with Edit Hitpoints off, with modifiers and in text fields. Not a key command, so it can't be
+bound to other keys.
+
 `resources/styles/sampleeditor.rcss` lays them out; the themes color them (`tools/skin/generate.py`).
+
+In the project window, Alt+N and Alt+B (`locate.nextHitpoint`, `locate.previousHitpoint`, p. 641) move the project
+cursor to the next or previous hitpoint of the audio events on the first selected track: `track.locateNextHitpoint`
+and `track.locatePreviousHitpoint` take the hitpoints that count, inside the section each event plays, at the project
+positions where they play. Without one there the cursor stays. These locate commands are no edits.
 
 ## Not yet
 
 Automatic detection when audio is imported or recorded (the Editing - Audio preference, which can start the same job)
 and the hitpoints of the selected event in the project window; the Beats filter and warp markers, which need the clip's
-musical definition and warping (#144); Tab to the next slice; Alt+N and Alt+B to locate to hitpoints; the MIDI notes'
-destinations First Selected Track in the UI (the engine takes `track`), which replaces the parts of earlier conversions,
-and Project Clipboard. The detection is checked on synthesized loops only; recorded drum loops with hand-annotated
+musical definition and warping (#144); the MIDI notes' destinations First Selected Track in the UI (the engine takes
+`track`), which replaces the parts of earlier conversions, and Project Clipboard. The detection is checked on synthesized loops only; recorded drum loops with hand-annotated
 onsets (room sound, bleed, flams) are yet to come.
 
 ## Checks
@@ -203,6 +213,11 @@ onsets (room sound, bleed, flams) are yet to come.
 - `tests/hitpoints_tests.cpp`: Close Gaps (Time Stretch) preserves pitch, slice starts, source clips and the next event;
   musical warping, rendered clip naming, atomic rollback with file cleanup and undo/redo.
 - `tests/playback_tests.cpp`: auditioning a clip, and up to an end, as Play back Slice does.
+- `tests/hitpoints_tests.cpp`: `track.locateNextHitpoint` and `track.locatePreviousHitpoint` through two events of
+  one clip, skipping a disabled hitpoint and one outside the second event's section and another track's events, staying
+  without one and refusing an unknown track. `tests/hitpoints_ui_tests.cpp`: Alt+N and Alt+B with and without a
+  selected track; Tab after a click plays each next slice up to the event's end, then nothing, and with Edit Hitpoints
+  off plays nothing.
 - `tests/hitpoints_ui_tests.cpp` drives the sample editor with `ui::Automation`: Edit Hitpoints showing the detected
   hitpoints at their frames, the threshold slider's drag as one undo step, Remove All; the handle, Shift, Ctrl and
   Alt, Alt and the drag, playing a slice without stopping on release; MIDI Notes with its options and Slices.
