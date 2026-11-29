@@ -2472,8 +2472,9 @@ TEST_CASE("the lower zone's key editor at its default size gives the note displa
 		const double room =
 			editor - height(".key-editor-toolbar") - height(".key-editor-info") - height(".editor-parts");
 		INFO("editor " << editor << ", note display " << body << ", controller lanes " << lanes << ", room " << room);
-		// Three rows of buttons at most; at 2 Indicate Transpositions, the last item, is below them, the tools in them.
-		CHECK(height(".key-editor-toolbar") <= px(72) + 0.5);
+		// Three rows of buttons at most, below the toolbar's 4 dp padding; at 2 Indicate Transpositions, the last item,
+		// is below them, the tools in them.
+		CHECK(height(".key-editor-toolbar") <= px(76) + 0.5);
 		const auto inRows = [&box, &bottom](const std::string& item)
 		{ return bottom(item) <= bottom(".key-editor-toolbar") + 0.5 && box(item).at("height").get<double>() > 0; };
 		CHECK(inRows(".key-tool[key-tool=objectSelection]"));
@@ -2844,4 +2845,23 @@ TEST_CASE("the drum editor shows the notes on their own rows with Indicate Trans
 			center <= row.at("y").get<double>() + row.at("height").get<double>();
 	};
 	CHECK(f.app.waitUntil([&] { return onSound(ids[0], 38) && onSound(ids[1], 38); }));
+}
+
+TEST_CASE("the key editor's and the drum editor's toolbars have sections of their own sets", "[ui]")
+{
+	// Their setup panes show, hide and order them (#1766, reference manual p. 1575); the in-place editors' are in
+	// inplaceeditor_ui_tests.cpp.
+	Fixture f;
+	const ui::Docking& docking = f.app.appUi().docking();
+	REQUIRE(f.app.waitUntil([&] { return !docking.sections("editorWindow", "keyEditorToolbar").empty(); }));
+	CHECK(docking.sections("editorWindow", "keyEditorToolbar") ==
+		std::vector<std::string>{"tools", "transpose", "stepInput", "autoSelect", "acousticFeedback", "lengthQuantize",
+			"insertVelocity", "eventColors", "expression", "transpositions"});
+	CHECK(docking.sections("editorWindow", "keyEditorInfoLine").size() == 8);
+	CHECK(f.elements("#key-toolbar-setup [setup-section]").size() == 10);
+	f.app.call("editor.set", {{"editor", "window"}, {"content", "drum"}});
+	REQUIRE(f.app.waitUntil([&] { return !docking.sections("editorWindow", "drumEditorToolbar").empty(); }));
+	CHECK(docking.sections("editorWindow", "drumEditorToolbar") ==
+		std::vector<std::string>{"tools", "transpose", "stepInput", "autoSelect", "acousticFeedback", "lengthQuantize",
+			"insertVelocity", "eventColors", "drumMap", "pitchVisibility", "solo", "names", "noteLength", "gridType"});
 }
