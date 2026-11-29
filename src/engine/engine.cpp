@@ -240,6 +240,13 @@ namespace gnubase::engine
 			[this](const std::string& name, const Json& data) { broadcast(name, data); });
 		m_peaks->registerCommands(*this);
 		applySettings();
+		// The first project gets the user's defaults too, as project.new gives them (#2119): the start screen's Close,
+		// headless runs and MCP clients stay in it. Queued first, it runs before any client's command.
+		const Json& busPresets = m_settings->value("audio.busPresets");
+		const auto hasDefault = [&busPresets](const char* direction)
+		{ return busPresets.value(direction, Json::object()).contains("Default"); };
+		if (!m_settings->value("editing.defaultColors").empty() || hasDefault("input") || hasDefault("output"))
+			post("project.new");
 		m_thread = std::thread([this] { run(); });
 		// If the destructor stops the engine meanwhile, the request is queued anyway: harmless, since the command
 		// thread fails the requests it didn't run when it stops.
