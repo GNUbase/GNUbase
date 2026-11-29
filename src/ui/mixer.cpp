@@ -1472,8 +1472,10 @@ namespace gnubase::ui
 		};
 		std::string rml;
 		if (vca) // the group the VCA fader controls, which the strip's drop-down list picks
+		{
 			rml = std::string(group != nullptr ? "<menuitem" : R"(<menuitem disabled="")") +
 				R"( link="settings">Edit Link Group Settings</menuitem>)";
+		}
 		else
 		{
 			// Unlink Selected Channels unlinks the line's group, as the mixer has no channel selection yet.
