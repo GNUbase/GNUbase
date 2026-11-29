@@ -5,7 +5,8 @@
 // parameters by the targets automation lanes take, and give values with their display text. parameter.set is one undo
 // step and changes nothing if it fails (ProjectModel::add); playback takes the values from the render snapshot like
 // those of channel.set, and the parameters a link group links go on to the channel's other channels as channel.set
-// passes them on (docs/features/link-groups.md).
+// passes them on (docs/features/link-groups.md). instrument.loadProgram loads a program of an instrument track's
+// instrument into its parameters.
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
@@ -20,6 +21,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -447,6 +449,43 @@ namespace gnubase::engine
 			passOn(project, channel, parameter, before, newValue, parameters.value("linked", true), context);
 			return {{"parameter", describe(project, channel, parameter)}};
 		}
+
+		// The host of an instrument that only loads a program.
+		class NoHost final : public plugin::Host
+		{
+		public:
+			void requestRestart() override {}
+			void requestProcess() override {}
+			void requestCallback() override {}
+			void* extension(std::string_view /*id*/) override { return nullptr; }
+		};
+
+		// An instrument track's Programs (reference manual p. 194): the program its built-in instrument loads through
+		// the plugin wrapper gives the channel's instrument parameters their values, those at their defaults left out.
+		Json loadProgram(Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			Channel& channel = findChannel(project, parameters);
+			const processors::BuiltinInfo* info = processors::findBuiltin(channel.instrument);
+			require(info != nullptr, "channel " + idText(channel.id) + " plays no instrument");
+			const auto name = parameters.at("program").get<std::string>();
+			NoHost host;
+			processors::BuiltinPlugin instrument(*info, host, 2);
+			auto* presets = instrument.init() ? plugin::extension<plugin::Presets>(instrument) : nullptr;
+			std::vector<plugin::PresetInfo> programs;
+			if (presets != nullptr)
+				programs = presets->presets();
+			const auto program = std::find_if(programs.begin(), programs.end(),
+				[&name](const plugin::PresetInfo& each) { return each.name == name; });
+			require(presets != nullptr && program != programs.end() && presets->loadPreset(*program),
+				"the instrument " + info->name + " has no program " + name);
+			channel.instrumentParameters.clear();
+			for (const processors::ParameterInfo& parameter : info->parameters)
+				if (double value = 0.0; instrument.paramValue(parameter.id, value) && value != parameter.defaultValue)
+					channel.instrumentParameters[parameter.id] = value;
+			context.emit("channel.changed", {{"channel", toJson(channel)}});
+			return Json::object();
+		}
 	}
 
 	void ProjectModel::registerParameterCommands(Engine& engine)
@@ -507,6 +546,14 @@ namespace gnubase::engine
 					{"channel", "target"}),
 				parameterResult, false},
 			[this](Project& project, CommandContext& context) { return setParameter(project, context, *this); });
+		add(engine,
+			{"instrument.loadProgram", 1,
+				"Loads a program of an instrument track's built-in instrument, by name as processor.list lists them "
+				"(the track list's Programs): the channel's instrument parameters get the program's values and the "
+				"others their defaults, replacing those set before. One undo step.",
+				objectSchema({{"channel", idSchema}, {"program", {{"type", "string"}}}}, {"channel", "program"}),
+				objectSchema(Json::object()), false},
+			loadProgram);
 		// One of automationLane.targets: a parameter as parameter.list describes it, or a MIDI target, with its group
 		// and lane.
 		const Json number = {{"type", "number"}};

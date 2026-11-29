@@ -316,6 +316,51 @@ TEST_CASE("instrument parameters keep their values per channel until the instrum
 	CHECK(get(client, synth.channel, level).at("value") == 0.5);
 }
 
+TEST_CASE("instrument.loadProgram sets an instrument's parameters to one of its programs in one undo step", "[unit]")
+{
+	// An instrument track's Programs (reference manual p. 194): a program of its instrument, which processor.list
+	// lists.
+	Engine engine;
+	Client client(engine);
+	const TestTrack synth = addSynth(client);
+	const Json list = run(client, "processor.list").at("processors");
+	const auto testSynth =
+		std::find_if(list.begin(), list.end(), [](const Json& each) { return each.at("id") == "testSynth"; });
+	REQUIRE(testSynth != list.end());
+	REQUIRE(testSynth->at("programs").size() == 2);
+	CHECK(testSynth->at("programs")[1].at("name") == "Pad");
+	CHECK(testSynth->at("programs")[1].at("values") ==
+		Json::array({{{"parameter", processors::TestSynth::Level}, {"value", 0.2}},
+			{{"parameter", processors::TestSynth::Attack}, {"value", 1.0}},
+			{{"parameter", processors::TestSynth::Release}, {"value", 3.0}}}));
+	const auto sampler =
+		std::find_if(list.begin(), list.end(), [](const Json& each) { return each.at("id") == "sampler"; });
+	REQUIRE(sampler != list.end());
+	CHECK(sampler->at("programs").empty());
+
+	// The program's values replace those set before; the ones it leaves at their defaults aren't listed.
+	set(client, synth.channel, instrumentTarget(processors::TestSynth::Level), "value", 0.5);
+	run(client, "instrument.loadProgram", {{"channel", synth.channel}, {"program", "Pluck"}});
+	const auto parameters = [&] { return run(client, "project.get").at("channels").at(0).at("instrumentParameters"); };
+	CHECK(parameters() ==
+		Json::array({{{"parameter", processors::TestSynth::Attack}, {"value", 0.001}},
+			{{"parameter", processors::TestSynth::Release}, {"value", 0.2}}}));
+	CHECK(run(client, "history.get").at("steps").back().at("action") == "Load program");
+	run(client, "instrument.loadProgram", {{"channel", synth.channel}, {"program", "Pad"}});
+	CHECK(get(client, synth.channel, instrumentTarget(processors::TestSynth::Release)).at("value") == 3.0);
+	run(client, "history.undo");
+	CHECK(get(client, synth.channel, instrumentTarget(processors::TestSynth::Release)).at("value") == 0.2);
+
+	CHECK_THAT(reject(client, "instrument.loadProgram", {{"channel", synth.channel}, {"program", "Organ"}}),
+		ContainsSubstring("no program Organ"));
+	run(client, "channel.set", {{"channel", synth.channel}, {"instrument", "sampler"}});
+	CHECK_THAT(reject(client, "instrument.loadProgram", {{"channel", synth.channel}, {"program", "Pad"}}),
+		ContainsSubstring("no program Pad"));
+	const TestTrack audio = addTrack(client, "audio");
+	CHECK_THAT(reject(client, "instrument.loadProgram", {{"channel", audio.channel}, {"program", "Pad"}}),
+		ContainsSubstring("plays no instrument"));
+}
+
 TEST_CASE("instrument parameter values are saved, and files from before them or newer builds load", "[unit]")
 {
 	Engine engine;

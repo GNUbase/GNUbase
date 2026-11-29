@@ -352,6 +352,15 @@ namespace gnubase::engine::processors
 		return infos;
 	}
 
+	const std::vector<ProgramInfo>& builtinPrograms(const std::string& id)
+	{
+		static const std::vector<ProgramInfo> none;
+		static const std::vector<ProgramInfo> testSynth = {
+			{"Pluck", {{TestSynth::Attack, 0.001}, {TestSynth::Release, 0.2}}},
+			{"Pad", {{TestSynth::Level, 0.2}, {TestSynth::Attack, 1.0}, {TestSynth::Release, 3.0}}}};
+		return id == "testSynth" ? testSynth : none;
+	}
+
 	std::shared_ptr<graph::Processor> createBuiltin(const std::string& id)
 	{
 		for (const Builtin& builtin : registry())
@@ -442,7 +451,9 @@ namespace gnubase::engine::processors
 				"with their ids, ranges, defaults and units. A stepped parameter takes whole numbers only; its "
 				"options, if any, name its values from the minimum on. The drum machine's has padNames too: the "
 				"name of each pad, by note, that has neither a name of its own nor a sample, the General MIDI "
-				"sound's of its note (empty outside them); a pad's sound (a copy's) names it by another note's.",
+				"sound's of its note (empty outside them); a pad's sound (a copy's) names it by another note's. "
+				"Each has its programs, which instrument.loadProgram loads: a name and the values it gives some "
+				"parameters, the others staying at their defaults (only the test synth has any so far).",
 				CommandInfo{}.parameters,
 				Json::parse(R"({"type": "object", "properties": {"processors": {"type": "array"}},
 					"required": ["processors"]})"),
@@ -453,6 +464,14 @@ namespace gnubase::engine::processors
 				for (const BuiltinInfo& info : builtins())
 				{
 					Json item = toJson(info);
+					item["programs"] = Json::array();
+					for (const ProgramInfo& program : builtinPrograms(info.id))
+					{
+						Json values = Json::array();
+						for (const auto& [parameter, value] : program.values)
+							values.push_back({{"parameter", parameter}, {"value", value}});
+						item["programs"].push_back({{"name", program.name}, {"values", std::move(values)}});
+					}
 					if (info.id == "drumMachine") // as drumPadName names the pads (#1361)
 						for (const DrumSound& sound : midi::gmDrumMap().sounds)
 							item["padNames"].push_back(sound.name);
