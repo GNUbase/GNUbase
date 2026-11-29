@@ -46,8 +46,10 @@ its track's.
   The tint outlines colored events also where the theme gives uncolored ones no outline, and waveforms keep the
   events' inset off their lanes' edges themselves (#1332, [canvas.md](canvas.md)).
 - **Select Color for Selected Tracks or Events** (pp. 112–115): the toolbar's `#select-color` opens `#color-menu`,
-  which `ui::ColorMenu` (`src/ui/colormenu.h`) fills from the color set each time it opens, a swatch and the name per
-  color. With events selected in the display, a color goes to them (`event.set`) and the first item, Set Event Color
+  which `ui::ColorMenu` (`src/ui/colormenu.h`) fills from the color set each time it opens: a swatch and the name per
+  color with the user setting `ui.selectColorsByName` (Select Colors by Name, p. 118), otherwise swatches only, ten to
+  a row, each with its color's name in its attribute `title` as its tooltip, the menu with the class `swatches`. It
+  follows the setting at once, also in the Choose Track Color and Choose Event Color panes below. With events selected in the display, a color goes to them (`event.set`) and the first item, Set Event Color
   to Track, makes them follow their track again; otherwise the color goes to the selected tracks, one undo step
   "Colorize Tracks", and the first item is Set Track Color to Default. Each item has the attribute `color`, the color
   it gives or empty.
@@ -82,7 +84,8 @@ its track's.
   and parts in a missing color the one replacing it, one undo step (`history.transaction`, "Change project"); Cancel
   drops the changes. The Options tab (p. 118): Save Color Set as Default (`#colors-save-default`) saves the set being
   edited, not yet applied, in `editing.defaultColors` for new projects; Reset Color Set to Default
-  (`#colors-reset-default`) puts that set, or the factory set while none is saved, in place of the set being edited.
+  (`#colors-reset-default`) puts that set, or the factory set while none is saved, in place of the set being edited;
+  Select Colors by Name (`#colors-by-name`) shows `ui.selectColorsByName`, and Apply sets it (Cancel drops a change).
 - **The MIDI editors' Event Colors** (pp. 1133-1136, 1269): the key, drum and in-place editors' toolbar button
   `#key-event-colors` opens a menu that sets the editor view's `eventColors` (`editor.set`, view state): `velocity`,
   the default, `pitch` and `channel`, each note in the color the user setting `ui.eventColors` gives its velocity's
@@ -100,9 +103,9 @@ its track's.
 
 ## Not yet
 
-The Options tab's Select Colors by Name (p. 118), colorizing track controls and mixer channels with their track's color
-(p. 1621, with the mixer, #106, and the inspector, #89), the Event Colors menu's Grid Match, Voice and Scale/Chords
-with their Setup dialogs (pp. 1134-1136), and the list editor's event colors.
+Colorizing track controls and mixer channels with their track's color (pp. 1621-1622, with the mixer, #106, and the
+inspector, #89), the Event Colors menu's Grid Match, Voice and Scale/Chords with their Setup dialogs (pp. 1134-1136),
+and the list editor's event colors.
 
 ## Checks
 
@@ -117,8 +120,9 @@ with their Setup dialogs (pp. 1134-1136), and the list editor's event colors.
   left of the name and the inspector's Basics header, for that one track, also of an inspector in a window of its
   own; the color tool's button, its strip and wheel, and its Ctrl-click pane coloring a part; the setup dialog's
   remove, duplicate, recolor, insert, rename, reset color, apply, reset to factory settings and cancel, and its
-  options: Save Color Set as Default saving the edited set, which the next new project gets, and Reset Color Set to
-  Default taking it; its presets: 8 basic colors with unique names, tints in both sort orders, 128 colors, 16 in one
+  options: Save Color Set as Default saving the edited set, which the next new project gets, Reset Color Set to
+  Default taking it, and Select Colors by Name, swatches with tooltips without it and names with it, Cancel dropping
+  and Apply setting it; its presets: 8 basic colors with unique names, tints in both sort orders, 128 colors, 16 in one
   tint as the factory set and 24 applied; the missing project colors of 8 basic colors, the mouse over one
   highlighting its replacement, and Apply replacing them in tracks and parts but not other colors, undone in one step;
   a color recolored in the picker listed as missing and replaced in its track by its new color.

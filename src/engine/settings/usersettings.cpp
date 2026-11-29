@@ -1082,6 +1082,11 @@ namespace gnubase::engine::settings
 					Json{{"type", "boolean"}}, true, true},
 				{"ui.scale", "The UI scale, applied on top of each monitor's own scale.",
 					Json{{"type", "number"}, {"minimum", 0.5}, {"maximum", 4}}, 1.0, true},
+				{"ui.selectColorsByName",
+					"Whether the panes that pick a color of the project's color set (Colorize Selected Tracks, Choose "
+					"Track Color, Choose Event Color) list the colors by name; otherwise they show them as swatches. "
+					"The project colors setup's Options tab sets it (Select Colors by Name, reference manual p. 118).",
+					Json{{"type", "boolean"}}, false},
 				{"ui.chordPads",
 					"The chord pads zone's display settings (reference manual pp. 1390-1391): primary and secondary, "
 					"the chord symbols' types (noteName, roman, nashville; the secondary also none), layout keyboard "

@@ -431,7 +431,7 @@ TEST_CASE("the color menu colors the selected events, or else the selected track
 	const Json items = window.elements("#color-menu menuitem");
 	REQUIRE(items.size() == 3);
 	CHECK(items[0].value("text", "") == "Set Track Color to Default");
-	CHECK(items[1].value("text", "") == "Warm");
+	CHECK(items[1].at("attributes").at("title") == "Warm"); // swatches, without Select Colors by Name
 	CHECK(items[2].at("attributes").at("color") == "#2040e0");
 	window.click("#color-menu menuitem[color=\"#2040e0\"]");
 	REQUIRE(window.app.waitUntil([&] { return window.project().at("tracks")[1].at("color") == "#2040e0"; }));
@@ -456,6 +456,69 @@ TEST_CASE("the color menu colors the selected events, or else the selected track
 	window.click("#color-menu menuitem[color=\"\"]");
 	REQUIRE(window.app.waitUntil([&] { return window.project().at("tracks")[1].at("color").is_null(); }));
 	CHECK(window.project().at("tracks")[0].at("color") == "#2040e0");
+}
+
+TEST_CASE("Select Colors by Name lists the color panes' colors by name, else they show swatches", "[ui]")
+{
+	ProjectWindow window;
+	window.app.appUi().docking().setSectionHidden("project", "toolbar", "quantize", true); // room for #select-color
+	window.app.call("project.set",
+		{{"colors", {{{"name", "Warm"}, {"color", "#e04020"}}, {{"name", "Cold"}, {"color", "#2040e0"}}}}});
+	const auto audio = window.app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	REQUIRE(window.app.waitUntil([&] { return window.elements("#track-list listitem").size() == 1; }));
+	window.app.appUi().trackList()->select({audio});
+	const auto byName = [&window]
+	{ return window.app.call("settings.get", {{"key", "ui.selectColorsByName"}}).at("value"); };
+	const auto open = [&window] { return !window.elements("#project-colors-dialog").empty(); };
+	const auto colorsSetup = [&]
+	{
+		window.app.keys().run("project.colorsSetup", Json::object(), window.app.main(), nullptr);
+		REQUIRE(window.app.waitUntil(open));
+		window.click("#colors-options-tab");
+	};
+
+	// At first the panes show the colors as swatches, each with its name as its tooltip (reference manual p. 118).
+	CHECK(byName() == false);
+	window.click("#select-color");
+	CHECK(window.find("#color-menu")->IsClassSet("swatches"));
+	Json items = window.elements("#color-menu menuitem");
+	REQUIRE(items.size() == 3);
+	CHECK(items[0].value("text", "") == "Set Track Color to Default");
+	CHECK(items[1].value("text", "").empty());
+	CHECK(items[1].at("attributes").at("title") == "Warm");
+	CHECK(items[1].at("box").at("y") == items[2].at("box").at("y")); // side by side
+	CHECK(items[0].at("box").at("y") < items[1].at("box").at("y"));
+	window.click("#color-menu menuitem[color=\"#e04020\"]");
+	REQUIRE(window.app.waitUntil([&] { return window.project().at("tracks")[0].at("color") == "#e04020"; }));
+
+	// The Options tab's Select Colors by Name: Cancel drops a change, Apply sets it.
+	colorsSetup();
+	CHECK(!window.find("#colors-by-name")->HasAttribute("checked"));
+	window.click("#colors-by-name");
+	window.click("#colors-cancel");
+	REQUIRE(window.app.waitUntil([&] { return !open(); }));
+	CHECK(byName() == false);
+	colorsSetup();
+	window.click("#colors-by-name");
+	window.click("#colors-apply");
+	REQUIRE(window.app.waitUntil([&] { return !open(); }));
+	CHECK(byName() == true);
+
+	// Now the panes list the colors by name.
+	window.click("#select-color");
+	CHECK(!window.find("#color-menu")->IsClassSet("swatches"));
+	items = window.elements("#color-menu menuitem");
+	REQUIRE(items.size() == 3);
+	CHECK(items[1].value("text", "") == "Warm");
+	CHECK(!items[1].at("attributes").contains("title"));
+	CHECK(items[1].at("box").at("y") < items[2].at("box").at("y")); // a row each
+	window.click("#color-menu menuitem[color=\"#2040e0\"]");
+	REQUIRE(window.app.waitUntil([&] { return window.project().at("tracks")[0].at("color") == "#2040e0"; }));
+
+	// The dialog shows the option as set.
+	colorsSetup();
+	CHECK(window.find("#colors-by-name")->HasAttribute("checked"));
+	window.click("#colors-cancel");
 }
 
 TEST_CASE("Alt-click on a track's color strip or the inspector's Basics header colors that one track", "[ui]")
