@@ -1169,11 +1169,10 @@ TEST_CASE("arranger events dragged from the lane drop into the arranger editor's
 	window.app.shell().setBounds(project, {screen.x, screen.y + (screen.height / 2), screen.width, screen.height / 2});
 	window.app.shell().setBounds(editor, {screen.x, screen.y, screen.width, screen.height / 2});
 	window.app.shell().step(std::chrono::milliseconds(0));
-	// A point of a step's row in the editor, a quarter (or three quarters) down it, in the project window's pixels:
-	// captured mouse input stays in the window pressed.
-	const auto onStep = [&](int index, double down)
+	// A point of an element's box in the editor, in the middle across and a share down it, in the project window's
+	// pixels: captured mouse input stays in the window pressed.
+	const auto inEditor = [&](const Json& box, double down)
 	{
-		const Json box = rows().at(index).at("box");
 		const ui::Rect from = window.app.shell().bounds(editor);
 		const ui::Rect to = window.app.shell().bounds(project);
 		const ui::Size fromPixels = window.app.shell().find(editor)->pixelSize();
@@ -1185,6 +1184,7 @@ TEST_CASE("arranger events dragged from the lane drop into the arranger editor's
 		return ui::Point{static_cast<int>(std::lround((x - to.x) * toPixels.width / to.width)),
 			static_cast<int>(std::lround((y - to.y) * toPixels.height / to.height))};
 	};
+	const auto onStep = [&](int index, double down) { return inEditor(rows().at(index).at("box"), down); };
 	const Json before = window.events();
 
 	// C dropped on A's upper half goes before it, and stays where it is on the lane.
@@ -1199,6 +1199,21 @@ TEST_CASE("arranger events dragged from the lane drop into the arranger editor's
 	REQUIRE(window.app.waitUntil([&] { return order() == std::vector<uint64_t>{c, a, b, a}; }));
 	window.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(window.events() == before);
+
+	// C released on the editor's Arranger Events list: nothing takes it there, so the chain stays as it is, the drag
+	// ends and the lane moves C, by the bars the mouse went to the right.
+	const auto position = [&window](uint64_t id)
+	{
+		for (const Json& event : window.events())
+			if (event.at("id") == id)
+				return event.at("position").get<int64_t>();
+		return int64_t{-1};
+	};
+	const int64_t from = position(c);
+	const Json list = window.app.ui().dom(editor, "#arranger-events", 0).at("elements").at(0).at("box");
+	window.app.ui().drag(project, {"", 0, window.at(5.0)}, {"", 0, inEditor(list, 0.5)}, {});
+	REQUIRE(window.app.waitUntil([&] { return position(c) > from; }));
+	CHECK(order() == std::vector<uint64_t>{c, a, b, a});
 }
 
 TEST_CASE("arranger events selected on the lane deselect the automation points and points deselect them", "[ui]")

@@ -342,9 +342,6 @@
 			end
 			return top
 		end
-		-- The release of a step or an event pressed: dropped on the chain list it goes before the step under the
-		-- mouse, or after it on its lower half, or after the last one beside them (pp. 409-410). Steps dragged move,
-		-- with Alt they are copied, the selected ones together if the one dragged is one of them.
 		-- Where in the chain list an event's target is: the step under it (nil beside the steps) and the index that
 		-- what is dropped there goes to; nil outside the list.
 		local function dropPlace(event)
@@ -361,6 +358,9 @@
 			if event.parameters.mouse_y >= absoluteTop(row) + row.offset_height / 2 then return step, step + 1 end
 			return step, step
 		end
+		-- The release of a step or an event pressed: dropped on the chain list it goes before the step under the
+		-- mouse, or after it on its lower half, or after the last one beside them (pp. 409-410). Steps dragged move,
+		-- with Alt they are copied, the selected ones together if the one dragged is one of them.
 		function editor.release(event)
 			local pressed = editor.pressed
 			editor.pressed = nil

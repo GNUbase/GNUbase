@@ -425,8 +425,9 @@ namespace gnubase::ui
 		};
 		if (on)
 		{
-			// A second press on an event soon after the first is a double click, which opens it. RmlUi has none
-			// for presses whose propagation stops, as they must here.
+			// A second press on an event soon after the first is a double click, which opens it. The lane tells it
+			// itself: most presses stop propagating, which leaves RmlUi without one, and ProcessEvent stops RmlUi's
+			// for the presses that propagate, those that move an arranger event.
 			const double now = Rml::GetSystemInterface()->GetElapsedTime();
 			const std::optional<std::pair<uint64_t, double>> last = std::exchange(m_lastPress, std::nullopt);
 			if (last && last->first == *on && now - last->second < g_doubleClickTime)
