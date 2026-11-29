@@ -13,8 +13,10 @@
 #include <charconv>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace gnubase::engine
 {
@@ -68,13 +70,101 @@ namespace gnubase::engine
 			return value != nullptr ? std::string(value) : std::string();
 		}
 
+		// The speakers of an AIFF file's CHAN chunk (Apple's channel layout, big-endian): a layout tag, a bitmap of
+		// WAVEFORMATEXTENSIBLE's speaker bits for the tag UseChannelBitmap, and with UseChannelDescriptions one 20-byte
+		// description per channel, its label first. Labels 1 to 18 are the speakers of those bits in their order,
+		// 33 and 34 the rear surrounds; other labels leave a channel unassigned. Of the other tags, the common ones
+		// up to 7.1. Absent when the chunk's channels aren't the file's.
+		std::optional<std::array<uint32_t, 8>> aiffSpeakers(const uint8_t* data, size_t size, int channels)
+		{
+			const auto word = [data](size_t at)
+			{
+				return (static_cast<uint32_t>(data[at]) << 24U) | (static_cast<uint32_t>(data[at + 1]) << 16U) |
+					(static_cast<uint32_t>(data[at + 2]) << 8U) | static_cast<uint32_t>(data[at + 3]);
+			};
+			const auto speaker = [](uint32_t label) -> uint32_t
+			{
+				if (label >= 1 && label <= 18)
+					return 1U << (label - 1);
+				if (label == 33 || label == 34)
+					return label == 33 ? 0x10U : 0x20U;
+				return 0;
+			};
+			if (size < 12 || channels < 1)
+				return std::nullopt;
+			std::array<uint32_t, 8> speakers{};
+			const uint32_t tag = word(0);
+			if (tag == 0x10000) // UseChannelBitmap: the speakers in their bits' order
+			{
+				const uint32_t bitmap = word(4);
+				size_t channel = 0;
+				for (uint32_t bit = 1; bit != 0; bit <<= 1)
+					if ((bitmap & bit) != 0)
+					{
+						if (channel < speakers.size())
+							speakers[channel] = bit;
+						++channel;
+					}
+				return channel <= static_cast<size_t>(channels) ? std::optional(speakers) : std::nullopt;
+			}
+			std::array<uint32_t, 8> labels{};
+			size_t count = 0;
+			if (tag == 0) // UseChannelDescriptions
+			{
+				count = word(8);
+				if (count != static_cast<size_t>(channels) || size < 12 + (count * 20))
+					return std::nullopt;
+				for (size_t channel = 0; channel < std::min(count, labels.size()); ++channel)
+					labels[channel] = word(12 + (channel * 20));
+			}
+			else
+			{
+				// The layout tag's high half names the layout, its low half the number of channels. Labels: L 1, R 2,
+				// C 3, LFE 4, Ls 5, Rs 6, Lc 7, Rc 8, Cs 9, Rls 33, Rrs 34.
+				struct Layout
+				{
+					uint32_t tag;
+					std::array<uint32_t, 8> labels;
+				};
+				constexpr std::array<Layout, 15> layouts{{
+					{(100U << 16U) | 1U, {3, 0, 0, 0, 0, 0, 0, 0}},
+					{(101U << 16U) | 2U, {1, 2, 0, 0, 0, 0, 0, 0}},
+					{(108U << 16U) | 4U, {1, 2, 5, 6, 0, 0, 0, 0}},
+					{(113U << 16U) | 3U, {1, 2, 3, 0, 0, 0, 0, 0}},
+					{(115U << 16U) | 4U, {1, 2, 3, 9, 0, 0, 0, 0}},
+					{(117U << 16U) | 5U, {1, 2, 3, 5, 6, 0, 0, 0}},
+					{(118U << 16U) | 5U, {1, 2, 5, 6, 3, 0, 0, 0}},
+					{(119U << 16U) | 5U, {1, 3, 2, 5, 6, 0, 0, 0}},
+					{(120U << 16U) | 5U, {3, 1, 2, 5, 6, 0, 0, 0}},
+					{(121U << 16U) | 6U, {1, 2, 3, 4, 5, 6, 0, 0}},
+					{(122U << 16U) | 6U, {1, 2, 5, 6, 3, 4, 0, 0}},
+					{(123U << 16U) | 6U, {1, 3, 2, 5, 6, 4, 0, 0}},
+					{(124U << 16U) | 6U, {3, 1, 2, 5, 6, 4, 0, 0}},
+					{(126U << 16U) | 8U, {1, 2, 3, 4, 5, 6, 7, 8}},
+					{(128U << 16U) | 8U, {1, 2, 3, 4, 5, 6, 33, 34}},
+				}};
+				const Layout* found = nullptr;
+				for (const Layout& layout : layouts)
+					if (layout.tag == tag)
+						found = &layout;
+				count = tag & 0xffffU;
+				if (found == nullptr || count != static_cast<size_t>(channels))
+					return std::nullopt;
+				labels = found->labels;
+			}
+			for (size_t channel = 0; channel < std::min(count, speakers.size()); ++channel)
+				speakers[channel] = speaker(labels[channel]);
+			return speakers;
+		}
+
 		class WavReader final : public AudioFileReader
 		{
 		public:
 			WavReader(detail::File file, const std::string& path) : m_file(std::move(file))
 			{
-				if (drwav_init_with_metadata(&m_wav, readFile, seekFile<drwav_seek_origin>, tellFile<drwav_int64>,
-						m_file.get(), 0, nullptr) == DRWAV_FALSE)
+				// With the metadata, and an AIFF file's CHAN chunk, which dr_wav's metadata leaves out.
+				if (drwav_init_ex(&m_wav, readFile, seekFile<drwav_seek_origin>, tellFile<drwav_int64>, keepLayout,
+						m_file.get(), &m_layout, DRWAV_WITH_METADATA, nullptr) == DRWAV_FALSE)
 					throw AudioFileError("can't read " + path + ": not a valid WAV or AIFF file");
 				m_open = true;
 				m_info.format = m_wav.container == drwav_container_aiff ? AudioFormat::Aiff : AudioFormat::Wav;
@@ -95,6 +185,8 @@ namespace gnubase::engine
 							text(bext.pOriginatorReference), field(bext.pOriginationDate, sizeof bext.pOriginationDate),
 							field(bext.pOriginationTime, sizeof bext.pOriginationTime), bext.timeReference};
 					}
+				if (!m_layout.empty())
+					m_info.channelSpeakers = aiffSpeakers(m_layout.data(), m_layout.size(), m_info.channels);
 			}
 
 			~WavReader() override
@@ -118,9 +210,22 @@ namespace gnubase::engine
 			}
 
 		private:
+			static drwav_uint64 keepLayout(void* layout, drwav_read_proc onRead, drwav_seek_proc /*onSeek*/, void* file,
+				const drwav_chunk_header* header, drwav_container container, const drwav_fmt* /*fmt*/)
+			{
+				if (container != drwav_container_aiff || std::memcmp(header->id.fourcc, "CHAN", 4) != 0 ||
+					header->sizeInBytes > 4096)
+					return 0;
+				auto& bytes = *static_cast<std::vector<uint8_t>*>(layout);
+				bytes.resize(static_cast<size_t>(header->sizeInBytes));
+				bytes.resize(onRead(file, bytes.data(), bytes.size()));
+				return bytes.size();
+			}
+
 			detail::File m_file;
 			drwav m_wav{};
 			bool m_open = false;
+			std::vector<uint8_t> m_layout; // an AIFF file's CHAN chunk
 		};
 
 		class FlacReader final : public AudioFileReader
