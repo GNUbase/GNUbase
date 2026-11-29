@@ -77,15 +77,35 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   why the export failed; Import Setup asks for a file and opens Import MIDI Devices
   (`resources/ui/import-midi-devices.rml`), which lists its devices with a check box each, checked unless a device of
   that name is installed, and installs the checked ones with OK, or shows why it couldn't. They are the UI commands
-  `midiDevice.exportSetup` and `midiDevice.importSetup`.
+  `midiDevice.exportSetup` and `midiDevice.importSetup`.- **Device panels** (pp. 1115–1117, and the separate document MIDI Devices it cites, pp. 10–17). A device's
+  `panels` (`midiDevice.set`, kept when left out, an empty list removes them) are panels of control objects assigned
+  to MIDI controllers: each panel a name and the MIDI channel it sends on (`channel`, 1 to 16, 1 if left out), each
+  control a name, a `kind` (`knob`, the default, `fader` or `switch`), the `controller` it sends (0 to 127), a range
+  from `min` (0) to `max` (127) and the `default` it starts at (`min`). Panels of a device and the controls of a
+  panel have names of their own, and a default lies within its range; `midiDevice.set` refuses other panels.
+  `midiDevice.sendControl` sends a control's value, within its range (a switch only its `min` or `max`), as a
+  controller message on the panel's channel to the device's `output`, now, from the command thread, as `midi.reset`
+  does ([midi-output.md](midi-output.md)); without an output it sends nothing and says so (`sent`). Export Setup and
+  Import Setup take the panels along as `<Panel name channel>`s with their `<Control name kind controller min max
+  default>`s. The manager's Open Device (p. 1115) opens the selected device's panels
+  (`resources/ui/midi-device-panel.rml`, the Lua function `gnubase.ui.openDevicePanel`) over it: one panel at a time,
+  chosen from its panels by name, each control as a knob, a fader or a check box for a switch, at its default, as
+  the reference opens a device, with its value below it. Every change of a control sends it; the panel says so when
+  the device has no output, and follows `settings.changed`. GNUbase's panels are a format of its own, as the
+  reference's panel files have no published schema.
 
 ## Not yet
 
 - The manager's Output for a device and choosing a device in the Output Routing (p. 1113): a device's `output` is set
   with `midiDevice.set`, and a track that names the device plays there unless it plays to an instrument or a port of
   its own ([midi-output.md](midi-output.md)).
-- Preset events other than bank select MSB and LSB and program change (p. 1112), the reference's other device scripts
-  (XG and the instruments'), and device maps and device panels with their automation (pp. 1115–1117).
+- Preset events other than bank select MSB and LSB and program change (p. 1112), and the reference's other device
+  scripts (XG and the instruments').
+- More of device panels (pp. 1115–1117, MIDI Devices pp. 7–35): building them in the Edit Panel window (objects,
+  backgrounds and labels, placing, sizing and aligning them, the Control Parameter Assignment), the device structure
+  with its nodes, variables and parameters apart from controls, subpanels and templates, SysEx parameters, snapshots,
+  the panel in a window of its own beside the project, the inspector's and the mixer's Device Panel section, the
+  current values a panel keeps, and the MIDI Device Automation track that Write Automation writes from the panel.
 
 ## Checks
 
@@ -100,9 +120,9 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   playing, loading ignoring program and bank on non-MIDI channels, the device bank limit checked, and `midiDevice.set`
   replacing banks, empty lists and a bank's empty and nested folders without changing other devices or accepting
   missing devices or malformed banks;
-  `midiDevice.export` writing a setup, with its banks' folders, that `midiDevice.readSetup` lists without installing and `midiDevice.import`
+  `midiDevice.export` writing a setup, with its banks' folders and its panels, that `midiDevice.readSetup` lists without installing and `midiDevice.import`
   installs, chosen devices or all, refusing taken names, names the file doesn't have, files that are missing or aren't
-  setups, broken patches and a device twice. On a MIDI track's channel ([mixer.md](mixer.md)): the patch, MIDI volume
+  setups, broken patches and controls and a device twice. On a MIDI track's channel ([mixer.md](mixer.md)): the patch, MIDI volume
   and pan going out on it and again on another; its parts', automation's (a controller, pitch bend and channel pressure)
   and input's events (notes, controllers, pitch bend, pressure and program changes) on it, a held key's note-off on the
   channel its note-on went to, and Any keeping theirs; a drum sound's own channel; sound slots' output events in
@@ -131,4 +151,10 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   folder, presets dragged onto another bank, onto a preset and onto a folder, a folder removed with what is inside it,
   and a drag without Enable Edit moving nothing; Export Setup writing every device into the
   file chosen and Import Setup offering the file's devices, the installed ones unchecked, installing the checked ones
-  and showing why a taken name installs none.
+  and showing why a taken name installs none; Open Device showing a device's panel with a knob, a fader and a
+  switch at their defaults, the knob's Up key and the switch sending their controllers on the panel's channel to the
+  device's output (a dummy loopback), another panel chosen, and none once the device's panels are gone.
+- `tests/midioutput_tests.cpp`: `midiDevice.sendControl` sending a panel's controls to the device's output on the
+  panel's channel, nothing without an output, refusing values outside the range, a switch's values between its two,
+  and panels and controls the device doesn't have; `midiDevice.set` keeping panels when left out, removing them with
+  an empty list, and refusing two panels or controls of one name and a default outside the range.

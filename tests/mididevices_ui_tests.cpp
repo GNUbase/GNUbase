@@ -5,6 +5,7 @@
 #include "uiapp.h"
 
 #include "engine/engine.h"
+#include "platform/midi/dummyport.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
 #include "ui/tracklist.h"
@@ -17,8 +18,11 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace gnubase;
@@ -686,4 +690,65 @@ TEST_CASE("the MIDI device manager's Bank Assignment gives a MIDI channel one ba
 	click(app, "#remove-patch");
 	REQUIRE(app.waitUntil([&] { return devices(app).at("Synth").at("banks").size() == 1; }));
 	CHECK(devices(app).at("Synth").value("bankAssignment", Json()) == Json{{"1", 0}, {"10", 0}});
+}
+
+TEST_CASE("Open Device shows a MIDI device's panels, whose controls send to the device's output", "[ui]")
+{
+	// Device panels, reference manual pp. 1115-1117: the device's output is a dummy loopback, whose input the test
+	// listens to.
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("Synth");
+	midi::DummyBackend& dummy = *backend;
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	test::UiApp app{{900, 640}, std::move(backends)};
+	std::mutex mutex;
+	std::vector<std::vector<int>> controls;
+	const std::unique_ptr<midi::Input> input = dummy.openInput("Synth",
+		[&](const audio::MidiMessage& message, HostTime /*time*/)
+		{
+			const std::scoped_lock lock(mutex);
+			controls.push_back({message.bytes[0], message.bytes[1], message.bytes[2]});
+		});
+	const auto received = [&]
+	{
+		const std::scoped_lock lock(mutex);
+		return controls;
+	};
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json filter = {{"name", "Filter"}, {"channel", 2},
+		{"controls",
+			{{{"name", "Cutoff"}, {"controller", 74}, {"default", 64}},
+				{{"name", "Level"}, {"kind", "fader"}, {"controller", 7}, {"default", 100}},
+				{{"name", "Hold"}, {"kind", "switch"}, {"controller", 64}}}}};
+	const Json mod = {{"name", "Mod"}, {"controls", {{{"name", "Depth"}, {"controller", 1}}}}};
+	app.call("midiDevice.set",
+		{{"name", "Rack"}, {"banks", Json::array()}, {"output", "dummy/out/Synth"}, {"panels", {filter, mod}}});
+	app.keys().run("window.midiDeviceManager", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#installed-devices listitem").size() == 1; }));
+	click(app, "#open-device");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-control").size() == 3; }));
+	CHECK(elements(app, "#device-panel-title")[0].at("text") == "Rack");
+	CHECK(elements(app, "#device-controls knob").size() == 1);
+	CHECK(elements(app, "#device-controls fader").size() == 1);
+	CHECK(elements(app, "#device-controls input.checkbox").size() == 1);
+	CHECK(attribute(app, "knob[control=\"1\"]", "value") == "64");
+
+	// The knob's Up key sends one step more and the switch its max, as controllers on the panel's MIDI channel.
+	click(app, "knob[control=\"1\"]");
+	app.ui().key(std::nullopt, "Up");
+	click(app, "input[control=\"3\"]");
+	REQUIRE(app.waitUntil([&] { return received().size() == 2; }));
+	CHECK(received() == std::vector<std::vector<int>>{{0xB1, 74, 65}, {0xB1, 64, 127}});
+	CHECK(elements(app, ".device-value[control=\"1\"]")[0].at("text") == "65");
+
+	// The other panel, and none once the device has no panels.
+	choose(app, "#device-panels", 1);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-control").size() == 1; }));
+	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", Json::array()}});
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-control").empty(); }));
+	CHECK(elements(app, "#device-panel-choice")[0].at("text") == "No panels");
+	click(app, "#device-panel-close");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#midi-device-panel").empty(); }));
+	CHECK(received().size() == 2);
 }

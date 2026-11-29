@@ -261,9 +261,11 @@
 			local list = document:GetElementById("installed-devices")
 			list.inner_rml = table.concat(items)
 			list:SetAttribute("value", tostring(index))
-			document:GetElementById("remove-device"):SetAttribute("disabled", "")
-			if #manager.names > 0 then
-				document:GetElementById("remove-device"):RemoveAttribute("disabled")
+			for _, id in ipairs({"remove-device", "open-device"}) do
+				document:GetElementById(id):SetAttribute("disabled", "")
+				if #manager.names > 0 then
+					document:GetElementById(id):RemoveAttribute("disabled")
+				end
 			end
 			showPatches(document)
 			showAssignment(document)
@@ -293,6 +295,14 @@
 		function manager.close()
 			manager.document = nil
 			gnubase.off("settings.changed", manager.follow)
+		end
+
+		-- Open Device (p. 1115): the selected device's panels, over the manager.
+		function manager.openDevice(document)
+			local name = selectedName(document)
+			if name ~= nil then
+				gnubase.ui.openDevicePanel{device = name}
+			end
 		end
 
 		function manager.select(document)
@@ -598,6 +608,9 @@
 				<div class="row">
 					<button id="install-device" onclick="MidiDevices.install(document)">Install Device</button>
 					<button id="remove-device" onclick="MidiDevices.remove(document)">Remove Device</button>
+				</div>
+				<div class="row">
+					<button id="open-device" onclick="MidiDevices.openDevice(document)">Open Device</button>
 				</div>
 				<div class="row">
 					<button id="export-setup" onclick="gnubase.ui.command{command = 'midiDevice.exportSetup'}">Export Setup</button>
