@@ -253,6 +253,73 @@ TEST_CASE("the mixer's channel meters and the meter display read the same frames
 		}));
 }
 
+TEST_CASE(
+	"the input and output channels' meters show their busses, and their clipping indicators light at 0 dB", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	app.call("audio.setDevice",
+		{{"blockSize", 64},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 1000.0}, {"Level", 0.6}}}}}});
+	const auto channel = app.call("track.add", {{"type", "audio"}}).at("channel").at("id").get<uint64_t>();
+	app.call("channel.set", {{"channel", channel}, {"monitor", true}});
+	uint64_t input = 0;
+	uint64_t output = 0;
+	const Json project = app.call("project.get");
+	for (const Json& bus : project.at("busses"))
+		if (bus.at("direction") == "input" && input == 0)
+			input = bus.at("id").get<uint64_t>();
+		else if (bus.at("mainMix") == true)
+			output = bus.at("id").get<uint64_t>();
+	REQUIRE(input != 0);
+	REQUIRE(output != 0);
+	app.appUi().docking().open("mixer");
+	const auto strip = [&app](uint64_t bus, const std::string& selector)
+	{
+		return app.ui()
+			.dom(std::nullopt, ".mixer-channel[channel=" + std::to_string(bus) + "] " + selector, 0)
+			.at("elements");
+	};
+	const auto bars = [&strip](uint64_t bus)
+	{
+		const Json found = strip(bus, ".mixer-meter meter");
+		return found.size() == 2 ? found[0].at("attributes").value("value", std::string()) : std::string();
+	};
+	// The busses' strips have a meter on the +3 dB digital scale and a clipping indicator (reference manual p. 468).
+	REQUIRE(app.waitUntil([&] { return strip(input, ".mixer-clip").size() == 1; }));
+	CHECK(strip(output, ".mixer-clip").size() == 1);
+	CHECK(strip(input, ".mixer-meter-scale").size() == 1);
+	CHECK(app.ui()
+			.dom(std::nullopt, ".mixer-channel[channel=" + std::to_string(channel) + "] .mixer-clip", 0)
+			.at("elements")
+			.empty()); // only input and output channels have one
+
+	// -4.4 dBFS goes in and out: the bars show it, the indicators stay dark.
+	app.call("audio.render", {{"frames", 4800}});
+	REQUIRE(app.waitUntil([&] { return bars(input) == "-4.4" && bars(output) == "-4.4"; }));
+	CHECK(strip(input, ".mixer-peak").at(0).value("text", std::string()) == "-4.4");
+	CHECK(strip(input, ".mixer-clip.clipped").empty());
+	CHECK(strip(output, ".mixer-clip.clipped").empty());
+
+	// The track 6 dB louder takes the main mix above 0 dBFS: its indicator lights and stays lit, the input's doesn't.
+	app.call("channel.set", {{"channel", channel}, {"volume", 6.0}});
+	app.call("audio.render", {{"frames", 4800}});
+	REQUIRE(app.waitUntil([&] { return strip(output, ".mixer-clip.clipped").size() == 1; }));
+	CHECK(strip(input, ".mixer-clip.clipped").empty());
+	app.call("channel.set", {{"channel", channel}, {"volume", 0.0}});
+	app.call("audio.render", {{"frames", 4800}});
+	app.call("meter.get"); // after the frames the mixer reads
+	for (int step = 0; step < 3; ++step)
+		app.shell().step(std::chrono::milliseconds(0));
+	CHECK(strip(output, ".mixer-clip.clipped").size() == 1);
+
+	// A click on it resets the meters' maxima, as one on the peak level does.
+	app.ui().click(std::nullopt,
+		{".mixer-channel[channel=" + std::to_string(output) + "] .mixer-clip", 0, std::nullopt}, ui::MouseButton::Left,
+		1, {});
+	REQUIRE(app.waitUntil([&] { return strip(output, ".mixer-clip.clipped").empty(); }));
+}
+
 TEST_CASE("a channel meter's bars are on the +3 dB digital scale, with its marks beside them", "[ui]")
 {
 	test::UiApp app({1200, 700});

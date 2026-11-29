@@ -948,6 +948,14 @@
 	{
 		color: #000000;
 	}
+	.mixer-clip
+	{
+		background-color: #b9c1cc;
+	}
+	.mixer-clip.clipped
+	{
+		background-color: #c92d42;
+	}
 	.mixer-meter-scale span, .meter-display .meter-scale span
 	{
 		font-size: 8dp;
