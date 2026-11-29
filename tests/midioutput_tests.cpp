@@ -457,7 +457,8 @@ TEST_CASE("a MIDI device's panel sends its controls to the device's output port"
 				   {{"device", "Other"}, {"panel", "Filter"}, {"control", "Cutoff"}, {"value", 1}}),
 		ContainsSubstring("no MIDI device Other"));
 
-	// Panels and controls need names of their own and a default within their range; an empty list removes them.
+	// Panels and controls need names of their own and a default within their range, a switch its min or its max;
+	// an empty list removes them.
 	const auto refused = [&](const Json& changed)
 	{ return reject(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", changed}}); };
 	CHECK_THAT(refused({panels[0], panels[0]}), ContainsSubstring("two panels Filter"));
@@ -467,6 +468,9 @@ TEST_CASE("a MIDI device's panel sends its controls to the device's output port"
 	Json outside = panels;
 	outside[0]["controls"][1]["default"] = 5;
 	CHECK_THAT(refused(outside), ContainsSubstring("min <= default <= max"));
+	Json between = panels;
+	between[0]["controls"][2]["default"] = 64;
+	CHECK_THAT(refused(between), ContainsSubstring("needs its min or its max"));
 	CHECK(!run(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", Json::array()}})
 			.at("device")
 			.contains("panels"));

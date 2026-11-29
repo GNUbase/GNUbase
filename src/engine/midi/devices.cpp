@@ -116,7 +116,8 @@ namespace gnubase::engine::midi
 		}
 
 		// What the schema can't say: panels and the controls of a panel have names of their own, by which
-		// midiDevice.sendControl finds them, and a control's default lies within its range.
+		// midiDevice.sendControl finds them, a control's default lies within its range, and a switch's default is its
+		// min or its max, the only values it sends.
 		void checkPanels(const Json& panels, const std::string& device)
 		{
 			std::set<std::string> names;
@@ -147,6 +148,14 @@ namespace gnubase::engine::midi
 								.append(" of ")
 								.append(device)
 								.append(" needs min <= default <= max"));
+					if (control.value("kind", "knob") == "switch" && start != min && start != max)
+						throw CommandError(std::string("the switch ")
+								.append(controlName)
+								.append(" of ")
+								.append(name)
+								.append(" of ")
+								.append(device)
+								.append(" needs its min or its max as its default"));
 				}
 			}
 		}
@@ -384,7 +393,8 @@ namespace gnubase::engine::midi
 				"panels, the device panels (pp. 1115-1117), replaces them, kept when left out: each a unique name, "
 				"the MIDI channel it sends on (1 to 16, 1 if left out) and its controls, each a unique name, a kind "
 				"(knob, the default, fader or switch), the MIDI controller it sends (0 to 127), a range from min (0) "
-				"to max (127) and a default (min) within it; midiDevice.sendControl sends a control's value. "
+				"to max (127) and a default (min) within it, a switch's its min or its max; midiDevice.sendControl "
+				"sends a control's value. "
 				"Edits only this device in the user setting midi.devices, "
 				"announces settings.changed, and returns the device. Tracks keep their selected program and bank.",
 				editSchema, {{"type", "object"}, {"properties", {{"device", device}}}, {"required", {"device"}}},

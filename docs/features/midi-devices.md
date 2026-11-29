@@ -77,22 +77,23 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   why the export failed; Import Setup asks for a file and opens Import MIDI Devices
   (`resources/ui/import-midi-devices.rml`), which lists its devices with a check box each, checked unless a device of
   that name is installed, and installs the checked ones with OK, or shows why it couldn't. They are the UI commands
-  `midiDevice.exportSetup` and `midiDevice.importSetup`.- **Device panels** (pp. 1115–1117, and the separate document MIDI Devices it cites, pp. 10–17). A device's
-  `panels` (`midiDevice.set`, kept when left out, an empty list removes them) are panels of control objects assigned
-  to MIDI controllers: each panel a name and the MIDI channel it sends on (`channel`, 1 to 16, 1 if left out), each
-  control a name, a `kind` (`knob`, the default, `fader` or `switch`), the `controller` it sends (0 to 127), a range
-  from `min` (0) to `max` (127) and the `default` it starts at (`min`). Panels of a device and the controls of a
-  panel have names of their own, and a default lies within its range; `midiDevice.set` refuses other panels.
-  `midiDevice.sendControl` sends a control's value, within its range (a switch only its `min` or `max`), as a
-  controller message on the panel's channel to the device's `output`, now, from the command thread, as `midi.reset`
-  does ([midi-output.md](midi-output.md)); without an output it sends nothing and says so (`sent`). Export Setup and
-  Import Setup take the panels along as `<Panel name channel>`s with their `<Control name kind controller min max
-  default>`s. The manager's Open Device (p. 1115) opens the selected device's panels
+  `midiDevice.exportSetup` and `midiDevice.importSetup`.
+- **Device panels** (pp. 1115–1117, and the separate document MIDI Devices it cites, pp. 10–17). A device's `panels`
+  (`midiDevice.set`, kept when left out, an empty list removes them) are panels of control objects assigned to MIDI
+  controllers: each panel a name and the MIDI channel it sends on (`channel`, 1 to 16, 1 if left out), each control a
+  name, a `kind` (`knob`, the default, `fader` or `switch`), the `controller` it sends (0 to 127), a range from `min`
+  (0) to `max` (127) and the `default` it starts at (`min`). Panels of a device and the controls of a panel have names
+  of their own, a default lies within its range, and a switch's default is its `min` or its `max`; `midiDevice.set`
+  and Import Setup refuse other panels. `midiDevice.sendControl` sends a control's value, within its range (a switch
+  only its `min` or `max`), as a controller message on the panel's channel to the device's `output`, now, from the
+  command thread, as `midi.reset` does ([midi-output.md](midi-output.md)); without an output it sends nothing and says
+  so (`sent`). Export Setup and Import Setup take the panels along as `<Panel name channel>`s with their `<Control name
+  kind controller min max default>`s. The manager's Open Device (p. 1115) opens the selected device's panels
   (`resources/ui/midi-device-panel.rml`, the Lua function `gnubase.ui.openDevicePanel`) over it: one panel at a time,
-  chosen from its panels by name, each control as a knob, a fader or a check box for a switch, at its default, as
-  the reference opens a device, with its value below it. Every change of a control sends it; the panel says so when
-  the device has no output, and follows `settings.changed`. GNUbase's panels are a format of its own, as the
-  reference's panel files have no published schema.
+  chosen from its panels by name, each control as a knob, a fader or a check box for a switch, at its default, as the
+  reference opens a device, with its value below it. Every change of a control sends it; the panel says so when the
+  device has no output, and follows `settings.changed`. GNUbase's panels are a format of its own, as the reference's
+  panel files have no published schema.
 
 ## Not yet
 
@@ -118,26 +119,26 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   program change alone without a bank, nothing without a program, and a device's patch; stopping after a part's program
   and controllers without resending the track's values, Return to Start resending them, rerouting while stopped and
   playing, loading ignoring program and bank on non-MIDI channels, the device bank limit checked, and `midiDevice.set`
-  replacing banks, empty lists and a bank's empty and nested folders without changing other devices or accepting
-  missing devices or malformed banks;
-  `midiDevice.export` writing a setup, with its banks' folders and its panels, that `midiDevice.readSetup` lists without installing and `midiDevice.import`
-  installs, chosen devices or all, refusing taken names, names the file doesn't have, files that are missing or aren't
-  setups, broken patches and controls and a device twice. On a MIDI track's channel ([mixer.md](mixer.md)): the patch, MIDI volume
-  and pan going out on it and again on another; its parts', automation's (a controller, pitch bend and channel pressure)
-  and input's events (notes, controllers, pitch bend, pressure and program changes) on it, a held key's note-off on the
-  channel its note-on went to, and Any keeping theirs; a drum sound's own channel; sound slots' output events in
-  playback and from remote triggers (key switches with and without latch, program changes), a selected slot going out
-  again on a new channel and back to Any, and one with a channel of its own staying there; a send before the MIDI
-  modifiers getting the input there, through the drum map (a drum sound on Any and one with a channel of its own), Live
-  Input and the slot that the remote triggers selected, without the trigger, also once it starts to play again after the
-  trigger, with the map's slots changed before, and while a trigger without latch is held, whose release brings the
-  default slot back there too; and automation lanes of one controller playing there side by side: of two, only the one
-  whose latest point lies latest sending where playback starts or locates; two lanes of the MIDI volume, the first
-  sending the channel's before its first point and in its gaps, the second nothing; every point sent, also one that
-  repeats its lane's value, and the value a lane's last point left standing in its gap sent again at a locate, also past
-  two lanes that end at one position, where the second one's terminator wins; a point that a gap follows, a terminator
-  that repeats its lane's value and the lanes' last points with virgin territory, each sent when played through and
-  again at a locate past it; and at a cycle jump the value of the lane whose point lies latest.
+  replacing banks, empty lists and a bank's empty and nested folders without changing other devices or accepting missing
+  devices or malformed banks; `midiDevice.export` writing a setup, with its banks' folders and its panels, that
+  `midiDevice.readSetup` lists without installing and `midiDevice.import` installs, chosen devices or all, refusing
+  taken names, names the file doesn't have, files that are missing or aren't setups, broken patches and controls and a
+  device twice. On a MIDI track's channel ([mixer.md](mixer.md)): the patch, MIDI volume and pan going out on it and
+  again on another; its parts', automation's (a controller, pitch bend and channel pressure) and input's events (notes,
+  controllers, pitch bend, pressure and program changes) on it, a held key's note-off on the channel its note-on went
+  to, and Any keeping theirs; a drum sound's own channel; sound slots' output events in playback and from remote
+  triggers (key switches with and without latch, program changes), a selected slot going out again on a new channel and
+  back to Any, and one with a channel of its own staying there; a send before the MIDI modifiers getting the input
+  there, through the drum map (a drum sound on Any and one with a channel of its own), Live Input and the slot that the
+  remote triggers selected, without the trigger, also once it starts to play again after the trigger, with the map's
+  slots changed before, and while a trigger without latch is held, whose release brings the default slot back there too;
+  and automation lanes of one controller playing there side by side: of two, only the one whose latest point lies latest
+  sending where playback starts or locates; two lanes of the MIDI volume, the first sending the channel's before its
+  first point and in its gaps, the second nothing; every point sent, also one that repeats its lane's value, and the
+  value a lane's last point left standing in its gap sent again at a locate, also past two lanes that end at one
+  position, where the second one's terminator wins; a point that a gap follows, a terminator that repeats its lane's
+  value and the lanes' last points with virgin territory, each sent when played through and again at a locate past it;
+  and at a cycle jump the value of the lane whose point lies latest.
 - `tests/mididevices_ui_tests.cpp` drives the app with `ui::Automation`: the inspector choosing a program and typing a
   bank, then with an installed device its patches by name, the bank row gone, the track's own patch listed, a patch
   chosen and a removed device shown as not installed; the track list's Programs on MIDI tracks only, choosing a
@@ -153,8 +154,10 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   file chosen and Import Setup offering the file's devices, the installed ones unchecked, installing the checked ones
   and showing why a taken name installs none; Open Device showing a device's panel with a knob, a fader and a
   switch at their defaults, the knob's Up key and the switch sending their controllers on the panel's channel to the
-  device's output (a dummy loopback), another panel chosen, and none once the device's panels are gone.
+  device's output (a dummy loopback), the panel saying so and sending nothing once the device has no output, another
+  panel chosen, and none once the device's panels are gone.
 - `tests/midioutput_tests.cpp`: `midiDevice.sendControl` sending a panel's controls to the device's output on the
   panel's channel, nothing without an output, refusing values outside the range, a switch's values between its two,
   and panels and controls the device doesn't have; `midiDevice.set` keeping panels when left out, removing them with
-  an empty list, and refusing two panels or controls of one name and a default outside the range.
+  an empty list, and refusing two panels or controls of one name, a default outside the range and a switch's default
+  between its min and its max.

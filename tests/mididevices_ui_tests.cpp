@@ -742,6 +742,14 @@ TEST_CASE("Open Device shows a MIDI device's panels, whose controls send to the 
 	CHECK(received() == std::vector<std::vector<int>>{{0xB1, 74, 65}, {0xB1, 64, 127}});
 	CHECK(elements(app, ".device-value[control=\"1\"]")[0].at("text") == "65");
 
+	// Without an output the panel, shown again at its defaults, says so and sends nothing.
+	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"output", ""}});
+	REQUIRE(app.waitUntil([&] { return elements(app, ".device-value[control=\"1\"]")[0].at("text") == "64"; }));
+	click(app, "input[control=\"3\"]");
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, "#device-panel-message")[0].at("text") == "The device has no output"; }));
+	CHECK(received().size() == 2);
+
 	// The other panel, and none once the device has no panels.
 	choose(app, "#device-panels", 1);
 	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-control").size() == 1; }));
