@@ -438,6 +438,8 @@ namespace gnubase::ui
 			// Points outside the event show no square, and no handle beside them (curvePointAt).
 			if (left < shown.start || right > shown.end || x <= dp(left) || x >= dp(right))
 				continue;
+			if (curve[i].volume == curve[i + 1].volume)
+				return std::nullopt; // a level line has nothing to bend
 			if (!y)
 				return i;
 			const double middle = static_cast<double>(curve[i].position + curve[i + 1].position) / 2.0;
@@ -473,34 +475,62 @@ namespace gnubase::ui
 		if (fades == m_fades.end() || shown == m_events.end())
 			return false;
 		const AudioFades& audio = fades->second;
-		const std::vector<size_t> points = selectedCurvePoints(m_curveEvent, audio.curve);
+		// A nudge before the project read after the last one goes on from the curve that one sent (key repeat).
+		std::vector<engine::VolumePoint> curve = sentCurve(m_curveEvent, audio.curve);
+		const std::vector<size_t> points = selectedCurvePoints(m_curveEvent, curve);
 		if (points.empty())
 			return false;
 		if (!(audio.timeRate > 0.0))
 			return true;
 		// A grid step at the first selected point, as events nudge by one at the selection's start (p. 107), in the
-		// event's clip frames, inside the event.
+		// event's clip frames.
 		const engine::SnapGrid grid = snapGrid();
 		const int64_t from = samples(
-			shown->start + (static_cast<double>(audio.curve[points.front()].position - audio.offset) / audio.timeRate));
+			shown->start + (static_cast<double>(curve[points.front()].position - audio.offset) / audio.timeRate));
 		const time::Position step = engine::gridStep(m_snap.grid(), grid, from);
 		const int64_t to = step.base == time::TimeBase::Linear
 			? from + (direction * step.value)
 			: grid.tempo.toSamples(
 				  grid.tempo.toTicks(from, grid.sampleRate) + (direction * step.value), grid.sampleRate);
-		const int64_t frames = std::llround(static_cast<double>(to - from) / grid.sampleRate * audio.timeRate);
-		std::vector<engine::VolumePoint> curve = audio.curve;
+		// The selected points stop together, with the first and last inside the event, as events do (clampMove).
+		const int64_t frames =
+			std::clamp<int64_t>(std::llround(static_cast<double>(to - from) / grid.sampleRate * audio.timeRate),
+				std::min<int64_t>(0, audio.offset - curve[points.front()].position),
+				std::max<int64_t>(0, audio.offset + audio.length - curve[points.back()].position));
+		if (frames == 0)
+			return true;
 		m_curvePoints.clear();
 		for (const size_t i : points)
 		{
-			curve[i].position = std::clamp(curve[i].position + frames, audio.offset, audio.offset + audio.length);
+			curve[i].position += frames;
 			m_curvePoints.push_back(curve[i]); // they stay selected for the next nudge
 		}
 		std::stable_sort(curve.begin(), curve.end(),
 			[](const engine::VolumePoint& a, const engine::VolumePoint& b) { return a.position < b.position; });
-		if (curve != audio.curve)
-			edit("audioEvent.setVolumeCurve", {{"event", m_curveEvent}, {"points", engine::toJson(curve)}});
+		sendCurve(m_curveEvent, curve);
 		return true;
+	}
+
+	std::vector<engine::VolumePoint> EventDisplay::sentCurve(
+		uint64_t event, const std::vector<engine::VolumePoint>& read) const
+	{
+		const std::string key = std::to_string(event);
+		const Json* record = m_binding.shown(m_curveSteps, m_read);
+		return record != nullptr && record->contains(key) ? engine::volumeCurveFromJson(record->at(key)) : read;
+	}
+
+	void EventDisplay::sendCurve(uint64_t event, const std::vector<engine::VolumePoint>& curve)
+	{
+		const Json points = engine::toJson(curve);
+		m_binding.sendStep(0, m_curveSteps, "Change volume curve",
+			Json::array(
+				{{{"command", "audioEvent.setVolumeCurve"}, {"parameters", {{"event", event}, {"points", points}}}}}),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && !result.ok())
+					showRefusal(result.error);
+			},
+			{{std::to_string(event), points}});
 	}
 
 	bool EventDisplay::eraseCurvePoint(const Shown& shown, double x, double y)
@@ -561,19 +591,21 @@ namespace gnubase::ui
 		m_actions["edit.delete"] = [this, deleteEvents]
 		{
 			const auto fades = m_fades.find(m_curveEvent);
-			const std::vector<size_t> points =
-				fades != m_fades.end() ? selectedCurvePoints(m_curveEvent, fades->second.curve) : std::vector<size_t>();
+			const std::vector<engine::VolumePoint> sent = fades != m_fades.end()
+				? sentCurve(m_curveEvent, fades->second.curve)
+				: std::vector<engine::VolumePoint>();
+			const std::vector<size_t> points = selectedCurvePoints(m_curveEvent, sent);
 			if (points.empty())
 			{
 				deleteEvents();
 				return;
 			}
 			std::vector<engine::VolumePoint> curve;
-			for (size_t i = 0; i < fades->second.curve.size(); ++i)
+			for (size_t i = 0; i < sent.size(); ++i)
 				if (!std::binary_search(points.begin(), points.end(), i))
-					curve.push_back(fades->second.curve[i]);
+					curve.push_back(sent[i]);
 			m_curvePoints.clear();
-			edit("audioEvent.setVolumeCurve", {{"event", m_curveEvent}, {"points", engine::toJson(curve)}});
+			sendCurve(m_curveEvent, curve);
 		};
 		// Nudge Left and Right move the selected curve points rather than events (p. 400).
 		for (const auto& [action, direction] : {std::pair{"edit.nudgeLeft", -1}, std::pair{"edit.nudgeRight", 1}})

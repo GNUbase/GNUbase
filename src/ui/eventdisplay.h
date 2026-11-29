@@ -829,6 +829,10 @@ namespace gnubase::ui
 		void showBendHandle(); // the one under the mouse, with the draw tool
 		// Nudge Left and Right on the selected curve points (p. 400): whether there are any.
 		bool nudgeCurvePoints(int direction);
+		// An event's curve as Nudge and Delete of its points sent it last, until the project has it, else the
+		// project's.
+		std::vector<engine::VolumePoint> sentCurve(uint64_t event, const std::vector<engine::VolumePoint>& read) const;
+		void sendCurve(uint64_t event, const std::vector<engine::VolumePoint>& curve);
 		void showVolume(FadeLines::Lane& lane, const Shown& shown) const; // its line and volume control
 		std::optional<VolumeLine> volumeLine(const Shown& shown) const;   // as the volume lines draw it, or none
 		// The selected points' indices in an event's curve.
@@ -964,6 +968,7 @@ namespace gnubase::ui
 		engine::Engine& m_engine;
 		EngineBinding& m_binding;
 		const std::string m_wheelSteps; // what the wheel's steps over events change, for EngineBinding::sendStep
+		const std::string m_curveSteps; // what Nudge and Delete of selected curve points change, as m_wheelSteps
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for the binding's answers after it went
 		Rml::ObserverPtr<Rml::Element> m_root;
 		Rml::Element* m_document = nullptr;
