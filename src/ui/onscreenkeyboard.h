@@ -21,10 +21,10 @@ namespace gnubase::ui
 	// keyboard play, by the keys' places whatever the layout (on a US keyboard Z S X D C V G B H N J M for the lower
 	// octave, Q 2 W 3 E R 5 T 6 Y 7 U I 9 O 0 P from the next C up; comma plays that C too), each key labelled with
 	// what the layout has at its computer key's place, with the octave (#octave, 0 to 6: the lowest key is C0 to C6,
-	// C3 being middle C) and the velocity (#velocity, 1 to 127) of the notes. It fills #keys with .key-row elements,
-	// one for the piano keyboard or, in the computer keyboard display mode (#keyboard-type checked, the class
-	// .computer-keyboard on the document), .upper and .lower for the two rows of computer keys; each has .white-keys
-	// and .black-keys with the keys, .white-key and .black-key with the attribute note (0 to 28) and the state class
+	// C3 being middle C) and the velocity (#velocity, 1 to 127) of the notes. It fills #keys with a .key-row of the
+	// keys, or in the computer keyboard display mode (#keyboard-type checked, the class .computer-keyboard on the
+	// document) of the upper row's keys only (12 to 28), which only the upper row of computer keys plays; the row has
+	// .white-keys and .black-keys with the keys, .white-key and .black-key with the attribute note and the state class
 	// .pressed while they sound. A key dragged left or right bends the pitch and up or down changes the modulation,
 	// which #pitch-bend and #modulation show (reference manual p. 333). It plays through the engine command
 	// midi.keyboard, one of all MIDI inputs: tracks that monitor or are record-enabled play and record it. Use it on
@@ -54,11 +54,12 @@ namespace gnubase::ui
 		OnScreenKeyboard& operator=(OnScreenKeyboard&&) = delete;
 
 		// A key that no element used, while the window is open, with what the key commands would run for it
-		// (KeyCommands::bound): a key of the two rows plays its note, and the window takes every other key but those of
-		// the few commands that keep their keys (reference manual p. 332): Save, Start/Stop Record, Start/Stop
-		// Playback, Jump to Left Locator, Delete, Cycle on/off, Show/Hide Transport Panel and Show/Hide On-Screen
-		// Keyboard, by default Mod+S, Num*, Space, Num1, Delete and Backspace, Num/, F2 and Alt+K. A command the user
-		// gave another key keeps that key, and its old one plays or does nothing. Returns whether it took the key.
+		// (KeyCommands::bound): a key of the two rows (of the upper one in the computer keyboard mode) plays its note,
+		// and the window takes every other key but those of the few commands that keep their keys (reference manual
+		// p. 332): Save, Start/Stop Record, Start/Stop Playback, Jump to Left Locator, Delete, Cycle on/off, Show/Hide
+		// Transport Panel and Show/Hide On-Screen Keyboard, by default Mod+S, Num*, Space, Num1, Delete and Backspace,
+		// Num/, F2 and Alt+K. A command the user gave another key keeps that key, and its old one plays or does
+		// nothing. Returns whether it took the key.
 		bool press(const KeyPress& keys, const std::optional<KeyBinding>& bound);
 		// The key went up: ends its note. focusLost ends every note, as when the window lost the keyboard focus.
 		void release(const KeyPress& keys);

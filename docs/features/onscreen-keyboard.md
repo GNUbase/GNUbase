@@ -19,14 +19,19 @@ when no MIDI keyboard is at hand.
   changes while the window is open, the keys show the new one's (`Shell::onKeymapChanged`, from SDL's keymap change).
   A key lights (`.pressed`) while it sounds.
 - **Display modes.** Change On-Screen Keyboard Type (`#keyboard-type`, p. 333) switches between the piano keyboard
-  and the computer keyboard (#691), which shows the same keys as the two rows of computer keys that play them: the
-  upper row's keys above the lower row's, each with its black keys' row above it, the lower one set off to the right
-  as on a computer keyboard (`.computer-keyboard` on the document). Both play the same, with the mouse and the
-  computer keys, several notes at once.
+  and the computer keyboard (#691), which shows as its picture does only the upper row's 17 keys, from the upper C to
+  the E, as the two rows of computer keys that play them: the number row's black keys over the letter row's white
+  ones, all as large (`.computer-keyboard` on the document). In it only the upper row plays, Q to P on a US layout,
+  and the lower row and comma play nothing; the piano keyboard has the wider range (p. 333). Both play several notes
+  at once, with the mouse and the computer keys: the page says the piano keyboard enters notes in more than one voice,
+  but p. 332 enters polyphonic parts by pressing several keys at once, in either mode, so the computer keyboard
+  doesn't cut a held note short. Its button is in the window's toolbar and so for the mouse: after a click on it,
+  Space still starts and stops playback ([widgets.md](widgets.md)).
 - **Pitch bend and modulation.** Dragging the key the mouse holds left or right bends the pitch, up or down changes the
   modulation (p. 333), from where the key was pressed: 128 dp to the whole range either way, pitch bend messages
   (`0xE0`, 8192 in the middle) and controller 1 (`0xB0 1`) through `midi.keyboard`. The pitch bend springs back to the
-  middle when the button goes up, as a pitch wheel does; the modulation stays, as a modulation wheel's does, and the
+  middle when the mouse's note ends, as a pitch wheel does: when the button goes up, and also when the window closes
+  or loses the focus during a drag; the modulation stays, as a modulation wheel's does, and the
   next drag changes it from there. The indicators left of the keys show them (`#pitch-bend` from the middle up or
   down, `#modulation` from the bottom up).
 - **Computer keys.** The keys play by their places, whatever the keyboard layout, so that the two rows form a piano
@@ -77,7 +82,8 @@ German layout's Y at a US keyboard's Z plays the lowest key and not the upper ro
 layout's key codes don't name plays the upper C sharp, an M from the window system at a US keyboard's semicolon plays
 nothing while an M without a place plays B, and the lowest key's label is what the window system says the layout has
 at Z's place, also again after a keymap change. Changed octave and velocity are saved when the mouse button goes up,
-not before, and kept across a restart. Change On-Screen Keyboard Type shows the two rows of computer keys, the upper
-above the lower, which Z still plays, and the window opens so again after a restart; a key dragged left all the way
-sends the lowest pitch bend, up and down the modulation, both shown by their indicators, and the button going up the
-middle pitch bend but no modulation, which the next drag changes from where it was (#691).
+not before, and kept across a restart. Change On-Screen Keyboard Type shows the upper row's 17 keys, which Q plays
+and Z doesn't, and the window opens so again after a restart; Space after a click on the button starts playback and
+leaves the mode as it was. A key dragged left all the way sends the lowest pitch bend, up and down the modulation,
+both shown by their indicators, and the button going up the middle pitch bend but no modulation, which the next drag
+changes from where it was; Alt+K during a drag closes the window and sends the middle pitch bend (#691).

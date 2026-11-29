@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The on-screen keyboard (docs/features/onscreen-keyboard.md, reference manual pp. 332-334), in a window of its own.
-     ui::OnScreenKeyboard fills #keys with a .key-row of keys for the piano keyboard, or two for the computer keyboard
-     display mode, each with its white keys and a black key in each .black-slot between two of them, and follows the
-     octave and velocity sliders, the display mode's button and the pitch bend and modulation indicators. -->
+     ui::OnScreenKeyboard fills #keys with a .key-row of keys, all 29 for the piano keyboard or the upper row's 17 for
+     the computer keyboard display mode, its white keys and a black key in each .black-slot between two of them, and
+     follows the octave and velocity sliders, the display mode's button and the pitch bend and modulation indicators.
+     Its toolbar's button is for the mouse, so Space still starts and stops playback after a click on it. -->
 <rml>
 <head>
 	<title>On-Screen Keyboard</title>
@@ -76,8 +77,6 @@
 			bottom: 8dp;
 		}
 
-		/* The piano keyboard's one row; the computer keyboard's two, the lower one as wide as its seven white keys and
-		   set off to the right as on a computer keyboard. */
 		.key-row
 		{
 			position: absolute;
@@ -85,18 +84,6 @@
 			top: 0;
 			right: 0;
 			bottom: 0;
-		}
-
-		.computer-keyboard .key-row.upper
-		{
-			bottom: 50%;
-		}
-
-		.computer-keyboard .key-row.lower
-		{
-			top: 50%;
-			left: 7.5%;
-			right: 22.5%;
 		}
 
 		.white-keys

@@ -443,18 +443,49 @@ TEST_CASE("the on-screen keyboard switches to the computer keyboard display mode
 	CHECK(rows() == 1);
 	CHECK(!checked());
 	CHECK(box("[note=\"12\"]").at("x").get<int>() > box("[note=\"0\"]").at("x").get<int>());
-	// Change On-Screen Keyboard Type switches to the computer keyboard mode (reference manual p. 333): the two rows of
-	// computer keys, the upper one above the lower one, which play as before.
+	CHECK(app.ui().dom(window, "[note]", 0).at("elements").size() == 29);
+	// Change On-Screen Keyboard Type switches to the computer keyboard mode (reference manual p. 333): the upper row's
+	// 17 keys only, the number row's black keys over the letter row's white ones, which only that row plays.
 	app.ui().click(window, {"#keyboard-type", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	app.shell().step(std::chrono::milliseconds(0));
-	CHECK(rows() == 2);
+	CHECK(rows() == 1);
 	CHECK(checked());
-	CHECK(app.ui().dom(window, "[note]", 0).at("elements").size() == 29);
-	CHECK(box("[note=\"12\"]").at("y").get<int>() < box("[note=\"0\"]").at("y").get<int>());
+	CHECK(app.ui().dom(window, "[note]", 0).at("elements").size() == 17);
+	CHECK(app.ui().dom(window, "[note=\"11\"]", 0).at("elements").empty());
+	CHECK(box("[note=\"13\"]").at("y").get<int>() < box("[note=\"12\"]").at("y").get<int>());
+	// The note-ons the keyboard sent, by note.
+	const auto noteOns = [&app]
+	{
+		std::vector<int> notes;
+		const Json log = app.call("engine.commandLog");
+		for (const Json& entry : log.at("commands"))
+			if (entry.at("command") == "midi.keyboard")
+			{
+				const Json& bytes = entry.at("parameters").at("messages").at(0).at("bytes");
+				if (bytes.at(0) == 0x90)
+					notes.push_back(bytes.at(1).get<int>());
+			}
+		return notes;
+	};
+	// Z and comma of the lower row play nothing in it, Q the upper C.
 	app.ui().key(std::nullopt, "Z", ui::KeyAction::Down);
-	CHECK(keyElement(app, 0).IsClassSet("pressed"));
+	app.ui().key(std::nullopt, ",", ui::KeyAction::Down);
+	CHECK(app.ui().dom(window, ".pressed", 0).at("elements").empty());
+	app.ui().key(std::nullopt, ",", ui::KeyAction::Up);
 	app.ui().key(std::nullopt, "Z", ui::KeyAction::Up);
-	CHECK(!keyElement(app, 0).IsClassSet("pressed"));
+	app.ui().key(std::nullopt, "Q", ui::KeyAction::Down);
+	CHECK(keyElement(app, 12).IsClassSet("pressed"));
+	app.ui().key(std::nullopt, "Q", ui::KeyAction::Up);
+	CHECK(!keyElement(app, 12).IsClassSet("pressed"));
+	REQUIRE(app.waitUntil([&noteOns] { return !noteOns().empty(); }));
+	CHECK(noteOns() == std::vector<int>{72});
+	// The button is for the mouse: after the click, Space starts playback (p. 332) and leaves the mode as it was.
+	app.ui().key(std::nullopt, "Space");
+	REQUIRE(app.waitUntil([&app] { return app.call("transport.get").at("playing").get<bool>(); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(checked());
+	CHECK(app.ui().dom(window, "[note]", 0).at("elements").size() == 17);
+	app.call("transport.stop");
 	// It is part of the user setting, which lasts across restarts.
 	REQUIRE(app.waitUntil(
 		[&app]
@@ -467,7 +498,7 @@ TEST_CASE("the on-screen keyboard switches to the computer keyboard display mode
 	app.ui().key(std::nullopt, "Alt+K");
 	REQUIRE(app.waitUntil([&app] { return app.appUi().keyboard() != nullptr; }));
 	const ui::WindowId reopened = app.appUi().keyboardWindow();
-	CHECK(app.ui().dom(reopened, ".key-row", 0).at("elements").size() == 2);
+	CHECK(app.ui().dom(reopened, "[note]", 0).at("elements").size() == 17);
 
 	// The pitch bend and modulation messages the keyboard sent, as [status, data 1, data 2].
 	const auto sent = [&app]
@@ -548,4 +579,11 @@ TEST_CASE("the on-screen keyboard switches to the computer keyboard display mode
 	CHECK(more[0] == 0xB0);
 	CHECK(more[2] > down[2]);
 	app.ui().release(reopened, to(0.0F, -1.0F), ui::MouseButton::Left);
+	// The window closing during a drag, with Alt+K, which it keeps, ends the note and springs the pitch bend back.
+	app.ui().press(reopened, {"", 0, at}, ui::MouseButton::Left);
+	app.ui().move(reopened, to(-200.0F, 0.0F));
+	CHECK(waitSent(6).back() == std::vector<int>{0xE0, 0, 0});
+	app.ui().key(std::nullopt, "Alt+K");
+	REQUIRE(app.waitUntil([&app] { return app.appUi().keyboard() == nullptr; }));
+	CHECK(waitSent(7).back() == std::vector<int>{0xE0, 0, 64});
 }

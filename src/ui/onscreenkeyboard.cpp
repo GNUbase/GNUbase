@@ -63,16 +63,18 @@ namespace gnubase::ui
 			return keys.position != KI_UNKNOWN ? keys.position : keys.key;
 		}
 
-		// The key that a computer key plays, or -1.
-		int keyFor(const KeyPress& keys)
+		// The key that a computer key plays, or -1. In the computer keyboard display mode only the upper row plays.
+		int keyFor(const KeyPress& keys, bool computer)
 		{
 			if ((keys.modifiers & (KM_CTRL | KM_ALT | KM_META)) != 0)
 				return -1;
 			const KeyIdentifier place = placeOf(keys);
 			if (place == KI_OEM_COMMA)
-				return g_c;
+				return computer ? -1 : g_c;
 			const auto index = std::find(g_computerKeys.begin(), g_computerKeys.end(), place) - g_computerKeys.begin();
-			return index == static_cast<std::ptrdiff_t>(g_computerKeys.size()) ? -1 : static_cast<int>(index);
+			if (index == static_cast<std::ptrdiff_t>(g_computerKeys.size()) || (computer && index < g_c))
+				return -1;
+			return static_cast<int>(index);
 		}
 	}
 
@@ -112,11 +114,11 @@ namespace gnubase::ui
 		};
 		if (!m_document)
 			return;
-		// The computer keyboard mode shows the two rows of computer keys, the upper one above (p. 333).
+		// The computer keyboard mode shows the upper row's keys only, as the two rows of computer keys that play them:
+		// the number row's black keys over the letter row's white ones (p. 333).
 		m_document->SetClass("computer-keyboard", m_settings.computer);
 		if (Rml::Element* keys = m_document->GetElementById("keys"); keys != nullptr)
-			keys->SetInnerRML(m_settings.computer ? row("key-row upper", g_c, g_keys) + row("key-row lower", 0, g_c)
-												  : row("key-row", 0, g_keys));
+			keys->SetInnerRML(row("key-row", m_settings.computer ? g_c : 0, g_keys));
 		std::fill(m_keyElements.begin(), m_keyElements.end(), nullptr);
 		Rml::ElementList elements;
 		m_document->QuerySelectorAll(elements, "[note]");
@@ -162,7 +164,7 @@ namespace gnubase::ui
 
 	bool OnScreenKeyboard::press(const KeyPress& keys, const std::optional<KeyBinding>& bound)
 	{
-		if (const int key = keyFor(keys); key >= 0)
+		if (const int key = keyFor(keys, m_settings.computer); key >= 0)
 		{
 			if (!keys.repeat) // the key is held: its note plays on
 				noteOn(placeOf(keys), key);
@@ -219,11 +221,7 @@ namespace gnubase::ui
 		}
 		case Rml::EventId::Mouseup:
 			if (event.GetParameter("button", 0) == 0)
-			{
-				// The pitch bend springs back to the middle as the note ends; the modulation stays, as a wheel's.
 				noteOff(g_mouse);
-				wheels(g_bendMiddle, m_modulation);
-			}
 			save(); // a slider's drag ended
 			return;
 
@@ -233,10 +231,7 @@ namespace gnubase::ui
 		case Rml::EventId::Mouseout:
 			// The mouse leaving the window ends its note: the button going up out there sends no mouseup.
 			if (target == m_document.get())
-			{
 				noteOff(g_mouse);
-				wheels(g_bendMiddle, m_modulation);
-			}
 			return;
 		case Rml::EventId::Change:
 		{
@@ -323,6 +318,10 @@ namespace gnubase::ui
 		m_held.erase(found);
 		if (std::none_of(m_held.begin(), m_held.end(), [played](const Held& held) { return held.note == played; }))
 			send(0x80, played, 64);
+		// The pitch bend springs back to the middle as the mouse's note ends, however it ends, also when the window
+		// closes or loses the focus; the modulation stays, as a modulation wheel's does.
+		if (source == g_mouse)
+			wheels(g_bendMiddle, m_modulation);
 		show();
 	}
 
