@@ -1235,8 +1235,8 @@ meter .meter-peak
 	height: 100%;
 }
 
-/* While a pad is dragged over another one (docs/features/pointers.md): with Alt it copies its chord there, and a
-   locked pad takes it not at all. */
+/* While a pad is dragged over another one (docs/features/pointers.md): with Alt it copies its chord there, a locked
+   pad takes it not at all, and a locked pad dragged without Alt can't be swapped away. */
 .chord-pads[pointer=copy]
 {
 	cursor: copy;

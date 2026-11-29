@@ -26,7 +26,7 @@ tool in [tools.md](tools.md).
 | Edit Hitpoints with Alt away from a hitpoint, and on a hitpoint's line with Shift | `tool-draw`, `crosshair` | p. 640 |
 | A warp marker with a modifier key in Free Warp | `tool-erase` | pp. 654, 656 |
 | A dock tab or a setup pane's section button while it is dragged, where its drop does nothing: anywhere but over another tab of its own tab group or another section button of its own pane | `not-allowed` | |
-| A chord pad dragged over another one: with Alt, which copies its chord there; over a locked pad, which takes neither a swap nor a copy | `copy`, an arrow with a plus; `not-allowed` | p. 1361 |
+| A chord pad dragged over another one: with Alt, which copies its chord there; over a locked pad, which takes neither a swap nor a copy, and a locked pad dragged without Alt, which can't be swapped away | `copy`, an arrow with a plus; `not-allowed` | pp. 1361-1362 |
 | Things a click opens something from, as a link does: the status line's Record Format, which opens Project Setup, and the list editor's Attributes cells of notes and articulations with the object selection tool, which open the articulations' menu | `pointer` | p. 1291 |
 | The value widgets (knob, fader, slider, value field), dialog title bars and dock tabs | the OS's arrow: a drag there does what the element plainly is for, turning the knob or moving the dialog or the tab, so they get no pointer of their own | |
 

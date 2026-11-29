@@ -1715,8 +1715,9 @@ namespace gnubase::ui
 		}
 	}
 
-	// While a pad is dragged over another one, the pointer says what letting go there does: with Alt the copy pointer,
-	// over a locked pad, which takes neither a swap nor a copy, the not-allowed one (docs/features/pointers.md).
+	// While a pad is dragged over another one, the pointer says what letting go there does: with Alt the copy pointer;
+	// the not-allowed one over a locked pad, which takes neither a swap nor a copy, and for a locked pad dragged
+	// without Alt, which can't be swapped away (docs/features/pointers.md).
 	void ChordPadsPanel::showDragPointer(bool alt)
 	{
 		Rml::Element* root = m_root.get();

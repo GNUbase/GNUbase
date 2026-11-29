@@ -407,8 +407,9 @@ TEST_CASE("a dragged dock tab or setup section shows the not-allowed pointer whe
 	CHECK(pointerOver(app, middle(app, "#transport-setup [setup-section=locators]")).empty());
 }
 
-// A chord pad dragged onto another one swaps their chords, with Alt copies its chord there (reference manual p. 1361),
-// under the copy pointer; a locked pad takes neither, and shows the not-allowed pointer (#1857).
+// A chord pad dragged onto another one swaps their chords, with Alt copies its chord there (reference manual
+// pp. 1361-1362), under the copy pointer; a locked pad takes neither, and shows the not-allowed pointer, as does a
+// locked pad dragged without Alt, which can't be swapped away but can be copied from (#1857).
 TEST_CASE("a chord pad dragged with Alt shows the copy pointer, onto a locked pad the not-allowed one", "[ui]")
 {
 	test::UiApp app({1200, 700});
@@ -442,6 +443,14 @@ TEST_CASE("a chord pad dragged with Alt shows the copy pointer, onto a locked pa
 	REQUIRE(app.waitUntil([&app, &chord] { return app.call("chordPads.get").at("pads").at(1).at("chord") == chord; }));
 	CHECK(pointerOver(app, pad(1)).empty());
 	CHECK(pointerOver(app, pad(2)).empty());
+
+	app.ui().press(std::nullopt, pad(2), ui::MouseButton::Left);
+	CHECK(pointerOver(app, pad(1)) == "not-allowed"); // a swap, which a locked pad refuses
+	app.ui().move(std::nullopt, pad(1, 4), {"alt"});
+	CHECK(pointer(app) == "copy");
+	app.ui().move(std::nullopt, pad(2));
+	app.ui().release(std::nullopt, pad(2), ui::MouseButton::Left);
+	CHECK(pointerOver(app, pad(1)).empty());
 }
 
 // Text that runs something when clicked, as a link does, shows the pointing hand (#1857).
