@@ -1,0 +1,7 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 6H3v12h9"/>
+  <line x1="12" y1="4" x2="12" y2="20"/>
+  <polyline points="18 9 15 12 18 15"/>
+  <line x1="15" y1="12" x2="21" y2="12"/>
+</svg>

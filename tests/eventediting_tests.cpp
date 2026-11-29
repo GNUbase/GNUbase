@@ -2927,6 +2927,105 @@ TEST_CASE("with Range Tool Splits Partly Selected Events, mute, unmute and Range
 		}));
 }
 
+TEST_CASE("Event/Range to Selected Track moves the selected events, or with Range Tool Splits Partly Selected Events "
+		  "what lies in the range, onto the tracks from the selected track on",
+	"[unit]")
+{
+	// Reference manual pp. 259-260, 1595 (#2178).
+	std::vector<uint64_t> selected;
+	Fixture f;
+	f.display.useTrackSelection([&selected] { return selected; });
+	const Json tracks = f.call("project.get").at("tracks");
+	const auto audio = tracks[0].at("id").get<uint64_t>();
+	const auto midi = tracks[1].at("id").get<uint64_t>();
+	const auto audio2 =
+		f.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+	const auto midi2 = f.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	REQUIRE(f.waitUntil([&f] { return f.display.laneTracks().size() == 4; }));
+	const auto on = [](const Json& items, uint64_t track)
+	{
+		return std::count_if(
+			items.begin(), items.end(), [track](const Json& item) { return item.at("track") == track; });
+	};
+
+	// The event and the part go down two tracks, where they are, in one undo step.
+	const size_t before = f.call("history.get").at("steps").size();
+	selected = {audio2};
+	f.display.select({f.event, f.part});
+	f.run("edit.toSelectedTrack");
+	REQUIRE(f.waitUntil([&] { return on(f.audioEvents(), audio2) == 1 && on(f.parts(), midi2) == 1; }));
+	CHECK(f.audioEvents()[0].at("position") == 96000);
+	CHECK(f.parts()[0].at("position") == 2 * g_quarter);
+	CHECK(f.call("history.get").at("steps").size() == before + 1);
+	f.call("history.undo");
+	REQUIRE(f.waitUntil([&] { return on(f.audioEvents(), audio) == 1 && on(f.parts(), midi) == 1; }));
+
+	// With the preference, what lies in the range from 1.5 to 2.25 seconds goes, and the range with it.
+	f.display.select({});
+	f.call("settings.set", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}, {"value", true}});
+	f.display.setTool(ui::Tool::RangeSelection);
+	f.display.setRange(ui::RangeSelection{72000, 108000, {audio, midi}});
+	f.step();
+	f.run("edit.toSelectedTrack");
+	REQUIRE(f.waitUntil([&] { return f.parts().size() == 3 && on(f.parts(), midi2) == 1; }));
+	REQUIRE(f.waitUntil([&] { return on(f.audioEvents(), audio2) == 1; }));
+	for (const Json& part : f.parts())
+		if (part.at("track") == midi2)
+			CHECK(part.at("position") == 3 * g_quarter);
+	for (const Json& event : f.audioEvents())
+		if (event.at("track") == audio2)
+			CHECK(event.at("position") == 96000);
+	const ui::RangeSelection range = f.display.range().value_or(ui::RangeSelection{});
+	CHECK(range.start == 72000);
+	CHECK(range.end == 108000);
+	CHECK(range.tracks == std::vector<uint64_t>{audio2, midi2});
+}
+
+TEST_CASE("nudging a range's contents moves what lies in it with Range Tool Splits Partly Selected Events, else the "
+		  "selected events",
+	"[unit]")
+{
+	// Mod+clicking the toolbar's Move Left and Move Right (reference manual pp. 257, 1595, #2178).
+	Fixture f;
+	const Json tracks = f.call("project.get").at("tracks");
+	const auto audio = tracks[0].at("id").get<uint64_t>();
+	const auto midi = tracks[1].at("id").get<uint64_t>();
+	f.display.setTool(ui::Tool::RangeSelection);
+	f.display.setRange(ui::RangeSelection{72000, 108000, {audio, midi}});
+	f.display.select({f.event});
+	f.step();
+	const auto position = [&f](uint64_t id) -> Json
+	{
+		for (const Json& event : f.audioEvents())
+			if (event.at("id") == id)
+				return event.at("position");
+		return nullptr;
+	};
+
+	// Off by default: the selected event moves a grid step, and the range stays.
+	f.run("edit.nudgeContentsRight");
+	REQUIRE(f.waitUntil([&] { return position(f.event) != 96000; }));
+	const int64_t step = position(f.event).get<int64_t>() - 96000;
+	CHECK(step > 0);
+	CHECK(f.display.range().value_or(ui::RangeSelection{}).start == 72000);
+	f.call("history.undo");
+	REQUIRE(f.waitUntil([&] { return position(f.event) == 96000; }));
+
+	// On, what lies in the range is cut out and moves a grid step, and the range with it.
+	f.display.select({});
+	f.call("settings.set", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}, {"value", true}});
+	f.step();
+	f.run("edit.nudgeContentsRight");
+	REQUIRE(f.waitUntil([&f] { return f.parts().size() == 3 && f.audioEvents().size() == 2; }));
+	const ui::RangeSelection range = f.display.range().value_or(ui::RangeSelection{});
+	CHECK(range.start == 72000 + step);
+	CHECK(range.end == 108000 + step);
+	CHECK(position(f.event) == 96000 + step);
+	f.run("edit.nudgeContentsLeft");
+	REQUIRE(f.waitUntil([&] { return position(f.event) == 96000; }));
+	CHECK(f.display.range().value_or(ui::RangeSelection{}).start == 72000);
+}
+
 TEST_CASE("without a range, cut and copy take the selected events, and Paste Relative to Cursor keeps their distance",
 	"[unit]")
 {

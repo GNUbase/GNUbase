@@ -152,7 +152,7 @@ namespace gnubase::app
 			const char* keys;
 		};
 
-		constexpr std::array<ProjectCommand, 104> g_projectCommands{{
+		constexpr std::array<ProjectCommand, 107> g_projectCommands{{
 			{"zoom.in", "Zooms the project window in.", "H"},
 			{"zoom.out", "Zooms the project window out.", "G"},
 			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
@@ -242,6 +242,14 @@ namespace gnubase::app
 			{"edit.nudgeBottomDown", "Moves the bottom of the selection range down a track.", "Alt+Down"},
 			{"edit.moveStartToCursor", "Moves the selected events so that they start at the project cursor.", "Mod+L"},
 			{"edit.moveEndToCursor", "Moves the selected events so that they end at the project cursor.", nullptr},
+			{"edit.toSelectedTrack",
+				"Moves the selected events, or what lies in the selection range, onto the tracks from the selected "
+				"one.",
+				nullptr},
+			{"edit.nudgeContentsLeft", "Moves what lies in the selection range, or else the selected events, left.",
+				nullptr},
+			{"edit.nudgeContentsRight", "Moves what lies in the selection range, or else the selected events, right.",
+				nullptr},
 			{"edit.selectAll", "Selects every event in the project window.", "Mod+A"},
 			{"edit.selectNone", "Selects no events.", "Mod+Shift+A"},
 			{"edit.invertSelection", "Selects the events that aren't selected, and no others.", "Mod+Alt+I"},
