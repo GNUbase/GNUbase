@@ -806,13 +806,15 @@ namespace gnubase::engine::settings
 					"channel's last program change before that position.",
 					Json{{"type", "boolean"}}, true, true},
 				{"midi.devices",
-					"The installed MIDI devices (midiDevice.install), by name: each has banks and an optional "
-					"bankAssignment. Each bank has a name and patches, each patch a name, a program (0 to 127), an "
+					"The installed MIDI devices (midiDevice.install), by name: each has banks, an optional "
+					"bankAssignment and an optional output, the MIDI output port it is connected to. Each bank has a "
+					"name and patches, each patch a name, a program (0 to 127), an "
 					"optional bank (0 to 16383, sent as bank select MSB and LSB) and an optional folder it is listed "
 					"in, a path with / between nested folders; a bank's optional folders are folders it keeps even "
 					"while they are empty. bankAssignment gives MIDI channels \"1\" to \"16\" a bank by its index "
 					"(midiDevice.set). A "
-					"MIDI track that names a device (channel.set device) chooses its program and bank by patch.",
+					"MIDI track that names a device (channel.set device) chooses its program and bank by patch, and "
+					"plays to the device's output when it plays to neither an instrument nor a port of its own.",
 					midi::devicesSchema(), Json::object()},
 				{"midi.importAutomation",
 					"Import Controller as Automation Tracks (reference manual p. 365): importing a MIDI file in the "
@@ -1089,6 +1091,11 @@ namespace gnubase::engine::settings
 					Json{{"type", "boolean"}}, true, true},
 				{"ui.scale", "The UI scale, applied on top of each monitor's own scale.",
 					Json{{"type", "number"}, {"minimum", 0.5}, {"maximum", 4}}, 1.0, true},
+				{"ui.selectColorsByName",
+					"Whether the panes that pick a color of the project's color set (Colorize Selected Tracks, Choose "
+					"Track Color, Choose Event Color) list the colors by name; otherwise they show them as swatches. "
+					"The project colors setup's Options tab sets it (Select Colors by Name, reference manual p. 118).",
+					Json{{"type", "boolean"}}, false},
 				{"ui.chordPads",
 					"The chord pads zone's display settings (reference manual pp. 1390-1391): primary and secondary, "
 					"the chord symbols' types (noteName, roman, nashville; the secondary also none), layout keyboard "

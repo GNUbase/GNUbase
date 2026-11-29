@@ -1204,6 +1204,9 @@ meter .meter-peak
 	padding: 2dp 3dp;
 	white-space: nowrap;
 	overflow: hidden;
+	/* So that a release outside the window, which hovers nothing, still ends the drag (dragend): the arranger editor's
+	   window takes events dropped on it (p. 409). */
+	drag: drag;
 }
 
 /* An arranger event's edges, which a drag resizes it by. */
@@ -2202,6 +2205,26 @@ menuitem .track-version-id
 	margin-right: 6dp;
 	vertical-align: middle;
 	box-sizing: border-box; /* a theme's border inside the swatch */
+}
+
+/* Without Select Colors by Name the color panes show the colors as swatches, ten to a row, each color's name as its
+   tooltip (docs/features/colors.md, reference manual p. 118); the reset item keeps a row of its own. */
+menu.swatches
+{
+	width: 220dp;
+}
+
+menu.swatches menuitem[title]
+{
+	display: inline-block;
+	padding: 3dp;
+}
+
+menu.swatches menuitem[title] .color-swatch
+{
+	width: 16dp;
+	height: 16dp;
+	margin-right: 0;
 }
 
 /* The color tool's color, a strip under its icon (docs/features/tools.md); code gives it the color. */

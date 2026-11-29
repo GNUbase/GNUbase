@@ -342,13 +342,9 @@
 			end
 			return top
 		end
-		-- The release of a step or an event pressed: dropped on the chain list it goes before the step under the
-		-- mouse, or after it on its lower half, or after the last one beside them (pp. 409-410). Steps dragged move,
-		-- with Alt they are copied, the selected ones together if the one dragged is one of them.
-		function editor.release(event)
-			local pressed = editor.pressed
-			editor.pressed = nil
-			if pressed == nil or editor.document == nil then return end
+		-- Where in the chain list an event's target is: the step under it (nil beside the steps) and the index that
+		-- what is dropped there goes to; nil outside the list.
+		local function dropPlace(event)
 			local element = event.target_element
 			local row
 			while element ~= nil and element.id ~= "chain-steps" do
@@ -357,17 +353,26 @@
 			end
 			local chain = activeChain(editor.arranger)
 			if element == nil or chain == nil then return end
-			local to = #chain.steps
-			if row ~= nil then
-				to = math.tointeger(tonumber(row.id:sub(6)))
-				if pressed.step == to then -- a click
-					if pressed.alone then
-						editor.selected = {[to] = true}
-						showSelected()
-					end
-					return
+			if row == nil then return nil, #chain.steps end
+			local step = math.tointeger(tonumber(row.id:sub(6)))
+			if event.parameters.mouse_y >= absoluteTop(row) + row.offset_height / 2 then return step, step + 1 end
+			return step, step
+		end
+		-- The release of a step or an event pressed: dropped on the chain list it goes before the step under the
+		-- mouse, or after it on its lower half, or after the last one beside them (pp. 409-410). Steps dragged move,
+		-- with Alt they are copied, the selected ones together if the one dragged is one of them.
+		function editor.release(event)
+			local pressed = editor.pressed
+			editor.pressed = nil
+			if pressed == nil or editor.document == nil then return end
+			local step, to = dropPlace(event)
+			if to == nil then return end
+			if step ~= nil and pressed.step == step then -- a click
+				if pressed.alone then
+					editor.selected = {[step] = true}
+					showSelected()
 				end
-				if event.parameters.mouse_y >= absoluteTop(row) + row.offset_height / 2 then to = to + 1 end
+				return
 			end
 			if pressed.event ~= nil then
 				gnubase.arranger.setChain{addEvents = {pressed.event}, to = to}
@@ -379,6 +384,18 @@
 				for step in pairs(editor.selected) do moved[#moved + 1] = step end
 			end
 			gnubase.arranger.setChain{moveSteps = moved, to = to, copy = held(event.parameters, "alt_key")}
+		end
+
+		-- Arranger events dragged from the project window's lane (p. 409, g_arrangerDrop): their ids, which go in where
+		-- they are dropped as an event from the Arranger Events list does. Taking them leaves them where they are.
+		function editor.dropEvents(event)
+			local _, to = dropPlace(event)
+			if to == nil then return end
+			local events = {}
+			for id in tostring(event.parameters.events or ""):gmatch("%d+") do events[#events + 1] = math.tointeger(tonumber(id)) end
+			if #events == 0 then return end
+			event:StopPropagation()
+			gnubase.arranger.setChain{addEvents = events, to = to}
 		end
 
 		-- Remove Selected on the chain list's context menu removes the steps selected (p. 410).
@@ -551,7 +568,7 @@
 		<button id="flatten-with-options" title="Flatten (with Options &amp; Preferences)" onclick="ArrangerEditor.showOptions(true)">Flatten Options</button>
 	</div>
 	<div id="arranger-lists">
-		<div id="chain-steps" class="arranger-list" contextmenu="chain-step-menu" onmousedown="ArrangerEditor.select(event)" ondblclick="ArrangerEditor.allowRename(event)" onchange="ArrangerEditor.renameEvent(event)"/>
+		<div id="chain-steps" class="arranger-list" contextmenu="chain-step-menu" onmousedown="ArrangerEditor.select(event)" ondblclick="ArrangerEditor.allowRename(event)" onchange="ArrangerEditor.renameEvent(event)" onarrangerdrop="ArrangerEditor.dropEvents(event)"/>
 		<div id="arranger-events" class="arranger-list" onmousedown="ArrangerEditor.pressEvent(event)"/>
 	</div>
 	<div id="flatten-options">

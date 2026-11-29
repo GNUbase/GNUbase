@@ -50,6 +50,25 @@ namespace gnubase::ui
 			m_tool = tool->GetObserverPtr();
 			tool->AddEventListener(Rml::EventId::Mousescroll, this);
 		}
+		m_subscriptions.push_back(m_binding.on("settings.changed",
+			[this](const engine::Event& event)
+			{
+				const Json& values = event.data.at("values");
+				if (const auto byName = values.find("ui.selectColorsByName"); byName != values.end())
+				{
+					m_byName = byName->get<bool>();
+					m_byNameKnown = true;
+					fill();
+				}
+			}));
+		m_binding.send("settings.get", {{"key", "ui.selectColorsByName"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok() || m_byNameKnown) // newer changes win
+					return;
+				m_byName = result.value.at("value").get<bool>();
+				fill();
+			});
 		fill();
 		showToolColor();
 	}
@@ -105,10 +124,12 @@ namespace gnubase::ui
 			for (const Json& color : project.value("colors", Json::array()))
 			{
 				colors.push_back(color.at("color").get<std::string>());
-				rml += R"(<menuitem color=")" + colors.back() + R"("><span class="color-swatch"/>)" +
-					Rml::StringUtilities::EncodeRml(color.at("name").get<std::string>()) + "</menuitem>";
+				const std::string name = Rml::StringUtilities::EncodeRml(color.at("name").get<std::string>());
+				rml += R"(<menuitem color=")" + colors.back() + (m_byName ? "" : R"(" title=")" + name) +
+					R"("><span class="color-swatch"/>)" + (m_byName ? name : "") + "</menuitem>";
 			}
 		m_menu->SetInnerRML(rml);
+		m_menu->SetClass("swatches", !m_byName);
 		// The swatches show the colors, which are user data (CLAUDE.md, UI conventions).
 		for (int i = 0; i < m_menu->GetNumChildren(); ++i)
 		{

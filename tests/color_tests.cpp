@@ -12,6 +12,7 @@
 #include "ui/canvas.h"
 #include "ui/docking.h"
 #include "ui/eventdisplay.h"
+#include "ui/shell.h"
 #include "ui/tracklist.h"
 
 #include <RmlUi/Core/Context.h>
@@ -431,7 +432,7 @@ TEST_CASE("the color menu colors the selected events, or else the selected track
 	const Json items = window.elements("#color-menu menuitem");
 	REQUIRE(items.size() == 3);
 	CHECK(items[0].value("text", "") == "Set Track Color to Default");
-	CHECK(items[1].value("text", "") == "Warm");
+	CHECK(items[1].at("attributes").at("title") == "Warm"); // swatches, without Select Colors by Name
 	CHECK(items[2].at("attributes").at("color") == "#2040e0");
 	window.click("#color-menu menuitem[color=\"#2040e0\"]");
 	REQUIRE(window.app.waitUntil([&] { return window.project().at("tracks")[1].at("color") == "#2040e0"; }));
@@ -456,6 +457,69 @@ TEST_CASE("the color menu colors the selected events, or else the selected track
 	window.click("#color-menu menuitem[color=\"\"]");
 	REQUIRE(window.app.waitUntil([&] { return window.project().at("tracks")[1].at("color").is_null(); }));
 	CHECK(window.project().at("tracks")[0].at("color") == "#2040e0");
+}
+
+TEST_CASE("Select Colors by Name lists the color panes' colors by name, else they show swatches", "[ui]")
+{
+	ProjectWindow window;
+	window.app.appUi().docking().setSectionHidden("project", "toolbar", "quantize", true); // room for #select-color
+	window.app.call("project.set",
+		{{"colors", {{{"name", "Warm"}, {"color", "#e04020"}}, {{"name", "Cold"}, {"color", "#2040e0"}}}}});
+	const auto audio = window.app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	REQUIRE(window.app.waitUntil([&] { return window.elements("#track-list listitem").size() == 1; }));
+	window.app.appUi().trackList()->select({audio});
+	const auto byName = [&window]
+	{ return window.app.call("settings.get", {{"key", "ui.selectColorsByName"}}).at("value"); };
+	const auto open = [&window] { return !window.elements("#project-colors-dialog").empty(); };
+	const auto colorsSetup = [&]
+	{
+		window.app.keys().run("project.colorsSetup", Json::object(), window.app.main(), nullptr);
+		REQUIRE(window.app.waitUntil(open));
+		window.click("#colors-options-tab");
+	};
+
+	// At first the panes show the colors as swatches, each with its name as its tooltip (reference manual p. 118).
+	CHECK(byName() == false);
+	window.click("#select-color");
+	CHECK(window.find("#color-menu")->IsClassSet("swatches"));
+	Json items = window.elements("#color-menu menuitem");
+	REQUIRE(items.size() == 3);
+	CHECK(items[0].value("text", "") == "Set Track Color to Default");
+	CHECK(items[1].value("text", "").empty());
+	CHECK(items[1].at("attributes").at("title") == "Warm");
+	CHECK(items[1].at("box").at("y") == items[2].at("box").at("y")); // side by side
+	CHECK(items[0].at("box").at("y") < items[1].at("box").at("y"));
+	window.click("#color-menu menuitem[color=\"#e04020\"]");
+	REQUIRE(window.app.waitUntil([&] { return window.project().at("tracks")[0].at("color") == "#e04020"; }));
+
+	// The Options tab's Select Colors by Name: Cancel drops a change, Apply sets it.
+	colorsSetup();
+	CHECK(!window.find("#colors-by-name")->HasAttribute("checked"));
+	window.click("#colors-by-name");
+	window.click("#colors-cancel");
+	REQUIRE(window.app.waitUntil([&] { return !open(); }));
+	CHECK(byName() == false);
+	colorsSetup();
+	window.click("#colors-by-name");
+	window.click("#colors-apply");
+	REQUIRE(window.app.waitUntil([&] { return !open(); }));
+	CHECK(byName() == true);
+
+	// Now the panes list the colors by name.
+	window.click("#select-color");
+	CHECK(!window.find("#color-menu")->IsClassSet("swatches"));
+	items = window.elements("#color-menu menuitem");
+	REQUIRE(items.size() == 3);
+	CHECK(items[1].value("text", "") == "Warm");
+	CHECK(!items[1].at("attributes").contains("title"));
+	CHECK(items[1].at("box").at("y") < items[2].at("box").at("y")); // a row each
+	window.click("#color-menu menuitem[color=\"#2040e0\"]");
+	REQUIRE(window.app.waitUntil([&] { return window.project().at("tracks")[0].at("color") == "#2040e0"; }));
+
+	// The dialog shows the option as set.
+	colorsSetup();
+	CHECK(window.find("#colors-by-name")->HasAttribute("checked"));
+	window.click("#colors-cancel");
 }
 
 TEST_CASE("Alt-click on a track's color strip or the inspector's Basics header colors that one track", "[ui]")
@@ -949,4 +1013,126 @@ TEST_CASE("the project colors setup dialog gives a color changed in the picker's
 	REQUIRE(window.app.waitUntil([&] { return !open(); }));
 	CHECK(window.project().at("colors")[1].at("color") == "#123456");
 	CHECK(window.project().at("tracks")[0].at("color") == "#123456");
+}
+
+TEST_CASE("the list editor colors its events through its event colors menu", "[ui]")
+{
+	// The list editor has the Event Colors menu too (reference manual pp. 1133-1134, 1249, 1255): the events in its
+	// event display in the scheme's colors. Velocity and pitch color notes, channel and part every event; selected
+	// events and those of parts that aren't editable keep the style sheets' look.
+	ProjectWindow window;
+	test::UiApp& app = window.app;
+	const auto track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const auto part = app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 3840}})
+						  .at("part")
+						  .at("id")
+						  .get<uint64_t>();
+	const auto note = app.call("note.add",
+							 {{"part", part},
+								 {"notes",
+									 {{{"position", 0}, {"length", 480}, {"pitch", 62}, {"velocity", 64.0 / 127.0},
+										 {"channel", 2}}}}})
+						  .at("notes")
+						  .at(0)
+						  .at("id")
+						  .get<uint64_t>();
+	const auto controller =
+		app.call("controller.add",
+			   {{"part", part}, {"controllers", {{{"position", 960}, {"number", 7}, {"value", 0.5}, {"channel", 3}}}}})
+			.at("controllers")
+			.at(0)
+			.at("id")
+			.get<uint64_t>();
+	app.call("track.set", {{"track", track}, {"color", "#2040e0"}});
+	REQUIRE(app.waitUntil([&] { return window.display.project().at("midiParts").size() == 1; }));
+	window.display.select({part});
+	app.shell().step(std::chrono::milliseconds(0));
+	app.keys().run("editor.openList", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.appUi().editorWindow() != nullptr; }));
+	const ui::WindowId editor = app.appUi().editorWindowId();
+	const auto elements = [&](const std::string& selector) { return app.ui().dom(editor, selector, 0).at("elements"); };
+	const auto choose = [&](const std::string& item)
+	{
+		for (const std::string& selector :
+			{std::string("#list-event-colors"), "#list-event-colors-menu menuitem" + item})
+		{
+			app.ui().click(editor, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+	};
+	const auto color = [&](const char* kind, uint64_t id)
+	{
+		const Json found = elements(
+			std::string(".list-editor-rows .list-row[") + kind + "=\"" + std::to_string(id) + "\"] .list-event");
+		return found.empty() ? std::string("none")
+							 : found.at(0).value("attributes", Json::object()).value("color", std::string());
+	};
+	const auto scheme = [&] { return app.call("editor.get", {{"editor", "window"}}).at("eventColors"); };
+	const Json colors = app.call("settings.get", {{"key", "ui.eventColors"}}).at("value");
+
+	// Velocity at first: the note in its velocity's color, the controller event in the style sheets'.
+	REQUIRE(app.waitUntil([&] { return color("note", note) == colors.at("velocity").at(4); })); // velocity 64
+	CHECK(color("controller", controller).empty());
+	CHECK(elements("#list-event-colors-menu menuitem[event-colors=velocity][checked]").size() == 1);
+	CHECK(elements("#list-event-colors").at(0).value("text", "") == "Velocity");
+
+	choose("[event-colors=pitch]");
+	REQUIRE(app.waitUntil([&] { return color("note", note) == colors.at("pitch").at(2); })); // D
+	CHECK(scheme() == "pitch");
+	CHECK(color("controller", controller).empty());
+
+	choose("[event-colors=channel]");
+	REQUIRE(app.waitUntil([&] { return color("note", note) == colors.at("channel").at(2); }));
+	CHECK(color("controller", controller) == colors.at("channel").at(3));
+
+	// Part: every event in its part's color, its own or else its track's, as background-color.
+	choose("[event-colors=part]");
+	REQUIRE(app.waitUntil([&] { return color("note", note) == "#2040e0"; }));
+	CHECK(color("controller", controller) == "#2040e0");
+	CHECK(elements("#list-event-colors-menu menuitem[event-colors-setup][disabled]").size() == 1);
+	ui::Window* shown = app.shell().find(editor);
+	REQUIRE(shown != nullptr);
+	Rml::Element* event = nullptr;
+	for (int i = 0; i < shown->context().GetNumDocuments() && event == nullptr; ++i)
+		event = shown->context().GetDocument(i)->QuerySelector(
+			".list-row[controller=\"" + std::to_string(controller) + "\"] .list-event");
+	REQUIRE(event != nullptr);
+	REQUIRE(event->GetLocalProperty("background-color") != nullptr);
+	CHECK(event->GetLocalProperty("background-color")->Get<Rml::Colourb>() == Rml::Colourb(0x20, 0x40, 0xe0, 255));
+
+	// A selected event shows as selected, without the color.
+	app.call("editor.set", {{"editor", "window"}, {"selection", {{{"part", part}, {"note", note}}}}});
+	REQUIRE(app.waitUntil([&] { return color("note", note).empty(); }));
+	CHECK(color("controller", controller) == "#2040e0");
+
+	// Setup opens the scheme's setup dialog; the colors it sets go to the events at once.
+	choose("[event-colors=channel]");
+	choose("[event-colors-setup]");
+	REQUIRE(app.waitUntil([&] { return !elements("#event-colors-dialog").empty(); }));
+	CHECK(elements("#event-colors-dialog .dialog-titlebar").at(0).value("text", "") == "Channel Colors Setup");
+	app.ui().click(editor, {"#event-colors-cancel", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&] { return elements("#event-colors-dialog").empty(); }));
+	Json changed = colors;
+	changed.at("channel").at(3) = "#123456";
+	app.call("settings.set", {{"key", "ui.eventColors"}, {"value", changed}});
+	REQUIRE(app.waitUntil([&] { return color("controller", controller) == "#123456"; }));
+
+	// The events of a part that isn't editable, as with Active Part, keep the style sheets' look.
+	const auto second = app.call("midiPart.add", {{"track", track}, {"position", 3840}, {"length", 3840}})
+							.at("part")
+							.at("id")
+							.get<uint64_t>();
+	const auto other =
+		app.call("note.add",
+			   {{"part", second},
+				   {"notes", {{{"position", 0}, {"length", 480}, {"pitch", 64}, {"velocity", 0.5}, {"channel", 1}}}}})
+			.at("notes")
+			.at(0)
+			.at("id")
+			.get<uint64_t>();
+	app.call("editor.open", {{"editor", "window"}, {"parts", {part, second}}});
+	REQUIRE(app.waitUntil([&] { return color("note", other) == colors.at("channel").at(1); }));
+	app.call("editor.set", {{"editor", "window"}, {"activePart", part}, {"editingMode", "activePart"}});
+	REQUIRE(app.waitUntil([&] { return color("note", other).empty(); }));
+	CHECK(color("controller", controller) == "#123456");
 }

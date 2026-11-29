@@ -23,6 +23,9 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   banks (Define New). `midiDevice.remove` removes one. Banks and patches are edited with `midiDevice.set` (one installed
   device's `name` and `banks`, returning the device) or `settings.set`; both check the same schema. A MIDI track names a
   device with `channel.set` `device` (empty for none); a device that is removed keeps the tracks' program and bank.
+  A device's `output` (`midiDevice.set`) is the MIDI output port it is connected to, where its tracks play unless
+  they play to an instrument or a port of their own ([midi-output.md](midi-output.md)); Export Setup leaves it out, as
+  it belongs to the machine.
 - **The inspector** (p. 1113, [inspector.md](inspector.md)). Its Routing section has three more rows on MIDI tracks:
   Device (`select[control=device]`: No Device, the installed devices, and a device the track names that isn't
   installed, "(not installed)"), Bank (`textdisplay[control=bank]`, "Off" or 1 to 16384: a double click types it,
@@ -78,9 +81,9 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
 
 ## Not yet
 
-- Devices playing through a MIDI output port: MIDI tracks play to MIDI ports ([midi-output.md](midi-output.md)), but a
-  device has no Output yet and doesn't replace the track's output routing as in the reference (p. 1113); the track
-  names it beside its output.
+- The manager's Output for a device and choosing a device in the Output Routing (p. 1113): a device's `output` is set
+  with `midiDevice.set`, and a track that names the device plays there unless it plays to an instrument or a port of
+  its own ([midi-output.md](midi-output.md)).
 - Preset events other than bank select MSB and LSB and program change (p. 1112), the reference's other device scripts
   (XG and the instruments'), and device maps and device panels with their automation (pp. 1115–1117).
 

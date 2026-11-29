@@ -2927,6 +2927,180 @@ TEST_CASE("with Range Tool Splits Partly Selected Events, mute, unmute and Range
 		}));
 }
 
+TEST_CASE("Event/Range to Selected Track moves the selected events, or with Range Tool Splits Partly Selected Events "
+		  "what lies in the range, onto the tracks from the selected track on",
+	"[unit]")
+{
+	// Reference manual pp. 259-260, 1595 (#2178).
+	std::vector<uint64_t> selected;
+	Fixture f;
+	f.display.useTrackSelection([&selected] { return selected; });
+	const Json tracks = f.call("project.get").at("tracks");
+	const auto audio = tracks[0].at("id").get<uint64_t>();
+	const auto midi = tracks[1].at("id").get<uint64_t>();
+	const auto audio2 =
+		f.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+	const auto midi2 = f.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	REQUIRE(f.waitUntil([&f] { return f.display.laneTracks().size() == 4; }));
+	const auto on = [](const Json& items, uint64_t track)
+	{
+		return std::count_if(
+			items.begin(), items.end(), [track](const Json& item) { return item.at("track") == track; });
+	};
+
+	// The event and the part go down two tracks, where they are, in one undo step.
+	const size_t before = f.call("history.get").at("steps").size();
+	selected = {audio2};
+	f.display.select({f.event, f.part});
+	f.run("edit.toSelectedTrack");
+	REQUIRE(f.waitUntil([&] { return on(f.audioEvents(), audio2) == 1 && on(f.parts(), midi2) == 1; }));
+	CHECK(f.audioEvents()[0].at("position") == 96000);
+	CHECK(f.parts()[0].at("position") == 2 * g_quarter);
+	CHECK(f.call("history.get").at("steps").size() == before + 1);
+	f.call("history.undo");
+	REQUIRE(f.waitUntil([&] { return on(f.audioEvents(), audio) == 1 && on(f.parts(), midi) == 1; }));
+
+	// With the preference, what lies in the range from 1.5 to 2.25 seconds goes, and the range with it.
+	f.display.select({});
+	f.call("settings.set", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}, {"value", true}});
+	f.display.setTool(ui::Tool::RangeSelection);
+	f.display.setRange(ui::RangeSelection{72000, 108000, {audio, midi}});
+	f.step();
+	f.run("edit.toSelectedTrack");
+	REQUIRE(f.waitUntil([&] { return f.parts().size() == 3 && on(f.parts(), midi2) == 1; }));
+	REQUIRE(f.waitUntil([&] { return on(f.audioEvents(), audio2) == 1; }));
+	for (const Json& part : f.parts())
+		if (part.at("track") == midi2)
+			CHECK(part.at("position") == 3 * g_quarter);
+	for (const Json& event : f.audioEvents())
+		if (event.at("track") == audio2)
+			CHECK(event.at("position") == 96000);
+	const ui::RangeSelection range = f.display.range().value_or(ui::RangeSelection{});
+	CHECK(range.start == 72000);
+	CHECK(range.end == 108000);
+	CHECK(range.tracks == std::vector<uint64_t>{audio2, midi2});
+}
+
+TEST_CASE("Range to Selected Track sends the top track's destination, and a refused one puts the range back", "[unit]")
+{
+	// Reference manual pp. 259-260 (#2178).
+	std::vector<uint64_t> selected;
+	Fixture f;
+	f.display.useTrackSelection([&selected] { return selected; });
+	const Json tracks = f.call("project.get").at("tracks");
+	const auto audio = tracks[0].at("id").get<uint64_t>();
+	const auto midi = tracks[1].at("id").get<uint64_t>();
+	const auto audio2 =
+		f.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+	const auto midi2 = f.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	REQUIRE(f.waitUntil([&f] { return f.display.laneTracks().size() == 4; }));
+	f.call("settings.set", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}, {"value", true}});
+	f.display.setTool(ui::Tool::RangeSelection);
+	const size_t before = f.call("history.get").at("steps").size();
+
+	// A range on the audio track with the MIDI track selected: refused, nothing changes and the range goes back.
+	selected = {midi};
+	f.display.setRange(ui::RangeSelection{72000, 108000, {audio}});
+	f.step();
+	// Without a step, so that the engine's refusal can't come back before the check.
+	f.display.actions().at("edit.toSelectedTrack")();
+	CHECK(f.display.range().value_or(ui::RangeSelection{}).tracks == std::vector<uint64_t>{midi});
+	REQUIRE(f.waitUntil(
+		[&] { return f.display.range().value_or(ui::RangeSelection{}).tracks == std::vector<uint64_t>{audio}; }));
+	CHECK(f.audioEvents().size() == 1);
+	CHECK(f.audioEvents()[0].at("track") == audio);
+	CHECK(f.call("history.get").at("steps").size() == before);
+
+	// The range's tracks out of the project's order: its top track, the audio track, lands on the selected one.
+	selected = {audio2};
+	f.display.setRange(ui::RangeSelection{72000, 108000, {midi, audio}});
+	f.step();
+	f.run("edit.toSelectedTrack");
+	const auto on = [](const Json& items, uint64_t track)
+	{
+		return std::count_if(
+			items.begin(), items.end(), [track](const Json& item) { return item.at("track") == track; });
+	};
+	REQUIRE(f.waitUntil([&] { return on(f.audioEvents(), audio2) == 1 && on(f.parts(), midi2) == 1; }));
+}
+
+TEST_CASE("moving a range's contents where they are changes nothing", "[unit]")
+{
+	// Range to Selected Track onto the range's own top track, Mod and Move Left at the project start and Range Start
+	// to Cursor with the cursor at its start send no range.move: no cut at the range's edges, no undo step (#2178).
+	std::vector<uint64_t> selected;
+	Fixture f;
+	f.display.useTrackSelection([&selected] { return selected; });
+	const Json tracks = f.call("project.get").at("tracks");
+	const auto audio = tracks[0].at("id").get<uint64_t>();
+	const auto midi = tracks[1].at("id").get<uint64_t>();
+	f.call("settings.set", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}, {"value", true}});
+	f.display.setTool(ui::Tool::RangeSelection);
+	const size_t before = f.call("history.get").at("steps").size();
+
+	selected = {audio};
+	f.display.setRange(ui::RangeSelection{72000, 108000, {audio, midi}});
+	f.step();
+	f.run("edit.toSelectedTrack");
+	f.call("transport.locate", {{"position", 72000}});
+	REQUIRE(f.waitUntil([&] { return f.display.cursor() == 1.5; }));
+	f.run("edit.moveStartToCursor");
+	f.display.setRange(ui::RangeSelection{0, 108000, {audio, midi}});
+	f.step();
+	f.run("edit.nudgeContentsLeft");
+	CHECK(f.display.range().value_or(ui::RangeSelection{}).start == 0);
+
+	// A move that does change something comes after them: only its undo step is there.
+	f.run("edit.nudgeContentsRight");
+	REQUIRE(f.waitUntil([&] { return f.call("history.get").at("steps").size() > before; }));
+	CHECK(f.call("history.get").at("steps").size() == before + 1);
+}
+
+TEST_CASE("nudging a range's contents moves what lies in it with Range Tool Splits Partly Selected Events, else the "
+		  "selected events",
+	"[unit]")
+{
+	// Mod+clicking the toolbar's Move Left and Move Right (reference manual pp. 257, 1595, #2178).
+	Fixture f;
+	const Json tracks = f.call("project.get").at("tracks");
+	const auto audio = tracks[0].at("id").get<uint64_t>();
+	const auto midi = tracks[1].at("id").get<uint64_t>();
+	f.display.setTool(ui::Tool::RangeSelection);
+	f.display.setRange(ui::RangeSelection{72000, 108000, {audio, midi}});
+	f.display.select({f.event});
+	f.step();
+	const auto position = [&f](uint64_t id) -> Json
+	{
+		for (const Json& event : f.audioEvents())
+			if (event.at("id") == id)
+				return event.at("position");
+		return nullptr;
+	};
+
+	// Off by default: the selected event moves a grid step, and the range stays.
+	f.run("edit.nudgeContentsRight");
+	REQUIRE(f.waitUntil([&] { return position(f.event) != 96000; }));
+	const int64_t step = position(f.event).get<int64_t>() - 96000;
+	CHECK(step > 0);
+	CHECK(f.display.range().value_or(ui::RangeSelection{}).start == 72000);
+	f.call("history.undo");
+	REQUIRE(f.waitUntil([&] { return position(f.event) == 96000; }));
+
+	// On, what lies in the range is cut out and moves a grid step, and the range with it.
+	f.display.select({});
+	f.call("settings.set", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}, {"value", true}});
+	f.step();
+	f.run("edit.nudgeContentsRight");
+	REQUIRE(f.waitUntil([&f] { return f.parts().size() == 3 && f.audioEvents().size() == 2; }));
+	const ui::RangeSelection range = f.display.range().value_or(ui::RangeSelection{});
+	CHECK(range.start == 72000 + step);
+	CHECK(range.end == 108000 + step);
+	CHECK(position(f.event) == 96000 + step);
+	f.run("edit.nudgeContentsLeft");
+	REQUIRE(f.waitUntil([&] { return position(f.event) == 96000; }));
+	CHECK(f.display.range().value_or(ui::RangeSelection{}).start == 72000);
+}
+
 TEST_CASE("without a range, cut and copy take the selected events, and Paste Relative to Cursor keeps their distance",
 	"[unit]")
 {
@@ -4041,6 +4215,222 @@ TEST_CASE("the draw tool selects curve points, with Shift several, and Delete re
 	CHECK(selected({}, 1));
 	f.run("edit.delete");
 	REQUIRE(f.waitUntil([&f] { return f.audioEvents().empty(); }));
+}
+
+TEST_CASE("a draw tool drag off the curve points selects those in its rectangle, with Shift adds them", "[unit]")
+{
+	// Reference manual p. 400: click and draw a rectangle to select several points; a click still adds one.
+	Fixture f;
+	f.display.setTool(ui::Tool::Draw);
+	f.call("audioEvent.setVolumeCurve",
+		{{"event", f.event},
+			{"points",
+				{{{"position", 4800}, {"volume", -6.0}, {"curve", 0.0}},
+					{{"position", 9600}, {"volume", -6.0}, {"curve", 0.0}},
+					{{"position", 14400}, {"volume", -6.0}, {"curve", 0.0}}}}});
+	f.display.select({f.event});
+	const auto selected = [&f](std::vector<size_t> points)
+	{
+		return f.waitUntil(
+			[&f, &points]
+			{
+				const std::vector<ui::VolumeLine>& lines = fadeLines(f).lanes()[0].volumes;
+				return lines.size() == 1 && lines[0].points.size() == 3 && lines[0].selected == points;
+			});
+	};
+	REQUIRE(selected({}));
+	const size_t before = f.call("history.get").at("steps").size();
+	// Around the points at 0.1 and 0.2 seconds into the event, a quarter up the 40 dp lane.
+	f.drag(202, 38, 225, 22);
+	CHECK(selected({0, 1}));
+	f.drag(226, 38, 238, 22, {"shift"});
+	CHECK(selected({0, 1, 2}));
+	f.drag(202, 38, 215, 22); // without Shift in place of them
+	CHECK(selected({0}));
+	CHECK(f.audioEvents()[0].at("volumeCurve").size() == 3);
+	CHECK(f.call("history.get").at("steps").size() == before); // selecting changes nothing
+	f.run("edit.delete");
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("volumeCurve").size() == 2; }));
+}
+
+TEST_CASE("Nudge Left and Right move the selected curve points by a grid step instead of the event", "[unit]")
+{
+	// Reference manual p. 400: select curve points and use the Nudge buttons.
+	Fixture f;
+	f.call("snap.set", {{"grid", "100ms"}});
+	f.call("audioEvent.setVolumeCurve",
+		{{"event", f.event},
+			{"points",
+				{{{"position", 4800}, {"volume", -6.0}, {"curve", 0.0}},
+					{{"position", 14400}, {"volume", -6.0}, {"curve", 0.0}}}}});
+	f.display.setTool(ui::Tool::Draw);
+	f.display.select({f.event});
+	REQUIRE(f.waitUntil(
+		[&f]
+		{
+			return f.display.snap().grid() == engine::GridType::Ms100 && !fadeLines(f).lanes().empty() &&
+				fadeLines(f).lanes()[0].volumes.size() == 1 && fadeLines(f).lanes()[0].volumes[0].points.size() == 2;
+		}));
+	const auto steps = [&f] { return f.call("history.get").at("steps").size(); };
+	// Where the first point is, once the display shows it there too, so that the next nudge goes on from there.
+	const auto first = [&f]
+	{
+		const int64_t position = f.audioEvents()[0].at("volumeCurve")[0].at("position").get<int64_t>();
+		const std::vector<ui::VolumeLine>& lines = fadeLines(f).lanes()[0].volumes;
+		return lines.size() == 1 && !lines[0].points.empty() && lines[0].points[0].position == position ? position
+																										: int64_t{-1};
+	};
+	f.click(210, 30); // selects the first point
+	const size_t before = steps();
+	f.run("edit.nudgeRight");
+	REQUIRE(f.waitUntil([&first] { return first() == 9600; }));
+	CHECK(f.audioEvents()[0].at("volumeCurve")[1].at("position") == 14400);
+	CHECK(f.audioEvents()[0].at("position") == 96000);
+	CHECK(steps() == before + 1);
+	// The point stays selected, so the next nudges move it on, as far as the event's start.
+	f.run("edit.nudgeLeft");
+	REQUIRE(f.waitUntil([&first] { return first() == 4800; }));
+	f.run("edit.nudgeLeft");
+	REQUIRE(f.waitUntil([&first] { return first() == 0; }));
+	f.run("edit.nudgeLeft");
+	f.step();
+	CHECK(first() == 0);
+	CHECK(steps() == before + 3); // the last nudge changed nothing
+	// Without selected points the event moves.
+	f.display.select({});
+	f.display.select({f.event});
+	f.run("edit.nudgeRight");
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("position") == 100800; }));
+	CHECK(first() == 0);
+}
+
+TEST_CASE("Nudges in a row move the selected curve points on before the project has them, together inside the event",
+	"[unit]")
+{
+	// Reference manual p. 400: a held Nudge key, or nudges from a script, repeat faster than the project reads.
+	Fixture f;
+	f.call("snap.set", {{"grid", "100ms"}});
+	f.call("audioEvent.setVolumeCurve",
+		{{"event", f.event},
+			{"points",
+				{{{"position", 4800}, {"volume", -6.0}, {"curve", 0.0}},
+					{{"position", 9600}, {"volume", -6.0}, {"curve", 0.0}},
+					{{"position", 21600}, {"volume", -6.0}, {"curve", 0.0}}}}});
+	f.display.setTool(ui::Tool::Draw);
+	f.display.select({f.event});
+	REQUIRE(f.waitUntil(
+		[&f]
+		{
+			return f.display.snap().grid() == engine::GridType::Ms100 && !fadeLines(f).lanes().empty() &&
+				fadeLines(f).lanes()[0].volumes.size() == 1 && fadeLines(f).lanes()[0].volumes[0].points.size() == 3;
+		}));
+	f.drag(202, 38, 225, 22); // selects the first two points
+	REQUIRE(f.waitUntil([&f] { return fadeLines(f).lanes()[0].volumes[0].selected == std::vector<size_t>{0, 1}; }));
+	const auto positions = [&f]
+	{
+		std::vector<int64_t> at;
+		const Json curve = f.audioEvents()[0].at("volumeCurve");
+		for (const Json& point : curve)
+			at.push_back(point.at("position").get<int64_t>());
+		return at;
+	};
+	const size_t before = f.call("history.get").at("steps").size();
+	f.run("edit.nudgeRight");
+	f.run("edit.nudgeRight");
+	REQUIRE(f.waitUntil([&positions] { return positions() == std::vector<int64_t>{14400, 19200, 21600}; }));
+	CHECK(f.audioEvents()[0].at("position") == 96000);
+	// Past the event's start the points stop together, keeping the shape between them.
+	for (int i = 0; i < 4; ++i)
+		f.run("edit.nudgeLeft");
+	// Delete before the project read removes the points where the nudges left them, not the event.
+	f.run("edit.delete");
+	REQUIRE(f.waitUntil([&positions] { return positions() == std::vector<int64_t>{21600}; }));
+	CHECK(f.audioEvents().size() == 1);
+	CHECK(f.audioEvents()[0].at("position") == 96000);
+	CHECK(f.call("history.get").at("steps").size() == before + 6);
+	f.call("history.undo");
+	REQUIRE(f.waitUntil([&positions] { return positions() == std::vector<int64_t>{0, 4800, 21600}; }));
+}
+
+TEST_CASE("the draw tool shows a handle between two curve points, which bends the curve between them", "[unit]")
+{
+	// Reference manual p. 400: move the mouse between two points and drag the handle that appears.
+	Fixture f;
+	f.call("audioEvent.setVolumeCurve",
+		{{"event", f.event},
+			{"points",
+				{{{"position", 4800}, {"volume", -12.0}, {"curve", 0.0}},
+					{{"position", 19200}, {"volume", 0.0}, {"curve", 0.0}}}}});
+	f.display.setTool(ui::Tool::Draw);
+	f.display.select({f.event});
+	Rml::Element* lanes = f.document.QuerySelector("event-lanes.events");
+	const auto moveTo = [&f, lanes](double x, double y)
+	{
+		f.window.context().ProcessMouseMove(
+			static_cast<int>(lanes->GetAbsoluteLeft() + x), static_cast<int>(lanes->GetAbsoluteTop() + y), 0);
+		f.step();
+	};
+	const auto bend = [&f](std::optional<size_t> wanted)
+	{
+		return f.waitUntil(
+			[&f, wanted]
+			{
+				const std::vector<ui::VolumeLine>& lines = fadeLines(f).lanes()[0].volumes;
+				return lines.size() == 1 && lines[0].points.size() == 2 && lines[0].bend == wanted;
+			});
+	};
+	REQUIRE(bend(std::nullopt));
+	// Between the points at 0.1 and 0.4 seconds into the event the handle shows, before the first one none.
+	moveTo(225, 10);
+	CHECK(bend(0));
+	moveTo(205, 10);
+	CHECK(bend(std::nullopt));
+
+	// The handle sits half way, where the straight line has 0.63 of the gain: 27.5 dp down the 40 dp lane. A drag up
+	// by a quarter of the lane bends the rising curve upwards by half, as one undo step.
+	const size_t before = f.call("history.get").at("steps").size();
+	f.drag(225, 27, 225, 17);
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("volumeCurve")[0].at("curve") != 0.0; }));
+	const Json curve = f.audioEvents()[0].at("volumeCurve");
+	CHECK(curve.size() == 2);
+	CHECK(std::abs(curve[0].at("curve").get<double>() - 0.5) < 0.01);
+	CHECK(curve[0].at("position") == 4800);
+	CHECK(f.call("history.get").at("steps").size() == before + 1);
+	// A falling curve bends the other way: a drag up lowers its bend.
+	f.call("audioEvent.setVolumeCurve",
+		{{"event", f.event},
+			{"points",
+				{{{"position", 4800}, {"volume", 0.0}, {"curve", 0.0}},
+					{{"position", 19200}, {"volume", -12.0}, {"curve", 0.0}}}}});
+	REQUIRE(f.waitUntil(
+		[&f]
+		{
+			const std::vector<ui::VolumeLine>& lines = fadeLines(f).lanes()[0].volumes;
+			return lines.size() == 1 && lines[0].points.size() == 2 && lines[0].points[0].gain == 1.0;
+		}));
+	f.drag(225, 27, 225, 17);
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("volumeCurve")[0].at("curve") != 0.0; }));
+	CHECK(std::abs(f.audioEvents()[0].at("volumeCurve")[0].at("curve").get<double>() + 0.5) < 0.01);
+	// A level line has nothing to bend: no handle, and a drag there changes no curve.
+	f.call("audioEvent.setVolumeCurve",
+		{{"event", f.event},
+			{"points",
+				{{{"position", 4800}, {"volume", -6.0}, {"curve", 0.0}},
+					{{"position", 19200}, {"volume", -6.0}, {"curve", 0.0}}}}});
+	REQUIRE(f.waitUntil(
+		[&f]
+		{
+			const std::vector<ui::VolumeLine>& lines = fadeLines(f).lanes()[0].volumes;
+			return lines.size() == 1 && lines[0].points.size() == 2 && lines[0].points[0].gain < 1.0 &&
+				lines[0].points[0].gain == lines[0].points[1].gain;
+		}));
+	moveTo(225, 30);
+	CHECK(bend(std::nullopt));
+	const size_t level = f.call("history.get").at("steps").size();
+	f.drag(225, 30, 225, 20);
+	f.step();
+	CHECK(f.audioEvents()[0].at("volumeCurve")[0].at("curve") == 0.0);
+	CHECK(f.call("history.get").at("steps").size() == level);
 }
 
 TEST_CASE("Ctrl and the draw tool draw a volume curve in place of the points the drawing passes", "[unit]")

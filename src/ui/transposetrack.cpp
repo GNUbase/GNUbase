@@ -48,8 +48,13 @@ namespace gnubase::ui
 			return std::nullopt;
 		}
 
-		// What the document tells the lane while a drag goes on.
-		constexpr std::array g_dragEvents = {Rml::EventId::Mousemove, Rml::EventId::Mouseup};
+		// What the lane's element hears.
+		constexpr std::array g_events = {
+			Rml::EventId::Mousedown, Rml::EventId::Dblclick, Rml::EventId::Change, Rml::EventId::Blur};
+
+		// What the document tells the lane while a drag goes on. A release outside the window hovers nothing, so no
+		// mouseup comes: an arranger event's element is draggable (drag: drag) and tells of it with dragend.
+		constexpr std::array g_dragEvents = {Rml::EventId::Mousemove, Rml::EventId::Mouseup, Rml::EventId::Dragend};
 	}
 
 	GlobalEventLane::GlobalEventLane(EventDisplay& display, EngineBinding& binding, LaneKind kind)
@@ -64,7 +69,7 @@ namespace gnubase::ui
 			R"(<div class=")" + named("-events") + R"("/><input type="text" class=")" + named("-field") + R"("/>)");
 		m_events = m_element->GetChild(0);
 		m_field = dynamic_cast<Rml::ElementFormControl*>(m_element->GetChild(1));
-		for (const Rml::EventId id : {Rml::EventId::Mousedown, Rml::EventId::Change, Rml::EventId::Blur})
+		for (const Rml::EventId id : g_events)
 			m_element->AddEventListener(id, this);
 		display.onViewChanged(
 			[this, alive = std::weak_ptr<bool>(m_alive)]
@@ -88,7 +93,7 @@ namespace gnubase::ui
 	{
 		if (!alive())
 			return;
-		for (const Rml::EventId id : {Rml::EventId::Mousedown, Rml::EventId::Change, Rml::EventId::Blur})
+		for (const Rml::EventId id : g_events)
 			m_element->RemoveEventListener(id, this);
 		if (Rml::ElementDocument* document = m_element->GetOwnerDocument())
 			for (const Rml::EventId id : g_dragEvents)
@@ -345,7 +350,7 @@ namespace gnubase::ui
 			return;
 		const Rml::Element* target = event.GetTargetElement();
 		const bool inField = target != nullptr && target == m_field;
-		if (event == Rml::EventId::Mouseup)
+		if (event == Rml::EventId::Mouseup || event == Rml::EventId::Dragend)
 		{
 			release(event);
 		}
@@ -357,7 +362,15 @@ namespace gnubase::ui
 		{
 			if (!inField)
 				press(event);
-			event.StopPropagation(); // the event display around it doesn't select or draw
+			// The event display around it doesn't select or draw. An arranger event pressed to move it is RmlUi's drag
+			// element (drag: drag), so that a release outside the window, which hovers nothing, still ends the drag
+			// with dragend: RmlUi starts drags only for presses that propagate, and the display leaves those alone.
+			if (m_kind != LaneKind::Arranger || !m_drag)
+				event.StopPropagation();
+		}
+		else if (event == Rml::EventId::Dblclick && !inField)
+		{
+			event.StopPropagation(); // the press opens an event (RmlUi's double click comes for presses that propagate)
 		}
 		else if (event == Rml::EventId::Change && inField && event.GetParameter<bool>("linebreak", false))
 		{
@@ -412,8 +425,9 @@ namespace gnubase::ui
 		};
 		if (on)
 		{
-			// A second press on an event soon after the first is a double click, which opens it. RmlUi has none
-			// for presses whose propagation stops, as they must here.
+			// A second press on an event soon after the first is a double click, which opens it. The lane tells it
+			// itself: most presses stop propagating, which leaves RmlUi without one, and ProcessEvent stops RmlUi's
+			// for the presses that propagate, those that move an arranger event.
 			const double now = Rml::GetSystemInterface()->GetElapsedTime();
 			const std::optional<std::pair<uint64_t, double>> last = std::exchange(m_lastPress, std::nullopt);
 			if (last && last->first == *on && now - last->second < g_doubleClickTime)
@@ -670,12 +684,16 @@ namespace gnubase::ui
 
 	bool GlobalEventLane::dropOutside(Rml::Event& event, uint64_t dragged)
 	{
+		const auto x = event.GetParameter<float>("mouse_x", 0.0F);
+		const auto y = event.GetParameter<float>("mouse_y", 0.0F);
+		const Rml::Context* context = m_element->GetContext();
+		const Rml::Vector2i size = context != nullptr ? context->GetDimensions() : Rml::Vector2i(0, 0);
+		const bool elsewhere = x < 0 || y < 0 || x >= static_cast<float>(size.x) || y >= static_cast<float>(size.y);
 		Rml::Element* target = event.GetTargetElement();
-		for (const Rml::Element* up = target; up != nullptr; up = up->GetParentNode())
-			if (up == m_element.get())
-				return false;
-		if (target == nullptr)
-			return false;
+		if (!elsewhere)
+			for (const Rml::Element* up = target; up != nullptr; up = up->GetParentNode())
+				if (up == m_element.get())
+					return false;
 		std::vector<const Event*> dropped;
 		if (std::find(m_selection.begin(), m_selection.end(), dragged) != m_selection.end())
 		{
@@ -692,9 +710,12 @@ namespace gnubase::ui
 		std::string ids;
 		for (const Event* each : dropped)
 			ids += (ids.empty() ? "" : " ") + std::to_string(each->id);
-		const Rml::Dictionary parameters = {
-			{"events", Rml::Variant(ids)}, {"mouse_y", Rml::Variant(event.GetParameter<float>("mouse_y", 0.0F))}};
-		return !ids.empty() && !target->DispatchEvent(g_arrangerDrop, parameters);
+		if (ids.empty())
+			return false;
+		if (elsewhere)
+			return m_dropElsewhere && m_dropElsewhere(ids, x, y);
+		return target != nullptr &&
+			!target->DispatchEvent(g_arrangerDrop, {{"events", Rml::Variant(ids)}, {"mouse_y", Rml::Variant(y)}});
 	}
 
 	std::pair<double, double> GlobalEventLane::drawn(double from, double dx) const

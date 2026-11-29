@@ -185,6 +185,8 @@ namespace gnubase::ui
 		// (#641); asked for once a MIDI or instrument track shows.
 		std::vector<std::pair<std::string, std::string>> m_inputPorts;
 		bool m_portsAsked = false;
+		// Shift+Alt held at the latest press or key, with which a MIDI input goes to all selected tracks (p. 348).
+		bool m_shiftAlt = false;
 		Subscription m_portsChanged; // midi.changed, for them
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 	};

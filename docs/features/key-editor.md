@@ -153,9 +153,11 @@ A press in the note display gives the editor the keyboard focus. Its element is 
 and Down transpose the selected notes by a semitone, with Shift by an octave, and Delete and Backspace delete them
 (p. 1214): the key commands `keyEditor.transposeUp`, `keyEditor.transposeDown`, `keyEditor.transposeOctaveUp`,
 `keyEditor.transposeOctaveDown` and `keyEditor.delete` ([key-commands.md](key-commands.md), #679), which the Key
-Commands dialog binds to other keys. With step input on, Right and Left (`keyEditor.stepRight`, `keyEditor.stepLeft`)
-send `editor.step` (p. 1220); with it off they select the next or previous event as elsewhere. In the lower zone they come before the project window's keys, so Delete deletes
-the notes, not the project window's selected events.
+Commands dialog binds to other keys. Holding Up or Down goes on transposing on the OS's key repeats, each from the
+pitches the engine has, however fast they come (#2109). With step input on, Right and Left (`keyEditor.stepRight`,
+`keyEditor.stepLeft`) send `editor.step` (p. 1220); with it off they select the next or previous event as elsewhere.
+In the lower zone they come before the project window's keys, so Delete deletes the notes, not the project window's
+selected events.
 
 | Tool | Gesture | Reference |
 |---|---|---|
@@ -269,8 +271,9 @@ key editor's context menu.
   again during it; a move's notes at the time under the mouse as the range changes during it; the erase, trim (and with
   Alt), split and glue tools, and the split tool splitting the selected notes of two parts at one position in one undo
   step; each gesture's undo step named the same over notes of one part and of two, also the drumstick's delete drag
-  (`tests/drumeditor_ui_tests.cpp`); the transpose palette, Up and Down (with Shift), Delete and Backspace, and
-  Transpose Up bound to another key, and typing a pitch and a start before the part's on the info line; step input with
+  (`tests/drumeditor_ui_tests.cpp`); the transpose palette, Up and Down (with Shift), Delete and Backspace, held Up
+  and Down transposing once per key repeat (`tests/midifunctions_ui_tests.cpp`), and Transpose Up bound to another
+  key, and typing a pitch and a start before the part's on the info line; step input with
   its cursor, a click moving it, Right and Left moving it, and MIDI input selecting the next note; the Chord Editing section naming and changing a
   chord; the toolbox with the setting on and off, with and without a modifier key, choosing tools; drags on the
   keyboard's left part zooming the rows in and out between the limits, from the height a style sheet gives them, also

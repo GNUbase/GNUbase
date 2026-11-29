@@ -1293,6 +1293,9 @@ TEST_CASE("sampler.create takes the track's MIDI input", "[integration]")
 		if (each.at("id") == channel)
 			CHECK(each.at("midiInput") == "none");
 	CHECK(run(client, "sampler.create", {{"midiInput", "chordPads"}}).at("channel").at("midiInput") == "chordPads");
+	// A single MIDI input port, as channel.set takes it (p. 348, #2182).
+	CHECK(run(client, "sampler.create", {{"midiInput", "dummy/in/Keys"}}).at("channel").at("midiInput") ==
+		"dummy/in/Keys");
 	CHECK_THAT(reject(client, "sampler.create", {{"midiInput", "keys"}}), ContainsSubstring("midiInput"));
 	// One undo step with the track.
 	const size_t tracks = run(client, "project.get").at("tracks").size();

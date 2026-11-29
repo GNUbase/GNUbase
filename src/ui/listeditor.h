@@ -8,6 +8,7 @@
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -27,13 +28,13 @@ namespace Rml
 namespace gnubase::ui
 {
 	// Fills an element of a MidiEditor with the list editor: its toolbar (tools, Insert Event Type, Length Quantize,
-	// Insert Velocity), the filters bar, and a row per event of the editor's parts in playback order: the event list's
-	// columns, the event in the event display at its time and its value as a bar in the value display. show() gives it
-	// the project and the engine's editor view whenever they change; the selection is the view's (editor.set selection
-	// and controllerSelection), and every edit goes to the engine as note.* and controller.* commands, those of
-	// several parts in one history.transaction. The auditioning column points at the event at the project cursor, which
-	// playbackPosition (Engine::playbackPosition) gives while playing. Use it on the UI thread; the binding must
-	// outlive it.
+	// Insert Velocity, Event Colors), the filters bar, and a row per event of the editor's parts in playback order: the
+	// event list's columns, the event in the event display at its time and its value as a bar in the value display.
+	// show() gives it the project and the engine's editor view whenever they change; the selection is the view's
+	// (editor.set selection and controllerSelection), and every edit goes to the engine as note.* and controller.*
+	// commands, those of several parts in one history.transaction. The auditioning column points at the event at the
+	// project cursor, which playbackPosition (Engine::playbackPosition) gives while playing. Use it on the UI thread;
+	// the binding must outlive it.
 	class ListEditor final : private Rml::EventListener
 	{
 	public:
@@ -70,6 +71,7 @@ namespace gnubase::ui
 			std::vector<std::string> articulations; // a note's attributes
 			bool unknown = false; // attributes or a direction that the track's articulation map doesn't have (#1580)
 			bool editable = false;
+			std::string color; // the Event Colors menu's, or empty for the style sheets' (eventColors)
 
 			bool isNote() const { return type == "note"; }
 			std::pair<uint64_t, uint64_t> key() const { return {part, id}; }
@@ -126,6 +128,13 @@ namespace gnubase::ui
 		// Attributes opens: the map's attributes, one chosen toggling on the note in place of its group's, or the
 		// map's directions, one chosen renaming the direction.
 		void openArticulationMenu(const Row& row);
+		// The Event Colors menu (pp. 1133-1134, 1249): the colors of the part's rows from first on in the view's
+		// eventColors. Velocity and pitch color notes, by the colors ui.eventColors gives their velocity range of 16
+		// and pitch class; channel every event with a channel by its channel's; part every event in the part's own
+		// color or else its track's; soundSlot notes in the color of the slot of the track's map that they play.
+		void eventColors(const engine::Json& part, const engine::Json& track, const engine::Json* map, size_t first);
+		// The menu's Setup: the scheme's setup dialog, event-colors.rml.
+		void openColorsSetup();
 		void chooseArticulation(const std::string& name);
 		bool selected(const Row& row) const;
 		std::vector<const Row*> selectedRows() const;
@@ -158,6 +167,7 @@ namespace gnubase::ui
 		std::string m_insertType = "note";
 		std::string m_focus = "none";
 		std::set<std::string> m_hidden; // event types the filters bar hides
+		engine::Json m_schemeColors;    // ui.eventColors, null until it comes
 		engine::Json m_project = engine::Json::object();
 		engine::Json m_view = engine::Json::object();
 		TimeContext m_time; // the project's, read once per show

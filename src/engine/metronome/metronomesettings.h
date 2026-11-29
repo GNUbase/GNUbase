@@ -81,6 +81,7 @@ namespace gnubase::engine::metronome
 
 		bool midi = false;        // the MIDI click
 		ObjectId destination = 0; // the instrument channel it plays, or 0
+		std::string port;         // or the MIDI output port it plays to (backend/out/id, as channel.set midiPort)
 		int channel = 1;          // MIDI channel 1-16
 		std::array<MidiNote, g_accents> notes{{{76, 1.0}, {77, 0.75}, {77, 0.5}, {77, 0.25}}};
 

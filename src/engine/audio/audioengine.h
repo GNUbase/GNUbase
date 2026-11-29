@@ -202,10 +202,10 @@ namespace gnubase::engine
 			std::vector<midi::LogicalRules> rules;
 		};
 
-		// A MIDI channel on a MIDI output port (Program::midiOutputs, Program::portReleases).
+		// A MIDI channel or the MIDI click on a MIDI output port (Program::midiOutputs, Program::portReleases).
 		struct PortOutput
 		{
-			int node = -1; // the channel's graph node; -1 for a release
+			int node = -1; // the channel's or the MIDI click's graph node; -1 for a release
 			int slot = 0;
 			std::shared_ptr<MidiPorts::HeldNotes> held;
 		};
@@ -577,6 +577,11 @@ namespace gnubase::engine
 		// The instrument the MIDI click plays on (0 for none) and its channel, as the last rebuild connected it.
 		ObjectId m_clickInstrument = 0;
 		std::shared_ptr<InstrumentChannel> m_clickChannel;
+		int m_clickNode = -1; // the metronome's graph node in the newest program
+		// The output ports of the installed MIDI devices that have one, by name (midi.devices), as the newest program
+		// plays to them.
+		std::map<std::string, std::string> m_deviceOutputs;
+		std::map<std::string, std::string> deviceOutputs() const;
 
 		std::unique_ptr<rt::SnapshotPublisher<Program>> m_programs;
 		uint64_t m_generation = 0;          // the newest program's

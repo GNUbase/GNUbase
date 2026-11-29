@@ -554,7 +554,8 @@ namespace gnubase::ui
 				   R"(title="Show/Hide Left Zone"><svg class="icon" src="../icons/layout-left-zone.svg"/></button>)";
 		rml += R"(<button id="mixer-layout" menu="mixer-layout-pane" class="icon-only" title="Set up Window Layout">)"
 			   R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
-			   R"(<div class="mixer-channels"/></div>)";
+			   R"(<div class="mixer-channels")" +
+			std::string(settings ? "" : R"( contextmenu="mixer-channels-menu")") + "/></div>";
 		root.SetInnerRML(rml);
 		m_strips = root.QuerySelector(".mixer-channels")->GetObserverPtr();
 		if (Rml::Element* filter = root.QuerySelector("#mixer-filter"))
@@ -580,6 +581,8 @@ namespace gnubase::ui
 				R"(<menuitem agent="undo">Undo Visibility Change</menuitem>)"
 				R"(<menuitem agent="redo">Redo Visibility Change</menuitem>)"},
 			{R"(<menu id="mixer-find-menu">)", ""}, // showFindMenu fills it
+			// The fader section's context menu (reference manual p. 516).
+			{R"(<menu id="mixer-channels-menu">)", R"(<menuitem add-track="vca">Add VCA Track</menuitem>)"},
 		};
 		if (settings)
 			menus = {{R"(<menu id="settings-functions-menu">)",
@@ -929,8 +932,11 @@ namespace gnubase::ui
 					   R"(default="-1" step="0.01"/>)"
 					   R"(<knob class="mixer-pan mixer-pan-side" param="panRight" title="Pan Right" min="-1" max="1" )"
 					   R"(default="1" step="0.01"/></div>)";
-			if (vca) // instead of the panner, the link group it controls
-				rml += R"(<select class="mixer-vca-group" title="VCA Channel Controls Link Group"/>)";
+			if (vca) // instead of the panner, the link group it controls, and its pop-up menu (p. 516)
+				rml += R"(<div class="mixer-row mixer-vca"><select class="mixer-vca-group" )"
+					   R"(title="VCA Channel Controls Link Group"/><button class="mixer-vca-menu icon-only" )"
+					   R"(menu="mixer-link-menu" title="VCA Fader Settings">)"
+					   R"(<svg class="icon" src="../icons/general-menu.svg"/></button></div>)";
 			if (channel->channel != nullptr)
 				rml +=
 					R"(<div class="mixer-buttons"><button class="toggle mute" control="mute" title="Mute">M</button>)"
@@ -943,13 +949,16 @@ namespace gnubase::ui
 			if (channel->channel != nullptr && m_kind != MixerKind::ChannelSettings && m_actions.editChannel)
 				rml += R"(<button class="mixer-edit" edit="" title="Edit Channel Settings">e</button>)";
 			// The fader, from -60 dB, linear until the channel strip's dB law (#107), and the meter of an audio or MIDI
-			// channel or of a VCA fader's channels summed (p. 516), whose bars come once the engine measured it
-			// (showMeters). MIDI channels have no fader here yet.
+			// channel, of a VCA fader's channels summed (p. 516) or of an input or output bus, whose bars come once the
+			// engine measured it (showMeters). MIDI channels and busses have no fader here yet; busses have a clipping
+			// indicator over the meter (p. 468).
 			const bool midi = channel->type == "midi";
-			if (audio || vca || midi)
+			const bool bus = channel->channel == nullptr;
+			if (audio || vca || midi || bus)
 			{
-				rml += std::string(R"(<div class="mixer-level">)") +
-					(midi ? "" : R"(<fader min="-60" max="6" default="0" step="0.1"/>)") + channelMeterScale() +
+				rml += std::string(bus ? R"(<div class="mixer-clip" title="Clipping Indicator"/>)" : "") +
+					R"(<div class="mixer-level">)" +
+					(midi || bus ? "" : R"(<fader min="-60" max="6" default="0" step="0.1"/>)") + channelMeterScale() +
 					R"(<div class="mixer-meter" contextmenu="mixer-meter-menu"/></div>)"
 					R"(<div class="mixer-readouts"><span class="mixer-volume"/>)"
 					R"(<span class="mixer-peak" title="Meter Peak Level"/></div>)";
@@ -1002,6 +1011,7 @@ namespace gnubase::ui
 			}
 			const std::optional<double> peak = engine::analysis::decibels(largest);
 			values.push_back(peak ? decibels(*peak) : "-inf");
+			values.emplace_back(largest >= 1.0f ? "clipped" : ""); // 0 dBFS reached since the last reset
 			shown.push_back(std::move(values));
 		}
 		return shown;
@@ -1019,7 +1029,7 @@ namespace gnubase::ui
 			if (bars == nullptr || peak == nullptr)
 				continue;
 			const std::vector<std::string>& values = shown[i];
-			const auto channels = static_cast<int>(values.size() / 2);
+			const auto channels = static_cast<int>((values.size() - 2) / 2);
 			if (bars->GetNumChildren() != channels)
 			{
 				std::string rml;
@@ -1037,7 +1047,9 @@ namespace gnubase::ui
 				else
 					meter->SetAttribute("peak", mark);
 			}
-			setText(*peak, values.back());
+			setText(*peak, values[values.size() - 2]);
+			if (Rml::Element* clip = strip->second->QuerySelector(".mixer-clip"))
+				clip->SetClass("clipped", !values.back().empty());
 		}
 	}
 
@@ -1450,32 +1462,42 @@ namespace gnubase::ui
 		m_revealing = 0;
 	}
 
-	void Mixer::showLinkMenu(uint64_t channel)
+	void Mixer::showLinkMenu(uint64_t channel, bool vca)
 	{
 		const auto menu = std::find_if(m_menus.begin(), m_menus.end(),
 			[](const Rml::ObserverPtr<Rml::Element>& each) { return each && each->GetId() == "mixer-link-menu"; });
 		if (menu == m_menus.end())
 			return;
 		m_linkChannel = channel;
-		const Json* group = linkGroup(m_project, channel, "channels").first;
+		m_linkVca = vca;
+		const Json* group = linkGroup(m_project, channel, vca ? "vca" : "channels").first;
 		const auto item = [](const std::string& link, const std::string& label, bool checked)
 		{
 			return R"(<menuitem type="toggle" link=")" + link + '"' + (checked ? R"( checked="")" : "") + ">" +
 				encode(label) + "</menuitem>";
 		};
-		// Unlink Selected Channels unlinks the line's group, as the mixer has no channel selection yet.
-		std::string rml = group != nullptr ? R"(<menuitem link="unlink">Unlink Selected Channels</menuitem>)"
-											 R"(<menuitem link="settings">Edit Link Group Settings</menuitem>)"
-										   : "";
-		rml += "<menuitem>Included in Link Group: " +
-			encode(group != nullptr ? group->at("name").get<std::string>() : "<None>") + "<menu>" +
-			item("0", "None", group == nullptr);
-		size_t number = 0;
-		for (const Json& each : m_project.value("linkGroups", Json::array()))
-			if (++number; each.at("vca") != channel) // a VCA fader can't be in the group it controls
-				rml += item(each.at("id").dump(), std::to_string(number) + " " + each.at("name").get<std::string>(),
-					group != nullptr && each.at("id") == group->at("id"));
-		rml += "</menu></menuitem>";
+		std::string rml;
+		if (vca) // the group the VCA fader controls, which the strip's drop-down list picks
+		{
+			rml = std::string(group != nullptr ? "<menuitem" : R"(<menuitem disabled="")") +
+				R"( link="settings">Edit Link Group Settings</menuitem>)";
+		}
+		else
+		{
+			// Unlink Selected Channels unlinks the line's group, as the mixer has no channel selection yet.
+			if (group != nullptr)
+				rml = R"(<menuitem link="unlink">Unlink Selected Channels</menuitem>)"
+					  R"(<menuitem link="settings">Edit Link Group Settings</menuitem>)";
+			rml += "<menuitem>Included in Link Group: " +
+				encode(group != nullptr ? group->at("name").get<std::string>() : "<None>") + "<menu>" +
+				item("0", "None", group == nullptr);
+			size_t number = 0;
+			for (const Json& each : m_project.value("linkGroups", Json::array()))
+				if (++number; each.at("vca") != channel) // a VCA fader can't be in the group it controls
+					rml += item(each.at("id").dump(), std::to_string(number) + " " + each.at("name").get<std::string>(),
+						group != nullptr && each.at("id") == group->at("id"));
+			rml += "</menu></menuitem>";
+		}
 		if (group != nullptr)
 		{
 			const Json& channels = group->at("channels");
@@ -1492,7 +1514,7 @@ namespace gnubase::ui
 	// which goes with its last channel; Unlink Selected Channels removes the group.
 	void Mixer::link(const std::string& item)
 	{
-		const Json* group = linkGroup(m_project, m_linkChannel, "channels").first;
+		const Json* group = linkGroup(m_project, m_linkChannel, m_linkVca ? "vca" : "channels").first;
 		if (item == "settings")
 		{
 			if (group != nullptr)
@@ -1769,6 +1791,10 @@ namespace gnubase::ui
 			{
 				link(attribute(*target, "link"));
 			}
+			else if (target->HasAttribute("add-track"))
+			{
+				m_binding.send("track.add", {{"type", attribute(*target, "add-track")}});
+			}
 			else if (target->HasAttribute("find"))
 			{
 				reveal(idAttribute(*target, "find"));
@@ -1797,9 +1823,10 @@ namespace gnubase::ui
 				m_binding.send(
 					"settings.set", {{"key", "meter.position"}, {"value", attribute(*target, "meter-position")}});
 			}
-			else if (target->IsClassSet("mixer-peak") || attribute(*target, "meter") == "reset")
+			else if (target->IsClassSet("mixer-peak") || target->IsClassSet("mixer-clip") ||
+				attribute(*target, "meter") == "reset")
 			{
-				m_binding.send("meter.reset", {{"meters", "channels"}}); // the peak level (p. 468)
+				m_binding.send("meter.reset", {{"meters", "channels"}}); // the peak level or a clipping indicator
 			}
 			else if (target->HasAttribute("deactivate"))
 			{
@@ -1850,12 +1877,16 @@ namespace gnubase::ui
 			if (target->GetId() == "mixer-find" ||
 				(target->GetParentNode() != nullptr && target->GetParentNode()->GetId() == "mixer-find"))
 				showFindMenu(); // before the popup behavior opens it on the click
-			// The press fills the display line's menu, which the popup behavior opens on the click, as the list
-			// editor's menus do.
+			// The press fills the display line's or the VCA fader's menu, which the popup behavior opens on the click,
+			// as the list editor's menus do.
 			if (Rml::Element* line = closest(target, "mixer-link", m_root.get());
 				line != nullptr && event.GetParameter("button", 0) == 0)
 				if (const MixerChannel* pressed = channelOf(line); pressed != nullptr && pressed->channel != nullptr)
 					showLinkMenu(pressed->id);
+			if (Rml::Element* button = closest(target, "mixer-vca-menu", m_root.get());
+				button != nullptr && event.GetParameter("button", 0) == 0)
+				if (const MixerChannel* pressed = channelOf(button))
+					showLinkMenu(pressed->id, true);
 			break;
 		}
 		case Rml::EventId::Mouseup: // anywhere in the window

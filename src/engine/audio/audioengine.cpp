@@ -606,7 +606,7 @@ namespace gnubase::engine
 		if (m_device &&
 			(m_snapshots.latest().revision != m_revision || autoMonitoring() != m_autoMonitoring ||
 				listenGains() != m_listenGains || m_settings.get(settings::g_audioMutePreSends) != m_mutePreSends ||
-				meterPosition() != m_meterPosition ||
+				meterPosition() != m_meterPosition || deviceOutputs() != m_deviceOutputs ||
 				m_settings.get(settings::g_editingTreatMutedAudioLikeDeleted) != m_treatMutedAudioLikeDeleted))
 			rebuild();
 		updateRecorder();
@@ -688,11 +688,21 @@ namespace gnubase::engine
 			static_cast<float>(volumeGain(m_settings.get(settings::g_audioListenLevel)))};
 	}
 
+	std::map<std::string, std::string> AudioEngine::deviceOutputs() const
+	{
+		std::map<std::string, std::string> outputs;
+		for (const auto& [name, device] : m_settings.value("midi.devices").items())
+			if (std::string output = device.value("output", std::string()); !output.empty())
+				outputs.emplace(name, std::move(output));
+		return outputs;
+	}
+
 	void AudioEngine::rebuild()
 	{
 		const RenderSnapshot& snapshot = m_snapshots.latest();
 		m_autoMonitoring = autoMonitoring();
 		m_listenGains = listenGains();
+		m_deviceOutputs = deviceOutputs();
 		m_mutePreSends = m_settings.get(settings::g_audioMutePreSends);
 		m_meterPosition = meterPosition();
 		m_treatMutedAudioLikeDeleted = m_settings.get(settings::g_editingTreatMutedAudioLikeDeleted);
@@ -849,12 +859,32 @@ namespace gnubase::engine
 	{
 		// A channel that comes back to its port before its release ran keeps its notes there.
 		std::map<std::pair<ObjectId, int>, std::shared_ptr<MidiPorts::HeldNotes>> kept;
-		for (const RenderChannel& channel : snapshot.channels)
+		// A MIDI channel that plays to neither an instrument nor a port of its own plays to its device's (p. 1113).
+		const auto portOf = [this](const RenderChannel& channel)
 		{
-			const int slot = channel.midiOutputPort.empty() ? -1 : m_midi.outputSlot(channel.midiOutputPort);
-			if (slot < 0)
-				continue;
-			const std::pair<ObjectId, int> key{channel.id, slot};
+			const auto device = m_deviceOutputs.find(channel.device);
+			if (!channel.midiOutputPort.empty() || channel.type != TrackType::Midi ||
+				channel.output.kind != RenderTarget::Kind::None || device == m_deviceOutputs.end())
+				return channel.midiOutputPort;
+			return device->second;
+		};
+		// What plays to a port: a channel, or the MIDI click as channel 0 after them, its node and the port's key.
+		struct Source
+		{
+			ObjectId channel = 0;
+			int node = -1;
+			std::string port;
+		};
+		std::vector<Source> sources;
+		for (const RenderChannel& channel : snapshot.channels)
+			if (std::string port = portOf(channel); !port.empty())
+				sources.push_back({channel.id, program.graph.find(channel.id), std::move(port)});
+		if (snapshot.metronome.midi && !snapshot.metronome.port.empty() && m_clickNode >= 0)
+			sources.push_back({0, m_clickNode, snapshot.metronome.port});
+		for (const Source& source : sources)
+		{
+			const int slot = m_midi.outputSlot(source.port);
+			const std::pair<ObjectId, int> key{source.channel, slot};
 			std::shared_ptr<MidiPorts::HeldNotes> held;
 			if (const auto found = m_portNotes.find(key); found != m_portNotes.end())
 				held = std::move(found->second);
@@ -867,7 +897,7 @@ namespace gnubase::engine
 			}
 			if (!held)
 				held = std::make_shared<MidiPorts::HeldNotes>();
-			program.midiOutputs.push_back({program.graph.find(channel.id), slot, held});
+			program.midiOutputs.push_back({source.node, slot, held});
 			kept.emplace(key, std::move(held));
 		}
 		for (auto& [key, held] : m_portNotes)
@@ -1375,14 +1405,16 @@ namespace gnubase::engine
 						next[number][slot];
 			state->sendsProject = snapshot.opened;
 		}
+		// The input and output busses' meters (reference manual p. 468), with the VCA faders' in the channel states.
 		for (graph::NodeDesc& node : desc.nodes)
-			if (node.kind == graph::NodeKind::VcaMeter)
+			if (node.kind == graph::NodeKind::VcaMeter || node.kind == graph::NodeKind::InputBus ||
+				node.kind == graph::NodeKind::OutputBus)
 			{
 				const auto kept = m_channelStates.find(node.object);
 				const std::shared_ptr<ChannelState> state =
 					kept != m_channelStates.end() ? kept->second : std::make_shared<ChannelState>();
 				states[node.object] = state;
-				node.processor = std::make_shared<VcaMeterStrip>(state);
+				node.processor = std::make_shared<MeterStrip>(state);
 			}
 		for (graph::NodeDesc& node : desc.nodes)
 			if (node.kind == graph::NodeKind::Listen)
@@ -1441,6 +1473,7 @@ namespace gnubase::engine
 		click.format = ChannelFormat::Mono;
 		click.processor = m_metronome;
 		desc.nodes.push_back(std::move(click));
+		m_clickNode = node;
 		if (settings.audio)
 			for (const int output : outputs)
 				desc.audio.push_back({node, output});
