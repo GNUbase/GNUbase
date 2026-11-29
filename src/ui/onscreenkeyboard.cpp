@@ -146,7 +146,8 @@ namespace gnubase::ui
 	{
 		if (const int key = keyFor(keys); key >= 0)
 		{
-			noteOn(placeOf(keys), key);
+			if (!keys.repeat) // the key is held: its note plays on
+				noteOn(placeOf(keys), key);
 			return true;
 		}
 		return !bound ||

@@ -17,6 +17,7 @@
 #include <RmlUi/Core/Input.h>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -46,6 +47,24 @@ namespace
 		const Json& box = found[0].at("box");
 		return point(box.at("x").get<int>() + (box.at("width").get<int>() / 2),
 			box.at("y").get<int>() + (box.at("height").get<int>() / 2));
+	}
+
+	// The middle of the part of an element that a scrolling container shows, for an element larger than the
+	// container: scrolling it into view only lines up one of its edges, which leaves its middle hidden.
+	ui::Target middleShown(test::UiApp& app, const std::string& selector, const std::string& container)
+	{
+		const auto box = [&](const std::string& matching)
+		{ return app.ui().dom(std::nullopt, matching, 0).at("elements").at(0).at("box"); };
+		const Json shown = box(selector);
+		const Json view = box(container);
+		const auto centre = [&](const char* start, const char* length)
+		{
+			const int from = std::max(shown.at(start).get<int>(), view.at(start).get<int>());
+			const int to = std::min(shown.at(start).get<int>() + shown.at(length).get<int>(),
+				view.at(start).get<int>() + view.at(length).get<int>());
+			return from + ((to - from) / 2);
+		};
+		return point(centre("x", "width"), centre("y", "height"));
 	}
 
 	// The pointer that shows, by the name the style sheets give it: empty for the OS's arrow.
@@ -302,4 +321,38 @@ TEST_CASE("the controller lanes show the tools' pointers in the drum and the in-
 		app.ui().move(std::nullopt, at(area));
 		CHECK(pointer(app).empty()); // no controller event there to erase
 	}
+}
+
+TEST_CASE("the project window's tool pointer doesn't show through the in-place editor", "[ui]")
+{
+	// The in-place editor sits in the event lanes; where its own tool sets no pointer, the OS's arrow shows, not the
+	// project window's draw tool (#2171).
+	test::UiApp app({1200, 800});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	const uint64_t track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * time::g_ticksPerQuarter}});
+	app.shell().step(std::chrono::milliseconds(0));
+	app.keys().run("tool.draw", Json::object(), app.main(), nullptr);
+	REQUIRE(pointerOver(app, middle(app, "event-lanes.events")) == "tool-draw"); // over the project window's lanes
+	app.appUi().trackList()->select({track});
+	app.call("editor.inPlace", {{"tracks", {track}}, {"open", true}});
+	app.call("editor.set",
+		{{"editor", "inPlace:" + std::to_string(track)}, {"lanes", {{{"type", "controller"}, {"number", 1}}}}});
+	const std::string editor = ".in-place-editor[track=\"" + std::to_string(track) + "\"]";
+	const std::string grid = editor + " .key-editor-grid";
+	const std::string area = editor + " .controller-lane[lane-kind=controller] .controller-lane-area";
+	REQUIRE(app.waitUntil([&] { return app.ui().dom(std::nullopt, area, 0).at("elements").size() == 1; }));
+	app.ui().click(std::nullopt,
+		at(".track-list listitem[value=\"" + std::to_string(track) + "\"] .in-place-toolbar-toggle"),
+		ui::MouseButton::Left, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	// Where the note display shows the grid: in a window smaller than asked for, such as CI's, the display is shorter
+	// than the grid's 128 pitch rows.
+	const std::string body = editor + " .key-editor-body";
+	CHECK(pointerOver(app, middleShown(app, grid, body)).empty()); // the in-place object selection tool
+	CHECK(pointerOver(app, at(area)).empty());
+	app.ui().click(std::nullopt, at(editor + " .key-tool[key-tool=erase]"), ui::MouseButton::Left, 1, {});
+	CHECK(pointerOver(app, at(area)).empty()); // no controller event there to erase
+	CHECK(pointerOver(app, middleShown(app, grid, body)) == "tool-erase");
 }

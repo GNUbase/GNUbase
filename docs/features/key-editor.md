@@ -74,8 +74,10 @@ the edits of several parts go in one `history.transaction`.
 
 ```
 .key-editor[tool=objectSelection|draw|line|erase|trim|split|glue|mute]
-  .toolbar.key-editor-toolbar         its items wrap onto three rows at most; the rest is hidden, the last first (#2169)
-                                      (the in-place editor's shows them all)
+  .toolbar.key-editor-toolbar         its sections (.toolbar-section[section]) of the set keyEditorToolbar,
+                                      drumEditorToolbar or inPlaceToolbar, context menu #key-toolbar-setup (below);
+                                      its items wrap onto three rows at most; the rest is hidden, the last first
+                                      (#2169) (the in-place editor's shows them all)
     button.key-tool[key-tool]         the tools; .checked for the current one; the chosen line tool opens
                                       #key-line-menu with its modes (controller-lanes.md)
     button.key-transpose[semitones]   Move Up, Move Down, Move Up More, Move Down More (+1, -1, +12, -12)
@@ -90,7 +92,9 @@ the edits of several parts go in one `history.transaction`.
     button.key-input[setting=indicateTranspositions]
                                       Indicate Transpositions (not in the drum editor); .checked while on
   .info-line.key-editor-info          the first selected note: textdisplay[field=start|end|length|pitch|velocity|
-                                      releaseVelocity|channel]; .empty without, .multiple with several selected
+                                      releaseVelocity|channel]; .empty without, .multiple with several selected;
+                                      its fields are the sections of the set keyEditorInfoLine, drumEditorInfoLine
+                                      or inPlaceInfoLine, context menu #key-info-setup
   .editor-parts                       an .editor-part-row[track] per track, its .editor-part[part] at their time
   .key-editor-body                    scrolls vertically
     .key-editor-keys                  the piano keyboard: 128 .key-editor-key[pitch], the 75 white keys first, then
@@ -149,9 +153,11 @@ A press in the note display gives the editor the keyboard focus. Its element is 
 and Down transpose the selected notes by a semitone, with Shift by an octave, and Delete and Backspace delete them
 (p. 1214): the key commands `keyEditor.transposeUp`, `keyEditor.transposeDown`, `keyEditor.transposeOctaveUp`,
 `keyEditor.transposeOctaveDown` and `keyEditor.delete` ([key-commands.md](key-commands.md), #679), which the Key
-Commands dialog binds to other keys. With step input on, Right and Left (`keyEditor.stepRight`, `keyEditor.stepLeft`)
-send `editor.step` (p. 1220); with it off they select the next or previous event as elsewhere. In the lower zone they come before the project window's keys, so Delete deletes
-the notes, not the project window's selected events.
+Commands dialog binds to other keys. Holding Up or Down goes on transposing on the OS's key repeats, each from the
+pitches the engine has, however fast they come (#2109). With step input on, Right and Left (`keyEditor.stepRight`,
+`keyEditor.stepLeft`) send `editor.step` (p. 1220); with it off they select the next or previous event as elsewhere.
+In the lower zone they come before the project window's keys, so Delete deletes the notes, not the project window's
+selected events.
 
 | Tool | Gesture | Reference |
 |---|---|---|
@@ -205,6 +211,14 @@ the notes, not the project window's selected events.
 - **Event Colors** (pp. 1133-1134, [colors.md](colors.md)): the toolbar's `#key-event-colors` opens
   `#key-event-colors-menu`, which sets the view's `eventColors`: Velocity (at first), Pitch, Channel, Part or Sound
   Slot, and Setup for the first three's colors. The drum editor and the in-place editor have it too.
+- **Setup panes** (p. 1575, [docking.md](docking.md)): the toolbar's sections are Tool Buttons, Transpose Palette,
+  Step Input (with MIDI Input and the recording options), Auto Select Controllers, Acoustic Feedback, Length Quantize,
+  Insert Velocity, Event Colors, then Note Expression and Indicate Transpositions in the key editor, and Drum Map,
+  Pitch Visibility, Solo Instrument, Names, Show Note Length and Grid Type in the drum editor; the info line's are its
+  fields. A right click on the toolbar or the info line opens its setup pane (`#key-toolbar-setup`, `#key-info-setup`,
+  with the editor's menu id suffix), which shows, hides and orders them, with presets, Show All and Reset All. The key
+  editor, the drum editor and the in-place editors each have sets of their own, so hiding a section in one hides it
+  in the editors of that kind in the window, and the window's layout keeps it.
 - **Clicking a part** in the row of parts activates it, as `MidiEditor` handles clicks on `[part]` (p. 1152); a click
   on a note activates its part too.
 
@@ -257,8 +271,9 @@ key editor's context menu.
   again during it; a move's notes at the time under the mouse as the range changes during it; the erase, trim (and with
   Alt), split and glue tools, and the split tool splitting the selected notes of two parts at one position in one undo
   step; each gesture's undo step named the same over notes of one part and of two, also the drumstick's delete drag
-  (`tests/drumeditor_ui_tests.cpp`); the transpose palette, Up and Down (with Shift), Delete and Backspace, and
-  Transpose Up bound to another key, and typing a pitch and a start before the part's on the info line; step input with
+  (`tests/drumeditor_ui_tests.cpp`); the transpose palette, Up and Down (with Shift), Delete and Backspace, held Up
+  and Down transposing once per key repeat (`tests/midifunctions_ui_tests.cpp`), and Transpose Up bound to another
+  key, and typing a pitch and a start before the part's on the info line; step input with
   its cursor, a click moving it, Right and Left moving it, and MIDI input selecting the next note; the Chord Editing section naming and changing a
   chord; the toolbox with the setting on and off, with and without a modifier key, choosing tools; drags on the
   keyboard's left part zooming the rows in and out between the limits, from the height a style sheet gives them, also
@@ -275,4 +290,5 @@ key editor's context menu.
   transpose event on the row it plays at, a note drawn there getting the pitch that plays at that row, a move changing
   the pitch by the rows dragged, and every note on its own row again once it is off; a note dragged across a transpose
   event shown and played by Acoustic Feedback at the pitch it lands on, before and after the release; the drum editor,
-  which keeps the view's setting, without the toggle and with the notes on their own rows.
+  which keeps the view's setting, without the toggle and with the notes on their own rows; the toolbar's sections of
+  the key editor and the drum editor in the editor window.

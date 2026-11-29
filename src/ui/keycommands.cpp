@@ -484,6 +484,12 @@ namespace gnubase::ui
 		if (!found)
 			return false;
 		const auto& [binding, zone] = *found;
+		if (keys.repeat)
+		{
+			const auto ui = m_uiCommands.find(binding.command);
+			if (ui == m_uiCommands.end() || !ui->second.repeats)
+				return false;
+		}
 		hold(binding.keys.key, binding.command);
 		start(binding.command, binding.parameters, window, zone);
 		return true;
