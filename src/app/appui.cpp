@@ -3462,6 +3462,23 @@ namespace gnubase::app
 						return track.at("type") == "folder" && track.value("groupEditing", false);
 				return false;
 			});
+		// Locating to hitpoints in the project window (p. 641): of the audio events on the first selected track.
+		for (const bool next : {true, false})
+		{
+			const char* id = next ? "locate.nextHitpoint" : "locate.previousHitpoint";
+			m_keys.add({id,
+				next ? "Moves the project cursor to the next hitpoint of the selected track's audio events."
+					 : "Moves the project cursor to the previous hitpoint of the selected track's audio events.",
+				[this, next](ui::Window&, Rml::Element*)
+				{
+					if (m_trackList && !m_trackList->selection().empty())
+						m_binding.send(next ? "track.locateNextHitpoint" : "track.locatePreviousHitpoint",
+							{{"track", m_trackList->selection().front()}});
+				}});
+			m_keys.enableWhen(
+				id, [this](ui::Window&, Rml::Element*) { return m_trackList && !m_trackList->selection().empty(); });
+			m_keys.bind({next ? "Alt+N" : "Alt+B", id, engine::Json::object(), "project"});
+		}
 	}
 
 	// Show Sampler, and the sampler panel's zoom (p. 717) on the project window's zoom keys while the panel has the
