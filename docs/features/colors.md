@@ -45,14 +45,14 @@ its track's.
   waveform in a lighter shade of it, and selected events lit over it (#1312); the other themes fill events opaque.
   The tint outlines colored events also where the theme gives uncolored ones no outline, and waveforms keep the
   events' inset off their lanes' edges themselves (#1332, [canvas.md](canvas.md)).
-- **Select Color for Selected Tracks or Events** (pp. 112–115): the toolbar's `#select-color` opens `#color-menu`,
-  which `ui::ColorMenu` (`src/ui/colormenu.h`) fills from the color set each time it opens: a swatch and the name per
-  color with the user setting `ui.selectColorsByName` (Select Colors by Name, p. 118), otherwise swatches only, ten to
-  a row, each with its color's name in its attribute `title` as its tooltip, the menu with the class `swatches`. It
-  follows the setting at once, also in the Choose Track Color and Choose Event Color panes below. With events selected in the display, a color goes to them (`event.set`) and the first item, Set Event Color
-  to Track, makes them follow their track again; otherwise the color goes to the selected tracks, one undo step
-  "Colorize Tracks", and the first item is Set Track Color to Default. Each item has the attribute `color`, the color
-  it gives or empty.
+- **Select Color for Selected Tracks or Events** (pp. 112–115): the toolbar's `#select-color` opens `#color-menu`, which
+  `ui::ColorMenu` (`src/ui/colormenu.h`) fills from the color set each time it opens: a swatch and the name per color
+  with the user setting `ui.selectColorsByName` (Select Colors by Name, p. 118), otherwise swatches only, ten to a row,
+  each with its color's name in its attribute `title` as its tooltip, the menu with the class `swatches`. It follows the
+  setting at once, also in the Choose Track Color and Choose Event Color panes below. With events selected in the
+  display, a color goes to them (`event.set`) and the first item, Set Event Color to Track, makes them follow their
+  track again; otherwise the color goes to the selected tracks, one undo step "Colorize Tracks", and the first item is
+  Set Track Color to Default. Each item has the attribute `color`, the color it gives or empty.
 - **Colorizing single tracks** (p. 113): an Alt-click on the left area of a track in the track list, its color strip
   or its row left of its name, or on the header of the inspector's Basics section opens the same menu at the mouse as
   the Choose Track Color pane. Its color goes to that one track, also with events selected ("Colorize Tracks"); the
@@ -98,14 +98,20 @@ its track's.
   `resources/ui/event-colors.rml` (Velocity, Pitch or Channel Colors Setup, pp. 1134-1136): a row per color with its
   swatch and what it is for, and the color picker for the selected one; OK sets `ui.eventColors`, which the editors
   follow at once, and Cancel drops the changes. The colors are the user's, not the project's.
+- **The list editor's Event Colors** (pp. 1133-1134, 1248, 1255): its toolbar's `#list-event-colors` opens
+  `#list-event-colors-menu` with the same schemes and Setup, on the same `eventColors` of its view, and colors the
+  events in its event display (`.list-event`): Velocity and Pitch the notes, Channel every event with a channel (all
+  but SysEx and directions), Part every event, Sound Slot the notes. Selected events and those of parts that aren't
+  editable keep the style sheets' look; a colored one has the color as `background-color` and in its attribute
+  `color`.
 - **Styling.** The swatches and the color strip get `background-color` from code because the color is user data
   (CLAUDE.md, UI conventions); `tests/stylerules_tests.cpp` lists those files, and checks the documents' Lua too.
 
 ## Not yet
 
 Colorizing track controls and mixer channels with their track's color (pp. 1621-1622, with the mixer, #106, and the
-inspector, #89), the Event Colors menu's Grid Match, Voice and Scale/Chords with their Setup dialogs (pp. 1134-1136),
-and the list editor's event colors.
+inspector, #89), and the Event Colors menu's Grid Match, Voice and Scale/Chords with their Setup dialogs
+(pp. 1134-1136).
 
 ## Checks
 
@@ -130,7 +136,9 @@ and the list editor's event colors.
   sizes and refused colors; `tests/keyeditor_ui_tests.cpp`: the Event Colors menu's Velocity, Pitch, Channel and Part,
   no Default, a selected note keeping its look, the drum and in-place editors' menus and the notes of a part that
   isn't editable keeping their look; the Channel and Pitch setup dialogs, OK keeping a recolored channel and Cancel
-  dropping a change, Part and Sound Slot without Setup and Velocity with it again;
+  dropping a change, Part and Sound Slot without Setup and Velocity with it again; `tests/color_tests.cpp`: the list
+  editor's menu, Velocity and Pitch coloring notes, Channel and Part controller events too, a selected event keeping its
+  look, Setup disabled for Part and opening Channel Colors Setup, and a changed `ui.eventColors` followed at once;
   `tests/articulationmaps_ui_tests.cpp`: Sound Slot, a slot without a color, and the slot following a note's attributes.
 - `tests/eventediting_tests.cpp`: the color tool coloring an event and the selection, Alt taking an event's own
   color, its track's, or none from a track with the default color, the wheel's steps and Ctrl asking for the pane.
