@@ -89,7 +89,10 @@ namespace gnubase::engine
 				"and muting without the panner, and input after the pre section, its input gain and low and high cut, "
 				"per audio channel of the channel; a MIDI channel's one value is the velocity of the loudest note that "
 				"sounds, 127 as 0 dBFS. A VCA channel's level is the sum of the outputs of the channels it controls, "
-				"after their faders, panners and muting whatever meter.position says, in the main mix's format. Each "
+				"after their faders, panners and muting whatever meter.position says, in the main mix's format. An "
+				"input or "
+				"output bus's level (an input or output channel's, listed after the channels) is what goes through it, "
+				"per audio channel of the bus, whatever meter.position says: an input bus's the device's inputs. Each "
 				"has peak (the largest sample of the last 100 ms) and rms (averaged over the last 300 ms) in dBFS, and "
 				"their maxima peakMax and rmsMax since meter.reset, also while the transport stands; null for silence, "
 				"empty lists for VCA channels without audio channels and channels that haven't played yet. main: the "
@@ -119,10 +122,14 @@ namespace gnubase::engine
 					// and while no device runs there is none.
 					const std::vector<RenderChannel>& known = m_snapshots.latest().channels;
 					const std::vector<RenderVca>& vcas = m_snapshots.latest().vcas;
+					const std::vector<RenderBus>& busses = m_snapshots.latest().busses;
 					for (const ObjectId id : wanted)
 						if (std::none_of(known.begin(), known.end(),
 								[id](const RenderChannel& channel) { return channel.id == id; }) &&
-							std::none_of(vcas.begin(), vcas.end(), [id](const RenderVca& vca) { return vca.id == id; }))
+							std::none_of(
+								vcas.begin(), vcas.end(), [id](const RenderVca& vca) { return vca.id == id; }) &&
+							std::none_of(
+								busses.begin(), busses.end(), [id](const RenderBus& bus) { return bus.id == id; }))
 							throw CommandError("no channel " + std::to_string(id));
 				}
 				else
@@ -131,6 +138,8 @@ namespace gnubase::engine
 						wanted.push_back(channel.id);
 					for (const RenderVca& vca : m_snapshots.latest().vcas)
 						wanted.push_back(vca.id);
+					for (const RenderBus& bus : m_snapshots.latest().busses)
+						wanted.push_back(bus.id);
 				}
 				Json channels = Json::array();
 				for (const ObjectId id : wanted)
@@ -161,7 +170,8 @@ namespace gnubase::engine
 				"only the main mix's peakMax, rmsMax and truePeakHold (the master meter's reset), \"loudness\" only "
 				"the loudness meter's values, truePeakMax included (its Reset Loudness), \"mainRmsMax\" only the main "
 				"mix's rmsMax (a Ctrl-click on RMS Max.), \"mainTruePeakHold\" only its truePeakHold (on Peak Max.), "
-				"\"channels\" only every channel's peakMax and rmsMax (a click on a channel's peak level); left out, "
+				"\"channels\" only every channel's and bus's peakMax and rmsMax (a click on a channel's peak level); "
+				"left out, "
 				"everything, every channel's maxima included. Announces meter.reset with the meters given.",
 				Json::parse(R"({"type": "object", "additionalProperties": false,
 					"properties": {"meters": {"type": "string",

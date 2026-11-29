@@ -1375,14 +1375,16 @@ namespace gnubase::engine
 						next[number][slot];
 			state->sendsProject = snapshot.opened;
 		}
+		// The input and output busses' meters (reference manual p. 468), with the VCA faders' in the channel states.
 		for (graph::NodeDesc& node : desc.nodes)
-			if (node.kind == graph::NodeKind::VcaMeter)
+			if (node.kind == graph::NodeKind::VcaMeter || node.kind == graph::NodeKind::InputBus ||
+				node.kind == graph::NodeKind::OutputBus)
 			{
 				const auto kept = m_channelStates.find(node.object);
 				const std::shared_ptr<ChannelState> state =
 					kept != m_channelStates.end() ? kept->second : std::make_shared<ChannelState>();
 				states[node.object] = state;
-				node.processor = std::make_shared<VcaMeterStrip>(state);
+				node.processor = std::make_shared<MeterStrip>(state);
 			}
 		for (graph::NodeDesc& node : desc.nodes)
 			if (node.kind == graph::NodeKind::Listen)

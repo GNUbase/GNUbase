@@ -142,7 +142,10 @@ bars, and under it, beside the fader's volume, the Meter Peak Level
 `channels`), not the master meter's. The bars come once the engine measured the channel, after it first played. The
 mixers read them through `ui::MeterReader`, the UI's one reader of the meters, which the right zone's meter display
 shares ([metering.md](metering.md)). A VCA fader's meter sums its channels' outputs after their faders and panners,
-whatever `meter.position` says ([link-groups.md](link-groups.md)); busses have no meter yet.
+whatever `meter.position` says ([link-groups.md](link-groups.md)). The input and output channels' strips, the busses',
+have their bus's meter without a fader, and over it a clipping indicator (`.mixer-clip`, p. 468), which turns
+`.clipped` once the bus's peak maximum reached 0 dBFS and stays so until the meters are reset: a click on it resets
+them as a click on the peak level does.
 
 A right click on a meter opens its Global Meter Settings (`#mixer-meter-menu`, p. 467), the user settings that every
 mixer's meters follow: Meter Peak - Hold Peaks (`meter.holdPeaks`, on by default) shows the peak marks; Meter Peak -
@@ -160,7 +163,7 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 Channel selection and the agents and Move Selected Channels commands that work on it, dragging several channels at
 once and the green drop line; the Zones tab (locking channels to the left and right), the History and Snapshots tabs and
 the right zone; the channel overview, the meter bridge, Channel Latency, the inserts section (#113), routing several selected channels at once (p. 471) and the
-channel meters' colors (the +3 dB digital scale's color handles) and clipping indicators (pp. 467-468, [metering.md](metering.md)); selecting the channel that Find Track/Channel finds, channel visibility configurations, linking mixers ([link-groups.md](link-groups.md) links channels), the zoom palette and the transport buttons of the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and faders of busses. The
+channel meters' colors (the +3 dB digital scale's color handles, pp. 467-468, [metering.md](metering.md)); selecting the channel that Find Track/Channel finds, channel visibility configurations, linking mixers ([link-groups.md](link-groups.md) links channels), the zoom palette and the transport buttons of the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and faders of busses. The
 windows' places are kept in `ui.layout` and workspaces ([workspaces.md](workspaces.md)).
 
 ## Checks
