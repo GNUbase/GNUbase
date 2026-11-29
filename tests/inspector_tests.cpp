@@ -1311,7 +1311,7 @@ TEST_CASE("the toolbar's setup pane shows, hides and orders its sections, with p
 	ui::Docking& docking = window.app.appUi().docking();
 	const std::vector<std::string> defaults = docking.sections("project", "toolbar");
 	CHECK(defaults ==
-		std::vector<std::string>{"tools", "autoScroll", "zoomPresets", "snap", "gridType", "quantize", "color",
+		std::vector<std::string>{"tools", "autoScroll", "zoomPresets", "snap", "gridType", "quantize", "color", "nudge",
 			"trackVisibility", "states", "rootKey", "zones"});
 	const auto openPane = [&window]
 	{
@@ -1402,17 +1402,83 @@ TEST_CASE("the toolbar's setup pane shows, hides and orders its sections, with p
 	atEdges(quantizeFirst);
 }
 
+TEST_CASE("the toolbar's Nudge section nudges, and with Mod Move Left and Move Right nudge a range's contents", "[ui]")
+{
+	// Reference manual pp. 62-63, 257 (#2178). Hidden by default, as the setup pane shows it.
+	Window window(1024);
+	CHECK(hasClass(window.app, "#toolbar [section=nudge]", "hidden"));
+	window.app.appUi().docking().setSectionHidden("project", "toolbar", "nudge", false);
+	// First in the toolbar, so that it has room in a window as narrow as the CI runners' monitors.
+	window.app.appUi().docking().moveSection("project", "toolbar", "nudge", "tools");
+	const uint64_t track = window.addTrack({{"type", "midi"}});
+	const uint64_t part = window.addPart(track, 4 * g_quarter, 4 * g_quarter, "Part");
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return !hasClass(window.app, "#toolbar [section=nudge]", "hidden") &&
+				!hasClass(window.app, "#toolbar [section=nudge]", "no-room");
+		}));
+	const auto click = [&window](const char* button, const std::vector<std::string>& modifiers = {})
+	{
+		window.app.ui().click(std::nullopt, {std::string("#toolbar button[nudge=") + button + "]", 0, std::nullopt},
+			ui::MouseButton::Left, 1, modifiers);
+		window.app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// Move Right moves the selected part.
+	window.display.select({part});
+	click("edit.nudgeRight");
+	REQUIRE(window.app.waitUntil([&] { return window.part(part).at("position") != 4 * g_quarter; }));
+	const int64_t step = window.part(part).at("position").get<int64_t>() - (4 * g_quarter);
+	CHECK(step > 0);
+
+	window.call("history.undo");
+	REQUIRE(window.app.waitUntil([&] { return window.part(part).at("position") == 4 * g_quarter; }));
+
+	// With a range in the part, from 2.5 to 3 seconds, and Range Tool Splits Partly Selected Events, Mod and Move
+	// Right move what lies in it, cut out of the part, and the range with it; Move Left moves the range alone.
+	window.call("settings.set", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}, {"value", true}});
+	window.display.setTool(ui::Tool::RangeSelection);
+	window.display.setRange(ui::RangeSelection{120000, 144000, {track}});
+	window.app.shell().step(std::chrono::milliseconds(0));
+	click("edit.nudgeRight", {"ctrl"});
+	REQUIRE(window.app.waitUntil([&] { return window.call("project.get").at("midiParts").size() == 3; }));
+	const int64_t moved = window.display.range().value_or(ui::RangeSelection{}).start;
+	CHECK(moved > 120000);
+	click("edit.nudgeLeft");
+	REQUIRE(window.app.waitUntil([&] { return window.display.range().value_or(ui::RangeSelection{}).start < moved; }));
+	CHECK(window.call("project.get").at("midiParts").size() == 3);
+}
+
 namespace
 {
+	// The toolbar's sections in their order, without those hidden in the setup pane, such as the Nudge section by
+	// default.
+	std::vector<std::string> shownSections(Window& window)
+	{
+		std::vector<std::string> shown;
+		for (const std::string& name : window.app.appUi().docking().sections("project", "toolbar"))
+			if (!hasClass(window.app, "#toolbar [section=" + name + "]", "hidden"))
+				shown.push_back(name);
+		return shown;
+	}
+
 	// Checks what the room in the project window's toolbar shows of an order of its sections (#1178, #1188): the
 	// shown sections before the spacer come first, those the window has no room for (.no-room) after them, and the
 	// first of those would not fit where the spacer is; no button covers the next one, the gaps are those of the
 	// order `expected` measured, and the last section ends as far from the toolbar's right edge as the first button
 	// starts from its left one. Returns the sections shown. Steps the shell first, unless step is false.
 	std::vector<std::string> checkToolbarRoom(
-		Window& window, const std::vector<std::string>& order, const ToolbarGaps& expected, bool step = true)
+		Window& window, const std::vector<std::string>& sections, const ToolbarGaps& expected, bool step = true)
 	{
-		const ToolbarGaps gaps = toolbarGaps(window, order, step);
+		if (step)
+			window.app.shell().step(std::chrono::milliseconds(0));
+		// The sections hidden in the setup pane, such as the Nudge section by default, take no room.
+		std::vector<std::string> order;
+		for (const std::string& name : sections)
+			if (!hasClass(window.app, "#toolbar [section=" + name + "]", "hidden"))
+				order.push_back(name);
+		const ToolbarGaps gaps = toolbarGaps(window, order, false);
 		const double ratio = window.app.main().dpRatio();
 		if (gaps.between.empty())
 			CHECK(std::abs(gaps.inset - expected.inset) <= 1.0); // no gap between sections before the last place
@@ -1476,7 +1542,7 @@ TEST_CASE("the toolbar shows the sections it has room for, the last before the s
 		Window window(width);
 		REQUIRE(window.app.main().pixelSize().width == width); // a smaller display would test something else
 		ui::Docking& docking = window.app.appUi().docking();
-		const std::vector<std::string> defaults = docking.sections("project", "toolbar");
+		const std::vector<std::string> defaults = shownSections(window);
 		// Narrower in dp first, then wider: the sections the room hid show again.
 		std::vector<float> ratios = {1.25F, 1.0F};
 		if (width == 1024)
@@ -1512,8 +1578,7 @@ TEST_CASE("Warp Quantize On/Off goes from the toolbar before any section does", 
 {
 	// The reference's toolbar hides its items one after another as the window narrows (the reference manual, p. 65).
 	Window window(1024);
-	const ui::Docking& docking = window.app.appUi().docking();
-	const std::vector<std::string> defaults = docking.sections("project", "toolbar");
+	const std::vector<std::string> defaults = shownSections(window);
 	const auto noRoom = [&window](const std::string& selector) { return hasClass(window.app, selector, "no-room"); };
 	const std::string warp = "#toolbar-quantize-warp";
 	// Narrower in dp step by step, from about 1463 dp, until the quantize section goes, and on until the section
@@ -1567,7 +1632,7 @@ TEST_CASE("the toolbar makes room for its sections with the widest labels, and f
 		Window window(width);
 		REQUIRE(window.app.main().pixelSize().width == width);
 		ui::Docking& docking = window.app.appUi().docking();
-		const std::vector<std::string> defaults = docking.sections("project", "toolbar");
+		const std::vector<std::string> defaults = shownSections(window);
 		const ToolbarGaps reference = toolbarGaps(window, defaults);
 		const std::vector<std::string> before = checkToolbarRoom(window, defaults, reference);
 
