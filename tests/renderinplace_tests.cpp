@@ -1425,12 +1425,25 @@ TEST_CASE("an unfreeze with deleteFiles deletes the freeze files once it can't b
 	rename("Dropped");
 	CHECK_FALSE(fs::exists(first));
 	run(project.client, "history.set", {{"maxSteps", 0}});
+	// Undone, and its redo dropped by an unfreeze with Keep Freeze Files: that one stands, also once it is dropped.
+	const fs::path second = freeze();
+	unfreeze(true);
+	run(project.client, "history.undo");
+	unfreeze(false);
+	run(project.client, "history.set", {{"maxSteps", 1}});
+	rename("Kept");
+	CHECK(fs::exists(second));
+	run(project.client, "history.set", {{"maxSteps", 0}});
 
 	// Closing the project deletes the files of the unfreezes that are done, and keeps those kept or undone.
 	const fs::path kept = freeze();
 	unfreeze(false);
 	const fs::path deleted = freeze();
 	unfreeze(true);
+	const fs::path replaced = freeze();
+	unfreeze(true);
+	run(project.client, "history.undo");
+	unfreeze(false);
 	const fs::path undone = freeze();
 	unfreeze(true);
 	run(project.client, "history.undo");
@@ -1438,7 +1451,44 @@ TEST_CASE("an unfreeze with deleteFiles deletes the freeze files once it can't b
 	run(project.client, "project.new");
 	CHECK(fs::exists(kept));
 	CHECK_FALSE(fs::exists(deleted));
+	CHECK(fs::exists(replaced));
 	CHECK(fs::exists(undone));
+}
+
+TEST_CASE(
+	"an unfreeze with deleteFiles keeps the freeze file that the project opened next plays (#760)", "[integration]")
+{
+	// A revert, or loading the same file again, reuses the freeze file extracted from the project file.
+	Session project;
+	const Session::Track audio = project.addTrack("Ramp");
+	run(project.client, "track.freeze", {{"tracks", {audio.track}}, {"tail", 0}});
+	const fs::path file = project.folder.path() / "revert.dawproject";
+	run(project.client, "project.save", {{"path", file.u8string()}});
+	run(project.client, "project.load", {{"path", file.u8string()}});
+	const std::string extracted = project.track(audio.track).at("frozen").at("path").get<std::string>();
+	run(project.client, "track.unfreeze", {{"tracks", {audio.track}}, {"deleteFiles", true}});
+	run(project.client, "project.revert");
+	CHECK(project.track(audio.track).at("frozen").at("path") == extracted);
+	CHECK(fs::exists(fs::u8path(extracted)));
+}
+
+TEST_CASE("an unfreeze with deleteFiles deletes the freeze file when the engine shuts down (#760)", "[integration]")
+{
+	// Shutting down closes the project. The file goes into a folder that outlives the session's own.
+	const gnubase::test::TempDir folder;
+	fs::path frozen;
+	{
+		Session project;
+		const Session::Track audio = project.addTrack("Ramp");
+		run(project.client, "track.freeze", {{"tracks", {audio.track}}, {"tail", 0}});
+		const fs::path file = folder.path() / "shutdown.dawproject";
+		run(project.client, "project.save", {{"path", file.u8string()}});
+		run(project.client, "project.load", {{"path", file.u8string()}});
+		frozen = fs::u8path(project.track(audio.track).at("frozen").at("path").get<std::string>());
+		run(project.client, "track.unfreeze", {{"tracks", {audio.track}}, {"deleteFiles", true}});
+		CHECK(fs::exists(frozen));
+	}
+	CHECK_FALSE(fs::exists(frozen));
 }
 
 TEST_CASE("hiding the source tracks still works once a hidden track has been removed", "[integration]")

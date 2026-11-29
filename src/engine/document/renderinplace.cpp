@@ -637,26 +637,42 @@ namespace gnubase::engine
 	{
 		const auto frozenWith = [](const std::optional<Track>& track, const std::string& path)
 		{ return track && track->frozen && track->frozen->path == path; };
-		std::vector<std::string> pending;
-		for (std::string& path : m_unfrozenFiles)
+		const std::vector<HistoryStep>& steps = m_history.steps();
+		std::vector<UnfrozenFile> pending;
+		for (UnfrozenFile& file : m_unfrozenFiles)
 		{
-			bool unfreezes = false;
+			// Its step can still be undone or redone: the file waits for it.
+			if (!closing &&
+				(file.step == 0 ||
+					std::any_of(
+						steps.begin(), steps.end(), [&file](const HistoryStep& step) { return step.id == file.step; })))
+			{
+				pending.push_back(std::move(file));
+				continue;
+			}
+			// On closing the project is the one opened next, which a revert opens with the same extracted file.
 			bool used = std::any_of(m_project.trackById.begin(), m_project.trackById.end(),
-				[&](const auto& track) { return track.second.frozen && track.second.frozen->path == path; });
+				[&file](const auto& track) { return track.second.frozen && track.second.frozen->path == file.path; });
 			if (!closing)
-				for (const HistoryStep& step : m_history.steps())
+				for (const HistoryStep& step : steps)
 					for (const ObjectChange<Track>& change : step.change.tracks)
-					{
-						unfreezes = unfreezes || (frozenWith(change.before, path) && !frozenWith(change.after, path));
-						used = used || frozenWith(change.before, path) || frozenWith(change.after, path);
-					}
+						used = used || frozenWith(change.before, file.path) || frozenWith(change.after, file.path);
 			std::error_code error;
-			if (unfreezes)
-				pending.push_back(std::move(path));
-			else if (!used)
-				fs::remove(fs::u8path(path), error); // a file that is gone already, or held open, stays so
+			if (file.done && !used)
+				fs::remove(fs::u8path(file.path), error); // a file that is gone already, or held open, stays so
 		}
 		m_unfrozenFiles = std::move(pending);
+	}
+
+	void ProjectModel::tieUnfrozenFiles(uint64_t step)
+	{
+		if (step == 0)
+			m_unfrozenFiles.erase(std::remove_if(m_unfrozenFiles.begin(), m_unfrozenFiles.end(),
+									  [](const UnfrozenFile& file) { return file.step == 0; }),
+				m_unfrozenFiles.end());
+		for (UnfrozenFile& file : m_unfrozenFiles)
+			if (file.step == 0)
+				file.step = step;
 	}
 
 	void ProjectModel::registerRenderCommands(Engine& engine)
@@ -757,7 +773,7 @@ namespace gnubase::engine
 				{
 					Track& track = project.trackById.at(id);
 					if (context.parameters().value("deleteFiles", false))
-						m_unfrozenFiles.push_back(track.frozen->path);
+						m_unfrozenFiles.push_back({track.frozen->path, 0, true}); // tied to the step that record makes
 					track.frozen.reset();
 					result.push_back(toJson(track));
 					context.emit("track.changed", {{"track", result.back()}});

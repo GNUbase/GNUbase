@@ -647,7 +647,9 @@ namespace gnubase::engine::settings
 					"Range Tool Splits Partly Selected Events (reference manual pp. 293, 1595): Mute, Unmute and "
 					"Range Start and Range End to Cursor on a selection range work on what lies in it, cutting the "
 					"events and parts it reaches into at its edges (range.set, range.move). Off, they work on the "
-					"selected events.",
+					"selected events. Mute Source Events of a range render (track.renderInPlace, p. 1476) follows it "
+					"too: on, it mutes what lies in the range, cut at its edges; off, every event and part the range "
+					"reaches into, whole (range.set's whole).",
 					Json{{"type", "boolean"}}, false, true},
 				{"editing.tempoType",
 					"The type of new tempo events (reference manual p. 1448): ramp changes the tempo gradually from "

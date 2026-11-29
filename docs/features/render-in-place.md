@@ -80,12 +80,13 @@ sample a 24-bit file doesn't hold as silence, or at the range's end.
   file that has them on loads with them off.
 - **`track.unfreeze`** plays the events, instrument and slots again; the freeze files stay, so freezing and
   unfreezing can be undone. The monitor and record enable buttons stay off. `deleteFiles` (Delete Freeze Files,
-  p. 993) deletes the files, but not while the unfreeze can be undone: once the history has no step that unfreezes
-  them anymore (the step was dropped beyond the history's limit, or undone and its redo dropped by another edit), or
-  the project closes (another one opened or made, or the engine shut down) with the unfreeze done. A file that the
-  project or the history still has a track frozen with then stays, as after an undone unfreeze whose redo was
-  dropped (tested). A project file saved while the track was frozen keeps the file embedded, unless it was saved
-  without `embedMedia`.
+  p. 993) deletes the files, but not while the unfreeze can be undone. Each file waits for the undo step of its own
+  unfreeze: it goes when that step is dropped from the history done (beyond the history's limit), or when the project
+  closes (another one opened or made, or the engine shut down) with the step done. Undone and its redo dropped by
+  another edit, the step keeps its files, also when that edit is an unfreeze with Keep Freeze Files. A file that a track
+  of the project or of the history is still frozen with stays, and so does one that the project opened next is frozen
+  with: a revert, or loading the same file again, reuses the freeze file extracted from it (tested). A project file
+  saved while the track was frozen keeps the file embedded, unless it was saved without `embedMedia`.
 - **Freeze files move with the project.** The project file refers to them as to its media files: `project.save` copies
   them into the file (into `freeze/`, extracted into the media folder when it loads) unless `embedMedia` is false, and
   then refers to them relative to itself if they are in its folder, so the project's folder can move. Each file goes in
@@ -225,8 +226,9 @@ compares the result with the starting audio. An instrument track frozen without 
 live render, plays its slot on the freeze file and keeps `inserts` in the project file; Mute Source Events and Hide
 Source Tracks are checked with their undo, Mute Source Events of a range with Range Tool Splits Partly Selected Events
 on and off. An unfreeze with `deleteFiles` keeps its file while it can be undone and after an undo whose redo was
-dropped, deletes it once the step is dropped from the history, and on closing deletes the files of the done unfreezes
-only. A tail in bars is as long as the same tail in seconds in 4/4 and follows a
+dropped, also by an unfreeze that keeps its files, deletes it once the step is dropped from the history, on closing
+deletes the files of the done unfreezes only, keeps the file of a reverted project, and deletes its file when the
+engine shuts down. A tail in bars is as long as the same tail in seconds in 4/4 and follows a
 3/4 signature, a folder of its own that isn't there yet gets the file, and a mixdown is the sum of the tracks'
 complete signal paths, on one track, without the tracks' own files, in float32 and in int24 within its rounding, and
 named after its name made a file name; with Channel Settings, it holds the pans, not the faders and mutes, and its track
