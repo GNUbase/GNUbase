@@ -366,6 +366,11 @@ TEST_CASE("the draw tool shows the pencil over the event display and the erase t
 	CHECK(pointer(f.at(".list-filler .list-event-lane", 0.5)).empty());
 	f.tool("objectSelection");
 	CHECK(pointer(of(note + " .list-type")).empty());
+	// A note's Attributes cell, which a click opens the articulations' menu from (p. 1291), shows the pointing hand,
+	// a controller's, which a click doesn't open, the arrow (#1857).
+	CHECK(pointer(of(note + " textdisplay[field=attributes]")) == "pointer");
+	CHECK(pointer(of(row("controller", f.events.at(0)) + " textdisplay[field=attributes]")).empty());
+	CHECK(pointer(of(note + " textdisplay[field=start]")).empty());
 
 	// The rows of a part that isn't editable keep the arrow under the erase tool, as a press there deletes nothing.
 	const auto second = f.app.call("midiPart.add", {{"track", f.track}, {"position", g_bar}, {"length", g_bar}})

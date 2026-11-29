@@ -2,6 +2,7 @@
 #include "ui/docking.h"
 
 #include "platform/log.h"
+#include "ui/cursors.h"
 #include "ui/displays.h"
 #include "ui/keycommands.h"
 #include "ui/livereload.h"
@@ -31,9 +32,9 @@ namespace gnubase::ui
 		using engine::Json;
 
 		// The events a docking window's document gets, all but focus as they bubble up.
-		constexpr std::array<Rml::EventId, 8> g_events = {Rml::EventId::Change, Rml::EventId::Click,
-			Rml::EventId::Dblclick, Rml::EventId::Dragend, Rml::EventId::Dragdrop, Rml::EventId::Keydown,
-			Rml::EventId::Mousedown, Rml::EventId::Tabchange};
+		constexpr std::array<Rml::EventId, 9> g_events = {Rml::EventId::Change, Rml::EventId::Click,
+			Rml::EventId::Dblclick, Rml::EventId::Dragend, Rml::EventId::Dragdrop, Rml::EventId::Dragmove,
+			Rml::EventId::Keydown, Rml::EventId::Mousedown, Rml::EventId::Tabchange};
 
 		// The order in which Tab activates the zones (p. 100): the project zone, the Channel zone, then the left, lower
 		// and right zones.
@@ -49,6 +50,20 @@ namespace gnubase::ui
 			while (element != nullptr && !element->HasAttribute(attribute))
 				element = element->GetParentNode();
 			return element;
+		}
+
+		// Whether a tab or a setup pane's section button that is dragged can be dropped onto the element: a tab onto a
+		// tab of its own tab group, a section button onto one of its own pane.
+		bool takesDrop(Rml::Element& dragged, Rml::Element* onto)
+		{
+			if (dragged.GetTagName() == "tab")
+			{
+				Rml::Element* tab = closestWith(onto, "panel");
+				return tab != nullptr && tab->GetTagName() == "tab" &&
+					closestWith(tab, "zone") == closestWith(&dragged, "zone");
+			}
+			Rml::Element* item = closestWith(onto, "setup-section");
+			return item != nullptr && closestWith(item, "setup") == closestWith(&dragged, "setup");
 		}
 
 		// Whether Tab belongs to the element, as RmlUi or the widget handles it, rather than to the zones: a text
@@ -1690,6 +1705,15 @@ namespace gnubase::ui
 		case Rml::EventId::Dragend:
 			if (target->GetTagName() == "splitter" && target->HasAttribute("for"))
 				save();
+			else if (target->GetTagName() == "tab" || target->HasAttribute("setup-section"))
+				setPointer(*target, "");
+			break;
+		case Rml::EventId::Dragmove:
+			// A dragged tab or section button shows the not-allowed pointer where its drop does nothing
+			// (docs/features/pointers.md).
+			if (auto* dragged = static_cast<Rml::Element*>(event.GetParameter<void*>("drag_element", nullptr));
+				dragged != nullptr && (dragged->GetTagName() == "tab" || dragged->HasAttribute("setup-section")))
+				setPointer(*dragged, takesDrop(*dragged, target) ? "" : "no-drop");
 			break;
 		case Rml::EventId::Dblclick:
 			// A zone's splitter hides it; an element that isn't a zone, such as the track list, stays.

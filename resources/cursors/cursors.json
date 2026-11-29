@@ -1,4 +1,5 @@
 {
+  "copy": {"hotspot": [3, 2]},
   "resize": {"hotspot": [12, 12]},
   "tool-draw": {"hotspot": [4, 20]},
   "tool-drumstick": {"hotspot": [5, 19]},

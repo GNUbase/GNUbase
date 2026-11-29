@@ -4,6 +4,7 @@ Style: 24 × 24 viewBox and size, the shapes of the matching tool icons in `reso
 
 Style sheets name a pointer with RmlUi's `cursor` property, `cursor: tool-draw;` ([docs/features/svg.md](../../docs/features/svg.md)). `cursors.json` gives each one's hotspot, the point it points with, in the units of the SVG's `width` and `height` (pixels at 100 %); a pointer needs an entry there.
 
+- `copy.svg` — A drag that copies, as a chord pad dragged with Alt does (the arrow's tip), drawn from `tool-pointer.svg` and `general-add.svg`.
 - `resize.svg` — Resize an event at its edge (hotspot in the middle).
 - `tool-draw.svg` — Draw tool (the pencil's tip).
 - `tool-drumstick.svg` — The drum editor's drumstick (the tip's lower left).
