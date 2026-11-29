@@ -2928,6 +2928,27 @@ TEST_CASE(
 	window.call("history.undo");
 	CHECK(window.channel(keys).at("midiInput") == "all");
 	CHECK(window.channel(bass).at("midiInput") == "all");
+
+	// The same from the keyboard: Down in the open list, with and without the modifiers.
+	const auto downToChordPads = [&](const std::string& keyName)
+	{
+		REQUIRE(window.shows(".inspector select[control=input]", "all"));
+		window.click(".inspector select[control=input]");
+		window.app.ui().key(std::nullopt, keyName);
+		window.click(".inspector select[control=input]");
+	};
+	downToChordPads("Down");
+	REQUIRE(window.app.waitUntil([&] { return window.channel(keys).at("midiInput") == "chordPads"; }));
+	CHECK(window.channel(bass).at("midiInput") == "all");
+	window.call("history.undo");
+	downToChordPads("Shift+Alt+Down");
+	REQUIRE(window.app.waitUntil([&] { return window.channel(bass).at("midiInput") == "chordPads"; }));
+	CHECK(window.channel(keys).at("midiInput") == "chordPads");
+	CHECK(window.channel(lead).at("midiInput") == "all");
+	CHECK(window.historyPosition() == position + 1);
+	window.call("history.undo");
+	CHECK(window.channel(keys).at("midiInput") == "all");
+	CHECK(window.channel(bass).at("midiInput") == "all");
 }
 
 TEST_CASE("the inspector's MIDI Inserts and MIDI Sends sections show and change the track's MIDI effects", "[ui]")
