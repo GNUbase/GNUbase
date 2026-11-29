@@ -810,15 +810,29 @@ namespace gnubase::ui
 		// of the audio event there, with Shift its fades (p. 382). Whether there was one.
 		bool wheelVolume(double x, double y, double lines, bool fades);
 		double draggedVolume(uint64_t event) const;
-		// The draw tool on an audio event: drags the curve point at x and y dp, or a new one there; with Ctrl draws
-		// points along the drag and where it is let go (drawCurveTo).
+		// The draw tool on an audio event: drags the curve point at x and y dp or its bend handle, else adds a point
+		// there or selects the points in a rectangle; with Ctrl draws points along the drag and where it is let go
+		// (drawCurveTo).
 		bool curveDown(const Shown& shown, double x, double y);
 		void curveMove(double x, double y);
 		void drawCurveTo(double x, double y, bool release);
 		void curveUp(double x, double y);
 		std::vector<engine::VolumePoint> draggedCurve(uint64_t event) const;
 		std::optional<size_t> curvePointAt(const Shown& shown, double x, double y) const;
-		bool eraseCurvePoint(const Shown& shown, double x, double y);     // the erase tool, on a point
+		// Where a curve point's square is, in dp in the event lanes; none outside the event, where it shows none.
+		std::optional<std::pair<double, double>> curvePointDp(
+			const Shown& shown, const engine::VolumePoint& point) const;
+		bool eraseCurvePoint(const Shown& shown, double x, double y); // the erase tool, on a point
+		// The bend handle (reference manual p. 400) of the selected event's curve between the two points that x dp lies
+		// between: with y, only within reach of the handle, half way between them on the line.
+		std::optional<size_t> bendAt(const Shown& shown, double x, std::optional<double> y) const;
+		void showBendHandle(); // the one under the mouse, with the draw tool
+		// Nudge Left and Right on the selected curve points (p. 400): whether there are any.
+		bool nudgeCurvePoints(int direction);
+		// An event's curve as Nudge and Delete of its points sent it last, until the project has it, else the
+		// project's.
+		std::vector<engine::VolumePoint> sentCurve(uint64_t event, const std::vector<engine::VolumePoint>& read) const;
+		void sendCurve(uint64_t event, const std::vector<engine::VolumePoint>& curve);
 		void showVolume(FadeLines::Lane& lane, const Shown& shown) const; // its line and volume control
 		std::optional<VolumeLine> volumeLine(const Shown& shown) const;   // as the volume lines draw it, or none
 		// The selected points' indices in an event's curve.
@@ -954,6 +968,7 @@ namespace gnubase::ui
 		engine::Engine& m_engine;
 		EngineBinding& m_binding;
 		const std::string m_wheelSteps; // what the wheel's steps over events change, for EngineBinding::sendStep
+		const std::string m_curveSteps; // what Nudge and Delete of selected curve points change, as m_wheelSteps
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for the binding's answers after it went
 		Rml::ObserverPtr<Rml::Element> m_root;
 		Rml::Element* m_document = nullptr;
@@ -1070,6 +1085,9 @@ namespace gnubase::ui
 		double m_dragDy = 0.0;             // dp, dragging the event volume or a curve point
 		double m_volumeDy = 0.0;           // dp from the press to the mouse, dragging the event volume
 		std::optional<size_t> m_dragPoint; // the curve point dragged, none for a new one
+		std::optional<size_t> m_dragBend;  // the curve point whose bend to the next one a drag changes
+		bool m_curveRectangle = false;     // a drag off the points selects those in a rectangle (p. 400)
+		std::pair<uint64_t, std::optional<size_t>> m_bendShown; // the event and bend handle under the mouse
 		// The selected volume curve points (reference manual p. 400) of the event m_curveEvent, as they were: they
 		// count while it is selected and has them, and go when it leaves the selection.
 		uint64_t m_curveEvent = 0;
