@@ -411,6 +411,9 @@ namespace gnubase::app
 		bool poolAudioTarget(ui::Window& window, Rml::Element* zone);
 		void addSamplerKeys();
 		void dropSampleRegion(const engine::Json& region, float x, float y);
+		// Arranger events dragged from the lane and dropped at a point of the project window outside it, on the
+		// arranger editor's window (g_arrangerDrop, p. 409); whether its element there took them.
+		bool dropArrangerEvents(const std::string& events, float x, float y);
 		// The Auto Fades dialog (resources/ui/auto-fades.rml) for the project, or for a track (not 0).
 		void openAutoFades(ui::Window& window, uint64_t track);
 		// The articulation map setup (resources/ui/articulation-maps.rml, #175) for a MIDI or instrument track, or with
