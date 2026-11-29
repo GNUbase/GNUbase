@@ -912,6 +912,22 @@ TEST_CASE("settings.set refuses controller lane presets whose lanes have no lane
 		Json::parse(R"([{"name": "x", "lanes": [{"type": "velocity"}, {"type": "controller", "number": 7}]}])"));
 }
 
+TEST_CASE("ui.hiddenControllers takes the controllers 0 to 127 that the MIDI Controller Setup hides", "[unit]")
+{
+	// #737, reference manual p. 1165: none hidden by default.
+	gnubase::engine::Engine engine;
+	gnubase::engine::Client client(engine);
+	const auto hidden = [&client] { return client.call("settings.get", {{"key", "ui.hiddenControllers"}}).value; };
+	CHECK(hidden().at("value") == Json::array());
+	const auto set = [&client](const Json& value)
+	{ return client.call("settings.set", {{"key", "ui.hiddenControllers"}, {"value", value}}).ok(); };
+	CHECK(set({0, 3, 127}));
+	CHECK_FALSE(set({128}));
+	CHECK_FALSE(set({-1}));
+	CHECK_FALSE(set({"cc3"}));
+	CHECK(hidden().at("value") == Json({0, 3, 127}));
+}
+
 TEST_CASE("MCP clients read and change settings with the settings tools", "[integration]")
 {
 	const TempDir dir;

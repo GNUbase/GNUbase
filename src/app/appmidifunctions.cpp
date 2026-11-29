@@ -387,6 +387,12 @@ namespace gnubase::app
 			"Opens the project input transformer, which changes what MIDI input plays on the tracks that use it.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{ openDialog(window, "rule-editor.rml", {{"target", "project"}}); }});
+		// MIDI Controller Setup (#737, pp. 1165, 1302): Controller Lane Setup's Set up Available Controllers and the
+		// Note Expression section's Show Additional Functions open it.
+		m_keys.add({"midi.controllerSetup",
+			"Opens the MIDI Controller Setup dialog, which hides MIDI controllers from the controller lane menus and "
+			"the Note Expression section's Input (the user setting ui.hiddenControllers).",
+			[this](ui::Window& window, Rml::Element* /*zone*/) { openDialog(window, "midi-controller-setup.rml"); }});
 
 		// Merge MIDI in Loop (pp. 1119-1120): onto the first selected MIDI or instrument track, or a new one.
 		m_keys.add({"midi.mergeInLoop",
