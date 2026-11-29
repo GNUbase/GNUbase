@@ -1237,6 +1237,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                                            "border-color": c["border"]}),
         (".onscreen-keyboard .white-key.pressed, .onscreen-keyboard .black-key.pressed",
          {"background-color": c["accent"]}),
+        # Its pitch bend and modulation indicators: a dark track and the value in the accent color (#691)
+        (".onscreen-keyboard .keyboard-wheel", {"background-color": c["background"], "border-color": c["border"],
+                                                "border-width": f"{widths['hairline']}dp"}),
+        (".onscreen-keyboard .keyboard-wheel-value", {"background-color": c["accent"]}),
         # Menu bars (docs/features/main-menu.md): flat menu titles, lit under the mouse, the items' keys, and the arrows
         # of items with a submenu
         ("menubar", {"background-color": c["surface"]}),

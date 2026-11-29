@@ -2251,12 +2251,15 @@ namespace gnubase::app
 			throw std::runtime_error("cannot load the on-screen keyboard from " + file.u8string());
 		}
 		document->Show();
-		// The octave and velocity, user settings (ui.onScreenKeyboard).
+		// The octave, velocity and display mode, user settings (ui.onScreenKeyboard).
 		if (const engine::Result saved =
 				engine::Client(m_engine).call("settings.get", {{"key", "ui.onScreenKeyboard"}});
 			saved.ok())
+		{
+			const engine::Json& value = saved.value.at("value");
 			m_keyboardSettings = {
-				saved.value.at("value").value("octave", 3), saved.value.at("value").value("velocity", 100)};
+				value.value("octave", 3), value.value("velocity", 100), value.value("display", "") == "computer"};
+		}
 		m_keyboard = std::make_unique<ui::OnScreenKeyboard>(m_binding, *document, m_keyboardSettings,
 			[this](Rml::Input::KeyIdentifier position) { return m_shell.keyLabel(position); });
 		m_docking.saveWindows();

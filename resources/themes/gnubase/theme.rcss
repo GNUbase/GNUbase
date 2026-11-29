@@ -1645,6 +1645,16 @@
 	{
 		background-color: #10dff2;
 	}
+	.onscreen-keyboard .keyboard-wheel
+	{
+		background-color: #090b18;
+		border-color: #303754;
+		border-width: 1dp;
+	}
+	.onscreen-keyboard .keyboard-wheel-value
+	{
+		background-color: #10dff2;
+	}
 	menubar
 	{
 		background-color: #101426;

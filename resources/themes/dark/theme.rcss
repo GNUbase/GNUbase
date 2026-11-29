@@ -1643,6 +1643,16 @@
 	{
 		background-color: #5ea7b3;
 	}
+	.onscreen-keyboard .keyboard-wheel
+	{
+		background-color: #151617;
+		border-color: #484c50;
+		border-width: 1dp;
+	}
+	.onscreen-keyboard .keyboard-wheel-value
+	{
+		background-color: #5ea7b3;
+	}
 	menubar
 	{
 		background-color: #1e2022;

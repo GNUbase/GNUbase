@@ -1293,14 +1293,16 @@ namespace gnubase::engine::settings
 												{"hidden", {{"type", "array"}, {"items", {{"type", "string"}}}}}}}}}}}},
 					Json::object()},
 				{"ui.onScreenKeyboard",
-					"The on-screen keyboard's octave, 0 to 6 (the lowest key is C0 to C6), and the velocity of its "
-					"notes, 1 to 127 (docs/features/onscreen-keyboard.md). Other properties, from later versions, are "
-					"kept.",
+					"The on-screen keyboard's octave, 0 to 6 (the lowest key is C0 to C6), the velocity of its notes, "
+					"1 "
+					"to 127, and its display mode, the piano or the computer keyboard "
+					"(docs/features/onscreen-keyboard.md). Other properties, from later versions, are kept.",
 					Json{{"type", "object"},
 						{"properties",
 							{{"octave", {{"type", "integer"}, {"minimum", 0}, {"maximum", 6}}},
-								{"velocity", {{"type", "integer"}, {"minimum", 1}, {"maximum", 127}}}}}},
-					Json{{"octave", 3}, {"velocity", 100}}},
+								{"velocity", {{"type", "integer"}, {"minimum", 1}, {"maximum", 127}}},
+								{"display", {{"type", "string"}, {"enum", Json::array({"piano", "computer"})}}}}}},
+					Json{{"octave", 3}, {"velocity", 100}, {"display", "piano"}}},
 				{"ui.workspaces",
 					"The global workspaces, for every project (workspace.* commands, docs/features/workspaces.md): "
 					"each a name and its layout, a copy of ui.layout.",
