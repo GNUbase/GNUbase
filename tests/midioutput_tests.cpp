@@ -422,3 +422,21 @@ TEST_CASE("a drum sound's note ends at its MIDI output when the sound leaves it"
 	CHECK(drums[1].time >= before);
 	CHECK(drums[1].time <= after);
 }
+
+TEST_CASE(
+	"a drum sound's MIDI output takes its own MIDI channel, the first unmuted sound of an O-note", "[integration]")
+{
+	Setup setup;
+	const ObjectId channel = setup.midiTrack(
+		{{0, g_quarter / 32, 38}, {g_quarter / 32, g_quarter / 32, 42}, {g_quarter / 16, g_quarter / 32, 46}},
+		toSynth());
+	drumMap(setup, channel,
+		{{{"pitch", 38}, {"channel", 5}, {"output", "dummy/out/Drums"}}, // its own channel reaches its port
+			{{"pitch", 40}, {"oNote", 42}, {"output", ""}}, // the first by pitch on O-note 42 takes the output
+			{{"pitch", 42}, {"output", "dummy/out/Drums"}},
+			{{"pitch", 44}, {"oNote", 46}, {"mute", true}, {"output", ""}}, // muted: doesn't count
+			{{"pitch", 46}, {"output", "dummy/out/Drums"}}});
+	REQUIRE(setup.play(2).size() == 2);
+	CHECK(bytesOf(setup.wait(2)) == Messages{{0x90, 42}, {0x80, 42}});
+	CHECK(bytesOf(setup.waitForDrums(4)) == Messages{{0x95, 38}, {0x85, 38}, {0x90, 46}, {0x80, 46}});
+}

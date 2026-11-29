@@ -38,7 +38,8 @@ Tests: `tests/midioutput_tests.cpp` plays MIDI tracks to dummy loopback ports th
 checks the messages' times, the output latency and MIDI channel, that one and four processing threads give the same
 messages at the same times, the note-offs of a channel that leaves the port, a port that isn't connected, undo, saving
 and loading, and the routing's rules; and drum sounds on a port of their own, from the parts and from MIDI thru, not on
-the track's instrument, a sound on the track's own port, and the note-off of a sound that leaves its port.
+the track's instrument, a sound on the track's own port, a sound's own MIDI channel, the first unmuted sound of an
+O-note taking the output, and the note-off of a sound that leaves its port.
 
 Not yet:
 - MIDI devices with an output and a MIDI channel of their own, which a track plays to (p. 349), the inspector's and the
@@ -46,5 +47,8 @@ Not yet:
 - MIDI sends and the metronome's MIDI click to a port.
 - The Drum Map Setup's Output pop-up of the ports (it has a text field for the key) and auditioning in the setup; a drum
   sound that leaves a port while another sound of the track stays there doesn't end its sounding notes there.
+- Outputs go by note, not by sound (#2211): sounds that share an O-note and channel, and notes moved to another note
+  after the map, take the output of the sound that has their note; a sound that moves from the track's instrument to a
+  port of its own while it sounds leaves its note hanging on the instrument.
 - A port that is plugged in after the routing plays after the next project change of any kind; an output that went
   away and came back isn't opened again.

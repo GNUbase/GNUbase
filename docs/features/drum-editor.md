@@ -125,10 +125,10 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
 
 - **Drum sound list** (pp. 1233-1234). The rows follow the map's order; without a map they go up from pitch 0 and name
   the pitches only. A double click edits a field, which sends `drumMap.set`: the name, the snap as a note value, the
-  I-note and O-note as a name such as C1 or a number, the channel as 1-16 or Any, the output as a name or Default. The
-  mute button mutes the sound. A click on a sound's pitch auditions it (p. 1236): it goes into the track as if
-  played (`midi.inject` with `drumSounds`), so the map plays it on the sound's O-note and channel while the mouse is
-  down, also when an earlier sound has its I-note. With Pitch Visibility and Reverse Drum Sound List the list goes
+  I-note and O-note as a name such as C1 or a number, the channel as 1-16 or Any, the output as the port's key (`backend/out/id`) or Default.
+  The mute button mutes the sound. A click on a sound's pitch auditions it (p. 1236): it goes into the track as if
+  played (`midi.inject` with `drumSounds`), so the map plays it on the sound's O-note, channel and output while the
+  mouse is down, also when an earlier sound has its I-note. With Pitch Visibility and Reverse Drum Sound List the list goes
   from the bottom of the map's order; with Show Drum Sounds with Events it has only the sounds that the shown parts
   have notes of, and the grid a row for each of them (all of them while the parts have none); with Show Drum Sounds in
   Use by Instrument those of `soundsInUse`, an option the menu disables while the instrument can't tell. The notes of
