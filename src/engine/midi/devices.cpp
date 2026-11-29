@@ -223,7 +223,10 @@ namespace gnubase::engine::midi
 	{
 		return {{"type", "object"},
 			{"additionalProperties",
-				{{"type", "object"}, {"properties", {{"banks", banksSchema()}, {"bankAssignment", assignmentSchema()}}},
+				{{"type", "object"},
+					{"properties",
+						{{"banks", banksSchema()}, {"bankAssignment", assignmentSchema()},
+							{"output", {{"type", "string"}}}}},
 					{"required", {"banks"}}}}};
 	}
 
@@ -231,7 +234,8 @@ namespace gnubase::engine::midi
 	{
 		const Json device = {{"type", "object"},
 			{"properties",
-				{{"name", {{"type", "string"}}}, {"banks", banksSchema()}, {"bankAssignment", assignmentSchema()}}},
+				{{"name", {{"type", "string"}}}, {"banks", banksSchema()}, {"bankAssignment", assignmentSchema()},
+					{"output", {{"type", "string"}}}}},
 			{"required", {"name", "banks"}}};
 		Json installSchema = nameSchema();
 		installSchema["properties"]["template"] = {{"type", "string"}, {"enum", {"empty", "gm"}}};
@@ -266,6 +270,7 @@ namespace gnubase::engine::midi
 		Json editSchema = nameSchema();
 		editSchema["properties"]["banks"] = banksSchema();
 		editSchema["properties"]["bankAssignment"] = assignmentSchema();
+		editSchema["properties"]["output"] = {{"type", "string"}};
 		editSchema["required"].push_back("banks");
 		engine.registerCommand(
 			{"midiDevice.set", 1,
@@ -277,7 +282,10 @@ namespace gnubase::engine::midi
 				"in banks, keyed by the channel's number from \"1\" to \"16\": the program selector of a MIDI track "
 				"on such a channel (Any is 1) offers only that bank's patches. Without it the device keeps its "
 				"assignment by index and drops indices past the last bank, so a caller that removes a bank passes the "
-				"shifted assignment. Edits only this device in the user setting midi.devices, "
+				"shifted assignment. output is the MIDI output port the device is connected to (p. 1113), its key as "
+				"channel.set midiPort takes it (backend/out/id), empty for none, kept when left out: a MIDI track that "
+				"names the device and plays to neither an instrument nor a port of its own plays there. "
+				"Edits only this device in the user setting midi.devices, "
 				"announces settings.changed, and returns the device. Tracks keep their selected program and bank.",
 				editSchema, {{"type", "object"}, {"properties", {{"device", device}}}, {"required", {"device"}}},
 				false},
@@ -308,6 +316,10 @@ namespace gnubase::engine::midi
 						device.erase("bankAssignment");
 						if (!assignment.empty())
 							device["bankAssignment"] = std::move(assignment);
+						if (parameters.contains("output"))
+							device["output"] = parameters.at("output");
+						if (device.value("output", std::string()).empty())
+							device.erase("output");
 						changed[name] = device;
 						return changed;
 					});

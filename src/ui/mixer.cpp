@@ -943,13 +943,16 @@ namespace gnubase::ui
 			if (channel->channel != nullptr && m_kind != MixerKind::ChannelSettings && m_actions.editChannel)
 				rml += R"(<button class="mixer-edit" edit="" title="Edit Channel Settings">e</button>)";
 			// The fader, from -60 dB, linear until the channel strip's dB law (#107), and the meter of an audio or MIDI
-			// channel or of a VCA fader's channels summed (p. 516), whose bars come once the engine measured it
-			// (showMeters). MIDI channels have no fader here yet.
+			// channel, of a VCA fader's channels summed (p. 516) or of an input or output bus, whose bars come once the
+			// engine measured it (showMeters). MIDI channels and busses have no fader here yet; busses have a clipping
+			// indicator over the meter (p. 468).
 			const bool midi = channel->type == "midi";
-			if (audio || vca || midi)
+			const bool bus = channel->channel == nullptr;
+			if (audio || vca || midi || bus)
 			{
-				rml += std::string(R"(<div class="mixer-level">)") +
-					(midi ? "" : R"(<fader min="-60" max="6" default="0" step="0.1"/>)") + channelMeterScale() +
+				rml += std::string(bus ? R"(<div class="mixer-clip" title="Clipping Indicator"/>)" : "") +
+					R"(<div class="mixer-level">)" +
+					(midi || bus ? "" : R"(<fader min="-60" max="6" default="0" step="0.1"/>)") + channelMeterScale() +
 					R"(<div class="mixer-meter" contextmenu="mixer-meter-menu"/></div>)"
 					R"(<div class="mixer-readouts"><span class="mixer-volume"/>)"
 					R"(<span class="mixer-peak" title="Meter Peak Level"/></div>)";
@@ -1002,6 +1005,7 @@ namespace gnubase::ui
 			}
 			const std::optional<double> peak = engine::analysis::decibels(largest);
 			values.push_back(peak ? decibels(*peak) : "-inf");
+			values.emplace_back(largest >= 1.0f ? "clipped" : ""); // 0 dBFS reached since the last reset
 			shown.push_back(std::move(values));
 		}
 		return shown;
@@ -1019,7 +1023,7 @@ namespace gnubase::ui
 			if (bars == nullptr || peak == nullptr)
 				continue;
 			const std::vector<std::string>& values = shown[i];
-			const auto channels = static_cast<int>(values.size() / 2);
+			const auto channels = static_cast<int>((values.size() - 2) / 2);
 			if (bars->GetNumChildren() != channels)
 			{
 				std::string rml;
@@ -1037,7 +1041,9 @@ namespace gnubase::ui
 				else
 					meter->SetAttribute("peak", mark);
 			}
-			setText(*peak, values.back());
+			setText(*peak, values[values.size() - 2]);
+			if (Rml::Element* clip = strip->second->QuerySelector(".mixer-clip"))
+				clip->SetClass("clipped", !values.back().empty());
 		}
 	}
 
@@ -1797,9 +1803,10 @@ namespace gnubase::ui
 				m_binding.send(
 					"settings.set", {{"key", "meter.position"}, {"value", attribute(*target, "meter-position")}});
 			}
-			else if (target->IsClassSet("mixer-peak") || attribute(*target, "meter") == "reset")
+			else if (target->IsClassSet("mixer-peak") || target->IsClassSet("mixer-clip") ||
+				attribute(*target, "meter") == "reset")
 			{
-				m_binding.send("meter.reset", {{"meters", "channels"}}); // the peak level (p. 468)
+				m_binding.send("meter.reset", {{"meters", "channels"}}); // the peak level or a clipping indicator
 			}
 			else if (target->HasAttribute("deactivate"))
 			{

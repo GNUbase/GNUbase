@@ -1662,6 +1662,8 @@ namespace gnubase::ui
 			dropOnChain(event);
 			return;
 		}
+		if (event.GetId() == Rml::EventId::Mousedown || event.GetId() == Rml::EventId::Keydown)
+			m_shiftAlt = event.GetParameter("shift_key", false) && event.GetParameter("alt_key", false);
 		switch (event.GetId())
 		{
 		case Rml::EventId::Mousedown:
@@ -2224,6 +2226,18 @@ namespace gnubase::ui
 		{
 			key = "midiInput"; // a MIDI or instrument track's
 			value = picked;
+			if (m_shiftAlt) // that of every selected MIDI or instrument track, in one undo step (p. 348)
+			{
+				Json commands = Json::array();
+				for (const uint64_t id : m_selected)
+					if (const Json* track = findIn(m_project, "tracks", id);
+						track != nullptr && (track->at("type") == "midi" || track->at("type") == "instrument"))
+						commands.push_back({{"command", "channel.set"},
+							{"parameters", {{"channel", track->at("channel")}, {key, value}}}});
+				m_binding.send("history.transaction", {{"description", "Change MIDI Input"}, {"commands", commands}},
+					whenRefused());
+				return;
+			}
 		}
 		else if (name == "input" || name == "output")
 		{

@@ -204,7 +204,7 @@ namespace gnubase::engine
 					"its channel.",
 				objectSchema({{"event", integer}, {"clip", integer}, {"path", {{"type", "string"}}}, {"start", integer},
 					{"end", integer}, {"name", {{"type", "string"}}}, {"parent", integer}, {"index", integer},
-					{"output", integer}, {"midiInput", {{"type", "string"}, {"enum", {"all", "chordPads", "none"}}}}}),
+					{"output", integer}, {"midiInput", {{"type", "string"}}}}),
 				resultSchema, false},
 			"Create sampler track",
 			[&model](Project& project, CommandContext& context)
@@ -223,7 +223,9 @@ namespace gnubase::engine
 				Channel& channel = project.channels.at(added.at("channel").at("id").get<ObjectId>());
 				if (sample)
 					load(channel, section, false);
-				channel.midiInput = parameters.value("midiInput", channel.midiInput);
+				if (parameters.contains("midiInput")) // channel.set checks it
+					model.runEdit("channel.set", project,
+						{{"channel", channel.id}, {"midiInput", parameters.at("midiInput")}}, context);
 				return result(project, channel, context);
 			});
 

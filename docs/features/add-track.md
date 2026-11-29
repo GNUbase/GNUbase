@@ -20,7 +20,7 @@ studio setup dialog ([studio-setup.md](studio-setup.md)).
 |---|---|---|
 | Audio | Audio Inputs, Configuration, Output Routing, Name, Count | `input`, `format`, `output`, `name` |
 | Instrument | Instrument (the built-in instruments of `processor.list`), Output Routing, Name, Count | `instrument`, `output`, `name` |
-| Sampler | Input Routing (All MIDI Inputs, Chord Pads, Not Connected), Output Routing, Name, Count (p. 144): sampler tracks, added with `sampler.create` instead of `track.add` | `midiInput`, `output`, `name` |
+| Sampler | Input Routing (All MIDI Inputs, Chord Pads, Not Connected, then the visible MIDI input ports from `midi.ports` by the names they show as, p. 348), Output Routing, Name, Count (p. 144): sampler tracks, added with `sampler.create` instead of `track.add` | `midiInput`, `output`, `name` |
 | Drum | Output Routing, Name, Count (p. 146): drum tracks, added with `drum.create` instead of `track.add` ([drum-track.md](drum-track.md)) | `output`, `name` |
 | MIDI | Output Routing (the instrument tracks' channels), Name, Count | `output`, `name` |
 | Group, Effect | Configuration, Output Routing, Add to Project 'Group' / 'FX' Folder, Name, Count | `format`, `output`, `projectFolder`, `name` |

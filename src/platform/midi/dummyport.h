@@ -23,7 +23,8 @@ namespace gnubase::midi
 		std::unique_ptr<Input> openInput(const std::string& id, Receiver receiver) override;
 		std::unique_ptr<Output> openOutput(const std::string& id) override;
 
-		// The loopback's id is its name. Open ports of a removed loopback stay silent.
+		// The loopback's id is its name. Open ports of a removed loopback stay silent, its outputs also once it is
+		// added again, as a real device's do.
 		void addLoopback(const std::string& name);
 		void removeLoopback(const std::string& name);
 

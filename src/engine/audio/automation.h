@@ -616,12 +616,13 @@ namespace gnubase::engine
 		bool m_fromSilence = false; // audio thread: until the first block
 	};
 
-	// The processor of a VCA fader's meter node (graph::NodeKind::VcaMeter): it measures the sum of the outputs of the
-	// channels the VCA fader controls into its channel state's meter.
-	class VcaMeterStrip : public graph::Processor
+	// The processor of a VCA fader's meter node (graph::NodeKind::VcaMeter), which measures the sum of the outputs of
+	// the channels the VCA fader controls, and of an input or output bus, which measures what goes through it: it
+	// measures its node's audio into its channel state's meter and leaves the audio as it is.
+	class MeterStrip : public graph::Processor
 	{
 	public:
-		explicit VcaMeterStrip(std::shared_ptr<ChannelState> state) : m_state(std::move(state)) {}
+		explicit MeterStrip(std::shared_ptr<ChannelState> state) : m_state(std::move(state)) {}
 
 		void process(const graph::ProcessContext& context) noexcept override
 		{

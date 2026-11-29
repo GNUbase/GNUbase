@@ -226,6 +226,16 @@ menu input.mixer-find-search
 	height: auto;
 }
 
+/* An input or output channel's clipping indicator over its meter (reference manual p. 468), which a click resets. */
+.mixer-clip
+{
+	flex-shrink: 0;
+	width: 24dp;
+	height: 4dp;
+	margin-bottom: 2dp;
+	cursor: pointer;
+}
+
 .mixer-meter
 {
 	display: flex;

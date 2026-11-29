@@ -495,7 +495,7 @@ namespace gnubase::app
 					"Transposes the key editor's selected notes down by an octave.", -12, "Shift+Down"},
 				NoteKeys{"keyEditor.delete", "Deletes the key editor's selected notes.", 0, "Delete"}})
 		{
-			m_keys.add({command.id, command.description,
+			ui::UiCommand added(command.id, command.description,
 				[keyEditorOf, semitones = command.semitones](ui::Window& /*window*/, Rml::Element* zone)
 				{
 					ui::KeyEditor* keys = keyEditorOf(zone);
@@ -503,7 +503,9 @@ namespace gnubase::app
 						keys->transpose(semitones);
 					else if (keys != nullptr)
 						keys->removeSelected();
-				}});
+				});
+			added.repeats = command.semitones != 0; // holding Up or Down goes on transposing (#2109)
+			m_keys.add(std::move(added));
 			m_keys.bind({command.keys, command.id, Json::object(), "keyEditor"});
 		}
 		m_keys.bind({"Backspace", "keyEditor.delete", Json::object(), "keyEditor"});

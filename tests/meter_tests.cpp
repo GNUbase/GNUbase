@@ -927,7 +927,8 @@ TEST_CASE("meter.get refuses a channel deleted while no device runs", "[integrat
 	REQUIRE(waitForLost(client, true));
 	run(client, "track.remove", {{"track", added.at("track").at("id")}});
 	CHECK_THAT(reject(client, "meter.get", {{"channels", {channel}}}), ContainsSubstring(std::to_string(channel)));
-	CHECK(run(client, "meter.get").at("channels").empty());
+	// Only the busses are left.
+	CHECK(run(client, "meter.get").at("channels").size() == run(client, "project.get").at("busses").size());
 }
 
 TEST_CASE("a mono channel's second side starts over when it moves to a mono bus and back", "[integration]")
@@ -976,7 +977,60 @@ TEST_CASE("meter.get lists the channels asked for, also before they played", "[i
 	REQUIRE(meters.at("channels").size() == 1);
 	CHECK(meters.at("channels").at(0).at("peak").empty());
 	CHECK(run(client, "meter.get", {{"channels", Json::array()}}).at("channels").empty());
-	CHECK(run(client, "meter.get").at("channels").size() == 1);
+	// Every channel, then the busses (the input and output channels).
+	const Json all = run(client, "meter.get").at("channels");
+	const Json busses = run(client, "project.get").at("busses");
+	REQUIRE(all.size() == 1 + busses.size());
+	CHECK(all.at(0).at("channel") == channel);
+	CHECK(all.at(1).at("channel") == busses.at(0).at("id"));
+}
+
+TEST_CASE("the input and output busses' meters read what goes through them", "[integration]")
+{
+	// A 1 kHz sine at -6 dBFS on the inputs, monitored by a stereo audio track that plays on the main mix.
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"blockSize", 64},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 1000.0}, {"Level", 0.5}}}}}});
+	const auto channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+	ObjectId input = 0;
+	ObjectId output = 0;
+	const Json project = run(client, "project.get");
+	for (const Json& bus : project.at("busses"))
+		if (bus.at("direction") == "input" && input == 0)
+			input = bus.at("id").get<ObjectId>();
+		else if (bus.at("mainMix") == true)
+			output = bus.at("id").get<ObjectId>();
+	REQUIRE(input != 0);
+	REQUIRE(output != 0);
+	const auto meters = [&] { return run(client, "meter.get", {{"channels", {input, output}}}).at("channels"); };
+	run(client, "audio.render", {{"frames", 4800}});
+	// The input bus reads the device's inputs whether a track plays them or not; the main mix stays silent.
+	Json read = meters();
+	REQUIRE(read.at(0).at("peak").size() == 2);
+	CHECK(read.at(0).at("peak").at(1).get<double>() == Approx(-6.02).margin(0.05));
+	REQUIRE(read.at(1).at("peak").size() == 2);
+	CHECK(read.at(1).at("peak").at(0).is_null());
+
+	run(client, "channel.set", {{"channel", channel}, {"monitor", true}});
+	run(client, "audio.render", {{"frames", 4800}});
+	read = meters();
+	CHECK(read.at(1).at("peak").at(0).get<double>() == Approx(-6.02).margin(0.05));
+	CHECK(read.at(1).at("peakMax").at(1).get<double>() == Approx(-6.02).margin(0.05));
+
+	// The frame reader reads them as channels; a reset of the channels' maxima resets theirs too.
+	MeterFrame frame;
+	frame.channels = {input, output};
+	engine.readMeters(frame);
+	REQUIRE(frame.levels.size() == 2);
+	REQUIRE(frame.levels[1].channels == 2);
+	CHECK(decibels(frame.levels[1].peakMax[0]) == Approx(-6.02).margin(0.05));
+	run(client, "meter.reset", {{"meters", "channels"}});
+	read = meters();
+	CHECK(read.at(0).at("peakMax").at(0).is_null());
+	CHECK(read.at(1).at("peakMax").at(0).is_null());
+	CHECK_FALSE(run(client, "meter.get").at("main").at("peakMax").at(0).is_null());
 }
 
 TEST_CASE("the loudness meter reads EBU Tech 3341's changing levels", "[unit]")

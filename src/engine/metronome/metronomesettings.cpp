@@ -182,7 +182,7 @@ namespace gnubase::engine::metronome
 			a.outputs == b.outputs && a.level == b.level && a.sounds == b.sounds &&
 			std::equal(a.beeps.begin(), a.beeps.end(), b.beeps.begin(), beep) &&
 			std::equal(a.samples.begin(), a.samples.end(), b.samples.begin(), sample) && a.midi == b.midi &&
-			a.destination == b.destination && a.channel == b.channel &&
+			a.destination == b.destination && a.port == b.port && a.channel == b.channel &&
 			std::equal(a.notes.begin(), a.notes.end(), b.notes.begin(), note) && a.countIn == b.countIn &&
 			a.countInBars == b.countInBars && a.countInSignature == b.countInSignature &&
 			a.customSignature == b.customSignature &&
@@ -231,7 +231,7 @@ namespace gnubase::engine::metronome
 			{"midi",
 				{{"enabled", settings.midi},
 					{"destination", settings.destination == 0 ? Json(nullptr) : Json(settings.destination)},
-					{"channel", settings.channel}, {"notes", std::move(notes)}}},
+					{"port", settings.port}, {"channel", settings.channel}, {"notes", std::move(notes)}}},
 			{"countIn",
 				{{"enabled", settings.countIn}, {"bars", settings.countInBars},
 					{"signature", countInSignatureName(settings.countInSignature)},
@@ -255,7 +255,8 @@ namespace gnubase::engine::metronome
 					{"beeps", array(object({{"frequency", number}, {"level", number}}))},
 					{"samples", array(object({{"path", {{"type", {"string", "null"}}}}, {"level", number}}))}})},
 			{"midi",
-				object({{"enabled", boolean}, {"destination", {{"type", {"integer", "null"}}}}, {"channel", integer},
+				object({{"enabled", boolean}, {"destination", {{"type", {"integer", "null"}}}},
+					{"port", {{"type", "string"}}}, {"channel", integer},
 					{"notes", array(object({{"note", integer}, {"velocity", number}}))}})},
 			{"countIn",
 				object({{"enabled", boolean}, {"bars", integer},
@@ -324,6 +325,27 @@ namespace gnubase::engine::metronome
 					result.destination = destination->get<ObjectId>();
 				else
 					read.fail("destination must be an instrument channel's id or null");
+			}
+			// A port and an instrument replace each other.
+			if (const Json* port = Reader::find(*midi, "port"); port == nullptr)
+			{
+				if (result.destination != 0)
+					result.port.clear();
+			}
+			else if (!port->is_string())
+			{
+				read.fail("port must be a MIDI output port's key");
+			}
+			else if (!port->get<std::string>().empty() && result.destination != 0 &&
+				Reader::find(*midi, "destination") != nullptr)
+			{
+				read.fail("the MIDI click plays to an instrument or to a MIDI output port, not both");
+			}
+			else
+			{
+				result.port = port->get<std::string>();
+				if (!result.port.empty())
+					result.destination = 0;
 			}
 			read.integer(*midi, "channel", result.channel, 1, 16);
 			read.accents(*midi, "notes", result.notes,
