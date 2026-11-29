@@ -585,13 +585,20 @@ namespace gnubase::engine
 
 	Json toJson(const Channel& channel)
 	{
-		Json parameters = Json::array();
-		for (const auto& [parameter, value] : channel.instrumentParameters)
-			parameters.push_back({{"parameter", parameter}, {"value", value}});
+		const auto list = [](const std::map<uint32_t, double>& values)
+		{
+			Json items = Json::array();
+			for (const auto& [parameter, value] : values)
+				items.push_back({{"parameter", parameter}, {"value", value}});
+			return items;
+		};
+		Json parameters = list(channel.instrumentParameters);
 		Json json = {{"id", channel.id}, {"track", channel.track}, {"format", formatName(channel.format)},
 			{"channels", channelCount(channel.format)}, {"input", channel.input}, {"output", channel.output},
 			{"instrument", channel.instrument}, {"instrumentParameters", std::move(parameters)},
-			{"sample", channel.sample}, {"volume", channel.volume}, {"pan", channel.pan},
+			{"sample", channel.sample}, {"settingsB", channel.settingsB},
+			{"otherParameters", channel.otherParameters ? list(*channel.otherParameters) : Json(nullptr)},
+			{"volume", channel.volume}, {"pan", channel.pan},
 			{"panner", channel.panner == StereoPanner::Combined ? "combined" : "balance"}, {"panLeft", channel.panLeft},
 			{"panRight", channel.panRight}, {"panBypass", channel.panBypass},
 			{"midiVolume", channel.midiVolume ? Json(*channel.midiVolume) : Json(nullptr)},
@@ -2418,6 +2425,12 @@ namespace gnubase::engine
 			// Only the sampler plays a sample; files from before sampler tracks have none. Checked once the clips are
 			// read.
 			channel.sample = channel.instrument == "sampler" ? item.value("sample", ObjectId{0}) : 0;
+			// Only the sampler has A/B settings; files from before them have A alone.
+			channel.settingsB = channel.instrument == "sampler" && item.value("settingsB", false);
+			channel.otherParameters.reset();
+			if (const Json other = item.value("otherParameters", Json());
+				channel.instrument == "sampler" && !other.is_null())
+				channel.otherParameters = instrumentParametersFromJson(other, channel.instrument, name);
 			// Only the drum machine has pads (#182); their clips too are checked once the clips are read.
 			channel.pads.clear();
 			if (channel.instrument == "drumMachine")

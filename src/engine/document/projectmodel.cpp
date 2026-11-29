@@ -1232,7 +1232,9 @@ namespace gnubase::engine
 				if (changed.instrument != channel.instrument)
 				{
 					changed.instrumentParameters.clear();
-					changed.sample = 0;   // only the sampler plays one
+					changed.sample = 0;        // only the sampler plays one
+					changed.settingsB = false; // and has A/B settings
+					changed.otherParameters.reset();
 					changed.pads.clear(); // and only the drum machine has pads (#182)
 				}
 			}
