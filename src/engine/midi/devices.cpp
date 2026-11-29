@@ -124,19 +124,29 @@ namespace gnubase::engine::midi
 			{
 				const auto name = panel.at("name").get<std::string>();
 				if (!names.insert(name).second)
-					throw CommandError(device + " has two panels " + name);
+					throw CommandError(std::string(device).append(" has two panels ").append(name));
 				std::set<std::string> controls;
 				for (const Json& control : panel.at("controls"))
 				{
 					const auto controlName = control.at("name").get<std::string>();
 					if (!controls.insert(controlName).second)
-						throw CommandError("the panel " + name + " of " + device + " has two controls " + controlName);
+						throw CommandError(std::string("the panel ")
+								.append(name)
+								.append(" of ")
+								.append(device)
+								.append(" has two controls ")
+								.append(controlName));
 					const int min = control.value("min", 0);
 					const int max = control.value("max", 127);
 					const int start = control.value("default", min);
 					if (min > max || start < min || start > max)
-						throw CommandError("the control " + controlName + " of " + name + " of " + device +
-							" needs min <= default <= max");
+						throw CommandError(std::string("the control ")
+								.append(controlName)
+								.append(" of ")
+								.append(name)
+								.append(" of ")
+								.append(device)
+								.append(" needs min <= default <= max"));
 				}
 			}
 		}
