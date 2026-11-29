@@ -4043,6 +4043,154 @@ TEST_CASE("the draw tool selects curve points, with Shift several, and Delete re
 	REQUIRE(f.waitUntil([&f] { return f.audioEvents().empty(); }));
 }
 
+TEST_CASE("a draw tool drag off the curve points selects those in its rectangle, with Shift adds them", "[unit]")
+{
+	// Reference manual p. 400: click and draw a rectangle to select several points; a click still adds one.
+	Fixture f;
+	f.display.setTool(ui::Tool::Draw);
+	f.call("audioEvent.setVolumeCurve",
+		{{"event", f.event},
+			{"points",
+				{{{"position", 4800}, {"volume", -6.0}, {"curve", 0.0}},
+					{{"position", 9600}, {"volume", -6.0}, {"curve", 0.0}},
+					{{"position", 14400}, {"volume", -6.0}, {"curve", 0.0}}}}});
+	f.display.select({f.event});
+	const auto selected = [&f](std::vector<size_t> points)
+	{
+		return f.waitUntil(
+			[&f, &points]
+			{
+				const std::vector<ui::VolumeLine>& lines = fadeLines(f).lanes()[0].volumes;
+				return lines.size() == 1 && lines[0].points.size() == 3 && lines[0].selected == points;
+			});
+	};
+	REQUIRE(selected({}));
+	const size_t before = f.call("history.get").at("steps").size();
+	// Around the points at 0.1 and 0.2 seconds into the event, a quarter up the 40 dp lane.
+	f.drag(202, 38, 225, 22);
+	CHECK(selected({0, 1}));
+	f.drag(226, 38, 238, 22, {"shift"});
+	CHECK(selected({0, 1, 2}));
+	f.drag(202, 38, 215, 22); // without Shift in place of them
+	CHECK(selected({0}));
+	CHECK(f.audioEvents()[0].at("volumeCurve").size() == 3);
+	CHECK(f.call("history.get").at("steps").size() == before); // selecting changes nothing
+	f.run("edit.delete");
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("volumeCurve").size() == 2; }));
+}
+
+TEST_CASE("Nudge Left and Right move the selected curve points by a grid step instead of the event", "[unit]")
+{
+	// Reference manual p. 400: select curve points and use the Nudge buttons.
+	Fixture f;
+	f.call("snap.set", {{"grid", "100ms"}});
+	f.call("audioEvent.setVolumeCurve",
+		{{"event", f.event},
+			{"points",
+				{{{"position", 4800}, {"volume", -6.0}, {"curve", 0.0}},
+					{{"position", 14400}, {"volume", -6.0}, {"curve", 0.0}}}}});
+	f.display.setTool(ui::Tool::Draw);
+	f.display.select({f.event});
+	REQUIRE(f.waitUntil(
+		[&f]
+		{
+			return f.display.snap().grid() == engine::GridType::Ms100 && !fadeLines(f).lanes().empty() &&
+				fadeLines(f).lanes()[0].volumes.size() == 1 && fadeLines(f).lanes()[0].volumes[0].points.size() == 2;
+		}));
+	const auto steps = [&f] { return f.call("history.get").at("steps").size(); };
+	// Where the first point is, once the display shows it there too, so that the next nudge goes on from there.
+	const auto first = [&f]
+	{
+		const int64_t position = f.audioEvents()[0].at("volumeCurve")[0].at("position").get<int64_t>();
+		const std::vector<ui::VolumeLine>& lines = fadeLines(f).lanes()[0].volumes;
+		return lines.size() == 1 && !lines[0].points.empty() && lines[0].points[0].position == position ? position
+																										: int64_t{-1};
+	};
+	f.click(210, 30); // selects the first point
+	const size_t before = steps();
+	f.run("edit.nudgeRight");
+	REQUIRE(f.waitUntil([&first] { return first() == 9600; }));
+	CHECK(f.audioEvents()[0].at("volumeCurve")[1].at("position") == 14400);
+	CHECK(f.audioEvents()[0].at("position") == 96000);
+	CHECK(steps() == before + 1);
+	// The point stays selected, so the next nudges move it on, as far as the event's start.
+	f.run("edit.nudgeLeft");
+	REQUIRE(f.waitUntil([&first] { return first() == 4800; }));
+	f.run("edit.nudgeLeft");
+	REQUIRE(f.waitUntil([&first] { return first() == 0; }));
+	f.run("edit.nudgeLeft");
+	f.step();
+	CHECK(first() == 0);
+	CHECK(steps() == before + 3); // the last nudge changed nothing
+	// Without selected points the event moves.
+	f.display.select({});
+	f.display.select({f.event});
+	f.run("edit.nudgeRight");
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("position") == 100800; }));
+	CHECK(first() == 0);
+}
+
+TEST_CASE("the draw tool shows a handle between two curve points, which bends the curve between them", "[unit]")
+{
+	// Reference manual p. 400: move the mouse between two points and drag the handle that appears.
+	Fixture f;
+	f.call("audioEvent.setVolumeCurve",
+		{{"event", f.event},
+			{"points",
+				{{{"position", 4800}, {"volume", -12.0}, {"curve", 0.0}},
+					{{"position", 19200}, {"volume", 0.0}, {"curve", 0.0}}}}});
+	f.display.setTool(ui::Tool::Draw);
+	f.display.select({f.event});
+	Rml::Element* lanes = f.document.QuerySelector("event-lanes.events");
+	const auto moveTo = [&f, lanes](double x, double y)
+	{
+		f.window.context().ProcessMouseMove(
+			static_cast<int>(lanes->GetAbsoluteLeft() + x), static_cast<int>(lanes->GetAbsoluteTop() + y), 0);
+		f.step();
+	};
+	const auto bend = [&f](std::optional<size_t> wanted)
+	{
+		return f.waitUntil(
+			[&f, wanted]
+			{
+				const std::vector<ui::VolumeLine>& lines = fadeLines(f).lanes()[0].volumes;
+				return lines.size() == 1 && lines[0].points.size() == 2 && lines[0].bend == wanted;
+			});
+	};
+	REQUIRE(bend(std::nullopt));
+	// Between the points at 0.1 and 0.4 seconds into the event the handle shows, before the first one none.
+	moveTo(225, 10);
+	CHECK(bend(0));
+	moveTo(205, 10);
+	CHECK(bend(std::nullopt));
+
+	// The handle sits half way, where the straight line has 0.63 of the gain: 27.5 dp down the 40 dp lane. A drag up
+	// by a quarter of the lane bends the rising curve upwards by half, as one undo step.
+	const size_t before = f.call("history.get").at("steps").size();
+	f.drag(225, 27, 225, 17);
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("volumeCurve")[0].at("curve") != 0.0; }));
+	const Json curve = f.audioEvents()[0].at("volumeCurve");
+	CHECK(curve.size() == 2);
+	CHECK(std::abs(curve[0].at("curve").get<double>() - 0.5) < 0.01);
+	CHECK(curve[0].at("position") == 4800);
+	CHECK(f.call("history.get").at("steps").size() == before + 1);
+	// A falling curve bends the other way: a drag up lowers its bend.
+	f.call("audioEvent.setVolumeCurve",
+		{{"event", f.event},
+			{"points",
+				{{{"position", 4800}, {"volume", 0.0}, {"curve", 0.0}},
+					{{"position", 19200}, {"volume", -12.0}, {"curve", 0.0}}}}});
+	REQUIRE(f.waitUntil(
+		[&f]
+		{
+			const std::vector<ui::VolumeLine>& lines = fadeLines(f).lanes()[0].volumes;
+			return lines.size() == 1 && lines[0].points.size() == 2 && lines[0].points[0].gain == 1.0;
+		}));
+	f.drag(225, 27, 225, 17);
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("volumeCurve")[0].at("curve") != 0.0; }));
+	CHECK(std::abs(f.audioEvents()[0].at("volumeCurve")[0].at("curve").get<double>() + 0.5) < 0.01);
+}
+
 TEST_CASE("Ctrl and the draw tool draw a volume curve in place of the points the drawing passes", "[unit]")
 {
 	// Reference manual p. 400: a point where the press was and one at each move, as one undo step.

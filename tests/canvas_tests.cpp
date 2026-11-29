@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -174,6 +175,23 @@ TEST_CASE("fade lines draw their handles in color, as large as handle-size", "[u
 	const std::vector<float> fader = extent(fixture.draw(), red());
 	CHECK(fader[2] - fader[0] == 10.0F);
 	CHECK(fader[3] - large[1] == 40.0F);
+}
+
+TEST_CASE("a volume line's bend handle is a square in color half way between its points", "[unit]")
+{
+	OneWindow fixture;
+	fixture.show("fade-lines { display: block; width: 400dp; height: 100dp; color: #ff0000; stroke-color: #0000ff; "
+				 "stroke-width: 1dp; }",
+		R"(<fade-lines id="fades" scale="10"/>)");
+	auto& fades = fixture.element<ui::FadeLines>("fades");
+	ui::VolumeLine line{0.0, 4000.0, 1.0, 0, 1.0, {{1000, 1.0, 0.0}, {3000, 1.0, 0.0}}, true, {}, std::nullopt};
+	fades.setLanes({{40.0F, {}, {}, {line}, {}}});
+	const std::vector<float> points = extent(fixture.draw(), red()); // the points' squares, 6 dp
+	line.bend = 0;
+	fades.setLanes({{40.0F, {}, {}, {line}, {}}});
+	const std::vector<Rml::Vertex> vertices = fixture.draw();
+	CHECK(count(vertices, red()) == 12);
+	CHECK(extent(vertices, red()) == points); // between them, no higher or lower on the level line
 }
 
 TEST_CASE("event lanes fill events with color, outlined by stroke-color, in their lanes", "[unit]")
@@ -413,7 +431,7 @@ TEST_CASE("a waveform is drawn with the volume and volume curve of its event", "
 	peaks.high.assign(8, 32767);
 	wave.setPeaks({0.0, 400.0}, {peaks});
 	// At half the gain up to 200 seconds, a quarter after it: a clip frame a second from the event's start at 0.
-	wave.setVolume({0.0, 400.0, 1.0, 0, 0.5, {{200, 1.0, 0.0}, {200, 0.5, 0.0}}, false, {}});
+	wave.setVolume({0.0, 400.0, 1.0, 0, 0.5, {{200, 1.0, 0.0}, {200, 0.5, 0.0}}, false, {}, std::nullopt});
 	const std::vector<Rml::Vertex> vertices = fixture.draw();
 	// Two quads, each widened over two pixels; the element's 40 dp start at 40.
 	REQUIRE(vertices.size() == 8);

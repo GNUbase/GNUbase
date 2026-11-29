@@ -187,20 +187,14 @@ namespace gnubase::ui
 		const auto fades = m_fades.find(shown.id);
 		if (fades == m_fades.end() || !(fades->second.rate > 0.0))
 			return std::nullopt;
-		const AudioFades& audio = fades->second;
-		const double bottom = m_laneTops[shown.lane + 1] - m_view.top;
-		const double height = m_laneTops[shown.lane + 1] - m_laneTops[shown.lane];
 		std::optional<size_t> found;
 		double nearest = g_pointReach;
-		for (size_t i = 0; i < audio.curve.size(); ++i)
+		for (size_t i = 0; i < fades->second.curve.size(); ++i)
 		{
-			const engine::VolumePoint& point = audio.curve[i];
-			const double seconds = shown.start + (static_cast<double>(point.position - audio.offset) / audio.timeRate);
-			if (seconds < shown.start || seconds > shown.end)
-				continue; // the volume line shows no square for it: a split or resize left it outside the event
-			const double px = (seconds - m_view.start) / m_view.scale;
-			const double fraction = std::clamp(gain(audio.volume) * gain(point.volume) / g_volumeLineTop, 0.0, 1.0);
-			const double distance = std::max(std::abs(x - px), std::abs(y - (bottom - (fraction * height))));
+			const auto at = curvePointDp(shown, fades->second.curve[i]);
+			if (!at)
+				continue;
+			const double distance = std::max(std::abs(x - at->first), std::abs(y - at->second));
 			if (distance <= nearest)
 			{
 				nearest = distance;
@@ -208,6 +202,19 @@ namespace gnubase::ui
 			}
 		}
 		return found;
+	}
+
+	std::optional<std::pair<double, double>> EventDisplay::curvePointDp(
+		const Shown& shown, const engine::VolumePoint& point) const
+	{
+		const AudioFades& audio = m_fades.at(shown.id);
+		const double seconds = shown.start + (static_cast<double>(point.position - audio.offset) / audio.timeRate);
+		if (seconds < shown.start || seconds > shown.end)
+			return std::nullopt; // the volume line shows no square for it: a split or resize left it outside the event
+		const double bottom = m_laneTops[shown.lane + 1] - m_view.top;
+		const double height = m_laneTops[shown.lane + 1] - m_laneTops[shown.lane];
+		const double fraction = std::clamp(gain(audio.volume) * gain(point.volume) / g_volumeLineTop, 0.0, 1.0);
+		return std::make_pair((seconds - m_view.start) / m_view.scale, bottom - (fraction * height));
 	}
 
 	bool EventDisplay::curveDown(const Shown& shown, double x, double y)
@@ -219,12 +226,15 @@ namespace gnubase::ui
 			select({shown.id});
 		m_dragEvent = shown.id;
 		m_dragPoint = curvePointAt(shown, x, y);
+		m_dragBend = m_dragPoint ? std::nullopt : bendAt(shown, x, y);
 		m_drawnCurve.clear();
 		if (m_pressed == "ctrl") // draws a curve (reference manual p. 400)
 		{
 			m_dragPoint.reset();
+			m_dragBend.reset();
 			m_drawnCurve.emplace_back(x, y);
 		}
+		m_curveRectangle = !m_dragPoint && !m_dragBend && m_drawnCurve.empty();
 		m_dragDx = 0.0;
 		m_dragDy = 0.0;
 		m_drag = Drag::VolumePoint;
@@ -236,6 +246,9 @@ namespace gnubase::ui
 		m_dragDx = x - m_pressX;
 		m_dragDy = y - m_pressY;
 		drawCurveTo(x, y, false);
+		if (m_curveRectangle && m_dragMoved)
+			showRectangle(
+				true, std::min(m_pressX, x), std::min(m_pressY, y), std::max(m_pressX, x), std::max(m_pressY, y));
 		showFades();
 	}
 
@@ -274,6 +287,21 @@ namespace gnubase::ui
 		if (m_drag != Drag::VolumePoint || event != m_dragEvent || shown == m_events.end() ||
 			(m_dragPoint && *m_dragPoint >= curve.size()))
 			return curve;
+		if (m_dragBend)
+		{
+			// Up bends the line between the points upwards, down downwards: half the lane's height for half the bend.
+			if (*m_dragBend + 1 < curve.size())
+			{
+				engine::VolumePoint& point = curve[*m_dragBend];
+				const double height = m_laneTops[shown->lane + 1] - m_laneTops[shown->lane];
+				const double falls = curve[*m_dragBend + 1].volume < point.volume ? -1.0 : 1.0;
+				point.curve =
+					std::clamp(point.curve - (height > 0.0 ? falls * 2.0 * m_dragDy / height : 0.0), -1.0, 1.0);
+			}
+			return curve;
+		}
+		if (m_curveRectangle && m_dragMoved)
+			return curve; // it selects points
 		const auto pointAt = [this, &fades, &shown](double x, double fraction)
 		{
 			const double seconds = m_view.start + (x * m_view.scale);
@@ -299,8 +327,8 @@ namespace gnubase::ui
 			std::stable_sort(curve.begin(), curve.end(), byPosition);
 			return curve;
 		}
-		// A new point goes where the press was and follows the mouse. The pressed point moves from where it is by the
-		// drag's movement (reference manual p. 400: a click only selects it): inside the event.
+		// A new point goes where the press was, until the drag draws a rectangle. The pressed point moves from where it
+		// is by the drag's movement (reference manual p. 400: a click only selects it): inside the event.
 		double fromX = m_pressX;
 		double fraction = volumeFraction(*shown, m_pressY + m_dragDy);
 		bool keepsVolume = m_dragDy == 0.0; // a sideways drag keeps the volume exactly
@@ -351,6 +379,21 @@ namespace gnubase::ui
 		{
 			const std::vector<engine::VolumePoint> curve = draggedCurve(m_dragEvent);
 			const bool changed = curve != fades->second.curve;
+			const auto shown = std::find_if(
+				m_events.begin(), m_events.end(), [this](const Shown& each) { return each.id == m_dragEvent; });
+			// A rectangle selects the points in it, with Shift adds them to the selected ones (p. 400).
+			if (m_curveRectangle && m_dragMoved && shown != m_events.end())
+			{
+				if (m_curveEvent != m_dragEvent || m_pressed != "shift")
+					m_curvePoints.clear();
+				m_curveEvent = m_dragEvent;
+				for (const engine::VolumePoint& point : fades->second.curve)
+					if (const auto at = curvePointDp(*shown, point); at && at->first >= std::min(m_pressX, x) &&
+						at->first <= std::max(m_pressX, x) && at->second >= std::min(m_pressY, y) &&
+						at->second <= std::max(m_pressY, y) &&
+						std::find(m_curvePoints.begin(), m_curvePoints.end(), point) == m_curvePoints.end())
+						m_curvePoints.push_back(point);
+			}
 			// A click on a point selects it, with Shift adds it to the selected ones or takes it out again (p. 400).
 			if (m_dragPoint && *m_dragPoint < fades->second.curve.size() && !changed)
 			{
@@ -368,11 +411,96 @@ namespace gnubase::ui
 				edit("audioEvent.setVolumeCurve", {{"event", m_dragEvent}, {"points", engine::toJson(curve)}});
 		}
 		m_dragPoint.reset();
+		m_dragBend.reset();
+		m_curveRectangle = false;
 		m_drawnCurve.clear();
 		m_dragDx = 0.0;
 		m_dragDy = 0.0;
 		m_drag = Drag::None;
 		showFades(); // the points selected
+	}
+
+	std::optional<size_t> EventDisplay::bendAt(const Shown& shown, double x, std::optional<double> y) const
+	{
+		const auto fades = m_fades.find(shown.id);
+		if (fades == m_fades.end() || !(fades->second.timeRate > 0.0) ||
+			!std::binary_search(m_selection.begin(), m_selection.end(), shown.id))
+			return std::nullopt;
+		const AudioFades& audio = fades->second;
+		const auto seconds = [&audio, &shown](double position)
+		{ return shown.start + ((position - static_cast<double>(audio.offset)) / audio.timeRate); };
+		const auto dp = [this](double at) { return (at - m_view.start) / m_view.scale; };
+		const std::vector<engine::VolumePoint>& curve = audio.curve;
+		for (size_t i = 0; i + 1 < curve.size(); ++i)
+		{
+			const double left = seconds(static_cast<double>(curve[i].position));
+			const double right = seconds(static_cast<double>(curve[i + 1].position));
+			// Points outside the event show no square, and no handle beside them (curvePointAt).
+			if (left < shown.start || right > shown.end || x <= dp(left) || x >= dp(right))
+				continue;
+			if (!y)
+				return i;
+			const double middle = static_cast<double>(curve[i].position + curve[i + 1].position) / 2.0;
+			const double fraction = std::clamp(
+				gain(audio.volume) * engine::curveGain(engine::gainPoints(curve), middle) / g_volumeLineTop, 0.0, 1.0);
+			const double bottom = m_laneTops[shown.lane + 1] - m_view.top;
+			const double height = m_laneTops[shown.lane + 1] - m_laneTops[shown.lane];
+			if (std::abs(x - dp(seconds(middle))) <= g_pointReach &&
+				std::abs(*y - (bottom - (fraction * height))) <= g_pointReach)
+				return i;
+			return std::nullopt;
+		}
+		return std::nullopt;
+	}
+
+	void EventDisplay::showBendHandle()
+	{
+		std::pair<uint64_t, std::optional<size_t>> bend{0, std::nullopt};
+		if (m_mouse && m_tool == Tool::Draw)
+			if (const Shown* shown = eventAt(m_mouse->first, m_mouse->second); shown != nullptr)
+				bend = {shown->id, bendAt(*shown, m_mouse->first, std::nullopt)};
+		if (bend == m_bendShown)
+			return;
+		m_bendShown = bend;
+		showFades();
+	}
+
+	bool EventDisplay::nudgeCurvePoints(int direction)
+	{
+		const auto fades = m_fades.find(m_curveEvent);
+		const auto shown = std::find_if(
+			m_events.begin(), m_events.end(), [this](const Shown& each) { return each.id == m_curveEvent; });
+		if (fades == m_fades.end() || shown == m_events.end())
+			return false;
+		const AudioFades& audio = fades->second;
+		const std::vector<size_t> points = selectedCurvePoints(m_curveEvent, audio.curve);
+		if (points.empty())
+			return false;
+		if (!(audio.timeRate > 0.0))
+			return true;
+		// A grid step at the first selected point, as events nudge by one at the selection's start (p. 107), in the
+		// event's clip frames, inside the event.
+		const engine::SnapGrid grid = snapGrid();
+		const int64_t from = samples(
+			shown->start + (static_cast<double>(audio.curve[points.front()].position - audio.offset) / audio.timeRate));
+		const time::Position step = engine::gridStep(m_snap.grid(), grid, from);
+		const int64_t to = step.base == time::TimeBase::Linear
+			? from + (direction * step.value)
+			: grid.tempo.toSamples(
+				  grid.tempo.toTicks(from, grid.sampleRate) + (direction * step.value), grid.sampleRate);
+		const int64_t frames = std::llround(static_cast<double>(to - from) / grid.sampleRate * audio.timeRate);
+		std::vector<engine::VolumePoint> curve = audio.curve;
+		m_curvePoints.clear();
+		for (const size_t i : points)
+		{
+			curve[i].position = std::clamp(curve[i].position + frames, audio.offset, audio.offset + audio.length);
+			m_curvePoints.push_back(curve[i]); // they stay selected for the next nudge
+		}
+		std::stable_sort(curve.begin(), curve.end(),
+			[](const engine::VolumePoint& a, const engine::VolumePoint& b) { return a.position < b.position; });
+		if (curve != audio.curve)
+			edit("audioEvent.setVolumeCurve", {{"event", m_curveEvent}, {"points", engine::toJson(curve)}});
+		return true;
 	}
 
 	bool EventDisplay::eraseCurvePoint(const Shown& shown, double x, double y)
@@ -399,8 +527,11 @@ namespace gnubase::ui
 		const bool dragging = selected && m_drag == Drag::Volume && m_dragMoved;
 		if (curve.empty() && volume == 0.0 && !dragging)
 			return std::nullopt;
+		std::optional<size_t> bend = m_bendShown.first == shown.id ? m_bendShown.second : std::nullopt;
+		if (m_drag == Drag::VolumePoint && m_dragEvent == shown.id && m_dragBend)
+			bend = m_dragBend;
 		return VolumeLine{shown.start, shown.end, fades.timeRate, fades.offset, gain(volume), engine::gainPoints(curve),
-			selected, selectedCurvePoints(shown.id, curve)};
+			selected, selectedCurvePoints(shown.id, curve), bend};
 	}
 
 	void EventDisplay::showVolume(FadeLines::Lane& lane, const Shown& shown) const
@@ -444,6 +575,16 @@ namespace gnubase::ui
 			m_curvePoints.clear();
 			edit("audioEvent.setVolumeCurve", {{"event", m_curveEvent}, {"points", engine::toJson(curve)}});
 		};
+		// Nudge Left and Right move the selected curve points rather than events (p. 400).
+		for (const auto& [action, direction] : {std::pair{"edit.nudgeLeft", -1}, std::pair{"edit.nudgeRight", 1}})
+		{
+			const std::function<void()> nudgeEvents = m_actions.at(action);
+			m_actions[action] = [this, nudgeEvents, direction = direction]
+			{
+				if (!nudgeCurvePoints(direction))
+					nudgeEvents();
+			};
+		}
 		// Remove Volume Curve (reference manual p. 401): in the selection range, else of the selected events.
 		m_actions["audio.removeVolumeCurve"] = [this]
 		{
