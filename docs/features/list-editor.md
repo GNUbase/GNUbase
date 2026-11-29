@@ -31,6 +31,8 @@ Edits are the existing commands: `note.add`, `note.set`, `note.remove`, `control
     #list-insert-type               Insert Event Type, menu #list-insert-type-menu (menuitem[insert-type])
     #list-length-quantize           Length Quantize, menu #list-length-menu, the view's lengthQuantize
     valuefield#list-insert-velocity Note Insert Velocity, the view's insertVelocity
+    #list-event-colors              Event Colors, the view's eventColors, menu #list-event-colors-menu
+                                    (menuitem[event-colors], [checked] for the current one; menuitem[event-colors-setup])
   .toolbar.list-editor-filters
     #list-focus                     the Focus menu #list-focus-menu (menuitem[focus=none|type|subtype|channel])
     button.list-filter[event-type]  the event type options; .checked while the type is hidden
@@ -41,8 +43,8 @@ Edits are the existing commands: `note.add`, `note.set`, `note.remove`, `control
                                     span.list-audition with svg.list-audition-arrow, span.list-type,
                                     textdisplay.list-cell[field=start|
                                     end|length|subtype|value|secondary|channel|attributes] (disabled where the type
-                                    has no such value), .list-event-lane with the .list-event, .list-value-lane with
-                                    the .list-value bar
+                                    has no such value), .list-event-lane with the .list-event (.list-event[color]
+                                    in the event colors' color), .list-value-lane with the .list-value bar
     .list-row.list-filler           the empty rest of the event display, where drawing can start
 ```
 
