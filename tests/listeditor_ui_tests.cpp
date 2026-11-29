@@ -1266,87 +1266,118 @@ TEST_CASE("the auditioning column points at the event at the cursor, locates to 
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("transport.get").at("playing") == false; }));
 }
 
-// #2138: a gesture's undo step has one name, whether it reaches one part, one command on its own, or two, a
-// history.transaction, and one of its own for notes and controller events together.
-TEST_CASE("list editor gestures keep their undo name over one part and two", "[ui][slow]")
+namespace
 {
-	const bool both = GENERATE(false, true);
-	const auto [gesture, kind] = GENERATE(table<std::string, std::string>({{"type", "notes"}, {"type", "controllers"},
-		{"type", "events"}, {"values", "notes"}, {"values", "controllers"}, {"values", "events"}, {"move", "notes"},
-		{"move", "controllers"}, {"move", "events"}, {"copy", "notes"}, {"copy", "controllers"}, {"copy", "events"},
-		{"delete", "notes"}, {"delete", "controllers"}, {"delete", "events"}, {"resize", "notes"}}));
-	CAPTURE(both, gesture, kind);
-	Fixture f;
-	const std::string first =
-		row(kind == "controllers" ? "controller" : "note", kind == "controllers" ? f.events[0] : f.low);
-	std::string second = kind == "notes" ? row("note", f.high) : row("controller", f.events[kind == "events" ? 0 : 1]);
-	if (both)
+	// #2138: a gesture's undo step has one name, whether it reaches one part, one command on its own, or two, a
+	// history.transaction, and one of its own for notes and controller events together. Each gesture has a test
+	// case of its own, since every section starts the app: all 32 sections in one test case took 190 s under tsan,
+	// too close to ctest's limit of 300 s on a slower runner (#2202).
+	void checkGestureUndoName(const std::string& gesture, const std::string& kind)
 	{
-		const auto other = f.app.call("midiPart.add", {{"track", f.track}, {"position", g_bar}, {"length", g_bar}})
-							   .at("part")
-							   .at("id")
-							   .get<uint64_t>();
-		const bool note = kind == "notes";
-		const Json added = note
-			? f.app.call("note.add",
-				  {{"part", other},
-					  {"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 67}, {"velocity", 50.0 / 127.0}}}}})
-			: f.app.call("controller.add",
-				  {{"part", other}, {"controllers", {{{"position", 0}, {"number", 7}, {"value", controller(30)}}}}});
-		second =
-			row(note ? "note" : "controller", added.at(note ? "notes" : "controllers").at(0).at("id").get<uint64_t>());
-		f.app.call("editor.open", {{"editor", "window"}, {"parts", {f.part, other}}});
-		REQUIRE(f.app.waitUntil([&] { return !f.elements(second).empty(); }));
-	}
-	f.click(of(first + " .list-type"));
-	f.click(of(second + " .list-type"), 1, {"shift"});
-	REQUIRE(f.app.waitUntil(
-		[&]
+		const bool both = GENERATE(false, true);
+		CAPTURE(both, gesture, kind);
+		Fixture f;
+		const std::string first =
+			row(kind == "controllers" ? "controller" : "note", kind == "controllers" ? f.events[0] : f.low);
+		std::string second =
+			kind == "notes" ? row("note", f.high) : row("controller", f.events[kind == "events" ? 0 : 1]);
+		if (both)
 		{
-			const Json view = f.view();
-			return view.at("selection").size() + view.at("controllerSelection").size() == 2;
-		}));
-	const size_t before = f.steps();
-	if (gesture == "type")
-	{
-		f.type(first + " textdisplay[field=channel]", "2");
+			const auto other = f.app.call("midiPart.add", {{"track", f.track}, {"position", g_bar}, {"length", g_bar}})
+								   .at("part")
+								   .at("id")
+								   .get<uint64_t>();
+			const bool note = kind == "notes";
+			const Json added = note
+				? f.app.call("note.add",
+					  {{"part", other},
+						  {"notes",
+							  {{{"position", 0}, {"length", g_quarter}, {"pitch", 67}, {"velocity", 50.0 / 127.0}}}}})
+				: f.app.call("controller.add",
+					  {{"part", other},
+						  {"controllers", {{{"position", 0}, {"number", 7}, {"value", controller(30)}}}}});
+			second = row(
+				note ? "note" : "controller", added.at(note ? "notes" : "controllers").at(0).at("id").get<uint64_t>());
+			f.app.call("editor.open", {{"editor", "window"}, {"parts", {f.part, other}}});
+			REQUIRE(f.app.waitUntil([&] { return !f.elements(second).empty(); }));
+		}
+		f.click(of(first + " .list-type"));
+		f.click(of(second + " .list-type"), 1, {"shift"});
+		REQUIRE(f.app.waitUntil(
+			[&]
+			{
+				const Json view = f.view();
+				return view.at("selection").size() + view.at("controllerSelection").size() == 2;
+			}));
+		const size_t before = f.steps();
+		if (gesture == "type")
+		{
+			f.type(first + " textdisplay[field=channel]", "2");
+		}
+		else if (gesture == "delete")
+		{
+			f.app.ui().key(f.window, "Delete");
+		}
+		else if (gesture == "values")
+		{
+			const std::string from = first + " .list-value-lane";
+			const std::string to = second + " .list-value-lane";
+			f.press(f.xAt(from, 0.75), f.middle(from));
+			f.moveTo(f.xAt(to, 0.25), f.middle(to));
+			f.context().ProcessMouseButtonUp(0, 0);
+		}
+		else
+		{
+			// A quarter of the event display later, from the first event, or from its end to resize it.
+			const Json shown = f.box(first + " .list-event");
+			const double x = shown.at("x").get<double>();
+			const double width = shown.at("width").get<double>();
+			const int from =
+				static_cast<int>(std::lround(gesture == "resize" ? x + width - 2 : x + std::min(width / 2, 10.0)));
+			const int y = f.middle(first + " .list-event");
+			const auto quarter =
+				static_cast<int>(std::lround(f.box(first + " .list-event-lane").at("width").get<double>() / 4));
+			f.app.ui().drag(f.window, Fixture::point(from, y), Fixture::point(from + quarter, y),
+				gesture == "copy" ? std::vector<std::string>{"alt"} : std::vector<std::string>{});
+		}
+		f.app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(f.app.waitUntil([&] { return f.app.call("history.get").at("position") == before + 1; }));
+		const Json history = f.app.call("history.get");
+		REQUIRE(history.at("steps").size() == before + 1);
+		std::string verb = "Change ";
+		if (gesture == "copy")
+			verb = "Add ";
+		else if (gesture == "delete")
+			verb = "Remove ";
+		CHECK(history.at("steps").at(before).at("action") == verb + kind);
 	}
-	else if (gesture == "delete")
-	{
-		f.app.ui().key(f.window, "Delete");
-	}
-	else if (gesture == "values")
-	{
-		const std::string from = first + " .list-value-lane";
-		const std::string to = second + " .list-value-lane";
-		f.press(f.xAt(from, 0.75), f.middle(from));
-		f.moveTo(f.xAt(to, 0.25), f.middle(to));
-		f.context().ProcessMouseButtonUp(0, 0);
-	}
-	else
-	{
-		// A quarter of the event display later, from the first event, or from its end to resize it.
-		const Json shown = f.box(first + " .list-event");
-		const double x = shown.at("x").get<double>();
-		const double width = shown.at("width").get<double>();
-		const int from =
-			static_cast<int>(std::lround(gesture == "resize" ? x + width - 2 : x + std::min(width / 2, 10.0)));
-		const int y = f.middle(first + " .list-event");
-		const auto quarter =
-			static_cast<int>(std::lround(f.box(first + " .list-event-lane").at("width").get<double>() / 4));
-		f.app.ui().drag(f.window, Fixture::point(from, y), Fixture::point(from + quarter, y),
-			gesture == "copy" ? std::vector<std::string>{"alt"} : std::vector<std::string>{});
-	}
-	f.app.shell().step(std::chrono::milliseconds(0));
-	REQUIRE(f.app.waitUntil([&] { return f.app.call("history.get").at("position") == before + 1; }));
-	const Json history = f.app.call("history.get");
-	REQUIRE(history.at("steps").size() == before + 1);
-	std::string verb = "Change ";
-	if (gesture == "copy")
-		verb = "Add ";
-	else if (gesture == "delete")
-		verb = "Remove ";
-	CHECK(history.at("steps").at(before).at("action") == verb + kind);
+}
+
+TEST_CASE("list editor typing keeps its undo name over one part and two", "[ui]")
+{
+	checkGestureUndoName("type", GENERATE(as<std::string>(), "notes", "controllers", "events"));
+}
+
+TEST_CASE("list editor value drags keep their undo name over one part and two", "[ui]")
+{
+	checkGestureUndoName("values", GENERATE(as<std::string>(), "notes", "controllers", "events"));
+}
+
+TEST_CASE("list editor moves and resizes keep their undo name over one part and two", "[ui]")
+{
+	const auto [gesture, kind] = GENERATE(table<std::string, std::string>(
+		{{"move", "notes"}, {"move", "controllers"}, {"move", "events"}, {"resize", "notes"}}));
+	checkGestureUndoName(gesture, kind);
+}
+
+TEST_CASE("list editor copies keep their undo name over one part and two", "[ui]")
+{
+	checkGestureUndoName("copy", GENERATE(as<std::string>(), "notes", "controllers", "events"));
+}
+
+TEST_CASE("list editor deletes keep their undo name over one part and two", "[ui]")
+{
+	checkGestureUndoName("delete", GENERATE(as<std::string>(), "notes", "controllers", "events"));
 }
 
 // #719: the list editor edits a program change's bank select, which has no column of its own in the reference manual's
