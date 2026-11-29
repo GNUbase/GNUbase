@@ -3,11 +3,14 @@
 // ui::Automation as MCP's UI tools drive it: MIDI > Functions on the project window's selected MIDI parts and on an
 // editor's selected notes, and the Transpose Setup, MIDI Merge Options, Dissolve Part, Velocity, Delete Notes and
 // Restrict Polyphony dialogs. tests/midifunctions_tests.cpp checks the functions themselves.
+#include "engine/midi/chords.h"
 #include "engine/midi/midivalues.h"
 #include "engine/time/tempomap.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
 #include "ui/keycommands.h"
+#include "ui/keyeditor.h"
+#include "ui/midieditor.h"
 #include "uiapp.h"
 
 #include <RmlUi/Core/Context.h>
@@ -249,6 +252,46 @@ TEST_CASE("MIDI > Functions take an editor's selected notes, its length quantize
 	f.app.shell().step(std::chrono::milliseconds(0));
 	f.app.keys().run("midi.functionsFixedLengths", Json::object(), *window, zone);
 	CHECK(f.are("length", {g_quarter, g_quarter, g_quarter}));
+}
+
+TEST_CASE(
+	"Holding Up in the key editor's note display transposes the selected notes once per key repeat (#2109)", "[ui]")
+{
+	Fixture f;
+	f.app.call("editor.open", {{"editor", "window"}, {"parts", Json::array({f.part})}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() != nullptr; }));
+	const ui::WindowId window = f.app.appUi().editorWindowId();
+	const auto elements = [&f, window](const std::string& selector)
+	{ return f.app.ui().dom(window, selector, 0).at("elements"); };
+	const std::string note = ".key-note[note=\"" + std::to_string(f.notes[0]) + "\"]";
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow()->keyEditor()->scrollToPitch(60); }));
+	REQUIRE(f.app.waitUntil([&] { return !elements(note).empty(); }));
+	f.app.ui().click(window, {note, 0, std::nullopt}, ui::MouseButton::Left, 1, {}); // selects it, focuses the zone
+	// The pitch of the selected note in the engine and on the key editor's info line, which a transposition starts
+	// from.
+	const auto shows = [&](int pitch)
+	{
+		const Json shown = elements(".key-editor-info textdisplay[field=pitch]");
+		return f.notesOf(f.part).at(0).at("pitch") == pitch && !shown.empty() &&
+			shown.at(0).at("attributes").value("value", std::string()) == engine::midi::pitchName(pitch);
+	};
+	REQUIRE(f.app.waitUntil([&] { return shows(60); }));
+
+	// The press and each repeat transpose by a semitone, with Shift by an octave (p. 1214).
+	f.app.ui().key(window, "Up", ui::KeyAction::Down);
+	REQUIRE(f.app.waitUntil([&] { return shows(61); }));
+	for (const int pitch : {62, 63})
+	{
+		f.app.ui().key(window, "Up", ui::KeyAction::Repeat);
+		REQUIRE(f.app.waitUntil([&] { return shows(pitch); }));
+	}
+	f.app.ui().key(window, "Up", ui::KeyAction::Up);
+	f.app.ui().key(window, "Shift+Down", ui::KeyAction::Down);
+	REQUIRE(f.app.waitUntil([&] { return shows(51); }));
+	f.app.ui().key(window, "Shift+Down", ui::KeyAction::Repeat);
+	REQUIRE(f.app.waitUntil([&] { return shows(39); }));
+	f.app.ui().key(window, "Shift+Down", ui::KeyAction::Up);
+	CHECK(f.notesOf(f.part).at(1).at("pitch") == 64);
 }
 
 TEST_CASE("MIDI > Transpose Setup transposes by semitones and corrects to a scale", "[ui]")

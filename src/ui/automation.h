@@ -39,12 +39,13 @@ namespace gnubase::ui
 	};
 
 	// What key does with a key: press and release it, or only press it (down) or release it (up), e.g. to hold
-	// Forward, which winds while its key is down.
+	// Forward, which winds while its key is down; repeat is one of the OS's key repeats of a key held down (#2109).
 	enum class KeyAction : uint8_t
 	{
 		Press,
 		Down,
 		Up,
+		Repeat,
 	};
 
 	// Reads windows, documents and elements as JSON and injects input into a window's RmlUi context, the way the

@@ -68,6 +68,9 @@ namespace gnubase::ui
 		std::function<void(Window& window, Rml::Element* zone)> run;
 		// For a command that runs while its key or button is held, such as winding: when it goes up. Optional.
 		std::function<void()> release;
+		// Runs again on each of the OS's key repeats while its key is held, such as transposing with Up (#2109);
+		// others run once per press.
+		bool repeats = false;
 	};
 
 	// Keys bound to a command, with the parameters an engine command gets, in a focus zone or, without one, everywhere.
