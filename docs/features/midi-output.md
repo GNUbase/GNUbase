@@ -14,6 +14,16 @@ A MIDI track can play to a hardware MIDI output port instead of an instrument tr
   `midi.capture` shows them (`MidiTap::toMidi1`). A channel that leaves a port, routed elsewhere or removed or with
   another project loaded, ends the notes it started there in the first block without it, except those another
   channel on that port still holds (`MidiPorts::release`), as tracks that leave an instrument do.
+- **Drum sounds** (reference manual pp. 1236, 1238): a MIDI track's drum map sound whose output (`drumMap.set` sounds'
+  `output`) names a port, by the same key, plays there instead of on the track's output, a port or an instrument; Default
+  (empty) or the track's own port plays on the track's. Its notes are those of its O-note on its channel, else the
+  track's MIDI channel, else on every channel, after the track's MIDI inserts, mute and MIDI thru: note-ons and offs,
+  poly pressure and note expression. The track's other events, controllers and programs, stay on the track's output.
+  Sounds that play the same O-note on the same channel share the output of the first of them by pitch; muted sounds
+  don't count. The drum editor's auditions take the same way. The channel's strip takes those notes out of what it
+  plays (`SoundPortEvents`), so the track's instrument doesn't get them, and they go to their ports with the channel's.
+  When the last of a track's sounds leaves a port, the notes they sound there end as a channel's do. Instrument tracks
+  play their sounds on their own instrument.
 - **Timing.** After the graph processed a block, the audio thread queues each port channel's events, lock-free and
   without allocating, in the order of the channels (`MidiPorts::send` in `src/engine/audio/midiports.h`): each at the
   host time of the block's start plus its frame offset and the device's output latency, as it reported it last
@@ -24,14 +34,17 @@ A MIDI track can play to a hardware MIDI output port instead of an instrument tr
 - **Ports** open the first time a routing names them, which lists the MIDI ports if no midi command has yet, and stay
   open until the engine closes.
 
-Tests: `tests/midioutput_tests.cpp` plays MIDI tracks to a dummy loopback port through the dummy device, offline, and
+Tests: `tests/midioutput_tests.cpp` plays MIDI tracks to dummy loopback ports through the dummy device, offline, and
 checks the messages' times, the output latency and MIDI channel, that one and four processing threads give the same
 messages at the same times, the note-offs of a channel that leaves the port, a port that isn't connected, undo, saving
-and loading, and the routing's rules.
+and loading, and the routing's rules; and drum sounds on a port of their own, from the parts and from MIDI thru, not on
+the track's instrument, a sound on the track's own port, and the note-off of a sound that leaves its port.
 
 Not yet:
 - MIDI devices with an output and a MIDI channel of their own, which a track plays to (p. 349), the inspector's and the
   track list's port choice, and Panic and All Notes Off for the ports.
 - MIDI sends and the metronome's MIDI click to a port.
+- The Drum Map Setup's Output pop-up of the ports (it has a text field for the key) and auditioning in the setup; a drum
+  sound that leaves a port while another sound of the track stays there doesn't end its sounding notes there.
 - A port that is plugged in after the routing plays after the next project change of any kind; an output that went
   away and came back isn't opened again.

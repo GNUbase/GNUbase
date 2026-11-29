@@ -21,7 +21,7 @@ saved before #129 get it when they load.
 | `iNote` | The note played in that becomes this pitch | p. 1239 |
 | `oNote` | The note that plays | pp. 1239-1240 |
 | `channel` | 0-15, the MIDI channel it plays on, or `null` (or -1, as Lua sends it) for Any: the note's own | p. 1238 |
-| `output` | The MIDI output it plays on, empty for the track's (Default) | p. 1238 |
+| `output` | The MIDI output port it plays on, by its key (`backend/out/id`, [midi-output.md](midi-output.md)), empty for the track's (Default) | p. 1238 |
 
 | Command | What it does | Reference |
 |---|---|---|
@@ -185,9 +185,9 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
 
 ## Not yet
 
-Outputs per sound in playback and MIDI thru (the sounds play on the track's output), so also the setup's Output pop-up
-and auditioning there: MIDI tracks play to a MIDI output port only as a whole yet ([midi-output.md](midi-output.md)),
-not per sound; name lists other than GM Default and the pads' names, such as a MIDI device's; Show Drum Sounds in Use by
+The setup's Output pop-up and auditioning there (a sound's output plays on a MIDI output port of its own,
+[midi-output.md](midi-output.md), but the setup takes it as the port's key in a text field), and outputs per sound on
+instruments; name lists other than GM Default and the pads' names, such as a MIDI device's; Show Drum Sounds in Use by
 Instrument for plugin instruments, which needs a wrapper extension for the pads they play; showing drum notes in the
 project window's parts, once parts show their notes (#1313); Create Drum Map from Instrument (p. 1238); reordering the
 list by dragging; the score settings (Display Note, Noteheads, Voice, Instrument Type, Technique); importing the

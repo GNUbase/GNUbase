@@ -849,11 +849,12 @@ namespace gnubase::engine
 	{
 		// A channel that comes back to its port before its release ran keeps its notes there.
 		std::map<std::pair<ObjectId, int>, std::shared_ptr<MidiPorts::HeldNotes>> kept;
-		for (const RenderChannel& channel : snapshot.channels)
+		const auto attach = [&](const RenderChannel& channel, const std::string& port,
+								const std::shared_ptr<const SoundPortEvents>& sounds, const MidiPorts::HeldNotes& keys)
 		{
-			const int slot = channel.midiOutputPort.empty() ? -1 : m_midi.outputSlot(channel.midiOutputPort);
+			const int slot = port.empty() ? -1 : m_midi.outputSlot(port);
 			if (slot < 0)
-				continue;
+				return;
 			const std::pair<ObjectId, int> key{channel.id, slot};
 			std::shared_ptr<MidiPorts::HeldNotes> held;
 			if (const auto found = m_portNotes.find(key); found != m_portNotes.end())
@@ -867,8 +868,17 @@ namespace gnubase::engine
 			}
 			if (!held)
 				held = std::make_shared<MidiPorts::HeldNotes>();
-			program.midiOutputs.push_back({program.graph.find(channel.id), slot, held});
+			program.midiOutputs.push_back({program.graph.find(channel.id), slot, held, sounds, keys});
 			kept.emplace(key, std::move(held));
+		};
+		// ponytail: the held notes are kept per channel and port, so a sound that leaves a port while another of the
+		// track's sounds stays there doesn't end its sounding notes there; per sound if that matters.
+		for (const RenderChannel& channel : snapshot.channels)
+		{
+			attach(channel, channel.midiOutputPort, nullptr, {});
+			if (const auto sounds = m_soundPorts.find(channel.id); sounds != m_soundPorts.end())
+				for (const auto& [port, keys] : channel.soundPorts)
+					attach(channel, port, sounds->second, keys);
 		}
 		for (auto& [key, held] : m_portNotes)
 			if (held)
@@ -881,7 +891,7 @@ namespace gnubase::engine
 				[started](const PendingPortRelease& release) { return release.generation <= started; }),
 			m_portReleases.end());
 		for (const PendingPortRelease& release : m_portReleases)
-			program.portReleases.push_back({-1, release.channelAndSlot.second, release.held});
+			program.portReleases.push_back({-1, release.channelAndSlot.second, release.held, nullptr, {}});
 	}
 
 	int AudioEngine::sourceNode(ObjectId channel) const
@@ -1227,6 +1237,7 @@ namespace gnubase::engine
 		const RenderSnapshot& snapshot, graph::GraphDesc& desc, const std::vector<GoingSend>& going)
 	{
 		std::map<ObjectId, std::shared_ptr<ChannelState>> states;
+		m_soundPorts.clear();
 		const size_t firstChannel = snapshot.busses.size();
 		std::map<ObjectId, size_t> slotNodes;
 		for (size_t n = 0; n < desc.nodes.size(); ++n)
@@ -1319,6 +1330,14 @@ namespace gnubase::engine
 					? snapshot.channels[static_cast<size_t>(channel.output.index)].id
 					: 0;
 				sourceStrip->playsMidiTrack(midiOutput);
+				if (!channel.soundPorts.empty())
+				{
+					auto sounds = std::make_shared<SoundPortEvents>();
+					for (const auto& [port, keys] : channel.soundPorts)
+						sounds->keys |= keys;
+					sourceStrip->playsSoundPorts(sounds);
+					m_soundPorts.emplace(channel.id, std::move(sounds));
+				}
 			}
 			if (const auto tap = m_renderTaps.find(channel.id); tap != m_renderTaps.end())
 				(tap->second.point == RenderPoint::Source ? sourceStrip : fader)
@@ -1667,7 +1686,8 @@ namespace gnubase::engine
 		program.graph.process(block.frames, transport, m_workers.get());
 		// In the order of the channels, so that the ports get the same for any number of threads.
 		for (const PortOutput& port : program.midiOutputs)
-			m_midi.send(port.slot, program.graph.eventsOut(port.node), portTime, format.sampleRate, *port.held);
+			m_midi.send(port.slot, port.sounds ? port.sounds->events : program.graph.eventsOut(port.node), portTime,
+				format.sampleRate, *port.held, port.sounds ? &port.keys : nullptr);
 		// After the graph: the MIDI inserts above the divider played the input there, with their automation, before
 		// it is recorded (MidiSequencer::process).
 		m_recorder.process(

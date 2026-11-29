@@ -7,6 +7,7 @@
 #include "engine/midi/padvoices.h"
 
 #include <array>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -259,6 +260,9 @@ namespace gnubase::engine
 		// of them), then what each sound plays, by the sound's pitch (128 more, for midi.inject drumSounds); empty
 		// without one.
 		std::vector<LiveDrumNote> drumInput;
+		// MIDI channels with a drum map: the MIDI output ports that its sounds play to instead of the channel's output
+		// (DrumSound::output, reference manual p. 1238), each with the notes it gets, by MIDI channel * 128 + O-note.
+		std::map<std::string, std::bitset<size_t{16} * 128>> soundPorts;
 		bool monitor = false; // the monitor and record enable buttons
 		bool recordEnable = false;
 		// MIDI and instrument tracks: they play what comes from all MIDI inputs (MIDI thru), since they monitor or
