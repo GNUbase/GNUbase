@@ -79,7 +79,13 @@ sample a 24-bit file doesn't hold as silence, or at the range's end.
   frozen instrument track, the channels of their link groups or VCA faders don't pass them on to them, and a project
   file that has them on loads with them off.
 - **`track.unfreeze`** plays the events, instrument and slots again; the freeze files stay, so freezing and
-  unfreezing can be undone. The monitor and record enable buttons stay off.
+  unfreezing can be undone. The monitor and record enable buttons stay off. `deleteFiles` (Delete Freeze Files,
+  p. 993) deletes the files, but not while the unfreeze can be undone: once the history has no step that unfreezes
+  them anymore (the step was dropped beyond the history's limit, or undone and its redo dropped by another edit), or
+  the project closes (another one opened or made, or the engine shut down) with the unfreeze done. A file that the
+  project or the history still has a track frozen with then stays, as after an undone unfreeze whose redo was
+  dropped (tested). A project file saved while the track was frozen keeps the file embedded, unless it was saved
+  without `embedMedia`.
 - **Freeze files move with the project.** The project file refers to them as to its media files: `project.save` copies
   them into the file (into `freeze/`, extracted into the media folder when it loads) unless `embedMedia` is false, and
   then refers to them relative to itself if they are in its folder, so the project's folder can move. Each file goes in
@@ -148,7 +154,11 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
 - `sourceTracks` (p. 1473): `keep` (the default), `mute`, `disable` or `remove` the tracks it rendered.
   `hideSourceTracks` (p. 1473) hides them in the project window, unless they are removed, with `trackVisibility.set`,
   whose changes are settings, not undo steps: undoing the render leaves them hidden. `sourceEvents: mute` (p. 1476,
-  default `keep`) mutes the selected events and parts in the render's undo step, so it needs `events` (tested).
+  default `keep`) mutes the selected events and parts in the render's undo step, so it needs `events` or a range.
+  For a range, as Mute on a range does (#1910), it follows Range Tool Splits Partly Selected Events
+  (`editing.rangeToolSplitsPartlySelectedEvents` when the render starts): on, the events and parts are cut at the
+  range's edges and what lies in it is muted (`range.set`); off, every one the range reaches into is muted whole
+  (`range.set` with `whole`). Both tested, with their undo.
 - The new event holds the global transposition it was rendered with (#1368, [transpose.md](transpose.md)), and gets
   the root key and Global Transpose that a recorded event gets (p. 420): without transpose events the project root
   key, if it has one, and Follow, so that changing the project root key afterwards shifts it by the step from the old
@@ -171,10 +181,10 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   Tail Mode (Bars & Beats is `tailBars`, Seconds `tail`, Off neither; Off at first) and Tail Size, Bit Depth, Use
   Custom Name and Name, File Path (`folder`, empty for the media folder; its button chooses one in a folder dialog),
   for several tracks Mix down to One Audio File (`mixdown`), in Render Tracks Source Tracks and Hide Source Tracks,
-  and in Render Selection of events and parts Source Events. Render saves them in `render.options` and renders. A
+  and in Render Selection Source Events. Render saves them in `render.options` and renders. A
   selection never changes its tracks: Render Selection has no Source Tracks and Hide Source Tracks, and Render (with
-  Current Settings) leaves out the saved ones for a selection, and the saved Source Events for anything but selected
-  events and parts (tested). A mixdown renders one event, so it renders without the saved Mode, and only several
+  Current Settings) leaves out the saved ones for a selection, and the saved Source Events for anything but a
+  selection (tested). A mixdown renders one event, so it renders without the saved Mode, and only several
   tracks that don't render dry mix down (pp. 280, 1473): for one track the dialog has no Mix down to One Audio File, and
   under Dry the checkbox is disabled (tested); both leave the saved one out. In Bars & Beats Tail Size goes up to
   16 bars, `tailBars`' limit, in Seconds up to 60 (tested).
@@ -182,7 +192,9 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   Selected Tracks in the track list's context menu (pp. 219-220, [track-list.md](track-list.md)), opens Freeze Channel
   Options (`freeze-options.rml`) with Tail Size and Include Inserts for Instrument Tracks for the selected tracks that
   aren't frozen, saves them in `render.freezeTail` and `render.freezeInserts` and freezes them; when every one is frozen
-  it unfreezes them, as there are no unfreeze options yet.
+  it opens Unfreeze Channel Options (`unfreeze-options.rml`, p. 993) instead, whose Delete Freeze Files or Keep Freeze
+  Files (`render.deleteFreezeFiles`, Keep at first) unfreezes them with `deleteFiles` or without. Selected Tracks
+  (with Current Settings) unfreezes with the saved one (tested).
 - Render renders what the event display selects (pp. 1474-1477): the selected audio events, audio parts and MIDI parts
   on audio and instrument tracks (`events`, each on its own track); without them, the selection range on its audio and
   instrument tracks (`start` and `end`); without that, the selected tracks. It is enabled while any of them is
@@ -191,16 +203,14 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
 
 ## Not yet
 
-- Mute Source Events for a selection range; the Unfreeze Channel Options dialog;
-  Render Tracks for MIDI tracks (pp. 1471, 1474), which Render skips; Freeze Channel in the inspector and the mixer,
+- Render Tracks for MIDI tracks (pp. 1471, 1474), which Render skips; Freeze Channel in the inspector and the mixer,
   and the lit freeze buttons.
 - Unload Instruments When Frozen (p. 993) as an option: a frozen track's channel has no instrument in the render
   snapshot, so its built-in instrument isn't made and lets go of its samples in any case.
 - Locking a frozen track's events, parts and controls (p. 220); edits of them play once the track is unfrozen.
 - Complete Signal Path + Master FX, and groups and effect returns in the complete signal path; copying the track's
   automation to the new track.
-- Freezing external instruments and effects, and removing freeze files when unfreezing (p. 993), which the undo of
-  the unfreeze would need again.
+- Freezing external instruments and effects.
 - Plugin delay compensation (#71): a freeze file rendered at `inserts` holds its slots' latency, so once latency is
   compensated it has to play earlier by the latency of the slots it replaces.
 - A frozen track's pre section and cut filters glide from their old settings over the first block after freezing.
@@ -213,14 +223,18 @@ unrelated edits and events outside the range succeed, completion adds one undo s
 without a project change. The mixdown snapshot test edits and removes the exported source while the job runs and
 compares the result with the starting audio. An instrument track frozen without its inserts null-tests against the
 live render, plays its slot on the freeze file and keeps `inserts` in the project file; Mute Source Events and Hide
-Source Tracks are checked with their undo. A tail in bars is as long as the same tail in seconds in 4/4 and follows a
+Source Tracks are checked with their undo, Mute Source Events of a range with Range Tool Splits Partly Selected Events
+on and off. An unfreeze with `deleteFiles` keeps its file while it can be undone and after an undo whose redo was
+dropped, deletes it once the step is dropped from the history, and on closing deletes the files of the done unfreezes
+only. A tail in bars is as long as the same tail in seconds in 4/4 and follows a
 3/4 signature, a folder of its own that isn't there yet gets the file, and a mixdown is the sum of the tracks'
 complete signal paths, on one track, without the tracks' own files, in float32 and in int24 within its rounding, and
 named after its name made a file name; with Channel Settings, it holds the pans, not the faders and mutes, and its track
 is centred at 0 dB without sends. `tests/tracklist_tests.cpp` renders a selected MIDI part, a selection
 range and, with neither, the selected track through the Edit menu's Render, and checks that the render and freeze
 dialogs' options reach the commands, are saved for the commands with current settings, and leave a selection's tracks
-as they are; Tail Mode in bars, a File Path chosen in the folder dialog and Mix down to One Audio File render one file
+as they are; Unfreeze Channel Options' Delete Freeze Files reaches the unfreeze and is saved, and Render
+Selection of a range mutes what it reaches into; Tail Mode in bars, a File Path chosen in the folder dialog and Mix down to One Audio File render one file
 there, Dry disables the mixdown, Off renders without the saved tail, one track renders without the mixdown, and the
 dialog closes with the track list that opened it. `tests/mixdown_ui_tests.cpp` uses the real app's automation API to check the rendering state class,
 progress and Cancel for all three background render commands.

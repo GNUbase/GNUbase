@@ -923,6 +923,11 @@ namespace gnubase::engine::settings
 					"p. 992), which Freeze Selected Tracks (with Current Settings) freezes with too: track.freeze's "
 					"includeInserts.",
 					Json{{"type", "boolean"}}, true},
+				{"render.deleteFreezeFiles",
+					"The Unfreeze Channel Options dialog's Delete Freeze Files (reference manual p. 993), which "
+					"Unfreeze Selected Tracks (with Current Settings) unfreezes with too: track.unfreeze's "
+					"deleteFiles. Off, Keep Freeze Files.",
+					Json{{"type", "boolean"}}, false},
 				{"render.options",
 					"The Render Tracks and Render Selection dialogs' options (reference manual pp. 1471-1477), which "
 					"Render (with Current Settings) renders with too: track.renderInPlace's mode, processing, tail "

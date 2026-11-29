@@ -24,7 +24,7 @@ changes nothing if it fails; `range.copy` changes nothing in the project at all.
 | `range.cut` | `range.copy`, then `range.delete`; `time` (Cut Time) closes the gap; with `events` it copies and removes those | pp. 292, 425 |
 | `range.paste` | Pastes the clipboard at `position` (default the cursor) or `positionTicks`, with `origin` (Paste at Origin) at the copied range's start, or with `relative` (Paste Relative to Cursor) as far from the cursor as it was when copied; `time` (Paste Time) first makes room; `selectedTrack` and `snap` paste events as Paste does | pp. 270, 292 |
 | `range.move` | Moves what is in the range to `position` or `positionTicks`, on the same tracks or from `track` on, without the clipboard; `copy` leaves it and pastes a copy | pp. 291, 432 |
-| `range.set` | Splits at the range's edges and mutes or unmutes (`mute`) what is in it, as `event.set` does; locked events only when they lie wholly in it | pp. 277, 293 |
+| `range.set` | Splits at the range's edges and mutes or unmutes (`mute`) what is in it, as `event.set` does; locked events only when they lie wholly in it. `whole` splits nothing and sets every event the range reaches into, for Mute Source Events of a range ([render-in-place.md](render-in-place.md)) | pp. 277, 293, 1476 |
 
 - **Cuts at the edges.** Events and parts that cross an edge are split there first, as `event.split` splits them, so
   only what lies in the range is affected (p. 291). A MIDI part's notes across an edge stay in the part they start in,

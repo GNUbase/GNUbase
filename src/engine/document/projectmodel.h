@@ -160,6 +160,8 @@ namespace gnubase::engine
 		using Handler = std::function<Json(Project& project, CommandContext& context)>;
 
 		ProjectModel();
+		// Closes the project: deletes the freeze files of its unfreezes with deleteFiles (deleteUnfrozenFiles).
+		~ProjectModel();
 
 		// Backups run as jobs.
 		void registerCommands(Engine& engine, Jobs& jobs);
@@ -303,6 +305,11 @@ namespace gnubase::engine
 		Json startTrackRender(Engine& engine, const std::shared_ptr<TrackRender>& render, CommandContext& context);
 		void endTrackRender(uint64_t token, CommandContext& context);
 		std::map<uint64_t, std::shared_ptr<TrackRender>> m_trackRenders;
+		// The freeze files of track.unfreeze with deleteFiles (reference manual p. 993), until the history has no
+		// step that unfreezes them anymore, or the project closes (closing): then each one goes, unless the project
+		// or the history refer to it, as after an undone unfreeze whose redo was dropped.
+		std::vector<std::string> m_unfrozenFiles;
+		void deleteUnfrozenFiles(bool closing);
 		uint64_t m_nextRender = 0;
 		uint64_t m_applyingRender = 0;
 		std::vector<ObjectId> m_movingTracks; // explicit moves made by the command being recorded

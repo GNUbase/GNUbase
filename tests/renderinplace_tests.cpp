@@ -1344,7 +1344,7 @@ TEST_CASE("render in place mutes the source events and hides the source tracks i
 	const Session::Track source = project.addTrack("Ramp");
 	const Json event = run(project.client, "project.get").at("audioEvents").at(0).at("id");
 	CHECK_THAT(reject(project.client, "track.renderInPlace", {{"tracks", {source.track}}, {"sourceEvents", "mute"}}),
-		ContainsSubstring("events"));
+		ContainsSubstring("events or a range"));
 	const Json rendered = run(project.client, "track.renderInPlace",
 		{{"tracks", {source.track}}, {"events", {event}}, {"sourceEvents", "mute"}, {"hideSourceTracks", true}});
 	const auto muted = [&project, &event]
@@ -1362,6 +1362,83 @@ TEST_CASE("render in place mutes the source events and hides the source tracks i
 	run(project.client, "history.undo");
 	CHECK_FALSE(muted());
 	CHECK(run(project.client, "trackVisibility.get").at("hidden") == Json::array({source.track}));
+}
+
+TEST_CASE("render in place mutes a range's source events as the range tool's preference says (#760)", "[integration]")
+{
+	// Mute Source Events for a range selection (reference manual p. 1476) follows Range Tool Splits Partly Selected
+	// Events (pp. 293, 1595), as Mute on a range does: on, the events are cut at the range's edges and what lies in
+	// it is muted; off, every event the range touches is muted whole. Either way in the render's undo step.
+	Session project;
+	const Session::Track source = project.addTrack("Ramp"); // from 1000 to 7000
+	const Json range = {{"tracks", {source.track}}, {"start", 2000}, {"end", 4000}, {"sourceEvents", "mute"}};
+	const auto events = [&project, &source]
+	{
+		std::vector<std::pair<int64_t, bool>> found;
+		const Json state = run(project.client, "project.get");
+		for (const Json& each : state.at("audioEvents"))
+			if (each.at("track") == source.track)
+				found.emplace_back(each.at("position").get<int64_t>(), each.at("mute").get<bool>());
+		std::sort(found.begin(), found.end());
+		return found;
+	};
+	using Events = std::vector<std::pair<int64_t, bool>>;
+	run(project.client, "track.renderInPlace", range);
+	CHECK(events() == Events{{1000, true}});
+	run(project.client, "history.undo");
+	CHECK(events() == Events{{1000, false}});
+	run(project.client, "settings.set", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}, {"value", true}});
+	run(project.client, "track.renderInPlace", range);
+	CHECK(events() == Events{{1000, false}, {2000, true}, {4000, false}});
+	run(project.client, "history.undo");
+	CHECK(events() == Events{{1000, false}});
+}
+
+TEST_CASE("an unfreeze with deleteFiles deletes the freeze files once it can't be undone (#760)", "[integration]")
+{
+	// Delete Freeze Files (reference manual p. 993). Nothing may be lost while the unfreeze can still be undone, so
+	// the files go once its undo step is gone: dropped from the history, or the project closed.
+	Session project;
+	const Session::Track audio = project.addTrack("Ramp");
+	const auto freeze = [&project, &audio]
+	{
+		const Json frozen = run(project.client, "track.freeze", {{"tracks", {audio.track}}, {"tail", 0}});
+		return fs::u8path(frozen.at("tracks").at(0).at("frozen").at("path").get<std::string>());
+	};
+	const auto unfreeze = [&project, &audio](bool deleteFiles)
+	{ run(project.client, "track.unfreeze", {{"tracks", {audio.track}}, {"deleteFiles", deleteFiles}}); };
+	const auto rename = [&project, &audio](const char* name)
+	{ run(project.client, "track.set", {{"track", audio.track}, {"name", name}}); };
+
+	// Undone, and the redo dropped by another edit: the track is frozen with it again.
+	const fs::path first = freeze();
+	unfreeze(true);
+	CHECK(fs::exists(first));
+	run(project.client, "history.undo");
+	rename("Undone");
+	CHECK(fs::exists(first));
+	REQUIRE(project.track(audio.track).at("frozen").at("path") == first.u8string());
+	// Dropped from the history once it is the oldest step beyond the limit.
+	unfreeze(true);
+	run(project.client, "history.set", {{"maxSteps", 1}});
+	CHECK(fs::exists(first));
+	rename("Dropped");
+	CHECK_FALSE(fs::exists(first));
+	run(project.client, "history.set", {{"maxSteps", 0}});
+
+	// Closing the project deletes the files of the unfreezes that are done, and keeps those kept or undone.
+	const fs::path kept = freeze();
+	unfreeze(false);
+	const fs::path deleted = freeze();
+	unfreeze(true);
+	const fs::path undone = freeze();
+	unfreeze(true);
+	run(project.client, "history.undo");
+	CHECK(fs::exists(deleted));
+	run(project.client, "project.new");
+	CHECK(fs::exists(kept));
+	CHECK_FALSE(fs::exists(deleted));
+	CHECK(fs::exists(undone));
 }
 
 TEST_CASE("hiding the source tracks still works once a hidden track has been removed", "[integration]")

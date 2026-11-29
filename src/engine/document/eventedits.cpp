@@ -3998,25 +3998,34 @@ namespace gnubase::engine
 		// Range Tool Splits Partly Selected Events (#1910): the event display's Mute and Unmute on a range.
 		Json withMute = rangeParameters;
 		withMute["mute"] = boolean();
+		withMute["whole"] = boolean();
 		addEdit(engine,
 			{"range.set", 1,
 				"Splits the audio events and MIDI parts on " + range +
 					" at its edges as range.split does (splitNotes too), then mutes or unmutes (mute) those in it as "
 					"event.set does: Mute and Unmute on a selection range with Range Tool Splits Partly Selected "
 					"Events (reference manual pp. 277, 293, 1595). Locked events stay whole and are set only when they "
-					"lie wholly in the range. Returns the events it set.",
+					"lie wholly in the range. whole true splits nothing and sets every event and part the range "
+					"reaches into, whole, as Mute Source Events of a range does with that preference off (p. 1476). "
+					"Returns the events it set.",
 				schema(withMute, {"mute"}), eventsResult(), false},
 			"Change events",
 			[this](Project& project, CommandContext& context)
 			{
 				const Range range = rangeFrom(project, context, true);
-				splitRange(project, context);
+				const bool whole = context.parameters().value("whole", false);
+				if (!whole)
+					splitRange(project, context);
 				Json set = Json::array();
-				for (const Item& item : within(project, range.tracks, range.start, range.end, true))
-					if (!item.locked() ||
-						(samples(project, item.position()) >= range.start &&
-							samples(project, endOf(project, item)) <= range.end))
+				for (const Item& item : itemsOn(project, range.tracks, true))
+				{
+					const time::Samples start = samples(project, item.position());
+					const time::Samples end = samples(project, endOf(project, item));
+					if (whole ? start < range.end && end > range.start
+							  : after(project, item, range.start) && !after(project, item, range.end) &&
+								(!item.locked() || (start >= range.start && end <= range.end)))
 						set.push_back(item.id());
+				}
 				if (set.empty())
 					return Json{{"events", set}};
 				return runEdit(

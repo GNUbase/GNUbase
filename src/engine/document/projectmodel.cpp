@@ -3939,6 +3939,7 @@ namespace gnubase::engine
 		HistoryStep step{std::move(action), now(), {}, std::move(change), std::move(merge)};
 		step.movedTracks = m_movingTracks;
 		m_history.record(std::move(step));
+		deleteUnfrozenFiles(false); // the steps it dropped may have been unfreezes that delete their files
 		announceHistory(context, true);
 	}
 
@@ -4187,6 +4188,7 @@ namespace gnubase::engine
 				const auto maxSteps = context.parameters().at("maxSteps").get<int64_t>();
 				require(maxSteps >= 0, "maxSteps must not be negative");
 				m_history.setMaxSteps(static_cast<size_t>(maxSteps));
+				deleteUnfrozenFiles(false);
 				announceHistory(context);
 				return Json::object();
 			});

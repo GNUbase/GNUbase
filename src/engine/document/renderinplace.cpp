@@ -25,6 +25,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -306,6 +307,9 @@ namespace gnubase::engine
 		fs::path mixdown;
 		std::string sampleFormat;
 		double sampleRate = 0.0;
+		// Range Tool Splits Partly Selected Events when the render started: Mute Source Events of a range cuts the
+		// events at its edges (range.set).
+		bool splitSourceEvents = false;
 		uint64_t job = 0;
 		std::atomic<bool> ready{false};
 	};
@@ -618,6 +622,43 @@ namespace gnubase::engine
 		return started;
 	}
 
+	ProjectModel::~ProjectModel()
+	{
+		try
+		{
+			deleteUnfrozenFiles(true);
+		}
+		catch (...) // NOLINT(bugprone-empty-catch): out of memory on shutdown leaves the files, nothing more
+		{
+		}
+	}
+
+	void ProjectModel::deleteUnfrozenFiles(bool closing)
+	{
+		const auto frozenWith = [](const std::optional<Track>& track, const std::string& path)
+		{ return track && track->frozen && track->frozen->path == path; };
+		std::vector<std::string> pending;
+		for (std::string& path : m_unfrozenFiles)
+		{
+			bool unfreezes = false;
+			bool used = std::any_of(m_project.trackById.begin(), m_project.trackById.end(),
+				[&](const auto& track) { return track.second.frozen && track.second.frozen->path == path; });
+			if (!closing)
+				for (const HistoryStep& step : m_history.steps())
+					for (const ObjectChange<Track>& change : step.change.tracks)
+					{
+						unfreezes = unfreezes || (frozenWith(change.before, path) && !frozenWith(change.after, path));
+						used = used || frozenWith(change.before, path) || frozenWith(change.after, path);
+					}
+			std::error_code error;
+			if (unfreezes)
+				pending.push_back(std::move(path));
+			else if (!used)
+				fs::remove(fs::u8path(path), error); // a file that is gone already, or held open, stays so
+		}
+		m_unfrozenFiles = std::move(pending);
+	}
+
 	void ProjectModel::registerRenderCommands(Engine& engine)
 	{
 		const Json integer = {{"type", "integer"}};
@@ -693,13 +734,17 @@ namespace gnubase::engine
 		addEdit(engine,
 			{"track.unfreeze", 1,
 				"Unfreezes frozen tracks: they play their events, instrument and plugin slots again. Their freeze "
-				"files stay, so the step can be undone. One undo step. Returns the tracks.",
-				{{"type", "object"}, {"additionalProperties", false}, {"properties", {{"tracks", ids}}},
+				"files stay, so the step can be undone. deleteFiles true (Delete Freeze Files, reference manual "
+				"p. 993; default false) deletes them once the step can't be undone anymore: when it is dropped from "
+				"the history or the project is closed with it done, unless a track plays them then. One undo step. "
+				"Returns the tracks.",
+				{{"type", "object"}, {"additionalProperties", false},
+					{"properties", {{"tracks", ids}, {"deleteFiles", {{"type", "boolean"}}}}},
 					{"required", {"tracks"}}},
 				{{"type", "object"}, {"properties", {{"tracks", {{"type", "array"}}}}}, {"required", {"tracks"}}},
 				false},
 			"Unfreeze",
-			[](Project& project, CommandContext& context)
+			[this](Project& project, CommandContext& context)
 			{
 				const std::vector<ObjectId> tracks = trackList(context.parameters());
 				for (const ObjectId id : tracks)
@@ -711,6 +756,8 @@ namespace gnubase::engine
 				for (const ObjectId id : tracks)
 				{
 					Track& track = project.trackById.at(id);
+					if (context.parameters().value("deleteFiles", false))
+						m_unfrozenFiles.push_back(track.frozen->path);
 					track.frozen.reset();
 					result.push_back(toJson(track));
 					context.emit("track.changed", {{"track", result.back()}});
@@ -793,8 +840,10 @@ namespace gnubase::engine
 				"the new track gets no settings. sourceTracks: keep (the default), mute, disable or remove the "
 				"tracks rendered; hideSourceTracks true hides them in the project window unless they are removed, as "
 				"trackVisibility.set does, which undo leaves; sourceEvents mute (default keep) mutes the events and "
-				"parts in events, which it "
-				"needs. Renders as mixdown.export does, and is refused when it is, for a disabled track, "
+				"parts in events, or without events those the range from start to end reaches into on the tracks: "
+				"with the user setting editing.rangeToolSplitsPartlySelectedEvents cut at its edges, only what lies "
+				"in it (range.set), else whole (p. 1476). Renders as mixdown.export does, and is refused when it is, "
+				"for a disabled track, "
 				"with dry for a frozen track (its freeze file is already through the slots that dry copies), and "
 				"with completeSignalPath for a silent track: muted, or silenced by another track's solo. One undo "
 				"step when the background job finishes. Returns a cancellable job whose result holds the new tracks, "
@@ -834,9 +883,9 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				const std::vector<ObjectId> tracks = trackList(parameters);
 				require(parameters.contains("start") == parameters.contains("end"), "give both start and end, or none");
-				require(
-					parameters.value("sourceEvents", std::string("keep")) == "keep" || parameters.contains("events"),
-					"sourceEvents mute needs events, the events and parts to mute");
+				require(parameters.value("sourceEvents", std::string("keep")) == "keep" ||
+						parameters.contains("events") || parameters.contains("start"),
+					"sourceEvents mute needs events or a range, the events and parts to mute");
 				if (parameters.contains("start"))
 					require(parameters.at("end").get<time::Samples>() > parameters.at("start").get<time::Samples>(),
 						"the range is empty: end must be after start");
@@ -946,6 +995,11 @@ namespace gnubase::engine
 				require(!folder.empty(), "there is no folder to render into: save the project first");
 				auto render = std::make_shared<TrackRender>();
 				render->parameters = parameters;
+				render->splitSourceEvents = !parameters.contains("events") &&
+					parameters.value("sourceEvents", std::string("keep")) == "mute" &&
+					context.call("settings.get", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}})
+						.at("value")
+						.get<bool>();
 				if (mixdown)
 				{
 					// Every track from one start to one end, so that their files add up sample by sample.
@@ -1156,8 +1210,12 @@ namespace gnubase::engine
 					for (const ObjectId id : tracks)
 						destinations.emplace(id, destinations.begin()->second);
 				// The source options (reference manual pp. 1473, 1476), the events before their tracks can go.
-				if (parameters.value("sourceEvents", std::string("keep")) == "mute")
+				if (parameters.value("sourceEvents", std::string("keep")) == "mute" && parameters.contains("events"))
 					run("event.set", {{"events", parameters.at("events")}, {"mute", true}});
+				else if (parameters.value("sourceEvents", std::string("keep")) == "mute")
+					run("range.set",
+						{{"start", parameters.at("start")}, {"end", parameters.at("end")}, {"tracks", tracks},
+							{"mute", true}, {"whole", !render->splitSourceEvents}});
 				const std::string sources = parameters.value("sourceTracks", std::string("keep"));
 				if (parameters.value("hideSourceTracks", false) && sources != "remove")
 				{
