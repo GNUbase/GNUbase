@@ -17,7 +17,9 @@ its track's.
   `project.get`, at least one `{name, color}`. New projects have the factory set of 16 colors
   (`project.factoryColors`). `project.set` `colors` replaces the set, one undo step, and `project.changed` announces
   it. `project.new` gives a new project the user setting `editing.defaultColors` (p. 118), a set as `project.set`
-  takes it, or the factory set while it's empty, as it is at first; a template keeps its own.
+  takes it, or the factory set while it's empty, as it is at first; a template keeps its own. The project the engine
+  starts with gets it too (#2119), since the start screen's Close, headless runs and MCP clients stay in it: when the
+  settings hold a default color set or a Default bus preset, the engine queues a `project.new` before any command.
 - **Colors for new tracks** (pp. 214, 1621): the user setting `editing.autoTrackColor` chooses the color `track.add`
   gives a track when no `color` is given: `default` (the default color, the default), `previous` (the color of the
   track above it in the list: the one before it among its siblings, or the last track inside that one if it's a
@@ -115,7 +117,8 @@ inspector, #89), and the Event Colors menu's Grid Match, Voice and Scale/Chords 
 
 ## Checks
 
-- `tests/color_tests.cpp`: `editing.defaultColors` for `project.new`, a bad color refused and empty for the factory
+- `tests/color_tests.cpp`: `editing.defaultColors` for `project.new` and for the project an engine starts with (with
+  a Default bus preset), a bad color refused and empty for the factory
   set; `event.set` colors audio events and parts, also locked ones, null follows the track again,
   split pieces keep it, undo, bad colors and the empty string refused; the factory set, `project.set` `colors` with
   its event, undo and redo, and refused sets; every `editing.autoTrackColor` mode, `lastApplied` across `project.new`,

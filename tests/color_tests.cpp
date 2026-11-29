@@ -215,6 +215,55 @@ TEST_CASE("a template keeps its own color set over editing.defaultColors", "[int
 	CHECK(run(client, "project.get").at("colors") == colors);
 }
 
+TEST_CASE("the project an engine starts with has the default color set and Default bus presets", "[integration]")
+{
+	// The start screen's Close, headless runs and MCP clients stay in it, so it gets what project.new gives (#2119).
+	const test::TempDir dir;
+	const Json colors = {{{"name", "Drums"}, {"color", "#ff0000"}}};
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		run(client, "settings.set", {{"key", "editing.defaultColors"}, {"value", colors}});
+		run(client, "bus.add", {{"direction", "output"}, {"name", "Monitor"}, {"format", "stereo"}});
+		run(client, "bus.savePreset", {{"direction", "output"}, {"name", "Default"}});
+	}
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const Json project = run(client, "project.get");
+	CHECK(project.at("colors") == colors);
+	std::vector<std::string> outputs;
+	for (const Json& bus : project.at("busses"))
+		if (bus.at("direction") == "output")
+			outputs.push_back(bus.at("name").get<std::string>());
+	CHECK(outputs == std::vector<std::string>{"Stereo Out", "Monitor"});
+	CHECK(run(client, "history.get").at("steps").empty());
+}
+
+TEST_CASE("a Default bus preset alone gives the project an engine starts with its busses", "[integration]")
+{
+	// No default color set: the Default preset alone queues the project.new (#2119), and the colors stay the factory
+	// set.
+	const test::TempDir dir;
+	Json factory;
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		factory = run(client, "project.factoryColors").at("colors");
+		run(client, "bus.add", {{"direction", "input"}, {"name", "Mic"}, {"format", "mono"}});
+		run(client, "bus.savePreset", {{"direction", "input"}, {"name", "Default"}});
+	}
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const Json project = run(client, "project.get");
+	CHECK(project.at("colors") == factory);
+	std::vector<std::string> inputs;
+	for (const Json& bus : project.at("busses"))
+		if (bus.at("direction") == "input")
+			inputs.push_back(bus.at("name").get<std::string>());
+	CHECK(inputs == std::vector<std::string>{"Stereo In", "Mic"});
+	CHECK(run(client, "history.get").at("steps").empty());
+}
+
 TEST_CASE("editing.autoTrackColor colors new tracks", "[unit]")
 {
 	Engine engine;
