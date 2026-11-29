@@ -7,6 +7,8 @@
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
 
+#include <array>
+#include <bitset>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -124,6 +126,10 @@ namespace gnubase::ui
 		void endFeedback();
 		void release(Rml::Event& event);
 		void menuItem(Rml::Element& menu, Rml::Element& item);
+		// The menus' ids and items, in m_menus' order; the setup menu's are render's.
+		std::array<std::pair<const char*, std::string>, 5> menus() const;
+		// The menus without the controllers of ui.hiddenControllers (p. 1165).
+		void hideControllers(const engine::Json& hidden);
 		void openPresetDialog(const char* file);
 		void dialogEvent(Rml::Event& event);
 
@@ -203,6 +209,8 @@ namespace gnubase::ui
 		std::vector<std::vector<Item>> m_items;  // each lane's bars or steps as last rendered
 		engine::Json m_presets = engine::Json::array();
 		bool m_presetsKnown = false;
+		std::bitset<128> m_hidden; // the controllers ui.hiddenControllers hides
+		bool m_hiddenKnown = false;
 		std::vector<Subscription> m_subscriptions;
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus; // lane, create, setup and lane context menus
 		std::optional<size_t> m_menuLane;                    // the lane whose menu opened

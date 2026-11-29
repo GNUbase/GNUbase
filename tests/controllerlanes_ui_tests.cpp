@@ -1432,3 +1432,49 @@ TEST_CASE("the tools show their pointers on the controller lanes where a press d
 	CHECK(over(of(step)).empty());
 	CHECK(over(emptyRow).empty());
 }
+
+TEST_CASE(
+	"the MIDI Controller Setup hides controllers from the lane menus, and its dialog shows and hides them", "[ui]")
+{
+	// #737, reference manual p. 1165.
+	Fixture f;
+	const std::string modulation = R"(#controller-create-menu menuitem[lane-type="controller"][lane-number="1"])";
+	const std::string group = R"(#controller-create-menu menuitem[lane-type="controller"][lane-number="20"])";
+	const auto hidden = [&] { return f.app.call("settings.get", {{"key", "ui.hiddenControllers"}}).at("value"); };
+	REQUIRE(f.elements(modulation).size() == 2); // named and in Continuous Controllers
+	f.app.call("settings.set", {{"key", "ui.hiddenControllers"}, {"value", {1, 20}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(modulation).empty(); }));
+	CHECK(f.elements(group).empty());
+	CHECK(f.elements(R"(#controller-lane-menu menuitem[lane-type="controller"][lane-number="1"])").empty());
+	CHECK(f.elements(R"(#controller-create-menu menuitem[lane-type="controller"][lane-number="21"])").size() == 1);
+
+	// Set up Available Controllers opens the dialog: Add >> shows CC 1 again, Search finds CC 7 by its name, which
+	// << Remove hides; Cancel keeps the setting, OK saves it.
+	const auto open = [&] { return !f.elements("#controller-setup-dialog").empty(); };
+	f.choose("#controller-lane-setup", "#controller-setup-menu #controller-available");
+	REQUIRE(f.app.waitUntil(open));
+	CHECK(f.elements("#hidden-controllers > listitem").size() == 2);
+	CHECK(f.elements("#visible-controllers > listitem").size() == 126);
+	f.click(of("#hidden-controllers > [value=\"1\"]"));
+	f.click(of("#controllers-add"));
+	CHECK(f.elements("#visible-controllers > [value=\"1\"]").size() == 1);
+	f.click(of("#controllers-cancel"));
+	REQUIRE(f.app.waitUntil([&] { return !open(); }));
+	CHECK(hidden() == Json({1, 20}));
+
+	f.choose("#controller-lane-setup", "#controller-setup-menu #controller-available");
+	REQUIRE(f.app.waitUntil(open));
+	f.click(of("#hidden-controllers > [value=\"1\"]"));
+	f.click(of("#controllers-add"));
+	f.click(of("#controller-search"));
+	f.app.ui().text(f.window, "volume");
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#visible-controllers > listitem").size() == 1; }));
+	CHECK(f.elements("#hidden-controllers > listitem").empty());
+	f.click(of("#visible-controllers > [value=\"7\"]"));
+	f.click(of("#controllers-remove"));
+	CHECK(f.elements("#hidden-controllers > [value=\"7\"]").size() == 1);
+	f.click(of("#controllers-ok"));
+	REQUIRE(f.app.waitUntil([&] { return hidden() == Json({7, 20}); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(modulation).size() == 2; }));
+	CHECK(f.elements(R"(#controller-create-menu menuitem[lane-type="controller"][lane-number="7"])").empty());
+}
