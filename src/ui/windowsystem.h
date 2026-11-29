@@ -45,6 +45,9 @@ namespace gnubase::ui
 		// Not a key: the window lost the keyboard focus, which ends every key held. A key that RmlUi can't map, such as
 		// a letter of another layout or a media key, is KI_UNKNOWN too (#569).
 		bool focusLost = false;
+		// One of the OS's key repeats of a key held down, after its press: only the key commands that ask for them run
+		// again (UiCommand::repeats, #2109).
+		bool repeat = false;
 
 		bool operator==(const KeyPress& other) const { return key == other.key && modifiers == other.modifiers; }
 		bool operator<(const KeyPress& other) const

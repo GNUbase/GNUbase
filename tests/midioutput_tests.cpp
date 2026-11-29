@@ -62,19 +62,21 @@ namespace
 			: backend(*dummy), engine(gnubase::audio::makeBackends(), {}, backends(std::move(dummy)))
 		{
 			run(client, "audio.setDevice", {{"blockSize", 4096}, {"inputChannels", 0}});
-			input = backend.openInput("Synth", receive(arrived));
-			drumsInput = backend.openInput("Drums", receive(drums));
+			input = backend.openInput("Synth", receive(arrived, &controls));
+			drumsInput = backend.openInput("Drums", receive(drums, nullptr));
 		}
 
-		gnubase::midi::Receiver receive(std::vector<Arrived>& into)
+		// Keeps the notes that arrive in into, and the controller messages in controlsInto if it is given.
+		gnubase::midi::Receiver receive(std::vector<Arrived>& into, std::vector<std::vector<int>>* controlsInto)
 		{
-			return [this, &into](const gnubase::audio::MidiMessage& message, gnubase::HostTime time)
+			return [this, &into, controlsInto](const gnubase::audio::MidiMessage& message, gnubase::HostTime time)
 			{
 				const auto status = message.bytes[0] & 0xF0;
-				if (status != 0x80 && status != 0x90)
-					return;
 				const std::scoped_lock lock(mutex);
-				into.push_back({{message.bytes[0], message.bytes[1]}, time});
+				if (status == 0xB0 && controlsInto != nullptr)
+					controlsInto->push_back({message.bytes[0], message.bytes[1], message.bytes[2]});
+				else if (status == 0x80 || status == 0x90)
+					into.push_back({{message.bytes[0], message.bytes[1]}, time});
 			};
 		}
 
@@ -116,17 +118,20 @@ namespace
 		}
 
 		// Waits until count notes arrived at Synth, or at Drums, at most 10 s.
-		std::vector<Arrived> wait(size_t count) { return wait(count, arrived); }
-		std::vector<Arrived> waitForDrums(size_t count) { return wait(count, drums); }
-		std::vector<Arrived> wait(size_t count, const std::vector<Arrived>& at)
+		std::vector<Arrived> wait(size_t count) { return waitFor(arrived, count); }
+		std::vector<Arrived> waitForDrums(size_t count) { return waitFor(drums, count); }
+		// The same for controller messages at Synth.
+		std::vector<std::vector<int>> waitForControls(size_t count) { return waitFor(controls, count); }
+
+		template <typename Messages> Messages waitFor(const Messages& messages, size_t count)
 		{
 			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 			for (;;)
 			{
 				{
 					const std::scoped_lock lock(mutex);
-					if (at.size() >= count || std::chrono::steady_clock::now() > deadline)
-						return at;
+					if (messages.size() >= count || std::chrono::steady_clock::now() > deadline)
+						return messages;
 				}
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			}
@@ -168,6 +173,7 @@ namespace
 		std::mutex mutex;
 		std::vector<Arrived> arrived;
 		std::vector<Arrived> drums;
+		std::vector<std::vector<int>> controls;      // the controller messages that arrived at Synth, their three bytes
 		std::unique_ptr<gnubase::midi::Input> input; // close before the engine's backend goes
 		std::unique_ptr<gnubase::midi::Input> drumsInput;
 	};
@@ -439,4 +445,97 @@ TEST_CASE(
 	REQUIRE(setup.play(2).size() == 2);
 	CHECK(bytesOf(setup.wait(2)) == Messages{{0x90, 42}, {0x80, 42}});
 	CHECK(bytesOf(setup.waitForDrums(4)) == Messages{{0x95, 38}, {0x85, 38}, {0x90, 46}, {0x80, 46}});
+}
+
+TEST_CASE("a MIDI output port plugged in after the routing plays at once, and one that comes back opens again",
+	"[integration]")
+{
+	Setup setup;
+	setup.backend.removeLoopback("Synth");
+	run(setup.client, "midi.refresh");
+	// Frames 0 and 12000, the second in the third block.
+	setup.midiTrack({{0, g_quarter / 16, 60}, {g_quarter / 2, g_quarter / 16, 64}}, toSynth());
+	run(setup.client, "audio.render", {{"frames", 64}}); // the graph, while the port isn't there
+	setup.backend.addLoopback("Synth");
+	run(setup.client, "midi.refresh");
+	REQUIRE(setup.play(2).size() >= 2); // the note-on and note-off of 60, before the port goes
+
+	// Unplugged and plugged in again: the outputs opened before stay silent, as a real device's do.
+	setup.backend.removeLoopback("Synth");
+	run(setup.client, "midi.refresh");
+	setup.backend.addLoopback("Synth");
+	run(setup.client, "midi.refresh");
+	setup.render();
+	setup.render();
+	const std::vector<Arrived> arrived = setup.wait(3);
+	REQUIRE(arrived.size() >= 3);
+	CHECK(arrived[2].bytes == std::vector<int>{0x90, 64});
+}
+
+TEST_CASE("a MIDI track that names a MIDI device with an output plays to the device's port", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "midiDevice.install", {{"name", "Rack"}});
+	const Json device =
+		run(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"output", "dummy/out/Synth"}});
+	CHECK(device.at("device").at("output") == "dummy/out/Synth");
+	CHECK(run(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}}).at("device").at("output") ==
+		"dummy/out/Synth"); // kept when left out
+	// An instrument the track plays to comes first.
+	const auto synth = run(client, "track.add", {{"type", "instrument"}}).at("channel").at("id").get<ObjectId>();
+	setup.midiTrack({{0, g_quarter / 16, 60}}, {{"device", "Rack"}, {"output", synth}});
+	const ObjectId channel = setup.midiTrack({{g_quarter / 32, 2 * g_quarter, 64}}, {{"device", "Rack"}});
+	const std::vector<Arrived> arrived = setup.play(1);
+	REQUIRE(!arrived.empty());
+	CHECK(arrived[0].bytes == std::vector<int>{0x90, 64});
+	CHECK(setup.channel(channel).at("midiPort") == ""); // the channel's own port stays empty
+
+	// A device that no longer has an output ends the note there, as a channel that leaves its port does.
+	run(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"output", ""}});
+	const auto [before, after] = setup.render();
+	const std::vector<Arrived> ended = setup.wait(2);
+	REQUIRE(ended.size() == 2);
+	CHECK(ended[1].bytes == std::vector<int>{0x80, 64});
+	CHECK(ended[1].time >= before);
+	CHECK(ended[1].time <= after);
+}
+
+TEST_CASE("the metronome's MIDI click plays to a MIDI output port", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "transport.set", {{"metronome", true}});
+	const Json set = run(client, "metronome.set",
+		{{"audio", {{"enabled", false}}}, {"midi", {{"enabled", true}, {"port", "dummy/out/Synth"}, {"channel", 10}}}});
+	CHECK(set.at("midi").at("port") == "dummy/out/Synth");
+	const std::vector<Arrived> arrived = setup.play(2);
+	REQUIRE(arrived.size() == 2);
+	CHECK(arrived[0].bytes == std::vector<int>{0x99, 76}); // accent 1's note, on channel 10
+	CHECK(arrived[1].bytes == std::vector<int>{0x89, 76});
+	CHECK(arrived[1].time == 50000000); // 50 ms
+
+	// A port and an instrument replace each other.
+	const auto synth = run(client, "track.add", {{"type", "instrument"}}).at("channel").at("id").get<ObjectId>();
+	CHECK(run(client, "metronome.set", {{"midi", {{"destination", synth}}}}).at("midi").at("port") == "");
+	const Json back = run(client, "metronome.set", {{"midi", {{"port", "dummy/out/Synth"}}}});
+	CHECK(back.at("midi").at("destination").is_null());
+	CHECK_THAT(reject(client, "metronome.set", {{"midi", {{"destination", synth}, {"port", "dummy/out/Synth"}}}}),
+		ContainsSubstring("not both"));
+}
+
+TEST_CASE("midi.reset sends All Notes Off and Reset All Controllers to the MIDI output ports", "[integration]")
+{
+	Setup setup;
+	setup.midiTrack({}, toSynth());
+	run(setup.client, "audio.render", {{"frames", 64}}); // the graph opens the port
+	run(setup.client, "midi.reset");
+	const std::vector<std::vector<int>> controls = setup.waitForControls(32);
+	std::vector<std::vector<int>> expected;
+	for (int channel = 0; channel < 16; ++channel)
+	{
+		expected.push_back({0xB0 | channel, 123, 0});
+		expected.push_back({0xB0 | channel, 121, 0});
+	}
+	CHECK(controls == expected);
 }
