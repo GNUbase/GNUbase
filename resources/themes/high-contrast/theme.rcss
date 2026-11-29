@@ -950,7 +950,7 @@
 	}
 	.mixer-clip
 	{
-		background-color: #ffffff;
+		background-color: #404040;
 	}
 	.mixer-clip.clipped
 	{

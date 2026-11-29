@@ -981,8 +981,12 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".mixer-channel", {"border-right-width": f"{widths['hairline']}dp", "border-right-color": c["border"]}),
         (".mixer-channel-name.colored", {"color": "#ffffff", "border-radius": f"{theme['radii']['small']}dp"}),
         (".mixer-channel-name.colored.bright", {"color": "#000000"}),
-        # An input or output channel's clipping indicator (reference manual p. 468): dark, red once it clipped
-        (".mixer-clip", {"background-color": c["border"]}),
+        # An input or output channel's clipping indicator (reference manual p. 468): dark, red once it clipped. Unlit
+        # it takes the border's color, or that dimmed toward the background where the border stands out from the
+        # background more than the red does (high contrast's white), so that the unlit indicator never looks lit
+        (".mixer-clip", {"background-color": c["border"] if abs(luminance(c["border"]) - luminance(c["background"]))
+                         < abs(luminance(c["danger"]) - luminance(c["background"]))
+                         else mix(c["border"], c["background"], .75)}),
         (".mixer-clip.clipped", {"background-color": c["danger"]}),
         # The meter scales' marks, small enough that each fits between its neighbors
         (".mixer-meter-scale span, .meter-display .meter-scale span", {"font-size": "8dp"}),

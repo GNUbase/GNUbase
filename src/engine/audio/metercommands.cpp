@@ -90,14 +90,13 @@ namespace gnubase::engine
 				"per audio channel of the channel; a MIDI channel's one value is the velocity of the loudest note that "
 				"sounds, 127 as 0 dBFS. A VCA channel's level is the sum of the outputs of the channels it controls, "
 				"after their faders, panners and muting whatever meter.position says, in the main mix's format. An "
-				"input or "
-				"output bus's level (an input or output channel's, listed after the channels) is what goes through it, "
-				"per audio channel of the bus, whatever meter.position says: an input bus's the device's inputs. Each "
-				"has peak (the largest sample of the last 100 ms) and rms (averaged over the last 300 ms) in dBFS, and "
-				"their maxima peakMax and rmsMax since meter.reset, also while the transport stands; null for silence, "
-				"empty lists for VCA channels without audio channels and channels that haven't played yet. main: the "
-				"same for the main mix's first 8 device outputs, with rms averaged over the user setting "
-				"meter.rmsResolution and 3 dB higher with meter.rmsAes17, plus the master meter's truePeak, "
+				"input or output bus's level (an input or output channel's, listed after the channels) is what goes "
+				"through it, per audio channel of the bus, whatever meter.position says: an input bus's the device's "
+				"inputs. Each has peak (the largest sample of the last 100 ms) and rms (averaged over the last 300 ms) "
+				"in dBFS, and their maxima peakMax and rmsMax since meter.reset, also while the transport stands; null "
+				"for silence, empty lists for VCA channels without audio channels and channels that haven't played "
+				"yet. main: the same for the main mix's first 8 device outputs, with rms averaged over the user "
+				"setting meter.rmsResolution and 3 dB higher with meter.rmsAes17, plus the master meter's truePeak, "
 				"truePeakMax and truePeakHold (4x oversampled, dBTP): truePeakHold is the largest true peak since "
 				"meter.reset with \"main\" or without meters, also while the transport stands, as peakMax; truePeakMax "
 				"the loudness meter's, which meter.reset with \"loudness\" or without meters clears. loudness: the "
@@ -171,8 +170,7 @@ namespace gnubase::engine
 				"the loudness meter's values, truePeakMax included (its Reset Loudness), \"mainRmsMax\" only the main "
 				"mix's rmsMax (a Ctrl-click on RMS Max.), \"mainTruePeakHold\" only its truePeakHold (on Peak Max.), "
 				"\"channels\" only every channel's and bus's peakMax and rmsMax (a click on a channel's peak level); "
-				"left out, "
-				"everything, every channel's maxima included. Announces meter.reset with the meters given.",
+				"left out, everything, every channel's maxima included. Announces meter.reset with the meters given.",
 				Json::parse(R"({"type": "object", "additionalProperties": false,
 					"properties": {"meters": {"type": "string",
 						"enum": ["main", "loudness", "mainRmsMax", "mainTruePeakHold", "channels"]}}})"),

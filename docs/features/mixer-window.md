@@ -202,4 +202,6 @@ windows' places are kept in `ui.layout` and workspaces ([workspaces.md](workspac
   sit at their levels' heights beside them. The Global Meter Settings menu: a mark that holds the peak
   for the peak hold time while the level falls and then falls, Hold Forever's mark at the maximum past that time, Reset
   Meters, Hold Peaks off without marks, and Meter Position, which sets `meter.position`, follows it, and moves the bar
-  to the level measured there. A strip's bar falls back from a peak by `meter.fallback`, not at once.
+  to the level measured there. A strip's bar falls back from a peak by `meter.fallback`, not at once. The input and
+  output channels' strips show their busses' meters and clipping indicators, which light above 0 dBFS, stay lit and go
+  dark with a click.
