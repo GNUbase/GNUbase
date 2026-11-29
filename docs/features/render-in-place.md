@@ -84,9 +84,10 @@ sample a 24-bit file doesn't hold as silence, or at the range's end.
   unfreeze: it goes when that step is dropped from the history done (beyond the history's limit), or when the project
   closes (another one opened or made, or the engine shut down) with the step done. Undone and its redo dropped by
   another edit, the step keeps its files, also when that edit is an unfreeze with Keep Freeze Files. A file that a track
-  of the project or of the history is still frozen with stays, and so does one that the project opened next is frozen
-  with: a revert, or loading the same file again, reuses the freeze file extracted from it (tested). A project file
-  saved while the track was frozen keeps the file embedded, unless it was saved without `embedMedia`.
+  of the project (a duplicate of the track, say) or of the history is still frozen with stays, and so does one that
+  the project opened next is frozen with: a revert, or loading the same file again, reuses the freeze file extracted
+  from it (tested). A project file saved while the track was frozen keeps the file embedded, unless it was saved
+  without `embedMedia`.
 - **Freeze files move with the project.** The project file refers to them as to its media files: `project.save` copies
   them into the file (into `freeze/`, extracted into the media folder when it loads) unless `embedMedia` is false, and
   then refers to them relative to itself if they are in its folder, so the project's folder can move. Each file goes in

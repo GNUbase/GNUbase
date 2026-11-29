@@ -633,7 +633,7 @@ namespace gnubase::engine
 		}
 	}
 
-	void ProjectModel::deleteUnfrozenFiles(bool closing)
+	void ProjectModel::deleteUnfrozenFiles(bool closing, const Project* opening)
 	{
 		const auto frozenWith = [](const std::optional<Track>& track, const std::string& path)
 		{ return track && track->frozen && track->frozen->path == path; };
@@ -650,9 +650,14 @@ namespace gnubase::engine
 				pending.push_back(std::move(file));
 				continue;
 			}
-			// On closing the project is the one opened next, which a revert opens with the same extracted file.
-			bool used = std::any_of(m_project.trackById.begin(), m_project.trackById.end(),
-				[&file](const auto& track) { return track.second.frozen && track.second.frozen->path == file.path; });
+			// A closing project may still play it on another track, a duplicate, and the one opened next, which a
+			// revert opens with the same extracted file.
+			const auto plays = [&file](const Project& project)
+			{
+				return std::any_of(project.trackById.begin(), project.trackById.end(), [&file](const auto& track)
+					{ return track.second.frozen && track.second.frozen->path == file.path; });
+			};
+			bool used = plays(m_project) || (opening != nullptr && plays(*opening));
 			if (!closing)
 				for (const HistoryStep& step : steps)
 					for (const ObjectChange<Track>& change : step.change.tracks)

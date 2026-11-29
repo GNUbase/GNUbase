@@ -1472,6 +1472,24 @@ TEST_CASE(
 	CHECK(fs::exists(fs::u8path(extracted)));
 }
 
+TEST_CASE(
+	"an unfreeze with deleteFiles keeps the freeze file that a duplicate of the track plays (#760)", "[integration]")
+{
+	// A duplicated frozen track plays the same freeze file, which the saved project still refers to.
+	Session project;
+	const Session::Track audio = project.addTrack("Ramp");
+	run(project.client, "track.freeze", {{"tracks", {audio.track}}, {"tail", 0}});
+	const ObjectId duplicate =
+		run(project.client, "track.duplicate", {{"track", audio.track}}).at("track").at("id").get<ObjectId>();
+	const std::string frozen = project.track(duplicate).at("frozen").at("path").get<std::string>();
+	REQUIRE(project.track(audio.track).at("frozen").at("path") == frozen);
+	run(project.client, "project.save",
+		{{"path", (project.folder.path() / "duplicate.dawproject").u8string()}, {"embedMedia", false}});
+	run(project.client, "track.unfreeze", {{"tracks", {audio.track}}, {"deleteFiles", true}});
+	run(project.client, "project.new");
+	CHECK(fs::exists(fs::u8path(frozen)));
+}
+
 TEST_CASE("an unfreeze with deleteFiles deletes the freeze file when the engine shuts down (#760)", "[integration]")
 {
 	// Shutting down closes the project. The file goes into a folder that outlives the session's own.
