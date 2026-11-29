@@ -954,8 +954,9 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"midi.reset", 1,
 				"MIDI > Reset (reference manual p. 351), the panic button: sends All Notes Off (CC 123) and Reset All "
-				"Controllers (CC 121) on all 16 MIDI channels to every MIDI output port that something plays to "
-				"(channel.set midiPort, a MIDI device's output, the metronome's MIDI click), now. Instruments inside "
+				"Controllers (CC 121) on all 16 MIDI channels to every open MIDI output: each port that a routing "
+				"named since the engine started (channel.set midiPort, a MIDI device's output, the metronome's MIDI "
+				"click) and that is present, now. Instruments inside "
 				"GNUbase aren't reset.",
 				CommandInfo{}.parameters, Json{{"type", "object"}}, false},
 			[this](CommandContext&)
@@ -965,8 +966,9 @@ namespace gnubase::engine
 			});
 		engine.registerCommand(
 			{"midi.refresh", 1,
-				"Lists the MIDI ports again: opens new and returning visible inputs and marks unplugged ports as not "
-				"present. Runs on its own when a backend reports that its ports changed.",
+				"Lists the MIDI ports again: opens new and returning visible inputs, opens the outputs that something "
+				"plays to once their port is there, closes the outputs whose port went and marks unplugged ports as "
+				"not present. Runs on its own when a backend reports that its ports changed.",
 				CommandInfo{}.parameters, portsSchema(), false},
 			[this](CommandContext& context)
 			{

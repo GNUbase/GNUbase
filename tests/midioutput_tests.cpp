@@ -333,7 +333,7 @@ TEST_CASE("a MIDI output port plugged in after the routing plays at once, and on
 	run(setup.client, "audio.render", {{"frames", 64}}); // the graph, while the port isn't there
 	setup.backend.addLoopback("Synth");
 	run(setup.client, "midi.refresh");
-	REQUIRE(!setup.play(1).empty());
+	REQUIRE(setup.play(2).size() >= 2); // the note-on and note-off of 60, before the port goes
 
 	// Unplugged and plugged in again: the outputs opened before stay silent, as a real device's do.
 	setup.backend.removeLoopback("Synth");

@@ -202,10 +202,10 @@ namespace gnubase::engine
 			std::vector<midi::LogicalRules> rules;
 		};
 
-		// A MIDI channel on a MIDI output port (Program::midiOutputs, Program::portReleases).
+		// A MIDI channel or the MIDI click on a MIDI output port (Program::midiOutputs, Program::portReleases).
 		struct PortOutput
 		{
-			int node = -1; // the channel's graph node; -1 for a release
+			int node = -1; // the channel's or the MIDI click's graph node; -1 for a release
 			int slot = 0;
 			std::shared_ptr<MidiPorts::HeldNotes> held;
 		};

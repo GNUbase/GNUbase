@@ -270,9 +270,11 @@ TEST_CASE("the metronome settings are saved with the project, and files without 
 	Client client(engine);
 	run(client, "metronome.set",
 		{{"whileRecording", false}, {"audio", {{"level", -6.0}, {"beeps", {{{"frequency", 2000.0}}}}}},
+			{"midi", {{"port", "dummy/out/Synth"}}},
 			{"countIn", {{"enabled", true}, {"bars", 3}, {"signature", "project"}}}});
 	run(client, "metronome.setPattern", {{"numerator", 7}, {"denominator", 8}, {"accents", {1, 3, 3, 2, 3, 2, 3}}});
 	const Json saved = run(client, "metronome.get");
+	CHECK(saved.at("midi").at("port") == "dummy/out/Synth");
 	const std::string path = (dir.path() / "song.dawproject").u8string();
 	run(client, "project.save", {{"path", path}});
 	run(client, "project.new");
