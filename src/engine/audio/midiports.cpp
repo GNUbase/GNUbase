@@ -12,6 +12,7 @@
 #include <cmath>
 #include <exception>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace gnubase::engine
@@ -140,6 +141,54 @@ namespace gnubase::engine
 					{
 						logging::warning("A MIDI output didn't take a message: {}", error.what());
 					}
+	}
+
+	bool MidiPorts::sendControl(const Json& parameters)
+	{
+		const auto name = parameters.at("device").get<std::string>();
+		const Json devices = m_settings.value("midi.devices");
+		if (!devices.contains(name))
+			throw CommandError("there is no MIDI device " + name);
+		const Json& device = devices.at(name);
+		// The element of list whose name is parameters[key].
+		const auto named = [&parameters](const Json& list, const char* key, const std::string& of) -> const Json&
+		{
+			const Json& wanted = parameters.at(key);
+			const auto found = std::find_if(
+				list.begin(), list.end(), [&wanted](const Json& each) { return each.at("name") == wanted; });
+			if (found == list.end())
+				throw CommandError(of + " has no " + key + " " + wanted.get<std::string>());
+			return *found;
+		};
+		const Json panels = device.value("panels", Json::array());
+		const Json& panel = named(panels, "panel", name);
+		const Json& control = named(panel.at("controls"), "control", "the panel");
+		const int value = parameters.at("value").get<int>();
+		const int min = control.value("min", 0);
+		const int max = control.value("max", 127);
+		const bool isSwitch = control.value("kind", std::string()) == "switch";
+		if (value < min || value > max || (isSwitch && value != min && value != max))
+			throw CommandError(
+				isSwitch ? "a switch sends its min or its max" : "the value is outside the control's range");
+		const auto output = device.value("output", std::string());
+		if (output.empty())
+			return false;
+		audio::MidiMessage message;
+		message.size = 3;
+		message.bytes = {static_cast<uint8_t>(0xB0 | (panel.value("channel", 1) - 1)),
+			control.at("controller").get<uint8_t>(), static_cast<uint8_t>(value)};
+		const int slot = outputSlot(output);
+		const std::scoped_lock lock(m_outputMutex);
+		if (const std::unique_ptr<gnubase::midi::Output>& open = m_outputs.at(static_cast<size_t>(slot)))
+			try
+			{
+				open->send(message, hostTime());
+			}
+			catch (const std::exception& error)
+			{
+				logging::warning("A MIDI output didn't take a message: {}", error.what());
+			}
+		return true;
 	}
 
 	void MidiPorts::send(
@@ -964,6 +1013,20 @@ namespace gnubase::engine
 				reset();
 				return Json::object();
 			});
+		engine.registerCommand(
+			{"midiDevice.sendControl", 1,
+				"Moves a control of a MIDI device's panel (reference manual pp. 1115-1117, midiDevice.set panels): "
+				"sends value, within the control's range (a switch's min or max), as the control's MIDI controller "
+				"on the panel's MIDI channel to the device's output port, now. sent is false, and nothing goes out, "
+				"for a device without an output; a port that isn't connected drops it.",
+				Json::parse(R"({"type": "object", "additionalProperties": false,
+					"required": ["device", "panel", "control", "value"], "properties": {"device": {"type": "string"},
+					"panel": {"type": "string"}, "control": {"type": "string"},
+					"value": {"type": "integer", "minimum": 0, "maximum": 127}}})"),
+				Json::parse(R"({"type": "object", "properties": {"sent": {"type": "boolean"}},
+					"required": ["sent"]})"),
+				false},
+			[this](CommandContext& context) { return Json{{"sent", sendControl(context.parameters())}}; });
 		engine.registerCommand(
 			{"midi.refresh", 1,
 				"Lists the MIDI ports again: opens new and returning visible inputs, opens the outputs that something "

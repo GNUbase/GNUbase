@@ -64,8 +64,9 @@ namespace gnubase::engine
 		MidiPorts(const MidiPorts&) = delete;
 		MidiPorts& operator=(const MidiPorts&) = delete;
 
-		// Registers midi.padListen, midi.activityListen, midi.ports, midi.setPort, midi.reset, midi.refresh,
-		// midi.monitor and midi.activity. When a backend's ports change, the engine refreshes them on its own.
+		// Registers midi.padListen, midi.activityListen, midi.ports, midi.setPort, midi.reset, midiDevice.sendControl,
+		// midi.refresh, midi.monitor and midi.activity. When a backend's ports change, the engine refreshes them on its
+		// own.
 		void registerCommands(Engine& engine);
 
 		// Lists the ports again, opens new and returning visible inputs, closes the others, and opens the outputs
@@ -105,6 +106,10 @@ namespace gnubase::engine
 		// Command thread: All Notes Off and Reset All Controllers on every MIDI channel of the open outputs, now
 		// (midi.reset).
 		void reset();
+
+		// Command thread: midiDevice.sendControl, a control of a MIDI device's panel to the device's output now.
+		// False if the device has no output.
+		bool sendControl(const Json& parameters);
 
 		// The notes a channel started on an output and hasn't ended there, by MIDI channel * 128 + pitch.
 		using HeldNotes = std::bitset<size_t{16} * 128>;

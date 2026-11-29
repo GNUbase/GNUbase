@@ -414,3 +414,60 @@ TEST_CASE("midi.reset sends All Notes Off and Reset All Controllers to the MIDI 
 	}
 	CHECK(controls == expected);
 }
+
+TEST_CASE("a MIDI device's panel sends its controls to the device's output port", "[integration]")
+{
+	// Device panels, reference manual pp. 1115-1117: controls assigned to MIDI controllers on the panel's channel.
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "midiDevice.install", {{"name", "Rack"}});
+	const Json panels = {{{"name", "Filter"}, {"channel", 3},
+		{"controls",
+			{{{"name", "Cutoff"}, {"controller", 74}},
+				{{"name", "Resonance"}, {"kind", "fader"}, {"controller", 71}, {"min", 10}, {"max", 100},
+					{"default", 50}},
+				{{"name", "Hold"}, {"kind", "switch"}, {"controller", 64}}}}}};
+	const auto send = [&](const std::string& control, int value)
+	{
+		return client.call("midiDevice.sendControl",
+			{{"device", "Rack"}, {"panel", "Filter"}, {"control", control}, {"value", value}});
+	};
+	// Without an output nothing goes out.
+	run(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", panels}});
+	CHECK(send("Cutoff", 1).value == Json{{"sent", false}});
+
+	const Json device =
+		run(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"output", "dummy/out/Synth"}});
+	CHECK(device.at("device").at("panels") == panels); // kept when left out
+	CHECK(send("Cutoff", 100).value == Json{{"sent", true}});
+	CHECK(send("Resonance", 60).ok());
+	CHECK(send("Hold", 127).ok());
+	CHECK(send("Hold", 0).ok());
+	CHECK(setup.waitForControls(4) ==
+		std::vector<std::vector<int>>{{0xB2, 74, 100}, {0xB2, 71, 60}, {0xB2, 64, 127}, {0xB2, 64, 0}});
+
+	// Values outside the range, a switch between its two, and names the device doesn't have are refused.
+	CHECK_THAT(send("Resonance", 101).error, ContainsSubstring("range"));
+	CHECK_THAT(send("Hold", 64).error, ContainsSubstring("min or its max"));
+	CHECK_THAT(send("Other", 1).error, ContainsSubstring("no control Other"));
+	CHECK_THAT(reject(client, "midiDevice.sendControl",
+				   {{"device", "Rack"}, {"panel", "Other"}, {"control", "Cutoff"}, {"value", 1}}),
+		ContainsSubstring("Rack has no panel Other"));
+	CHECK_THAT(reject(client, "midiDevice.sendControl",
+				   {{"device", "Other"}, {"panel", "Filter"}, {"control", "Cutoff"}, {"value", 1}}),
+		ContainsSubstring("no MIDI device Other"));
+
+	// Panels and controls need names of their own and a default within their range; an empty list removes them.
+	const auto refused = [&](const Json& changed)
+	{ return reject(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", changed}}); };
+	CHECK_THAT(refused({panels[0], panels[0]}), ContainsSubstring("two panels Filter"));
+	Json twice = panels;
+	twice[0]["controls"].push_back(panels[0]["controls"][0]);
+	CHECK_THAT(refused(twice), ContainsSubstring("two controls Cutoff"));
+	Json outside = panels;
+	outside[0]["controls"][1]["default"] = 5;
+	CHECK_THAT(refused(outside), ContainsSubstring("min <= default <= max"));
+	CHECK(!run(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", Json::array()}})
+			.at("device")
+			.contains("panels"));
+}
