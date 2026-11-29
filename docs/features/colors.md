@@ -98,7 +98,7 @@ its track's.
   `resources/ui/event-colors.rml` (Velocity, Pitch or Channel Colors Setup, pp. 1134-1136): a row per color with its
   swatch and what it is for, and the color picker for the selected one; OK sets `ui.eventColors`, which the editors
   follow at once, and Cancel drops the changes. The colors are the user's, not the project's.
-- **The list editor's Event Colors** (pp. 1133-1134, 1248, 1255): its toolbar's `#list-event-colors` opens
+- **The list editor's Event Colors** (pp. 1133-1134, 1249, 1255): its toolbar's `#list-event-colors` opens
   `#list-event-colors-menu` with the same schemes and Setup, on the same `eventColors` of its view, and colors the
   events in its event display (`.list-event`): Velocity and Pitch the notes, Channel every event with a channel (all
   but SysEx and directions), Part every event, Sound Slot the notes. Selected events and those of parts that aren't

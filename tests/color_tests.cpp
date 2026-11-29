@@ -1017,9 +1017,9 @@ TEST_CASE("the project colors setup dialog gives a color changed in the picker's
 
 TEST_CASE("the list editor colors its events through its event colors menu", "[ui]")
 {
-	// The list editor has the Event Colors menu too (reference manual pp. 1133-1134, 1248, 1255): the events in its
+	// The list editor has the Event Colors menu too (reference manual pp. 1133-1134, 1249, 1255): the events in its
 	// event display in the scheme's colors. Velocity and pitch color notes, channel and part every event; selected
-	// events keep the style sheets' look.
+	// events and those of parts that aren't editable keep the style sheets' look.
 	ProjectWindow window;
 	test::UiApp& app = window.app;
 	const auto track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
@@ -1116,4 +1116,23 @@ TEST_CASE("the list editor colors its events through its event colors menu", "[u
 	changed.at("channel").at(3) = "#123456";
 	app.call("settings.set", {{"key", "ui.eventColors"}, {"value", changed}});
 	REQUIRE(app.waitUntil([&] { return color("controller", controller) == "#123456"; }));
+
+	// The events of a part that isn't editable, as with Active Part, keep the style sheets' look.
+	const auto second = app.call("midiPart.add", {{"track", track}, {"position", 3840}, {"length", 3840}})
+							.at("part")
+							.at("id")
+							.get<uint64_t>();
+	const auto other =
+		app.call("note.add",
+			   {{"part", second},
+				   {"notes", {{{"position", 0}, {"length", 480}, {"pitch", 64}, {"velocity", 0.5}, {"channel", 1}}}}})
+			.at("notes")
+			.at(0)
+			.at("id")
+			.get<uint64_t>();
+	app.call("editor.open", {{"editor", "window"}, {"parts", {part, second}}});
+	REQUIRE(app.waitUntil([&] { return color("note", other) == colors.at("channel").at(1); }));
+	app.call("editor.set", {{"editor", "window"}, {"activePart", part}, {"editingMode", "activePart"}});
+	REQUIRE(app.waitUntil([&] { return color("note", other).empty(); }));
+	CHECK(color("controller", controller) == "#123456");
 }

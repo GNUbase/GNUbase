@@ -128,7 +128,7 @@ namespace gnubase::ui
 		// Attributes opens: the map's attributes, one chosen toggling on the note in place of its group's, or the
 		// map's directions, one chosen renaming the direction.
 		void openArticulationMenu(const Row& row);
-		// The Event Colors menu (pp. 1133-1134, 1248): the colors of the part's rows from first on in the view's
+		// The Event Colors menu (pp. 1133-1134, 1249): the colors of the part's rows from first on in the view's
 		// eventColors. Velocity and pitch color notes, by the colors ui.eventColors gives their velocity range of 16
 		// and pitch class; channel every event with a channel by its channel's; part every event in the part's own
 		// color or else its track's; soundSlot notes in the color of the slot of the track's map that they play.
