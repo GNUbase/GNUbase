@@ -19,8 +19,9 @@ sampler is a GNUbase processor and runs inside the engine (architecture rule 3).
 
 Each but the query is one undo step and emits `channel.changed`; `sampler.create` also `track.added`, and with a file
 `media.added`, `clip.added`, `clip.changed` and, for the first one, `poolFolder.added`. Another instrument
-(`channel.set`, or a track preset's in `track.loadPreset`) drops the sample and the B settings (a preset's settings
-are A). A sampler's clip counts as used in the pool
+(`channel.set`, or a track preset's in `track.loadPreset`) drops the sample and the B settings. A preset's settings
+are A: `track.savePreset` saves the settings that play as A without the others, so `track.loadPreset` and
+`track.addFromPreset` give a sampler A alone. A sampler's clip counts as used in the pool
 (`pool.get`, `pool.removeUnused`, `clip.remove` refuses it, `media.removeMissing` empties the sampler) and in a backup
 (`project.backup`, p. 710: its `removeUnused` keeps it, and `minimize` copies a file that a sampler plays whole, as
 Start, End and the loop are shares of it). Imported and exported tracks (`track.import`, `track.export`) and track

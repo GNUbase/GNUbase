@@ -1534,6 +1534,57 @@ TEST_CASE("sampler.switchSettings switches between the A and B settings, which t
 	CHECK_THAT(reject(client, "sampler.switchSettings", {{"track", track}}), ContainsSubstring("no sampler track"));
 }
 
+TEST_CASE("a track preset saved while the sampler plays B gives B's settings as A", "[integration]")
+{
+	// A preset's settings are A, whichever preset command takes them (#1122).
+	Session session;
+	Client& client = session.client;
+	const Json created = run(client, "sampler.create", {{"clip", session.clip}});
+	const auto track = created.at("track").at("id");
+	const auto setVolume = [&](const Json& channel, double value)
+	{
+		run(client, "parameter.set",
+			{{"channel", channel}, {"target", {{"type", "instrument"}, {"parameter", Sampler::Volume}}},
+				{"value", value}});
+	};
+	setVolume(created.at("channel").at("id"), -12.0);
+	run(client, "sampler.switchSettings", {{"track", track}});
+	setVolume(created.at("channel").at("id"), -6.0);
+	run(client, "track.savePreset", {{"tracks", Json::array({track})}, {"name", "B"}});
+	const auto samplers = [&]
+	{
+		std::vector<Json> found;
+		const Json project = run(client, "project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("instrument") == "sampler")
+				found.push_back(channel);
+		return found;
+	};
+	const auto checkA = [](const Json& channel)
+	{
+		CHECK(channel.at("settingsB") == false);
+		CHECK(channel.at("otherParameters").is_null());
+		CHECK(instrumentParameter(channel, Sampler::Volume) == -6.0);
+	};
+
+	// Loaded onto a sampler track that plays B.
+	run(client, "project.new");
+	const Json other = run(client, "sampler.create", {{"path", session.file.u8string()}});
+	run(client, "sampler.switchSettings", {{"track", other.at("track").at("id")}});
+	setVolume(other.at("channel").at("id"), -3.0);
+	run(client, "track.loadPreset", {{"tracks", Json::array({other.at("track").at("id")})}, {"name", "B"}});
+	std::vector<Json> channels = samplers();
+	REQUIRE(channels.size() == 1);
+	checkA(channels[0]);
+
+	// Added as a track of its own.
+	run(client, "project.new");
+	run(client, "track.addFromPreset", {{"name", "B"}});
+	channels = samplers();
+	REQUIRE(channels.size() == 1);
+	checkA(channels[0]);
+}
+
 TEST_CASE("sampler.zeroCrossings moves positions to where the sample crosses zero", "[integration]")
 {
 	Session session;

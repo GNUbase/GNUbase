@@ -1128,6 +1128,8 @@ namespace gnubase::engine
 				preset.presetKeeps = keep;
 				for (auto& [id, channel] : preset.channels)
 				{
+					channel.settingsB = false; // the settings it plays are the preset's A, for every preset command
+					channel.otherParameters.reset();
 					const auto track = preset.trackById.find(channel.track);
 					if (track == preset.trackById.end() || track->second.type != TrackType::Midi)
 						continue;
