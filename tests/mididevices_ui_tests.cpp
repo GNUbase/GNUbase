@@ -639,6 +639,11 @@ TEST_CASE("the track list's Programs on an instrument track chooses one of its i
 	CHECK(app.waitUntil([&] { return selected(app, list) == "No Program"; }));
 	app.call("instrument.loadProgram", {{"channel", id}, {"program", "Pluck"}});
 	CHECK(app.waitUntil([&] { return selected(app, list) == "Pluck"; }));
+	// No Program loads nothing: the list shows Pluck again, which the instrument's parameters still have.
+	click(app, list);
+	app.ui().key(std::nullopt, "Up");
+	click(app, list);
+	CHECK(selected(app, list) == "Pluck");
 
 	// An instrument without programs has none to choose.
 	app.call("channel.set", {{"channel", id}, {"instrument", "sampler"}});

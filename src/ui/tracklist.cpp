@@ -2470,8 +2470,20 @@ namespace gnubase::ui
 			return;
 		if (row->type == "instrument")
 		{
-			if (value != "none" && value != instrumentPrograms(m_processors, *channel).second)
+			const std::string current = instrumentPrograms(m_processors, *channel).second;
+			if (value == "none" && current != "none")
+			{
+				// No Program loads nothing, so the list shows the program the instrument still has. SetSelection, as
+				// SetValue from inside the list's own change leaves its old option selected.
+				if (auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(&control))
+					for (int i = 0; i < list->GetNumOptions(); ++i)
+						if (list->GetOption(i)->GetAttribute<Rml::String>("value", "") == current)
+							list->SetSelection(i);
+			}
+			else if (value != current)
+			{
 				m_binding.send("instrument.loadProgram", {{"channel", row->channel}, {"program", value}});
+			}
 			return;
 		}
 		Json patch = midipatches::choose(*channel, value);
