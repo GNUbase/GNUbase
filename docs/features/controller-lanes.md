@@ -44,9 +44,9 @@ key editor's tools edit; lane presets, the line tool's modes and Auto Select Con
 Presets (#737) renames and deletes them in the dialog the zoom presets have, `zoom-presets.rml`.
 
 **The MIDI Controller Setup** (#737, p. 1165) hides controllers: the user setting `ui.hiddenControllers` lists the
-controllers, 0 to 127, that the lane menus (named and in Continuous Controllers, a group of sixteen without one left
-out) and the inspector's Note Expression Input ([note-expression-setup.md](note-expression-setup.md)) don't list; none
-by default. Its dialog, `midi-controller-setup.rml`, which the UI command `midi.controllerSetup` opens, lists the
+controllers, 0 to 127, that the lane menus (named and in Continuous Controllers, a group of sixteen with none left is
+left out) and the inspector's Note Expression Input ([note-expression-setup.md](note-expression-setup.md)) don't list;
+none by default. Its dialog, `midi-controller-setup.rml`, which the UI command `midi.controllerSetup` opens, lists the
 Hidden and the Visible Controllers by name, Search shows those whose name has the text typed, Add >> shows the selected
 hidden one, << Remove hides the selected visible one, and OK saves the setting.
 
@@ -74,7 +74,7 @@ track, the lanes keep their height.
                                       closes the editor (p. 1261, in-place-editor.md); its buttons are as high
                                       as it, 22 dp (#1774)
     #controller-lane-create           Create Controller Lane, menu #controller-create-menu: the lane types,
-                                      named controllers and all 128 in Continuous Controllers; Show Used
+                                      named controllers and in Continuous Controllers those not hidden; Show Used
                                       Controllers, Show Velocity Lane Only, Show/Hide Controller Lanes
     #controller-lane-setup            Controller Lane Setup, menu #controller-setup-menu: the presets, Add
                                       Preset... (controller-lane-preset.rml), Set up Available
@@ -166,5 +166,7 @@ editor's lanes.
   velocity pressed and then at the one it sets, the draw tool the note it paints, and nothing with it off; Auto Select
   Controllers with a note moved; a preset saved with Add Preset, loaded, removed with Remove Preset, renamed and deleted
   with Organize Presets; events drawn on a lane playing back; a step that another event now starts with losing its width
-  (#1580); hidden controllers leaving the lane menus, and the MIDI Controller Setup dialog's Add >>, << Remove, Search,
-  Cancel and OK. `tests/settings_tests.cpp`: the range of `ui.hiddenControllers`. `tests/uithemes_tests.cpp`: every theme draws play probability and velocity variance bars dashed.
+  (#1580); hidden controllers leaving the lane menus, also a group of sixteen and Continuous Controllers with all theirs
+  hidden, and the MIDI Controller Setup dialog's Add >>, << Remove, Search, Cancel and OK. `tests/settings_tests.cpp`:
+  the range of `ui.hiddenControllers`. `tests/uithemes_tests.cpp`: every theme draws play probability and velocity
+  variance bars dashed.

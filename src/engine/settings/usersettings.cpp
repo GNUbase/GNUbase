@@ -1246,9 +1246,8 @@ namespace gnubase::engine::settings
 					Json::array()},
 				{"ui.hiddenControllers",
 					"The MIDI controllers, 0 to 127, that the MIDI Controller Setup dialog hides (#737, reference "
-					"manual "
-					"pp. 1165, 1302): the controller lane menus and the Note Expression section's Input don't list "
-					"them.",
+					"manual pp. 1165, 1302): the controller lane menus and the Note Expression section's Input don't "
+					"list them.",
 					Json{{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}},
 					Json::array()},
 				{"ui.samplerPanel",

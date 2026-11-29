@@ -45,7 +45,8 @@ namespace gnubase::ui
 			{"articulations", "Articulations"},
 		}};
 
-		// Controllers the menus list by name; all 128 are in the Continuous Controllers submenu.
+		// Controllers the menus list by name; the Continuous Controllers submenu has all those the MIDI Controller
+		// Setup doesn't hide.
 		constexpr std::array<std::pair<int, const char*>, 5> g_namedControllers = {{
 			{1, "Modulation"},
 			{7, "Volume"},

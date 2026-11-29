@@ -366,8 +366,10 @@ TEST_CASE("the key editor draws an expression's lines in its Parameter Color", "
 	REQUIRE(f.app.waitUntil([&] { return style(inEditor).find("background-color: #20c040") != std::string::npos; }));
 }
 
-TEST_CASE("the inspector's Note Expression section sets the expressions' visibility and colors, shows only the used "
-		  "ones, and loads and saves input assignments",
+TEST_CASE(
+	"the inspector's Note Expression section sets the expressions' visibility and colors, shows only the used "
+	"ones, loads and saves input assignments, and opens the MIDI Controller Setup, whose hidden controllers Input "
+	"leaves out",
 	"[ui]")
 {
 	// #2120, reference manual pp. 1301-1302, 1304: the visibility column, Parameter Color and Show Additional

@@ -91,13 +91,15 @@ controllers into its notes' points, leaves the others and those no note sounds a
 Parameter Selection and the lines over the notes without the hidden expressions but those a note uses; and the
 inspector's visibility buttons, the used expression's asterisk, Show Additional Functions' items with Load and Save
 Input Assignment through the file dialog, MIDI Controller Setup and Input without the controllers it hides, and
-Parameter Color with its swatch; and the key editor's lines in an
-expression's color. The engine tests check `hidden` and `colors` with their order, what a call leaves out,
-`noteExpression.changed`, saving, loading and undo, and an input assignment saved as a file and loaded into another
-track, and the files that `noteExpression.loadInputs` refuses.
+Parameter Color with its swatch; and the key editor's lines in an expression's color. The engine tests check `hidden`
+and `colors` with their order, what a call leaves out, `noteExpression.changed`, saving, loading and undo, and an input
+assignment saved as a file and loaded into another track, and the files that `noteExpression.loadInputs` refuses.
 
 ## Not yet
 
+- MIDI controllers, pitchbend, aftertouch and poly pressure as expressions of their own in the Note Expression section,
+  where the MIDI Controller Setup decides which controllers it lists (pp. 1293-1294, 1300, 1302, #2207): the notes have
+  the seven common expressions only, so the setting filters Input instead.
 - Record MIDI as Note Expression, Overdub Note Exp. and its Latch Buffer (p. 1302): recording into the notes of the
   parts that play, which the input doesn't hold (#1515); the release phases of Convert to Note Expression (p. 1316,
   #1515).

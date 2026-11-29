@@ -1478,3 +1478,35 @@ TEST_CASE(
 	REQUIRE(f.app.waitUntil([&] { return f.elements(modulation).size() == 2; }));
 	CHECK(f.elements(R"(#controller-create-menu menuitem[lane-type="controller"][lane-number="7"])").empty());
 }
+
+TEST_CASE("the lane menus leave out a group of sixteen with all its controllers hidden, and Continuous Controllers "
+		  "with all 128 hidden",
+	"[ui]")
+{
+	// #737, reference manual p. 1165.
+	Fixture f;
+	const auto controller = [](int number)
+	{
+		return R"(#controller-create-menu menuitem[lane-type="controller"][lane-number=")" + std::to_string(number) +
+			R"("])";
+	};
+	const std::string groups = "#controller-create-menu menu menu";
+	REQUIRE(f.elements(groups).size() == 8);
+	Json hidden = Json::array();
+	for (int number = 16; number < 32; ++number)
+		hidden.push_back(number);
+	f.app.call("settings.set", {{"key", "ui.hiddenControllers"}, {"value", hidden}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(groups).size() == 7; }));
+	for (int number = 16; number < 32; ++number)
+		CHECK(f.elements(controller(number)).empty());
+	CHECK(f.elements(controller(0)).size() == 1);
+	CHECK(f.elements(controller(32)).size() == 1);
+
+	hidden = Json::array();
+	for (int number = 0; number < 128; ++number)
+		hidden.push_back(number);
+	f.app.call("settings.set", {{"key", "ui.hiddenControllers"}, {"value", hidden}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#controller-create-menu menu").empty(); }));
+	CHECK(f.elements(R"(#controller-create-menu menuitem[lane-type="controller"])").empty());
+	CHECK(f.elements(R"(#controller-create-menu menuitem[lane-type="velocity"])").size() == 1);
+}
