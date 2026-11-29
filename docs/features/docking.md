@@ -18,7 +18,7 @@ strips above and below a row of zones, where the main zone takes what the others
 | `splitter for="left"` | The splitter that sizes that zone or resizable element; `resize="next"` for one after it. It hides with its zone. |
 | `maincontrol=".track-list listview"` | On a zone: the selector of the control in it (the track list's list view in the project zone) that Tab focuses when the zone has no control that had the focus last. |
 | `resizable="trackList"` | An element inside a zone that a splitter sizes, such as the track list; `size` is its default size in dp, its width, or its height in a flex column. |
-| `strip="infoLine"` | A strip; `default="hidden"` hides it by default. |
+| `strip="infoLine"` | A strip; `default="hidden"` hides it by default, `default="title-bar"` only where the title bar's context menu has Show Menu Bar to show it again, on Windows (#2092). |
 | `toggle="left"` | A toggle button or menu item that shows or hides that zone or strip. |
 | `hide="lower"` | A button that hides that zone or strip, such as Close Lower Zone. |
 | `sections="channel"` | A container of the set of sections `channel`, such as each of the mixer's channels. Its children with `section="eq"` are the sections, with a `label` for the setup pane and `default="hidden"` to hide one by default. |

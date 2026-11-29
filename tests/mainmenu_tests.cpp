@@ -818,12 +818,17 @@ TEST_CASE("the mixer and editor windows have reduced menus whose menu bars show 
 		app.keys().run("window.menuBar", Json::object(), *app.shell().find(window), nullptr);
 #endif
 	};
-	// The menu bar, hidden at first, shows from the title bar's context menu, hides and shows again; Edit > Undo takes
-	// back the track added last.
-	const auto check = [&](ui::WindowId window)
+	// The menu bar, hidden at first (the editor window's only where the title bar's context menu can show it, #2092),
+	// shows from the title bar's context menu, hides and shows again; Edit > Undo takes back the track added last.
+	const auto check = [&](ui::WindowId window, bool shownAtFirst)
 	{
 		REQUIRE(app.waitUntil([&] { return !app.ui().dom(window, "#menu-bar", 0).at("elements").empty(); }));
-		CHECK(!shownIn(window, "#menu-bar"));
+		CHECK(shownIn(window, "#menu-bar") == shownAtFirst);
+		if (shownAtFirst)
+		{
+			toggle(window);
+			REQUIRE(app.waitUntil([&] { return !shownIn(window, "#menu-bar"); }));
+		}
 		toggle(window);
 		REQUIRE(app.waitUntil([&] { return shownIn(window, "#menu-bar"); }));
 #ifdef _WIN32
@@ -852,7 +857,7 @@ TEST_CASE("the mixer and editor windows have reduced menus whose menu bars show 
 	app.keys().run("window.mixer", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&app] { return app.appUi().mixer(1) != nullptr; }));
 	const ui::WindowId mixer = app.appUi().mixerWindow(1);
-	check(mixer);
+	check(mixer, false);
 	// The mixer window's Set up Window Layout pane has Menu Bar too: GNUbase's own addition for platforms whose
 	// title bar has no Show Menu Bar item (reference manual p. 55).
 	clickIn(mixer, "#mixer-layout");
@@ -862,7 +867,11 @@ TEST_CASE("the mixer and editor windows have reduced menus whose menu bars show 
 
 	app.call("editor.open", {{"editor", "window"}, {"parts", Json::array({part})}});
 	REQUIRE(app.waitUntil([&app] { return app.appUi().editorWindow() != nullptr; }));
-	check(app.appUi().editorWindowId());
+#ifdef _WIN32
+	check(app.appUi().editorWindowId(), false);
+#else
+	check(app.appUi().editorWindowId(), true); // the editor window has no Set up Window Layout pane with Menu Bar
+#endif
 }
 
 TEST_CASE("the main menu refuses items with a command it doesn't know or parameters the command doesn't take (#446)",
