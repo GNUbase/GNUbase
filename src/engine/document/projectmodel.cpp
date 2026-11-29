@@ -3509,6 +3509,7 @@ namespace gnubase::engine
 			{"channel.set", "Change channel"},
 			{"channel.deactivateAll", "Deactivate all states"},
 			{"parameter.set", "Change parameter"},
+			{"instrument.loadProgram", "Load program"},
 			{"plugin.insert", "Insert plugin"},
 			{"plugin.remove", "Remove plugin"},
 			{"plugin.move", "Move plugin"},

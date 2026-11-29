@@ -297,8 +297,11 @@ namespace gnubase::ui
 				return control == "timeBase" && type != "folder" && type != "ruler" && type != "signature";
 			if (control == "record" || control == "monitor")
 				return type == "audio" || type == "instrument" || type == "midi";
-			// The MIDI channel and Programs, as in the inspector (reference manual pp. 195, 349, 1108).
-			if (control == "midiChannel" || control == "program")
+			// The MIDI channel and Programs, as in the inspector (reference manual pp. 195, 349, 1108); an instrument
+			// track's Programs choose its instrument's programs (p. 194).
+			if (control == "program")
+				return type == "midi" || type == "instrument";
+			if (control == "midiChannel")
 				return type == "midi";
 			// Edit In-Place (reference manual pp. 194, 1261).
 			if (control == "editInPlace")
@@ -307,6 +310,35 @@ namespace gnubase::ui
 			if (control == "timeBase")
 				return type == "audio" || type == "instrument" || type == "midi" || type == "group" || type == "effect";
 			return true;
+		}
+
+		// An instrument track's Programs (reference manual p. 194): No Program, then the programs of its instrument by
+		// name, as processor.list lists them in `processors` (by id), with the value: the program whose values the
+		// channel's instrument parameters have, the others at their defaults, or "none".
+		std::pair<widgets::Options, std::string> instrumentPrograms(const Json& processors, const Json& channel)
+		{
+			std::pair<widgets::Options, std::string> result{{{"none", "No Program"}}, "none"};
+			const auto processor = processors.find(channel.value("instrument", std::string()));
+			if (processor == processors.end())
+				return result;
+			const auto values = [&processor](const Json& set)
+			{
+				std::map<uint64_t, double> all;
+				for (const Json& parameter : processor->at("parameters"))
+					all[parameter.at("id").get<uint64_t>()] = parameter.at("default").get<double>();
+				for (const Json& value : set)
+					all[value.at("parameter").get<uint64_t>()] = value.at("value").get<double>();
+				return all;
+			};
+			const std::map<uint64_t, double> current = values(channel.value("instrumentParameters", Json::array()));
+			for (const Json& program : processor->at("programs"))
+			{
+				const auto name = program.at("name").get<std::string>();
+				result.first.emplace_back(name, name);
+				if (result.second == "none" && values(program.at("values")) == current)
+					result.second = name;
+			}
+			return result;
 		}
 
 		// How a control looks in its button, its field, or the ruler tracks' drop-down list and display.
@@ -914,6 +946,16 @@ namespace gnubase::ui
 				m_devices = result.value.at("value");
 				showState();
 			});
+		// The instruments' programs, for an instrument track's Programs (reference manual p. 194).
+		m_binding.send("processor.list", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				for (const Json& processor : result.value.at("processors"))
+					m_processors[processor.at("id").get<std::string>()] = processor;
+				showState();
+			});
 		m_binding.send("settings.get", {{"key", "ui.trackControls"}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
@@ -1436,8 +1478,15 @@ namespace gnubase::ui
 				}
 				if (name == "program")
 				{
-					if (channel != nullptr)
+					if (channel != nullptr && row.type == "instrument")
+					{
+						const auto [programs, program] = instrumentPrograms(m_processors, *channel);
+						widgets::fill(*button, programs, program);
+					}
+					else if (channel != nullptr)
+					{
 						widgets::fill(*button, midipatches::options(m_devices, *channel), midipatches::value(*channel));
+					}
 					continue;
 				}
 				if (name == "arrangerChain")
@@ -2419,6 +2468,24 @@ namespace gnubase::ui
 		const Json* channel = channelOf(*row);
 		if (channel == nullptr)
 			return;
+		if (row->type == "instrument")
+		{
+			const std::string current = instrumentPrograms(m_processors, *channel).second;
+			if (value == "none" && current != "none")
+			{
+				// No Program loads nothing, so the list shows the program the instrument still has. SetSelection, as
+				// SetValue from inside the list's own change leaves its old option selected.
+				if (auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(&control))
+					for (int i = 0; i < list->GetNumOptions(); ++i)
+						if (list->GetOption(i)->GetAttribute<Rml::String>("value", "") == current)
+							list->SetSelection(i);
+			}
+			else if (value != current)
+			{
+				m_binding.send("instrument.loadProgram", {{"channel", row->channel}, {"program", value}});
+			}
+			return;
+		}
 		Json patch = midipatches::choose(*channel, value);
 		if (patch.is_null())
 			return;

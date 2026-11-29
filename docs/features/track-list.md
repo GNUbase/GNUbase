@@ -111,7 +111,8 @@ sends engine commands, so whatever another client changes shows at once.
                                           #track-versions-menu (track-versions.md)
         .track-controls > button.toggle[control]   .checked while on, disabled without anything to do
         .track-controls > select.midi-channel[control=midiChannel]   MIDI tracks: value any or 0-15
-        .track-controls > select.program[control=program]   MIDI tracks: value off or program:bank (midi-devices.md)
+        .track-controls > select.program[control=program]   MIDI tracks: value off or program:bank (midi-devices.md);
+                                          instrument tracks: value none or a program's name
         button.in-place-toolbar-toggle    MIDI and instrument rows, shown while .in-place: the in-place editor's
                                           toolbar triangle (in-place-editor.md)
     .drop-line                    where dragged tracks go, .shown while dragging
@@ -154,7 +155,9 @@ sends engine commands, so whatever another client changes shows at once.
   (every automation lane of the track reads, or with a click none does; disabled without lanes), `timeBase`
   (musical or linear, `.checked` when linear) and on MIDI tracks `midiChannel` (MIDI Channel, p. 349), a drop-down list
   of Any and 1 to 16 that sends `channel.set` `midiChannel` as the inspector's does ([mixer.md](mixer.md)), `program`
-  (Programs, p. 195), the inspector's program selector ([midi-devices.md](midi-devices.md)), and on MIDI
+  (Programs, p. 195), the inspector's program selector ([midi-devices.md](midi-devices.md)), on instrument tracks
+  `program` (Programs, p. 194) with No Program and the programs of the track's instrument by name, as
+  `processor.list` lists them, which `instrument.loadProgram` loads ([parameters.md](parameters.md)), and on MIDI
   and instrument tracks `editInPlace` (Edit In-Place, p. 194), which opens and closes the track's in-place editor
   with `editor.inPlace` and is `.checked` once it is open ([in-place-editor.md](in-place-editor.md)). A click
   sends `channel.set`, `automationLane.set` in one transaction, or `track.set`. A switch's click, and that of an
@@ -275,8 +278,8 @@ Width (`#track-name-width`, global), held at the setting's limits. OK saves ever
 The Show Lanes control and the lanes' headers ([comping.md](comping.md)), write automation (#122), dividing the track
 list, track visibility agents and the track type filter, track presets, track pictures, the lock control, edit channel
 settings, volume and pan in the track list, the settings dialog's groups, controls area preview, presets, Reset All and
-the MIDI tracks' Output Group and Channel Width (p. 191), instrument tracks' Programs, which picks the instrument's
-programs (p. 194, #2189), the track height presets menu, snap track heights, the preferences dialog's page for
+the MIDI tracks' Output Group and Channel Width (p. 191), the programs and presets of instrument plugins for Programs
+(#73, #72), the track height presets menu, snap track heights, the preferences dialog's page for
 `ui.removeTracksWarning` and `ui.upDownSelectsTracksOnly` (#162). Folders' group channels, data blocks and Move Selected
 Tracks to New Folder are in [folder-tracks.md](folder-tracks.md).
 
