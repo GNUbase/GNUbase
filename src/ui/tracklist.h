@@ -197,7 +197,8 @@ namespace gnubase::ui
 		void rulerChange(Rml::Element& control, const std::string& value);
 		// The MIDI channel a MIDI track's row chose (channel.set midiChannel).
 		void midiChannelChange(Rml::Element& control, const std::string& value);
-		// The patch a MIDI track's Programs chose (channel.set program and bank).
+		// The patch a MIDI track's Programs chose (channel.set program and bank), or the program an instrument track's
+		// chose (instrument.loadProgram).
 		void programChange(Rml::Element& control, const std::string& value);
 		void step(int direction);
 		void reveal(uint64_t track); // scrolls the display so that the track's lane shows
@@ -291,6 +292,7 @@ namespace gnubase::ui
 		std::string m_tempoType = "auto";                      // editing.tempoType
 		engine::Json m_devices = engine::Json::object();       // midi.devices, for Programs
 		bool m_devicesKnown = false;                           // settings.changed came before settings.get's answer
+		engine::Json m_processors = engine::Json::object();    // processor.list by id, for instruments' Programs
 		// The rows' Current Tempo and Type of New Tempo Points, kept by showState so that a frame doesn't search for
 		// them (#1406); one whose row went is null.
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_tempoFields;
