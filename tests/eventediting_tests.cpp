@@ -2981,6 +2981,80 @@ TEST_CASE("Event/Range to Selected Track moves the selected events, or with Rang
 	CHECK(range.tracks == std::vector<uint64_t>{audio2, midi2});
 }
 
+TEST_CASE("Range to Selected Track sends the top track's destination, and a refused one puts the range back", "[unit]")
+{
+	// Reference manual pp. 259-260 (#2178).
+	std::vector<uint64_t> selected;
+	Fixture f;
+	f.display.useTrackSelection([&selected] { return selected; });
+	const Json tracks = f.call("project.get").at("tracks");
+	const auto audio = tracks[0].at("id").get<uint64_t>();
+	const auto midi = tracks[1].at("id").get<uint64_t>();
+	const auto audio2 =
+		f.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+	const auto midi2 = f.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	REQUIRE(f.waitUntil([&f] { return f.display.laneTracks().size() == 4; }));
+	f.call("settings.set", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}, {"value", true}});
+	f.display.setTool(ui::Tool::RangeSelection);
+	const size_t before = f.call("history.get").at("steps").size();
+
+	// A range on the audio track with the MIDI track selected: refused, nothing changes and the range goes back.
+	selected = {midi};
+	f.display.setRange(ui::RangeSelection{72000, 108000, {audio}});
+	f.step();
+	f.run("edit.toSelectedTrack");
+	CHECK(f.display.range().value_or(ui::RangeSelection{}).tracks == std::vector<uint64_t>{midi});
+	REQUIRE(f.waitUntil(
+		[&] { return f.display.range().value_or(ui::RangeSelection{}).tracks == std::vector<uint64_t>{audio}; }));
+	CHECK(f.audioEvents().size() == 1);
+	CHECK(f.audioEvents()[0].at("track") == audio);
+	CHECK(f.call("history.get").at("steps").size() == before);
+
+	// The range's tracks out of the project's order: its top track, the audio track, lands on the selected one.
+	selected = {audio2};
+	f.display.setRange(ui::RangeSelection{72000, 108000, {midi, audio}});
+	f.step();
+	f.run("edit.toSelectedTrack");
+	const auto on = [](const Json& items, uint64_t track)
+	{
+		return std::count_if(
+			items.begin(), items.end(), [track](const Json& item) { return item.at("track") == track; });
+	};
+	REQUIRE(f.waitUntil([&] { return on(f.audioEvents(), audio2) == 1 && on(f.parts(), midi2) == 1; }));
+}
+
+TEST_CASE("moving a range's contents where they are changes nothing", "[unit]")
+{
+	// Range to Selected Track onto the range's own top track, Mod and Move Left at the project start and Range Start
+	// to Cursor with the cursor at its start send no range.move: no cut at the range's edges, no undo step (#2178).
+	std::vector<uint64_t> selected;
+	Fixture f;
+	f.display.useTrackSelection([&selected] { return selected; });
+	const Json tracks = f.call("project.get").at("tracks");
+	const auto audio = tracks[0].at("id").get<uint64_t>();
+	const auto midi = tracks[1].at("id").get<uint64_t>();
+	f.call("settings.set", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}, {"value", true}});
+	f.display.setTool(ui::Tool::RangeSelection);
+	const size_t before = f.call("history.get").at("steps").size();
+
+	selected = {audio};
+	f.display.setRange(ui::RangeSelection{72000, 108000, {audio, midi}});
+	f.step();
+	f.run("edit.toSelectedTrack");
+	f.call("transport.locate", {{"position", 72000}});
+	REQUIRE(f.waitUntil([&] { return f.display.cursor() == 1.5; }));
+	f.run("edit.moveStartToCursor");
+	f.display.setRange(ui::RangeSelection{0, 108000, {audio, midi}});
+	f.step();
+	f.run("edit.nudgeContentsLeft");
+	CHECK(f.display.range().value_or(ui::RangeSelection{}).start == 0);
+
+	// A move that does change something comes after them: only its undo step is there.
+	f.run("edit.nudgeContentsRight");
+	REQUIRE(f.waitUntil([&] { return f.call("history.get").at("steps").size() > before; }));
+	CHECK(f.call("history.get").at("steps").size() == before + 1);
+}
+
 TEST_CASE("nudging a range's contents moves what lies in it with Range Tool Splits Partly Selected Events, else the "
 		  "selected events",
 	"[unit]")

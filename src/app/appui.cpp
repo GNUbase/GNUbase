@@ -243,8 +243,8 @@ namespace gnubase::app
 			{"edit.moveStartToCursor", "Moves the selected events so that they start at the project cursor.", "Mod+L"},
 			{"edit.moveEndToCursor", "Moves the selected events so that they end at the project cursor.", nullptr},
 			{"edit.toSelectedTrack",
-				"Moves the selected events, or what lies in the selection range, onto the tracks from the selected "
-				"one.",
+				"Moves the selected events, or what lies in the selection range, onto the selected track and the "
+				"tracks after it.",
 				nullptr},
 			{"edit.nudgeContentsLeft", "Moves what lies in the selection range, or else the selected events, left.",
 				nullptr},

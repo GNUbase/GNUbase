@@ -618,11 +618,33 @@ namespace gnubase::ui
 			if (!m_range || tracks.empty())
 				return;
 			const RangeSelection from = *m_range;
+			if (start == from.start && tracks == from.tracks)
+				return;
 			Json parameters = {{"start", from.start}, {"end", from.end}, {"tracks", from.tracks}, {"position", start}};
 			if (tracks != from.tracks)
-				parameters["track"] = tracks.front();
-			edit("range.move", std::move(parameters));
+			{
+				// Where the range's top track goes: range.move names the tracks from the top.
+				const std::vector<uint64_t> order = shownTracks();
+				size_t top = 0;
+				for (size_t i = 1; i < from.tracks.size(); ++i)
+					if (std::find(order.begin(), order.end(), from.tracks[i]) <
+						std::find(order.begin(), order.end(), from.tracks[top]))
+						top = i;
+				parameters["track"] = tracks[top];
+			}
 			setRange(RangeSelection{start, start + (from.end - from.start), std::move(tracks)});
+			// Refused, e.g. audio onto a MIDI track, the range goes back to its contents, unless it moved since.
+			const RangeSelection shown = m_range.value_or(from);
+			m_binding.send("range.move", std::move(parameters),
+				[this, from, shown, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (alive.expired() || result.ok())
+						return;
+					showRefusal(result.error);
+					if (m_range && m_range->start == shown.start && m_range->end == shown.end &&
+						m_range->tracks == shown.tracks)
+						setRange(from);
+				});
 		};
 		// Range Start and Range End to Cursor (p. 259): what lies in the range moves there, and the range with it.
 		const auto rangeToCursor = [this, moveRangeTo](bool end)
@@ -662,7 +684,11 @@ namespace gnubase::ui
 					return std::nullopt;
 				size_t top = order.size();
 				for (const uint64_t track : from)
+				{
+					if (index(track) == order.size()) // a track the lanes don't show
+						return std::nullopt;
 					top = std::min(top, index(track));
+				}
 				std::vector<uint64_t> to;
 				for (const uint64_t track : from)
 				{
