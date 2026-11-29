@@ -42,7 +42,6 @@ DAWproject has no place for. Each command is one undo step and emits `clip.chang
 | `clip.setHitpoint` | Moves (and so locks and measures) one, locks, disables or resets it | p. 640 |
 | `clip.removeHitpoints` | Remove All | p. 638 |
 | `event.fromHitpoints` | The Create section, with `create`: | pp. 638-647 |
-| `track.locateNextHitpoint`, `track.locatePreviousHitpoint` | Locate to the next or previous hitpoint of a track's audio events | p. 641 |
 
 `event.fromHitpoints` uses the hitpoints that count inside the section the event plays, and runs the commands that
 make such things as part of it (`ProjectModel::runEdit`), so that it is one undo step with their events:
@@ -159,8 +158,8 @@ positions where they play. Without one there the cursor stays. These locate comm
 Automatic detection when audio is imported or recorded (the Editing - Audio preference, which can start the same job)
 and the hitpoints of the selected event in the project window; the Beats filter and warp markers, which need the clip's
 musical definition and warping (#144); the MIDI notes' destinations First Selected Track in the UI (the engine takes
-`track`), which replaces the parts of earlier conversions, and Project Clipboard. The detection is checked on synthesized loops only; recorded drum loops with hand-annotated
-onsets (room sound, bleed, flams) are yet to come.
+`track`), which replaces the parts of earlier conversions, and Project Clipboard. The detection is checked on
+synthesized loops only; recorded drum loops with hand-annotated onsets (room sound, bleed, flams) are yet to come.
 
 ## Checks
 

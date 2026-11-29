@@ -57,10 +57,11 @@ if the document changes meanwhile.
   uses its source speaker order for one to eight channels ([Vorbis I, section
   4.3.9](https://www.xiph.org/vorbis/doc/Vorbis_I_spec.html)), preserving that order in decoded audio. AIFF reads the
   CHAN chunk (Apple's channel layout): its bitmap of the same speaker bits, its channel descriptions' labels, or a
-  layout tag of the common layouts from mono to 7.1; one whose channels aren't the file's is ignored. Front speakers
-  weigh 1, back and side surrounds 1.41 and LFE 0. LFE still contributes to true peak and its channel statistics. Files
-  without a usable layout use the default [channel format](channel-formats.md) for their count, or unit weights for the
-  first eight channels when the count is unknown.
+  layout tag of the common layouts from mono to 7.1. A bitmap with fewer bits than channels leaves the trailing channels
+  unassigned, with unit weight; a bitmap with more, or descriptions or a tag for another channel count, is ignored.
+  Front speakers weigh 1, back and side surrounds 1.41 and LFE 0. LFE still contributes to true peak and its channel
+  statistics. Files without a usable layout use the default [channel format](channel-formats.md) for their count, or
+  unit weights for the first eight channels when the count is unknown.
 - **Pitch** (`analysis::PitchEstimator`, also used by Statistics): scans each channel in fixed memory, averaging samples
   down to about 12 kHz and keeping the loudest 2048-sample window by its energy without DC. Cumulative mean normalized
   squared differences identify the first periodic minimum; interpolation estimates its frequency, from 40 to 2000 Hz.

@@ -329,29 +329,43 @@ TEST_CASE("Tab plays the next slice while Edit Hitpoints is on", "[ui]")
 	{ return Json{{"clip", f.clip}, {"position", from}, {"end", to}}; };
 	const Json hitpoints = f.hitpoints();
 
+	// Before any slice played, Tab plays the first one, from the event's start to the first hitpoint.
+	const Json first = slice(0, hitpoints.at(0).at("position"));
+	f.app.ui().key(f.window, "Tab");
+	REQUIRE(f.app.waitUntil([&] { return played().size() == 1; }));
+	CHECK(played().back() == first);
+
 	// A click plays the slice between the first two hitpoints (p. 639); Tab then plays each next one (p. 640), the
 	// last one to the event's end, and nothing after it.
 	f.click(f.at(10000));
-	REQUIRE(f.app.waitUntil([&] { return played().size() == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return played().size() == 2; }));
 	CHECK(played().back() == slice(hitpoints.at(0).at("position"), hitpoints.at(1).at("position")));
 	for (size_t next = 1; next < g_bursts.size(); ++next)
 	{
 		f.app.ui().key(f.window, "Tab");
-		REQUIRE(f.app.waitUntil([&] { return played().size() == next + 1; }));
+		REQUIRE(f.app.waitUntil([&] { return played().size() == next + 2; }));
 		CHECK(played().back() ==
 			slice(hitpoints.at(next).at("position"),
 				next + 1 < g_bursts.size() ? hitpoints.at(next + 1).at("position") : Json(g_second)));
 	}
+	const size_t all = g_bursts.size() + 1;
 	f.app.ui().key(f.window, "Tab");
 	f.app.call("project.get"); // after whatever the key sent
-	CHECK(played().size() == g_bursts.size());
+	CHECK(played().size() == all);
 
 	// With Edit Hitpoints off, Tab moves the focus as everywhere and plays nothing.
 	f.click(of("#se-edit-hitpoints"));
 	REQUIRE(!f.has("#se-edit-hitpoints", "checked"));
 	f.app.ui().key(f.window, "Tab");
 	f.app.call("project.get");
-	CHECK(played().size() == g_bursts.size());
+	CHECK(played().size() == all);
+
+	// Turned on again, Tab starts at the first slice.
+	f.click(of("#se-edit-hitpoints"));
+	REQUIRE(f.has("#se-edit-hitpoints", "checked"));
+	f.app.ui().key(f.window, "Tab");
+	REQUIRE(f.app.waitUntil([&] { return played().size() == all + 1; }));
+	CHECK(played().back() == first);
 }
 
 TEST_CASE("Alt+N and Alt+B locate to the hitpoints of the selected track's audio events", "[ui]")

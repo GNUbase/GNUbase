@@ -74,7 +74,8 @@ namespace gnubase::engine
 		// WAVEFORMATEXTENSIBLE's speaker bits for the tag UseChannelBitmap, and with UseChannelDescriptions one 20-byte
 		// description per channel, its label first. Labels 1 to 18 are the speakers of those bits in their order,
 		// 33 and 34 the rear surrounds; other labels leave a channel unassigned. Of the other tags, the common ones
-		// up to 7.1. Absent when the chunk's channels aren't the file's.
+		// up to 7.1. A bitmap with fewer bits than channels leaves the trailing channels unassigned; absent when a
+		// bitmap has more, or the descriptions or the tag another channel count.
 		std::optional<std::array<uint32_t, 8>> aiffSpeakers(const uint8_t* data, size_t size, int channels)
 		{
 			const auto word = [data](size_t at)
