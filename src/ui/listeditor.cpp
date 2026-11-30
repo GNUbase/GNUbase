@@ -1208,7 +1208,9 @@ namespace gnubase::ui
 			Row& row = m_rows[i];
 			std::optional<size_t> index;
 			if (colors == "channel" && hasChannel(row.type))
+			{
 				index = static_cast<size_t>(row.channel);
+			}
 			else if (colors == "velocity" && row.isNote())
 			{
 				index = static_cast<size_t>(std::lround(row.value * g_maxVelocity)) / 16;
