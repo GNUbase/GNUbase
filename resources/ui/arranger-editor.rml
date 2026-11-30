@@ -76,6 +76,30 @@
 			margin-right: 6dp;
 		}
 
+		/* The flatten options' sections (p. 408): Source and Destination with their radio buttons, the checked
+		   chains' list with Source Checked Chains, the naming options with Destination New Project, and Options. */
+		.flatten-section
+		{
+			font-weight: bold;
+			margin: 8dp 0 2dp 0;
+		}
+
+		#flatten-chains, #flatten-naming
+		{
+			display: none;
+			margin-left: 12dp;
+		}
+
+		#flatten-options.source-checked #flatten-chains
+		{
+			display: block;
+		}
+
+		#flatten-options.destination-new #flatten-naming
+		{
+			display: block;
+		}
+
 		.arranger-list
 		{
 			flex: 1;
@@ -498,11 +522,19 @@
 			if not editor.filling and value ~= editor.arranger.jumpMode then gnubase.arranger.setMode{jumpMode = value} end
 		end
 
-		-- The flatten options (p. 408), kept while GNUbase runs: Go Back and closing the editor keep them (p. 410).
-		-- Rename Arranger Events needs Keep Arranger Track.
+		-- The flatten options (pp. 408-409), kept while GNUbase runs: Go Back and closing the editor keep them
+		-- (p. 410). Rename Arranger Events needs Keep Arranger Track, and Current Project as the destination needs
+		-- Current Chain as the source.
 		editor.flattenOptions = editor.flattenOptions or {}
+		editor.flattenOptions.source = editor.flattenOptions.source or "current"
+		editor.flattenOptions.destination = editor.flattenOptions.destination or "current"
+		editor.flattenOptions.chains = editor.flattenOptions.chains or {}
 		local flattenBoxes = {keepTrack = "flatten-keep-track", renameEvents = "flatten-rename",
-			realCopies = "flatten-real-copies", dontSplit = "flatten-dont-split"}
+			realCopies = "flatten-real-copies", dontSplit = "flatten-dont-split",
+			appendChainName = "flatten-append-name", useChainName = "flatten-use-name",
+			addNumber = "flatten-add-number", openNewProjects = "flatten-open-projects"}
+		local sourceIds = {current = "flatten-source-current", checked = "flatten-source-checked", all = "flatten-source-all"}
+		local destinationIds = {current = "flatten-destination-current", newProject = "flatten-destination-new"}
 
 		local function enableRename()
 			local rename = editor.document:GetElementById("flatten-rename")
@@ -515,25 +547,95 @@
 			enableRename()
 		end
 
-		local function showFlattenOptions()
+		local showFlattenOptions -- defined below; the setters call it
+
+		function editor.setFlattenChain(id, element)
+			editor.flattenOptions.chains[id] = element:HasAttribute("checked") or nil
+		end
+
+		function editor.setFlattenSource(value)
+			if editor.showingOptions then return end -- the radios' own changes as the options show
+			local options = editor.flattenOptions
+			options.source = value
+			-- Current Project is only available with Current Chain as the source (p. 408).
+			if value ~= "current" and options.destination == "current" then options.destination = "newProject" end
+			showFlattenOptions()
+		end
+
+		function editor.setFlattenDestination(value)
+			if editor.showingOptions then return end
+			editor.flattenOptions.destination = value
+			showFlattenOptions()
+		end
+
+		function showFlattenOptions()
+			editor.showingOptions = true
+			local document = editor.document
+			local options = editor.flattenOptions
 			for option, id in pairs(flattenBoxes) do
-				local box = editor.document:GetElementById(id)
-				if editor.flattenOptions[option] then box:SetAttribute("checked", "") else box:RemoveAttribute("checked") end
+				local box = document:GetElementById(id)
+				if options[option] then box:SetAttribute("checked", "") else box:RemoveAttribute("checked") end
 			end
 			enableRename()
+			for value, id in pairs(sourceIds) do
+				local radio = document:GetElementById(id)
+				if options.source == value then radio:SetAttribute("checked", "") else radio:RemoveAttribute("checked") end
+			end
+			for value, id in pairs(destinationIds) do
+				local radio = document:GetElementById(id)
+				if options.destination == value then radio:SetAttribute("checked", "") else radio:RemoveAttribute("checked") end
+			end
+			local current = document:GetElementById("flatten-destination-current")
+			if options.source == "current" then current:RemoveAttribute("disabled") else current:SetAttribute("disabled", "") end
+			local panel = document:GetElementById("flatten-options")
+			panel:SetClass("source-checked", options.source == "checked")
+			panel:SetClass("destination-new", options.destination == "newProject")
+			-- The checked chains' list (p. 408): a row per chain, built again when the chains change, so that what is
+			-- checked stays while it is clicked.
+			local arranger = editor.arranger or gnubase.arranger.get()
+			local shown = ""
+			for _, chain in ipairs(arranger.chains) do shown = shown .. chain.id .. ":" .. chain.name .. " " end
+			if shown ~= editor.chainsShown then
+				editor.chainsShown = shown
+				local rows = {}
+				for _, chain in ipairs(arranger.chains) do
+					local checked = options.chains[chain.id] and ' checked=""' or ""
+					rows[#rows + 1] = '<div class="flatten-row"><input type="checkbox" id="flatten-chain-' .. chain.id ..
+						'"' .. checked .. ' onchange="ArrangerEditor.setFlattenChain(' .. chain.id ..
+						', element)"/><label for="flatten-chain-' .. chain.id .. '">' .. escape(chain.name) ..
+						'</label></div>'
+				end
+				document:GetElementById("flatten-chains").inner_rml = table.concat(rows)
+			end
+			editor.showingOptions = false
 		end
 
 		function editor.showOptions(open)
 			editor.document:SetClass("flattening", open) -- the document is the body
 		end
 
-		-- Flatten Chain (p. 407), with the options set.
+		-- Flatten Chain (p. 407), with the options set: the source and destination (pp. 408-409) and the options.
 		function editor.flatten()
 			local options = editor.flattenOptions
 			editor.showOptions(false)
-			gnubase.arranger.flatten{keepTrack = options.keepTrack == true,
+			local parameters = {keepTrack = options.keepTrack == true,
 				renameEvents = options.keepTrack == true and options.renameEvents == true,
-				realCopies = options.realCopies == true, dontSplit = options.dontSplit == true}
+				realCopies = options.realCopies == true, dontSplit = options.dontSplit == true,
+				source = options.source, destination = options.destination}
+			if options.source == "checked" then
+				-- only the chains that are there: one checked may have been removed since
+				parameters.chains = {}
+				for _, chain in ipairs((editor.arranger or gnubase.arranger.get()).chains) do
+					if options.chains[chain.id] then parameters.chains[#parameters.chains + 1] = chain.id end
+				end
+			end
+			if options.destination == "newProject" then
+				parameters.appendChainName = options.appendChainName == true
+				parameters.useChainName = options.useChainName == true
+				parameters.addNumber = options.addNumber == true
+				parameters.openNewProjects = options.openNewProjects == true
+			end
+			gnubase.arranger.flatten(parameters)
 		end
 
 		function editor.load(document)
@@ -572,6 +674,21 @@
 		<div id="arranger-events" class="arranger-list" onmousedown="ArrangerEditor.pressEvent(event)"/>
 	</div>
 	<div id="flatten-options">
+		<div class="flatten-section">Source</div>
+		<div class="flatten-row"><input type="radio" name="flatten-source" id="flatten-source-current" value="current" onchange="ArrangerEditor.setFlattenSource('current')"/><label for="flatten-source-current">Current Chain</label></div>
+		<div class="flatten-row"><input type="radio" name="flatten-source" id="flatten-source-checked" value="checked" onchange="ArrangerEditor.setFlattenSource('checked')"/><label for="flatten-source-checked">Checked Chains</label></div>
+		<div class="flatten-row"><input type="radio" name="flatten-source" id="flatten-source-all" value="all" onchange="ArrangerEditor.setFlattenSource('all')"/><label for="flatten-source-all">All Chains</label></div>
+		<div id="flatten-chains"></div>
+		<div class="flatten-section">Destination</div>
+		<div class="flatten-row"><input type="radio" name="flatten-destination" id="flatten-destination-current" value="current" onchange="ArrangerEditor.setFlattenDestination('current')"/><label for="flatten-destination-current">Current Project</label></div>
+		<div class="flatten-row"><input type="radio" name="flatten-destination" id="flatten-destination-new" value="newProject" onchange="ArrangerEditor.setFlattenDestination('newProject')"/><label for="flatten-destination-new">New Project</label></div>
+		<div id="flatten-naming">
+			<div class="flatten-row"><input type="checkbox" id="flatten-append-name" onchange="ArrangerEditor.setFlattenOption('appendChainName', element)"/><label for="flatten-append-name">Append Chain Name</label></div>
+			<div class="flatten-row"><input type="checkbox" id="flatten-use-name" onchange="ArrangerEditor.setFlattenOption('useChainName', element)"/><label for="flatten-use-name">Use Chain Name</label></div>
+			<div class="flatten-row"><input type="checkbox" id="flatten-add-number" onchange="ArrangerEditor.setFlattenOption('addNumber', element)"/><label for="flatten-add-number">Add Number</label></div>
+			<div class="flatten-row"><input type="checkbox" id="flatten-open-projects" onchange="ArrangerEditor.setFlattenOption('openNewProjects', element)"/><label for="flatten-open-projects">Open New Projects</label></div>
+		</div>
+		<div class="flatten-section">Options</div>
 		<div class="flatten-row"><input type="checkbox" id="flatten-keep-track" onchange="ArrangerEditor.setFlattenOption('keepTrack', element)"/><label for="flatten-keep-track">Keep Arranger Track</label></div>
 		<div class="flatten-row"><input type="checkbox" id="flatten-rename" onchange="ArrangerEditor.setFlattenOption('renameEvents', element)"/><label for="flatten-rename">Rename Arranger Events</label></div>
 		<div class="flatten-row"><input type="checkbox" id="flatten-real-copies" onchange="ArrangerEditor.setFlattenOption('realCopies', element)"/><label for="flatten-real-copies">Make Real Event Copies</label></div>

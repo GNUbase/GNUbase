@@ -339,6 +339,73 @@ test.case("the editor moves and copies steps dragged and takes events dropped", 
 	test.equal(order(), "BCAAC")
 end)
 
+test.case("the flatten options' source and destination flatten to new projects", function()
+	test.cleanup(function()
+		if #ui.windows().windows > 1 then ui.command{command = "window.arranger"} end
+		-- the options stay while GNUbase runs: back to the defaults for the next case
+		ArrangerEditor.flattenOptions = {source = "current", destination = "current", chains = {}}
+	end)
+	-- Two chains: Chain 1 plays B then A, Short plays A once.
+	gnubase.track.add{type = "arranger", timeBase = "linear"}
+	local a = gnubase.arranger.add{position = 0, ["end"] = 48000}.event
+	local b = gnubase.arranger.add{position = 48000, ["end"] = 96000}.event
+	gnubase.arranger.setChain{steps = {{event = b.id}, {event = a.id}}}
+	gnubase.arranger.addChain{name = "Short"}
+	gnubase.arranger.setChain{steps = {{event = a.id}}}
+	gnubase.arranger.setMode{chain = gnubase.arranger.get().chains[1].id}
+	ui.command{command = "window.arranger"}
+	local window = openedWindow()
+	test.ok(window)
+	ui.wait{window = window, selector = "#step-1"}
+
+	local function attribute(selector, name)
+		local element = ui.dom{window = window, selector = selector, depth = 0}.elements[1]
+		return element ~= nil and element.attributes ~= nil and element.attributes[name] ~= nil
+	end
+
+	-- Flatten (with Options & Preferences) (p. 408): Source Current Chain and Destination Current Project as they
+	-- come, the naming options hidden until New Project is the destination.
+	ui.click{window = window, selector = "#flatten-with-options"}
+	ui.wait{window = window, selector = "#flatten-source-current"}
+	test.ok(attribute("#flatten-source-current", "checked"))
+	test.ok(attribute("#flatten-destination-current", "checked"))
+	test.ok(not attribute("#flatten-destination-current", "disabled"))
+	ui.wait{window = window, selector = "#flatten-naming", visible = false}
+
+	-- All Chains: Current Project is only available with Current Chain (p. 408), so New Project is chosen and the
+	-- naming options show.
+	ui.click{window = window, selector = "#flatten-source-all"}
+	test.ok(attribute("#flatten-source-all", "checked"))
+	test.ok(attribute("#flatten-destination-current", "disabled"))
+	test.ok(attribute("#flatten-destination-new", "checked"))
+	ui.wait{window = window, selector = "#flatten-naming", visible = true}
+
+	-- Checked Chains opens the list of the chains, one box per chain (p. 408); check the second one.
+	ui.click{window = window, selector = "#flatten-source-checked"}
+	ui.wait{window = window, selector = "#flatten-chains", visible = true}
+	local chains = gnubase.arranger.get().chains
+	test.equal(#chains, 2)
+	test.equal(#ui.dom{window = window, selector = "#flatten-chains .flatten-row", depth = 0}.elements, 2)
+	ui.click{window = window, selector = "#flatten-chain-" .. chains[2].id}
+	test.ok(attribute("#flatten-chain-" .. chains[2].id, "checked"))
+	test.ok(not attribute("#flatten-chain-" .. chains[1].id, "checked"))
+
+	-- Use Chain Name and Open New Projects, then Flatten: the checked chain's new project opens, named after the
+	-- chain, with the chain flattened in it and no arranger track (Keep Arranger Track is off).
+	ui.click{window = window, selector = "#flatten-use-name"}
+	ui.click{window = window, selector = "#flatten-open-projects"}
+	ui.click{window = window, selector = "#flatten-now"}
+	local file
+	for _ = 1, 50 do
+		file = gnubase.project.location().file
+		if file ~= nil and file:match("Short%.dawproject$") then break end
+		pcall(ui.wait, {selector = "#no-such-element", seconds = 0.05})
+	end
+	test.matches(file or "", "Short%.dawproject$")
+	test.equal(gnubase.project.get().name, "Short")
+	test.equal(gnubase.arranger.get().track, 0)
+end)
+
 test.case("the editor flattens with the flatten options it keeps", function()
 	test.cleanup(function()
 		if #ui.windows().windows > 1 then ui.command{command = "window.arranger"} end
