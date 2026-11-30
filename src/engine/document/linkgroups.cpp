@@ -114,7 +114,9 @@ namespace gnubase::engine
 					group.automation = group.selection = false;
 			}
 			else if (group.vca != vcaBefore)
+			{
 				group.volume = true; // taking the VCA fader away turns the volume link back on (p. 518)
+			}
 			group.volume = parameters.value("volume", group.volume);
 			require(!group.volume || group.vca == 0, "a link group with a VCA fader doesn't link the volume");
 			require(std::find(group.channels.begin(), group.channels.end(), group.vca) == group.channels.end(),
