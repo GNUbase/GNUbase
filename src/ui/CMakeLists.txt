@@ -78,6 +78,8 @@ add_library(gnubase-ui STATIC
 	markers.cpp
 	markers.h
 	markerswindow.cpp
+	metercolors.cpp
+	metercolors.h
 	meterpanel.cpp
 	meterpanel.h
 	midieditor.cpp
