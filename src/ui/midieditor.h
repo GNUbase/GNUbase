@@ -36,8 +36,8 @@ namespace gnubase::ui
 		Visibility,      // the Visibility tab (reference manual pp. 1148-1153)
 		GlobalTracks,    // the editor window's inspector: Global Tracks (pp. 1144-1146) and Chord Editing
 		EditorInspector, // the project window's left zone's Editor tab: the lower zone editor's inspector sections,
-						 // the Chord Editing for now (pp. 77, 1200); empty while the lower zone shows no key or
-						 // drum editor
+						 // the Chord Editing for now (pp. 77, 1200); empty while the lower zone shows no key editor
+						 // (the drum editor's inspector has no Chord Editing, p. 1232)
 	};
 
 	// The project reads of the MIDI editors (#625): up to six of them (the lower zone's editor, both Visibility tabs,

@@ -73,7 +73,8 @@ sends `editor.*` commands.
 .editor-chord-editing               the inspector's Chord Editing section (key-editor.md): in the editor window's
                                     inspector, under Global Tracks, and in the project window's left zone's Editor
                                     tab (the panel lowerEditorInspector) for the lower zone's editor, where it is
-                                    .empty while the lower zone shows no key or drum editor (pp. 77, 1200)
+                                    .empty while the lower zone shows no key editor (pp. 77, 1200; the drum
+                                    editor's inspector has no Chord Editing, p. 1232)
 ```
 
 - **Activate Part for Editing** lists the parts under their tracks' names (disabled items `.editor-menu-track`), the
@@ -95,8 +96,8 @@ sends `editor.*` commands.
   project window's Editor panel in the lower zone, and the project window's Visibility tab has the lower zone editor's
   on its Editor page ([track-visibility.md](track-visibility.md)). The lower zone editor's inspector sections show in
   the project window's left zone's Editor tab (the panel `lowerEditorInspector`, pp. 77, 1200): the key editor's Chord
-  Editing for now, empty while the lower zone shows no key or drum editor, and no Global Tracks, which the lower zone
-  editor doesn't have (p. 1144).
+  Editing for now, empty while the lower zone shows no key editor, and no Global Tracks, which the lower zone editor
+  doesn't have (p. 1144). The drum editor's inspector has no Chord Editing (p. 1232), so the tab is empty for it too.
   Closing the editor window, or hiding the lower zone while the Editor panel is docked there, closes the view, so Keep
   Editor Contents goes off (p. 1153); another tab of the lower zone in front of it doesn't. A new project closes both.
   Until the engine answers that `editor.close`, an `editor.changed` with the view open that was already on its way,

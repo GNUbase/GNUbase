@@ -1828,7 +1828,10 @@ TEST_CASE("the lower zone editor's Chord Editing section is in the project windo
 	REQUIRE(f.app.waitUntil([&] { return f.note(ids[1]).at("pitch") == 63; }));
 	f.settle();
 	CHECK(f.elements(".editor-chord-type").at(0).value("text", "") == "Cm");
-	// The section is empty while the lower zone shows no key or drum editor (p. 77).
+	// The section is empty while the lower zone shows no key editor (p. 77): the drum editor's inspector has no
+	// Chord Editing (p. 1232), nor does the list editor's.
+	f.app.call("editor.set", {{"editor", "lower"}, {"content", "drum"}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".editor-chord-editing", "empty"); }));
 	f.app.call("editor.set", {{"editor", "lower"}, {"content", "list"}});
 	REQUIRE(f.app.waitUntil([&] { return f.has(".editor-chord-editing", "empty"); }));
 	f.app.call("editor.set", {{"editor", "lower"}, {"content", "key"}});

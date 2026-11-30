@@ -119,7 +119,8 @@ the edits of several parts go in one `history.transaction`.
 .editor-chord-editing                 the inspector's Chord Editing section: .editor-chord-type (the chord's name),
                                       button.editor-chord[chord] and button.editor-voicing[voicing]; in the
                                       project window's left zone's Editor tab for the lower zone's editor, .empty
-                                      while the lower zone shows no key or drum editor (pp. 77, 1200)
+                                      while the lower zone shows no key editor (pp. 77, 1200; the drum editor's
+                                      inspector has no Chord Editing, p. 1232)
 ```
 
 The note display fits the shown parts' range into its width; each pitch is a row of the height `keyeditor.rcss` gives
@@ -205,8 +206,8 @@ selected events.
   that. The channel and the attributes are set for all.
 - **Chord Editing** (pp. 1215-1218) is in the editor window's inspector, under Global Tracks, and, for the editor in
   the lower zone, in the project window's left zone's Editor tab (pp. 77, 1200), where it is empty while the lower
-  zone shows no key or drum editor: the chord the selected notes make ("No Chord" for none), and buttons that send
-  `note.voicing` for each part's selected notes.
+  zone shows no key editor (the drum editor's inspector has no Chord Editing, p. 1232): the chord the selected notes
+  make ("No Chord" for none), and buttons that send `note.voicing` for each part's selected notes.
 - **Toolbox** (p. 65). A right click in the note display opens `#key-editor-toolbox`, the toolbar's tools at the
   mouse, by the user setting `ui.toolboxOnRightClick` as in the event display ([tools.md](tools.md)): with it on, a
   right click without a modifier key; off, a right click with one. A click on a tool chooses it. The other right click
@@ -279,9 +280,9 @@ key editor's context menu.
   and Down transposing once per key repeat (`tests/midifunctions_ui_tests.cpp`), and Transpose Up bound to another
   key, and typing a pitch and a start before the part's on the info line; step input with
   its cursor, a click moving it, Right and Left moving it, and MIDI input selecting the next note; the Chord Editing
-  section naming and changing a chord in the editor window's inspector, and in the project window's left zone's
-  Editor tab for the lower zone's editor, empty while the lower zone shows no key or drum editor or none is open; the
-  toolbox with the setting on and off, with and without a modifier key, choosing tools; drags on the
+  section naming and changing a chord in the editor window's inspector, and in the project window's left zone's Editor
+  tab for the lower zone's editor, empty while the lower zone shows no key editor (the drum editor's too, p. 1232) or
+  none is open; the toolbox with the setting on and off, with and without a modifier key, choosing tools; drags on the
   keyboard's left part zooming the rows in and out between the limits, from the height a style sheet gives them, also
   after a style change at a zoom and back at 1, the keyboard as high as the rows of any height, nothing zoomed or
   scrolled without a row height to scale and no height left on the rows for a later style, the zoom snapping to 1 near

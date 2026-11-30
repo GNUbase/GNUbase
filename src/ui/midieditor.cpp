@@ -181,7 +181,7 @@ namespace gnubase::ui
 					  R"(Tracks</div><div class="editor-global-track-list"/></div>)" +
 						chordEditing
 					: chordEditing);
-			// Until the lower zone shows a key or drum editor with parts, the Editor tab is empty (p. 77).
+			// Until the lower zone shows the key editor with parts, the Editor tab is empty (p. 77).
 			if (m_part == EditorPart::EditorInspector)
 				if (Rml::Element* section = root.QuerySelector(".editor-chord-editing"))
 					section->SetClass("empty", true);
@@ -393,11 +393,10 @@ namespace gnubase::ui
 			if (m_part == EditorPart::GlobalTracks)
 				setInner(root->QuerySelector(".editor-global-track-list"), globalTracksRml());
 			// The project window's Editor tab shows the lower zone editor's inspector sections only while the lower
-			// zone shows a key or drum editor with parts (pp. 77, 1200), else it is empty; the editor window's
-			// inspector shows them always.
+			// zone shows the key editor with parts (pp. 77, 1200), else it is empty: the drum editor's inspector has
+			// no Chord Editing (p. 1232). The editor window's inspector shows them always.
 			const std::string content = m_view.value("content", std::string("key"));
-			const bool shows = m_part == EditorPart::GlobalTracks ||
-				((content == "key" || content == "drum") && !m_view.at("parts").empty());
+			const bool shows = m_part == EditorPart::GlobalTracks || (content == "key" && !m_view.at("parts").empty());
 			if (Rml::Element* section = root->QuerySelector(".editor-chord-editing"))
 				section->SetClass("empty", !shows);
 			setInner(root->QuerySelector(".editor-chord-type"), shows ? encode(chordName()) : "");
