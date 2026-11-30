@@ -127,7 +127,7 @@ Visibility tab's checks with the check box skins.
 ## Not yet
 
 The list editor's setup panes of the toolbar and the info line (p. 1575), which the key, drum and in-place editors have
-([docking.md](docking.md)); the event colors Grid Match, Voice and Scale/Chords, and the list editor's, the Part Editing
+([docking.md](docking.md)); the event colors Voice and Scale/Chords, and the list editor's, the Part Editing
 Mode's effect on a selection rectangle and Show Part Borders, Independent Track Loop, the global tracks' events and
 editing them, Find Tracks, track visibility configurations and agents, the Track Display and its settings, selecting
 tracks in the Visibility tab, the preference Editor Content Follows Event Selection, Open Editor Commands open Editors

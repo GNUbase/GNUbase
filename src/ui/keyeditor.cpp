@@ -478,6 +478,7 @@ namespace gnubase::ui
 			R"(<menuitem type="toggle" event-colors="pitch">Pitch</menuitem>)"
 			R"(<menuitem type="toggle" event-colors="channel">Channel</menuitem>)"
 			R"(<menuitem type="toggle" event-colors="part">Part</menuitem>)"
+			R"(<menuitem type="toggle" event-colors="gridMatch">Grid Match</menuitem>)"
 			R"(<menuitem type="toggle" event-colors="soundSlot">Sound Slot</menuitem>)"
 			R"(<menuitem event-colors-setup="">Setup...</menuitem></menu>)" +
 			// The toolbar's and the info line's setup panes.
@@ -674,7 +675,7 @@ namespace gnubase::ui
 					ticksOf(track, position + part.at("length").get<int64_t>(), time),
 					std::find(editable.begin(), editable.end(), id) != editable.end()};
 				m_parts.push_back(item);
-				noteColors(colors, part, track, maps);
+				noteColors(colors, part, track, item.start, maps);
 				if (const auto found = setups.find(track.value("channel", uint64_t{0})); found != setups.end())
 				{
 					for (const Json& type : found->second.value("hidden", Json::array()))
@@ -878,13 +879,16 @@ namespace gnubase::ui
 
 	// The colors of a part's notes for the Event Colors menu (pp. 1133-1134, 1269): velocity, pitch and channel, the
 	// color ui.eventColors gives each note's velocity range of 16, pitch class or channel; part, the part's own color
-	// or else its track's; soundSlot, the color of the slot of its track's articulation map that each note plays.
-	void KeyEditor::noteColors(
-		const std::string& colors, const Json& part, const Json& track, const std::map<uint64_t, const Json*>& maps)
+	// or else its track's; gridMatch, the color ui.eventColors gives the note's grid cell, the quantize grid's cell
+	// count from the project's start on, around at the end of its colors; soundSlot, the color of the slot of its
+	// track's articulation map that each note plays.
+	void KeyEditor::noteColors(const std::string& colors, const Json& part, const Json& track, int64_t partStart,
+		const std::map<uint64_t, const Json*>& maps)
 	{
 		const auto id = part.at("id").get<uint64_t>();
 		if (const auto scheme = m_schemeColors.find(colors); scheme != m_schemeColors.end())
 		{
+			const int64_t grid = colors == "gridMatch" ? quantizeGrid() : 0;
 			for (const Json& note : part.at("notes"))
 			{
 				auto index = note.at("channel").get<size_t>();
@@ -892,6 +896,12 @@ namespace gnubase::ui
 					index = static_cast<size_t>(std::lround(note.at("velocity").get<double>() * g_maxVelocity)) / 16;
 				else if (colors == "pitch")
 					index = note.at("pitch").get<size_t>() % 12;
+				else if (colors == "gridMatch" && grid > 0)
+				{
+					const int64_t start = partStart + note.at("position").get<int64_t>();
+					const int64_t cell = start >= 0 ? start / grid : -((-start + grid - 1) / grid);
+					index = static_cast<size_t>(cell % static_cast<int64_t>(scheme->size()));
+				}
 				if (index < scheme->size())
 					m_noteColors[{id, note.at("id").get<uint64_t>()}] = scheme->at(index).get<std::string>();
 			}

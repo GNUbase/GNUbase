@@ -280,7 +280,7 @@ namespace gnubase::ui
 		void showSchemeColors(const engine::Json& colors); // ui.eventColors, and the notes in them
 		void openColorsSetup(); // the Event Colors menu's Setup (pp. 1134-1136): resources/ui/event-colors.rml
 		void noteColors(const std::string& colors, const engine::Json& part, const engine::Json& track,
-			const std::map<uint64_t, const engine::Json*>& maps);
+			int64_t partStart, const std::map<uint64_t, const engine::Json*>& maps);
 
 		// The note display's point under the mouse: project ticks and pitch.
 		std::pair<double, int> at(const Rml::Event& event) const;
