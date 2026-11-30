@@ -477,6 +477,48 @@ TEST_CASE("direct monitoring routes audio tracks' inputs through the device inst
 			REQUIRE_THAT(device[c][i], WithinAbs(graph[c][i], 1e-6)); // once, not twice
 }
 
+TEST_CASE("direct monitoring leaves a track that records an output bus to the graph", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"blockSize", 64}, {"captureSeconds", 1}, {"directMonitoring", true},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
+	// The sine through a track into a group channel, which plays into an output bus that is on no port of the device,
+	// and a track that records that bus and plays into the main mix at -6 dB.
+	const ObjectId spare = idOf(run(client, "bus.add", {{"direction", "output"}}), "bus");
+	const ObjectId group = idOf(run(client, "track.add", {{"type", "group"}}), "channel");
+	const Json player = run(client, "track.add", {{"type", "audio"}});
+	run(client, "channel.set", {{"channel", idOf(player, "channel")}, {"monitor", true}, {"output", group}});
+	run(client, "channel.set", {{"channel", group}, {"output", spare}});
+	const Json track = run(client, "track.add", {{"type", "audio"}});
+	const ObjectId recorder = idOf(track, "channel");
+	run(client, "channel.set",
+		{{"channel", recorder}, {"input", spare}, {"monitor", true}, {"volume", 20.0 * std::log10(0.5)}});
+	run(client, "audio.render", {{"frames", 640}});
+
+	// The bus's audio still reaches the track's node in the graph: an output bus has no device inputs to monitor.
+	const Json graph = run(client, "graph.get");
+	const auto nodeOf = [&graph](ObjectId object, const char* kind)
+	{
+		const Json& nodes = graph.at("nodes");
+		for (size_t i = 0; i < nodes.size(); ++i)
+			if (nodes[i].at("object") == object && nodes[i].at("kind") == kind)
+				return static_cast<int>(i);
+		return -1;
+	};
+	const int busNode = nodeOf(spare, "outputBus");
+	const int trackNode = nodeOf(recorder, "channel");
+	REQUIRE(busNode >= 0);
+	REQUIRE(trackNode >= 0);
+	const std::vector<int> inputs =
+		graph.at("nodes")[static_cast<size_t>(trackNode)].at("audioInputs").get<std::vector<int>>();
+	CHECK(std::find(inputs.begin(), inputs.end(), busNode) != inputs.end());
+
+	// And the track plays what it records, once, through the graph.
+	CHECK(!silent(captured(client, 0, 640)));
+}
+
 TEST_CASE(
 	"direct monitoring pans a mono input with its track and leaves tracks into groups to the graph", "[integration]")
 {

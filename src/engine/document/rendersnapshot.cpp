@@ -918,29 +918,41 @@ namespace gnubase::engine
 					plays(sound, sound.mute);
 			}
 			render.autoFades = track.autoFades.value_or(project.autoFades);
-			if (const auto input = busIndex.find(channel.input); input != busIndex.end())
-				render.input = input->second;
 			if (track.frozen)
 				freeze(track, *track.frozen, *snapshot, render);
 			snapshot->channels.push_back(std::move(render));
 		}
 
-		// Outputs, once every channel has its index.
+		// Inputs and outputs, once every channel has its index.
 		std::vector<std::vector<size_t>> feeds(snapshot->channels.size()); // the channels each one plays into
 		for (RenderChannel& render : snapshot->channels)
 		{
-			const ObjectId output = project.channels.at(render.id).output;
+			const Channel& channel = project.channels.at(render.id);
+			if (const auto input = busIndex.find(channel.input); input != busIndex.end())
+			{
+				// An input bus brings its audio from the device; an output bus's reaches the track's input in the
+				// graph.
+				if (snapshot->busses[static_cast<size_t>(input->second)].direction == BusDirection::Input)
+					render.input = input->second;
+				else
+					render.inputMix = {RenderTarget::Kind::Bus, input->second};
+			}
+			else if (const auto source = channelIndex.find(channel.input); source != channelIndex.end())
+			{
+				render.inputMix = {RenderTarget::Kind::Channel, source->second};
+			}
+			const ObjectId output = channel.output;
 			if (const auto bus = busIndex.find(output); bus != busIndex.end())
 			{
 				render.output = {RenderTarget::Kind::Bus, bus->second};
 				render.panner = pannerFor(render.format, snapshot->busses[static_cast<size_t>(bus->second)].format);
 			}
-			else if (const auto channel = channelIndex.find(output); channel != channelIndex.end())
+			else if (const auto target = channelIndex.find(output); target != channelIndex.end())
 			{
-				render.output = {RenderTarget::Kind::Channel, channel->second};
+				render.output = {RenderTarget::Kind::Channel, target->second};
 				render.panner =
-					pannerFor(render.format, snapshot->channels[static_cast<size_t>(channel->second)].format);
-				feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(static_cast<size_t>(channel->second));
+					pannerFor(render.format, snapshot->channels[static_cast<size_t>(target->second)].format);
+				feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(static_cast<size_t>(target->second));
 			}
 			// A MIDI send to the instrument the track plays anyway plays to its own output.
 			int own = render.output.kind == RenderTarget::Kind::Channel ? render.output.index : -1;
@@ -965,6 +977,11 @@ namespace gnubase::engine
 					static_cast<size_t>(destination->second));
 			}
 		}
+		// A channel an audio track records from plays into that track: solo keeps the two heard together, as a send's
+		// destination does. An output bus is no channel, so the channels routed to it are heard by their own solo.
+		for (size_t i = 0; i < snapshot->channels.size(); ++i)
+			if (const RenderTarget& source = snapshot->channels[i].inputMix; source.kind == RenderTarget::Kind::Channel)
+				feeds[static_cast<size_t>(source.index)].push_back(i);
 		markSilent(project, feeds, *snapshot);
 
 		// A frozen track's events and parts don't play: its freeze file does.
