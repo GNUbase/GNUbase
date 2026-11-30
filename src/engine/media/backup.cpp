@@ -324,7 +324,8 @@ namespace gnubase::engine
 		{
 		public:
 			Cleanup(fs::path folder, bool createdFolder)
-				: m_folder(std::move(folder)), m_audio(m_folder / "Audio"), m_createdFolder(createdFolder)
+				: m_folder(std::move(folder)), m_audio(m_folder / "Audio"), m_freeze(m_folder / "Freeze"),
+				  m_pictures(m_folder / "Track Pictures"), m_createdFolder(createdFolder)
 			{
 			}
 
@@ -338,8 +339,8 @@ namespace gnubase::engine
 				for (auto made = m_folders.rbegin(); made != m_folders.rend(); ++made)
 					fs::remove(*made, ignored); // the innermost first
 				fs::remove(m_audio, ignored);   // only if it's empty
-				fs::remove(m_folder / "Freeze", ignored);
-				fs::remove(m_folder / "Track Pictures", ignored);
+				fs::remove(m_freeze, ignored);
+				fs::remove(m_pictures, ignored);
 				if (m_createdFolder)
 					fs::remove(m_folder, ignored);
 			}
@@ -389,6 +390,8 @@ namespace gnubase::engine
 		private:
 			fs::path m_folder;
 			fs::path m_audio;
+			fs::path m_freeze;
+			fs::path m_pictures;
 			bool m_createdFolder = false;
 			std::vector<fs::path> m_files;
 			std::vector<fs::path> m_folders; // that it made, outermost first
@@ -661,11 +664,15 @@ namespace gnubase::engine
 						for (size_t i = 0; i < commands.size(); ++i)
 						{
 							const std::string command = commands.at(i).at("command").get<std::string>();
-							auto& skippedIds = command == "media.relink"
-								? skipped
-								: (command == "track.relinkPicture" ? skippedPictures : skippedTracks);
 							for (const Json& id : result.at("results").at(i).at("skipped"))
-								skippedIds.insert(id.get<ObjectId>());
+							{
+								if (command == "media.relink")
+									skipped.insert(id.get<ObjectId>());
+								else if (command == "track.relinkPicture")
+									skippedPictures.insert(id.get<ObjectId>());
+								else
+									skippedTracks.insert(id.get<ObjectId>());
+							}
 						}
 					}
 				}
@@ -986,7 +993,10 @@ namespace gnubase::engine
 			for (const ObjectId id : file.tracks)
 			{
 				Track& track = project.trackById.at(id);
-				(file.picture ? track.picture : track.frozen->path) = target.u8string();
+				if (file.picture)
+					track.picture = target.u8string();
+				else if (track.frozen)
+					track.frozen->path = target.u8string();
 			}
 			++files;
 		}
