@@ -84,6 +84,18 @@ with `splitNotes` cut them; with `dontSplit` (Don't Split Events, p. 408) a sect
 end in it, and what lies before keeps its notes whole. With `keepTrack` and `renameEvents` (Rename Arranger Events)
 each section's event has a number after its name, how often its event came so far: A 1, B 1, A 2.
 
+The flatten options' Source and Destination (pp. 408-409) say which chains are flattened and where the result goes:
+`source` `current` (the default; with `chain`, that chain), `checked` (with `chains`, the checked chains' ids) or
+`all`, and `destination` `current` - only with `source` `current`, the one undo step above - or `newProject`, which
+leaves the project as it is, with no undo step, and saves a flattened copy per chain as a .dawproject file in
+`folder` (default the project file's folder, else the settings folder; the project must have a file or `folder` be
+given), with `embedMedia` as `project.save` has it. The new project is named after the project's file, or after the
+project itself when it has none, with `useChainName` after its chain, with `appendChainName` with the chain name
+appended, and with `addNumber` with the next free number
+after its name - also when the plain name is taken, so that the project's own file is never overwritten. With
+`openNewProjects` the first of the new files opens, as `project.load` does. The result lists the new files as
+`projects` ({file, name, chain}), empty for `destination` `current`.
+
 ## UI
 
 - **Add Track** has Arranger, once per project.
@@ -176,9 +188,13 @@ each section's event has a number after its name, how often its event came so fa
   chain step buttons, which are disabled while they can't work (arranger mode off or an empty chain; First and Last
   Repeat also need a step of the chain playing). The toolbar wraps onto more rows when the window is narrow.
   Flatten Options (Flatten with Options & Preferences, pp. 408, 410) shows the flatten options in place of the lists:
-  Keep Arranger Track, Rename Arranger Events (only with Keep Arranger Track), Make Real Event Copies and Don't Split
-  Events (`keepTrack`, `renameEvents`, `realCopies`, `dontSplit`), with Flatten and Go Back. Flatten Chain flattens
-  with them too; Go Back and closing the editor keep them while GNUbase runs. The Current Arranger Chain list has a row per step, with its locate
+  Source (Current Chain, Checked Chains with a list of the chains to check, All Chains), Destination (Current Project,
+  only with Current Chain as the source, and New Project with its naming options Append Chain Name, Use Chain Name,
+  Add Number, and Open New Projects), and Options: Keep Arranger Track, Rename Arranger Events (only with Keep
+  Arranger Track), Make Real Event Copies and Don't Split Events (`source`, `chains`, `destination`,
+  `appendChainName`, `useChainName`, `addNumber`, `openNewProjects`, `keepTrack`, `renameEvents`, `realCopies`,
+  `dontSplit`), with Flatten and Go Back. Flatten Chain flattens with them too; Go Back and closing the editor keep
+  them while GNUbase runs. The Current Arranger Chain list has a row per step, with its locate
   arrow (a button that plays from the step's event, shown on every row, p. 410), its repeats and its mode, and a button
   that removes it; the Arranger Events list has a row per event in timeline order, whose arrow triggers it and whose
   Append button adds it to the chain. The row of the step or event playing is `.current`, highlighted by the theme.
@@ -202,12 +218,16 @@ triggering events by their number in timeline order;
 start mode cycleStart, and `transport.get` reporting no step while the plan doesn't play; flattening, played back
 linearly against the chain's audio, with undo, and its notes cut at the sections' edges, without `dontSplit` and with
 it, with `renameEvents` numbering the events, and an event's repeats as shared copies of its parts or with
-`realCopies` real ones.
+`realCopies` real ones; flattening to new projects, with the source (current, checked, all) and the destination's
+naming options (append chain name, use chain name, add number), the validation of what doesn't go together, no undo
+step for the project itself, the new project loaded back flattened, and `openNewProjects` opening it.
 `tests/lua/ui/arranger.lua` opens the arranger editor and drives it, with its step buttons disabled outside arranger
 mode, a locate arrow on every row, renaming the active chain, and renaming a step's event with Alt and a double click,
 across a refresh while it is typed, selecting steps and removing the selected ones, a chain edit selecting none, and
 moving, copying and inserting steps by drag and drop, a click on one of the steps selected selecting it alone, and
-flattening with the flatten options, which Go Back and closing the editor keep.
+flattening with the flatten options, which Go Back and closing the editor keep, with their source and destination:
+All Chains disabling Current Project, Checked Chains' list of the chains to check, and New Project with Use Chain
+Name and Open New Projects opening the checked chain's flattened project.
 `tests/arranger_ui_tests.cpp`: the arranger track's lane showing an event as wide as
 its section with its name, the draw tool drawing one over the stretch dragged and, with a click, from the bar line at or
 before it to the next one, both snapped to bars; with the snap type Events, drawing from and to other arranger events'
@@ -241,4 +261,4 @@ adopts it while B plays; an attempt that misses that stretch, or is still making
 because a busy machine held up the test, is retried like one with dropouts. It compares only a capture with the edit
 made in time and without dropouts; exhausting the attempts fails the test (#1893, #1900).
 
-Not yet: the other flatten options (Checked and All Chains, New Project), and arranging to an external timecode.
+Not yet: arranging to an external timecode (pp. 412-413), which needs external sync (#197).

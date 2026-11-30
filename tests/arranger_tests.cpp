@@ -1022,7 +1022,8 @@ TEST_CASE("flatten turns the chain into a linear project that plays the same, on
 	song.addAudio(dir);
 	run(song.client, "arranger.setChain", {{"steps", {{{"event", song.b}}, {{"event", song.a}, {"repeats", 2}}}}});
 	const Json before = run(song.client, "project.get").at("audioEvents");
-	CHECK(run(song.client, "arranger.flatten", {{"keepTrack", true}}) == Json{{"start", 2000}, {"end", 3700}});
+	CHECK(run(song.client, "arranger.flatten", {{"keepTrack", true}}) ==
+		Json{{"start", 2000}, {"end", 3700}, {"projects", Json::array()}});
 	const Json arranger = run(song.client, "arranger.get");
 	REQUIRE(arranger.at("events").size() == 3);
 	CHECK(arranger.at("events")[0].at("start") == 2000);
@@ -1160,6 +1161,147 @@ TEST_CASE("flatten makes an event's repeats shared copies, or with realCopies re
 	run(client, "arranger.flatten", {{"realCopies", true}});
 	CHECK(groups("midiParts") == std::vector<ObjectId>{0, 0, 0});
 	CHECK(groups("audioParts") == std::vector<ObjectId>{0, 0, 0});
+}
+
+// The file name of a flatten result's project, without its folder.
+static std::string fileName(const Json& project)
+{
+	return std::filesystem::path(project.at("file").get<std::string>()).filename().u8string();
+}
+
+TEST_CASE("flatten to new projects: source, destination and the naming options", "[integration]")
+{
+	// The flatten options' Source and Destination (reference manual pp. 408-409): source current, checked (chains) or
+	// all, destination current (only with source current) or newProject, which saves a copy of the project flattened
+	// per chain as a .dawproject file, named after the project, or with the naming options after the chain.
+	const gnubase::test::TempDir dir;
+	Song song;
+	song.addAudio(dir);
+	run(song.client, "arranger.setChain", {{"steps", {{{"event", song.b}}, {{"event", song.a}, {"repeats", 2}}}}});
+	const ObjectId shortChain = idOf(run(song.client, "arranger.addChain", {{"name", "Short"}}), "chain");
+	run(song.client, "arranger.setChain", {{"steps", {{{"event", song.a}}}}});
+	const ObjectId firstChain = run(song.client, "arranger.get").at("chains")[0].at("id").get<ObjectId>();
+	run(song.client, "arranger.setMode", {{"chain", firstChain}}); // Chain 1 active again
+	run(song.client, "project.save", {{"path", (dir.path() / "Song.dawproject").u8string()}});
+	const Json before = run(song.client, "project.get").at("audioEvents");
+
+	// What doesn't go together is refused.
+	CHECK(reject(song.client, "arranger.flatten", {{"source", "all"}, {"destination", "current"}}) ==
+		"Current Project as the destination goes with Current Chain as the source");
+	CHECK(reject(song.client, "arranger.flatten", {{"source", "current"}, {"chains", {shortChain}}}) ==
+		"chains goes with source checked");
+	CHECK(reject(song.client, "arranger.flatten", {{"source", "all"}, {"chain", shortChain}}) ==
+		"chain goes with source current");
+	CHECK(reject(song.client, "arranger.flatten", {{"destination", "current"}, {"useChainName", true}}) ==
+		"the new project options go with destination newProject: useChainName");
+	CHECK(reject(song.client, "arranger.flatten", {{"source", "checked"}, {"destination", "newProject"}}) ==
+		"no chains checked");
+	CHECK(reject(song.client, "arranger.flatten",
+			  {{"source", "checked"}, {"destination", "newProject"}, {"chains", {999}}}) == "no arranger chain 999");
+	const ObjectId emptyChain = idOf(run(song.client, "arranger.addChain", {{"name", "Empty"}}), "chain");
+	CHECK(reject(song.client, "arranger.flatten",
+			  {{"source", "checked"}, {"destination", "newProject"}, {"chains", {emptyChain}}}) ==
+		"the arranger chain is empty");
+	run(song.client, "arranger.removeChain"); // removes the active Empty chain
+	const Json historyBefore = run(song.client, "history.get");
+
+	// Source current, destination new project, Use Chain Name: one new file next to the project, this project
+	// unchanged, no undo step.
+	const Json result = run(song.client, "arranger.flatten", {{"destination", "newProject"}, {"useChainName", true}});
+	REQUIRE(result.at("projects").size() == 1);
+	CHECK(fileName(result.at("projects")[0]) == "Chain 1.dawproject");
+	CHECK(result.at("projects")[0].at("name") == "Chain 1");
+	CHECK(result.at("projects")[0].at("chain") == firstChain);
+	CHECK(result.at("start") == 2000);
+	CHECK(result.at("end") == 3700);
+	CHECK(std::filesystem::exists(result.at("projects")[0].at("file").get<std::string>()));
+	CHECK(run(song.client, "project.get").at("audioEvents") == before);
+	CHECK(run(song.client, "history.get") == historyBefore);
+	CHECK(run(song.client, "arranger.get").at("chains").size() == 2);
+
+	// The new project is the chain flattened: B, A, A from the chain's start on, the arranger track gone.
+	{
+		Engine engine;
+		Client client{engine};
+		run(client, "project.load", {{"path", result.at("projects")[0].at("file")}});
+		CHECK(run(client, "arranger.get").at("track") == 0);
+		CHECK(run(client, "project.get").at("name") == "Chain 1");
+		CHECK(run(client, "project.get").at("media").size() == 1); // the media went in with the file
+		std::vector<int64_t> positions;
+		const Json loaded = run(client, "project.get");
+		for (const Json& event : loaded.at("audioEvents"))
+			positions.push_back(event.at("position").get<int64_t>());
+		std::sort(positions.begin(), positions.end());
+		CHECK(positions == std::vector<int64_t>{900, 1900, 2000, 2400, 2500, 3100});
+	}
+
+	// All chains, each into its own new project, Append Chain Name.
+	const Json all = run(
+		song.client, "arranger.flatten", {{"source", "all"}, {"destination", "newProject"}, {"appendChainName", true}});
+	REQUIRE(all.at("projects").size() == 2);
+	CHECK(fileName(all.at("projects")[0]) == "Song Chain 1.dawproject");
+	CHECK(fileName(all.at("projects")[1]) == "Song Short.dawproject");
+	CHECK(all.at("start") == 2000); // the first chain's range
+
+	// Add Number: the new projects named after the old one with a number.
+	const Json numbered =
+		run(song.client, "arranger.flatten", {{"source", "all"}, {"destination", "newProject"}, {"addNumber", true}});
+	REQUIRE(numbered.at("projects").size() == 2);
+	CHECK(fileName(numbered.at("projects")[0]) == "Song 1.dawproject");
+	CHECK(fileName(numbered.at("projects")[1]) == "Song 2.dawproject");
+
+	// Without a naming option the project's own file has the plain name, so a number goes on.
+	const Json plain = run(song.client, "arranger.flatten", {{"destination", "newProject"}});
+	REQUIRE(plain.at("projects").size() == 1);
+	CHECK(fileName(plain.at("projects")[0]) == "Song 3.dawproject");
+
+	// Checked chains: only those, and the result says which chain each project flattened.
+	const Json checked = run(song.client, "arranger.flatten",
+		{{"source", "checked"}, {"chains", {shortChain}}, {"destination", "newProject"}, {"useChainName", true}});
+	REQUIRE(checked.at("projects").size() == 1);
+	CHECK(fileName(checked.at("projects")[0]) == "Short.dawproject");
+	CHECK(checked.at("projects")[0].at("chain") == shortChain);
+	CHECK(checked.at("start") == 1000); // the Short chain: A once
+	CHECK(checked.at("end") == 1600);
+}
+
+TEST_CASE("flatten to a new project with openNewProjects opens it", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Song song;
+	run(song.client, "arranger.setChain", {{"steps", {{{"event", song.b}}, {{"event", song.a}, {"repeats", 2}}}}});
+	run(song.client, "project.save", {{"path", (dir.path() / "Song.dawproject").u8string()}});
+	const Json result = run(song.client, "arranger.flatten",
+		{{"destination", "newProject"}, {"useChainName", true}, {"openNewProjects", true}, {"keepTrack", true}});
+	REQUIRE(result.at("projects").size() == 1);
+	const std::string file = result.at("projects")[0].at("file").get<std::string>();
+	// The new project is the open one now: the chain flattened in it, its name, and no undo step of this command.
+	CHECK(run(song.client, "project.location").at("file") == file);
+	CHECK(run(song.client, "project.get").at("name") == "Chain 1");
+	const Json arranger = run(song.client, "arranger.get");
+	CHECK(arranger.at("track") != 0); // Keep Arranger Track
+	REQUIRE(arranger.at("events").size() == 3);
+	CHECK(arranger.at("events")[0].at("start") == 2000);
+	CHECK(arranger.at("events")[2].at("start") == 3100);
+	CHECK(reject(song.client, "history.undo") == "nothing to undo");
+}
+
+TEST_CASE("flatten to a new project needs a folder when the project has no file", "[integration]")
+{
+	Engine engine;
+	Client client{engine};
+	const ObjectId a = idOf(run(client, "arranger.add", {{"position", 1000}, {"end", 1600}}), "event");
+	run(client, "arranger.setChain", {{"steps", {{{"event", a}}}}});
+	// No file and no settings folder: the folder has to be given.
+	CHECK(reject(client, "arranger.flatten", {{"destination", "newProject"}}) ==
+		"the project has no file yet: give folder for the new projects");
+	const gnubase::test::TempDir dir;
+	const Json result = run(client, "arranger.flatten",
+		{{"destination", "newProject"}, {"folder", dir.path().u8string()}, {"useChainName", true}});
+	REQUIRE(result.at("projects").size() == 1);
+	CHECK(fileName(result.at("projects")[0]) == "Chain 1.dawproject"); // Use Chain Name: the chain is "Chain 1"
+	CHECK(std::filesystem::exists(dir.path() / "Chain 1.dawproject"));
+	CHECK(run(client, "arranger.get").at("chains").size() == 1); // this project keeps its chain
 }
 
 TEST_CASE("transport.play while playing ends a Repeat Forever loop", "[integration]")
