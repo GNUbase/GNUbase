@@ -289,7 +289,7 @@ namespace gnubase::engine
 		ObjectId id = 0;
 		ObjectId track = 0;
 		ChannelFormat format = ChannelFormat::Stereo; // the speaker arrangement; None for MIDI
-		ObjectId input = 0;                           // audio tracks: an input bus, or 0
+		ObjectId input = 0;     // audio tracks: an input bus, an output bus, a group or an effect channel, or 0
 		ObjectId output = 0;    // an output bus or a group channel; MIDI: an instrument channel; or 0
 		std::string instrument; // instrument tracks: the built-in instrument that plays, or empty (plugins: M05)
 		double volume = 0.0;    // the fader, in dB from g_minChannelVolume to g_maxChannelVolume
@@ -1887,6 +1887,11 @@ namespace gnubase::engine
 	// Whether a channel can be a send's destination: a group or effect channel, or a folder's group channel.
 	bool isSendDestination(const Project& project, ObjectId channel);
 
+	// Whether audio from a source can be an audio track's input (reference manual pp. 472-473): an input bus, an
+	// output bus, or a group, effect or folder channel, so that the track records what it plays. Whether that audio
+	// would come back to the track is routingLoops's.
+	bool isInputSource(const Project& project, ObjectId source);
+
 	// The MIDI insert (number 0 to 3) or send (4 to 7) slot of a channel, as AutomationTarget::number counts them.
 	inline const midi::EffectSlot& midiEffectSlot(const Channel& channel, uint8_t number)
 	{
@@ -1898,10 +1903,12 @@ namespace gnubase::engine
 	// channel is to or is reached from it through the outputs of MIDI sends.
 	bool midiSendLoops(const Project& project, ObjectId channel, ObjectId to);
 
-	// Whether audio from a channel to another one, through an output or a send, would come back to it: whether
-	// channel is to or is reached from it through outputs and the destinations of sends, on or off. Routing never
-	// closes a loop, so the processing graph has no feedback.
-	bool routingLoops(const Project& project, ObjectId channel, ObjectId to);
+	// Whether audio from a channel to another one, through an output, a send or an input, would come back to it:
+	// whether channel is to or is reached from it through outputs, the destinations of sends, on or off, and the
+	// inputs of the audio tracks that record a channel or a bus. Routing never closes a loop, so the processing graph
+	// has no feedback. changed: a channel as a command would leave it, which counts in place of the one in the project,
+	// so that an input and an output the same command changes are checked together.
+	bool routingLoops(const Project& project, ObjectId channel, ObjectId to, const Channel* changed = nullptr);
 
 	// Equality compares every member; the undo history uses it to find what a command changed.
 	inline bool operator==(const ProjectSetup& a, const ProjectSetup& b)
