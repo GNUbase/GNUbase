@@ -5,6 +5,7 @@
 #include "engine/document/channelformat.h"
 #include "platform/text.h"
 #include "ui/docking.h"
+#include "ui/metercolors.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
@@ -678,8 +679,8 @@ namespace gnubase::ui
 				for (const auto& [key, value] : event.data.at("values").items())
 					setting(key, value);
 			}));
-		for (const char* key : {"audio.defaultSendLevel", "meter.holdPeaks", "meter.holdForever", "meter.peakHoldTime",
-				 "meter.position", "meter.fallback"})
+		for (const char* key : {"audio.defaultSendLevel", "meter.colorHandles", "meter.holdPeaks", "meter.holdForever",
+				 "meter.peakHoldTime", "meter.position", "meter.fallback"})
 			m_binding.send("settings.get", {{"key", key}},
 				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 				{
@@ -1035,7 +1036,8 @@ namespace gnubase::ui
 				std::string rml;
 				for (int c = 0; c < channels; ++c)
 					rml += "<meter min=\"" + widgets::format(channelScale().min) + "\" max=\"" +
-						widgets::format(channelScale().max) + "\"/>";
+						widgets::format(channelScale().max) + "\"" +
+						(m_handles.empty() ? std::string() : " handles=\"" + m_handles + "\"") + "/>";
 				bars->SetInnerRML(rml);
 			}
 			for (int c = 0; c < channels; ++c)
@@ -1069,6 +1071,26 @@ namespace gnubase::ui
 				m_meterMenu->QuerySelectorAll(items, "[meter-position]");
 			for (Rml::Element* item : items)
 				setChecked(*item, attribute(*item, "meter-position") == value.get<std::string>());
+			return;
+		}
+		if (key == "meter.colorHandles")
+		{
+			// The channel meters draw the +3 dB digital scale's handles (reference manual pp. 467-468), and the
+			// theme's fill while that scale has none.
+			const std::string handles = meterHandleText(meterHandles(value, "digital3"));
+			if (handles == m_handles)
+				return;
+			m_handles = handles;
+			Rml::ElementList meters;
+			if (m_strips)
+				m_strips->QuerySelectorAll(meters, ".mixer-meter meter");
+			for (Rml::Element* meter : meters)
+			{
+				if (m_handles.empty())
+					meter->RemoveAttribute("handles");
+				else
+					meter->SetAttribute("handles", m_handles);
+			}
 			return;
 		}
 		if (key == "meter.holdPeaks")

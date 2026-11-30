@@ -438,12 +438,19 @@
 	min-width: 80dp;
 }
 
-/* The inspector's Chord Editing section (pp. 1215-1218). */
+/* The inspector's Chord Editing section (pp. 1215-1218). In the project window's left zone's Editor tab, where the
+   lower zone editor's inspector shows (pp. 77, 1200), it is .empty, and shows nothing, while the lower zone shows no
+   key editor: the drum editor's inspector has no Chord Editing (p. 1232). */
 .editor-chord-editing
 {
 	display: flex;
 	flex-direction: column;
 	padding: 4dp;
+}
+
+.editor-chord-editing.empty
+{
+	display: none;
 }
 
 .editor-chord-type
