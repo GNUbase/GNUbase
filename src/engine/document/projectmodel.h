@@ -134,8 +134,10 @@ namespace gnubase::engine
 	// the project or of undo.
 	struct LaneClipboard
 	{
-		ObjectId part = 0;                   // the part the controller events were cut or copied from
-		std::vector<Controller> controllers; // as they were, with their positions from the part's start
+		// The events cut or copied on a lane, of every part they came from, with their positions in project
+		// ticks as they were when copied, so that a paste doesn't depend on the source part still existing or
+		// staying where it was.
+		std::vector<Controller> controllers;
 		// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 		std::vector<MidiPart> midiParts; // the notes an editor copied, as the range clipboard holds them whole
 	};

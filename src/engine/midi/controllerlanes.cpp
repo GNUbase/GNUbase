@@ -286,14 +286,40 @@ namespace gnubase::engine::midi
 			return ids;
 		}
 
-		// Puts the named controller events on the lane clipboard, as controller.copy and controller.cut do (p. 1160).
-		LaneClipboard clipboardOfControllers(const MidiPart& part, const std::vector<ObjectId>& ids)
+		// The controller events the copies name, each of its part's, on the lane clipboard as controller.copy and
+		// controller.cut do (p. 1160): with their positions in project ticks as they are now, so that a later paste
+		// doesn't depend on the source part still existing or staying where it was. cut also removes them, announcing
+		// what each part lost, and every id taken goes into taken. Everything is checked before anything changes.
+		LaneClipboard clipboardOfControllers(
+			Project& project, const Json& copies, bool cut, Json& taken, CommandContext* context)
 		{
+			std::vector<std::pair<MidiPart*, std::vector<ObjectId>>> named;
+			for (const Json& copy : copies)
+			{
+				MidiPart& part = findPart(project, copy);
+				named.emplace_back(&part, namedControllers(part, copy));
+			}
+			require(!named.empty(), "copies must not be empty");
 			LaneClipboard clipboard;
-			clipboard.part = part.id;
-			clipboard.controllers.reserve(ids.size());
-			for (const ObjectId id : ids)
-				clipboard.controllers.push_back(part.controllers.at(id));
+			for (auto& [part, ids] : named)
+			{
+				const time::Ticks start = time::toTicks(part->position, project.tempo, project.sampleRate);
+				Json lost = Json::array();
+				for (const ObjectId id : ids)
+				{
+					Controller event = part->controllers.at(id);
+					event.position += start;
+					clipboard.controllers.push_back(event);
+					taken.push_back(id);
+					if (cut)
+					{
+						part->controllers.erase(id);
+						lost.push_back(id);
+					}
+				}
+				if (cut && !lost.empty() && context != nullptr)
+					context->emit("controller.removed", {{"part", part->id}, {"controllers", lost}});
+			}
 			return clipboard;
 		}
 
@@ -391,14 +417,13 @@ namespace gnubase::engine::midi
 			std::vector<Source> sources;
 			if (!asNotes)
 			{
-				const MidiPart& from = project.midiParts.at(clipboard.part);
-				const time::Ticks fromStart = time::toTicks(from.position, project.tempo, project.sampleRate);
+				// The clipboard keeps the events' positions in project ticks as they were when copied.
 				for (const Controller& event : clipboard.controllers)
 				{
 					const double value = normalizedValue(event);
 					require(value >= 0.0, "a SysEx or articulation event can't be pasted onto a controller lane");
-					sources.push_back({fromStart + event.position, value,
-						channel.has_value() ? static_cast<int>(*channel) : event.channel});
+					sources.push_back(
+						{event.position, value, channel.has_value() ? static_cast<int>(*channel) : event.channel});
 				}
 			}
 			else
@@ -604,34 +629,50 @@ namespace gnubase::engine::midi
 			{"properties", {{"type", {{"type", "string"}}}, {"number", integer}, {"channel", integer}}}};
 		const Json pastedResult = {{"type", "object"}, {"required", {"controllers", "removed"}},
 			{"properties", {{"controllers", {{"type", "array"}}}, {"removed", controllerIds}}}};
+		// The schema of one entry of the copies lists of controller.copy, controller.cut and note.copy: {part, ids}.
+		const auto copyEntry = [&](const char* idsKey)
+		{
+			return Json{{"type", "object"}, {"additionalProperties", false},
+				{"required", Json::array({"part", idsKey})}, {"properties", Json{{"part", integer}, {idsKey, ids}}}};
+		};
+		const auto copiesSchema = [&](const char* idsKey)
+		{ return Json{{"type", "array"}, {"items", copyEntry(idsKey)}}; };
+		const auto copiesParameters = [&](const char* idsKey)
+		{
+			return Json{{"type", "object"}, {"additionalProperties", false}, {"required", Json::array({"copies"})},
+				{"properties", Json{{"copies", copiesSchema(idsKey)}}}};
+		};
+
 		ProjectModel::addControl(engine,
 			{"note.copy", 1,
-				"Copies notes of a MIDI part to the lane clipboard, so that controller.paste on a controller lane "
-				"pastes them "
-				"as modulation, one event at each note's position with its velocity as the value (reference manual p. "
-				"1180). "
-				"notes: the notes, by default all of the part's. The clipboard holds whatever was copied last: these "
-				"notes, "
-				"or the controller events controller.copy copied. Changes nothing in the project. Returns how many "
-				"notes it "
-				"copied, which laneClipboard.changed announces.",
-				{{"type", "object"}, {"additionalProperties", false}, {"required", {"part"}},
-					{"properties", {{"part", integer}, {"notes", ids}}}},
+				"Copies notes of MIDI parts to the lane clipboard, so that controller.paste on a controller lane "
+				"pastes them as modulation, one event at each note's position with its velocity as the value "
+				"(reference "
+				"manual p. 1180). copies: {part, notes} each, the notes by id and default all of the part's. The "
+				"clipboard holds whatever was copied last: these notes, or the controller events controller.copy "
+				"copied. "
+				"Changes nothing in the project. Returns how many notes it copied, which laneClipboard.changed "
+				"announces.",
+				copiesParameters("notes"),
 				{{"type", "object"}, {"required", {"notes"}}, {"properties", {{"notes", integer}}}}, false},
 			[&model](CommandContext& context)
 			{
-				const Json& parameters = context.parameters();
-				const MidiPart& part = findPart(model.project(), parameters);
 				LaneClipboard clipboard;
-				MidiPart copied;
-				copied.id = part.id;
-				copied.track = part.track;
-				copied.position = part.position;
-				copied.length = part.length;
-				for (const ObjectId id : namedNotes(part, parameters))
-					copied.notes[id] = part.notes.at(id);
-				const auto count = static_cast<int64_t>(copied.notes.size());
-				clipboard.midiParts.push_back(std::move(copied));
+				int64_t count = 0;
+				for (const Json& copy : context.parameters().at("copies"))
+				{
+					const MidiPart& part = findPart(model.project(), copy);
+					MidiPart copied;
+					copied.id = part.id;
+					copied.track = part.track;
+					copied.position = part.position; // the notes keep their project positions as copied
+					copied.length = part.length;
+					for (const ObjectId id : namedNotes(part, copy))
+						copied.notes[id] = part.notes.at(id);
+					count += static_cast<int64_t>(copied.notes.size());
+					clipboard.midiParts.push_back(std::move(copied));
+				}
+				require(count > 0, "copies must not be empty");
 				model.setLaneClipboard(std::make_shared<const LaneClipboard>(std::move(clipboard)));
 				const Json result = {{"notes", count}};
 				context.emit("laneClipboard.changed", result);
@@ -640,52 +681,47 @@ namespace gnubase::engine::midi
 
 		ProjectModel::addControl(engine,
 			{"controller.copy", 1,
-				"Copies controller events of a MIDI part to the lane clipboard for controller.paste, as the controller "
-				"lane "
-				"context menu's Copy does (reference manual p. 1160): controllers names the events, by id. The "
-				"clipboard holds "
-				"whatever was copied last: these events, or the notes range.copy copied, which paste as modulation. "
-				"Changes "
-				"nothing in the project. Returns how many events it copied, which laneClipboard.changed announces.",
-				{{"type", "object"}, {"additionalProperties", false}, {"required", {"part", "controllers"}},
-					{"properties", {{"part", integer}, {"controllers", controllerIds}}}},
+				"Copies controller events of MIDI parts to the lane clipboard for controller.paste, as the controller "
+				"lane context menu's Copy does (reference manual p. 1160): copies: {part, controllers} each, the "
+				"events "
+				"by id. They go on the clipboard with their positions in project ticks as they are now. The clipboard "
+				"holds whatever was copied last: these events, or the notes range.copy copied, which paste as "
+				"modulation. "
+				"Changes nothing in the project. Returns how many events it copied, which laneClipboard.changed "
+				"announces.",
+				copiesParameters("controllers"),
 				{{"type", "object"}, {"required", {"controllers"}}, {"properties", {{"controllers", integer}}}}, false},
 			[&model](CommandContext& context)
 			{
-				const Json& parameters = context.parameters();
-				const MidiPart& part = findPart(model.project(), parameters);
-				const std::vector<ObjectId> ids = namedControllers(part, parameters);
-				model.setLaneClipboard(std::make_shared<const LaneClipboard>(clipboardOfControllers(part, ids)));
-				const Json result = {{"controllers", static_cast<int64_t>(ids.size())}};
+				Json taken = Json::array();
+				const LaneClipboard clipboard =
+					clipboardOfControllers(model.project(), context.parameters().at("copies"), false, taken, nullptr);
+				model.setLaneClipboard(std::make_shared<const LaneClipboard>(std::move(clipboard)));
+				const Json result = {{"controllers", static_cast<int64_t>(taken.size())}};
 				context.emit("laneClipboard.changed", result);
 				return result;
 			});
 
 		model.addEdit(engine,
 			{"controller.cut", 1,
-				"Copies controller events of a MIDI part to the lane clipboard as controller.copy does, then removes "
-				"them, as "
-				"the controller lane context menu's Cut does (reference manual p. 1160). One undo step. Returns how "
-				"many "
-				"events it copied and the ids of those it removed, which laneClipboard.changed and controller.removed "
-				"announce.",
-				{{"type", "object"}, {"additionalProperties", false}, {"required", {"part", "controllers"}},
-					{"properties", {{"part", integer}, {"controllers", controllerIds}}}},
+				"Copies controller events of MIDI parts to the lane clipboard as controller.copy does, then removes "
+				"them, as the controller lane context menu's Cut does (reference manual p. 1160). One undo step, "
+				"however "
+				"many parts. Returns how many events it copied and the ids of those it removed, which "
+				"laneClipboard.changed and controller.removed announce.",
+				copiesParameters("controllers"),
 				{{"type", "object"}, {"required", {"controllers", "removed"}},
 					{"properties", {{"controllers", integer}, {"removed", controllerIds}}}},
 				false},
 			"Cut",
 			[&model](Project& project, CommandContext& context)
 			{
-				const Json& parameters = context.parameters();
-				MidiPart& part = findPart(project, parameters);
-				const std::vector<ObjectId> ids = namedControllers(part, parameters);
-				model.setLaneClipboard(std::make_shared<const LaneClipboard>(clipboardOfControllers(part, ids)));
-				for (const ObjectId id : ids)
-					part.controllers.erase(id);
-				context.emit("controller.removed", {{"part", part.id}, {"controllers", ids}});
-				const Json result = {{"controllers", static_cast<int64_t>(ids.size())}, {"removed", ids}};
-				context.emit("laneClipboard.changed", {{"controllers", static_cast<int64_t>(ids.size())}});
+				Json taken = Json::array();
+				const LaneClipboard clipboard =
+					clipboardOfControllers(project, context.parameters().at("copies"), true, taken, &context);
+				model.setLaneClipboard(std::make_shared<const LaneClipboard>(std::move(clipboard)));
+				const Json result = {{"controllers", static_cast<int64_t>(taken.size())}, {"removed", taken}};
+				context.emit("laneClipboard.changed", {{"controllers", static_cast<int64_t>(taken.size())}});
 				return result;
 			});
 
