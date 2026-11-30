@@ -155,6 +155,7 @@ add_library(gnubase-engine STATIC
 	document/samplertrack.cpp document/samplertrack.h
 	document/serialize.cpp document/serialize.h
 	document/signature.cpp
+	document/nudge.cpp document/nudge.h
 	document/snap.cpp document/snap.h
 	document/stripparameters.cpp document/stripparameters.h
 	document/tempo.cpp
