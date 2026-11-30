@@ -1199,9 +1199,13 @@ namespace gnubase::engine
 				}
 			}
 			else if (event.type == Type::NoteOn || event.type == Type::NoteOff)
+			{
 				state.midiHeld[note(event)] = event.type == Type::NoteOn;
+			}
 			else if (event.type == Type::Controller && graph::holdsNotes(event.key))
+			{
 				state.midiPedals[event.channel & 15U][pedal(event.key)] = event.value;
+			}
 		};
 		// Whether an event passes: a note-off of a note that sounds always does. A muted one's value waits for
 		// unmuting; one that passes replaces such a value of its kind, unless it goes out before it (replaces false).
