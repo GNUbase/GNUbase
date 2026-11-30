@@ -127,6 +127,10 @@ namespace gnubase::ui
 		{
 			m_chooseFolder = std::move(chooser);
 		}
+		// Freeze Channel in the inspector and the mixer (reference manual pp. 220, 991-993), for one track: opens
+		// the document's freeze-options.rml for an audio or instrument track that isn't frozen, else
+		// unfreeze-options.rml for a frozen one.
+		void freezeChannelSettings(uint64_t track);
 
 	private:
 		// A track as the list shows it, from the event display's project.
@@ -250,6 +254,15 @@ namespace gnubase::ui
 		// with track.unfreeze's deleteFiles (render.deleteFreezeFiles).
 		void openRenderDialog(const char* file, engine::Json target, const engine::Json& options);
 		void closedRenderDialog(Rml::Event& event);
+		// A user setting read with settings.get, then called back with its value.
+		void readSetting(const char* key, std::function<void(const engine::Json&)> then);
+		// track.freeze's tail and includeInserts from the user settings render.freezeTail and render.freezeInserts.
+		void withFreezeOptions(std::function<void(const engine::Json&)> then);
+		// track.unfreeze's deleteFiles from the user setting render.deleteFreezeFiles; ask opens unfreeze-options.rml.
+		void unfreezeTracks(std::vector<uint64_t> tracks, bool ask);
+		// Freezes the tracks that aren't frozen, or unfreezes them when every one is; ask opens the freeze and unfreeze
+		// dialogs, else the commands run with the saved settings.
+		void freezeTracks(const std::vector<uint64_t>& tracks, bool ask);
 		// Runs the commands as one undo step; done, if any, gets its result.
 		void transaction(const std::string& description, engine::Json commands,
 			std::function<void(const engine::Result&)> done = {});

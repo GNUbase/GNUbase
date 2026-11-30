@@ -63,6 +63,9 @@ namespace gnubase::ui
 			R"(<svg class="icon" src="../icons/track-record-arm.svg"/></button>)"
 			R"(<button type="toggle" class="toggle monitor" control="monitor" title="Monitor">)"
 			R"(<svg class="icon" src="../icons/track-monitor.svg"/></button>)"
+			// Freeze Channel (reference manual pp. 220, 991-993): lit while the track is frozen, and only audio and
+			// instrument tracks have it.
+			R"(<button type="toggle" class="toggle freeze" control="freeze" title="Freeze Channel">F</button>)"
 			R"(<button type="toggle" class="toggle timeBase" control="timeBase" title="Switch Time Base">L</button>)"
 			R"(<button type="toggle" class="toggle editInPlace" control="editInPlace" title="Edit In-Place">)"
 			R"(<svg class="icon" src="../icons/tool-draw.svg"/></button>)"
@@ -1069,6 +1072,12 @@ namespace gnubase::ui
 		available("button[control=record]", records);
 		available("button[control=monitor]", records);
 		available(".inspector-retrospective", noteTrack);
+		// Freeze Channel (reference manual pp. 220, 991-993), lit while the track is frozen; only audio and instrument
+		// tracks freeze.
+		const bool freezable = type == "audio" || type == "instrument";
+		available("button[control=freeze]", freezable);
+		if (Rml::Element* button = element("button[control=freeze]"))
+			checked(*button, !track->value("frozen", Json()).is_null());
 		// Switch Time Base (reference manual pp. 179-181, 229), checked when linear.
 		available("button[control=timeBase]", records || type == "group" || type == "effect");
 		if (Rml::Element* button = element("button[control=timeBase]"))
@@ -2090,6 +2099,15 @@ namespace gnubase::ui
 			if (track != nullptr && (track->at("timeBase") == "linear") != linear)
 				m_binding.send(
 					"track.set", {{"track", m_track}, {"timeBase", linear ? "linear" : "musical"}}, whenRefused());
+			return;
+		}
+		if (name == "freeze")
+		{
+			// Freeze Channel (reference manual pp. 220, 991-993): the active track only, whatever else is selected
+			// (p. 220), through the app's freeze or unfreeze options.
+			if (m_freezeChannel && m_track != 0)
+				m_freezeChannel(m_track);
+			m_stale = true; // shows the track's frozen state again while the dialog opens
 			return;
 		}
 		if (name == "inputTransformer")

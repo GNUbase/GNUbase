@@ -38,6 +38,7 @@ namespace gnubase::ui
 		const engine::Json* channel = nullptr; // the channel's JSON in the project, null for busses
 		std::string picture;                   // the track's
 		std::string color;                     // the track's, "#rrggbb", or empty for the theme's
+		bool frozen = false;                   // the track's, while it plays its freeze file
 	};
 
 	// The channel.set parameters of a click on a channel's solo button (reference manual p. 466), from the channel's
@@ -98,6 +99,9 @@ namespace gnubase::ui
 		// Add Effect Track to Send (p. 554): the add track dialog for an effect track that the send goes to, in the
 		// window of the element.
 		std::function<void(Rml::Element& from, uint64_t track, int send)> addEffectTrack;
+		// Freeze Channel on a strip (reference manual pp. 220, 991-993): opens the freeze or unfreeze options for the
+		// strip's track, in the window of the element.
+		std::function<void(uint64_t track)> freezeChannel;
 		// The channel settings window went to another track's channel by itself (previous, next, Go to Output).
 		std::function<void(uint64_t track)> wentTo;
 	};
@@ -111,7 +115,9 @@ namespace gnubase::ui
 	// set of sections "channel": the picture, the notepad and the fader, which the Set up Window Layout pane
 	// (#mixer-layout-pane) shows, hides and reorders. A channel name dragged onto another channel moves its track there
 	// with track.move; busses keep their places. Each strip of a track's channel has Edit Channel Settings
-	// (button.mixer-edit), and its sends' destination lists Add Effect Track to Send. An audio channel's strip has its
+	// (button.mixer-edit), and its sends' destination lists Add Effect Track to Send. A strip of an audio or
+	// instrument track has Freeze Channel (button.toggle.freeze, .checked while the track is frozen, reference manual
+	// pp. 220, 991-993), which runs the mixer actions' freezeChannel with its track. An audio channel's strip has its
 	// meter next to the fader (.mixer-meter, a <meter> per audio channel with the peak since the last frame and its
 	// peak mark, read once a frame through the meter reader) and its peak level under it
 	// (.mixer-peak, reference manual p. 468), which a click resets, every channel's (meter.reset channels).

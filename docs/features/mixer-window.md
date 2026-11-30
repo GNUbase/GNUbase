@@ -53,7 +53,9 @@ control's last step answered, its strip shows the engine's value; a refused one 
     #mixer-layout            Set up Window Layout, the setup pane #mixer-layout-pane
   .mixer-channels            the fader section, scrolled sideways
     .mixer-channel[sections=channel][channel=<id>][type=<type>]   a strip per channel it shows
-      .mixer-channel-name[color]        the track's color, .colored while it has one, .bright on a bright color
+      .mixer-top                     the top row: .mixer-channel-name[color] (the track's color, .colored while it has
+                                   one, .bright on a bright color) and on an audio or instrument track
+                                   button[control=freeze] (Freeze Channel, .checked while the track is frozen)
       .mixer-picture[section=picture]   Pictures, hidden by default
       .mixer-routing[section=routing]   Routing (mixers only): select[param=input] (audio tracks), select[param=output], hidden by default
       .mixer-pre, .mixer-eq, .mixer-strip   Pre, Equalizer and Strip (audio channels), hidden by default (channel-strip.md)
@@ -68,6 +70,10 @@ control's last step answered, its strip shows the engine's value; a refused one 
   reference, where input and output channels have fixed places. MIDI channels have mute and solo but no fader;
   busses have neither yet. The fader goes from -60 dB to the project's maximum volume, linear in dB until the channel
   strip's dB law (#107); its value and dB text show the channel's volume.
+- **Freeze Channel** (pp. 220, 991–993): the strip of an audio or instrument track has F beside its name
+  (`.mixer-top button[control=freeze]`), lit (`.checked`) while the track plays its freeze file. A click opens the
+  Freeze Channel Options dialog for the strip's track, or the Unfreeze Channel Options dialog while it is frozen, as
+  the inspector's button does ([render-in-place.md](render-in-place.md)).
 - **Following the project.** Strips are made again only when the channels shown or their order change; otherwise the
   names, pictures, notes, buttons and faders are set where they are, so a fader being dragged stays under the mouse.
   A drag, wheel turns or a held arrow key on the fader, a knob or a value field is one undo step, sent with

@@ -1972,3 +1972,57 @@ TEST_CASE("a fader drag in a project of 64 tracks reports its time per move", "[
 		<< " ms median, " << times[(times.size() * 9) / 10] << " ms at the 90th percentile; " << dragged.reads
 		<< " project reads");
 }
+
+TEST_CASE("a channel strip's Freeze Channel button freezes and unfreezes its track, lit while frozen", "[ui]")
+{
+	// Reference manual pp. 220, 991-993: Freeze Channel on the strip opens the Freeze Channel Options dialog, and on a
+	// frozen track the Unfreeze Channel Options dialog; the button lights up while the track is frozen.
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	app.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const Json synthAdded =
+		app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}, {"name", "Synth"}});
+	const Added synth{
+		synthAdded.at("track").at("id").get<uint64_t>(), synthAdded.at("channel").at("id").get<uint64_t>()};
+	const Json part = app.call("midiPart.add", {{"track", synth.track}, {"position", 0}, {"length", 4800}});
+	app.call("note.add",
+		{{"part", part.at("part").at("id")},
+			{"notes", {{{"position", 0}, {"length", 100000}, {"pitch", 60}, {"velocity", 0.8}}}}});
+	const Added keys = addTrack(app, "midi", "Keys");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil(
+		[&] { return strips(app, window).size() == 4; }, std::chrono::seconds(30))); // input, synth, keys, output
+
+	// Only audio and instrument tracks' strips have the button.
+	const std::string freeze = strip(synth.channel) + " button[control=freeze]";
+	CHECK(elements(app, window, freeze).size() == 1);
+	CHECK(elements(app, window, strip(keys.channel) + " button[control=freeze]").empty());
+	CHECK(!has(element(app, window, freeze), "checked"));
+
+	const auto frozen = [&app, track = synth.track]
+	{
+		const Json project = app.call("project.get");
+		for (const Json& each : project.at("tracks"))
+			if (each.at("id") == track)
+				return !each.at("frozen").is_null();
+		return false;
+	};
+	const auto dialog = [&app](const char* id)
+	{ return app.waitUntil([&] { return elements(app, std::nullopt, id).size() == 1; }); };
+	const std::chrono::seconds rendering(60);
+
+	// Click Freeze Channel: the Freeze Channel Options dialog opens in the project window; OK freezes the track, and
+	// the strip's button lights up.
+	click(app, window, freeze);
+	REQUIRE(dialog("#freeze-options-dialog"));
+	click(app, std::nullopt, "#freeze-options-ok");
+	REQUIRE(app.waitUntil([&] { return frozen(); }, rendering));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, freeze), "checked"); }));
+
+	// On the frozen track, the Unfreeze Channel Options dialog opens; OK unfreezes it, and the button goes dark.
+	click(app, window, freeze);
+	REQUIRE(dialog("#unfreeze-options-dialog"));
+	click(app, std::nullopt, "#unfreeze-options-ok");
+	REQUIRE(app.waitUntil([&] { return !frozen(); }, rendering));
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, freeze), "checked"); }));
+}

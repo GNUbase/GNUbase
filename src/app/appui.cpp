@@ -2466,6 +2466,17 @@ namespace gnubase::app
 			if (m_trackList)
 				m_trackList->select({track});
 		};
+		// Freeze Channel on a strip (reference manual pp. 220, 991-993): the track list opens the freeze or unfreeze
+		// options for the strip's track, later in the step.
+		actions.freezeChannel = [this](uint64_t track)
+		{
+			m_shell.post(
+				[this, track]
+				{
+					if (m_trackList)
+						m_trackList->freezeChannelSettings(track);
+				});
+		};
 		return actions;
 	}
 
@@ -3266,6 +3277,18 @@ namespace gnubase::app
 			[this] { m_shell.post([this] { openArranger(); }); });
 		m_inspector = inspector;
 		inspector->setInputAssignmentFile([this](uint64_t track, bool save) { chooseInputAssignment(track, save); });
+		// Freeze Channel in the inspector (reference manual pp. 220, 991-993): the track list opens the freeze or
+		// unfreeze options for the shown track, later in the step.
+		inspector->setFreezeChannel(
+			[this](uint64_t track)
+			{
+				m_shell.post(
+					[this, track]
+					{
+						if (m_trackList)
+							m_trackList->freezeChannelSettings(track);
+					});
+			});
 		// In a window of its own, the Choose Track Color pane needs a menu in its document (#2026).
 		Rml::ElementDocument* document = element.GetOwnerDocument();
 		if (document == nullptr || !document->HasAttribute("panel"))

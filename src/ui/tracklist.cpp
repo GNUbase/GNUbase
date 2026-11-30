@@ -541,72 +541,8 @@ namespace gnubase::ui
 					tracks.push_back(track);
 			return tracks;
 		};
-		const auto withSetting = [this](const char* key, std::function<void(const Json&)> then)
-		{
-			m_binding.send("settings.get", {{"key", key}},
-				[then = std::move(then), alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
-				{
-					if (!alive.expired() && result.ok())
-						then(result.value.at("value"));
-				});
-		};
-		// The selected tracks that aren't frozen, or if every one is, the frozen ones (to unfreeze).
-		const auto freezable = [this, renderable]
-		{
-			const Json& project = m_display.project();
-			std::vector<uint64_t> unfrozen;
-			std::vector<uint64_t> frozen;
-			for (const uint64_t track : renderable())
-				(project.at("tracks").at(m_index.at(track)).at("frozen").is_null() ? unfrozen : frozen)
-					.push_back(track);
-			return std::make_pair(unfrozen, frozen);
-		};
-		// track.freeze's tail and includeInserts from the user settings.
-		const auto withFreezeOptions = [withSetting](std::function<void(const Json&)> then)
-		{
-			withSetting("render.freezeTail",
-				[withSetting, then = std::move(then)](const Json& tail)
-				{
-					withSetting("render.freezeInserts",
-						[tail, then](const Json& inserts) { then({{"tail", tail}, {"includeInserts", inserts}}); });
-				});
-		};
-		// track.unfreeze's deleteFiles from the user setting (Unfreeze Channel Options, p. 993).
-		const auto unfreeze = [this, withSetting](std::vector<uint64_t> tracks, bool ask)
-		{
-			withSetting("render.deleteFreezeFiles",
-				[this, tracks = std::move(tracks), ask](const Json& deleteFiles)
-				{
-					const Json target = {{"tracks", tracks}};
-					if (ask)
-						openRenderDialog("unfreeze-options.rml", target, {{"deleteFiles", deleteFiles}});
-					else
-						m_binding.send("track.unfreeze", {{"tracks", tracks}, {"deleteFiles", deleteFiles}});
-				});
-		};
-		m_actions["track.freezeSelected"] = [this, freezable, withFreezeOptions, unfreeze]
-		{
-			auto [unfrozen, frozen] = freezable();
-			if (!unfrozen.empty())
-				withFreezeOptions(
-					[this, tracks = std::move(unfrozen)](const Json& options)
-					{
-						Json parameters = options;
-						parameters["tracks"] = tracks;
-						m_binding.send("track.freeze", parameters);
-					});
-			else if (!frozen.empty())
-				unfreeze(std::move(frozen), false);
-		};
-		m_actions["track.freezeSelectedSettings"] = [this, freezable, withFreezeOptions, unfreeze]
-		{
-			auto [unfrozen, frozen] = freezable();
-			if (!unfrozen.empty())
-				withFreezeOptions([this, tracks = std::move(unfrozen)](const Json& options)
-					{ openRenderDialog("freeze-options.rml", {{"tracks", tracks}}, options); });
-			else if (!frozen.empty())
-				unfreeze(std::move(frozen), true);
-		};
+		m_actions["track.freezeSelected"] = [this, renderable] { freezeTracks(renderable(), false); };
+		m_actions["track.freezeSelectedSettings"] = [this, renderable] { freezeTracks(renderable(), true); };
 		// What Render renders: the selected events and parts, else the selection range, else the selected tracks
 		// (reference manual pp. 1474-1477), on audio and instrument tracks; null for nothing.
 		const auto renderTarget = [this, renderable]() -> Json
@@ -648,16 +584,16 @@ namespace gnubase::ui
 			tracks = renderable();
 			return tracks.empty() ? Json() : Json{{"tracks", tracks}};
 		};
-		m_actions["track.renderSelected"] = [this, renderTarget, withSetting]
+		m_actions["track.renderSelected"] = [this, renderTarget]
 		{
 			if (Json target = renderTarget(); !target.is_null())
-				withSetting("render.options", [this, target = std::move(target)](const Json& options)
+				readSetting("render.options", [this, target = std::move(target)](const Json& options)
 					{ m_binding.send("track.renderInPlace", renderParameters(target, options)); });
 		};
-		m_actions["track.renderSettings"] = [this, renderTarget, withSetting]
+		m_actions["track.renderSettings"] = [this, renderTarget]
 		{
 			if (Json target = renderTarget(); !target.is_null())
-				withSetting("render.options", [this, target = std::move(target)](const Json& options)
+				readSetting("render.options", [this, target = std::move(target)](const Json& options)
 					{ openRenderDialog("render-settings.rml", target, options); });
 		};
 		// The chord track (docs/features/chord-track.md, reference manual pp. 1336, 1341-1344): Chords to MIDI onto the
@@ -2653,6 +2589,83 @@ namespace gnubase::ui
 		{
 			m_binding.send("chord.map", {{"parts", parts}, {"mode", mode->GetValue()}});
 		}
+	}
+
+	void TrackList::readSetting(const char* key, std::function<void(const Json&)> then)
+	{
+		m_binding.send("settings.get", {{"key", key}},
+			[then = std::move(then), alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+					then(result.value.at("value"));
+			});
+	}
+
+	void TrackList::withFreezeOptions(std::function<void(const Json&)> then)
+	{
+		readSetting("render.freezeTail",
+			[this, then = std::move(then)](const Json& tail)
+			{
+				readSetting("render.freezeInserts",
+					[tail, then](const Json& inserts) { then({{"tail", tail}, {"includeInserts", inserts}}); });
+			});
+	}
+
+	void TrackList::unfreezeTracks(std::vector<uint64_t> tracks, bool ask)
+	{
+		// track.unfreeze's deleteFiles from the user setting (Unfreeze Channel Options, p. 993).
+		readSetting("render.deleteFreezeFiles",
+			[this, tracks = std::move(tracks), ask](const Json& deleteFiles)
+			{
+				const Json target = {{"tracks", tracks}};
+				if (ask)
+					openRenderDialog("unfreeze-options.rml", target, {{"deleteFiles", deleteFiles}});
+				else
+					m_binding.send("track.unfreeze", {{"tracks", tracks}, {"deleteFiles", deleteFiles}});
+			});
+	}
+
+	void TrackList::freezeTracks(const std::vector<uint64_t>& tracks, bool ask)
+	{
+		// The tracks that aren't frozen, or if every one is, the frozen ones (to unfreeze).
+		const Json& project = m_display.project();
+		std::vector<uint64_t> unfrozen;
+		std::vector<uint64_t> frozen;
+		for (const uint64_t track : tracks)
+		{
+			const auto found = m_index.find(track);
+			if (found == m_index.end() || !project.is_object())
+				continue;
+			(project.at("tracks").at(found->second).at("frozen").is_null() ? unfrozen : frozen).push_back(track);
+		}
+		if (!unfrozen.empty())
+			withFreezeOptions(
+				[this, ask, tracks = std::move(unfrozen)](const Json& options)
+				{
+					if (ask)
+					{
+						openRenderDialog("freeze-options.rml", {{"tracks", tracks}}, options);
+					}
+					else
+					{
+						Json parameters = options;
+						parameters["tracks"] = tracks;
+						m_binding.send("track.freeze", parameters);
+					}
+				});
+		else if (!frozen.empty())
+			unfreezeTracks(std::move(frozen), ask);
+	}
+
+	void TrackList::freezeChannelSettings(uint64_t track)
+	{
+		// Freeze Channel in the inspector and the mixer (reference manual pp. 220, 991-993) freezes the one track,
+		// whatever else is selected (p. 220), and only audio and instrument tracks freeze.
+		const auto found = m_index.find(track);
+		if (found == m_index.end())
+			return;
+		if (const std::string& type = m_tracks[found->second].type; type == "audio" || type == "instrument")
+			freezeTracks({track}, true);
 	}
 
 	void TrackList::openRenderDialog(const char* file, Json target, const Json& options)
