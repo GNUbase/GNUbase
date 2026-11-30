@@ -893,9 +893,13 @@ namespace gnubase::ui
 			{
 				auto index = note.at("channel").get<size_t>();
 				if (colors == "velocity")
+				{
 					index = static_cast<size_t>(std::lround(note.at("velocity").get<double>() * g_maxVelocity)) / 16;
+				}
 				else if (colors == "pitch")
+				{
 					index = note.at("pitch").get<size_t>() % 12;
+				}
 				else if (colors == "gridMatch" && grid > 0)
 				{
 					const int64_t start = partStart + note.at("position").get<int64_t>();

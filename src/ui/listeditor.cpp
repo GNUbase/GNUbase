@@ -1210,9 +1210,13 @@ namespace gnubase::ui
 			if (colors == "channel" && hasChannel(row.type))
 				index = static_cast<size_t>(row.channel);
 			else if (colors == "velocity" && row.isNote())
+			{
 				index = static_cast<size_t>(std::lround(row.value * g_maxVelocity)) / 16;
+			}
 			else if (colors == "pitch" && row.isNote())
+			{
 				index = static_cast<size_t>(row.number) % 12;
+			}
 			else if (colors == "gridMatch" && gridTicks > 0)
 			{
 				const int64_t cell =
