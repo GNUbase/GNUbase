@@ -213,13 +213,17 @@ namespace gnubase::ui
 			}));
 		m_subscriptions.push_back(
 			m_binding.on("rangeClipboard.changed", [this](const engine::Event&) { m_copied = true; }));
-		// The ruler follows snap.changed; keep the cached primary format without another project.get.
+		// The ruler follows snap.changed; keep the cached primary format without another project.get, and the nudge
+		// settings' steps with it while the nudge grid follows it.
 		m_subscriptions.push_back(m_binding.on("project.changed",
 			[this](const engine::Event& event)
 			{
 				if (const auto format = event.data.find("timeFormat");
 					format != event.data.end() && m_project.is_object())
+				{
 					m_project["timeFormat"] = *format;
+					showNudge();
+				}
 			}));
 		m_subscriptions.push_back(m_binding.on(
 			"transport.changed", [this](const engine::Event& event) { followTransport(event.data, event.request); }));
