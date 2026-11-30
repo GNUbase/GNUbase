@@ -191,19 +191,18 @@ The info line shows the range, made with the range selection tool or, with the s
 selection tool: Range Start, Range End, Range Length, Top Track and Bottom Track, which set it (pp. 287-288,
 [inspector.md](inspector.md)).
 
-Range Tool Splits Partly Selected Events (`editing.rangeToolSplitsPartlySelectedEvents`, off by default, on the
-preferences' Editing page, pp. 293, 1595): on, Mute and Unmute (`edit.mute`, `edit.unmute`) and Invert Phase On and
-Off (`audio.invertPhaseOn`, `audio.invertPhaseOff`, pp. 276-277) on a range with a length cut what lies in it out at
-its edges and set that (`range.set`), and Range Start and Range End to Cursor (`edit.moveStartToCursor`,
-`edit.moveEndToCursor`) move what lies in it so that its start or end is at the project cursor (`range.move`), where
-the range goes (p. 259); Mod+clicking the toolbar's Move Left and Move Right (`edit.nudgeContentsLeft`,
-`edit.nudgeContentsRight`, p. 257) moves it a grid step, and Range to Selected Track (`edit.toSelectedTrack`,
-pp. 259-260) onto the tracks from the first selected one on, the range's top track onto it, with the range in both.
-Off, these work on the selected events, as without a range. Mute Source Events of a range render (p. 1476,
-[render-in-place.md](render-in-place.md)) follows it too: on, it mutes what lies in the range, cut at its edges
-(`range.set`); off, every event and part the range reaches into, whole (`range.set` with `whole`). The manual
-describes only the preference on. Dragging the range's contents and Duplicate cut at the edges either way, and the
-nudges move the range, not its contents (p. 290).
+ Range Tool Splits Partly Selected Events (`editing.rangeToolSplitsPartlySelectedEvents`, off by default, on the
+preferences' Editing page, pp. 293, 1595): on, Mute and Unmute (`edit.mute`, `edit.unmute`) and Invert Phase On/Off
+(`audio.invertPhase`, pp. 276-277) on a range with a length cut what lies in it out at its edges and set that
+(`range.set`), and Range Start and Range End to Cursor (`edit.moveStartToCursor`, `edit.moveEndToCursor`) move what lies
+in it so that its start or end is at the project cursor (`range.move`), where the range goes (p. 259); Mod+clicking the
+toolbar's Move Left and Move Right (`edit.nudgeContentsLeft`, `edit.nudgeContentsRight`, p. 257) moves it a grid step,
+and Range to Selected Track (`edit.toSelectedTrack`, pp. 259-260) onto the tracks from the first selected one on, the
+range's top track onto it, with the range in both. Off, these work on the selected events, as without a range. Mute
+Source Events of a range render (p. 1476, [render-in-place.md](render-in-place.md)) follows it too: on, it mutes what
+lies in the range, cut at its edges (`range.set`); off, every event and part the range reaches into, whole (`range.set`
+with `whole`). The manual describes only the preference on. Dragging the range's contents and Duplicate cut at the edges
+either way, and the nudges move the range, not its contents (p. 290).
 
 Not yet: the range in the editors (it comes with its ticket).
 
@@ -293,8 +292,8 @@ Not yet: the range in the editors (it comes with its ticket).
 - `tests/eventediting_tests.cpp`, #2178: Event/Range to Selected Track moves a selected audio event and MIDI part two
   tracks down where they are, in one undo step, and with the preference what lies in the range and the range with it;
   nudging the contents moves the selected event off and the range's contents and the range a grid step on, and back;
-  Invert Phase On and Off invert the selected audio event, and with the preference what lies in the range, cut out of
-  the event and out of the MIDI part, in one undo step each.
+  Invert Phase On/Off toggles the selected audio event, and with the preference what lies in the range, cut out of the
+  event and out of the MIDI part, in one undo step each, taking the first audio event in the range's phase.
 - `tests/inspector_tests.cpp`: the toolbar's Nudge section, hidden by default; Move Right nudges the selected part,
   with Mod what lies in the range, cut out of it, and Move Left the range alone.
 - `tests/eventediting_tests.cpp` (fake window system, real engine): the commands exist; without a range the range

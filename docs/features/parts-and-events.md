@@ -57,18 +57,20 @@ nothing if it fails.
   a sample is cut off with the note on its downbeat. The range commands, Delete Time, Insert Silence and the comp tool
   cut the same way ([range-editing.md](range-editing.md)).
 - **Gluing** audio events where one continues the other in the same clip, as after a split, makes one event; other
-  audio events and audio parts become one audio part ([audio-parts.md](audio-parts.md)). MIDI parts become one part
-  from the first start to the last end, with every note and controller.
+  audio events and audio parts become one audio part ([audio-parts.md](audio-parts.md)). MIDI parts become one part from
+  the first start to the last end, with every note and controller. Audio events that transpose differently or whose
+  phase is inverted differently don't glue: the glued one keeps the first's.
 - **Muting.** Muted audio events and MIDI parts don't play (the render snapshot leaves muted parts out). In DAWproject a
   muted part, like a muted event, is a disabled clip.
-- **Inverting the phase** (pp. 276-277, #2178). Audio > Invert Phase On and Off (`audio.invertPhaseOn`,
-  `audio.invertPhaseOff`, `event.set` `invertPhase`) invert the phase of the selected audio events, or give them their
-  phase back, and the info line's Invert Phase field toggles it ([inspector.md](inspector.md)). Playback, auditioning
-  and the mixdown multiply an inverted event's samples by -1, so its fades and volume curve keep their shape. Parts and
-  MIDI parts have no phase of their own: they stay as they are, as the reference's operation only takes audio events.
-  With Range Tool Splits Partly Selected Events on, a selection range cuts the events at its edges first
-  ([range-editing.md](range-editing.md)). DAWproject has no per-event phase, so only GNUbase's entry in the project file
-  keeps it.
+- **Inverting the phase** (pp. 276-277, #2178). Audio > Invert Phase On/Off (`audio.invertPhase`, `event.set`
+  `invertPhase`) is one toggle: it takes the phase of the first audio event of the selection, the one that starts first,
+  as the info line's Invert Phase field shows it ([inspector.md](inspector.md)), and gives every selected audio event
+  the other one, so a second toggle gives them their phase back. Playback, auditioning and the mixdown multiply an
+  inverted event's samples by -1, so its fades and volume curve keep their shape. Parts and MIDI parts have no phase of
+  their own: they stay as they are, as the reference's operation only takes audio events. With Range Tool Splits Partly
+  Selected Events on, a selection range cuts the events at its edges first and takes the phase of the first audio event
+  in it ([range-editing.md](range-editing.md)). DAWproject has no per-event phase, so only GNUbase's entry in the
+  project file keeps it.
 - **Locks.** A locked event can't be moved, resized, split, glued or removed through the `event.*` commands, and
   `event.set` doesn't put it on another lane unless the same call unlocks it; it can still be copied, muted and
   unlocked. Without `events`, `event.split` leaves locked events alone. The object commands
@@ -263,6 +265,9 @@ Not yet: the info line (#89, which `event.get` feeds), and scrolling an event th
   to silence; GNUbase's entry keeps the phase through a save and a load.
 - `tests/inspector_tests.cpp` and `tests/mainmenu_tests.cpp`: the info line's Invert Phase field, `.unavailable` for a
   MIDI part, shows the first selected audio event's phase and toggles it for every selected one in one undo step; Audio
-  > Invert Phase On and Off do the same from the menu.
+  > Invert Phase On/Off is one menu item that toggles the same way.
+- `tests/eventedit_tests.cpp`: audio events whose phase is inverted differently don't glue, as those that transpose
+  differently don't, so the pieces a range's Invert Phase On/Off makes don't glue back; gluing succeeds once their
+  phase is the same again.
 - `tests/lua/events.lua`: a muted part is silent and plays again after undo; duplicating, shared copies, splitting and
   gluing from Lua.

@@ -1122,9 +1122,9 @@ TEST_CASE("Audio Advanced slice menu entries follow the audio selection and edit
 	}
 }
 
-TEST_CASE("Audio > Invert Phase On and Off invert the selected audio events", "[ui]")
+TEST_CASE("Audio > Invert Phase On/Off toggles the phase of the selected audio events", "[ui]")
 {
-	// Reference manual pp. 276-277 (#2178).
+	// Reference manual pp. 276-277 (#2178): one item, which the manual names On/Off.
 	const test::TempDir dir;
 	test::Audio audio;
 	audio.samples.assign(48000, 0.25F);
@@ -1142,19 +1142,22 @@ TEST_CASE("Audio > Invert Phase On and Off invert the selected audio events", "[
 			.get<uint64_t>();
 	REQUIRE(app.waitUntil([&] { return display.project().at("audioEvents").size() == 1; }));
 
-	// Both items are in the Audio menu and invert the selected audio events, each in one undo step.
-	const std::string on = "menuitem[command=\"audio.invertPhaseOn\"]";
-	const std::string off = "menuitem[command=\"audio.invertPhaseOff\"]";
+	// The item is in the Audio menu under the manual's name, and one click inverts the selected audio events, in one
+	// undo step.
+	const std::string item = "menuitem[command=\"audio.invertPhase\"]";
 	display.select({event});
 	click(app, "#menu-bar button[menu=audio-menu]");
-	REQUIRE(app.waitUntil([&] { return shown(app, on) && shown(app, off); }));
+	REQUIRE(app.waitUntil([&] { return shown(app, item); }));
+	CHECK(element(app, item).value("text", std::string()) == "Invert Phase On/Off");
 	const Json before = app.call("project.get");
 	const size_t steps = app.call("history.get").at("steps").size();
-	click(app, on);
+	click(app, item);
 	REQUIRE(app.waitUntil([&] { return display.project().at("audioEvents")[0].at("invertPhase") == true; }));
 	CHECK(app.call("history.get").at("steps").size() == steps + 1);
+
+	// The same item takes the phase back, since its value comes from the first selected audio event.
 	click(app, "#menu-bar button[menu=audio-menu]");
-	click(app, off);
+	click(app, item);
 	REQUIRE(app.waitUntil([&] { return display.project().at("audioEvents")[0].at("invertPhase") == false; }));
 	CHECK(app.call("project.get") == before);
 	app.call("history.undo");

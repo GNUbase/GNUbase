@@ -645,7 +645,7 @@ namespace gnubase::engine::settings
 					true},
 				{"editing.rangeToolSplitsPartlySelectedEvents",
 					"Range Tool Splits Partly Selected Events (reference manual pp. 276-277, 293, 1595): Mute, Unmute, "
-					"Invert Phase On and Off, and Range Start and Range End to Cursor on a selection range work on "
+					"Invert Phase On/Off, and Range Start and Range End to Cursor on a selection range work on "
 					"what "
 					"lies in it, cutting the events and parts it reaches into at its edges (range.set, range.move). "
 					"Off, "

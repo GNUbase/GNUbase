@@ -1237,6 +1237,11 @@ namespace gnubase::engine
 				for (size_t i = 1; i < items.size(); ++i)
 					require(items[i].audio->transpose == first.audio->transpose,
 						"audio events that transpose differently by their own Transpose don't glue");
+				// Nor do events of a different phase, which the glued event keeps from the first one: the pieces a
+				// range cut out of one event play with the wrong sign after a glue that mixed them (#2178).
+				for (size_t i = 1; i < items.size(); ++i)
+					require(items[i].audio->invertPhase == first.audio->invertPhase,
+						"audio events whose phase is inverted differently don't glue");
 				for (size_t i = 1; i < items.size(); ++i)
 				{
 					first.audio->length += items[i].audio->length;
@@ -3849,9 +3854,10 @@ namespace gnubase::engine
 				"that continue the first one's pattern, as the pieces of a split do, stay that pattern event; "
 				"otherwise the pattern events' steps become notes of the glued part, as they played. "
 				"Refused for audio events that continue each other but follow global transpose differently, by their "
-				"root key or Global Transpose, or transpose differently by their own transpose, and for MIDI parts "
-				"that follow global transpose differently: the glued event or part keeps the first one's, so the "
-				"others would play at another pitch (audioEvent.set, midiPart.set). Returns the event or part.",
+				"root key or Global Transpose, transpose differently by their own transpose, or have a different "
+				"phase, and for MIDI parts that follow global transpose differently: the glued event or part keeps "
+				"the first one's, so the others would play at another pitch, or with the other sign (audioEvent.set, "
+				"midiPart.set). Returns the event or part.",
 				schema({{"events", events()}}, {"events"}), schema({{"event", integer()}}, {"event"}), false},
 			"Glue", glueEvents);
 
@@ -4013,7 +4019,7 @@ namespace gnubase::engine
 				"Splits the audio events and MIDI parts on " + range +
 					" at its edges as range.split does (splitNotes too), then sets those in it as event.set does: "
 					"mute or unmute them, or invert the phase of the audio events among them (invertPhase), which "
-					"Mute, Unmute and Invert Phase On and Off on a selection range with Range Tool Splits Partly "
+					"Mute, Unmute and Invert Phase On/Off on a selection range with Range Tool Splits Partly "
 					"Selected Events do (reference manual pp. 276-277, 293, 1595). Locked events stay whole and are "
 					"set only when they lie wholly in the range. whole true splits nothing and sets every event and "
 					"part the range reaches into, whole, as Mute Source Events of a range does with that preference "

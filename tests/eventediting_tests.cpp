@@ -2927,8 +2927,8 @@ TEST_CASE("with Range Tool Splits Partly Selected Events, mute, unmute and Range
 		}));
 }
 
-TEST_CASE("with Range Tool Splits Partly Selected Events, Invert Phase inverts what lies in the range, cut out first",
-	"[unit]")
+TEST_CASE(
+	"Invert Phase On/Off toggles the selected audio events, cutting a range's partly selected ones out first", "[unit]")
 {
 	// Invert Phase (reference manual pp. 276-277, 1595) and the preference (#2178).
 	Fixture f;
@@ -2944,16 +2944,28 @@ TEST_CASE("with Range Tool Splits Partly Selected Events, Invert Phase inverts w
 		std::sort(result.begin(), result.end());
 		return result;
 	};
+	// The project window reads the phase from the project it shows, which follows each edit: wait for it before the
+	// toggle that comes next.
+	const auto shown = [&f]
+	{
+		std::vector<std::pair<int64_t, bool>> result;
+		for (const Json& event : f.display.project().value("audioEvents", Json::array()))
+			result.emplace_back(event.at("position").get<int64_t>(), event.value("invertPhase", false));
+		std::sort(result.begin(), result.end());
+		return result;
+	};
 	const size_t before = f.call("history.get").at("steps").size();
 
-	// Off by default: Invert Phase On inverts the selected audio events, and Invert Phase Off gives them their
-	// phase back, each in one undo step.
+	// Off by default: the one toggle inverts the selected audio events, taking the phase from the first of them, and
+	// gives it back when it runs again, each in one undo step.
 	f.display.select({f.event});
-	f.run("audio.invertPhaseOn");
+	f.run("audio.invertPhase");
 	REQUIRE(f.waitUntil([&phases] { return phases() == std::vector<std::pair<int64_t, bool>>{{96000, true}}; }));
 	CHECK(f.call("history.get").at("steps").size() == before + 1);
-	f.run("audio.invertPhaseOff");
+	REQUIRE(f.waitUntil([&shown] { return shown() == std::vector<std::pair<int64_t, bool>>{{96000, true}}; }));
+	f.run("audio.invertPhase");
 	REQUIRE(f.waitUntil([&phases] { return phases() == std::vector<std::pair<int64_t, bool>>{{96000, false}}; }));
+	REQUIRE(f.waitUntil([&shown] { return shown() == std::vector<std::pair<int64_t, bool>>{{96000, false}}; }));
 
 	// On, the range from 1.5 to 2.25 seconds cuts the event at its edges first, and only the piece in it is
 	// inverted; the part is cut too, in the same undo step.
@@ -2961,10 +2973,22 @@ TEST_CASE("with Range Tool Splits Partly Selected Events, Invert Phase inverts w
 	f.display.setTool(ui::Tool::RangeSelection);
 	f.display.setRange(ui::RangeSelection{72000, 108000, {audio, midi}});
 	f.step();
-	f.run("audio.invertPhaseOn");
+	f.run("audio.invertPhase");
 	REQUIRE(f.waitUntil(
 		[&phases] { return phases() == std::vector<std::pair<int64_t, bool>>{{96000, true}, {108000, false}}; }));
 	CHECK(f.parts().size() == 3);
+	REQUIRE(f.waitUntil(
+		[&shown] { return shown() == std::vector<std::pair<int64_t, bool>>{{96000, true}, {108000, false}}; }));
+
+	// The toggle takes the phase from the first audio event in the range, the piece the range cut there, and gives it
+	// back to that piece.
+	f.run("audio.invertPhase");
+	REQUIRE(f.waitUntil(
+		[&phases] { return phases() == std::vector<std::pair<int64_t, bool>>{{96000, false}, {108000, false}}; }));
+	CHECK(f.parts().size() == 3);
+
+	// One undo step each, which takes the cuts back too.
+	f.call("history.undo");
 	f.call("history.undo");
 	REQUIRE(f.waitUntil([&f, &phases]
 		{ return f.parts().size() == 1 && phases() == std::vector<std::pair<int64_t, bool>>{{96000, false}}; }));
