@@ -589,8 +589,8 @@ TEST_CASE("the pool panel says which files Clean Up Media Folders couldn't remov
 	CHECK(document.GetElementById("pool-message")->IsClassSet("error"));
 }
 
-TEST_CASE("the pool panel says which media and frozen tracks Prepare Archive left alone because they changed meanwhile",
-	"[ui]")
+TEST_CASE(
+	"the pool panel says which media and tracks Prepare Archive left alone because they changed meanwhile", "[ui]")
 {
 	test::UiApp app({640, 480});
 	ui::EngineBinding binding{app.engine()};
@@ -603,14 +603,14 @@ TEST_CASE("the pool panel says which media and frozen tracks Prepare Archive lef
 			{}});
 	CHECK(document.GetElementById("pool-message")->GetInnerRML() ==
 		"Copied 1 file into the project folder; 2 files changed meanwhile and were left as they are.");
-	// The frozen tracks whose freeze file changed meanwhile keep it (#2001).
+	// Tracks whose freeze file or picture changed meanwhile keep it.
 	panel.report("media.prepareArchive",
 		{0,
 			{{"copied", Json::array()}, {"missing", Json::array()}, {"changed", Json::array({2})},
 				{"changedTracks", Json::array({4})}},
 			{}});
 	CHECK(document.GetElementById("pool-message")->GetInnerRML() ==
-		"Copied 0 files into the project folder; 1 file changed meanwhile and was left as it is; 1 frozen track "
+		"Copied 0 files into the project folder; 1 file changed meanwhile and was left as it is; 1 track "
 		"changed meanwhile and was left as it is.");
 }
 
