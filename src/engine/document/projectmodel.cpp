@@ -2100,7 +2100,7 @@ namespace gnubase::engine
 				send.on = item.value("on", send.on);
 				if (item.contains("level"))
 				{
-					const size_t index = static_cast<size_t>(number - 1);
+					const auto index = static_cast<size_t>(number - 1);
 					const double moved = after.sends[index].level - before.sends[index].level;
 					// Like the fader, the level stops at its ends.
 					send.level = std::clamp(send.level + moved, g_minChannelVolume, project.maxVolume);

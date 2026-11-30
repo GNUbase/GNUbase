@@ -319,7 +319,7 @@ namespace gnubase::engine
 				const auto at = std::find(slots.begin(), slots.end(), parameter.target.slot);
 				if (at == slots.end())
 					return;
-				const size_t index = static_cast<size_t>(std::distance(slots.begin(), at));
+				const auto index = static_cast<size_t>(std::distance(slots.begin(), at));
 				const std::string& plugin = project.slots.at(parameter.target.slot).plugin;
 				for (const ObjectId other : linkedTo(project, channel.id, "inserts", true))
 				{
@@ -354,15 +354,13 @@ namespace gnubase::engine
 					if (to.format != ChannelFormat::None)
 					{
 						const processors::ParameterInfo* info = findStripParameter(parameter.target.parameter);
-						if (info != nullptr && info->stepped)
+						if (info == nullptr || info->stepped)
 							setStripValue(to.sections, parameter.target.parameter, newValue);
-						else if (info != nullptr)
+						else
 							// By as much as it moved, stopping at the parameter's ends (p. 460, without Abs).
 							setStripValue(to.sections, parameter.target.parameter,
 								std::clamp(stripValue(to.sections, parameter.target.parameter) + (newValue - before),
 									info->minimum, info->maximum));
-						else
-							setStripValue(to.sections, parameter.target.parameter, newValue);
 					}
 					break;
 				}

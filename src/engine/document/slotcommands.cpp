@@ -165,7 +165,7 @@ namespace gnubase::engine
 				const auto at = std::find(slots.begin(), slots.end(), slot.id);
 				if (at != slots.end())
 				{
-					const size_t index = static_cast<size_t>(std::distance(slots.begin(), at));
+					const auto index = static_cast<size_t>(std::distance(slots.begin(), at));
 					for (const ObjectId other : linkedTo(project, slot.channel, "inserts", true))
 					{
 						Channel& otherChannel = project.channels.at(other);
