@@ -3815,7 +3815,8 @@ namespace gnubase::engine
 				const ResetRender resetRender{m_applyingRender, applying};
 				Project before = m_project;
 				const bool followsEvents = m_automationFollowsEvents; // automation.set in a transaction changes it
-				const std::shared_ptr<const RangeClipboard> clipboard = m_clipboard; // and range.cut this
+				const std::shared_ptr<const RangeClipboard> clipboard = m_clipboard;        // and range.cut this
+				const std::shared_ptr<const LaneClipboard> laneClipboard = m_laneClipboard; // and controller.cut this
 				Json result;
 				std::optional<ProjectChange> change; // computed here only for the render locks, else by record (#1850)
 				try
@@ -3837,6 +3838,7 @@ namespace gnubase::engine
 					m_project = std::move(before);
 					m_automationFollowsEvents = followsEvents;
 					m_clipboard = clipboard;
+					m_laneClipboard = laneClipboard;
 					tieUnfrozenFiles(0);
 					throw;
 				}
