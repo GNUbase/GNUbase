@@ -171,9 +171,11 @@ TEST_CASE("linked channels pass on the settings their group links, unless linked
 
 	const Json added = run(client, "linkGroup.add", {{"channels", {a, b, c}}, {"pan", true}});
 	const ObjectId group = groupOf(added);
+	// By default a group links the volume, the sends, the routing and the selection (reference manual p. 458).
 	CHECK(added.at("group") ==
 		Json({{"id", group}, {"name", "Link Group 1"}, {"channels", {a, b, c}}, {"volume", true}, {"pan", true},
-			{"mute", false}, {"record", false}, {"eq", false}, {"dynamics", false}, {"sends", true}, {"vca", 0}}));
+			{"mute", false}, {"record", false}, {"eq", false}, {"dynamics", false}, {"sends", true}, {"inserts", false},
+			{"automation", false}, {"routing", true}, {"selection", true}, {"vca", 0}}));
 	CHECK(groups(client).size() == 1);
 
 	// The fader and the pan move by as much as the channel's, and stop at their ends.
@@ -587,6 +589,223 @@ TEST_CASE("new link groups get a name no other group has", "[unit]")
 		"Link Group 3");
 }
 
+TEST_CASE("link groups link the routing, the inserts, the automation read/write and the selection (p. 458)", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId a = add(client, "audio");
+	const ObjectId b = add(client, "audio");
+	const ObjectId midi = add(client, "midi");
+	const Json added = run(client, "linkGroup.add", {{"channels", {a, b, midi}}});
+	const ObjectId group = groupOf(added);
+	CHECK(added.at("group") ==
+		Json({{"id", group}, {"name", "Link Group 1"}, {"channels", {a, b, midi}}, {"volume", true}, {"pan", false},
+			{"mute", false}, {"record", false}, {"eq", false}, {"dynamics", false}, {"sends", true}, {"inserts", false},
+			{"automation", false}, {"routing", true}, {"selection", true}, {"vca", 0}}));
+
+	const auto busNamed = [&client](const std::string& name)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& bus : project.at("busses"))
+			if (bus.at("direction") == "output" && bus.at("name") == name)
+				return bus.at("id").get<ObjectId>();
+		FAIL("no output bus " << name);
+	};
+	const ObjectId stereoOut = busNamed("Stereo Out");
+	const ObjectId other =
+		run(client, "bus.add", {{"direction", "output"}, {"name", "Other"}}).at("bus").at("id").get<ObjectId>();
+
+	// Routing: the output goes on as it is given; a MIDI channel keeps its own, as its output must be an instrument's.
+	run(client, "channel.set", {{"channel", a}, {"output", other}});
+	CHECK(channelJson(client, a).at("output") == other);
+	CHECK(channelJson(client, b).at("output") == other);
+	CHECK(channelJson(client, midi).at("output") == 0);
+	run(client, "linkGroup.set", {{"group", group}, {"routing", false}});
+	run(client, "channel.set", {{"channel", a}, {"output", stereoOut}});
+	CHECK(channelJson(client, b).at("output") == other);
+	run(client, "linkGroup.set", {{"group", group}, {"routing", true}});
+	run(client, "channel.set", {{"channel", a}, {"output", stereoOut}, {"linked", false}});
+	CHECK(channelJson(client, b).at("output") == other);
+	run(client, "channel.set", {{"channel", a}, {"output", stereoOut}});
+	CHECK(channelJson(client, b).at("output") == stereoOut);
+
+	// Inserts, at the slot level (p. 460): one slot's settings go on to the same slot of the others, other slots stay.
+	const auto insert = [&client](ObjectId channel, const char* plugin, int64_t index = -1)
+	{
+		Json parameters = {{"channel", channel}, {"plugin", plugin}};
+		if (index >= 0)
+			parameters["index"] = index;
+		return run(client, "plugin.insert", std::move(parameters)).at("slot").at("id").get<ObjectId>();
+	};
+	const ObjectId eqA = insert(a, "builtin:eq");
+	const ObjectId limiterA = insert(a, "builtin:limiter");
+	const ObjectId eqB = insert(b, "builtin:eq");
+	const ObjectId limiterB = insert(b, "builtin:limiter");
+	const auto slot = [&client](ObjectId id) { return run(client, "plugin.get", {{"slot", id}}).at("slot"); };
+	run(client, "plugin.set", {{"slot", eqA}, {"bypass", true}});
+	CHECK(slot(eqB).at("bypass") == false); // the group doesn't link the inserts yet
+	run(client, "linkGroup.set", {{"group", group}, {"inserts", true}});
+	run(client, "plugin.set", {{"slot", eqA}, {"bypass", true}});
+	CHECK(slot(eqA).at("bypass") == true);
+	CHECK(slot(eqB).at("bypass") == true);       // slot 1 of b
+	CHECK(slot(limiterB).at("bypass") == false); // its slot 2 stays
+	CHECK(slot(limiterA).at("bypass") == false);
+	run(client, "plugin.set", {{"slot", eqA}, {"bypass", false}, {"linked", false}});
+	CHECK(slot(eqA).at("bypass") == false);
+	CHECK(slot(eqB).at("bypass") == true);
+	// A plugin's parameter in a slot goes on to the same slot of the others, as the value given.
+	const Json targetA = {{"type", "plugin"}, {"slot", eqA}, {"parameter", 0}};
+	const Json targetB = {{"type", "plugin"}, {"slot", eqB}, {"parameter", 0}};
+	run(client, "parameter.set", {{"channel", a}, {"target", targetA}, {"value", 0.7}});
+	CHECK(run(client, "parameter.get", {{"channel", b}, {"target", targetB}}).at("parameter").at("value") == 0.7);
+	// A slot with another plugin in it takes the switch, not the parameter.
+	const ObjectId c = add(client, "audio");
+	const ObjectId otherPlugin = insert(c, "builtin:gainPan");
+	run(client, "linkGroup.set", {{"group", group}, {"channels", {a, b, c, midi}}});
+	run(client, "plugin.set", {{"slot", eqA}, {"active", false}});
+	CHECK(slot(otherPlugin).at("active") == false); // slot 1 of c, whatever plugin is in it
+	const Json otherTarget = {{"type", "plugin"}, {"slot", otherPlugin}, {"parameter", 0}};
+	const double otherBefore = run(client, "parameter.get", {{"channel", c}, {"target", otherTarget}})
+								   .at("parameter")
+								   .at("value")
+								   .get<double>();
+	run(client, "parameter.set", {{"channel", a}, {"target", targetA}, {"value", 0.2}});
+	CHECK(run(client, "parameter.get", {{"channel", c}, {"target", otherTarget}}).at("parameter").at("value") ==
+		otherBefore); // a different plugin's slot keeps its own parameter
+
+	// Automation read/write: a lane's read goes on to the linked channels' lanes for the same target.
+	const auto laneOf = [&client](ObjectId channel)
+	{
+		return run(
+			client, "automationLane.add", {{"track", trackOf(client, channel)}, {"target", {{"type", "volume"}}}})
+			.at("lane")
+			.at("id")
+			.get<ObjectId>();
+	};
+	const ObjectId laneA = laneOf(a);
+	const ObjectId laneB = laneOf(b);
+	const auto readOf = [&client](ObjectId lane)
+	{
+		const Json listed = run(client, "automationLane.list");
+		for (const Json& item : listed.at("lanes"))
+			if (item.at("id") == lane)
+				return item.at("read").get<bool>();
+		FAIL("no lane " << lane);
+	};
+	run(client, "automationLane.set", {{"lane", laneA}, {"read", false}});
+	CHECK(readOf(laneB) == true); // the group doesn't link the automation read/write yet
+	run(client, "linkGroup.set", {{"group", group}, {"automation", true}});
+	run(client, "automationLane.set", {{"lane", laneA}, {"read", false}});
+	CHECK(readOf(laneA) == false);
+	CHECK(readOf(laneB) == false);
+	run(client, "automationLane.set", {{"lane", laneA}, {"read", true}, {"linked", false}});
+	CHECK(readOf(laneA) == true);
+	CHECK(readOf(laneB) == false);
+
+	// Selection is a flag the views read (p. 460): on by default, changed by linkGroup.set.
+	CHECK(groups(client).at(0).at("selection") == true);
+	run(client, "linkGroup.set", {{"group", group}, {"selection", false}});
+	CHECK(groups(client).at(0).at("selection") == false);
+}
+
+TEST_CASE("linked equalizer, dynamics and send changes go on by as much as they moved, stopping at their ends (p. 460)",
+	"[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId a = add(client, "audio");
+	const ObjectId b = add(client, "audio");
+	// channel.set's eq with one band's gain, and its send 1 with the given fields.
+	const auto setEqGain = [&client](ObjectId channel, double gain)
+	{
+		Json bands = Json::array();
+		bands.push_back(Json{{"band", 1}, {"gain", gain}});
+		run(client, "channel.set", {{"channel", channel}, {"eq", {{"bands", std::move(bands)}}}});
+	};
+	const auto setSend = [&client](ObjectId channel, const Json& fields)
+	{
+		Json item = Json{{"send", 1}};
+		item.merge_patch(fields);
+		Json sends = Json::array();
+		sends.push_back(std::move(item));
+		run(client, "channel.set", {{"channel", channel}, {"sends", std::move(sends)}});
+	};
+	setEqGain(b, 2.0);
+	setSend(b, Json{{"level", -6.0}});
+	groupOf(run(client, "linkGroup.add", {{"channels", {a, b}}, {"eq", true}, {"dynamics", true}}));
+	const auto gainOf = [&client](ObjectId channel)
+	{ return channelJson(client, channel).at("eq").at("bands").at(0).at("gain").get<double>(); };
+	const auto thresholdOf = [&client](ObjectId channel)
+	{ return channelJson(client, channel).at("strip").at("gate").at("threshold").get<double>(); };
+	const auto sendOf = [&client](ObjectId channel) { return channelJson(client, channel).at("sends").at(0); };
+
+	// channel.set's eq: by as much as the band's gain moved.
+	setEqGain(a, 5.0);
+	CHECK(gainOf(a) == 5.0);
+	CHECK(gainOf(b) == 7.0); // 2 + (5 - 0)
+	// Stopping at the end.
+	setEqGain(a, 24.0);
+	CHECK(gainOf(b) == 24.0); // 7 + (24 - 5), stopped at the gain's top
+	setEqGain(a, 10.0);
+	CHECK(gainOf(b) == 10.0); // 24 + (10 - 24)
+	// The pre section isn't linked, as channel.set doesn't pass it on either.
+	run(client, "channel.set", {{"channel", a}, {"pre", {{"gain", -6.0}}}});
+	CHECK(channelJson(client, b).at("pre").at("gain") == 0.0);
+
+	// parameter.set passes a section's parameter on the same way.
+	run(client, "parameter.set",
+		{{"channel", a}, {"target", {{"type", "strip"}, {"parameter", 14}}}, {"value", 8.0}}); // EQ 1's gain
+	CHECK(gainOf(a) == 8.0);
+	CHECK(gainOf(b) == 8.0); // 10 + (8 - 10)
+	// A switch goes on as it is.
+	run(client, "parameter.set",
+		{{"channel", a}, {"target", {{"type", "strip"}, {"parameter", 70}}}, {"value", 1.0}}); // the limiter's
+	CHECK(channelJson(client, b).at("strip").at("limiter").at("on") == true);
+	// The dynamics' numeric parameters move alike: the gate's threshold from -40 to -30 moves b's by 10.
+	run(client, "channel.set", {{"channel", a}, {"strip", {{"gate", Json{{"threshold", -30.0}}}}}});
+	CHECK(thresholdOf(a) == -30.0);
+	CHECK(thresholdOf(b) == -30.0);
+
+	// Sends: the level moves by as much as it did, stopping at its ends; on and pre-fader go on as given.
+	setSend(a, Json{{"level", -3.0}, {"on", false}});
+	CHECK(sendOf(a).at("level") == -3.0);
+	CHECK(sendOf(b).at("level") == -9.0); // -6 + (-3 - 0)
+	CHECK(sendOf(b).at("on") == false);
+	setSend(a, Json{{"level", -200.0}});
+	CHECK(sendOf(b).at("level") == g_minChannelVolume); // stopped at the bottom
+
+	// linked false changes only the channel (Sus, p. 460).
+	Json bands = Json::array();
+	bands.push_back(Json{{"band", 1}, {"gain", 0.0}});
+	run(client, "channel.set", {{"channel", a}, {"eq", {{"bands", std::move(bands)}}}, {"linked", false}});
+	CHECK(gainOf(a) == 0.0);
+	CHECK(gainOf(b) == 8.0);
+}
+
+TEST_CASE("a link group with a VCA fader links only the sends and the routing (p. 458)", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId vca = add(client, "vca");
+	const ObjectId a = add(client, "audio");
+	const ObjectId b = add(client, "audio");
+	const ObjectId group = groupOf(run(client, "linkGroup.add",
+		{{"channels", {a, b}}, {"vca", vca}, {"pan", true}, {"mute", true}, {"record", true}, {"eq", true},
+			{"dynamics", true}, {"inserts", true}, {"automation", true}, {"selection", true}}));
+	const Json linked = groups(client).at(0);
+	CHECK(linked.at("sends") == true);
+	CHECK(linked.at("routing") == true);
+	for (const char* flag : {"volume", "pan", "mute", "record", "eq", "dynamics", "inserts", "automation", "selection"})
+		CHECK(linked.at(flag) == false);
+
+	// Taking the VCA fader away turns the volume link back on (p. 518); the rest stay off.
+	run(client, "linkGroup.set", {{"group", group}, {"vca", 0}});
+	CHECK(groups(client).at(0).at("volume") == true);
+	CHECK(groups(client).at(0).at("eq") == false);
+	CHECK(groups(client).at(0).at("routing") == true);
+	CHECK(groups(client).at(0).at("sends") == true);
+}
+
 TEST_CASE("link groups and VCA tracks are saved and loaded with the project", "[integration]")
 {
 	const test::TempDir dir;
@@ -596,8 +815,13 @@ TEST_CASE("link groups and VCA tracks are saved and loaded with the project", "[
 	const ObjectId vca = add(client, "vca");
 	const ObjectId a = add(client, "audio");
 	const ObjectId b = add(client, "group");
+	const ObjectId c = add(client, "audio");
 	run(client, "channel.set", {{"channel", vca}, {"volume", -4.5}});
 	run(client, "linkGroup.add", {{"channels", {a, b}}, {"vca", vca}, {"name", "Strings"}, {"mute", true}});
+	// A group without a VCA fader keeps the links it is given, the new ones too.
+	run(client, "linkGroup.add",
+		{{"channels", {c}}, {"name", "Horns"}, {"eq", true}, {"inserts", true}, {"automation", true},
+			{"routing", false}, {"selection", true}, {"pan", true}});
 	run(client, "channel.set", {{"channel", vca}, {"monitor", true}, {"recordEnable", true}, {"listen", true}});
 	const Json vcaBefore = channelJson(client, vca);
 	const Json before = run(client, "project.get");
