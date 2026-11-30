@@ -726,7 +726,7 @@ namespace gnubase::ui
 			// draw again for every level, and the level only crops them.
 			void showColors()
 			{
-				const Rml::String handles = GetAttribute<Rml::String>("handles", "");
+				const auto handles = GetAttribute<Rml::String>("handles", "");
 				const float minimum = number(*this, "min", -60.0F);
 				const float maximum = number(*this, "max", 6.0F);
 				if (static_cast<std::string>(handles) == m_handles && minimum == m_minimum && maximum == m_maximum)

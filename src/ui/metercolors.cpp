@@ -52,8 +52,11 @@ namespace gnubase::ui
 				return fraction < 0.5F ? from : to;
 			Rgb mixed{};
 			for (size_t channel = 0; channel < mixed.size(); ++channel)
-				mixed[channel] = static_cast<int>(std::lround(static_cast<float>(lower->at(channel)) +
-					(static_cast<float>(upper->at(channel)) - static_cast<float>(lower->at(channel))) * fraction));
+			{
+				const float from = static_cast<float>(lower->at(channel));
+				const float to = static_cast<float>(upper->at(channel));
+				mixed[channel] = static_cast<int>(std::lround(from + ((to - from) * fraction)));
+			}
 			return hex(mixed);
 		}
 
@@ -190,8 +193,9 @@ namespace gnubase::ui
 		// The slices' edges: a decibel each, split at a handle's level, where the color steps if the handle's two
 		// colors differ.
 		std::vector<float> edges{minimum};
-		for (float level = minimum + g_blendStep; level < maximum; level += g_blendStep)
-			edges.push_back(level);
+		const auto steps = static_cast<int>((maximum - minimum) / g_blendStep);
+		for (int step = 1; step < steps; ++step)
+			edges.push_back(minimum + (static_cast<float>(step) * g_blendStep));
 		for (const MeterColorHandle& handle : handles)
 			if (handle.level > minimum && handle.level < maximum)
 				edges.push_back(handle.level);

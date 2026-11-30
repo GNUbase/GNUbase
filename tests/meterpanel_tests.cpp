@@ -85,6 +85,13 @@ namespace
 		return color->Get<Rml::Colourb>();
 	}
 
+	// An element's green channel, -1 without a color code of its own.
+	int green(Rml::Element* element)
+	{
+		const std::optional<Rml::Colourb> color = background(element);
+		return color ? color->green : -1;
+	}
+
 	// A control in the meter display, which a test sets as the user would.
 	Rml::ElementFormControl* control(test::UiApp& app, const std::string& selector)
 	{
@@ -969,12 +976,10 @@ TEST_CASE("the meters draw a scale's color handles as solid slices, and the them
 	CHECK(background(slices[50]) == Rml::Colourb(0xd0, 0x30, 0x30, 255)); // above the -10 handle: its upper color
 	CHECK(background(slices[59]) == Rml::Colourb(0xd0, 0x30, 0x30, 255));
 	// The blend: each slice between the handles is nearer the color of the handle it is nearer to.
-	REQUIRE(background(slices[30]) != std::nullopt);
+	CHECK(green(slices[30]) >= 0);
 	CHECK(background(slices[30]) != Rml::Colourb(0x20, 0x40, 0x60, 255));
-	REQUIRE(background(slices[40]) != std::nullopt);
-	REQUIRE(background(slices[49]) != std::nullopt);
-	CHECK(background(slices[30])->green < background(slices[40])->green);
-	CHECK(background(slices[40])->green < background(slices[49])->green);
+	CHECK(green(slices[30]) < green(slices[40]));
+	CHECK(green(slices[40]) < green(slices[49]));
 	// The step at -10 dB: the slice below the handle is the blend, the one above it the handle's upper color.
 	CHECK(background(slices[49]) != background(slices[50]));
 	// The master meter's RMS level over the bar shows the same colors.

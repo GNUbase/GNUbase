@@ -166,7 +166,13 @@ namespace gnubase::ui
 		{
 			std::string rml;
 			for (const auto& [value, label] : meterScaleNames())
-				rml += std::string(R"(<option value=")") + value + R"(">)" + label + "</option>";
+			{
+				rml += R"(<option value=")";
+				rml += value;
+				rml += R"(">)";
+				rml += label;
+				rml += "</option>";
+			}
 			return rml;
 		}
 
