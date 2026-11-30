@@ -69,7 +69,23 @@
 
 .list-editor-rows
 {
+	position: relative;
 	flex-shrink: 0;
+}
+
+/* The selection rectangle that the object selection tool drags in the event display (p. 1255): code sets where it
+   is, and .shown while it is dragged; the themes color it. */
+.list-editor-rows .tool-rectangle
+{
+	display: none;
+	position: absolute;
+	box-sizing: border-box;
+	pointer-events: none;
+}
+
+.list-editor-rows .tool-rectangle.shown
+{
+	display: block;
 }
 
 .list-row
