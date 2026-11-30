@@ -2,7 +2,9 @@
 
 Listening to one audio track without the transport (#470, reference manual pp. 252-253): the play tool's two modes
 in the project window ([tools.md](tools.md)), and the commands behind them, which MCP and Lua have too. The code is
-`Audition` in `src/engine/audio/audition.h`; the audio engine owns one.
+`Audition` in `src/engine/audio/audition.h`; the audio engine owns one. The crossfade editor's Play Fade Out, Play
+Crossfade and Play Fade In buttons audition the crossfade's parts on its track the same way
+([fades.md](fades.md), reference manual p. 391).
 
 ## Commands
 

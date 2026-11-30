@@ -3930,6 +3930,45 @@ TEST_CASE("the Fades menu's commands fade to the range, crossfade and remove fad
 	CHECK(f.waitUntil([&f] { return f.audioEvents()[1].at("crossfade").is_null(); }));
 }
 
+TEST_CASE("dragging a crossfade out of its event removes it", "[unit]")
+{
+	// Reference manual p. 395: a crossfade is also removed by clicking and dragging it outside the event. The
+	// second event from 2.25 to 2.75 seconds overlaps the first (2 to 2.5) from 2.25 to 2.5, x 225 to 250 dp.
+	Fixture f;
+	f.call("snap.set", {{"on", false}});
+	const Json first = f.audioEvents()[0];
+	const auto second =
+		f.call("audioEvent.add",
+			 {{"track", first.at("track")}, {"clip", first.at("clip")}, {"position", 108000}, {"length", 24000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	REQUIRE(f.waitUntil([&f] { return f.lanes("events")[0].events.size() == 2; }));
+	f.call("event.crossfade", {{"events", {f.event, second}}});
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[1].at("crossfade").is_object(); }));
+	f.display.select({f.event, second});
+
+	// A click in the crossfade's zone, where the events overlap, selects and removes nothing.
+	f.click(237, 20);
+	CHECK(f.audioEvents()[1].at("crossfade").is_object());
+
+	// A drag that stays inside the event's lane does nothing either.
+	f.drag(237, 20, 245, 30);
+	CHECK(f.audioEvents()[1].at("crossfade").is_object());
+
+	// Dragged out of the lane, the crossfade is removed, as one undo step.
+	f.drag(237, 20, 237, 60);
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[1].at("crossfade").is_null(); }));
+	CHECK(f.call("history.get").at("steps").back().at("action") == "Remove crossfades");
+	f.call("history.undo");
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[1].at("crossfade").is_object(); }));
+
+	// A drag across the zone moves the event, as a press outside the zone does.
+	f.drag(237, 20, 260, 20);
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[1].at("position") != 108000; }));
+	CHECK(f.audioEvents()[1].at("crossfade").is_object());
+}
+
 TEST_CASE("fade lines move with the events a drag moves", "[unit]")
 {
 	Fixture f;

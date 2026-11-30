@@ -504,6 +504,7 @@ namespace gnubase::ui
 			Click,         // splits, glues or erases where it is released, unless it moved
 			FadeIn,        // the fade in handle of the pressed audio event
 			FadeOut,       // its fade out handle
+			Crossfade,     // a crossfade's zone, where its events overlap: dragged out of the event, it is removed
 			Volume,        // its event volume control
 			VolumePoint,   // a point of its volume curve, with the draw tool
 			Automation,    // on an automation track (automationtracks.cpp)
@@ -785,6 +786,13 @@ namespace gnubase::ui
 		// Starts dragging a fade handle when x and y dp in the event lanes are at one of the pressed event's.
 		bool fadeDown(const Shown& shown, double x, double y);
 		void fadeUp();
+		// The crossfade that plays at x dp in the event lanes in the pressed event, as showFades has it: the later
+		// of two overlapping events on a track, 0 for none.
+		uint64_t crossfadeAt(const Shown& shown, double x) const;
+		// Starts dragging a crossfade's zone when x dp is where the pressed event overlaps the one before it.
+		bool crossfadeDown(const Shown& shown, double x);
+		// The release of a Drag::Crossfade at y dp: dragged out of the event's lane, the crossfade is removed.
+		void crossfadeUp(double y);
 		// The fade length in seconds that a drag of a handle gives an event's fade in or fade out.
 		double draggedFade(uint64_t event, bool in) const;
 		void showFades(); // the fade lines and the selected audio events' handles
@@ -1091,7 +1099,7 @@ namespace gnubase::ui
 		uint64_t m_resizeGesture = 0;   // counts drags of edges, so that late answers are dropped
 		uint64_t m_dragEvent = 0;       // pressed on
 		bool m_dragMoved = false;
-		double m_dragDy = 0.0;             // dp, dragging the event volume or a curve point
+		double m_dragDy = 0.0;             // dp, dragging the event volume, a curve point or a crossfade
 		double m_volumeDy = 0.0;           // dp from the press to the mouse, dragging the event volume
 		std::optional<size_t> m_dragPoint; // the curve point dragged, none for a new one
 		std::optional<size_t> m_dragBend;  // the curve point whose bend to the next one a drag changes
