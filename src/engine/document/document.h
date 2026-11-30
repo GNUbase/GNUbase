@@ -1367,14 +1367,19 @@ namespace gnubase::engine
 		bool eq = false;                     // the equalizer's changes (channel.set eq)
 		bool dynamics = false;               // the strip's changes: gate, compressor, limiter (channel.set strip)
 		bool sends = true;                   // the sends' changes (channel.set sends)
+		bool inserts = false;                // the inserts' settings, at the slot level (p. 460)
+		bool automation = false;             // the automation lanes' read/write states
+		bool routing = true;                 // the routing, on by default (p. 458)
+		bool selection = true;               // the selection, on by default (p. 458)
 		ObjectId vca = 0;                    // the channel of the VCA track that controls the group, or 0
 	};
 
 	inline bool operator==(const LinkGroup& a, const LinkGroup& b)
 	{
-		return std::tie(
-				   a.id, a.name, a.channels, a.volume, a.pan, a.mute, a.record, a.eq, a.dynamics, a.sends, a.vca) ==
-			std::tie(b.id, b.name, b.channels, b.volume, b.pan, b.mute, b.record, b.eq, b.dynamics, b.sends, b.vca);
+		return std::tie(a.id, a.name, a.channels, a.volume, a.pan, a.mute, a.record, a.eq, a.dynamics, a.sends,
+				   a.inserts, a.automation, a.routing, a.selection, a.vca) ==
+			std::tie(b.id, b.name, b.channels, b.volume, b.pan, b.mute, b.record, b.eq, b.dynamics, b.sends, b.inserts,
+				b.automation, b.routing, b.selection, b.vca);
 	}
 
 	// A drum sound of a drum map (#129, reference manual pp. 1235-1240, docs/features/drum-editor.md): the sound of

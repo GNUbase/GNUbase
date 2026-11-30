@@ -46,6 +46,14 @@ namespace gnubase::engine
 				return group.dynamics;
 			if (key == "sends")
 				return group.sends;
+			if (key == "inserts")
+				return group.inserts;
+			if (key == "automation")
+				return group.automation;
+			if (key == "routing")
+				return group.routing;
+			if (key == "selection")
+				return group.selection;
 			return group.mute; // mute, solo, soloDefeat and listen
 		}
 	}
