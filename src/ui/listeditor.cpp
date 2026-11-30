@@ -152,6 +152,11 @@ namespace gnubase::ui
 			return {static_cast<float>(value), Rml::Unit::PERCENT};
 		}
 
+		Rml::Property dp(double value)
+		{
+			return {static_cast<float>(value), Rml::Unit::DP};
+		}
+
 		int64_t ticksOf(const Json& track, int64_t value, const TimeContext& time)
 		{
 			if (track.value("timeBase", std::string("musical")) == "linear")
@@ -1374,6 +1379,8 @@ namespace gnubase::ui
 		listen(false);
 		dragBody(false);
 		m_gesture = Gesture::None;
+		if (Rml::Element* rect = m_rectangle.get())
+			rect->SetClass("shown", false);
 		const bool shown = !m_values.empty();
 		m_values.clear();
 		return shown;
@@ -1439,6 +1446,22 @@ namespace gnubase::ui
 			}
 			return;
 		}
+		if (m_tool == "objectSelection" && lane != nullptr && closest(target, "list-event", root) == nullptr)
+		{
+			// A press in the event display off the events starts the selection rectangle (p. 1255). A release
+			// without a drag does what the press did before: the empty rest deselects, a row's empty lane selects
+			// its event, with Ctrl (Cmd) or Shift toggling it.
+			m_gesture = Gesture::Select;
+			m_laneLeft = lane->GetAbsoluteOffset(Rml::BoxArea::Border).x;
+			m_laneWidth = std::max(lane->GetBox().GetSize(Rml::BoxArea::Border).x, 1.0F);
+			m_pressedAt = ticksAt(event, m_laneLeft, m_laneWidth);
+			m_pressX = event.GetParameter("mouse_x", 0.0F);
+			m_pressY = event.GetParameter("mouse_y", 0.0F);
+			m_pressCtrl = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+			m_pressShift = event.GetParameter("shift_key", 0) != 0;
+			m_pressFiller = closest(target, "list-filler", root) != nullptr;
+			return;
+		}
 		if (row == nullptr)
 		{
 			if (closest(target, "list-filler", root) != nullptr && !modified)
@@ -1492,6 +1515,11 @@ namespace gnubase::ui
 
 	void ListEditor::drag(Rml::Event& event)
 	{
+		if (m_gesture == Gesture::Select)
+		{
+			dragSelect(event);
+			return;
+		}
 		if (m_gesture != Gesture::Values)
 			return;
 		Rml::Element* target = event.GetTargetElement();
@@ -1506,6 +1534,120 @@ namespace gnubase::ui
 		// Only the bar changes: rebuilding the list on every mouse move costs what all its rows do.
 		if (Rml::Element* shown = lane->QuerySelector(".list-value"))
 			shown->SetProperty(Rml::PropertyId::Width, percent(value * 100.0));
+	}
+
+	// The selection rectangle while it is dragged (p. 1255): .tool-rectangle where the press and the mouse are in
+	// the rows, over the event display's part of their width.
+	void ListEditor::dragSelect(Rml::Event& event)
+	{
+		Rml::Element* root = m_root.get();
+		Rml::Element* rows = root != nullptr ? root->QuerySelector(".list-editor-rows") : nullptr;
+		if (rows == nullptr)
+			return;
+		if (const Rml::Element* rect = m_rectangle.get(); rect == nullptr || rect->GetParentNode() == nullptr)
+		{
+			// render() rebuilds the rows' elements when the events change: the rectangle went with them, and comes
+			// back here.
+			Rml::ElementPtr made = rows->GetOwnerDocument()->CreateElement("div");
+			made->SetClassNames("tool-rectangle");
+			m_rectangle = rows->AppendChild(std::move(made))->GetObserverPtr();
+		}
+		Rml::Element* rect = m_rectangle.get();
+		const float ratio =
+			root->GetContext() != nullptr ? root->GetContext()->GetDensityIndependentPixelRatio() : 1.0F;
+		const Rml::Vector2f offset = rows->GetAbsoluteOffset(Rml::BoxArea::Border);
+		const float laneLeft = (m_laneLeft - offset.x) / ratio;
+		const float laneWidth = m_laneWidth / ratio;
+		const float x0 = std::clamp((m_pressX - offset.x) / ratio, laneLeft, laneLeft + laneWidth);
+		const float x1 =
+			std::clamp((event.GetParameter("mouse_x", 0.0F) - offset.x) / ratio, laneLeft, laneLeft + laneWidth);
+		const float y0 = (m_pressY - offset.y) / ratio;
+		const float y1 = (event.GetParameter("mouse_y", 0.0F) - offset.y) / ratio;
+		rect->SetClass("shown", true);
+		rect->SetProperty(Rml::PropertyId::Left, dp(std::min(x0, x1)));
+		rect->SetProperty(Rml::PropertyId::Top, dp(std::min(y0, y1)));
+		rect->SetProperty(Rml::PropertyId::Width, dp(std::abs(x1 - x0)));
+		rect->SetProperty(Rml::PropertyId::Height, dp(std::abs(y1 - y0)));
+	}
+
+	// The selection rectangle's release (p. 1255): a drag selects the events it encloses, a click without one what a
+	// press in the event display off the events does.
+	void ListEditor::releaseSelect(Rml::Event& event)
+	{
+		if (Rml::Element* rect = m_rectangle.get())
+			rect->SetClass("shown", false);
+		if (!m_dragged)
+		{
+			if (m_pressed)
+			{
+				const Row& row = *m_pressed;
+				if (m_pressCtrl || m_pressShift)
+				{
+					std::set<std::pair<uint64_t, uint64_t>> rows = m_selection;
+					if (rows.erase(row.key()) == 0)
+						rows.insert(row.key());
+					select(std::move(rows));
+				}
+				else if (!selected(row))
+				{
+					select({row.key()});
+				}
+			}
+			else if (m_pressFiller && !m_pressCtrl && !m_pressShift)
+			{
+				select({});
+			}
+			return;
+		}
+		// The rows' elements are the events shown, in playback order: an event is enclosed when its row lies within
+		// the rectangle's height and its place in the event display within its width, a note with any part of its
+		// bar.
+		Rml::Element* root = m_root.get();
+		const Rml::Element* rows = root != nullptr ? root->QuerySelector(".list-editor-rows") : nullptr;
+		if (rows == nullptr)
+			return;
+		const double at = ticksAt(event, m_laneLeft, m_laneWidth);
+		const double x0 = std::min(m_pressedAt, at);
+		const double x1 = std::max(m_pressedAt, at);
+		const float y0 = std::min(m_pressY, event.GetParameter("mouse_y", 0.0F));
+		const float y1 = std::max(m_pressY, event.GetParameter("mouse_y", 0.0F));
+		std::set<std::pair<uint64_t, uint64_t>> enclosed;
+		for (int i = 0; i < rows->GetNumChildren(); ++i)
+		{
+			Rml::Element* element = rows->GetChild(i);
+			const Row* row = rowOf(element);
+			if (row == nullptr || !row->editable)
+				continue;
+			const Rml::Vector2f top = element->GetAbsoluteOffset(Rml::BoxArea::Border);
+			const float height = element->GetBox().GetSize(Rml::BoxArea::Border).y;
+			if (top.y + height < y0 || top.y > y1)
+				continue;
+			const auto start = static_cast<double>(row->start);
+			const bool inside = row->isNote() ? (start < x1 && start + static_cast<double>(row->length) > x0)
+											  : (start >= x0 && start <= x1);
+			if (inside)
+			{
+				enclosed.insert(row->key());
+			}
+		}
+		std::set<std::pair<uint64_t, uint64_t>> selection;
+		if (m_pressCtrl) // Ctrl (Cmd) with the rectangle: the enclosed events toggle within the selection
+		{
+			selection = m_selection;
+			for (const auto& key : enclosed)
+				if (selection.erase(key) == 0)
+					selection.insert(key);
+		}
+		else if (m_pressShift) // Shift with it: the enclosed events join the selection
+		{
+			selection = m_selection;
+			selection.insert(enclosed.begin(), enclosed.end());
+		}
+		else
+		{
+			selection = std::move(enclosed);
+		}
+		select(std::move(selection));
 	}
 
 	void ListEditor::release(Rml::Event& event)
@@ -1526,6 +1668,10 @@ namespace gnubase::ui
 					static_cast<int64_t>(
 						std::ceil((ticksAt(event, *lane) - m_pressedAt) / static_cast<double>(length))));
 			add(std::llround(m_pressedAt), length);
+		}
+		else if (gesture == Gesture::Select)
+		{
+			releaseSelect(event);
 		}
 		else if (gesture == Gesture::Values)
 		{

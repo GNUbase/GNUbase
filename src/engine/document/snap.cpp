@@ -39,6 +39,7 @@ namespace gnubase::engine
 			GridFormat::Timecode, GridFormat::Timecode, GridFormat::Samples, GridFormat::Samples, GridFormat::Samples,
 			GridFormat::Samples};
 		static_assert(std::size(g_gridFormats) == std::size(g_gridTypeNames));
+		static_assert(std::size(g_gridTypeNames) == g_gridTypeCount);
 
 		constexpr double g_zeroCrossingWindow = 0.05; // seconds either side
 
