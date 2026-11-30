@@ -1301,9 +1301,9 @@ namespace gnubase::engine
 			{"virginTerritory", project.virginTerritory}, {"quantize", midi::toJson(project.quantize)},
 			{"autoQuantize", project.autoQuantize}, {"quantizePreset", project.quantizePreset},
 			{"activeMarkerTrack", project.activeMarkerTrack}, {"snap", toJson(project.snap)},
-			{"mixers", mixersJson(project.mixers)}, {"trackVisibility", toJson(project.trackVisibility)},
-			{"trackLayout", toJson(project.trackLayout)}, {"metronome", metronome::toJson(project.metronome)},
-			{"workspaces", toJson(project.workspaces)}};
+			{"nudge", toJson(project.nudge)}, {"mixers", mixersJson(project.mixers)},
+			{"trackVisibility", toJson(project.trackVisibility)}, {"trackLayout", toJson(project.trackLayout)},
+			{"metronome", metronome::toJson(project.metronome)}, {"workspaces", toJson(project.workspaces)}};
 		json.update(toJson(project.setup));
 		if (!project.presetKeeps.empty())
 			json["presetKeeps"] = project.presetKeeps;
@@ -2944,6 +2944,8 @@ namespace gnubase::engine
 		if (const auto preset = json.find("quantizePreset"); preset != json.end() && preset->is_string())
 			project.quantizePreset = preset->get<std::string>();
 		project.snap = snapSettingsFrom(json.value("snap", Json::object()), SnapSettings(), true); // before #87: none
+		project.nudge =
+			nudgeSettingsFrom(json.value("nudge", Json::object()), NudgeSettings(), true); // before #2206: none
 		const Json mixers = json.value("mixers", Json::object()); // files from before #106 have none
 		for (const auto& [name, view] : mixers.items())
 			project.mixers[name] = {

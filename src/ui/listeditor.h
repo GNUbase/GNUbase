@@ -92,6 +92,7 @@ namespace gnubase::ui
 			Resize, // a note's end
 			Draw,
 			Values,
+			Select, // the selection rectangle in the event display
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -105,6 +106,12 @@ namespace gnubase::ui
 		// Makes the body a drag element while a gesture goes on, or stops doing so.
 		void dragBody(bool on);
 		void drag(Rml::Event& event);
+		// The selection rectangle while it is dragged (p. 1255): shows .tool-rectangle where the press and the mouse
+		// are in the rows.
+		void dragSelect(Rml::Event& event);
+		// Its release: a drag selects the events the rectangle encloses, a click without one what a press in the
+		// event display off the events does.
+		void releaseSelect(Rml::Event& event);
 		void release(Rml::Event& event);
 		void click(Rml::Element& target, bool ctrl);
 
@@ -182,13 +189,21 @@ namespace gnubase::ui
 
 		Gesture m_gesture = Gesture::None;
 		std::optional<Row> m_pressed;
-		double m_pressedAt = 0.0;
-		// The pressed event lane's left edge and width: a move ends wherever the mouse is, and a Focus filter can
-		// rebuild the rows while it goes on.
+		double m_pressedAt = 0.0; // the press's place in the event display, project ticks
+		// The pressed event lane's left edge and width: a move and the selection rectangle end wherever the mouse is,
+		// and a Focus filter can rebuild the rows while they go on.
 		float m_laneLeft = 0.0F;
 		float m_laneWidth = 1.0F;
 		bool m_copy = false; // Alt (Opt) held at a move's press: it copies the events
 		std::map<std::pair<uint64_t, uint64_t>, double> m_values; // what a drag in the value display set
+		// The selection rectangle's press (p. 1255): where it was in the window, the modifiers held, and whether it
+		// was in the empty rest of the event display.
+		float m_pressX = 0.0F;
+		float m_pressY = 0.0F;
+		bool m_pressCtrl = false;
+		bool m_pressShift = false;
+		bool m_pressFiller = false;
+		Rml::ObserverPtr<Rml::Element> m_rectangle; // .tool-rectangle in the rows, while a rectangle is dragged
 		bool m_dragged = false; // a drag event came since the press: the mouse leaving the window keeps the gesture
 		// The document that a gesture hears the mouseup in, wherever in it the mouse goes up.
 		Rml::ObserverPtr<Rml::Element> m_document;

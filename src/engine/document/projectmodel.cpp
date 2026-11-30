@@ -5421,6 +5421,7 @@ namespace gnubase::engine
 		registerVolumeCurveCommands(*this, engine);
 		registerEventEditCommands(engine);
 		registerSnapCommands(*this, engine);
+		registerNudgeCommands(*this, engine);
 		registerMixerCommands(*this, engine);
 		registerWorkspaceCommands(*this, engine);
 		registerLinkGroupCommands(*this, engine);
