@@ -4,37 +4,42 @@ Recording audio onto record-enabled tracks (#96, reference manual pp. 335–346)
 monitored ([latency-and-monitoring.md](latency-and-monitoring.md)); MIDI recording ([midi-recording.md](midi-recording.md)) shares record enable, the
 transport's record state and the record mode setting.
 
-- **What records.** An audio track records while the transport records (`transport.record`, the transport bar's and
-  the Transport menu's Record) if its record enable button is on (`channel.set` with `recordEnable`), the track is
-  enabled and it has an input bus. It records its input bus, not its channel, so monitoring, the fader and plugins
-  never change what is recorded. Each channel of the track's file records the input bus's channel of the same number;
-  a bus with fewer channels gives the others its last one, so a mono input fills both channels of a stereo track. The
-  tracks are those armed when recording starts; arming one during a recording takes effect with the next one. A track
-  whose input is an output bus, group or effect channel, to record a downmix, plays what it records
-  ([routing.md](routing.md)) but writes no take yet: the recorder reads the input bus's device ports.
+- **What records.** An audio track records while the transport records (`transport.record`, the transport bar's and the
+  Transport menu's Record) if its record enable button is on (`channel.set` with `recordEnable`), the track is enabled
+  and it has an input that plays: an input bus, or an output bus, group or effect channel, whose audio it records to
+  record a downmix ([routing.md](routing.md)). It records what its input plays, not its channel, so monitoring, the
+  fader and plugins never change what is recorded. Each channel of the track's file records the channel of what its
+  input plays with the same number, the source's after its fader; a source with fewer channels gives the others its last
+  one, so a mono input fills both channels of a stereo track. The tracks are those armed when recording starts; arming
+  one during a recording takes effect with the next one.
 - **Where each frame goes.** The audio thread places input as `audio.captureInput` does: an input frame belongs where
   the transport played the frame the record offset before it, and it is recorded only if the transport recorded then
-  (`PlayedPositions::recordedAt`). So input still on its way when recording stops or punches out goes into the take,
-  and input that comes back after a cycle jump goes to the lap it was played in. The acceptance test records a ramp
-  through the dummy device's loopback, with latency, and finds it in the file at the very sample it was played
-  (`tests/recording_tests.cpp`).
-- **Off the audio thread.** The audio thread copies each block's input (all device input channels, interleaved) into a
-  chunk taken from a pool allocated when the device opens, and hands it with its device frame and project position
-  to the recorder's disk thread through lock-free queues (`Recorder` in `src/engine/audio/recorder.h`). It sends
-  chunks only while some track is armed. A block that finds no free chunk is lost and counted; if a later chunk shows
-  that the take just went on, the gap is written as silence, so the take keeps its timing. The disk thread polls
-  every 2 ms while a track is armed or records, since the audio thread can't wake it; the pool holds over a second of
-  input. Otherwise only MIDI input for the retrospective buffers comes, and it polls every 50 ms (a new setup wakes
-  it); without a device it sleeps until one opens (#531). An offline render (`audio.render`) makes the blocks much
-  faster than a device: before each block it waits for the disk thread once half the pool is in use
-  (`Recorder::waitForChunks`), so a recording made offline of any length loses no input. What the next recording
-  records and where (`Recorder::setup`) is numbered when the engine hands it over, not applied: each chunk carries the
-  latest number, and the disk thread applies a setup when a chunk sent after it comes, or when it finds none. So a
-  recording that the audio thread started before keeps the setup it started with, and handing a setup over never
-  waits for the disk thread. The disk thread lists the folder and creates a recording's files without its lock, so
-  `midi.insertRetrospective` and `midi.clearRetrospective` don't wait for that either; the chunks behind the one
-  that started the recording wait meanwhile, and so do a device change and the engine's end. Those two commands
-  handle the chunks that came in only up to one that starts a recording, which they leave to the disk thread
+  (`PlayedPositions::recordedAt`). So input still on its way when recording stops or punches out goes into the take, and
+  input that comes back after a cycle jump goes to the lap it was played in. What the graph feeds a track's input
+  arrives there where the transport plays it, without the device's latency: the audio thread keeps it the record offset
+  as well, and reads it back from there, so a take of a channel or an output bus holds what the source played where it
+  played it, as a take of a device input does. The acceptance test records a ramp through the dummy device's loopback,
+  with latency, and finds it in the file at the very sample it was played (`tests/recording_tests.cpp`), and does the
+  same with a group channel and with an output bus as the track's input.
+- **Off the audio thread.** The audio thread copies each block's input (all device input channels and the graph's 16,
+  interleaved) into a chunk taken from a pool allocated when the device opens, and hands it with its device frame and
+  project position to the recorder's disk thread through lock-free queues (`Recorder` in `src/engine/audio/recorder.h`).
+  The graph channels hold what the graph feeds the tracks that record a channel or an output bus, a channel of each
+  source's: at most that many record at once (`Recorder::g_graphChannels`), and a track whose source doesn't fit records
+  nothing, which the engine logs when the setup changes. It sends chunks only while some track is armed. A block that
+  finds no free chunk is lost and counted; if a later chunk shows that the take just went on, the gap is written as
+  silence, so the take keeps its timing. The disk thread polls every 2 ms while a track is armed or records, since the
+  audio thread can't wake it; the pool holds over a second of input. Otherwise only MIDI input for the retrospective
+  buffers comes, and it polls every 50 ms (a new setup wakes it); without a device it sleeps until one opens (#531). An
+  offline render (`audio.render`) makes the blocks much faster than a device: before each block it waits for the disk
+  thread once half the pool is in use (`Recorder::waitForChunks`), so a recording made offline of any length loses no
+  input. What the next recording records and where (`Recorder::setup`) is numbered when the engine hands it over, not
+  applied: each chunk carries the latest number, and the disk thread applies a setup when a chunk sent after it comes,
+  or when it finds none. So a recording that the audio thread started before keeps the setup it started with, and
+  handing a setup over never waits for the disk thread. The disk thread lists the folder and creates a recording's files
+  without its lock, so `midi.insertRetrospective` and `midi.clearRetrospective` don't wait for that either; the chunks
+  behind the one that started the recording wait meanwhile, and so do a device change and the engine's end. Those two
+  commands handle the chunks that came in only up to one that starts a recording, which they leave to the disk thread
   (#1356).
 - **Files.** The disk thread writes one file per track, named after the track (`Audio 1.wav`, `Audio 1-2.wav` if that is
   taken; characters that file systems refuse become `_`, and `_` follows a name that Windows reserves for a device,
@@ -108,10 +113,11 @@ transport's record state and the record mode setting.
 - **Audio pre-record** (p. 346). The user setting `audio.preRecordSeconds` (0 to 60, 0 by default) keeps that much of
   the armed tracks' input from before recording starts, while stopped or playing, on the disk thread, and puts it at the
   start of the file. It keeps only the device inputs that the armed tracks record, so its memory grows with them, not
-  with the device's inputs, and arming another track starts it afresh. If it can't be allocated, there is no pre-record
-  and `recording.failed` says so; recording works as without it (#531). The event starts where recording started, with
-  its offset after the pre-recorded frames, so resizing its start to the left brings them out. Input from before a gap
-  (a lost chunk, a new device) isn't kept.
+  with the device's inputs, and arming another track starts it afresh; a track that records a channel or an output bus
+  has none, as what the graph feeds it isn't kept. If it can't be allocated, there is no pre-record and
+  `recording.failed` says so; recording works as without it (#531). The event starts where recording started, with its
+  offset after the pre-recorded frames, so resizing its start to the left brings them out. Input from before a gap (a
+  lost chunk, a new device) isn't kept.
 - **Lock Record** (#104, p. 356) keeps a recording from ending by accident. `transport.set` with `lockRecord`, which
   the Transport menu's Lock Record and Unlock Record set, turns it on and off; it stays on for later recordings until
   it is turned off. The key commands editor lists both in the transport area without default keys, as the reference
@@ -140,7 +146,7 @@ transport's record state and the record mode setting.
 
 ## Not yet
 
-Record folders per track (p. 343); the common record modes (Punch In/Out, Re-Record, starting at the left locator or
-the selection, p. 339); punch points apart from the locators (p. 319); drawing the waveform while recording (`peaks::PeakRecorder` is ready for it); recording the output of a bus or channel (p. 345);
-adjusting for plugin latency on the input (#71); moving undone recordings' files to the pool's trash; with record
-folders per track, the remaining record time of the fullest disk (p. 356).
+Record folders per track (p. 343); the common record modes (Punch In/Out, Re-Record, starting at the left locator or the
+selection, p. 339); punch points apart from the locators (p. 319); drawing the waveform while recording
+(`peaks::PeakRecorder` is ready for it); adjusting for plugin latency on the input (#71); moving undone recordings'
+files to the pool's trash; with record folders per track, the remaining record time of the fullest disk (p. 356).

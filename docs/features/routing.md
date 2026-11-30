@@ -84,12 +84,17 @@ in [busses.md](busses.md) and [folder-tracks.md](folder-tracks.md), the fader in
   like an output ([channel-formats.md](channel-formats.md)): a stereo channel's send into a mono effect channel merges
   L and R at -3.01 dB each.
 - **Real time.** The tap is made and sized when the graph compiles; the audio thread only copies and scales samples.
-- **Recording a channel** (pp. 472–473). An audio track whose input is another channel gets that channel's node, after
-  its fader and panner, as one more audio input of the track's first node, so the source's audio adds up there in node
-  order as a send's does, and the processing order puts the source before the track. Its format converts into the
-  track's as an output's does ([channel-formats.md](channel-formats.md)). The strip lets that audio through only while
-  the track monitors or is record-enabled, gliding in and out as it does for an input bus, so a track that records
-  nothing plays nothing of it.
+- **Recording a channel or an output bus** (pp. 472–473). An audio track whose input is another channel or an output bus
+  gets that one's node, after its fader and panner, as one more audio input of the track's first node, so the source's
+  audio adds up there in node order as a send's does, and the processing order puts the source before the track. Its
+  format converts into the track's as an output's does ([channel-formats.md](channel-formats.md)). The strip lets that
+  audio through only while the track monitors or is record-enabled, gliding in and out as it does for an input bus, so a
+  track that records nothing plays nothing of it. The recorder records it too: the engine hands it the source's node and
+  channels every block, and each chunk holds them after the device's inputs, where only a track whose input is an input
+  bus reads the device's ports ([recording.md](recording.md)). So an output bus as the input is no input bus:
+  `RenderChannel::input` stays -1, which means an input bus and its device ports everywhere else, and the source is in
+  `RenderChannel::inputMix` as a channel's is (`RenderTarget`). A track that records an output bus or a channel is
+  monitored through the graph, also with direct monitoring on, since it has no device input to route.
 
 ## In the mixer
 
@@ -119,9 +124,7 @@ and its Add Track passes the selected tracks as `tracks`. The group and effect p
 The audio connections window (pp. 35–53), whose commands are the `bus.*` ones ([busses.md](busses.md)); direct
 routing, an output with several destinations of which one or a sum plays (pp. 492–494); send panners and Link
 Panners (p. 556); automation of the sends; the sends in the inspector, and Add Effect Track to Send in a send slot's
-context menu, where the reference has it. Recording what a channel's input plays goes to the track's strip, but the
-recorder reads the input bus's device ports, so a record-enabled track that records a channel writes no take
-([recording.md](recording.md)).
+context menu, where the reference has it.
 
 ## Checks
 

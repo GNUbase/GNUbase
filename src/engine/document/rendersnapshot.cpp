@@ -933,9 +933,18 @@ namespace gnubase::engine
 		{
 			const Channel& channel = project.channels.at(render.id);
 			if (const auto input = busIndex.find(channel.input); input != busIndex.end())
-				render.input = input->second;
+			{
+				// An input bus brings its audio from the device; an output bus's reaches the track's input in the
+				// graph.
+				if (snapshot->busses[static_cast<size_t>(input->second)].direction == BusDirection::Input)
+					render.input = input->second;
+				else
+					render.inputMix = {RenderTarget::Kind::Bus, input->second};
+			}
 			else if (const auto source = channelIndex.find(channel.input); source != channelIndex.end())
-				render.inputSource = source->second;
+			{
+				render.inputMix = {RenderTarget::Kind::Channel, source->second};
+			}
 			const ObjectId output = channel.output;
 			if (const auto bus = busIndex.find(output); bus != busIndex.end())
 			{
@@ -973,10 +982,10 @@ namespace gnubase::engine
 			}
 		}
 		// A channel an audio track records from plays into that track: solo keeps the two heard together, as a send's
-		// destination does.
+		// destination does. An output bus is no channel, so the channels routed to it are heard by their own solo.
 		for (size_t i = 0; i < snapshot->channels.size(); ++i)
-			if (const int source = snapshot->channels[i].inputSource; source >= 0)
-				feeds[static_cast<size_t>(source)].push_back(i);
+			if (const RenderTarget& source = snapshot->channels[i].inputMix; source.kind == RenderTarget::Kind::Channel)
+				feeds[static_cast<size_t>(source.index)].push_back(i);
 		markSilent(project, feeds, *snapshot);
 
 		// A frozen track's events and parts don't play: its freeze file does.

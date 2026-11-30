@@ -92,8 +92,8 @@ namespace gnubase::engine::graph
 
 	// The graph of a render snapshot: a node per bus in bus order, then a node per channel in track order. Channels
 	// receive audio from their input bus and send it to their output bus or group channel; an audio track that records
-	// a channel takes that channel's node, after its fader, as another input; MIDI channels send events to their
-	// instrument channel instead. Output child busses add their channels to their parent's, input child
+	// a channel or an output bus takes that one's node, after its fader, as another input; MIDI channels send events
+	// to their instrument channel instead. Output child busses add their channels to their parent's, input child
 	// busses take theirs from their parent's. A channel with plugin slots also has a source node, which takes what
 	// plays into the channel, and a node per slot after it, from top to bottom (#282); these come after the channels.
 	// Then a node per send with a destination, by channel and send number: a post-fader send receives its channel's
