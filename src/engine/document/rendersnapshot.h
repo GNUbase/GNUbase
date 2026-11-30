@@ -211,6 +211,10 @@ namespace gnubase::engine
 		TrackType type = TrackType::Audio;
 		ChannelFormat format = ChannelFormat::Stereo;
 		int input = -1; // index into RenderSnapshot::busses, or -1
+		// An audio track that records another channel's audio: an index into RenderSnapshot::channels, or -1. What it
+		// plays reaches the track's input after the channel's fader, as a group channel's audio does (reference manual
+		// pp. 472-473).
+		int inputSource = -1;
 		RenderTarget output;
 		std::string instrument;                          // instrument tracks: a built-in instrument's id, or empty
 		std::map<uint32_t, double> instrumentParameters; // its parameters' static values that aren't the defaults

@@ -2554,6 +2554,11 @@ namespace gnubase::engine
 				if (isSendDestination(project, destination) && !routingLoops(project, id, destination))
 					send.destination = destination;
 			}
+		// So does an audio track's input, which a hand-edited entry may point anywhere (reference manual pp. 472-473),
+		// once the sends are as they stay: an input whose audio would come back would close a loop in the graph.
+		for (auto& [id, channel] : project.channels)
+			if (!isInputSource(project, channel.input) || routingLoops(project, channel.input, id))
+				channel.input = 0;
 		for (const Json& item : json.at("media"))
 		{
 			const auto id = item.at("id").get<ObjectId>();

@@ -113,6 +113,10 @@ namespace gnubase::engine::graph
 			const int node = firstChannel + static_cast<int>(i);
 			if (channel.input >= 0)
 				graph.audio.push_back({channel.input, entry[i]});
+			// An audio track records what the channel it plays from plays, after that channel's fader (reference
+			// manual pp. 472-473): its node reaches the track's first node, and is processed before it.
+			if (channel.inputSource >= 0)
+				graph.audio.push_back({firstChannel + channel.inputSource, entry[i]});
 			switch (channel.output.kind)
 			{
 			case RenderTarget::Kind::None:

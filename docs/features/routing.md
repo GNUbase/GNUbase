@@ -18,6 +18,13 @@ in [busses.md](busses.md) and [folder-tracks.md](folder-tracks.md), the fader in
 - **Outputs to effect channels.** A channel's output can be an output bus, a group channel or an effect channel
   (`channel.set` `output`), so an effect channel can play into another one, as in the reference (p. 553); DAWproject
   files keep such outputs.
+- **Recording a downmix** (pp. 472–473). An audio track's `input` can also be an output bus, a group channel or an
+  effect channel, a folder's group channel included, so that the track records what they play: a downmix of the tracks
+  routed to a group, say, which then plays through the track's own strip. Recording an input bus is as before. A track
+  plays what its input brings only while it monitors or is record-enabled, as with an input bus, and the audio of a
+  channel that would come back to the track is refused with "would make a loop", as for outputs and sends; a command
+  that changes an input and an output is checked as it leaves both. A project read from a file drops an input that
+  isn't one of those or would close a loop.
 - **Group Track and Effect Track to Selected Tracks** (pp. 546, 554). `track.add` with `tracks` for a group track
   routes those tracks' outputs to the new group channel; for an effect track, each of them sends to the new effect
   channel with the send given by `send` (Add Effect Track to Send, p. 553), or else its first send without a
@@ -34,10 +41,11 @@ in [busses.md](busses.md) and [folder-tracks.md](folder-tracks.md), the fader in
   `track.add` makes, up to the project's maximum volume, and the level Ctrl-click gives a send's knob in the mixer.
 - **Mute Pre-Send when Mute** (p. 1623). With the user setting `audio.mutePreSends` (off by default), muting a
   channel also mutes its pre-fader sends, with its mute button or its mute automation.
-- **Feedback prevention.** Neither an output nor a send may lead back to its channel through other outputs and
-  sends, on or off (`routingLoops` in `document.h`): `channel.set` refuses them with "would make a loop", so the
-  processing graph never has a cycle, however groups nest and effect channels send on to others. Projects read from
-  a file drop sends whose destination isn't a group or effect channel or would close a loop.
+- **Feedback prevention.** Neither an output, a send nor an input may lead back to its channel through other outputs,
+  sends and inputs, on or off (`routingLoops` in `document.h`): `channel.set` refuses them with "would make a loop", so
+  the processing graph never has a cycle, however groups nest, effect channels send on to others and audio tracks
+  record channels. Projects read from a file drop sends whose destination isn't a group or effect channel or would
+  close a loop, and inputs that can't be one or would close a loop.
 - **Removing** a destination's track, or turning a folder's group channel off, clears the destination of the sends
   to it, which keep their other settings. Duplicating a folder sends the copies of the tracks inside to the copies of
   the group channels they sent to, as their outputs do.
@@ -76,6 +84,12 @@ in [busses.md](busses.md) and [folder-tracks.md](folder-tracks.md), the fader in
   like an output ([channel-formats.md](channel-formats.md)): a stereo channel's send into a mono effect channel merges
   L and R at -3.01 dB each.
 - **Real time.** The tap is made and sized when the graph compiles; the audio thread only copies and scales samples.
+- **Recording a channel** (pp. 472–473). An audio track whose input is another channel gets that channel's node, after
+  its fader and panner, as one more audio input of the track's first node, so the source's audio adds up there in node
+  order as a send's does, and the processing order puts the source before the track. Its format converts into the
+  track's as an output's does ([channel-formats.md](channel-formats.md)). The strip lets that audio through only while
+  the track monitors or is record-enabled, gliding in and out as it does for an input bus, so a track that records
+  nothing plays nothing of it.
 
 ## In the mixer
 
@@ -91,7 +105,9 @@ is below -60 dB stands at its lowest level, and a drag or the wheel takes it on 
 ends with Add Effect Track to Send (p. 554), which opens the add track dialog's effect page for that send, as in the
 channel settings window ([channel-settings.md](channel-settings.md)). Output lists in the inspector and the add track
 dialog offer effect channels too; the inspector's leaves out the channels that would close a loop, as the destination
-lists do.
+lists do. The Routing section's Input list offers an audio track an input bus, an output bus or a group or effect
+channel, and leaves out those whose audio would come back to the track (`ui::routesTo`), so that the engine never
+refuses a choice the list makes; the inspector's Input Routing is the same list.
 
 The track list's context menu has Group Track to Selected Tracks and Effect Track to Selected Tracks
 (`track.addGroupToSelected`, `track.addEffectToSelected`): they open the add track dialog on the group or effect page,
@@ -103,7 +119,9 @@ and its Add Track passes the selected tracks as `tracks`. The group and effect p
 The audio connections window (pp. 35–53), whose commands are the `bus.*` ones ([busses.md](busses.md)); direct
 routing, an output with several destinations of which one or a sum plays (pp. 492–494); send panners and Link
 Panners (p. 556); automation of the sends; the sends in the inspector, and Add Effect Track to Send in a send slot's
-context menu, where the reference has it.
+context menu, where the reference has it. Recording what a channel's input plays goes to the track's strip, but the
+recorder reads the input bus's device ports, so a record-enabled track that records a channel writes no take
+([recording.md](recording.md)).
 
 ## Checks
 
@@ -118,14 +136,21 @@ context menu, where the reference has it.
   between the mute button and mute automation that lets nothing through, and a send that becomes pre-fader under mute
   automation; a stereo send into a mono effect channel; `track.add`'s `tracks` and `send` for group and effect tracks,
   the tracks it leaves out (also with `send`, and those whose routing would close a loop), its undo, and
-  `projectFolder`.
+  `projectFolder`; an audio track's input taking input and output busses and group, effect and folder channels, and
+  refusing what isn't one of those and every input that would close a loop, through the group it plays into or that
+  plays into it, through an effect channel in between and through an output bus, with the group's node feeding the
+  track's in `graph.get` and processed before it; rendered through the dummy device, a track that monitors a group
+  channel plays what the group plays, after the first block in which both strips glide their input in, and nothing
+  while it doesn't monitor.
 - `tests/dawproject_tests.cpp` saves and loads sends, and reads them and outputs into effect channels from
   `project.xml` alone.
 - `tests/mixerwindow_tests.cpp`: the Sends section picks a destination, switches a send on and before the fader,
   turns its level with the wheel, gives it the default send level with Ctrl-click, above +6 dB and below -60 dB too,
   where the knob still starts at -60 dB, and shows another client's change; the destination lists leave out the
   channels whose audio comes back, through sends and outputs, also after another client's change to another strip's
-  channel.
-- `tests/inspector_tests.cpp`: the output list leaves out the channels whose audio comes back.
+  channel; the Routing section's input list takes an output bus as the track's input, and follows the loops as the
+  track's output changes.
+- `tests/inspector_tests.cpp`: the output list leaves out the channels whose audio comes back; the input list offers
+  the busses and group and effect channels, and neither those the track plays into nor those that play into it.
 - `tests/addtrack_tests.cpp`: Group and Effect Track to Selected Tracks through the dialog, Group Track to Selected
   Tracks with a Count of 2 and Keep Dialog Open, and Effect Track to Selected Tracks with a Count of 2.

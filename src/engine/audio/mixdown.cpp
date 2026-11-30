@@ -121,6 +121,8 @@ namespace gnubase::engine
 			{
 				if (channel.input >= 0)
 					channel.input = busses.at(static_cast<size_t>(channel.input));
+				if (channel.inputSource >= 0)
+					channel.inputSource = channels.at(static_cast<size_t>(channel.inputSource));
 				if (channel.output.kind != RenderTarget::Kind::None)
 				{
 					const auto& indices = channel.output.kind == RenderTarget::Kind::Bus ? busses : channels;

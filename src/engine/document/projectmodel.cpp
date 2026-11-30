@@ -451,7 +451,8 @@ namespace gnubase::engine
 				paint(project, id, folderColor(project, parent, context), true, context);
 		}
 
-		void checkOutput(const Project& project, const Channel& channel, ObjectId output)
+		void checkOutput(
+			const Project& project, const Channel& channel, ObjectId output, const Channel* changed = nullptr)
 		{
 			if (output == 0)
 				return;
@@ -469,7 +470,7 @@ namespace gnubase::engine
 				return;
 			}
 			require(isSendDestination(project, output), "output must be an output bus, a group or an effect channel");
-			require(!loops(project, channel.id, output),
+			require(!routingLoops(project, channel.id, output, changed),
 				"routing channel " + idText(channel.id) + " to " + idText(output) + " would make a loop");
 		}
 
@@ -1197,14 +1198,16 @@ namespace gnubase::engine
 			{
 				changed.input = parameters.at("input").get<ObjectId>();
 				require(type == TrackType::Audio || changed.input == 0, "only audio tracks have an input");
-				const Bus* bus = busOrNull(project, changed.input);
-				require(changed.input == 0 || (bus != nullptr && bus->direction == BusDirection::Input),
-					"input must be an input bus");
+				// An audio track records what an input bus brings in, and what an output bus, a group or an effect
+				// channel plays, such as a downmix of the tracks routed to a group (reference manual pp. 472-473).
+				require(changed.input == 0 || isInputSource(project, changed.input),
+					"input must be an input bus, an output bus, a group or an effect channel");
 			}
 			if (parameters.contains("output"))
 			{
 				changed.output = parameters.at("output").get<ObjectId>();
-				checkOutput(project, changed, changed.output);
+				// With the input above, as the command leaves both: an output bus's audio can reach the input.
+				checkOutput(project, changed, changed.output, &changed);
 				if (changed.output != 0)
 					changed.midiPort.clear();
 			}
@@ -1238,6 +1241,12 @@ namespace gnubase::engine
 					changed.pads.clear(); // and only the drum machine has pads (#182)
 				}
 			}
+			// The audio a track records may not come back to it, as no output may, and the command's own changes count:
+			// this track may not play into what it records from, through an output or a send, on or off.
+			if (parameters.contains("input") || parameters.contains("output"))
+				require(changed.input == 0 || !routingLoops(project, changed.input, changed.id, &changed),
+					"recording channel " + idText(changed.input) + " into " + idText(changed.id) +
+						" would make a loop");
 		}
 
 		// A new track's time base without one given: the user setting editing.defaultTimeBase (reference manual
@@ -4799,8 +4808,11 @@ namespace gnubase::engine
 		const std::array<Json, 3> sections = sectionSchemas();
 		add(engine,
 			{"channel.set", 1,
-				"Changes a channel's format (or channels, as in bus.add), input (an input bus) or output (an output "
-				"bus or a group channel; for MIDI tracks an instrument channel). 0 disconnects. Audio converts "
+				"Changes a channel's format (or channels, as in bus.add), input (an input bus, an output bus or a "
+				"group or effect channel, which the audio track then records from: it plays what they play, such as a "
+				"downmix of the tracks routed to a group, as long as its own audio doesn't come back to it) or output "
+				"(an output bus or a group channel; for MIDI tracks an instrument channel). 0 disconnects. Audio "
+				"converts "
 				"between formats where a channel feeds a destination of another one: speakers both formats have "
 				"connect, the others are mixed down (5.1 to stereo: C and LFE into L and R at -3 dB, Ls into L and Rs "
 				"into R at -6 dB; 7.1 to 5.1: Sl and Sr into the front and surround sides at -3 dB) or up (mono to C, "
@@ -4896,8 +4908,9 @@ namespace gnubase::engine
 				"destination (a group or effect channel, 0 for none), on, level (dB, from -144 to the project's "
 				"maxVolume, stopping there, default 0) and preFader (before the fader and the mute button, after the "
 				"strip's sections; default after the fader). A send starts off and without a destination. Neither "
-				"an output nor a send may lead back to the channel through other outputs and sends, on or off, so "
-				"routing never makes a loop; removing a destination's track clears the destination. A send's level "
+				"an output, a send nor an input may lead back to the channel through other outputs, sends and "
+				"inputs, on or off, so routing never makes a loop; removing a destination's track clears the "
+				"destination and the inputs of the tracks that recorded from it. A send's level "
 				"and on glide over one audio block. A VCA track's channel has volume, mute, solo, soloDefeat, listen, "
 				"monitor and recordEnable only. On a channel in a link group (linkGroup.add) the changes the group "
 				"links go on to its other channels, the fader and the pan by as much as they moved, unless linked is "

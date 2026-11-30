@@ -9,7 +9,9 @@ transport's record state and the record mode setting.
   enabled and it has an input bus. It records its input bus, not its channel, so monitoring, the fader and plugins
   never change what is recorded. Each channel of the track's file records the input bus's channel of the same number;
   a bus with fewer channels gives the others its last one, so a mono input fills both channels of a stereo track. The
-  tracks are those armed when recording starts; arming one during a recording takes effect with the next one.
+  tracks are those armed when recording starts; arming one during a recording takes effect with the next one. A track
+  whose input is an output bus, group or effect channel, to record a downmix, plays what it records
+  ([routing.md](routing.md)) but writes no take yet: the recorder reads the input bus's device ports.
 - **Where each frame goes.** The audio thread places input as `audio.captureInput` does: an input frame belongs where
   the transport played the frame the record offset before it, and it is recorded only if the transport recorded then
   (`PlayedPositions::recordedAt`). So input still on its way when recording stops or punches out goes into the take,

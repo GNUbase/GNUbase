@@ -1303,7 +1303,9 @@ namespace gnubase::engine
 							AutomationTarget{AutomationTargetType::Strip, StripParameter::LimiterOn, 0, 0, 0};
 					});
 			std::optional<Monitoring> monitoring;
-			if (channel.input >= 0)
+			// What a track records from is monitored as a device input is: the channel it records from, or the
+			// input bus (reference manual pp. 472-473).
+			if (channel.input >= 0 || channel.inputSource >= 0)
 				monitoring = Monitoring{channel.monitor, channel.recordEnable, m_autoMonitoring};
 			graph::NodeDesc& node = desc.nodes[firstChannel + i];
 			const auto source = static_cast<size_t>(sourceNode(channel.id));
