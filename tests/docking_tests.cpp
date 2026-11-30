@@ -970,7 +970,7 @@ TEST_CASE("the layout comes back exactly after a restart", "[ui]")
 	};
 	const Json before = snapshot();
 	const Json layout = docking.layout();
-	CHECK(before["left"] == Json{"visibility", "inspector"});
+	CHECK(before["left"] == Json{"visibility", "inspector", "lowerEditorInspector"});
 	CHECK(before["lower"] == Json{"editor", "pool", "chordPads", "sampler", "drumMachine"});
 	CHECK(before["right"] == Json{"media", "history", "quantize"});
 	CHECK(before["active"] == "inspector");
