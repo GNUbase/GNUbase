@@ -1530,7 +1530,7 @@ namespace gnubase::ui
 		Rml::Element* rows = root != nullptr ? root->QuerySelector(".list-editor-rows") : nullptr;
 		if (rows == nullptr)
 			return;
-		if (Rml::Element* rect = m_rectangle.get(); rect == nullptr || rect->GetParentNode() == nullptr)
+		if (const Rml::Element* rect = m_rectangle.get(); rect == nullptr || rect->GetParentNode() == nullptr)
 		{
 			// render() rebuilds the rows' elements when the events change: the rectangle went with them, and comes
 			// back here.
@@ -1575,17 +1575,21 @@ namespace gnubase::ui
 					select(std::move(rows));
 				}
 				else if (!selected(row))
+				{
 					select({row.key()});
+				}
 			}
 			else if (m_pressFiller && !m_pressCtrl && !m_pressShift)
+			{
 				select({});
+			}
 			return;
 		}
 		// The rows' elements are the events shown, in playback order: an event is enclosed when its row lies within
 		// the rectangle's height and its place in the event display within its width, a note with any part of its
 		// bar.
 		Rml::Element* root = m_root.get();
-		Rml::Element* rows = root != nullptr ? root->QuerySelector(".list-editor-rows") : nullptr;
+		const Rml::Element* rows = root != nullptr ? root->QuerySelector(".list-editor-rows") : nullptr;
 		if (rows == nullptr)
 			return;
 		const double at = ticksAt(event, m_laneLeft, m_laneWidth);
@@ -1604,10 +1608,13 @@ namespace gnubase::ui
 			const float height = element->GetBox().GetSize(Rml::BoxArea::Border).y;
 			if (top.y + height < y0 || top.y > y1)
 				continue;
-			const bool inside = row->isNote() ? (row->start < x1 && row->start + row->length > x0)
-											  : (row->start >= x0 && row->start <= x1);
+			const double start = static_cast<double>(row->start);
+			const bool inside = row->isNote() ? (start < x1 && start + static_cast<double>(row->length) > x0)
+											  : (start >= x0 && start <= x1);
 			if (inside)
+			{
 				enclosed.insert(row->key());
+			}
 		}
 		std::set<std::pair<uint64_t, uint64_t>> selection;
 		if (m_pressCtrl) // Ctrl (Cmd) with the rectangle: the enclosed events toggle within the selection
@@ -1623,7 +1630,9 @@ namespace gnubase::ui
 			selection.insert(enclosed.begin(), enclosed.end());
 		}
 		else
+		{
 			selection = std::move(enclosed);
+		}
 		select(std::move(selection));
 	}
 
