@@ -1553,15 +1553,26 @@ TEST_CASE("the display line's Edit Link Group Settings and a modifier double cli
 	CHECK(field("name").at("attributes").at("value") == "Rhythm");
 	CHECK(checked("volume"));
 	CHECK(checked("sends"));
+	CHECK(checked("routing"));   // on by default (reference manual p. 458)
+	CHECK(checked("selection")); // likewise
 	CHECK(!checked("pan"));
+	CHECK(!checked("inserts"));
+	CHECK(!checked("automation"));
 	CHECK(!checked("vca"));
 	CHECK(disabled("vcaFader"));
 
-	// Use VCA Fader turns the volume off (p. 517) and picks the VCA fader; OK sends what the dialog shows.
+	// Use VCA Fader turns the volume off (p. 517) and picks the VCA fader; with a VCA fader only the sends and the
+	// routing stay on (p. 458), so the dialog disables the rest. OK sends what the dialog shows.
 	click(app, window, dialog + " [link=pan]");
 	click(app, window, dialog + " [link=mute]");
 	click(app, window, dialog + " [link=vca]");
 	CHECK(disabled("volume"));
+	CHECK(disabled("eq"));
+	CHECK(disabled("inserts"));
+	CHECK(disabled("automation"));
+	CHECK(disabled("selection"));
+	CHECK(!disabled("sends"));
+	CHECK(!disabled("routing"));
 	CHECK(!disabled("vcaFader"));
 	CHECK(field("vcaFader").at("attributes").at("value") == std::to_string(vca.channel));
 	click(app, window, dialog + " [link=name]");
@@ -1571,10 +1582,13 @@ TEST_CASE("the display line's Edit Link Group Settings and a modifier double cli
 	REQUIRE(app.waitUntil([&] { return group().at("vca") == vca.channel; }));
 	const Json linked = group();
 	CHECK(linked.at("name") == "Band");
-	CHECK(linked.at("pan") == true);
-	CHECK(linked.at("mute") == true);
+	CHECK(linked.at("pan") == false); // with a VCA fader only the sends and the routing are linked (p. 458)
+	CHECK(linked.at("mute") == false);
 	CHECK(linked.at("volume") == false);
 	CHECK(linked.at("sends") == true);
+	CHECK(linked.at("routing") == true);
+	CHECK(linked.at("selection") == false);
+	CHECK(linked.at("inserts") == false);
 	CHECK(linked.at("eq") == false);
 	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).empty(); }));
 	// The mixer has the change too: the VCA strip picks the group.
@@ -1604,11 +1618,31 @@ TEST_CASE("the display line's Edit Link Group Settings and a modifier double cli
 	click(app, window, dialog + " [link=vca]");
 	CHECK(checked("volume"));
 	CHECK(!disabled("volume"));
+	CHECK(!disabled("inserts"));
+	CHECK(!disabled("selection"));
 	CHECK(disabled("vcaFader"));
 	click(app, window, dialog + " button[result=cancel]");
 	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).empty(); }));
 	REQUIRE(app.appUi().binding().settle(std::chrono::seconds(5)));
 	CHECK(sets() == before);
+
+	// OK without a VCA fader sends the new links too: inserts on, routing off, the volume link back on.
+	clock->advance(1.0);
+	click(app, window, line);
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-link-menu"), "open"); }));
+	click(app, window, "#mixer-link-menu menuitem[link=settings]");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).size() == 1; }));
+	CHECK(checked("vca"));
+	click(app, window, dialog + " [link=vca]");
+	click(app, window, dialog + " [link=inserts]");
+	click(app, window, dialog + " [link=routing]");
+	click(app, window, dialog + " [link=selection]");
+	click(app, window, dialog + " button[result=ok]");
+	REQUIRE(app.waitUntil([&] { return group().at("vca") == 0; }));
+	CHECK(group().at("volume") == true);
+	CHECK(group().at("inserts") == true);
+	CHECK(group().at("routing") == false);
+	CHECK(group().at("selection") == true);
 }
 
 TEST_CASE("a mixer step the engine refuses shows the engine's value again and leaves no undo step", "[ui]")
