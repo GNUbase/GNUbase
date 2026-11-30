@@ -1832,7 +1832,7 @@ TEST_CASE("archive picture copies keep edits made while the job runs", "[integra
 		REQUIRE(finished.at("state") == "done");
 		CHECK(finished.at("result").at("changedTracks") == Json::array({track}));
 		CHECK(finished.at("result").at("copied").empty());
-		CHECK(run(song.client, "project.get").at("tracks").at(0).at("picture") == "");
+		CHECK(run(song.client, "project.get").at("tracks").at(0).at("picture").get<std::string>().empty());
 		CHECK(!fs::exists(song.folder / "Track Pictures" / "guitar.png"));
 	}
 	SECTION("one of two tracks changes")
