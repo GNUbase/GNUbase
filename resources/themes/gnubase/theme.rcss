@@ -428,6 +428,14 @@
 	{
 		opacity: 0.4;
 	}
+	.meter-handle
+	{
+		background-color: #aeb7d0;
+	}
+	.meter-handle.selected
+	{
+		background-color: #10dff2;
+	}
 	.tree-toggle
 	{
 		decorator: svg(dropdown-arrow.svg);
