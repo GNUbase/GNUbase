@@ -356,3 +356,109 @@ TEST_CASE("the project window's tool pointer doesn't show through the in-place e
 	CHECK(pointerOver(app, at(area)).empty()); // no controller event there to erase
 	CHECK(pointerOver(app, middleShown(app, grid, body)) == "tool-erase");
 }
+
+// While a dock tab or a setup pane's section button is dragged, the not-allowed pointer shows where a drop does
+// nothing: anywhere but over another tab of its own tab group or another section button of its own pane (#1857). It
+// goes when the button goes up.
+TEST_CASE("a dragged dock tab or setup section shows the not-allowed pointer where it can't be dropped", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.setDpRatio(0.75F); // the transport bar's Click section fits
+	app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "left", true);
+	app.appUi().docking().setVisible("project", "lower", true);
+	app.appUi().docking().setVisible("project", "transportBar", true);
+	app.shell().step(std::chrono::milliseconds(0));
+	const auto tabs = [&app]
+	{
+		std::vector<std::string> names;
+		const Json found = app.ui().dom(std::nullopt, "#lower-zone tab", 0).at("elements");
+		for (const Json& tab : found)
+			names.push_back(tab.at("attributes").at("panel").get<std::string>());
+		return names;
+	};
+	const std::vector<std::string> before = tabs();
+
+	const ui::Target mixer = middle(app, "tab[panel=mixer]");
+	const ui::Point from = mixer.point.value_or(ui::Point{});
+	app.ui().press(std::nullopt, mixer, ui::MouseButton::Left);
+	CHECK(pointerOver(app, point(from.x + 4, from.y)) == "not-allowed"); // over itself, where it stays
+	CHECK(pointerOver(app, middle(app, "tab[panel=pool]")).empty());
+	CHECK(pointerOver(app, middle(app, "#lower-zone")) == "not-allowed");
+	CHECK(pointerOver(app, middle(app, "tab[panel=inspector]")) == "not-allowed"); // another tab group's
+	CHECK(pointerOver(app, middle(app, "tab[panel=editor]")).empty());
+	app.ui().move(std::nullopt, middle(app, "#lower-zone"));
+	app.ui().release(std::nullopt, middle(app, "#lower-zone"), ui::MouseButton::Left);
+	CHECK(tabs() == before);
+	CHECK(pointerOver(app, middle(app, "tab[panel=mixer]")).empty());
+
+	app.ui().click(std::nullopt, at("#transport-bar [section=click]"), ui::MouseButton::Right, 1, {});
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json found = app.ui().dom(std::nullopt, "#transport-setup", 0).at("elements");
+			return found.size() == 1 && found[0].at("visible").get<bool>();
+		}));
+	app.ui().press(std::nullopt, middle(app, "#transport-setup [setup-section=locators]"), ui::MouseButton::Left);
+	CHECK(pointerOver(app, middle(app, "#transport-setup [setup-section=punchPoints]")).empty());
+	CHECK(pointerOver(app, middle(app, "#transport-setup [setup-all=transport]")) == "not-allowed");
+	CHECK(pointerOver(app, middle(app, "#transport-setup [setup-section=locators]")) == "not-allowed"); // itself
+	app.ui().release(std::nullopt, middle(app, "#transport-setup [setup-section=locators]"), ui::MouseButton::Left);
+	CHECK(pointerOver(app, middle(app, "#transport-setup [setup-section=locators]")).empty());
+}
+
+// A chord pad dragged onto another one swaps their chords, with Alt copies its chord there (reference manual
+// pp. 1361-1362), under the copy pointer; a locked pad takes neither, and shows the not-allowed pointer, as does a
+// locked pad dragged without Alt, which can't be swapped away but can be copied from (#1857).
+TEST_CASE("a chord pad dragged with Alt shows the copy pointer, onto a locked pad the not-allowed one", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	app.keys().run("window.chordPads", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&app] { return app.ui().dom(std::nullopt, ".chord-pad", 0).at("elements").size() == 12; }));
+	app.call("chordPads.setPad", {{"pad", 2}, {"locked", true}});
+	app.shell().step(std::chrono::milliseconds(0));
+	// The middle of a pad, or a few pixels right of it: the modifiers count from mouse moves.
+	const auto pad = [&app](int index, int right = 0)
+	{
+		const ui::Target found = middle(app, ".chord-pad[pad=\"" + std::to_string(index) + "\"]");
+		const ui::Point at = found.point.value_or(ui::Point{});
+		return point(at.x + right, at.y);
+	};
+	const Json chord = app.call("chordPads.get").at("pads").at(0).at("chord");
+
+	app.ui().press(std::nullopt, pad(0), ui::MouseButton::Left);
+	CHECK(pointerOver(app, pad(1)).empty()); // a swap
+	app.ui().move(std::nullopt, pad(1, 4), {"alt"});
+	CHECK(pointer(app) == "copy");
+	app.ui().move(std::nullopt, pad(0), {"alt"});
+	CHECK(pointer(app).empty()); // over itself
+	app.ui().move(std::nullopt, pad(2), {"alt"});
+	CHECK(pointer(app) == "not-allowed");
+	app.ui().move(std::nullopt, pad(2, 4));
+	CHECK(pointer(app) == "not-allowed");
+	app.ui().move(std::nullopt, pad(1), {"alt"});
+	CHECK(pointer(app) == "copy");
+	app.ui().release(std::nullopt, pad(1), ui::MouseButton::Left, {"alt"});
+	REQUIRE(app.waitUntil([&app, &chord] { return app.call("chordPads.get").at("pads").at(1).at("chord") == chord; }));
+	CHECK(pointerOver(app, pad(1)).empty());
+	CHECK(pointerOver(app, pad(2)).empty());
+
+	app.ui().press(std::nullopt, pad(2), ui::MouseButton::Left);
+	CHECK(pointerOver(app, pad(1)) == "not-allowed"); // a swap, which a locked pad refuses
+	app.ui().move(std::nullopt, pad(1, 4), {"alt"});
+	CHECK(pointer(app) == "copy");
+	app.ui().move(std::nullopt, pad(2));
+	app.ui().release(std::nullopt, pad(2), ui::MouseButton::Left);
+	CHECK(pointerOver(app, pad(1)).empty());
+}
+
+// Text that runs something when clicked, as a link does, shows the pointing hand (#1857).
+TEST_CASE("the status line's record format, which opens Project Setup, shows the pointing hand", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "statusLine", true);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(pointerOver(app, middle(app, "#record-format")) == "pointer");
+}

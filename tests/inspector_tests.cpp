@@ -3007,6 +3007,20 @@ TEST_CASE(
 	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 4; }));
 	window.list.select({keys, bass, vox});
 	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	// A track's channel in the project window's copy of the project, which the inspector shows. The copy follows the
+	// engine late: an answer asked for before a choice may arrive after it and show the old input again until the
+	// choice's own change arrives. Waiting on the engine alone, the list could show "all" after the undo only because
+	// the choice hadn't arrived yet; picking Chord Pads while the list then showed it again changed nothing (#2228).
+	const auto shown = [&](uint64_t track)
+	{
+		const Json& project = window.display.project();
+		for (const Json& each : project.at("tracks"))
+			if (each.at("id") == track)
+				for (const Json& channel : project.at("channels"))
+					if (channel.at("id") == each.at("channel"))
+						return channel;
+		return Json(); // null: at() throws, which waitUntil waits out
+	};
 	// Chord Pads, the list's second choice, clicked holding the modifiers.
 	const auto chooseChordPads = [&](const std::vector<std::string>& modifiers)
 	{
@@ -3031,12 +3045,12 @@ TEST_CASE(
 	};
 	// Without them, only the track the inspector shows.
 	chooseChordPads({});
-	REQUIRE(window.app.waitUntil([&] { return window.channel(keys).at("midiInput") == "chordPads"; }));
+	REQUIRE(window.app.waitUntil([&] { return shown(keys).at("midiInput") == "chordPads"; }));
 	CHECK(window.channel(bass).at("midiInput") == "all");
 	window.call("history.undo");
 	const int64_t position = window.historyPosition();
 	chooseChordPads({"shift", "alt"});
-	REQUIRE(window.app.waitUntil([&] { return window.channel(bass).at("midiInput") == "chordPads"; }));
+	REQUIRE(window.app.waitUntil([&] { return shown(bass).at("midiInput") == "chordPads"; }));
 	CHECK(window.channel(keys).at("midiInput") == "chordPads");
 	CHECK(window.channel(lead).at("midiInput") == "all");
 	CHECK(window.historyPosition() == position + 1);
@@ -3053,11 +3067,11 @@ TEST_CASE(
 		window.click(".inspector select[control=input]");
 	};
 	downToChordPads("Down");
-	REQUIRE(window.app.waitUntil([&] { return window.channel(keys).at("midiInput") == "chordPads"; }));
+	REQUIRE(window.app.waitUntil([&] { return shown(keys).at("midiInput") == "chordPads"; }));
 	CHECK(window.channel(bass).at("midiInput") == "all");
 	window.call("history.undo");
 	downToChordPads("Shift+Alt+Down");
-	REQUIRE(window.app.waitUntil([&] { return window.channel(bass).at("midiInput") == "chordPads"; }));
+	REQUIRE(window.app.waitUntil([&] { return shown(bass).at("midiInput") == "chordPads"; }));
 	CHECK(window.channel(keys).at("midiInput") == "chordPads");
 	CHECK(window.channel(lead).at("midiInput") == "all");
 	CHECK(window.historyPosition() == position + 1);
