@@ -240,6 +240,53 @@ TEST_CASE("the info line renames audio parts, with the MIDI parts selected with 
 	CHECK(window.find("audioParts", part).at("name") != "Verse");
 }
 
+TEST_CASE("the info line's Invert Phase field inverts the selected audio events, as one undo step", "[ui]")
+{
+	// Reference manual pp. 72, 276-277 (#2178).
+	Window window;
+	const test::TempDir dir;
+	test::Audio audio;
+	audio.samples.assign(48000, 0.25F);
+	const auto file = dir.path() / "tone.wav";
+	test::writeWav(file, audio);
+	const uint64_t track = window.addTrack({{"type", "audio"}, {"channels", 1}, {"timeBase", "linear"}});
+	const auto media = window.call("media.add", {{"path", file.u8string()}}).at("media").at("id");
+	const auto clip = window.call("clip.add", {{"media", media}}).at("clip").at("id");
+	const auto addEvent = [&](int64_t position)
+	{
+		return window
+			.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", position}, {"length", 12000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	};
+	const uint64_t first = addEvent(0);
+	const uint64_t second = addEvent(24000);
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("audioEvents").size() == 2; }));
+
+	// A MIDI part has no phase: the field is unavailable for it.
+	const uint64_t midi = window.addPart(window.addTrack({{"type", "midi"}}), 0, 4 * g_quarter, "Keys");
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("midiParts").size() == 1; }));
+	window.display.select({midi});
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, "#info-line", "empty"); }));
+	CHECK(hasClass(window.app, "#info-line [info-field=invertPhase]", "unavailable"));
+
+	// Two audio events: the field shows the first one's phase, and a click inverts both, in one undo step.
+	window.display.select({first, second});
+	REQUIRE(window.app.waitUntil(
+		[&] { return !hasClass(window.app, "#info-line [info-field=invertPhase]", "unavailable"); }));
+	CHECK_FALSE(hasClass(window.app, "#info-line button[field=invertPhase]", "checked"));
+	window.click("#info-line button[field=invertPhase]");
+	REQUIRE(window.app.waitUntil([&] { return window.find("audioEvents", second).at("invertPhase") == true; }));
+	CHECK(window.find("audioEvents", first).at("invertPhase") == true);
+	REQUIRE(
+		window.app.waitUntil([&] { return hasClass(window.app, "#info-line button[field=invertPhase]", "checked"); }));
+	window.call("history.undo");
+	REQUIRE(window.app.waitUntil([&] { return window.find("audioEvents", first).at("invertPhase") == false; }));
+	REQUIRE(
+		window.app.waitUntil([&] { return !hasClass(window.app, "#info-line button[field=invertPhase]", "checked"); }));
+}
+
 TEST_CASE("the info line shows the note an in-place editor has selected, and edits it", "[ui]")
 {
 	// Reference manual p. 1259: the same information the key editor's info line shows, and its value editing
@@ -979,9 +1026,9 @@ TEST_CASE("the info line's setup pane shows, hides and orders its fields, with p
 	ui::Docking& docking = window.app.appUi().docking();
 	const std::vector<std::string> defaults = docking.sections("project", "infoLine");
 	CHECK(defaults ==
-		std::vector<std::string>{"name", "start", "end", "length", "topTrack", "bottomTrack", "pitch", "volume", "mute",
-			"lock", "transpose", "velocity", "releaseVelocity", "channel", "rootKey", "globalTranspose", "value",
-			"terminator"});
+		std::vector<std::string>{"name", "start", "end", "length", "topTrack", "bottomTrack", "pitch", "volume",
+			"invertPhase", "mute", "lock", "transpose", "velocity", "releaseVelocity", "channel", "rootKey",
+			"globalTranspose", "value", "terminator"});
 	const auto openPane = [&window]
 	{
 		if (!hasClass(window.app, "#info-line-setup", "open"))

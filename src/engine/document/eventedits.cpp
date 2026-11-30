@@ -1408,6 +1408,9 @@ namespace gnubase::engine
 				item.mute() = parameters.value("mute", item.mute());
 				item.lock() = parameters.value("lock", item.lock());
 				item.lane() = parameters.value("lane", item.lane());
+				// Only audio events have a phase: parts and MIDI parts keep the one they have (p. 276).
+				if (item.audio != nullptr)
+					item.audio->invertPhase = parameters.value("invertPhase", item.audio->invertPhase);
 				if (recolor)
 					item.color() = color;
 				announce(project, context, item, "changed");
@@ -1551,7 +1554,8 @@ namespace gnubase::engine
 				Json info = {{"id", item.id()}, {"kind", kind}, {"track", item.track()}, {"name", name},
 					{"start", start}, {"end", samples(project, end)}, {"length", samples(project, end) - start},
 					{"startTicks", ticks(project, item.position())}, {"endTicks", ticks(project, end)},
-					{"mute", item.mute()}, {"lock", item.locked()}, {"lane", item.lane()}, {"shared", shared}};
+					{"mute", item.mute()}, {"lock", item.locked()}, {"lane", item.lane()}, {"shared", shared},
+					{"invertPhase", item.audio != nullptr && item.audio->invertPhase}};
 				result.push_back(std::move(info));
 			}
 			return {{"events", std::move(result)}};
@@ -3859,9 +3863,11 @@ namespace gnubase::engine
 				"is a color of their own; null makes them follow their track's color again. lane puts them on that "
 				"lane of their track, from 0, as cycle recordings put their takes (recording.add); audio events in an "
 				"audio part on that lane of the part, as the audio part editor shows them. Locked ones stay on their "
-				"lane: lane is refused for them unless lock false unlocks them in the same call. Returns the events.",
+				"lane: lane is refused for them unless lock false unlocks them in the same call. invertPhase inverts "
+				"the phase of the audio events among them, or gives them their phase back (reference manual pp. "
+				"276-277); parts and MIDI parts have no phase of their own and stay as they are. Returns the events.",
 				schema({{"events", events()}, {"mute", boolean()}, {"lock", boolean()}, {"name", {{"type", "string"}}},
-						   {"color", {{"type", {"string", "null"}}}},
+						   {"color", {{"type", {"string", "null"}}}}, {"invertPhase", boolean()},
 						   {"lane", {{"type", "integer"}, {"minimum", 0}, {"maximum", 1000}}}},
 					{"events"}),
 				eventsResult(), false},
@@ -3898,7 +3904,8 @@ namespace gnubase::engine
 				"audioPart or midi), track, name (an audio event's clip's), start, end and length in project samples, "
 				"start and end "
 
-				"in ticks, mute, lock, lane and its shared copies' group (0: none).",
+				"in ticks, mute, lock, lane, its shared copies' group (0: none) and, for an audio event, whether its "
+				"phase is inverted.",
 				schema({{"events", events()}}, {"events"}),
 				schema({{"events", {{"type", "array"}, {"items", {{"type", "object"}}}}}}, {"events"}), true},
 			{}, eventInfo);
@@ -3995,25 +4002,31 @@ namespace gnubase::engine
 				schema(rangeParameters, {}), eventsResult(), false},
 			"Crop Range", cropRange);
 
-		// Range Tool Splits Partly Selected Events (#1910): the event display's Mute and Unmute on a range.
-		Json withMute = rangeParameters;
-		withMute["mute"] = boolean();
-		withMute["whole"] = boolean();
+		// Range Tool Splits Partly Selected Events (#1910): the event display's Mute, Unmute and Invert Phase On
+		// and Off on a range.
+		Json withSet = rangeParameters;
+		withSet["mute"] = boolean();
+		withSet["invertPhase"] = boolean();
+		withSet["whole"] = boolean();
 		addEdit(engine,
 			{"range.set", 1,
 				"Splits the audio events and MIDI parts on " + range +
-					" at its edges as range.split does (splitNotes too), then mutes or unmutes (mute) those in it as "
-					"event.set does: Mute and Unmute on a selection range with Range Tool Splits Partly Selected "
-					"Events (reference manual pp. 277, 293, 1595). Locked events stay whole and are set only when they "
-					"lie wholly in the range. whole true splits nothing and sets every event and part the range "
-					"reaches into, whole, as Mute Source Events of a range does with that preference off (p. 1476). "
-					"Returns the events it set.",
-				schema(withMute, {"mute"}), eventsResult(), false},
+					" at its edges as range.split does (splitNotes too), then sets those in it as event.set does: "
+					"mute or unmute them, or invert the phase of the audio events among them (invertPhase), which "
+					"Mute, Unmute and Invert Phase On and Off on a selection range with Range Tool Splits Partly "
+					"Selected Events do (reference manual pp. 276-277, 293, 1595). Locked events stay whole and are "
+					"set only when they lie wholly in the range. whole true splits nothing and sets every event and "
+					"part the range reaches into, whole, as Mute Source Events of a range does with that preference "
+					"off (p. 1476). Returns the events it set.",
+				schema(withSet, {}), eventsResult(), false},
 			"Change events",
 			[this](Project& project, CommandContext& context)
 			{
+				const Json& parameters = context.parameters();
+				require(parameters.contains("mute") || parameters.contains("invertPhase"),
+					"range.set needs mute or invertPhase");
 				const Range range = rangeFrom(project, context, true);
-				const bool whole = context.parameters().value("whole", false);
+				const bool whole = parameters.value("whole", false);
 				if (!whole)
 					splitRange(project, context);
 				Json set = Json::array();
@@ -4028,8 +4041,11 @@ namespace gnubase::engine
 				}
 				if (set.empty())
 					return Json{{"events", set}};
-				return runEdit(
-					"event.set", project, {{"events", set}, {"mute", context.parameters().at("mute")}}, context);
+				Json changes = {{"events", set}};
+				for (const char* name : {"mute", "invertPhase"})
+					if (const auto found = parameters.find(name); found != parameters.end())
+						changes[name] = *found;
+				return runEdit("event.set", project, changes, context);
 			});
 
 		addEdit(engine,

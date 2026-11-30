@@ -2927,6 +2927,49 @@ TEST_CASE("with Range Tool Splits Partly Selected Events, mute, unmute and Range
 		}));
 }
 
+TEST_CASE("with Range Tool Splits Partly Selected Events, Invert Phase inverts what lies in the range, cut out first",
+	"[unit]")
+{
+	// Invert Phase (reference manual pp. 276-277, 1595) and the preference (#2178).
+	Fixture f;
+	const Json tracks = f.call("project.get").at("tracks");
+	const auto audio = tracks[0].at("id").get<uint64_t>();
+	const auto midi = tracks[1].at("id").get<uint64_t>();
+	// The audio events as start and whether their phase is inverted, by start.
+	const auto phases = [&f]
+	{
+		std::vector<std::pair<int64_t, bool>> result;
+		for (const Json& event : f.audioEvents())
+			result.emplace_back(event.at("position").get<int64_t>(), event.value("invertPhase", false));
+		std::sort(result.begin(), result.end());
+		return result;
+	};
+	const size_t before = f.call("history.get").at("steps").size();
+
+	// Off by default: Invert Phase On inverts the selected audio events, and Invert Phase Off gives them their
+	// phase back, each in one undo step.
+	f.display.select({f.event});
+	f.run("audio.invertPhaseOn");
+	REQUIRE(f.waitUntil([&phases] { return phases() == std::vector<std::pair<int64_t, bool>>{{96000, true}}; }));
+	CHECK(f.call("history.get").at("steps").size() == before + 1);
+	f.run("audio.invertPhaseOff");
+	REQUIRE(f.waitUntil([&phases] { return phases() == std::vector<std::pair<int64_t, bool>>{{96000, false}}; }));
+
+	// On, the range from 1.5 to 2.25 seconds cuts the event at its edges first, and only the piece in it is
+	// inverted; the part is cut too, in the same undo step.
+	f.call("settings.set", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}, {"value", true}});
+	f.display.setTool(ui::Tool::RangeSelection);
+	f.display.setRange(ui::RangeSelection{72000, 108000, {audio, midi}});
+	f.step();
+	f.run("audio.invertPhaseOn");
+	REQUIRE(f.waitUntil(
+		[&phases] { return phases() == std::vector<std::pair<int64_t, bool>>{{96000, true}, {108000, false}}; }));
+	CHECK(f.parts().size() == 3);
+	f.call("history.undo");
+	REQUIRE(f.waitUntil([&f, &phases]
+		{ return f.parts().size() == 1 && phases() == std::vector<std::pair<int64_t, bool>>{{96000, false}}; }));
+}
+
 TEST_CASE("Event/Range to Selected Track moves the selected events, or with Range Tool Splits Partly Selected Events "
 		  "what lies in the range, onto the tracks from the selected track on",
 	"[unit]")

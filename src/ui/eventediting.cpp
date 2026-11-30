@@ -765,6 +765,13 @@ namespace gnubase::ui
 				splitsRangeOr(onRange("range.set", {{"mute", true}}), onSelection("event.set", {{"mute", true}}))},
 			{"edit.unmute",
 				splitsRangeOr(onRange("range.set", {{"mute", false}}), onSelection("event.set", {{"mute", false}}))},
+			// Invert Phase On/Off (reference manual pp. 276-277, #2178): the same preference as Mute.
+			{"audio.invertPhaseOn",
+				splitsRangeOr(
+					onRange("range.set", {{"invertPhase", true}}), onSelection("event.set", {{"invertPhase", true}}))},
+			{"audio.invertPhaseOff",
+				splitsRangeOr(onRange("range.set", {{"invertPhase", false}}),
+					onSelection("event.set", {{"invertPhase", false}}))},
 			{"edit.lock", onSelection("event.set", {{"lock", true}})},
 			{"edit.unlock", onSelection("event.set", {{"lock", false}})},
 			{"edit.splitAtCursor", [this, split] { split(Json::array({m_cursorSample})); }},

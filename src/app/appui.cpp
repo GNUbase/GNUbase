@@ -164,7 +164,7 @@ namespace gnubase::app
 			const char* keys;
 		};
 
-		constexpr std::array<ProjectCommand, 107> g_projectCommands{{
+		constexpr std::array<ProjectCommand, 109> g_projectCommands{{
 			{"zoom.in", "Zooms the project window in.", "H"},
 			{"zoom.out", "Zooms the project window out.", "G"},
 			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
@@ -234,6 +234,9 @@ namespace gnubase::app
 			{"audio.removeVolumeCurve",
 				"Resets the volume curves of the audio events in the selection range, or of the selected ones.",
 				nullptr},
+			// Invert Phase (reference manual pp. 276-277, #2178).
+			{"audio.invertPhaseOn", "Inverts the phase of the selected audio events.", nullptr},
+			{"audio.invertPhaseOff", "Gives the selected audio events their phase back.", nullptr},
 			// Audio parts (docs/features/audio-parts.md).
 			{"audio.eventsToPart", "Puts the selected audio events into an audio part.", nullptr},
 			{"audio.dissolvePart", "Makes the events of the selected audio parts events of their own.", nullptr},

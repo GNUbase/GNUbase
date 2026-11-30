@@ -467,6 +467,10 @@
 		<menuitem command="audio.eventsToPart">Events to Part</menuitem>
 		<menuitem command="audio.dissolvePart">Dissolve Part</menuitem>
 		<menuseparator/>
+		<!-- Invert Phase (reference manual pp. 276-277, docs/features/parts-and-events.md) -->
+		<menuitem command="audio.invertPhaseOn">Invert Phase On</menuitem>
+		<menuitem command="audio.invertPhaseOff">Invert Phase Off</menuitem>
+		<menuseparator/>
 		<menuitem id="fades-submenu">Fades
 			<menu>
 				<menuitem command="audio.fadeInToRange">Fade In to Range Start</menuitem>
