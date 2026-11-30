@@ -250,10 +250,9 @@ TEST_CASE("MIDI > Functions > Strum spreads a chord by the strum settings", "[ui
 	CHECK(f.app.waitUntil(
 		[&]
 		{
-			for (const Json& note : f.notesOf(chord))
-				if (note.at("position").get<int64_t>() + note.at("length").get<int64_t>() != g_quarter / 2)
-					return false;
-			return true;
+			const std::vector<Json> notes = f.notesOf(chord);
+			return std::all_of(notes.begin(), notes.end(), [](const Json& note)
+				{ return note.at("position").get<int64_t>() + note.at("length").get<int64_t>() == g_quarter / 2; });
 		}));
 
 	// One undo step restores the chord, and down starts at its highest note.

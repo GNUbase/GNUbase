@@ -302,9 +302,12 @@ namespace gnubase::engine::midi
 			const std::string direction = parameters.value("direction", std::string("up"));
 			require(direction == "up" || direction == "down" || direction == "alternating",
 				"direction must be up, down or alternating");
-			settings.direction = direction == "down" ? StrumDirection::Down
-				: direction == "alternating"         ? StrumDirection::Alternating
-													 : StrumDirection::Up;
+			if (direction == "down")
+				settings.direction = StrumDirection::Down;
+			else if (direction == "alternating")
+				settings.direction = StrumDirection::Alternating;
+			else
+				settings.direction = StrumDirection::Up;
 			const double random = parameters.value("random", 0.0);
 			require(random >= 0.0 && random <= 1.0, "random must be 0 to 1");
 			settings.random = random;

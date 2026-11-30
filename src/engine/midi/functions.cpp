@@ -718,43 +718,50 @@ namespace gnubase::engine::midi
 	void strum(MidiPart& part, const NoteSelection& selection, const StrumSettings& settings)
 	{
 		// The chords of the selected notes: per channel, the ones that start within the window of the first of them.
-		std::vector<std::vector<Note*>> chords;
+		std::vector<std::vector<ObjectId>> chords;
 		for (auto& [channel, notes] : notesByChannel(part))
 		{
-			std::vector<Note*> group;
-			for (Note* note : notes)
+			std::vector<ObjectId> group;
+			for (const Note* note : notes)
 			{
 				if (!selection.contains(note->id))
 					continue;
-				if (!group.empty() && note->position > group.front()->position + settings.window)
+				if (!group.empty() && note->position > part.notes.at(group.front()).position + settings.window)
 				{
 					if (group.size() > 1)
 						chords.push_back(std::move(group));
 					group.clear();
 				}
-				group.push_back(note);
+				group.push_back(note->id);
 			}
 			if (group.size() > 1)
 				chords.push_back(std::move(group));
 		}
 		// Alternating goes per chord, in the order the chords start.
-		std::sort(chords.begin(), chords.end(), [](const std::vector<Note*>& a, const std::vector<Note*>& b)
-			{ return startsBefore(a.front(), b.front()); });
+		const auto startsBeforeId = [&part](ObjectId a, ObjectId b)
+		{ return startsBefore(&part.notes.at(a), &part.notes.at(b)); };
+		std::sort(chords.begin(), chords.end(), [&](const std::vector<ObjectId>& a, const std::vector<ObjectId>& b)
+			{ return startsBeforeId(a.front(), b.front()); });
 		for (size_t c = 0; c < chords.size(); ++c)
 		{
-			std::vector<Note*>& chord = chords[c];
+			std::vector<ObjectId>& chord = chords[c];
 			std::sort(chord.begin(), chord.end(),
-				[](const Note* a, const Note* b) { return std::tie(a->pitch, a->id) < std::tie(b->pitch, b->id); });
+				[&](ObjectId a, ObjectId b)
+				{
+					const Note& first = part.notes.at(a);
+					const Note& second = part.notes.at(b);
+					return std::tie(first.pitch, first.id) < std::tie(second.pitch, second.id);
+				});
 			const size_t count = chord.size();
 			const bool up = settings.direction == StrumDirection::Up ||
 				(settings.direction == StrumDirection::Alternating && c % 2 == 0);
 			for (size_t rank = 0; rank < count; ++rank)
 			{
-				Note& note = *chord[rank];
+				Note& note = part.notes.at(chord[rank]);
 				const size_t steps = up ? rank : count - 1 - rank;
-				Ticks offset = steps * settings.spacing;
+				Ticks offset = static_cast<Ticks>(steps) * settings.spacing;
 				if (settings.random > 0.0)
-					offset += static_cast<Ticks>(std::lround(settings.random * settings.spacing *
+					offset += static_cast<Ticks>(std::lround(settings.random * static_cast<double>(settings.spacing) *
 						unitRandom(settings.seed != 0 ? settings.seed : part.id, note.id)));
 				const Ticks end = noteEnd(note);
 				const Ticks length =

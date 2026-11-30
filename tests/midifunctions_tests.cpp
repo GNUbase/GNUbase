@@ -705,7 +705,7 @@ TEST_CASE("strum spreads the notes of each chord in time, keeping their ends", "
 		CHECK(start(part, 2) == g_quarter / 4);
 		CHECK(start(part, 3) == g_quarter / 2);
 		CHECK(start(part, 6) == 4 * g_quarter); // 65 is the highest of the second chord
-		CHECK(start(part, 5) == 4 * g_quarter + g_quarter / 4);
+		CHECK(start(part, 5) == (4 * g_quarter) + (g_quarter / 4));
 	}
 	SECTION("only the selected notes form chords")
 	{
@@ -737,8 +737,8 @@ TEST_CASE("strum spreads the notes of each chord in time, keeping their ends", "
 		settings.window = 10;
 		strum(part, NoteSelection(), settings);
 		CHECK(start(part, 1) == 0);
-		CHECK(start(part, 2) == 5 + g_quarter / 4); // its own start, one spacing on
-		CHECK(start(part, 3) == 100);               // 100 is outside the window of 0: a single note
+		CHECK(start(part, 2) == 5 + (g_quarter / 4)); // its own start, one spacing on
+		CHECK(start(part, 3) == 100);                 // 100 is outside the window of 0: a single note
 		part = PartBuilder().note(1, 0, g_quarter, 60).note(2, 5, g_quarter, 64).part;
 		settings.window = 0;
 		strum(part, NoteSelection(), settings);
@@ -2230,7 +2230,7 @@ TEST_CASE("MIDI function commands change parts, announce them and check their pa
 	const Json strummed = run(client, "midi.strum", {{"parts", {strumPart}}, {"spacing", 100}});
 	CHECK(strummed.at("parts") == Json{strumPart});
 	CHECK(noteOf(low).at("position").get<int64_t>() == 4 * g_quarter); // up: the lowest note stays
-	CHECK(noteOf(high).at("position").get<int64_t>() == 4 * g_quarter + 100);
+	CHECK(noteOf(high).at("position").get<int64_t>() == (4 * g_quarter) + 100);
 	CHECK(noteOf(high).at("length").get<int64_t>() == g_quarter - 100); // its end stays
 	CHECK_THAT(reject(client, "midi.strum", {{"parts", {fixture.part}}}), ContainsSubstring("spacing"));
 	CHECK_THAT(reject(client, "midi.strum", {{"parts", {fixture.part}}, {"spacing", 0}}), ContainsSubstring("spacing"));
