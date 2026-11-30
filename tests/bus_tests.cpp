@@ -786,6 +786,45 @@ TEST_CASE("a last used bus configuration that doesn't work leaves the standard b
 	CHECK(busses[1].at("name") == "Stereo Out");
 }
 
+TEST_CASE("a mainMix that isn't true or false in the last used bus configuration counts as false", "[integration]")
+{
+	// Edited by hand, or stored with settings.set, whose schema only asks for an object: the engine starts with the
+	// busses the configuration names, and its first output bus is the main mix, as for one without a main mix.
+	const test::TempDir dir;
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		const Json outputs = Json::array({{{"name", "Monitor"}, {"format", "stereo"}, {"mainMix", "yes"}},
+			{{"name", "Studio"}, {"format", "mono"}, {"mainMix", 1}}});
+		run(client, "settings.set", {{"key", "audio.lastBusConfiguration"}, {"value", {{"output", outputs}}}});
+	}
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const Json busses = projectList(client, "busses");
+	REQUIRE(busses.size() == 3); // the input of a new project, then the two outputs
+	CHECK(busses[0].at("name") == "Stereo In");
+	CHECK(busses[1].at("name") == "Monitor");
+	CHECK(busses[2].at("name") == "Studio");
+	CHECK(busses[1].at("mainMix") == true);
+	CHECK(busses[2].at("mainMix") == false);
+}
+
+TEST_CASE("project.new with a template keeps the busses of the project it replaces too", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	run(client, "project.saveTemplate", {{"name", "Standard"}});
+	run(client, "bus.set", {{"bus", busIds(client, "input")[0]}, {"name", "Guitar"}});
+	run(client, "project.new", {{"template", "Standard"}});
+	// The template's own busses, and the busses of the project it replaced as the last used configuration, so that
+	// the next engine starts in them.
+	CHECK(bus(client, busIds(client, "input")[0]).at("name") == "Stereo In");
+	const Json recorded = run(client, "settings.get", {{"key", "audio.lastBusConfiguration"}}).at("value");
+	REQUIRE(recorded.at("input").size() == 1);
+	CHECK(recorded.at("input")[0].at("name") == "Guitar");
+}
+
 TEST_CASE("a Default bus preset that doesn't work leaves new projects their standard busses", "[unit]")
 {
 	Engine engine;

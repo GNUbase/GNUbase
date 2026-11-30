@@ -2709,6 +2709,10 @@ namespace gnubase::engine
 		// project: a configuration that doesn't work, e.g. edited by hand, leaves the busses as they are and warns.
 		void applyBusConfiguration(Project& project, BusDirection direction, const Json& configuration)
 		{
+			// The setting's schema asks for an object and no more, so every member of it is read defensively: a bad
+			// value may not throw here, where the engine's first project is made.
+			if (!configuration.is_object())
+				return;
 			const std::string name = directionName(direction);
 			const Json busses = configuration.value(name, Json());
 			if (!busses.is_array())
@@ -2729,9 +2733,10 @@ namespace gnubase::engine
 			}
 			if (direction == BusDirection::Output)
 			{
-				// The main mix, which a preset leaves out: the output bus that had it among the top-level ones.
+				// The main mix, which a preset leaves out: the output bus that had it among the top-level ones. Only
+				// true counts, as for any member that a hand-edited configuration may give another type.
 				const auto main = std::find_if(busses.begin(), busses.end(),
-					[](const Json& item) { return item.is_object() && item.value("mainMix", false); });
+					[](const Json& item) { return item.is_object() && item.value("mainMix", Json()) == true; });
 				const auto mainIndex = static_cast<size_t>(std::distance(busses.begin(), main));
 				size_t index = 0;
 				for (Bus& bus : withConfiguration.busses)
@@ -4498,18 +4503,15 @@ namespace gnubase::engine
 				"Replaces the project with an empty one that has the last used bus configuration (see "
 				"audio.lastBusConfiguration), or the busses of the user's bus presets named Default (see "
 				"bus.savePreset), which win over it, and the color set editing.defaultColors, or with template, a copy "
-				"of the project template of that name (see project.templates), and clears the undo history. The new "
-				"project has no file until it is saved.",
+				"of the project template of that name (see project.templates), and clears the undo history. The "
+				"busses of the project it replaces become the last used bus configuration, also with a template. The "
+				"new project has no file until it is saved.",
 				objectSchema({{"template", stringSchema}}), noResult, false},
 			[this, &engine](CommandContext& context)
 			{
-				if (context.parameters().contains("template"))
-				{
-					opened(loadTemplate(context.parameters().at("template").get<std::string>()), {}, context);
-					return Json::object();
-				}
-				// The busses of the project this one replaces are the last used configuration, which the next new
-				// project gets unless a Default preset says otherwise (reference manual p. 44), also after a restart.
+				// The busses of the project this one replaces are the last used configuration (reference manual p. 44):
+				// a new empty project gets them unless a Default preset says otherwise, and they hold after a restart.
+				// A New from a template keeps them too, though the template's own busses are what it opens.
 				const Json configuration = busConfiguration(m_project);
 				try
 				{
@@ -4520,6 +4522,11 @@ namespace gnubase::engine
 				{
 					// A new project is worth more than the record of its busses: it goes ahead anyway.
 					logging::warning("The last used bus configuration isn't kept: {}", error.what());
+				}
+				if (context.parameters().contains("template"))
+				{
+					opened(loadTemplate(context.parameters().at("template").get<std::string>()), {}, context);
+					return Json::object();
 				}
 				Project project = newProject();
 				// The user's default color set (editing.defaultColors), else the factory set.
