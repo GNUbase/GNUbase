@@ -2670,9 +2670,12 @@ TEST_CASE("the event colors menu colors notes by velocity, pitch, channel or gri
 	Fixture f;
 	const std::vector<uint64_t> ids = f.add(
 		{{0, 60, g_quarter}, {g_quarter, 61, g_quarter}, {g_quarter + 1, 62, g_quarter / 2}, // a tick after the beat
-			{g_quarter - 1, 63, g_quarter / 2}});                                            // a tick before it
+			{g_quarter - 1, 63, g_quarter / 2},                                              // a tick before it
+			{7 * g_quarter / 2, 64, g_quarter / 2},         // the downbeat after a 7/8 bar
+			{(7 * g_quarter / 2) + 1, 65, g_quarter / 2}}); // a tick after it
 	f.app.call("note.set", {{"part", f.part}, {"notes", {{{"id", ids[1]}, {"velocity", 1.0}, {"channel", 2}}}}});
-	f.app.call("quantize.set", {{"settings", {{"grid", "1/4"}}}}); // a quarter per grid cell
+	f.app.call("quantize.set", {{"settings", {{"grid", "1/4"}}}});                   // a quarter per grid cell
+	f.app.call("signature.add", {{"bar", 0}, {"numerator", 7}, {"denominator", 8}}); // the first bar is 7/8 long
 	const Json colors = f.app.call("settings.get", {{"key", "ui.eventColors"}}).at("value");
 	const auto color = [&](uint64_t note)
 	{
@@ -2741,6 +2744,12 @@ TEST_CASE("the event colors menu colors notes by velocity, pitch, channel or gri
 	CHECK(color(ids[2]) == colors.at("gridMatch").at(16)); // a tick after the beat: off the grid
 	CHECK(color(ids[3]) == colors.at("gridMatch").at(16)); // a tick before it: off the grid
 	CHECK(color(ids[2]) != color(ids[1]));
+	// The grid counts from each bar's start, as quantize's does: the downbeat after the 7/8 bar (at 3.5 quarters,
+	// not a multiple of the grid from the project's start) is on the grid in the bar's first position, and a tick
+	// after it is off the grid.
+	CHECK(color(ids[4]) == colors.at("gridMatch").at(0));
+	CHECK(color(ids[5]) == colors.at("gridMatch").at(16));
+	CHECK(color(ids[4]) != color(ids[5]));
 	CHECK(f.view().at("eventColors") == "gridMatch");
 	choose("[event-colors-setup]");
 	REQUIRE(f.app.waitUntil(open));

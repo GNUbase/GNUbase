@@ -53,7 +53,7 @@ namespace gnubase::ui
 
 	// The Event Colors' Grid Match (reference manual p. 1133): where a position lies on a grid of grid ticks, as its
 	// cell's index within its bar, around at cells — or nothing when the position is off the grid, for the palette's
-	// last color.
+	// last color. The grid counts from each bar's start, as quantize's does (midi/quantize.cpp).
 	std::optional<int64_t> gridMatchCell(int64_t position, int64_t grid, const TimeContext& time, int64_t cells);
 
 	// How often projectTime built a context since the program started, e.g. for tests that a view keeps its context

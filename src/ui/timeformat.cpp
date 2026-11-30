@@ -27,11 +27,15 @@ namespace gnubase::ui
 
 	std::optional<int64_t> gridMatchCell(int64_t position, int64_t grid, const TimeContext& time, int64_t cells)
 	{
-		if (grid <= 0 || position < 0 || position % grid != 0)
+		if (grid <= 0 || position < 0)
 			return std::nullopt;
 		// The bar the position is in: toBarsBeats' bar and beat count exactly, only its display tick rounds down.
+		// The grid counts from the bar's start, as quantize's does (midi/quantize.cpp's addBar), so a bar whose length
+		// isn't a multiple of the grid has its grid lines off the multiples from the project's start.
 		const int64_t bar = time.signatures.toBarsBeats(position).bar;
 		const int64_t inBar = position - time.signatures.barStart(bar);
+		if (inBar % grid != 0)
+			return std::nullopt;
 		return (inBar / grid) % cells;
 	}
 

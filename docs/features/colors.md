@@ -94,8 +94,9 @@ its track's.
   range (8 ranges of 16 velocities each, 0-15 to 112-127), its pitch class (12, from C) or its MIDI channel (16);
   `part`, each note in its part's color, its own or else its track's; `gridMatch`, each note in the color
   `ui.eventColors` gives its grid position: the quantize grid's cell within its bar when the note starts on the grid
-  (16 colors, around at the end), or the palette's last color when it starts off it, so that a chord's notes that don't
-  start at the same grid position get different colors (p. 1133); `soundSlot`, in the color of
+  (the grid counts from each bar's start, as quantize's does; 16 colors, around at the end), or the palette's last
+  color when it starts off it, so that a chord's notes that don't start at the same grid position get different
+  colors (p. 1133); `soundSlot`, in the color of
   the sound slot of its track's articulation map that it plays (`midi::soundSlots`,
   [articulation-maps.md](articulation-maps.md)). There is no item for the style sheets' colors, as in the reference.
   Notes without such a color, selected notes and those of parts that aren't editable keep the style sheets' look. A
@@ -147,7 +148,8 @@ needs notes with voices, and Scale/Chords the key editor's Scale Assistant).
   setup dialogs, OK keeping a recolored channel, grid position or pitch class and Cancel dropping a change, Part and
   Sound Slot without Setup and Velocity with it again, and Grid Match coloring notes on the grid by their position
   in the bar and notes a tick off it in the palette's last color, so that two notes one tick apart differ;
-  `tests/color_tests.cpp`: the list editor's menu, Velocity and
+  `tests/timeformat_tests.cpp`: the grid counted from each bar's start as quantize's does, so a downbeat after a
+  7/8 bar is on the grid; `tests/color_tests.cpp`: the list editor's menu, Velocity and
   Pitch coloring notes, Channel, Part and Grid Match controller events too, a selected event keeping its look, Setup
   disabled for Part and opening Channel Colors Setup, and a changed `ui.eventColors` followed at once;
   `tests/articulationmaps_ui_tests.cpp`: Sound Slot, a slot without a color, and the slot following a note's attributes.
