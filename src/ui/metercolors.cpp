@@ -53,9 +53,9 @@ namespace gnubase::ui
 			Rgb mixed{};
 			for (size_t channel = 0; channel < mixed.size(); ++channel)
 			{
-				const auto from = static_cast<float>(lower->at(channel));
-				const auto to = static_cast<float>(upper->at(channel));
-				mixed[channel] = static_cast<int>(std::lround(from + ((to - from) * fraction)));
+				const auto start = static_cast<float>(lower->at(channel));
+				const auto end = static_cast<float>(upper->at(channel));
+				mixed[channel] = static_cast<int>(std::lround(start + ((end - start) * fraction)));
 			}
 			return hex(mixed);
 		}
