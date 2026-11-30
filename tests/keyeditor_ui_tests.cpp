@@ -1795,6 +1795,51 @@ TEST_CASE("the inspector's Chord Editing section shows and changes the chord of 
 	CHECK(f.elements(".editor-chord-type").at(0).value("text", "") == "Cm");
 }
 
+TEST_CASE("the lower zone editor's Chord Editing section is in the project window's left zone", "[ui]")
+{
+	// The editor in the lower zone has its inspector sections in the project window's left zone, its Editor tab
+	// (pp. 77, 1200): the Chord Editing section, and no Global Tracks, which the lower zone editor doesn't have
+	// (p. 1144). The section shows the lower zone editor's selection and changes it.
+	Fixture f({1024, 768});
+	f.app.call("editor.close", {{"editor", "window"}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
+	f.app.appUi().showProject();
+	f.window = f.app.main().id();
+	const Json added = f.app.call("note.add",
+		{{"part", f.part},
+			{"notes",
+				Json::array({{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}},
+					{{"position", 0}, {"length", g_quarter}, {"pitch", 64}, {"velocity", 0.5}},
+					{{"position", 0}, {"length", g_quarter}, {"pitch", 67}, {"velocity", 0.5}}})}});
+	const std::vector<uint64_t> ids = {added.at("notes").at(0).at("id").get<uint64_t>(),
+		added.at("notes").at(1).at("id").get<uint64_t>(), added.at("notes").at(2).at("id").get<uint64_t>()};
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", Json::array({f.part})}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 3; }));
+	f.app.appUi().docking().open("lowerEditorInspector");
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".editor-chord-editing").size() == 1; }));
+	CHECK(!f.has(".editor-chord-editing", "empty"));
+	f.app.call("editor.set",
+		{{"editor", "lower"},
+			{"selection",
+				Json::array({{{"part", f.part}, {"note", ids[0]}}, {{"part", f.part}, {"note", ids[1]}},
+					{{"part", f.part}, {"note", ids[2]}}})}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".editor-chord-type").at(0).value("text", "") == "C"; }));
+	f.click(of(".editor-chord[chord=minor]"));
+	REQUIRE(f.app.waitUntil([&] { return f.note(ids[1]).at("pitch") == 63; }));
+	f.settle();
+	CHECK(f.elements(".editor-chord-type").at(0).value("text", "") == "Cm");
+	// The section is empty while the lower zone shows no key editor (p. 77): the drum editor's inspector has no
+	// Chord Editing (p. 1232), nor does the list editor's.
+	f.app.call("editor.set", {{"editor", "lower"}, {"content", "drum"}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".editor-chord-editing", "empty"); }));
+	f.app.call("editor.set", {{"editor", "lower"}, {"content", "list"}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".editor-chord-editing", "empty"); }));
+	f.app.call("editor.set", {{"editor", "lower"}, {"content", "key"}});
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".editor-chord-editing", "empty"); }));
+	f.app.call("editor.close", {{"editor", "lower"}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".editor-chord-editing", "empty"); }));
+}
+
 TEST_CASE("Show Note Expression Data shows the notes' expression over them", "[ui]")
 {
 	Fixture f;
