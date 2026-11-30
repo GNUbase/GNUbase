@@ -24,6 +24,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -383,6 +384,16 @@ namespace gnubase::app
 							openDialog(*found, "import-midi-devices.rml", {{"path", result.files.front().u8string()}});
 					});
 			}});
+		// The manager's Open Device (p. 1115): the device's panels over the calling document.
+		m_lua.addFunction("ui.openDevicePanel",
+			[this](const Json& parameters)
+			{
+				const auto device = parameters.find("device");
+				if (!parameters.is_object() || device == parameters.end() || !device->is_string())
+					throw std::invalid_argument("ui.openDevicePanel needs a table with a device, its name");
+				openDialog(callingWindow(), "midi-device-panel.rml", {{"device", device->get<std::string>()}});
+				return Json::object();
+			});
 		m_keys.add({"project.inputTransformer",
 			"Opens the project input transformer, which changes what MIDI input plays on the tracks that use it.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
