@@ -36,6 +36,10 @@ namespace gnubase::ui
 		std::vector<std::pair<float, std::string>> marks;
 	};
 
+	// The Peak Program Meter scales that the user setting meter.scale names and the meter display lists, each with
+	// the name the UI shows for it, in their order (reference manual p. 534).
+	const std::vector<std::pair<std::string, std::string>>& meterScaleNames();
+
 	// A Peak Program Meter standard's scale by the user setting meter.scale's names: digital, din, ebu, british,
 	// nordic, k20, k14, k12, digital3 (the channel meters'), digital6 and digital12; Digital for others. Broadcast
 	// scales put their alignment level (meter.alignmentLevel) at alignment dBFS.
@@ -123,8 +127,9 @@ namespace gnubase::ui
 		bool m_wide = false;             // meter.loudnessScale is ebu18
 		std::string m_scale = "digital"; // meter.scale
 		float m_alignment = -18.0F;      // meter.alignmentLevel, in dBFS
-		double m_fallback = 20.0;        // meter.fallback, in dB per second
-		std::vector<float> m_bars;       // the master meter's bars as they fall back
+		engine::Json m_handles = engine::Json::object(); // meter.colorHandles
+		double m_fallback = 20.0;                        // meter.fallback, in dB per second
+		std::vector<float> m_bars;                       // the master meter's bars as they fall back
 		std::chrono::steady_clock::time_point m_read;    // when read() read the meters last
 		engine::Json m_presets = engine::Json::object(); // meter.presets
 		std::map<std::string, double> m_thresholds;      // the settings meter.<name>Reference and meter.<name>Tolerance
