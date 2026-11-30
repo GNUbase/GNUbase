@@ -278,12 +278,8 @@ TEST_CASE("MIDI note expressions play as MIDI on the played note channel only wh
 			std::vector<int64_t> each{positions.at(i)};
 			each.insert(each.end(), bytes.begin(), bytes.end());
 			if (type == "pitchBend")
-			{
 				each.push_back(i == 2 ? 127 : 0);
-				each.push_back(values.at(i));
-			}
-			else
-				each.push_back(values.at(i));
+			each.push_back(values.at(i));
 			expected.push_back(std::move(each));
 		}
 	CHECK(actual == expected);
