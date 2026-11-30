@@ -145,14 +145,14 @@ namespace gnubase::ui
 
 	engine::SnapGrid EventDisplay::snapGrid(std::optional<engine::GridFormat> format) const
 	{
-		if (!format)
-			format = engine::gridFormatFromName(timeFormatName(m_format));
+		const engine::GridFormat of = format.value_or(
+			engine::gridFormatFromName(timeFormatName(m_format)).value_or(engine::GridFormat::BarsBeats));
 		engine::SnapGrid grid;
 		grid.tempo = m_time.tempo;
 		grid.signatures = m_time.signatures;
 		grid.sampleRate = m_time.sampleRate;
 		grid.quantize = m_quantize;
-		grid.frameRate = *format == engine::GridFormat::UserFrames
+		grid.frameRate = of == engine::GridFormat::UserFrames
 			? time::FrameRate{m_time.userFramesPerSecond, false, false}
 			: m_time.frameRate;
 		grid.startTime = m_time.startTime;

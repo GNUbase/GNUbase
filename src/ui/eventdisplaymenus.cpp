@@ -722,7 +722,7 @@ namespace gnubase::ui
 	void EventDisplay::setNudge(const Json& settings)
 	{
 		m_binding.send("nudge.set", settings,
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			[alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (!alive.expired() && !result.ok())
 					logging::warning("The event display can't change the nudge grid: {}", result.error);
