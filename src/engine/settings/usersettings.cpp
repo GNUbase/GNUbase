@@ -493,6 +493,12 @@ namespace gnubase::engine::settings
 					"for the backend's default device. If it can't be opened, the app starts on the dummy device and "
 					"Studio Setup says why.",
 					Json{{"type", "string"}}, ""},
+				{"audio.lastBusConfiguration",
+					"The bus configuration that was used last, per direction (input, output): each a list of busses "
+					"with their name, format, ports and child busses, and for an output bus whether it is the main "
+					"mix. project.new keeps the configuration of the project it replaces, and a new empty project "
+					"gets it unless the user's bus presets named Default say otherwise (reference manual p. 44).",
+					Json{{"type", "object"}}, Json::object()},
 				{"audio.listenDim",
 					"How far the main mix is turned down on the monitoring bus while channels listen (channel.set "
 					"listen), in dB from -144 (silence: only the listening channels are heard) to 0.",

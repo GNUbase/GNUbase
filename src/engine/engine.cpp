@@ -142,9 +142,10 @@ namespace gnubase::engine
 		m_plugins->onReport([this] { post("pluginhost.check"); });
 		m_jobs = std::make_unique<Jobs>(*this);
 		m_jobs->registerCommands(*this);
-		m_project = std::make_unique<ProjectModel>();
-		m_project->registerCommands(*this, *m_jobs);
 		m_settings = std::make_unique<settings::Store>(settings::userFormat(), m_profileDirectory);
+		// The first project gets the last used bus configuration, as project.new gives it (#2218).
+		m_project = std::make_unique<ProjectModel>(m_settings->value("audio.lastBusConfiguration"));
+		m_project->registerCommands(*this, *m_jobs);
 		settings::registerCommands(*this, *m_settings,
 			[this](CommandContext& context, const std::vector<std::string>& keys) { settingsChanged(context, keys); });
 		settings::registerProfileCommands(*this, m_profileDirectory);
