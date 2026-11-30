@@ -1212,6 +1212,115 @@ TEST_CASE("a click in the event display without a drag changes no event, off the
 	CHECK(f.steps() == before);
 }
 
+TEST_CASE("the selection rectangle in the event display selects the events it encloses", "[ui]")
+{
+	Fixture f;
+	// The rows in playback order: the low note and the volume event at the start, the high note a quarter in, the
+	// program change and the pitch bend at half a bar, then the aftertouch, the poly pressure and the SysEx (p. 1255).
+	const std::string low = row("note", f.low);
+	const std::string high = row("note", f.high);
+	const std::string volume = row("controller", f.events[0]);
+	const std::string program = row("controller", f.events[1]);
+	const std::string bend = row("controller", f.events[2]);
+	const std::string lane = low + " .list-event-lane"; // the rows' lanes share their left edge and width
+	const size_t before = f.steps();
+
+	// A drag off the events draws the rectangle (.tool-rectangle.shown while it goes on) and selects the events it
+	// encloses: the two notes, whose bars its time range touches, not the volume event before it.
+	const int fromX = f.xAt(lane, 0.6);
+	const int toX = f.xAt(lane, 0.05);
+	f.press(fromX, f.middle(high + " .list-event-lane"));
+	f.moveTo(toX, f.middle(low + " .list-event-lane"));
+	CHECK(f.has(".list-editor-rows .tool-rectangle", "shown"));
+	f.context().ProcessMouseButtonUp(0, 0);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!f.has(".list-editor-rows .tool-rectangle", "shown"));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json view = f.view();
+			return view.at("selection").size() == 2 && view.at("controllerSelection").empty();
+		}));
+	CHECK(f.has(low, "selected"));
+	CHECK(f.has(high, "selected"));
+	CHECK(!f.has(volume, "selected"));
+
+	// Another rectangle replaces the selection: the program change and the pitch bend at half a bar.
+	f.app.ui().drag(f.window, f.at(program + " .list-event-lane", 0.95), f.at(bend + " .list-event-lane", 0.45));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json view = f.view();
+			return view.at("selection").empty() && view.at("controllerSelection").size() == 2;
+		}));
+	CHECK(f.has(program, "selected"));
+	CHECK(f.has(bend, "selected"));
+	CHECK(!f.has(low, "selected"));
+
+	// Shift with the rectangle adds what it encloses: the low note and the volume event at the start.
+	f.app.ui().drag(f.window, f.at(volume + " .list-event-lane", 0.3), f.at(low + " .list-event-lane", 0.0), {"shift"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json view = f.view();
+			return view.at("selection").size() == 1 && view.at("controllerSelection").size() == 3;
+		}));
+	CHECK(f.has(low, "selected"));
+	CHECK(f.has(volume, "selected"));
+
+	// Ctrl (Cmd) with it toggles what it encloses within the selection: the program change and the pitch bend leave.
+	f.app.ui().drag(
+		f.window, f.at(program + " .list-event-lane", 0.95), f.at(bend + " .list-event-lane", 0.45), {"ctrl"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json view = f.view();
+			return view.at("selection").size() == 1 && view.at("controllerSelection").size() == 1;
+		}));
+	CHECK(!f.has(program, "selected"));
+	CHECK(!f.has(bend, "selected"));
+	CHECK(f.has(volume, "selected"));
+
+	// A rectangle released past the window's edge selects there all the same.
+	const Rml::Vector2i size = f.context().GetDimensions();
+	f.press(fromX, f.middle(high + " .list-event-lane"));
+	f.moveTo(toX, f.middle(low + " .list-event-lane"));
+	f.moveTo(toX, size.y + 40);
+	f.context().ProcessMouseButtonUp(0, 0);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	// The rectangle spans from the pressed row down past the window: the high note, the program change and the
+	// pitch bend, not the rows above the press.
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json view = f.view();
+			return view.at("selection").size() == 1 && view.at("controllerSelection").size() == 2;
+		}));
+	CHECK(f.has(high, "selected"));
+	CHECK(!f.has(low, "selected"));
+	CHECK(f.has(program, "selected"));
+	CHECK(f.has(bend, "selected"));
+
+	// A click without a rectangle in the empty rest of the event display deselects, one on a row's empty lane
+	// selects its event.
+	f.click(f.at(".list-filler .list-event-lane", 0.5));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json view = f.view();
+			return view.at("selection").empty() && view.at("controllerSelection").empty();
+		}));
+	f.click(f.at(low + " .list-event-lane", 0.9));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("selection").size() == 1; }));
+	CHECK(f.view().at("selection").at(0).at("note") == f.low);
+
+	// Selecting is no edit: no undo step came of it.
+	CHECK(f.steps() == before);
+}
+
 TEST_CASE("the auditioning column points at the event at the cursor, locates to an event and starts playback", "[ui]")
 {
 	Fixture f;

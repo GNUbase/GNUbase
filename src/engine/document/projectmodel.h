@@ -171,7 +171,9 @@ namespace gnubase::engine
 	public:
 		using Handler = std::function<Json(Project& project, CommandContext& context)>;
 
-		ProjectModel();
+		// The first project is a new empty one that gets the last used bus configuration
+		// (audio.lastBusConfiguration), as project.new gives it (#2218); without one, the standard busses.
+		explicit ProjectModel(const Json& lastBusConfiguration = Json::object());
 		// Closes the project: deletes the freeze files of its unfreezes with deleteFiles (deleteUnfrozenFiles).
 		~ProjectModel();
 
