@@ -8,7 +8,9 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace Rml
 {
@@ -30,8 +32,10 @@ namespace gnubase::ui
 	// section opens it at the mouse as the Choose Track Color pane (p. 113): its color goes to that one track, the
 	// inspector's the first selected one. A document without #color-menu, such as that of an inspector in a window of
 	// its own (#2026), gets one. It also shows the color tool's color in the toolbar's button[tool=color], in its
-	// .tool-color, and the mouse wheel over that button steps it through the color set (pp. 114-115). Use it on the
-	// UI thread; the binding must outlive it.
+	// .tool-color, and the mouse wheel over that button steps it through the color set (pp. 114-115). With the user
+	// setting ui.selectColorsByName it lists the colors with their names; otherwise the menu has the class swatches
+	// and its items show swatches only, each with its name as its tooltip (p. 118). Use it on the UI thread; the
+	// binding must outlive it.
 	class ColorMenu final : private Rml::EventListener
 	{
 	public:
@@ -49,7 +53,7 @@ namespace gnubase::ui
 		// selected tracks (empty: the default color); the pane's track alone while it's open for one.
 		void apply(const std::string& color);
 
-		// Fills the menu: the reset item, then the project's colors with their names.
+		// Fills the menu: the reset item, then the project's colors, by name or as swatches.
 		void fill();
 
 		// Opens the menu for the selected events at a point of the window (pixels), as the Choose Event Color pane of
@@ -73,5 +77,9 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_menu;
 		Rml::ObserverPtr<Rml::Element> m_tool; // the color tool's button
 		uint64_t m_track = 0;                  // the one track the menu is open for, or 0 for the selection
+		bool m_byName = false;                 // ui.selectColorsByName
+		bool m_byNameKnown = false;            // a settings.changed came, which wins over the first answer
+		std::vector<Subscription> m_subscriptions;
+		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it's gone
 	};
 }

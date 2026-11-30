@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace gnubase::engine
@@ -70,6 +71,18 @@ namespace gnubase::engine::processors
 	// by the parameter's unit (both in any case). The value is clamped to the parameter's range and, if it is stepped,
 	// rounded to a whole number. Nothing for any other text, or a number that isn't finite.
 	std::optional<double> textToValue(const ParameterInfo& parameter, std::string_view text);
+
+	// A built-in instrument's program (reference manual p. 194): values for some of its parameters, by id; the others
+	// are at their defaults.
+	struct ProgramInfo
+	{
+		std::string name;
+		std::vector<std::pair<uint32_t, double>> values;
+	};
+
+	// The programs of the built-in processor with this id, in order: the test synth's only, Pluck and Pad, for tests of
+	// the instrument track's Programs. The others have none.
+	const std::vector<ProgramInfo>& builtinPrograms(const std::string& id);
 
 	// Registers processor.list, which returns builtins().
 	void registerCommands(Engine& engine);

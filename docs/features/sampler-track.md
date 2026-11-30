@@ -13,19 +13,23 @@ sampler is a GNUbase processor and runs inside the engine (architecture rule 3).
 |---|---|---|
 | `sampler.create` | A new sampler track with a pool clip (`clip`), an audio event's clip (`event`) or an audio file (`path`), which goes into the pool as a clip in the same undo step, into the pool folder Sampler Tracks, made when the first file comes (p. 710), from `start` to `end` in clip frames (default: the event's section or the whole clip), or empty without any; named `name`, or Sampler 01, Sampler 02 and so on, the first number no track's name has; placed and routed with `parent`, `index` and `output` as `track.add` does, and taking its MIDI from `midiInput` as `channel.set`'s (`all`, the default, `chordPads`, `none` or a MIDI input port's `midi.portSettings` key; the Add Track dialog's Input Routing, pp. 144, 348) | pp. 143-144, 710-711 |
 | `sampler.load` | Loads another sample, the same way, into a sampler track while it plays (hot swap). Its settings go back to their defaults, or with `keepSettings` (Lock Parameter Settings) only those of the sample: root key, start, end, the fades, loop start, end and crossfade | pp. 710, 715-716 |
+| `sampler.switchSettings` | Switch between A/B Settings: the sampler plays its other settings, all its parameter values, and keeps the ones it played for the next switch; B starts as a copy of A, and the channel's `settingsB` tells which play (its `otherParameters` are the others, null before the first switch). Loading a sample goes back to A with `otherParameters` null, unless `keepSettings` keeps what isn't the sample's in both | p. 713 |
 | `sampler.normalize` | Sets the Sample gain so that the highest peak between start and end reaches `level` dBFS (default 0); refused for a silent sample or a missing file | pp. 715, 735 |
 | `sampler.zeroCrossings` | A query for Snap to Zero Crossing: moves `positions`, shares of the sample as Start and End are (counted from its end with Reverse), each to the nearest frame within 50 ms where the sum of its channels changes sign, the frame of the two there that is nearer to zero; a position without one near stays | p. 713 |
 
 Each but the query is one undo step and emits `channel.changed`; `sampler.create` also `track.added`, and with a file
 `media.added`, `clip.added`, `clip.changed` and, for the first one, `poolFolder.added`. Another instrument
-(`channel.set`, or a track preset's in `track.loadPreset`) drops the sample. A sampler's clip counts as used in the pool
+(`channel.set`, or a track preset's in `track.loadPreset`) drops the sample and the B settings. A preset's settings
+are A: `track.savePreset` saves the settings that play as A without the others, so `track.loadPreset` and
+`track.addFromPreset` give a sampler A alone. A sampler's clip counts as used in the pool
 (`pool.get`, `pool.removeUnused`, `clip.remove` refuses it, `media.removeMissing` empties the sampler) and in a backup
 (`project.backup`, p. 710: its `removeUnused` keeps it, and `minimize` copies a file that a sampler plays whole, as
 Start, End and the loop are shares of it). Imported and exported tracks (`track.import`, `track.export`) and track
 presets (`track.savePreset`, with the sample's file in the preset, and `track.loadPreset`) take their sample along,
 whose clip goes into the pool folder Sampler Tracks when the project hasn't the same one yet, as the drum pads' go into
 Drum Machine ([drum-track.md](drum-track.md)). The
-sample is saved with the channel in `gnubase.json`; a clip that isn't in the pool when the project loads is dropped.
+sample and both A/B settings are saved with the channel in `gnubase.json`; a clip that isn't in the pool when the
+project loads is dropped.
 
 The sampler's settings are its parameters (`processor.list`, `parameter.set`, automatable like any instrument's):
 
@@ -97,11 +101,11 @@ How it plays:
 
 Not yet: warped (time-stretched) playback with sync to the tempo, the quality modes, transient, grid and manual slicing
 with fades and the slices' MIDI phrase, the pitch and filter envelopes and a multi-node amp envelope, the LFOs, Trim
-Sample, Hot Swap Preview Sample that restores the sample before, the sampler panel's own undo history and A/B
-settings, loading a MIDI part dragged onto the panel (rendered through its instrument, p. 711) and an audio event
-dragged onto the panel in a window of its own, and transferring the sample to another instrument, which needs a plugin
-wrapper extension for samples. The toolbar's Write Automation (with the write modes, #122) and preset section, and the
-Add Track dialog's Event Type ([add-track.md](add-track.md)), are open too (#1122).
+Sample, Hot Swap Preview Sample that restores the sample before, the sampler panel's own undo history, loading a MIDI
+part dragged onto the panel (rendered through its instrument, p. 711) and an audio event dragged onto the panel in a
+window of its own, and transferring the sample to another instrument, which needs a plugin wrapper extension for
+samples. The toolbar's Write Automation (with the write modes, #122) and preset section, and the Add Track dialog's
+Event Type ([add-track.md](add-track.md)), are open too (#1122).
 
 ## In the UI
 
@@ -120,11 +124,12 @@ root `.sampler-panel` has the class `.empty`):
 
 - **Toolbar** (pp. 712-716): Read Automation (`#sampler-read`, p. 712), on while every automation lane of the track
   reads and disabled without lanes, which turns them all on or off in one undo step as the track list's button does
-  ([track-list.md](track-list.md)), the event received indicator (`#sampler-received`), Snap to Zero Crossing
-  (`#sampler-zero`), Import Audio File (`#sampler-import`, a file dialog, then `sampler.load` with `path`), the clip's
-  name (`#sampler-file`), the Normalization Level (`#sampler-level`, -96 to 0 dBFS, p. 735), Normalize Sample
-  (`#sampler-normalize`, `sampler.normalize` with that `level`), Lock Parameter Settings (`#sampler-lock`), which
-  loads keep the settings with (`keepSettings`), and MIDI Reset (`#sampler-midi-reset`). The lock, the level, Snap
+  ([track-list.md](track-list.md)), Switch between A/B Settings (`#sampler-ab`, p. 713), checked and labeled B while the
+  B settings play, which runs `sampler.switchSettings`, the event received indicator (`#sampler-received`), Snap to Zero
+  Crossing (`#sampler-zero`), Import Audio File (`#sampler-import`, a file dialog, then `sampler.load` with `path`), the
+  clip's name (`#sampler-file`), the Normalization Level (`#sampler-level`, -96 to 0 dBFS, p. 735), Normalize Sample
+  (`#sampler-normalize`, `sampler.normalize` with that `level`), Lock Parameter Settings (`#sampler-lock`), which loads
+  keep the settings with (`keepSettings`), and MIDI Reset (`#sampler-midi-reset`). The lock, the level, Snap
   to Zero Crossing and the ruler's format are the user setting `ui.samplerPanel` (`lockParameters`, `normalizeLevel`,
   `snapToZero`, `rulerFormat`; what later versions add to it is kept), so they stay as they were when the panel is made anew, e.g. in a window of its
   own. While the panel's own changes of it are on their way, e.g. during a drag of

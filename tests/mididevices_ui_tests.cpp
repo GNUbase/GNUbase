@@ -576,15 +576,10 @@ TEST_CASE("the track list's program selector chooses a MIDI track's program or i
 	test::UiApp app{{1200, 600}};
 	ui::EventDisplay& display = app.appUi().showProject();
 	app.setDpRatio(1.0F);
-	app.call("settings.set",
-		{{"key", "ui.trackControls"},
-			{"value", {{"midi", {"mute", "solo", "program"}}, {"instrument", {"mute", "solo", "program"}}}}});
+	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", {{"midi", {"mute", "solo", "program"}}}}});
 	app.call("track.add", {{"type", "midi"}});
-	app.call("track.add", {{"type", "instrument"}});
-	REQUIRE(app.waitUntil([&] { return display.project().at("tracks").size() == 2; }));
+	REQUIRE(app.waitUntil([&] { return display.project().at("tracks").size() == 1; }));
 	const std::string list = ".track-list select[control=program]";
-	// MIDI tracks only: the instrument track's row doesn't show it, although its controls name it.
-	REQUIRE(app.waitUntil([&] { return elements(app, ".track-list [control=mute]").size() == 2; }));
 	REQUIRE(app.waitUntil([&] { return elements(app, list).size() == 1; }));
 	REQUIRE(app.waitUntil([&] { return attribute(app, list, "value") == "off"; }));
 	CHECK(selected(app, list) == "Off");
@@ -613,6 +608,50 @@ TEST_CASE("the track list's program selector chooses a MIDI track's program or i
 		app.ui().key(std::nullopt, "Up");
 	click(app, list);
 	CHECK(app.waitUntil([&] { return channel(app).at("program").is_null(); }));
+}
+
+TEST_CASE("the track list's Programs on an instrument track chooses one of its instrument's programs", "[ui]")
+{
+	// The instrument track's Programs (reference manual pp. 194, 989): its instrument's programs, not the MIDI track's
+	// program changes. It shows the program whose values the instrument's parameters have.
+	test::UiApp app{{1200, 600}};
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", {{"instrument", {"mute", "solo", "program"}}}}});
+	const Json added = app.call("track.add", {{"type", "instrument"}});
+	const Json id = added.at("channel").at("id");
+	app.call("channel.set", {{"channel", id}, {"instrument", "testSynth"}});
+	REQUIRE(app.waitUntil([&] { return display.project().at("tracks").size() == 1; }));
+	const std::string list = ".track-list select[control=program]";
+	const auto programs = [&]
+	{
+		std::vector<std::string> names;
+		for (const Json& option : test::selectOptions(app, list))
+			names.push_back(option.at("text").get<std::string>());
+		return names;
+	};
+	REQUIRE(app.waitUntil([&] { return programs() == std::vector<std::string>{"No Program", "Pluck", "Pad"}; }));
+	CHECK(selected(app, list) == "No Program");
+
+	const Json release = {{"type", "instrument"}, {"parameter", 2}}; // the test synth's Release
+	const auto value = [&]
+	{ return app.call("parameter.get", {{"channel", id}, {"target", release}}).at("parameter").at("value"); };
+	choose(app, list, 2);
+	REQUIRE(app.waitUntil([&] { return value() == 3.0; }));
+	CHECK(app.waitUntil([&] { return selected(app, list) == "Pad"; }));
+	app.call("parameter.set", {{"channel", id}, {"target", release}, {"value", 1.0}});
+	CHECK(app.waitUntil([&] { return selected(app, list) == "No Program"; }));
+	app.call("instrument.loadProgram", {{"channel", id}, {"program", "Pluck"}});
+	CHECK(app.waitUntil([&] { return selected(app, list) == "Pluck"; }));
+	// No Program loads nothing: the list shows Pluck again, which the instrument's parameters still have.
+	click(app, list);
+	app.ui().key(std::nullopt, "Up");
+	click(app, list);
+	CHECK(selected(app, list) == "Pluck");
+
+	// An instrument without programs has none to choose.
+	app.call("channel.set", {{"channel", id}, {"instrument", "sampler"}});
+	CHECK(app.waitUntil([&] { return programs() == std::vector<std::string>{"No Program"}; }));
 }
 
 TEST_CASE("the track list's program selector lists the patches of a device installed before the project opens", "[ui]")

@@ -5,6 +5,7 @@
 #include "platform/log.h"
 #include "ui/keycommands.h"
 
+#include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Input.h>
@@ -24,8 +25,8 @@ namespace gnubase::ui
 	{
 		using namespace Rml::Input;
 
-		constexpr std::array<Rml::EventId, 5> g_events = {Rml::EventId::Mousedown, Rml::EventId::Mouseup,
-			Rml::EventId::Mouseout, Rml::EventId::Change, Rml::EventId::Keyup};
+		constexpr std::array<Rml::EventId, 6> g_events = {Rml::EventId::Mousedown, Rml::EventId::Mouseup,
+			Rml::EventId::Mousemove, Rml::EventId::Mouseout, Rml::EventId::Change, Rml::EventId::Keyup};
 
 		// The computer keys that play the keys, from the lowest, by their places on a US keyboard (KeyPress::position):
 		// the lower row's octave, then the upper row's from the next C up. Comma plays that C too.
@@ -34,7 +35,10 @@ namespace gnubase::ui
 			KI_U, KI_I, KI_9, KI_O, KI_0, KI_P};
 		constexpr std::array<const char*, OnScreenKeyboard::g_keys> g_labels = {"Z", "S", "X", "D", "C", "V", "G", "B",
 			"H", "N", "J", "M", "Q", "2", "W", "3", "E", "R", "5", "T", "6", "Y", "7", "U", "I", "9", "O", "0", "P"};
-		constexpr int g_c = 12; // the key that comma plays too
+		constexpr int g_c = 12; // the key that comma plays too, the upper row's first
+
+		constexpr int g_bendMiddle = 8192;
+		constexpr float g_dragRange = 128.0F; // how far a key is dragged for the whole pitch bend or modulation, in dp
 
 		// The commands that keep their keys while the window is open (reference manual p. 332), with their parameters.
 		struct Kept
@@ -59,16 +63,18 @@ namespace gnubase::ui
 			return keys.position != KI_UNKNOWN ? keys.position : keys.key;
 		}
 
-		// The key that a computer key plays, or -1.
-		int keyFor(const KeyPress& keys)
+		// The key that a computer key plays, or -1. In the computer keyboard display mode only the upper row plays.
+		int keyFor(const KeyPress& keys, bool computer)
 		{
 			if ((keys.modifiers & (KM_CTRL | KM_ALT | KM_META)) != 0)
 				return -1;
 			const KeyIdentifier place = placeOf(keys);
 			if (place == KI_OEM_COMMA)
-				return g_c;
+				return computer ? -1 : g_c;
 			const auto index = std::find(g_computerKeys.begin(), g_computerKeys.end(), place) - g_computerKeys.begin();
-			return index == static_cast<std::ptrdiff_t>(g_computerKeys.size()) ? -1 : static_cast<int>(index);
+			if (index == static_cast<std::ptrdiff_t>(g_computerKeys.size()) || (computer && index < g_c))
+				return -1;
+			return static_cast<int>(index);
 		}
 	}
 
@@ -77,33 +83,47 @@ namespace gnubase::ui
 		: m_binding(binding), m_document(document.GetObserverPtr()), m_settings(settings), m_label(label),
 		  m_keyElements(g_keys, nullptr)
 	{
+		for (const Rml::EventId id : g_events)
+			document.AddEventListener(id, this);
+		build();
+	}
+
+	void OnScreenKeyboard::build()
+	{
 		const auto keyRml = [](int key)
 		{
 			return R"(<div class=")" + std::string(black(key) ? "black-key" : "white-key") + R"(" note=")" +
 				std::to_string(key) + R"("><span class="key-label"></span></div>)";
 		};
-		// The white keys side by side; a black key in a slot as wide as a white key, between the two it lies
-		// between, and an empty slot where there is no black key.
-		std::string white;
-		std::string blacks;
-		for (int key = 0; key < g_keys; ++key)
+		// A row of the keys from first to before end: the white keys side by side, and over them a slot as wide as a
+		// white key for each, with the black key between it and the next white key, if there is one.
+		const auto row = [&keyRml](const std::string& name, int first, int end)
 		{
-			if (black(key))
-				continue;
-			white += keyRml(key);
-			blacks +=
-				R"(<div class="black-slot">)" + (key + 1 < g_keys && black(key + 1) ? keyRml(key + 1) : "") + "</div>";
-		}
-		if (Rml::Element* keys = document.GetElementById("white-keys"); keys != nullptr)
-			keys->SetInnerRML(white);
-		if (Rml::Element* keys = document.GetElementById("black-keys"); keys != nullptr)
-			keys->SetInnerRML(blacks);
+			std::string white;
+			std::string blacks;
+			for (int key = first; key < end; ++key)
+			{
+				if (black(key))
+					continue;
+				white += keyRml(key);
+				blacks +=
+					R"(<div class="black-slot">)" + (key + 1 < end && black(key + 1) ? keyRml(key + 1) : "") + "</div>";
+			}
+			return R"(<div class=")" + name + R"("><div class="white-keys">)" + white +
+				R"(</div><div class="black-keys">)" + blacks + "</div></div>";
+		};
+		if (!m_document)
+			return;
+		// The computer keyboard mode shows the upper row's keys only, as the two rows of computer keys that play them:
+		// the number row's black keys over the letter row's white ones (p. 333).
+		m_document->SetClass("computer-keyboard", m_settings.computer);
+		if (Rml::Element* keys = m_document->GetElementById("keys"); keys != nullptr)
+			keys->SetInnerRML(row("key-row", m_settings.computer ? g_c : 0, g_keys));
+		std::fill(m_keyElements.begin(), m_keyElements.end(), nullptr);
 		Rml::ElementList elements;
-		document.QuerySelectorAll(elements, "[note]");
+		m_document->QuerySelectorAll(elements, "[note]");
 		for (Rml::Element* element : elements)
 			m_keyElements[static_cast<size_t>(element->GetAttribute<int>("note", 0))] = element;
-		for (const Rml::EventId id : g_events)
-			document.AddEventListener(id, this);
 		relabel();
 		show();
 	}
@@ -144,7 +164,7 @@ namespace gnubase::ui
 
 	bool OnScreenKeyboard::press(const KeyPress& keys, const std::optional<KeyBinding>& bound)
 	{
-		if (const int key = keyFor(keys); key >= 0)
+		if (const int key = keyFor(keys, m_settings.computer); key >= 0)
 		{
 			if (!keys.repeat) // the key is held: its note plays on
 				noteOn(placeOf(keys), key);
@@ -181,15 +201,30 @@ namespace gnubase::ui
 			for (; target != nullptr; target = target->GetParentNode())
 				if (target->HasAttribute("note"))
 				{
+					m_dragFrom = event.GetUnprojectedMouseScreenPos() / ratio();
+					m_modulationFrom = m_modulation;
 					noteOn(g_mouse, target->GetAttribute<int>("note", 0));
 					return;
 				}
 			return;
+		case Rml::EventId::Mousemove:
+		{
+			// Dragging the key the mouse holds left or right bends the pitch, up or down changes the modulation
+			// (p. 333), from where it was pressed.
+			if (std::none_of(m_held.begin(), m_held.end(), [](const Held& held) { return held.source == g_mouse; }))
+				return;
+			const Rml::Vector2f moved = (event.GetUnprojectedMouseScreenPos() / ratio()) - m_dragFrom;
+			const auto bend = static_cast<int>(std::lround(moved.x * static_cast<float>(g_bendMiddle) / g_dragRange));
+			const auto modulation = static_cast<int>(std::lround(moved.y * 127.0F / g_dragRange));
+			wheels(std::clamp(g_bendMiddle + bend, 0, 16383), std::clamp(m_modulationFrom - modulation, 0, 127));
+			return;
+		}
 		case Rml::EventId::Mouseup:
 			if (event.GetParameter("button", 0) == 0)
 				noteOff(g_mouse);
 			save(); // a slider's drag ended
 			return;
+
 		case Rml::EventId::Keyup:
 			save(); // a slider moved by keys
 			return;
@@ -200,6 +235,15 @@ namespace gnubase::ui
 			return;
 		case Rml::EventId::Change:
 		{
+			if (target->GetId() == "keyboard-type")
+			{
+				// Change On-Screen Keyboard Type (p. 333) switches between the piano and the computer keyboard.
+				m_settings.computer = event.GetParameter("value", false);
+				m_unsaved = true;
+				build();
+				save();
+				return;
+			}
 			const auto value = static_cast<int>(std::lround(event.GetParameter("value", 0.0F)));
 			const Settings was = m_settings;
 			if (target->GetId() == "octave")
@@ -225,7 +269,30 @@ namespace gnubase::ui
 		m_unsaved = false;
 		m_binding.send("settings.set",
 			{{"key", "ui.onScreenKeyboard"},
-				{"value", {{"octave", m_settings.octave}, {"velocity", m_settings.velocity}}}});
+				{"value",
+					{{"octave", m_settings.octave}, {"velocity", m_settings.velocity},
+						{"display", m_settings.computer ? "computer" : "piano"}}}});
+	}
+
+	float OnScreenKeyboard::ratio() const
+	{
+		const Rml::Context* context = m_document ? m_document->GetContext() : nullptr;
+		return context == nullptr ? 1.0F : context->GetDensityIndependentPixelRatio();
+	}
+
+	void OnScreenKeyboard::wheels(int bend, int modulation)
+	{
+		if (bend != m_bend)
+		{
+			m_bend = bend;
+			send(0xE0, bend & 0x7F, bend >> 7);
+		}
+		if (modulation != m_modulation)
+		{
+			m_modulation = modulation;
+			send(0xB0, 1, modulation);
+		}
+		show();
 	}
 
 	void OnScreenKeyboard::noteOn(int source, int key)
@@ -251,6 +318,10 @@ namespace gnubase::ui
 		m_held.erase(found);
 		if (std::none_of(m_held.begin(), m_held.end(), [played](const Held& held) { return held.note == played; }))
 			send(0x80, played, 64);
+		// The pitch bend springs back to the middle as the mouse's note ends, however it ends, also when the window
+		// closes or loses the focus; the modulation stays, as a modulation wheel's does.
+		if (source == g_mouse)
+			wheels(g_bendMiddle, m_modulation);
 		show();
 	}
 
@@ -268,6 +339,27 @@ namespace gnubase::ui
 			if (Rml::Element* element = m_keyElements[static_cast<size_t>(key)]; element != nullptr)
 				element->SetClass("pressed",
 					std::any_of(m_held.begin(), m_held.end(), [key](const Held& held) { return held.key == key; }));
+		if (Rml::Element* button = m_document->GetElementById("keyboard-type"); button != nullptr)
+		{
+			if (m_settings.computer)
+				button->SetAttribute("checked", "");
+			else
+				button->RemoveAttribute("checked");
+		}
+		// The pitch bend from the middle up or down, the modulation from the bottom up, in percent of the indicators.
+		const auto percent = [](float share) { return std::to_string(share * 100.0F) + "%"; };
+		const float bend = static_cast<float>(m_bend - g_bendMiddle) / static_cast<float>(g_bendMiddle);
+		const float modulation = static_cast<float>(m_modulation) / 127.0F;
+		if (Rml::Element* value = m_document->QuerySelector("#pitch-bend .keyboard-wheel-value"); value != nullptr)
+		{
+			value->SetProperty("top", percent(0.5F - (std::max(bend, 0.0F) / 2.0F)));
+			value->SetProperty("height", percent(std::abs(bend) / 2.0F));
+		}
+		if (Rml::Element* value = m_document->QuerySelector("#modulation .keyboard-wheel-value"); value != nullptr)
+		{
+			value->SetProperty("top", percent(1.0F - modulation));
+			value->SetProperty("height", percent(modulation));
+		}
 		const std::array<std::pair<const char*, int>, 2> values = {
 			{{"octave", m_settings.octave}, {"velocity", m_settings.velocity}}};
 		for (const auto& [id, value] : values)

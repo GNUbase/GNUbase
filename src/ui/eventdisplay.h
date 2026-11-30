@@ -414,7 +414,10 @@ namespace gnubase::ui
 		// edit.nudgeBottomUp and edit.nudgeBottomDown take a track in or out at its top or bottom (reference manual pp.
 		// 288-291). With editing.rangeToolSplitsPartlySelectedEvents, edit.mute and edit.unmute set what lies in a
 		// range with a length, cut at its edges (range.set), and edit.moveStartToCursor and edit.moveEndToCursor move
-		// it to the cursor with the range (range.move); off, they take the selected events. edit.snap (snap on or off)
+		// it to the cursor with the range (range.move), edit.nudgeContentsLeft and edit.nudgeContentsRight (Mod and
+		// the toolbar's Move Left and Move Right) a grid step and edit.toSelectedTrack (Event/Range to Selected
+		// Track) onto the tracks from the first of useTrackSelection's on; off, they take the selected events, which
+		// edit.toSelectedTrack moves onto those tracks, as many apart as they are. edit.snap (snap on or off)
 		// and edit.snapPointToCursor (the selected audio events' snap points); and the tools: tool.objectSelection,
 		// tool.rangeSelection, tool.draw, tool.erase, tool.split, tool.glue, tool.mute, tool.zoom, tool.line,
 		// tool.play, tool.next, tool.previous and tool.combineSelectionTools (on or off).
@@ -689,6 +692,8 @@ namespace gnubase::ui
 		void resizeKeysChanged();    // the modifier keys held changed
 		// Sends the move or copy of the selection: the shift's parameters (event.move's delta or ticks), lanes down.
 		void moveSelection(engine::Json shift, int lanes, bool copy, bool shared);
+		// Sends the move or copy of events onto other tracks, by the track each goes onto, in one undo step.
+		void moveOnto(engine::Json shift, std::map<uint64_t, std::vector<uint64_t>> byTrack, bool copy);
 		void doubleClick(Rml::Event& event);
 		void showSelection();
 		// Sends an event.* command for the selection; with selectResult, the events it returns become the selection.

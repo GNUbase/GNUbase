@@ -123,7 +123,13 @@ each section's event has a number after its name, how often its event came so fa
   offset. An arranger event dragged from the arranger track's lane (p. 409) goes into the inspector's list so too, and
   stays where it is on the lane; one of the events selected there brings them all, in timeline order. The lane gives
   the element under the release the event `arrangerdrop` (`ui::g_arrangerDrop`), with the ids, and moves the events
-  only if nothing takes it. The arranger editor's list, in a window of its own, doesn't take them yet.
+  only if nothing takes it. The arranger editor's list, in a window of its own, takes them too: a release outside
+  the project window goes to the lane's `GlobalEventLane::onDropElsewhere`, which `AppUi` hands to the element of the
+  editor's window under the mouse, through the screen as the sample editor's regions go into the project window. A
+  release outside the window hovers no element, so no mouseup comes: an arranger event is RmlUi's drag element
+  (`drag: drag`), whose `dragend` comes wherever the button goes up, and a press on it propagates, as RmlUi starts
+  drags only then; the event display leaves presses on arranger events alone, and the lane stops RmlUi's double
+  click, as it tells a double click itself.
 - **Renaming arranger events in a chain list** (p. 405): in the inspector's and the arranger editor's Current Arranger
   Chain list a step's name is a disabled `textdisplay` that Alt and a double click open, and a plain double click
   doesn't; Enter renames the step's event (`arranger.set`), an empty name keeps the old one. The editor doesn't build
@@ -211,7 +217,7 @@ bars, the event following the mouse until the release, a double click renaming i
 empty name keeping the old one, and the erase tool removing it; a click selecting an event, Ctrl adding and removing
 one, a press beside them selecting none, and drags of an end and of a start edge resizing events by bars; arranger events
 dragged from the lane dropping into the inspector's chain list, the selected ones in timeline order, and staying where
-they are;
+they are, and into the arranger editor's chain list in its own window, before a step and after the last one;
 `#edit-refused` saying why the engine refused a draw within one bar; the track list's arranger controls switching
 arranger mode and the active chain and showing the event and repeat playing; Open Arranger Editor in the track list and
 on the inspector's section opening the editor and leaving it open; the inspector's section listing the steps and events,
@@ -235,5 +241,4 @@ adopts it while B plays; an attempt that misses that stretch, or is still making
 because a busy machine held up the test, is retried like one with dropouts. It compares only a capture with the edit
 made in time and without dropouts; exhausting the attempts fails the test (#1893, #1900).
 
-Not yet: dropping arranger events into the arranger editor's chain list, the other flatten options (Checked and All
-Chains, New Project), and arranging to an external timecode.
+Not yet: the other flatten options (Checked and All Chains, New Project), and arranging to an external timecode.

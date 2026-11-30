@@ -86,7 +86,7 @@ namespace gnubase::ui
 		}
 
 		// track.renderInPlace's parameters for what Render renders (target) with options (render.options): a
-		// selection leaves its tracks as they are, only selected events and parts can be muted, and only several tracks
+		// selection leaves its tracks as they are, only its events and parts can be muted, and only several tracks
 		// that don't render dry mix down, into one event (reference manual pp. 1473, 1476).
 		Json renderParameters(Json target, const Json& options)
 		{
@@ -101,7 +101,7 @@ namespace gnubase::ui
 				target.erase("sourceTracks");
 				target.erase("hideSourceTracks");
 			}
-			if (!target.contains("events"))
+			if (!target.contains("events") && !target.contains("start"))
 				target.erase("sourceEvents");
 			return target;
 		}
@@ -297,8 +297,11 @@ namespace gnubase::ui
 				return control == "timeBase" && type != "folder" && type != "ruler" && type != "signature";
 			if (control == "record" || control == "monitor")
 				return type == "audio" || type == "instrument" || type == "midi";
-			// The MIDI channel and Programs, as in the inspector (reference manual pp. 195, 349, 1108).
-			if (control == "midiChannel" || control == "program")
+			// The MIDI channel and Programs, as in the inspector (reference manual pp. 195, 349, 1108); an instrument
+			// track's Programs choose its instrument's programs (p. 194).
+			if (control == "program")
+				return type == "midi" || type == "instrument";
+			if (control == "midiChannel")
 				return type == "midi";
 			// Edit In-Place (reference manual pp. 194, 1261).
 			if (control == "editInPlace")
@@ -307,6 +310,35 @@ namespace gnubase::ui
 			if (control == "timeBase")
 				return type == "audio" || type == "instrument" || type == "midi" || type == "group" || type == "effect";
 			return true;
+		}
+
+		// An instrument track's Programs (reference manual p. 194): No Program, then the programs of its instrument by
+		// name, as processor.list lists them in `processors` (by id), with the value: the program whose values the
+		// channel's instrument parameters have, the others at their defaults, or "none".
+		std::pair<widgets::Options, std::string> instrumentPrograms(const Json& processors, const Json& channel)
+		{
+			std::pair<widgets::Options, std::string> result{{{"none", "No Program"}}, "none"};
+			const auto processor = processors.find(channel.value("instrument", std::string()));
+			if (processor == processors.end())
+				return result;
+			const auto values = [&processor](const Json& set)
+			{
+				std::map<uint64_t, double> all;
+				for (const Json& parameter : processor->at("parameters"))
+					all[parameter.at("id").get<uint64_t>()] = parameter.at("default").get<double>();
+				for (const Json& value : set)
+					all[value.at("parameter").get<uint64_t>()] = value.at("value").get<double>();
+				return all;
+			};
+			const std::map<uint64_t, double> current = values(channel.value("instrumentParameters", Json::array()));
+			for (const Json& program : processor->at("programs"))
+			{
+				const auto name = program.at("name").get<std::string>();
+				result.first.emplace_back(name, name);
+				if (result.second == "none" && values(program.at("values")) == current)
+					result.second = name;
+			}
+			return result;
 		}
 
 		// How a control looks in its button, its field, or the ruler tracks' drop-down list and display.
@@ -539,7 +571,20 @@ namespace gnubase::ui
 						[tail, then](const Json& inserts) { then({{"tail", tail}, {"includeInserts", inserts}}); });
 				});
 		};
-		m_actions["track.freezeSelected"] = [this, freezable, withFreezeOptions]
+		// track.unfreeze's deleteFiles from the user setting (Unfreeze Channel Options, p. 993).
+		const auto unfreeze = [this, withSetting](std::vector<uint64_t> tracks, bool ask)
+		{
+			withSetting("render.deleteFreezeFiles",
+				[this, tracks = std::move(tracks), ask](const Json& deleteFiles)
+				{
+					const Json target = {{"tracks", tracks}};
+					if (ask)
+						openRenderDialog("unfreeze-options.rml", target, {{"deleteFiles", deleteFiles}});
+					else
+						m_binding.send("track.unfreeze", {{"tracks", tracks}, {"deleteFiles", deleteFiles}});
+				});
+		};
+		m_actions["track.freezeSelected"] = [this, freezable, withFreezeOptions, unfreeze]
 		{
 			auto [unfrozen, frozen] = freezable();
 			if (!unfrozen.empty())
@@ -551,16 +596,16 @@ namespace gnubase::ui
 						m_binding.send("track.freeze", parameters);
 					});
 			else if (!frozen.empty())
-				m_binding.send("track.unfreeze", {{"tracks", frozen}});
+				unfreeze(std::move(frozen), false);
 		};
-		m_actions["track.freezeSelectedSettings"] = [this, freezable, withFreezeOptions]
+		m_actions["track.freezeSelectedSettings"] = [this, freezable, withFreezeOptions, unfreeze]
 		{
 			auto [unfrozen, frozen] = freezable();
 			if (!unfrozen.empty())
 				withFreezeOptions([this, tracks = std::move(unfrozen)](const Json& options)
 					{ openRenderDialog("freeze-options.rml", {{"tracks", tracks}}, options); });
 			else if (!frozen.empty())
-				m_binding.send("track.unfreeze", {{"tracks", frozen}});
+				unfreeze(std::move(frozen), true);
 		};
 		// What Render renders: the selected events and parts, else the selection range, else the selected tracks
 		// (reference manual pp. 1474-1477), on audio and instrument tracks; null for nothing.
@@ -912,6 +957,16 @@ namespace gnubase::ui
 				if (alive.expired() || !result.ok() || m_devicesKnown) // gone, or newer changes win
 					return;
 				m_devices = result.value.at("value");
+				showState();
+			});
+		// The instruments' programs, for an instrument track's Programs (reference manual p. 194).
+		m_binding.send("processor.list", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				for (const Json& processor : result.value.at("processors"))
+					m_processors[processor.at("id").get<std::string>()] = processor;
 				showState();
 			});
 		m_binding.send("settings.get", {{"key", "ui.trackControls"}},
@@ -1436,8 +1491,15 @@ namespace gnubase::ui
 				}
 				if (name == "program")
 				{
-					if (channel != nullptr)
+					if (channel != nullptr && row.type == "instrument")
+					{
+						const auto [programs, program] = instrumentPrograms(m_processors, *channel);
+						widgets::fill(*button, programs, program);
+					}
+					else if (channel != nullptr)
+					{
 						widgets::fill(*button, midipatches::options(m_devices, *channel), midipatches::value(*channel));
+					}
 					continue;
 				}
 				if (name == "arrangerChain")
@@ -2419,6 +2481,24 @@ namespace gnubase::ui
 		const Json* channel = channelOf(*row);
 		if (channel == nullptr)
 			return;
+		if (row->type == "instrument")
+		{
+			const std::string current = instrumentPrograms(m_processors, *channel).second;
+			if (value == "none" && current != "none")
+			{
+				// No Program loads nothing, so the list shows the program the instrument still has. SetSelection, as
+				// SetValue from inside the list's own change leaves its old option selected.
+				if (auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(&control))
+					for (int i = 0; i < list->GetNumOptions(); ++i)
+						if (list->GetOption(i)->GetAttribute<Rml::String>("value", "") == current)
+							list->SetSelection(i);
+			}
+			else if (value != current)
+			{
+				m_binding.send("instrument.loadProgram", {{"channel", row->channel}, {"program", value}});
+			}
+			return;
+		}
 		Json patch = midipatches::choose(*channel, value);
 		if (patch.is_null())
 			return;
@@ -2593,16 +2673,23 @@ namespace gnubase::ui
 		if (Rml::Element* inserts = dialog->GetElementById("freeze-inserts");
 			inserts != nullptr && !options.value("includeInserts", true))
 			inserts->RemoveAttribute("checked");
+		if (Rml::Element* remove = dialog->GetElementById("unfreeze-delete");
+			remove != nullptr && options.value("deleteFiles", false))
+		{
+			remove->SetAttribute("checked", "");
+			if (Rml::Element* keep = dialog->GetElementById("unfreeze-keep"))
+				keep->RemoveAttribute("checked");
+		}
 		if (dialog->GetElementById("render-settings-dialog") != nullptr)
 		{
 			// A selection renders without changing its tracks: Render Selection has no Source Tracks and Hide Source
-			// Tracks, and Source Events only for selected events and parts, which it mutes (pp. 1473, 1476).
+			// Tracks, and Source Events, which mutes the selection's events and parts (pp. 1473, 1476), only there.
 			const bool selection = target.contains("events") || target.contains("start");
 			if (Rml::Element* title = dialog->GetElementById("render-settings-title"); title != nullptr && selection)
 				title->SetInnerRML("Render Selection");
 			for (const auto& [row, removed] :
 				{std::make_pair("render-source-row", selection), std::make_pair("render-hide-row", selection),
-					std::make_pair("render-source-events-row", !target.contains("events"))})
+					std::make_pair("render-source-events-row", !selection)})
 				if (Rml::Element* found = dialog->GetElementById(row); found != nullptr && removed)
 					found->GetParentNode()->RemoveChild(found);
 			if (Rml::Element* hide = dialog->GetElementById("render-hide");
@@ -2690,6 +2777,13 @@ namespace gnubase::ui
 			parameters["tail"] = seconds;
 			parameters["includeInserts"] = included;
 			m_binding.send("track.freeze", parameters);
+			return;
+		}
+		if (const Rml::Element* remove = dialog->GetElementById("unfreeze-delete"))
+		{
+			parameters["deleteFiles"] = remove->HasAttribute("checked");
+			m_binding.send("settings.set", {{"key", "render.deleteFreezeFiles"}, {"value", parameters["deleteFiles"]}});
+			m_binding.send("track.unfreeze", parameters);
 			return;
 		}
 		for (const auto& [id, key] : g_renderSelects)

@@ -141,19 +141,20 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   and at a cycle jump the value of the lane whose point lies latest.
 - `tests/mididevices_ui_tests.cpp` drives the app with `ui::Automation`: the inspector choosing a program and typing a
   bank, then with an installed device its patches by name, the bank row gone, the track's own patch listed, a patch
-  chosen and a removed device shown as not installed; the track list's Programs on MIDI tracks only, choosing a
-  program that keeps the bank, then a device's patch by name; the MIDI device manager installing a GM device with its bank,
-  folders and patches, defining a new one, refusing a taken name, removing the selected device and closing; following
-  external installs, settings edits and removals while preserving selection, closing and reopening, interleaved folders
-  shown once with all their patches, and Enable Edit creating, renaming and removing banks, folders and presets, editing
-  program, optional bank and folder, escaping names, Backspace removal, adding a preset range from a template, and
-  refusing invalid numbers or an overflowing range without changing settings; New Folder making empty and nested
-  folders with unique names, a renamed folder taking its subfolders along and refusing `/`, a preset added in a nested
-  folder, presets dragged onto another bank, onto a preset and onto a folder, a folder removed with what is inside it,
-  and a drag without Enable Edit moving nothing; Export Setup writing every device into the
-  file chosen and Import Setup offering the file's devices, the installed ones unchecked, installing the checked ones
-  and showing why a taken name installs none; Open Device showing a device's panel with a knob, a fader and a
-  switch at their defaults, the knob's Up key and the switch sending their controllers on the panel's channel to the
+  chosen and a removed device shown as not installed; the track list's Programs on a MIDI track choosing a program that
+  keeps the bank, then a device's patch by name, and on an instrument track its instrument's programs, showing the one
+  the instrument's parameters have and the current one again when No Program is chosen; the MIDI device manager
+  installing a GM device with its bank, folders and patches, defining a new one, refusing a taken name, removing the
+  selected device and closing; following external installs, settings edits and removals while preserving selection,
+  closing and reopening, interleaved folders shown once with all their patches, and Enable Edit creating, renaming and
+  removing banks, folders and presets, editing program, optional bank and folder, escaping names, Backspace removal,
+  adding a preset range from a template, and refusing invalid numbers or an overflowing range without changing settings;
+  New Folder making empty and nested folders with unique names, a renamed folder taking its subfolders along and
+  refusing `/`, a preset added in a nested folder, presets dragged onto another bank, onto a preset and onto a folder, a
+  folder removed with what is inside it, and a drag without Enable Edit moving nothing; Export Setup writing every
+  device into the file chosen and Import Setup offering the file's devices, the installed ones unchecked, installing the
+  checked ones and showing why a taken name installs none; Open Device showing a device's panel with a knob, a fader and
+  a switch at their defaults, the knob's Up key and the switch sending their controllers on the panel's channel to the
   device's output (a dummy loopback), the panel saying so and sending nothing once the device has no output, another
   panel chosen, and none once the device's panels are gone.
 - `tests/midioutput_tests.cpp`: `midiDevice.sendControl` sending a panel's controls to the device's output on the

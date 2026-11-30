@@ -11,7 +11,8 @@
      nearest color, which the mouse over it highlights. Apply sends project.set and gives the tracks, events and parts
      in a missing color the one replacing it, one undo step (history.transaction); Cancel drops the changes. The
      Options tab (p. 118) saves the set being edited as the one of new projects (the user setting
-     editing.defaultColors) and resets it to that one, or to the factory set while none is saved. The
+     editing.defaultColors) and resets it to that one, or to the factory set while none is saved; its Select Colors by
+     Name, which Apply sets (the user setting ui.selectColorsByName), lists the colors by name in the color panes. The
      swatches show the colors, which are user data: the one place in Lua that sets background-color
      (tests/stylerules_tests.cpp). -->
 <rml>
@@ -202,6 +203,9 @@
 			end
 			factory = copy(gnubase.project.factoryColors().colors)
 			selected = 1
+			if gnubase.settings.get{key = "ui.selectColorsByName"}.value then
+				document:GetElementById("colors-by-name"):SetAttribute("checked", "")
+			end
 			dialog.show(document)
 		end
 
@@ -388,6 +392,10 @@
 				commands[#commands + 1] = {command = "event.set", parameters = {events = events[color], color = color}}
 			end
 			gnubase.history.transaction{description = "Change project", commands = commands}
+			local byName = document:GetElementById("colors-by-name"):HasAttribute("checked")
+			if byName ~= gnubase.settings.get{key = "ui.selectColorsByName"}.value then
+				gnubase.settings.set{key = "ui.selectColorsByName", value = byName}
+			end
 			document:Close()
 		end
 	</script>
@@ -455,6 +463,9 @@
 				<div class="row">
 					<button id="colors-reset-default" onclick="ProjectColors.resetDefault(document)">
 						Reset Color Set to Default</button>
+				</div>
+				<div class="row">
+					<input type="checkbox" id="colors-by-name"/><label for="colors-by-name">Select Colors by Name</label>
 				</div>
 			</panel>
 		</tabset>

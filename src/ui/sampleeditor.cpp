@@ -497,6 +497,8 @@ namespace gnubase::ui
 				m_drag = Drag::None;
 			m_drawSamples.clear();
 		}
+		if (m_view.at("event").get<uint64_t>() != m_event)
+			m_sliceEnd = 0;
 		m_event = m_view.at("event").get<uint64_t>();
 		m_media = m_view.at("media").get<uint64_t>();
 		m_length = m_view.at("length").get<int64_t>();
@@ -1212,6 +1214,17 @@ namespace gnubase::ui
 				break;
 			if (event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN) == Rml::Input::KI_ESCAPE)
 				m_draggedRegion = nullptr;
+			// Tab plays the next slice while Edit Hitpoints is on (p. 640), in place of moving the focus, except in a
+			// text field.
+			if (event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN) == Rml::Input::KI_TAB &&
+				m_editHitpoints && !modifier(event, "shift_key") && !modifier(event, "ctrl_key") &&
+				!modifier(event, "alt_key") && !modifier(event, "meta_key") && target->GetTagName() != "input" &&
+				target->GetTagName() != "textarea" && target->GetTagName() != "select")
+			{
+				playNextSlice();
+				event.StopPropagation();
+				break;
+			}
 			if (m_editing && target == m_editing.get())
 			{
 				const auto key = event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN);
@@ -1462,6 +1475,7 @@ namespace gnubase::ui
 		if (id == "se-edit-hitpoints")
 		{
 			m_editHitpoints = !m_editHitpoints;
+			m_sliceEnd = 0; // Tab starts at the first slice
 			const Json* item = clip();
 			if (m_editHitpoints && item != nullptr && item->value("hitpoints", Json::array()).empty())
 				m_binding.send("clip.detectHitpoints", {{"clip", m_view.at("clip")}});
@@ -1589,8 +1603,13 @@ namespace gnubase::ui
 			m_binding.send("clip.addHitpoint", {{"clip", clipId}, {"position", std::llround(frame)}});
 			return;
 		}
-		// Play back Slice: the clip from the hitpoint that counts before to the one after, or the event's start and
-		// end, as the play tool plays it. A click plays all of it (p. 639).
+		playSlice(frame);
+	}
+
+	// Play back Slice: the clip from the hitpoint that counts before the frame to the one after, or the event's
+	// start and end, as the play tool plays it. A click plays all of it (p. 639).
+	void SampleEditor::playSlice(double frame)
+	{
 		auto from = static_cast<double>(m_offset);
 		auto to = static_cast<double>(m_offset + m_eventLength);
 		if (const Json* item = clip())
@@ -1606,8 +1625,16 @@ namespace gnubase::ui
 			}
 		const int64_t start = std::llround(from);
 		const int64_t end = std::llround(to);
-		if (end > start)
-			auditionClip(start, end);
+		if (end <= start)
+			return;
+		m_sliceEnd = end;
+		auditionClip(start, end);
+	}
+
+	void SampleEditor::playNextSlice()
+	{
+		if (hasEvent() && m_editHitpoints && m_sliceEnd < m_offset + m_eventLength)
+			playSlice(static_cast<double>(std::max(m_sliceEnd, m_offset)));
 	}
 
 	// Scrubs the clip, and moves the project cursor to where the frame plays, as scrubbing locates (p. 634).

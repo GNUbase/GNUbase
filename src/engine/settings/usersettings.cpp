@@ -647,7 +647,9 @@ namespace gnubase::engine::settings
 					"Range Tool Splits Partly Selected Events (reference manual pp. 293, 1595): Mute, Unmute and "
 					"Range Start and Range End to Cursor on a selection range work on what lies in it, cutting the "
 					"events and parts it reaches into at its edges (range.set, range.move). Off, they work on the "
-					"selected events.",
+					"selected events. Mute Source Events of a range render (track.renderInPlace, p. 1476) follows it "
+					"too: on, it mutes what lies in the range, cut at its edges; off, every event and part the range "
+					"reaches into, whole (range.set's whole).",
 					Json{{"type", "boolean"}}, false, true},
 				{"editing.tempoType",
 					"The type of new tempo events (reference manual p. 1448): ramp changes the tempo gradually from "
@@ -925,6 +927,11 @@ namespace gnubase::engine::settings
 					"p. 992), which Freeze Selected Tracks (with Current Settings) freezes with too: track.freeze's "
 					"includeInserts.",
 					Json{{"type", "boolean"}}, true},
+				{"render.deleteFreezeFiles",
+					"The Unfreeze Channel Options dialog's Delete Freeze Files (reference manual p. 993), which "
+					"Unfreeze Selected Tracks (with Current Settings) unfreezes with too: track.unfreeze's "
+					"deleteFiles. Off, Keep Freeze Files.",
+					Json{{"type", "boolean"}}, false},
 				{"render.options",
 					"The Render Tracks and Render Selection dialogs' options (reference manual pp. 1471-1477), which "
 					"Render (with Current Settings) renders with too: track.renderInPlace's mode, processing, tail "
@@ -1084,6 +1091,11 @@ namespace gnubase::engine::settings
 					Json{{"type", "boolean"}}, true, true},
 				{"ui.scale", "The UI scale, applied on top of each monitor's own scale.",
 					Json{{"type", "number"}, {"minimum", 0.5}, {"maximum", 4}}, 1.0, true},
+				{"ui.selectColorsByName",
+					"Whether the panes that pick a color of the project's color set (Colorize Selected Tracks, Choose "
+					"Track Color, Choose Event Color) list the colors by name; otherwise they show them as swatches. "
+					"The project colors setup's Options tab sets it (Select Colors by Name, reference manual p. 118).",
+					Json{{"type", "boolean"}}, false},
 				{"ui.chordPads",
 					"The chord pads zone's display settings (reference manual pp. 1390-1391): primary and secondary, "
 					"the chord symbols' types (noteName, roman, nashville; the secondary also none), layout keyboard "
@@ -1150,8 +1162,9 @@ namespace gnubase::engine::settings
 					"(audio, instrument "
 					"and MIDI tracks), read (automation), timeBase, midiChannel (MIDI tracks: their channel.set "
 					"midiChannel, Any or "
-					"1 to 16), program (MIDI tracks: Programs, their channel.set program and bank, by their device's "
-					"patches with one), editInPlace (MIDI and instrument tracks: Edit In-Place, which opens and closes "
+					"1 to 16), program (Programs: on MIDI tracks their channel.set program and bank, by their device's "
+					"patches with one; on instrument tracks their instrument's programs, instrument.loadProgram), "
+					"editInPlace (MIDI and instrument tracks: Edit In-Place, which opens and closes "
 					"the track's in-place editor), on the tempo track tempoTrack (Activate Tempo "
 					"Track), currentTempo (Current Tempo) and tempoType (Type of New Tempo Points), for marker tracks "
 					"addPositionMarker (Add Position Marker), addCycleMarker (Add Cycle Marker), activateMarkerTrack "
@@ -1246,6 +1259,12 @@ namespace gnubase::engine::settings
 																		{"maximum", 127}}}}}}}}}}},
 								{"required", Json::array({"name", "lanes"})}}}},
 					Json::array()},
+				{"ui.hiddenControllers",
+					"The MIDI controllers, 0 to 127, that the MIDI Controller Setup dialog hides (#737, reference "
+					"manual pp. 1165, 1302): the controller lane menus and the Note Expression section's Input don't "
+					"list them.",
+					Json{{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}},
+					Json::array()},
 				{"ui.samplerPanel",
 					"The sampler panel's toolbar (#1122, reference manual pp. 712, 735): lockParameters, Lock "
 					"Parameter Settings, whether a sample loaded into the sampler keeps its settings, and "
@@ -1274,14 +1293,16 @@ namespace gnubase::engine::settings
 												{"hidden", {{"type", "array"}, {"items", {{"type", "string"}}}}}}}}}}}},
 					Json::object()},
 				{"ui.onScreenKeyboard",
-					"The on-screen keyboard's octave, 0 to 6 (the lowest key is C0 to C6), and the velocity of its "
-					"notes, 1 to 127 (docs/features/onscreen-keyboard.md). Other properties, from later versions, are "
-					"kept.",
+					"The on-screen keyboard's octave, 0 to 6 (the lowest key is C0 to C6), the velocity of its notes, "
+					"1 "
+					"to 127, and its display mode, the piano or the computer keyboard "
+					"(docs/features/onscreen-keyboard.md). Other properties, from later versions, are kept.",
 					Json{{"type", "object"},
 						{"properties",
 							{{"octave", {{"type", "integer"}, {"minimum", 0}, {"maximum", 6}}},
-								{"velocity", {{"type", "integer"}, {"minimum", 1}, {"maximum", 127}}}}}},
-					Json{{"octave", 3}, {"velocity", 100}}},
+								{"velocity", {{"type", "integer"}, {"minimum", 1}, {"maximum", 127}}},
+								{"display", {{"type", "string"}, {"enum", Json::array({"piano", "computer"})}}}}}},
+					Json{{"octave", 3}, {"velocity", 100}, {"display", "piano"}}},
 				{"ui.workspaces",
 					"The global workspaces, for every project (workspace.* commands, docs/features/workspaces.md): "
 					"each a name and its layout, a copy of ui.layout.",

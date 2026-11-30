@@ -309,3 +309,94 @@ TEST_CASE("Edit Hitpoints shows the pencil where Alt inserts a hitpoint and a cr
 	context.ProcessKeyUp(Rml::Input::KI_LMENU, 0);
 	CHECK(shown() == "tool-play");
 }
+
+TEST_CASE("Tab plays the next slice while Edit Hitpoints is on", "[ui]")
+{
+	Fixture f;
+	f.edit();
+	f.shown(g_bursts.size());
+	// What each audition.start played, from the engine's command log.
+	const auto played = [&f]
+	{
+		std::vector<Json> slices;
+		const Json log = f.app.call("engine.commandLog");
+		for (const Json& command : log.at("commands"))
+			if (command.at("command") == "audition.start")
+				slices.push_back(command.at("parameters"));
+		return slices;
+	};
+	const auto slice = [&f](const Json& from, const Json& to)
+	{ return Json{{"clip", f.clip}, {"position", from}, {"end", to}}; };
+	const Json hitpoints = f.hitpoints();
+
+	// Before any slice played, Tab plays the first one, from the event's start to the first hitpoint.
+	const Json first = slice(0, hitpoints.at(0).at("position"));
+	f.app.ui().key(f.window, "Tab");
+	REQUIRE(f.app.waitUntil([&] { return played().size() == 1; }));
+	CHECK(played().back() == first);
+
+	// A click plays the slice between the first two hitpoints (p. 639); Tab then plays each next one (p. 640), the
+	// last one to the event's end, and nothing after it.
+	f.click(f.at(10000));
+	REQUIRE(f.app.waitUntil([&] { return played().size() == 2; }));
+	CHECK(played().back() == slice(hitpoints.at(0).at("position"), hitpoints.at(1).at("position")));
+	for (size_t next = 1; next < g_bursts.size(); ++next)
+	{
+		f.app.ui().key(f.window, "Tab");
+		REQUIRE(f.app.waitUntil([&] { return played().size() == next + 2; }));
+		CHECK(played().back() ==
+			slice(hitpoints.at(next).at("position"),
+				next + 1 < g_bursts.size() ? hitpoints.at(next + 1).at("position") : Json(g_second)));
+	}
+	const size_t all = g_bursts.size() + 1;
+	f.app.ui().key(f.window, "Tab");
+	f.app.call("project.get"); // after whatever the key sent
+	CHECK(played().size() == all);
+
+	// With Edit Hitpoints off, Tab moves the focus as everywhere and plays nothing.
+	f.click(of("#se-edit-hitpoints"));
+	REQUIRE(!f.has("#se-edit-hitpoints", "checked"));
+	f.app.ui().key(f.window, "Tab");
+	f.app.call("project.get");
+	CHECK(played().size() == all);
+
+	// Turned on again, Tab starts at the first slice.
+	f.click(of("#se-edit-hitpoints"));
+	REQUIRE(f.has("#se-edit-hitpoints", "checked"));
+	f.app.ui().key(f.window, "Tab");
+	REQUIRE(f.app.waitUntil([&] { return played().size() == all + 1; }));
+	CHECK(played().back() == first);
+}
+
+TEST_CASE("Alt+N and Alt+B locate to the hitpoints of the selected track's audio events", "[ui]")
+{
+	test::UiApp app{{1200, 800}};
+	ui::EventDisplay& display = app.appUi().showProject();
+	const auto track = app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+	const auto media =
+		app.call("media.add", {{"path", "missing-loop.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 48000}})
+			.at("media")
+			.at("id");
+	const auto clip = app.call("clip.add", {{"media", media}}).at("clip").at("id");
+	app.call("clip.setHitpoints",
+		{{"clip", clip},
+			{"hitpoints",
+				Json::array({{{"position", 12000}, {"peak", -3}, {"intensity", 1}},
+					{{"position", 30000}, {"peak", -3}, {"intensity", 1}}})}});
+	app.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", g_second}});
+	REQUIRE(app.waitUntil([&] { return display.project().at("audioEvents").size() == 1; }));
+	const auto cursor = [&app] { return app.call("transport.get").at("position").get<int64_t>(); };
+
+	// Without a selected track they do nothing.
+	app.appUi().trackList()->select({});
+	app.ui().key(std::nullopt, "Alt+N");
+	CHECK(cursor() == 0);
+	app.appUi().trackList()->select({track.get<uint64_t>()});
+	for (const int64_t position : {g_second + 12000, g_second + 30000})
+	{
+		app.ui().key(std::nullopt, "Alt+N");
+		REQUIRE(app.waitUntil([&] { return cursor() == position; }));
+	}
+	app.ui().key(std::nullopt, "Alt+B");
+	REQUIRE(app.waitUntil([&] { return cursor() == g_second + 12000; }));
+}
