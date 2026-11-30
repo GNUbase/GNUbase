@@ -53,7 +53,9 @@ The reference's defaults (`ui::defaultKeyMap`, [key-commands.md](key-commands.md
 ## Event display
 
 `ui::MarkerLines` (`src/ui/markers.h`) draws the markers into the project window's event display
-([event-display.md](event-display.md)) and follows the project like it, reading `project.get` after every change:
+([event-display.md](event-display.md)) and follows the project like it, reading the whole project after every change
+through the app's shared reads (`ui::ProjectReads`, #378), so that the views that read it (the event display, the
+marker lines, the markers window, the MIDI editors) share one `project.get` per change:
 
 - **Marker lines** across every track, behind the events and folder data: an `<event-lanes class="marker-lines">` with
   one lane as tall as any display, a line of no length per position marker and at the start and end of each cycle
@@ -137,7 +139,8 @@ Marker Tracks and Off set `ui.markerLines`.
 ## Markers window
 
 `ui::MarkersWindow` fills `resources/ui/markers.rml`, which `app::AppUi::toggleMarkers` opens in a window of its own
-(Mod+M opens and closes it, from any window), as the reference's Project > Markers (pp. 426–431):
+(Mod+M opens and closes it, from any window), as the reference's Project > Markers (pp. 426–431). It follows the
+project through the app's shared reads (`ui::ProjectReads`, #378) like the event display and the marker lines do:
 
 - `#marker-track` picks the active marker track (Set Focus to Marker Track), `marker.activateTrack`.
 - `#marker-list`, a table in a list view ([widgets.md](widgets.md)), has a row per marker of the active marker track:
@@ -197,7 +200,9 @@ marker at the range's end staying; two cycle markers around the range on one tra
 numbered one after the other; and a cycle marker on a linear marker track split in samples. `tests/markers_ui_tests.cpp`: on the fake window system, marker lines for the active track,
 every track and none as the setting changes, behind the events and on the display's timeline; marker events and labels
 on the marker tracks' lanes, following vertical zoom; Alt-click adding a marker only on a marker track and off cycle
-markers, a double click setting the locators and Alt zooming. In the app's UI (`test::UiApp`): Mod+M opening and closing
+markers, a double click setting the locators and Alt zooming; and, with the event display, the marker lines and the
+markers window all open, one undo step reading the whole project once, the one `project.get` shared by the three
+views (#378). In the app's UI (`test::UiApp`): Mod+M opening and closing
 the markers window, its rows, locating from the locate column and with Enter, the arrow at the cursor, editing
 descriptions and ids, the functions, adding and removing markers and picking the marker track; editing positions, ends
 and lengths in the primary time format and refusing what isn't valid; sorting by a column with the position second,

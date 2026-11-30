@@ -206,8 +206,9 @@ namespace gnubase::ui
 		return {{"order", order}, {"hidden", hidden}, {"widths", widths}, {"sort", sort}, {"descending", descending}};
 	}
 
-	MarkersWindow::MarkersWindow(engine::Engine& engine, EngineBinding& binding, Rml::ElementDocument& document)
-		: m_engine(engine), m_binding(binding), m_document(document.GetObserverPtr()),
+	MarkersWindow::MarkersWindow(
+		engine::Engine& engine, EngineBinding& binding, ProjectReads& reads, Rml::ElementDocument& document)
+		: m_engine(engine), m_binding(binding), m_reads(reads), m_document(document.GetObserverPtr()),
 		  m_list(document.GetElementById("marker-list")), m_head(document.GetElementById("marker-head")),
 		  m_rows(document.GetElementById("marker-rows")), m_tracks(document.GetElementById("marker-track")),
 		  m_functions(document.GetElementById("marker-functions-menu"))
@@ -352,21 +353,15 @@ namespace gnubase::ui
 				setChecked(m_document->GetElementById(id), flag->second);
 	}
 
-	// ponytail: reads the whole project after every change, as the event display does.
+	// Reads the whole project after every change through the shared reads, so that the other views that read it too
+	// (the event display, the marker lines, the MIDI editors) share one project.get per change (#378).
 	void MarkersWindow::requestProject()
 	{
-		if (m_loading)
-		{
-			m_stale = true;
-			return;
-		}
-		m_loading = true;
-		m_binding.send("project.get", Json::object(),
+		m_reads.read(
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired())
 					return;
-				m_loading = false;
 				if (result.ok())
 				{
 					m_markers = readMarkers(result.value);
@@ -377,8 +372,6 @@ namespace gnubase::ui
 					if (!std::exchange(m_loaded, true))
 						resync();
 				}
-				if (std::exchange(m_stale, false))
-					requestProject();
 			});
 	}
 

@@ -101,8 +101,9 @@ namespace gnubase::ui
 		}
 	}
 
-	EventDisplay::EventDisplay(engine::Engine& engine, EngineBinding& binding, Rml::Element& root)
-		: m_engine(engine), m_binding(binding), m_wheelSteps(binding.stepOwner("event display") + "wheel"),
+	EventDisplay::EventDisplay(engine::Engine& engine, EngineBinding& binding, ProjectReads& reads, Rml::Element& root)
+		: m_engine(engine), m_binding(binding), m_reads(reads),
+		  m_wheelSteps(binding.stepOwner("event display") + "wheel"),
 		  m_curveSteps(binding.stepOwner("event display") + "curve"), m_root(root.GetObserverPtr()),
 		  m_document(root.GetOwnerDocument())
 	{
@@ -474,7 +475,7 @@ namespace gnubase::ui
 		++m_loads;
 		// A read that is out may come from before a step that came before this channel: the project isn't as new as
 		// this channel until it is in.
-		if (!m_loading)
+		if (m_binding.waiting("project.get") == 0)
 			m_read = m_binding.handed();
 		// The track lanes show nothing of a channel, the track list's controls may; the automation lanes' static values
 		// come from their targets (requestChangedTargets).
@@ -482,22 +483,16 @@ namespace gnubase::ui
 			m_layoutListener();
 	}
 
-	// ponytail: reads the whole project after every change but the channels' (#1881); read only what the events name
-	// if large projects lag.
+	// Reads the whole project after every change but the channels' (#1881), through the shared reads, so that the
+	// views that read it too (the marker lines, the markers window, the MIDI editors) share one project.get per
+	// change (#378); read only what the events name if large projects lag.
 	void EventDisplay::requestProject()
 	{
-		if (m_loading)
-		{
-			m_stale = true; // asks again when this answer is in
-			return;
-		}
-		m_loading = true;
-		m_binding.send("project.get", Json::object(),
+		m_reads.read(
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired())
 					return;
-				m_loading = false;
 				if (result.ok())
 				{
 					m_project = result.value;
@@ -512,8 +507,6 @@ namespace gnubase::ui
 					showProject();
 					showToolColor(); // the color set's first may be another now
 				}
-				if (std::exchange(m_stale, false))
-					requestProject();
 			});
 	}
 

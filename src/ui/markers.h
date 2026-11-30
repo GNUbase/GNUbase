@@ -79,7 +79,8 @@ namespace gnubase::ui
 		Off,
 	};
 
-	// Draws the markers into an event display (ui/eventdisplay.h) and follows the project through the binding: marker
+	// Draws the markers into an event display (ui/eventdisplay.h) and follows the project through the binding, reading
+	// it after every change through reads, shared with the other views that read the whole project (#378): marker
 	// lines behind the events of every track (<event-lanes class="marker-lines">), the marker events on the marker
 	// tracks' lanes over them (<event-lanes class="marker-events">: position markers as lines, cycle markers as spans)
 	// with a label each (.marker-label: with the user setting ui.markerIds the number, in brackets for cycle markers,
@@ -92,11 +93,11 @@ namespace gnubase::ui
 	// track; with the range tool a double click selects the range between the markers around it on every track, and a
 	// click and a drag select a range or drag its contents as on any lane (ui/eventdisplay.h). Moves and new markers
 	// snap. A drag whose mouseup never comes, released outside the window, ends without its effect at the next press.
-	// Use it on the UI thread; the display, the engine and the binding must outlive it.
+	// thread; the display, the engine, the binding and reads must outlive it.
 	class MarkerLines final : private Rml::EventListener
 	{
 	public:
-		MarkerLines(EventDisplay& display, EngineBinding& binding);
+		MarkerLines(EventDisplay& display, EngineBinding& binding, ProjectReads& reads);
 		~MarkerLines() override;
 		MarkerLines(const MarkerLines&) = delete;
 		MarkerLines& operator=(const MarkerLines&) = delete;
@@ -107,7 +108,7 @@ namespace gnubase::ui
 		MarkerLineMode mode() const { return m_mode; }
 		bool showsIds() const { return m_showIds; }
 		// Whether the project is being read again: each answer drops the selected markers it no longer has.
-		bool loading() const { return m_loading; }
+		bool loading() const { return m_reads.loading(); }
 
 		// The ids of the selected markers. setSelection selects others; onSelect is told of the user's clicks and of
 		// deselect, which AppUi calls when an event is selected: the project window selects events or markers.
@@ -175,6 +176,7 @@ namespace gnubase::ui
 
 		EventDisplay& m_display;
 		EngineBinding& m_binding;
+		ProjectReads& m_reads;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for the binding's answers after it went
 		Rml::ObserverPtr<Rml::Element> m_area;
 		EventLanes* m_lines = nullptr;
@@ -200,16 +202,15 @@ namespace gnubase::ui
 		std::function<void(const std::vector<uint64_t>&)> m_onSelect;
 		std::vector<uint64_t> m_laneTracks;
 		std::vector<double> m_laneTops;
-		bool m_modeKnown = false; // changed since it was asked for
-		bool m_loading = false;
-		bool m_stale = false;
+		bool m_modeKnown = false;          // changed since it was asked for
 		std::optional<double> m_lastClick; // RmlUi's time of the last click, for double clicks
 		Rml::Vector2f m_lastMouse;
 		std::vector<Subscription> m_subscriptions;
 	};
 
 	// The markers window (reference manual pp. 426-431): fills a document with the controls of
-	// resources/ui/markers.rml and follows the project through the binding. It lists the active marker track's
+	// resources/ui/markers.rml and follows the project through the binding, reading it after every change through
+	// reads, shared with the other views that read the whole project (#378). It lists the active marker track's
 	// markers in #marker-list, a <listview> with a table body #marker-rows: a row (value: the marker's id) with
 	// the locate arrow (the row of the marker at or last before the project cursor has .at-cursor; a click in it
 	// locates there), then the columns in the user's order (the user setting ui.markerColumns): the id number, the
@@ -223,11 +224,12 @@ namespace gnubase::ui
 	// to the cursor (#move-to-cursor) and reassigns the ids (#reassign-position-ids, #reassign-cycle-ids). Enter in
 	// the list locates to the selected marker. The toggles #marker-auto-scroll and, in #marker-settings-menu,
 	// #show-marker-ids, #cycle-follows and #sync-selection turn their user settings on and off. Use it on the UI
-	// thread; the engine and the binding must outlive it, and it shows nothing more once its document goes.
+	// thread; the engine, the binding and reads must outlive it, and it shows nothing more once its document goes.
 	class MarkersWindow final : private Rml::EventListener
 	{
 	public:
-		MarkersWindow(engine::Engine& engine, EngineBinding& binding, Rml::ElementDocument& document);
+		MarkersWindow(
+			engine::Engine& engine, EngineBinding& binding, ProjectReads& reads, Rml::ElementDocument& document);
 		~MarkersWindow() override;
 		MarkersWindow(const MarkersWindow&) = delete;
 		MarkersWindow& operator=(const MarkersWindow&) = delete;
@@ -294,6 +296,7 @@ namespace gnubase::ui
 
 		engine::Engine& m_engine;
 		EngineBinding& m_binding;
+		ProjectReads& m_reads;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 		Rml::ObserverPtr<Rml::Element> m_document;
 		Rml::Element* m_list = nullptr;
@@ -316,8 +319,6 @@ namespace gnubase::ui
 		std::function<std::vector<uint64_t>()> m_syncFrom;
 		bool m_loaded = false;     // the project has been read once
 		bool m_rebuilding = false; // the rows are being replaced
-		bool m_loading = false;
-		bool m_stale = false;
 		std::vector<Subscription> m_subscriptions;
 		std::optional<Subscription> m_position; // while playing
 	};

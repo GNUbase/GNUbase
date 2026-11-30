@@ -119,8 +119,8 @@ namespace gnubase::ui
 		return result;
 	}
 
-	MarkerLines::MarkerLines(EventDisplay& display, EngineBinding& binding)
-		: m_display(display), m_binding(binding), m_area(display.eventArea().GetObserverPtr())
+	MarkerLines::MarkerLines(EventDisplay& display, EngineBinding& binding, ProjectReads& reads)
+		: m_display(display), m_binding(binding), m_reads(reads), m_area(display.eventArea().GetObserverPtr())
 	{
 		Rml::Element& area = display.eventArea();
 		const Rml::Element* events = area.QuerySelector("event-lanes.events");
@@ -203,21 +203,15 @@ namespace gnubase::ui
 			listen(false);
 	}
 
-	// ponytail: reads the whole project after every change, as the event display does.
+	// Reads the whole project after every change through the shared reads, so that the other views that read it too
+	// (the event display, the markers window, the MIDI editors) share one project.get per change (#378).
 	void MarkerLines::requestProject()
 	{
-		if (m_loading)
-		{
-			m_stale = true;
-			return;
-		}
-		m_loading = true;
-		m_binding.send("project.get", Json::object(),
+		m_reads.read(
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired())
 					return;
-				m_loading = false;
 				if (result.ok())
 				{
 					m_markers = readMarkers(result.value);
@@ -225,8 +219,6 @@ namespace gnubase::ui
 						m_preview.reset(); // a drag released shows where it went
 					show();
 				}
-				if (std::exchange(m_stale, false))
-					requestProject();
 			});
 	}
 
