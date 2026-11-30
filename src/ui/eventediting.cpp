@@ -765,6 +765,45 @@ namespace gnubase::ui
 				splitsRangeOr(onRange("range.set", {{"mute", true}}), onSelection("event.set", {{"mute", true}}))},
 			{"edit.unmute",
 				splitsRangeOr(onRange("range.set", {{"mute", false}}), onSelection("event.set", {{"mute", false}}))},
+			// Invert Phase On/Off (reference manual pp. 276-277, #2178): one toggle, under the same preference as Mute,
+			// which takes the phase of the first audio event it reaches, as the info line shows it, and gives every
+			// event it reaches the other one.
+			{"audio.invertPhase",
+				[this, onRange, onSelection]
+				{
+					const bool inRange = m_rangeSplits && m_range && m_range->end > m_range->start;
+					const double start = inRange ? static_cast<double>(m_range->start) / m_time.sampleRate : 0.0;
+					const double end = inRange ? static_cast<double>(m_range->end) / m_time.sampleRate : 0.0;
+					std::optional<uint64_t> first;
+					double earliest = 0.0;
+					for (const Shown& shown : m_events)
+					{
+						if (!shown.audio || shown.lane >= m_laneTracks.size())
+							continue;
+						if (inRange &&
+							(shown.start >= end || shown.end <= start ||
+								std::find(m_range->tracks.begin(), m_range->tracks.end(), m_laneTracks[shown.lane]) ==
+									m_range->tracks.end()))
+							continue;
+						const bool wanted =
+							inRange || std::binary_search(m_selection.begin(), m_selection.end(), shown.id);
+						if (wanted && (!first || shown.start < earliest))
+						{
+							first = shown.id;
+							earliest = shown.start;
+						}
+					}
+					if (!first)
+						return;
+					bool inverted = false;
+					for (const Json& event : m_project.value("audioEvents", Json::array()))
+						if (event.at("id").get<uint64_t>() == *first)
+							inverted = event.value("invertPhase", false);
+					if (inRange)
+						onRange("range.set", Json{{"invertPhase", !inverted}})();
+					else
+						onSelection("event.set", Json{{"invertPhase", !inverted}})();
+				}},
 			{"edit.lock", onSelection("event.set", {{"lock", true}})},
 			{"edit.unlock", onSelection("event.set", {{"lock", false}})},
 			{"edit.splitAtCursor", [this, split] { split(Json::array({m_cursorSample})); }},
