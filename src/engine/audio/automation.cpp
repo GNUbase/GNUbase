@@ -1027,11 +1027,8 @@ namespace gnubase::engine
 			if (m_soundPorts)
 			{
 				SoundPortEvents& sounds = *m_soundPorts;
-				const auto toPort = [&sounds](const graph::ProcessEvent& event) noexcept
-				{
-					const int key = graph::noteKey(event);
-					return key >= 0 && sounds.keys.test(static_cast<size_t>(key));
-				};
+				const auto toPort = [](const graph::ProcessEvent& event) noexcept
+				{ return event.output != 0 && graph::noteKey(event) >= 0; };
 				sounds.events.clear();
 				for (const graph::ProcessEvent& event : context.eventsOut)
 					if (toPort(event))
@@ -1190,7 +1187,18 @@ namespace gnubase::engine
 		// Keeps track of the notes that sound and the pedals' values, for an event that passes.
 		const auto track = [&state, &note, &pedal](const graph::ProcessEvent& event) noexcept
 		{
-			if (event.type == Type::NoteOn || event.type == Type::NoteOff)
+			if (event.output != 0 && (event.type == Type::NoteOn || event.type == Type::NoteOff))
+			{
+				state.midiRoutedHeld.removeIf([&](const graph::ProcessEvent& held)
+					{ return held.output == event.output && note(held) == note(event); });
+				if (event.type == Type::NoteOn)
+				{
+					graph::ProcessEvent held = event;
+					held.offset = 0;
+					state.midiRoutedHeld.add(held);
+				}
+			}
+			else if (event.type == Type::NoteOn || event.type == Type::NoteOff)
 				state.midiHeld[note(event)] = event.type == Type::NoteOn;
 			else if (event.type == Type::Controller && graph::holdsNotes(event.key))
 				state.midiPedals[event.channel & 15U][pedal(event.key)] = event.value;
@@ -1199,7 +1207,15 @@ namespace gnubase::engine
 		// unmuting; one that passes replaces such a value of its kind, unless it goes out before it (replaces false).
 		const auto pass = [&state, &note, &track](const graph::ProcessEvent& event, bool replaces = true) noexcept
 		{
-			if (event.type == Type::NoteOff && state.midiHeld[note(event)])
+			if (event.type == Type::NoteOff && event.output != 0 &&
+				std::any_of(state.midiRoutedHeld.begin(), state.midiRoutedHeld.end(),
+					[&](const graph::ProcessEvent& held)
+					{ return held.output == event.output && note(held) == note(event); }))
+			{
+				track(event);
+				return true;
+			}
+			if (event.type == Type::NoteOff && event.output == 0 && state.midiHeld[note(event)])
 			{
 				state.midiHeld[note(event)] = false;
 				return true;
@@ -1418,7 +1434,8 @@ namespace gnubase::engine
 				if (muted && !state.midiMuted)
 				{
 					resendAt = -1; // unmuted at this sample: what waits stays
-					size_t ends = static_cast<size_t>(std::count(state.midiHeld.begin(), state.midiHeld.end(), true));
+					size_t ends = static_cast<size_t>(std::count(state.midiHeld.begin(), state.midiHeld.end(), true)) +
+						state.midiRoutedHeld.size();
 					for (const std::array<uint32_t, 3>& values : state.midiPedals)
 						ends += static_cast<size_t>(std::count_if(values.begin(), values.end(),
 							[](uint32_t value) { return midi::controllerToMidi1(value) != 0; }));
@@ -1434,6 +1451,14 @@ namespace gnubase::engine
 							out.addEnd(off);
 							state.midiHeld[n] = false;
 						}
+					for (graph::ProcessEvent off : state.midiRoutedHeld)
+					{
+						off.type = Type::NoteOff;
+						off.offset = mute->offset;
+						off.velocity = 0;
+						out.addEnd(off);
+					}
+					state.midiRoutedHeld.clear();
 					// A pedal it releases goes back to its value when it unmutes, unless the track changes it
 					// meanwhile; not one released at a jump, which was down before the jump: the jump's chase sets
 					// the pedals that are down where playback lands.

@@ -26,15 +26,18 @@ directly or through a MIDI device, and so can the metronome's MIDI click.
   another project loaded, ends the notes it started there in the first block without it, except those another
   channel on that port still holds (`MidiPorts::release`), as tracks that leave an instrument do.
 - **Drum sounds** (reference manual pp. 1236, 1238): a MIDI track's drum map sound whose output (`drumMap.set` sounds'
-  `output`) names a port, by the same key, plays there instead of on the track's output, a port or an instrument; Default
-  (empty) or the track's own port plays on the track's. Its notes are those of its O-note on its channel, else the
-  track's MIDI channel, else on every channel, after the track's MIDI inserts, mute and MIDI thru: note-ons and offs,
-  poly pressure and note expression. The track's other events, controllers and programs, stay on the track's output.
-  Sounds that play the same O-note on the same channel share the output of the first of them by pitch; muted sounds
-  don't count. The drum editor's auditions take the same way. The channel's strip takes those notes out of what it
-  plays (`SoundPortEvents`), so the track's instrument doesn't get them, and they go to their ports with the channel's.
-  When the last of a track's sounds leaves a port, the notes they sound there end as a channel's do. Instrument tracks
-  play their sounds on their own instrument.
+  `output`) names a port, by the same key, plays there instead of on the track's output, a port or an instrument;
+  Default (empty) or the track's own port plays on the track's. Each note carries its sound's output through the render
+  snapshot and sequencer, independently of its played pitch and MIDI channel. Sounds that share an O-note and channel
+  keep their own outputs, including after the track's MIDI modifiers, global transposition or an articulation slot
+  changes the note's pitch or channel. Poly pressure and note expression follow the note too; controllers and programs
+  stay on the track's output. MIDI thru and the drum editor's auditions take the same way. Output indices become stable
+  MIDI port slots on the command thread, before the audio thread runs; the sequencer uses a fixed pool for notes on
+  ports, without allocating. The strip takes events with an output index out of what the track's instrument plays
+  (`SoundPortEvents`), and the sender selects them by that index. A note-off retains the output of its note-on after a
+  sound's output changes, including a note that started on the track's instrument or port and one whose old port another
+  sound still uses. When the last of a track's sounds leaves a port, its held notes end there at the next block.
+  Instrument tracks play their sounds on their own instrument.
 - **Timing.** After the graph processed a block, the audio thread queues each port channel's events, lock-free and
   without allocating, in the order of the channels (`MidiPorts::send` in `src/engine/audio/midiports.h`): each at the
   host time of the block's start plus its frame offset and the device's output latency, as it reported it last
@@ -51,20 +54,22 @@ directly or through a MIDI device, and so can the metronome's MIDI click.
 Tests: `tests/midioutput_tests.cpp` plays MIDI tracks to dummy loopback ports through the dummy device, offline, and
 checks the messages' times, the output latency and MIDI channel, that one and four processing threads give the same
 messages at the same times, the note-offs of a channel that leaves the port, a port that isn't connected, undo, saving
-and loading, and the routing's rules; a port plugged in after the routing, and one unplugged and plugged in again,
-whose earlier outputs the dummy backend keeps silent as a real device does; a track playing through a device's
-output, an instrument coming first and the note ended when the device loses its output; the MIDI click on a port with
-its MIDI channel and 50 ms notes, and its rules; `midi.reset`; and drum sounds on a port of their own, from the parts
-and from MIDI thru, not on the track's instrument, a sound on the track's own port, a sound's own MIDI channel, the
-first unmuted sound of an O-note taking the output, and the note-off of a sound that leaves its port.
+and loading, and the routing's rules; a port plugged in after the routing, and one unplugged and plugged in again, whose
+earlier outputs the dummy backend keeps silent as a real device does; a track playing through a device's output, an
+instrument coming first and the note ended when the device loses its output; the MIDI click on a port with its MIDI
+channel and 50 ms notes, and its rules; `midi.reset`; and drum sounds on a port of their own, from the parts and from
+MIDI thru, not on the track's instrument, a sound on the track's own port, a sound's own MIDI channel, independent
+outputs for sounds sharing a note and channel in playback and MIDI thru, modifiers, global and articulation
+transposition keeping the sound's output, the original output retained when a sounding note's map changes, also on an
+instrument and a port another sound still uses, live transposed notes, muting every output, MIDI inserts preserving the
+output, and the note-off of a sound that leaves its port. `tests/rtcheck_tests.cpp` also covers live drum notes sharing
+a pitch on separate ports, transposition, graph changes and mute without allocating.
 
 Not yet:
 - The inspector's and the track list's choice of a port or a device in the Output Routing, and the MIDI device
   manager's Output.
 - MIDI sends to a port.
 - MIDI > Reset for the instruments inside GNUbase, its menu item, and Reset on Stop (p. 1610).
-- The Drum Map Setup's Output pop-up of the ports (it has a text field for the key) and auditioning in the setup; a drum
-  sound that leaves a port while another sound of the track stays there doesn't end its sounding notes there.
-- Outputs go by note, not by sound (#2211): sounds that share an O-note and channel, and notes moved to another note
-  after the map, take the output of the sound that has their note; a sound that moves from the track's instrument to a
-  port of its own while it sounds leaves its note hanging on the instrument.
+- The Drum Map Setup's Output pop-up of the ports (it has a text field for the key) and auditioning in the setup.
+- MIDI effects keep their existing voice matching by channel and pitch. Equal notes on different sound outputs can
+  merge inside an effect; separating those effect voices by output is separate work.

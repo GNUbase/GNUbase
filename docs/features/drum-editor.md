@@ -68,6 +68,10 @@ They emit `drumMap.added`, `drumMap.changed` and `drumMap.removed` with the map 
   stays as saved, though `project.revision` advances. Render in place, freeze and export render what plays, so while it
   is on they take only the soloed sounds, and a frozen track keeps them after it is off: as with the mixer's solo, what
   is heard is what is rendered, so switch it off before rendering the whole kit.
+- **Sound outputs** (p. 1238): each MIDI note keeps its sound's output when its O-note or MIDI channel is shared with
+  another sound or changed by transposition. A sounding note ends on the output where it started after the sound's
+  output changes, also from the track's instrument to a port. This applies to parts, MIDI thru and auditions; [midi-
+  output.md](midi-output.md) describes the port routing and its tests.
 - **Loading**: a note's pitch must be 0-127 and its channel 0-15 in the GNUbase entry of a project (as the DAWproject
   import clamps them), since the maps and the editors take the pitch as an index; an entry that has others is
   damaged, and the project loads from `project.xml`.
@@ -125,15 +129,16 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
 
 - **Drum sound list** (pp. 1233-1234). The rows follow the map's order; without a map they go up from pitch 0 and name
   the pitches only. A double click edits a field, which sends `drumMap.set`: the name, the snap as a note value, the
-  I-note and O-note as a name such as C1 or a number, the channel as 1-16 or Any, the output as the port's key (`backend/out/id`) or Default.
-  The mute button mutes the sound. A click on a sound's pitch auditions it (p. 1236): it goes into the track as if
-  played (`midi.inject` with `drumSounds`), so the map plays it on the sound's O-note, channel and output while the
-  mouse is down, also when an earlier sound has its I-note. With Pitch Visibility and Reverse Drum Sound List the list goes
-  from the bottom of the map's order; with Show Drum Sounds with Events it has only the sounds that the shown parts
-  have notes of, and the grid a row for each of them (all of them while the parts have none); with Show Drum Sounds in
-  Use by Instrument those of `soundsInUse`, an option the menu disables while the instrument can't tell. The notes of
-  sounds the list hides aren't shown, neither in the note display nor in the controller lanes, leave the selection,
-  and the editor's edits leave them out. The first scroll goes to the middle of the rows of the notes the list shows.
+  I-note and O-note as a name such as C1 or a number, the channel as 1-16 or Any, the output as the port's key
+  (`backend/out/id`) or Default. The mute button mutes the sound. A click on a sound's pitch auditions it (p. 1236): it
+  goes into the track as if played (`midi.inject` with `drumSounds`), so the map plays it on the sound's O-note, channel
+  and output while the mouse is down, also when an earlier sound has its I-note. With Pitch Visibility and Reverse Drum
+  Sound List the list goes from the bottom of the map's order; with Show Drum Sounds with Events it has only the sounds
+  that the shown parts have notes of, and the grid a row for each of them (all of them while the parts have none); with
+  Show Drum Sounds in Use by Instrument those of `soundsInUse`, an option the menu disables while the instrument can't
+  tell. The notes of sounds the list hides aren't shown, neither in the note display nor in the controller lanes, leave
+  the selection, and the editor's edits leave them out. The first scroll goes to the middle of the rows of the notes the
+  list shows.
 - **Names** (p. 1239): the Names menu chooses the active track's name list, No Names, GM Default or Pad Names
   (`track.set nameList`). Without a map the name list names the list's sounds; the key editor's keys show the active
   track's drum sound names (the view's `soundNames`) as their text and title, and the keyboard is wider then
@@ -215,6 +220,12 @@ reference's own drum map files.
   Default, the map's with one, and the pads' names of a drum track and of the MIDI track playing to it.
 - `tests/articulationmaps_tests.cpp`: the notes of a drum sound that Solo Instrument silences sending no output events
   of their sound slot, as a muted sound's.
+- `tests/midioutput_tests.cpp`: independent sound outputs for equal played notes and channels, notes moved after the map
+  by MIDI modifiers, global or articulation transposition, parts and live input, note-offs kept on the original output
+  after a routing edit, including an instrument and a port another sound still uses, muting each output, MIDI inserts
+  preserving output metadata, and independent chase and stop on two ports.
+- `tests/rtcheck_tests.cpp`: live drum notes sharing a pitch on separate ports, transposition, graph changes and mute
+  without allocating.
 - `tests/midieffects_tests.cpp`: the sequencer clearing `drumSound` on the notes it maps, so that the inserts below the
   divider and the instrument don't get it.
 - `tests/drumeditor_ui_tests.cpp` drives the app with `ui::Automation`: the sound list with the map's names, diamonds on

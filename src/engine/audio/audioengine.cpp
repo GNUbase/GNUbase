@@ -871,7 +871,7 @@ namespace gnubase::engine
 		// What plays to a port: a channel, some of its drum sounds, or the MIDI click as channel 0 after them, with
 		// its node and the port's key.
 		const auto attach = [&](ObjectId source, int node, const std::string& port,
-								const std::shared_ptr<const SoundPortEvents>& sounds, const MidiPorts::HeldNotes& keys)
+								const std::shared_ptr<const SoundPortEvents>& sounds, uint32_t output)
 		{
 			if (port.empty())
 				return;
@@ -880,7 +880,7 @@ namespace gnubase::engine
 			// Drum sounds on the port of the channel's MIDI device share the channel's notes there.
 			if (const auto shared = kept.find(key); shared != kept.end())
 			{
-				program.midiOutputs.push_back({node, slot, shared->second, sounds, keys});
+				program.midiOutputs.push_back({node, slot, shared->second, sounds, output});
 				return;
 			}
 			std::shared_ptr<MidiPorts::HeldNotes> held;
@@ -895,18 +895,16 @@ namespace gnubase::engine
 			}
 			if (!held)
 				held = std::make_shared<MidiPorts::HeldNotes>();
-			program.midiOutputs.push_back({node, slot, held, sounds, keys});
+			program.midiOutputs.push_back({node, slot, held, sounds, output});
 			kept.emplace(key, std::move(held));
 		};
-		// ponytail: the held notes are kept per channel and port, so a sound that leaves a port while another of the
-		// track's sounds stays there doesn't end its sounding notes there; per sound if that matters.
 		for (const RenderChannel& channel : snapshot.channels)
 		{
 			const int node = program.graph.find(channel.id);
 			attach(channel.id, node, portOf(channel), nullptr, {});
 			if (const auto sounds = m_soundPorts.find(channel.id); sounds != m_soundPorts.end())
-				for (const auto& [port, keys] : channel.soundPorts)
-					attach(channel.id, node, port, sounds->second, keys);
+				for (const std::string& port : channel.soundPorts)
+					attach(channel.id, node, port, sounds->second, static_cast<uint32_t>(m_midi.outputSlot(port) + 1));
 		}
 		if (snapshot.metronome.midi && m_clickNode >= 0)
 			attach(0, m_clickNode, snapshot.metronome.port, nullptr, {});
@@ -1036,6 +1034,23 @@ namespace gnubase::engine
 			sequence->preExpressions = channel.preExpressions;
 			sequence->preControllers = channel.preControllers;
 			sequence->preCompiled = channel.preCompiled;
+			// Resolve snapshot-local output indices on the command thread. Slots never change, so a sounding note
+			// keeps its destination even when a new map has a different list of ports.
+			const auto resolve = [this, &channel](auto& events)
+			{
+				for (auto& event : events)
+					if (event.output > 0)
+						event.output =
+							static_cast<uint32_t>(m_midi.outputSlot(channel.soundPorts.at(event.output - 1)) + 1);
+			};
+			resolve(sequence->notes);
+			resolve(sequence->preNotes);
+			resolve(sequence->expressions);
+			resolve(sequence->preExpressions);
+			resolve(sequence->controllers);
+			resolve(sequence->preControllers);
+			resolve(sequence->drumInput);
+
 			for (size_t s = 0; s < channel.midiSendOutputs.size(); ++s)
 				if (const int output = channel.midiSendOutputs[s]; output >= 0)
 					sequence->sendOutputs[s] = snapshot.channels[static_cast<size_t>(output)].id;
@@ -1360,11 +1375,9 @@ namespace gnubase::engine
 					? snapshot.channels[static_cast<size_t>(channel.output.index)].id
 					: 0;
 				sourceStrip->playsMidiTrack(midiOutput);
-				if (!channel.soundPorts.empty())
+				if (channel.type == TrackType::Midi)
 				{
 					auto sounds = std::make_shared<SoundPortEvents>();
-					for (const auto& [port, keys] : channel.soundPorts)
-						sounds->keys |= keys;
 					sourceStrip->playsSoundPorts(sounds);
 					m_soundPorts.emplace(channel.id, std::move(sounds));
 				}
@@ -1720,7 +1733,7 @@ namespace gnubase::engine
 		// In the order of the channels, so that the ports get the same for any number of threads.
 		for (const PortOutput& port : program.midiOutputs)
 			m_midi.send(port.slot, port.sounds ? port.sounds->events : program.graph.eventsOut(port.node), portTime,
-				format.sampleRate, *port.held, port.sounds ? &port.keys : nullptr);
+				format.sampleRate, *port.held, port.sounds ? static_cast<int64_t>(port.output) : -1);
 		// After the graph: the MIDI inserts above the divider played the input there, with their automation, before
 		// it is recorded (MidiSequencer::process).
 		m_recorder.process(

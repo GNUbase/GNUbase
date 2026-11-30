@@ -239,6 +239,15 @@ namespace gnubase::engine
 			}
 		}
 
+		uint32_t soundOutput(const RenderChannel& channel, const DrumSound* sound)
+		{
+			if (sound == nullptr)
+				return 0;
+			const auto found = std::find(channel.soundPorts.begin(), channel.soundPorts.end(), sound->output);
+			return found == channel.soundPorts.end() ? 0
+													 : static_cast<uint32_t>(found - channel.soundPorts.begin() + 1);
+		}
+
 		// Adds a part's notes and controllers, cut at the part's end, the notes as the chord track maps them if the
 		// track follows it (#173), then as the channel's MIDI modifiers, the part's velocity and the transposition it
 		// plays its notes with (#168, #896) at their start play them. follower is the part's track's.
@@ -280,7 +289,7 @@ namespace gnubase::engine
 				[](const auto& each) { return each.second.type == ControllerType::PolyPressure; });
 			const std::map<ObjectId, Note> none;
 			const midi::PressedNotes pressedNotes(pressures ? part.notes : none, trackChannel.has_value());
-			std::map<ObjectId, std::pair<uint8_t, uint8_t>> pressed;
+			std::map<ObjectId, std::tuple<uint8_t, uint8_t, uint32_t>> pressed;
 			for (const auto& [id, note] : part.notes)
 			{
 				// Notes the part hides beyond its end don't play, wherever a random position would move them.
@@ -320,15 +329,15 @@ namespace gnubase::engine
 				const time::Samples early =
 					slot != nullptr ? std::min(milliseconds(project, slot->attack), noteStart) : time::Samples{0};
 				channel.notes.push_back({noteStart - early, toSamples(project, noteEnd) - early, pitch, velocity,
-					playedChannel(note, sound, slot, trackChannel), false, 0});
+					playedChannel(note, sound, slot, trackChannel), false, 0, soundOutput(channel, sound)});
 				if (pressures)
-					pressed[id] = {pitch, channel.notes.back().channel};
+					pressed[id] = {pitch, channel.notes.back().channel, channel.notes.back().output};
 				for (const ExpressionPoint& point : note.expressions)
 				{
 					if (channel.expressionBypass || start + position + point.position >= noteEnd)
 						continue;
 					channel.expressions.push_back({toSamples(project, start + position + point.position) - early, pitch,
-						channel.notes.back().channel, point.type, point.value});
+						channel.notes.back().channel, point.type, point.value, channel.notes.back().output});
 					// A point within the note's first sample is one of its initial ones, as it plays at its start.
 					if (channel.expressions.back().position == channel.notes.back().start)
 						channel.notes.back().startsWith |= initialBit(point.type);
@@ -339,6 +348,7 @@ namespace gnubase::engine
 				if (controller.position >= end - start || controller.type == ControllerType::Articulation)
 					continue;
 				uint8_t number = controller.number;
+				uint32_t output = 0;
 				auto midiChannel = static_cast<uint8_t>(trackChannel.value_or(controller.channel));
 				// Poly pressure presses the key of its note wherever the note plays, and goes nowhere if the note
 				// doesn't play, as live input's does (#870). Pressure without a note moves by the transposition.
@@ -349,7 +359,7 @@ namespace gnubase::engine
 						const auto found = pressed.find(note->id);
 						if (found == pressed.end())
 							continue;
-						std::tie(number, midiChannel) = found->second;
+						std::tie(number, midiChannel, output) = found->second;
 					}
 					else
 					{
@@ -361,7 +371,7 @@ namespace gnubase::engine
 					}
 				}
 				channel.controllers.push_back({toSamples(project, start + controller.position), controller.type, number,
-					controller.value, midiChannel, controller.data, index});
+					controller.value, midiChannel, controller.data, index, output});
 			}
 		}
 
@@ -383,7 +393,7 @@ namespace gnubase::engine
 					if (!note.keySwitch && note.end > note.start &&
 						(expressed.at(note.channel % 16) & ~note.startsWith & (1U << i)) != 0)
 						expressions.push_back({note.start, note.pitch, note.channel, initial.at(i),
-							defaultExpression(initial.at(i)).value_or(0.0)});
+							defaultExpression(initial.at(i)).value_or(0.0), note.output});
 		}
 
 		// An audio part's event plays only within the part (#471): cut at its edges, where its fades play on up to the
@@ -891,35 +901,21 @@ namespace gnubase::engine
 				// What comes in through the I-notes plays only the sounds that Solo Instrument solos (p. 1223), the
 				// drum editor's auditions (drumSounds) every sound that isn't muted.
 				const std::bitset<g_drumSounds> soloed = soloedSounds(project, track.id);
+				if (track.type == TrackType::Midi)
+					for (const DrumSound& sound : map->sounds)
+						if (!sound.mute && !sound.output.empty() && sound.output != channel.midiPort &&
+							std::find(render.soundPorts.begin(), render.soundPorts.end(), sound.output) ==
+								render.soundPorts.end())
+							render.soundPorts.push_back(sound.output);
 				const auto plays = [&render](const DrumSound& sound, bool mute)
-				{ render.drumInput.push_back({sound.oNote, static_cast<int8_t>(sound.channel), mute}); };
+				{
+					render.drumInput.push_back(
+						{sound.oNote, static_cast<int8_t>(sound.channel), mute, soundOutput(render, &sound)});
+				};
 				for (const uint8_t pitch : midi::inputPitches(*map))
 					plays(map->sounds.at(pitch), !soundPlays(map, soloed, pitch));
 				for (const DrumSound& sound : map->sounds)
 					plays(sound, sound.mute);
-				// Sounds that play the same O-note on the same MIDI channel share the output of the first of them by
-				// pitch.
-				if (track.type == TrackType::Midi)
-				{
-					std::bitset<size_t{16} * 128> taken;
-					for (const DrumSound& sound : map->sounds)
-					{
-						if (sound.mute)
-							continue;
-						// The sound's channel, else the track's, else any: the note's own.
-						const int fixed = sound.channel >= 0 ? sound.channel : render.inputChannel;
-						for (int midiChannel = std::max(fixed, 0); midiChannel < (fixed >= 0 ? fixed + 1 : 16);
-							++midiChannel)
-						{
-							const size_t key = (static_cast<size_t>(midiChannel) * 128) + sound.oNote;
-							if (taken.test(key))
-								continue;
-							taken.set(key);
-							if (!sound.output.empty() && sound.output != channel.midiPort)
-								render.soundPorts[sound.output].set(key);
-						}
-					}
-				}
 			}
 			render.autoFades = track.autoFades.value_or(project.autoFades);
 			if (const auto input = busIndex.find(channel.input); input != busIndex.end())
@@ -1040,6 +1036,7 @@ namespace gnubase::engine
 				continue;
 			RenderChannel unmodified;
 			unmodified.expressionBypass = channel.expressionBypass;
+			unmodified.soundPorts = channel.soundPorts;
 			compilePart(project, id, compiled, follower(part.track), unmodified, nullptr);
 			channel.preNotes.insert(channel.preNotes.end(), unmodified.notes.begin(), unmodified.notes.end());
 			channel.preExpressions.insert(

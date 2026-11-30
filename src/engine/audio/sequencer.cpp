@@ -70,11 +70,11 @@ namespace gnubase::engine
 			return -1;
 		}
 
-		bool chases(int kind, uint8_t chase)
+		bool chases(uint32_t kind, uint8_t chase)
 		{
-			if (kind < static_cast<int>(MidiSequencer::g_notes))
+			if (kind < MidiSequencer::g_notes)
 				return (chase & g_chaseControllers) != 0;
-			if (kind < static_cast<int>(MidiSequencer::g_notes) + 16)
+			if (kind < MidiSequencer::g_notes + 16)
 				return (chase & g_chasePrograms) != 0;
 			return (chase & g_chasePitchBend) != 0;
 		}
@@ -104,7 +104,7 @@ namespace gnubase::engine
 				[&](uint32_t a, uint32_t b) { return kindOf(events[a]) < kindOf(events[b]); });
 			for (size_t i = 0; i < order.size(); ++i)
 			{
-				const auto kind = static_cast<uint16_t>(kindOf(events[order[i]]));
+				const auto kind = static_cast<uint32_t>(kindOf(events[order[i]]));
 				if (lanes.empty() || lanes.back().kind != kind)
 					lanes.push_back({kind, static_cast<uint32_t>(i), static_cast<uint32_t>(i)});
 				lanes.back().last = static_cast<uint32_t>(i + 1);
@@ -150,9 +150,40 @@ namespace gnubase::engine
 		void holdNotes(const graph::EventBuffer& events, std::array<bool, MidiSequencer::g_notes>& held) noexcept
 		{
 			for (const graph::ProcessEvent& event : events)
-				if (event.type == graph::ProcessEvent::Type::NoteOn || event.type == graph::ProcessEvent::Type::NoteOff)
+				if (event.output == 0 &&
+					(event.type == graph::ProcessEvent::Type::NoteOn ||
+						event.type == graph::ProcessEvent::Type::NoteOff))
 					held[((event.channel % 16) * 128) + (event.key % 128)] =
 						event.type == graph::ProcessEvent::Type::NoteOn;
+		}
+
+		void holdRoutedNotes(const graph::EventBuffer& events, graph::EventBuffer& held) noexcept
+		{
+			for (graph::ProcessEvent event : events)
+			{
+				if (event.output == 0 ||
+					(event.type != graph::ProcessEvent::Type::NoteOn &&
+						event.type != graph::ProcessEvent::Type::NoteOff))
+					continue;
+				held.removeIf([&](const graph::ProcessEvent& note)
+					{ return note.output == event.output && graph::noteKey(note) == graph::noteKey(event); });
+				if (event.type == graph::ProcessEvent::Type::NoteOn)
+				{
+					event.offset = 0;
+					held.add(event);
+				}
+			}
+		}
+
+		void endRoutedNotes(graph::EventBuffer& held, graph::EventBuffer& out) noexcept
+		{
+			held.removeIf(
+				[&](graph::ProcessEvent event)
+				{
+					event.type = graph::ProcessEvent::Type::NoteOff;
+					event.velocity = 0;
+					return out.addEnd(event);
+				});
 		}
 
 		// The factory of the built-in MIDI effects, which every sequencer shares: it holds their descriptors only.
@@ -205,6 +236,7 @@ namespace gnubase::engine
 		{
 			graph::ProcessEvent event =
 				controllerEvent(controller.type, controller.channel, controller.number, controller.value, offset);
+			event.output = controller.output;
 			if (controller.type == ControllerType::SysEx)
 			{
 				event.data = controller.data.data();
@@ -337,6 +369,8 @@ namespace gnubase::engine
 		  m_stripChase(std::make_shared<graph::EventBuffer>(graph::g_maxEventsPerBlock))
 	{
 		m_inputTo.fill(static_cast<uint16_t>(g_notes));
+		for (graph::EventBuffer& held : m_routedEffectHeld)
+			held = graph::EventBuffer(g_notes);
 	}
 
 	namespace
@@ -372,8 +406,13 @@ namespace gnubase::engine
 	{
 		// Notes of no length don't play, so they don't take the place of an earlier note of their pitch either.
 		indexByKind(
-			sequence->notes, [](const RenderNote& note)
-			{ return note.end > note.start ? ((note.channel % 16) * 128) + (note.pitch % 128) : -1; },
+			sequence->notes,
+			[](const RenderNote& note)
+			{
+				return note.end > note.start
+					? static_cast<int>((note.output * g_notes) + ((note.channel % 16) * 128) + (note.pitch % 128))
+					: -1;
+			},
 			sequence->noteOrder, sequence->noteLanes);
 
 		// An effect that stops playing loses its state: one that plays again starts afresh, and so does one that
@@ -590,6 +629,7 @@ namespace gnubase::engine
 		if (sequence.effects.empty())
 		{
 			playOwn(sequence, context, context.eventsOut);
+			holdRoutedNotes(context.eventsOut, m_routedEffectHeld[0]);
 			return;
 		}
 		if (sequence.inputCount > 0)
@@ -803,6 +843,8 @@ namespace gnubase::engine
 				m_insertsHeld[index] = sounds(index) || m_inputHeld[index];
 		const bool insertsGo = insertCount != m_insertCount ||
 			!std::equal(inserts.begin(), inserts.begin() + static_cast<std::ptrdiff_t>(insertCount), m_inserts.begin());
+		if (insertsGo)
+			endRoutedNotes(m_routedEffectHeld[0], out);
 		std::array<bool, midi::g_effectSlots> sendsGo{};
 		for (size_t slot = 0; slot < sends.size(); ++slot)
 			sendsGo[slot] = m_sends[slot] != 0 && m_sends[slot] != sends[slot];
@@ -830,6 +872,7 @@ namespace gnubase::engine
 					if (m_sendHeld[slot][index])
 						m_sendOut[slot].add(noteEvent(graph::ProcessEvent::Type::NoteOff, index, 0));
 			m_sendHeld[slot].fill(false);
+			endRoutedNotes(m_routedEffectHeld[1 + slot], m_sendElsewhere[slot] ? m_sendOut[slot] : out);
 		}
 		// The notes the inserts above the divider played end in the track's input when one of them goes, so that the
 		// track records their note-offs: at once without inserts there any more, else after those, which are new
@@ -925,7 +968,11 @@ namespace gnubase::engine
 			played = &to;
 		}
 		if (changes)
+		{
 			endHeld(m_insertsHeld, out, true);
+			endRoutedNotes(m_routedEffectHeld[0], out);
+		}
+		holdRoutedNotes(*played, m_routedEffectHeld[0]);
 		holdNotes(*played, m_insertsHeld);
 		out.merge(*played);
 		if (sequence.insertCount == sequence.effects.size())
@@ -946,8 +993,16 @@ namespace gnubase::engine
 				running.effect->startAfresh();
 			if (run(running, source, sent) || afresh)
 				endHeld(m_sendHeld[running.slot], m_sendOut[running.slot], false);
-			m_sendOut[running.slot].merge(sent);
-			holdNotes(sent, m_sendHeld[running.slot]);
+			m_sendOut[running.slot].nextSource();
+			for (graph::ProcessEvent event : sent)
+			{
+				event.output = 0;
+				if (graph::endsNotes(event))
+					m_sendOut[running.slot].addEnd(event);
+				else
+					m_sendOut[running.slot].add(event);
+			}
+			holdNotes(m_sendOut[running.slot], m_sendHeld[running.slot]);
 		}
 		// Those to the track's own output get the notes only, with their expression, so the track's other events
 		// reach it once.
@@ -967,7 +1022,11 @@ namespace gnubase::engine
 			if (afresh)
 				running.effect->startAfresh();
 			if (run(running, source, sent) || afresh)
+			{
 				endHeld(m_sendHeld[running.slot], out, true);
+				endRoutedNotes(m_routedEffectHeld[1 + running.slot], out);
+			}
+			holdRoutedNotes(sent, m_routedEffectHeld[1 + running.slot]);
 			holdNotes(sent, m_sendHeld[running.slot]);
 			out.merge(sent);
 		}
@@ -978,7 +1037,15 @@ namespace gnubase::engine
 	{
 		const graph::TransportBlock& transport = context.transport;
 		if (!transport.playing && m_next >= 0) // a stop: the instrument ends what the input held
+		{
 			m_inputHeld.fill(false);
+			for (size_t i = 0; i < g_notes; ++i)
+				if (m_routedLive[i] && !noteOff(static_cast<uint16_t>(g_notes + i), 0, out))
+				{
+					m_routedLive[i] = false;
+					m_ends[g_notes + i] = g_now;
+				}
+		}
 		// Another map, or other slots: the slot selected before isn't the one of that index now, whose on events
 		// didn't go out.
 		if (sequence.slotsSerial != m_inputSlotsSerial)
@@ -1024,11 +1091,23 @@ namespace gnubase::engine
 				continue;
 			}
 			auto ends = static_cast<uint16_t>(g_notes);
-			const bool plays = modifyInput(sequence, transport.position + event.offset, event, ends);
+			uint32_t endOutput = 0;
+			const bool plays = modifyInput(sequence, transport.position + event.offset, event, ends, endOutput);
 			if (ends != g_notes)
-				endInput(ends, event.offset, out);
+				endInput(ends, event.offset, out, endOutput);
 			if (!plays)
 				continue;
+			if (event.output != 0 && event.type == graph::ProcessEvent::Type::NoteOn)
+			{
+				noteOn({0, g_never, event.key, event.velocity, event.channel, false, 0, event.output}, event.offset,
+					out, true);
+				continue;
+			}
+			if (event.output != 0 && event.type == graph::ProcessEvent::Type::NoteOff)
+			{
+				endInput(static_cast<uint16_t>((event.channel * 128) + event.key), event.offset, out, event.output);
+				continue;
+			}
 			out.add(event);
 			if (event.type != graph::ProcessEvent::Type::NoteOn && event.type != graph::ProcessEvent::Type::NoteOff)
 				continue;
@@ -1147,11 +1226,11 @@ namespace gnubase::engine
 			}
 			else
 			{
-				const auto index =
-					static_cast<uint16_t>(((expression->channel % 16) * 128) + (expression->pitch % 128));
-				if (sounds(index))
+				const auto key = static_cast<uint16_t>(((expression->channel % 16) * 128) + (expression->pitch % 128));
+				const uint16_t index = expression->output == 0 ? key : routedIndex(key, expression->output);
+				if (index < 2 * g_notes && sounds(index))
 				{
-					graph::ProcessEvent event = noteEvent(graph::ProcessEvent::Type::NoteExpression, index, offset);
+					graph::ProcessEvent event = soundingEvent(graph::ProcessEvent::Type::NoteExpression, index, offset);
 					event.parameter = plugin::expressionId(expression->type);
 					event.parameterValue = expression->value;
 					if (!out.add(event))
@@ -1302,7 +1381,7 @@ namespace gnubase::engine
 		{
 			const RenderNote* note = lastBefore(
 				sequence.notes, sequence.noteOrder, lane, position, [](const RenderNote& n) { return n.start; });
-			if (note != nullptr && (note->end > position || note->keySwitch))
+			if (note != nullptr && (note->end > position || note->keySwitch) && count < m_chasedNotes.size())
 				m_chasedNotes[count++] = static_cast<uint32_t>(note - sequence.notes.data());
 		}
 		std::sort(m_chasedNotes.begin(), m_chasedNotes.begin() + static_cast<std::ptrdiff_t>(count));
@@ -1311,14 +1390,15 @@ namespace gnubase::engine
 			RenderNote note = sequence.notes[m_chasedNotes[i]];
 			note.end = std::max(note.end, position + 1);
 			const auto index = static_cast<uint16_t>(((note.channel % 16) * 128) + (note.pitch % 128));
-			if (!sounds(index) && !noteOn(note, offset, out)) // sounds: chased in an earlier block
+			if (!(note.output == 0 ? sounds(index) : routedIndex(index, note.output) < 2 * g_notes) &&
+				!noteOn(note, offset, out)) // sounds: chased in an earlier block
 				return false;
 		}
 		return true;
 	}
 
-	bool MidiSequencer::modifyInput(
-		const MidiSequence& sequence, int64_t position, graph::ProcessEvent& event, uint16_t& ends) noexcept
+	bool MidiSequencer::modifyInput(const MidiSequence& sequence, int64_t position, graph::ProcessEvent& event,
+		uint16_t& ends, uint32_t& endOutput) noexcept
 	{
 		const midi::Modifiers& modifiers = sequence.modifiers;
 		using Type = graph::ProcessEvent::Type;
@@ -1343,23 +1423,33 @@ namespace gnubase::engine
 		const auto letGo = [this, from]
 		{
 			const uint16_t to = m_inputTo[from];
-			if (m_inputDown[from] && to != g_notes && m_inputKeys[to] > 0)
+			if (m_inputDown[from] && m_inputOutput[from] == 0 && to != g_notes && m_inputKeys[to] > 0)
 				--m_inputKeys[to];
+		};
+		const auto anotherKeyHolds = [this, from](uint16_t to, uint32_t output)
+		{
+			for (size_t key = 0; key < g_notes; ++key)
+				if (key != from && m_inputDown[key] && m_inputTo[key] == to && m_inputOutput[key] == output)
+					return true;
+			return false;
 		};
 		if (event.type == Type::NoteOn)
 		{
 			const uint16_t before = m_inputTo[from];
+			const uint32_t beforeOutput = m_inputOutput[from];
 			letGo();
 			forgetReleased(event.channel);
 			// A drum map plays the sound's O-note on its channel (MIDI thru, p. 1239), else Live Input moves it.
 			int channel = sequence.inputChannel >= 0 ? sequence.inputChannel : event.channel % 16;
 			bool plays = true;
 			uint8_t pitch = 0;
+			m_inputOutput[from] = 0;
 			if (sequence.drumInput.size() == 2 * static_cast<size_t>(g_drumSounds))
 			{
 				// The I-notes' sounds, or with drumSounds the sounds themselves (the second 128).
 				const LiveDrumNote& drum = sequence.drumInput[(drumSound ? g_drumSounds : 0) + (event.key % 128)];
 				pitch = drum.key;
+				m_inputOutput[from] = drum.output;
 				channel = drum.channel >= 0 ? drum.channel : channel;
 				plays = !drum.mute;
 			}
@@ -1384,16 +1474,23 @@ namespace gnubase::engine
 				: static_cast<uint16_t>(g_notes);
 			// The key is held and its note goes elsewhere this time: the key's one note-off can end only one of them,
 			// so the first ends now, unless another held key plays it too.
-			if (m_inputDown[from] && before != g_notes && before != m_inputTo[from] && m_inputHeld[before] &&
-				m_inputKeys[before] == 0)
+			if (m_inputDown[from] && before != g_notes &&
+				(before != m_inputTo[from] || beforeOutput != m_inputOutput[from]) &&
+				(beforeOutput != 0 ? !anotherKeyHolds(before, beforeOutput)
+								   : (m_inputHeld[before] && m_inputKeys[before] == 0)))
+			{
 				ends = before;
+				endOutput = beforeOutput;
+			}
 			if (m_inputTo[from] != g_notes)
 			{
-				++m_inputKeys[m_inputTo[from]];
+				if (m_inputOutput[from] == 0)
+					++m_inputKeys[m_inputTo[from]];
 				// The released keys of other channels whose note this one starts again lose it, as their release has
 				// ended: their expression would change the new note (#1685).
 				for (size_t key = 0; key < g_notes; ++key)
-					if (key != from && !m_inputDown[key] && m_inputTo[key] == m_inputTo[from])
+					if (key != from && !m_inputDown[key] && m_inputTo[key] == m_inputTo[from] &&
+						m_inputOutput[key] == m_inputOutput[from])
 						m_inputTo[key] = static_cast<uint16_t>(g_notes);
 			}
 			m_inputDown[from] = true;
@@ -1406,7 +1503,8 @@ namespace gnubase::engine
 			letGo();
 			m_inputDown[from] = false; // its m_inputTo stays, for its expression
 			// Two held keys play the same note (Live Input moved one onto the other's): it ends with the last.
-			if (to != g_notes && m_inputKeys[to] > 0)
+			if (to != g_notes &&
+				(m_inputOutput[from] == 0 ? m_inputKeys[to] > 0 : anotherKeyHolds(to, m_inputOutput[from])))
 				return false;
 		}
 		else if (event.type == Type::PolyPressure && !m_inputDown[from])
@@ -1417,6 +1515,7 @@ namespace gnubase::engine
 			return false;
 		event.key = static_cast<uint8_t>(to % 128);
 		event.channel = static_cast<uint8_t>(to / 128);
+		event.output = m_inputOutput[from];
 		return true;
 	}
 
@@ -1630,15 +1729,58 @@ namespace gnubase::engine
 		return std::binary_search(soundingBegin(), soundingEnd(), index);
 	}
 
-	bool MidiSequencer::noteOn(const RenderNote& note, uint32_t offset, graph::EventBuffer& out) noexcept
+	uint16_t MidiSequencer::routedIndex(uint16_t key, uint32_t output) const noexcept
 	{
-		const auto index = static_cast<uint16_t>(((note.channel % 16) * 128) + (note.pitch % 128));
-		if (!noteOff(index, offset, out)) // if it sounds, it ends first
+		for (size_t i = 0; i < m_soundingCount; ++i)
+		{
+			const uint16_t index = m_sounding[i];
+			if (index < g_notes)
+				continue;
+			const RenderNote& note = m_routed[index - g_notes];
+			if (note.output == output && (note.channel * 128) + note.pitch == key)
+				return index;
+		}
+		return static_cast<uint16_t>(2 * g_notes);
+	}
+
+	graph::ProcessEvent MidiSequencer::soundingEvent(
+		graph::ProcessEvent::Type type, uint16_t index, uint32_t offset) const noexcept
+	{
+		if (index < g_notes)
+			return noteEvent(type, index, offset);
+		const RenderNote& note = m_routed[index - g_notes];
+		graph::ProcessEvent event = noteEvent(type, static_cast<uint16_t>((note.channel * 128) + note.pitch), offset);
+		event.output = note.output;
+		return event;
+	}
+
+	bool MidiSequencer::noteOn(const RenderNote& note, uint32_t offset, graph::EventBuffer& out, bool live) noexcept
+	{
+		auto index = static_cast<uint16_t>(((note.channel % 16) * 128) + (note.pitch % 128));
+		if (note.output != 0)
+		{
+			index = routedIndex(index, note.output);
+			if (index == 2 * g_notes)
+			{
+				index = static_cast<uint16_t>(g_notes);
+				while (index < 2 * g_notes && sounds(index))
+					++index;
+				if (index == 2 * g_notes)
+					return false;
+			}
+		}
+		if (!noteOff(index, offset, out))
 			return false;
-		graph::ProcessEvent event = noteEvent(graph::ProcessEvent::Type::NoteOn, index, offset);
+		if (note.output != 0)
+		{
+			m_routed[index - g_notes] = note;
+		}
+		graph::ProcessEvent event = soundingEvent(graph::ProcessEvent::Type::NoteOn, index, offset);
 		event.velocity = note.velocity;
 		if (!out.add(event))
 			return false;
+		if (index >= g_notes)
+			m_routedLive[index - g_notes] = live;
 		uint16_t* const first = m_sounding.data();
 		uint16_t* const last = first + m_soundingCount;
 		uint16_t* const position = std::lower_bound(first, last, index);
@@ -1656,15 +1798,27 @@ namespace gnubase::engine
 		uint16_t* const position = std::lower_bound(first, last, index);
 		if (position == last || *position != index)
 			return true;
-		if (!out.add(noteEvent(graph::ProcessEvent::Type::NoteOff, index, offset)))
+		if (!out.add(soundingEvent(graph::ProcessEvent::Type::NoteOff, index, offset)))
 			return false;
 		std::move(position + 1, last, position);
 		--m_soundingCount;
+		if (index >= g_notes)
+			m_routedLive[index - g_notes] = false;
 		return true;
 	}
 
-	void MidiSequencer::endInput(uint16_t index, uint32_t offset, graph::EventBuffer& out) noexcept
+	void MidiSequencer::endInput(uint16_t index, uint32_t offset, graph::EventBuffer& out, uint32_t output) noexcept
 	{
+		if (output != 0)
+		{
+			const uint16_t voice = routedIndex(index, output);
+			if (voice < 2 * g_notes && !noteOff(voice, offset, out))
+			{
+				m_ends[voice] = g_now;
+				m_routedLive[voice - g_notes] = false;
+			}
+			return;
+		}
 		if (out.add(noteEvent(graph::ProcessEvent::Type::NoteOff, index, offset)))
 		{
 			m_inputHeld[index] = false;
@@ -1681,7 +1835,12 @@ namespace gnubase::engine
 		for (size_t i = 0; i < m_soundingCount; ++i)
 		{
 			const uint16_t index = m_sounding[i];
-			if (out.add(noteEvent(graph::ProcessEvent::Type::NoteOff, index, offset)))
+			if (index >= g_notes && m_routedLive[index - g_notes])
+			{
+				m_sounding[kept++] = index;
+				continue;
+			}
+			if (out.add(soundingEvent(graph::ProcessEvent::Type::NoteOff, index, offset)))
 				continue;
 			m_ends[index] = g_now; // wherever playback goes on
 			m_sounding[kept++] = index;

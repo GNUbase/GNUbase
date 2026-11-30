@@ -208,9 +208,10 @@ namespace gnubase::engine
 			int node = -1; // the channel's or the MIDI click's graph node; -1 for a release
 			int slot = 0;
 			std::shared_ptr<MidiPorts::HeldNotes> held;
-			// For the port of some of a MIDI track's drum sounds: what its strip took out for them, and their notes.
+			// For the port of some of a MIDI track's drum sounds: what its strip took out for them, and their output
+			// index.
 			std::shared_ptr<const SoundPortEvents> sounds;
-			MidiPorts::HeldNotes keys;
+			uint32_t output = 0;
 		};
 
 		struct Program

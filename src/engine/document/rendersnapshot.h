@@ -107,6 +107,7 @@ namespace gnubase::engine
 		// Which of tuning (1), pressure (2) and brightness (4) the note has a point of at its start (#176): MPE's
 		// initial value of the others comes before it (addInitialExpressions).
 		uint8_t startsWith = 0;
+		uint32_t output = 0; // 0 for the track, otherwise an index into soundPorts plus one
 	};
 
 	// A point of a note's per-note expression (#176), with the note's played pitch and channel.
@@ -117,6 +118,7 @@ namespace gnubase::engine
 		uint8_t channel = 0;
 		plugin::NoteExpression type = plugin::NoteExpression::Volume;
 		double value = 0.0;
+		uint32_t output = 0; // the note's output, as RenderNote::output
 	};
 
 	// RenderController::part of a sound slot's output events (#175): they are the track's, whichever part's note sent
@@ -132,6 +134,7 @@ namespace gnubase::engine
 		uint8_t channel = 0;
 		std::vector<uint8_t> data; // SysEx
 		int32_t part = -1;         // the index of its MIDI part in the channel's midiParts, or g_soundSlotPart
+		uint32_t output = 0;       // poly pressure: the note's output, as RenderNote::output
 	};
 
 	struct RenderPart
@@ -201,6 +204,7 @@ namespace gnubase::engine
 		uint8_t key = 0;
 		int8_t channel = -1; // 0-15, or -1 for the note's own (Any)
 		bool mute = false;
+		uint32_t output = 0; // the note's output, as RenderNote::output
 	};
 
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
@@ -262,8 +266,8 @@ namespace gnubase::engine
 		// without one.
 		std::vector<LiveDrumNote> drumInput;
 		// MIDI channels with a drum map: the MIDI output ports that its sounds play to instead of the channel's output
-		// (DrumSound::output, reference manual p. 1238), each with the notes it gets, by MIDI channel * 128 + O-note.
-		std::map<std::string, std::bitset<size_t{16} * 128>> soundPorts;
+		// (DrumSound::output, reference manual p. 1238). Notes keep their output through pitch and channel changes.
+		std::vector<std::string> soundPorts;
 		bool monitor = false; // the monitor and record enable buttons
 		bool recordEnable = false;
 		// MIDI and instrument tracks: they play what comes from all MIDI inputs (MIDI thru), since they monitor or
