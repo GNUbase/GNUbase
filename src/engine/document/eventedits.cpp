@@ -3226,7 +3226,7 @@ namespace gnubase::engine
 			namespace fs = std::filesystem;
 			static const std::regex numbered(R"((.*) (\d{1,9})$)");
 			std::error_code error;
-			const fs::path plain = folder / fs::u8path(name + g_projectExtension);
+			fs::path plain = folder / fs::u8path(name + g_projectExtension);
 			if (!addNumber && taken.count(foldedName(plain.filename())) == 0 && !fs::exists(plain, error))
 				return plain;
 			int highest = 0;
@@ -4361,8 +4361,10 @@ namespace gnubase::engine
 						require(!ids.empty(), "no chains checked");
 					}
 					else
+					{
 						for (const ArrangerChain& chain : project.arranger.chains)
 							ids.push_back(chain.id);
+					}
 					for (const ObjectId id : ids)
 					{
 						const auto found = std::find_if(project.arranger.chains.begin(), project.arranger.chains.end(),

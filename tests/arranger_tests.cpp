@@ -544,6 +544,12 @@ namespace
 		return result.error;
 	}
 
+	// The file name of a flatten result's project, without its folder.
+	std::string fileName(const Json& project)
+	{
+		return std::filesystem::path(project.at("file").get<std::string>()).filename().u8string();
+	}
+
 	ObjectId idOf(const Json& result, const char* kind)
 	{
 		return result.at(kind).at("id").get<ObjectId>();
@@ -1161,12 +1167,6 @@ TEST_CASE("flatten makes an event's repeats shared copies, or with realCopies re
 	run(client, "arranger.flatten", {{"realCopies", true}});
 	CHECK(groups("midiParts") == std::vector<ObjectId>{0, 0, 0});
 	CHECK(groups("audioParts") == std::vector<ObjectId>{0, 0, 0});
-}
-
-// The file name of a flatten result's project, without its folder.
-static std::string fileName(const Json& project)
-{
-	return std::filesystem::path(project.at("file").get<std::string>()).filename().u8string();
 }
 
 TEST_CASE("flatten to new projects: source, destination and the naming options", "[integration]")
