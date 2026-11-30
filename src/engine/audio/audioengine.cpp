@@ -3768,6 +3768,8 @@ namespace gnubase::engine
 							devicePorts(m_snapshots.latest().busses, m_inputPorts, m_outputPorts));
 					Json result = transportStatus();
 					context.emit("transport.changed", result);
+					if (m_transportHook)
+						m_transportHook(context, result); // a stopped playback punches running write passes out
 					return result;
 				});
 		};
@@ -3937,6 +3939,8 @@ namespace gnubase::engine
 				}
 				Json result = transportStatus();
 				context.emit("transport.changed", result);
+				if (m_transportHook)
+					m_transportHook(context, result); // playback that stopped on its own punches write passes out
 				return result;
 			});
 		engine.registerCommand(
