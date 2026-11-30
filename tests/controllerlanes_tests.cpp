@@ -582,19 +582,22 @@ TEST_CASE("the lane context menu's cut, copy, paste and paste at origin move con
 	CHECK_THAT(f.fails("controller.paste", {{"part", f.part}, {"lane", lane}}),
 		ContainsSubstring("nothing on the lane clipboard"));
 	// Copy changes nothing in the project; cut removes the events, and one undo step puts them back.
-	CHECK(f.call("controller.copy", {{"part", f.part}, {"controllers", sevens}}).at("controllers") == 3);
+	CHECK(
+		f.call("controller.copy", {{"copies", {{{"part", f.part}, {"controllers", sevens}}}}}).at("controllers") == 3);
 	CHECK(f.controllers().size() == 4);
-	CHECK(f.call("controller.cut", {{"part", f.part}, {"controllers", sevens}}).at("removed").size() == 3);
+	CHECK(f.call("controller.cut", {{"copies", {{{"part", f.part}, {"controllers", sevens}}}}}).at("removed").size() ==
+		3);
 	CHECK(f.controllers().size() == 1);
 	f.call("history.undo");
 	CHECK(f.controllers().size() == 4);
-	CHECK_THAT(
-		f.fails("controller.copy", {{"part", f.part}, {"controllers", {999999}}}), ContainsSubstring("no controller"));
-	CHECK_THAT(f.fails("controller.cut", {{"part", f.part}, {"controllers", Json::array()}}),
+	CHECK_THAT(f.fails("controller.copy", {{"copies", {{{"part", f.part}, {"controllers", {999999}}}}}}),
+		ContainsSubstring("no controller"));
+	CHECK_THAT(f.fails("controller.cut", {{"copies", {{{"part", f.part}, {"controllers", Json::array()}}}}}),
 		ContainsSubstring("must not be empty"));
+	CHECK_THAT(f.fails("controller.cut", {{"copies", Json::array()}}), ContainsSubstring("must not be empty"));
 
 	// Paste at Origin lands the cut events where they were, with their values and channel, as new events.
-	f.call("controller.cut", {{"part", f.part}, {"controllers", sevens}});
+	f.call("controller.cut", {{"copies", {{{"part", f.part}, {"controllers", sevens}}}}});
 	const Json origin = f.call("controller.paste", {{"part", f.part}, {"lane", lane}, {"origin", true}});
 	REQUIRE(origin.at("controllers").size() == 3);
 	std::vector<std::pair<int64_t, double>> pastedEvents;
@@ -678,7 +681,7 @@ TEST_CASE("the lane context menu's cut, copy, paste and paste at origin move con
 		if (event.at("type") == "sysEx")
 			sysex = event.at("id").get<uint64_t>();
 	REQUIRE(sysex != 0);
-	f.call("controller.copy", {{"part", f.part}, {"controllers", {sysex}}});
+	f.call("controller.copy", {{"copies", {{{"part", f.part}, {"controllers", {sysex}}}}}});
 	CHECK_THAT(
 		f.fails("controller.paste", {{"part", f.part}, {"lane", lane}, {"origin", true}}), ContainsSubstring("SysEx"));
 }
@@ -694,7 +697,7 @@ TEST_CASE("controller.paste without a part pastes into the part at the project c
 	std::vector<uint64_t> ids;
 	for (const Json& event : f.controllers())
 		ids.push_back(event.at("id").get<uint64_t>());
-	f.call("controller.copy", {{"part", f.part}, {"controllers", ids}});
+	f.call("controller.copy", {{"copies", {{{"part", f.part}, {"controllers", ids}}}}});
 	// The cursor is at 0: the first event lands there, in the part that has the cursor.
 	const Json pasted = f.call("controller.paste", {{"lane", {{"type", "controller"}, {"number", 7}}}});
 	REQUIRE(pasted.at("controllers").size() == 2);
@@ -716,7 +719,7 @@ TEST_CASE("controller.paste makes modulation of copied notes", "[unit]")
 				{{{"id", ids[0]}, {"velocity", 0.25}}, {{"id", ids[1]}, {"velocity", 0.5}},
 					{{"id", ids[2]}, {"velocity", 1.0}}}}});
 	// note.copy puts the notes on the lane clipboard, as copying them in an editor does (p. 1180).
-	CHECK(f.call("note.copy", {{"part", f.part}, {"notes", ids}}).at("notes") == 3);
+	CHECK(f.call("note.copy", {{"copies", {{{"part", f.part}, {"notes", ids}}}}}).at("notes") == 3);
 	CHECK(f.controllers().empty());
 	const Json pasted = f.call(
 		"controller.paste", {{"part", f.part}, {"lane", {{"type", "controller"}, {"number", 1}}}, {"origin", true}});
@@ -740,7 +743,7 @@ TEST_CASE("controller.paste makes modulation of copied notes", "[unit]")
 	CHECK(f.controllers().empty());
 
 	// At a position, the first note's event lands there; onto another part, at its own position there.
-	f.call("note.copy", {{"part", f.part}, {"notes", {ids[0], ids[1]}}});
+	f.call("note.copy", {{"copies", {{{"part", f.part}, {"notes", {ids[0], ids[1]}}}}}});
 	const uint64_t other = f.call("midiPart.add", {{"track", f.track}, {"position", g_bar}, {"length", g_bar}})
 							   .at("part")
 							   .at("id")
@@ -760,5 +763,104 @@ TEST_CASE("controller.paste makes modulation of copied notes", "[unit]")
 	const Json fromRange =
 		f.call("controller.paste", {{"part", f.part}, {"lane", {{"type", "channelPressure"}}}, {"origin", true}});
 	CHECK(fromRange.at("controllers").size() == 3); // every note of the copied part
-	CHECK_THAT(f.fails("note.copy", {{"part", f.part}, {"notes", {999999}}}), ContainsSubstring("no note"));
+	CHECK_THAT(
+		f.fails("note.copy", {{"copies", {{{"part", f.part}, {"notes", {999999}}}}}}), ContainsSubstring("no note"));
+}
+
+TEST_CASE("cut and copy take the events of several parts in one command, and paste brings them all back", "[unit]")
+{
+	Fixture f;
+	// Two parts on the same track, both from the project start, each with CC 7 events.
+	const uint64_t other = f.call("midiPart.add", {{"track", f.track}, {"position", 0}, {"length", g_bar}})
+							   .at("part")
+							   .at("id")
+							   .get<uint64_t>();
+	const auto eventsOf = [](Fixture& fixture, uint64_t part)
+	{
+		const Json project = fixture.call("project.get");
+		for (const Json& each : project.at("midiParts"))
+			if (each.at("id") == part)
+				return each.at("controllers");
+		return Json::array();
+	};
+	f.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 0}, {"number", 7}, {"value", 0.25}},
+					{{"position", g_quarter}, {"number", 7}, {"value", 0.5}}}}});
+	f.call("controller.add",
+		{{"part", other},
+			{"controllers",
+				{{{"position", 2 * g_quarter}, {"number", 7}, {"value", 0.75}},
+					{{"position", 3 * g_quarter}, {"number", 7}, {"value", 1.0}}}}});
+	Json idsA = Json::array();
+	for (const Json& event : eventsOf(f, f.part))
+		idsA.push_back(event.at("id"));
+	Json idsB = Json::array();
+	for (const Json& event : eventsOf(f, other))
+		idsB.push_back(event.at("id"));
+
+	// One cut of both parts' events: both parts lose them, one undo step, and the clipboard keeps them all.
+	const Json cut = f.call("controller.cut",
+		{{"copies", {{{"part", f.part}, {"controllers", idsA}}, {{"part", other}, {"controllers", idsB}}}}});
+	CHECK(cut.at("removed").size() == 4);
+	CHECK(eventsOf(f, f.part).empty());
+	CHECK(eventsOf(f, other).empty());
+	f.call("history.undo");
+	CHECK(eventsOf(f, f.part).size() == 2);
+	CHECK(eventsOf(f, other).size() == 2);
+	f.call("controller.cut",
+		{{"copies", {{{"part", f.part}, {"controllers", idsA}}, {{"part", other}, {"controllers", idsB}}}}});
+
+	// Paste at Origin into the first part brings back both parts' events, not just the last part's.
+	const Json pasted = f.call(
+		"controller.paste", {{"part", f.part}, {"lane", {{"type", "controller"}, {"number", 7}}}, {"origin", true}});
+	REQUIRE(pasted.at("controllers").size() == 4);
+	std::vector<int64_t> positions;
+	for (const Json& event : pasted.at("controllers"))
+		positions.push_back(event.at("position").get<int64_t>());
+	std::sort(positions.begin(), positions.end());
+	CHECK(positions == std::vector<int64_t>{0, g_quarter, 2 * g_quarter, 3 * g_quarter});
+	CHECK(eventsOf(f, other).empty()); // they all landed in the paste's part
+}
+
+TEST_CASE("the lane clipboard keeps project positions: paste at origin after the source part moved or went", "[unit]")
+{
+	Fixture f;
+	f.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 0}, {"number", 7}, {"value", 0.25}},
+					{{"position", g_quarter}, {"number", 7}, {"value", 0.5}}}}});
+	std::vector<uint64_t> ids;
+	for (const Json& event : f.controllers())
+		ids.push_back(event.at("id").get<uint64_t>());
+	f.call("controller.copy", {{"copies", {{{"part", f.part}, {"controllers", ids}}}}});
+	// Another part at the project start to paste into, long enough for events copied from a part a bar on.
+	const uint64_t other = f.call("midiPart.add", {{"track", f.track}, {"position", 0}, {"length", 2 * g_bar}})
+							   .at("part")
+							   .at("id")
+							   .get<uint64_t>();
+	const Json lane = {{"type", "controller"}, {"number", 7}};
+
+	// The source part moved a bar on: Paste at Origin still lands the events where they were copied from, not
+	// where the part is now.
+	f.call("event.move", {{"events", {f.part}}, {"ticks", g_bar}});
+	const Json moved = f.call("controller.paste", {{"part", other}, {"lane", lane}, {"origin", true}});
+	REQUIRE(moved.at("controllers").size() == 2);
+	std::vector<int64_t> positions;
+	for (const Json& event : moved.at("controllers"))
+		positions.push_back(event.at("position").get<int64_t>());
+	std::sort(positions.begin(), positions.end());
+	CHECK(positions == std::vector<int64_t>{0, g_quarter});
+	f.call("history.undo"); // the paste
+
+	// The source part removed: the paste still works, into another part, instead of failing on the gone part.
+	// The part is a bar on now, so this copy keeps the events' project positions a bar on.
+	f.call("controller.copy", {{"copies", {{{"part", f.part}, {"controllers", ids}}}}});
+	f.call("event.remove", {{"events", {f.part}}});
+	const Json gone = f.call("controller.paste", {{"part", other}, {"lane", lane}, {"origin", true}});
+	REQUIRE(gone.at("controllers").size() == 2);
+	CHECK(gone.at("controllers").at(0).at("position") == g_bar);
+	CHECK(gone.at("controllers").at(1).at("position") == g_bar + g_quarter);
 }

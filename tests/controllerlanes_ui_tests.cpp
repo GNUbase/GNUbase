@@ -1592,10 +1592,16 @@ TEST_CASE("the lane context menu cuts, copies, pastes and pastes at origin contr
 
 TEST_CASE("the lane context menu pastes copied notes as modulation", "[ui]")
 {
-	// Reference manual p. 1180: copy note events, paste them on a controller lane.
+	// Reference manual p. 1180: copy note events in the note display, paste them on a controller lane.
 	Fixture f;
 	const std::vector<uint64_t> ids = f.add({0, 4, 8});
-	f.app.call("note.copy", {{"part", f.part}, {"notes", ids}});
+	// Copy (Mod+C, a key command of the note display's focus zone) puts the selected notes on the lane clipboard.
+	const auto noteSel = [](uint64_t id) { return ".key-note[note=\"" + std::to_string(id) + "\"]"; };
+	f.click(of(noteSel(ids[0])));
+	f.click(of(noteSel(ids[1])), {"shift"});
+	f.click(of(noteSel(ids[2])), {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("selection").size() == 3; }));
+	f.app.ui().key(f.window, "Mod+C");
 	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 1}}}}});
 	REQUIRE(
 		f.app.waitUntil([&] { return f.elements(".controller-lane-type").at(0).at("text") == "Modulation (CC 1)"; }));
@@ -1629,4 +1635,77 @@ TEST_CASE("the lane context menu pastes copied notes as modulation", "[ui]")
 	std::sort(positions.begin(), positions.end());
 	CHECK(positions == std::vector<int64_t>{0, 4 * g_sixteenth, 8 * g_sixteenth});
 	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(0) + " .controller-step").size() == 3; }));
+}
+
+TEST_CASE("the lane context menu cuts and pastes the events of two parts in one go", "[ui]")
+{
+	// Reference manual p. 1160: Cut and Copy take the selected events of every part, so a paste brings them all back.
+	Fixture f;
+	const uint64_t other = f.app.call("midiPart.add", {{"track", f.track}, {"position", 0}, {"length", g_bar}})
+							   .at("part")
+							   .at("id")
+							   .get<uint64_t>();
+	f.app.call("editor.open", {{"editor", "window"}, {"parts", Json::array({f.part, other})}});
+	f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 0}, {"number", 7}, {"value", 0.25}},
+					{{"position", g_quarter}, {"number", 7}, {"value", 0.5}}}}});
+	f.app.call("controller.add",
+		{{"part", other},
+			{"controllers",
+				{{{"position", 2 * g_quarter}, {"number", 7}, {"value", 0.75}},
+					{{"position", 3 * g_quarter}, {"number", 7}, {"value", 1.0}}}}});
+	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 7}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(0) + " .controller-step").size() == 4; }));
+	const auto allControllers = [&]
+	{
+		const Json project = f.app.call("project.get");
+		Json all = Json::array();
+		for (const Json& part : project.at("midiParts"))
+			for (const Json& event : part.at("controllers"))
+				all.push_back(event);
+		return all;
+	};
+
+	const auto rightClickBelow = [&](size_t lane)
+	{
+		const Json header = f.elements(".controller-lane-header").at(lane).at("box");
+		const Json button = f.elements(".controller-lane-type").at(lane).at("box");
+		const int x = header.at("x").get<int>() + (header.at("width").get<int>() / 2);
+		const int below = button.at("y").get<int>() + button.at("height").get<int>();
+		const int bottom = header.at("y").get<int>() + header.at("height").get<int>();
+		f.app.ui().click(
+			f.window, {"", 0, ui::Point{x, below + ((bottom - below) / 2)}}, ui::MouseButton::Right, 1, {});
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto contextItem = [&](const char* action)
+	{
+		const std::string item = std::string("#controller-lane-context-menu menuitem[lane-action=") + action + "]";
+		REQUIRE(f.app.waitUntil([&] { return f.visible(item); }));
+		return of(item);
+	};
+
+	// Select all the lane's events, of both parts, and cut them from the context menu: both parts lose them, one
+	// undo step.
+	f.choose(".controller-lane-type[lane-menu=\"0\"]", "#controller-lane-menu menuitem[lane-action=selectAll]");
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("controllerSelection").size() == 4; }));
+	const size_t cutting = f.steps();
+	rightClickBelow(0);
+	f.click(contextItem("cut"));
+	REQUIRE(f.app.waitUntil([&] { return allControllers().empty(); }));
+	f.expectStep(cutting, "Cut");
+
+	// Paste at Origin brings back all four events, both parts', not just the last part's.
+	rightClickBelow(0);
+	f.click(contextItem("pasteAtOrigin"));
+	REQUIRE(f.app.waitUntil([&] { return allControllers().size() == 4; }));
+	std::vector<int64_t> positions;
+	for (const Json& event : allControllers())
+	{
+		CHECK(event.at("number") == 7);
+		positions.push_back(event.at("position").get<int64_t>());
+	}
+	std::sort(positions.begin(), positions.end());
+	CHECK(positions == std::vector<int64_t>{0, g_quarter, 2 * g_quarter, 3 * g_quarter});
 }
