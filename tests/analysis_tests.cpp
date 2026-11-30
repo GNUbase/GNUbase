@@ -2,6 +2,7 @@
 // Audio analysis (#28): levels, loudness and spectra of generated reference signals, and the commands that measure,
 // compare and record the captured output.
 #include "engine/analysis/analysis.h"
+#include "engine/analysis/statistics.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/engine.h"
 #include "mcp/server.h"
@@ -15,6 +16,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <initializer_list>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -191,6 +194,50 @@ TEST_CASE("the spectrum summary finds the strongest frequencies and the level of
 
 	// At a lower sample rate there are only the bands below the Nyquist frequency.
 	CHECK(analysis::spectrum(sine(440.0, -6.0, 1.0, 8000.0), 8000.0, 5).bands.size() == 8);
+}
+
+TEST_CASE("the pitch estimator finds the strongest fundamental of polyphonic audio", "[unit]")
+{
+	// The estimate of samples at 48 kHz, fed in blocks as files are read.
+	const auto estimate = [](const std::vector<float>& samples)
+	{
+		analysis::PitchEstimator estimator(48000.0);
+		for (size_t frame = 0; frame < samples.size(); frame += 1000)
+			estimator.feed(samples.data() + frame, std::min<size_t>(1000, samples.size() - frame));
+		return estimator.finish();
+	};
+	// A mix of partials (frequency, amplitude) for a number of seconds.
+	const auto mix = [](std::initializer_list<std::pair<double, double>> partials, double seconds)
+	{
+		std::vector<float> samples(static_cast<size_t>(std::lround(seconds * 48000.0)));
+		for (size_t i = 0; i < samples.size(); ++i)
+		{
+			const double t = static_cast<double>(i) / 48000.0;
+			double value = 0.0;
+			for (const auto& [frequency, amplitude] : partials)
+				value += amplitude * std::sin(2.0 * g_pi * frequency * t);
+			samples[i] = static_cast<float>(value);
+		}
+		return samples;
+	};
+
+	// A chord whose root is clearly the loudest: C4 with a quieter E4 and G4 gives C4.
+	const std::optional<double> chord = estimate(mix({{261.6256, 0.5}, {329.6276, 0.2}, {391.9954, 0.15}}, 1.0));
+	REQUIRE(chord.has_value());
+	CHECK_THAT(chord.value_or(0.0), WithinAbs(261.6256, 1.5));
+	const std::optional<double> lowChord = estimate(mix({{130.8128, 0.5}, {164.8138, 0.25}, {196.0, 0.2}}, 1.0));
+	REQUIRE(lowChord.has_value());
+	CHECK_THAT(lowChord.value_or(0.0), WithinAbs(130.8128, 1.0));
+
+	// White noise has no pitch clear enough to estimate.
+	uint32_t noise = 1;
+	std::vector<float> random(static_cast<size_t>(std::lround(0.4 * 48000.0)));
+	for (float& sample : random)
+	{
+		noise = (noise * 1664525U) + 1013904223U;
+		sample = static_cast<float>((static_cast<double>(noise >> 8U) / 16777216.0) - 0.5);
+	}
+	CHECK_FALSE(estimate(random).has_value());
 }
 
 TEST_CASE("audio.analyze measures the captured output", "[integration]")
