@@ -181,8 +181,8 @@ namespace gnubase::ui
 	{
 		std::vector<Rml::Element*> bars;
 		for (const char* part : {".meter-level", ".meter-rms"})
-			if (Rml::Element* found = meter.QuerySelector(part); found != nullptr)
-				bars.push_back(found);
+			bars.push_back(meter.QuerySelector(part));
+		bars.erase(std::remove(bars.begin(), bars.end(), nullptr), bars.end());
 		for (Rml::Element* bar : bars)
 			emptyBar(*bar);
 		meter.SetClass("colored", !handles.empty());
