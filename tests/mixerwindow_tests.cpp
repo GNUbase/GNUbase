@@ -1978,7 +1978,7 @@ TEST_CASE("a channel strip's Freeze Channel button freezes and unfreezes its tra
 	// Reference manual pp. 220, 991-993: Freeze Channel on the strip opens the Freeze Channel Options dialog, and on a
 	// frozen track the Unfreeze Channel Options dialog; the button lights up while the track is frozen.
 	test::UiApp app({1200, 700});
-	app.appUi().showProject();
+	ui::EventDisplay& display = app.appUi().showProject();
 	app.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
 	const Json synthAdded =
 		app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}, {"name", "Synth"}});
@@ -1989,6 +1989,8 @@ TEST_CASE("a channel strip's Freeze Channel button freezes and unfreezes its tra
 		{{"part", part.at("part").at("id")},
 			{"notes", {{{"position", 0}, {"length", 100000}, {"pitch", 60}, {"velocity", 0.8}}}}});
 	const Added keys = addTrack(app, "midi", "Keys");
+	// The track list reads the display's project before it can freeze a track.
+	REQUIRE(app.waitUntil([&] { return display.project().at("tracks").size() == 2; }));
 	const Window window = openMixer(app, 1);
 	REQUIRE(app.waitUntil(
 		[&] { return strips(app, window).size() == 4; }, std::chrono::seconds(30))); // input, synth, keys, output
