@@ -376,7 +376,7 @@
 				{key = "meter.peakHoldTime", label = "Meters' Peak Hold Time", unit = "ms"},
 				{key = "meter.fallback", label = "Meters' Fallback", unit = "dB/s"}}},
 			{id = "metering-appearance", parent = "Metering", name = "Appearance", custom = "meterColors",
-				keys = {"meter.colorHandles", "meter.colorHandleColors"}},
+				keys = {"meter.colorHandles"}},
 			{id = "record", name = "Record", items = {
 				{key = "audio.stopAfterPunchOut", label = "Stop after Automatic Punch Out"}}},
 			{id = "record-audio", parent = "Record", name = "Audio", items = {
@@ -905,8 +905,8 @@
 				table.concat(markers) .. "</div>" ..
 				'<div class="meter-appearance-side">' ..
 				'<div class="section">' .. escape(range.name) .. " scale</div>" ..
-				field("Level", '<input type="text" id="meter-colors-level" value="' ..
-					(selected and levelText(selected.level) or "") ..
+				field("Level", '<input type="text" ' .. attributes("meter-colors-level", "meter.colorHandles") ..
+					' value="' .. (selected and levelText(selected.level) or "") ..
 					'" onchange="Preferences.colorLevel(document, element)"/>', "dB") ..
 				field("Upper Color", '<colorpicker id="meter-colors-upper" value="' ..
 					(selected and selected.upper or defaults[1] or "#3fae4f") ..
@@ -967,13 +967,12 @@
 
 		-- Reads the settings from the engine and fills the pages.
 		function prefs.load(document)
-			prefs.saved, prefs.defaults, prefs.schemas, prefs.preferences = {}, {}, {}, {}
+			prefs.saved, prefs.defaults, prefs.schemas = {}, {}, {}
 			prefs.colors = nil -- Metering - Appearance reads the handles again
 			for _, entry in ipairs(gnubase.settings.list().settings) do
 				prefs.saved[entry.key] = entry.value
 				prefs.defaults[entry.key] = entry.default
 				prefs.schemas[entry.key] = entry.schema
-				prefs.preferences[entry.key] = entry.preference
 			end
 			prefs.toolDefaults = gnubase.ui.toolModifierDefaults().modifiers
 			prefs.themes = gnubase.ui.themes().themes
@@ -1221,6 +1220,9 @@
 					prefs.values[key] = presetValue
 				end
 			end
+			-- Metering - Appearance shows the chosen handles, not the ones it had.
+			prefs.colors = nil
+			prefs.colorSelected = nil
 			for _, page in ipairs(pages) do
 				renderPage(document, page)
 			end
@@ -1258,11 +1260,7 @@
 			for _, page in ipairs(pages) do
 				if not markedOnly or checked(document:GetElementById("save-" .. page.id)) then
 					for _, key in ipairs(keysOf(page)) do
-						-- A preset holds preferences, which preferences.savePreset takes only: a page's
-						-- setting that isn't one, such as the meter color handles, stays out.
-						if prefs.preferences[key] then
-							saved[key] = values[key]
-						end
+						saved[key] = values[key]
 					end
 				end
 			end

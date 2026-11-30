@@ -336,10 +336,16 @@ TEST_CASE("the preferences dialog shows each preference and changes it through t
 		{
 			const std::string selector = "#" + control.at("id").get<std::string>();
 			const std::string key = control.at("attributes").at("setting").get<std::string>();
-			INFO(selector);
-			changed.insert(key);
 			const std::string tag = control.at("tag").get<std::string>();
 			const std::string kind = control.value("attributes", Json::object()).value("type", "");
+			const Json schema = entryOf(before, key).at("schema");
+			const bool number = schema.contains("minimum") && schema.contains("maximum");
+			// A control that is neither a check box, a choice, nor a field of text or numbers can't change its
+			// setting here, such as the meter color handles' level: it stays as it is.
+			if (kind != "checkbox" && tag != "select" && schema.at("type") != "string" && !number)
+				continue;
+			INFO(selector);
+			changed.insert(key);
 			if (kind == "checkbox")
 			{
 				const bool was = checked(app, selector);
@@ -354,15 +360,14 @@ TEST_CASE("the preferences dialog shows each preference and changes it through t
 					choose(app, selector, -1); // it was the last choice
 				CHECK(element(app, selector).at("value") != was);
 			}
-			else if (const Json schema = entryOf(before, key).at("schema"); schema.at("type") == "string")
+			else if (schema.at("type") == "string")
 			{
 				type(app, selector, "Changed <&\">"); // the field's value attribute keeps what RML would read
 			}
 			else
 			{
 				const std::string minimum = schema.at("minimum").dump();
-				const std::string value =
-					control.at("value") == minimum ? schema.at("maximum").dump() : schema.at("minimum").dump();
+				const std::string value = control.at("value") == minimum ? schema.at("maximum").dump() : minimum;
 				type(app, selector, value);
 			}
 		}
@@ -810,19 +815,26 @@ TEST_CASE("Metering - Appearance edits each scale's meter color handles, which t
 	CHECK(saved.at("digital3").at(0).at("lower") == "#e0a020");
 	CHECK(saved.at("digital3").at(0).at("upper") == "#206040");
 
-	// A preset holds the preferences, not the handles, which aren't one: preferences.savePreset takes preferences.
+	// The handles' only place is this page, so they are a preference: a preset saved from every page keeps them.
 	type(app, "#preferences-preset-name", "Meter");
 	click(app, "#preferences-save-preset");
 	const Json presets = app.call("settings.get", Json{{"key", "preferences.presets"}}).at("value");
 	REQUIRE(presets.contains("Meter"));
 	CHECK(presets.at("Meter").contains("ui.removeTracksWarning")); // every page
-	CHECK(!presets.at("Meter").contains("meter.colorHandles"));
+	REQUIRE(presets.at("Meter").contains("meter.colorHandles"));
+	CHECK(presets.at("Meter").at("meter.colorHandles").at("digital3").at(0).at("level") == 3.0);
 
 	// Removing all of a scale's handles takes it back to the theme.
 	click(app, "#meter-colors-meter .meter-handle:not(.off)");
 	click(app, "#meter-colors-remove");
 	click(app, "#preferences-apply");
 	REQUIRE(app.waitUntil([&handles] { return handles() == Json::object(); }));
+	// Choosing the preset puts its handles into the dialog, and the page shows them again: Apply stores them.
+	choose(app, "#preferences-preset", -1); // No Preset, since Save left the list on Meter
+	choose(app, "#preferences-preset", 1);  // Meter, after No Preset
+	REQUIRE(app.waitUntil([&markers] { return markers().size() == 1; }));
+	click(app, "#preferences-apply");
+	REQUIRE(app.waitUntil([&handles] { return handles().contains("digital3"); }));
 	// OK keeps the other scales' handles as they are, and the dialog closes.
 	click(app, "#preferences-ok");
 	CHECK(closed(app));

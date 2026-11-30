@@ -1769,6 +1769,19 @@ TEST_CASE("the meter color handles are user settings, a set per scale", "[unit]"
 	run(client, "settings.set", {{"key", "meter.colorHandles"}, {"value", {{"din", din}}}});
 	CHECK(handles() == Json({{"din", din}}));
 
+	// The handles' only place is their page in the preferences dialog, so the setting is a preference, and a preset
+	// keeps it. The default colors are no preference: nothing in the dialog edits them.
+	const auto preference = [&client](const std::string& key)
+	{
+		const Json listed = run(client, "settings.list");
+		for (const Json& entry : listed.at("settings"))
+			if (entry.at("key") == key)
+				return entry.at("preference").get<bool>();
+		return false;
+	};
+	CHECK(preference("meter.colorHandles"));
+	CHECK(!preference("meter.colorHandleColors"));
+
 	// Another engine on the same settings folder, as another GNUbase process, has them too.
 	Engine otherEngine(gnubase::audio::makeBackends(), dir.path());
 	Client other(otherEngine);

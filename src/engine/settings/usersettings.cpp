@@ -710,7 +710,7 @@ namespace gnubase::engine::settings
 					"blending between neighboring handles and stepping at its level where a handle's colors differ; a "
 					"scale without handles, and every scale until the user edits one, draws the theme's meter fill. "
 					"The channel meters draw the +3 dB digital scale's (digital3).",
-					colorHandlesSchema(), Json::object()},
+					colorHandlesSchema(), Json::object(), true},
 				{"meter.fallback",
 					"Meters' Fallback (reference manual p. 1614): how fast the channel meters' and the master meter's "
 					"bars fall after a "
