@@ -49,8 +49,9 @@ Close Lower Zone, gives the focus to the main zone, so that its keys no longer a
 
 A panel (`ui::Panel`) has an id, a title, the docking window and the zone it docks in, and a function that fills the
 element it shows in, wherever that is; what the function returns lives as long as the panel shows there. `add`
-registers panels; the project window has the Inspector ([inspector.md](inspector.md)) and Visibility on the left,
-Editor and Mixer in the lower zone, and Media and Meter on the right (pp. 75–98), the others empty until their tickets
+registers panels; the project window has the Inspector ([inspector.md](inspector.md)), Visibility and the Editor
+inspector of the lower zone editor ([midi-editors.md](midi-editors.md)) on the left, Editor and Mixer in the lower zone,
+and Media and Meter on the right (pp. 75–98), the others empty until their tickets
 fill them (the Meter panel is the meter display, [metering.md](metering.md); the Editor panel is the lower zone
 editor's, [midi-editors.md](midi-editors.md), the Visibility panel has the track visibility and the lower zone editor's,
 [track-visibility.md](track-visibility.md)), the Pool in the lower zone

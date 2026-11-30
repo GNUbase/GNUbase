@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/meterpanel.h"
 
+#include "ui/metercolors.h"
+
 #include "engine/analysis/analysis.h"
 #include "ui/widgetutils.h"
 
@@ -163,12 +165,14 @@ namespace gnubase::ui
 		std::string scales()
 		{
 			std::string rml;
-			for (const auto& [value, label] :
-				{std::pair{"digital", "Digital"}, std::pair{"din", "DIN"}, std::pair{"ebu", "EBU"},
-					std::pair{"british", "British"}, std::pair{"nordic", "Nordic"}, std::pair{"k20", "K-20"},
-					std::pair{"k14", "K-14"}, std::pair{"k12", "K-12"}, std::pair{"digital3", "+3 dB Digital"},
-					std::pair{"digital6", "+6 dB Digital"}, std::pair{"digital12", "+12 dB Digital"}})
-				rml += std::string(R"(<option value=")") + value + R"(">)" + label + "</option>";
+			for (const auto& [value, label] : meterScaleNames())
+			{
+				rml += R"(<option value=")";
+				rml += value;
+				rml += R"(">)";
+				rml += label;
+				rml += "</option>";
+			}
 			return rml;
 		}
 
@@ -233,6 +237,15 @@ namespace gnubase::ui
 	{
 		const std::optional<double> db = engine::analysis::decibels(level);
 		return db ? widgets::format(static_cast<float>(*db), 1) : g_silence;
+	}
+
+	const std::vector<std::pair<std::string, std::string>>& meterScaleNames()
+	{
+		static const std::vector<std::pair<std::string, std::string>> names = {{"digital", "Digital"}, {"din", "DIN"},
+			{"ebu", "EBU"}, {"british", "British"}, {"nordic", "Nordic"}, {"k20", "K-20"}, {"k14", "K-14"},
+			{"k12", "K-12"}, {"digital3", "+3 dB Digital"}, {"digital6", "+6 dB Digital"},
+			{"digital12", "+12 dB Digital"}};
+		return names;
 	}
 
 	MeterScale meterScale(const std::string& name, float alignment)
@@ -322,7 +335,8 @@ namespace gnubase::ui
 					showSetting(key, value);
 			});
 		std::vector<std::string> keys(g_settings.begin(), g_settings.end());
-		keys.insert(keys.end(), {"meter.scale", "meter.alignmentLevel", "meter.fallback", "meter.presets"});
+		keys.insert(keys.end(),
+			{"meter.colorHandles", "meter.scale", "meter.alignmentLevel", "meter.fallback", "meter.presets"});
 		for (const auto& threshold : g_thresholds)
 			for (const char* part : {"Reference", "Tolerance"})
 				keys.push_back(std::string("meter.") + threshold.first + part);
@@ -353,14 +367,16 @@ namespace gnubase::ui
 			m_scale = value.get<std::string>();
 		else if (key == "meter.alignmentLevel")
 			m_alignment = value.get<float>();
+		else if (key == "meter.colorHandles")
+			m_handles = value;
 		else if (key == "meter.loudnessUnit")
 			m_lu = value == "lu";
 		else if (key == "meter.loudnessScale")
 			m_wide = value == "ebu18";
 		if (key == "meter.presets")
 			showPresets(value);
-		if (key == "meter.scale" || key == "meter.alignmentLevel" || key == "meter.loudnessUnit" ||
-			key == "meter.loudnessScale")
+		if (key == "meter.scale" || key == "meter.alignmentLevel" || key == "meter.colorHandles" ||
+			key == "meter.loudnessUnit" || key == "meter.loudnessScale")
 			showScales();
 		Rml::Element* control = m_root ? m_root->QuerySelector("[setting=\"" + key + "\"]") : nullptr;
 		if (control == nullptr)
@@ -410,10 +426,16 @@ namespace gnubase::ui
 		m_root->QuerySelector(".meter-master .meter-scale")->SetInnerRML(meterScaleMarks(master));
 		Rml::ElementList bars;
 		m_root->QuerySelectorAll(bars, ".meter-master .meter-bars meter");
+		// The scale's color handles (pp. 467-468), and the theme's fill while it has none.
+		const std::string handles = meterHandleText(meterHandles(m_handles, m_scale));
 		for (Rml::Element* bar : bars)
 		{
 			bar->SetAttribute("min", widgets::format(master.min));
 			bar->SetAttribute("max", widgets::format(master.max));
+			if (handles.empty())
+				bar->RemoveAttribute("handles");
+			else if (bar->GetAttribute<Rml::String>("handles", "") != handles)
+				bar->SetAttribute("handles", handles);
 		}
 		Rml::Element* alignment = m_root->QuerySelector("[setting=\"meter.alignmentLevel\"]");
 		if (master.aligned)

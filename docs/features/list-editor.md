@@ -44,7 +44,8 @@ Edits are the existing commands: `note.add`, `note.set`, `note.remove`, `control
                                     textdisplay.list-cell[field=start|
                                     end|length|subtype|value|secondary|channel|attributes] (disabled where the type
                                     has no such value), .list-event-lane with the .list-event (.list-event[color]
-                                    in the event colors' color), .list-value-lane with the .list-value bar
+                                    in the event colors' color), .list-value-lane with the .list-value bar; and
+                                    .tool-rectangle (.shown while it is dragged), the selection rectangle
     .list-row.list-filler           the empty rest of the event display, where drawing can start
 ```
 
@@ -96,10 +97,15 @@ doesn't have (#1580).
   events by as far as the event dragged went, snapped to the quantize grid; with Alt (Opt) held at the press it copies
   them there instead, each with all its values, in one undo step; a drag at a note's end (its last 6 dp) gives the
   selected notes as much more or less length, snapped, but at least a tick. A click without a drag only selects, also on
-  an event or a note's end off the grid. Draw: a click draws an event of the Insert Event Type at the snapped position
-  into the editable part there, the active one first: a note on C3 of the length quantize's length (a drag a multiple of
-  it) with the insert velocity, a controller event 1 (modulation) or poly pressure on C3 at 64, aftertouch at 64, pitch
-  bend in the middle, program 0, an empty SysEx message. Erase: a click deletes the event, also on its row.
+  an event or a note's end off the grid. A drag from off the events draws the selection rectangle (`.tool-rectangle`,
+  `.shown` while it goes on) and selects the events it encloses, those of the editable parts whose rows it spans and
+  whose place in the event display it covers, a note with any part of its bar; Shift held at the press adds them to the
+  selection, Ctrl (Cmd) toggles them within it (p. 1255). A click without a drag in the empty rest of the display
+  deselects, one on a row's empty lane selects its event. Draw: a click draws an event of the Insert Event Type at the
+  snapped position into the editable part there, the active one first: a note on C3 of the length quantize's length (a
+  drag a multiple of it) with the insert velocity, a controller event 1 (modulation) or poly pressure on C3 at 64,
+  aftertouch at 64, pitch bend in the middle, program 0, an empty SysEx message. Erase: a click deletes the event, also
+  on its row.
 - **Delete and Backspace** (pp. 1255, 1258) delete the selected events, those of several parts in one undo step, while
   the list, the event display or the value display has the keyboard focus, as a press there gives it: the list editor
   takes them before the key commands. While a value is typed they edit its text.
@@ -135,7 +141,7 @@ The setup panes of the toolbar and the info line (p. 1575), which only the proje
 editors have so far ([docking.md](docking.md)); the MIDI SysEx Editor dialog (address, ASCII, decimal and binary
 displays, Insert and Delete, importing and exporting .syx files); the project cursor in the event display (p. 1245); the
 Focus menu's user presets and Setup (the transform editor); text, lyrics and SMF events, which the project has no type
-for; muting events and the mute tool (notes have no mute yet); the selection rectangle in the event display; key
+for; muting events and the mute tool (notes have no mute yet); key
 commands other than Delete and Backspace; the ruler, zooming and scrolling the event display; Set up Window Layout, the
 status line, nudging, snap and quantize on the toolbar; and windows of their own for the key and list editors, which
 share the editor window.
@@ -163,6 +169,9 @@ share the editor window.
   while the view of the click before it comes in, and a press whose selection the engine refuses showing the view's
   selection again; a move of two selected events that would take one before its part's start moving nothing, and one
   that moves both; the erase tool erasing in the event display; Focus on Event Channels with a SysEx event selected;
+  the selection rectangle in the event display selecting the events it encloses, a second one replacing the selection,
+  Shift adding to it and Ctrl (Cmd) toggling within it, one released past the window's edge selecting there too, and a
+  click without one deselecting in the empty rest of the display and selecting on a row's empty lane;
   Delete deleting a selected note and controller event in one undo step, and Backspace a SysEx message, but not while a
   value is typed; Alt and a drag copying a selected note and controller event in one undo step; a drag at a note's end
   resizing both selected notes in one undo step; typed values, a value display drag, a move, a copy and Delete keeping
