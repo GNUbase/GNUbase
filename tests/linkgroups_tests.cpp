@@ -653,11 +653,34 @@ TEST_CASE("link groups link the routing, the inserts, the automation read/write 
 	run(client, "plugin.set", {{"slot", eqA}, {"bypass", false}, {"linked", false}});
 	CHECK(slot(eqA).at("bypass") == false);
 	CHECK(slot(eqB).at("bypass") == true);
-	// A plugin's parameter in a slot goes on to the same slot of the others, as the value given.
+	// Only the switch that was given goes on: bypassing A's slot leaves B's slot deactivated, and activating A's
+	// leaves B's bypass alone.
+	run(client, "plugin.set", {{"slot", eqB}, {"active", false}, {"linked", false}});
+	CHECK(slot(eqA).at("active") == true);
+	run(client, "plugin.set", {{"slot", eqA}, {"bypass", true}});
+	CHECK(slot(eqB).at("bypass") == true);
+	CHECK(slot(eqB).at("active") == false);
+	CHECK(slot(eqA).at("active") == true);
+	run(client, "plugin.set", {{"slot", eqA}, {"active", true}});
+	CHECK(slot(eqB).at("active") == true);
+	CHECK(slot(eqB).at("bypass") == true);
+	// A plugin's parameter in a slot goes on to the same slot of the others by as much as it moved, stopping at its
+	// ends (p. 460, without Abs).
 	const Json targetA = {{"type", "plugin"}, {"slot", eqA}, {"parameter", 0}};
 	const Json targetB = {{"type", "plugin"}, {"slot", eqB}, {"parameter", 0}};
+	const auto valueOf = [&client](ObjectId channel, const Json& target)
+	{
+		return run(client, "parameter.get", {{"channel", channel}, {"target", target}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	run(client, "parameter.set", {{"channel", b}, {"target", targetB}, {"value", 0.2}, {"linked", false}});
 	run(client, "parameter.set", {{"channel", a}, {"target", targetA}, {"value", 0.7}});
-	CHECK(run(client, "parameter.get", {{"channel", b}, {"target", targetB}}).at("parameter").at("value") == 0.7);
+	CHECK(valueOf(a, targetA) == 0.7);
+	CHECK(valueOf(b, targetB) == Catch::Approx(0.9)); // 0.2 + (0.7 - 0), not 0.7
+	run(client, "parameter.set", {{"channel", a}, {"target", targetA}, {"value", 24.0}});
+	CHECK(valueOf(b, targetB) == 24.0); // 0.9 + (24 - 0.7), stopped at the parameter's top
 	// A slot with another plugin in it takes the switch, not the parameter.
 	const ObjectId c = add(client, "audio");
 	const ObjectId otherPlugin = insert(c, "builtin:gainPan");
@@ -665,13 +688,9 @@ TEST_CASE("link groups link the routing, the inserts, the automation read/write 
 	run(client, "plugin.set", {{"slot", eqA}, {"active", false}});
 	CHECK(slot(otherPlugin).at("active") == false); // slot 1 of c, whatever plugin is in it
 	const Json otherTarget = {{"type", "plugin"}, {"slot", otherPlugin}, {"parameter", 0}};
-	const double otherBefore = run(client, "parameter.get", {{"channel", c}, {"target", otherTarget}})
-								   .at("parameter")
-								   .at("value")
-								   .get<double>();
+	const double otherBefore = valueOf(c, otherTarget);
 	run(client, "parameter.set", {{"channel", a}, {"target", targetA}, {"value", 0.2}});
-	CHECK(run(client, "parameter.get", {{"channel", c}, {"target", otherTarget}}).at("parameter").at("value") ==
-		otherBefore); // a different plugin's slot keeps its own parameter
+	CHECK(valueOf(c, otherTarget) == otherBefore); // a different plugin's slot keeps its own parameter
 
 	// Automation read/write: a lane's read goes on to the linked channels' lanes for the same target.
 	const auto laneOf = [&client](ObjectId channel)
@@ -789,21 +808,36 @@ TEST_CASE("a link group with a VCA fader links only the sends and the routing (p
 	const ObjectId vca = add(client, "vca");
 	const ObjectId a = add(client, "audio");
 	const ObjectId b = add(client, "audio");
-	const ObjectId group = groupOf(run(client, "linkGroup.add",
-		{{"channels", {a, b}}, {"vca", vca}, {"pan", true}, {"mute", true}, {"record", true}, {"eq", true},
-			{"dynamics", true}, {"inserts", true}, {"automation", true}, {"selection", true}}));
+	const ObjectId c = add(client, "audio");
+	// Giving the group a VCA fader turns the links it had off, except the sends and the routing.
+	const ObjectId group =
+		groupOf(run(client, "linkGroup.add", {{"channels", {a, b}}, {"mute", true}, {"eq", true}, {"pan", true}}));
+	run(client, "linkGroup.set", {{"group", group}, {"vca", vca}});
 	const Json linked = groups(client).at(0);
 	CHECK(linked.at("sends") == true);
 	CHECK(linked.at("routing") == true);
 	for (const char* flag : {"volume", "pan", "mute", "record", "eq", "dynamics", "inserts", "automation", "selection"})
 		CHECK(linked.at(flag) == false);
 
-	// Taking the VCA fader away turns the volume link back on (p. 518); the rest stay off.
+	// While the group has a VCA fader, the other links are refused when given, as the volume is; giving them false
+	// is fine.
+	for (const char* flag : {"volume", "pan", "mute", "record", "eq", "dynamics", "inserts", "automation", "selection"})
+		CHECK_THAT(reject(client, "linkGroup.set", {{"group", group}, {flag, true}}), ContainsSubstring("VCA fader"));
+	run(client, "linkGroup.set", {{"group", group}, {"mute", false}, {"eq", false}});
+	CHECK(groups(client).at(0).at("mute") == false);
+	// The same call that gives the group a VCA fader refuses them too, and the refused add leaves no group.
+	CHECK_THAT(reject(client, "linkGroup.add", {{"channels", {c}}, {"vca", vca}, {"mute", true}}),
+		ContainsSubstring("VCA fader"));
+	CHECK(groups(client).size() == 1);
+
+	// Taking the VCA fader away turns the volume link back on (p. 518); the rest stay off, and can be given again.
 	run(client, "linkGroup.set", {{"group", group}, {"vca", 0}});
 	CHECK(groups(client).at(0).at("volume") == true);
 	CHECK(groups(client).at(0).at("eq") == false);
 	CHECK(groups(client).at(0).at("routing") == true);
 	CHECK(groups(client).at(0).at("sends") == true);
+	run(client, "linkGroup.set", {{"group", group}, {"mute", true}});
+	CHECK(groups(client).at(0).at("mute") == true);
 }
 
 TEST_CASE("link groups and VCA tracks are saved and loaded with the project", "[integration]")
@@ -817,7 +851,7 @@ TEST_CASE("link groups and VCA tracks are saved and loaded with the project", "[
 	const ObjectId b = add(client, "group");
 	const ObjectId c = add(client, "audio");
 	run(client, "channel.set", {{"channel", vca}, {"volume", -4.5}});
-	run(client, "linkGroup.add", {{"channels", {a, b}}, {"vca", vca}, {"name", "Strings"}, {"mute", true}});
+	run(client, "linkGroup.add", {{"channels", {a, b}}, {"vca", vca}, {"name", "Strings"}});
 	// A group without a VCA fader keeps the links it is given, the new ones too.
 	run(client, "linkGroup.add",
 		{{"channels", {c}}, {"name", "Horns"}, {"eq", true}, {"inserts", true}, {"automation", true},

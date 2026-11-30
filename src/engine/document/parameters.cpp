@@ -312,7 +312,7 @@ namespace gnubase::engine
 			if (parameter.target.type == AutomationTargetType::Plugin)
 			{
 				// The inserts link at the slot level (p. 460): the parameter goes on to the same slot of the linked
-				// channels that have the same plugin in it.
+				// channels that have the same plugin in it, by as much as it moved.
 				if (!linked)
 					return;
 				const std::vector<ObjectId>& slots = project.channels.at(channel.id).slots;
@@ -329,7 +329,16 @@ namespace gnubase::engine
 					Slot& otherSlot = project.slots.at(otherChannel.slots[index]);
 					if (otherSlot.plugin != plugin)
 						continue;
-					otherSlot.parameters[parameter.target.parameter] = newValue;
+					// Without Abs, the change goes on by as much as it moved, stopping at the parameter's ends
+					// (p. 460); a stepped parameter goes on as it is now, as the sections' switches do.
+					const processors::ParameterInfo& info = parameter.info;
+					const auto current = otherSlot.parameters.find(parameter.target.parameter);
+					const double old = current != otherSlot.parameters.end() ? current->second : info.defaultValue;
+					const double value =
+						info.stepped ? newValue : std::clamp(old + (newValue - before), info.minimum, info.maximum);
+					if (value == old)
+						continue;
+					otherSlot.parameters[parameter.target.parameter] = value;
 					context.emit("plugin.changed", {{"slot", model.describeSlot(project, otherSlot.id)}});
 				}
 				return;
@@ -577,8 +586,8 @@ namespace gnubase::engine
 				"channels as channel.set passes it on, the fader and the pan by as much as they moved and the "
 				"section's "
 				"parameters likewise (a switch as it is now), unless linked "
-				"is false; a plugin's parameter in one of its slots goes on to the same slot of the others when the "
-				"group links the inserts; all in the same undo step. Returns the parameter.",
+				"is false; a plugin's parameter in one of its slots goes on to the same slot of the others, by as much "
+				"as it moved, when the group links the inserts; all in the same undo step. Returns the parameter.",
 				objectSchema({{"channel", idSchema}, {"target", targetSchema}, {"value", {{"type", "number"}}},
 								 {"text", {{"type", "string"}}}, {"linked", {{"type", "boolean"}}}},
 					{"channel", "target"}),

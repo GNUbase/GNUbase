@@ -30,9 +30,10 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
   sections on by as much as they moved, stopping at the parameters' ends, a switch as it is now (p. 460, without Abs):
   `channel.set`'s `eq`, `strip` and `sends` and `parameter.set`'s section parameters alike
   ([channel-settings.md](channel-settings.md), [parameters.md](parameters.md)); the pre section isn't linked, nor an
-  instrument's or a MIDI effect's. `inserts` passes a slot's settings — `plugin.set`'s bypass and active, and a plugin's
-  parameter through `parameter.set` — on to the same slot of the other channels, whatever plugin is in it; the other
-  slots are unaffected (p. 460). `automation` passes an automation lane's read/write state on to the linked channels'
+  instrument's or a MIDI effect's. `inserts` passes a slot's settings on to the same slot of the other channels,
+  whatever plugin is in it; the other slots are unaffected (p. 460): `plugin.set` passes only the switches the command
+  was given, and a plugin's parameter through `parameter.set` goes on by as much as it moved, stopping at its ends, a
+  stepped parameter as it is now. `automation` passes an automation lane's read/write state on to the linked channels'
   lanes for the same target (`automationLane.set` and `automationLane.add`). `routing` passes the input and output on as
   they are given, to each channel that can take them: a MIDI channel keeps its own when its output must be an
   instrument's, and a routing that would close a loop is left out, as a send to itself is. `selection` is the flag the
@@ -41,8 +42,9 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
   change only the channel, as the mixer's Sus does (p. 460). Exclusive solo leaves the channels the solo went to
   soloed.
 - **VCA faders** (pp. 515–519). A group with a VCA fader doesn't link the volume, and only the `sends` and the `routing`
-  stay on: giving it one turns the other links off (p. 458), taking it away turns `volume` back on (p. 518), and
-  `volume` with a VCA fader is refused. The VCA fader's buttons go on
+  stay on: giving it one turns the other links the group had off and refuses the ones given in the same call, as the
+  volume is (p. 458), taking it away turns `volume` back on (p. 518), and `volume` with a VCA fader is refused. The VCA
+  fader's buttons go on
   to the group's channels, those that have them (a MIDI channel has no listen). Its volume adds to the channels' in
   dB without changing their faders: a channel at -6 dB under a VCA fader at +3 dB plays at -3 dB (p. 515).
   **Nested VCA faders** (p. 518): a VCA fader can be in a group that another one controls, whose volume and buttons
@@ -115,11 +117,13 @@ curve (pp. 516, 519); VCA mute automation.
   doesn't; a channel moving between groups, removing tracks and unlinking; refusals. The group's JSON with the links
   that are on by default (`volume`, `sends`, `routing` and `selection`, p. 458); the routing passing the output on as it
   is given, a MIDI channel keeping its own, `linked` false; the inserts at the slot level: one slot's bypass and active
-  and a plugin parameter going on to the same slot of the others, a different plugin's slot keeping its parameter,
-  other slots unaffected; the automation read/write going on to the linked channels' lanes for the same target; the
+  going on to the same slot of the others, only the switch the command was given, other slots unaffected, and a plugin
+  parameter going on by as much as it moved with its end, a different plugin's slot keeping its parameter; the
+  automation read/write going on to the linked channels' lanes for the same target; the
   equalizer's, the dynamics' and the send levels' changes going on by as much as they moved, stopping at their ends,
   switches as they are now, the pre section not linked; a group with a VCA fader linking only the sends and the
-  routing, and the volume link coming back when it loses the fader. VCA tracks' channels and their
+  routing, refusing the other links given while it has one, and the volume link coming back when it loses the fader. VCA
+  tracks' channels and their
   parameter; a VCA fader turns off the volume link, passes its buttons on through a nested VCA fader in one undo step,
   refuses loops, leaves the group it controlled for another one; removing a VCA track turns the volume link back on;
   groups without channels go, also when a folder's group channel goes or `track.removeEmpty` removes their tracks;

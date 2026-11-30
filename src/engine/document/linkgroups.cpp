@@ -67,7 +67,8 @@ namespace gnubase::engine
 
 		// Changes a group by what the parameters have, takes its channels and its VCA fader from other groups, and
 		// checks the result. A group with a VCA fader only links the sends and the routing (p. 458): giving it one
-		// turns the other links off, taking it away turns the volume link back on.
+		// turns the links the group had off and refuses the others given in the same call; taking it away turns the
+		// volume link back on.
 		void change(Project& project, LinkGroup& group, const Json& parameters, CommandContext& context)
 		{
 			const ObjectId vcaBefore = group.vca;
@@ -101,9 +102,17 @@ namespace gnubase::engine
 			group.routing = parameters.value("routing", group.routing);
 			group.selection = parameters.value("selection", group.selection);
 			if (group.vca != 0)
-				// With a VCA fader, only the sends and the routing are activated (p. 458).
+			{
+				// With a VCA fader, only the sends and the routing are activated (p. 458): the other links are
+				// refused when given, as the volume is below, and assigning one turns the ones the group had off.
+				for (const char* flag :
+					{"pan", "mute", "record", "eq", "dynamics", "inserts", "automation", "selection"})
+					require(!parameters.value(flag, false),
+						std::string("a link group with a VCA fader doesn't link ") + flag +
+							", only the sends and the routing");
 				group.volume = group.pan = group.mute = group.record = group.eq = group.dynamics = group.inserts =
 					group.automation = group.selection = false;
+			}
 			else if (group.vca != vcaBefore)
 				group.volume = true; // taking the VCA fader away turns the volume link back on (p. 518)
 			group.volume = parameters.value("volume", group.volume);
@@ -246,8 +255,9 @@ namespace gnubase::engine
 			"leaves the group it controlled. The VCA fader's volume adds to each channel's, its automation to theirs, "
 			"and its buttons pass on to them; VCA faders can be in groups that other VCA faders control, but never "
 			"control themselves. A group with a VCA fader doesn't link the volume, and only the sends and the routing "
-			"stay on (p. 458): giving it one turns the volume and the other links off, taking it away turns the volume "
-			"back on, unless volume is given.";
+			"stay on (p. 458): giving it one turns the links the group had off and refuses the other links given in "
+			"the "
+			"same call, as the volume is; taking it away turns the volume back on, unless volume is given.";
 
 		const auto schema = [&properties, &idSchema](bool add)
 		{
