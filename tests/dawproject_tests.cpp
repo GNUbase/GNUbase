@@ -109,9 +109,12 @@ namespace
 
 		const ObjectId media = idOf(run(client, "media.add", {{"path", audioFile}}), "media");
 		const ObjectId clip = idOf(run(client, "clip.add", {{"media", media}, {"name", "Take 1"}}), "clip");
-		run(client, "audioEvent.add",
-			{{"track", idOf(vocals, "track")}, {"clip", clip}, {"position", 12345}, {"offset", 777}, {"length", 20001},
-				{"volume", -3.5}, {"mute", true}});
+		const ObjectId take = idOf(run(client, "audioEvent.add",
+									   {{"track", idOf(vocals, "track")}, {"clip", clip}, {"position", 12345},
+										   {"offset", 777}, {"length", 20001}, {"volume", -3.5}, {"mute", true}}),
+			"event");
+		// An inverted phase is GNUbase's own: project.xml has no attribute for it (#2178).
+		run(client, "event.set", {{"events", {take}}, {"invertPhase", true}});
 		const ObjectId part = idOf(run(client, "midiPart.add",
 									   {{"track", idOf(piano, "track")}, {"position", 4 * g_ticksPerQuarter},
 										   {"length", 8 * g_ticksPerQuarter}, {"name", "Chords"}}),

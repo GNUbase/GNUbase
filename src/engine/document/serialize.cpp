@@ -752,12 +752,12 @@ namespace gnubase::engine
 	{
 		Json json = {{"id", event.id}, {"track", event.track}, {"clip", event.clip}, {"position", event.position.value},
 			{"offset", event.offset}, {"length", event.length}, {"volume", event.volume}, {"mute", event.mute},
-			{"lock", event.lock}, {"fadeIn", toJson(event.fadeIn)}, {"fadeOut", toJson(event.fadeOut)},
-			{"crossfade", toJson(event.crossfade)}, {"snapPoint", event.snapPoint ? Json(*event.snapPoint) : Json()},
-			{"color", colorJson(event.color)}, {"part", event.part}, {"lane", event.lane},
-			{"volumeCurve", toJson(event.volumeCurve)}, {"front", event.front}, {"rank", event.rank},
-			{"rootKey", rootKeyName(event.rootKey)}, {"globalTranspose", event.independent ? "independent" : "follow"},
-			{"transpose", event.transpose}};
+			{"lock", event.lock}, {"invertPhase", event.invertPhase}, {"fadeIn", toJson(event.fadeIn)},
+			{"fadeOut", toJson(event.fadeOut)}, {"crossfade", toJson(event.crossfade)},
+			{"snapPoint", event.snapPoint ? Json(*event.snapPoint) : Json()}, {"color", colorJson(event.color)},
+			{"part", event.part}, {"lane", event.lane}, {"volumeCurve", toJson(event.volumeCurve)},
+			{"front", event.front}, {"rank", event.rank}, {"rootKey", rootKeyName(event.rootKey)},
+			{"globalTranspose", event.independent ? "independent" : "follow"}, {"transpose", event.transpose}};
 		// Only an origin in the event's time base still counts (#145): one from before the track's time base changed
 		// is gone, as the event isn't where quantizing put it.
 		if (const auto& origin = event.quantizeOrigin; origin &&
@@ -2650,6 +2650,7 @@ namespace gnubase::engine
 			event.volume = item.value("volume", 0.0); // files from before event volume and mute
 			event.mute = item.value("mute", false);
 			event.lock = item.value("lock", false); // files from before #85 have neither lock nor shared copies
+			event.invertPhase = item.value("invertPhase", false); // files from before #2178 aren't inverted
 			event.fadeIn = fadeFromJson(item.value("fadeIn", Json::object()));
 			event.fadeOut = fadeFromJson(item.value("fadeOut", Json::object()));
 			event.crossfade = crossfadeFrom(item.value("crossfade", Json()));

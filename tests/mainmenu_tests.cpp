@@ -1122,6 +1122,50 @@ TEST_CASE("Audio Advanced slice menu entries follow the audio selection and edit
 	}
 }
 
+TEST_CASE("Audio > Invert Phase On/Off toggles the phase of the selected audio events", "[ui]")
+{
+	// Reference manual pp. 276-277 (#2178): one item, which the manual names On/Off.
+	const test::TempDir dir;
+	test::Audio audio;
+	audio.samples.assign(48000, 0.25F);
+	const auto file = dir.path() / "tone.wav";
+	test::writeWav(file, audio);
+	test::UiApp app({1000, 760});
+	auto& display = app.appUi().showProject();
+	const Json track = app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+	const Json media = app.call("media.add", {{"path", file.u8string()}}).at("media").at("id");
+	const Json clip = app.call("clip.add", {{"media", media}}).at("clip").at("id");
+	const auto event =
+		app.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"length", 12000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	REQUIRE(app.waitUntil([&] { return display.project().at("audioEvents").size() == 1; }));
+
+	// The item is in the Audio menu under the manual's name, and one click inverts the selected audio events, in one
+	// undo step.
+	const std::string item = "menuitem[command=\"audio.invertPhase\"]";
+	display.select({event});
+	click(app, "#menu-bar button[menu=audio-menu]");
+	REQUIRE(app.waitUntil([&] { return shown(app, item); }));
+	CHECK(element(app, item).value("text", std::string()) == "Invert Phase On/Off");
+	const Json before = app.call("project.get");
+	const size_t steps = app.call("history.get").at("steps").size();
+	click(app, item);
+	REQUIRE(app.waitUntil([&] { return display.project().at("audioEvents")[0].at("invertPhase") == true; }));
+	CHECK(app.call("history.get").at("steps").size() == steps + 1);
+
+	// The same item takes the phase back, since its value comes from the first selected audio event.
+	click(app, "#menu-bar button[menu=audio-menu]");
+	click(app, item);
+	REQUIRE(app.waitUntil([&] { return display.project().at("audioEvents")[0].at("invertPhase") == false; }));
+	CHECK(app.call("project.get") == before);
+	app.call("history.undo");
+	CHECK(app.call("project.get").at("audioEvents")[0].at("invertPhase") == true);
+	app.call("history.undo");
+	CHECK(app.call("project.get") == before);
+}
+
 TEST_CASE("Audio Advanced edits hitpoint slices in the selected audio part", "[ui]")
 {
 	struct Case
