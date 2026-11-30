@@ -146,10 +146,11 @@ namespace gnubase::app
 			const char* zone;
 		};
 
-		constexpr std::array<ProjectPanel, 6> g_projectPanels{{
+		constexpr std::array<ProjectPanel, 7> g_projectPanels{{
 			{"channel", "Channel", "channel"},
 			{"inspector", "Inspector", "left"},
 			{"visibility", "Visibility", "left"},
+			{"lowerEditorInspector", "Editor", "left"},
 			{"editor", "Editor", "lower"},
 			{"media", "Media", "right"},
 			{"meter", "Meter", "right"},
@@ -756,6 +757,14 @@ namespace gnubase::app
 					if (editor)
 						m_lowerEditor = shown;
 					return std::shared_ptr<void>(shown);
+				};
+			// The left zone's Editor tab: the lower zone editor's inspector sections, the key editor's Chord
+			// Editing for now (reference manual pp. 77, 1200); Global Tracks isn't among them (p. 1144).
+			else if (added.id == "lowerEditorInspector")
+				added.create = [this](Rml::Element& element)
+				{
+					return std::make_shared<ui::MidiEditor>(
+						m_binding, m_editorReads, element, "lower", ui::EditorPart::EditorInspector);
 				};
 			// The meter display (reference manual pp. 533-538, docs/features/metering.md).
 			else if (added.id == "meter")

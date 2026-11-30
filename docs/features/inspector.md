@@ -111,7 +111,9 @@ Layout and Mod+I show and hide ([docking.md](docking.md)). It follows the event 
 
 `ui::Inspector` (`src/ui/inspector.h`) fills the Inspector panel of the left zone (`AppUi`, the panel `inspector`,
 Show/Hide Left Zone or Mod+Alt+L, Alt+I). It shows the first selected track of the track list (pp. 76–77); without
-one it has the class `empty` and says "No Track Selected".
+one it has the class `empty` and says "No Track Selected". The left zone's Editor tab (the panel `lowerEditorInspector`,
+p. 77) is the lower zone editor's inspector instead, which [midi-editors.md](midi-editors.md) describes: empty while
+no editor is displayed in the lower zone.
 
 ```
 .inspector                         contextmenu #inspector-setup
