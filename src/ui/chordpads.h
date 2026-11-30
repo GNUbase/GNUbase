@@ -92,6 +92,7 @@ namespace gnubase::ui
 		void showRecent();
 		void showKeys();
 		void showDropTarget();
+		void showDragPointer(bool alt);
 		void dragKeyboard(const Rml::Event& event);
 		void pressEditor(const Rml::Element& button);
 		void modifyPressed(const std::string& name);

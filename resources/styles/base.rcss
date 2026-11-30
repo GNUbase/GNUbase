@@ -1238,6 +1238,18 @@ meter .meter-peak
 	height: 100%;
 }
 
+/* While a pad is dragged over another one (docs/features/pointers.md): with Alt it copies its chord there, a locked
+   pad takes it not at all, and a locked pad dragged without Alt can't be swapped away. */
+.chord-pads[pointer=copy]
+{
+	cursor: copy;
+}
+
+.chord-pads[pointer=no-drop]
+{
+	cursor: not-allowed;
+}
+
 .chord-pads-toolbar
 {
 	display: flex;
@@ -2488,6 +2500,12 @@ splitter.column .splitter-grip-horizontal
 	drag: drag-drop;
 }
 
+/* A dragged tab or setup section button where its drop does nothing (docs/features/pointers.md). */
+.docking [zone] tabset tab[pointer=no-drop], .setup-pane [setup-section][pointer=no-drop]
+{
+	cursor: not-allowed;
+}
+
 .docking [zone] tabset panels, .docking [zone] tabset panel
 {
 	display: flex;
@@ -2543,6 +2561,12 @@ splitter.column .splitter-grip-horizontal
 	align-items: center;
 	white-space: nowrap;
 	overflow: hidden;
+}
+
+/* A status line field that a click opens a dialog from, as a link does: Record Format opens Project Setup. */
+.status-line .status-field[onclick]
+{
+	cursor: pointer;
 }
 
 .docking .strip.info-line

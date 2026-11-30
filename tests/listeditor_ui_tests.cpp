@@ -88,7 +88,9 @@ namespace
 			app.keys().run("editor.openList", Json::object(), app.main(), nullptr);
 			REQUIRE(app.waitUntil([&] { return app.appUi().editorWindow() != nullptr; }));
 			window = app.appUi().editorWindowId();
-			REQUIRE(app.waitUntil([&] { return types().size() == 8; }));
+			// The rows can show before the editor has the answers to all it asked for while opening, e.g. its view
+			// again, which shows the rows once more: until then a test's count of what the editor does isn't its own.
+			REQUIRE(app.waitUntil([&] { return types().size() == 8 && app.appUi().binding().waiting() == 0; }));
 		}
 
 		Json elements(const std::string& selector) { return app.ui().dom(window, selector, 0).at("elements"); }
@@ -366,6 +368,11 @@ TEST_CASE("the draw tool shows the pencil over the event display and the erase t
 	CHECK(pointer(f.at(".list-filler .list-event-lane", 0.5)).empty());
 	f.tool("objectSelection");
 	CHECK(pointer(of(note + " .list-type")).empty());
+	// A note's Attributes cell, which a click opens the articulations' menu from (p. 1291), shows the pointing hand,
+	// a controller's, which a click doesn't open, the arrow (#1857).
+	CHECK(pointer(of(note + " textdisplay[field=attributes]")) == "pointer");
+	CHECK(pointer(of(row("controller", f.events.at(0)) + " textdisplay[field=attributes]")).empty());
+	CHECK(pointer(of(note + " textdisplay[field=start]")).empty());
 
 	// The rows of a part that isn't editable keep the arrow under the erase tool, as a press there deletes nothing.
 	const auto second = f.app.call("midiPart.add", {{"track", f.track}, {"position", g_bar}, {"length", g_bar}})
@@ -447,7 +454,8 @@ TEST_CASE("the filters bar hides event types and the Focus menu shows the select
 	REQUIRE(f.app.waitUntil([&] { return f.types().size() == 6; }));
 	CHECK(f.has(".list-filter[event-type=note]", "checked"));
 	f.click(of(".list-filter[event-type=note]"));
-	REQUIRE(f.app.waitUntil([&] { return f.types().size() == 8; }));
+	// Also once what the clicks asked the engine for is answered, if anything, so that a show it brings counts.
+	REQUIRE(f.app.waitUntil([&] { return f.types().size() == 8 && f.app.appUi().binding().waiting() == 0; }));
 	CHECK(ui::projectTimeBuilds() == builds);
 	f.click(of(".list-filter[event-type=sysEx]"), 1, {"ctrl"});
 	REQUIRE(f.app.waitUntil([&] { return f.types() == std::vector<std::string>{"sysEx"}; }));

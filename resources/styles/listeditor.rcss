@@ -60,6 +60,13 @@
 	cursor: tool-erase;
 }
 
+/* A cell that a click opens a menu from, a note's or an articulation's Attributes (p. 1291), shows the pointing hand
+   with the object selection tool. */
+.list-editor[tool=objectSelection] .list-cell[menu]
+{
+	cursor: pointer;
+}
+
 .list-editor-rows
 {
 	flex-shrink: 0;
