@@ -4288,6 +4288,38 @@ TEST_CASE("a draw tool drag off the curve points selects those in its rectangle,
 	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("volumeCurve").size() == 2; }));
 }
 
+// Reference manual pp. 258, 400 (#2206): the Nudge buttons move curve points by the nudge grid's step, here 10 ms,
+// while the snap grid's is 100 ms.
+TEST_CASE("Nudge Left and Right move the selected curve points by the nudge grid's step", "[unit]")
+{
+	Fixture f;
+	f.call("snap.set", {{"grid", "100ms"}});
+	f.call("nudge.set", {{"linkToGrid", false}, {"format", "seconds"}, {"grid", "10ms"}});
+	f.call("audioEvent.setVolumeCurve",
+		{{"event", f.event},
+			{"points",
+				{{{"position", 4800}, {"volume", -6.0}, {"curve", 0.0}},
+					{{"position", 14400}, {"volume", -6.0}, {"curve", 0.0}}}}});
+	f.display.setTool(ui::Tool::Draw);
+	f.display.select({f.event});
+	REQUIRE(f.waitUntil(
+		[&f]
+		{
+			return f.display.snap().grid() == engine::GridType::Ms100 &&
+				f.display.nudge().grids.at(static_cast<size_t>(engine::GridFormat::Seconds)) ==
+				engine::GridType::Ms10 &&
+				!fadeLines(f).lanes().empty() && fadeLines(f).lanes()[0].volumes.size() == 1 &&
+				fadeLines(f).lanes()[0].volumes[0].points.size() == 2;
+		}));
+	const auto first = [&f] { return f.audioEvents()[0].at("volumeCurve")[0].at("position").get<int64_t>(); };
+	f.click(210, 30); // selects the first point
+	f.run("edit.nudgeRight");
+	REQUIRE(f.waitUntil([&first] { return first() == 5280; })); // 4800 and 10 ms, not the snap grid's 100 ms
+	f.run("edit.nudgeLeft");
+	REQUIRE(f.waitUntil([&first] { return first() == 4800; }));
+	CHECK(f.audioEvents()[0].at("position") == 96000);
+}
+
 TEST_CASE("Nudge Left and Right move the selected curve points by a grid step instead of the event", "[unit]")
 {
 	// Reference manual p. 400: select curve points and use the Nudge buttons.

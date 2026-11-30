@@ -12,8 +12,9 @@
 // The nudge grid (#2206, reference manual pp. 62, 258, 267): the snap grid that the nudge commands use, which the
 // project keeps beside its snap settings. Link to Grid, the default, takes the snap grid's step; Link to Primary Time
 // Format follows the primary time format with a step width of its own; with both off, the nudge grid has a time format
-// and a value of its own. The nudge buttons, the nudge key commands and the mouse moving and resizing events alike
-// use it, while the other mouse edits keep the snap grid. docs/features/snap.md describes it.
+// and a value of its own. The nudge buttons and the nudge key commands use it, while the mouse keeps the snap grid, so
+// a project can snap to bars with the mouse while the nudges move to a time position (p. 258). docs/features/snap.md
+// describes it.
 namespace gnubase::engine
 {
 	class Engine;

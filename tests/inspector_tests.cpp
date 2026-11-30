@@ -1444,7 +1444,16 @@ TEST_CASE("the toolbar's Nudge section nudges, and with Mod Move Left and Move R
 	REQUIRE(window.app.waitUntil([&] { return window.part(part).at("position") == 4 * g_quarter; }));
 
 	// With a range in the part, from 2.5 to 3 seconds, and Range Tool Splits Partly Selected Events, Mod and Move
-	// Right move what lies in it, cut out of the part, and the range with it; Move Left moves the range alone.
+	// Right move what lies in it, cut out of the part, and the range with it; Move Left moves the range alone. Both
+	// take the nudge grid's step, a beat, while the snap grid's is a bar (p. 257).
+	window.call("nudge.set", {{"linkToGrid", false}, {"format", "barsBeats"}, {"grid", "beat"}});
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return window.display.nudge().source == engine::NudgeGridSource::Own &&
+				window.display.nudge().grids.at(static_cast<size_t>(engine::GridFormat::BarsBeats)) ==
+				engine::GridType::Beat;
+		}));
 	window.call("settings.set", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}, {"value", true}});
 	window.display.setTool(ui::Tool::RangeSelection);
 	window.display.setRange(ui::RangeSelection{120000, 144000, {track}});
@@ -1452,9 +1461,10 @@ TEST_CASE("the toolbar's Nudge section nudges, and with Mod Move Left and Move R
 	click("edit.nudgeRight", {"ctrl"});
 	REQUIRE(window.app.waitUntil([&] { return window.call("project.get").at("midiParts").size() == 3; }));
 	const int64_t moved = window.display.range().value_or(ui::RangeSelection{}).start;
-	CHECK(moved > 120000);
+	CHECK(moved == 144000); // a beat, 24000 samples at 120 BPM, not the snap grid's bar
 	click("edit.nudgeLeft");
-	REQUIRE(window.app.waitUntil([&] { return window.display.range().value_or(ui::RangeSelection{}).start < moved; }));
+	REQUIRE(
+		window.app.waitUntil([&] { return window.display.range().value_or(ui::RangeSelection{}).start == 120000; }));
 	CHECK(window.call("project.get").at("midiParts").size() == 3);
 }
 
@@ -1560,6 +1570,32 @@ TEST_CASE(
 	window.click("#nudge-settings-menu > menuitem[nudge-link=primaryTimeFormat]");
 	REQUIRE(window.app.waitUntil([&] { return nudge().at("linkToPrimaryTimeFormat") == false; }));
 	REQUIRE(window.app.waitUntil([&] { return nudge().at("linkToGrid") == false; }));
+
+	// Under a link, a step belongs to the format the nudge grid follows and leaves the own format as it is: linked to
+	// the primary time format, bars and beats, a bar keeps seconds as the own format.
+	window.click("#toolbar #nudge-settings");
+	REQUIRE(window.app.waitUntil([&] { return visible("#nudge-settings-menu"); }));
+	window.click("#nudge-settings-menu > menuitem[nudge-link=primaryTimeFormat]");
+	REQUIRE(window.app.waitUntil([&] { return nudge().at("linkToPrimaryTimeFormat") == true; }));
+	window.click("#toolbar #nudge-settings");
+	REQUIRE(window.app.waitUntil([&] { return visible("#nudge-settings-menu"); }));
+	window.click("#nudge-settings-menu > menuitem[nudge-grid=bar]");
+	REQUIRE(window.app.waitUntil([&] { return nudge().at("grids").at("barsBeats") == "bar"; }));
+	CHECK(nudge().at("format") == "seconds");
+	CHECK(nudge().at("linkToPrimaryTimeFormat") == true);
+
+	// Under Link to Grid the nudges take the snap grid's step (p. 62), so the menu changes the snap grid, as the grid
+	// type menu does, and the nudge grid stays linked to it.
+	window.click("#toolbar #nudge-settings");
+	REQUIRE(window.app.waitUntil([&] { return visible("#nudge-settings-menu"); }));
+	window.click("#nudge-settings-menu > menuitem[nudge-link=grid]");
+	REQUIRE(window.app.waitUntil([&] { return nudge().at("linkToGrid") == true; }));
+	window.click("#toolbar #nudge-settings");
+	REQUIRE(window.app.waitUntil([&] { return visible("#nudge-settings-menu"); }));
+	window.click("#nudge-settings-menu > menuitem[nudge-grid=beat]");
+	REQUIRE(window.app.waitUntil([&] { return window.call("snap.get").at("grid") == "beat"; }));
+	CHECK(nudge().at("linkToGrid") == true);
+	CHECK(nudge().at("format") == "seconds");
 }
 
 namespace

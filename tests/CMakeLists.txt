@@ -148,6 +148,7 @@ add_executable(gnubase-tests
 	multicore_tests.cpp
 	noteexpression_tests.cpp
 	noteexpression_ui_tests.cpp
+	nudge_tests.cpp
 	onscreenkeyboard_tests.cpp
 	parameter_tests.cpp
 	patterneditor_ui_tests.cpp
@@ -191,7 +192,6 @@ add_executable(gnubase-tests
 	shell_tests.cpp
 	signature_tests.cpp
 	signaturetrack_ui_tests.cpp
-	nudge_tests.cpp
 	snap_tests.cpp
 	statusline_tests.cpp
 	streaming_tests.cpp

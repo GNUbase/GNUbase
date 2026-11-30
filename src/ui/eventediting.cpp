@@ -686,14 +686,14 @@ namespace gnubase::ui
 				moveRangeTo(end ? std::max<int64_t>(0, m_cursorSample - length) : m_cursorSample, m_range->tracks);
 			};
 		};
-		// Mod+clicking the toolbar's Move Left or Move Right (p. 257): what lies in the range moves a grid step, or
-		// without the preference the selected events do.
-		const auto nudgeContents = [this, stepped, nudgeEvents, moveRangeTo](int direction)
+		// Mod+clicking the toolbar's Move Left or Move Right (p. 257): what lies in the range moves a step of the nudge
+		// grid, or without the preference the selected events do.
+		const auto nudgeContents = [this, nudgeStepped, nudgeEvents, moveRangeTo](int direction)
 		{
-			return [this, stepped, nudgeEvents, moveRangeTo, direction]
+			return [this, nudgeStepped, nudgeEvents, moveRangeTo, direction]
 			{
 				if (m_rangeSplits && m_range && m_range->end > m_range->start)
-					moveRangeTo(stepped(m_range->start, direction), m_range->tracks);
+					moveRangeTo(nudgeStepped(m_range->start, direction), m_range->tracks);
 				else
 					nudgeEvents(nullptr, direction);
 			};

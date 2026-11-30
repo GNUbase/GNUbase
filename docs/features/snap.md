@@ -45,12 +45,12 @@ the project start. The sample grids count from the project start, as the samples
 
 ## Nudge grid
 
-The nudge buttons, the nudge key commands and their mouse equivalents move and resize events by a step of the nudge
-grid, which is a snap grid of its own (#2206, reference manual pp. 62, 258, 267); the other mouse edits keep the snap
-grid, so a project can snap to bars with the mouse while the nudges move to a time position (p. 258). The project keeps
-the nudge grid beside its snap settings (`Project::nudge`, `src/engine/document/nudge.h`): like them it isn't an undo
-step, it is saved in the DAWproject extension entry, and `project.get` has it as `nudge`. `nudge.get` reads it,
-`nudge.set` changes what it is given and emits `nudge.changed`. It starts linked to the snap grid.
+The nudge buttons and the nudge key commands move and resize events by a step of the nudge grid, which is a snap grid
+of its own (#2206, reference manual pp. 62, 258, 267); the mouse keeps the snap grid, so a project can snap to bars with
+the mouse while the nudges move to a time position (pp. 258-259). The project keeps the nudge grid beside its snap
+settings (`Project::nudge`, `src/engine/document/nudge.h`): like them it isn't an undo step, it is saved in the
+DAWproject extension entry, and `project.get` has it as `nudge`. `nudge.get` reads it, `nudge.set` changes what it is
+given and emits `nudge.changed`. It starts linked to the snap grid.
 
 `linkToGrid`, on by default, makes the nudge grid the snap grid's: its time format and, with it, its step. With
 `linkToPrimaryTimeFormat`, the nudge grid follows the primary time format, the project setup's (`project.set

@@ -271,8 +271,18 @@ namespace gnubase::ui
 		}
 		if (item->HasAttribute("nudge-grid"))
 		{
-			setNudge({{"grid", item->GetAttribute<Rml::String>("nudge-grid", "")},
-				{"format", engine::gridFormatName(nudgeFormat())}});
+			// The step of the format the nudge grid follows, which leaves the own format as it is. Under Link to Grid,
+			// where that step is the snap grid's, the grid type menu's own step changes instead (p. 62).
+			const auto step = item->GetAttribute<Rml::String>("nudge-grid", "");
+			const std::string format = engine::gridFormatName(nudgeFormat());
+			if (m_nudge.source == engine::NudgeGridSource::SnapGrid)
+			{
+				setSnap({{"grid", step}, {"format", format}});
+				return;
+			}
+			Json grids = Json::object();
+			grids[format] = step;
+			setNudge({{"grids", std::move(grids)}});
 			return;
 		}
 		const Rml::Element* menu = item->GetParentNode();

@@ -482,12 +482,12 @@ namespace gnubase::ui
 			return false;
 		if (!(audio.timeRate > 0.0))
 			return true;
-		// A grid step at the first selected point, as events nudge by one at the selection's start (p. 107), in the
-		// event's clip frames.
-		const engine::SnapGrid grid = snapGrid();
+		// A step of the nudge grid at the first selected point, as events nudge by one at the selection's start
+		// (reference manual pp. 258, 400), in the event's clip frames.
+		const engine::SnapGrid grid = snapGrid(nudgeFormat());
 		const int64_t from = samples(
 			shown->start + (static_cast<double>(curve[points.front()].position - audio.offset) / audio.timeRate));
-		const time::Position step = engine::gridStep(m_snap.grid(), grid, from);
+		const time::Position step = engine::gridStep(nudgeGridType(), grid, from);
 		const int64_t to = step.base == time::TimeBase::Linear
 			? from + (direction * step.value)
 			: grid.tempo.toSamples(
