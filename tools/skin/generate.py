@@ -774,6 +774,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".meter-peak", {"decorator": skin("meter-peak")}),
         # A meter with an RMS level: the peak level dimmed under it
         ("meter[rms] .meter-level", {"opacity": "0.4"}),
+        # The color handles of a scale in Metering - Appearance (#2024): the line of each, and the selected one. The
+        # colors of the bars themselves are the user's, which code sets.
+        (".meter-handle", {"background-color": c["textMuted"]}),
+        (".meter-handle.selected", {"background-color": c["accent"]}),
         (".tree-toggle", {"decorator": skin("dropdown-arrow")}),
         # Widgets whose parts have the skins: the focus ring around them
         ("knob:focus-visible, fader:focus-visible, slider:focus-visible, input.range:focus-visible",

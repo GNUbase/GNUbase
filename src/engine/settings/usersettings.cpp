@@ -38,6 +38,20 @@ namespace gnubase::engine::settings
 			return {{"type", "object"}, {"properties", std::move(properties)}};
 		}
 
+		// meter.colorHandles: each scale's color handles (reference manual pp. 467-468), a level and the colors below
+		// it and above it, "#rrggbb".
+		Json colorHandlesSchema()
+		{
+			const Json color = {{"type", "string"}, {"pattern", "^#[0-9A-Fa-f]{6}$"}, {"maxLength", 7}};
+			const Json handle = {{"type", "object"},
+				{"properties",
+					{{"level", {{"type", "number"}, {"minimum", -120}, {"maximum", 24}}}, {"lower", color},
+						{"upper", color}}},
+				{"required", Json::array({"level", "lower", "upper"})}, {"additionalProperties", false}};
+			return {
+				{"type", "object"}, {"additionalProperties", {{"type", "array"}, {"maxItems", 64}, {"items", handle}}}};
+		}
+
 		// The setting as text for command descriptions: "`ui.scale` (number, 0.5 to 4, default 1.0): The UI scale".
 		std::string summary(const Definition& definition)
 		{
@@ -689,6 +703,20 @@ namespace gnubase::engine::settings
 					"(meter.scale din, ebu, british and nordic) put their alignment level: -9, -12, -14, -15, -18, "
 					"-20 or -22 dBFS.",
 					Json{{"type", "number"}, {"enum", {-9, -12, -14, -15, -18, -20, -22}}}, -18.0},
+				{"meter.colorHandleColors",
+					"The colors a new meter color handle gets (reference manual p. 468), in turn as handles are "
+					"added, each \"#rrggbb\": the colors are the user's, not a theme's.",
+					Json{{"type", "array"}, {"minItems", 1},
+						{"items", Json{{"type", "string"}, {"pattern", "^#[0-9A-Fa-f]{6}$"}, {"maxLength", 7}}}},
+					Json::array({"#3fae4f", "#9fbf2f", "#e0c020", "#e08020", "#d03030"})},
+				{"meter.colorHandles",
+					"The level meters' color handles (reference manual pp. 467-468), by scale (meter.scale's names): "
+					"each a level in dB, where the meter changes its color, with the colors below it (lower) and "
+					"above it (upper), \"#rrggbb\". A meter whose scale has handles draws them as solid slices, "
+					"blending between neighboring handles and stepping at its level where a handle's colors differ; a "
+					"scale without handles, and every scale until the user edits one, draws the theme's meter fill. "
+					"The channel meters draw the +3 dB digital scale's (digital3).",
+					colorHandlesSchema(), Json::object(), true},
 				{"meter.fallback",
 					"Meters' Fallback (reference manual p. 1614): how fast the channel meters' and the master meter's "
 					"bars fall after a "
