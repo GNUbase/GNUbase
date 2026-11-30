@@ -284,7 +284,7 @@ namespace gnubase::ui
 			// The keyboard sits in the track's row of the track list (reference manual p. 1259): give the editor the
 			// row's .track-keyboard, which the list makes while the editor is open, also after it rebuilt its rows.
 			if (m_tracks)
-				if (TrackList* list = m_tracks())
+				if (const TrackList* list = m_tracks())
 					if (Rml::Element* host = list->inPlaceKeyboard(track))
 						editor.keys->setKeysHost(host);
 			place(track, editor);

@@ -80,7 +80,7 @@ namespace
 		std::string editor() const { return ".in-place-editor[track=\"" + std::to_string(track) + "\"]"; }
 
 		// The keyboard in a track's row of the track list, beside its in-place editor (reference manual p. 1259).
-		std::string keysOf(uint64_t of) const
+		static std::string keysOf(uint64_t of)
 		{
 			return ".track-list listitem[value=\"" + std::to_string(of) + "\"] .key-editor-keys";
 		}
