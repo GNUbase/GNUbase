@@ -221,6 +221,49 @@ TEST_CASE("MIDI > Functions edit the selected MIDI parts", "[ui]")
 	CHECK(f.are("pitch", {67, 64, 60}));
 }
 
+TEST_CASE("MIDI > Functions > Strum spreads a chord by the strum settings", "[ui]")
+{
+	Fixture f;
+	CHECK(!f.app.keys().canRun("midi.functionsStrum", f.app.main(), nullptr));
+	// A C major chord of three notes at the part's start.
+	const uint64_t chord = f.addPart(g_bar, {{0, 60}, {0, 64}, {0, 67}});
+	f.display.select({chord});
+	CHECK(f.app.keys().canRun("midi.functionsStrum", f.app.main(), nullptr));
+
+	// The starts of the chord's notes, with their pitches, by position.
+	const auto starts = [&]
+	{
+		std::vector<std::pair<int64_t, int>> found;
+		for (const Json& note : f.notesOf(chord))
+			found.emplace_back(note.at("position").get<int64_t>(), note.at("pitch").get<int>());
+		std::sort(found.begin(), found.end());
+		return found;
+	};
+	const auto startsAre = [&](const std::vector<std::pair<int64_t, int>>& expected)
+	{ return f.app.waitUntil([&] { return starts() == expected; }); };
+
+	// Up by default, with the Strum Spacing setting of 30 ticks of 480 to a quarter: the lowest note stays, each
+	// higher one starts one spacing later, and every note still ends where it did.
+	const int64_t spacing = 30 * (g_quarter / 480);
+	f.menu("midi.functionsStrum", true);
+	CHECK(startsAre({{0, 60}, {spacing, 64}, {2 * spacing, 67}}));
+	CHECK(f.app.waitUntil(
+		[&]
+		{
+			for (const Json& note : f.notesOf(chord))
+				if (note.at("position").get<int64_t>() + note.at("length").get<int64_t>() != g_quarter / 2)
+					return false;
+			return true;
+		}));
+
+	// One undo step restores the chord, and down starts at its highest note.
+	f.app.call("history.undo");
+	CHECK(startsAre({{0, 60}, {0, 64}, {0, 67}}));
+	f.app.call("settings.set", {{"key", "editing.strumDirection"}, {"value", "down"}});
+	f.menu("midi.functionsStrum", true);
+	CHECK(startsAre({{0, 67}, {spacing, 64}, {2 * spacing, 60}}));
+}
+
 TEST_CASE("MIDI > Functions take an editor's selected notes, its length quantize and insert velocity", "[ui]")
 {
 	Fixture f;
@@ -550,6 +593,8 @@ TEST_CASE("Every item of MIDI > Functions runs its engine function with its sett
 		{"midi.functionsExtractAutomation", "midi.extractAutomation", Json::object()},
 		{"midi.functionsReverse", "midi.reverse", Json::object()},
 		{"midi.functionsMirror", "midi.invert", Json::object()},
+		// The menu takes the strum settings' defaults: spacing 30 ticks of 480 to a quarter, up, no random.
+		{"midi.functionsStrum", "midi.strum", {{"spacing", 30 * (g_quarter / 480)}}},
 	};
 
 	// Every item of the submenu is here or opens a dialog that a test of its own runs.

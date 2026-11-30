@@ -5,6 +5,7 @@
 #include "engine/document/serialize.h"
 #include "engine/midi/drummaps.h"
 #include "engine/midi/functions.h"
+#include "engine/midi/quantizesettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -280,6 +281,42 @@ namespace gnubase::engine::midi
 			{ changeVelocities(part, selection, settings); };
 		}
 
+		PartFunction prepareStrum(const Json& parameters)
+		{
+			StrumSettings settings;
+			const Json& spacing = parameters.at("spacing");
+			const char* message =
+				"spacing must be a note value such as 1/16, 1/8T or 1/8., or a positive number of ticks";
+			if (spacing.is_string())
+			{
+				const std::optional<NoteValue> value = noteValueFromString(spacing.get<std::string>());
+				if (!value)
+					throw CommandError(message);
+				settings.spacing = value->ticks();
+			}
+			else
+			{
+				settings.spacing = spacing.get<Ticks>();
+				require(settings.spacing > 0, message);
+			}
+			const std::string direction = parameters.value("direction", std::string("up"));
+			require(direction == "up" || direction == "down" || direction == "alternating",
+				"direction must be up, down or alternating");
+			settings.direction = direction == "down" ? StrumDirection::Down
+				: direction == "alternating"         ? StrumDirection::Alternating
+													 : StrumDirection::Up;
+			const double random = parameters.value("random", 0.0);
+			require(random >= 0.0 && random <= 1.0, "random must be 0 to 1");
+			settings.random = random;
+			if (parameters.contains("minimumLength"))
+				settings.minimumLength = positiveTicks(parameters, "minimumLength");
+			settings.window = parameters.value("window", Ticks{time::g_ticksPerQuarter / 480});
+			require(settings.window >= 0, "window must not be negative");
+			settings.seed = parameters.value("seed", uint64_t{0});
+			return [settings](Project&, MidiPart& part, const NoteSelection& selection)
+			{ strum(part, selection, settings); };
+		}
+
 		struct PartCommand
 		{
 			const char* name;
@@ -503,6 +540,22 @@ namespace gnubase::engine::midi
 					return [](Project& project, MidiPart& part, const NoteSelection& notes)
 					{ invert(part, notes, lengthInTicks(project, part), [&project] { return project.newId(); }); };
 				}},
+			{"midi.strum", "Strum",
+				"Spreads the notes of each chord in time, so that a block chord sounds strummed. A chord is the notes "
+				"that start within window ticks (default one tick of 480 to a quarter note) of the first of them, on "
+				"one MIDI channel; single notes stay where they are. spacing (required) is the time between "
+				"successive notes of a chord: a note value such as 1/16, or a positive number of ticks. The notes' "
+				"starts move by their rank in the chord times spacing, and their ends stay, so a strummed chord still "
+				"ends together; a note that would end up shorter than minimumLength ticks (default 1) keeps that "
+				"minimum. direction up (the default) starts at the lowest note of each chord, down at the highest, "
+				"alternating one chord up and the next down, in the order the chords start. random (0 to 1, default "
+				"0) adds up to that part of spacing to each note's offset, drawn from seed (an integer, default 0: "
+				"the part's and the notes' ids), so the same seed gives the same result. Results are in ticks, "
+				"whatever the tempo, sample rate or block size.",
+				{{"spacing", {{"type", {"string", "integer"}}}},
+					{"direction", enumSchema({"up", "down", "alternating"})}, {"random", numberSchema},
+					{"minimumLength", integerSchema}, {"window", integerSchema}, {"seed", integerSchema}},
+				{"spacing"}, true, prepareStrum},
 		};
 
 		for (const PartCommand& command : commands)

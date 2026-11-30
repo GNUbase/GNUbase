@@ -715,6 +715,56 @@ namespace gnubase::engine::midi
 			mirrorControllers(part, *first, *last, partLength, newId);
 	}
 
+	void strum(MidiPart& part, const NoteSelection& selection, const StrumSettings& settings)
+	{
+		// The chords of the selected notes: per channel, the ones that start within the window of the first of them.
+		std::vector<std::vector<Note*>> chords;
+		for (auto& [channel, notes] : notesByChannel(part))
+		{
+			std::vector<Note*> group;
+			for (Note* note : notes)
+			{
+				if (!selection.contains(note->id))
+					continue;
+				if (!group.empty() && note->position > group.front()->position + settings.window)
+				{
+					if (group.size() > 1)
+						chords.push_back(std::move(group));
+					group.clear();
+				}
+				group.push_back(note);
+			}
+			if (group.size() > 1)
+				chords.push_back(std::move(group));
+		}
+		// Alternating goes per chord, in the order the chords start.
+		std::sort(chords.begin(), chords.end(), [](const std::vector<Note*>& a, const std::vector<Note*>& b)
+			{ return startsBefore(a.front(), b.front()); });
+		for (size_t c = 0; c < chords.size(); ++c)
+		{
+			std::vector<Note*>& chord = chords[c];
+			std::sort(chord.begin(), chord.end(),
+				[](const Note* a, const Note* b) { return std::tie(a->pitch, a->id) < std::tie(b->pitch, b->id); });
+			const size_t count = chord.size();
+			const bool up = settings.direction == StrumDirection::Up ||
+				(settings.direction == StrumDirection::Alternating && c % 2 == 0);
+			for (size_t rank = 0; rank < count; ++rank)
+			{
+				Note& note = *chord[rank];
+				const size_t steps = up ? rank : count - 1 - rank;
+				Ticks offset = steps * settings.spacing;
+				if (settings.random > 0.0)
+					offset += static_cast<Ticks>(std::lround(settings.random * settings.spacing *
+						unitRandom(settings.seed != 0 ? settings.seed : part.id, note.id)));
+				const Ticks end = noteEnd(note);
+				const Ticks length =
+					std::min(note.length, std::max(settings.minimumLength, end - note.position - offset));
+				note.position = std::max<Ticks>(0, end - length);
+				note.length = end - note.position;
+			}
+		}
+	}
+
 	namespace
 	{
 		// What a track does to a note's pitch before its part's transpose, as compilePart in rendersnapshot.cpp plays

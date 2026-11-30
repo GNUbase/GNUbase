@@ -650,6 +650,147 @@ TEST_CASE("invert mirrors the notes in time: a note starts where its mirror imag
 	CHECK(length(part, 1) == g_quarter);
 }
 
+TEST_CASE("strum spreads the notes of each chord in time, keeping their ends", "[unit]")
+{
+	// A C major chord at 0, a single note at 2 quarters, and another chord at 4 quarters.
+	const MidiPart original = PartBuilder()
+								  .note(1, 0, g_quarter, 60)
+								  .note(2, 0, g_quarter, 64)
+								  .note(3, 0, g_quarter, 67)
+								  .note(4, 2 * g_quarter, g_quarter / 2, 72)
+								  .note(5, 4 * g_quarter, g_quarter, 62)
+								  .note(6, 4 * g_quarter, g_quarter, 65)
+								  .part;
+	StrumSettings settings;
+	settings.spacing = g_quarter / 4;
+	settings.window = 0;
+
+	SECTION("up: the lowest note stays, each higher one starts one spacing later")
+	{
+		MidiPart part = original;
+		strum(part, NoteSelection(), settings);
+		CHECK(start(part, 1) == 0);
+		CHECK(start(part, 2) == g_quarter / 4);
+		CHECK(start(part, 3) == g_quarter / 2);
+		// The ends stay, so the strummed chord still ends together at one quarter.
+		CHECK(length(part, 1) == g_quarter);
+		CHECK(length(part, 2) == 3 * g_quarter / 4);
+		CHECK(length(part, 3) == g_quarter / 2);
+		CHECK(start(part, 1) + length(part, 1) == g_quarter);
+		CHECK(start(part, 2) + length(part, 2) == g_quarter);
+		CHECK(start(part, 3) + length(part, 3) == g_quarter);
+		// A single note stays where it is.
+		CHECK(start(part, 4) == 2 * g_quarter);
+		CHECK(length(part, 4) == g_quarter / 2);
+	}
+	SECTION("down: the highest note stays, each lower one starts one spacing later")
+	{
+		settings.direction = StrumDirection::Down;
+		MidiPart part = original;
+		strum(part, NoteSelection(), settings);
+		CHECK(start(part, 3) == 0);
+		CHECK(start(part, 2) == g_quarter / 4);
+		CHECK(start(part, 1) == g_quarter / 2);
+		CHECK(start(part, 1) + length(part, 1) == g_quarter);
+		CHECK(start(part, 2) + length(part, 2) == g_quarter);
+		CHECK(start(part, 3) + length(part, 3) == g_quarter);
+	}
+	SECTION("alternating: one chord up, the next down")
+	{
+		settings.direction = StrumDirection::Alternating;
+		MidiPart part = original;
+		strum(part, NoteSelection(), settings);
+		// The first chord goes up, the second down.
+		CHECK(start(part, 1) == 0);
+		CHECK(start(part, 2) == g_quarter / 4);
+		CHECK(start(part, 3) == g_quarter / 2);
+		CHECK(start(part, 6) == 4 * g_quarter); // 65 is the highest of the second chord
+		CHECK(start(part, 5) == 4 * g_quarter + g_quarter / 4);
+	}
+	SECTION("only the selected notes form chords")
+	{
+		MidiPart part = original;
+		strum(part, NoteSelection({1, 2}), settings);
+		CHECK(start(part, 1) == 0);
+		CHECK(start(part, 2) == g_quarter / 4);
+		// Note 3 is not selected: it stays, and the second chord is not selected either.
+		CHECK(start(part, 3) == 0);
+		CHECK(start(part, 5) == 4 * g_quarter);
+		CHECK(start(part, 6) == 4 * g_quarter);
+	}
+	SECTION("notes on another channel are a chord of their own")
+	{
+		MidiPart part = PartBuilder()
+							.note(1, 0, g_quarter, 60)
+							.note(2, 0, g_quarter, 64)
+							.note(3, 0, g_quarter, 67, 1) // the same chord on channel 1
+							.part;
+		strum(part, NoteSelection(), settings);
+		CHECK(start(part, 1) == 0);
+		CHECK(start(part, 2) == g_quarter / 4);
+		CHECK(start(part, 3) == 0); // a single note on its channel stays
+	}
+	SECTION("notes that start within the window form one chord")
+	{
+		MidiPart part =
+			PartBuilder().note(1, 0, g_quarter, 60).note(2, 5, g_quarter, 64).note(3, 100, g_quarter, 67).part;
+		settings.window = 10;
+		strum(part, NoteSelection(), settings);
+		CHECK(start(part, 1) == 0);
+		CHECK(start(part, 2) == 5 + g_quarter / 4); // its own start, one spacing on
+		CHECK(start(part, 3) == 100);               // 100 is outside the window of 0: a single note
+		part = PartBuilder().note(1, 0, g_quarter, 60).note(2, 5, g_quarter, 64).part;
+		settings.window = 0;
+		strum(part, NoteSelection(), settings);
+		CHECK(start(part, 1) == 0);
+		CHECK(start(part, 2) == 5); // without a window, only notes that start together form a chord
+	}
+	SECTION("a note that would end up shorter than the minimum keeps the minimum")
+	{
+		MidiPart part = PartBuilder().note(1, 0, 10, 60).note(2, 0, g_quarter, 64).part;
+		settings.spacing = g_quarter;
+		strum(part, NoteSelection(), settings);
+		CHECK(start(part, 1) == 0);
+		CHECK(length(part, 1) == 10); // the note that stays is not lengthened to the minimum
+		CHECK(length(part, 2) == 1);  // the one that moves keeps one tick
+		settings.minimumLength = 100;
+		part = PartBuilder().note(1, 0, 10, 60).note(2, 0, g_quarter, 64).part;
+		strum(part, NoteSelection(), settings);
+		CHECK(length(part, 1) == 10);
+		CHECK(length(part, 2) == 100);
+		CHECK(start(part, 2) == g_quarter - 100);
+	}
+	SECTION("the random variation is repeatable with a fixed seed")
+	{
+		settings.random = 1.0;
+		settings.seed = 42;
+		MidiPart first = original;
+		MidiPart second = original;
+		strum(first, NoteSelection(), settings);
+		strum(second, NoteSelection(), settings);
+		CHECK(notesOf(first) == notesOf(second));
+		// The offsets differ from the even spacing, and stay within the random part of it.
+		StrumSettings even = settings;
+		even.random = 0.0;
+		MidiPart plain = original;
+		strum(plain, NoteSelection(), even);
+		CHECK(notesOf(first) != notesOf(plain));
+		for (const ObjectId id : {1, 2, 3, 5, 6})
+		{
+			INFO("note " << id);
+			CHECK(start(first, id) >= start(plain, id));
+			CHECK(start(first, id) <= start(plain, id) + settings.spacing);
+		}
+		// Without a seed, the part's and the notes' ids give the same result every time too.
+		settings.seed = 0;
+		first = original;
+		second = original;
+		strum(first, NoteSelection(), settings);
+		strum(second, NoteSelection(), settings);
+		CHECK(notesOf(first) == notesOf(second));
+	}
+}
+
 TEST_CASE("reverse and invert play controller values backwards and leave program changes in place", "[unit]")
 {
 	const MidiPart original = PartBuilder()
@@ -1987,6 +2128,8 @@ TEST_CASE("every MIDI function is a command that records an undo step", "[integr
 		{"midi.thinOut", {{"parts", parts}, {"minimumDistance", 10}}},
 		{"midi.reverse", {{"parts", parts}}},
 		{"midi.invert", {{"parts", parts}}},
+		{"midi.strum",
+			{{"parts", parts}, {"spacing", "1/16"}, {"direction", "alternating"}, {"random", 0.5}, {"seed", 7}}},
 		{"midi.dissolve", {{"parts", parts}, {"by", "pitch"}}},
 		{"midi.dissolve", {{"parts", parts}, {"by", "pitch"}, {"to", "lanes"}}},
 		{"midi.bounce", {{"parts", parts}}},
@@ -2057,6 +2200,50 @@ TEST_CASE("MIDI function commands change parts, announce them and check their pa
 				   {{"parts", {fixture.part}}, {"by", "pitch"}, {"to", "lanes"}, {"optimize", true}}),
 		ContainsSubstring("optimize"));
 	CHECK_THAT(reject(client, "midi.merge", {{"start", 100}, {"end", 100}}), ContainsSubstring("end"));
+	// Strum spreads a chord of two notes, and checks its parameters, on a part of its own so the checks below keep
+	// their part.
+	const ObjectId strumPart =
+		run(client, "midiPart.add", {{"track", fixture.track}, {"position", 0}, {"length", 8 * g_quarter}})
+			.at("part")
+			.at("id")
+			.get<ObjectId>();
+	const Json chord = run(client, "note.add",
+		{{"part", strumPart},
+			{"notes",
+				{{{"position", 4 * g_quarter}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}},
+					{{"position", 4 * g_quarter}, {"length", g_quarter}, {"pitch", 64}, {"velocity", 0.5}}}}})
+						   .at("notes");
+	ObjectId low = 0;
+	ObjectId high = 0;
+	for (const Json& note : chord)
+		(note.at("pitch").get<int>() == 60 ? low : high) = note.at("id").get<ObjectId>();
+	const auto noteOf = [&](ObjectId id)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& part : project.at("midiParts"))
+			if (part.at("id").get<ObjectId>() == strumPart)
+				for (const Json& note : part.at("notes"))
+					if (note.at("id").get<ObjectId>() == id)
+						return note;
+		return Json();
+	};
+	const Json strummed = run(client, "midi.strum", {{"parts", {strumPart}}, {"spacing", 100}});
+	CHECK(strummed.at("parts") == Json{strumPart});
+	CHECK(noteOf(low).at("position").get<int64_t>() == 4 * g_quarter); // up: the lowest note stays
+	CHECK(noteOf(high).at("position").get<int64_t>() == 4 * g_quarter + 100);
+	CHECK(noteOf(high).at("length").get<int64_t>() == g_quarter - 100); // its end stays
+	CHECK_THAT(reject(client, "midi.strum", {{"parts", {fixture.part}}}), ContainsSubstring("spacing"));
+	CHECK_THAT(reject(client, "midi.strum", {{"parts", {fixture.part}}, {"spacing", 0}}), ContainsSubstring("spacing"));
+	CHECK_THAT(
+		reject(client, "midi.strum", {{"parts", {fixture.part}}, {"spacing", "1/7"}}), ContainsSubstring("spacing"));
+	CHECK_THAT(reject(client, "midi.strum", {{"parts", {fixture.part}}, {"spacing", 10}, {"direction", "sideways"}}),
+		ContainsSubstring("direction"));
+	CHECK_THAT(reject(client, "midi.strum", {{"parts", {fixture.part}}, {"spacing", 10}, {"random", 2}}),
+		ContainsSubstring("random must be 0 to 1"));
+	CHECK_THAT(reject(client, "midi.strum", {{"parts", {fixture.part}}, {"spacing", 10}, {"window", -5}}),
+		ContainsSubstring("window must not be negative"));
+	CHECK_THAT(reject(client, "midi.strum", {{"parts", {fixture.part}}, {"spacing", 10}, {"minimumLength", 0}}),
+		ContainsSubstring("minimumLength must be positive"));
 	const ObjectId audio = run(client, "track.add", {{"type", "audio"}}).at("track").at("id").get<ObjectId>();
 	CHECK_THAT(reject(client, "midi.merge", {{"start", 0}, {"end", 100}, {"destination", audio}}),
 		ContainsSubstring("MIDI or instrument track"));
