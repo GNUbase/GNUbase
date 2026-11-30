@@ -98,8 +98,9 @@ assignment saved as a file and loaded into another track, and the files that `no
 ## Not yet
 
 - MIDI controllers, pitchbend, aftertouch and poly pressure as expressions of their own in the Note Expression section,
-  where the MIDI Controller Setup decides which controllers it lists (pp. 1293-1294, 1300, 1302, #2207): the notes have
-  the seven common expressions only, so the setting filters Input instead.
+  where the MIDI Controller Setup decides which controllers it lists (pp. 1293-1294, 1300, 1302, #2207). Notes can save
+  and   play these MIDI expressions through the engine API, but the section still lists the seven common expressions, so
+  the   setting filters Input instead.
 - Record MIDI as Note Expression, Overdub Note Exp. and its Latch Buffer (p. 1302): recording into the notes of the
   parts that play, which the input doesn't hold (#1515); the release phases of Convert to Note Expression (p. 1316,
   #1515).

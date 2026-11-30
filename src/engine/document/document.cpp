@@ -488,7 +488,7 @@ namespace gnubase::engine
 	{
 		const time::Ticks at = std::max<time::Ticks>(from, 0);
 		std::vector<ExpressionPoint> moved;
-		for (size_t type = 0; type < g_expressionNames.size(); ++type)
+		for (size_t type = 0; type < g_pointExpressionNames.size(); ++type)
 		{
 			// The last of the type's points up to at: they are sorted by position.
 			const auto last = std::find_if(points.rbegin(), points.rend(), [&](const ExpressionPoint& point)

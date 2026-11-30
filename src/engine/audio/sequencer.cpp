@@ -201,6 +201,33 @@ namespace gnubase::engine
 			return event;
 		}
 
+		// MIDI expression points are ordinary channel messages, with poly pressure on the note's played pitch.
+		// Common expressions keep their plugin event path and MPE conversion.
+		graph::ProcessEvent expressionEvent(const RenderExpression& expression, uint32_t offset)
+		{
+			using Expression = plugin::NoteExpression;
+			const uint32_t type = plugin::expressionId(expression.type);
+			if (type >= plugin::expressionId(Expression::MidiPitchBend) &&
+				type <= plugin::expressionId(Expression::MidiControlLast))
+			{
+				const uint32_t value = midi::controllerFromUnit(expression.value);
+				if (expression.type == Expression::MidiPitchBend)
+					return controllerEvent(ControllerType::PitchBend, expression.channel, 0, value, offset);
+				if (expression.type == Expression::MidiAftertouch)
+					return controllerEvent(ControllerType::ChannelPressure, expression.channel, 0, value, offset);
+				if (expression.type == Expression::MidiPolyPressure)
+					return controllerEvent(
+						ControllerType::PolyPressure, expression.channel, expression.pitch, value, offset);
+				return controllerEvent(ControllerType::Control, expression.channel,
+					static_cast<uint8_t>(type - plugin::expressionId(Expression::MidiControlFirst)), value, offset);
+			}
+			const auto index = static_cast<uint16_t>(((expression.channel % 16) * 128) + (expression.pitch % 128));
+			graph::ProcessEvent event = noteEvent(graph::ProcessEvent::Type::NoteExpression, index, offset);
+			event.parameter = type;
+			event.parameterValue = expression.value;
+			return event;
+		}
+
 		graph::ProcessEvent controllerEvent(const RenderController& controller, uint32_t offset)
 		{
 			graph::ProcessEvent event =
@@ -1151,10 +1178,7 @@ namespace gnubase::engine
 					static_cast<uint16_t>(((expression->channel % 16) * 128) + (expression->pitch % 128));
 				if (sounds(index))
 				{
-					graph::ProcessEvent event = noteEvent(graph::ProcessEvent::Type::NoteExpression, index, offset);
-					event.parameter = plugin::expressionId(expression->type);
-					event.parameterValue = expression->value;
-					if (!out.add(event))
+					if (!out.add(expressionEvent(*expression, offset)))
 						return;
 				}
 				++expression;
