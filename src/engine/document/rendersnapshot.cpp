@@ -978,9 +978,11 @@ namespace gnubase::engine
 			if (!plays(event.track))
 				continue;
 			const Clip& clip = project.clips.at(event.clip);
+			// An inverted event's gain is negative, which multiplies its samples by -1 (reference manual pp. 276-277).
+			const float gain =
+				static_cast<float>(std::pow(10.0, event.volume / 20.0)) * (event.invertPhase ? -1.0F : 1.0F);
 			RenderAudioEvent render{id, toSamples(project, event.position), mediaIndex.at(clip.media), event.offset,
-				event.length, static_cast<float>(std::pow(10.0, event.volume / 20.0)), event.mute, event.fadeIn,
-				event.fadeOut, clip.fadeIn, clip.fadeOut,
+				event.length, gain, event.mute, event.fadeIn, event.fadeOut, clip.fadeIn, clip.fadeOut,
 				crossfadeApplies(project, event) ? event.crossfade : Crossfade(), gainPoints(event.volumeCurve),
 				frontOf(event), event.rank, 0, 0, 0, 0};
 			if (warped(clip) || mayShift(project, event))

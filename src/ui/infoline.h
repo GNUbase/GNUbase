@@ -37,7 +37,8 @@ namespace gnubase::ui
 
 	// Fills an element with the info line of the event display's selected events and parts: the first one's name,
 	// start, end and length in the ruler's time format (<textdisplay field="start">), an audio event's volume
-	// (<valuefield field="volume">) and mute and lock (toggle buttons), a MIDI part's or an audio event's transpose
+	// (<valuefield field="volume">) and whether its phase is inverted (button[field=invertPhase]), and mute and lock
+	// (toggle buttons), a MIDI part's or an audio event's transpose
 	// (with what the project root key adds, rootKeyTranspose, in brackets), a MIDI part's velocity, the root key
 	// (<select field="rootKey">) and Global Transpose (a toggle button, checked for Independent) of a MIDI part, an
 	// audio event or an audio part's events, from event.get. The element has the class empty without a selection and
