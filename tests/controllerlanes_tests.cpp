@@ -626,7 +626,7 @@ TEST_CASE("the lane context menu's cut, copy, paste and paste at origin move con
 		positions.push_back(event.at("position").get<int64_t>());
 	std::sort(positions.begin(), positions.end());
 	CHECK(positions ==
-		std::vector<int64_t>{(g_quarter / 2), (g_quarter + (g_quarter / 2)), (2 * g_quarter + (g_quarter / 2))});
+		std::vector<int64_t>{(g_quarter / 2), (g_quarter + (g_quarter / 2)), ((2 * g_quarter) + (g_quarter / 2))});
 	// The lane's events in the pasted span are replaced: the CC1 event at g_quarter is not on this lane, so it stays.
 	CHECK(at.at("removed").empty());
 	CHECK(f.controllers().size() == 4);

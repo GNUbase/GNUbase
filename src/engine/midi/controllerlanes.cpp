@@ -653,7 +653,7 @@ namespace gnubase::engine::midi
 			[&model](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				MidiPart& part = findPart(model.project(), parameters);
+				const MidiPart& part = findPart(model.project(), parameters);
 				const std::vector<ObjectId> ids = namedControllers(part, parameters);
 				model.setLaneClipboard(std::make_shared<const LaneClipboard>(clipboardOfControllers(part, ids)));
 				const Json result = {{"controllers", static_cast<int64_t>(ids.size())}};
