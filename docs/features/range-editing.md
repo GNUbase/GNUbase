@@ -291,8 +291,10 @@ Not yet: the range in the editors (it comes with its ticket).
 - `tests/eventediting_tests.cpp`, #2178: Event/Range to Selected Track moves a selected audio event and MIDI part two
   tracks down where they are, in one undo step, and with the preference what lies in the range and the range with it;
   nudging the contents moves the selected event off and the range's contents and the range a grid step on, and back.
-- `tests/inspector_tests.cpp`: the toolbar's Nudge section, hidden by default; Move Right nudges the selected part,
-  with Mod what lies in the range, cut out of it, and Move Left the range alone.
+- `tests/inspector_tests.cpp`: the toolbar's Nudge section, hidden by default, and its buttons coming up after a click
+  on the points beside the Nudge Settings; Move Right nudges the selected part, with Mod what lies in the range, cut out
+  of it, and Move Left the range alone; the Nudge Settings menu giving the nudges a time format and a step of their own,
+  linked to the snap grid, the primary time format or neither ([snap.md](snap.md)).
 - `tests/eventediting_tests.cpp` (fake window system, real engine): the commands exist; without a range the range
   commands can't run, and Paste can't until a cut, nor after `project.new`; split, Delete Time, cut and paste on a
   selection range, which stays; paste at the cursor without a range, selecting what it pasted, and Paste at Origin where

@@ -143,15 +143,18 @@ namespace gnubase::ui
 		return m_time.tempo.toTicks(*start);
 	}
 
-	engine::SnapGrid EventDisplay::snapGrid() const
+	engine::SnapGrid EventDisplay::snapGrid(std::optional<engine::GridFormat> format) const
 	{
+		if (!format)
+			format = engine::gridFormatFromName(timeFormatName(m_format));
 		engine::SnapGrid grid;
 		grid.tempo = m_time.tempo;
 		grid.signatures = m_time.signatures;
 		grid.sampleRate = m_time.sampleRate;
 		grid.quantize = m_quantize;
-		grid.frameRate = m_format == TimeFormat::UserFrames ? time::FrameRate{m_time.userFramesPerSecond, false, false}
-															: m_time.frameRate;
+		grid.frameRate = *format == engine::GridFormat::UserFrames
+			? time::FrameRate{m_time.userFramesPerSecond, false, false}
+			: m_time.frameRate;
 		grid.startTime = m_time.startTime;
 		// Adapt to zoom (reference manual p. 107): the finest note value, down to a 64th, at least g_minGridWidth wide
 		// at the tempo at the left edge; zoomed out, bars.
@@ -161,6 +164,25 @@ namespace gnubase::ui
 				g_minGridWidth)
 				grid.zoomStep = step;
 		return grid;
+	}
+
+	// The primary time format, the project setup's (project.get's timeFormat, reference manual p. 317).
+	engine::GridFormat EventDisplay::primaryFormat() const
+	{
+		if (m_project.is_object())
+			if (const auto format = engine::gridFormatFromName(m_project.value("timeFormat", std::string())); format)
+				return *format;
+		return m_snap.format;
+	}
+
+	engine::GridFormat EventDisplay::nudgeFormat() const
+	{
+		return engine::nudgeFormat(m_nudge, m_snap, primaryFormat());
+	}
+
+	engine::GridType EventDisplay::nudgeGridType() const
+	{
+		return engine::nudgeGrid(m_nudge, m_snap, primaryFormat());
 	}
 
 	time::Position EventDisplay::snapAt(
@@ -441,25 +463,32 @@ namespace gnubase::ui
 				parameters["events"] = m_selection;
 			edit("event.split", std::move(parameters));
 		};
-		// A grid step from a position, snap on or off, never before the start.
-		const auto stepped = [this](int64_t from, int direction)
+		// A grid step of a grid type at a time format from a position, never before the start.
+		const auto stepOf = [this](engine::GridType gridType, engine::GridFormat format, int64_t from, int direction)
 		{
-			const engine::SnapGrid grid = snapGrid();
-			const time::Position step = engine::gridStep(m_snap.grid(), grid, from);
+			const engine::SnapGrid grid = snapGrid(format);
+			const time::Position step = engine::gridStep(gridType, grid, from);
 			if (step.base == time::TimeBase::Linear)
 				return std::max<int64_t>(0, from + (direction * step.value));
 			return grid.tempo.toSamples(
 				std::max<time::Ticks>(0, grid.tempo.toTicks(from, grid.sampleRate) + (direction * step.value)),
 				grid.sampleRate);
 		};
-		// Nudging moves by a grid step at the selection's start (reference manual p. 107), snap on or off. A selection
-		// range moves without its contents, or its edges move, the start never past the end (pp. 289-290).
+		// The cursor's steps are the snap grid's (reference manual p. 300), the nudges' the nudge grid's (p. 258).
+		const auto stepped = [this, stepOf](int64_t from, int direction)
+		{ return stepOf(m_snap.grid(), m_snap.format, from, direction); };
+		const auto nudgeStepped = [this, stepOf](int64_t from, int direction)
+		{ return stepOf(nudgeGridType(), nudgeFormat(), from, direction); };
+		// Nudging moves and resizes by a step of the nudge grid at the selection's start (reference manual pp. 258,
+		// 266-267), snap on or off. A selection range moves without its contents, or its edges move, the start never
+		// past the end (pp. 289-290).
 		const auto nudgeEvents = [this, edge](const char* edgeName, int direction)
 		{
 			if (m_selection.empty())
 				return;
 			// A selection the display doesn't show yet takes the step at the project's start.
-			const time::Position step = engine::gridStep(m_snap.grid(), snapGrid(), samples(edge(false).value_or(0.0)));
+			const time::Position step =
+				engine::gridStep(nudgeGridType(), snapGrid(nudgeFormat()), samples(edge(false).value_or(0.0)));
 			Json parameters = {{"events", m_selection},
 				{step.base == time::TimeBase::Musical ? "ticks" : "delta", direction * step.value}};
 			if (edgeName == nullptr)
@@ -469,9 +498,9 @@ namespace gnubase::ui
 				parameters["edge"] = edgeName;
 			edit(edgeName == nullptr ? "event.move" : "event.resize", std::move(parameters));
 		};
-		const auto nudge = [this, stepped, nudgeEvents](const char* edgeName, int direction)
+		const auto nudge = [this, nudgeStepped, nudgeEvents](const char* edgeName, int direction)
 		{
-			return [this, stepped, nudgeEvents, edgeName, direction]
+			return [this, nudgeStepped, nudgeEvents, edgeName, direction]
 			{
 				if (m_range)
 				{
@@ -479,16 +508,16 @@ namespace gnubase::ui
 					const int64_t length = range.end - range.start;
 					if (edgeName == nullptr)
 					{
-						range.start = stepped(range.start, direction);
+						range.start = nudgeStepped(range.start, direction);
 						range.end = range.start + length;
 					}
 					else if (std::string_view(edgeName) == "start")
 					{
-						range.start = std::min(stepped(range.start, direction), range.end);
+						range.start = std::min(nudgeStepped(range.start, direction), range.end);
 					}
 					else
 					{
-						range.end = std::max(stepped(range.end, direction), range.start);
+						range.end = std::max(nudgeStepped(range.end, direction), range.start);
 					}
 					setRange(std::move(range));
 					return;

@@ -134,6 +134,9 @@ namespace gnubase::ui
 		m_gridTypeButton = m_document->GetElementById("grid-type");
 		m_gridTypeMenu = m_document->GetElementById("grid-type-menu");
 		m_zeroCrossingButton = m_document->GetElementById("snap-zero-crossing");
+		m_nudgeMenu = m_document->GetElementById("nudge-settings-menu");
+		m_nudgeButtonsToggle = m_document->GetElementById("nudge-show-buttons");
+		m_nudgeButtonsRow = m_document->GetElementById("nudge-commands");
 		m_rootKeyButton = m_document->GetElementById("root-key");
 		m_rootKeyMenu = m_document->GetElementById("root-key-menu");
 		Rml::ElementList buttons;
@@ -212,6 +215,13 @@ namespace gnubase::ui
 				setTool(*tool);
 			return;
 		}
+		// The points beside the Nudge Settings show the toolbar's Nudge section's buttons, and hide them again (p. 62).
+		if (const Rml::Element* button = closest(target, "button");
+			button != nullptr && button->GetId() == "nudge-show-buttons")
+		{
+			showNudgeButtons(!m_nudgeButtonsShown);
+			return;
+		}
 		// The toolbar's Nudge section (reference manual pp. 62-63): with Mod, Move Left and Move Right nudge what lies
 		// in the selection range (p. 257).
 		if (const Rml::Element* button = closest(target, "button"); button != nullptr && button->HasAttribute("nudge"))
@@ -235,6 +245,34 @@ namespace gnubase::ui
 		{
 			if (const std::optional<Tool> tool = toolFromName(item->GetAttribute<Rml::String>("tool", "")))
 				setTool(*tool);
+			return;
+		}
+		// The nudge settings menu (reference manual pp. 62, 258, 267): a link takes the other's place, or goes off
+		// again and leaves the nudge grid a time format of its own; choosing a format deactivates both links, and a
+		// step is that of the format the nudge grid follows.
+		if (item->HasAttribute("nudge-link"))
+		{
+			const bool grid = item->GetAttribute<Rml::String>("nudge-link", "") == "grid";
+			const bool on = grid ? m_nudge.source == engine::NudgeGridSource::SnapGrid
+								 : m_nudge.source == engine::NudgeGridSource::PrimaryTimeFormat;
+			if (on)
+				setNudge({{"linkToGrid", false}, {"linkToPrimaryTimeFormat", false}});
+			else if (grid)
+				setNudge({{"linkToGrid", true}});
+			else
+				setNudge({{"linkToPrimaryTimeFormat", true}});
+			return;
+		}
+		if (item->HasAttribute("nudge-format"))
+		{
+			setNudge({{"linkToGrid", false}, {"linkToPrimaryTimeFormat", false},
+				{"format", item->GetAttribute<Rml::String>("nudge-format", "")}});
+			return;
+		}
+		if (item->HasAttribute("nudge-grid"))
+		{
+			setNudge({{"grid", item->GetAttribute<Rml::String>("nudge-grid", "")},
+				{"format", engine::gridFormatName(nudgeFormat())}});
 			return;
 		}
 		const Rml::Element* menu = item->GetParentNode();
@@ -624,6 +662,71 @@ namespace gnubase::ui
 			check(*item, grid == m_snap.grid());
 			m_gridTypeMenu->AppendChild(std::move(item));
 		}
+	}
+
+	// The Nudge section's buttons, which the points beside its Nudge Settings show (reference manual p. 62); the points
+	// are .checked while they are up.
+	void EventDisplay::showNudgeButtons(bool shown)
+	{
+		m_nudgeButtonsShown = shown;
+		if (m_nudgeButtonsToggle != nullptr && m_nudgeButtonsToggle->IsClassSet("checked") != shown)
+			m_nudgeButtonsToggle->SetClass("checked", shown);
+		if (m_nudgeButtonsRow != nullptr)
+			m_nudgeButtonsRow->SetClass("hidden", !shown);
+	}
+
+	// The nudge grid's menu (reference manual pp. 62, 258, 267): which link is on, its own time format, and the step of
+	// the format that the nudge grid follows, as the grid type menu has the ruler's.
+	void EventDisplay::showNudge()
+	{
+		if (!alive() || m_nudgeMenu == nullptr)
+			return;
+		const engine::GridFormat format = nudgeFormat();
+		const engine::GridType grid = nudgeGridType();
+		std::vector<Rml::Element*> steps; // what the display adds to the menu
+		for (int i = 0; i < m_nudgeMenu->GetNumChildren(); ++i)
+		{
+			Rml::Element* item = m_nudgeMenu->GetChild(i);
+			if (item->HasAttribute("nudge-grid"))
+				steps.push_back(item);
+			else if (item->HasAttribute("nudge-link"))
+				check(*item,
+					item->GetAttribute<Rml::String>("nudge-link", "") == "grid"
+						? m_nudge.source == engine::NudgeGridSource::SnapGrid
+						: m_nudge.source == engine::NudgeGridSource::PrimaryTimeFormat);
+			else if (item->HasAttribute("nudge-format"))
+				check(*item,
+					m_nudge.source == engine::NudgeGridSource::Own &&
+						item->GetAttribute<Rml::String>("nudge-format", "") == engine::gridFormatName(format));
+		}
+		for (Rml::Element* item : steps)
+			m_nudgeMenu->RemoveChild(item);
+		for (const engine::GridType each : engine::gridTypes(format))
+		{
+			// Adapt to zoom is the view's, not a nudge grid (reference manual p. 107).
+			if (each == engine::GridType::AdaptToZoom)
+				continue;
+			Rml::ElementPtr item =
+				menuElement(*m_nudgeMenu, "menuitem", "nudge-grid", engine::gridTypeName(each), gridText(each));
+			check(*item, each == grid);
+			m_nudgeMenu->AppendChild(std::move(item));
+		}
+	}
+
+	void EventDisplay::takeNudge(const Json& settings)
+	{
+		m_nudge = engine::nudgeSettingsFrom(settings, m_nudge);
+		showNudge();
+	}
+
+	void EventDisplay::setNudge(const Json& settings)
+	{
+		m_binding.send("nudge.set", settings,
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && !result.ok())
+					logging::warning("The event display can't change the nudge grid: {}", result.error);
+			});
 	}
 
 	// The root names the tool and shows the cross-hair cursor if the tool uses it; the tool's button is checked and

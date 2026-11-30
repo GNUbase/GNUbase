@@ -261,6 +261,41 @@ TEST_CASE("nudging and moving to the cursor stop the selection at the project st
 	}
 }
 
+// The nudge commands take the nudge grid's step, and the mouse keeps the snap grid's (#2206, reference manual pp. 62,
+// 258, 267).
+TEST_CASE("the nudge commands move and resize by the nudge grid, while the mouse keeps the snap grid", "[unit]")
+{
+	Fixture f;
+	f.call("snap.set", {{"on", true}, {"grid", "bar"}});
+	f.call("nudge.set", {{"linkToGrid", false}, {"format", "barsBeats"}, {"grid", "beat"}});
+	REQUIRE(f.waitUntil(
+		[&]
+		{
+			return f.display.nudge().source == engine::NudgeGridSource::Own && f.display.snap().on &&
+				f.display.snap().grid() == engine::GridType::Bar;
+		}));
+
+	// The mouse keeps the snap grid: a drag of the part, which starts at 2 quarters, a tenth of a second to the right
+	// lands on the bar after it, not on a beat.
+	f.drag(150, 60, 160, 60);
+	REQUIRE(f.waitUntil([&] { return f.parts()[0].at("position") == 4 * g_quarter; }));
+	CHECK(f.parts()[0].at("length") == 4 * g_quarter);
+
+	// The nudge commands take the nudge grid, a beat, moving and resizing alike.
+	f.display.select({f.part});
+	f.run("edit.nudgeRight");
+	REQUIRE(f.waitUntil([&] { return f.parts()[0].at("position") == 5 * g_quarter; }));
+	f.run("edit.nudgeEndRight");
+	REQUIRE(f.waitUntil([&] { return f.parts()[0].at("length") == 5 * g_quarter; }));
+
+	// Linked to the primary time format, the nudges take the step of the format that the project setup sets: a second.
+	f.call("project.set", {{"timeFormat", "seconds"}});
+	f.call("nudge.set", {{"linkToPrimaryTimeFormat", true}, {"format", "seconds"}, {"grid", "1000ms"}});
+	REQUIRE(f.waitUntil([&] { return f.display.nudge().source == engine::NudgeGridSource::PrimaryTimeFormat; }));
+	f.run("edit.nudgeRight");
+	REQUIRE(f.waitUntil([&] { return f.parts()[0].at("position") == 7 * g_quarter; }));
+}
+
 TEST_CASE("mixed selections keep musical nudge steps across tempo changes", "[unit]")
 {
 	Fixture f;

@@ -140,6 +140,13 @@ the step in use from the settings, the snap settings and the primary time format
   engine's table (`engine::gridTypes`), the chosen one checked. Every change goes to the engine with `snap.set`; the
   display follows `snap.changed` and `project.get`. A grid type picked from the menu goes with the format the menu
   shows, so it is that format's even when the engine has switched to another one meanwhile.
+- **The nudge grid's menu** (`#nudge-settings-menu`, opened by `#nudge-settings`): Link to Grid and Link to Primary
+  Time Format, which the display checks, a separator, the time formats, and after a last separator the steps of the
+  format the nudge grid follows, which the display fills from `engine::gridTypes` as the grid type menu has the
+  ruler's, adapt to zoom left out. A format picks it as the nudge grid's own, which deactivates both links (p. 258);
+  a step goes to the engine with the format it belongs to. Every change goes with `nudge.set`, and the display
+  follows `nudge.changed` and `project.get`, which has the settings as `nudge`. The points beside the Nudge Settings
+  (`#nudge-show-buttons`) show the section's buttons (`#nudge-commands`, [parts-and-events.md](parts-and-events.md)).
 - **Ruler format.** Choosing the ruler's time format sends it to the engine as the snap settings' `format`, and the
   display snaps with that format's grid at once; the ruler shows the format of the project's snap settings, so a
   project opens with the ruler format it was saved with. Until the engine has answered a `snap.set` with a format
