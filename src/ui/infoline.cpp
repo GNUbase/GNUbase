@@ -69,6 +69,10 @@ namespace gnubase::ui
 			R"(<span class="info-label">Volume</span>)"
 			R"(<valuefield field="volume" min="-144" max="6" default="0" step="0.5" decimals="2")"
 			R"( unit="dB"/></div>)"
+			// An audio event's inverted phase (pp. 72, 276-277, #2178).
+			R"(<div class="info-field" info-field="invertPhase" section="invertPhase" label="Invert Phase">)"
+			R"(<button type="toggle" field="invertPhase")"
+			R"( title="Invert Phase">Invert Phase</button></div>)"
 			R"(<div class="info-field" info-field="mute" section="mute" label="Mute">)"
 			R"(<button type="toggle" field="mute")"
 			R"( title="Mute">Mute</button></div>)"
@@ -597,6 +601,11 @@ namespace gnubase::ui
 		for (const char* field : {"mute", "lock"})
 			if (Rml::Element* button = root.QuerySelector("button[field=" + std::string(field) + "]"))
 				setFlag(*button, "checked", first.at(field).get<bool>());
+		// Only audio events have a phase (pp. 276-277); the field shows the first one's.
+		if (Rml::Element* shown = root.QuerySelector("[info-field=invertPhase]"))
+			setClass(*shown, "unavailable", !audio);
+		if (Rml::Element* button = root.QuerySelector("button[field=invertPhase]"); button != nullptr && audio)
+			setFlag(*button, "checked", first.at("invertPhase").get<bool>());
 		// A MIDI part's transpose and velocity, an audio event's transpose (#1555).
 		const bool midi = first.at("kind") == "midi";
 		for (const char* field : {"transpose", "velocity"})
@@ -731,8 +740,8 @@ namespace gnubase::ui
 		for (const char* field : {"end", "length"})
 			if (Rml::Element* shown = root.QuerySelector("[info-field=" + std::string(field) + "]"))
 				setClass(*shown, "unavailable", !first.cycle);
-		for (const char* field : {"volume", "mute", "lock", "transpose", "velocity", "pitch", "releaseVelocity",
-				 "channel", "rootKey", "globalTranspose", "value", "terminator"})
+		for (const char* field : {"volume", "mute", "lock", "invertPhase", "transpose", "velocity", "pitch",
+				 "releaseVelocity", "channel", "rootKey", "globalTranspose", "value", "terminator"})
 			if (Rml::Element* shown = root.QuerySelector("[info-field=" + std::string(field) + "]"))
 				setClass(*shown, "unavailable", true);
 	}
@@ -1103,8 +1112,8 @@ namespace gnubase::ui
 		for (const char* field : {"start", "end", "length", "pitch", "velocity", "releaseVelocity", "channel"})
 			if (Rml::Element* shown = root.QuerySelector("[info-field=" + std::string(field) + "]"))
 				setClass(*shown, "unavailable", false);
-		for (const char* field :
-			{"name", "volume", "mute", "lock", "transpose", "rootKey", "globalTranspose", "value", "terminator"})
+		for (const char* field : {"name", "volume", "mute", "lock", "invertPhase", "transpose", "rootKey",
+				 "globalTranspose", "value", "terminator"})
 			if (Rml::Element* shown = root.QuerySelector("[info-field=" + std::string(field) + "]"))
 				setClass(*shown, "unavailable", true);
 		if (Rml::Element* velocity = root.QuerySelector("valuefield[field=velocity]"))
@@ -1475,8 +1484,9 @@ namespace gnubase::ui
 				}
 			}
 		}
-		else if (field == "mute" || field == "lock")
+		else if (field == "mute" || field == "lock" || field == "invertPhase")
 		{
+			// Invert Phase inverts the audio events among them; a part or a MIDI part has no phase (pp. 276-277).
 			commands.push_back({{"command", "event.set"}, {"parameters", {{"events", ids}, {field, number != 0.0F}}}});
 		}
 		if (commands.empty())
@@ -1485,7 +1495,7 @@ namespace gnubase::ui
 			return;
 		}
 		const std::map<std::string, std::string> labels = {
-			{"rootKey", "Root Key"}, {"globalTranspose", "Global Transpose"}};
+			{"rootKey", "Root Key"}, {"globalTranspose", "Global Transpose"}, {"invertPhase", "Invert Phase"}};
 		std::string label = labels.count(field) != 0 ? labels.at(field) : field;
 		label.front() = static_cast<char>(std::toupper(static_cast<unsigned char>(label.front())));
 		// A drag, wheel turns or a held arrow key on the volume: one undo step, for each selection of its own, also

@@ -510,8 +510,8 @@ namespace gnubase::ui
 			text = "Copied " + counted(value.at("copied").size(), "file") + " into the project folder";
 			if (missing > 0)
 				text += "; " + counted(missing, "missing file") + (missing == 1 ? " wasn't" : " weren't") + " copied";
-			// The media files, and the frozen tracks whose freeze file, changed meanwhile keep what they have now.
-			for (const auto& [key, noun] : {std::pair{"changed", "file"}, std::pair{"changedTracks", "frozen track"}})
+			// Media files and tracks whose freeze file or picture changed meanwhile keep what they have now.
+			for (const auto& [key, noun] : {std::pair{"changed", "file"}, std::pair{"changedTracks", "track"}})
 				if (const size_t changed = value.at(key).size(); changed > 0)
 					text += "; " + counted(changed, noun) +
 						(changed == 1 ? " changed meanwhile and was left as it is"

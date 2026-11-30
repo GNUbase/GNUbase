@@ -411,6 +411,9 @@ namespace gnubase::ui
 		// open the Detect Silence dialog, the Spectrum Analyzer and the Statistics window for them.
 		// audio.removeVolumeCurve (#139, docs/features/volume-curves.md) resets the volume curves in the selection
 		// range, else removes the selected audio events'.
+		// audio.invertPhase (Audio > Invert Phase On/Off, reference manual pp. 276-277) inverts the phase of the
+		// selected audio events and gives it back on the next toggle, from the first one's as the info line shows
+		// it (#2178).
 		// With the range selection tool,
 		// edit.delete deletes the range; edit.cut, edit.copy, edit.cutTime, edit.deleteTime, edit.insertSilence,
 		// edit.splitRange and edit.cropRange edit it, edit.paste and edit.pasteTime paste at its start (without a range
@@ -421,11 +424,12 @@ namespace gnubase::ui
 		// grid step without its contents, the start and end nudges its edges, and edit.nudgeTopUp, edit.nudgeTopDown,
 		// edit.nudgeBottomUp and edit.nudgeBottomDown take a track in or out at its top or bottom (reference manual pp.
 		// 288-291). With editing.rangeToolSplitsPartlySelectedEvents, edit.mute and edit.unmute set what lies in a
-		// range with a length, cut at its edges (range.set), and edit.moveStartToCursor and edit.moveEndToCursor move
-		// it to the cursor with the range (range.move), edit.nudgeContentsLeft and edit.nudgeContentsRight (Mod and
-		// the toolbar's Move Left and Move Right) a grid step and edit.toSelectedTrack (Event/Range to Selected
-		// Track) onto the tracks from the first of useTrackSelection's on; off, they take the selected events, which
-		// edit.toSelectedTrack moves onto those tracks, as many apart as they are. edit.snap (snap on or off)
+		// range with a length, cut at its edges (range.set), as audio.invertPhase does, and edit.moveStartToCursor and
+		// edit.moveEndToCursor move it to the cursor with the range (range.move), edit.nudgeContentsLeft and
+		// edit.nudgeContentsRight (Mod and the toolbar's Move Left and Move Right) a grid step and edit.toSelectedTrack
+		// (Event/Range to Selected Track) onto the tracks from the first of useTrackSelection's on; off, they take the
+		// selected events, which edit.toSelectedTrack moves onto those tracks, as many apart as they are. edit.snap
+		// (snap on or off)
 		// and edit.snapPointToCursor (the selected audio events' snap points); and the tools: tool.objectSelection,
 		// tool.rangeSelection, tool.draw, tool.erase, tool.split, tool.glue, tool.mute, tool.zoom, tool.line,
 		// tool.play, tool.next, tool.previous and tool.combineSelectionTools (on or off).
