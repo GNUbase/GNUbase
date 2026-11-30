@@ -1608,7 +1608,7 @@ namespace gnubase::ui
 			const float height = element->GetBox().GetSize(Rml::BoxArea::Border).y;
 			if (top.y + height < y0 || top.y > y1)
 				continue;
-			const double start = static_cast<double>(row->start);
+			const auto start = static_cast<double>(row->start);
 			const bool inside = row->isNote() ? (start < x1 && start + static_cast<double>(row->length) > x0)
 											  : (start >= x0 && start <= x1);
 			if (inside)
