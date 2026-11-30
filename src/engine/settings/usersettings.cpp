@@ -42,7 +42,7 @@ namespace gnubase::engine::settings
 		// it and above it, "#rrggbb".
 		Json colorHandlesSchema()
 		{
-			const Json color = {{"type", "string"}, {"pattern", "^#[0-9a-fA-F]{6}$"}};
+			const Json color = {{"type", "string"}, {"pattern", "^#[0-9A-Fa-f]{6}$"}, {"maxLength", 7}};
 			const Json handle = {{"type", "object"},
 				{"properties",
 					{{"level", {{"type", "number"}, {"minimum", -120}, {"maximum", 24}}}, {"lower", color},
@@ -701,7 +701,7 @@ namespace gnubase::engine::settings
 					"The colors a new meter color handle gets (reference manual p. 468), in turn as handles are "
 					"added, each \"#rrggbb\": the colors are the user's, not a theme's.",
 					Json{{"type", "array"}, {"minItems", 1},
-						{"items", Json{{"type", "string"}, {"pattern", "^#[0-9a-fA-F]{6}$"}}}},
+						{"items", Json{{"type", "string"}, {"pattern", "^#[0-9A-Fa-f]{6}$"}, {"maxLength", 7}}}},
 					Json::array({"#3fae4f", "#9fbf2f", "#e0c020", "#e08020", "#d03030"})},
 				{"meter.colorHandles",
 					"The level meters' color handles (reference manual pp. 467-468), by scale (meter.scale's names): "
