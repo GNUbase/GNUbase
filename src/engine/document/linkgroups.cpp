@@ -66,8 +66,8 @@ namespace gnubase::engine
 		}
 
 		// Changes a group by what the parameters have, takes its channels and its VCA fader from other groups, and
-		// checks the result. A group with a VCA fader doesn't link the volume (p. 517): giving it one turns volume off
-		// unless the parameters say otherwise, taking it away turns it back on.
+		// checks the result. A group with a VCA fader only links the sends and the routing (p. 458): giving it one
+		// turns the other links off, taking it away turns the volume link back on.
 		void change(Project& project, LinkGroup& group, const Json& parameters, CommandContext& context)
 		{
 			const ObjectId vcaBefore = group.vca;
@@ -96,8 +96,16 @@ namespace gnubase::engine
 			group.eq = parameters.value("eq", group.eq);
 			group.dynamics = parameters.value("dynamics", group.dynamics);
 			group.sends = parameters.value("sends", group.sends);
-			if (group.vca != vcaBefore)
-				group.volume = group.vca == 0;
+			group.inserts = parameters.value("inserts", group.inserts);
+			group.automation = parameters.value("automation", group.automation);
+			group.routing = parameters.value("routing", group.routing);
+			group.selection = parameters.value("selection", group.selection);
+			if (group.vca != 0)
+				// With a VCA fader, only the sends and the routing are activated (p. 458).
+				group.volume = group.pan = group.mute = group.record = group.eq = group.dynamics = group.inserts =
+					group.automation = group.selection = false;
+			else if (group.vca != vcaBefore)
+				group.volume = true; // taking the VCA fader away turns the volume link back on (p. 518)
 			group.volume = parameters.value("volume", group.volume);
 			require(!group.volume || group.vca == 0, "a link group with a VCA fader doesn't link the volume");
 			require(std::find(group.channels.begin(), group.channels.end(), group.vca) == group.channels.end(),
@@ -218,7 +226,8 @@ namespace gnubase::engine
 		const Json flagSchema = {{"type", "boolean"}};
 		const Json properties = {{"name", {{"type", "string"}}}, {"channels", {{"type", "array"}, {"items", idSchema}}},
 			{"volume", flagSchema}, {"pan", flagSchema}, {"mute", flagSchema}, {"record", flagSchema},
-			{"eq", flagSchema}, {"dynamics", flagSchema}, {"sends", flagSchema}, {"vca", idSchema}};
+			{"eq", flagSchema}, {"dynamics", flagSchema}, {"sends", flagSchema}, {"inserts", flagSchema},
+			{"automation", flagSchema}, {"routing", flagSchema}, {"selection", flagSchema}, {"vca", idSchema}};
 		const Json groupResult = {
 			{"type", "object"}, {"properties", {{"group", {{"type", "object"}}}}}, {"required", {"group"}}};
 		const std::string settings =
@@ -226,13 +235,19 @@ namespace gnubase::engine
 			"were in, and a group left without channels goes (linkGroup.removed). What a change to one of them passes "
 			"on to the others (channel.set, unless linked is false): "
 			"volume (the fader, by as much as it moved), pan (likewise), mute (the mute, solo and listen buttons), "
-			"record (record enable and monitor), eq (the equalizer's changes), dynamics (the strip's: gate, compressor "
-			"and limiter), sends (the sends' changes, on by default; a channel that can't take one, such as a send to "
-			"itself, keeps its own). vca: the channel of a VCA track that controls the group, or 0; it "
+			"record (record enable and monitor), eq (the equalizer's changes, by as much as they moved), dynamics (the "
+			"strip's: gate, compressor and limiter, likewise), sends (the sends' changes, on by default: the levels by "
+			"as much as they moved, the rest as given; a channel that can't take one, such as a send to itself, keeps "
+			"its "
+			"own), inserts (the slots' settings, at the slot level: a change to one slot goes to the same slot of the "
+			"others, p. 460), automation (the automation lanes' read/write states, of the lanes for the same target), "
+			"routing (the input and output routing, on by default), selection (the selection, on by default). "
+			"vca: the channel of a VCA track that controls the group, or 0; it "
 			"leaves the group it controlled. The VCA fader's volume adds to each channel's, its automation to theirs, "
 			"and its buttons pass on to them; VCA faders can be in groups that other VCA faders control, but never "
-			"control themselves. A group with a VCA fader doesn't link the volume: giving it one turns volume off, "
-			"taking it away turns it on, unless volume is given.";
+			"control themselves. A group with a VCA fader doesn't link the volume, and only the sends and the routing "
+			"stay on (p. 458): giving it one turns the volume and the other links off, taking it away turns the volume "
+			"back on, unless volume is given.";
 
 		const auto schema = [&properties, &idSchema](bool add)
 		{
@@ -247,8 +262,9 @@ namespace gnubase::engine
 		model.addEdit(engine,
 			{"linkGroup.add", 1,
 				"Links channels in a new link group (reference manual pp. 457-459), named Link Group N, with a number "
-				"no other group's name has, unless name is given; by default it links the volume and the sends, or "
-				"with a VCA fader the sends. " +
+				"no other group's name has, unless name is given; by default it links the volume, the sends, the "
+				"routing "
+				"and the selection (p. 458), or with a VCA fader only the sends and the routing. " +
 					settings + " Emits linkGroup.added.",
 				schema(true), groupResult, false},
 			"Link channels", addLinkGroup);

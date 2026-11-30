@@ -281,8 +281,8 @@ namespace gnubase::engine
 		}
 
 		// The channel.set key a parameter's change passes on as, or none for the parameters a link group doesn't link:
-		// an instrument's, a plugin's and a MIDI effect's, and the pre section's, which channel.set doesn't pass on
-		// either (docs/features/link-groups.md).
+		// an instrument's, a MIDI effect's, and the pre section's, which channel.set doesn't pass on either
+		// (docs/features/link-groups.md). A plugin's parameter goes on at the slot level instead (p. 460).
 		const char* linkKey(const AutomationTarget& target)
 		{
 			switch (target.type)
@@ -303,11 +303,37 @@ namespace gnubase::engine
 		}
 
 		// Passes a parameter's new value on to the channels linked to the channel's, as channel.set does: the fader
-		// and the pan by as much as they moved, stopping at their ends, the mute as it is now, and a section's
-		// parameter to every channel that has the sections. Announces every channel it changed.
-		void passOn(Project& project, const Channel& channel, const ChannelParameter& parameter, double before,
-			double newValue, bool linked, CommandContext& context)
+		// and the pan by as much as they moved, stopping at their ends, the mute as it is now, a section's parameter
+		// by as much as it moved (a switch as it is now, p. 460 without Abs), and a plugin's parameter to the same slot
+		// of the others, as the value given. Announces every channel and slot it changed.
+		void passOn(Project& project, const ProjectModel& model, const Channel& channel,
+			const ChannelParameter& parameter, double before, double newValue, bool linked, CommandContext& context)
 		{
+			if (parameter.target.type == AutomationTargetType::Plugin)
+			{
+				// The inserts link at the slot level (p. 460): the parameter goes on to the same slot of the linked
+				// channels that have the same plugin in it.
+				if (!linked)
+					return;
+				const std::vector<ObjectId>& slots = project.channels.at(channel.id).slots;
+				const auto at = std::find(slots.begin(), slots.end(), parameter.target.slot);
+				if (at == slots.end())
+					return;
+				const size_t index = static_cast<size_t>(std::distance(slots.begin(), at));
+				const std::string& plugin = project.slots.at(parameter.target.slot).plugin;
+				for (const ObjectId other : linkedTo(project, channel.id, "inserts", true))
+				{
+					const Channel& otherChannel = project.channels.at(other);
+					if (otherChannel.format == ChannelFormat::None || index >= otherChannel.slots.size())
+						continue;
+					Slot& otherSlot = project.slots.at(otherChannel.slots[index]);
+					if (otherSlot.plugin != plugin)
+						continue;
+					otherSlot.parameters[parameter.target.parameter] = newValue;
+					context.emit("plugin.changed", {{"slot", model.describeSlot(project, otherSlot.id)}});
+				}
+				return;
+			}
 			const char* const key = linkKey(parameter.target);
 			if (key == nullptr)
 				return;
@@ -326,7 +352,18 @@ namespace gnubase::engine
 					break;
 				default: // a section's parameter, which only a channel with audio has
 					if (to.format != ChannelFormat::None)
-						setStripValue(to.sections, parameter.target.parameter, newValue);
+					{
+						const processors::ParameterInfo* info = findStripParameter(parameter.target.parameter);
+						if (info != nullptr && info->stepped)
+							setStripValue(to.sections, parameter.target.parameter, newValue);
+						else if (info != nullptr)
+							// By as much as it moved, stopping at the parameter's ends (p. 460, without Abs).
+							setStripValue(to.sections, parameter.target.parameter,
+								std::clamp(stripValue(to.sections, parameter.target.parameter) + (newValue - before),
+									info->minimum, info->maximum));
+						else
+							setStripValue(to.sections, parameter.target.parameter, newValue);
+					}
 					break;
 				}
 				if (to == unchanged)
@@ -446,7 +483,7 @@ namespace gnubase::engine
 				context.emit("plugin.changed", {{"slot", model.describeSlot(project, parameter.target.slot)}});
 			else
 				context.emit("channel.changed", {{"channel", toJson(channel)}});
-			passOn(project, channel, parameter, before, newValue, parameters.value("linked", true), context);
+			passOn(project, model, channel, parameter, before, newValue, parameters.value("linked", true), context);
 			return {{"parameter", describe(project, channel, parameter)}};
 		}
 
@@ -539,8 +576,11 @@ namespace gnubase::engine
 				"whole numbers. Volume and pan changes glide over 5 ms. A channel that gets another instrument "
 				"starts with its parameters at their defaults. On a channel in a link group (linkGroup.add) a change "
 				"of the fader's volume, pan or mute or of the strip's equalizer or dynamics goes on to its other "
-				"channels as channel.set passes it on, the fader and the pan by as much as they moved, unless linked "
-				"is false; all in the same undo step. Returns the parameter.",
+				"channels as channel.set passes it on, the fader and the pan by as much as they moved and the "
+				"section's "
+				"parameters likewise (a switch as it is now), unless linked "
+				"is false; a plugin's parameter in one of its slots goes on to the same slot of the others when the "
+				"group links the inserts; all in the same undo step. Returns the parameter.",
 				objectSchema({{"channel", idSchema}, {"target", targetSchema}, {"value", {{"type", "number"}}},
 								 {"text", {{"type", "string"}}}, {"linked", {{"type", "boolean"}}}},
 					{"channel", "target"}),
