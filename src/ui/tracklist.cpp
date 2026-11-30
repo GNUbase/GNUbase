@@ -1593,12 +1593,33 @@ namespace gnubase::ui
 		{
 			Rml::Element* element = m_view->GetChild(i);
 			const uint64_t track = m_tracks[static_cast<size_t>(i)].id;
-			setClass(*element, "in-place", m_inPlaceShown.count(track) != 0);
+			const bool open = m_inPlaceShown.count(track) != 0;
+			setClass(*element, "in-place", open);
+			// The row hosts the in-place editor's keyboard at its right edge (#1766, reference manual p. 1259), which
+			// the editor fills (ui::InPlaceEditors). The name and the controls keep clear of it (base.rcss).
+			if (Rml::Element* keyboard = element->QuerySelector(".track-keyboard"))
+			{
+				if (!open)
+					element->RemoveChild(keyboard);
+			}
+			else if (open)
+			{
+				const Rml::ElementPtr holder = element->GetOwnerDocument()->CreateElement("div");
+				// keepselection: a press on a key is the editor's, not the row's to select.
+				holder->SetInnerRML(R"(<div class="track-keyboard" keepselection=""/>)");
+				element->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+			}
 			if (Rml::Element* button = element->QuerySelector("button[control=editInPlace]"))
-				setClass(*button, "checked", m_inPlaceShown.count(track) != 0);
+				setClass(*button, "checked", open);
 			if (Rml::Element* triangle = element->QuerySelector(".in-place-toolbar-toggle"))
 				setClass(*triangle, "checked", m_toolbarsShown.count(track) != 0);
 		}
+	}
+
+	Rml::Element* TrackList::inPlaceKeyboard(uint64_t track) const
+	{
+		Rml::Element* row = rowElement(track);
+		return row != nullptr ? row->QuerySelector(".track-keyboard") : nullptr;
 	}
 
 	const Json& TrackList::arranger() const
@@ -3050,6 +3071,12 @@ namespace gnubase::ui
 		const Row* row = rowOf(target);
 		if (row == nullptr)
 			return;
+		// The in-place editor's keyboard in the row (#1766): a press on it is the editor's, to play a pitch or zoom,
+		// not the row's to select, move or size.
+		for (const Rml::Element* part = target; part != nullptr && part->GetTagName() != "listitem";
+			part = part->GetParentNode())
+			if (part->IsClassSet("track-keyboard"))
+				return;
 		selectLane(event, laneAt(target));
 		// A right click on a track that isn't selected selects it, for the context menu.
 		const std::vector<uint64_t> tracks = selection();

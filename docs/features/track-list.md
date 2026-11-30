@@ -115,8 +115,15 @@ sends engine commands, so whatever another client changes shows at once.
                                           instrument tracks: value none or a program's name
         button.in-place-toolbar-toggle    MIDI and instrument rows, shown while .in-place: the in-place editor's
                                           toolbar triangle (in-place-editor.md)
+        .track-keyboard               .in-place rows: the host of the in-place editor's keyboard, at the row's right
+                                          edge (p. 1259); the editor fills it (in-place-editor.md), and the row's
+                                          right padding keeps the name and controls clear of it
     .drop-line                    where dragged tracks go, .shown while dragging
 ```
+
+While a track's in-place editor is open, its row also hosts the editor's keyboard at its right edge, beside the event
+display: the editor fills the `.track-keyboard` with the piano keyboard and takes its presses, which are not the row's
+to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
 
 - **Width.** The track list starts 280 dp wide (`size` in `project.rml`). Dragging the divider between it and the
   event display (`splitter for="trackList"`) sizes it, between its minimum of 120 dp and what leaves the event display

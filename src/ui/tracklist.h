@@ -58,6 +58,10 @@ namespace gnubase::ui
 		// selects it, Ctrl or Shift adds or removes it, a click on a track's own row deselects them. Unadded lanes
 		// (#1918) only with unadded, for the paste, which adds them: they have no automation to copy.
 		std::vector<uint64_t> selectedLanes(bool unadded = false) const;
+		// The element in a track's row that hosts its in-place editor's keyboard (#1766, reference manual p. 1259):
+		// the .track-keyboard at the row's right edge, while the track's in-place editor is open, else null. The
+		// in-place editor fills it with the keyboard (ui/inplaceeditor.h, ui/keyeditor.h).
+		Rml::Element* inPlaceKeyboard(uint64_t track) const;
 		// Whether automation.copy copied automation (its event automation.copied) since the project started: when the
 		// Paste Automation commands have something to paste.
 		bool automationCopied() const { return m_automationCopied; }

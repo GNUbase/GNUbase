@@ -79,6 +79,13 @@ namespace
 
 		std::string editor() const { return ".in-place-editor[track=\"" + std::to_string(track) + "\"]"; }
 
+		// The keyboard in a track's row of the track list, beside its in-place editor (reference manual p. 1259).
+		std::string keysOf(uint64_t of) const
+		{
+			return ".track-list listitem[value=\"" + std::to_string(of) + "\"] .key-editor-keys";
+		}
+		std::string keys() const { return keysOf(track); }
+
 		// The toolbar's triangle at the upper right of the track's row in the track list (reference manual p. 1259).
 		std::string triangle() const
 		{
@@ -491,30 +498,49 @@ TEST_CASE("two in-place editors and the lower zone's key editor have menus and s
 
 TEST_CASE("dragging the keyboard's left part zooms the pitches of an in-place editor", "[ui]")
 {
-	// Reference manual p. 1261.
+	// Reference manual p. 1261. The keyboard sits in the track's row of the track list, beside the editor (p. 1259):
+	// the event display's start is the grid's own.
 	Fixture f;
 	f.app.keys().run("editor.openInPlace", Json::object(), f.app.main(), nullptr);
 	REQUIRE(f.app.waitUntil([&] { return f.elements(f.editor() + " .key-note").size() == 2; }));
 	f.settle(2);
+	// The row hosts the keyboard, and the editor has none of its own.
+	REQUIRE(f.app.waitUntil([&] { return f.elements(f.keys()).size() == 1; }));
+	CHECK(f.elements(f.editor() + " .key-editor-keys").empty());
+	const Json editorBox = f.box(f.editor());
+	const Json area = f.box(".event-area");
+	// The event display's start is the grid's own now, and the keyboard sits beside it, in the track list's column.
+	CHECK(
+		std::abs(f.box(f.editor() + " .key-editor-grid").at("x").get<double>() - editorBox.at("x").get<double>()) <= 1);
+	CHECK(editorBox.at("x").get<double>() == area.at("x").get<double>());
+	const Json host = f.box(".track-list listitem[value=\"" + std::to_string(f.track) + "\"] .track-keyboard");
+	CHECK(host.at("x").get<double>() + host.at("width").get<double>() <= editorBox.at("x").get<double>());
 	f.scroll(127); // the top of the pitches in view, where a zoom in keeps them
-	const Json keyboard = f.box(f.editor() + " .key-editor-keys");
+	const Json keyboard = f.box(f.keys());
+	const Json grid = f.box(f.editor() + " .key-editor-grid");
 	const Json body = f.box(f.editor() + " .key-editor-body");
 	const int left = keyboard.at("x").get<int>() + 4; // the keyboard's left 12 dp
 	const int high = body.at("y").get<int>() + 100;
 	const double top = keyboard.at("y").get<double>();
 	CHECK(std::abs(f.box(f.editor() + " .key-editor-row").at("height").get<double>() - 10.0) <= 0.5);
+	// The keyboard in the row is as high as the note display's rows, starts where its grid does, and the host is as
+	// high as the note display itself.
+	REQUIRE(f.app.waitUntil([&] { return std::abs(f.box(f.keys()).at("height").get<double>() - 1280.0) <= 1; }));
+	CHECK(std::abs(keyboard.at("y").get<double>() - grid.at("y").get<double>()) <= 1);
+	CHECK(std::abs(host.at("y").get<double>() - body.at("y").get<double>()) <= 1);
+	CHECK(std::abs(host.at("height").get<double>() - body.at("height").get<double>()) <= 1);
 
 	// A drag 100 px to the right doubles the rows' height; the pitch at the top of the view stays there.
 	f.app.ui().drag(std::nullopt, {"", 0, ui::Point{left, high}}, {"", 0, ui::Point{left + 100, high}});
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(std::abs(f.box(f.editor() + " .key-editor-row").at("height").get<double>() - 20.0) <= 0.5);
-	CHECK(std::abs(f.box(f.editor() + " .key-editor-keys").at("height").get<double>() - 2560.0) <= 1);
-	CHECK(std::abs(f.box(f.editor() + " .key-editor-key[pitch=\"127\"]").at("y").get<double>() - top) <= 1);
+	REQUIRE(f.app.waitUntil([&] { return std::abs(f.box(f.keys()).at("height").get<double>() - 2560.0) <= 1; }));
+	CHECK(std::abs(f.box(f.keys() + " .key-editor-key[pitch=\"127\"]").at("y").get<double>() - top) <= 1);
 
-	// A drag 80 px up scrolls the pitches down by as much.
+	// A drag 80 px up scrolls the pitches down by as much, in the row's keyboard as in the editor's rows.
 	f.app.ui().drag(std::nullopt, {"", 0, ui::Point{left, high}}, {"", 0, ui::Point{left, high - 80}});
 	f.app.shell().step(std::chrono::milliseconds(0));
-	CHECK(std::abs(f.box(f.editor() + " .key-editor-key[pitch=\"127\"]").at("y").get<double>() - (top - 80)) <= 1);
+	CHECK(std::abs(f.box(f.keys() + " .key-editor-key[pitch=\"127\"]").at("y").get<double>() - (top - 80)) <= 1);
 }
 
 TEST_CASE("a double click on the lanes' footer closes the in-place editor", "[ui]")
@@ -828,7 +854,10 @@ TEST_CASE("a key held in an in-place editor that closes ends its pitch", "[ui]")
 	f.app.appUi().trackList()->select({strings});
 	f.app.call("editor.inPlace", {{"tracks", {strings}}, {"open", true}});
 	const std::string lane = ".in-place-editor[track=\"" + std::to_string(strings) + "\"]";
-	REQUIRE(f.app.waitUntil([&] { return f.elements(lane + " .key-editor-keys").size() == 1; }));
+	// The keyboard sits in the track's row of the track list, beside the editor (reference manual p. 1259).
+	const std::string keys = ".track-list listitem[value=\"" + std::to_string(strings) + "\"] .key-editor-keys";
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements(keys).size() == 1 && f.elements(lane + " .key-editor-keys").empty(); }));
 	// The lane in view, and C3 in its rows.
 	const std::vector<uint64_t>& lanes = f.display.laneTracks();
 	const auto found = std::find(lanes.begin(), lanes.end(), strings);
@@ -836,7 +865,7 @@ TEST_CASE("a key held in an in-place editor that closes ends its pitch", "[ui]")
 	f.display.scrollVertically(f.display.laneTops().at(static_cast<size_t>(found - lanes.begin())));
 	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().inPlaceEditors()->keyEditor(strings)->scrollToPitch(60); }));
 	f.app.shell().step(std::chrono::milliseconds(0));
-	const Json keyboard = f.box(lane + " .key-editor-keys");
+	const Json keyboard = f.box(keys);
 	const Json grid = f.box(lane + " .key-editor-grid");
 	const double y = grid.at("y").get<double>() + ((127.5 - 60) / 128.0 * grid.at("height").get<double>());
 	// The key is in view: inside the lane's box and the window, wherever the lower zone and the window's size leave it.
@@ -854,6 +883,8 @@ TEST_CASE("a key held in an in-place editor that closes ends its pitch", "[ui]")
 
 	f.app.call("editor.inPlace", {{"tracks", {strings}}, {"open", false}});
 	REQUIRE(f.app.waitUntil([&] { return f.elements(lane).empty(); }));
+	// The keyboard left the track's row with the editor.
+	REQUIRE(f.app.waitUntil([&] { return f.elements(keys).empty(); }));
 	CHECK(sound.plays({{0x90, 60, 100}, {0x80, 60, 0}}));
 }
 
@@ -936,8 +967,9 @@ TEST_CASE("the track list's Edit In-Place opens and closes the in-place editor, 
 	const Json shown = f.box(triangle);
 	const Json rowBox = f.box(row(f.track));
 	CHECK(std::abs(shown.at("y").get<double>() - rowBox.at("y").get<double>()) <= 1);
+	// At the upper right of the row's name and controls, left of the keyboard the row hosts at its right edge.
 	CHECK(std::abs(shown.at("x").get<double>() + shown.at("width").get<double>() - rowBox.at("x").get<double>() -
-			  rowBox.at("width").get<double>()) <= 1);
+			  rowBox.at("width").get<double>() + 48.0) <= 1);
 	CHECK(f.elements(f.editor() + " .in-place-toolbar-toggle").empty()); // not over the editor
 
 	// The triangle shows the toolbar and the info line, and hides them again.

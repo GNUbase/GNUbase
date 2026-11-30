@@ -4,6 +4,7 @@
 #include "ui/docking.h"
 #include "ui/eventdisplay.h"
 #include "ui/timeformat.h"
+#include "ui/tracklist.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -59,8 +60,8 @@ namespace gnubase::ui
 		}
 	}
 
-	InPlaceEditors::InPlaceEditors(EventDisplay& display, EngineBinding& binding)
-		: m_display(display), m_binding(binding)
+	InPlaceEditors::InPlaceEditors(EventDisplay& display, EngineBinding& binding, std::function<TrackList*()> tracks)
+		: m_display(display), m_binding(binding), m_tracks(std::move(tracks))
 	{
 		Rml::Element& area = display.eventArea();
 		Rml::ElementPtr element = area.GetOwnerDocument()->CreateElement("div");
@@ -256,6 +257,8 @@ namespace gnubase::ui
 		const auto found = m_editors.find(track);
 		if (found == m_editors.end())
 			return;
+		// The keyboard leaves the track's row with the editor.
+		found->second.keys->setKeysHost(nullptr);
 		found->second.keys.reset(); // before its element goes
 		removeMenus(found->second);
 		if (Rml::Element* element = found->second.element.get())
@@ -277,7 +280,15 @@ namespace gnubase::ui
 			reconcile();
 		}
 		for (auto& [track, editor] : m_editors)
+		{
+			// The keyboard sits in the track's row of the track list (reference manual p. 1259): give the editor the
+			// row's .track-keyboard, which the list makes while the editor is open, also after it rebuilt its rows.
+			if (m_tracks)
+				if (TrackList* list = m_tracks())
+					if (Rml::Element* host = list->inPlaceKeyboard(track))
+						editor.keys->setKeysHost(host);
 			place(track, editor);
+		}
 	}
 
 	void InPlaceEditors::place(uint64_t track, Editor& editor)
@@ -326,6 +337,8 @@ namespace gnubase::ui
 		const double start = view.start + (offset * view.scale);
 		editor.keys->setTimeRange(
 			std::make_pair(time.tempo.toTicks(start), time.tempo.toTicks(start + (width * view.scale))), &time.tempo);
+		// The keyboard in the track list's row follows the note display: its place in the row, and its scroll.
+		editor.keys->placeKeys();
 	}
 
 	void InPlaceEditors::ProcessEvent(Rml::Event& event)
