@@ -1,9 +1,11 @@
 # Snap and grid
 
 Where editing in the project window puts positions (#87, reference manual pp. 105-109): snap types, grid types, snap
-points, shuffle and snap to zero crossing. The engine's part is `src/engine/document/snap.h` with the `snap.*`
-commands, plus `event.setSnapPoint`, `event.shuffle` and the `zeroCrossing` flag of `event.split` and `event.resize`
-in `eventedits.cpp`; the event display's is in `src/ui/eventediting.cpp` and `eventdisplaymenus.cpp`.
+points, shuffle and snap to zero crossing, and the nudge grid of its own that the nudge commands use (#2206, pp. 62,
+258, 267). The engine's part is `src/engine/document/snap.h` with the `snap.*` commands and
+`src/engine/document/nudge.h` with the `nudge.*` ones, plus `event.setSnapPoint`, `event.shuffle` and the
+`zeroCrossing` flag of `event.split` and `event.resize` in `eventedits.cpp`; the event display's is in
+`src/ui/eventediting.cpp` and `eventdisplaymenus.cpp`.
 
 ## Settings
 
@@ -40,6 +42,28 @@ display and in `snap.position` alike. The seconds and frame grids count from the
 (`project.set {startTime}`), as the ruler's seconds and timecode marks do (`SnapGrid::startTime`, #537): with a start
 time that isn't a whole frame, the frame lines stay on the ruler's frames, and the first line is the first one after
 the project start. The sample grids count from the project start, as the samples ruler does.
+
+## Nudge grid
+
+The nudge buttons and the nudge key commands move and resize events by a step of the nudge grid, which is a snap grid
+of its own (#2206, reference manual pp. 62, 258, 267); the mouse keeps the snap grid, so a project can snap to bars with
+the mouse while the nudges move to a time position (pp. 258-259). The project keeps the nudge grid beside its snap
+settings (`Project::nudge`, `src/engine/document/nudge.h`): like them it isn't an undo step, it is saved in the
+DAWproject extension entry, and `project.get` has it as `nudge`. `nudge.get` reads it, `nudge.set` changes what it is
+given and emits `nudge.changed`. It starts linked to the snap grid.
+
+`linkToGrid`, on by default, makes the nudge grid the snap grid's: its time format and, with it, its step. With
+`linkToPrimaryTimeFormat`, the nudge grid follows the primary time format, the project setup's (`project.set
+{timeFormat}`, p. 317), at the step width that format keeps. At most one of the two links is on, and turning one on
+turns the other off; deactivating the one in use leaves the nudge grid a time format and a value of its own, which is
+what the two off mean. `format` is that time format (`barsBeats`, `seconds`, `timecode`, `samples` or `userFrames`),
+and `grids` keeps the step of each, by default `bar`, `100ms`, `frame`, `100samples` and `frame`, the snap grid's own
+defaults; naming a `format` chooses which of its own without touching the links, and a `grid` sets the step of the
+format named beside it, or of its own. The step is that format's grid type, so the frames of a user frames format are
+the timecode's, as in the snap grid. `adaptToZoom` isn't a nudge grid, since the view chooses it (p. 107): `nudge.set`
+refuses it, and settings loaded with one keep the step they have. `nudgeFormat` and `nudgeGrid` resolve the format and
+the step in use from the settings, the snap settings and the primary time format, and the event display takes
+`engine::gridStep` at them, at the selection's start.
 
 | Snap type | A position goes to | Reference |
 |---|---|---|
@@ -116,6 +140,13 @@ the project start. The sample grids count from the project start, as the samples
   engine's table (`engine::gridTypes`), the chosen one checked. Every change goes to the engine with `snap.set`; the
   display follows `snap.changed` and `project.get`. A grid type picked from the menu goes with the format the menu
   shows, so it is that format's even when the engine has switched to another one meanwhile.
+- **The nudge grid's menu** (`#nudge-settings-menu`, opened by `#nudge-settings`): Link to Grid and Link to Primary
+  Time Format, which the display checks, a separator, the time formats, and after a last separator the steps of the
+  format the nudge grid follows, which the display fills from `engine::gridTypes` as the grid type menu has the
+  ruler's, adapt to zoom left out. A format picks it as the nudge grid's own, which deactivates both links (p. 258);
+  a step goes to the engine with the format it belongs to. Every change goes with `nudge.set`, and the display
+  follows `nudge.changed` and `project.get`, which has the settings as `nudge`. The points beside the Nudge Settings
+  (`#nudge-show-buttons`) show the section's buttons (`#nudge-commands`, [parts-and-events.md](parts-and-events.md)).
 - **Ruler format.** Choosing the ruler's time format sends it to the engine as the snap settings' `format`, and the
   display snaps with that format's grid at once; the ruler shows the format of the project's snap settings, so a
   project opens with the ruler format it was saved with. Until the engine has answered a `snap.set` with a format
@@ -128,8 +159,8 @@ the project start. The sample grids count from the project start, as the samples
   lane runs `event.shuffle`. Splits and resizes carry `zeroCrossing` when it is on.
 - **Adapt to zoom** chooses the finest note value from a half note down to a 64th that is at least 12 dp wide at the
   tempo at the view's left edge; zoomed out further, bars.
-- **Nudging** (`edit.nudge*`) moves by a grid step at the selection's start, snap on or off: a bar, a beat, the
-  quantize step, the zoom's note value, or the linear grid's step.
+- **Nudging** (`edit.nudge*`) moves and resizes by a step of the nudge grid at the selection's start, snap on or off
+  (p. 258): the snap grid's step, the primary time format's, or its own ([Nudge grid](#nudge-grid)).
 - **Commands:** `edit.snap` switches snap on or off (J, the reference's key), `edit.snapPointToCursor` sets the snap
   point of the selected audio events that the cursor is in.
 
@@ -149,6 +180,12 @@ Not yet: the editors' own grids, and a user frame rate setting (fps (User) is 30
 
 ## Checks
 
+- `tests/nudge_tests.cpp`: the nudge grid's settings at their defaults, Link to Grid; Link to Primary Time Format
+  taking Link to Grid's place and back, the link in use deactivated leaving it its own, and the one that isn't in use
+  staying as it is; its own format, the step of each format and a format with its step in one command, a command that
+  fails changing nothing; the format and the step the settings resolve to with each of the three sources; the settings
+  saved with the project, loaded again and not undone, and the ones a file may hold that this build can't nudge by,
+  left out.
 - `tests/snap_tests.cpp`: bar and beat lines across tempo and signature changes, the quantize grid with triplets across
   a tempo change, adapt to zoom, every linear grid and the user's frame rate, grid steps; every snap type and their
   combinations, magnets and the cursor only within range, grid relative in bars across a tempo change, in beats and on a

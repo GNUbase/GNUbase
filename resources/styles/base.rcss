@@ -381,6 +381,14 @@ tabset tab
 	margin-right: 0;
 }
 
+/* The Nudge section's buttons, which the points beside its Nudge Settings show (reference manual p. 62): they come up
+   in a row, and .hidden, which ui::EventDisplay sets and clears, keeps them out of the toolbar until then. */
+.nudge-commands
+{
+	display: flex;
+	align-items: center;
+}
+
 /* A section the toolbar has no room for, or a part it gives up first (fit="spare", such as Warp Quantize On/Off): out
    of the flow and unseen, so it takes no room and no gap, and still laid out, so the docking system knows the width it
    needs to show again. */
