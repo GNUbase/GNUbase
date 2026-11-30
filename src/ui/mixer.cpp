@@ -1573,7 +1573,8 @@ namespace gnubase::ui
 			fader = faders.front().first;
 		if (Rml::Element* select = field("vcaFader"))
 			widgets::fill(*select, faders, fader);
-		for (const std::string link : {"vca", "volume", "pan", "eq", "dynamics", "sends", "mute", "record"})
+		for (const std::string link : {"vca", "volume", "pan", "eq", "dynamics", "sends", "inserts", "mute",
+				 "automation", "routing", "selection", "record"})
 			if (Rml::Element* box = field(link))
 			{
 				if (link == "vca" ? vca != 0 : group->value(link, false))
@@ -1606,15 +1607,22 @@ namespace gnubase::ui
 				element->SetAttribute("disabled", "");
 		};
 		enable(dialog->QuerySelector("[link=vcaFader]"), on);
-		Rml::Element* volume = dialog->QuerySelector("[link=volume]");
-		enable(volume, !on);
-		if (volume != nullptr && vcaChanged)
-		{
-			if (on)
-				volume->RemoveAttribute("checked");
-			else
-				volume->SetAttribute("checked", "");
-		}
+		// With a VCA fader, only the sends and the routing stay on (reference manual p. 458): the dialog turns the
+		// others off and disables them, and turning Use VCA Fader off again turns the volume back on (p. 517).
+		for (const std::string link : {"volume", "pan", "eq", "dynamics", "sends", "inserts", "mute", "automation",
+				 "routing", "selection", "record"})
+			if (Rml::Element* box = dialog->QuerySelector("[link=" + link + "]"))
+			{
+				const bool stays = link == "sends" || link == "routing";
+				enable(box, stays || !on);
+				if (vcaChanged && !stays)
+				{
+					if (on)
+						box->RemoveAttribute("checked");
+					else if (link == "volume")
+						box->SetAttribute("checked", "");
+				}
+			}
 	}
 
 	void Mixer::linkSettingsEvent(Rml::Event& event)
@@ -1645,7 +1653,8 @@ namespace gnubase::ui
 		const auto* fader = dynamic_cast<Rml::ElementFormControl*>(field("vcaFader"));
 		const bool vca = checked("vca") && fader != nullptr && !fader->GetValue().empty();
 		parameters["vca"] = vca ? std::stoull(fader->GetValue()) : 0;
-		for (const char* link : {"pan", "eq", "dynamics", "sends", "mute", "record"})
+		for (const char* link :
+			{"pan", "eq", "dynamics", "sends", "inserts", "mute", "automation", "routing", "selection", "record"})
 			parameters[link] = checked(link);
 		if (!vca)
 			parameters["volume"] = checked("volume");
