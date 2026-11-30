@@ -1011,9 +1011,11 @@ TEST_CASE("the mixer's Routing section picks a channel's input and output bus", 
 	const std::string out = std::to_string(bus(app, "output"));
 	const auto id = [](const Added& added) { return std::to_string(added.channel); };
 
-	// Input Routing lists the input busses, Output Routing the output busses and the group and effect channels whose
-	// audio doesn't come back (reference manual pp. 471-473); a MIDI track plays into an instrument.
-	REQUIRE(app.waitUntil([&] { return options(guitar.channel, "input") == std::vector<std::string>{"0", in}; }));
+	// Input Routing lists the input busses and the output busses, group and effect channels whose audio doesn't come
+	// back, Output Routing the output busses and the group and effect channels' (reference manual pp. 471-473); a MIDI
+	// track plays into an instrument. The main mix is where the track plays, so it can't record it.
+	REQUIRE(app.waitUntil(
+		[&] { return options(guitar.channel, "input") == std::vector<std::string>{"0", in, id(drums)}; }));
 	CHECK(options(guitar.channel, "output") == std::vector<std::string>{"0", out, id(drums)});
 	CHECK(options(drums.channel, "output") == std::vector<std::string>{"0", out});
 	CHECK(options(drums.channel, "input").empty()); // only audio tracks record
@@ -1023,6 +1025,15 @@ TEST_CASE("the mixer's Routing section picks a channel's input and output bus", 
 	// Picking an entry sends channel.set; the list follows what other clients set.
 	select(guitar.channel, "output")->SetValue(id(drums));
 	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("output") == drums.channel; }));
+	// Playing into Drums, the track can record neither it nor the main mix its audio reaches through it.
+	REQUIRE(app.waitUntil([&] { return options(guitar.channel, "input") == std::vector<std::string>{"0", in}; }));
+	// Disconnected, it can record either, and picking the main mix sends channel.set.
+	select(guitar.channel, "output")->SetValue("0");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("output") == 0; }));
+	REQUIRE(app.waitUntil(
+		[&] { return options(guitar.channel, "input") == std::vector<std::string>{"0", in, out, id(drums)}; }));
+	select(guitar.channel, "input")->SetValue(out);
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("input") == bus(app, "output"); }));
 	select(guitar.channel, "input")->SetValue("0");
 	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("input") == 0; }));
 	app.call("channel.set", {{"channel", guitar.channel}, {"output", bus(app, "output")}});

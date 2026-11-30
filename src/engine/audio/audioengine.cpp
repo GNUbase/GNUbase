@@ -638,28 +638,90 @@ namespace gnubase::engine
 		setup.retrospective =
 			static_cast<size_t>(std::max<int64_t>(m_settings.get(settings::g_midiRetrospectiveEvents), 0));
 		setup.pauseFrames = std::llround(30.0 * deviceRate); // reference manual p. 354
-		// Each channel of a track's file records the channel of its input bus with the same number; a bus with fewer
-		// channels gives the others its last one, so a mono input fills a stereo track.
+		// Each channel of a track's file records the channel of what its input plays with the same number: the input
+		// bus's device port, or the graph's channel of the channel or output bus it records (reference manual
+		// pp. 472-473). A source with fewer channels gives the others its last one, so a mono input fills a stereo
+		// track.
 		const RenderSnapshot& snapshot = m_snapshots.latest();
 		const std::vector<std::vector<int>> ports = devicePorts(snapshot.busses, m_inputPorts, m_outputPorts);
+		const std::vector<RecordSource> sources = recordSources(snapshot);
+		const int deviceChannels = m_device->format().inputChannels;
 		std::vector<RecordTrack> tracks;
+		bool crowded = false; // a track that records a channel or bus the graph's channels had no room for
 		for (RecordTrack& track : setup.tracks)
 		{
 			const auto channel = std::find_if(snapshot.channels.begin(), snapshot.channels.end(),
 				[&track](const RenderChannel& candidate) { return candidate.track == track.track; });
-			if (channel == snapshot.channels.end() || channel->input < 0)
+			if (channel == snapshot.channels.end())
 				continue;
-			const std::vector<int>& bus = ports.at(static_cast<size_t>(channel->input));
-			for (int c = 0; c < channelCount(channel->format); ++c)
-				track.ports.push_back(bus.empty() ? -1 : bus[std::min(static_cast<size_t>(c), bus.size() - 1)]);
+			const int channels = channelCount(channel->format);
+			if (channel->input >= 0)
+			{
+				const std::vector<int>& bus = ports.at(static_cast<size_t>(channel->input));
+				for (int c = 0; c < channels; ++c)
+					track.ports.push_back(bus.empty() ? -1 : bus[std::min(static_cast<size_t>(c), bus.size() - 1)]);
+				tracks.push_back(std::move(track));
+				continue;
+			}
+			const auto source = std::find_if(sources.begin(), sources.end(),
+				[&channel](const RecordSource& candidate) { return candidate.channel == channel->id; });
+			if (source == sources.end() || source->channels == 0)
+			{
+				crowded = crowded || channel->inputMix.kind != RenderTarget::Kind::None;
+				continue;
+			}
+			for (int c = 0; c < channels; ++c)
+				track.ports.push_back(deviceChannels + source->base + std::min(c, source->channels - 1));
 			tracks.push_back(std::move(track));
 		}
 		setup.tracks = std::move(tracks);
 		if (!(setup == m_recordSetup))
 		{
+			if (crowded)
+				logging::warning("Recording: the inputs the graph feeds take more than {} channels, so some of what "
+								 "they play isn't recorded",
+					g_graphChannels);
 			m_recordSetup = setup;
 			m_recorder.setup(std::move(setup));
 		}
+	}
+
+	std::vector<AudioEngine::RecordSource> AudioEngine::recordSources(const RenderSnapshot& snapshot)
+	{
+		std::vector<RecordSource> sources;
+		int base = 0; // the graph channel the next source's first channel takes
+		for (size_t i = 0; i < snapshot.channels.size(); ++i)
+		{
+			const RenderChannel& channel = snapshot.channels[i];
+			if (channel.type != TrackType::Audio || !channel.recordEnable ||
+				channel.inputMix.kind == RenderTarget::Kind::None)
+				continue;
+			RecordSource source;
+			source.channel = channel.id;
+			int channels = 0;
+			if (channel.inputMix.kind == RenderTarget::Kind::Bus)
+			{
+				// An output bus's node, which sums what plays into it: an input bus's audio comes from the device.
+				source.node = channel.inputMix.index;
+				channels = channelCount(snapshot.busses[static_cast<size_t>(source.node)].format);
+			}
+			else
+			{
+				// The node of the channel it records, after its fader: its panner's output if that is wider.
+				const RenderChannel& played = snapshot.channels[static_cast<size_t>(channel.inputMix.index)];
+				source.node = static_cast<int>(snapshot.busses.size() + static_cast<size_t>(channel.inputMix.index));
+				channels = channelCount(played.format);
+				if (const ChannelFormat panned = pannerOutput(played.panner); panned != ChannelFormat::None)
+					channels = std::max(channels, channelCount(panned));
+			}
+			if (channels == 0 || base + channels > g_graphChannels)
+				continue; // no audio to record, or no room for it: it records nothing
+			source.base = base;
+			source.channels = channels;
+			base += channels;
+			sources.push_back(source);
+		}
+		return sources;
 	}
 
 	AutoMonitoring AudioEngine::autoMonitoring() const
@@ -784,6 +846,11 @@ namespace gnubase::engine
 		program->sampleRate = snapshot.sampleRate;
 		program->generation = generation;
 		program->releases = releases();
+		// What the graph feeds the tracks that record a channel or an output bus, per graph channel of the recorder's
+		// chunks (updateRecorder reads the same list for the tracks' ports).
+		for (const RecordSource& source : recordSources(snapshot))
+			for (int c = 0; c < source.channels; ++c)
+				program->recordSources.push_back({source.node, c});
 		program->sequencers.assign(m_sequencers.begin(), m_sequencers.end()); // ordered by channel id
 		for (const auto& [channel, instrument] : m_instruments)
 			program->instruments.emplace_back(channel, instrument.channel);
@@ -1303,7 +1370,9 @@ namespace gnubase::engine
 							AutomationTarget{AutomationTargetType::Strip, StripParameter::LimiterOn, 0, 0, 0};
 					});
 			std::optional<Monitoring> monitoring;
-			if (channel.input >= 0)
+			// What a track records from is monitored as a device input is: the input bus, or the channel or output bus
+			// whose audio the graph feeds it (reference manual pp. 472-473).
+			if (channel.input >= 0 || channel.inputMix.kind != RenderTarget::Kind::None)
 				monitoring = Monitoring{channel.monitor, channel.recordEnable, m_autoMonitoring};
 			graph::NodeDesc& node = desc.nodes[firstChannel + i];
 			const auto source = static_cast<size_t>(sourceNode(channel.id));
@@ -1721,10 +1790,19 @@ namespace gnubase::engine
 		for (const PortOutput& port : program.midiOutputs)
 			m_midi.send(port.slot, port.sounds ? port.sounds->events : program.graph.eventsOut(port.node), portTime,
 				format.sampleRate, *port.held, port.sounds ? &port.keys : nullptr);
+		// What the graph fed the tracks that record a channel or an output bus, after their faders, which the recorder
+		// copies in this block: the graph plays them before those tracks, as their input's connections say.
+		for (size_t s = 0; s < program.recordSources.size(); ++s)
+		{
+			const GraphFeed& feed = program.recordSources[s];
+			m_recordGraph[s] = feed.channel < program.graph.outputChannels(feed.node)
+				? program.graph.audio(feed.node)[feed.channel]
+				: nullptr;
+		}
 		// After the graph: the MIDI inserts above the divider played the input there, with their automation, before
 		// it is recorded (MidiSequencer::process).
-		m_recorder.process(
-			block, m_played, m_recordOffset.load(std::memory_order_relaxed), program.sequencers, m_midiInput);
+		m_recorder.process(block, m_played, m_recordOffset.load(std::memory_order_relaxed), program.sequencers,
+			m_midiInput, m_recordGraph.data(), program.recordSources.size());
 		m_tap.capture(block.position, program.instruments);
 		m_playback.endBlock();
 		output(block, program);
