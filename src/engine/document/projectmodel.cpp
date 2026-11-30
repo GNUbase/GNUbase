@@ -2,6 +2,7 @@
 #include "engine/document/projectmodel.h"
 
 #include "engine/audiofile/audiofile.h"
+#include "engine/audiofile/file.h"
 #include "engine/audiofile/resampler.h"
 #include "engine/dawproject/dawproject.h"
 #include "engine/document/audiofunctions.h"
@@ -41,6 +42,7 @@
 #include "engine/midi/quantizecommands.h"
 #include "engine/processors/builtin.h"
 #include "engine/processors/midieffects.h"
+#include "engine/settings/store.h"
 #include "platform/log.h"
 
 #include <algorithm>
@@ -2561,8 +2563,10 @@ namespace gnubase::engine
 			return {{"busses", std::move(changed)}};
 		}
 
-		// The busses of a direction as a preset has them: top-level busses with their child busses.
-		Json presetBusses(const Project& project, BusDirection direction)
+		// The busses of a direction as a preset has them: top-level busses with their child busses. With mainMix, an
+		// output bus also says whether it is the main mix, which a preset leaves out (its first output bus is) but the
+		// last used bus configuration keeps (audio.lastBusConfiguration).
+		Json presetBusses(const Project& project, BusDirection direction, bool mainMix = false)
 		{
 			Json busses = Json::array();
 			for (const Bus& bus : project.busses)
@@ -2574,10 +2578,21 @@ namespace gnubase::engine
 					if (child.parent == bus.id)
 						children.push_back({{"name", child.name}, {"format", formatName(child.format)},
 							{"parentChannels", child.parentChannels}});
-				busses.push_back({{"name", bus.name}, {"format", formatName(bus.format)}, {"ports", bus.ports},
-					{"children", std::move(children)}});
+				Json entry = {{"name", bus.name}, {"format", formatName(bus.format)}, {"ports", bus.ports},
+					{"children", std::move(children)}};
+				if (mainMix)
+					entry["mainMix"] = bus.mainMix;
+				busses.push_back(std::move(entry));
 			}
 			return busses;
+		}
+
+		// The project's bus configuration, as project.new keeps it (audio.lastBusConfiguration): a preset's busses of
+		// both directions, and which output bus is the main mix.
+		Json busConfiguration(const Project& project)
+		{
+			return {{directionName(BusDirection::Input), presetBusses(project, BusDirection::Input)},
+				{directionName(BusDirection::Output), presetBusses(project, BusDirection::Output, true)}};
 		}
 
 		// The user's own presets of a direction, by name.
@@ -2689,6 +2704,52 @@ namespace gnubase::engine
 						changed.push_back(id);
 				}
 			return changed;
+		}
+
+		// Gives the busses of a direction the last used bus configuration (audio.lastBusConfiguration), for a new
+		// project: a configuration that doesn't work, e.g. edited by hand, leaves the busses as they are and warns.
+		void applyBusConfiguration(Project& project, BusDirection direction, const Json& configuration)
+		{
+			// The setting's schema asks for an object and no more, so every member of it is read defensively: a bad
+			// value may not throw here, where the engine's first project is made.
+			if (!configuration.is_object())
+				return;
+			const std::string name = directionName(direction);
+			const Json busses = configuration.value(name, Json());
+			if (!busses.is_array())
+				return; // nothing was used yet
+			// The busses it already has stay, with their ids: a new project then numbers its objects as one without
+			// a configuration does, which clients that compare ids across projects (channel.pasteSettings) rely on.
+			if (busses == presetBusses(project, direction, direction == BusDirection::Output))
+				return;
+			Project withConfiguration = project;
+			try
+			{
+				applyPreset(withConfiguration, direction, busses);
+			}
+			catch (const CommandError& error)
+			{
+				logging::warning("The last used {} bus configuration isn't applied: {}", name, error.what());
+				return;
+			}
+			if (direction == BusDirection::Output)
+			{
+				// The main mix, which a preset leaves out: the output bus that had it among the top-level ones. Only
+				// true counts, as for any member that a hand-edited configuration may give another type.
+				const auto main = std::find_if(busses.begin(), busses.end(),
+					[](const Json& item) { return item.is_object() && item.value("mainMix", Json()) == true; });
+				const auto mainIndex = static_cast<size_t>(std::distance(busses.begin(), main));
+				size_t index = 0;
+				for (Bus& bus : withConfiguration.busses)
+				{
+					if (bus.direction != BusDirection::Output || bus.parent != 0)
+						continue;
+					bus.mainMix = index == mainIndex;
+					++index;
+				}
+				keepMainMix(withConfiguration);
+			}
+			project = std::move(withConfiguration);
 		}
 
 		Json applyBusPreset(Project& project, CommandContext& context)
@@ -3752,7 +3813,21 @@ namespace gnubase::engine
 		}
 	}
 
-	ProjectModel::ProjectModel() : m_project(newProject()), m_snapshots(compile(m_project, 0))
+	namespace
+	{
+		// A new empty project that gets the last used bus configuration (audio.lastBusConfiguration), as the engine's
+		// first project does: the start screen's Close, headless runs and MCP clients stay in it (#2218).
+		Project newConfiguredProject(const Json& configuration)
+		{
+			Project project = newProject();
+			for (const BusDirection direction : {BusDirection::Input, BusDirection::Output})
+				applyBusConfiguration(project, direction, configuration);
+			return project;
+		}
+	}
+
+	ProjectModel::ProjectModel(const Json& lastBusConfiguration)
+		: m_project(newConfiguredProject(lastBusConfiguration)), m_snapshots(compile(m_project, 0))
 	{
 	}
 
@@ -4426,13 +4501,29 @@ namespace gnubase::engine
 			});
 		addControl(engine,
 			{"project.new", 1,
-				"Replaces the project with an empty one that has a stereo input and output bus, or the busses of the "
-				"user's bus presets named Default (see bus.savePreset) and the color set editing.defaultColors, or "
-				"with template, a copy of the project template of that name (see project.templates), and clears the "
-				"undo history. The new project has no file until it is saved.",
+				"Replaces the project with an empty one that has the last used bus configuration (see "
+				"audio.lastBusConfiguration), or the busses of the user's bus presets named Default (see "
+				"bus.savePreset), which win over it, and the color set editing.defaultColors, or with template, a copy "
+				"of the project template of that name (see project.templates), and clears the undo history. The "
+				"busses of the project it replaces become the last used bus configuration, also with a template. The "
+				"new project has no file until it is saved.",
 				objectSchema({{"template", stringSchema}}), noResult, false},
-			[this](CommandContext& context)
+			[this, &engine](CommandContext& context)
 			{
+				// The busses of the project this one replaces are the last used configuration (reference manual p. 44):
+				// a new empty project gets them unless a Default preset says otherwise, and they hold after a restart.
+				// A New from a template keeps them too, though the template's own busses are what it opens.
+				const Json configuration = busConfiguration(m_project);
+				try
+				{
+					engine.modifySetting(context, "audio.lastBusConfiguration",
+						[&configuration](const Json&) { return Json(configuration); });
+				}
+				catch (const settings::SettingsError& error)
+				{
+					// A new project is worth more than the record of its busses: it goes ahead anyway.
+					logging::warning("The last used bus configuration isn't kept: {}", error.what());
+				}
 				if (context.parameters().contains("template"))
 				{
 					opened(loadTemplate(context.parameters().at("template").get<std::string>()), {}, context);
@@ -4444,21 +4535,26 @@ namespace gnubase::engine
 					!colors.empty())
 					project.colors = colorsFromJson(colors);
 				for (const BusDirection direction : {BusDirection::Input, BusDirection::Output})
-					if (const Json presets = userPresets(direction, context); presets.contains("Default"))
+				{
+					const Json presets = userPresets(direction, context);
+					if (!presets.contains("Default"))
 					{
-						// A preset that doesn't work, e.g. edited by hand, leaves the standard busses.
-						Project withPreset = project;
-						try
-						{
-							applyPreset(withPreset, direction, presets.at("Default"));
-							project = std::move(withPreset);
-						}
-						catch (const CommandError& error)
-						{
-							logging::warning(
-								"The {} bus preset Default isn't applied: {}", directionName(direction), error.what());
-						}
+						applyBusConfiguration(project, direction, configuration);
+						continue;
 					}
+					// A preset that doesn't work, e.g. edited by hand, leaves the standard busses.
+					Project withPreset = project;
+					try
+					{
+						applyPreset(withPreset, direction, presets.at("Default"));
+						project = std::move(withPreset);
+					}
+					catch (const CommandError& error)
+					{
+						logging::warning(
+							"The {} bus preset Default isn't applied: {}", directionName(direction), error.what());
+					}
+				}
 				opened(std::move(project), {}, context);
 				return Json::object();
 			});
@@ -5208,6 +5304,7 @@ namespace gnubase::engine
 		registerVolumeCurveCommands(*this, engine);
 		registerEventEditCommands(engine);
 		registerSnapCommands(*this, engine);
+		registerNudgeCommands(*this, engine);
 		registerMixerCommands(*this, engine);
 		registerWorkspaceCommands(*this, engine);
 		registerLinkGroupCommands(*this, engine);
@@ -5398,18 +5495,17 @@ namespace gnubase::engine
 		const Json missing = objectSchema({{"media", integerSchema}, {"path", stringSchema}});
 		addControl(engine,
 			{"media.prepareArchive", 1,
-				"Makes the project self-contained, so that its folder can be archived or moved: copies every media "
-				"file from outside the project folder into its media folder and every freeze file of a frozen track "
-				"from outside it into its Freeze folder, and points the media and tracks at the copies. The "
-				"copies run as a job: this returns at once, job.progress and job.finished events follow, and "
-				"job.cancel stops it and removes the copies. Once they are done, the media and tracks are pointed at "
-				"them as one undo step (media.relink, track.relinkFreeze). The job's result lists the copies as "
-				"copied ({media or tracks, from, to}), files that couldn't be read as missing ({media or tracks, "
-				"path}; they keep their paths), and media and tracks whose path changed while the job ran as changed "
-				"and changedTracks (they keep the new path). The project must have been saved; save it again without "
-				"embedding media to keep "
-				"the new paths. media limits it to those media files, without freeze files, such as the ones "
-				"track.import added (Copy to Active Project Folder, reference manual p. 205).",
+				"Makes the project self-contained, so that its folder can be archived or moved: copies media files, "
+				"freeze files and track pictures from outside its folder into Audio, Freeze and Track Pictures "
+				"respectively, each once per path and kind. Copies run as a job: this returns at once, job.progress "
+				"and job.finished follow, and job.cancel stops it and removes the copies. Once done, media and "
+				"tracks point at the copies as one undo step (media.relink, track.relinkFreeze, "
+				"track.relinkPicture). The job lists copied ({media or tracks, from, to}) and missing ({media or "
+				"tracks, path}), with picture: true on picture entries. Unreadable files keep their paths. Media and "
+				"tracks whose paths changed meanwhile keep their new paths and are listed as changed and "
+				"changedTracks (unique track ids). The project must have been saved; save it again without embedding "
+				"to keep the new paths. media limits copying to those media files, without freeze files or pictures, "
+				"such as the ones track.import added (Copy to Active Project Folder, reference manual p. 205).",
 				objectSchema({{"media", {{"type", "array"}, {"items", integerSchema}}}}),
 				objectSchema({{"job", Jobs::schema()}}, {"job"}), false},
 			[this, &jobs](CommandContext& context)
@@ -5432,11 +5528,57 @@ namespace gnubase::engine
 					if (chosen(id) && !isInside(media.path, file.parent_path()))
 						files.push_back({id, media.path, {}, {}});
 				if (!parameters.contains("media"))
+				{
 					addFreezeCopies(m_project, file.parent_path(), false, files);
+					addPictureCopies(m_project, file.parent_path(), false, files);
+				}
 				return Json{{"job",
 					startMediaCopy(jobs, "media.prepareArchive", std::move(files), mediaFolderFor(file),
 						"Prepare archive", m_openedRevision)}};
 			});
+		const Json pictureEntry = objectSchema(
+			{{"track", integerSchema}, {"from", stringSchema}, {"path", stringSchema}}, {"track", "from", "path"});
+		const Json trackIds = {{"type", "array"}, {"items", integerSchema}};
+		addEdit(engine,
+			{"track.relinkPicture", 1,
+				"Points tracks at picture copies as one undo step. An entry applies only if its track still has "
+				"the picture from and path is a readable regular file; otherwise it is skipped. Paths are kept "
+				"absolute, as in track.set. With project, every entry is skipped unless that project is still open "
+				"(project.revision's project). Returns the tracks relinked and skipped; emits track.changed.",
+				objectSchema(
+					{{"files", {{"type", "array"}, {"items", pictureEntry}}}, {"project", integerSchema}}, {"files"}),
+				objectSchema({{"relinked", trackIds}, {"skipped", trackIds}}, {"relinked", "skipped"}), false},
+			"Relink track pictures",
+			[this](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const bool otherProject =
+					parameters.contains("project") && parameters.at("project").get<uint64_t>() != m_openedRevision;
+				Json relinked = Json::array();
+				Json skipped = Json::array();
+				for (const Json& entry : parameters.at("files"))
+				{
+					const auto id = entry.at("track").get<ObjectId>();
+					const std::string path = entry.at("path").get<std::string>();
+					require(!path.empty(), "path must not be empty");
+					const auto track = project.trackById.find(id);
+					std::error_code error;
+					const auto absolute = std::filesystem::absolute(std::filesystem::u8path(path), error);
+					if (otherProject || track == project.trackById.end() ||
+						track->second.picture != entry.at("from").get<std::string>() || error ||
+						!std::filesystem::is_regular_file(absolute, error) ||
+						!detail::openFile(absolute.u8string(), "rb"))
+					{
+						skipped.push_back(id);
+						continue;
+					}
+					track->second.picture = absolute.lexically_normal().u8string();
+					context.emit("track.changed", {{"track", toJson(track->second)}});
+					relinked.push_back(id);
+				}
+				return Json{{"relinked", std::move(relinked)}, {"skipped", std::move(skipped)}};
+			});
+
 		addControl(engine,
 			{"project.revision", 1,
 				"A number that grows with every change of the project: every edit, undo and redo, and loading or "
@@ -5463,8 +5605,10 @@ namespace gnubase::engine
 			{"project.backup", 1,
 				"Backs the project up as it is now into folder, which must be empty or new: the project file, named "
 				"name (by default after the project file, or else the project), and copies of its media in the "
-				"folder Audio, and of its frozen tracks' freeze files in the folder Freeze, which the project file "
-				"refers to relative to itself, so that the folder opens on another machine. The files in the Mixdown "
+				"folder Audio, of its frozen tracks' freeze files in Freeze, and of track pictures in Track Pictures, "
+				"each once per path and kind. The project file "
+				"refers to these copies relative to itself, so that the folder opens on another machine. The files in "
+				"the Mixdown "
 				"folder of the project's folder, where File > Export > "
 				"Audio Mixdown puts mixdowns, go along into the folder Mixdown, unless skipMixdown is true. The "
 				"project itself stays as it is. minimize keeps only the ranges of audio files "
@@ -5476,7 +5620,8 @@ namespace gnubase::engine
 				"job.progress and job.finished events follow, and job.cancel stops it and removes what it wrote. A "
 				"folder that a running job writes into can't be used. The job's result is {file, files, missing, "
 				"activated, activationError}: missing lists the media files ({media, path}) and freeze files ({track, "
-				"path}) that couldn't be read and keep their old paths, and the files ({path}) and folders ({path, "
+				"path}) and track pictures ({track, path, picture: true}) that couldn't be read and keep their old "
+				"paths, and the files ({path}) and folders ({path, "
 				"folder: true}) of the Mixdown folder that couldn't be read and were left out; activated says whether "
 				"the backup was "
 				"opened, and activationError why not, if it was asked to be.",

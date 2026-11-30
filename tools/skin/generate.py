@@ -947,6 +947,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                                              "background-color": c["text"] + "33"}),
         (".event-display .tool-rectangle", {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"],
                                             "background-color": c["accent"] + "1a"}),
+        # The list editor's event display (docs/features/list-editor.md): the selection rectangle the object selection
+        # tool drags there
+        (".list-editor-rows .tool-rectangle", {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"],
+                                               "background-color": c["accent"] + "1a"}),
         # The track list (docs/features/track-list.md): rows beside the lanes, disabled tracks dimmed, and the line
         # where dragged tracks go
         (".track-list", {"background-color": c["surface"]}),

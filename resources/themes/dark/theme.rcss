@@ -865,6 +865,12 @@
 		border-color: #5ea7b3;
 		background-color: #5ea7b31a;
 	}
+	.list-editor-rows .tool-rectangle
+	{
+		border-width: 1dp;
+		border-color: #5ea7b3;
+		background-color: #5ea7b31a;
+	}
 	.track-list
 	{
 		background-color: #1e2022;
