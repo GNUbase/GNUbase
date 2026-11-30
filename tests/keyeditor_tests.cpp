@@ -499,13 +499,14 @@ TEST_CASE("the MIDI editors' event colors are view state", "[unit]")
 TEST_CASE("the event colors schemes' colors are a user setting", "[unit]")
 {
 	// The event colors setup dialogs (reference manual pp. 1134-1136): 8 velocity ranges, the 12 pitch classes from C,
-	// the 16 MIDI channels and the 16 grid cells of the quantize grid, each a color.
+	// the 16 MIDI channels and, for grid match, the 16 grid positions in a bar plus one for notes off the grid, each a
+	// color.
 	Fixture f;
 	const Json colors = f.call("settings.get", {{"key", "ui.eventColors"}}).at("value");
 	CHECK(colors.at("velocity").size() == 8);
 	CHECK(colors.at("pitch").size() == 12);
 	CHECK(colors.at("channel").size() == 16);
-	CHECK(colors.at("gridMatch").size() == 16);
+	CHECK(colors.at("gridMatch").size() == 17);
 	Json changed = colors;
 	changed["pitch"][0] = "#123456";
 	changed["gridMatch"][5] = "#abcdef";

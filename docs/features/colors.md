@@ -93,8 +93,9 @@ its track's.
   the default, `pitch` and `channel`, each note in the color the user setting `ui.eventColors` gives its velocity's
   range (8 ranges of 16 velocities each, 0-15 to 112-127), its pitch class (12, from C) or its MIDI channel (16);
   `part`, each note in its part's color, its own or else its track's; `gridMatch`, each note in the color
-  `ui.eventColors` gives its grid cell, the quantize grid's cell count from the project's start on, around at the
-  end of its 16 colors, so that notes starting at the same position share one (p. 1133); `soundSlot`, in the color of
+  `ui.eventColors` gives its grid position: the quantize grid's cell within its bar when the note starts on the grid
+  (16 colors, around at the end), or the palette's last color when it starts off it, so that a chord's notes that don't
+  start at the same grid position get different colors (p. 1133); `soundSlot`, in the color of
   the sound slot of its track's articulation map that it plays (`midi::soundSlots`,
   [articulation-maps.md](articulation-maps.md)). There is no item for the style sheets' colors, as in the reference.
   Notes without such a color, selected notes and those of parts that aren't editable keep the style sheets' look. A
@@ -106,7 +107,8 @@ its track's.
 - **The list editor's Event Colors** (pp. 1133-1134, 1249, 1255): its toolbar's `#list-event-colors` opens
   `#list-event-colors-menu` with the same schemes and Setup, on the same `eventColors` of its view, and colors the
   events in its event display (`.list-event`): Velocity and Pitch the notes, Channel every event with a channel (all
-  but SysEx and directions), Part every event, Grid Match every event by its grid cell, Sound Slot the notes.
+  but SysEx and directions), Part every event, Grid Match every event by its grid position in the bar or off the
+  grid, Sound Slot the notes.
   Selected events and those of parts that aren't editable keep the style sheets' look; a colored one has the color
   as `background-color` and in its attribute `color`.
 - **Styling.** The swatches and the color strip get `background-color` from code because the color is user data
@@ -142,11 +144,16 @@ needs notes with voices, and Scale/Chords the key editor's Scale Assistant).
   values; `ui.eventColors`, its sizes and refused colors; `tests/keyeditor_ui_tests.cpp`: the Event Colors menu's
   Velocity, Pitch, Channel, Grid Match and Part, no Default, a selected note keeping its look, the drum and in-place
   editors' menus and the notes of a part that isn't editable keeping their look; the Channel, Pitch and Grid Match
-  setup dialogs, OK keeping a recolored channel, grid cell or pitch class and Cancel dropping a change, Part and
-  Sound Slot without Setup and Velocity with it again; `tests/color_tests.cpp`: the list editor's menu, Velocity and
+  setup dialogs, OK keeping a recolored channel, grid position or pitch class and Cancel dropping a change, Part and
+  Sound Slot without Setup and Velocity with it again, and Grid Match coloring notes on the grid by their position
+  in the bar and notes a tick off it in the palette's last color, so that two notes one tick apart differ;
+  `tests/color_tests.cpp`: the list editor's menu, Velocity and
   Pitch coloring notes, Channel, Part and Grid Match controller events too, a selected event keeping its look, Setup
   disabled for Part and opening Channel Colors Setup, and a changed `ui.eventColors` followed at once;
   `tests/articulationmaps_ui_tests.cpp`: Sound Slot, a slot without a color, and the slot following a note's attributes.
+- `tests/settings_tests.cpp`: a version 1 settings file whose `ui.eventColors` has the velocity, pitch and channel
+  palettes only migrates with the user's colors kept and the default `gridMatch` palette added, and every earlier
+  version's file in `tests/data/settings` still loads.
 - `tests/eventediting_tests.cpp`: the color tool coloring an event and the selection, Alt taking an event's own
   color, its track's, or none from a track with the default color, the wheel's steps and Ctrl asking for the pane.
 - `tests/canvas_tests.cpp`: an event with a color of its own is filled with it, outlined by `stroke-color`, or by

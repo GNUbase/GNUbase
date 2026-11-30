@@ -1219,11 +1219,11 @@ namespace gnubase::ui
 			{
 				index = static_cast<size_t>(row.number) % 12;
 			}
-			else if (colors == "gridMatch" && gridTicks > 0)
+			else if (colors == "gridMatch" && gridTicks > 0 && scheme->size() >= 2)
 			{
-				const int64_t cell =
-					row.start >= 0 ? row.start / gridTicks : -((-row.start + gridTicks - 1) / gridTicks);
-				index = static_cast<size_t>(cell % static_cast<int64_t>(scheme->size()));
+				// On the grid, the color of the cell within its bar; off it, the palette's last color (p. 1133).
+				const auto cell = gridMatchCell(row.start, gridTicks, m_time, static_cast<int64_t>(scheme->size()) - 1);
+				index = cell.has_value() ? static_cast<size_t>(*cell) : static_cast<size_t>(scheme->size() - 1);
 			}
 			if (index.has_value() && *index < scheme->size())
 				row.color = scheme->at(*index).get<std::string>();

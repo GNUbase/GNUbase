@@ -61,7 +61,10 @@
 			elseif scheme == "pitch" then
 				return pitches[index]
 			elseif scheme == "gridMatch" then
-				return "Grid cell " .. index .. " of " .. #all[scheme] .. ", from the project's start on"
+				if index == #all[scheme] then
+					return "Off the grid"
+				end
+				return "Grid position " .. index .. " of " .. (#all[scheme] - 1) .. " in the bar"
 			end
 			return "Channel " .. index
 		end
