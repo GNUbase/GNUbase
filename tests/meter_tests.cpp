@@ -1718,3 +1718,59 @@ TEST_CASE("the alignment level is one of the levels of its list", "[unit]")
 	CHECK_THAT(reject(client, "settings.set", {{"key", "meter.alignmentLevel"}, {"value", -16}}),
 		ContainsSubstring("meter.alignmentLevel"));
 }
+
+TEST_CASE("the meter color handles are user settings, a set per scale", "[unit]")
+{
+	// Reference manual pp. 467-468 and 1614 (#2024): each scale has color handles, each a level and the colors
+	// below and above it. A scale without handles draws the theme's meter fill, so no scale has any until the user
+	// edits it in the preferences.
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const auto handles = [&client] { return run(client, "settings.get", {{"key", "meter.colorHandles"}}).at("value"); };
+	CHECK(handles() == Json::object());
+
+	// A new handle takes its color from a small list of defaults, each a color.
+	const Json colors = run(client, "settings.get", {{"key", "meter.colorHandleColors"}}).at("value");
+	REQUIRE(colors.size() >= 3);
+	for (const Json& color : colors)
+	{
+		REQUIRE(color.is_string());
+		CHECK(color.get<std::string>().size() == 7);
+		CHECK(color.get<std::string>().front() == '#');
+	}
+
+	// The channel meters' +3 dB digital scale, and another scale beside it.
+	const Json digital3 = Json::array({{{"level", -6.0}, {"lower", "#20c040"}, {"upper", "#e0c020"}},
+		{{"level", 0.0}, {"lower", "#e0c020"}, {"upper", "#d03030"}}});
+	const Json din = Json::array({{{"level", -9.0}, {"lower", "#d03030"}, {"upper", "#d03030"}}});
+	run(client, "settings.set", {{"key", "meter.colorHandles"}, {"value", {{"digital3", digital3}, {"din", din}}}});
+	CHECK(handles().at("digital3") == digital3);
+	CHECK(handles().at("din") == din);
+
+	// Each handle is a level the meters reach and both of its colors.
+	CHECK_THAT(reject(client, "settings.set",
+				   {{"key", "meter.colorHandles"},
+					   {"value", {{"digital3", Json::array({{{"level", -6.0}, {"lower", "#20c040"}}})}}}}),
+		ContainsSubstring("upper"));
+	CHECK_THAT(
+		reject(client, "settings.set",
+			{{"key", "meter.colorHandles"},
+				{"value",
+					{{"digital3", Json::array({{{"level", -200.0}, {"lower", "#20c040"}, {"upper", "#20c040"}}})}}}}),
+		ContainsSubstring("level"));
+	CHECK_THAT(
+		reject(client, "settings.set",
+			{{"key", "meter.colorHandles"},
+				{"value", {{"digital3", Json::array({{{"level", -6.0}, {"lower", "green"}, {"upper", "#20c040"}}})}}}}),
+		ContainsSubstring("lower"));
+
+	// Removing all of a scale's handles takes its entry away, back to the theme.
+	run(client, "settings.set", {{"key", "meter.colorHandles"}, {"value", {{"din", din}}}});
+	CHECK(handles() == Json({{"din", din}}));
+
+	// Another engine on the same settings folder, as another GNUbase process, has them too.
+	Engine otherEngine(gnubase::audio::makeBackends(), dir.path());
+	Client other(otherEngine);
+	CHECK(run(other, "settings.get", {{"key", "meter.colorHandles"}}).at("value") == Json({{"din", din}}));
+}

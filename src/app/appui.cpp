@@ -973,6 +973,19 @@ namespace gnubase::app
 					themes.push_back({{"id", theme.id}, {"name", theme.name}});
 				return engine::Json{{"themes", std::move(themes)}};
 			});
+		// For the Metering - Appearance preferences' Scale list and its meter: the Peak Program Meter scales with
+		// their range at the alignment level, as the meters draw them (ui/meterpanel.h).
+		m_lua.addFunction("ui.meterScales",
+			[](const engine::Json& parameters)
+			{
+				engine::Json scales = engine::Json::array();
+				for (const auto& [id, name] : ui::meterScaleNames())
+				{
+					const ui::MeterScale scale = ui::meterScale(id, parameters.value("alignment", -18.0F));
+					scales.push_back({{"id", id}, {"name", name}, {"min", scale.min}, {"max", scale.max}});
+				}
+				return engine::Json{{"scales", std::move(scales)}};
+			});
 		m_lua.addFunction("ui.toolModifierDefaults",
 			[](const engine::Json&) { return engine::Json{{"modifiers", ui::EventDisplay::defaultToolModifiers()}}; });
 		// For the add track dialog's Time Offset: a position typed in a time format, as position displays show it in

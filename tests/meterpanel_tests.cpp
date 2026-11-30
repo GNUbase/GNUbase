@@ -16,6 +16,8 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
+#include <RmlUi/Core/Property.h>
+#include <RmlUi/Core/Types.h>
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
@@ -62,6 +64,25 @@ namespace
 		for (const Json& mark : elements(app, page + " .meter-scale span"))
 			texts.push_back(mark.value("text", std::string()));
 		return texts;
+	}
+
+	// The element the selector finds in the main window's documents.
+	Rml::Element* find(test::UiApp& app, const std::string& selector)
+	{
+		Rml::Context& context = app.main().context();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (Rml::Element* found = context.GetDocument(i)->QuerySelector(selector))
+				return found;
+		return nullptr;
+	}
+
+	// The color code set on an element, or nothing.
+	std::optional<Rml::Colourb> background(Rml::Element* element)
+	{
+		const Rml::Property* color = element != nullptr ? element->GetLocalProperty("background-color") : nullptr;
+		if (color == nullptr)
+			return std::nullopt;
+		return color->Get<Rml::Colourb>();
 	}
 
 	// A control in the meter display, which a test sets as the user would.
@@ -909,4 +930,86 @@ TEST_CASE("measurement presets save, load and remove the loudness thresholds", "
 	click(app, ".meter-preset-remove");
 	REQUIRE(app.waitUntil([&setting] { return setting("meter.presets").empty(); }));
 	CHECK(setting("meter.integratedReference") == -16.0);
+}
+
+TEST_CASE("the meters draw a scale's color handles as solid slices, and the theme's fill without any", "[ui]")
+{
+	// Reference manual pp. 467-468 (#2024): each scale's handles, each a level with the colors below it and above
+	// it. A bar is solid slices, a decibel each where the colors change gradually, and it steps at a level whose
+	// handle has another color above it; the channel meters draw the +3 dB digital scale's.
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	// A stereo track that monitors a 1 kHz sine at -6 dBFS: the master meter's bars show once it plays.
+	app.call("audio.setDevice",
+		{{"blockSize", 64},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 1000.0}, {"Level", 0.5}}}}}});
+	const auto channel = app.call("track.add", {{"type", "audio"}}).at("channel").at("id").get<uint64_t>();
+	app.call("channel.set", {{"channel", channel}, {"monitor", true}});
+	app.appUi().docking().open("meter");
+	app.call("transport.play");
+	app.call("audio.render", {{"frames", 4800}});
+	REQUIRE(app.waitUntil([&app] { return !elements(app, ".meter-master meter").empty(); }));
+	const auto master = [&app]() { return find(app, ".meter-display .meter-master meter"); };
+	REQUIRE(master() != nullptr);
+	// No scale has handles until the user edits one: the theme's fill.
+	CHECK(!master()->IsClassSet("colored"));
+	CHECK(master()->QuerySelector(".meter-color-slice") == nullptr);
+
+	// The digital scale's handles: below -30 dB and above -10 dB the colors are the handles' own, and between them
+	// they change gradually, a decibel a slice.
+	const Json handles = Json::array({{{"level", -30.0}, {"lower", "#204060"}, {"upper", "#204060"}},
+		{{"level", -10.0}, {"lower", "#e0a020"}, {"upper", "#d03030"}}});
+	app.call("settings.set", {{"key", "meter.colorHandles"}, {"value", {{"digital", handles}}}});
+	REQUIRE(app.waitUntil([&] { return master() != nullptr && master()->IsClassSet("colored"); }));
+	Rml::ElementList slices;
+	master()->QuerySelectorAll(slices, ".meter-level .meter-color-slice");
+	REQUIRE(slices.size() == 60); // -60 to 0 dBFS, a decibel each
+	CHECK(background(slices[0]) == Rml::Colourb(0x20, 0x40, 0x60, 255));
+	CHECK(background(slices[29]) == Rml::Colourb(0x20, 0x40, 0x60, 255));
+	CHECK(background(slices[50]) == Rml::Colourb(0xd0, 0x30, 0x30, 255)); // above the -10 handle: its upper color
+	CHECK(background(slices[59]) == Rml::Colourb(0xd0, 0x30, 0x30, 255));
+	// The blend: each slice between the handles is nearer the color of the handle it is nearer to.
+	REQUIRE(background(slices[30]) != std::nullopt);
+	CHECK(background(slices[30]) != Rml::Colourb(0x20, 0x40, 0x60, 255));
+	REQUIRE(background(slices[40]) != std::nullopt);
+	REQUIRE(background(slices[49]) != std::nullopt);
+	CHECK(background(slices[30])->green < background(slices[40])->green);
+	CHECK(background(slices[40])->green < background(slices[49])->green);
+	// The step at -10 dB: the slice below the handle is the blend, the one above it the handle's upper color.
+	CHECK(background(slices[49]) != background(slices[50]));
+	// The master meter's RMS level over the bar shows the same colors.
+	Rml::ElementList rms;
+	master()->QuerySelectorAll(rms, ".meter-rms .meter-color-slice");
+	REQUIRE(rms.size() == 60);
+	CHECK(background(rms[0]) == Rml::Colourb(0x20, 0x40, 0x60, 255));
+	CHECK(background(rms[59]) == Rml::Colourb(0xd0, 0x30, 0x30, 255));
+
+	// The master meter draws its scale's handles (p. 534): another scale has none, and removing all of a scale's
+	// handles takes it back to the theme.
+	app.call("settings.set", {{"key", "meter.scale"}, {"value", "k14"}});
+	REQUIRE(app.waitUntil([&] { return master() != nullptr && !master()->IsClassSet("colored"); }));
+	CHECK(master()->QuerySelector(".meter-color-slice") == nullptr);
+	app.call("settings.set", {{"key", "meter.scale"}, {"value", "digital"}});
+	REQUIRE(app.waitUntil([&] { return master() != nullptr && master()->IsClassSet("colored"); }));
+	app.call("settings.set", {{"key", "meter.colorHandles"}, {"value", Json::object()}});
+	REQUIRE(app.waitUntil([&] { return master() != nullptr && !master()->IsClassSet("colored"); }));
+
+	// The channel meters draw the +3 dB digital scale's: -60 to +3 dB, a slice a decibel.
+	app.appUi().docking().open("mixer");
+	const std::string bar = ".mixer-channel[channel=" + std::to_string(channel) + "] .mixer-meter meter";
+	app.call("audio.render", {{"frames", 4800}});
+	REQUIRE(app.waitUntil([&] { return find(app, bar) != nullptr; }));
+	REQUIRE(find(app, bar) != nullptr);
+	CHECK(!find(app, bar)->IsClassSet("colored"));
+	app.call("settings.set",
+		{{"key", "meter.colorHandles"},
+			{"value", {{"digital3", Json::array({{{"level", -6.0}, {"lower", "#204060"}, {"upper", "#204060"}}})}}}});
+	REQUIRE(app.waitUntil([&] { return find(app, bar) != nullptr && find(app, bar)->IsClassSet("colored"); }));
+	Rml::ElementList channelSlices;
+	find(app, bar)->QuerySelectorAll(channelSlices, ".meter-level .meter-color-slice");
+	CHECK(channelSlices.size() == 63);
+	CHECK(background(channelSlices.front()) == Rml::Colourb(0x20, 0x40, 0x60, 255));
+	CHECK(background(channelSlices.back()) == Rml::Colourb(0x20, 0x40, 0x60, 255));
+	// The master meter, on the digital scale, has no handles any more.
+	CHECK(!master()->IsClassSet("colored"));
 }

@@ -2,6 +2,7 @@
 // The widgets with a number (ui/widgets.h): knobs, faders, sliders, value fields and meters.
 #include "ui/widgets.h"
 
+#include "ui/metercolors.h"
 #include "ui/rmlui.h"
 #include "ui/widgetutils.h"
 
@@ -670,7 +671,8 @@ namespace gnubase::ui
 
 		// <meter>: a level meter, value and peak in dB between min (-60) and max (6), and an optional rms, the RMS
 		// level. The level shows the lower part of the theme's meter fill, and the peak sits at its height; the RMS
-		// level shows the fill again over it, up to its height (the style sheets tell them apart by [rms]). Engine
+		// level shows the fill again over it, up to its height (the style sheets tell them apart by [rms]). With the
+		// scale's color handles (handles, ui/metercolors.h), the bar is solid slices in their colors instead. Engine
 		// meters arrive once a frame (#111).
 		class Meter final : public Rml::Element
 		{
@@ -717,6 +719,22 @@ namespace gnubase::ui
 				m_level->SetProperty("height", percent(fraction("value")));
 				m_rms->SetProperty("height", percent(fraction("rms")));
 				m_peak->SetProperty("bottom", percent(fraction("peak")));
+				showColors();
+			}
+
+			// The bar's slices, when the handles or the scale changed: a slice per decibel and bar would cost much to
+			// draw again for every level, and the level only crops them.
+			void showColors()
+			{
+				const Rml::String handles = GetAttribute<Rml::String>("handles", "");
+				const float minimum = number(*this, "min", -60.0F);
+				const float maximum = number(*this, "max", 6.0F);
+				if (static_cast<std::string>(handles) == m_handles && minimum == m_minimum && maximum == m_maximum)
+					return;
+				m_handles = handles;
+				m_minimum = minimum;
+				m_maximum = maximum;
+				drawMeterColors(*this, meterHandlesFromText(m_handles));
 			}
 
 			Rml::Element* m_level = nullptr;
@@ -724,6 +742,9 @@ namespace gnubase::ui
 			Rml::Element* m_rms = nullptr;
 			Rml::Element* m_rmsFill = nullptr;
 			Rml::Element* m_peak = nullptr;
+			std::string m_handles;    // the handles the slices were drawn for
+			float m_minimum = -60.0F; // the scale the slices were drawn for
+			float m_maximum = 6.0F;
 		};
 	}
 

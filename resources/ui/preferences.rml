@@ -109,6 +109,52 @@
 			flex-wrap: wrap;
 		}
 
+		/* Metering - Appearance: the scale's meter with a marker at each of its color handles, and the side of the
+		   page where the selected handle's level and colors are set. */
+		.meter-appearance
+		{
+			display: flex;
+			margin-top: 8dp;
+		}
+
+		.meter-appearance-meter
+		{
+			position: relative;
+			width: 120dp;
+			height: 240dp;
+		}
+
+		.meter-appearance-meter meter
+		{
+			height: 240dp;
+		}
+
+		.meter-handle
+		{
+			position: absolute;
+			left: 4dp;
+			right: 0;
+			height: 2dp;
+		}
+
+		.meter-handle.off
+		{
+			display: none;
+		}
+
+		.meter-handle-level
+		{
+			position: absolute;
+			left: 100%;
+			margin-left: 6dp;
+		}
+
+		.meter-appearance-side
+		{
+			flex: 1;
+			margin-left: 32dp;
+		}
+
 		.channels .channel
 		{
 			width: 64dp;
@@ -329,6 +375,8 @@
 			{id = "metering", name = "Metering", items = {
 				{key = "meter.peakHoldTime", label = "Meters' Peak Hold Time", unit = "ms"},
 				{key = "meter.fallback", label = "Meters' Fallback", unit = "dB/s"}}},
+			{id = "metering-appearance", parent = "Metering", name = "Appearance", custom = "meterColors",
+				keys = {"meter.colorHandles", "meter.colorHandleColors"}},
 			{id = "record", name = "Record", items = {
 				{key = "audio.stopAfterPunchOut", label = "Stop after Automatic Punch Out"}}},
 			{id = "record-audio", parent = "Record", name = "Audio", items = {
@@ -651,6 +699,224 @@
 				"</button></div>"
 		end
 
+		-- Metering - Appearance (reference manual pp. 467-468 and 1614, #2024): each scale's color handles, each a
+		-- level with the colors below it (lower) and above it (upper), which the meters draw. The page edits the
+		-- dialog's copy of the user setting meter.colorHandles; Apply and OK store it, per scale, and a scale without
+		-- handles draws the theme's meter fill.
+		local function colors(values)
+			if prefs.colors == nil then
+				prefs.colors = {}
+				for scale, handles in pairs(values["meter.colorHandles"] or {}) do
+					local copied = {}
+					for _, handle in ipairs(handles) do
+						copied[#copied + 1] = {level = tonumber(handle.level) or 0,
+							lower = tostring(handle.lower or ""), upper = tostring(handle.upper or "")}
+					end
+					if #copied > 0 then
+						prefs.colors[scale] = copied
+					end
+				end
+			end
+			return prefs.colors
+		end
+
+		-- The scale the page edits, with its lowest and highest level in dB as the meters draw it at the alignment
+		-- level (ui.meterScales, p. 534).
+		local function editScale()
+			local alignment = tonumber(prefs.values["meter.alignmentLevel"]) or -18
+			local scales = gnubase.ui.meterScales{alignment = alignment}.scales
+			for _, scale in ipairs(scales) do
+				if scale.id == prefs.colorScale then
+					return scale
+				end
+			end
+			return scales[1]
+		end
+
+		-- A level as the page shows it and the meter reads it, "-6" or "-6.5".
+		local function levelText(level)
+			local text = string.format("%.2f", level):gsub("0+$", ""):gsub("%.$", "")
+			return text == "-0" and "0" or text
+		end
+
+		local function roundTenth(level)
+			return math.floor(level * 10 + 0.5) / 10
+		end
+
+		-- The handles as the meter's handles attribute: a level and its two colors each.
+		local function handlesText(handles)
+			local parts = {}
+			for _, handle in ipairs(handles) do
+				parts[#parts + 1] = levelText(handle.level) .. ":" .. handle.lower .. ":" .. handle.upper
+			end
+			return table.concat(parts, " ")
+		end
+
+		-- The handles of the scale the page edits, and all the scales'.
+		local function handlesOf(values)
+			local all = colors(values)
+			if all[prefs.colorScale] == nil then
+				all[prefs.colorScale] = {}
+			end
+			return all[prefs.colorScale], all
+		end
+
+		-- A new handle at a level, in the next of the setting's default colors (p. 468).
+		local function addHandle(values, level)
+			local list = handlesOf(values)
+			local defaults = prefs.values["meter.colorHandleColors"] or {}
+			local range = editScale()
+			local color = defaults[(#list % math.max(1, #defaults)) + 1] or "#3fae4f"
+			local added = {level = math.max(range.min, math.min(range.max, roundTenth(level))), lower = color,
+				upper = color}
+			list[#list + 1] = added
+			return added
+		end
+
+		-- The index of the handle whose marker the mouse is over in the page's meter, or nothing.
+		local function markerAt(element, area)
+			while element ~= nil and element ~= area do
+				local index = tonumber(tostring(element:GetAttribute("handle") or ""))
+				if index ~= nil then
+					return index
+				end
+				element = element.parent_node
+			end
+			return nil
+		end
+
+		-- Where an element starts in its window's pixels, its offset parents' offsets added up.
+		local function origin(element)
+			local x, y = element.client_left, element.client_top
+			while element do
+				x, y = x + element.offset_left, y + element.offset_top
+				element = element.offset_parent
+				if element then x, y = x - element.scroll_left, y - element.scroll_top end
+			end
+			return x, y
+		end
+
+		-- The level at a height in the page's meter, a tenth of a decibel at a time and inside the scale.
+		local function levelAt(document, mouseY)
+			local area = document:GetElementById("meter-colors-meter")
+			local range = editScale()
+			if area == nil or area.client_height <= 0 then
+				return range.max
+			end
+			local _, top = origin(area)
+			local level = range.max - ((mouseY - top) * (range.max - range.min) / area.client_height)
+			return math.max(range.min, math.min(range.max, roundTenth(level)))
+		end
+
+		-- The page's markers, one per handle: it keeps them and shows or hides them, since an event must not delete the
+		-- element it comes from.
+		local g_colorMarkers = 32
+
+		-- A marker over the page's meter, for a handle or, hidden, for none.
+		local function markerState(marker, index, handle, range)
+			marker:SetClass("off", handle == nil)
+			if handle == nil then
+				marker:SetAttribute("handle", "")
+				marker:SetAttribute("level", "")
+				marker:SetClass("selected", false)
+				marker.inner_rml = ""
+				return
+			end
+			marker:SetAttribute("handle", tostring(index))
+			marker:SetAttribute("level", levelText(handle.level))
+			marker:SetClass("selected", index == prefs.colorSelected)
+			marker.style.bottom = string.format("%.3f%%", 100 * (handle.level - range.min) / (range.max - range.min))
+			marker.inner_rml = index == prefs.colorSelected and levelText(handle.level) or ""
+		end
+
+		-- Shows the scale's handles over the page's meter, which draws their colors, and the selected one's level and
+		-- colors beside it.
+		function prefs.colorRender(document)
+			local range = editScale()
+			local list = colors(prefs.values)[prefs.colorScale] or {}
+			local preview = document:GetElementById("meter-colors-preview")
+			if preview ~= nil then
+				preview:SetAttribute("min", levelText(range.min))
+				preview:SetAttribute("max", levelText(range.max))
+				preview:SetAttribute("value", levelText(range.max))
+				if #list > 0 then
+					preview:SetAttribute("handles", handlesText(list))
+				else
+					preview:RemoveAttribute("handles")
+				end
+			end
+			for index = 1, g_colorMarkers do
+				local marker = document:GetElementById("meter-colors-handle-" .. index)
+				if marker ~= nil then
+					markerState(marker, index, list[index], range)
+				end
+			end
+			local selected = list[prefs.colorSelected]
+			local defaults = prefs.values["meter.colorHandleColors"] or {}
+			local level = document:GetElementById("meter-colors-level")
+			if level ~= nil then
+				level:SetAttribute("value", selected and levelText(selected.level) or "")
+			end
+			local upper = document:GetElementById("meter-colors-upper")
+			if upper ~= nil then
+				upper:SetAttribute("value", selected and selected.upper or defaults[1] or "#3fae4f")
+			end
+			local lower = document:GetElementById("meter-colors-lower")
+			if lower ~= nil then
+				lower:SetAttribute("value", selected and selected.lower or defaults[1] or "#3fae4f")
+			end
+		end
+
+		-- Metering - Appearance: the Scale list, Add and Remove, the scale's meter with a marker at each handle, and
+		-- the selected handle's level and colors beside it.
+		function custom.meterColors(values)
+			prefs.colorScale = prefs.colorScale or "digital3"
+			local alignment = tonumber(prefs.values["meter.alignmentLevel"]) or -18
+			local scales = gnubase.ui.meterScales{alignment = alignment}.scales
+			local range = editScale()
+			local list = colors(values)[prefs.colorScale] or {}
+			if prefs.colorSelected ~= nil and (prefs.colorSelected < 1 or prefs.colorSelected > #list) then
+				prefs.colorSelected = nil
+			end
+			local choices = {}
+			for _, scale in ipairs(scales) do
+				choices[#choices + 1] = option(scale.id, escape(scale.name), scale.id == range.id)
+			end
+			local markers = {}
+			for index = 1, g_colorMarkers do
+				markers[#markers + 1] = '<div id="meter-colors-handle-' .. index .. '" class="meter-handle off"/>'
+			end
+			local selected = prefs.colorSelected and list[prefs.colorSelected]
+			local defaults = prefs.values["meter.colorHandleColors"] or {}
+			return '<div class="row"><span class="label">Scale</span>' ..
+				'<select id="meter-colors-scale" onchange="Preferences.chooseColorScale(document, element)">' ..
+				table.concat(choices) .. "</select>" ..
+				'<button id="meter-colors-add" onclick="Preferences.addColorHandle(document)">Add</button>' ..
+				'<button id="meter-colors-remove" onclick="Preferences.removeColorHandle(document)">Remove</button>' ..
+				"</div>" ..
+				'<div class="meter-appearance">' ..
+				'<div id="meter-colors-meter" class="meter-appearance-meter" ' ..
+				'onmousedown="Preferences.colorPress(document, event)" ' ..
+				'ondblclick="Preferences.colorEdit(document, event)" ' ..
+				'onkeydown="Preferences.colorKey(document, event)">' ..
+				'<meter id="meter-colors-preview" min="' .. levelText(range.min) .. '" max="' ..
+				levelText(range.max) .. '" value="' .. levelText(range.max) .. '"' ..
+				(#list > 0 and ' handles="' .. handlesText(list) .. '"' or "") .. "/>" ..
+				table.concat(markers) .. "</div>" ..
+				'<div class="meter-appearance-side">' ..
+				'<div class="section">' .. escape(range.name) .. " scale</div>" ..
+				field("Level", '<input type="text" id="meter-colors-level" value="' ..
+					(selected and levelText(selected.level) or "") ..
+					'" onchange="Preferences.colorLevel(document, element)"/>', "dB") ..
+				field("Upper Color", '<colorpicker id="meter-colors-upper" value="' ..
+					(selected and selected.upper or defaults[1] or "#3fae4f") ..
+					'" onchange="Preferences.colorPick(document, element)"/>') ..
+				field("Lower Color", '<colorpicker id="meter-colors-lower" value="' ..
+					(selected and selected.lower or defaults[1] or "#3fae4f") ..
+					'" onchange="Preferences.colorPick(document, element)"/>') ..
+				"</div></div>"
+		end
+
 		local function pageRml(page, values)
 			local title = (page.parent and page.parent .. " - " or "") .. page.name
 			local parts = {'<div class="page-title">' .. escape(title) .. "</div>"}
@@ -668,8 +934,14 @@
 			return table.concat(parts)
 		end
 
+		-- The page is rendered again: a list that it builds selects an option, which isn't the user choosing one.
 		local function renderPage(document, page)
+			prefs.rendering = true
 			document:GetElementById("page-" .. page.id).inner_rml = pageRml(page, prefs.values)
+			prefs.rendering = false
+			if page.custom == "meterColors" and prefs.colorRender ~= nil then
+				prefs.colorRender(document) -- the markers, which the page builds hidden
+			end
 		end
 
 		local function report(document, errors)
@@ -696,6 +968,7 @@
 		-- Reads the settings from the engine and fills the pages.
 		function prefs.load(document)
 			prefs.saved, prefs.defaults, prefs.schemas = {}, {}, {}
+			prefs.colors = nil -- Metering - Appearance reads the handles again
 			for _, entry in ipairs(gnubase.settings.list().settings) do
 				prefs.saved[entry.key] = entry.value
 				prefs.defaults[entry.key] = entry.default
@@ -783,6 +1056,17 @@
 				filter.channels = #channels > 0 and channels or nil
 				filter.controllers = #prefs.filterControllers > 0 and prefs.filterControllers or nil
 				values["midi.recordFilter"] = filter
+			elseif page.custom == "meterColors" then
+				-- Each scale's handles in their levels' order; a scale whose handles all went draws the theme's meter
+				-- fill again, so its entry goes.
+				local scales = {}
+				for name, handles in pairs(colors(prefs.values)) do
+					if #handles > 0 then
+						table.sort(handles, function(left, right) return left.level > right.level end)
+						scales[name] = handles
+					end
+				end
+				values["meter.colorHandles"] = scales
 			else
 				for _, item in ipairs(page.items) do
 					local schema = item.key and prefs.schemas[item.key]
@@ -873,6 +1157,10 @@
 			local page = activePage()
 			for _, key in ipairs(keysOf(page)) do
 				prefs.values[key] = prefs.defaults[key]
+			end
+			if page.custom == "meterColors" then
+				prefs.colors = nil -- no scale has handles now, so they all draw the theme's fill
+				prefs.colorSelected = nil
 			end
 			renderPage(document, page)
 		end
@@ -1012,6 +1300,10 @@
 				prefs.saved[key] = now
 				prefs.values[key] = now
 			end
+			if changed["meter.colorHandles"] ~= nil then
+				prefs.colors = nil -- another client changed the handles: the page shows them, not what it had
+				prefs.colorSelected = nil
+			end
 			for _, page in ipairs(pages) do
 				local shows = false
 				for _, key in ipairs(keysOf(page)) do
@@ -1024,6 +1316,166 @@
 			if changed["preferences.presets"] ~= nil then
 				showPresets(document, value(document:GetElementById("preferences-preset")))
 			end
+		end
+
+		local function held(event, name)
+			local state = event.parameters[name]
+			return state == 1 or state == true
+		end
+
+		-- The handle the page selected, or nothing.
+		local function selectedHandle(values)
+			local list = colors(values)[prefs.colorScale]
+			if prefs.colorSelected == nil or list == nil then
+				return nil
+			end
+			return list[prefs.colorSelected]
+		end
+
+		-- Add puts a handle at the top of the meter (p. 1614), which the page selects.
+		function prefs.addColorHandle(document)
+			local range = editScale()
+			local added = addHandle(prefs.values, range.max)
+			for index, handle in ipairs(handlesOf(prefs.values)) do
+				if handle == added then
+					prefs.colorSelected = index
+				end
+			end
+			prefs.colorRender(document)
+		end
+
+		-- Remove removes the selected handle; without handles a scale draws the theme's meter fill again (p. 1614).
+		function prefs.removeColorHandle(document)
+			local list = colors(prefs.values)[prefs.colorScale]
+			if list == nil or prefs.colorSelected == nil then
+				return
+			end
+			table.remove(list, prefs.colorSelected)
+			prefs.colorSelected = nil
+			prefs.colorRender(document)
+		end
+
+		function prefs.chooseColorScale(document, element)
+			if prefs.rendering then
+				return
+			end
+			prefs.colorScale = tostring(element:GetAttribute("value") or "digital3")
+			prefs.colorSelected = nil
+			prefs.colorRender(document)
+		end
+
+		-- A click selects a handle and drags its level; Alt-click adds a handle at that level (p. 468), and a
+		-- Ctrl-click (Cmd on macOS) removes the handle under the mouse.
+		function prefs.colorPress(document, event)
+			if event.parameters.button ~= 0 then
+				return
+			end
+			local area = document:GetElementById("meter-colors-meter")
+			if area == nil then
+				return
+			end
+			local index = markerAt(event.target_element, area)
+			if index ~= nil and (held(event, "ctrl_key") or held(event, "meta_key")) then
+				table.remove(colors(prefs.values)[prefs.colorScale], index)
+				prefs.colorSelected = nil
+				prefs.colorDrag = nil
+				prefs.colorRender(document)
+				return
+			end
+			if index == nil and held(event, "alt_key") then
+				local added = addHandle(prefs.values, levelAt(document, event.parameters.mouse_y))
+				for at, handle in ipairs(handlesOf(prefs.values)) do
+					if handle == added then
+						prefs.colorSelected = at
+					end
+				end
+				prefs.colorDrag = nil
+				prefs.colorRender(document)
+				return
+			end
+			prefs.colorSelected = index
+			prefs.colorDrag = index ~= nil and {scale = prefs.colorScale, index = index} or nil
+			prefs.colorRender(document)
+		end
+
+		-- Dragging a handle moves its level with the mouse.
+		function prefs.colorMove(document, event)
+			if prefs.colorDrag == nil then
+				return
+			end
+			local list = colors(prefs.values)[prefs.colorDrag.scale]
+			local handle = list ~= nil and list[prefs.colorDrag.index] or nil
+			if handle == nil then
+				prefs.colorDrag = nil
+				return
+			end
+			handle.level = levelAt(document, event.parameters.mouse_y)
+			prefs.colorSelected = prefs.colorDrag.index
+			prefs.colorRender(document)
+		end
+
+		-- The drag is over.
+		function prefs.colorRelease()
+			prefs.colorDrag = nil
+		end
+
+		-- Up and Down move the selected handle, Shift five decibels at a time (p. 467).
+		local colorSteps = {[91] = 1, [93] = -1} -- KI_UP and KI_DOWN
+
+		function prefs.colorKey(document, event)
+			local step = colorSteps[tonumber(event.parameters.key_identifier) or 0]
+			local handle = selectedHandle(prefs.values)
+			if step == nil or handle == nil then
+				return
+			end
+			local range = editScale()
+			local distance = step * (held(event, "shift_key") and 5 or 1)
+			handle.level = math.max(range.min, math.min(range.max, roundTenth(handle.level + distance)))
+			event:StopPropagation()
+			prefs.colorRender(document)
+		end
+
+		-- A double click selects the handle under the mouse and puts its level in the field for typing (p. 467).
+		function prefs.colorEdit(document, event)
+			local area = document:GetElementById("meter-colors-meter")
+			local index = area ~= nil and markerAt(event.target_element, area) or nil
+			if index == nil then
+				return
+			end
+			prefs.colorSelected = index
+			prefs.colorRender(document)
+			local level = document:GetElementById("meter-colors-level")
+			if level ~= nil then
+				level:Focus(true)
+				level:Select()
+			end
+		end
+
+		-- The level typed for the selected handle.
+		function prefs.colorLevel(document, element)
+			local level = tonumber(tostring(element:GetAttribute("value") or ""))
+			local handle = selectedHandle(prefs.values)
+			if level ~= nil and handle ~= nil then
+				local range = editScale()
+				handle.level = math.max(range.min, math.min(range.max, roundTenth(level)))
+			end
+			prefs.colorRender(document)
+		end
+
+		-- A color picked for the selected handle's upper or lower part (p. 468): the same color on both parts makes
+		-- the meter change its colors gradually.
+		function prefs.colorPick(document, element)
+			local handle = selectedHandle(prefs.values)
+			local color = tostring(element:GetAttribute("value") or "")
+			if handle == nil or color:match("^#%x%x%x%x%x%x$") == nil then
+				return
+			end
+			if tostring(element:GetAttribute("id") or "") == "meter-colors-lower" then
+				handle.lower = color
+			else
+				handle.upper = color
+			end
+			prefs.colorRender(document)
 		end
 
 		function prefs.open(document)
@@ -1045,7 +1497,8 @@
 		end
 	</script>
 </head>
-<body onload="Preferences.open(document)" onunload="Preferences.closed()">
+<body onload="Preferences.open(document)" onunload="Preferences.closed()"
+	onmousemove="Preferences.colorMove(document, event)" onmouseup="Preferences.colorRelease()">
 	<dialog id="preferences">
 		<div class="dialog-titlebar">Preferences</div>
 		<div class="content">

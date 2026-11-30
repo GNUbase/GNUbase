@@ -761,6 +761,29 @@ meter .meter-rms
 	clip: always;
 }
 
+/* A scale's color handles (ui/metercolors.h, #2024): the bar as solid slices, each with the color that code gives it
+   as its background-color, in place of the theme's fill. */
+meter.colored .meter-fill
+{
+	display: none;
+}
+
+meter .meter-colors
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 0;
+	bottom: 0;
+}
+
+meter .meter-color-slice
+{
+	position: absolute;
+	left: 0;
+	width: 100%;
+}
+
 /* The peak's top edge marks the level; at the bottom the meter hides it. */
 meter .meter-peak
 {
