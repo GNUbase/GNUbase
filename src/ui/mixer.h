@@ -242,6 +242,8 @@ namespace gnubase::ui
 		bool m_holdForever = false;
 		std::chrono::milliseconds m_peakHoldTime{2000};
 		double m_fallback = 20.0; // dB per second
+		// The +3 dB digital scale's color handles (meter.colorHandles, pp. 467-468), which the channel meters draw.
+		std::string m_handles;
 		struct HeldPeak
 		{
 			float level = 0.0f;

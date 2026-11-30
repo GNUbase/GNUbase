@@ -78,6 +78,25 @@ namespace
 		return 0;
 	}
 
+	// The project's busses as they are, without the ids that every project gives anew: a child bus says the place of
+	// its parent among them.
+	Json busShape(Client& client)
+	{
+		const Json busses = projectList(client, "busses");
+		Json shape = Json::array();
+		for (const Json& entry : busses)
+		{
+			Json copy = entry;
+			copy.erase("id");
+			copy["parent"] = 0;
+			for (size_t i = 0; i < busses.size(); ++i)
+				if (busses[i].at("id") == entry.at("parent"))
+					copy["parent"] = i;
+			shape.push_back(std::move(copy));
+		}
+		return shape;
+	}
+
 	// The dummy device with a quiet sine on every input.
 	void openDevice(Client& client, int inputs, int outputs)
 	{
@@ -664,6 +683,146 @@ TEST_CASE("bus.removePreset of a preset that another GNUbase process removed tak
 	// Gone from both, it is no preset of the user's.
 	CHECK_THAT(reject(two, "bus.removePreset", {{"direction", "input"}, {"name", "One"}}),
 		ContainsSubstring("no user bus preset One"));
+}
+
+TEST_CASE("project.new gives a new project the bus configuration of the project it replaces", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json standard = busShape(client);
+
+	// A configuration of both directions that differs from the standard busses in every way a bus has (reference
+	// manual p. 44: without a Default preset, a new empty project gets the configuration that was used last).
+	run(client, "bus.set",
+		{{"bus", busIds(client, "input")[0]}, {"name", "Guitar"}, {"ports", names({"Input 3", "Input 4"})}});
+	const ObjectId surround = addBus(client, {{"direction", "output"}, {"name", "Surround"}, {"format", "5.1"}});
+	addBus(client, {{"parent", surround}, {"format", "stereo"}, {"parentChannels", {4, 5}}});
+	run(client, "bus.set", {{"bus", surround}, {"mainMix", true}});
+	const Json used = busShape(client);
+	REQUIRE(used != standard);
+
+	run(client, "project.new");
+	CHECK(busShape(client) == used);
+	// The configuration is in the user setting, so that it holds after a restart too.
+	const Json recorded = run(client, "settings.get", {{"key", "audio.lastBusConfiguration"}}).at("value");
+	REQUIRE(recorded.at("input").size() == 1);
+	CHECK(recorded.at("input")[0].at("name") == "Guitar");
+	CHECK(recorded.at("input")[0].at("ports") == names({"Input 3", "Input 4"}));
+	REQUIRE(recorded.at("output").size() == 2);
+	CHECK(recorded.at("output")[1].at("name") == "Surround");
+	CHECK(recorded.at("output")[1].at("mainMix") == true);
+	CHECK(recorded.at("output")[1].at("children")[0] ==
+		Json{{"name", "Stereo (Ls Rs)"}, {"format", "stereo"}, {"parentChannels", {4, 5}}});
+
+	// The next new project gets the configuration of this one.
+	run(client, "bus.set", {{"bus", busIds(client, "output")[0]}, {"name", "Monitor"}});
+	const Json next = busShape(client);
+	run(client, "project.new");
+	CHECK(busShape(client) == next);
+	CHECK(busShape(client) != used);
+}
+
+TEST_CASE("a Default bus preset wins over the last used bus configuration", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	// The last used configuration of the inputs becomes a stereo pair, but the Default preset keeps the mono bus.
+	run(client, "bus.applyPreset", {{"direction", "input"}, {"name", "Mono"}});
+	run(client, "bus.savePreset", {{"direction", "input"}, {"name", "Default"}});
+	run(client, "bus.applyPreset", {{"direction", "input"}, {"name", "Stereo"}});
+	run(client, "bus.applyPreset", {{"direction", "output"}, {"name", "5.1"}});
+
+	run(client, "project.new");
+	const Json busses = projectList(client, "busses");
+	const auto of = [&busses](const char* direction)
+	{
+		std::vector<std::string> result;
+		for (const Json& entry : busses)
+			if (entry.at("direction") == direction && entry.at("parent") == 0)
+				result.push_back(entry.at("name").get<std::string>() + " " + entry.at("format").get<std::string>());
+		return result;
+	};
+	CHECK(of("input") == std::vector<std::string>{"Mono In mono"}); // the Default preset
+	CHECK(of("output") == std::vector<std::string>{"5.1 Out 5.1"}); // the last used configuration
+}
+
+TEST_CASE("the project an engine starts with has the last used bus configuration", "[integration]")
+{
+	const test::TempDir dir;
+	Json used;
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		openDevice(client, 4, 2);
+		run(client, "bus.applyPreset", {{"direction", "input"}, {"name", "2 Stereo Ins"}});
+		run(client, "bus.applyPreset", {{"direction", "output"}, {"name", "Mono"}});
+		used = busShape(client);
+		run(client, "project.new");
+	}
+
+	// The start screen's Close, headless runs and MCP clients stay in the first project, so it gets the configuration
+	// the last one used (#2218).
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	CHECK(busShape(client) == used);
+	CHECK(run(client, "history.get").at("steps").empty());
+}
+
+TEST_CASE("a last used bus configuration that doesn't work leaves the standard busses", "[integration]")
+{
+	const test::TempDir dir;
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		// E.g. edited by hand, or from a build with a format this one doesn't know.
+		const Json broken = Json::array({{{"name", "Future In"}, {"format", "9.1.6"}}});
+		run(client, "settings.set", {{"key", "audio.lastBusConfiguration"}, {"value", {{"input", broken}}}});
+	}
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const Json busses = projectList(client, "busses");
+	REQUIRE(busses.size() == 2);
+	CHECK(busses[0].at("name") == "Stereo In");
+	CHECK(busses[1].at("name") == "Stereo Out");
+}
+
+TEST_CASE("a mainMix that isn't true or false in the last used bus configuration counts as false", "[integration]")
+{
+	// Edited by hand, or stored with settings.set, whose schema only asks for an object: the engine starts with the
+	// busses the configuration names, and its first output bus is the main mix, as for one without a main mix.
+	const test::TempDir dir;
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		const Json outputs = Json::array({{{"name", "Monitor"}, {"format", "stereo"}, {"mainMix", "yes"}},
+			{{"name", "Studio"}, {"format", "mono"}, {"mainMix", 1}}});
+		run(client, "settings.set", {{"key", "audio.lastBusConfiguration"}, {"value", {{"output", outputs}}}});
+	}
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const Json busses = projectList(client, "busses");
+	REQUIRE(busses.size() == 3); // the input of a new project, then the two outputs
+	CHECK(busses[0].at("name") == "Stereo In");
+	CHECK(busses[1].at("name") == "Monitor");
+	CHECK(busses[2].at("name") == "Studio");
+	CHECK(busses[1].at("mainMix") == true);
+	CHECK(busses[2].at("mainMix") == false);
+}
+
+TEST_CASE("project.new with a template keeps the busses of the project it replaces too", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	run(client, "project.saveTemplate", {{"name", "Standard"}});
+	run(client, "bus.set", {{"bus", busIds(client, "input")[0]}, {"name", "Guitar"}});
+	run(client, "project.new", {{"template", "Standard"}});
+	// The template's own busses, and the busses of the project it replaced as the last used configuration, so that
+	// the next engine starts in them.
+	CHECK(bus(client, busIds(client, "input")[0]).at("name") == "Stereo In");
+	const Json recorded = run(client, "settings.get", {{"key", "audio.lastBusConfiguration"}}).at("value");
+	REQUIRE(recorded.at("input").size() == 1);
+	CHECK(recorded.at("input")[0].at("name") == "Guitar");
 }
 
 TEST_CASE("a Default bus preset that doesn't work leaves new projects their standard busses", "[unit]")

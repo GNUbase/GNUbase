@@ -3,6 +3,7 @@
 
 #include "engine/audio/arranger.h"
 #include "engine/document/channelformat.h"
+#include "engine/document/nudge.h"
 #include "engine/document/snap.h"
 #include "engine/metronome/metronomesettings.h"
 #include "engine/midi/effects.h"
@@ -1733,6 +1734,8 @@ namespace gnubase::engine
 		std::string quantizePreset;
 		// Snap and grid (#87): settings, not part of undo.
 		SnapSettings snap;
+		// The nudge grid (#2206): the snap grid the nudge commands use, a setting of its own, not part of undo.
+		NudgeSettings nudge;
 		// The color last given to events or parts, for editing.autoTrackColor's lastApplied: not part of undo or the
 		// file, and kept when another project is opened or a new one made (reference manual p. 1621).
 		std::string lastAppliedColor;

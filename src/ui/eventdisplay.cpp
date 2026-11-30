@@ -213,13 +213,17 @@ namespace gnubase::ui
 			}));
 		m_subscriptions.push_back(
 			m_binding.on("rangeClipboard.changed", [this](const engine::Event&) { m_copied = true; }));
-		// The ruler follows snap.changed; keep the cached primary format without another project.get.
+		// The ruler follows snap.changed; keep the cached primary format without another project.get, and the nudge
+		// settings' steps with it while the nudge grid follows it.
 		m_subscriptions.push_back(m_binding.on("project.changed",
 			[this](const engine::Event& event)
 			{
 				if (const auto format = event.data.find("timeFormat");
 					format != event.data.end() && m_project.is_object())
+				{
 					m_project["timeFormat"] = *format;
+					showNudge();
+				}
 			}));
 		m_subscriptions.push_back(m_binding.on(
 			"transport.changed", [this](const engine::Event& event) { followTransport(event.data, event.request); }));
@@ -236,7 +240,10 @@ namespace gnubase::ui
 			{
 				takeSnap(event.data);
 				showSnap();
+				showNudge(); // the nudge grid follows it while it is linked to the snap grid
 			}));
+		m_subscriptions.push_back(
+			m_binding.on("nudge.changed", [this](const engine::Event& event) { takeNudge(event.data); }));
 		m_subscriptions.push_back(m_binding.on("quantize.changed",
 			[this](const engine::Event& event)
 			{
@@ -499,6 +506,7 @@ namespace gnubase::ui
 					m_read = m_binding.handed();
 					// Settings, not undo steps: only a fresh answer has them, not m_project shown again later.
 					takeSnap(m_project.at("snap"));
+					takeNudge(m_project.at("nudge"));
 					m_quantize = engine::midi::quantizeSettingsFromJson(m_project.at("quantize"));
 					resizeProjectChanged();
 					showProject();

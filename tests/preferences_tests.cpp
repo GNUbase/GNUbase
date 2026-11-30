@@ -9,9 +9,13 @@
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -332,10 +336,16 @@ TEST_CASE("the preferences dialog shows each preference and changes it through t
 		{
 			const std::string selector = "#" + control.at("id").get<std::string>();
 			const std::string key = control.at("attributes").at("setting").get<std::string>();
-			INFO(selector);
-			changed.insert(key);
 			const std::string tag = control.at("tag").get<std::string>();
 			const std::string kind = control.value("attributes", Json::object()).value("type", "");
+			const Json schema = entryOf(before, key).at("schema");
+			const bool number = schema.contains("minimum") && schema.contains("maximum");
+			// A control that is neither a check box, a choice, nor a field of text or numbers can't change its
+			// setting here, such as the meter color handles' level: it stays as it is.
+			if (kind != "checkbox" && tag != "select" && schema.at("type") != "string" && !number)
+				continue;
+			INFO(selector);
+			changed.insert(key);
 			if (kind == "checkbox")
 			{
 				const bool was = checked(app, selector);
@@ -350,15 +360,14 @@ TEST_CASE("the preferences dialog shows each preference and changes it through t
 					choose(app, selector, -1); // it was the last choice
 				CHECK(element(app, selector).at("value") != was);
 			}
-			else if (const Json schema = entryOf(before, key).at("schema"); schema.at("type") == "string")
+			else if (schema.at("type") == "string")
 			{
 				type(app, selector, "Changed <&\">"); // the field's value attribute keeps what RML would read
 			}
 			else
 			{
 				const std::string minimum = schema.at("minimum").dump();
-				const std::string value =
-					control.at("value") == minimum ? schema.at("maximum").dump() : schema.at("minimum").dump();
+				const std::string value = control.at("value") == minimum ? schema.at("maximum").dump() : minimum;
 				type(app, selector, value);
 			}
 		}
@@ -686,4 +695,147 @@ TEST_CASE("the theme list carries the names the UI shows for the themes", "[ui]"
 		"themes");
 	INFO(error.value_or(""));
 	CHECK(!error.has_value());
+}
+
+TEST_CASE("Metering - Appearance edits each scale's meter color handles, which the page shows as the meters draw them",
+	"[ui]")
+{
+	// Reference manual pp. 467-468 and 1614 (#2024): the color handles of a scale, each a level with the colors
+	// below and above it: Add and Alt-click add handles, Remove and Ctrl-click remove them, a level is typed,
+	// dragged or nudged, and a color is picked; Apply stores the scale's handles in the user setting.
+	test::UiApp app({1200, 800});
+	app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	openDialog(app);
+	page(app, "metering-appearance");
+	const auto handles = [&app] { return app.call("settings.get", Json{{"key", "meter.colorHandles"}}).at("value"); };
+	CHECK(handles() == Json::object());
+	const auto markers = [&app] { return elements(app, "#meter-colors-meter .meter-handle:not(.off)"); };
+	const auto level = [&markers](size_t index)
+	{ return markers().at(index).at("attributes").at("level").get<std::string>(); };
+	const auto marked = [&markers](size_t index)
+	{
+		const Json classes = markers().at(index).value("classes", Json::array());
+		return std::find(classes.begin(), classes.end(), "selected") != classes.end();
+	};
+	// The page's meter, which shows the colors as the meters do.
+	const auto preview = [&app]() -> Rml::Element*
+	{
+		for (int i = 0; i < app.main().context().GetNumDocuments(); ++i)
+			if (Rml::Element* found = app.main().context().GetDocument(i)->QuerySelector("#meter-colors-preview"))
+				return found;
+		return nullptr;
+	};
+
+	// The scales that the meters draw (p. 534), +3 dB Digital first: it is the channel meters' (p. 467). Nothing is
+	// edited yet, so the page's meter draws the theme's fill.
+	REQUIRE(element(app, "#meter-colors-scale").at("options").size() == 11);
+	CHECK(shown(app, "#meter-colors-scale") == "digital3");
+	REQUIRE(preview() != nullptr);
+	CHECK(!preview()->IsClassSet("colored"));
+
+	// Add puts a handle at the top of the meter (p. 1614), selected, in the first of the setting's default colors.
+	click(app, "#meter-colors-add");
+	REQUIRE(markers().size() == 1);
+	CHECK(level(0) == "3");
+	CHECK(marked(0));
+	CHECK(element(app, "#meter-colors-upper").at("attributes").at("value") == "#3fae4f");
+	CHECK(element(app, "#meter-colors-lower").at("attributes").at("value") == "#3fae4f");
+	REQUIRE(app.waitUntil([&preview] { return preview() != nullptr && preview()->IsClassSet("colored"); }));
+	// The page edits the dialog's copy: the setting has the handles once Apply sent them.
+	CHECK(handles() == Json::object());
+
+	// The level typed into the field, and the arrow keys (p. 467): a decibel at a time, five with Shift.
+	type(app, "#meter-colors-level", "-6");
+	// A click outside the field takes what was typed: Enter would close the dialog, as OK does.
+	click(app, "#page-metering-appearance .meter-appearance-side .section");
+	REQUIRE(app.waitUntil([&level] { return level(0) == "-6"; }));
+	click(app, "#meter-colors-meter .meter-handle:not(.off)");
+	press(app, "Up");
+	REQUIRE(app.waitUntil([&level] { return level(0) == "-5"; }));
+	press(app, "Shift+Up");
+	REQUIRE(app.waitUntil([&level] { return level(0) == "0"; }));
+
+	// Dragging a handle moves its level with the mouse: half the meter's height is half of the scale's 63 dB.
+	const Json column = element(app, "#meter-colors-meter").at("box");
+	const Json handleBox = markers().at(0).at("box");
+	const int x = handleBox.at("x").get<int>() + 20;
+	const auto point = [](int x, int y) { return ui::Target{"", 0, ui::Point{x, y}}; };
+	app.ui().drag(std::nullopt, point(x, handleBox.at("y").get<int>() + 1),
+		point(x, handleBox.at("y").get<int>() + 1 + (column.at("height").get<int>() / 2)));
+	REQUIRE(app.waitUntil([&level] { return std::stof(level(0)) < -25.0F && std::stof(level(0)) > -38.0F; }));
+
+	// Alt-click adds a handle at that level, in the next default color (p. 468).
+	click(app, "#meter-colors-meter", {"alt"});
+	REQUIRE(markers().size() == 2);
+	CHECK(element(app, "#meter-colors-upper").at("attributes").at("value") == "#9fbf2f");
+
+	// Ctrl-click (Cmd on macOS) removes the handle under the mouse, and Remove the selected one.
+	app.ui().click(std::nullopt, {".meter-appearance #meter-colors-meter .meter-handle:not(.off)", 0, std::nullopt},
+		ui::MouseButton::Left, 1, {"ctrl"});
+	REQUIRE(markers().size() == 1);
+	click(app, "#meter-colors-meter .meter-handle:not(.off)");
+	click(app, "#meter-colors-remove");
+	REQUIRE(markers().empty());
+	REQUIRE(app.waitUntil([&preview] { return preview() != nullptr && !preview()->IsClassSet("colored"); }));
+
+	// A handle whose upper and lower colors differ steps at its level; the same color on both changes the colors
+	// gradually (p. 468). The picker's fields take the numbers.
+	click(app, "#meter-colors-add");
+	REQUIRE(markers().size() == 1);
+	const auto color = [&app](const std::string& part, int red, int green, int blue)
+	{
+		const auto field = [&part](int row)
+		{ return "#meter-colors-" + part + " .color-value:nth-child(" + std::to_string(row) + ") valuefield"; };
+		for (const auto& [row, value] : {std::pair{4, red}, std::pair{5, green}, std::pair{6, blue}})
+		{
+			app.ui().click(std::nullopt, {field(row), 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+			app.ui().key(std::nullopt, "Mod+A");
+			app.ui().text(std::nullopt, std::to_string(value));
+			app.ui().key(std::nullopt, "Enter");
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+	};
+	color("upper", 32, 96, 64);
+	color("lower", 224, 160, 32);
+	// The picker shows the colors, and the page's meter draws them: the handle is at the top, so the bar below it
+	// blends from its lower color to the upper one and steps at the top.
+	REQUIRE(app.waitUntil(
+		[&app] { return element(app, "#meter-colors-upper").at("attributes").at("value") == "#206040"; }));
+	CHECK(element(app, "#meter-colors-lower").at("attributes").at("value") == "#e0a020");
+
+	// Apply stores the scale's handles, and the meters draw them.
+	click(app, "#preferences-apply");
+	REQUIRE(app.waitUntil([&handles] { return !handles().empty(); }));
+	const Json saved = handles();
+	REQUIRE(saved.size() == 1);
+	REQUIRE(saved.contains("digital3"));
+	REQUIRE(saved.at("digital3").size() == 1);
+	CHECK(saved.at("digital3").at(0).at("level") == 3.0);
+	CHECK(saved.at("digital3").at(0).at("lower") == "#e0a020");
+	CHECK(saved.at("digital3").at(0).at("upper") == "#206040");
+
+	// The handles' only place is this page, so they are a preference: a preset saved from every page keeps them.
+	type(app, "#preferences-preset-name", "Meter");
+	click(app, "#preferences-save-preset");
+	const Json presets = app.call("settings.get", Json{{"key", "preferences.presets"}}).at("value");
+	REQUIRE(presets.contains("Meter"));
+	CHECK(presets.at("Meter").contains("ui.removeTracksWarning")); // every page
+	REQUIRE(presets.at("Meter").contains("meter.colorHandles"));
+	CHECK(presets.at("Meter").at("meter.colorHandles").at("digital3").at(0).at("level") == 3.0);
+
+	// Removing all of a scale's handles takes it back to the theme.
+	click(app, "#meter-colors-meter .meter-handle:not(.off)");
+	click(app, "#meter-colors-remove");
+	click(app, "#preferences-apply");
+	REQUIRE(app.waitUntil([&handles] { return handles() == Json::object(); }));
+	// Choosing the preset puts its handles into the dialog, and the page shows them again: Apply stores them.
+	choose(app, "#preferences-preset", -1); // No Preset, since Save left the list on Meter
+	choose(app, "#preferences-preset", 1);  // Meter, after No Preset
+	REQUIRE(app.waitUntil([&markers] { return markers().size() == 1; }));
+	click(app, "#preferences-apply");
+	REQUIRE(app.waitUntil([&handles] { return handles().contains("digital3"); }));
+	// OK keeps the other scales' handles as they are, and the dialog closes.
+	click(app, "#preferences-ok");
+	CHECK(closed(app));
 }

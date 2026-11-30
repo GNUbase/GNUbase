@@ -774,6 +774,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".meter-peak", {"decorator": skin("meter-peak")}),
         # A meter with an RMS level: the peak level dimmed under it
         ("meter[rms] .meter-level", {"opacity": "0.4"}),
+        # The color handles of a scale in Metering - Appearance (#2024): the line of each, and the selected one. The
+        # colors of the bars themselves are the user's, which code sets.
+        (".meter-handle", {"background-color": c["textMuted"]}),
+        (".meter-handle.selected", {"background-color": c["accent"]}),
         (".tree-toggle", {"decorator": skin("dropdown-arrow")}),
         # Widgets whose parts have the skins: the focus ring around them
         ("knob:focus-visible, fader:focus-visible, slider:focus-visible, input.range:focus-visible",
@@ -947,6 +951,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                                              "background-color": c["text"] + "33"}),
         (".event-display .tool-rectangle", {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"],
                                             "background-color": c["accent"] + "1a"}),
+        # The list editor's event display (docs/features/list-editor.md): the selection rectangle the object selection
+        # tool drags there
+        (".list-editor-rows .tool-rectangle", {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"],
+                                               "background-color": c["accent"] + "1a"}),
         # The track list (docs/features/track-list.md): rows beside the lanes, disabled tracks dimmed, and the line
         # where dragged tracks go
         (".track-list", {"background-color": c["surface"]}),
