@@ -206,6 +206,41 @@ TEST_CASE("an exported mixdown is bit-identical to an offline render of the same
 	CHECK(transport.at("playing") == false);
 }
 
+TEST_CASE("an inverted audio event exports its audio with the opposite sign", "[integration]")
+{
+	// Invert Phase (reference manual pp. 276-277, #2178).
+	Session plain;
+	plain.addTrack("Ramp", 1000);
+	const std::vector<float> expected =
+		readFile(plain.exportedFile({{"start", 1000}, {"end", 7000}, {"sampleFormat", "float32"}})).samples;
+	REQUIRE(peakOf(expected) > 0.4F);
+
+	Session inverted;
+	inverted.addTrack("Ramp", 1000);
+	const Json events = run(inverted.client, "project.get").at("audioEvents");
+	REQUIRE(events.size() == 1);
+	run(inverted.client, "event.set", {{"events", {events[0].at("id")}}, {"invertPhase", true}});
+	const std::vector<float> flipped =
+		readFile(inverted.exportedFile({{"start", 1000}, {"end", 7000}, {"sampleFormat", "float32"}})).samples;
+	std::vector<float> negated = expected;
+	for (float& sample : negated)
+		sample = -sample;
+	CHECK(firstDifference(flipped, negated) == -1);
+
+	// Two events playing the same audio, one of them inverted: every sample cancels out.
+	Session pairs;
+	pairs.addTrack("Ramp", 1000);
+	pairs.addTrack("Ramp too", 1000);
+	Json both = run(pairs.client, "project.get").at("audioEvents");
+	REQUIRE(both.size() == 2);
+	run(pairs.client, "event.set", {{"events", {both[1].at("id")}}, {"invertPhase", true}});
+	CHECK(peakOf(readFile(pairs.exportedFile({{"start", 1000}, {"end", 7000}, {"sampleFormat", "float32"}})).samples) ==
+		0.0F);
+	run(pairs.client, "history.undo");
+	CHECK(peakOf(readFile(pairs.exportedFile({{"start", 1000}, {"end", 7000}, {"sampleFormat", "float32"}})).samples) >
+		0.4F);
+}
+
 TEST_CASE("a mixdown exports the main mix without the listen dim and the listen bus", "[integration]")
 {
 	// Listening (docs/features/solo-mute-listen.md) changes what the device plays, not what is exported.

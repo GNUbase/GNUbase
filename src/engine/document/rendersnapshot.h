@@ -75,7 +75,7 @@ namespace gnubase::engine
 		int media = -1;           // index into RenderSnapshot::media
 		time::Samples offset = 0; // in the media file's sample frames
 		time::Samples length = 0; // in the media file's sample frames
-		float gain = 1.0f;        // the event volume, linear
+		float gain = 1.0f;        // the event volume, linear; negative for an inverted phase (AudioEvent::invertPhase)
 		bool muted = false;
 		Fade fadeIn; // fade lengths in the media file's sample frames
 		Fade fadeOut;

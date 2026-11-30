@@ -964,9 +964,123 @@ TEST_CASE("range.set splits the events and parts at the range's edges and mutes 
 	CHECK(muted(f.audioTrack) == std::vector<std::pair<int64_t, bool>>{{g_second, false}});
 	CHECK(f.audio(inside).at("mute") == true);
 
-	// A range needs a length and mute.
+	// A range needs a length, and mute or invertPhase.
 	f.fails("range.set", f.range({{"end", g_start}, {"mute", true}}));
 	f.fails("range.set", f.range());
+}
+
+TEST_CASE(
+	"event.set inverts the phase of audio events, and range.set cuts the partly selected ones out first", "[unit]")
+{
+	// Invert Phase (reference manual pp. 276-277); Range Tool Splits Partly Selected Events (pp. 276, 1595, #2178).
+	RangeFixture f;
+	// The audio events on a track as start and whether their phase is inverted, by start.
+	const auto inverted = [&f](int64_t onTrack)
+	{
+		std::vector<std::pair<int64_t, bool>> result;
+		const Json project = f.call("project.get");
+		for (const Json& event : project.at("audioEvents"))
+			if (event.at("track") == onTrack)
+			{
+				Json ids = Json::array({event.at("id")});
+				const Json info = f.call("event.get", {{"events", ids}}).at("events").at(0);
+				result.emplace_back(info.at("start").get<int64_t>(), info.at("invertPhase").get<bool>());
+			}
+		std::sort(result.begin(), result.end());
+		return result;
+	};
+	const Json part = f.midi(f.midiPart);
+	const size_t before = f.steps();
+
+	// The audio event's phase is inverted, in one undo step; a MIDI part has no phase of its own and stays as it is.
+	CHECK(f.call("event.set", {{"events", {f.event, f.midiPart}}, {"invertPhase", true}}).at("events").size() == 2);
+	CHECK(f.steps() == before + 1);
+	CHECK(inverted(f.audioTrack) == std::vector<std::pair<int64_t, bool>>{{g_second, true}});
+	CHECK(f.audio(f.event).at("invertPhase") == true);
+	CHECK(f.midi(f.midiPart) == part);
+	CHECK(f.call("event.get", {{"events", {f.midiPart}}}).at("events").at(0).at("invertPhase") == false);
+	f.call("event.set", {{"events", {f.event}}, {"invertPhase", false}});
+	CHECK(f.audio(f.event).at("invertPhase") == false);
+	f.call("history.undo");
+	f.call("history.undo");
+	CHECK(f.spans(f.audioTrack) == Spans{{g_second, 3 * g_second}});
+	CHECK(f.audio(f.event).value("invertPhase", false) == false);
+
+	// On a range, the event that reaches out of it is cut at its edge first, and only the piece in it is inverted;
+	// the part is cut too, but has no phase.
+	CHECK(f.call("range.set", f.range({{"invertPhase", true}})).at("events").size() == 2);
+	CHECK(f.steps() == before + 1);
+	CHECK(inverted(f.audioTrack) == std::vector<std::pair<int64_t, bool>>{{g_second, false}, {g_start, true}});
+	CHECK(f.spans(f.midiTrack) == Spans{{2 * g_second, g_start}, {g_start, g_end}, {g_end, 4 * g_second}});
+
+	// With whole, nothing is cut and the events the range reaches into are inverted whole.
+	f.call("history.undo");
+	CHECK(f.call("range.set", f.range({{"invertPhase", true}, {"whole", true}})).at("events").size() == 2);
+	CHECK(f.spans(f.audioTrack) == Spans{{g_second, 3 * g_second}});
+	CHECK(inverted(f.audioTrack) == std::vector<std::pair<int64_t, bool>>{{g_second, true}});
+	f.call("history.undo");
+
+	// A range needs mute or invertPhase, and a length.
+	f.fails("range.set", f.range());
+	f.fails("range.set", f.range({{"end", g_start}, {"invertPhase", true}}));
+}
+
+TEST_CASE("glue refuses audio events whose phase is inverted differently", "[unit]")
+{
+	// Invert Phase on a range leaves pieces of one event that continue each other with different phases, which the
+	// glued event keeps from the first one (reference manual pp. 268-269, 276-277, #2178).
+	RangeFixture f;
+	const auto pieces = [&f]
+	{
+		std::vector<int64_t> ids;
+		const Json project = f.call("project.get");
+		for (const Json& event : project.at("audioEvents"))
+			if (event.at("track") == f.audioTrack)
+				ids.push_back(event.at("id").get<int64_t>());
+		std::sort(ids.begin(), ids.end());
+		return ids;
+	};
+	// The pieces as start and whether their phase is inverted, by start.
+	const auto phases = [&f]
+	{
+		std::vector<std::pair<int64_t, bool>> result;
+		const Json project = f.call("project.get");
+		for (const Json& event : project.at("audioEvents"))
+			if (event.at("track") == f.audioTrack)
+			{
+				const Json info = f.call("event.get", {{"events", {event.at("id")}}}).at("events").at(0);
+				result.emplace_back(info.at("start").get<int64_t>(), event.at("invertPhase").get<bool>());
+			}
+		std::sort(result.begin(), result.end());
+		return result;
+	};
+	const size_t before = f.steps();
+	// The range from 1.5 to 2.5 seconds lies inside the event from 1 to 3: it is cut into three continuous pieces,
+	// the middle one inverted.
+	f.call("range.set",
+		f.range({{"start", 3 * g_second / 2}, {"end", 5 * g_second / 2}, {"tracks", {f.audioTrack}},
+			{"invertPhase", true}}));
+	CHECK(f.spans(f.audioTrack) ==
+		Spans{{g_second, 3 * g_second / 2}, {3 * g_second / 2, 5 * g_second / 2}, {5 * g_second / 2, 3 * g_second}});
+	REQUIRE(pieces().size() == 3);
+	CHECK(phases() ==
+		std::vector<std::pair<int64_t, bool>>{{g_second, false}, {3 * g_second / 2, true}, {5 * g_second / 2, false}});
+
+	// The glued event would keep the first piece's phase, so the glue is refused, changing nothing.
+	const std::string refused = f.fails("event.glue", {{"events", pieces()}});
+	CHECK(refused.find("phase") != std::string::npos);
+	CHECK(f.steps() == before + 1);
+	CHECK(f.spans(f.audioTrack).size() == 3);
+
+	// The same three pieces with one phase glue into the event again.
+	f.call("history.undo");
+	f.call(
+		"range.split", f.range({{"start", 3 * g_second / 2}, {"end", 5 * g_second / 2}, {"tracks", {f.audioTrack}}}));
+	REQUIRE(pieces().size() == 3);
+	CHECK(phases() ==
+		std::vector<std::pair<int64_t, bool>>{{g_second, false}, {3 * g_second / 2, false}, {5 * g_second / 2, false}});
+	f.call("event.glue", {{"events", pieces()}});
+	CHECK(f.spans(f.audioTrack) == Spans{{g_second, 3 * g_second}});
 }
 
 TEST_CASE("range.set with whole sets every event and part the range reaches into, whole (#760)", "[unit]")
