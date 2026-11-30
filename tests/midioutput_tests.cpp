@@ -628,7 +628,9 @@ TEST_CASE("drum sounds sharing a played note keep independent MIDI outputs", "[i
 			setup.render();
 		}
 		else
+		{
 			setup.play(0);
+		}
 		CHECK(bytesOf(setup.wait(2)) == Messages{{0x90, 60}, {0x80, 60}});
 		CHECK(bytesOf(setup.waitForDrums(2)) == Messages{{0x90, 60}, {0x80, 60}});
 	}
@@ -642,9 +644,13 @@ TEST_CASE("a drum note transposed after its map keeps its sound's MIDI output", 
 		const ObjectId channel = setup.midiTrack({{0, g_quarter / 16, 38}}, toSynth());
 		drumMap(setup, channel, toDrums(38));
 		if (change == "modifier")
+		{
 			run(setup.client, "channel.set", {{"channel", channel}, {"modifiers", {{"transpose", 12}}}});
+		}
 		else if (change == "global")
+		{
 			run(setup.client, "transpose.add", {{"position", 0}, {"value", 12}});
+		}
 		else
 		{
 			const Json map = run(setup.client, "articulationMap.add",
@@ -689,7 +695,9 @@ TEST_CASE("a drum sound moved while sounding ends its note at the original outpu
 			CHECK(notes == Messages{{0x90, 38}, {0x80, 38}});
 		}
 		else
+		{
 			CHECK(bytesOf(setup.wait(2)) == Messages{{0x90, 38}, {0x80, 38}});
+		}
 		CHECK(bytesOf(setup.waitForDrums(2)) == Messages{{0x90, 38}, {0x80, 38}});
 	}
 }

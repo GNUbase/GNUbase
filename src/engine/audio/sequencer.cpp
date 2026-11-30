@@ -409,9 +409,9 @@ namespace gnubase::engine
 			sequence->notes,
 			[](const RenderNote& note)
 			{
-				return note.end > note.start
-					? static_cast<int>((note.output * g_notes) + ((note.channel % 16) * 128) + (note.pitch % 128))
-					: -1;
+				return note.end > note.start ? static_cast<int>((note.output * g_notes) +
+												   (size_t{note.channel % 16U} * 128) + (note.pitch % 128))
+											 : -1;
 			},
 			sequence->noteOrder, sequence->noteLanes);
 
