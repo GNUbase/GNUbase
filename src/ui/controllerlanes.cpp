@@ -978,23 +978,23 @@ namespace gnubase::ui
 		}
 		else if (action == "cut" || action == "copy")
 		{
-			// Cut and Copy of the context menu (p. 1160): the selected controller events, grouped by part. Copy
-			// changes nothing in the project, so it goes on its own; cut is one undo step however many parts.
+			// Cut and Copy of the context menu (p. 1160): the selected controller events of every part go on the
+			// lane clipboard in one command, so that a paste brings back all of them. Copy changes nothing in the
+			// project, so it goes on its own; cut is one undo step however many parts.
 			std::map<uint64_t, Json> perPart;
 			for (const auto& [part, controller] : m_controllerSelection)
 				perPart[part].push_back(controller);
-			Json commands = Json::array();
+			Json copies = Json::array();
 			for (const auto& [part, controllers] : perPart)
-			{
-				const Json command = {{"command", std::string("controller.") + action},
-					{"parameters", {{"part", part}, {"controllers", controllers}}}};
-				if (action == "copy")
-					m_binding.send(command.at("command").get<std::string>(), command.at("parameters"));
-				else
-					commands.push_back(command);
-			}
-			if (!commands.empty())
-				edit("Cut", std::move(commands));
+				copies.push_back({{"part", part}, {"controllers", controllers}});
+			if (copies.empty())
+				return;
+			const std::string command = std::string("controller.") + action;
+			const Json parameters = {{"copies", std::move(copies)}};
+			if (action == "copy")
+				m_binding.send(command, parameters);
+			else
+				edit("Cut", Json::array({{{"command", command}, {"parameters", parameters}}}));
 		}
 		else if (action == "paste" || action == "pasteAtOrigin")
 		{
