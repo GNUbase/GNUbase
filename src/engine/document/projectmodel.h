@@ -101,14 +101,10 @@ namespace gnubase::engine
 	// part copies of its events, and a copy without others is no longer shared.
 	void syncSharedParts(const SharedParts& before, Project& project, CommandContext& context);
 
-	// Cutting a range in a cycle marker (markers.cpp, reference manual p. 425), for range.cut and range.delete: the
-	// part of the range from start to end (project samples) is taken out of each cycle marker on the marker tracks
-	// among tracks that the range lies in without covering it whole. One that starts or ends with the range gets
-	// shorter; one that it lies inside otherwise is split in two, the part after the range a new cycle marker with the
-	// first free number, the same name and color. Position markers stay, as do cycle markers that the range covers
-	// whole or reaches out of.
-	void cutCycleMarkers(Project& project, time::Samples start, time::Samples end, const std::vector<ObjectId>& tracks,
-		CommandContext& context);
+	// After a rewrite of every position, such as a new time base or sample rate, which rounds each one by itself
+	// (eventedits.cpp): the shared audio copies an inactive version of the track holds become alike again, as
+	// syncSharedParts makes those that play, each copy's events where the first copy's are from its start (#2148).
+	void syncStashedSharedParts(Track& track);
 
 	// What range.copy and range.cut keep for range.paste (eventedits.cpp): the events, parts and automation of a
 	// selection range, cut at its edges, or the events and parts they name whole, where they were. Not part of the
@@ -164,6 +160,8 @@ namespace gnubase::engine
 		using Handler = std::function<Json(Project& project, CommandContext& context)>;
 
 		ProjectModel();
+		// Closes the project: deletes the freeze files of its unfreezes with deleteFiles (deleteUnfrozenFiles).
+		~ProjectModel();
 
 		// Backups run as jobs.
 		void registerCommands(Engine& engine, Jobs& jobs);
@@ -307,6 +305,20 @@ namespace gnubase::engine
 		Json startTrackRender(Engine& engine, const std::shared_ptr<TrackRender>& render, CommandContext& context);
 		void endTrackRender(uint64_t token, CommandContext& context);
 		std::map<uint64_t, std::shared_ptr<TrackRender>> m_trackRenders;
+		// The freeze files of track.unfreeze with deleteFiles (reference manual p. 993), each with the undo step of its
+		// unfreeze (0 until the step is recorded) and whether that step is done. A file goes when its step leaves the
+		// history done, or the project closes (closing) with it done, unless the project, the one opened next
+		// (opening) or the history still play it; a step undone and then dropped keeps its file.
+		struct UnfrozenFile
+		{
+			std::string path;
+			uint64_t step = 0;
+			bool done = true;
+		};
+		std::vector<UnfrozenFile> m_unfrozenFiles;
+		void deleteUnfrozenFiles(bool closing, const Project* opening = nullptr);
+		// Ties the unfreezes not yet in a step to this one, or forgets them for 0 (the edit failed or changed nothing).
+		void tieUnfrozenFiles(uint64_t step);
 		uint64_t m_nextRender = 0;
 		uint64_t m_applyingRender = 0;
 		std::vector<ObjectId> m_movingTracks; // explicit moves made by the command being recorded
@@ -330,6 +342,12 @@ namespace gnubase::engine
 		// Why the last auto save failed, without its file, if it did since one succeeded or the project was saved or
 		// opened: a due auto save that fails for the same reason again is quiet.
 		std::optional<std::string> m_autoSaveFailure;
+		// The series an untitled project's auto saves are numbered in, "Untitled2" for Untitled2-01.bak, chosen at its
+		// first auto save, and the project name, as a file name, that it was chosen for; empty until then (#635).
+		std::string m_autoSaveSeries;
+		std::string m_autoSaveSeriesName;
+		// For a project opened from the auto save of a project file, that file (project.location's autoSaveOf).
+		std::string m_autoSaveOf;
 		std::filesystem::path m_settingsDirectory; // the user settings' folder, empty without one
 		std::shared_ptr<settings::Store> m_recent; // the recent projects
 		bool m_automationFollowsEvents = false;    // a setting, not part of the project

@@ -19,6 +19,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 using Catch::Matchers::ContainsSubstring;
@@ -72,6 +73,53 @@ TEST_CASE("folder hitpoint division slices nested audio together and leaves outs
 	CHECK(call("project.get", Json::object()).at("audioEvents") == before.at("audioEvents"));
 	call("history.redo", Json::object());
 	CHECK(call("project.get", Json::object()).at("audioEvents") == after.at("audioEvents"));
+}
+
+TEST_CASE("Alt+N and Alt+B locate to the hitpoints that count in a track's audio events", "[integration]")
+{
+	engine::Engine engine;
+	engine::Client client(engine, "locate hitpoints test");
+	const auto call = [&](const std::string& command, const Json& parameters)
+	{
+		const auto result = client.call(command, parameters);
+		INFO(command << ": " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	const auto track = call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+	const auto other = call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+	const auto media =
+		call("media.add", {{"path", "missing-loop.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 48000}})
+			.at("media")
+			.at("id");
+	const auto clip = call("clip.add", {{"media", media}}).at("clip").at("id");
+	// A disabled hitpoint doesn't count; the second event plays the clip from 24000, so only 30000 is in it.
+	call("clip.setHitpoints",
+		{{"clip", clip},
+			{"hitpoints",
+				Json::array({{{"position", 12000}, {"peak", -3}, {"intensity", 1}},
+					{{"position", 20000}, {"peak", -3}, {"intensity", 1}, {"disabled", true}},
+					{{"position", 30000}, {"peak", -3}, {"intensity", 1}}})}});
+	const auto first = call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}}).at("event").at("id");
+	const auto second = call(
+		"audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 96000}, {"offset", 24000}, {"length", 24000}})
+							.at("event")
+							.at("id");
+	call("audioEvent.add", {{"track", other}, {"clip", clip}, {"position", 50000}});
+	const auto cursor = [&] { return call("transport.get", Json::object()).at("position"); };
+
+	for (const auto& [event, position] :
+		std::vector<std::pair<Json, int>>{{first, 12000}, {first, 30000}, {second, 102000}, {nullptr, 102000}})
+	{
+		const Json result = call("track.locateNextHitpoint", {{"track", track}});
+		CHECK(result == Json{{"event", event}, {"position", position}});
+		CHECK(cursor() == position);
+	}
+	CHECK(call("track.locatePreviousHitpoint", {{"track", track}}) == Json{{"event", first}, {"position", 30000}});
+	call("transport.locate", {{"position", 12000}});
+	CHECK(call("track.locatePreviousHitpoint", {{"track", track}}) == Json{{"event", nullptr}, {"position", 12000}});
+	CHECK(cursor() == 12000);
+	CHECK(!client.call("track.locateNextHitpoint", {{"track", 999}}).ok());
 }
 
 TEST_CASE("runEdit validates nested edits and synchronizes shared parts before the next edit", "[unit]")
@@ -753,6 +801,10 @@ TEST_CASE("Close Gaps crossfades selected slices without moving their starts", "
 			.at("event")
 			.at("id");
 	f.call("event.toPart", {{"events", {f.event, second}}});
+	// The crossfade is the default crossfade (reference manual p. 391).
+	f.call("settings.set",
+		{{"key", "editing.defaultCrossfade"},
+			{"value", {{"mode", "equalPower"}, {"shape", "equalPower"}, {"outShape", "equalPower"}}}});
 	const Json before = f.call("project.get");
 	const size_t steps = f.call("history.get").at("steps").size();
 	const Json result = f.call("event.closeGaps", {{"events", {second, f.event}}});
@@ -772,6 +824,7 @@ TEST_CASE("Close Gaps crossfades selected slices without moving their starts", "
 			CHECK(event.at("offset") == 48000);
 			CHECK(event.at("length") == 24000);
 			CHECK(event.at("crossfade").at("from") == f.event);
+			CHECK(event.at("crossfade").at("mode") == "equalPower");
 		}
 	}
 	CHECK(f.call("history.get").at("steps").size() == steps + 1);

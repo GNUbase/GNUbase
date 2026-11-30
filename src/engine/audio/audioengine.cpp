@@ -210,7 +210,8 @@ namespace gnubase::engine
 					  m_engine->broadcast(name, data);
 			  }),
 		  m_midi(settings, std::move(midiBackends)), m_midiInput(graph::g_maxEventsPerBlock),
-		  m_generatorEvents(graph::g_maxEventsPerBlock), m_generatorOut(graph::g_maxEventsPerBlock)
+		  m_portInputs(graph::g_maxEventsPerBlock), m_generatorEvents(graph::g_maxEventsPerBlock),
+		  m_generatorOut(graph::g_maxEventsPerBlock)
 	{
 		for (audio::MidiBuffer& buffer : m_padOutput)
 			buffer = audio::MidiBuffer(graph::g_maxEventsPerBlock);
@@ -365,7 +366,7 @@ namespace gnubase::engine
 						// playback starts after it; either may begin while this cues: the voice it reads stays.
 						if (state.locate >= 0)
 						{
-							cue.playsOn = cue.playing ? cue.position : -1;
+							cue.playsOn = state.playsOn(applied, countInStart, cue.position);
 							cue.position = state.locate;
 							cue.playing = false;
 						}
@@ -605,7 +606,7 @@ namespace gnubase::engine
 		if (m_device &&
 			(m_snapshots.latest().revision != m_revision || autoMonitoring() != m_autoMonitoring ||
 				listenGains() != m_listenGains || m_settings.get(settings::g_audioMutePreSends) != m_mutePreSends ||
-				meterPosition() != m_meterPosition ||
+				meterPosition() != m_meterPosition || deviceOutputs() != m_deviceOutputs ||
 				m_settings.get(settings::g_editingTreatMutedAudioLikeDeleted) != m_treatMutedAudioLikeDeleted))
 			rebuild();
 		updateRecorder();
@@ -687,11 +688,21 @@ namespace gnubase::engine
 			static_cast<float>(volumeGain(m_settings.get(settings::g_audioListenLevel)))};
 	}
 
+	std::map<std::string, std::string> AudioEngine::deviceOutputs() const
+	{
+		std::map<std::string, std::string> outputs;
+		for (const auto& [name, device] : m_settings.value("midi.devices").items())
+			if (std::string output = device.value("output", std::string()); !output.empty())
+				outputs.emplace(name, std::move(output));
+		return outputs;
+	}
+
 	void AudioEngine::rebuild()
 	{
 		const RenderSnapshot& snapshot = m_snapshots.latest();
 		m_autoMonitoring = autoMonitoring();
 		m_listenGains = listenGains();
+		m_deviceOutputs = deviceOutputs();
 		m_mutePreSends = m_settings.get(settings::g_audioMutePreSends);
 		m_meterPosition = meterPosition();
 		m_treatMutedAudioLikeDeleted = m_settings.get(settings::g_editingTreatMutedAudioLikeDeleted);
@@ -763,7 +774,7 @@ namespace gnubase::engine
 		std::vector<std::vector<int>> ports = devicePorts(snapshot.busses, m_inputPorts, m_outputPorts);
 		if (m_directMonitoring)
 			monitorDirectly(snapshot, desc, ports);
-		attachMetronome(snapshot, desc);
+		attachMetronome(snapshot, desc, generation);
 
 		auto program = std::make_unique<Program>(desc, format.sampleRate, format.blockSize);
 		program->tempo = snapshot.tempo;
@@ -776,6 +787,7 @@ namespace gnubase::engine
 		program->sequencers.assign(m_sequencers.begin(), m_sequencers.end()); // ordered by channel id
 		for (const auto& [channel, instrument] : m_instruments)
 			program->instruments.emplace_back(channel, instrument.channel);
+		attachPorts(snapshot, *program, generation);
 		for (const auto& [channel, sequencer] : program->sequencers)
 		{
 			uint64_t destination = 0; // its own instrument, or the one it is routed to
@@ -785,7 +797,22 @@ namespace gnubase::engine
 			program->destinations.push_back(destination);
 			const auto found = std::find_if(snapshot.channels.begin(), snapshot.channels.end(),
 				[channel = channel](const RenderChannel& candidate) { return candidate.id == channel; });
-			program->thru.push_back(static_cast<uint8_t>(found != snapshot.channels.end() && found->midiThru));
+			uint8_t thru = found != snapshot.channels.end() && found->midiThru ? 1 : 0;
+			if (found != snapshot.channels.end() && found->midiPort != 0)
+			{
+				// ponytail: up to PortInputs::g_max ports; tracks of more play nothing.
+				std::array<uint64_t, PortInputs::g_max>& single = program->ports;
+				auto port =
+					static_cast<size_t>(std::find(single.begin(), single.end(), found->midiPort) - single.begin());
+				if (port == single.size())
+					port = static_cast<size_t>(std::find(single.begin(), single.end(), 0) - single.begin());
+				if (port < single.size())
+				{
+					single.at(port) = found->midiPort;
+					thru = static_cast<uint8_t>(2 + port);
+				}
+			}
+			program->thru.push_back(thru);
 			// With Chord Pad Output Mode on the pads play into the tracks of all MIDI inputs too, each its player's
 			// notes: those of the player whose track it is, or the selected player's (#1089).
 			const bool pads = found != snapshot.channels.end() &&
@@ -826,6 +853,75 @@ namespace gnubase::engine
 			m_programs = std::make_unique<rt::SnapshotPublisher<Program>>(std::move(program));
 		if (m_slots)
 			m_slots->retire(generation);
+	}
+
+	void AudioEngine::attachPorts(const RenderSnapshot& snapshot, Program& program, uint64_t generation)
+	{
+		// A channel that comes back to its port before its release ran keeps its notes there.
+		std::map<std::pair<ObjectId, int>, std::shared_ptr<MidiPorts::HeldNotes>> kept;
+		// A MIDI channel that plays to neither an instrument nor a port of its own plays to its device's (p. 1113).
+		const auto portOf = [this](const RenderChannel& channel)
+		{
+			const auto device = m_deviceOutputs.find(channel.device);
+			if (!channel.midiOutputPort.empty() || channel.type != TrackType::Midi ||
+				channel.output.kind != RenderTarget::Kind::None || device == m_deviceOutputs.end())
+				return channel.midiOutputPort;
+			return device->second;
+		};
+		// What plays to a port: a channel, some of its drum sounds, or the MIDI click as channel 0 after them, with
+		// its node and the port's key.
+		const auto attach = [&](ObjectId source, int node, const std::string& port,
+								const std::shared_ptr<const SoundPortEvents>& sounds, const MidiPorts::HeldNotes& keys)
+		{
+			if (port.empty())
+				return;
+			const int slot = m_midi.outputSlot(port);
+			const std::pair<ObjectId, int> key{source, slot};
+			// Drum sounds on the port of the channel's MIDI device share the channel's notes there.
+			if (const auto shared = kept.find(key); shared != kept.end())
+			{
+				program.midiOutputs.push_back({node, slot, shared->second, sounds, keys});
+				return;
+			}
+			std::shared_ptr<MidiPorts::HeldNotes> held;
+			if (const auto found = m_portNotes.find(key); found != m_portNotes.end())
+				held = std::move(found->second);
+			const auto pending = std::find_if(m_portReleases.begin(), m_portReleases.end(),
+				[&key](const PendingPortRelease& release) { return release.channelAndSlot == key; });
+			if (pending != m_portReleases.end())
+			{
+				held = std::move(pending->held);
+				m_portReleases.erase(pending);
+			}
+			if (!held)
+				held = std::make_shared<MidiPorts::HeldNotes>();
+			program.midiOutputs.push_back({node, slot, held, sounds, keys});
+			kept.emplace(key, std::move(held));
+		};
+		// ponytail: the held notes are kept per channel and port, so a sound that leaves a port while another of the
+		// track's sounds stays there doesn't end its sounding notes there; per sound if that matters.
+		for (const RenderChannel& channel : snapshot.channels)
+		{
+			const int node = program.graph.find(channel.id);
+			attach(channel.id, node, portOf(channel), nullptr, {});
+			if (const auto sounds = m_soundPorts.find(channel.id); sounds != m_soundPorts.end())
+				for (const auto& [port, keys] : channel.soundPorts)
+					attach(channel.id, node, port, sounds->second, keys);
+		}
+		if (snapshot.metronome.midi && m_clickNode >= 0)
+			attach(0, m_clickNode, snapshot.metronome.port, nullptr, {});
+		for (auto& [key, held] : m_portNotes)
+			if (held)
+				m_portReleases.push_back({key, std::move(held), generation});
+		m_portNotes = std::move(kept);
+		// Until the audio thread started a program that has them, as it may skip programs.
+		const uint64_t started = m_started.load(std::memory_order_acquire);
+		m_portReleases.erase(
+			std::remove_if(m_portReleases.begin(), m_portReleases.end(),
+				[started](const PendingPortRelease& release) { return release.generation <= started; }),
+			m_portReleases.end());
+		for (const PendingPortRelease& release : m_portReleases)
+			program.portReleases.push_back({-1, release.channelAndSlot.second, release.held, nullptr, {}});
 	}
 
 	int AudioEngine::sourceNode(ObjectId channel) const
@@ -938,6 +1034,8 @@ namespace gnubase::engine
 			sequence->sends = channel.midiSends;
 			sequence->preNotes = channel.preNotes;
 			sequence->preExpressions = channel.preExpressions;
+			sequence->preControllers = channel.preControllers;
+			sequence->preCompiled = channel.preCompiled;
 			for (size_t s = 0; s < channel.midiSendOutputs.size(); ++s)
 				if (const int output = channel.midiSendOutputs[s]; output >= 0)
 					sequence->sendOutputs[s] = snapshot.channels[static_cast<size_t>(output)].id;
@@ -978,7 +1076,7 @@ namespace gnubase::engine
 					for (const ObjectId source : instrument.sources)
 						if (from.count(source) == 0)
 							m_releases.push_back({channel.id, source, instrument.channel, m_sequencers.at(source),
-								nullptr, 0, generation});
+								nullptr, nullptr, 0, generation});
 				}
 				else
 				{
@@ -1058,7 +1156,7 @@ namespace gnubase::engine
 				continue;
 			for (const auto& [key, tap] : old.sends)
 				if (now->second.sends.count(key) == 0)
-					m_releases.push_back({id, key.first, old.channel, nullptr, tap, key.second, generation});
+					m_releases.push_back({id, key.first, old.channel, nullptr, tap, nullptr, key.second, generation});
 		}
 		m_sequencers = std::move(sequencers);
 		m_inputTransformers = std::move(transformers);
@@ -1169,6 +1267,7 @@ namespace gnubase::engine
 		const RenderSnapshot& snapshot, graph::GraphDesc& desc, const std::vector<GoingSend>& going)
 	{
 		std::map<ObjectId, std::shared_ptr<ChannelState>> states;
+		m_soundPorts.clear();
 		const size_t firstChannel = snapshot.busses.size();
 		std::map<ObjectId, size_t> slotNodes;
 		for (size_t n = 0; n < desc.nodes.size(); ++n)
@@ -1261,6 +1360,14 @@ namespace gnubase::engine
 					? snapshot.channels[static_cast<size_t>(channel.output.index)].id
 					: 0;
 				sourceStrip->playsMidiTrack(midiOutput);
+				if (!channel.soundPorts.empty())
+				{
+					auto sounds = std::make_shared<SoundPortEvents>();
+					for (const auto& [port, keys] : channel.soundPorts)
+						sounds->keys |= keys;
+					sourceStrip->playsSoundPorts(sounds);
+					m_soundPorts.emplace(channel.id, std::move(sounds));
+				}
 			}
 			if (const auto tap = m_renderTaps.find(channel.id); tap != m_renderTaps.end())
 				(tap->second.point == RenderPoint::Source ? sourceStrip : fader)
@@ -1303,10 +1410,9 @@ namespace gnubase::engine
 						slot = candidate;
 						fromSilence = false;
 					}
-				// Mute Pre-Send when Mute (reference manual p. 1623): the mute button mutes pre-fader sends too, and
-				// mute automation through the tap.
-				const float gain = send.preFader && channel.muted && m_mutePreSends ? 0.0f : send.gain;
-				addSend(number, slot, gain, send.preFader, fromSilence);
+				// Mute Pre-Send when Mute (reference manual p. 1623) mutes pre-fader sends through the tap, which the
+				// fader's mute scales, from the mute button as from mute automation.
+				addSend(number, slot, send.gain, send.preFader, fromSilence);
 				next[number][slot] = {destination, send.preFader};
 			}
 			for (const GoingSend& send : going)
@@ -1318,14 +1424,16 @@ namespace gnubase::engine
 						next[number][slot];
 			state->sendsProject = snapshot.opened;
 		}
+		// The input and output busses' meters (reference manual p. 468), with the VCA faders' in the channel states.
 		for (graph::NodeDesc& node : desc.nodes)
-			if (node.kind == graph::NodeKind::VcaMeter)
+			if (node.kind == graph::NodeKind::VcaMeter || node.kind == graph::NodeKind::InputBus ||
+				node.kind == graph::NodeKind::OutputBus)
 			{
 				const auto kept = m_channelStates.find(node.object);
 				const std::shared_ptr<ChannelState> state =
 					kept != m_channelStates.end() ? kept->second : std::make_shared<ChannelState>();
 				states[node.object] = state;
-				node.processor = std::make_shared<VcaMeterStrip>(state);
+				node.processor = std::make_shared<MeterStrip>(state);
 			}
 		for (graph::NodeDesc& node : desc.nodes)
 			if (node.kind == graph::NodeKind::Listen)
@@ -1339,7 +1447,7 @@ namespace gnubase::engine
 		m_channelStates.swap(states);
 	}
 
-	void AudioEngine::attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc)
+	void AudioEngine::attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation)
 	{
 		// Always there, so the metronome switch (transport.set metronome) clicks without a rebuild.
 		const metronome::MetronomeSettings& settings = snapshot.metronome;
@@ -1384,11 +1492,22 @@ namespace gnubase::engine
 		click.format = ChannelFormat::Mono;
 		click.processor = m_metronome;
 		desc.nodes.push_back(std::move(click));
+		m_clickNode = node;
 		if (settings.audio)
 			for (const int output : outputs)
 				desc.audio.push_back({node, output});
 		if (settings.midi && destination >= 0)
 			desc.events.push_back({node, destination});
+
+		// A note the MIDI click started where it no longer plays ends there, as a MIDI track's that leaves (#747).
+		const auto instrument =
+			settings.midi && destination >= 0 ? m_instruments.find(settings.destination) : m_instruments.end();
+		const std::shared_ptr<InstrumentChannel> channel =
+			instrument != m_instruments.end() ? instrument->second.channel : nullptr;
+		if (m_clickChannel && channel != m_clickChannel)
+			m_releases.push_back({m_clickInstrument, 0, m_clickChannel, nullptr, nullptr, m_metronome, 0, generation});
+		m_clickInstrument = channel ? settings.destination : 0;
+		m_clickChannel = channel;
 	}
 
 	namespace
@@ -1466,15 +1585,19 @@ namespace gnubase::engine
 	std::vector<AudioEngine::Release> AudioEngine::releases()
 	{
 		// Done once the audio thread started a program that has them; not needed if the instrument is gone or
-		// replaced, or the MIDI track came back.
+		// replaced, or the MIDI track, send or click came back.
 		const uint64_t started = m_started.load(std::memory_order_acquire);
 		const auto done = [this, started](const PendingRelease& pending)
 		{
 			const auto instrument = m_instruments.find(pending.instrument);
-			return pending.generation <= started || instrument == m_instruments.end() ||
-				instrument->second.channel != pending.channel ||
-				(pending.departedSend ? instrument->second.sends.count({pending.source, pending.sendSlot}) != 0
-									  : instrument->second.sources.count(pending.source) != 0);
+			if (pending.generation <= started || instrument == m_instruments.end() ||
+				instrument->second.channel != pending.channel)
+				return true;
+			if (pending.departedSend)
+				return instrument->second.sends.count({pending.source, pending.sendSlot}) != 0;
+			if (pending.departedClick)
+				return m_clickChannel == pending.channel;
+			return instrument->second.sources.count(pending.source) != 0;
 		};
 		m_releases.erase(std::remove_if(m_releases.begin(), m_releases.end(), done), m_releases.end());
 
@@ -1482,7 +1605,7 @@ namespace gnubase::engine
 		result.reserve(m_releases.size());
 		for (const PendingRelease& pending : m_releases)
 		{
-			Release release{pending.channel, pending.departed, pending.departedSend, {}, {}, {}};
+			Release release{pending.channel, pending.departed, pending.departedSend, pending.departedClick, {}, {}, {}};
 			const Instrument& instrument = m_instruments.at(pending.instrument);
 			for (const ObjectId source : instrument.sources)
 			{
@@ -1506,13 +1629,28 @@ namespace gnubase::engine
 		if (m_resetPerformance.exchange(false, std::memory_order_acq_rel))
 			m_meter.reset();
 		const Program& program = m_programs->acquire();
+		const double deviceRate = m_device->format().sampleRate;
+		// MIDI output goes out one output latency ahead, to sound with the audio of its frames.
+		const HostTime portTime = block.time +
+			static_cast<HostTime>(std::llround(m_outputLatency.load(std::memory_order_relaxed) * 1e9 / deviceRate));
 		if (program.generation != m_running)
 		{
 			m_running = program.generation;
+			for (const PortOutput& release : program.portReleases)
+			{
+				MidiPorts::HeldNotes staying;
+				for (const PortOutput& output : program.midiOutputs)
+					if (output.slot == release.slot)
+						staying |= *output.held;
+				m_midi.release(release.slot, *release.held, staying, portTime);
+			}
 			for (const Release& release : program.releases)
 				if (release.departedSend)
 					release.channel->releaseNotesOf(
 						*release.departedSend, release.staying, release.stayingSends, release.passed);
+				else if (release.departedClick)
+					release.channel->releaseNotesOf(
+						*release.departedClick, release.staying, release.stayingSends, release.passed);
 				else
 					release.channel->releaseNotesOf(
 						*release.departed, release.staying, release.stayingSends, release.passed);
@@ -1526,7 +1664,11 @@ namespace gnubase::engine
 		m_midiInput.clear();
 		for (audio::MidiBuffer& buffer : m_padOutput)
 			buffer.clear();
-		m_midi.take(block, format.sampleRate, m_midiInput, m_padOutput, program.chordPadKeys);
+		m_portInputs.hashes = program.ports;
+		for (graph::EventBuffer& buffer : m_portInputs.events)
+			buffer.clear();
+		m_midi.take(block, format.sampleRate, m_midiInput, m_padOutput, program.chordPadKeys, m_portInputs);
+		m_midi.notesPlayed(m_midiInput, m_padOutput); // for the key editors' step and MIDI input (#2154)
 		const size_t bytes = block.frames * sizeof(float);
 		for (const BusLink& link : program.inputs)
 		{
@@ -1545,7 +1687,7 @@ namespace gnubase::engine
 		m_played.add(block.position, block.frames, transport);
 		captureInput(block);
 		m_tap.deliver(block.position, block.frames, program.sequencers);
-		MidiTap::thru(m_midiInput, program.sequencers, program.thru);
+		MidiTap::thru(m_midiInput, m_portInputs, program.sequencers, program.thru);
 		// Snap Playback to Musical Grid: the pads' note-ons wait for the next grid position while playing (#1089).
 		const int64_t snap = program.chordPadKeys.snapTicks;
 		// The pattern player mode plays the pattern at the tempo where the transport is (#1089).
@@ -1575,9 +1717,14 @@ namespace gnubase::engine
 		transport.tempo = program.tempo.bpmAt(program.tempo.toTicks(transport.position, program.sampleRate));
 		transport.tempoMap = &program.tempo;
 		program.graph.process(block.frames, transport, m_workers.get());
+		// In the order of the channels, so that the ports get the same for any number of threads.
+		for (const PortOutput& port : program.midiOutputs)
+			m_midi.send(port.slot, port.sounds ? port.sounds->events : program.graph.eventsOut(port.node), portTime,
+				format.sampleRate, *port.held, port.sounds ? &port.keys : nullptr);
 		// After the graph: the MIDI inserts above the divider played the input there, with their automation, before
 		// it is recorded (MidiSequencer::process).
-		m_recorder.process(block, m_played, m_recordOffset.load(std::memory_order_relaxed), program.sequencers);
+		m_recorder.process(
+			block, m_played, m_recordOffset.load(std::memory_order_relaxed), program.sequencers, m_midiInput);
 		m_tap.capture(block.position, program.instruments);
 		m_playback.endBlock();
 		output(block, program);
@@ -1718,9 +1865,8 @@ namespace gnubase::engine
 		m_waitingForDevice = false;
 	}
 
-	void AudioEngine::replaceDevice(CommandContext& context)
+	void AudioEngine::replaceDevice(CommandContext& context, Json parameters, const Json& dummy)
 	{
-		Json parameters = context.parameters();
 		const bool remember = parameters.value("remember", false);
 		const bool fallBack = parameters.value("fallBackToDummy", false);
 		const bool running = m_device ? m_device->running() : m_lost && m_lost->restart;
@@ -1740,13 +1886,16 @@ namespace gnubase::engine
 		const std::string device = parameters.value("device", std::string());
 		const uint64_t closed = m_closed;
 		// A failure leaves no device, or one that doesn't run: the next device runs if this one was to, so that a
-		// driver that failed in Studio Setup doesn't stop playback for good. And failed only describes the dummy
-		// device that plays instead while it does.
+		// driver that failed in Studio Setup doesn't stop playback for good. And failed only describes the fallback
+		// that plays instead while it does.
 		const auto failing = [this, start, closed]
 		{
 			m_startAfterFailure = start && !(m_device && m_device->running());
 			if (m_closed != closed)
+			{
 				m_failed = nullptr;
+				m_failedParameters = nullptr;
+			}
 		};
 		try
 		{
@@ -1762,33 +1911,56 @@ namespace gnubase::engine
 				throw;
 			}
 			const std::exception_ptr failure = std::current_exception();
-			logging::warning("Cannot use the audio device ({} {}), playing on the dummy device instead: {}", backend,
-				device, error.what());
 			Json failed = {{"backend", backend}, {"device", device}, {"reason", error.what()}};
 			closeDevice(); // one that opened but didn't start
-			// The dummy device without capture memory, at the sample rate and block size asked for.
-			Json dummy = {{"backend", "dummy"}, {"captureSeconds", 0}};
-			if (parameters.contains("sampleRate"))
-				dummy["sampleRate"] = parameters.at("sampleRate");
-			if (parameters.value("blockSize", int64_t{0}) > 0)
-				dummy["blockSize"] = parameters.at("blockSize");
-			try
+			// With the fallback device default, the backend's default device first, as for a lost device, unless it
+			// is the one that failed. Then the dummy device without capture memory. Both at the sample rate and block
+			// size asked for, unless the dummy device's parameters are given.
+			std::vector<Json> fallbacks;
+			const bool known = std::any_of(m_backends.begin(), m_backends.end(),
+				[&backend](const std::unique_ptr<audio::Backend>& candidate) { return candidate->name() == backend; });
+			if (m_settings.get(settings::g_audioFallbackDevice) == "default" && !device.empty() && known)
+				fallbacks.push_back({{"backend", backend}});
+			fallbacks.push_back({{"backend", "dummy"}, {"captureSeconds", 0}});
+			for (Json& fallback : fallbacks)
 			{
-				setDevice(dummy);
-				if (start)
-					startDevice();
+				if (parameters.contains("sampleRate"))
+					fallback["sampleRate"] = parameters.at("sampleRate");
+				if (parameters.value("blockSize", int64_t{0}) > 0)
+					fallback["blockSize"] = parameters.at("blockSize");
 			}
-			catch (const std::exception& fallbackError)
+			if (dummy.is_object())
+				fallbacks.back() = dummy;
+			for (const Json& fallback : fallbacks)
 			{
-				logging::warning("Cannot play on the dummy device either: {}", fallbackError.what());
-				failing();
-				std::rethrow_exception(failure);
+				try
+				{
+					setDevice(fallback);
+					if (start)
+						startDevice();
+				}
+				catch (const std::exception& fallbackError)
+				{
+					logging::warning("Cannot play on the fallback device ({}) either: {}",
+						fallback.at("backend").get<std::string>(), fallbackError.what());
+					closeDevice();
+					continue;
+				}
+				const std::string instead =
+					m_backend == "dummy" ? std::string("the dummy device") : m_backend + " " + m_device->info().id;
+				logging::warning("Cannot use the audio device ({} {}), playing on {} instead: {}", backend, device,
+					instead, error.what());
+				m_failed = std::move(failed);
+				m_failedParameters = std::move(parameters);
+				m_startAfterFailure = false;
+				return;
 			}
-			m_failed = std::move(failed);
-			m_startAfterFailure = false;
-			return;
+			logging::warning("Cannot use the audio device ({} {}): {}", backend, device, error.what());
+			failing();
+			std::rethrow_exception(failure);
 		}
 		m_failed = nullptr;
+		m_failedParameters = nullptr;
 		m_startAfterFailure = false;
 		if (remember)
 			m_engine->setSettings(context, {{"audio.backend", chosen}, {"audio.device", device}});
@@ -1865,6 +2037,7 @@ namespace gnubase::engine
 					engine->post("audio.updateLatency");
 			});
 		m_recordOffset = recordOffset();
+		m_outputLatency = m_device->latency().output;
 		m_silenceReason = m_device->silenceReason();
 		m_played = PlayedPositions(static_cast<size_t>(g_maxRecordOffset) + m_device->format().blockSize);
 		m_recorder.prepare(m_device->format().inputChannels, m_device->format().blockSize);
@@ -2115,9 +2288,12 @@ namespace gnubase::engine
 		std::string silenceReason = m_device->silenceReason();
 		const bool silence = silenceReason != m_silenceReason;
 		m_silenceReason = std::move(silenceReason);
+		// The audio thread takes it at its next block, for the MIDI output.
+		const uint32_t outputLatency = m_device->latency().output;
+		const bool outputChanged = outputLatency != m_outputLatency.exchange(outputLatency, std::memory_order_relaxed);
 		const int64_t offset = recordOffset();
 		if (offset == m_recordOffset.load(std::memory_order_relaxed))
-			return set || silence;
+			return set || silence || outputChanged;
 		// The audio thread takes it at its next block and keeps the positions it has, which cover any offset.
 		m_recordOffset.store(offset, std::memory_order_relaxed);
 		return true;
@@ -2572,10 +2748,13 @@ namespace gnubase::engine
 				"start again), or if the last audio.setDevice failed to run one it was to start. Another backend's "
 				"device is closed before the new one opens, since drivers often allow only one; if opening fails, "
 				"there is no device, and if starting fails, the device stays open and stopped. With fallBackToDummy, "
-				"a device that can't be opened or started is replaced by the dummy device without capture memory, at "
-				"the sampleRate and blockSize asked for, started if start says so, and failed in audio.get says what "
-				"failed and why, until another device replaces that dummy device; the windowed app opens its device "
-				"like that. remember: "
+				"a device that can't be opened or started is replaced by a fallback: with the user setting "
+				"audio.fallbackDevice default, the backend's default device unless that is the one that failed, "
+				"otherwise or if that fails too the dummy device without capture memory; at the sampleRate and "
+				"blockSize asked for, started if start says so. failed in audio.get says what failed and why, until "
+				"another audio.setDevice replaces that fallback; while the dummy device is the fallback, audio.reset "
+				"tries the device that failed again. The "
+				"windowed app opens its device like that. remember: "
 				"once the device runs as asked (not the fallback), saves backend and device as given as the user "
 				"settings audio.backend and audio.device, which the windowed app opens when it starts, and sends "
 				"settings.changed.\n"
@@ -2604,7 +2783,7 @@ namespace gnubase::engine
 				deviceSchema, statusSchema(), false},
 			[this, announcingFailure](CommandContext& context)
 			{
-				announcingFailure([this, &context] { replaceDevice(context); });
+				announcingFailure([this, &context] { replaceDevice(context, context.parameters()); });
 				Json result = status();
 				context.emit("audio.changed", result);
 				announceSlots(&context);
@@ -2754,7 +2933,10 @@ namespace gnubase::engine
 			[this](CommandContext&) { return status(); });
 		engine.registerCommand(
 			{"audio.reset", 1,
-				"Opens the audio device again with the same settings and restarts it if it ran. Drivers ask for this "
+				"Opens the audio device again with the same settings and restarts it if it ran; while the dummy device "
+				"plays for a device that audio.setDevice couldn't use (failed in audio.get), it tries that device "
+				"again as audio.setDevice with fallBackToDummy would, and the dummy device again with its own settings "
+				"if it still can't be used; the measurements start anew as they do there. Drivers ask for this "
 				"when their settings change, e.g. in their control panel, or when their device goes away; the engine "
 				"then resets on its own. A device that can't be opened, e.g. because it was unplugged, or that ran "
 				"and opens but doesn't start again, is lost (lost in audio.get): the engine goes on without it and "
@@ -2773,7 +2955,24 @@ namespace gnubase::engine
 			[this, announcingFailure](CommandContext& context)
 			{
 				bool changed = false;
-				announcingFailure([this, &changed] { changed = reset(); });
+				if (m_failed.is_object() && m_dummy != nullptr && !m_lost)
+				{
+					// The dummy device plays for a device that couldn't be used: try that one again, and the dummy
+					// device if it still can't, running as it did and with its own settings, which audio.set may
+					// have changed meanwhile. A backend's default device that plays instead resets as a device does
+					// when its driver asks.
+					Json parameters = m_failedParameters;
+					parameters["fallBackToDummy"] = true;
+					parameters["start"] = m_device->running();
+					const Json dummy = m_parameters;
+					announcingFailure([this, &context, &parameters, &dummy]
+						{ replaceDevice(context, std::move(parameters), dummy); });
+					changed = true;
+				}
+				else
+				{
+					announcingFailure([this, &changed] { changed = reset(); });
+				}
 				Json result = status();
 				if (changed)
 					context.emit("audio.changed", result);
@@ -2928,13 +3127,14 @@ namespace gnubase::engine
 			{"audio.start", 1,
 				"Starts the audio device; the dummy device processes one block per block duration (simulated real "
 				"time) until stopped. While the device is lost (see audio.reset), it starts once it returns (restart "
-				"in lost), and audio.changed announces that.",
+				"in lost), and audio.changed announces that. If it fails, e.g. as there is no device, a start that a "
+				"failed audio.setDevice left pending stays: the next audio.setDevice still starts its device.",
 				noParameters(), statusSchema(), false},
 			[this](CommandContext& context)
 			{
-				m_startAfterFailure = false;
 				if (m_lost && !m_device)
 				{
+					m_startAfterFailure = false;
 					if (!m_lost->restart)
 					{
 						m_lost->restart = true;
@@ -2942,9 +3142,11 @@ namespace gnubase::engine
 					}
 					return status();
 				}
+				// One that fails leaves a pending start as it was: the caller asked for the device to run.
 				require(m_device != nullptr, "there is no audio device; set one with audio.setDevice");
 				require(!m_device->running(), "the audio device is already running");
 				startDevice();
+				m_startAfterFailure = false;
 				if (m_lost)
 					m_lost->restart = true; // a fallback runs
 				Json result = status();
@@ -3183,10 +3385,23 @@ namespace gnubase::engine
 			cueStart(from, -1);
 			cue(from, false, m_device->format().blockSize, true);
 		}
+		return countInAt(from);
+	}
+
+	graph::CountIn AudioEngine::countInAt(time::Samples from) const
+	{
 		const TransportSettings& settings = m_transport.settings();
 		const time::Samples start =
 			settings.startMode == StartMode::CycleStart ? settings.left : m_transport.position();
 		return countInFrom(from, Transport::recordStart(settings, start, from));
+	}
+
+	void AudioEngine::restartCountIn()
+	{
+		// Not cued here as from stop: the cue thread follows the count-in's new start (countInStart). A count-in that
+		// ended on the audio thread before the command thread saw it plays on, and the audio thread ignores this
+		// request (Transport::apply); a cue as from stop would take the voices of the streams that play (#747).
+		sent(m_transport.record(true, countInAt(m_transport.startPosition())));
 	}
 
 	void AudioEngine::record(bool on)
@@ -3209,7 +3424,7 @@ namespace gnubase::engine
 		const time::Samples before = m_transport.startPosition();
 		sent(m_transport.set(settings));
 		if (m_transport.countingIn() && m_transport.startPosition() != before)
-			sent(m_transport.record(true, cueCountIn()));
+			restartCountIn();
 	}
 
 	Json AudioEngine::transportStatus() const
@@ -3434,8 +3649,15 @@ namespace gnubase::engine
 			cueLocate(position);
 			try
 			{
+				const CueState state = [this]
+				{
+					const std::scoped_lock lock(m_cueMutex);
+					return m_cueState;
+				}();
+				const uint64_t applied = m_transport.appliedRequests(); // in the order the cue thread reads them
+				const time::Samples countInStart = m_transport.countInStart();
 				cue(position, false, m_device->format().blockSize, true, -1,
-					m_transport.playing() ? m_transport.position() : -1);
+					state.playsOn(applied, countInStart, m_transport.position()));
 				std::function<void()> hook;
 				{
 					const std::scoped_lock lock(m_locateCuedHookMutex);
@@ -3452,7 +3674,7 @@ namespace gnubase::engine
 		}
 		sent(m_transport.locate(position));
 		if (m_transport.countingIn()) // again, so that it ends on the bar line where playback now starts
-			sent(m_transport.record(true, cueCountIn()));
+			restartCountIn();
 	}
 
 	void AudioEngine::setTransport(const Json& parameters)
@@ -3678,7 +3900,8 @@ namespace gnubase::engine
 			"(the default), overwrite, keepLast, stacked or mixStacked. lockRecord: Lock Record, which "
 			"keeps a recording from stopping or punching out by accident: transport.stop, transport.record and "
 			"transport.toggle stop it or punch out only with confirmed, and recording ignores the punch out at "
-			"the right locator; it stays on until it is set off.",
+			"the right locator; it stays on until it is set off. A count-in isn't a recording yet: they end it "
+			"without confirmed.",
 			R"({"type": "object", "additionalProperties": false, "properties": {
 				"left": {"type": ["integer", "string"], "minimum": 0, "maximum": 281474976710656},
 				"right": {"type": ["integer", "string"], "minimum": 0, "maximum": 281474976710656},

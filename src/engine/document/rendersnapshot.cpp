@@ -274,6 +274,13 @@ namespace gnubase::engine
 			};
 			if (slotNotes != nullptr && articulations != nullptr && !slots.empty())
 				addSlotNotes(project, part, start, end, *articulations, slots, map, soloed, *slotNotes);
+			// For the part's poly pressure, if it has any: the notes by key, and where each note that plays goes, its
+			// pitch and channel.
+			const bool pressures = std::any_of(part.controllers.begin(), part.controllers.end(),
+				[](const auto& each) { return each.second.type == ControllerType::PolyPressure; });
+			const std::map<ObjectId, Note> none;
+			const midi::PressedNotes pressedNotes(pressures ? part.notes : none, trackChannel.has_value());
+			std::map<ObjectId, std::pair<uint8_t, uint8_t>> pressed;
 			for (const auto& [id, note] : part.notes)
 			{
 				// Notes the part hides beyond its end don't play, wherever a random position would move them.
@@ -314,6 +321,8 @@ namespace gnubase::engine
 					slot != nullptr ? std::min(milliseconds(project, slot->attack), noteStart) : time::Samples{0};
 				channel.notes.push_back({noteStart - early, toSamples(project, noteEnd) - early, pitch, velocity,
 					playedChannel(note, sound, slot, trackChannel), false, 0});
+				if (pressures)
+					pressed[id] = {pitch, channel.notes.back().channel};
 				for (const ExpressionPoint& point : note.expressions)
 				{
 					if (channel.expressionBypass || start + position + point.position >= noteEnd)
@@ -326,10 +335,34 @@ namespace gnubase::engine
 				}
 			}
 			for (const auto& [id, controller] : part.controllers)
-				if (controller.position < end - start && controller.type != ControllerType::Articulation)
-					channel.controllers.push_back({toSamples(project, start + controller.position), controller.type,
-						controller.number, controller.value,
-						static_cast<uint8_t>(trackChannel.value_or(controller.channel)), controller.data, index});
+			{
+				if (controller.position >= end - start || controller.type == ControllerType::Articulation)
+					continue;
+				uint8_t number = controller.number;
+				auto midiChannel = static_cast<uint8_t>(trackChannel.value_or(controller.channel));
+				// Poly pressure presses the key of its note wherever the note plays, and goes nowhere if the note
+				// doesn't play, as live input's does (#870). Pressure without a note moves by the transposition.
+				if (controller.type == ControllerType::PolyPressure)
+				{
+					if (const Note* note = pressedNotes.find(controller))
+					{
+						const auto found = pressed.find(note->id);
+						if (found == pressed.end())
+							continue;
+						std::tie(number, midiChannel) = found->second;
+					}
+					else
+					{
+						const int key = number + modifiers.transpose +
+							globalTranspose(project, part, toSamples(project, start + controller.position));
+						if (key < 0 || key > 127)
+							continue;
+						number = static_cast<uint8_t>(key);
+					}
+				}
+				channel.controllers.push_back({toSamples(project, start + controller.position), controller.type, number,
+					controller.value, midiChannel, controller.data, index});
+			}
 		}
 
 		// MPE's initial values: a note on a MIDI channel gets the initial value of each of tuning, pressure and
@@ -479,6 +512,7 @@ namespace gnubase::engine
 			channel.instrumentParameters.clear();
 			channel.samples.clear();
 			channel.midiThru = false;
+			channel.midiPort = 0;
 			channel.padThru = false;
 			channel.autoFades = AutoFades();
 			if (frozen.inserts)
@@ -821,6 +855,8 @@ namespace gnubase::engine
 			render.program = channel.program;
 			render.bank = channel.bank;
 			render.midiChannel = static_cast<uint8_t>(channel.midiChannel.value_or(0));
+			render.midiOutputPort = channel.midiPort;
+			render.device = channel.device;
 			render.inputChannel = static_cast<int8_t>(midi::trackMidiChannel(project, trackId).value_or(-1));
 			render.modifiers = channel.modifiers;
 			render.expressionBypass = channel.noteExpression.bypass;
@@ -844,6 +880,9 @@ namespace gnubase::engine
 				channel.midiInput == "all" && (channel.monitor || channel.recordEnable);
 			render.padThru = (track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
 				channel.midiInput == "chordPads" && (channel.monitor || channel.recordEnable);
+			if ((track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
+				channel.midiInput.find("/in/") != std::string::npos && (channel.monitor || channel.recordEnable))
+				render.midiPort = chordPadPortHash(channel.midiInput);
 			for (size_t player = 0; player < project.chordPads.players.size(); ++player)
 				if (project.chordPads.players[player].track == track.id && track.id != 0)
 					render.padPlayer = static_cast<int>(player);
@@ -858,6 +897,29 @@ namespace gnubase::engine
 					plays(map->sounds.at(pitch), !soundPlays(map, soloed, pitch));
 				for (const DrumSound& sound : map->sounds)
 					plays(sound, sound.mute);
+				// Sounds that play the same O-note on the same MIDI channel share the output of the first of them by
+				// pitch.
+				if (track.type == TrackType::Midi)
+				{
+					std::bitset<size_t{16} * 128> taken;
+					for (const DrumSound& sound : map->sounds)
+					{
+						if (sound.mute)
+							continue;
+						// The sound's channel, else the track's, else any: the note's own.
+						const int fixed = sound.channel >= 0 ? sound.channel : render.inputChannel;
+						for (int midiChannel = std::max(fixed, 0); midiChannel < (fixed >= 0 ? fixed + 1 : 16);
+							++midiChannel)
+						{
+							const size_t key = (static_cast<size_t>(midiChannel) * 128) + sound.oNote;
+							if (taken.test(key))
+								continue;
+							taken.set(key);
+							if (!sound.output.empty() && sound.output != channel.midiPort)
+								render.soundPorts[sound.output].set(key);
+						}
+					}
+				}
 			}
 			render.autoFades = track.autoFades.value_or(project.autoFades);
 			if (const auto input = busIndex.find(channel.input); input != busIndex.end())
@@ -982,6 +1044,13 @@ namespace gnubase::engine
 			channel.preNotes.insert(channel.preNotes.end(), unmodified.notes.begin(), unmodified.notes.end());
 			channel.preExpressions.insert(
 				channel.preExpressions.end(), unmodified.expressions.begin(), unmodified.expressions.end());
+			// Their poly pressure as the notes there play (#870), pointing at the part as the channel's do.
+			channel.preCompiled = true;
+			for (RenderController& controller : unmodified.controllers)
+			{
+				controller.part = static_cast<int32_t>(channel.midiParts.size() - 1);
+				channel.preControllers.push_back(std::move(controller));
+			}
 		}
 		// The sound slots' output events, across each track's parts; the MIDI sends before the modifiers get its
 		// key switches too.
@@ -989,10 +1058,16 @@ namespace gnubase::engine
 		{
 			RenderChannel& channel = snapshot->channels[static_cast<size_t>(trackChannel.at(track))];
 			const size_t from = channel.notes.size();
+			const size_t fromControllers = channel.controllers.size();
 			addOutputEvents(project, notes, channel);
 			if (preNotes(channel))
+			{
 				channel.preNotes.insert(channel.preNotes.end(),
 					channel.notes.begin() + static_cast<std::ptrdiff_t>(from), channel.notes.end());
+				channel.preControllers.insert(channel.preControllers.end(),
+					channel.controllers.begin() + static_cast<std::ptrdiff_t>(fromControllers),
+					channel.controllers.end());
+			}
 		}
 
 		std::map<ObjectId, Points> vcaCurves; // by the VCA fader's channel
@@ -1064,8 +1139,9 @@ namespace gnubase::engine
 						return std::make_tuple(a.start, !a.keySwitch, a.keySwitch ? 0 : a.pitch) <
 							std::make_tuple(b.start, !b.keySwitch, b.keySwitch ? 0 : b.pitch);
 					});
-			std::stable_sort(channel.controllers.begin(), channel.controllers.end(),
-				[](const RenderController& a, const RenderController& b) { return a.position < b.position; });
+			for (std::vector<RenderController>* controllers : {&channel.controllers, &channel.preControllers})
+				std::stable_sort(controllers->begin(), controllers->end(),
+					[](const RenderController& a, const RenderController& b) { return a.position < b.position; });
 			addInitialExpressions(channel.notes, channel.expressions);
 			addInitialExpressions(channel.preNotes, channel.preExpressions);
 			for (std::vector<RenderExpression>* expressions : {&channel.expressions, &channel.preExpressions})
@@ -1085,9 +1161,10 @@ namespace gnubase::engine
 				parts.push_back(channel.midiParts[byStart[i]]);
 			}
 			channel.midiParts = std::move(parts);
-			for (RenderController& controller : channel.controllers)
-				if (controller.part >= 0)
-					controller.part = moved[static_cast<size_t>(controller.part)];
+			for (std::vector<RenderController>* controllers : {&channel.controllers, &channel.preControllers})
+				for (RenderController& controller : *controllers)
+					if (controller.part >= 0)
+						controller.part = moved[static_cast<size_t>(controller.part)];
 		}
 		return snapshot;
 	}

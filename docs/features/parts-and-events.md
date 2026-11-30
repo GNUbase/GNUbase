@@ -88,10 +88,13 @@ places from their own starts, and those the edit added or removed are added or r
 `audioEvent.added`, `audioEvent.removed`). Each copy's events keep their ids, so a `history.transaction` can edit
 events of several copies, and what is each copy's own: its place in the track's stack, so `event.toFront` on one copy
 moves only that one, and its crossfades with events outside the part. Events are matched by what they share, as they
-were before the command; `sharedPartsOf` copies the shared audio parts' events for that. A copy leaves its group where
+were before the command; `sharedPartsOf` copies the shared audio parts' events for that, and `syncSharedParts` indexes
+the events by part once per command, not once per shared part. A copy leaves its group where
 its events change against its edges for its own sake: when sizing its start without moving its contents or its end
-while moving them, when it is split or glued, and with `event.toRealCopy`. A range paste, a track preset and a stashed
-track version make real copies; `track.duplicate` keeps the copied parts in their groups.
+while moving them, when it is split or glued, and with `event.toRealCopy`. A range paste and a track preset make real
+copies, in every version of a preset's track; `track.duplicate` keeps the copied parts in their groups. A stashed track version keeps a group whose copies
+all go into it, as it keeps MIDI parts' ([track-versions.md](track-versions.md)); a copy whose group has copies
+elsewhere leaves it.
 
 ## The event display
 
@@ -134,8 +137,10 @@ times before the project start. Direct `event.move` and `event.copy` requests wi
 The edit commands are in `actions()`, for the key command system to bind (#57): `edit.delete`, `edit.mute`,
 `edit.unmute`, `edit.lock`, `edit.unlock`, `edit.splitAtCursor` and `edit.splitLoop` (the selection, or every event
 there), `edit.glue`, `edit.duplicate`, `edit.repeat`, `edit.fillLoop`, `edit.toRealCopy`, `edit.moveStartToCursor`,
-`edit.moveEndToCursor`, the nudges `edit.nudgeLeft`, `edit.nudgeRight`, `edit.nudgeStartLeft`, `edit.nudgeStartRight`,
-`edit.nudgeEndLeft` and `edit.nudgeEndRight` (a step of the snap grid, [snap.md](snap.md)), and the select
+`edit.moveEndToCursor`, `edit.toSelectedTrack` (Edit > Move > Event/Range to Selected Track, pp. 259-260: onto the
+tracks from the first selected one on, as many tracks apart as they are, where they are, in one undo step), the nudges
+`edit.nudgeLeft`, `edit.nudgeRight`, `edit.nudgeStartLeft`, `edit.nudgeStartRight`, `edit.nudgeEndLeft` and
+`edit.nudgeEndRight` (a step of the snap grid, [snap.md](snap.md)), and the select
 submenu `edit.selectAll`, `edit.selectNone`, `edit.invertSelection`, `edit.selectInLoop`,
 `edit.selectFromStartToCursor`, `edit.selectFromCursorToEnd` and `edit.selectUnderCursor` (on every track, not yet only
 on the track list's selected tracks). `edit.repeat` opens the Repeat Events dialog (`resources/ui/repeat-events.rml`,
@@ -154,6 +159,12 @@ rounded to the nearest; the selected events show them while the button is held, 
 Copies, duplicates and new parts become the selection. `app::AppUi` binds the reference's keys for them in the project
 window ([key-commands.md](key-commands.md)): Delete and Backspace delete, Mod+D duplicates, Mod+K repeats, Alt+X splits
 at the cursor, Mod and the arrows nudge, and so on.
+
+The toolbar's Nudge section (`[section=nudge]`, hidden by default, pp. 62-63, 257) has Nudge Start Left and Right, Move
+Left and Right and Nudge End Left and Right, buttons with a `nudge` attribute that run those actions. With Mod, Move
+Left and Move Right run `edit.nudgeContentsLeft` and `edit.nudgeContentsRight` (their `nudge-contents`), which nudge
+what lies in a selection range ([range-editing.md](range-editing.md)). Not yet: the Nudge Settings pop-up menu, a nudge
+grid of its own (p. 258); the nudges take the snap grid's step.
 
 - **Drag delay** (p. 256). A press on events moves them only once it is held for 200 ms, so that a click doesn't
   move them by accident; a drag released sooner does nothing. The reference's Drag Delay setting comes with the
@@ -177,9 +188,11 @@ at the cursor, Mod and the arrows nudge, and so on.
   as the release leaves them, at the clip's limits and the snap included. The release sends one `event.resize`, one
   undo step; the preview stays until the project shows the resize. The preview is asked again when the modifier keys
   change (Disable Snapping) or the project changes during the drag, e.g. by another client. A release after the
-  pressed event went sends nothing. Escape cancels the drag: the events show their size again and the release sends
-  nothing. The project window doesn't draw notes in parts or an info tip during
-  drags yet, so a part's preview is its box.
+  pressed event went sends nothing, and so does one the display didn't see: the next press ends the drag. Either way
+  the preview goes, and no later project asks it again. Escape cancels the drag: the events show their size again,
+  the release sends nothing, and the key commands don't get the Escape. A part's notes show as the answer has them,
+  moved with the start by sizing that moves the contents. Every step copies the whole project, on the command thread
+  and in the display; the project window has no info tip during drags yet.
 - **The arrow keys** (pp. 218, 253): Left and Right (`edit.selectPrevious`, `edit.selectNext`) select the event
   before the first selected one or after the last on its track; at the first or last event, or with no event
   selected, they do nothing. Up and Down always step the track selection (`track.selectPrevious`,
@@ -221,7 +234,10 @@ Not yet: the info line (#89, which `event.get` feeds), and scrolling an event th
   drag of an audio event's end and start showing, at every step, the box, waveform, fades and volume line the release
   leaves: both edges in both sizing modes, snapped and with Disable Snapping pressed and released mid-drag, while
   another client moves the event; an audio event and a MIDI part selected together, and a second drag pressed before the
-  display has the first one's project; a locked event staying as it is; Escape cancelling it. With the engine held,
+  display has the first one's project; a locked event staying as it is; Escape cancelling it without reaching the key
+  commands; an edge on a zero crossing with Snap to Zero Crossing; a MIDI part's note drawn where the release puts it,
+  in both modes; a drag whose release the display didn't see, and one whose pressed event went, ending without their
+  preview. With the engine held,
   a second release before the first one's project reaches the display, and the project that lands a release coming in
   during the next drag with another client's move in it, which asks that drag's preview again.
 - `tests/uiapp_tests.cpp` presses the default keys in the app's project window: select all, duplicate, mute, nudge

@@ -5,14 +5,22 @@
 #include "engine/engine.h"
 #include "engine/midi/chords.h"
 #include "engine/time/tempomap.h"
+#include "platform/audio/device.h"
+#include "platform/hosttime.h"
+#include "platform/midi/dummyport.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -32,9 +40,21 @@ namespace
 		return chord ? chord->name() : "none";
 	}
 
+	// Only the dummy MIDI backend, so that step input, which listens to the MIDI inputs, opens no real ones.
+	std::vector<std::unique_ptr<midi::Backend>> dummyMidi(midi::DummyBackend** backend = nullptr)
+	{
+		auto dummy = std::make_unique<midi::DummyBackend>();
+		if (backend != nullptr)
+			*backend = dummy.get();
+		std::vector<std::unique_ptr<midi::Backend>> backends;
+		backends.push_back(std::move(dummy));
+		return backends;
+	}
+
 	struct Fixture
 	{
-		Fixture()
+		explicit Fixture(std::vector<std::unique_ptr<midi::Backend>> midiBackends = dummyMidi())
+			: engine(audio::makeBackends(), {}, std::move(midiBackends))
 		{
 			track = call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
 			part = call("midiPart.add", {{"track", track}, {"position", 4 * g_quarter}, {"length", 4 * g_quarter}})
@@ -401,6 +421,45 @@ TEST_CASE("the key editor's Acoustic Feedback is view state and off at first", "
 	CHECK(!f.fails("editor.set", {{"editor", "window"}, {"acousticFeedback", "on"}}).empty());
 }
 
+TEST_CASE("Indicate Transpositions gives the transposition the parts' notes play with", "[unit]")
+{
+	// Indicate Transpositions (#1766, reference manual pp. 419, 1260): off at first, without transpositions.
+	Fixture f;
+	CHECK(f.view().at("indicateTranspositions") == false);
+	CHECK(f.view().at("transpositions") == Json::array());
+	const int64_t revision = f.call("project.revision").at("revision").get<int64_t>();
+	const auto steps = [&f]
+	{
+		const Json shown = f.call("editor.set", {{"editor", "window"}, {"indicateTranspositions", true}});
+		REQUIRE(shown.at("transpositions").size() == 1);
+		CHECK(shown.at("transpositions").at(0).at("part") == f.part);
+		return shown.at("transpositions").at(0).at("steps");
+	};
+	const auto step = [](int64_t position, int semitones)
+	{ return Json{{"position", position}, {"semitones", semitones}}; };
+	CHECK(steps() == Json::array({step(4 * g_quarter, 0)}));
+	CHECK(f.call("project.revision").at("revision").get<int64_t>() == revision); // no undo step
+
+	// A transpose event within the part, one before it and one after it; the root key's step and the part's own
+	// transpose add to them.
+	f.call("transpose.add", {{"position", 6 * g_quarter}, {"value", 3}});
+	f.call("transpose.add", {{"position", 0}, {"value", -1}});
+	f.call("transpose.add", {{"position", 8 * g_quarter}, {"value", 7}});
+	CHECK(steps() == Json::array({step(4 * g_quarter, -1), step(6 * g_quarter, 3)}));
+	f.call("project.set", {{"rootKey", "D"}});
+	f.call("midiPart.set", {{"part", f.part}, {"rootKey", "C"}, {"transpose", 12}});
+	CHECK(steps() == Json::array({step(4 * g_quarter, 13), step(6 * g_quarter, 17)}));
+	// Muted transpose events leave the rest, which no longer changes within the part.
+	f.call("transpose.setTrack", {{"mute", true}});
+	CHECK(steps() == Json::array({step(4 * g_quarter, 14)}));
+	f.call("midiPart.set", {{"part", f.part}, {"globalTranspose", "independent"}});
+	CHECK(steps() == Json::array({step(4 * g_quarter, 12)}));
+
+	f.call("editor.set", {{"editor", "window"}, {"indicateTranspositions", false}});
+	CHECK(f.view().at("transpositions") == Json::array());
+	CHECK(!f.fails("editor.set", {{"editor", "window"}, {"indicateTranspositions", "on"}}).empty());
+}
+
 TEST_CASE("the note expression settings of the key editor are view state", "[unit]")
 {
 	Fixture f;
@@ -420,4 +479,258 @@ TEST_CASE("the note expression settings of the key editor are view state", "[uni
 	CHECK(f.view().at("expressionType") == "brightness");
 	CHECK(f.call("project.revision").at("revision").get<int64_t>() == revision); // no undo step
 	CHECK(!f.fails("editor.set", {{"editor", "window"}, {"expressionType", "loudness"}}).empty());
+}
+
+TEST_CASE("the MIDI editors' event colors are view state", "[unit]")
+{
+	// The Event Colors menu (reference manual pp. 1133-1134): Velocity at first, Pitch, Channel, Part or Sound Slot.
+	Fixture f;
+	CHECK(f.view().at("eventColors") == "velocity");
+	const int64_t revision = f.call("project.revision").at("revision").get<int64_t>();
+	for (const char* colors : {"pitch", "channel", "part", "soundSlot"})
+		CHECK(f.call("editor.set", {{"editor", "window"}, {"eventColors", colors}}).at("eventColors") == colors);
+	CHECK(f.view().at("eventColors") == "soundSlot");
+	CHECK(f.call("project.revision").at("revision").get<int64_t>() == revision); // no undo step
+	CHECK(!f.fails("editor.set", {{"editor", "window"}, {"eventColors", "rainbow"}}).empty());
+	CHECK(!f.fails("editor.set", {{"editor", "window"}, {"eventColors", "default"}}).empty());
+}
+
+TEST_CASE("the velocity, pitch and channel colors are a user setting", "[unit]")
+{
+	// The event colors setup dialogs (reference manual pp. 1134-1136): 8 velocity ranges, the 12 pitch classes from C
+	// and the 16 MIDI channels, each a color.
+	Fixture f;
+	const Json colors = f.call("settings.get", {{"key", "ui.eventColors"}}).at("value");
+	CHECK(colors.at("velocity").size() == 8);
+	CHECK(colors.at("pitch").size() == 12);
+	CHECK(colors.at("channel").size() == 16);
+	Json changed = colors;
+	changed["pitch"][0] = "#123456";
+	f.call("settings.set", {{"key", "ui.eventColors"}, {"value", changed}});
+	CHECK(f.call("settings.get", {{"key", "ui.eventColors"}}).at("value") == changed);
+	Json shorter = colors;
+	shorter["velocity"].erase(0);
+	CHECK(!f.fails("settings.set", {{"key", "ui.eventColors"}, {"value", shorter}}).empty());
+	Json bad = colors;
+	bad["channel"][3] = "red";
+	CHECK(!f.fails("settings.set", {{"key", "ui.eventColors"}, {"value", bad}}).empty());
+}
+
+TEST_CASE("notes played on the MIDI inputs go into step input as chords once all their keys are up", "[unit]")
+{
+	// Reference manual pp. 1219-1220: editor.played, as midi.activity posts it, each note {pitch, velocity, on}.
+	Fixture f;
+	const auto played = [&f](const std::vector<std::vector<int>>& notes, int dropped = 0, bool cleared = false)
+	{
+		Json list = Json::array();
+		for (const std::vector<int>& note : notes)
+			list.push_back({{"pitch", note[0]}, {"velocity", note[1]}, {"on", note[2] != 0}});
+		return f.call("editor.played", {{"notes", list}, {"dropped", dropped}, {"cleared", cleared}}).at("chords");
+	};
+	// Off, nothing goes in.
+	CHECK(played({{60, 127, 1}, {60, 0, 0}}).empty());
+	f.call("editor.set", {{"editor", "window"}, {"stepInput", true}, {"lengthQuantize", "1/16"}});
+	// A chord: the keys pressed until all are up, with their note-on and note-off velocities.
+	CHECK(played({{64, 127, 1}, {60, 0x40, 1}, {64, 127, 0}}).empty());
+	const Json chords = played({{60, 64, 0}});
+	REQUIRE(chords.size() == 1);
+	CHECK(chords[0].size() == 2);
+	f.call("editor.set", {{"editor", "window"}, {"recordReleaseVelocity", true}}); // after the chord went in
+	// A pitch that is down twice, as two chord pad players play it, is up once both of its keys are (#2154).
+	CHECK(played({{67, 100, 1}, {67, 100, 1}, {67, 0, 0}}).empty());
+	CHECK(played({{67, 0, 0}}).size() == 1);
+	const Json notes = f.partNotes();
+	REQUIRE(notes.size() == 3);
+	CHECK(notes[0].at("pitch") == 60);
+	CHECK(notes[0].at("velocity").get<double>() == Approx(64.0 / 127.0).margin(1e-4));
+	CHECK(notes[1].at("pitch") == 64);
+	CHECK(notes[1].at("velocity") == 1.0);
+	CHECK(notes[2].at("position") == g_sixteenth);
+	CHECK(notes[2].at("pitch") == 67);
+	CHECK(notes[2].at("releaseVelocity") == 0.0);
+	CHECK(f.call("history.get").at("steps").back().at("action") == "Note input");
+	// Each chord is an undo step of its own.
+	f.call("history.undo");
+	CHECK(f.partNotes().size() == 2);
+
+	// Lost notes, such as a note-off: the keys still down are forgotten, so the next key goes in on its own, rather
+	// than waiting for a key whose note-off never comes (#2154).
+	CHECK(played({{48, 100, 1}}, 1).empty());
+	CHECK(played({{50, 100, 1}, {50, 0, 0}}).size() == 1);
+	CHECK(f.partNotes().back().at("pitch") == 50);
+	// Input dropped before these notes, as when a device started (cleared): the keys down before them are forgotten,
+	// and a key whose note-on comes with the loss still goes in once it is up.
+	CHECK(played({{52, 100, 1}}).empty());
+	CHECK(played({{53, 100, 1}}, 0, true).empty());
+	const Json afterStart = played({{53, 0, 0}});
+	REQUIRE(afterStart.size() == 1);
+	REQUIRE(afterStart[0].size() == 1);
+	CHECK(afterStart[0][0].at("pitch") == 53);
+}
+
+TEST_CASE("Right and Left Arrow move the step input cursor, and while keys are held lengthen or shorten their chord",
+	"[unit]")
+{
+	// Reference manual p. 1220: editor.step, by steps of the quantize grid (1/16 here); the chord's notes start at the
+	// length quantize's length.
+	Fixture f;
+	const auto step = [&f](int steps) { return f.call("editor.step", {{"editor", "window"}, {"steps", steps}}); };
+	const auto note = [&f](int pitch, bool on)
+	{
+		const Json played = {{"pitch", pitch}, {"velocity", on ? 100 : 0}, {"on", on}};
+		f.call("editor.played", {{"notes", Json::array({played})}});
+	};
+	CHECK_THAT(f.fails("editor.step", {{"editor", "window"}, {"steps", 1}}), ContainsSubstring("step input is off"));
+	f.call("editor.set", {{"editor", "window"}, {"stepInput", true}, {"lengthQuantize", "1/16"}});
+	const int64_t start = f.view().at("stepPosition").get<int64_t>(); // the part's
+	// Without keys held the cursor moves: Right inserts a rest, Left goes back, not before the project's start.
+	CHECK(step(1) == Json{{"held", false}, {"stepPosition", start + g_sixteenth}});
+	CHECK(step(-1).at("stepPosition") == start);
+	f.call("editor.set", {{"editor", "window"}, {"stepPosition", 0}});
+	CHECK(step(-1).at("stepPosition") == 0);
+	CHECK(f.view().at("stepPosition") == 0);
+	f.call("editor.set", {{"editor", "window"}, {"stepPosition", start}});
+	// Right twice while a key is held: its note is two steps longer, and the cursor moves on by three.
+	note(60, true);
+	CHECK(step(1) == Json{{"held", true}, {"steps", 1}});
+	CHECK(step(1).at("steps") == 2);
+	note(60, false);
+	REQUIRE(f.partNotes().size() == 1);
+	CHECK(f.partNotes()[0].at("length") == 3 * g_sixteenth);
+	CHECK(f.view().at("stepPosition") == start + (3 * g_sixteenth));
+	// Left shortens a quarter by a step, and the cursor moves on by one; far left leaves a step.
+	f.call("editor.set", {{"editor", "window"}, {"lengthQuantize", "1/4"}});
+	note(62, true);
+	step(-1);
+	note(62, false);
+	note(64, true);
+	step(-10);
+	note(64, false);
+	const Json notes = f.partNotes();
+	REQUIRE(notes.size() == 3);
+	CHECK(notes[1].at("position") == 3 * g_sixteenth);
+	CHECK(notes[1].at("length") == 3 * g_sixteenth);
+	CHECK(notes[2].at("position") == 4 * g_sixteenth);
+	CHECK(notes[2].at("length") == g_sixteenth);
+	CHECK(f.view().at("stepPosition") == start + (5 * g_sixteenth));
+}
+
+TEST_CASE("a MIDI keyboard plays into the key editor whose step or MIDI input went on last", "[integration]")
+{
+	// Reference manual pp. 1219-1220.
+	midi::DummyBackend* backend = nullptr;
+	Fixture f(dummyMidi(&backend));
+	backend->addLoopback("Keys");
+	backend->addLoopback("Surface"); // a control surface, outside all MIDI inputs
+	f.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	f.call("midi.ports"); // opens the inputs
+	f.call("midi.setPort", {{"id", "Surface"}, {"input", true}, {"inAllInputs", false}});
+	const std::unique_ptr<midi::Output> keys = backend->openOutput("Keys");
+	const std::unique_ptr<midi::Output> surface = backend->openOutput("Surface");
+	const auto sendTo = [](midi::Output& output, uint8_t status, uint8_t pitch, uint8_t velocity)
+	{
+		audio::MidiMessage message;
+		message.size = 3;
+		message.bytes = {status, pitch, velocity};
+		constexpr HostTime second = 1000000000;
+		output.send(message, hostTime() - second);
+	};
+	const auto send = [&keys, &sendTo](uint8_t status, uint8_t pitch, uint8_t velocity)
+	{ sendTo(*keys, status, pitch, velocity); };
+	// Renders until the condition holds: offline the test runs midi.activity, which the engine runs itself while a
+	// device runs; it posts editor.played, which posts editor.input.
+	const auto until = [&f](const std::function<bool()>& condition)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (std::chrono::steady_clock::now() < deadline)
+		{
+			f.call("audio.render", {{"frames", 64}});
+			f.call("midi.activity");
+			if (condition())
+				return true;
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		return false;
+	};
+	const std::vector<uint64_t> ids = f.notes({{0, 60}, {g_sixteenth, 62}});
+	f.call("editor.set", {{"editor", "window"}, {"midiInput", true}, {"selection", f.selection({ids[0]})}});
+	// The lower zone's editor turned its step input on last: notes go there.
+	f.call("editor.open", {{"editor", "lower"}, {"parts", Json::array({f.part})}});
+	f.call("editor.set", {{"editor", "lower"}, {"stepInput", true}});
+	f.call("editor.set", {{"editor", "lower"}, {"stepPosition", 5 * g_quarter}});
+	send(0x90, 72, 100);
+	send(0x80, 72, 0);
+	CHECK(until([&f] { return f.partNotes().size() == 3; }));
+	CHECK(f.partNotes()[2].at("pitch") == 72);
+	CHECK(f.partNotes()[2].at("position") == g_quarter);
+	// Its step input off, the window's MIDI input takes them: the selected note gets the pitch.
+	f.call("editor.set", {{"editor", "lower"}, {"stepInput", false}});
+	send(0x90, 48, 100);
+	send(0x80, 48, 0);
+	CHECK(until([&f, &ids] { return f.pitches({ids[0]}) == std::vector<int>{48}; }));
+	CHECK(f.view().at("selection") == f.selection({ids[1]}));
+	// With both off, the editors stop listening: what is played then goes nowhere, not into the next input.
+	f.call("editor.set", {{"editor", "window"}, {"midiInput", false}});
+	send(0x90, 50, 100);
+	send(0x80, 50, 0);
+	f.call("audio.render", {{"frames", 64}});
+	f.call("editor.set", {{"editor", "window"}, {"midiInput", true}});
+	// The control surface's notes go nowhere either: had they gone in, the selected note would get 55, not 52.
+	sendTo(*surface, 0x90, 55, 100);
+	sendTo(*surface, 0x80, 55, 0);
+	bool surfaceReceived = false; // in before the keys' note, so that it would go into the selected note first
+	for (int tries = 0; tries < 2000 && !surfaceReceived; ++tries)
+	{
+		f.call("audio.render", {{"frames", 64}});
+		surfaceReceived = !f.call("midi.activity").at("received").empty();
+		if (!surfaceReceived)
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	}
+	CHECK(surfaceReceived);
+	send(0x90, 52, 100);
+	send(0x80, 52, 0);
+	CHECK(until([&f, &ids] { return f.pitches({ids[1]}) == std::vector<int>{52}; }));
+	CHECK(f.partNotes().size() == 3);
+
+	// Step input takes what the tracks get (#2154): the on-screen keyboard's notes, and a chord pad's remote key the
+	// pad's chord, C major on C1 by default (chord-pads.md), not its own pitch.
+	f.call("editor.set", {{"editor", "window"}, {"midiInput", false}, {"stepInput", true}, {"keepNotes", true}});
+	f.call("midi.keyboard", {{"messages", {{{"bytes", {0x90, 74, 100}}}, {{"bytes", {0x80, 74, 0}}}}}});
+	CHECK(until([&f] { return f.partNotes().size() == 4; }));
+	// Expression that overfills midi.activity's 256 messages, as an MPE controller's for its held notes, crowds no note
+	// out: the notes have a queue of their own.
+	for (int i = 0; i < 300; ++i)
+		send(0xB0, 74, static_cast<uint8_t>(i % 128));
+	send(0x90, 76, 100);
+	send(0x80, 76, 0);
+	CHECK(until([&f] { return f.partNotes().size() == 5; }));
+	f.call("chordPads.set", {{"remote", true}});
+	f.call("audio.render", {{"frames", 64}}); // the new graph
+	send(0x90, 36, 100);
+	send(0x80, 36, 0);
+	CHECK(until([&f] { return f.partNotes().size() == 9; }));
+	std::vector<int> pitches;
+	for (const Json& note : f.partNotes())
+		pitches.push_back(note.at("pitch").get<int>());
+	std::sort(pitches.begin(), pitches.end());
+	CHECK(
+		pitches == std::vector<int>{48, 48, 52, 60, 64, 67, 72, 74, 76}); // the first 48 is the note MIDI input changed
+
+	// A device start drops the input that waited, and the next post says so before its notes: a key held past the run
+	// of midi.activity that took its note-on still goes in once it is up.
+	f.call("audio.start");
+	f.call("audio.stop");
+	send(0x90, 84, 100);
+	bool noteOnTaken = false;
+	for (int tries = 0; tries < 2000 && !noteOnTaken; ++tries)
+	{
+		f.call("audio.render", {{"frames", 64}});
+		noteOnTaken = !f.call("midi.activity").at("received").empty();
+		if (!noteOnTaken)
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	}
+	REQUIRE(noteOnTaken);
+	CHECK(f.partNotes().size() == 9);
+	send(0x80, 84, 0);
+	CHECK(until([&f] { return f.partNotes().size() == 10; }));
 }

@@ -111,7 +111,8 @@ outside 0.1 to 10 or a project changed during rendering. It also checks jobs tha
 reached the UI. While a job started in the project window runs, the shared Rendering Audio dialog shows its progress and
 detail, titled Close Gaps (Time Stretch), and asks the user to wait before editing. Cancel or closing the dialog sends
 `job.cancel`; the job removes its rendered files. Completion, cancellation and failure close the display. Jobs started
-by other clients do not open it.
+by other clients do not open it. Once a `job.progress` has come, the dialog's progress no longer goes back to the older
+answer of its `job.get` check (#2172).
 
 The sample editor's inspector has the Hitpoints section, and its display shows the hitpoints that count and the
 disabled ones.
@@ -140,16 +141,25 @@ display's gestures edit hitpoints instead of the tool's (pp. 636, 639-640):
 | Alt and a click elsewhere | Insert Hitpoint |
 | A click between two | Play back Slice: plays the slice of the clip, as the play tool does (`audition.start` with the `clip`), from the hitpoint that counts before to the one after |
 
+Tab plays the next slice while Edit Hitpoints is on (p. 640): the one after the slice played last, by a click or Tab,
+or the first one; nothing after the last. The sample editor's root hears Tab before the document moves the focus with
+it, which it still does with Edit Hitpoints off, with modifiers and in text fields. Not a key command, so it can't be
+bound to other keys.
+
 `resources/styles/sampleeditor.rcss` lays them out; the themes color them (`tools/skin/generate.py`).
+
+In the project window, Alt+N and Alt+B (`locate.nextHitpoint`, `locate.previousHitpoint`, p. 641) move the project
+cursor to the next or previous hitpoint of the audio events on the first selected track: `track.locateNextHitpoint`
+and `track.locatePreviousHitpoint` take the hitpoints that count, inside the section each event plays, at the project
+positions where they play. Without one there the cursor stays. These locate commands are no edits.
 
 ## Not yet
 
 Automatic detection when audio is imported or recorded (the Editing - Audio preference, which can start the same job)
 and the hitpoints of the selected event in the project window; the Beats filter and warp markers, which need the clip's
-musical definition and warping (#144); Tab to the next slice; Alt+N and Alt+B to locate to hitpoints; the MIDI notes'
-destinations First Selected Track in the UI (the engine takes `track`), which replaces the parts of earlier conversions,
-and Project Clipboard. The detection is checked on synthesized loops only; recorded drum loops with hand-annotated
-onsets (room sound, bleed, flams) are yet to come.
+musical definition and warping (#144); the MIDI notes' destinations First Selected Track in the UI (the engine takes
+`track`), which replaces the parts of earlier conversions, and Project Clipboard. The detection is checked on
+synthesized loops only; recorded drum loops with hand-annotated onsets (room sound, bleed, flams) are yet to come.
 
 ## Checks
 
@@ -165,6 +175,10 @@ onsets (room sound, bleed, flams) are yet to come.
 - `tests/mainmenu_tests.cpp`: Close Gaps jobs held after rendering one slice show nonzero progress and detail. Cancel
   sends `job.cancel` without changing the project or history and removes that rendered file. Completion closes the
   display with one undoable edit, and failed jobs close it without opening a second error dialog.
+
+- `tests/mainmenu_tests.cpp`: Close Gaps progress doesn't go back to what an older `job.get` answer tells. The test uses
+  `Engine::setCommandRanHook` to let the job go on between `job.get`'s read and its answer, so a newer `job.progress`
+  reaches the UI before that answer every time (#2172).
 
 - `tests/hitpoints_tests.cpp`: held time-stretch jobs keep commands responsive, cancel without files, reject edits, undo
   and project replacement, and refuse transactions. Flatten clears slice and quantize origins with undo/redo and removes
@@ -198,6 +212,11 @@ onsets (room sound, bleed, flams) are yet to come.
 - `tests/hitpoints_tests.cpp`: Close Gaps (Time Stretch) preserves pitch, slice starts, source clips and the next event;
   musical warping, rendered clip naming, atomic rollback with file cleanup and undo/redo.
 - `tests/playback_tests.cpp`: auditioning a clip, and up to an end, as Play back Slice does.
+- `tests/hitpoints_tests.cpp`: `track.locateNextHitpoint` and `track.locatePreviousHitpoint` through two events of
+  one clip, skipping a disabled hitpoint and one outside the second event's section and another track's events, staying
+  without one and refusing an unknown track. `tests/hitpoints_ui_tests.cpp`: Alt+N and Alt+B with and without a
+  selected track; Tab after a click plays each next slice up to the event's end, then nothing, and with Edit Hitpoints
+  off plays nothing.
 - `tests/hitpoints_ui_tests.cpp` drives the sample editor with `ui::Automation`: Edit Hitpoints showing the detected
   hitpoints at their frames, the threshold slider's drag as one undo step, Remove All; the handle, Shift, Ctrl and
   Alt, Alt and the drag, playing a slice without stopping on release; MIDI Notes with its options and Slices.

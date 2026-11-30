@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine/engine.h"
+#include "ui/cursors.h"
 #include "ui/enginebinding.h"
 #include "ui/timeformat.h"
 
@@ -109,11 +110,15 @@ namespace gnubase::ui
 		void renderHitpoints();
 		bool clickHitpoints(Rml::Element& target, const std::string& id);
 		void pressHitpoint(Rml::Event& event, Rml::Element& target, double frame);
+		void playSlice(double frame);
+		// Tab while Edit Hitpoints is on (reference manual p. 640): plays the slice after the one played last, or the
+		// first one; nothing after the last one.
+		void playNextSlice();
 		bool clickWarp(const std::string& id);
 		void renderWarp();
 		void pressWarp(Rml::Event& event, Rml::Element& target);
 		// The pointer for what a press with the modifiers held does there (docs/features/pointers.md).
-		void showPointer(const Rml::Event& event, Rml::Element& target);
+		void showPointer(HeldModifiers keys, Rml::Element& target);
 		void changed(Rml::Event& event, Rml::Element& target);
 		void ask(bool overview);
 		void zoom(double factor, double around);
@@ -167,6 +172,7 @@ namespace gnubase::ui
 		bool m_editHitpoints = false;                  // Edit Hitpoints: the display's gestures edit them
 		std::string m_hitpointRows;                    // the hitpoints shown, as last built
 		int64_t m_hitpoint = 0;                        // the hitpoint dragged, by position
+		int64_t m_sliceEnd = 0;                        // where the slice played last ends, in clip frames
 		bool m_freeWarp = false;                       // Free Warp: the display's gestures edit warp markers
 		std::string m_markerRows;                      // the warp markers shown, as last built
 		int64_t m_marker = -1;                         // the warp marker dragged, by position; -1 for a new one

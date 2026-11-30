@@ -685,6 +685,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # The chain steps selected, for Remove Selected
         (".arranger-row.selected", {"background-color": mix(c["surface"], c["accent"], .25)}),
         ("listview thead td.sorted", {"color": c["accent"]}),
+        ("listview thead td .sort-arrow", {"decorator": skin("dropdown-arrow")}),
         # Tabs
         ("tabset tabs", {"decorator": skin("tabbar")}),
         ("tabset tab", {"decorator": skin("tab-normal"), "color": c["textMuted"]}),
@@ -980,6 +981,15 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".mixer-channel", {"border-right-width": f"{widths['hairline']}dp", "border-right-color": c["border"]}),
         (".mixer-channel-name.colored", {"color": "#ffffff", "border-radius": f"{theme['radii']['small']}dp"}),
         (".mixer-channel-name.colored.bright", {"color": "#000000"}),
+        # An input or output channel's clipping indicator (reference manual p. 468): dark, red once it clipped. Unlit
+        # it takes the border's color, or that dimmed toward the background where the border stands out from the
+        # background more than the red does (high contrast's white), so that the unlit indicator never looks lit
+        (".mixer-clip", {"background-color": c["border"] if abs(luminance(c["border"]) - luminance(c["background"]))
+                         < abs(luminance(c["danger"]) - luminance(c["background"]))
+                         else mix(c["border"], c["background"], .75)}),
+        (".mixer-clip.clipped", {"background-color": c["danger"]}),
+        # The meter scales' marks, small enough that each fits between its neighbors
+        (".mixer-meter-scale span, .meter-display .meter-scale span", {"font-size": "8dp"}),
         # The MIDI editors (docs/features/midi-editors.md): parts outside the part editing mode dimmed, the active part
         # and track lit, and the Visibility tab's checks: a check mark, or a rectangle while some parts show
         (".midi-editor .editor-part, .in-place-editor .editor-part",
@@ -1015,11 +1025,12 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".key-editor-velocity", {"color": c["text"]}),
         (".key-editor-step-cursor", {"background-color": c["accent"]}),
         # Per-note expression (docs/features/note-expression.md): its steps as lines over the notes and in the
-        # expression editor, which lies over the note display
-        (".key-expression-step", {"border-top-width": f"{widths['hairline']}px", "border-top-color": c["text"]}),
+        # expression editor, which lies over the note display. A line is the step's background, so that an
+        # expression's Parameter Color, which code sets as its background-color, replaces the theme's (#2120)
+        (".key-expression-step", {"height": f"{widths['hairline']}px", "background-color": c["text"]}),
         (".key-expression-editor", {"background-color": c["surfaceRaised"],
                                     "border-width": f"{widths['hairline']}px", "border-color": c["accent"]}),
-        (".key-expression-editor .key-expression-step", {"border-top-color": c["accent2"]}),
+        (".key-expression-editor .key-expression-step", {"background-color": c["accent2"]}),
         # The in-place editor (docs/features/in-place-editor.md): opaque over its track's events, a line below it
         (".in-place-editor", {"background-color": c["background"], "border-bottom-width": f"{widths['hairline']}px",
                               "border-bottom-color": c["border"]}),
@@ -1195,6 +1206,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".status-line .mismatch, #silent-device", {"color": c["warning"]}),
         ("#lost-device", {"color": c["danger"]}),
         (".meter-display .meter-values span.over", {"color": c["danger"]}),
+        # A meter scale's headroom (reference manual p. 534): a red line
+        (".meter-headroom", {"background-color": c["danger"]}),
         # The info line and the inspector (docs/features/inspector.md): the info line's values in another color with
         # several events selected, bypassed and deactivated inserts dimmed
         (".info-line.multiple .info-field", {"color": c["accent"]}),
@@ -1224,6 +1237,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                                            "border-color": c["border"]}),
         (".onscreen-keyboard .white-key.pressed, .onscreen-keyboard .black-key.pressed",
          {"background-color": c["accent"]}),
+        # Its pitch bend and modulation indicators: a dark track and the value in the accent color (#691)
+        (".onscreen-keyboard .keyboard-wheel", {"background-color": c["background"], "border-color": c["border"],
+                                                "border-width": f"{widths['hairline']}dp"}),
+        (".onscreen-keyboard .keyboard-wheel-value", {"background-color": c["accent"]}),
         # Menu bars (docs/features/main-menu.md): flat menu titles, lit under the mouse, the items' keys, and the arrows
         # of items with a submenu
         ("menubar", {"background-color": c["surface"]}),

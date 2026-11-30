@@ -29,8 +29,8 @@ namespace gnubase::ui
 	{
 		// The markers and the handles are drag elements: their drag events come wherever the mouse is, and the
 		// dragend wherever the button goes up, outside the window too.
-		constexpr std::array<Rml::EventId, 5> g_events = {Rml::EventId::Dragstart, Rml::EventId::Drag,
-			Rml::EventId::Dragend, Rml::EventId::Click, Rml::EventId::Change};
+		constexpr std::array<Rml::EventId, 6> g_events = {Rml::EventId::Dragstart, Rml::EventId::Drag,
+			Rml::EventId::Dragend, Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Mousedown};
 
 		constexpr int64_t g_maxPixels = 65536; // media.peaks' limits
 		constexpr int64_t g_maxColumnValues = 262144;
@@ -203,9 +203,11 @@ namespace gnubase::ui
 				R"(" marker=")" + marker + R"(" title=")" + marker +
 				R"("><div class="sampler-marker-line"/><div class="sampler-marker-flag"/></div>)";
 		element.SetInnerRML(
-			R"(<div class="sampler-panel empty" id="sampler-panel">)"
+			R"(<div class="sampler-panel empty" id="sampler-panel" focuszone="sampler">)"
 			R"(<div class="sampler-hint">Select a sampler track</div>)"
 			R"(<div class="sampler-toolbar">)"
+			R"(<button id="sampler-read" type="toggle" title="Read Automation" disabled="">Read</button>)"
+			R"(<button id="sampler-ab" type="toggle" title="Switch between A/B Settings">A</button>)"
 			R"(<span id="sampler-received" class="sampler-received" title="Event Received Indicator"/>)"
 			R"(<button id="sampler-zero" type="toggle" title="Snap to Zero Crossing">Zero</button>)"
 			R"(<button id="sampler-import" title="Import Audio File">Import</button>)"
@@ -434,6 +436,16 @@ namespace gnubase::ui
 			for (const Json& item : channel->value("instrumentParameters", Json::array()))
 				values[item.at("parameter").get<uint32_t>()] = item.at("value").get<double>();
 		m_values = std::move(values);
+		m_lanes.clear();
+		m_reading = true;
+		if (const auto lanes = project.find("automation"); channel != nullptr && lanes != project.end())
+			for (const Json& lane : *lanes)
+				if (lane.at("track") == track)
+				{
+					m_lanes.push_back(lane.at("id").get<uint64_t>());
+					m_reading = m_reading && lane.at("read").get<bool>();
+				}
+		m_reading = m_reading && !m_lanes.empty();
 		uint64_t media = 0;
 		int64_t length = 0;
 		std::string file = "No sample";
@@ -488,6 +500,18 @@ namespace gnubase::ui
 			}
 		}
 		setChecked(find("sampler-lock"), m_lock);
+		const bool settingsB = m_channel.is_object() && m_channel.value("settingsB", false);
+		setChecked(find("sampler-ab"), settingsB);
+		setText(find("sampler-ab"), settingsB ? "B" : "A");
+		setChecked(find("sampler-read"), m_reading);
+		if (Rml::Element* read = find("sampler-read");
+			read != nullptr && read->HasAttribute("disabled") != m_lanes.empty())
+		{
+			if (m_lanes.empty())
+				read->SetAttribute("disabled", "");
+			else
+				read->RemoveAttribute("disabled");
+		}
 		setChecked(find("sampler-zero"), m_snapToZero);
 		if (Rml::Element* format = find("sampler-ruler-format"))
 			widgets::fill(
@@ -564,7 +588,7 @@ namespace gnubase::ui
 				wave->SetAttribute("scale", m_viewWidth * static_cast<double>(m_length) * ratio / m_askedWidth);
 			wave->SetAttribute("gain", m_gain);
 		}
-		const double minimum = m_length > 64 ? 64.0 / static_cast<double>(m_length) : 1.0;
+		const double minimum = minimumWidth();
 		m_showing = true;
 		const auto setValue = [](Rml::Element* element, double value)
 		{
@@ -580,6 +604,12 @@ namespace gnubase::ui
 		ask();
 	}
 
+	// The narrowest view, as a share of the sample: 64 frames, or the whole sample when it is shorter.
+	double SamplerPanel::minimumWidth() const
+	{
+		return m_length > 64 ? 64.0 / static_cast<double>(m_length) : 1.0;
+	}
+
 	// The horizontal zoom shows from the whole sample down to 64 frames around the middle of what it showed, the
 	// scroll slider moves that along the sample, and the vertical zoom raises the waveform up to 64 times.
 	void SamplerPanel::zoom(const std::string& slider, double value)
@@ -590,9 +620,8 @@ namespace gnubase::ui
 		}
 		else if (slider == "sampler-horizontal-zoom")
 		{
-			const double minimum = m_length > 64 ? 64.0 / static_cast<double>(m_length) : 1.0;
 			const double middle = m_viewStart + (m_viewWidth / 2.0);
-			m_viewWidth = std::pow(minimum, std::clamp(value, 0.0, 1.0));
+			m_viewWidth = std::pow(minimumWidth(), std::clamp(value, 0.0, 1.0));
 			m_viewStart = middle - (m_viewWidth / 2.0);
 		}
 		else
@@ -600,6 +629,23 @@ namespace gnubase::ui
 			m_viewStart = std::clamp(value, 0.0, 1.0) * (1.0 - m_viewWidth);
 		}
 		m_viewStart = std::clamp(m_viewStart, 0.0, 1.0 - m_viewWidth);
+		showView();
+	}
+
+	// The zoom's key commands halve or double the part shown around its middle, as far as the horizontal zoom goes,
+	// or the waveform's gain from 1 to 64 times, as the vertical zoom does; Zoom Full shows the whole sample.
+	void SamplerPanel::zoomBy(const std::string& action)
+	{
+		if (!canZoom())
+			return;
+		const double middle = m_viewStart + (m_viewWidth / 2.0);
+		if (action == "in" || action == "out")
+			m_viewWidth = std::clamp(action == "in" ? m_viewWidth / 2.0 : m_viewWidth * 2.0, minimumWidth(), 1.0);
+		else if (action == "full")
+			m_viewWidth = 1.0;
+		else if (action == "inVertically" || action == "outVertically")
+			m_gain = std::clamp(action == "inVertically" ? m_gain * 2.0 : m_gain / 2.0, 1.0, 64.0);
+		m_viewStart = std::clamp(middle - (m_viewWidth / 2.0), 0.0, 1.0 - m_viewWidth);
 		showView();
 	}
 
@@ -860,18 +906,23 @@ namespace gnubase::ui
 				m_notInAllInputs.insert(port.value("backend", std::string()) + " " + port.value("id", std::string()));
 	}
 
-	// Lights the indicator at a note-on or a controller that the track's MIDI input, all MIDI inputs, receives.
+	// Lights the indicator at a note-on or a controller that the track's MIDI input, all MIDI inputs or a single port
+	// (#641), receives.
 	void SamplerPanel::received(const Json& activity)
 	{
-		if (m_track == 0 || m_channel.value("midiInput", std::string("all")) != "all")
+		if (m_track == 0)
 			return;
+		const std::string from = m_channel.value("midiInput", std::string("all"));
 		for (const Json& message : activity.value("received", Json::array()))
 		{
 			const auto bytes = message.value("bytes", std::vector<int>());
 			const int status = bytes.empty() ? 0 : bytes[0] & 0xF0;
 			const bool lights = status == 0xB0 || (status == 0x90 && bytes.size() > 2 && bytes[2] > 0);
-			const std::string port = message.value("backend", std::string()) + " " + message.value("id", std::string());
-			if (!lights || m_notInAllInputs.count(port) != 0)
+			const std::string backend = message.value("backend", std::string());
+			const std::string id = message.value("id", std::string());
+			const bool fromInput =
+				from == "all" ? m_notInAllInputs.count(backend + " " += id) == 0 : from == (backend + "/in/" += id);
+			if (!lights || !fromInput)
 				continue;
 			m_received = true;
 			m_receivedAt = now();
@@ -954,8 +1005,25 @@ namespace gnubase::ui
 
 	void SamplerPanel::load(uint64_t track, const std::string& path, bool keepSettings)
 	{
-		m_binding.send("sampler.load", {{"track", track}, {"path", path}, {"keepSettings", keepSettings}},
-			[this, alive = std::weak_ptr<bool>(m_alive), track](const engine::Result& result)
+		sendLoad({{"track", track}, {"path", path}, {"keepSettings", keepSettings}});
+	}
+
+	bool SamplerPanel::dropEvent(uint64_t event, const Rml::Element& target)
+	{
+		bool over = false;
+		for (const Rml::Element* each = &target; each != nullptr && !over; each = each->GetParentNode())
+			over = each == m_root.get();
+		if (!over || m_track == 0)
+			return false;
+		sendLoad({{"track", m_track}, {"event", event}, {"keepSettings", m_lock}});
+		return true;
+	}
+
+	void SamplerPanel::sendLoad(const Json& parameters)
+	{
+		m_binding.send("sampler.load", parameters,
+			[this, alive = std::weak_ptr<bool>(m_alive), track = parameters.at("track").get<uint64_t>()](
+				const engine::Result& result)
 			{
 				if (!alive.expired() && track == m_track)
 					showMessage(result.ok() ? "" : "Loading the sample failed: " + result.error);
@@ -994,6 +1062,17 @@ namespace gnubase::ui
 		Rml::Element* target = event.GetTargetElement();
 		switch (event.GetId())
 		{
+		case Rml::EventId::Mousedown:
+			// The keys go to the key commands of the panel's focus zone, which zoom the display (p. 717).
+			if (const Rml::Element* display = find("sampler-display"); display != nullptr)
+				for (const Rml::Element* each = target; each != nullptr; each = each->GetParentNode())
+					if (each == display)
+					{
+						if (Rml::Element* panel = find("sampler-panel"))
+							panel->Focus();
+						break;
+					}
+			return;
 		case Rml::EventId::Dragstart:
 			if (m_track == 0)
 				return;
@@ -1091,6 +1170,40 @@ namespace gnubase::ui
 			{
 				m_lock = event.GetParameter<bool>("value", false);
 				saveSettings();
+				return;
+			}
+			if (!m_showing && target != nullptr && target->GetId() == "sampler-read" && m_track != 0)
+			{
+				// Every automation lane of the track reads, or none does, as the track list's button does (p. 712).
+				const bool read = event.GetParameter<bool>("value", false);
+				Json commands = Json::array();
+				for (const uint64_t lane : m_lanes)
+					commands.push_back(
+						{{"command", "automationLane.set"}, {"parameters", {{"lane", lane}, {"read", read}}}});
+				if (!commands.empty())
+					m_binding.send("history.transaction",
+						{{"description", "Read Automation"}, {"commands", std::move(commands)}},
+						[this, alive = std::weak_ptr<bool>(m_alive), track = m_track](const engine::Result& result)
+						{
+							if (alive.expired() || track != m_track)
+								return;
+							showMessage(result.ok() ? "" : "Read Automation failed: " + result.error);
+							if (!result.ok())
+								show(); // the toggle shows the engine's state again: a refusal brings no project read
+						});
+				return;
+			}
+			if (!m_showing && target != nullptr && target->GetId() == "sampler-ab" && m_track != 0)
+			{
+				m_binding.send("sampler.switchSettings", {{"track", m_track}},
+					[this, alive = std::weak_ptr<bool>(m_alive), track = m_track](const engine::Result& result)
+					{
+						if (alive.expired() || track != m_track)
+							return;
+						showMessage(result.ok() ? "" : "Switch between A/B Settings failed: " + result.error);
+						if (!result.ok())
+							show(); // the toggle shows the engine's state again
+					});
 				return;
 			}
 			if (!m_showing && target != nullptr && target->GetId() == "sampler-zero")

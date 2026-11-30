@@ -333,6 +333,8 @@ namespace gnubase::ui
 		m_selection = std::move(events);
 		if (!m_selection.empty())
 			m_selectedPoints.clear(); // events or automation points (#121); setLanes shows it
+		if (!std::binary_search(m_selection.begin(), m_selection.end(), m_curveEvent))
+			m_curvePoints.clear(); // the selected curve points go with their event
 		setLanes();
 		showSelection();
 	}
@@ -452,9 +454,24 @@ namespace gnubase::ui
 		};
 		// Nudging moves by a grid step at the selection's start (reference manual p. 107), snap on or off. A selection
 		// range moves without its contents, or its edges move, the start never past the end (pp. 289-290).
-		const auto nudge = [this, edge, stepped](const char* edgeName, int direction)
+		const auto nudgeEvents = [this, edge](const char* edgeName, int direction)
 		{
-			return [this, edge, stepped, edgeName, direction]
+			if (m_selection.empty())
+				return;
+			// A selection the display doesn't show yet takes the step at the project's start.
+			const time::Position step = engine::gridStep(m_snap.grid(), snapGrid(), samples(edge(false).value_or(0.0)));
+			Json parameters = {{"events", m_selection},
+				{step.base == time::TimeBase::Musical ? "ticks" : "delta", direction * step.value}};
+			if (edgeName == nullptr)
+				parameters[step.base == time::TimeBase::Musical ? "ticks" : "delta"] =
+					clampMove(step.base, direction * step.value);
+			if (edgeName != nullptr)
+				parameters["edge"] = edgeName;
+			edit(edgeName == nullptr ? "event.move" : "event.resize", std::move(parameters));
+		};
+		const auto nudge = [this, stepped, nudgeEvents](const char* edgeName, int direction)
+		{
+			return [this, stepped, nudgeEvents, edgeName, direction]
 			{
 				if (m_range)
 				{
@@ -476,19 +493,7 @@ namespace gnubase::ui
 					setRange(std::move(range));
 					return;
 				}
-				if (m_selection.empty())
-					return;
-				// A selection the display doesn't show yet takes the step at the project's start.
-				const time::Position step =
-					engine::gridStep(m_snap.grid(), snapGrid(), samples(edge(false).value_or(0.0)));
-				Json parameters = {{"events", m_selection},
-					{step.base == time::TimeBase::Musical ? "ticks" : "delta", direction * step.value}};
-				if (edgeName == nullptr)
-					parameters[step.base == time::TimeBase::Musical ? "ticks" : "delta"] =
-						clampMove(step.base, direction * step.value);
-				if (edgeName != nullptr)
-					parameters["edge"] = edgeName;
-				edit(edgeName == nullptr ? "event.move" : "event.resize", std::move(parameters));
+				nudgeEvents(edgeName, direction);
 			};
 		};
 		// Nudge Cursor Left and Right: a grid step from the cursor (reference manual p. 300), never before the start.
@@ -498,7 +503,7 @@ namespace gnubase::ui
 			{
 				// The next nudge goes on from here, even before transport.changed says so.
 				setCursor(stepped(m_cursorSample, direction));
-				m_binding.send("transport.locate", {{"position", m_cursorSample}});
+				m_nudged = m_binding.send("transport.locate", {{"position", m_cursorSample}});
 			};
 		};
 		// A range command for the selection range, if there is one (reference manual pp. 287-294), with a length
@@ -584,6 +589,147 @@ namespace gnubase::ui
 						setRange(std::move(range));
 					}));
 		};
+		// With Range Tool Splits Partly Selected Events, on a selection range with a length: an edit of what lies in
+		// it, cut at its edges (reference manual pp. 259-260, 277, 293, 1595); otherwise as without the preference.
+		const auto splitsRangeOr = [this](std::function<void()> range, std::function<void()> otherwise)
+		{
+			return [this, range = std::move(range), otherwise = std::move(otherwise)]
+			{
+				if (m_rangeSplits && m_range && m_range->end > m_range->start)
+					range();
+				else
+					otherwise();
+			};
+		};
+		// Event Start and Event End to Cursor (p. 259): the selected events move so that their start or end is there.
+		const auto selectionToCursor = [this, edge](bool end)
+		{
+			return [this, edge, end]
+			{
+				if (const std::optional<double> at = edge(end))
+					edit("event.move",
+						{{"events", m_selection},
+							{"delta", clampMove(time::TimeBase::Linear, m_cursorSample - samples(*at))}});
+			};
+		};
+		// What lies in the range moves to start, onto tracks, and the range goes with it (range.move).
+		const auto moveRangeTo = [this](int64_t start, std::vector<uint64_t> tracks)
+		{
+			if (!m_range || tracks.empty())
+				return;
+			const RangeSelection from = *m_range;
+			if (start == from.start && tracks == from.tracks)
+				return;
+			Json parameters = {{"start", from.start}, {"end", from.end}, {"tracks", from.tracks}, {"position", start}};
+			if (tracks != from.tracks)
+			{
+				// Where the range's top track goes: range.move names the tracks from the top.
+				const std::vector<uint64_t> order = shownTracks();
+				size_t top = 0;
+				for (size_t i = 1; i < from.tracks.size(); ++i)
+					if (std::find(order.begin(), order.end(), from.tracks[i]) <
+						std::find(order.begin(), order.end(), from.tracks[top]))
+						top = i;
+				parameters["track"] = tracks[top];
+			}
+			setRange(RangeSelection{start, start + (from.end - from.start), std::move(tracks)});
+			// Refused, e.g. audio onto a MIDI track, the range goes back to its contents, unless it moved since.
+			const RangeSelection shown = m_range.value_or(from);
+			m_binding.send("range.move", std::move(parameters),
+				[this, from, shown, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (alive.expired() || result.ok())
+						return;
+					showRefusal(result.error);
+					if (m_range && m_range->start == shown.start && m_range->end == shown.end &&
+						m_range->tracks == shown.tracks)
+						setRange(from);
+				});
+		};
+		// Range Start and Range End to Cursor (p. 259): what lies in the range moves there, and the range with it.
+		const auto rangeToCursor = [this, moveRangeTo](bool end)
+		{
+			return [this, moveRangeTo, end]
+			{
+				if (!m_range)
+					return;
+				const int64_t length = m_range->end - m_range->start;
+				moveRangeTo(end ? std::max<int64_t>(0, m_cursorSample - length) : m_cursorSample, m_range->tracks);
+			};
+		};
+		// Mod+clicking the toolbar's Move Left or Move Right (p. 257): what lies in the range moves a grid step, or
+		// without the preference the selected events do.
+		const auto nudgeContents = [this, stepped, nudgeEvents, moveRangeTo](int direction)
+		{
+			return [this, stepped, nudgeEvents, moveRangeTo, direction]
+			{
+				if (m_rangeSplits && m_range && m_range->end > m_range->start)
+					moveRangeTo(stepped(m_range->start, direction), m_range->tracks);
+				else
+					nudgeEvents(nullptr, direction);
+			};
+		};
+		// Event/Range to Selected Track (pp. 259-260): the selected events, or what lies in the range, onto the
+		// tracks from the first selected one on, as many apart as they are, where they are.
+		const auto toSelectedTrack = [this, moveRangeTo]
+		{
+			// The tracks moved so that the first of them lands on the selected track; none past the last track.
+			const auto shifted = [this](const std::vector<uint64_t>& from) -> std::optional<std::vector<uint64_t>>
+			{
+				const std::vector<uint64_t> selected = m_trackSelection ? m_trackSelection() : std::vector<uint64_t>();
+				const std::vector<uint64_t> order = shownTracks();
+				const auto index = [&order](uint64_t track)
+				{ return static_cast<size_t>(std::find(order.begin(), order.end(), track) - order.begin()); };
+				if (selected.empty() || from.empty() || index(selected.front()) == order.size())
+					return std::nullopt;
+				size_t top = order.size();
+				for (const uint64_t track : from)
+				{
+					if (index(track) == order.size()) // a track the lanes don't show
+						return std::nullopt;
+					top = std::min(top, index(track));
+				}
+				std::vector<uint64_t> to;
+				for (const uint64_t track : from)
+				{
+					const size_t at = index(track) + index(selected.front()) - top;
+					if (at >= order.size())
+						return std::nullopt;
+					to.push_back(order[at]);
+				}
+				return to;
+			};
+			return [this, shifted, moveRangeTo]
+			{
+				if (m_rangeSplits && m_range && m_range->end > m_range->start)
+				{
+					if (const auto to = shifted(m_range->tracks))
+						moveRangeTo(m_range->start, *to);
+					return;
+				}
+				std::vector<uint64_t> from;
+				std::vector<std::vector<uint64_t>> events;
+				for (const Shown& shown : m_events)
+					if (std::binary_search(m_selection.begin(), m_selection.end(), shown.id))
+					{
+						const uint64_t track = m_laneTracks[shown.lane];
+						const auto at = static_cast<size_t>(std::find(from.begin(), from.end(), track) - from.begin());
+						if (at == from.size())
+						{
+							from.push_back(track);
+							events.emplace_back();
+						}
+						events[at].push_back(shown.id);
+					}
+				const auto to = shifted(from);
+				if (!to || *to == from)
+					return;
+				std::map<uint64_t, std::vector<uint64_t>> byTrack;
+				for (size_t i = 0; i < from.size(); ++i)
+					byTrack[(*to)[i]] = events[i];
+				moveOnto({{"delta", 0}}, std::move(byTrack), false);
+			};
+		};
 		const std::map<std::string, std::function<void()>> actions = {
 			{"edit.delete",
 				[this, range = onRange("range.delete", Json::object()),
@@ -615,8 +761,10 @@ namespace gnubase::ui
 			rangeAction("edit.splitRange", "range.split", Json::object(), false),
 			rangeAction("edit.cropRange", "range.crop", Json::object()),
 			{"edit.globalCopy", [this] { edit("range.copy", Json::object()); }},
-			{"edit.mute", onSelection("event.set", {{"mute", true}})},
-			{"edit.unmute", onSelection("event.set", {{"mute", false}})},
+			{"edit.mute",
+				splitsRangeOr(onRange("range.set", {{"mute", true}}), onSelection("event.set", {{"mute", true}}))},
+			{"edit.unmute",
+				splitsRangeOr(onRange("range.set", {{"mute", false}}), onSelection("event.set", {{"mute", false}}))},
 			{"edit.lock", onSelection("event.set", {{"lock", true}})},
 			{"edit.unlock", onSelection("event.set", {{"lock", false}})},
 			{"edit.splitAtCursor", [this, split] { split(Json::array({m_cursorSample})); }},
@@ -709,22 +857,11 @@ namespace gnubase::ui
 					if (!events.empty())
 						edit("event.setSnapPoint", {{"events", events}, {"position", m_cursorSample}});
 				}},
-			{"edit.moveStartToCursor",
-				[this, edge]
-				{
-					if (const std::optional<double> at = edge(false))
-						edit("event.move",
-							{{"events", m_selection},
-								{"delta", clampMove(time::TimeBase::Linear, m_cursorSample - samples(*at))}});
-				}},
-			{"edit.moveEndToCursor",
-				[this, edge]
-				{
-					if (const std::optional<double> at = edge(true))
-						edit("event.move",
-							{{"events", m_selection},
-								{"delta", clampMove(time::TimeBase::Linear, m_cursorSample - samples(*at))}});
-				}},
+			{"edit.moveStartToCursor", splitsRangeOr(rangeToCursor(false), selectionToCursor(false))},
+			{"edit.moveEndToCursor", splitsRangeOr(rangeToCursor(true), selectionToCursor(true))},
+			{"edit.toSelectedTrack", toSelectedTrack()},
+			{"edit.nudgeContentsLeft", nudgeContents(-1)},
+			{"edit.nudgeContentsRight", nudgeContents(1)},
 			// The select submenu (reference manual pp. 254-255); without track selection (#81), on every track.
 			{"edit.selectAll", [this] { selectWhere([](const Shown&) { return true; }); }},
 			{"edit.selectNone", [this] { select({}); }},
@@ -1366,6 +1503,10 @@ namespace gnubase::ui
 		// Released before the drag delay: neither a move nor a click.
 		if (!started)
 			return;
+		// Dropped outside the display on what takes the event instead (onDropEvent).
+		if (Rml::Element* target = event.GetTargetElement();
+			m_dropEvent && target != nullptr && !inside(target, m_root.get()) && m_dropEvent(m_dragEvent, *target))
+			return;
 		const bool constrained = restricts(event);
 		if (constrained)
 			m_pressed = withoutCtrl(m_pressed);
@@ -1546,28 +1687,40 @@ namespace gnubase::ui
 		const char* command = copy ? "event.copy" : "event.move";
 		if (copy)
 			shift["shared"] = shared;
-		// Onto other tracks, each event as many lanes down as the drag went: a command per track, in one undo step.
-		std::map<size_t, std::vector<uint64_t>> byLane;
-		if (lanes != 0)
-			for (const Shown& shown : m_events)
-				if (std::binary_search(m_selection.begin(), m_selection.end(), shown.id))
-					byLane[shown.lane].push_back(shown.id);
-		const auto track = [this, lanes](size_t lane)
-		{ return m_laneTracks[static_cast<size_t>(static_cast<int64_t>(lane) + lanes)]; };
-		if (byLane.size() <= 1)
+		if (lanes == 0)
 		{
 			shift["events"] = m_selection;
-			if (!byLane.empty())
-				shift["track"] = track(byLane.begin()->first);
 			edit(command, std::move(shift), copy);
 			return;
 		}
+		// Onto other tracks, each event as many lanes down as the drag went.
+		std::map<uint64_t, std::vector<uint64_t>> byTrack;
+		for (const Shown& shown : m_events)
+			if (std::binary_search(m_selection.begin(), m_selection.end(), shown.id))
+				byTrack[m_laneTracks[static_cast<size_t>(static_cast<int64_t>(shown.lane) + lanes)]].push_back(
+					shown.id);
+		moveOnto(std::move(shift), std::move(byTrack), copy);
+	}
+
+	void EventDisplay::moveOnto(Json shift, std::map<uint64_t, std::vector<uint64_t>> byTrack, bool copy)
+	{
+		const char* command = copy ? "event.copy" : "event.move";
+		if (byTrack.empty())
+			return;
+		if (byTrack.size() == 1)
+		{
+			shift["events"] = byTrack.begin()->second;
+			shift["track"] = byTrack.begin()->first;
+			edit(command, std::move(shift), copy);
+			return;
+		}
+		// A command per track, in one undo step.
 		Json commands = Json::array();
-		for (const auto& [lane, events] : byLane)
+		for (const auto& [track, events] : byTrack)
 		{
 			Json parameters = shift;
 			parameters["events"] = events;
-			parameters["track"] = track(lane);
+			parameters["track"] = track;
 			commands.push_back({{"command", command}, {"parameters", std::move(parameters)}});
 		}
 		m_binding.send("history.transaction",

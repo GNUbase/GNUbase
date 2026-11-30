@@ -2,6 +2,7 @@
 #include "ui/keyeditor.h"
 
 #include "engine/document/document.h"
+#include "engine/midi/articulationmaps.h"
 #include "engine/midi/chords.h"
 #include "engine/midi/quantizesettings.h"
 #include "engine/time/tempomap.h"
@@ -9,6 +10,7 @@
 #include "ui/articulationnames.h"
 #include "ui/controllerlanes.h"
 #include "ui/cursors.h"
+#include "ui/docking.h"
 #include "ui/timeformat.h"
 
 #include <RmlUi/Core/ComputedValues.h>
@@ -22,6 +24,7 @@
 #include <array>
 #include <cmath>
 #include <exception>
+#include <filesystem>
 #include <limits>
 #include <map>
 #include <tuple>
@@ -84,6 +87,15 @@ namespace gnubase::ui
 			if (length == "link")
 				return "Quantize Link";
 			return length == "drumMap" ? "Drum-Map Link" : nullptr;
+		}
+
+		// A setup pane of the sections of the set (docs/features/docking.md), as the project window's toolbar has.
+		std::string setupPane(const std::string& id, const std::string& set)
+		{
+			return R"(<menu id=")" + id + R"(" class="setup-pane"><div setup-presets=")" + set +
+				R"("/><button setup-preset-save=")" + set + R"(">Save Preset</button><button setup-all=")" + set +
+				R"(">Show All</button><button setup-reset=")" + set + R"(">Reset All</button><div setup=")" + set +
+				R"("/></menu>)";
 		}
 
 		// The drum editor's tools (p. 1224): no trim, split or glue; the draw tool is the drumstick. The mute tool
@@ -303,16 +315,36 @@ namespace gnubase::ui
 		for (const Transpose& each : g_transpose)
 			transpose += R"(<button class="key-transpose" semitones=")" + std::to_string(each.semitones) +
 				R"(" title=")" + each.title + R"(">)" + each.label + "</button>";
-		std::string inputs;
+		// The toolbar's and the info line's sections, which their setup panes show, hide and order (p. 1575): sets of
+		// their own for the key editor, the drum editor and the in-place editors (docs/features/docking.md).
+		std::string kind = drum ? "drumEditor" : "keyEditor";
+		if (m_name.rfind("inPlace:", 0) == 0)
+			kind = "inPlace";
+		const auto section = [](const char* id, const char* label, const std::string& content)
+		{
+			return std::string(R"(<div class="toolbar-section" section=")") + id + R"(" label=")" + label + R"(">)" +
+				content + "</div>";
+		};
+		std::string inputs; // Step Input and MIDI Input with their options, then Auto Select and Acoustic Feedback
 		for (const Input& each : g_inputs)
-			inputs += std::string(R"(<button class="key-input" setting=")") + each.setting + R"(" title=")" +
-				each.title + R"(">)" + each.label + "</button>";
+		{
+			const std::string button = std::string(R"(<button class="key-input" setting=")") + each.setting +
+				R"(" title=")" + each.title + R"(">)" + each.label + "</button>";
+			if (each.setting == std::string("autoSelectControllers"))
+				inputs = section("stepInput", "Step Input", inputs) +
+					section("autoSelect", "Auto Select Controllers", button);
+			else if (each.setting == std::string("acousticFeedback"))
+				inputs += section("acousticFeedback", "Acoustic Feedback", button);
+			else
+				inputs += button;
+		}
 		std::string info;
 		for (const auto& [field, label] : std::vector<std::pair<const char*, const char*>>{{"start", "Start"},
 				 {"end", "End"}, {"length", "Length"}, {"pitch", "Pitch"}, {"articulations", "Articulations"},
 				 {"velocity", "Velocity"}, {"releaseVelocity", "Off Velocity"}, {"channel", "Channel"}})
-			info += std::string(R"(<div class="info-field" info-field=")") + field + R"("><span class="info-label">)" +
-				label + R"(</span><textdisplay class="display" field=")" + field + R"("/>)" +
+			info += std::string(R"(<div class="info-field" info-field=")") + field + R"(" section=")" + field +
+				R"(" label=")" + label + R"("><span class="info-label">)" + label +
+				R"(</span><textdisplay class="display" field=")" + field + R"("/>)" +
 				// The warning sign for attributes the track's map doesn't have (.unknown, #1580, p. 1291).
 				(field == std::string("articulations")
 						? R"(<button class="articulation-menu" menu="key-articulations-menu)" + m_menuSuffix +
@@ -342,37 +374,51 @@ namespace gnubase::ui
 		// a press in the note display gives the focus (p. 1214, app::AppUi::addMidiFunctions).
 		root.SetAttribute("focuszone", "keyEditor");
 		updateOrder();
-		root.SetInnerRML(R"(<div class="toolbar key-editor-toolbar">)" + tools + R"(<span class="separator"/>)" +
-			transpose + R"(<span class="separator"/>)" + inputs +
-			R"(<button id="key-length-quantize" menu="key-length-menu)" + m_menuSuffix +
-			R"(" title="Length Quantize"/>)"
-			R"(<valuefield id="key-insert-velocity" min="1" max="127" default="100" step="1" decimals="0")"
-			R"( title="Insert Velocity"/>)" +
+		root.SetInnerRML(R"(<div class="toolbar key-editor-toolbar" sections=")" + kind +
+			R"(Toolbar" contextmenu="key-toolbar-setup)" + m_menuSuffix + R"(">)" +
+			section("tools", "Tool Buttons", tools) + section("transpose", "Transpose Palette", transpose) + inputs +
+			section("lengthQuantize", "Length Quantize",
+				R"(<button id="key-length-quantize" menu="key-length-menu)" + m_menuSuffix +
+					R"(" title="Length Quantize"/>)") +
+			section("insertVelocity", "Insert Velocity",
+				R"(<valuefield id="key-insert-velocity" min="1" max="127" default="100" step="1" decimals="0")"
+				R"( title="Insert Velocity"/>)") +
+			section("eventColors", "Event Colors",
+				R"(<button id="key-event-colors" menu="key-event-colors-menu)" + m_menuSuffix +
+					R"(" title="Event Colors"/>)") +
 			// Show Note Expression Data and Double-Click Opens Note Expression Editor (pp. 1303, 1308).
 			(drum ? std::string()
-				  : std::string(
-						R"(<span class="separator"/>)"
+				  : section("expression", "Note Expression",
 						R"(<button class="key-input" setting="showExpression" title="Show Note Expression Data">)"
 						R"(Expression</button><button class="key-input" setting="expressionDoubleClick")"
-						R"( title="Double-Click Opens Note Expression Editor">Edit Expression</button>)")) +
-			(drum ? R"(<span class="separator"/><button id="drum-map" menu="drum-map-menu)" + m_menuSuffix +
-						R"(" title="Drum Map"/>)"
-						R"(<button class="key-input" setting="pitchVisibility" title="Pitch Visibility On/Off">)"
-						R"(Pitch Visibility</button><button id="drum-pitch-options" menu="drum-pitch-menu)" +
-						m_menuSuffix +
-						R"(" title="Select Pitch Visibility Options">Options</button>)"
-						R"(<button class="key-input" setting="soloInstrument" title="Solo Instrument">Solo</button>)"
-						R"(<button id="drum-names" menu="drum-names-menu)" +
-						m_menuSuffix +
-						R"(" title="Names"/>)"
-						R"(<button class="key-input" setting="showNoteLength" title="Show Note Length On/Off">)"
-						R"(Note Length</button><button id="drum-grid-type" menu="drum-grid-menu)" +
-						m_menuSuffix + R"(" title="Grid Type"/>)"
+						R"( title="Double-Click Opens Note Expression Editor">Edit Expression</button>)") +
+						section("transpositions", "Indicate Transpositions",
+							R"(<button class="key-input" setting="indicateTranspositions" title="Indicate Transpositions">)"
+							R"(Transpositions</button>)")) +
+			(drum ? section("drumMap", "Drum Map",
+						R"(<button id="drum-map" menu="drum-map-menu)" + m_menuSuffix + R"(" title="Drum Map"/>)") +
+						section("pitchVisibility", "Pitch Visibility",
+							R"(<button class="key-input" setting="pitchVisibility" title="Pitch Visibility On/Off">)"
+							R"(Pitch Visibility</button><button id="drum-pitch-options" menu="drum-pitch-menu)" +
+								m_menuSuffix + R"(" title="Select Pitch Visibility Options">Options</button>)") +
+						section("solo", "Solo Instrument",
+							R"(<button class="key-input" setting="soloInstrument" title="Solo Instrument">Solo</button>)") +
+						section("names", "Names",
+							R"(<button id="drum-names" menu="drum-names-menu)" + m_menuSuffix +
+								R"(" title="Names"/>)") +
+						section("noteLength", "Show Note Length",
+							R"(<button class="key-input" setting="showNoteLength" title="Show Note Length On/Off">)"
+							R"(Note Length</button>)") +
+						section("gridType", "Grid Type",
+							R"(<button id="drum-grid-type" menu="drum-grid-menu)" + m_menuSuffix +
+								R"(" title="Grid Type"/>)")
 				  : "") +
 			R"(</div>)"
-			R"(<div class="info-line key-editor-info empty"><span class="info-empty">No Object Selected</span>)" +
-			info + R"(</div><div class="editor-parts"/><div class="key-editor-body"><div class="key-editor-keys">)" +
-			keys + (drum ? std::string() : std::string(R"(<div class="key-editor-keys-zoom"/>)")) +
+			R"(<div class="info-line key-editor-info empty" sections=")" +
+			kind + R"(InfoLine" contextmenu="key-info-setup)" + m_menuSuffix +
+			R"("><span class="info-empty">No Object Selected</span>)" + info +
+			R"(</div><div class="editor-parts"/><div class="key-editor-body"><div class="key-editor-keys">)" + keys +
+			(drum ? std::string() : std::string(R"(<div class="key-editor-keys-zoom"/>)")) +
 			R"(</div><div class="key-editor-grid"><div class="key-editor-rows">)" + rows +
 			R"(</div><div class="key-editor-notes"/><div class="key-editor-step-cursor off"/>)"
 			R"(<div class="key-editor-velocity off"/>)" +
@@ -422,9 +468,21 @@ namespace gnubase::ui
 						R"(<menuitem type="toggle" grid-type="drumMap">Use Snap from Drum Map</menuitem></menu>)"
 						R"(<menu id="drum-names-menu)" +
 						m_menuSuffix +
-						R"("><menuitem type="toggle" gm-names="false">No Names</menuitem>)"
-						R"(<menuitem type="toggle" gm-names="true">GM Default</menuitem></menu>)"
+						R"("><menuitem type="toggle" name-list="none">No Names</menuitem>)"
+						R"(<menuitem type="toggle" name-list="gm">GM Default</menuitem>)"
+						R"(<menuitem type="toggle" name-list="pads">Pad Names</menuitem></menu>)"
 				  : R"(<menu id="key-expression-menu)" + m_menuSuffix + R"(">)" + expressions + "</menu>") +
+			// The Event Colors menu (pp. 1133-1134), and Setup for the schemes with colors of their own.
+			R"(<menu id="key-event-colors-menu)" + m_menuSuffix +
+			R"("><menuitem type="toggle" event-colors="velocity">Velocity</menuitem>)"
+			R"(<menuitem type="toggle" event-colors="pitch">Pitch</menuitem>)"
+			R"(<menuitem type="toggle" event-colors="channel">Channel</menuitem>)"
+			R"(<menuitem type="toggle" event-colors="part">Part</menuitem>)"
+			R"(<menuitem type="toggle" event-colors="soundSlot">Sound Slot</menuitem>)"
+			R"(<menuitem event-colors-setup="">Setup...</menuitem></menu>)" +
+			// The toolbar's and the info line's setup panes.
+			setupPane("key-toolbar-setup" + m_menuSuffix, kind + "Toolbar") +
+			setupPane("key-info-setup" + m_menuSuffix, kind + "InfoLine") +
 			// The info line's attributes (renderInfo), the last menu.
 			R"(<menu id="key-articulations-menu)" + m_menuSuffix + R"("/>)");
 		while (holder->HasChildNodes())
@@ -433,10 +491,17 @@ namespace gnubase::ui
 			menu->AddEventListener(Rml::EventId::Click, this);
 			m_menus.push_back(menu->GetObserverPtr());
 		}
+		sectionsAdded(root);
+		for (const Rml::ObserverPtr<Rml::Element>& menu : m_menus)
+			if (Rml::Element* pane = menu.get(); pane != nullptr && pane->IsClassSet("setup-pane"))
+				sectionsAdded(*pane);
 		for (const Rml::EventId event : g_rootEvents)
 			root.AddEventListener(event, this);
 		document->AddEventListener(Rml::EventId::Mouseup, this);
 		document->AddEventListener(Rml::EventId::Mouseout, this);
+		// Modifier keys going down and up anywhere in the window change the pointer while the mouse rests (#1857).
+		document->AddEventListener(Rml::EventId::Keydown, this);
+		document->AddEventListener(Rml::EventId::Keyup, this);
 		// In the capture phase: a press anywhere in the document ends a lost gesture before anything hears it.
 		document->AddEventListener(Rml::EventId::Mousedown, this, true);
 		m_document = document->GetObserverPtr();
@@ -452,7 +517,15 @@ namespace gnubase::ui
 					m_toolboxKnown = true;
 					showToolbox();
 				}
+				if (const auto colors = values.find("ui.eventColors"); colors != values.end())
+					showSchemeColors(*colors);
 			}));
+		m_binding.send("settings.get", {{"key", "ui.eventColors"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && m_schemeColors.empty()) // newer changes win
+					showSchemeColors(result.value.at("value"));
+			});
 		m_binding.send("settings.get", {{"key", "ui.toolboxOnRightClick"}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
@@ -462,6 +535,14 @@ namespace gnubase::ui
 				showToolbox();
 			});
 		showToolbox();
+	}
+
+	void KeyEditor::showSchemeColors(const Json& colors)
+	{
+		m_schemeColors = colors;
+		const Json project = m_project;
+		const Json view = m_view;
+		show(project, view, m_read);
 	}
 
 	void KeyEditor::showToolbox()
@@ -495,6 +576,8 @@ namespace gnubase::ui
 		{
 			document->RemoveEventListener(Rml::EventId::Mouseup, this);
 			document->RemoveEventListener(Rml::EventId::Mouseout, this);
+			document->RemoveEventListener(Rml::EventId::Keydown, this);
+			document->RemoveEventListener(Rml::EventId::Keyup, this);
 			document->RemoveEventListener(Rml::EventId::Mousedown, this, true);
 		}
 		if (Rml::Element* root = m_root.get())
@@ -560,13 +643,25 @@ namespace gnubase::ui
 		m_view = view;
 		m_parts.clear();
 		m_notes.clear();
+		m_hiddenExpressions.clear();
+		m_expressionColors.clear();
 		if (!m_project.contains("tracks") || !m_view.contains("parts"))
 			return;
 		const TimeContext time = projectTime(m_project);
 		std::map<uint64_t, const Json*> tracks;
 		for (const Json& track : m_project.at("tracks"))
 			tracks[track.at("id").get<uint64_t>()] = &track;
+		std::map<uint64_t, Json> setups; // by channel, its note expression setup
+		for (const Json& channel : m_project.value("channels", Json::array()))
+			if (channel.contains("noteExpression"))
+				setups[channel.at("id").get<uint64_t>()] = channel.at("noteExpression");
 		const Json& editable = m_view.at("editable");
+		m_noteColors.clear();
+		const std::string colors = m_view.value("eventColors", std::string("velocity"));
+		std::map<uint64_t, const Json*> maps;
+		if (const auto found = m_project.find("articulationMaps"); found != m_project.end())
+			for (const Json& map : *found)
+				maps[map.at("id").get<uint64_t>()] = &map;
 		for (const Json& id : m_view.at("parts"))
 			for (const Json& part : m_project.at("midiParts"))
 			{
@@ -579,6 +674,15 @@ namespace gnubase::ui
 					ticksOf(track, position + part.at("length").get<int64_t>(), time),
 					std::find(editable.begin(), editable.end(), id) != editable.end()};
 				m_parts.push_back(item);
+				noteColors(colors, part, track, maps);
+				if (const auto found = setups.find(track.value("channel", uint64_t{0})); found != setups.end())
+				{
+					for (const Json& type : found->second.value("hidden", Json::array()))
+						m_hiddenExpressions.emplace(item.id, type.get<std::string>());
+					for (const Json& color : found->second.value("colors", Json::array()))
+						m_expressionColors[{item.id, color.at("type").get<std::string>()}] =
+							color.at("color").get<std::string>();
+				}
 				for (const Json& note : part.at("notes"))
 					m_notes.push_back({item.id, note.at("id").get<uint64_t>(),
 						item.start + note.at("position").get<int64_t>(), note.at("length").get<int64_t>(),
@@ -772,6 +876,65 @@ namespace gnubase::ui
 		}
 	}
 
+	// The colors of a part's notes for the Event Colors menu (pp. 1133-1134, 1269): velocity, pitch and channel, the
+	// color ui.eventColors gives each note's velocity range of 16, pitch class or channel; part, the part's own color
+	// or else its track's; soundSlot, the color of the slot of its track's articulation map that each note plays.
+	void KeyEditor::noteColors(
+		const std::string& colors, const Json& part, const Json& track, const std::map<uint64_t, const Json*>& maps)
+	{
+		const auto id = part.at("id").get<uint64_t>();
+		if (const auto scheme = m_schemeColors.find(colors); scheme != m_schemeColors.end())
+		{
+			for (const Json& note : part.at("notes"))
+			{
+				auto index = note.at("channel").get<size_t>();
+				if (colors == "velocity")
+					index = static_cast<size_t>(std::lround(note.at("velocity").get<double>() * g_maxVelocity)) / 16;
+				else if (colors == "pitch")
+					index = note.at("pitch").get<size_t>() % 12;
+				if (index < scheme->size())
+					m_noteColors[{id, note.at("id").get<uint64_t>()}] = scheme->at(index).get<std::string>();
+			}
+			return;
+		}
+		if (colors == "part")
+		{
+			Json own = part.value("color", Json());
+			if (!own.is_string())
+				own = track.value("color", Json());
+			if (!own.is_string() || own.get<std::string>().empty())
+				return;
+			for (const Json& note : part.at("notes"))
+				m_noteColors[{id, note.at("id").get<uint64_t>()}] = own.get<std::string>();
+			return;
+		}
+		const auto map = maps.find(track.value("articulationMap", uint64_t{0}));
+		if (colors != "soundSlot" || map == maps.end())
+			return;
+		const Json& slots = map->second->at("slots");
+		for (const auto& [note, slot] : engine::midi::soundSlots(*map->second, part))
+			if (slot < slots.size() && !slots.at(slot).value("color", std::string()).empty())
+				m_noteColors[{id, note}] = slots.at(slot).at("color").get<std::string>();
+	}
+
+	void KeyEditor::openColorsSetup()
+	{
+		const Rml::Element* root = m_root.get();
+		if (root == nullptr || root->GetContext() == nullptr)
+			return;
+		const std::string path = std::filesystem::u8path(root->GetOwnerDocument()->GetSourceURL())
+									 .replace_filename("event-colors.rml")
+									 .generic_u8string();
+		Rml::ElementDocument* dialog = root->GetContext()->LoadDocument(path);
+		if (dialog == nullptr)
+		{
+			logging::warning("The key editor can't open the dialog {}", path);
+			return;
+		}
+		dialog->SetAttribute("scheme", m_view.value("eventColors", std::string("velocity")));
+		dialog->Show(Rml::ModalFlag::Modal);
+	}
+
 	// The parts by track, a row per track in the editor's order (the reference's track display, p. 1154): each part
 	// at its time, .active and .editable as MidiEditor's view says.
 	std::string KeyEditor::partsRml() const
@@ -828,8 +991,9 @@ namespace gnubase::ui
 				(note.editable ? "" : " inactive") + R"(" part=")" + std::to_string(note.part) + R"(" note=")" +
 				std::to_string(note.id) + R"(">)";
 			for (const char* type : engine::g_expressionNames)
-				rml +=
-					expression ? stepsRml(note.expressions, type, 0, note.length, note.length, pixel) : std::string();
+				if (expression && !expressionHidden(note.part, type))
+					rml += stepsRml(
+						note.expressions, type, 0, note.length, note.length, pixel, expressionColor(note.part, type));
 			rml += "</div>";
 		}
 		// Compared with what was set last: the element's own RML has the classes set since.
@@ -842,7 +1006,26 @@ namespace gnubase::ui
 		if (notes != nullptr)
 			for (int i = 0; i < notes->GetNumChildren(); ++i)
 				if (const Note* found = noteOf(notes->GetChild(i)))
-					setClass(notes->GetChild(i), "selected", selected(*found));
+				{
+					Rml::Element* shown = notes->GetChild(i);
+					setClass(shown, "selected", selected(*found));
+					// Selected and inactive notes keep the style sheets' look.
+					const auto color = m_noteColors.find({found->part, found->id});
+					const std::string wanted =
+						color == m_noteColors.end() || selected(*found) || !found->editable ? "" : color->second;
+					if (attribute(*shown, "color") == wanted)
+						continue;
+					if (wanted.empty())
+					{
+						shown->RemoveAttribute("color");
+						shown->RemoveProperty(Rml::PropertyId::BackgroundColor);
+					}
+					else
+					{
+						shown->SetAttribute("color", wanted);
+						shown->SetProperty("background-color", wanted); // the note's event color, user data
+					}
+				}
 		placeItems();
 
 		if (m_drum)
@@ -852,7 +1035,7 @@ namespace gnubase::ui
 		root->QuerySelectorAll(keys, ".key-editor-key");
 		std::vector<bool> lit(g_pitches, false);
 		for (const Note* note : selectedNotes())
-			lit[static_cast<size_t>(note->pitch)] = true;
+			lit[static_cast<size_t>(shownPitch(*note))] = true;
 		for (Rml::Element* key : keys)
 			setClass(key, "selected", lit[static_cast<size_t>(std::stoi(attribute(*key, "pitch")))]);
 
@@ -916,13 +1099,19 @@ namespace gnubase::ui
 						item->SetAttribute("disabled", "");
 				}
 			}
-		const bool gmNames = activeTrack().value("gmNames", false);
-		setInner(root->QuerySelector("#drum-names"), gmNames ? "GM Default" : "No Names");
+		const std::string nameList = activeTrack().value("nameList", std::string("none"));
+		std::string listName = "No Names";
+		if (nameList == "gm")
+			listName = "GM Default";
+		else if (nameList == "pads")
+			listName = "Pad Names";
+		setInner(root->QuerySelector("#drum-names"), listName);
 		for (const auto& [index, selector, on] :
 			{std::make_tuple(size_t{4}, "menuitem[visible-sounds=withEvents]", visibleSounds == "withEvents"),
 				std::make_tuple(size_t{4}, "menuitem[visible-sounds=inUse]", visibleSounds == "inUse"),
-				std::make_tuple(size_t{6}, "menuitem[gm-names=true]", gmNames),
-				std::make_tuple(size_t{6}, "menuitem[gm-names=false]", !gmNames)})
+				std::make_tuple(size_t{6}, "menuitem[name-list=none]", nameList == "none"),
+				std::make_tuple(size_t{6}, "menuitem[name-list=gm]", nameList == "gm"),
+				std::make_tuple(size_t{6}, "menuitem[name-list=pads]", nameList == "pads")})
 			if (Rml::Element* menu = m_drum && m_menus.size() > index ? m_menus[index].get() : nullptr)
 				if (Rml::Element* item = menu->QuerySelector(selector);
 					item != nullptr && on != item->HasAttribute("checked"))
@@ -960,6 +1149,35 @@ namespace gnubase::ui
 			// width.
 			setClass(root, "named-keys", any);
 		}
+		const std::string colors = m_view.value("eventColors", std::string("velocity"));
+		for (const Rml::ObserverPtr<Rml::Element>& menu : m_menus)
+			if (Rml::Element* element = menu.get())
+			{
+				// Part and Sound Slot have no setup (p. 1134).
+				if (Rml::Element* setup = element->QuerySelector("menuitem[event-colors-setup]");
+					setup != nullptr && (colors == "part" || colors == "soundSlot") != setup->HasAttribute("disabled"))
+				{
+					if (setup->HasAttribute("disabled"))
+						setup->RemoveAttribute("disabled");
+					else
+						setup->SetAttribute("disabled", "");
+				}
+				Rml::ElementList items;
+				element->QuerySelectorAll(items, "menuitem[event-colors]");
+				for (Rml::Element* item : items)
+				{
+					const bool chosen = attribute(*item, "event-colors") == colors;
+					if (chosen)
+						setInner(root->QuerySelector("#key-event-colors"), item->GetInnerRML());
+					if (chosen != item->HasAttribute("checked"))
+					{
+						if (chosen)
+							item->SetAttribute("checked", "");
+						else
+							item->RemoveAttribute("checked");
+					}
+				}
+			}
 		// The drum editor's grid type (p. 1227).
 		const std::string gridType = m_view.value("gridType", std::string("quantize"));
 		const char* gridLabel = "Use Quantize";
@@ -1005,7 +1223,7 @@ namespace gnubase::ui
 		int low = g_pitches;
 		int high = -1;
 		for (const Note& note : m_notes)
-			if (const int row = m_rowOf.at(static_cast<size_t>(note.pitch)); row >= 0)
+			if (const int row = m_rowOf.at(static_cast<size_t>(shownPitch(note))); row >= 0)
 			{
 				low = std::min(low, row);
 				high = std::max(high, row);
@@ -1044,7 +1262,7 @@ namespace gnubase::ui
 						++next; // without an element (render)
 					if (next < m_notes.size())
 					{
-						place(child, m_notes[next].start, m_notes[next].length, m_notes[next].pitch);
+						place(child, m_notes[next].start, m_notes[next].length, shownPitch(m_notes[next]));
 						++next;
 					}
 				}
@@ -1140,7 +1358,7 @@ namespace gnubase::ui
 		for (const Note* each : selection)
 			if (std::make_pair(each->part, each->id) == m_expressionNote)
 				centered = each;
-		const double row = m_rowOf.at(static_cast<size_t>(centered->pitch));
+		const double row = m_rowOf.at(static_cast<size_t>(shownPitch(*centered)));
 		double height = grid != nullptr ? grid->GetBox().GetSize(Rml::BoxArea::Border).y : 0.0;
 		// The rows' height as the pitch zoom sets it, which the layout has not caught up with yet (setPitchZoom).
 		if (Rml::Element* first = grid != nullptr ? grid->QuerySelector(".key-editor-row") : nullptr)
@@ -1168,8 +1386,8 @@ namespace gnubase::ui
 		return width > 0.0F ? static_cast<int64_t>(static_cast<double>(m_to - m_from) / width) : 0;
 	}
 
-	std::string KeyEditor::stepsRml(
-		const Json& points, const std::string& type, int64_t offset, int64_t span, int64_t length, int64_t minimum)
+	std::string KeyEditor::stepsRml(const Json& points, const std::string& type, int64_t offset, int64_t span,
+		int64_t length, int64_t minimum, const std::string& color)
 	{
 		const auto [low, high] = expressionRange(type);
 		const auto percentOf = [span](int64_t ticks)
@@ -1196,7 +1414,9 @@ namespace gnubase::ui
 			if (start >= end)
 				continue;
 			rml += R"(<div class="key-expression-step" style="left: )" + percentOf(offset + start) +
-				"%; width: " + percentOf(end - start) + "%; top: " + std::to_string((1.0 - value) * 100.0) + R"(%;"/>)";
+				"%; width: " + percentOf(end - start) + "%; top: " + std::to_string((1.0 - value) * 100.0) + "%;" +
+				// The expression's Parameter Color (#2120), user data; without one the theme's.
+				(color.empty() ? "" : " background-color: " + color + ";") + R"("/>)";
 		}
 		return rml;
 	}
@@ -1216,6 +1436,17 @@ namespace gnubase::ui
 		return {from, to};
 	}
 
+	bool KeyEditor::expressionHidden(uint64_t part, const std::string& type) const
+	{
+		return m_hiddenExpressions.count({part, type}) != 0;
+	}
+
+	std::string KeyEditor::expressionColor(uint64_t part, const std::string& type) const
+	{
+		const auto found = m_expressionColors.find({part, type});
+		return found != m_expressionColors.end() ? found->second : std::string();
+	}
+
 	void KeyEditor::renderExpression()
 	{
 		Rml::Element* root = m_root.get();
@@ -1226,12 +1457,35 @@ namespace gnubase::ui
 		m_expressionOpen = m_expressionOpen && !notes.empty(); // it edits the selected notes
 		setClass(editor, "off", !m_expressionOpen);
 		const std::string type = m_view.value("expressionType", std::string("tuning"));
+		// Parameter Selection lists the expressions the selected notes have points of, those their tracks' setups
+		// don't hide (p. 1309, #2120) and the one the editor edits.
+		std::string items;
 		for (size_t i = 0; i < engine::g_expressionNames.size(); ++i)
-			if (type == engine::g_expressionNames[i])
+		{
+			const std::string name = engine::g_expressionNames[i];
+			if (type == name)
 				setInner(editor->QuerySelector(".key-expression-type"), g_expressionLabels[i]);
+			const bool listed = name == type ||
+				std::any_of(notes.begin(), notes.end(),
+					[&](const Note* note)
+					{
+						return !expressionHidden(note->part, name) ||
+							std::any_of(note->expressions.begin(), note->expressions.end(),
+								[&](const Json& point) { return point.at("type") == name; });
+					});
+			if (listed)
+				items += R"(<menuitem type="toggle" expression-type=")" + name + R"(">)" + g_expressionLabels[i] +
+					"</menuitem>";
+		}
 		for (const Rml::ObserverPtr<Rml::Element>& menu : m_menus)
-			if (const Rml::Element* element = menu.get();
+			if (Rml::Element* element = menu.get();
 				element != nullptr && element->GetId().rfind("key-expression", 0) == 0)
+			{
+				if (items != m_expressionItems)
+				{
+					element->SetInnerRML(items);
+					m_expressionItems = items;
+				}
 				for (int i = 0; i < element->GetNumChildren(); ++i)
 					if (Rml::Element* item = element->GetChild(i);
 						(attribute(*item, "expression-type") == type) != item->HasAttribute("checked"))
@@ -1241,6 +1495,7 @@ namespace gnubase::ui
 						else
 							item->SetAttribute("checked", "");
 					}
+			}
 		if (!m_expressionOpen)
 			return;
 		// Each selected note's points, as the gesture going on changes them, on the editor's span.
@@ -1250,7 +1505,7 @@ namespace gnubase::ui
 		const int64_t pixel = ticksPerPixel();
 		for (const Note* note : notes)
 			rml += stepsRml(m_gesture == Gesture::Expression ? edited(*note) : note->expressions, type,
-				note->start - from, to - from, note->length, pixel);
+				note->start - from, to - from, note->length, pixel, expressionColor(note->part, type));
 		// Compared with what was set last, as the notes are: the element's own RML never equals it, and rebuilding the
 		// lines would free one that a mouse event still goes through.
 		if (Rml::Element* area = editor->QuerySelector(".key-expression-area");
@@ -1538,14 +1793,48 @@ namespace gnubase::ui
 		Json notes = Json::array();
 		for (const int64_t start : starts)
 			notes.push_back({{"position", start - part.start}, {"length", std::max<int64_t>(length, 1)},
-				{"pitch", pitch}, {"velocity", inserted}});
+				// Shown at the pitch it plays with Indicate Transpositions, under the mouse.
+				{"pitch", std::clamp(pitch - transposition(part.id, start), 0, g_pitches - 1)},
+				{"velocity", inserted}});
 		m_binding.send("note.add", {{"part", part.id}, {"notes", notes}});
+	}
+
+	int KeyEditor::transposition(uint64_t part, int64_t ticks) const
+	{
+		const auto found = m_view.find("transpositions");
+		if (m_drum || found == m_view.end())
+			return 0;
+		for (const Json& each : *found)
+		{
+			if (each.at("part") != part)
+				continue;
+			const Json& steps = each.at("steps");
+			int semitones = steps.empty() ? 0 : steps.front().at("semitones").get<int>();
+			for (const Json& step : steps)
+				if (step.at("position").get<int64_t>() <= ticks)
+					semitones = step.at("semitones").get<int>();
+			return semitones;
+		}
+		return 0;
+	}
+
+	int KeyEditor::shownPitch(const Note& note) const
+	{
+		return std::clamp(note.pitch + transposition(note.part, note.start), 0, g_pitches - 1);
 	}
 
 	int KeyEditor::shifted(int pitch, int rows) const
 	{
 		const int row = m_rowOf.at(static_cast<size_t>(pitch)) + rows;
 		return row >= 0 && row < static_cast<int>(m_order.size()) ? m_order.at(static_cast<size_t>(row)) : -1;
+	}
+
+	bool KeyEditor::step(int steps)
+	{
+		if (!m_view.value("stepInput", false))
+			return false;
+		m_binding.send("editor.step", {{"editor", m_name}, {"steps", steps}});
+		return true;
 	}
 
 	void KeyEditor::removeSelected()
@@ -1559,22 +1848,27 @@ namespace gnubase::ui
 		edit("Remove notes", std::move(commands));
 	}
 
+	// Relative to the pitches the engine has (note.move within each part), not to those shown: the OS's key repeats of
+	// Up and Down come faster than the project read that shows the last step, and each must transpose once more
+	// (#2109). The engine refuses a move past the pitches 0 to 127 for all of them, too.
 	void KeyEditor::transpose(int semitones)
 	{
-		std::map<uint64_t, Json> changes;
+		std::map<uint64_t, Json> notes;
 		for (const Note* note : selectedNotes())
 		{
 			const int pitch = note->pitch + semitones;
 			if (pitch < 0 || pitch >= g_pitches)
 				return; // the palette moves all or none
-			Json change = noteChange(note->id);
-			change["pitch"] = pitch;
-			changes[note->part].push_back(change);
+			notes[note->part].push_back(note->id);
 		}
+		if (notes.empty())
+			return;
 		Json commands = Json::array();
-		for (auto& [part, notes] : changes)
-			commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", notes}}}});
-		edit("Change notes", std::move(commands));
+		for (auto& [part, ids] : notes)
+			commands.push_back({{"command", "note.move"},
+				{"parameters", {{"part", part}, {"notes", ids}, {"target", part}, {"semitones", semitones}}}});
+		// A transaction also for one part, so that the undo step is "Change notes", as for the other note edits.
+		m_binding.send("history.transaction", {{"description", "Change notes"}, {"commands", std::move(commands)}});
 	}
 
 	// Edits on the info line go to every selected note, relative to the first one's value; the channel is the same
@@ -1724,6 +2018,14 @@ namespace gnubase::ui
 		{
 			setView({{"expressionType", attribute(target, "expression-type")}});
 		}
+		else if (target.HasAttribute("event-colors"))
+		{
+			setView({{"eventColors", attribute(target, "event-colors")}});
+		}
+		else if (target.HasAttribute("event-colors-setup") && !target.HasAttribute("disabled"))
+		{
+			openColorsSetup();
+		}
 		else if (target.HasAttribute("grid-type"))
 		{
 			setView({{"gridType", attribute(target, "grid-type")}});
@@ -1733,10 +2035,10 @@ namespace gnubase::ui
 			const std::string shown = attribute(target, "visible-sounds");
 			setView({{"visibleSounds", m_view.value("visibleSounds", std::string("all")) == shown ? "all" : shown}});
 		}
-		else if (target.HasAttribute("gm-names"))
+		else if (target.HasAttribute("name-list"))
 		{
 			if (const Json track = m_view.value("activeTrack", Json(0)); track != 0)
-				m_binding.send("track.set", {{"track", track}, {"gmNames", attribute(target, "gm-names") == "true"}});
+				m_binding.send("track.set", {{"track", track}, {"nameList", attribute(target, "name-list")}});
 		}
 		else if (target.HasAttribute("line-mode"))
 		{
@@ -1788,8 +2090,16 @@ namespace gnubase::ui
 			dragDuringGesture();
 			break;
 		case Rml::EventId::Mousemove:
-			showPointer(event);
+			m_mouseX = event.GetParameter("mouse_x", 0.0F);
+			showPointer(*target, m_mouseX, heldModifiers(event));
 			drag(event);
+			break;
+		case Rml::EventId::Keydown:
+		case Rml::EventId::Keyup:
+			// The key's target is the focus; the pointer is for the element under the mouse.
+			if (Rml::Context* context = m_root.get()->GetContext())
+				if (Rml::Element* hovered = context->GetHoverElement())
+					showPointer(*hovered, m_mouseX, heldModifiers(event));
 			break;
 		case Rml::EventId::Drag:
 			m_dragged = true;
@@ -1969,9 +2279,9 @@ namespace gnubase::ui
 				return;
 			}
 			// Near an end the press resizes, elsewhere it moves (pp. 1213-1214); Acoustic Feedback plays the note.
-			m_gesture = edgeGesture(target, event);
+			m_gesture = edgeGesture(target, event.GetParameter("mouse_x", 0.0F));
 			if (m_view.value("acousticFeedback", false))
-				sound(pressed->pitch);
+				sound(shownPitch(*pressed)); // as it plays, also with Indicate Transpositions
 			if (!selected(*pressed))
 				select({{pressed->part, pressed->id}});
 			return;
@@ -1981,7 +2291,8 @@ namespace gnubase::ui
 			// deletes the note clicked, and with Show Note Length resizes it at its ends instead (p. 1242).
 			if (pressed != nullptr && m_drum)
 			{
-				const Gesture edge = diamonds() ? Gesture::Move : edgeGesture(target, event);
+				const Gesture edge =
+					diamonds() ? Gesture::Move : edgeGesture(target, event.GetParameter("mouse_x", 0.0F));
 				m_gesture = edge == Gesture::Move ? Gesture::Erase : edge;
 				if (m_gesture != Gesture::Erase && !selected(*pressed))
 					select({{pressed->part, pressed->id}});
@@ -2073,7 +2384,7 @@ namespace gnubase::ui
 		}
 	}
 
-	KeyEditor::Gesture KeyEditor::edgeGesture(Rml::Element* target, const Rml::Event& event) const
+	KeyEditor::Gesture KeyEditor::edgeGesture(Rml::Element* target, float mouseX) const
 	{
 		const Rml::Element* root = m_root.get();
 		Rml::Element* box = withAttribute(target, "note", root);
@@ -2083,7 +2394,7 @@ namespace gnubase::ui
 			root->GetContext() != nullptr ? root->GetContext()->GetDensityIndependentPixelRatio() : 1.0F;
 		const Rml::Vector2f origin = box->GetAbsoluteOffset(Rml::BoxArea::Border);
 		const float width = box->GetBox().GetSize(Rml::BoxArea::Border).x;
-		const float x = event.GetParameter("mouse_x", 0.0F) - origin.x;
+		const float x = mouseX - origin.x;
 		const float edge = g_edge * ratio;
 		if (width > 3 * edge && x >= width - edge)
 			return Gesture::ResizeEnd;
@@ -2092,7 +2403,7 @@ namespace gnubase::ui
 		return Gesture::Move;
 	}
 
-	void KeyEditor::showPointer(Rml::Event& event)
+	void KeyEditor::showPointer(Rml::Element& target, float mouseX, HeldModifiers keys)
 	{
 		Rml::Element* root = m_root.get();
 		Rml::Element* grid = root != nullptr ? root->QuerySelector(".key-editor-grid") : nullptr;
@@ -2100,13 +2411,11 @@ namespace gnubase::ui
 			return;
 		// As press decides: the object selection tool resizes unless Shift or Ctrl (Cmd) adds the note to the
 		// selection, the drumstick resizes with Show Note Length.
-		Rml::Element* target = event.GetTargetElement();
-		const Note* note = grid->Contains(target) ? noteOf(target) : nullptr;
-		const bool adds = event.GetParameter("shift_key", 0) != 0 || event.GetParameter("ctrl_key", 0) != 0 ||
-			event.GetParameter("meta_key", 0) != 0;
+		const Note* note = grid->Contains(&target) ? noteOf(&target) : nullptr;
+		const bool adds = keys.shift || keys.ctrl;
 		const bool resizes = note != nullptr && note->editable && !m_expressionOpen &&
 			((m_tool == KeyTool::ObjectSelection && !adds) || (m_tool == KeyTool::Draw && m_drum && !diamonds())) &&
-			edgeGesture(target, event) != Gesture::Move;
+			edgeGesture(&target, mouseX) != Gesture::Move;
 		setPointer(*grid, resizes ? "resize" : "");
 	}
 
@@ -2249,10 +2558,15 @@ namespace gnubase::ui
 			? m_rowOf.at(static_cast<size_t>(pitch)) - m_rowOf.at(static_cast<size_t>(m_pressedAt.second))
 			: 0;
 		const int64_t dt = delta(m_gesture, ticks, rows);
+		// With Indicate Transpositions a note dragged to another time plays with the transposition there, as after the
+		// release: the preview and the feedback show the pitch it lands on.
+		const auto landed = [this](const Note& note, int64_t start, int pitch)
+		{ return std::clamp(pitch + transposition(note.part, start), 0, g_pitches - 1); };
 		// Acoustic Feedback: the pressed note at the pitch it is dragged to.
-		if (const int now = shifted(m_pressed->pitch, rows); m_view.value("acousticFeedback", false) &&
-			m_gesture == Gesture::Move && now >= 0 && m_sounding && m_sounding->second != now)
-			sound(now);
+		if (const int to = shifted(m_pressed->pitch, rows);
+			m_view.value("acousticFeedback", false) && m_gesture == Gesture::Move && to >= 0 && m_sounding)
+			if (const int now = landed(*m_pressed, m_pressed->start + dt, to); m_sounding->second != now)
+				sound(now);
 		for (int i = 0; i < notes->GetNumChildren(); ++i)
 		{
 			Rml::Element* element = notes->GetChild(i);
@@ -2260,13 +2574,21 @@ namespace gnubase::ui
 			if (shown == nullptr || !selected(*shown))
 				continue;
 			if (m_gesture == Gesture::Move)
+			{
+				const int to = shifted(shown->pitch, rows);
 				place(*element, shown->start + dt, shown->length,
-					shifted(shown->pitch, rows) >= 0 ? shifted(shown->pitch, rows) : shown->pitch);
+					landed(*shown, shown->start + dt, to >= 0 ? to : shown->pitch));
+			}
 			else if (m_gesture == Gesture::ResizeEnd)
-				place(*element, shown->start, std::max<int64_t>(shown->length + dt, 1), shown->pitch);
+			{
+				place(*element, shown->start, std::max<int64_t>(shown->length + dt, 1), shownPitch(*shown));
+			}
 			else
-				place(*element, shown->start + std::min(dt, shown->length - 1),
-					shown->length - std::min(dt, shown->length - 1), shown->pitch);
+			{
+				const int64_t moved = std::min(dt, shown->length - 1);
+				place(*element, shown->start + moved, shown->length - moved,
+					landed(*shown, shown->start + moved, shown->pitch));
+			}
 		}
 	}
 

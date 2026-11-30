@@ -813,8 +813,8 @@ namespace gnubase::engine
 		m_audible.set(1.0, 0);
 	}
 
-	void ChannelFader::process(const graph::ProcessContext& context, const Panning& panning, PreFaderTap* muted,
-		PreFaderTap* unpanned) noexcept
+	void ChannelFader::process(const graph::ProcessContext& context, const Panning& panning, const MutedTap& muted,
+		PreFaderTap* unpanned, PreFaderTap* panned) noexcept
 	{
 		uint32_t position = 0;
 		for (const graph::ProcessEvent& event : context.eventsIn)
@@ -822,7 +822,7 @@ namespace gnubase::engine
 			const uint32_t offset = std::min(event.offset, context.frames);
 			if (offset > position)
 			{
-				render(context, panning, muted, unpanned, position, offset);
+				render(context, panning, muted, unpanned, panned, position, offset);
 				position = offset;
 			}
 			if (event.type != graph::ProcessEvent::Type::Parameter)
@@ -839,12 +839,17 @@ namespace gnubase::engine
 					event.ramp);
 		}
 		if (position < context.frames)
-			render(context, panning, muted, unpanned, position, context.frames);
+			render(context, panning, muted, unpanned, panned, position, context.frames);
 	}
 
-	void ChannelFader::render(const graph::ProcessContext& context, const Panning& panning, PreFaderTap* muted,
-		PreFaderTap* unpanned, uint32_t begin, uint32_t end) noexcept
+	void ChannelFader::render(const graph::ProcessContext& context, const Panning& panning, const MutedTap& muted,
+		PreFaderTap* unpanned, PreFaderTap* panned, uint32_t begin, uint32_t end) noexcept
 	{
+		const float step = context.frames == 0 ? 0.0f : (muted.to - muted.from) / static_cast<float>(context.frames);
+		std::array<float*, g_maxMeterChannels> pannedAudio{};
+		const int pannedChannels = panned != nullptr ? std::min(panned->channels(), g_maxMeterChannels) : 0;
+		for (int c = 0; c < pannedChannels; ++c)
+			pannedAudio[static_cast<size_t>(c)] = panned->channel(c);
 		// While nothing glides, one set of gains serves every frame; otherwise each frame gets its own.
 		const bool gliding = m_volume.length != 0 || m_pan.length != 0 || m_panLeft.length != 0 ||
 			m_panRight.length != 0 || m_audible.length != 0;
@@ -856,11 +861,25 @@ namespace gnubase::engine
 			const double pan = gliding ? m_pan.next() : m_pan.value;
 			const double panLeft = gliding ? m_panLeft.next() : m_panLeft.value;
 			const double panRight = gliding ? m_panRight.next() : m_panRight.value;
+			if (pannedChannels > 0)
+			{
+				for (int c = 0; c < std::min(context.channels, pannedChannels); ++c)
+					std::memcpy(
+						pannedAudio[static_cast<size_t>(c)] + i, context.audio[c] + i, (until - i) * sizeof(float));
+				applyGains({pannedAudio.data(), std::min(context.channels, pannedChannels), context.frames,
+							   context.eventsIn, context.eventsOut, context.transport},
+					panning, i, until, 1.0, pan, panLeft, panRight);
+			}
 			applyGains(context, panning, i, until, volume * audible, pan, panLeft, panRight);
-			if (muted != nullptr && audible != 1.0)
-				for (int c = 0; c < std::min(context.channels, muted->channels()); ++c)
-					for (uint32_t frame = i; frame < until; ++frame)
-						muted->channel(c)[frame] *= static_cast<float>(audible);
+			if (muted.tap != nullptr && audible != 1.0)
+				for (uint32_t frame = i; frame < until; ++frame)
+				{
+					const float follows = muted.from + (step * static_cast<float>(frame + 1));
+					const float gain = follows == 1.0f ? static_cast<float>(audible)
+													   : 1.0f - (follows * static_cast<float>(1.0 - audible));
+					for (int c = 0; c < std::min(context.channels, muted.tap->channels()); ++c)
+						muted.tap->channel(c)[frame] *= gain;
+				}
 			if (unpanned != nullptr && volume * audible != 1.0)
 				for (int c = 0; c < std::min(context.channels, unpanned->channels()); ++c)
 					for (uint32_t frame = i; frame < until; ++frame)
@@ -1005,6 +1024,20 @@ namespace gnubase::engine
 		{
 			muteMidi(context.eventsOut, context.transport);
 			meterMidi(context);
+			if (m_soundPorts)
+			{
+				SoundPortEvents& sounds = *m_soundPorts;
+				const auto toPort = [&sounds](const graph::ProcessEvent& event) noexcept
+				{
+					const int key = graph::noteKey(event);
+					return key >= 0 && sounds.keys.test(static_cast<size_t>(key));
+				};
+				sounds.events.clear();
+				for (const graph::ProcessEvent& event : context.eventsOut)
+					if (toPort(event))
+						sounds.events.add(event); // as large as eventsOut
+				context.eventsOut.removeIf(toPort);
+			}
 		}
 		render(RenderPoint::Source, context);
 		m_state->sections.processPre(m_faderEvents, context.audio, context.channels, context.frames);
@@ -1509,9 +1542,16 @@ namespace gnubase::engine
 			std::memcpy(unpanned[static_cast<size_t>(c)], context.audio[c], context.frames * sizeof(float));
 		}
 		m_faderOut.clear();
+		// Mute Pre-Send when Mute switched since the last graph glides over this graph's first block. A channel
+		// without pre-fader sends has no tap to glide from: its first tap starts at the setting.
+		const float follows = m_tapFollowsMute ? 1.0f : 0.0f;
+		const float from = m_state->preSendsMuted < 0.0f ? follows : m_state->preSendsMuted;
+		const MutedTap muted{from == 0.0f && follows == 0.0f ? nullptr : m_tap.get(), from, follows};
+		if (context.frames > 0)
+			m_state->preSendsMuted = m_tap ? follows : -1.0f;
 		m_state->fader->process(
-			{context.audio, context.channels, context.frames, events, m_faderOut, context.transport}, m_panning,
-			m_tapFollowsMute ? m_tap.get() : nullptr, m_unpanned.get());
+			{context.audio, context.channels, context.frames, events, m_faderOut, context.transport}, m_panning, muted,
+			m_unpanned.get(), m_renderPoint == RenderPoint::Panner ? m_render.get() : nullptr);
 		// A mono channel's panner makes its output stereo, as graph::describe gives its node.
 		const ChannelFormat wider = pannerOutput(m_panning.panner);
 		const int outputs = wider == ChannelFormat::None ? context.channels : channelCount(wider);

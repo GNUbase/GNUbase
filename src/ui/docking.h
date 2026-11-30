@@ -30,6 +30,12 @@ namespace gnubase::ui
 {
 	class KeyCommands;
 
+	// Asks the docking system to arrange element's sections (Docking::arrangeSections) through the event
+	// g_sectionsAddedEvent, which bubbles to the document: for code that builds containers of sections or setup panes
+	// without a Docking at hand, such as the key editor's toolbar. Nothing happens outside a docking window.
+	inline constexpr const char* g_sectionsAddedEvent = "sectionsadded";
+	void sectionsAdded(Rml::Element& element);
+
 	// What a docking window can show in a zone's tab group or in a window of its own, e.g. the mixer.
 	struct Panel
 	{
@@ -136,6 +142,8 @@ namespace gnubase::ui
 		void moveSection(
 			const std::string& window, const std::string& set, const std::string& id, const std::string& before);
 		void setSectionHidden(const std::string& window, const std::string& set, const std::string& id, bool hidden);
+		// Show All: every section of the set, saving the layout once.
+		void showAllSections(const std::string& window, const std::string& set);
 		std::vector<std::string> sections(const std::string& window, const std::string& set) const; // in order
 		// Reset All: the set's default order and hidden sections. reset hears of every Reset All, also of a set that
 		// had them already, e.g. to fit the window to its sections again (#1612).
@@ -166,9 +174,10 @@ namespace gnubase::ui
 		// it is closed; setOpen opens or closes it, and is empty for the main window, which is always open and takes
 		// its bounds from ui.layout at once. ui.layout gets a window's bounds once it opens, moves or resizes, and
 		// whether it is open when that changes. Another client's ui.layout, such as a workspace's
-		// (workspace.activate), opens, closes and places the windows as it says.
-		void addWindow(
-			const std::string& name, std::function<WindowId()> current, std::function<void(bool open)> setOpen = {});
+		// (workspace.activate), opens, closes and places the windows as it says; placed then runs for an open window
+		// it gave the bounds of that ui.layout, e.g. to scale them to the UI scale now (#2143).
+		void addWindow(const std::string& name, std::function<WindowId()> current,
+			std::function<void(bool open)> setOpen = {}, std::function<void()> placed = {});
 		// Where the window should open: its bounds in ui.layout, on a connected monitor (restore in ui/displays.h);
 		// none if ui.layout has none.
 		std::optional<Rect> bounds(const std::string& name) const;
@@ -181,6 +190,11 @@ namespace gnubase::ui
 		// which saves it also when no window moved.
 		std::optional<int> fittedWidth(const std::string& name) const;
 		void setFittedWidth(const std::string& name, int width);
+		// The UI scale the window's bounds in ui.layout were saved at, kept in its entry as uiScale, for a window whose
+		// size follows the UI scale, such as the time display window (#2143). None if ui.layout has none. Like a
+		// fitted width, a scale set goes to the engine with the next save.
+		std::optional<float> boundsScale(const std::string& name) const;
+		void setBoundsScale(const std::string& name, float scale);
 
 		// Whether a panel shows: in a window of its own, or as its zone's active tab while the zone shows. What create
 		// returned stays while the panel's tab is hidden behind another one or its zone is, e.g. to refresh it only
@@ -267,6 +281,9 @@ namespace gnubase::ui
 		// window it was.
 		void reload(Rml::ElementDocument& old, Rml::ElementDocument& loaded);
 		void save();
+		// Hides or shows a section in the layout, without saving or applying it; false if the window has no such
+		// section.
+		bool changeSection(const std::string& window, const std::string& set, const std::string& id, bool hidden);
 		// Opens, closes and places the app's windows as ui.layout says.
 		void applyWindows();
 		// Save Preset's dialog for the set, in the context of the setup pane's document; its close event saves it.
@@ -280,6 +297,7 @@ namespace gnubase::ui
 		Rml::String
 			m_reloadEvent; // g_documentReloadEvent, made once: the destructor removes listeners without allocating
 		Rml::String m_closeEvent;            // g_dialogCloseEvent, made once, as m_reloadEvent
+		Rml::String m_sectionsEvent;         // g_sectionsAddedEvent, made once, as m_reloadEvent
 		std::set<engine::RequestId> m_saves; // layouts sent to the engine that it hasn't answered yet
 		bool m_unsaved = false;              // a fitted width that no save has sent yet
 		std::function<void(const std::string& window, const std::string& set)> m_reset;
@@ -297,6 +315,7 @@ namespace gnubase::ui
 			std::string name;
 			std::function<WindowId()> current;
 			std::function<void(bool open)> setOpen;
+			std::function<void()> placed;
 			bool open = false;
 			Rect bounds; // its normal bounds, also while it is maximized
 			bool maximized = false;

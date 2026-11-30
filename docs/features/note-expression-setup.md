@@ -1,15 +1,16 @@
 # Note expression setup of a track
 
 A MIDI or instrument track's settings for its notes' per-note expression ([note-expression.md](note-expression.md)),
-which the inspector's Note Expression section edits (#1513, reference manual pp. 1300-1302): its bypass and the input
-assignments of the expressions, each with its value range. They belong to the track and are saved with the project.
+which the inspector's Note Expression section edits (#1513, reference manual pp. 1300-1302): its bypass, the input
+assignments of the expressions, each with its value range, which expressions the editors show and in which colors.
+They belong to the track and are saved with the project.
 
 ## In the engine
 
 `noteExpression.set` changes them (MCP `noteExpression_set`, Lua `gnubase.noteExpression.set`), one undo step, "Change
 note expression setup"; what a call leaves out stays as it was. `project.get` lists them as the channel's
-`noteExpression`, `{bypass, inputs}`, and the project keeps them in its GNUbase entry (`NoteExpressionSetup`, the
-channel's `noteExpression` in `src/engine/document/document.h`).
+`noteExpression`, `{bypass, inputs, hidden, colors}`, and the project keeps them in its GNUbase entry
+(`NoteExpressionSetup`, the channel's `noteExpression` in `src/engine/document/document.h`).
 
 - **Bypass** (p. 1300) plays the track's notes without their expression points: the render snapshot leaves them out
   (`compilePart` in `src/engine/document/rendersnapshot.cpp`), so neither the instrument nor MIDI sends before the
@@ -33,6 +34,33 @@ channel's `noteExpression` in `src/engine/document/document.h`).
   expression's input: from the inputs among all MIDI inputs (`midi.ports` `inAllInputs`) while the track's MIDI input
   is All MIDI Inputs, else none. It ends when another expression is selected or the inspector shows another track.
   Every change is a `noteExpression.set`.
+- **Visibility** (p. 1301, #2120): `hidden` lists the expressions that the key editor doesn't show, in the
+  expressions' order, none by default; a call with `hidden` replaces the list. Over a track's notes in the key editor
+  and the in-place editors, a hidden expression draws no lines, and the expression editor's Parameter Selection lists
+  only the expressions that the selected notes have points of or their tracks show (p. 1309). A change of the list
+  emits `noteExpression.changed` besides `channel.changed`, so that the editors read the notes again, which they don't
+  after a step of channels only. In the inspector each expression's row has its visibility button. The Global
+  section's Show Additional Functions (p. 1302) opens a menu: Show only used Expressions shows only the rows of the
+  expressions that the track's notes have points of, which are marked with an asterisk (\*) whether it is on or not;
+  Make all Expressions visible empties `hidden`, and Make only edited Expression visible hides all but the selected
+  expression.
+- **Parameter Color** (p. 1301, #2120): `colors` lists the expressions that have a color of their own, `{type, color}`
+  with the color as `#rrggbb`, in the expressions' order; a call's empty color gives the expression the theme's again.
+  The key editor and the in-place editors draw the expression's lines over the notes and in the expression editor in
+  it: the themes draw a line as the step's background, which the color replaces (`KeyEditor::stepsRml`). A change
+  emits `noteExpression.changed` too, as one of `hidden` does. In the inspector's Parameter Details, the selected
+  expression's Color offers Default and the colors of the project's color set ([colors.md](colors.md)), and its swatch
+  shows the color; a color no longer in the set is listed by its value. Being user data, it is the one color the
+  inspector's and the key editor's code set (`tests/stylerules_tests.cpp`).
+- **Load and Save Input Assignment** (pp. 1302, 1304, #2120): `noteExpression.saveInputs` saves a track's input
+  assignments as a file at a path, JSON `{inputs}` as `project.get` lists them, and `noteExpression.loadInputs` gives
+  a track the file's assignments in place of its own, one undo step ("Load input assignment"), read as a project
+  file's are; the bypass, visibility and colors stay. Show Additional Functions' Load Input Assignment... and Save
+  Input Assignment... ask for the file (`.neinput`, GNUbase's own JSON, not the reference's format) and run them.
+- **MIDI Controller Setup** (pp. 1165, 1302, #2120): Show Additional Functions' MIDI Controller Setup opens the dialog
+  of the controller lanes ([controller-lanes.md](controller-lanes.md), `midi.controllerSetup`), and Input lists only
+  the controllers it doesn't hide (the user setting `ui.hiddenControllers`), and the expression's input also when
+  that is hidden.
 - **Live input** (p. 1303): the track's MIDI input plays each assigned message as the expression of the notes the
   input holds on the message's channel, every one of them getting the same value, over the expression's range: the
   message's lowest value plays `min`, its highest `max`. The sequencer turns them into note expression events before
@@ -48,7 +76,10 @@ channel's `noteExpression` in `src/engine/document/document.h`).
 - **Convert to Note Expression** (p. 1316, #1515): `noteExpression.convert` turns a part's controller events whose
   message the setup assigns into points of the notes that sound at them on their channel, over the expression's range,
   and removes them from the part, one undo step ("Convert to note expression"). An event that no note sounds at stays,
-  so that nothing is lost, as the reference's release phases keep it.
+  so that nothing is lost, as the reference's release phases keep it. MIDI > Note Expression > Convert to Note
+  Expression (`midi.convertToNoteExpression`, `src/app/appmidifunctions.cpp`) runs it on the parts the MIDI menu's
+  functions take: an editor's (those with selected notes, else all it edits) or the project window's selected ones,
+  several in one undo step.
 
 `tests/noteexpression_tests.cpp` checks `noteExpression.set` with `project.get`, what a call leaves out, an expression
 back at its default leaving the list, saving and loading, undo, the refusals and a file's values loaded clamped, and
@@ -56,12 +87,19 @@ that a bypassed track's note plays without its expression and plays it again wit
 plays a controller assigned to two expressions as the expression of the notes it holds, with and without the bypass,
 records an assigned controller into the notes that sound, and that `noteExpression.convert` turns a part's assigned
 controllers into its notes' points, leaves the others and those no note sounds at, and undoes in one step.
+`tests/noteexpression_ui_tests.cpp` checks Convert to Note Expression in the MIDI menu on an editor's two parts;
+Parameter Selection and the lines over the notes without the hidden expressions but those a note uses; and the
+inspector's visibility buttons, the used expression's asterisk, Show Additional Functions' items with Load and Save
+Input Assignment through the file dialog, MIDI Controller Setup and Input without the controllers it hides, and
+Parameter Color with its swatch; and the key editor's lines in an expression's color. The engine tests check `hidden`
+and `colors` with their order, what a call leaves out, `noteExpression.changed`, saving, loading and undo, and an input
+assignment saved as a file and loaded into another track, and the files that `noteExpression.loadInputs` refuses.
 
 ## Not yet
 
-- In the inspector's Note Expression section, the Global section's Show Additional Functions; the expressions'
-  visibility, which Parameter Selection in the key editor's expression editor follows (p. 1309); the parameter colors
-  (#2120).
-- Loading and saving input assignments as presets (p. 1304, #2120); Record MIDI as Note Expression, Overdub Note Exp. and
-  its Latch Buffer (p. 1302): recording into the notes of the parts that play, which the input doesn't hold (#1515);
-  Convert to Note Expression in the MIDI menu, and its release phases (p. 1316, #1515).
+- MIDI controllers, pitchbend, aftertouch and poly pressure as expressions of their own in the Note Expression section,
+  where the MIDI Controller Setup decides which controllers it lists (pp. 1293-1294, 1300, 1302, #2207): the notes have
+  the seven common expressions only, so the setting filters Input instead.
+- Record MIDI as Note Expression, Overdub Note Exp. and its Latch Buffer (p. 1302): recording into the notes of the
+  parts that play, which the input doesn't hold (#1515); the release phases of Convert to Note Expression (p. 1316,
+  #1515).

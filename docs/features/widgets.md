@@ -22,13 +22,13 @@ so every document in the app and in UI tests has them.
   gets `:disabled`, takes no focus, and clicks pass through it. `button.primary`, `button.icon-only` and the small track
   buttons `button.toggle` (`.mute`, `.solo`, `.record`, `.monitor`) are looks from the theme. Buttons outside dialogs
   are for the mouse, as in the reference (reference manual pp. 295-311): those in a `.toolbar` (the project window's,
-  the mixer's, the pool's, the markers window's and the panel windows'), in the transport controls (`.transport`), in
-  the track list, the inspector's track buttons, the mixer's channels, a zone's Close button, the ruler's format button,
-  the info line's buttons (Mute, Lock), the chord pads' toolbars and panes (Mute Section, Latch Pads), the drum sound
-  list's Mute and the pattern lanes' Mute and Solo. A click focuses them, but Tab skips them and Space, Enter and
-  NumEnter go on to the key commands, so Space still starts and stops playback after a click on Cycle, Snap or a track's
-  Mute or Solo (#456, #653, #2016). Setup panes (`.setup-pane`), also those of a toolbar or the transport controls, keep
-  Tab, Space and Enter for their buttons.
+  the mixer's, the pool's, the markers window's, the on-screen keyboard's and the panel windows'), in the transport
+  controls (`.transport`), in the track list, the inspector's track buttons, the mixer's channels, a zone's Close
+  button, the ruler's format button, the info line's buttons (Mute, Lock), the chord pads' toolbars and panes (Mute
+  Section, Latch Pads), the drum sound list's Mute and the pattern lanes' Mute and Solo. A click focuses them, but Tab
+  skips them and Space, Enter and NumEnter go on to the key commands, so Space still starts and stops playback after a
+  click on Cycle, Snap or a track's Mute or Solo (#456, #653, #2016). Setup panes (`.setup-pane`), also those of a
+  toolbar or the transport controls, keep Tab, Space and Enter for their buttons.
 - `<button type="toggle">` is a toggle button: a click turns it on or off. Its state is the `checked` attribute, as
   for check boxes, shown by the state class `.checked`; it sends `change` with the new state as a bool, so
   `data-checked="muted"` binds it.
@@ -45,7 +45,9 @@ Widgets with a number share their behaviour (reference manual p. 1598, "Editing 
 - **Fine adjust.** With Shift held, drags, wheel turns and arrow keys change the value ten times more finely.
 - **Wheel and keys.** One wheel line or arrow key (Up and Right for more) changes it by a step. Over a widget the wheel
   turns it rather than scrolling what's around it. The widgets take the focus when clicked, and with Tab.
-- **Reset.** Ctrl-click (Cmd-click on macOS) sets the default.
+- **Reset.** Ctrl-click (Cmd-click on macOS) sets the default, which may lie outside `min` and `max`, as a send knob's
+  default send level below -60 dB does ([routing.md](routing.md)). A value outside them shows at the nearer end, and a
+  drag, the wheel or a key changes it from there.
 - **Gestures.** `change` also sends `gesture`, an integer: the changes of one drag, of wheel turns until the mouse
   leaves the widget, of an arrow key until it is released, and a typed value each have one, and the next gesture of any
   widget has a higher one. Documents make a gesture one undo step with it (`EngineBinding::sendStep`,
@@ -208,7 +210,8 @@ rows are in the document's order. Each row has a `value` attribute (without comm
 - **Selection.** A click selects a row. With the `multiple` attribute, Ctrl-click (Cmd-click on macOS) adds or removes a
   row and Shift-click selects the rows from the last one clicked; with `shiftdeselects` too, Shift-click on a selected
   row deselects it, as in the track list ([track-list.md](track-list.md)). Up and Down move the selection, Shift extends
-  it, Page Up and Page Down move it by one row less than the view shows, Home and End go to the first and last row.
+  it, Page Up and Page Down move it by one row less than the view shows (a table's header rows don't count), Home
+  and End go to the first and last row.
   Selected rows have the state class `.selected`. The view's `value` attribute is the selected rows' values separated by
   commas, and `change` sends it, so `data-value` binds the selection both ways, also when `data-for` makes the rows.
   Rows that code adds, removes or replaces with new elements, all of them or only some, keep the selection that the

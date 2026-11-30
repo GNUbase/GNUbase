@@ -39,12 +39,13 @@ namespace gnubase::ui
 	};
 
 	// What key does with a key: press and release it, or only press it (down) or release it (up), e.g. to hold
-	// Forward, which winds while its key is down.
+	// Forward, which winds while its key is down; repeat is one of the OS's key repeats of a key held down (#2109).
 	enum class KeyAction : uint8_t
 	{
 		Press,
 		Down,
 		Up,
+		Repeat,
 	};
 
 	// Reads windows, documents and elements as JSON and injects input into a window's RmlUi context, the way the
@@ -129,8 +130,9 @@ namespace gnubase::ui
 		engine::Json close(std::optional<WindowId> window, bool quit);
 
 		// What the Windows dialog does to a window (#163): action "activate" brings it to the front with the focus,
-		// restored (Shell::raise), "minimize" minimizes it, "restore" restores it. Returns an empty object; throws
-		// std::invalid_argument for another action.
+		// restored (Shell::raise), "minimize" minimizes it, "restore" restores it. "deactivate" makes it lose the
+		// keyboard focus as the window system reports it (KeyPress::focusLost), which ends the keys and buttons held
+		// there, e.g. winding (#2143). Returns an empty object; throws std::invalid_argument for another action.
 		engine::Json arrange(std::optional<WindowId> window, const std::string& action);
 
 	private:

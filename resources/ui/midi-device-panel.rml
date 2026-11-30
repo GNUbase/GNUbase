@@ -1,0 +1,148 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- A MIDI device's panels (docs/features/midi-devices.md, reference manual pp. 1115-1117): the MIDI device manager's
+     Open Device opens it with the device's name (gnubase.ui.openDevicePanel). It shows one of the device's panels
+     (midi.devices) at a time, each control as a knob, a fader or a switch at its default value, and every move of a
+     control sends its value to the device's output (midiDevice.sendControl). It follows settings.changed. -->
+<rml>
+<head>
+	<title>Device Panel</title>
+	<style>
+		dialog
+		{
+			min-width: 320dp;
+		}
+
+		.row
+		{
+			display: flex;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		#device-controls
+		{
+			flex-wrap: wrap;
+		}
+
+		.device-control
+		{
+			display: flex;
+			flex-direction: column;
+			align-items: center;
+			margin: 0 6dp 8dp 0;
+			width: 72dp;
+		}
+
+		#device-panel-message
+		{
+			flex: 1;
+		}
+	</style>
+	<script>
+		DevicePanel = {}
+		-- The shown panel's controls, by the index in their control attribute.
+		local controls = {}
+		local shown = nil
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function report(document, message)
+			document:GetElementById("device-panel-message").inner_rml = escape(message or "")
+		end
+
+		local function panels(document)
+			local device = gnubase.settings.get{key = "midi.devices"}.value[document:GetAttribute("device")]
+			return device ~= nil and device.panels or {}
+		end
+
+		-- The panel at index in the device's panels, else the one chosen: its controls at their defaults.
+		function DevicePanel.show(document, index)
+			local list = panels(document)
+			local select = document:GetElementById("device-panels")
+			local panel = list[index or tonumber(select and select:GetAttribute("value") or "1") or 1] or list[1]
+			shown = panel and panel.name
+			controls = panel and panel.controls or {}
+			local items = {}
+			for i, control in ipairs(controls) do
+				local min, max = control.min or 0, control.max or 127
+				local value = control.default or min
+				local widget
+				if control.kind == "switch" then
+					widget = '<input type="checkbox" class="checkbox" control="' .. i .. '"' ..
+						(value == max and " checked" or "") .. ' onchange="DevicePanel.switch(document, event)"/>'
+				else
+					widget = "<" .. (control.kind or "knob") .. ' control="' .. i .. '" min="' .. min .. '" max="' ..
+						max .. '" step="1" value="' .. value .. '" default="' .. value ..
+						'" onchange="DevicePanel.change(document, event)"/>'
+				end
+				items[i] = '<div class="device-control"><span>' .. escape(control.name) .. "</span>" .. widget ..
+					'<span class="device-value" control="' .. i .. '">' .. value .. "</span></div>"
+			end
+			document:GetElementById("device-controls").inner_rml = table.concat(items)
+		end
+
+		function DevicePanel.load(document)
+			document:GetElementById("device-panel-title").inner_rml = escape(document:GetAttribute("device"))
+			local options = {}
+			local index = 1
+			for i, panel in ipairs(panels(document)) do
+				options[i] = '<option value="' .. i .. '"' .. (panel.name == shown and " selected" or "") .. ">" ..
+					escape(panel.name) .. "</option>"
+				index = panel.name == shown and i or index
+			end
+			document:GetElementById("device-panel-choice").inner_rml = #options == 0 and "No panels" or
+				'<select id="device-panels" title="Panel" onchange="DevicePanel.show(document)">' ..
+				table.concat(options) .. "</select>"
+			DevicePanel.show(document, index)
+		end
+
+		local function send(document, index, value)
+			local control = controls[index]
+			document:QuerySelector('.device-value[control="' .. index .. '"]').inner_rml = tostring(value)
+			local ok, result = pcall(gnubase.midiDevice.sendControl, {device = document:GetAttribute("device"),
+				panel = shown, control = control.name, value = value})
+			report(document, not ok and result or (not result.sent and "The device has no output") or "")
+		end
+
+		function DevicePanel.change(document, event)
+			send(document, tonumber(event.current_element:GetAttribute("control")),
+				math.floor(tonumber(event.parameters.value) + 0.5))
+		end
+
+		function DevicePanel.switch(document, event)
+			local index = tonumber(event.current_element:GetAttribute("control"))
+			local control = controls[index]
+			send(document, index, event.current_element:HasAttribute("checked") and (control.max or 127) or
+				(control.min or 0))
+		end
+
+		function DevicePanel.open(document)
+			DevicePanel.document = document
+			gnubase.on("settings.changed", DevicePanel.follow)
+		end
+
+		function DevicePanel.follow(event)
+			if DevicePanel.document ~= nil and event.data.values["midi.devices"] ~= nil then
+				DevicePanel.load(DevicePanel.document)
+			end
+		end
+
+		function DevicePanel.close()
+			DevicePanel.document = nil
+			gnubase.off("settings.changed", DevicePanel.follow)
+		end
+	</script>
+</head>
+<body onload="DevicePanel.open(document)" onshow="DevicePanel.load(document)" onunload="DevicePanel.close()">
+	<dialog id="midi-device-panel">
+		<div class="dialog-titlebar" id="device-panel-title">Device</div>
+		<div class="row" id="device-panel-choice"/>
+		<div class="row" id="device-controls"/>
+		<div class="row buttons">
+			<div id="device-panel-message"/>
+			<button id="device-panel-close" class="primary" result="ok">Close</button>
+		</div>
+	</dialog>
+</body>
+</rml>

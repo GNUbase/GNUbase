@@ -16,6 +16,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -380,12 +381,89 @@ TEST_CASE("a command that runs while its key is held ends when the key goes up",
 	CHECK(pressed == 2);
 	CHECK(released == 2);
 	app.ui().key(std::nullopt, "Shift+F5", ui::KeyAction::Down);
+	CHECK(pressed == 3);
+	// A key that RmlUi can't map, such as a letter of another layout or a media key, is KI_UNKNOWN too, and ends
+	// nothing (#569).
 	app.shell().keyReleased(app.main(), ui::KeyPress{Rml::Input::KI_UNKNOWN, 0});
+	CHECK(released == 2);
+	app.ui().arrange(std::nullopt, "deactivate"); // the window loses the keyboard focus
 	CHECK(released == 3);
 
-	// A button that runs it ends it the same way.
-	keys.run("test.hold", Json::object(), app.main(), nullptr);
-	keys.release("test.hold");
+	// A button that starts it ends it the same way.
+	keys.start("test.hold", Json::object(), app.main(), nullptr);
 	CHECK(pressed == 4);
+	CHECK(released == 3);
+	keys.release("test.hold");
 	CHECK(released == 4);
+
+	// Run without a key or button to end it, as a menu item or a script runs it, it runs once: run, then release
+	// (#566, #569).
+	keys.run("test.hold", Json::object(), app.main(), nullptr);
+	CHECK(pressed == 5);
+	CHECK(released == 5);
+}
+
+TEST_CASE("the OS's key repeats run only the commands that ask for them, such as transposing (#2109)", "[ui]")
+{
+	test::UiApp app;
+	app.show("keycommands.rml");
+	ui::KeyCommands& keys = app.keys();
+	int repeated = 0;
+	int once = 0;
+	int held = 0;
+	ui::UiCommand repeating(
+		"test.repeating", "Runs again on key repeats.", [&repeated](ui::Window&, Rml::Element*) { ++repeated; });
+	repeating.repeats = true;
+	keys.add(std::move(repeating));
+	keys.add({"test.once", "Runs once per press.", [&once](ui::Window&, Rml::Element*) { ++once; }});
+	keys.add({"test.held", "Runs while held.", [&held](ui::Window&, Rml::Element*) { ++held; }, [] {}});
+	keys.bind({"F5", "test.repeating"});
+	keys.bind({"F6", "test.once"});
+	keys.bind({"F7", "test.held"});
+
+	// A press, two repeats, the key up.
+	const auto hold = [&app](const char* key)
+	{
+		app.ui().key(std::nullopt, key, ui::KeyAction::Down);
+		app.ui().key(std::nullopt, key, ui::KeyAction::Repeat);
+		app.ui().key(std::nullopt, key, ui::KeyAction::Repeat);
+		app.ui().key(std::nullopt, key, ui::KeyAction::Up);
+	};
+	hold("F5");
+	CHECK(repeated == 3);
+	hold("F6");
+	CHECK(once == 1);
+	hold("F7");
+	CHECK(held == 1);
+
+	// Holding Space starts playback once, not on and off with every repeat.
+	hold("Space");
+	press(app, "Num1"); // a command after the toggles, so that they are in the log once it ran
+	REQUIRE(app.waitUntil([&app] { return !lastCommand(app, "transport.locate").is_null(); }));
+	const Json log = app.call("engine.commandLog").at("commands");
+	CHECK(std::count_if(log.begin(), log.end(),
+			  [](const Json& entry) { return entry.at("command") == "transport.toggle"; }) == 1);
+	CHECK(playing(app));
+
+	// The OS's repeats come the same way, with SDL's repeat flag: F6's runs nothing, F5's runs again.
+	const auto sdlKey = [&app](SDL_EventType type, SDL_Keycode key, SDL_Scancode place, bool repeat)
+	{
+		SDL_Event event{};
+		event.type = type;
+		event.key.windowID = app.main().id();
+		event.key.key = key;
+		event.key.scancode = place;
+		event.key.down = type == SDL_EVENT_KEY_DOWN;
+		event.key.repeat = repeat;
+		REQUIRE(SDL_PushEvent(&event));
+	};
+	for (const auto& [key, place] : {std::pair{SDLK_F6, SDL_SCANCODE_F6}, std::pair{SDLK_F5, SDL_SCANCODE_F5}})
+	{
+		sdlKey(SDL_EVENT_KEY_DOWN, key, place, false);
+		sdlKey(SDL_EVENT_KEY_DOWN, key, place, true);
+		sdlKey(SDL_EVENT_KEY_DOWN, key, place, true);
+		sdlKey(SDL_EVENT_KEY_UP, key, place, false);
+	}
+	REQUIRE(app.waitUntil([&repeated] { return repeated == 6; })); // F5's come after F6's
+	CHECK(once == 2);
 }

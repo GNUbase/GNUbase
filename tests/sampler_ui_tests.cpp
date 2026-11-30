@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The sampler panel and Add Sampler Track in the app (#1029, docs/features/sampler-track.md), driven with
 // ui::Automation as MCP's UI tools drive it: the panel follows the selected sampler track, its controls, markers and
-// keyboard set the sampler's parameters, a dropped file loads into it, Normalize Sample sets its gain, and the add
-// track dialog's Sampler page adds sampler tracks. tests/sampler_tests.cpp checks the engine's side.
+// keyboard set the sampler's parameters, a dropped file or audio event loads into it, key commands zoom its display,
+// Normalize Sample sets its gain, and the add track dialog's Sampler page adds sampler tracks. tests/sampler_tests.cpp
+// checks the engine's side.
 #include "testutils/commandholds.h"
 #include "uiapp.h"
 
@@ -13,6 +14,7 @@
 #include "ui/canvas.h"
 #include "ui/docking.h"
 #include "ui/enginebinding.h"
+#include "ui/eventdisplay.h"
 #include "ui/rmlui.h"
 #include "ui/shell.h"
 #include "ui/tracklist.h"
@@ -20,6 +22,7 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 
 #include <SDL3/SDL.h>
 
@@ -55,7 +58,7 @@ namespace
 		explicit Fixture(std::vector<std::unique_ptr<midi::Backend>> backends = midi::makeBackends())
 			: app({1200, 800}, std::move(backends))
 		{
-			app.appUi().showProject();
+			display = &app.appUi().showProject();
 			test::Audio sine;
 			for (int frame = 0; frame < 24000; ++frame)
 				sine.samples.push_back(static_cast<float>(0.5 * std::sin(frame * 0.05)));
@@ -183,6 +186,7 @@ namespace
 		std::filesystem::path file = folder.path() / "sine.wav";
 		std::filesystem::path other = folder.path() / "other.wav";
 		test::UiApp app;
+		ui::EventDisplay* display = nullptr; // the project window's
 		uint64_t audio = 0;
 		uint64_t track = 0;
 		uint64_t channel = 0;
@@ -699,6 +703,13 @@ TEST_CASE("Add Sampler Track opens the add track dialog on its Sampler page", "[
 	REQUIRE(f.app.waitUntil([&] { return !f.elements("#add-track-dialog").empty(); }));
 	CHECK(f.elements("#track-types").at(0).at("attributes").at("value") == "sampler");
 	CHECK(f.elements("#track-instrument").empty());
+	// Input Routing (p. 144): All MIDI Inputs, then Chord Pads and Not Connected.
+	CHECK(f.elements("#track-midi-input").at(0).value("value", "") == "all");
+	f.click("#track-midi-input");
+	f.app.ui().key(std::nullopt, "Down");
+	f.app.ui().key(std::nullopt, "Down");
+	f.click("#track-midi-input");
+	REQUIRE(f.elements("#track-midi-input").at(0).value("value", "") == "none");
 	f.click("#add-track-confirm");
 	REQUIRE(f.app.waitUntil([&] { return f.elements("#add-track-dialog").empty(); }));
 	const Json project = f.app.call("project.get");
@@ -709,7 +720,152 @@ TEST_CASE("Add Sampler Track opens the add track dialog on its Sampler page", "[
 	CHECK(added.at("type") == "instrument");
 	for (const Json& each : project.at("channels"))
 		if (each.at("id") == added.at("channel"))
+		{
 			CHECK(each.at("instrument") == "sampler");
+			CHECK(each.at("midiInput") == "none");
+		}
+}
+
+TEST_CASE("Switch between A/B Settings in the sampler panel's toolbar plays and shows the other settings", "[ui]")
+{
+	// Reference manual p. 713.
+	Fixture f;
+	f.open();
+	const auto shown = [&](double cutoff)
+	{
+		const Json control = f.elements(f.control("Cutoff"));
+		return control.size() == 1 &&
+			std::abs(std::stod(control.at(0).at("attributes").value("value", "0")) - cutoff) < 1e-3;
+	};
+	f.set("Cutoff", 1000.0);
+	REQUIRE(f.app.waitUntil([&] { return shown(1000.0); }));
+	CHECK(f.elements("#sampler-ab").at(0).value("text", "") == "A");
+
+	f.click("#sampler-ab");
+	REQUIRE(f.app.waitUntil([&] { return f.samplerChannel().at("settingsB") == true; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#sampler-ab").at(0).value("text", "") == "B"; }));
+	CHECK(!f.elements("#sampler-ab[checked]").empty());
+	f.set("Cutoff", 2000.0); // B's own
+	REQUIRE(f.app.waitUntil([&] { return shown(2000.0); }));
+
+	f.click("#sampler-ab");
+	REQUIRE(f.app.waitUntil([&] { return f.samplerChannel().at("settingsB") == false; }));
+	REQUIRE(f.app.waitUntil([&] { return shown(1000.0) && f.elements("#sampler-ab").at(0).value("text", "") == "A"; }));
+	CHECK(f.elements("#sampler-ab[checked]").empty());
+
+	// A switch from elsewhere shows too.
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return shown(2000.0) && !f.elements("#sampler-ab[checked]").empty(); }));
+}
+
+TEST_CASE("the add track dialog's Input Routing offers the visible MIDI input ports by the names they show as", "[ui]")
+{
+	// Reference manual pp. 144, 348 (#2182): after Not Connected, as the inspector lists them.
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("Keys");
+	backend->addLoopback("Remote");
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	Fixture f(std::move(backends));
+	f.app.call("midi.setPort", {{"id", "Keys"}, {"input", true}, {"showAs", "My keys"}});
+	f.app.call("midi.setPort", {{"id", "Remote"}, {"input", true}, {"visible", false}});
+	f.app.keys().run("project.addSamplerTrack", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#add-track-dialog").empty(); }));
+	std::vector<std::pair<std::string, std::string>> options;
+	Rml::Context& context = f.app.main().context();
+	for (int i = 0; i < context.GetNumDocuments(); ++i)
+		if (auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(
+				context.GetDocument(i)->QuerySelector("#track-midi-input")))
+			for (int option = 0; option < select->GetNumOptions(); ++option)
+				options.emplace_back(select->GetOption(option)->GetAttribute<Rml::String>("value", ""),
+					select->GetOption(option)->GetInnerRML());
+	CHECK(options ==
+		std::vector<std::pair<std::string, std::string>>{{"all", "All MIDI Inputs"}, {"chordPads", "Chord Pads"},
+			{"none", "Not Connected"}, {"dummy/in/Keys", "My keys"}});
+	f.click("#track-midi-input");
+	for (int i = 0; i < 3; ++i)
+		f.app.ui().key(std::nullopt, "Down");
+	f.click("#track-midi-input");
+	REQUIRE(f.elements("#track-midi-input").at(0).value("value", "") == "dummy/in/Keys");
+	f.click("#add-track-confirm");
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#add-track-dialog").empty(); }));
+	const Json project = f.app.call("project.get");
+	const Json& added = project.at("tracks").back();
+	CHECK(added.at("name") == "Sampler 02");
+	for (const Json& each : project.at("channels"))
+		if (each.at("id") == added.at("channel"))
+			CHECK(each.at("midiInput") == "dummy/in/Keys");
+}
+
+TEST_CASE("Read Automation in the sampler panel's toolbar reads all of the track's automation lanes", "[ui]")
+{
+	Fixture f;
+	f.open();
+	// Without lanes there is nothing to read.
+	const auto disabled = [&] { return f.elements("#sampler-read").at(0).at("attributes").contains("disabled"); };
+	CHECK(disabled());
+	const auto lanes = [&]
+	{
+		std::vector<bool> read;
+		const Json project = f.app.call("project.get");
+		for (const Json& lane : project.at("automation"))
+			if (lane.at("track") == f.track)
+				read.push_back(lane.at("read").get<bool>());
+		return read;
+	};
+	f.app.call("automationLane.add", {{"track", f.track}, {"target", {{"type", "volume"}}}});
+	f.app.call("automationLane.add", {{"track", f.track}, {"target", {{"type", "pan"}}}, {"read", false}});
+	REQUIRE(f.app.waitUntil([&] { return !disabled(); }));
+	CHECK(f.elements("#sampler-read[checked]").empty()); // not every lane reads
+
+	const size_t steps = f.app.call("history.get").at("steps").size();
+	f.click("#sampler-read");
+	REQUIRE(f.app.waitUntil([&] { return lanes() == std::vector<bool>{true, true}; }));
+	CHECK(f.app.call("history.get").at("steps").size() == steps + 1);
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#sampler-read[checked]").empty(); }));
+	f.click("#sampler-read");
+	REQUIRE(f.app.waitUntil([&] { return lanes() == std::vector<bool>{false, false}; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#sampler-read[checked]").empty(); }));
+
+	// A lane read elsewhere shows.
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#sampler-read[checked]").empty(); }));
+}
+
+TEST_CASE("Read Automation in the sampler panel shows the engine's state again when the engine refuses it", "[ui]")
+{
+	test::CommandHolds holds; // declared before the app: its engine's command thread waits in hold()
+	Fixture f;
+	const test::ReleaseHolds releaseHolds{holds};
+	f.app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	engine::Client holder(f.app.engine(), "holder");
+	f.open();
+	f.app.call("automationLane.add", {{"track", f.track}, {"target", {{"type", "volume"}}}, {"read", false}});
+	const uint64_t pan =
+		f.app.call("automationLane.add", {{"track", f.track}, {"target", {{"type", "pan"}}}, {"read", false}})
+			.at("lane")
+			.at("id")
+			.get<uint64_t>();
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#sampler-read").at(0).at("attributes").contains("disabled"); }));
+	ui::EngineBinding& binding = f.app.appUi().binding();
+	REQUIRE(f.app.waitUntil([&] { return binding.waiting("project.get") == 0; }));
+
+	// A lane goes before the click's transaction, which then sets a lane that no longer exists.
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	holder.send("automationLane.remove", {{"lane", pan}});
+	f.click("#sampler-read");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(binding.waiting("history.transaction") != 0);
+	holds.release(1);
+	REQUIRE(f.app.waitUntil([&] { return binding.waiting("history.transaction") == 0; }));
+	REQUIRE(f.app.waitUntil([&] { return f.has("#sampler-message", "error"); }));
+	CHECK(f.app.waitUntil([&] { return f.elements("#sampler-read[checked]").empty(); }));
+	const Json project = f.app.call("project.get");
+	for (const Json& lane : project.at("automation"))
+		CHECK(!lane.at("read").get<bool>());
 }
 
 TEST_CASE("a change in a value field and a drag of its marker are two undo steps", "[ui]")
@@ -1134,4 +1290,93 @@ TEST_CASE("Import Audio File loads the file chosen, with the lock, and shows why
 	CHECK(f.app.shell().answerFileDialog(f.app.shell().fileDialogs().begin()->first, {f.file}));
 	REQUIRE(f.app.waitUntil([&] { return f.samplerChannel().at("sample") != loaded; }));
 	CHECK(f.parameter("Cutoff") == 2000.0);
+}
+
+TEST_CASE("key commands zoom the display while the panel has the keyboard focus", "[ui]")
+{
+	// Reference manual p. 717 (#1122): the zoom's key commands, those of the project window's zoom.
+	Fixture f;
+	f.open();
+	const ui::EventDisplay& display = *f.display;
+	const double projectScale = display.view().scale;
+	const auto attribute = [&](const std::string& selector, const char* name)
+	{ return f.elements(selector).at(0).at("attributes").value(name, std::string()); };
+	REQUIRE(f.app.waitUntil([&] { return !attribute(".sampler-ruler", "scale").empty(); }));
+	const double full = std::stod(attribute(".sampler-ruler", "scale"));
+	const auto scale = [&] { return std::stod(attribute(".sampler-ruler", "scale")); };
+	const auto gain = [&] { return std::stod(attribute(".sampler-wave", "gain")); };
+	const auto press = [&](const char* keys)
+	{
+		f.app.ui().key(std::nullopt, keys);
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// A press in the display gives the panel the focus: Zoom In halves what it shows, around its middle.
+	f.click("#sampler-display");
+	press("H");
+	REQUIRE(f.app.waitUntil([&] { return std::abs(scale() - (full / 2)) < full * 1e-6; }));
+	CHECK(std::stod(attribute(".sampler-ruler", "start")) > 0.0);
+	press("H");
+	REQUIRE(f.app.waitUntil([&] { return std::abs(scale() - (full / 4)) < full * 1e-6; }));
+	press("G");
+	REQUIRE(f.app.waitUntil([&] { return std::abs(scale() - (full / 2)) < full * 1e-6; }));
+	// Zoom Full shows the whole sample, and Zoom Out stops there.
+	press("Shift+F");
+	REQUIRE(f.app.waitUntil([&] { return std::abs(scale() - full) < full * 1e-6; }));
+	CHECK(std::stod(attribute(".sampler-ruler", "start")) == 0.0);
+	press("G");
+	CHECK(std::abs(scale() - full) < full * 1e-6);
+
+	// Vertically they raise and lower the waveform, from 1 up to 64 times.
+	press("Shift+H");
+	REQUIRE(f.app.waitUntil([&] { return gain() == 2.0; }));
+	press("Shift+G");
+	REQUIRE(f.app.waitUntil([&] { return gain() == 1.0; }));
+	press("Shift+G");
+	CHECK(gain() == 1.0);
+
+	// The project window's zoom stays as it was.
+	CHECK(display.view().scale == projectScale);
+}
+
+TEST_CASE("an audio event dragged from the event display onto the panel loads into the sampler", "[ui]")
+{
+	// Reference manual p. 710 (#1122): the event's section, as Create Sampler Track takes it, with the lock's
+	// settings; the event stays where it was.
+	Fixture f;
+	f.app.setDpRatio(1.0F);
+	const Json media = f.app.call("media.add", {{"path", f.other.u8string()}}).at("media");
+	const Json clip = f.app.call("clip.add", {{"media", media.at("id")}}).at("clip").at("id");
+	const uint64_t event =
+		f.app
+			.call("audioEvent.add",
+				{{"track", f.audio}, {"clip", clip}, {"position", 0}, {"offset", 6000}, {"length", 12000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	f.open();
+	f.set("Cutoff", 1000.0);
+	f.click("#sampler-lock");
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#sampler-lock[checked]").empty(); }));
+	ui::EventDisplay& display = *f.display;
+	REQUIRE(f.app.waitUntil([&] { return display.project().at("audioEvents").size() == 1; }));
+	const Json area = f.box(".event-area");
+	const ui::TimelineView& shown = display.view();
+	const double seconds = 12000.0 / 48000.0 / 2;
+	const ui::Point from{
+		static_cast<int>(std::lround(area.at("x").get<double>() + ((seconds - shown.start) / shown.scale))),
+		static_cast<int>(std::lround(area.at("y").get<double>() + display.laneTops().at(0) + 10.0))};
+	const Json target = f.box("#sampler-display");
+	const ui::Point to{static_cast<int>(target.at("x").get<double>() + (target.at("width").get<double>() / 2)),
+		static_cast<int>(target.at("y").get<double>() + (target.at("height").get<double>() / 2))};
+	f.app.ui().drag(std::nullopt, {"", 0, from}, {"", 0, to});
+	REQUIRE(f.app.waitUntil([&] { return f.samplerChannel().at("sample") == clip; }));
+	CHECK_THAT(f.parameter("Start"), WithinAbs(0.25, 1e-9));
+	CHECK_THAT(f.parameter("End"), WithinAbs(0.75, 1e-9));
+	CHECK(f.parameter("Cutoff") == 1000.0);
+	const Json events = f.app.call("project.get").at("audioEvents");
+	REQUIRE(events.size() == 1);
+	CHECK(events[0].at("id") == event);
+	CHECK(events[0].at("track") == f.audio);
+	CHECK(events[0].at("position") == 0);
 }

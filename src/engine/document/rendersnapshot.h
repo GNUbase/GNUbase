@@ -7,6 +7,7 @@
 #include "engine/midi/padvoices.h"
 
 #include <array>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -224,7 +225,9 @@ namespace gnubase::engine
 		std::optional<int> midiPan;
 		std::optional<int> program; // MIDI channels: the program change to send, with bank select if bank is set
 		std::optional<int> bank;
-		uint8_t midiChannel = 0;   // MIDI channels: the MIDI channel the above go out on, 0 to 15 (Any: 0)
+		uint8_t midiChannel = 0;    // MIDI channels: the MIDI channel the above go out on, 0 to 15 (Any: 0)
+		std::string midiOutputPort; // MIDI channels: the MIDI output port they play to (Channel::midiPort), or empty
+		std::string device; // MIDI channels: the MIDI device they name (Channel::device), whose output they may play to
 		int8_t inputChannel = -1;  // MIDI channels: the one the events played into it go out on, -1 (Any) for theirs
 		midi::Modifiers modifiers; // MIDI and instrument channels: notes has them applied, live notes get them
 		bool expressionBypass = false; // MIDI and instrument channels: the notes play without their expression (#1513)
@@ -240,6 +243,10 @@ namespace gnubase::engine
 		// expressions; empty otherwise.
 		std::vector<RenderNote> preNotes;
 		std::vector<RenderExpression> preExpressions;
+		// Those channels: their controller events as the parts play them without the modifiers, whose poly pressure
+		// presses the keys of preNotes, sorted as controllers (preCompiled); empty and false otherwise.
+		std::vector<RenderController> preControllers;
+		bool preCompiled = false;
 		// MIDI and instrument channels: the rules of their input transformer's modules that are on, the track's or
 		// the project's, in order; empty for none.
 		std::vector<midi::LogicalRules> inputTransformer;
@@ -254,11 +261,16 @@ namespace gnubase::engine
 		// of them), then what each sound plays, by the sound's pitch (128 more, for midi.inject drumSounds); empty
 		// without one.
 		std::vector<LiveDrumNote> drumInput;
+		// MIDI channels with a drum map: the MIDI output ports that its sounds play to instead of the channel's output
+		// (DrumSound::output, reference manual p. 1238), each with the notes it gets, by MIDI channel * 128 + O-note.
+		std::map<std::string, std::bitset<size_t{16} * 128>> soundPorts;
 		bool monitor = false; // the monitor and record enable buttons
 		bool recordEnable = false;
 		// MIDI and instrument tracks: they play what comes from all MIDI inputs (MIDI thru), since they monitor or
 		// are record-enabled and their MIDI input is all MIDI inputs.
 		bool midiThru = false;
+		// The same for a single MIDI input port: chordPadPortHash of its key, or 0 (#641).
+		uint64_t midiPort = 0;
 		// MIDI and instrument tracks whose MIDI input is the chord pads, and that monitor or are record-enabled: they
 		// play the chord pads (#1089).
 		bool padThru = false;

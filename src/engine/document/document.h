@@ -20,6 +20,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -258,17 +259,24 @@ namespace gnubase::engine
 	};
 
 	// A MIDI or instrument track's note expression setup (#1513, pp. 1300-1302,
-	// docs/features/note-expression-setup.md): bypass plays its notes without their expression, and inputs has the
-	// expressions' input assignments other than ExpressionInput::none.
+	// docs/features/note-expression-setup.md): bypass plays its notes without their expression, inputs has the
+	// expressions' input assignments other than ExpressionInput::none, and hidden the expressions the inspector's
+	// visibility hides from the note expression editor and the note display (#2120, p. 1301), and colors the
+	// expressions' Parameter Colors, "#rrggbb", which the key editor draws them in (p. 1301); the others have the
+	// theme's.
 	struct NoteExpressionSetup
 	{
 		bool bypass = false;
 		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
 		std::map<plugin::NoteExpression, ExpressionInput> inputs = {};
+		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
+		std::set<plugin::NoteExpression> hidden = {};
+		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
+		std::map<plugin::NoteExpression, std::string> colors = {};
 
 		bool operator==(const NoteExpressionSetup& other) const
 		{
-			return bypass == other.bypass && inputs == other.inputs;
+			return bypass == other.bypass && inputs == other.inputs && hidden == other.hidden && colors == other.colors;
 		}
 	};
 
@@ -303,6 +311,10 @@ namespace gnubase::engine
 		std::optional<int> midiChannel = std::nullopt;
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
 		std::string device = {};
+		// MIDI channels: the MIDI output port they play to instead of output, by its key in midi.portSettings
+		// (backend/out/id), or empty (docs/features/midi-output.md).
+		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
+		std::string midiPort = {};
 		// MIDI and instrument tracks: the MIDI modifiers, which change how the track's notes play
 		// (docs/features/midi-modifiers.md).
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
@@ -329,6 +341,11 @@ namespace gnubase::engine
 		// Sampler tracks, instrument tracks that play the built-in sampler (#180): the pool clip whose media file the
 		// sampler plays, or 0 for none (docs/features/sampler-track.md).
 		ObjectId sample = 0;
+		// Sampler tracks: Switch between A/B Settings (reference manual p. 713). While settingsB, instrumentParameters
+		// are the B settings and otherParameters the A ones, else the other way round; none until the first switch,
+		// which starts B as a copy of A.
+		bool settingsB = false;
+		std::optional<std::map<uint32_t, double>> otherParameters = std::nullopt;
 		// Drum tracks, instrument tracks that play the built-in drum machine (#182): the pads with a name or a
 		// sample, by pad, which is the MIDI note that plays it (docs/features/drum-track.md).
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
@@ -338,7 +355,8 @@ namespace gnubase::engine
 		bool monitor = false;
 		bool recordEnable = false;
 		// MIDI and instrument tracks: where their MIDI input comes from, "all" (all MIDI inputs), "chordPads" (only
-		// the chord pads, reference manual p. 1367) or "none".
+		// the chord pads, reference manual p. 1367), "none", or a single MIDI input port, by its midi.portSettings key
+		// such as "dummy/in/Keys" (p. 348, #641).
 		std::string midiInput = "all";
 		// The mute and solo buttons (docs/features/solo-mute-listen.md): a muted channel is silent, unless mute
 		// automation plays (docs/features/automation.md); while any channel is soloed, only soloed ones, where they
@@ -665,6 +683,28 @@ namespace gnubase::engine
 		return {frontOf(event), event.rank, event.id};
 	}
 
+	// Points a copy of an audio event at the copies of the events it names: the event its crossfade comes from, also
+	// in its quantize and slice origins (#2136), and, for a slice, the event it was cut from (`slicedFrom`, #1668).
+	// copies maps the copied events' ids to their copies'; an event it doesn't map isn't copied, and the copy names
+	// none (0).
+	inline void remapCopiedEvent(AudioEvent& event, const std::map<ObjectId, ObjectId>& copies)
+	{
+		const auto remap = [&copies](ObjectId& id)
+		{
+			const auto copy = copies.find(id);
+			id = copy == copies.end() ? 0 : copy->second;
+		};
+		remap(event.crossfade.from);
+		remap(event.slicedFrom);
+		if (event.quantizeOrigin)
+		{
+			remap(event.quantizeOrigin->original.crossfade.from);
+			remap(event.quantizeOrigin->quantized.crossfade.from);
+		}
+		if (event.sliceOrigin)
+			remap(event.sliceOrigin->timing.crossfade.from);
+	}
+
 	// A container of audio events on an audio track (#471, reference manual p. 250). Its events are the audio events
 	// whose part it is; they play only within it.
 	struct AudioPart
@@ -902,8 +942,9 @@ namespace gnubase::engine
 		ObjectId drumMap = 0;         // MIDI and instrument tracks: the drum map their notes play through, or 0 (#129)
 		ObjectId articulationMap = 0; // MIDI and instrument tracks: their articulation map, or 0 (#175)
 		// MIDI and instrument tracks: the name list that names their pitches as drum sounds without a drum map
-		// (reference manual p. 1239): false for No Names, true for GM Default, General MIDI's percussion names.
-		bool gmNames = false;
+		// (reference manual p. 1239): "none" for No Names, "gm" for GM Default, General MIDI's percussion names, or
+		// "pads" for the names of the pads of the drum machine they play (#1838).
+		std::string nameList = "none";
 		// Audio, instrument and MIDI tracks: their versions in the order they were made; none for a track that has
 		// only its first one, v1 with ID 1 (versionsOf). Initialized like picture.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see above
@@ -1698,6 +1739,9 @@ namespace gnubase::engine
 		std::vector<std::pair<ObjectId, ObjectId>> soloNotes; // each a part and a note of it
 		// What each mixer hides (#106), by mixer: lower, window1 to window4. Settings, not part of undo.
 		std::map<std::string, MixerView> mixers;
+		// Undo and Redo Visibility Change (reference manual p. 457), by mixer: the views before its last visibility
+		// changes (first) and those it undid (second), the newest last. Not part of undo or the file.
+		std::map<std::string, std::pair<std::vector<MixerView>, std::vector<MixerView>>> mixerHistory;
 		// What the track list hides (#166). A setting, not part of undo.
 		TrackVisibility trackVisibility;
 		// The track heights and folded folders (#491). Settings, not part of undo.
@@ -1854,14 +1898,14 @@ namespace gnubase::engine
 	{
 		return std::tie(a.id, a.track, a.format, a.input, a.output, a.instrument, a.volume, a.pan, a.panner, a.panLeft,
 				   a.panRight, a.panBypass, a.midiVolume, a.midiPan, a.program, a.bank, a.midiChannel, a.device,
-				   a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
-				   a.instrumentParameters, a.sample, a.pads, a.monitor, a.recordEnable, a.midiInput, a.mute, a.solo,
-				   a.soloDefeat, a.listen, a.slots, a.notes, a.sections, a.sends) ==
+				   a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
+				   a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
+				   a.midiInput, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.notes, a.sections, a.sends) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
 				b.panRight, b.panBypass, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel, b.device,
-				b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression, b.instrumentParameters,
-				b.sample, b.pads, b.monitor, b.recordEnable, b.midiInput, b.mute, b.solo, b.soloDefeat, b.listen,
-				b.slots, b.notes, b.sections, b.sends);
+				b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
+				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
+				b.midiInput, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.notes, b.sections, b.sends);
 	}
 
 	inline bool operator==(const Slot& a, const Slot& b)
@@ -2154,10 +2198,10 @@ namespace gnubase::engine
 	{
 		return std::tie(a.id, a.type, a.name, a.color, a.timeBase, a.parent, a.channel, a.children, a.groupEditing,
 				   a.autoFades, a.timeFormat, a.enabled, a.picture, a.timeOffset, a.timeOffsetOn, a.frozen, a.drumMap,
-				   a.articulationMap, a.gmNames, a.versions, a.activeVersion, a.lock) ==
+				   a.articulationMap, a.nameList, a.versions, a.activeVersion, a.lock) ==
 			std::tie(b.id, b.type, b.name, b.color, b.timeBase, b.parent, b.channel, b.children, b.groupEditing,
 				b.autoFades, b.timeFormat, b.enabled, b.picture, b.timeOffset, b.timeOffsetOn, b.frozen, b.drumMap,
-				b.articulationMap, b.gmNames, b.versions, b.activeVersion, b.lock);
+				b.articulationMap, b.nameList, b.versions, b.activeVersion, b.lock);
 	}
 	// Where an audio event plays, in the project's samples (fadeedits.cpp).
 	struct EventSpan

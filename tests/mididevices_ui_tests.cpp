@@ -5,6 +5,7 @@
 #include "uiapp.h"
 
 #include "engine/engine.h"
+#include "platform/midi/dummyport.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
 #include "ui/tracklist.h"
@@ -17,8 +18,11 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace gnubase;
@@ -359,6 +363,106 @@ TEST_CASE("the MIDI device manager edits banks and presets only with Enable Edit
 	CHECK(app.waitUntil([&] { return banks().empty(); }));
 }
 
+TEST_CASE("the MIDI device manager makes empty and nested folders and moves presets by drag and drop", "[ui]")
+{
+	// Reference manual p. 1111: New Folder in the selected bank or folder, presets dragged among banks and folders.
+	test::UiApp app{{900, 640}};
+	const Json value = {{"Synth",
+		{{"banks",
+			{{{"name", "Bank"},
+				 {"patches",
+					 {{{"name", "Piano"}, {"program", 0}, {"folder", "Keys"}}, {{"name", "Lead"}, {"program", 1}}}}},
+				{{"name", "Drums"}, {"patches", {{{"name", "Kit"}, {"program", 8}}}}}}}}}};
+	app.call("settings.set", {{"key", "midi.devices"}, {"value", value}});
+	app.keys().run("window.midiDeviceManager", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#midi-devices").empty(); }));
+	const auto banks = [&] { return devices(app).at("Synth").at("banks"); };
+	// The value of the first row of a bank or folder with that name, or of a preset with it before its program.
+	const auto key = [&](const std::string& name)
+	{
+		std::string found;
+		for (const Json& item : elements(app, "#patch-banks listitem"))
+		{
+			const auto text = item.value("text", std::string());
+			if (found.empty() &&
+				(text == name || (text.rfind(name, 0) == 0 && text.find("Program", name.size()) <= name.size() + 1)))
+				found = item.at("attributes").at("value").get<std::string>();
+		}
+		INFO("the row " << name);
+		REQUIRE(!found.empty());
+		return found;
+	};
+	const auto row = [&](const std::string& name) { return "#patch-banks listitem[value=" + key(name) + "]"; };
+	const auto rename = [&](const std::string& name)
+	{
+		click(app, "#patch-name");
+		app.ui().key(std::nullopt, "Mod+A");
+		app.ui().text(std::nullopt, name);
+		click(app, "#apply-patch");
+	};
+	click(app, "#enable-edit");
+
+	// An empty folder in the bank, and one in it, which keep their names unique and stay while empty.
+	click(app, row("Bank"));
+	click(app, "#new-folder");
+	REQUIRE(app.waitUntil([&] { return banks()[0].value("folders", Json::array()) == Json{"New Folder"}; }));
+	CHECK(attribute(app, "#patch-banks", "value") == key("New Folder"));
+	click(app, "#new-folder");
+	REQUIRE(app.waitUntil([&] { return banks()[0].at("folders") == Json{"New Folder", "New Folder/New Folder"}; }));
+	click(app, row("Bank"));
+	click(app, "#new-folder");
+	REQUIRE(app.waitUntil([&] { return banks()[0].at("folders").size() == 3; }));
+	CHECK(banks()[0].at("folders")[2] == "New Folder 2");
+
+	// Renaming a folder takes the folders and presets inside it along; a name with / is refused.
+	click(app, row("New Folder"));
+	rename("Pianos");
+	REQUIRE(
+		app.waitUntil([&] { return banks()[0].at("folders") == Json{"Pianos", "Pianos/New Folder", "New Folder 2"}; }));
+	click(app, row("New Folder"));
+	rename("A/B");
+	CHECK_THAT(elements(app, "#midi-devices-message")[0].value("text", std::string()), ContainsSubstring("/"));
+	rename("Grand");
+	REQUIRE(app.waitUntil([&] { return banks()[0].at("folders")[1] == "Pianos/Grand"; }));
+	click(app, "#new-preset");
+	REQUIRE(app.waitUntil([&] { return banks()[0].at("patches").size() == 3; }));
+	CHECK(banks()[0].at("patches")[2].at("folder") == "Pianos/Grand");
+	const Json rows = elements(app, "#patch-banks listitem");
+	REQUIRE(rows.size() == 10);
+	CHECK(rows[5].at("attributes").at("level") == "2"); // Grand, in Pianos
+	CHECK(rows[6].at("attributes").at("level") == "3"); // its preset
+
+	// Drag and drop: a preset onto another bank goes to its end, out of its folder; onto a preset, before it there.
+	app.ui().drag(std::nullopt, {row("Lead"), 0, std::nullopt}, {row("Drums"), 0, std::nullopt});
+	REQUIRE(app.waitUntil([&] { return banks()[1].at("patches").size() == 2; }));
+	CHECK(banks()[1].at("patches")[1] == Json{{"name", "Lead"}, {"program", 1}});
+	app.ui().drag(std::nullopt, {row("Piano"), 0, std::nullopt}, {row("Kit"), 0, std::nullopt});
+	REQUIRE(app.waitUntil([&] { return banks()[1].at("patches").size() == 3; }));
+	CHECK(banks()[1].at("patches")[0] == Json{{"name", "Piano"}, {"program", 0}});
+	// Keys only existed through Piano, and stays as an empty folder until it is removed.
+	CHECK(banks()[0].at("folders") == Json{"Pianos", "Pianos/Grand", "New Folder 2", "Keys"});
+	// Onto a later preset of the same bank: before it, counted without the dragged preset.
+	app.ui().drag(std::nullopt, {row("Piano"), 0, std::nullopt}, {row("Lead"), 0, std::nullopt});
+	REQUIRE(app.waitUntil([&] { return banks()[1].at("patches")[0].at("name") == "Kit"; }));
+	CHECK(banks()[1].at("patches")[1].at("name") == "Piano");
+	CHECK(banks()[1].at("patches")[2].at("name") == "Lead");
+	app.ui().drag(std::nullopt, {row("Kit"), 0, std::nullopt}, {row("Grand"), 0, std::nullopt});
+	REQUIRE(app.waitUntil([&] { return banks()[0].at("patches").size() == 2; }));
+	CHECK(banks()[0].at("patches")[1] == Json{{"name", "Kit"}, {"program", 8}, {"folder", "Pianos/Grand"}});
+
+	// Removing a folder removes the folders and presets inside it.
+	click(app, row("Pianos"));
+	click(app, "#remove-patch");
+	REQUIRE(app.waitUntil([&] { return banks()[0].at("folders") == Json{"New Folder 2", "Keys"}; }));
+	CHECK(banks()[0].at("patches").empty());
+
+	// Without Enable Edit, a drag moves nothing.
+	click(app, "#enable-edit");
+	app.ui().drag(std::nullopt, {row("Lead"), 0, std::nullopt}, {row("Bank"), 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(banks()[1].at("patches").size() == 2);
+}
+
 TEST_CASE("the MIDI device manager adds a checked range of presets from a selected template", "[ui]")
 {
 	test::UiApp app{{900, 640}};
@@ -394,6 +498,23 @@ TEST_CASE("the MIDI device manager adds a checked range of presets from a select
 		CHECK(added.at("bank") == 300);
 		CHECK(added.at("folder") == "Winds");
 	}
+
+	// With a folder selected, the presets go into it; New Folder with a preset selected goes into its folder.
+	click(app, "#patch-banks listitem[value=folder1-1]");
+	count("2");
+	REQUIRE(app.waitUntil([&] { return patches().size() == 6; }));
+	for (int i = 1; i <= 2; ++i)
+	{
+		const Json added = patches()[3 + i];
+		CHECK(added == Json{{"name", "Preset " + std::to_string(i)}, {"program", i - 1}, {"folder", "Winds"}});
+	}
+	click(app, "#patch-banks listitem[value=patch1-1]");
+	click(app, "#new-folder");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return devices(app).at("Synth").at("banks")[0].value("folders", Json::array()) == Json{"Winds/New Folder"};
+		}));
 }
 
 TEST_CASE("the inspector chooses the MIDI channel a MIDI track's patch goes out on", "[ui]")
@@ -447,6 +568,108 @@ TEST_CASE("the track list's MIDI channel control chooses the MIDI channel of a M
 	CHECK(selected(app, list) == "3");
 	app.call("channel.set", {{"channel", channel(app).at("id")}, {"midiChannel", nullptr}});
 	CHECK(app.waitUntil([&] { return attribute(app, list, "value") == "any"; }));
+}
+
+TEST_CASE("the track list's program selector chooses a MIDI track's program or its device's patches by name", "[ui]")
+{
+	// The track controls' Programs (reference manual p. 195), the inspector's program selector (pp. 1108, 1113).
+	test::UiApp app{{1200, 600}};
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", {{"midi", {"mute", "solo", "program"}}}}});
+	app.call("track.add", {{"type", "midi"}});
+	REQUIRE(app.waitUntil([&] { return display.project().at("tracks").size() == 1; }));
+	const std::string list = ".track-list select[control=program]";
+	REQUIRE(app.waitUntil([&] { return elements(app, list).size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return attribute(app, list, "value") == "off"; }));
+	CHECK(selected(app, list) == "Off");
+
+	// Without a device: Off and programs 1 to 128, keeping the bank.
+	const Json id = channel(app).at("id");
+	app.call("channel.set", {{"channel", id}, {"bank", 300}});
+	choose(app, list, 3);
+	REQUIRE(app.waitUntil([&] { return channel(app).at("program") == 2; }));
+	CHECK(channel(app).at("bank") == 300);
+	CHECK(app.waitUntil([&] { return attribute(app, list, "value") == "2:300"; }));
+	CHECK(selected(app, list) == "3");
+
+	// With an installed device: its patches by name, the track's own patch listed, and the list following the setting.
+	app.call("channel.set", {{"channel", id}, {"device", "Sound Module"}});
+	app.call("midiDevice.install", {{"name", "Sound Module"}, {"template", "gm"}});
+	REQUIRE(app.waitUntil([&] { return selected(app, list) == "Program 3"; }));
+	app.call("channel.set", {{"channel", id}, {"program", 0}, {"bank", nullptr}});
+	REQUIRE(app.waitUntil([&] { return selected(app, list) == "Piano / Acoustic Grand Piano"; }));
+	choose(app, list, 4);
+	REQUIRE(app.waitUntil([&] { return channel(app).at("program") == 4; }));
+	CHECK(channel(app).at("bank").is_null());
+	CHECK(app.waitUntil([&] { return selected(app, list) == "Piano / Electric Piano 1"; }));
+	click(app, list); // back to Off
+	for (int i = 0; i < 5; ++i)
+		app.ui().key(std::nullopt, "Up");
+	click(app, list);
+	CHECK(app.waitUntil([&] { return channel(app).at("program").is_null(); }));
+}
+
+TEST_CASE("the track list's Programs on an instrument track chooses one of its instrument's programs", "[ui]")
+{
+	// The instrument track's Programs (reference manual pp. 194, 989): its instrument's programs, not the MIDI track's
+	// program changes. It shows the program whose values the instrument's parameters have.
+	test::UiApp app{{1200, 600}};
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", {{"instrument", {"mute", "solo", "program"}}}}});
+	const Json added = app.call("track.add", {{"type", "instrument"}});
+	const Json id = added.at("channel").at("id");
+	app.call("channel.set", {{"channel", id}, {"instrument", "testSynth"}});
+	REQUIRE(app.waitUntil([&] { return display.project().at("tracks").size() == 1; }));
+	const std::string list = ".track-list select[control=program]";
+	const auto programs = [&]
+	{
+		std::vector<std::string> names;
+		for (const Json& option : test::selectOptions(app, list))
+			names.push_back(option.at("text").get<std::string>());
+		return names;
+	};
+	REQUIRE(app.waitUntil([&] { return programs() == std::vector<std::string>{"No Program", "Pluck", "Pad"}; }));
+	CHECK(selected(app, list) == "No Program");
+
+	const Json release = {{"type", "instrument"}, {"parameter", 2}}; // the test synth's Release
+	const auto value = [&]
+	{ return app.call("parameter.get", {{"channel", id}, {"target", release}}).at("parameter").at("value"); };
+	choose(app, list, 2);
+	REQUIRE(app.waitUntil([&] { return value() == 3.0; }));
+	CHECK(app.waitUntil([&] { return selected(app, list) == "Pad"; }));
+	app.call("parameter.set", {{"channel", id}, {"target", release}, {"value", 1.0}});
+	CHECK(app.waitUntil([&] { return selected(app, list) == "No Program"; }));
+	app.call("instrument.loadProgram", {{"channel", id}, {"program", "Pluck"}});
+	CHECK(app.waitUntil([&] { return selected(app, list) == "Pluck"; }));
+	// No Program loads nothing: the list shows Pluck again, which the instrument's parameters still have.
+	click(app, list);
+	app.ui().key(std::nullopt, "Up");
+	click(app, list);
+	CHECK(selected(app, list) == "Pluck");
+
+	// An instrument without programs has none to choose.
+	app.call("channel.set", {{"channel", id}, {"instrument", "sampler"}});
+	CHECK(app.waitUntil([&] { return programs() == std::vector<std::string>{"No Program"}; }));
+}
+
+TEST_CASE("the track list's program selector lists the patches of a device installed before the project opens", "[ui]")
+{
+	// midi.devices is a user setting that stays from one session to the next, so the devices are usually there before
+	// the track list is: it reads them with settings.get (reference manual p. 1113).
+	test::UiApp app{{1200, 600}};
+	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", {{"midi", {"mute", "solo", "program"}}}}});
+	app.call("midiDevice.install", {{"name", "Sound Module"}, {"template", "gm"}});
+	app.call("track.add", {{"type", "midi"}});
+	app.call("channel.set", {{"channel", channel(app).at("id")}, {"device", "Sound Module"}, {"program", 0}});
+	app.shell().step(std::chrono::milliseconds(0)); // the commands' events, which no project window gets
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	REQUIRE(app.waitUntil([&] { return display.project().at("tracks").size() == 1; }));
+	const std::string list = ".track-list select[control=program]";
+	REQUIRE(app.waitUntil([&] { return elements(app, list).size() == 1; }));
+	CHECK(app.waitUntil([&] { return selected(app, list) == "Piano / Acoustic Grand Piano"; }));
 }
 
 TEST_CASE("the MIDI device manager's Bank Assignment gives a MIDI channel one bank in the program selector", "[ui]")
@@ -506,4 +729,73 @@ TEST_CASE("the MIDI device manager's Bank Assignment gives a MIDI channel one ba
 	click(app, "#remove-patch");
 	REQUIRE(app.waitUntil([&] { return devices(app).at("Synth").at("banks").size() == 1; }));
 	CHECK(devices(app).at("Synth").value("bankAssignment", Json()) == Json{{"1", 0}, {"10", 0}});
+}
+
+TEST_CASE("Open Device shows a MIDI device's panels, whose controls send to the device's output", "[ui]")
+{
+	// Device panels, reference manual pp. 1115-1117: the device's output is a dummy loopback, whose input the test
+	// listens to.
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("Synth");
+	midi::DummyBackend& dummy = *backend;
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	test::UiApp app{{900, 640}, std::move(backends)};
+	std::mutex mutex;
+	std::vector<std::vector<int>> controls;
+	const std::unique_ptr<midi::Input> input = dummy.openInput("Synth",
+		[&](const audio::MidiMessage& message, HostTime /*time*/)
+		{
+			const std::scoped_lock lock(mutex);
+			controls.push_back({message.bytes[0], message.bytes[1], message.bytes[2]});
+		});
+	const auto received = [&]
+	{
+		const std::scoped_lock lock(mutex);
+		return controls;
+	};
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json filter = {{"name", "Filter"}, {"channel", 2},
+		{"controls",
+			{{{"name", "Cutoff"}, {"controller", 74}, {"default", 64}},
+				{{"name", "Level"}, {"kind", "fader"}, {"controller", 7}, {"default", 100}},
+				{{"name", "Hold"}, {"kind", "switch"}, {"controller", 64}}}}};
+	const Json mod = {{"name", "Mod"}, {"controls", {{{"name", "Depth"}, {"controller", 1}}}}};
+	app.call("midiDevice.set",
+		{{"name", "Rack"}, {"banks", Json::array()}, {"output", "dummy/out/Synth"}, {"panels", {filter, mod}}});
+	app.keys().run("window.midiDeviceManager", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#installed-devices listitem").size() == 1; }));
+	click(app, "#open-device");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-control").size() == 3; }));
+	CHECK(elements(app, "#device-panel-title")[0].at("text") == "Rack");
+	CHECK(elements(app, "#device-controls knob").size() == 1);
+	CHECK(elements(app, "#device-controls fader").size() == 1);
+	CHECK(elements(app, "#device-controls input.checkbox").size() == 1);
+	CHECK(attribute(app, "knob[control=\"1\"]", "value") == "64");
+
+	// The knob's Up key sends one step more and the switch its max, as controllers on the panel's MIDI channel.
+	click(app, "knob[control=\"1\"]");
+	app.ui().key(std::nullopt, "Up");
+	click(app, "input[control=\"3\"]");
+	REQUIRE(app.waitUntil([&] { return received().size() == 2; }));
+	CHECK(received() == std::vector<std::vector<int>>{{0xB1, 74, 65}, {0xB1, 64, 127}});
+	CHECK(elements(app, ".device-value[control=\"1\"]")[0].at("text") == "65");
+
+	// Without an output the panel, shown again at its defaults, says so and sends nothing.
+	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"output", ""}});
+	REQUIRE(app.waitUntil([&] { return elements(app, ".device-value[control=\"1\"]")[0].at("text") == "64"; }));
+	click(app, "input[control=\"3\"]");
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, "#device-panel-message")[0].at("text") == "The device has no output"; }));
+	CHECK(received().size() == 2);
+
+	// The other panel, and none once the device has no panels.
+	choose(app, "#device-panels", 1);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-control").size() == 1; }));
+	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", Json::array()}});
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-control").empty(); }));
+	CHECK(elements(app, "#device-panel-choice")[0].at("text") == "No panels");
+	click(app, "#device-panel-close");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#midi-device-panel").empty(); }));
+	CHECK(received().size() == 2);
 }

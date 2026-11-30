@@ -2,6 +2,8 @@
 // Sends to group and effect channels, and routing that never closes a loop (#108, docs/features/routing.md).
 #include "engine/document/document.h"
 #include "engine/engine.h"
+#include "testutils/heldjob.h"
+#include "testutils/ticks.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -9,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <utility>
@@ -16,6 +19,7 @@
 
 using namespace gnubase::engine;
 using Catch::Matchers::ContainsSubstring;
+using gnubase::test::ticks;
 
 namespace
 {
@@ -59,20 +63,25 @@ namespace
 		return {{"channel", channel}, {"sends", std::move(items)}};
 	}
 
-	// An audio track that passes a sine from the dummy device's input to the stereo output, and an effect channel on
-	// the same output, so the output shows what a send adds.
+	// An audio track that monitors a sine from the dummy device's input and passes it to the stereo output (a new
+	// track doesn't monitor, tests/monitoring_tests.cpp), and an effect channel on the same output, so the output shows
+	// what a send adds. The track is stereo unless format says otherwise.
 	class Sends
 	{
 	public:
-		explicit Sends(int blockSize = 64)
+		explicit Sends(int blockSize = 64, const std::string& format = {})
 		{
 			run(client, "audio.setDevice",
 				{{"blockSize", blockSize}, {"inputChannels", 2}, {"outputChannels", 2}, {"captureSeconds", 1},
 					{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 441.0}, {"Level", 0.5}}}}}});
-			const Json added = run(client, "track.add", {{"type", "audio"}});
+			Json parameters = {{"type", "audio"}};
+			if (!format.empty())
+				parameters["format"] = format;
+			const Json added = run(client, "track.add", parameters);
 			track = channelOf(added);
 			trackId = added.at("track").at("id").get<ObjectId>();
 			effect = channelOf(run(client, "track.add", {{"type", "effect"}}));
+			set({{"monitor", true}});
 		}
 
 		void set(Json parameters)
@@ -95,26 +104,22 @@ namespace
 		ObjectId effect = 0;
 	};
 
-	// Ticks for a number of samples at the default 120 BPM and 48 kHz, exact for multiples of 25 samples.
-	int64_t ticks(int64_t samples)
-	{
-		REQUIRE(samples % 25 == 0);
-		return samples / 25 * 1792;
-	}
-
 	ObjectId trackOf(const Json& added)
 	{
 		return added.at("track").at("id").get<ObjectId>();
 	}
 
-	// The sine as the track alone passes it on.
+	// The sine as the track alone passes it on, which is never silent: a silent reference would pass any gain.
 	const std::vector<float>& sine()
 	{
 		static const std::vector<float> samples = []
 		{
 			Sends mixer;
 			run(mixer.client, "audio.render", {{"frames", 1000}});
-			return mixer.output(1000);
+			std::vector<float> output = mixer.output(1000);
+			REQUIRE(std::count_if(output.begin(), output.end(), [](float sample) { return std::abs(sample) > 0.1f; }) >
+				100);
+			return output;
 		}();
 		return samples;
 	}
@@ -134,6 +139,62 @@ namespace
 	void checkGain(const std::vector<float>& output, double constant)
 	{
 		checkGain(output, [constant](size_t) { return constant; });
+	}
+
+	// The strips whose pre-fader tap mute automation mutes: a stereo channel's; that of a channel with a plugin slot,
+	// whose fader runs in a node of its own (StripPart::Fader); and a mono channel's, whose panner places it on the
+	// stereo output.
+	enum class Strip : uint8_t
+	{
+		Stereo,
+		Slot,
+		Mono,
+	};
+
+	const char* name(Strip strip)
+	{
+		if (strip == Strip::Slot)
+			return "with a plugin slot";
+		return strip == Strip::Mono ? "mono" : "stereo";
+	}
+
+	// The main output while the track, a channel of that strip, plays from the start, after setUp.
+	std::vector<float> played(int blockSize, Strip strip, const std::function<void(Sends&)>& setUp, int64_t frames)
+	{
+		Sends mixer(blockSize, strip == Strip::Mono ? "mono" : "");
+		if (strip == Strip::Slot)
+		{
+			const Json slot =
+				run(mixer.client, "plugin.insert", {{"channel", mixer.track}, {"plugin", "builtin:gainPan"}})
+					.at("slot")
+					.at("id");
+			gnubase::test::waitForPlugin(mixer.client, slot);
+		}
+		setUp(mixer);
+		run(mixer.client, "transport.play");
+		run(mixer.client, "audio.render", {{"frames", frames}});
+		return mixer.output(frames);
+	}
+
+	// A pre-fader send at -6 dB to the effect channel.
+	void sendPreFader(Sends& mixer)
+	{
+		mixer.set({{"sends",
+			{{{"send", 1}, {"destination", mixer.effect}, {"on", true}, {"level", -6.0}, {"preFader", true}}}}});
+	}
+
+	// Mute automation of the track: the points' positions in samples, with their values.
+	void automateMute(Sends& mixer, const std::vector<std::pair<int64_t, double>>& points)
+	{
+		const ObjectId lane =
+			run(mixer.client, "automationLane.add", {{"track", mixer.trackId}, {"target", {{"type", "mute"}}}})
+				.at("lane")
+				.at("id")
+				.get<ObjectId>();
+		Json items = Json::array();
+		for (const auto& [position, value] : points)
+			items.push_back({{"position", ticks(position)}, {"value", value}});
+		run(mixer.client, "automationPoint.add", {{"lane", lane}, {"points", items}});
 	}
 }
 
@@ -386,9 +447,10 @@ TEST_CASE("soloing a channel keeps the effect channels it sends to heard", "[int
 	Sends mixer;
 	const ObjectId other = channelOf(run(mixer.client, "track.add", {{"type", "audio"}}));
 	mixer.set({{"solo", true}, {"sends", {{{"send", 1}, {"destination", mixer.effect}, {"on", true}}}}});
-	// The other track's pre-fader send stays silent while it isn't heard.
+	// The other track, which monitors the same input, and its pre-fader send stay silent while it isn't heard.
 	run(mixer.client, "channel.set",
-		sends(other, {{{"send", 1}, {"destination", mixer.effect}, {"on", true}, {"preFader", true}}}));
+		{{"channel", other}, {"monitor", true},
+			{"sends", {{{"send", 1}, {"destination", mixer.effect}, {"on", true}, {"preFader", true}}}}});
 	run(mixer.client, "audio.render", {{"frames", 1000}});
 	checkGain(mixer.output(1000), 2.0);
 }
@@ -453,30 +515,21 @@ TEST_CASE("Mute Pre-Send when Mute: mute automation mutes pre-fader sends from i
 {
 	const int blockSize = GENERATE(64, 100);
 	const bool mutePreSends = GENERATE(true, false);
-	INFO("block size " << blockSize << (mutePreSends ? ", Mute Pre-Send when Mute" : ""));
-	Sends mixer(blockSize);
-	run(mixer.client, "settings.set", {{"key", "audio.mutePreSends"}, {"value", mutePreSends}});
-	mixer.set({{"monitor", true},
-		{"sends", {{{"send", 1}, {"destination", mixer.effect}, {"on", true}, {"level", -6.0}, {"preFader", true}}}}});
-	const ObjectId lane =
-		run(mixer.client, "automationLane.add", {{"track", mixer.trackId}, {"target", {{"type", "mute"}}}})
-			.at("lane")
-			.at("id")
-			.get<ObjectId>();
-	run(mixer.client, "automationPoint.add",
-		{{"lane", lane},
-			{"points",
-				{{{"position", 0}, {"value", 0.0}}, {{"position", ticks(1000)}, {"value", 1.0}},
-					{{"position", ticks(3000)}, {"value", 0.0}}}}});
-	run(mixer.client, "transport.play");
-	run(mixer.client, "audio.render", {{"frames", 4000}});
+	const Strip strip = GENERATE(Strip::Stereo, Strip::Slot, Strip::Mono);
+	INFO("block size " << blockSize << ", " << name(strip) << (mutePreSends ? ", Mute Pre-Send when Mute" : ""));
+	const std::vector<float> output = played(
+		blockSize, strip,
+		[mutePreSends](Sends& mixer)
+		{
+			run(mixer.client, "settings.set", {{"key", "audio.mutePreSends"}, {"value", mutePreSends}});
+			sendPreFader(mixer);
+			automateMute(mixer, {{0, 0.0}, {1000, 1.0}, {3000, 0.0}});
+		},
+		4000);
 
-	// The track alone, as it plays its input.
-	Sends reference(blockSize);
-	reference.set({{"monitor", true}});
-	run(reference.client, "transport.play");
-	run(reference.client, "audio.render", {{"frames", 4000}});
-	const std::vector<float> input = reference.output(4000);
+	// The track alone, as it plays its input, and with its send.
+	const std::vector<float> alone = played(blockSize, strip, [](Sends&) {}, 4000);
+	const std::vector<float> sent = played(blockSize, strip, sendPreFader, 4000);
 
 	// Mute glides over 5 ms (240 frames) from the point's sample on; with the setting, the pre-fader send with it.
 	const auto audible = [](size_t position)
@@ -487,13 +540,13 @@ TEST_CASE("Mute Pre-Send when Mute: mute automation mutes pre-fader sends from i
 			return std::max(0.0, 1.0 - (static_cast<double>(position - 1000) / 240.0));
 		return std::min(1.0, static_cast<double>(position - 3000) / 240.0);
 	};
-	const std::vector<float> output = mixer.output(4000);
 	size_t wrong = 0;
 	size_t first = 0;
 	for (size_t i = 0; i < output.size(); ++i)
 	{
-		const double send = gain(-6.0) * (mutePreSends ? audible(i) : 1.0);
-		if (std::abs(output[i] - (input[i] * (audible(i) + send))) > 1e-6 && wrong++ == 0)
+		const double send = sent[i] - alone[i];
+		const double expected = (alone[i] * audible(i)) + (send * (mutePreSends ? audible(i) : 1.0));
+		if (std::abs(output[i] - expected) > 1e-6 && wrong++ == 0)
 			first = i;
 	}
 	INFO(wrong << " wrong frames, the first at " << first);
@@ -503,25 +556,172 @@ TEST_CASE("Mute Pre-Send when Mute: mute automation mutes pre-fader sends from i
 TEST_CASE(
 	"Mute Pre-Send when Mute switched on or off for a muted channel glides its pre-fader sends there", "[integration]")
 {
-	Sends mixer;
-	mixer.set({{"mute", true},
-		{"sends", {{{"send", 1}, {"destination", mixer.effect}, {"on", true}, {"level", -6.0}, {"preFader", true}}}}});
-	run(mixer.client, "audio.render", {{"frames", 128}});
+	const int blockSize = GENERATE(64, 100);
+	INFO("block size " << blockSize);
+	const auto block = static_cast<int64_t>(blockSize);
+	Sends mixer(blockSize);
+	mixer.set({{"mute", true}});
+	sendPreFader(mixer);
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 2 * block}});
 	run(mixer.client, "settings.set", {{"key", "audio.mutePreSends"}, {"value", true}});
-	run(mixer.client, "audio.render", {{"frames", 128}});
+	run(mixer.client, "audio.render", {{"frames", 2 * block}});
 	run(mixer.client, "settings.set", {{"key", "audio.mutePreSends"}, {"value", false}});
-	run(mixer.client, "audio.render", {{"frames", 128}});
+	run(mixer.client, "audio.render", {{"frames", 2 * block}});
+	const std::vector<float> output = mixer.output(6 * block);
+
+	// The track's input, as it passes it on alone. Only the send's gain glides, out over the first block of the new
+	// graph and in again over the first block of the next one, as on a channel the mute button doesn't mute.
+	const std::vector<float> input = played(blockSize, Strip::Stereo, [](Sends&) {}, 6 * block);
 	const double half = gain(-6.0);
-	checkGain(mixer.output(384),
-		[half](size_t i)
+	const auto expected = [half, block](size_t i)
+	{
+		const auto frame = static_cast<int64_t>(i);
+		const double x = static_cast<double>((frame % block) + 1) / static_cast<double>(block);
+		switch (frame / block)
 		{
-			const double x = std::min(1.0, static_cast<double>((i % 128) + 1) / 64.0); // through a block's glide
-			if (i < 128)
-				return half;
-			if (i < 256)
-				return half * (1.0 - x);
+		case 2:
+			return half * (1.0 - x);
+		case 3:
+			return 0.0;
+		case 4:
 			return half * x;
-		});
+		default:
+			return half;
+		}
+	};
+	size_t wrong = 0;
+	size_t first = 0;
+	for (size_t i = 0; i < output.size(); ++i)
+		if (std::abs(output[i] - (input[i] * expected(i))) > 1e-6 && wrong++ == 0)
+			first = i;
+	INFO(wrong << " wrong frames, the first at " << first << ": " << output[first] << " instead of "
+			   << input[first] * expected(first));
+	CHECK(wrong == 0);
+	CHECK(std::any_of(input.begin(), input.end(), [](float sample) { return sample != 0.0f; }));
+}
+
+TEST_CASE("Mute Pre-Send when Mute switched on or off under mute automation glides the pre-fader sends there",
+	"[integration]")
+{
+	const int blockSize = GENERATE(64, 100);
+	INFO("block size " << blockSize);
+	const auto block = static_cast<int64_t>(blockSize);
+	Sends mixer(blockSize);
+	sendPreFader(mixer);
+	automateMute(mixer, {{0, 1.0}});
+	run(mixer.client, "transport.play");
+	// Muted by then, its 5 ms glide (240 frames) over.
+	run(mixer.client, "audio.render", {{"frames", 6 * block}});
+	run(mixer.client, "settings.set", {{"key", "audio.mutePreSends"}, {"value", true}});
+	run(mixer.client, "audio.render", {{"frames", 2 * block}});
+	run(mixer.client, "settings.set", {{"key", "audio.mutePreSends"}, {"value", false}});
+	run(mixer.client, "audio.render", {{"frames", 2 * block}});
+	const std::vector<float> output = mixer.output(10 * block);
+
+	// The track's input, as it passes it on alone. The send glides out over the first block of the new graph, and in
+	// again over the first block of the next one.
+	const std::vector<float> input = played(blockSize, Strip::Stereo, [](Sends&) {}, 10 * block);
+	const double half = gain(-6.0);
+	const auto expected = [half, block](size_t i)
+	{
+		const auto frame = static_cast<int64_t>(i);
+		const double x = static_cast<double>((frame % block) + 1) / static_cast<double>(block);
+		switch (frame / block)
+		{
+		case 6:
+			return half * (1.0 - x);
+		case 7:
+			return 0.0;
+		case 8:
+			return half * x;
+		default:
+			return half;
+		}
+	};
+	size_t wrong = 0;
+	size_t first = 0;
+	for (auto i = static_cast<size_t>(6 * block); i < output.size(); ++i)
+		if (std::abs(output[i] - (input[i] * expected(i))) > 1e-6 && wrong++ == 0)
+			first = i;
+	INFO(wrong << " wrong frames, the first at " << first << ": " << output[first] << " instead of "
+			   << input[first] * expected(first));
+	CHECK(wrong == 0);
+}
+
+TEST_CASE("Mute Pre-Send when Mute: a send that becomes pre-fader under mute automation stays silent", "[integration]")
+{
+	const int blockSize = GENERATE(64, 100);
+	const bool added = GENERATE(false, true);
+	INFO("block size " << blockSize << (added ? ", a new send" : ", a post-fader send switched to pre-fader"));
+	const auto block = static_cast<int64_t>(blockSize);
+	Sends mixer(blockSize);
+	run(mixer.client, "settings.set", {{"key", "audio.mutePreSends"}, {"value", true}});
+	if (!added)
+		mixer.set({{"sends", {{{"send", 1}, {"destination", mixer.effect}, {"on", true}, {"level", -6.0}}}}});
+	automateMute(mixer, {{0, 1.0}});
+	run(mixer.client, "transport.play");
+	// Muted by then, its 5 ms glide (240 frames) over; the channel had no pre-fader tap to mute.
+	run(mixer.client, "audio.render", {{"frames", 6 * block}});
+	sendPreFader(mixer);
+	run(mixer.client, "audio.render", {{"frames", 2 * block}});
+	const std::vector<float> output = mixer.output(8 * block);
+	size_t wrong = 0;
+	size_t first = 0;
+	for (auto i = static_cast<size_t>(6 * block); i < output.size(); ++i)
+		if (output[i] != 0.0f && wrong++ == 0)
+			first = i;
+	INFO(wrong << " frames not silent, the first at " << first << ": " << output[first]);
+	CHECK(wrong == 0);
+}
+
+TEST_CASE("Mute Pre-Send when Mute: handing over between the mute button and mute automation lets no audio through",
+	"[integration]")
+{
+	const int blockSize = GENERATE(64, 100);
+	INFO("block size " << blockSize);
+	const int64_t step = int64_t{4} * blockSize;
+	Sends mixer(blockSize);
+	run(mixer.client, "settings.set", {{"key", "audio.mutePreSends"}, {"value", true}});
+	mixer.set({{"mute", true}});
+	sendPreFader(mixer);
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", step}});
+	const ObjectId lane =
+		run(mixer.client, "automationLane.add", {{"track", mixer.trackId}, {"target", {{"type", "mute"}}}})
+			.at("lane")
+			.at("id")
+			.get<ObjectId>();
+	run(mixer.client, "audio.render", {{"frames", step}});
+	// The lane's first point takes over from the button, and without points the button mutes again.
+	const Json point =
+		run(mixer.client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", 1.0}}}}})
+			.at("points")
+			.at(0);
+	run(mixer.client, "audio.render", {{"frames", step}});
+	run(mixer.client, "automationPoint.remove", {{"lane", lane}, {"points", {point.at("id")}}});
+	run(mixer.client, "audio.render", {{"frames", step}});
+	// Reading off and on again.
+	run(mixer.client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", 1.0}}}}});
+	run(mixer.client, "audio.render", {{"frames", step}});
+	run(mixer.client, "automationLane.set", {{"lane", lane}, {"read", false}});
+	run(mixer.client, "audio.render", {{"frames", step}});
+	run(mixer.client, "automationLane.set", {{"lane", lane}, {"read", true}});
+	run(mixer.client, "audio.render", {{"frames", step}});
+	// Unmuted, the channel and its send are heard.
+	run(mixer.client, "automationLane.set", {{"lane", lane}, {"read", false}});
+	mixer.set({{"mute", false}});
+	run(mixer.client, "audio.render", {{"frames", step}});
+	const std::vector<float> output = mixer.output(8 * step);
+	REQUIRE(output.size() == static_cast<size_t>(8 * step));
+	size_t wrong = 0;
+	size_t first = 0;
+	for (size_t i = 0; i < static_cast<size_t>(7 * step); ++i)
+		if (output[i] != 0.0f && wrong++ == 0)
+			first = i;
+	INFO(wrong << " frames not silent, the first at " << first << ": " << output[first]);
+	CHECK(wrong == 0);
+	CHECK(std::any_of(output.begin() + (7 * step), output.end(), [](float sample) { return sample != 0.0f; }));
 }
 
 TEST_CASE("a send wider than its destination is converted like an output", "[integration]")
@@ -537,12 +737,8 @@ TEST_CASE("a send wider than its destination is converted like an output", "[int
 	REQUIRE(send != graph.at("nodes").end());
 	CHECK(send->at("format") == "stereo");
 	run(mixer.client, "audio.render", {{"frames", 1000}});
-	const std::vector<float> output = mixer.output(1000);
-	const double merge = 0.70794578438413791; // -3.01 dB, and the -3 dB pan law's center
-	size_t wrong = 0;
-	for (size_t i = 0; i < output.size(); ++i)
-		wrong += std::abs(output[i] - (sine()[i] * 2.0 * merge * merge)) > 1e-5 ? 1 : 0;
-	CHECK(wrong == 0);
+	// L and R at -3.01 dB (1/sqrt(2)) each, then the -3 dB pan law's center.
+	checkGain(mixer.output(1000), 2.0 * std::sqrt(0.5) * gain(-3.0));
 }
 
 TEST_CASE("a new group or effect track for selected tracks takes their outputs or sends", "[unit]")
@@ -586,12 +782,42 @@ TEST_CASE("a new group or effect track for selected tracks takes their outputs o
 	CHECK_THAT(
 		reject(client, "track.add", {{"type", "effect"}, {"tracks", ids}, {"send", 9}}), ContainsSubstring("send"));
 	CHECK_THAT(reject(client, "track.add", {{"type", "effect"}, {"send", 1}}), ContainsSubstring("send needs tracks"));
-	// A group playing into a group of its own channels would be a loop.
-	const Json inner = run(client, "track.add", {{"type", "group"}});
-	CHECK_THAT(
-		reject(client, "track.add",
-			{{"type", "group"}, {"output", channelOf(inner)}, {"tracks", Json::array({inner.at("track").at("id")})}}),
-		ContainsSubstring("loop"));
+}
+
+TEST_CASE("group and effect tracks for selected tracks leave out the tracks that would close a loop", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json audio = run(client, "track.add", {{"type", "audio"}});
+	const ObjectId main = channel(client, channelOf(audio)).at("output").get<ObjectId>();
+
+	// A new group in the project's Group folder plays into the folder's group channel, which can't play into it, so
+	// with the folder selected, only the audio track plays into the new group (reference manual p. 546).
+	const Json folder = run(client, "track.add", {{"type", "folder"}, {"name", "Group"}, {"groupChannel", true}});
+	const Json both = {trackOf(folder), trackOf(audio)};
+	const Json added = run(client, "track.add", {{"type", "group"}, {"projectFolder", true}, {"tracks", both}});
+	CHECK(added.at("track").at("parent") == trackOf(folder));
+	CHECK(channel(client, channelOf(added)).at("output") == channelOf(folder));
+	CHECK(channel(client, channelOf(folder)).at("output") == main);
+	CHECK(channel(client, channelOf(audio)).at("output") == channelOf(added));
+	run(client, "history.undo");
+	CHECK(channel(client, channelOf(audio)).at("output") == main);
+
+	// Likewise, an effect channel that the new one plays into keeps its sends, and the audio track sends to it
+	// (p. 554), also with send.
+	const Json effect = run(client, "track.add", {{"type", "effect"}});
+	const Json selection = {trackOf(effect), trackOf(audio)};
+	for (const Json& parameters : {Json::object(), Json{{"send", 2}}})
+	{
+		Json add = parameters;
+		add.update({{"type", "effect"}, {"output", channelOf(effect)}, {"tracks", selection}});
+		const ObjectId sent = channelOf(run(client, "track.add", add));
+		const size_t send = parameters.empty() ? 0 : 1;
+		CHECK(channel(client, channelOf(audio)).at("sends")[send].at("destination") == sent);
+		const Json kept = channel(client, channelOf(effect)).at("sends");
+		CHECK(std::all_of(kept.begin(), kept.end(), [](const Json& item) { return item.at("destination") == 0; }));
+		run(client, "history.undo");
+	}
 }
 
 TEST_CASE(
@@ -622,6 +848,13 @@ TEST_CASE(
 	CHECK(channel(client, channelOf(full)).at("output") == group);
 	CHECK(channel(client, channelOf(grouped)).at("output") == group);
 	CHECK(channel(client, channelOf(inside)).at("output") == main);
+
+	// With send, the tracks without an audio channel are left out too.
+	const ObjectId third =
+		channelOf(run(client, "track.add", {{"type", "effect"}, {"tracks", selection}, {"send", 3}}));
+	CHECK(channel(client, channelOf(audio)).at("sends")[2].at("destination") == third);
+	CHECK(channel(client, channelOf(midi)).at("sends") == Json::array());
+	run(client, "history.undo");
 
 	// Those with a free send send to the effect channel; one without stays as it is. One undo takes it all back.
 	const ObjectId effect = channelOf(run(client, "track.add", {{"type", "effect"}, {"tracks", selection}}));

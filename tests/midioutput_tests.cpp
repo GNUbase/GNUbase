@@ -1,0 +1,602 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// MIDI output (#2173, reference manual p. 349): a MIDI track routed to a MIDI output port plays its events there, at
+// the host times of their frames, through a queue the audio thread fills and a thread of its own empties.
+#include "engine/document/serialize.h"
+#include "engine/engine.h"
+#include "engine/time/tempomap.h"
+#include "platform/audio/device.h"
+#include "platform/hosttime.h"
+#include "platform/midi/dummyport.h"
+#include "testutils/testutils.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <chrono>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+using namespace gnubase::engine;
+using Catch::Matchers::ContainsSubstring;
+
+namespace
+{
+	constexpr int64_t g_quarter = gnubase::time::g_ticksPerQuarter; // 24000 frames at 120 BPM and 48 kHz
+
+	Json run(Client& client, const std::string& command, Json parameters = Json::object())
+	{
+		const Result result = client.call(command, std::move(parameters));
+		INFO(command << " failed: " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	}
+
+	std::string reject(Client& client, const std::string& command, Json parameters)
+	{
+		const Result result = client.call(command, std::move(parameters));
+		INFO(command << " succeeded: " << result.value.dump());
+		REQUIRE(!result.ok());
+		return result.error;
+	}
+
+	// A note message as it arrived at the test port: its bytes and its host time.
+	struct Arrived
+	{
+		std::vector<int> bytes;
+		gnubase::HostTime time = 0;
+		bool operator==(const Arrived& other) const { return bytes == other.bytes && time == other.time; }
+	};
+
+	// An engine with the dummy MIDI loopbacks "Synth" and "Drums", on the dummy device in blocks of 4096 frames, and
+	// the notes that arrive at the loopbacks' inputs.
+	struct Setup
+	{
+		Setup() : Setup(synth()) {}
+
+		explicit Setup(std::unique_ptr<gnubase::midi::DummyBackend> dummy)
+			: backend(*dummy), engine(gnubase::audio::makeBackends(), {}, backends(std::move(dummy)))
+		{
+			run(client, "audio.setDevice", {{"blockSize", 4096}, {"inputChannels", 0}});
+			input = backend.openInput("Synth", receive(arrived, &controls));
+			drumsInput = backend.openInput("Drums", receive(drums, nullptr));
+		}
+
+		// Keeps the notes that arrive in into, and the controller messages in controlsInto if it is given.
+		gnubase::midi::Receiver receive(std::vector<Arrived>& into, std::vector<std::vector<int>>* controlsInto)
+		{
+			return [this, &into, controlsInto](const gnubase::audio::MidiMessage& message, gnubase::HostTime time)
+			{
+				const auto status = message.bytes[0] & 0xF0;
+				const std::scoped_lock lock(mutex);
+				if (status == 0xB0 && controlsInto != nullptr)
+					controlsInto->push_back({message.bytes[0], message.bytes[1], message.bytes[2]});
+				else if (status == 0x80 || status == 0x90)
+					into.push_back({{message.bytes[0], message.bytes[1]}, time});
+			};
+		}
+
+		static std::unique_ptr<gnubase::midi::DummyBackend> synth()
+		{
+			auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
+			dummy->addLoopback("Synth");
+			dummy->addLoopback("Drums");
+			return dummy;
+		}
+
+		static std::vector<std::unique_ptr<gnubase::midi::Backend>> backends(
+			std::unique_ptr<gnubase::midi::DummyBackend> dummy)
+		{
+			std::vector<std::unique_ptr<gnubase::midi::Backend>> result;
+			result.push_back(std::move(dummy));
+			return result;
+		}
+
+		// A MIDI track with a part of notes ({position in ticks, length in ticks, pitch}), routed to the port.
+		ObjectId midiTrack(const std::vector<std::vector<int64_t>>& notes, const Json& routing)
+		{
+			const Json added = run(client, "track.add", {{"type", "midi"}});
+			const auto track = added.at("track").at("id").get<ObjectId>();
+			const auto channel = added.at("channel").at("id").get<ObjectId>();
+			const auto part =
+				run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * g_quarter}})
+					.at("part")
+					.at("id")
+					.get<ObjectId>();
+			Json list = Json::array();
+			for (const std::vector<int64_t>& note : notes)
+				list.push_back({{"position", note[0]}, {"length", note[1]}, {"pitch", note[2]}, {"velocity", 0.5}});
+			run(client, "note.add", {{"part", part}, {"notes", std::move(list)}});
+			Json parameters = routing;
+			parameters["channel"] = channel;
+			run(client, "channel.set", parameters);
+			return channel;
+		}
+
+		// Waits until count notes arrived at Synth, or at Drums, at most 10 s.
+		std::vector<Arrived> wait(size_t count) { return waitFor(arrived, count); }
+		std::vector<Arrived> waitForDrums(size_t count) { return waitFor(drums, count); }
+		// The same for controller messages at Synth.
+		std::vector<std::vector<int>> waitForControls(size_t count) { return waitFor(controls, count); }
+
+		template <typename Messages> Messages waitFor(const Messages& messages, size_t count)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+			for (;;)
+			{
+				{
+					const std::scoped_lock lock(mutex);
+					if (messages.size() >= count || std::chrono::steady_clock::now() > deadline)
+						return messages;
+				}
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
+		}
+
+		// Plays the first block and waits until count notes arrived; their times are relative to the first's.
+		std::vector<Arrived> play(size_t count)
+		{
+			run(client, "audio.render", {{"frames", 64}}); // the new graph
+			run(client, "transport.play");
+			run(client, "audio.render", {{"frames", 4096}});
+			std::vector<Arrived> result = wait(count);
+			const gnubase::HostTime first = result.empty() ? 0 : result.front().time;
+			for (Arrived& note : result)
+				note.time -= first;
+			return result;
+		}
+
+		// Renders a block; the host times before and after it.
+		std::pair<gnubase::HostTime, gnubase::HostTime> render()
+		{
+			const gnubase::HostTime before = gnubase::hostTime();
+			run(client, "audio.render", {{"frames", 4096}});
+			return {before, gnubase::hostTime()};
+		}
+
+		Json channel(ObjectId id)
+		{
+			const Json project = run(client, "project.get");
+			for (const Json& found : project.at("channels"))
+				if (found.at("id") == id)
+					return found;
+			return Json::object();
+		}
+
+		gnubase::midi::DummyBackend& backend;
+		Engine engine;
+		Client client{engine};
+		std::mutex mutex;
+		std::vector<Arrived> arrived;
+		std::vector<Arrived> drums;
+		std::vector<std::vector<int>> controls;      // the controller messages that arrived at Synth, their three bytes
+		std::unique_ptr<gnubase::midi::Input> input; // close before the engine's backend goes
+		std::unique_ptr<gnubase::midi::Input> drumsInput;
+	};
+
+	Json toSynth()
+	{
+		return {{"midiPort", "dummy/out/Synth"}};
+	}
+}
+
+TEST_CASE("a MIDI track routed to a MIDI output port plays its notes there at their frames' times", "[integration]")
+{
+	Setup setup;
+	Json routing = toSynth();
+	routing["midiChannel"] = 2; // the notes follow the track's MIDI channel
+	// Frames 0 to 1500 and 750 to 1500: at 48 kHz 15.625 ms apart.
+	setup.midiTrack({{0, g_quarter / 16, 60}, {g_quarter / 32, g_quarter / 32, 64}}, routing);
+	const std::vector<Arrived> arrived = setup.play(4);
+	const std::vector<Arrived> expected = {
+		{{0x92, 60}, 0}, {{0x92, 64}, 15625000}, {{0x82, 60}, 31250000}, {{0x82, 64}, 31250000}};
+	CHECK(arrived == expected);
+}
+
+TEST_CASE("MIDI output reaches the port at the same times for any number of processing threads", "[integration]")
+{
+	const auto played = [](int threads)
+	{
+		Setup setup;
+		run(setup.client, "audio.setProcessing", {{"multiProcessing", threads > 1}, {"threads", threads}});
+		setup.midiTrack({{0, g_quarter / 16, 60}, {g_quarter / 8, g_quarter / 32, 62}}, toSynth());
+		setup.midiTrack({{g_quarter / 32, g_quarter / 32, 67}, {g_quarter / 8, g_quarter / 32, 69}}, toSynth());
+		return setup.play(8);
+	};
+	const std::vector<Arrived> alone = played(1);
+	CHECK(alone.size() == 8);
+	CHECK(played(4) == alone);
+}
+
+TEST_CASE("a MIDI channel that leaves its MIDI output port ends its notes there in the next block", "[integration]")
+{
+	Setup setup;
+	const ObjectId channel = setup.midiTrack({{0, 2 * g_quarter, 60}}, toSynth());
+	REQUIRE(setup.play(1).size() == 1);
+	SECTION("routed to no port")
+	{
+		run(setup.client, "channel.set", {{"channel", channel}, {"midiPort", ""}});
+	}
+	SECTION("removed")
+	{
+		run(setup.client, "track.remove", {{"track", setup.channel(channel).at("track")}});
+	}
+	const auto [before, after] = setup.render();
+	const std::vector<Arrived> arrived = setup.wait(2);
+	REQUIRE(arrived.size() == 2);
+	CHECK(arrived[1].bytes == std::vector<int>{0x80, 60});
+	CHECK(arrived[1].time >= before);
+	CHECK(arrived[1].time <= after);
+}
+
+TEST_CASE("a note that another channel on the MIDI output port holds sounds on when one leaves", "[integration]")
+{
+	Setup setup;
+	const ObjectId first = setup.midiTrack({{0, 2 * g_quarter, 60}}, toSynth());
+	const ObjectId second = setup.midiTrack({{0, 2 * g_quarter, 60}}, toSynth());
+	REQUIRE(setup.play(2).size() == 2);
+	run(setup.client, "track.remove", {{"track", setup.channel(first).at("track")}});
+	setup.render();
+	run(setup.client, "track.remove", {{"track", setup.channel(second).at("track")}});
+	const auto [before, after] = setup.render();
+	const std::vector<Arrived> arrived = setup.wait(3);
+	REQUIRE(arrived.size() == 3);
+	CHECK(arrived[2].bytes == std::vector<int>{0x80, 60});
+	CHECK(arrived[2].time >= before); // when the second left, not the first
+	CHECK(arrived[2].time <= after);
+}
+
+TEST_CASE("MIDI output goes out one output latency ahead, also after the device reports a new one", "[integration]")
+{
+	Setup setup;
+	setup.midiTrack({{0, g_quarter / 16, 60}}, toSynth());
+	run(setup.client, "audio.render", {{"frames", 64}}); // the graph
+	run(setup.client, "audio.updateLatency", {{"outputLatency", 4800}});
+	run(setup.client, "transport.play");
+	const auto [before, after] = setup.render();
+	const std::vector<Arrived> arrived = setup.wait(1);
+	REQUIRE(!arrived.empty());
+	constexpr gnubase::HostTime ahead = 100000000; // 4800 frames at 48 kHz
+	CHECK(arrived[0].time >= before + ahead);
+	CHECK(arrived[0].time <= after + ahead);
+}
+
+TEST_CASE("a MIDI output port that isn't connected keeps the routing and plays nothing", "[integration]")
+{
+	Setup setup;
+	const ObjectId missing = setup.midiTrack({{0, g_quarter / 16, 60}}, {{"midiPort", "dummy/out/Missing"}});
+	CHECK(setup.channel(missing).at("midiPort") == "dummy/out/Missing");
+	setup.midiTrack({{g_quarter / 32, g_quarter / 32, 64}}, toSynth());
+	const std::vector<Arrived> arrived = setup.play(1);
+	REQUIRE(!arrived.empty());
+	CHECK(arrived[0].bytes == std::vector<int>{0x90, 64}); // the connected port's note comes first
+}
+
+TEST_CASE("a MIDI channel's MIDI output port is undone, saved and loaded", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	const ObjectId channel = setup.midiTrack({}, toSynth());
+	const auto synth = run(client, "track.add", {{"type", "instrument"}}).at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"output", synth}});
+	run(client, "history.undo");
+	CHECK(setup.channel(channel).at("midiPort") == "dummy/out/Synth");
+	CHECK(setup.channel(channel).at("output") == 0);
+	run(client, "channel.set", {{"channel", channel}, {"output", synth}});
+	run(client, "channel.set", {{"channel", channel}, {"midiPort", "dummy/out/Synth"}});
+	run(client, "history.undo");
+	CHECK(setup.channel(channel).at("midiPort") == "");
+	CHECK(setup.channel(channel).at("output") == synth);
+	run(client, "history.redo");
+
+	const Json before = run(client, "project.get");
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "ports.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	CHECK(run(client, "project.get").at("channels") == before.at("channels"));
+	CHECK(setup.channel(channel).at("midiPort") == "dummy/out/Synth");
+
+	// Only MIDI channels keep one.
+	Json saved = before;
+	for (Json& found : saved.at("channels"))
+		found["midiPort"] = "dummy/out/Synth";
+	const Project loaded = projectFromJson(saved);
+	for (const auto& [id, found] : loaded.channels)
+		CHECK(found.midiPort ==
+			(loaded.trackById.at(found.track).type == TrackType::Midi ? "dummy/out/Synth" : std::string()));
+}
+
+TEST_CASE("a MIDI channel plays to an instrument or to a MIDI output port", "[unit]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	const ObjectId channel = setup.midiTrack({}, toSynth());
+	const auto get = [&] { return setup.channel(channel); };
+	CHECK(get().at("midiPort") == "dummy/out/Synth");
+	const auto synth = run(client, "track.add", {{"type", "instrument"}}).at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"output", synth}});
+	CHECK(get().at("midiPort") == ""); // an instrument replaces the port
+	run(client, "channel.set", {{"channel", channel}, {"midiPort", "dummy/out/Synth"}});
+	CHECK(get().at("output") == 0); // and the port the instrument
+	CHECK_THAT(
+		reject(client, "channel.set", {{"channel", channel}, {"output", synth}, {"midiPort", "dummy/out/Synth"}}),
+		ContainsSubstring("not both"));
+	const auto audio = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+	CHECK_THAT(reject(client, "channel.set", {{"channel", audio}, {"midiPort", "dummy/out/Synth"}}),
+		ContainsSubstring("only MIDI channels"));
+}
+
+namespace
+{
+	// Gives the MIDI channel's track a new Empty Map (each sound on its own pitch) whose sounds are changed by sounds.
+	ObjectId drumMap(Setup& setup, ObjectId channel, Json sounds)
+	{
+		return run(setup.client, "drumMap.add", {{"track", setup.channel(channel).at("track")}, {"sounds", sounds}})
+			.at("map")
+			.at("id")
+			.get<ObjectId>();
+	}
+
+	Json toDrums(int pitch)
+	{
+		return Json::array({{{"pitch", pitch}, {"output", "dummy/out/Drums"}}});
+	}
+
+	std::vector<std::vector<int>> bytesOf(const std::vector<Arrived>& arrived)
+	{
+		std::vector<std::vector<int>> result;
+		result.reserve(arrived.size());
+		for (const Arrived& each : arrived)
+			result.push_back(each.bytes);
+		return result;
+	}
+
+	using Messages = std::vector<std::vector<int>>;
+}
+
+TEST_CASE("a drum sound with a MIDI output of its own plays there, the others on the track's", "[integration]")
+{
+	Setup setup;
+	Json routing = toSynth();
+	routing["midiChannel"] = 9;
+	const ObjectId channel = setup.midiTrack({{0, g_quarter / 16, 36}, {g_quarter / 32, g_quarter / 32, 38}}, routing);
+	Json sounds = toDrums(38);
+	sounds.push_back({{"pitch", 36}, {"output", "dummy/out/Synth"}}); // the track's own: plays there once
+	drumMap(setup, channel, sounds);
+	REQUIRE(setup.play(2).size() == 2);
+	CHECK(bytesOf(setup.wait(2)) == Messages{{0x99, 36}, {0x89, 36}});
+	const std::vector<Arrived> drums = setup.waitForDrums(2);
+	CHECK(bytesOf(drums) == Messages{{0x99, 38}, {0x89, 38}});
+}
+
+TEST_CASE("a drum sound with a MIDI output of its own doesn't play on the track's instrument", "[integration]")
+{
+	Setup setup;
+	const ObjectId channel = setup.midiTrack({{0, g_quarter / 16, 36}, {0, g_quarter / 16, 38}}, Json::object());
+	const auto synth = run(setup.client, "track.add", {{"type", "instrument"}}).at("channel").at("id");
+	run(setup.client, "channel.set", {{"channel", synth}, {"instrument", "noteProbe"}});
+	run(setup.client, "channel.set", {{"channel", channel}, {"output", synth}});
+	drumMap(setup, channel, toDrums(38));
+	run(setup.client, "audio.render", {{"frames", 64}}); // the new graph
+	run(setup.client, "midi.capture", {{"start", true}});
+	run(setup.client, "transport.play");
+	run(setup.client, "audio.render", {{"frames", 4096}});
+	Messages instrument;
+	const Json capture = run(setup.client, "midi.capture");
+	for (const Json& captured : capture.at("captured"))
+		instrument.push_back({captured.at("bytes").at(0).get<int>(), captured.at("bytes").at(1).get<int>()});
+	CHECK(instrument == Messages{{0x90, 36}, {0x80, 36}});
+	CHECK(bytesOf(setup.waitForDrums(2)) == Messages{{0x90, 38}, {0x80, 38}});
+}
+
+TEST_CASE("what is played into a track and auditioned goes to its drum sound's MIDI output", "[integration]")
+{
+	Setup setup;
+	const ObjectId channel = setup.midiTrack({}, toSynth());
+	run(setup.client, "channel.set", {{"channel", channel}, {"monitor", true}});
+	drumMap(setup, channel, toDrums(38));
+	run(setup.client, "audio.render", {{"frames", 64}}); // the new graph
+	run(setup.client, "midi.keyboard", {{"messages", {{{"bytes", {0x90, 38, 100}}}, {{"bytes", {0x90, 36, 100}}}}}});
+	run(setup.client, "audio.render", {{"frames", 4096}});
+	CHECK(bytesOf(setup.waitForDrums(1)) == Messages{{0x90, 38}});
+	CHECK(bytesOf(setup.wait(1)) == Messages{{0x90, 36}});
+	// The drum editor's audition of the sound.
+	run(setup.client, "midi.inject",
+		{{"channel", channel}, {"drumSounds", true}, {"messages", {{{"position", 0}, {"bytes", {0x80, 38, 0}}}}}});
+	run(setup.client, "audio.render", {{"frames", 4096}});
+	CHECK(bytesOf(setup.waitForDrums(2)) == Messages{{0x90, 38}, {0x80, 38}});
+}
+
+TEST_CASE("a drum sound's note ends at its MIDI output when the sound leaves it", "[integration]")
+{
+	Setup setup;
+	const ObjectId channel = setup.midiTrack({{0, 2 * g_quarter, 38}}, toSynth());
+	const ObjectId map = drumMap(setup, channel, toDrums(38));
+	REQUIRE(setup.play(0).empty());
+	REQUIRE(setup.waitForDrums(1).size() == 1);
+	run(setup.client, "drumMap.set", {{"map", map}, {"sounds", {{{"pitch", 38}, {"output", ""}}}}});
+	const auto [before, after] = setup.render();
+	const std::vector<Arrived> drums = setup.waitForDrums(2);
+	REQUIRE(drums.size() == 2);
+	CHECK(drums[1].bytes == std::vector<int>{0x80, 38});
+	CHECK(drums[1].time >= before);
+	CHECK(drums[1].time <= after);
+}
+
+TEST_CASE(
+	"a drum sound's MIDI output takes its own MIDI channel, the first unmuted sound of an O-note", "[integration]")
+{
+	Setup setup;
+	const ObjectId channel = setup.midiTrack(
+		{{0, g_quarter / 32, 38}, {g_quarter / 32, g_quarter / 32, 42}, {g_quarter / 16, g_quarter / 32, 46}},
+		toSynth());
+	drumMap(setup, channel,
+		{{{"pitch", 38}, {"channel", 5}, {"output", "dummy/out/Drums"}}, // its own channel reaches its port
+			{{"pitch", 40}, {"oNote", 42}, {"output", ""}}, // the first by pitch on O-note 42 takes the output
+			{{"pitch", 42}, {"output", "dummy/out/Drums"}},
+			{{"pitch", 44}, {"oNote", 46}, {"mute", true}, {"output", ""}}, // muted: doesn't count
+			{{"pitch", 46}, {"output", "dummy/out/Drums"}}});
+	REQUIRE(setup.play(2).size() == 2);
+	CHECK(bytesOf(setup.wait(2)) == Messages{{0x90, 42}, {0x80, 42}});
+	CHECK(bytesOf(setup.waitForDrums(4)) == Messages{{0x95, 38}, {0x85, 38}, {0x90, 46}, {0x80, 46}});
+}
+
+TEST_CASE("a MIDI output port plugged in after the routing plays at once, and one that comes back opens again",
+	"[integration]")
+{
+	Setup setup;
+	setup.backend.removeLoopback("Synth");
+	run(setup.client, "midi.refresh");
+	// Frames 0 and 12000, the second in the third block.
+	setup.midiTrack({{0, g_quarter / 16, 60}, {g_quarter / 2, g_quarter / 16, 64}}, toSynth());
+	run(setup.client, "audio.render", {{"frames", 64}}); // the graph, while the port isn't there
+	setup.backend.addLoopback("Synth");
+	run(setup.client, "midi.refresh");
+	REQUIRE(setup.play(2).size() >= 2); // the note-on and note-off of 60, before the port goes
+
+	// Unplugged and plugged in again: the outputs opened before stay silent, as a real device's do.
+	setup.backend.removeLoopback("Synth");
+	run(setup.client, "midi.refresh");
+	setup.backend.addLoopback("Synth");
+	run(setup.client, "midi.refresh");
+	setup.render();
+	setup.render();
+	const std::vector<Arrived> arrived = setup.wait(3);
+	REQUIRE(arrived.size() >= 3);
+	CHECK(arrived[2].bytes == std::vector<int>{0x90, 64});
+}
+
+TEST_CASE("a MIDI track that names a MIDI device with an output plays to the device's port", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "midiDevice.install", {{"name", "Rack"}});
+	const Json device =
+		run(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"output", "dummy/out/Synth"}});
+	CHECK(device.at("device").at("output") == "dummy/out/Synth");
+	CHECK(run(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}}).at("device").at("output") ==
+		"dummy/out/Synth"); // kept when left out
+	// An instrument the track plays to comes first.
+	const auto synth = run(client, "track.add", {{"type", "instrument"}}).at("channel").at("id").get<ObjectId>();
+	setup.midiTrack({{0, g_quarter / 16, 60}}, {{"device", "Rack"}, {"output", synth}});
+	const ObjectId channel = setup.midiTrack({{g_quarter / 32, 2 * g_quarter, 64}}, {{"device", "Rack"}});
+	const std::vector<Arrived> arrived = setup.play(1);
+	REQUIRE(!arrived.empty());
+	CHECK(arrived[0].bytes == std::vector<int>{0x90, 64});
+	CHECK(setup.channel(channel).at("midiPort") == ""); // the channel's own port stays empty
+
+	// A device that no longer has an output ends the note there, as a channel that leaves its port does.
+	run(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"output", ""}});
+	const auto [before, after] = setup.render();
+	const std::vector<Arrived> ended = setup.wait(2);
+	REQUIRE(ended.size() == 2);
+	CHECK(ended[1].bytes == std::vector<int>{0x80, 64});
+	CHECK(ended[1].time >= before);
+	CHECK(ended[1].time <= after);
+}
+
+TEST_CASE("the metronome's MIDI click plays to a MIDI output port", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "transport.set", {{"metronome", true}});
+	const Json set = run(client, "metronome.set",
+		{{"audio", {{"enabled", false}}}, {"midi", {{"enabled", true}, {"port", "dummy/out/Synth"}, {"channel", 10}}}});
+	CHECK(set.at("midi").at("port") == "dummy/out/Synth");
+	const std::vector<Arrived> arrived = setup.play(2);
+	REQUIRE(arrived.size() == 2);
+	CHECK(arrived[0].bytes == std::vector<int>{0x99, 76}); // accent 1's note, on channel 10
+	CHECK(arrived[1].bytes == std::vector<int>{0x89, 76});
+	CHECK(arrived[1].time == 50000000); // 50 ms
+
+	// A port and an instrument replace each other.
+	const auto synth = run(client, "track.add", {{"type", "instrument"}}).at("channel").at("id").get<ObjectId>();
+	CHECK(run(client, "metronome.set", {{"midi", {{"destination", synth}}}}).at("midi").at("port") == "");
+	const Json back = run(client, "metronome.set", {{"midi", {{"port", "dummy/out/Synth"}}}});
+	CHECK(back.at("midi").at("destination").is_null());
+	CHECK_THAT(reject(client, "metronome.set", {{"midi", {{"destination", synth}, {"port", "dummy/out/Synth"}}}}),
+		ContainsSubstring("not both"));
+}
+
+TEST_CASE("midi.reset sends All Notes Off and Reset All Controllers to the MIDI output ports", "[integration]")
+{
+	Setup setup;
+	setup.midiTrack({}, toSynth());
+	run(setup.client, "audio.render", {{"frames", 64}}); // the graph opens the port
+	run(setup.client, "midi.reset");
+	const std::vector<std::vector<int>> controls = setup.waitForControls(32);
+	std::vector<std::vector<int>> expected;
+	for (int channel = 0; channel < 16; ++channel)
+	{
+		expected.push_back({0xB0 | channel, 123, 0});
+		expected.push_back({0xB0 | channel, 121, 0});
+	}
+	CHECK(controls == expected);
+}
+
+TEST_CASE("a MIDI device's panel sends its controls to the device's output port", "[integration]")
+{
+	// Device panels, reference manual pp. 1115-1117: controls assigned to MIDI controllers on the panel's channel.
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "midiDevice.install", {{"name", "Rack"}});
+	const Json panels = {{{"name", "Filter"}, {"channel", 3},
+		{"controls",
+			{{{"name", "Cutoff"}, {"controller", 74}},
+				{{"name", "Resonance"}, {"kind", "fader"}, {"controller", 71}, {"min", 10}, {"max", 100},
+					{"default", 50}},
+				{{"name", "Hold"}, {"kind", "switch"}, {"controller", 64}}}}}};
+	const auto send = [&](const std::string& control, int value)
+	{
+		return client.call("midiDevice.sendControl",
+			{{"device", "Rack"}, {"panel", "Filter"}, {"control", control}, {"value", value}});
+	};
+	// Without an output nothing goes out.
+	run(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", panels}});
+	CHECK(send("Cutoff", 1).value == Json{{"sent", false}});
+
+	const Json device =
+		run(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"output", "dummy/out/Synth"}});
+	CHECK(device.at("device").at("panels") == panels); // kept when left out
+	CHECK(send("Cutoff", 100).value == Json{{"sent", true}});
+	CHECK(send("Resonance", 60).ok());
+	CHECK(send("Hold", 127).ok());
+	CHECK(send("Hold", 0).ok());
+	CHECK(setup.waitForControls(4) ==
+		std::vector<std::vector<int>>{{0xB2, 74, 100}, {0xB2, 71, 60}, {0xB2, 64, 127}, {0xB2, 64, 0}});
+
+	// Values outside the range, a switch between its two, and names the device doesn't have are refused.
+	CHECK_THAT(send("Resonance", 101).error, ContainsSubstring("range"));
+	CHECK_THAT(send("Hold", 64).error, ContainsSubstring("min or its max"));
+	CHECK_THAT(send("Other", 1).error, ContainsSubstring("no control Other"));
+	CHECK_THAT(reject(client, "midiDevice.sendControl",
+				   {{"device", "Rack"}, {"panel", "Other"}, {"control", "Cutoff"}, {"value", 1}}),
+		ContainsSubstring("Rack has no panel Other"));
+	CHECK_THAT(reject(client, "midiDevice.sendControl",
+				   {{"device", "Other"}, {"panel", "Filter"}, {"control", "Cutoff"}, {"value", 1}}),
+		ContainsSubstring("no MIDI device Other"));
+
+	// Panels and controls need names of their own and a default within their range, a switch its min or its max;
+	// an empty list removes them.
+	const auto refused = [&](const Json& changed)
+	{ return reject(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", changed}}); };
+	CHECK_THAT(refused({panels[0], panels[0]}), ContainsSubstring("two panels Filter"));
+	Json twice = panels;
+	twice[0]["controls"].push_back(panels[0]["controls"][0]);
+	CHECK_THAT(refused(twice), ContainsSubstring("two controls Cutoff"));
+	Json outside = panels;
+	outside[0]["controls"][1]["default"] = 5;
+	CHECK_THAT(refused(outside), ContainsSubstring("min <= default <= max"));
+	Json between = panels;
+	between[0]["controls"][2]["default"] = 64;
+	CHECK_THAT(refused(between), ContainsSubstring("needs its min or its max"));
+	CHECK(!run(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", Json::array()}})
+			.at("device")
+			.contains("panels"));
+}

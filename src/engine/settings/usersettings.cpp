@@ -10,6 +10,7 @@
 #include "platform/files.h"
 
 #include <algorithm>
+#include <array>
 #include <exception>
 #include <filesystem>
 #include <optional>
@@ -79,7 +80,8 @@ namespace gnubase::engine::settings
 						{"sections", {{"type", "object"}, {"additionalProperties", sections}}},
 						{"sizes", {{"type", "object"}, {"additionalProperties", {{"type", "number"}, {"minimum", 0}}}}},
 						{"open", {{"type", "boolean"}}}, {"maximized", {{"type", "boolean"}}}, {"bounds", bounds},
-						{"monitor", text}, {"fittedWidth", size}}}};
+						{"monitor", text}, {"fittedWidth", size},
+						{"uiScale", {{"type", "number"}, {"exclusiveMinimum", 0}}}}}};
 			const Json panel = {{"type", "object"},
 				{"properties", {{"floating", {{"type", "boolean"}}}, {"bounds", bounds}, {"monitor", text}}}};
 			return {{"type", "object"},
@@ -138,22 +140,46 @@ namespace gnubase::engine::settings
 				{"required", Json::array({"keyCommands", "macros"})}};
 		}
 
+		// ui.eventColors: a fixed number of #rrggbb colors per scheme.
+		Json eventColorsSchema()
+		{
+			const auto colors = [](int count)
+			{
+				return Json{{"type", "array"}, {"minItems", count}, {"maxItems", count},
+					{"items", {{"type", "string"}, {"pattern", "^#[0-9A-Fa-f]{6}$"}, {"maxLength", 7}}}};
+			};
+			return {{"type", "object"},
+				{"properties", {{"velocity", colors(8)}, {"pitch", colors(12)}, {"channel", colors(16)}}},
+				{"required", {"velocity", "pitch", "channel"}}, {"additionalProperties", false}};
+		}
+
 		Json markerColumnsSchema()
 		{
 			const Json column = {
 				{"type", "string"}, {"enum", {"number", "type", "position", "end", "length", "description"}}};
+			// The columns but the position, which can't be hidden.
+			const Json hideable = {{"type", "string"}, {"enum", {"number", "type", "end", "length", "description"}}};
+			const Json width = {{"type", "number"}, {"minimum", 16}, {"maximum", 2000}};
+			Json widths = {{"type", "object"}, {"properties", Json::object()}, {"additionalProperties", false}};
+			for (const char* name : {"number", "type", "position", "end", "length", "description"})
+				widths["properties"][name] = width;
 			return {{"type", "object"},
 				{"properties",
 					{{"order", {{"type", "array"}, {"items", column}}},
-						{"widths",
-							{{"type", "object"},
-								{"additionalProperties", {{"type", "number"}, {"minimum", 16}, {"maximum", 2000}}}}},
-						{"sort", column}, {"descending", {{"type", "boolean"}}}}}};
+						{"hidden", {{"type", "array"}, {"items", hideable}}}, {"widths", widths}, {"sort", column},
+						{"descending", {{"type", "boolean"}}}}},
+				{"additionalProperties", false}};
 		}
 	}
 
 	namespace
 	{
+		// The meter display's thresholds (reference manual p. 539), which its measurement presets hold.
+		constexpr std::array<const char*, 8> g_meterThresholds = {"meter.momentaryMaxReference",
+			"meter.momentaryMaxTolerance", "meter.shortTermReference", "meter.shortTermTolerance",
+			"meter.integratedReference", "meter.integratedTolerance", "meter.truePeakReference",
+			"meter.truePeakTolerance"};
+
 		void require(bool condition, const std::string& message)
 		{
 			if (!condition)
@@ -265,6 +291,64 @@ namespace gnubase::engine::settings
 
 	namespace
 	{
+		// meter.savePreset and meter.removePreset: the meter display's measurement presets of its thresholds
+		// (docs/features/metering.md, reference manual p. 539).
+		void registerMeterPresetCommands(Engine& engine, Store& store, const Changed& changed)
+		{
+			const Json name = {{"type", "string"}, {"description", "The preset's name."}};
+			const std::string presets = "meter.presets";
+			engine.registerCommand(
+				{"meter.savePreset", 1,
+					"Saves a measurement preset of the meter display's thresholds (the user setting meter.presets, "
+					"reference manual p. 539): the values of the settings meter.momentaryMaxReference, "
+					"meter.momentaryMaxTolerance and so on for shortTerm, integrated and truePeak, those not given "
+					"their current ones. Each must fit its setting. Replaces a preset of the same name. Loading one "
+					"is settings.set with its values.",
+					{{"type", "object"},
+						{"properties",
+							{{"name", name},
+								{"values",
+									{{"type", "object"},
+										{"description",
+											"Thresholds' values by setting, by default the current ones."}}}}},
+						{"required", Json::array({"name"})}, {"additionalProperties", false}},
+					{{"type", "object"}}, false},
+				[&store, changed, presets](CommandContext& context)
+				{
+					const Json& parameters = context.parameters();
+					const auto preset = parameters.at("name").get<std::string>();
+					require(!preset.empty(), "name must not be empty");
+					const Json given = parameters.value("values", Json::object());
+					for (const auto& item : given.items())
+						require(std::find(g_meterThresholds.begin(), g_meterThresholds.end(), item.key()) !=
+								g_meterThresholds.end(),
+							item.key() + " is no threshold of the meter display");
+					Json saved = Json::object();
+					for (const char* setting : g_meterThresholds)
+						saved[setting] = given.value(setting, store.value(setting));
+					for (const Definition& definition : store.format().definitions)
+						if (saved.contains(definition.key))
+							if (const std::string problem =
+									validate(saved.at(definition.key), definition.schema, definition.key);
+								!problem.empty())
+								throw CommandError(problem);
+					changePresets(context, store, changed, [&](Json& all) { all[preset] = saved; }, presets);
+					return Json::object();
+				});
+			engine.registerCommand({"meter.removePreset", 1, "Removes one of the meter display's measurement presets.",
+									   {{"type", "object"}, {"properties", {{"name", name}}},
+										   {"required", Json::array({"name"})}, {"additionalProperties", false}},
+									   {{"type", "object"}}, false},
+				[&store, changed, presets](CommandContext& context)
+				{
+					const auto preset = context.parameters().at("name").get<std::string>();
+					changePresets(
+						context, store, changed, [&preset](Json& all)
+						{ require(all.erase(preset) == 1, "no measurement preset " + preset); }, presets);
+					return Json::object();
+				});
+		}
+
 		// keyCommands.*: the key commands presets and files (docs/features/key-commands.md, reference manual p. 1559).
 		void registerKeyCommandCommands(Engine& engine, Store& store, const Changed& changed)
 		{
@@ -417,8 +501,8 @@ namespace gnubase::engine::settings
 					"The level at which listening channels play on the monitoring bus, in dB from -144 to 12.",
 					Json{{"type", "number"}, {"minimum", -144}, {"maximum", 12}}, 0.0},
 				{"audio.mutePreSends",
-					"Mute Pre-Send when Mute: a channel's mute button also mutes its pre-fader sends (reference "
-					"manual p. 1623); off, they play on while it is muted.",
+					"Mute Pre-Send when Mute: muting a channel, with its mute button or its mute automation, also "
+					"mutes its pre-fader sends (reference manual p. 1623); off, they play on while it is muted.",
 					Json{{"type", "boolean"}}, false, true},
 				{"audio.portSettings",
 					"How the audio devices' ports are shown (audio.setPort), by backend/device id/in or out/system "
@@ -435,7 +519,8 @@ namespace gnubase::engine::settings
 					"The device that plays while the chosen audio device is lost, until it returns: none, default (the "
 					"lost device's backend's default device, or the dummy device if that doesn't open), or dummy (the "
 					"dummy device: no sound, but the transport moves and the project plays on). The engine switches "
-					"back once the lost device returns.",
+					"back once the lost device returns. With default, a device that the windowed app can't open when "
+					"it starts gives way to its backend's default device too, instead of the dummy device.",
 					Json{{"type", "string"}, {"enum", {"none", "default", "dummy"}}}, "none"},
 				{"audio.preRecordSeconds",
 					"Audio pre-record: how many seconds of input from before recording starts go into the files of "
@@ -498,15 +583,18 @@ namespace gnubase::engine::settings
 								{"required", Json::array({"name", "color"})}, {"additionalProperties", false}}}},
 					Json::array()},
 				{"editing.defaultCrossfade",
-					"The default crossfade (reference manual p. 392): its mode and the shapes of its fade in and fade "
-					"out, which event.crossfade gives new crossfades; the crossfade editor's As Default sets it.",
+					"The default crossfade (reference manual pp. 388, 391): its mode and the shapes of its fade in and "
+					"fade out, which new crossfades get (event.crossfade, and crossfade.set without a mode, as audio "
+					"quantize and closing gaps use it), and its length in seconds, by which event.crossfade makes "
+					"events overlap whose clips overlap; the crossfade editor's As Default sets it.",
 					Json{{"type", "object"},
 						{"properties",
 							{{"mode", {{"type", "string"}, {"enum", crossfadeModeNames()}}},
 								{"shape", {{"type", "string"}, {"enum", fadeShapeNames()}}},
-								{"outShape", {{"type", "string"}, {"enum", fadeShapeNames()}}}}},
+								{"outShape", {{"type", "string"}, {"enum", fadeShapeNames()}}},
+								{"length", {{"type", "number"}, {"minimum", 0}}}}},
 						{"required", {"mode", "shape", "outShape"}}, {"additionalProperties", false}},
-					Json{{"mode", "equalGain"}, {"shape", "linear"}, {"outShape", "linear"}}},
+					Json{{"mode", "equalGain"}, {"shape", "linear"}, {"outShape", "linear"}, {"length", 0.01}}},
 				{"editing.defaultFadeIn",
 					"The default fade in (reference manual p. 385): its shape and length in seconds, which Apply "
 					"Standard Fade In gives the selected audio events; the fade dialog's As Default sets it.",
@@ -555,6 +643,14 @@ namespace gnubase::engine::settings
 					"editing.importAudio* settings. The dialog's Do not ask again switches to useSettings.",
 					Json{{"type", "string"}, {"enum", {"openOptionsDialog", "useSettings"}}}, "openOptionsDialog",
 					true},
+				{"editing.rangeToolSplitsPartlySelectedEvents",
+					"Range Tool Splits Partly Selected Events (reference manual pp. 293, 1595): Mute, Unmute and "
+					"Range Start and Range End to Cursor on a selection range work on what lies in it, cutting the "
+					"events and parts it reaches into at its edges (range.set, range.move). Off, they work on the "
+					"selected events. Mute Source Events of a range render (track.renderInPlace, p. 1476) follows it "
+					"too: on, it mutes what lies in the range, cut at its edges; off, every event and part the range "
+					"reaches into, whole (range.set's whole).",
+					Json{{"type", "boolean"}}, false, true},
 				{"editing.tempoType",
 					"The type of new tempo events (reference manual p. 1448): ramp changes the tempo gradually from "
 					"the event before, step jumps, auto takes the type of the event before (tempo.add, tempo.tap).",
@@ -580,8 +676,14 @@ namespace gnubase::engine::settings
 					"Use Drum Editor when Drum Map is assigned (reference manual p. 1603): a closed editor opens the "
 					"parts of a track with a drum map in the drum editor (editor.open).",
 					Json{{"type", "boolean"}}, true, true},
+				{"meter.alignmentLevel",
+					"Alignment level (reference manual p. 534): where the meter display's broadcast scales "
+					"(meter.scale din, ebu, british and nordic) put their alignment level: -9, -12, -14, -15, -18, "
+					"-20 or -22 dBFS.",
+					Json{{"type", "number"}, {"enum", {-9, -12, -14, -15, -18, -20, -22}}}, -18.0},
 				{"meter.fallback",
-					"Meters' Fallback (reference manual p. 1614): how fast the channel meters' bars fall after a "
+					"Meters' Fallback (reference manual p. 1614): how fast the channel meters' and the master meter's "
+					"bars fall after a "
 					"peak, 1 to 100 dB per second.",
 					Json{{"type", "number"}, {"minimum", 1}, {"maximum", 100}}, 20.0, true},
 				{"meter.holdForever",
@@ -636,6 +738,13 @@ namespace gnubase::engine::settings
 					"and muting, without the "
 					"panner; postPanner, after the panner too, both sides of a mono channel's panner.",
 					Json{{"type", "string"}, {"enum", {"input", "postFader", "postPanner"}}}, "postPanner"},
+				{"meter.presets",
+					"The measurement presets of the meter display's thresholds (reference manual p. 539), by name: "
+					"each the values of the settings meter.momentaryMaxReference, meter.momentaryMaxTolerance and so "
+					"on for shortTerm, integrated and truePeak (meter.savePreset). Loading one is settings.set with "
+					"its "
+					"values.",
+					Json{{"type", "object"}}, Json::object()},
 				{"meter.resetOnStart",
 					"Reset on Start: the loudness meter, and the main mix's peak and RMS maxima, start over when "
 					"playback starts (see meter.get).",
@@ -648,6 +757,16 @@ namespace gnubase::engine::settings
 					"Resolution (reference manual p. 540): how much of the signal the master meter's RMS level "
 					"averages, 1 to 1000 ms (see meter.get).",
 					Json{{"type", "integer"}, {"minimum", 1}, {"maximum", 1000}}, 300},
+				{"meter.scale",
+					"The master meter's Peak Program Meter scale (reference manual p. 534): digital (-60 to 0 dBFS), "
+					"din, ebu, british and nordic (the broadcast scales, at meter.alignmentLevel), k20, k14 and k12 "
+					"(the K-System), or digital3, digital6 and digital12 (up to +3, +6 and +12 dBFS). Its headroom is "
+					"a red line.",
+					Json{{"type", "string"},
+						{"enum",
+							{"digital", "din", "ebu", "british", "nordic", "k20", "k14", "k12", "digital3", "digital6",
+								"digital12"}}},
+					"digital"},
 				{"meter.shortTermReference",
 					"Short-Term threshold (reference manual p. 539): the meter display's Short-Term readout turns red "
 					"above "
@@ -687,11 +806,15 @@ namespace gnubase::engine::settings
 					"channel's last program change before that position.",
 					Json{{"type", "boolean"}}, true, true},
 				{"midi.devices",
-					"The installed MIDI devices (midiDevice.install), by name: each has banks and an optional "
-					"bankAssignment. Each bank has a name and patches, each patch a name, a program (0 to 127), an "
+					"The installed MIDI devices (midiDevice.install), by name: each has banks, an optional "
+					"bankAssignment and an optional output, the MIDI output port it is connected to. Each bank has a "
+					"name and patches, each patch a name, a program (0 to 127), an "
 					"optional bank (0 to 16383, sent as bank select MSB and LSB) and an optional folder it is listed "
-					"in. bankAssignment gives MIDI channels \"1\" to \"16\" a bank by its index (midiDevice.set). A "
-					"MIDI track that names a device (channel.set device) chooses its program and bank by patch.",
+					"in, a path with / between nested folders; a bank's optional folders are folders it keeps even "
+					"while they are empty. bankAssignment gives MIDI channels \"1\" to \"16\" a bank by its index "
+					"(midiDevice.set). A "
+					"MIDI track that names a device (channel.set device) chooses its program and bank by patch, and "
+					"plays to the device's output when it plays to neither an instrument nor a port of its own.",
 					midi::devicesSchema(), Json::object()},
 				{"midi.importAutomation",
 					"Import Controller as Automation Tracks (reference manual p. 365): importing a MIDI file in the "
@@ -804,10 +927,17 @@ namespace gnubase::engine::settings
 					"p. 992), which Freeze Selected Tracks (with Current Settings) freezes with too: track.freeze's "
 					"includeInserts.",
 					Json{{"type", "boolean"}}, true},
+				{"render.deleteFreezeFiles",
+					"The Unfreeze Channel Options dialog's Delete Freeze Files (reference manual p. 993), which "
+					"Unfreeze Selected Tracks (with Current Settings) unfreezes with too: track.unfreeze's "
+					"deleteFiles. Off, Keep Freeze Files.",
+					Json{{"type", "boolean"}}, false},
 				{"render.options",
 					"The Render Tracks and Render Selection dialogs' options (reference manual pp. 1471-1477), which "
-					"Render (with Current Settings) renders with too: track.renderInPlace's mode, processing, tail, "
-					"sampleFormat, sourceTracks, hideSourceTracks, sourceEvents and name.",
+					"Render (with Current Settings) renders with too: track.renderInPlace's mode, processing, tail "
+					"(Tail Mode Seconds) or tailBars (Bars & Beats; neither is Off), sampleFormat, sourceTracks, "
+					"hideSourceTracks, sourceEvents, name, folder (File Path) and mixdown (Mix down to One Audio "
+					"File, for several tracks that don't render dry).",
 					Json{{"type", "object"}, {"additionalProperties", false},
 						{"properties",
 							{{"mode", {{"type", "string"}, {"enum", {"oneEvent", "separateEvents", "blockEvents"}}}},
@@ -819,7 +949,10 @@ namespace gnubase::engine::settings
 								{"sourceTracks", {{"type", "string"}, {"enum", {"keep", "mute", "disable", "remove"}}}},
 								{"hideSourceTracks", {{"type", "boolean"}}},
 								{"sourceEvents", {{"type", "string"}, {"enum", {"keep", "mute"}}}},
-								{"name", {{"type", "string"}, {"minLength", 1}}}}}},
+								{"name", {{"type", "string"}, {"minLength", 1}}},
+								{"tailBars", {{"type", "number"}, {"minimum", 0}, {"maximum", 16}}},
+								{"folder", {{"type", "string"}, {"minLength", 1}}},
+								{"mixdown", {{"type", "boolean"}}}}}},
 					Json::object()},
 				{"transport.cycleFollowsMarkers",
 					"Locating to a marker sets the left and right locators to it (marker.locate, marker.locateNext, "
@@ -831,6 +964,21 @@ namespace gnubase::engine::settings
 					Json{{"type", "string"},
 						{"enum", {"auto", "selection", "playbackStart", "cursor", "project", "display"}}},
 					"auto"},
+				{"ui.eventColors",
+					"The colors of the MIDI editors' Event Colors schemes, which their setup dialogs set (reference "
+					"manual pp. 1133-1136): velocity, 8 colors for the velocities 0-15 up to 112-127; pitch, 12 for "
+					"the "
+					"pitch classes from C; channel, 16 for the MIDI channels from 1. Colors are #rrggbb.",
+					eventColorsSchema(),
+					Json{{"velocity",
+							 {"#3050c0", "#3080d0", "#30b0b0", "#40c050", "#a0c830", "#e0c030", "#e08030", "#e03030"}},
+						{"pitch",
+							{"#e03838", "#e08c38", "#e0e038", "#8ce038", "#38e038", "#38e08c", "#38e0e0", "#388ce0",
+								"#3838e0", "#8c38e0", "#e038e0", "#e0388c"}},
+						{"channel",
+							{"#e64545", "#e68145", "#e6bd45", "#d1e645", "#95e645", "#59e645", "#45e66d", "#45e6a9",
+								"#45e6e6", "#45a9e6", "#456de6", "#5945e6", "#9545e6", "#d145e6", "#e645bd",
+								"#e64581"}}}},
 				{"ui.folderData",
 					"When folder tracks show the events and parts of the tracks inside them as data blocks in the "
 					"event display: always, never, or hideWhenExpanded (only while the folder is folded).",
@@ -908,8 +1056,9 @@ namespace gnubase::engine::settings
 					Json{{"type", "string"}, {"enum", Json::array({"active", "all", "off"})}}, "active", true},
 				{"ui.markerColumns",
 					"The markers window's columns: order, the columns after the locate column in order (number, "
-					"type, position, end, length, description); widths, each one's width in dp; sort, the column the "
-					"list is sorted by, and descending. What it leaves out has its default.",
+					"type, position, end, length, description); hidden, those left out (all but the position); "
+					"widths, each one's width in dp; sort, the column the list is sorted by, and descending. What "
+					"it leaves out has its default.",
 					markerColumnsSchema(), Json::object()},
 				{"ui.markerIds", "Whether marker events on the marker tracks show their marker ids.",
 					Json{{"type", "boolean"}}, true},
@@ -942,6 +1091,11 @@ namespace gnubase::engine::settings
 					Json{{"type", "boolean"}}, true, true},
 				{"ui.scale", "The UI scale, applied on top of each monitor's own scale.",
 					Json{{"type", "number"}, {"minimum", 0.5}, {"maximum", 4}}, 1.0, true},
+				{"ui.selectColorsByName",
+					"Whether the panes that pick a color of the project's color set (Colorize Selected Tracks, Choose "
+					"Track Color, Choose Event Color) list the colors by name; otherwise they show them as swatches. "
+					"The project colors setup's Options tab sets it (Select Colors by Name, reference manual p. 118).",
+					Json{{"type", "boolean"}}, false},
 				{"ui.chordPads",
 					"The chord pads zone's display settings (reference manual pp. 1390-1391): primary and secondary, "
 					"the chord symbols' types (noteName, roman, nashville; the secondary also none), layout keyboard "
@@ -1008,7 +1162,9 @@ namespace gnubase::engine::settings
 					"(audio, instrument "
 					"and MIDI tracks), read (automation), timeBase, midiChannel (MIDI tracks: their channel.set "
 					"midiChannel, Any or "
-					"1 to 16), editInPlace (MIDI and instrument tracks: Edit In-Place, which opens and closes "
+					"1 to 16), program (Programs: on MIDI tracks their channel.set program and bank, by their device's "
+					"patches with one; on instrument tracks their instrument's programs, instrument.loadProgram), "
+					"editInPlace (MIDI and instrument tracks: Edit In-Place, which opens and closes "
 					"the track's in-place editor), on the tempo track tempoTrack (Activate Tempo "
 					"Track), currentTempo (Current Tempo) and tempoType (Type of New Tempo Points), for marker tracks "
 					"addPositionMarker (Add Position Marker), addCycleMarker (Add Cycle Marker), activateMarkerTrack "
@@ -1040,7 +1196,7 @@ namespace gnubase::engine::settings
 												"activateMarkerTrack", "markerLocate", "markerCycle", "markerZoom",
 												"groupEditing", "signatureLock", "signatureOptions", "arrangerChain",
 												"arrangerItem", "arrangerRepeat", "arrangerMode", "arrangerEditor",
-												"editInPlace"}}}}}}},
+												"editInPlace", "program"}}}}}}},
 					Json{{"audio", {"mute", "solo", "record", "monitor", "read"}},
 						{"instrument", {"mute", "solo", "record", "monitor", "read"}},
 						{"midi", {"mute", "solo", "record", "monitor", "read"}}, {"group", {"mute", "solo", "read"}},
@@ -1103,6 +1259,12 @@ namespace gnubase::engine::settings
 																		{"maximum", 127}}}}}}}}}}},
 								{"required", Json::array({"name", "lanes"})}}}},
 					Json::array()},
+				{"ui.hiddenControllers",
+					"The MIDI controllers, 0 to 127, that the MIDI Controller Setup dialog hides (#737, reference "
+					"manual pp. 1165, 1302): the controller lane menus and the Note Expression section's Input don't "
+					"list them.",
+					Json{{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}},
+					Json::array()},
 				{"ui.samplerPanel",
 					"The sampler panel's toolbar (#1122, reference manual pp. 712, 735): lockParameters, Lock "
 					"Parameter Settings, whether a sample loaded into the sampler keeps its settings, and "
@@ -1131,14 +1293,16 @@ namespace gnubase::engine::settings
 												{"hidden", {{"type", "array"}, {"items", {{"type", "string"}}}}}}}}}}}},
 					Json::object()},
 				{"ui.onScreenKeyboard",
-					"The on-screen keyboard's octave, 0 to 6 (the lowest key is C0 to C6), and the velocity of its "
-					"notes, 1 to 127 (docs/features/onscreen-keyboard.md). Other properties, from later versions, are "
-					"kept.",
+					"The on-screen keyboard's octave, 0 to 6 (the lowest key is C0 to C6), the velocity of its notes, "
+					"1 "
+					"to 127, and its display mode, the piano or the computer keyboard "
+					"(docs/features/onscreen-keyboard.md). Other properties, from later versions, are kept.",
 					Json{{"type", "object"},
 						{"properties",
 							{{"octave", {{"type", "integer"}, {"minimum", 0}, {"maximum", 6}}},
-								{"velocity", {{"type", "integer"}, {"minimum", 1}, {"maximum", 127}}}}}},
-					Json{{"octave", 3}, {"velocity", 100}}},
+								{"velocity", {{"type", "integer"}, {"minimum", 1}, {"maximum", 127}}},
+								{"display", {{"type", "string"}, {"enum", Json::array({"piano", "computer"})}}}}}},
+					Json{{"octave", 3}, {"velocity", 100}, {"display", "piano"}}},
 				{"ui.workspaces",
 					"The global workspaces, for every project (workspace.* commands, docs/features/workspaces.md): "
 					"each a name and its layout, a copy of ui.layout.",
@@ -1165,6 +1329,16 @@ namespace gnubase::engine::settings
 					"event display across only; when off, it zooms the track heights too (docs/features/tools.md).",
 					Json{{"type", "boolean"}}, true, true},
 			};
+			// A measurement preset holds only the meter display's thresholds, each as its setting takes it.
+			Json thresholds = Json::object();
+			for (const Definition& definition : result.definitions)
+				if (std::find(g_meterThresholds.begin(), g_meterThresholds.end(), definition.key) !=
+					g_meterThresholds.end())
+					thresholds[definition.key] = definition.schema;
+			for (Definition& definition : result.definitions)
+				if (definition.key == "meter.presets")
+					definition.schema["additionalProperties"] = {
+						{"type", "object"}, {"properties", thresholds}, {"additionalProperties", false}};
 			return result;
 		}();
 		return format;
@@ -1257,6 +1431,7 @@ namespace gnubase::engine::settings
 
 		registerPresetCommands(engine, store, changed);
 		registerKeyCommandCommands(engine, store, changed);
+		registerMeterPresetCommands(engine, store, changed);
 
 		engine.registerCommand(
 			{"settings.reset", 1,

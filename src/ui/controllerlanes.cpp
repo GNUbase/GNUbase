@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cmath>
 #include <filesystem>
 #include <map>
@@ -44,7 +45,8 @@ namespace gnubase::ui
 			{"articulations", "Articulations"},
 		}};
 
-		// Controllers the menus list by name; all 128 are in the Continuous Controllers submenu.
+		// Controllers the menus list by name; the Continuous Controllers submenu has all those the MIDI Controller
+		// Setup doesn't hide.
 		constexpr std::array<std::pair<int, const char*>, 5> g_namedControllers = {{
 			{1, "Modulation"},
 			{7, "Volume"},
@@ -106,8 +108,9 @@ namespace gnubase::ui
 			return value;
 		}
 
-		// A lane type's items for a menu: the types, named controllers and every controller by sixteen.
-		std::string typeItems()
+		// A lane type's items for a menu: the types, named controllers and every controller by sixteen, but those the
+		// MIDI Controller Setup hides (p. 1165).
+		std::string typeItems(const std::bitset<128>& hidden)
 		{
 			std::string rml;
 			const auto item = [](const std::string& type, int number, const std::string& text)
@@ -119,14 +122,20 @@ namespace gnubase::ui
 				rml += item(type, 0, name);
 			rml += "<menuseparator/>";
 			for (const auto& [number, name] : g_namedControllers)
-				rml += item("controller", number, laneName("controller", number));
+				if (!hidden.test(static_cast<size_t>(number)))
+					rml += item("controller", number, laneName("controller", number));
+			if (hidden.all())
+				return rml;
 			rml += "<menuitem>Continuous Controllers<menu>";
 			for (int group = 0; group < 128; group += 16)
 			{
-				rml += "<menuitem>CC " + std::to_string(group) + "-" + std::to_string(group + 15) + "<menu>";
+				std::string items;
 				for (int number = group; number < group + 16; ++number)
-					rml += item("controller", number, laneName("controller", number));
-				rml += "</menu></menuitem>";
+					if (!hidden.test(static_cast<size_t>(number)))
+						items += item("controller", number, laneName("controller", number));
+				if (!items.empty())
+					rml += "<menuitem>CC " + std::to_string(group) + "-" + std::to_string(group + 15) + "<menu>" +
+						items + "</menu></menuitem>";
 			}
 			return rml + "</menu></menuitem>";
 		}
@@ -202,26 +211,7 @@ namespace gnubase::ui
 			R"(<button id="controller-lane-setup" menu="controller-setup-menu)" +
 			m_menuSuffix + R"(" title="Controller Lane Setup">Setup</button></div>)");
 		Rml::ElementDocument* document = root.GetOwnerDocument();
-		const std::array<std::pair<const char*, std::string>, 5> menus = {{
-			{"controller-lane-menu",
-				typeItems() + "<menuseparator/>" + actionItem("selectAll", "Select All Events on Lane") +
-					actionItem("remove", "Remove This Lane") + "<menuseparator/>" +
-					actionItem("applyProbability", "Apply MIDI Play Probability") +
-					actionItem("resetProbability", "Reset MIDI Play Probability") +
-					actionItem("applyVariance", "Apply MIDI Velocity Variance") +
-					actionItem("resetVariance", "Reset MIDI Velocity Variance")},
-			{"controller-create-menu",
-				typeItems() + "<menuseparator/>" + actionItem("showUsed", "Show Used Controllers") +
-					actionItem("velocityOnly", "Show Velocity Lane Only") +
-					actionItem("toggle", "Show/Hide Controller Lanes")},
-			{"controller-setup-menu", ""},
-			// What a right click below a lane's name opens (p. 1261): the lanes to add, and this one to remove.
-			{"controller-lane-context-menu",
-				typeItems() + "<menuseparator/>" + actionItem("remove", "Remove This Lane")},
-			// The event pop-up menu of a direction on the Articulations lane (p. 1290), Reset checked on a reset.
-			{"controller-articulation-menu", R"(<menuitem type="toggle" lane-action="reset">Reset</menuitem>)"},
-		}};
-		for (const auto& [id, items] : menus)
+		for (const auto& [id, items] : menus())
 		{
 			const Rml::ElementPtr holder = document->CreateElement("div");
 			holder->SetInnerRML(std::string(R"(<menu id=")") + id + m_menuSuffix + R"(">)" + items + "</menu>");
@@ -235,7 +225,7 @@ namespace gnubase::ui
 				 Rml::EventId::Keydown, Rml::EventId::Blur})
 			root.AddEventListener(event, this);
 
-		// The presets are a user setting (p. 1166).
+		// The presets (p. 1166) and the controllers the MIDI Controller Setup hides (p. 1165) are user settings.
 		m_subscriptions.push_back(m_binding.on("settings.changed",
 			[this](const engine::Event& event)
 			{
@@ -246,6 +236,11 @@ namespace gnubase::ui
 					m_presetsKnown = true;
 					render();
 				}
+				if (const auto hidden = values.find("ui.hiddenControllers"); hidden != values.end())
+				{
+					m_hiddenKnown = true;
+					hideControllers(*hidden);
+				}
 			}));
 		m_binding.send("settings.get", {{"key", "ui.controllerLanePresets"}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
@@ -255,6 +250,47 @@ namespace gnubase::ui
 				m_presets = result.value.at("value");
 				render();
 			});
+		m_binding.send("settings.get", {{"key", "ui.hiddenControllers"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && !m_hiddenKnown)
+					hideControllers(result.value.at("value"));
+			});
+	}
+
+	std::array<std::pair<const char*, std::string>, 5> ControllerLanes::menus() const
+	{
+		return {{
+			{"controller-lane-menu",
+				typeItems(m_hidden) + "<menuseparator/>" + actionItem("selectAll", "Select All Events on Lane") +
+					actionItem("remove", "Remove This Lane") + "<menuseparator/>" +
+					actionItem("applyProbability", "Apply MIDI Play Probability") +
+					actionItem("resetProbability", "Reset MIDI Play Probability") +
+					actionItem("applyVariance", "Apply MIDI Velocity Variance") +
+					actionItem("resetVariance", "Reset MIDI Velocity Variance")},
+			{"controller-create-menu",
+				typeItems(m_hidden) + "<menuseparator/>" + actionItem("showUsed", "Show Used Controllers") +
+					actionItem("velocityOnly", "Show Velocity Lane Only") +
+					actionItem("toggle", "Show/Hide Controller Lanes")},
+			{"controller-setup-menu", ""},
+			// What a right click below a lane's name opens (p. 1261): the lanes to add, and this one to remove.
+			{"controller-lane-context-menu",
+				typeItems(m_hidden) + "<menuseparator/>" + actionItem("remove", "Remove This Lane")},
+			// The event pop-up menu of a direction on the Articulations lane (p. 1290), Reset checked on a reset.
+			{"controller-articulation-menu", R"(<menuitem type="toggle" lane-action="reset">Reset</menuitem>)"},
+		}};
+	}
+
+	void ControllerLanes::hideControllers(const Json& hidden)
+	{
+		m_hidden.reset();
+		for (const Json& number : hidden)
+			m_hidden.set(number.get<size_t>() % m_hidden.size());
+		// The setup menu, which render fills, stays.
+		const auto items = menus();
+		for (size_t i = 0; i < items.size() && i < m_menus.size(); ++i)
+			if (Rml::Element* menu = m_menus[i].get(); menu != nullptr && i != 2)
+				menu->SetInnerRML(items.at(i).second);
 	}
 
 	ControllerLanes::~ControllerLanes()
@@ -518,7 +554,7 @@ namespace gnubase::ui
 		placeItems();
 		showKeyLane();
 
-		// The setup menu: the presets, Add Preset, and a submenu that removes one.
+		// The setup menu: the presets, Add Preset, Organize Presets, and a submenu that removes one.
 		if (Rml::Element* menu = m_menus.size() > 2 ? m_menus[2].get() : nullptr)
 		{
 			std::string presets;
@@ -539,6 +575,9 @@ namespace gnubase::ui
 			}
 			const std::string items = presets + (presets.empty() ? "" : "<menuseparator/>") +
 				actionItem("addPreset", "Add Preset...") +
+				R"(<menuitem id="controller-available" onclick="gnubase.ui.command{command = 'midi.controllerSetup'}">)"
+				"Set up Available Controllers...</menuitem>" +
+				(removes.empty() ? "" : actionItem("organizePresets", "Organize Presets...")) +
 				(removes.empty() ? ""
 								 : R"(<menuitem id="controller-remove-preset">Remove Preset<menu>)" + removes +
 							"</menu></menuitem>");
@@ -693,6 +732,8 @@ namespace gnubase::ui
 	{
 		if (commands.empty())
 			return;
+		// Keep a lone command on its own: a one-command transaction would count even an unchanged edit as a change.
+		// Callers name transactions as the engine names the gesture's lone command, for any number of parts (#2106).
 		if (commands.size() == 1)
 			m_binding.send(commands[0].at("command").get<std::string>(), commands[0].at("parameters"));
 		else
@@ -883,9 +924,9 @@ namespace gnubase::ui
 		{
 			setView({{"showLanes", !m_view.value("showLanes", true)}});
 		}
-		else if (action == "addPreset")
+		else if (action == "addPreset" || action == "organizePresets")
 		{
-			openPresetDialog();
+			openPresetDialog(action == "addPreset" ? "controller-lane-preset.rml" : "zoom-presets.rml");
 		}
 		else if (action == "showUsed")
 		{
@@ -975,24 +1016,34 @@ namespace gnubase::ui
 						{{"command", "note.set"}, {"parameters", {{"part", part.id}, {"notes", changes}}}});
 				}
 			}
-			edit(probability ? "Play probability" : "Velocity variance", std::move(commands));
+			edit(action.rfind("apply", 0) == 0 ? "Apply note modifiers" : "Change notes", std::move(commands));
 		}
 	}
 
-	// Add Preset (p. 1166): the dialog names the lanes shown as a preset.
-	void ControllerLanes::openPresetDialog()
+	// Add Preset (p. 1166): the dialog names the lanes shown as a preset. Organize Presets (#737): the dialog the
+	// zoom presets share, a row per preset with its name to edit and a button that deletes it.
+	void ControllerLanes::openPresetDialog(const char* file)
 	{
 		const Rml::Element* root = m_root.get();
 		if (m_dialog || root == nullptr || root->GetContext() == nullptr)
 			return;
-		const std::string path = std::filesystem::u8path(root->GetOwnerDocument()->GetSourceURL())
-									 .replace_filename("controller-lane-preset.rml")
-									 .generic_u8string();
+		const std::string path =
+			std::filesystem::u8path(root->GetOwnerDocument()->GetSourceURL()).replace_filename(file).generic_u8string();
 		Rml::ElementDocument* dialog = root->GetContext()->LoadDocument(path);
 		if (dialog == nullptr)
 		{
 			logging::warning("The controller lanes can't open the dialog {}", path);
 			return;
+		}
+		if (Rml::Element* list = dialog->GetElementById("zoom-presets-list"))
+		{
+			m_organized = m_presets;
+			std::string rows;
+			for (size_t i = 0; i < m_organized.size(); ++i)
+				rows += R"(<div class="preset" index=")" + std::to_string(i) + R"("><input type="text" value=")" +
+					Rml::StringUtilities::EncodeRml(m_organized[i].value("name", std::string())) +
+					R"("/><button>Delete</button></div>)";
+			list->SetInnerRML(rows);
 		}
 		dialog->AddEventListener(Rml::EventId::Click, this);
 		dialog->Show(Rml::ModalFlag::Modal);
@@ -1004,8 +1055,55 @@ namespace gnubase::ui
 		const Rml::Element* element = event.GetTargetElement();
 		while (element != nullptr && !element->HasAttribute("result"))
 			element = element->GetParentNode();
+		Rml::Element* list = event.GetCurrentElement()->GetElementById("zoom-presets-list");
 		if (element == nullptr || attribute(*element, "result") != "ok")
+		{
+			// A row's Delete button marks the row deleted, for the dialog's style sheet to hide it.
+			if (const Rml::Element* button = event.GetTargetElement();
+				list != nullptr && button->GetTagName() == "button")
+				if (Rml::Element* row = button->GetParentNode(); row != nullptr && row->IsClassSet("preset"))
+					row->SetClass("deleted", true);
 			return;
+		}
+		if (list != nullptr)
+		{
+			// The presets that weren't deleted, renamed as typed, from those the dialog listed.
+			Json presets = Json::array();
+			std::vector<std::string> oldNames;
+			Rml::ElementList rows;
+			list->QuerySelectorAll(rows, ".preset");
+			for (Rml::Element* row : rows)
+			{
+				const int index = row->GetAttribute<int>("index", -1);
+				if (row->IsClassSet("deleted") || index < 0 || index >= static_cast<int>(m_organized.size()))
+					continue;
+				Json preset = m_organized[static_cast<size_t>(index)];
+				oldNames.push_back(preset.value("name", std::string()));
+				if (auto* name = dynamic_cast<Rml::ElementFormControl*>(row->QuerySelector("input"));
+					name != nullptr && !name->GetValue().empty())
+					preset["name"] = name->GetValue();
+				presets.push_back(std::move(preset));
+			}
+			// Names stay unique, as the setup menu finds presets by name: a row renamed to a name another kept
+			// preset has keeps its old name, until no two share one.
+			for (bool changed = true; changed;)
+			{
+				changed = false;
+				for (size_t i = 0; i < presets.size(); ++i)
+				{
+					const std::string name = presets[i].value("name", std::string());
+					const auto same = std::count_if(presets.begin(), presets.end(),
+						[&](const Json& preset) { return preset.value("name", std::string()) == name; });
+					if (same > 1 && name != oldNames[i])
+					{
+						presets[i]["name"] = oldNames[i];
+						changed = true;
+					}
+				}
+			}
+			m_binding.send("settings.set", {{"key", "ui.controllerLanePresets"}, {"value", presets}});
+			return;
+		}
 		auto* field =
 			dynamic_cast<Rml::ElementFormControl*>(event.GetCurrentElement()->GetElementById("lane-preset-name"));
 		const std::string name = field != nullptr ? field->GetValue() : std::string();
@@ -1228,7 +1326,7 @@ namespace gnubase::ui
 		for (auto& [part, items] : changes)
 			commands.push_back({{"command", isNoteLane(shown.type) ? "note.set" : "controller.set"},
 				{"parameters", {{"part", part}, {isNoteLane(shown.type) ? "notes" : "controllers", items}}}});
-		edit("Change values", std::move(commands));
+		edit(isNoteLane(shown.type) ? "Change notes" : "Change controllers", std::move(commands));
 	}
 
 	// Painting (p. 1180): on a note lane the notes from the first point to the last take the value painted nearest
@@ -1269,7 +1367,7 @@ namespace gnubase::ui
 					changes[item.part].push_back(noteChange(shown, item.id, valueAt(item.start)));
 			for (auto& [part, items] : changes)
 				commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", items}}}});
-			edit("Draw values", std::move(commands));
+			edit("Change notes", std::move(commands));
 			return;
 		}
 		// The part where the paint started, wherever it ended.
@@ -1316,7 +1414,7 @@ namespace gnubase::ui
 		}
 		commands.push_back(
 			{{"command", "controller.add"}, {"parameters", {{"part", part->id}, {"controllers", added}}}});
-		edit("Draw controllers", std::move(commands));
+		edit("Add controllers", std::move(commands));
 	}
 
 	// The line tool (p. 1186): controller.line in its mode from where the drag started to where it ended, in the
@@ -1365,7 +1463,7 @@ namespace gnubase::ui
 				parameters["notes"] = notes;
 		}
 		commands.push_back({{"command", "controller.line"}, {"parameters", std::move(parameters)}});
-		edit("Draw line", std::move(commands));
+		edit("Draw controller line", std::move(commands));
 	}
 
 	const Json* ControllerLanes::laneMap() const
@@ -1663,7 +1761,7 @@ namespace gnubase::ui
 		Json commands = Json::array();
 		for (auto& [part, items] : changes)
 			commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", items}}}});
-		edit("Add Articulation", std::move(commands));
+		edit("Change notes", std::move(commands));
 	}
 
 	// The object selection tool on the lane (p. 1289): a click selects the direction pressed, or the note of the
@@ -1870,6 +1968,7 @@ namespace gnubase::ui
 			if (!changes.empty())
 				commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part.id}, {"notes", changes}}}});
 		}
-		edit("Delete Articulations", std::move(commands));
+		const bool changesNotes = commands.size() > directions.size();
+		edit(changesNotes ? "Change notes" : "Remove controllers", std::move(commands));
 	}
 }

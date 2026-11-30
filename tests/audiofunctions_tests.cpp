@@ -20,6 +20,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -674,6 +675,85 @@ TEST_CASE("clip.statistics reads FLAC speaker masks from comments", "[integratio
 						.margin(0.05));
 			CHECK(number(measured.at("channels")[3].at("truePeak")) == Approx(0.25).margin(0.002));
 		}
+}
+
+TEST_CASE("clip.statistics reads AIFF speaker layouts from the CHAN chunk", "[integration]")
+{
+	Fixture f;
+	const double reference = number(f.statistics(make(1.0, 1, [](int, double t) { return sine(1000.0, 0.25, t); }))
+			.at("loudness")
+			.at("integrated"));
+	const double surround = 10.0 * std::log10(1.41);
+	// A CHAN chunk: layout tag, bitmap and channel descriptions (labels L 1, R 2, C 3, LFE 4, Lc 7), big-endian.
+	const auto layout = [](uint32_t tag, uint32_t bitmap, const std::vector<uint32_t>& labels)
+	{
+		std::string chunk;
+		const auto integer = [&chunk](uint32_t value)
+		{
+			for (int i = 3; i >= 0; --i)
+				chunk.push_back(static_cast<char>((value >> (8 * i)) & 0xff));
+		};
+		integer(tag);
+		integer(bitmap);
+		integer(static_cast<uint32_t>(labels.size()));
+		for (const uint32_t label : labels)
+			for (const uint32_t value : {label, 0U, 0U, 0U, 0U}) // flags and coordinates
+				integer(value);
+		return chunk;
+	};
+	struct Case
+	{
+		std::string chunk;
+		std::optional<double> loudness; // above the mono reference; none without (LFE)
+	};
+	const std::vector<Case> cases{
+		{layout(0, 0, {1, 2, 3, 4}), std::nullopt},           // descriptions: the fourth is LFE
+		{layout(0, 0, {1, 2, 3, 7}), 0.0},                    // left center, a front speaker
+		{layout(0x10000, 0x0f, {}), std::nullopt},            // bitmap L R C LFE
+		{layout(0x10000, 0x107, {}), surround},               // bitmap L R C back center
+		{layout((108U << 16U) | 4U, 0, {}), surround},        // Quadraphonic: L R Ls Rs
+		{layout((115U << 16U) | 4U, 0, {}), surround},        // 4.0: L R C Cs
+		{layout((121U << 16U) | 6U, 0, {}), surround},        // 5.1 isn't four channels: the default quadro
+		{layout(0, 0, {1, 2, 4}), surround},                  // nor are three descriptions
+		{layout(0x10000, 0x3f, {}), surround},                // nor six bits
+		{layout(0, 0, {1, 2, 3, 4}).substr(0, 40), surround}, // a chunk cut short
+	};
+	for (const Case& each : cases)
+	{
+		CAPTURE(each.loudness.has_value(), each.chunk.size());
+		const auto path = f.dir.path() / "speakers.aiff";
+		const test::Audio audio = make(1.0, 4, [](int c, double t) { return c == 3 ? sine(1000.0, 0.25, t) : 0.0; });
+		engine::WriteOptions options;
+		options.format = engine::AudioFormat::Aiff;
+		options.channels = 4;
+		{
+			const auto writer = engine::AudioFileWriter::create(path.u8string(), options);
+			writer->write(audio.samples.data(), audio.frames());
+		}
+		// The chunk goes after the others, and the FORM chunk grows by it.
+		std::ifstream input(path, std::ios::binary);
+		std::string file((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+		input.close();
+		REQUIRE(file.size() % 2 == 0);
+		std::string chunk = "CHAN";
+		for (int i = 3; i >= 0; --i)
+			chunk.push_back(static_cast<char>((each.chunk.size() >> (8 * i)) & 0xff));
+		chunk += each.chunk;
+		file += chunk;
+		const auto form = static_cast<uint32_t>(file.size() - 8);
+		for (int i = 0; i < 4; ++i)
+			file[4 + i] = static_cast<char>((form >> (8 * (3 - i))) & 0xff);
+		std::ofstream(path, std::ios::binary | std::ios::trunc) << file;
+		const auto media = f.call("media.add", {{"path", path.u8string()}}).at("media").at("id");
+		const auto clip = f.call("clip.add", {{"media", media}}).at("clip").at("id");
+		const Json measured = f.call("clip.statistics", {{"clip", clip}});
+		if (!each.loudness)
+			CHECK(measured.at("loudness").at("integrated").is_null());
+		else
+			CHECK(number(measured.at("loudness").at("integrated")) ==
+				Approx(reference + each.loudness.value_or(0.0)).margin(0.05));
+		CHECK(number(measured.at("channels")[3].at("truePeak")) == Approx(0.25).margin(0.002));
+	}
 }
 
 TEST_CASE("clip.estimatePitch finds a fundamental beneath louder harmonics and measures a clip range", "[integration]")

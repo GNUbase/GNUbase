@@ -330,6 +330,7 @@ TEST_CASE("mixdown.export renders a channel from a point inside its strip", "[in
 	const std::vector<float> inserts = at("inserts");
 	const std::vector<float> strip = at("strip");
 	const std::vector<float> output = at("output");
+	const std::vector<float> panner = at("panner");
 	// A mono channel's points before the panner are mono; the ramp's left channel plays on it.
 	REQUIRE(source.size() == 6000);
 	CHECK(inserts.size() == 6000);
@@ -339,6 +340,12 @@ TEST_CASE("mixdown.export renders a channel from a point inside its strip", "[in
 	CHECK(std::abs(inserts[99] - source[99]) < 1e-6f); // +6 dB, then -6 dB
 	CHECK(firstDifference(strip, inserts) == -1);      // the strip's sections are off
 	CHECK(std::abs(peakOf(output) - (peakOf(strip) * std::pow(10.0f, -10.0f / 20.0f) * 0.70794578f)) < 1e-4f);
+	// After the panner without the fader (Mix down to One Audio File with Channel Settings): the output, before -10 dB.
+	REQUIRE(panner.size() == output.size());
+	float error = 0.0f;
+	for (size_t i = 0; i < output.size(); ++i)
+		error = std::max(error, std::abs((panner[i] * std::pow(10.0f, -10.0f / 20.0f)) - output[i]));
+	CHECK(error < 1e-6f);
 
 	CHECK_THAT(reject(project.client, "mixdown.export",
 				   {{"folder", project.folder.path().u8string()}, {"name", "bus"}, {"start", 0}, {"end", 100},
@@ -1337,7 +1344,7 @@ TEST_CASE("render in place mutes the source events and hides the source tracks i
 	const Session::Track source = project.addTrack("Ramp");
 	const Json event = run(project.client, "project.get").at("audioEvents").at(0).at("id");
 	CHECK_THAT(reject(project.client, "track.renderInPlace", {{"tracks", {source.track}}, {"sourceEvents", "mute"}}),
-		ContainsSubstring("events"));
+		ContainsSubstring("events or a range"));
 	const Json rendered = run(project.client, "track.renderInPlace",
 		{{"tracks", {source.track}}, {"events", {event}}, {"sourceEvents", "mute"}, {"hideSourceTracks", true}});
 	const auto muted = [&project, &event]
@@ -1355,6 +1362,151 @@ TEST_CASE("render in place mutes the source events and hides the source tracks i
 	run(project.client, "history.undo");
 	CHECK_FALSE(muted());
 	CHECK(run(project.client, "trackVisibility.get").at("hidden") == Json::array({source.track}));
+}
+
+TEST_CASE("render in place mutes a range's source events as the range tool's preference says (#760)", "[integration]")
+{
+	// Mute Source Events for a range selection (reference manual p. 1476) follows Range Tool Splits Partly Selected
+	// Events (pp. 293, 1595), as Mute on a range does: on, the events are cut at the range's edges and what lies in
+	// it is muted; off, every event the range touches is muted whole. Either way in the render's undo step.
+	Session project;
+	const Session::Track source = project.addTrack("Ramp"); // from 1000 to 7000
+	const Json range = {{"tracks", {source.track}}, {"start", 2000}, {"end", 4000}, {"sourceEvents", "mute"}};
+	const auto events = [&project, &source]
+	{
+		std::vector<std::pair<int64_t, bool>> found;
+		const Json state = run(project.client, "project.get");
+		for (const Json& each : state.at("audioEvents"))
+			if (each.at("track") == source.track)
+				found.emplace_back(each.at("position").get<int64_t>(), each.at("mute").get<bool>());
+		std::sort(found.begin(), found.end());
+		return found;
+	};
+	using Events = std::vector<std::pair<int64_t, bool>>;
+	run(project.client, "track.renderInPlace", range);
+	CHECK(events() == Events{{1000, true}});
+	run(project.client, "history.undo");
+	CHECK(events() == Events{{1000, false}});
+	run(project.client, "settings.set", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}, {"value", true}});
+	run(project.client, "track.renderInPlace", range);
+	CHECK(events() == Events{{1000, false}, {2000, true}, {4000, false}});
+	run(project.client, "history.undo");
+	CHECK(events() == Events{{1000, false}});
+}
+
+TEST_CASE("an unfreeze with deleteFiles deletes the freeze files once it can't be undone (#760)", "[integration]")
+{
+	// Delete Freeze Files (reference manual p. 993). Nothing may be lost while the unfreeze can still be undone, so
+	// the files go once its undo step is gone: dropped from the history, or the project closed.
+	Session project;
+	const Session::Track audio = project.addTrack("Ramp");
+	const auto freeze = [&project, &audio]
+	{
+		const Json frozen = run(project.client, "track.freeze", {{"tracks", {audio.track}}, {"tail", 0}});
+		return fs::u8path(frozen.at("tracks").at(0).at("frozen").at("path").get<std::string>());
+	};
+	const auto unfreeze = [&project, &audio](bool deleteFiles)
+	{ run(project.client, "track.unfreeze", {{"tracks", {audio.track}}, {"deleteFiles", deleteFiles}}); };
+	const auto rename = [&project, &audio](const char* name)
+	{ run(project.client, "track.set", {{"track", audio.track}, {"name", name}}); };
+
+	// Undone, and the redo dropped by another edit: the track is frozen with it again.
+	const fs::path first = freeze();
+	unfreeze(true);
+	CHECK(fs::exists(first));
+	run(project.client, "history.undo");
+	rename("Undone");
+	CHECK(fs::exists(first));
+	REQUIRE(project.track(audio.track).at("frozen").at("path") == first.u8string());
+	// Dropped from the history once it is the oldest step beyond the limit.
+	unfreeze(true);
+	run(project.client, "history.set", {{"maxSteps", 1}});
+	CHECK(fs::exists(first));
+	rename("Dropped");
+	CHECK_FALSE(fs::exists(first));
+	run(project.client, "history.set", {{"maxSteps", 0}});
+	// Undone, and its redo dropped by an unfreeze with Keep Freeze Files: that one stands, also once it is dropped.
+	const fs::path second = freeze();
+	unfreeze(true);
+	run(project.client, "history.undo");
+	unfreeze(false);
+	run(project.client, "history.set", {{"maxSteps", 1}});
+	rename("Kept");
+	CHECK(fs::exists(second));
+	run(project.client, "history.set", {{"maxSteps", 0}});
+
+	// Closing the project deletes the files of the unfreezes that are done, and keeps those kept or undone.
+	const fs::path kept = freeze();
+	unfreeze(false);
+	const fs::path deleted = freeze();
+	unfreeze(true);
+	const fs::path replaced = freeze();
+	unfreeze(true);
+	run(project.client, "history.undo");
+	unfreeze(false);
+	const fs::path undone = freeze();
+	unfreeze(true);
+	run(project.client, "history.undo");
+	CHECK(fs::exists(deleted));
+	run(project.client, "project.new");
+	CHECK(fs::exists(kept));
+	CHECK_FALSE(fs::exists(deleted));
+	CHECK(fs::exists(replaced));
+	CHECK(fs::exists(undone));
+}
+
+TEST_CASE(
+	"an unfreeze with deleteFiles keeps the freeze file that the project opened next plays (#760)", "[integration]")
+{
+	// A revert, or loading the same file again, reuses the freeze file extracted from the project file.
+	Session project;
+	const Session::Track audio = project.addTrack("Ramp");
+	run(project.client, "track.freeze", {{"tracks", {audio.track}}, {"tail", 0}});
+	const fs::path file = project.folder.path() / "revert.dawproject";
+	run(project.client, "project.save", {{"path", file.u8string()}});
+	run(project.client, "project.load", {{"path", file.u8string()}});
+	const std::string extracted = project.track(audio.track).at("frozen").at("path").get<std::string>();
+	run(project.client, "track.unfreeze", {{"tracks", {audio.track}}, {"deleteFiles", true}});
+	run(project.client, "project.revert");
+	CHECK(project.track(audio.track).at("frozen").at("path") == extracted);
+	CHECK(fs::exists(fs::u8path(extracted)));
+}
+
+TEST_CASE(
+	"an unfreeze with deleteFiles keeps the freeze file that a duplicate of the track plays (#760)", "[integration]")
+{
+	// A duplicated frozen track plays the same freeze file, which the saved project still refers to.
+	Session project;
+	const Session::Track audio = project.addTrack("Ramp");
+	run(project.client, "track.freeze", {{"tracks", {audio.track}}, {"tail", 0}});
+	const ObjectId duplicate =
+		run(project.client, "track.duplicate", {{"track", audio.track}}).at("track").at("id").get<ObjectId>();
+	const std::string frozen = project.track(duplicate).at("frozen").at("path").get<std::string>();
+	REQUIRE(project.track(audio.track).at("frozen").at("path") == frozen);
+	run(project.client, "project.save",
+		{{"path", (project.folder.path() / "duplicate.dawproject").u8string()}, {"embedMedia", false}});
+	run(project.client, "track.unfreeze", {{"tracks", {audio.track}}, {"deleteFiles", true}});
+	run(project.client, "project.new");
+	CHECK(fs::exists(fs::u8path(frozen)));
+}
+
+TEST_CASE("an unfreeze with deleteFiles deletes the freeze file when the engine shuts down (#760)", "[integration]")
+{
+	// Shutting down closes the project. The file goes into a folder that outlives the session's own.
+	const gnubase::test::TempDir folder;
+	fs::path frozen;
+	{
+		Session project;
+		const Session::Track audio = project.addTrack("Ramp");
+		run(project.client, "track.freeze", {{"tracks", {audio.track}}, {"tail", 0}});
+		const fs::path file = folder.path() / "shutdown.dawproject";
+		run(project.client, "project.save", {{"path", file.u8string()}});
+		run(project.client, "project.load", {{"path", file.u8string()}});
+		frozen = fs::u8path(project.track(audio.track).at("frozen").at("path").get<std::string>());
+		run(project.client, "track.unfreeze", {{"tracks", {audio.track}}, {"deleteFiles", true}});
+		CHECK(fs::exists(frozen));
+	}
+	CHECK_FALSE(fs::exists(frozen));
 }
 
 TEST_CASE("hiding the source tracks still works once a hidden track has been removed", "[integration]")
@@ -1625,6 +1777,200 @@ TEST_CASE("render in place refuses what it can't render", "[integration]")
 	CHECK_THAT(reject(project.client, "track.renderInPlace", {{"tracks", {audio.track}}, {"processing", "dry"}}),
 		ContainsSubstring("frozen"));
 	CHECK(tracks() == 3);
+}
+
+namespace
+{
+	// The path of a media file of the project.
+	std::string mediaPath(Session& project, const Json& id)
+	{
+		std::string path;
+		const Json state = run(project.client, "project.get");
+		for (const Json& media : state.at("media"))
+			if (media.at("id") == id)
+				path = media.at("path").get<std::string>();
+		REQUIRE(!path.empty());
+		return path;
+	}
+}
+
+TEST_CASE("render in place takes its tail in bars and renders into a folder of its own (#760)", "[integration]")
+{
+	Session project;
+	const Session::Track audio = project.addTrack("Ramp");
+	// The ramp plays on past the range, so the tail is as long as it is asked to be.
+	const auto rendered = [&project, &audio](Json parameters)
+	{
+		parameters["tracks"] = {audio.track};
+		parameters["start"] = 2000;
+		parameters["end"] = 3000;
+		const Json result = run(project.client, "track.renderInPlace", parameters);
+		const std::string path = mediaPath(project, result.at("media").at(0));
+		run(project.client, "history.undo");
+		return path;
+	};
+	// At 120 BPM, a bar of 4/4 is 2 s: 0.01 bars are 20 ms, 960 samples at 48 kHz.
+	const fs::path renders = project.folder.path() / "Renders";
+	REQUIRE(!fs::exists(renders));
+	const std::string bars = rendered({{"tailBars", 0.01}, {"folder", renders.u8string()}});
+	CHECK(fs::u8path(bars).parent_path() == renders);
+	CHECK(samplesOf(bars).size() == 2 * (1000 + 960));
+	CHECK(firstDifference(samplesOf(bars), samplesOf(rendered({{"tail", 0.02}}))) == -1);
+	// A bar of 3/4 is 1.5 s.
+	run(project.client, "signature.add", {{"bar", 0}, {"numerator", 3}, {"denominator", 4}});
+	CHECK(samplesOf(rendered({{"tailBars", 0.01}})).size() == 2 * (1000 + 720));
+
+	CHECK_THAT(reject(project.client, "track.renderInPlace", {{"tracks", {audio.track}}, {"tail", 1}, {"tailBars", 1}}),
+		ContainsSubstring("not both"));
+	CHECK_THAT(reject(project.client, "track.renderInPlace", {{"tracks", {audio.track}}, {"folder", "relative"}}),
+		ContainsSubstring("absolute"));
+}
+
+TEST_CASE("render in place mixes tracks down to one audio file (#760)", "[integration]")
+{
+	Session project;
+	const Session::Track one = project.addTrack("One");
+	const Session::Track two = project.addTrack("Two", 1);
+	run(project.client, "channel.set", {{"channel", two.channel}, {"volume", -6.0}, {"pan", -0.5}});
+	run(project.client, "audioEvent.add", {{"track", two.track}, {"clip", project.clip}, {"position", 3000}});
+	run(project.client, "audio.render", {{"frames", 4096}});
+	const std::vector<float> live = project.mainMix();
+	// Each track's complete signal path over the range of both, from 1000 to the end of Two's second event.
+	const auto alone = [&project](ObjectId track)
+	{
+		const Json result = run(project.client, "track.renderInPlace",
+			{{"tracks", {track}}, {"processing", "completeSignalPath"}, {"start", 1000}, {"end", 9000}});
+		std::vector<float> samples = samplesOf(mediaPath(project, result.at("media").at(0)));
+		run(project.client, "history.undo");
+		return samples;
+	};
+	std::vector<float> sum = alone(one.track);
+	const std::vector<float> second = alone(two.track);
+	REQUIRE(sum.size() == second.size());
+	for (size_t i = 0; i < sum.size(); ++i)
+		sum[i] += second[i];
+	const fs::path audio = project.media.path() / "Audio";
+	REQUIRE(fs::exists(audio / "One.wav"));
+
+	const Json result = run(project.client, "track.renderInPlace",
+		{{"tracks", {one.track, two.track}}, {"processing", "completeSignalPath"}, {"mixdown", true},
+			{"sourceTracks", "mute"}, {"name", "Both"}});
+	REQUIRE(result.at("tracks").size() == 1);
+	REQUIRE(result.at("events").size() == 1);
+	CHECK(project.track(result.at("tracks").at(0).get<ObjectId>()).at("name") == "Both (Rendered)");
+	const std::string path = mediaPath(project, result.at("media").at(0));
+	CHECK(fs::u8path(path).filename() == "Both.wav");
+	CHECK(firstDifference(samplesOf(path), sum) == -1);
+	// The tracks' own renders are gone: only the renders above and the mixdown are left.
+	const auto wavs = [&audio]
+	{
+		std::set<std::string> names;
+		for (const auto& entry : fs::directory_iterator(audio))
+			if (entry.path().extension() == ".wav")
+				names.insert(entry.path().filename().u8string());
+		return names;
+	};
+	CHECK(wavs() == std::set<std::string>{"Both.wav", "One.wav", "Two.wav"});
+	const Json state = run(project.client, "project.get");
+	for (const Json& event : state.at("audioEvents"))
+		if (event.at("id") == result.at("events").at(0))
+			CHECK(event.at("position") == 1000);
+	run(project.client, "audio.render", {{"frames", 4096}}); // both mutes glide there
+	CHECK(nullTest(project.mainMix(), live) < 1e-6f);
+	run(project.client, "history.undo");
+	CHECK(run(project.client, "project.get").at("tracks").size() == 2);
+
+	// In an integer format, the sum is rounded to it; the name becomes a file name in the folder.
+	const Json int24 = run(project.client, "track.renderInPlace",
+		{{"tracks", {one.track, two.track}}, {"processing", "completeSignalPath"}, {"mixdown", true},
+			{"sampleFormat", "int24"}, {"name", "AC/DC: live"}});
+	CHECK(project.track(int24.at("tracks").at(0).get<ObjectId>()).at("name") == "AC/DC: live (Rendered)");
+	const std::string rounded = mediaPath(project, int24.at("media").at(0));
+	CHECK(fs::u8path(rounded) == audio / "AC_DC_ live.wav");
+	CHECK(AudioFileReader::open(rounded)->info().sampleFormat == SampleFormat::Int24);
+	const std::vector<float> samples = samplesOf(rounded);
+	REQUIRE(samples.size() == sum.size());
+	float error = 0.0f;
+	for (size_t i = 0; i < sum.size(); ++i)
+		error = std::max(error, std::abs(samples[i] - sum[i]));
+	CHECK(error <= 1.0f / 8388608.0f); // half a step of 24 bits, and rounding of the float sum
+	run(project.client, "history.undo");
+
+	const Json both = {one.track, two.track};
+	CHECK_THAT(reject(project.client, "track.renderInPlace",
+				   {{"tracks", {one.track}}, {"processing", "completeSignalPath"}, {"mixdown", true}}),
+		ContainsSubstring("several tracks"));
+	CHECK_THAT(
+		reject(project.client, "track.renderInPlace", {{"tracks", both}, {"processing", "dry"}, {"mixdown", true}}),
+		ContainsSubstring("dry"));
+	CHECK_THAT(
+		reject(project.client, "track.renderInPlace",
+			{{"tracks", both}, {"processing", "completeSignalPath"}, {"mixdown", true}, {"mode", "separateEvents"}}),
+		ContainsSubstring("oneEvent"));
+	const Json group = run(project.client, "track.add", {{"type", "group"}});
+	run(project.client, "channel.set", {{"channel", two.channel}, {"output", group.at("channel").at("id")}});
+	CHECK_THAT(reject(project.client, "track.renderInPlace",
+				   {{"tracks", both}, {"processing", "completeSignalPath"}, {"mixdown", true}}),
+		ContainsSubstring("one output"));
+}
+
+TEST_CASE(
+	"a mixdown with Channel Settings renders the pans and leaves the new track centred at 0 dB (#760)", "[integration]")
+{
+	// Reference manual pp. 279-280: Mix down to One Audio File works with Channel Settings too, but one new track can't
+	// take several panners: the pans go into the file, before the faders and the mutes, and the new track is centred.
+	Session project;
+	const Session::Track one = project.addTrack("One");
+	const Session::Track two = project.addTrack("Two", 1);
+	run(project.client, "channel.set", {{"channel", one.channel}, {"volume", -3.0}, {"mute", true}});
+	run(project.client, "channel.set", {{"channel", two.channel}, {"volume", -6.0}, {"pan", -0.5}});
+	// Two's pan automation plays in the file too.
+	const ObjectId lane =
+		run(project.client, "automationLane.add", {{"track", two.track}, {"target", {{"type", "pan"}}}})
+			.at("lane")
+			.at("id")
+			.get<ObjectId>();
+	run(project.client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 1000}, {"value", -1.0}}, {{"position", 3000}, {"value", 1.0}}}}});
+	const Json effect = run(project.client, "track.add", {{"type", "effect"}});
+	run(project.client, "channel.set",
+		{{"channel", two.channel},
+			{"sends", {{{"send", 1}, {"destination", effect.at("channel").at("id")}, {"on", true}}}}});
+	run(project.client, "audio.render", {{"frames", 4096}});
+	const Json mixed = run(project.client, "track.renderInPlace",
+		{{"tracks", {one.track, two.track}}, {"mixdown", true}, {"name", "Panned"}});
+	REQUIRE(mixed.at("tracks").size() == 1);
+	const std::vector<float> panned = samplesOf(mediaPath(project, mixed.at("media").at(0)));
+	Json channel;
+	const Json state = run(project.client, "project.get");
+	for (const Json& each : state.at("channels"))
+		if (each.at("track") == mixed.at("tracks").at(0))
+			channel = each;
+	REQUIRE(channel.is_object());
+	CHECK(channel.at("format") == "stereo");
+	CHECK(channel.at("volume") == 0.0);
+	CHECK(channel.at("pan") == 0.0);
+	CHECK(std::none_of(channel.at("sends").begin(), channel.at("sends").end(),
+		[](const Json& send) { return send.at("on").get<bool>(); }));
+	run(project.client, "history.undo");
+
+	// The same as the complete signal paths with the faders at 0 dB and nothing muted.
+	run(project.client, "channel.set", {{"channel", one.channel}, {"volume", 0.0}, {"mute", false}});
+	run(project.client, "channel.set", {{"channel", two.channel}, {"volume", 0.0}});
+	run(project.client, "audio.render", {{"frames", 4096}});
+	const Json complete = run(project.client, "track.renderInPlace",
+		{{"tracks", {one.track, two.track}}, {"processing", "completeSignalPath"}, {"mixdown", true}});
+	CHECK(nullTest(panned, samplesOf(mediaPath(project, complete.at("media").at(0)))) < 1e-6f);
+
+	// On a mono output a stereo track's balance keeps two channels, a mono track has one: they can't be summed.
+	const Session::Track mono = project.addTrack("Mono", 1);
+	const Json group = run(project.client, "track.add", {{"type", "group"}, {"format", "mono"}});
+	for (const ObjectId routed : {one.channel, mono.channel})
+		run(project.client, "channel.set", {{"channel", routed}, {"output", group.at("channel").at("id")}});
+	for (const char* processing : {"channelSettings", "completeSignalPath"})
+		CHECK_THAT(reject(project.client, "track.renderInPlace",
+					   {{"tracks", {one.track, mono.track}}, {"processing", processing}, {"mixdown", true}}),
+			ContainsSubstring("one format"));
 }
 
 TEST_CASE("a frozen instrument track's MIDI send to another instrument track stays out of the graph", "[integration]")

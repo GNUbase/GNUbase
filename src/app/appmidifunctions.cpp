@@ -24,7 +24,9 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -382,10 +384,26 @@ namespace gnubase::app
 							openDialog(*found, "import-midi-devices.rml", {{"path", result.files.front().u8string()}});
 					});
 			}});
+		// The manager's Open Device (p. 1115): the device's panels over the calling document.
+		m_lua.addFunction("ui.openDevicePanel",
+			[this](const Json& parameters)
+			{
+				const auto device = parameters.find("device");
+				if (!parameters.is_object() || device == parameters.end() || !device->is_string())
+					throw std::invalid_argument("ui.openDevicePanel needs a table with a device, its name");
+				openDialog(callingWindow(), "midi-device-panel.rml", {{"device", device->get<std::string>()}});
+				return Json::object();
+			});
 		m_keys.add({"project.inputTransformer",
 			"Opens the project input transformer, which changes what MIDI input plays on the tracks that use it.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{ openDialog(window, "rule-editor.rml", {{"target", "project"}}); }});
+		// MIDI Controller Setup (#737, pp. 1165, 1302): Controller Lane Setup's Set up Available Controllers and the
+		// Note Expression section's Show Additional Functions open it.
+		m_keys.add({"midi.controllerSetup",
+			"Opens the MIDI Controller Setup dialog, which hides MIDI controllers from the controller lane menus and "
+			"the Note Expression section's Input (the user setting ui.hiddenControllers).",
+			[this](ui::Window& window, Rml::Element* /*zone*/) { openDialog(window, "midi-controller-setup.rml"); }});
 
 		// Merge MIDI in Loop (pp. 1119-1120): onto the first selected MIDI or instrument track, or a new one.
 		m_keys.add({"midi.mergeInLoop",
@@ -444,6 +462,24 @@ namespace gnubase::app
 			}});
 		m_keys.enableWhen("midi.bounceMidi", hasParts);
 
+		// MIDI > Note Expression > Convert to Note Expression (p. 1316, #1515): the parts quantizing takes, an editor's
+		// or the project window's selected ones, in one undo step.
+		m_keys.add({"midi.convertToNoteExpression",
+			"Turns the controller events of the edited or selected MIDI parts whose message their track's note "
+			"expression setup assigns into the expression of the notes that sound at them.",
+			[this, targetOf](ui::Window& window, Rml::Element* zone)
+			{
+				Json commands = Json::array();
+				for (const auto& [part, notes] : targetOf(window, zone, false).first.parts)
+					commands.push_back({{"command", "noteExpression.convert"}, {"parameters", {{"part", part}}}});
+				if (commands.size() == 1)
+					m_binding.send("noteExpression.convert", commands[0].at("parameters"));
+				else if (!commands.empty())
+					m_binding.send("history.transaction",
+						{{"description", "Convert to note expression"}, {"commands", std::move(commands)}});
+			}});
+		m_keys.enableWhen("midi.convertToNoteExpression", hasTarget);
+
 		// The key editor's keys for its selected notes (#679, reference manual p. 1214), key commands of its focus
 		// zone that the Key Commands dialog binds to other keys: each acts on the editor whose zone the keys were
 		// pressed in, the editor window's, the lower zone's or an in-place editor.
@@ -476,7 +512,7 @@ namespace gnubase::app
 					"Transposes the key editor's selected notes down by an octave.", -12, "Shift+Down"},
 				NoteKeys{"keyEditor.delete", "Deletes the key editor's selected notes.", 0, "Delete"}})
 		{
-			m_keys.add({command.id, command.description,
+			ui::UiCommand added(command.id, command.description,
 				[keyEditorOf, semitones = command.semitones](ui::Window& /*window*/, Rml::Element* zone)
 				{
 					ui::KeyEditor* keys = keyEditorOf(zone);
@@ -484,9 +520,29 @@ namespace gnubase::app
 						keys->transpose(semitones);
 					else if (keys != nullptr)
 						keys->removeSelected();
-				}});
+				});
+			added.repeats = command.semitones != 0; // holding Up or Down goes on transposing (#2109)
+			m_keys.add(std::move(added));
 			m_keys.bind({command.keys, command.id, Json::object(), "keyEditor"});
 		}
 		m_keys.bind({"Backspace", "keyEditor.delete", Json::object(), "keyEditor"});
+		// Right and Left Arrow in step input (p. 1220): the step input cursor, or the length of the chord whose keys
+		// are held; with step input off they select the next or previous event, as elsewhere.
+		for (const auto& [id, description, steps, keys] : {std::tuple{"keyEditor.stepRight",
+															   "Moves the key editor's step input cursor a step right, "
+															   "a rest, or makes the chord held a step longer.",
+															   1, "Right"},
+				 std::tuple{"keyEditor.stepLeft",
+					 "Moves the key editor's step input cursor a step left, or makes the chord held a step shorter.",
+					 -1, "Left"}})
+		{
+			m_keys.add({id, description, [this, keyEditorOf, steps = steps](ui::Window& window, Rml::Element* zone)
+				{
+					ui::KeyEditor* editor = keyEditorOf(zone);
+					if (editor == nullptr || !editor->step(steps))
+						m_keys.run(steps > 0 ? "edit.selectNext" : "edit.selectPrevious", Json::object(), window, zone);
+				}});
+			m_keys.bind({keys, id, Json::object(), "keyEditor"});
+		}
 	}
 }

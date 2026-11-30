@@ -89,7 +89,9 @@ namespace gnubase::engine
 			bool soundSlotsLane = true;
 			std::set<int> collapsedGroups;
 			bool autoSelectControllers = false;
-			bool acousticFeedback = false;                                  // Acoustic Feedback (pp. 1192, 1259)
+			bool acousticFeedback = false;        // Acoustic Feedback (pp. 1192, 1259)
+			bool indicateTranspositions = false;  // Indicate Transpositions (pp. 419, 1260)
+			std::string eventColors = "velocity"; // the Event Colors menu (pp. 1133-1134), as eventColorsSchema
 			std::vector<std::pair<ObjectId, ObjectId>> controllerSelection; // each a part and a controller event of it
 			// The attributes selected of selected notes on the Articulations lane (#1688, p. 1289), by part and note;
 			// a selected note without them has all its attributes selected.
@@ -341,10 +343,9 @@ namespace gnubase::engine
 			return view;
 		}
 
-		// Show Drum Sounds in Use by Instrument (#1493, p. 1234): the pitches of the track's drum sounds whose pads its
-		// instrument plays, the built-in drum machine of a drum track or of the instrument track a MIDI track plays to,
-		// through the track's drum map's O-notes; null for an instrument that can't tell.
-		Json soundsInUse(const Project& project, ObjectId track)
+		// The channel of the built-in drum machine the track plays: a drum track's own, or the instrument track's that
+		// a MIDI track plays to; null for none.
+		const Channel* playedDrums(const Project& project, ObjectId track)
 		{
 			const Channel* drums = drumChannelOf(project, track);
 			if (const auto found = project.trackById.find(track); drums == nullptr && found != project.trackById.end())
@@ -353,6 +354,15 @@ namespace gnubase::engine
 					if (const auto output = project.channels.find(own->second.output);
 						output != project.channels.end() && output->second.instrument == "drumMachine")
 						drums = &output->second;
+			return drums;
+		}
+
+		// Show Drum Sounds in Use by Instrument (#1493, p. 1234): the pitches of the track's drum sounds whose pads its
+		// instrument plays, the built-in drum machine of a drum track or of the instrument track a MIDI track plays to,
+		// through the track's drum map's O-notes; null for an instrument that can't tell.
+		Json soundsInUse(const Project& project, ObjectId track)
+		{
+			const Channel* drums = playedDrums(project, track);
 			if (drums == nullptr)
 				return nullptr;
 			const std::vector<int> pads = playingDrumPads(*drums);
@@ -365,8 +375,9 @@ namespace gnubase::engine
 			return pitches;
 		}
 
-		// The names of the track's drum sounds by pitch (p. 1239), as the editors show them: its drum map's, else with
-		// the GM Default name list General MIDI's; null for neither.
+		// The names of the track's drum sounds by pitch (p. 1239), as the editors show them: its drum map's, else by
+		// its name list, General MIDI's with GM Default or with the pads' names (#1838) those of the pads that play
+		// something on the drum machine it plays; null for none.
 		Json soundNames(const Project& project, ObjectId track)
 		{
 			static const DrumMap gm = midi::gmDrumMap();
@@ -374,7 +385,19 @@ namespace gnubase::engine
 			if (map == nullptr)
 			{
 				const auto found = project.trackById.find(track);
-				if (found == project.trackById.end() || !found->second.gmNames)
+				const std::string list = found == project.trackById.end() ? "none" : found->second.nameList;
+				const Channel* drums = list == "pads" ? playedDrums(project, track) : nullptr;
+				if (drums != nullptr)
+				{
+					Json names = Json::array();
+					for (int pitch = 0; pitch < g_drumSounds; ++pitch)
+						names.push_back("");
+					for (const int pad : playingDrumPads(*drums))
+						if (pad < g_drumSounds)
+							names[static_cast<size_t>(pad)] = drumPadName(project, *drums, pad);
+					return names;
+				}
+				if (list != "gm")
 					return nullptr;
 				map = &gm;
 			}
@@ -382,6 +405,45 @@ namespace gnubase::engine
 			for (const DrumSound& sound : map->sounds)
 				names.push_back(sound.name);
 			return names;
+		}
+
+		time::Ticks partStart(const Project& project, const MidiPart& part)
+		{
+			return time::toTicks(part.position, project.tempo, project.sampleRate);
+		}
+
+		time::Ticks partEnd(const Project& project, const MidiPart& part)
+		{
+			return time::toTicks(time::Position{part.position.base, part.position.value + part.length}, project.tempo,
+				project.sampleRate);
+		}
+
+		// Indicate Transpositions (#1766, reference manual pp. 419, 1260): for each MIDI part the view shows, the
+		// transposition its notes play with (globalTranspose) from its start and from each transpose event after it,
+		// in project ticks; empty while it is off.
+		Json transpositions(const Project& project, const EditorView& view)
+		{
+			Json parts = Json::array();
+			if (!view.indicateTranspositions)
+				return parts;
+			for (const ObjectId id : view.parts)
+			{
+				const auto found = project.midiParts.find(id);
+				if (found == project.midiParts.end())
+					continue;
+				const MidiPart& part = found->second;
+				const time::Ticks start = partStart(project, part);
+				const time::Ticks end = partEnd(project, part);
+				const auto at = [&](time::Ticks ticks)
+				{ return globalTranspose(project, part, project.tempo.toSamples(ticks, project.sampleRate)); };
+				Json steps = Json::array({{{"position", start}, {"semitones", at(start)}}});
+				for (const TransposeEvent& event : project.transpose.events)
+					if (const time::Ticks ticks = time::toTicks(event.position, project.tempo, project.sampleRate);
+						ticks > start && ticks < end && at(ticks) != steps.back().at("semitones"))
+						steps.push_back({{"position", ticks}, {"semitones", at(ticks)}});
+				parts.push_back({{"part", id}, {"steps", steps}});
+			}
+			return parts;
 		}
 
 		Json viewJson(const Project& project, const std::string& editor, const EditorView& view)
@@ -418,7 +480,9 @@ namespace gnubase::engine
 				{"collapsedGroups", view.collapsedGroups}, {"autoSelectControllers", view.autoSelectControllers},
 				{"controllerSelection", controllerSelection}, {"eventSelection", view.eventSelection},
 				{"showExpression", view.showExpression}, {"expressionDoubleClick", view.expressionDoubleClick},
-				{"expressionType", view.expressionType}, {"acousticFeedback", view.acousticFeedback}};
+				{"expressionType", view.expressionType}, {"acousticFeedback", view.acousticFeedback},
+				{"eventColors", view.eventColors}, {"indicateTranspositions", view.indicateTranspositions},
+				{"transpositions", transpositions(project, view)}};
 		}
 
 		// The controller events in the ranges of the selected notes, from a note's start to its end (p. 1188).
@@ -562,17 +626,6 @@ namespace gnubase::engine
 				"list editor or the drum editor");
 		}
 
-		time::Ticks partStart(const Project& project, const MidiPart& part)
-		{
-			return time::toTicks(part.position, project.tempo, project.sampleRate);
-		}
-
-		time::Ticks partEnd(const Project& project, const MidiPart& part)
-		{
-			return time::toTicks(time::Position{part.position.base, part.position.value + part.length}, project.tempo,
-				project.sampleRate);
-		}
-
 		// The length of new notes of a pitch on a track: the length quantize's, with link the quantize grid's
 		// (p. 1219), with drumMap the snap of the pitch's sound in the track's drum map (Drum-Map Link, p. 1240), or
 		// without a map the quantize grid's.
@@ -637,11 +690,53 @@ namespace gnubase::engine
 				note.releaseVelocity = velocityValue(played.releaseVelocity);
 			return note;
 		}
+
+		// Whether notes played on the MIDI inputs go into the editor: its step or MIDI input is on.
+		bool takesInput(const EditorView& view)
+		{
+			return view.open && (view.stepInput || view.midiInput) && !showsAudio(view);
+		}
+
+		// Notes played on the MIDI inputs into the key editors (editor.played, #679): the keys down, and the notes of
+		// the chord they play, which goes in once they are all up.
+		struct LiveInput
+		{
+			bool listening = false;  // midi.activityListen is on for the key editors
+			std::string editor;      // the editor whose step or MIDI input went on last
+			std::multiset<int> down; // a pitch as often as it is down, such as from two chord pad players
+			Json chord = Json::array();
+			int steps = 0; // Right and Left Arrow while the keys are down (editor.step)
+		};
+
+		// The editor that notes played go into: the one whose step or MIDI input went on last, else the first that
+		// takes input; empty for none.
+		std::string inputEditor(const LiveInput& live, const Views& views, const ProjectModel& model)
+		{
+			if (!live.editor.empty() && takesInput(current(views, model, live.editor)))
+				return live.editor;
+			for (const auto& each : views)
+				if (takesInput(current(views, model, each.first)))
+					return each.first;
+			return {};
+		}
+
+		// Listens to the MIDI inputs (midi.activityListen) while an editor takes input; each start begins afresh.
+		void listen(LiveInput& live, bool on, CommandContext& context)
+		{
+			if (on == live.listening)
+				return;
+			live.listening = on;
+			live.down.clear();
+			live.chord = Json::array();
+			live.steps = 0;
+			context.call("midi.activityListen", {{"on", on}, {"listener", "keyEditor"}, {"post", "editor.played"}});
+		}
 	}
 
 	void registerEditorCommands(ProjectModel& model, Engine& engine)
 	{
 		auto views = std::make_shared<Views>();
+		auto live = std::make_shared<LiveInput>();
 		model.setSoloNotesSource([views, &model] { return soloNotes(*views, model); });
 		// A change of the project that changes an open editor's parts (removes or adds them, brings them back or
 		// orders them anew) or closes it, as a new project does, announces the editor's view, so that clients that
@@ -673,6 +768,8 @@ namespace gnubase::engine
 		const Json idSchema = {{"type", "integer"}};
 		const Json boolean = {{"type", "boolean"}};
 		const Json gridTypeSchema = {{"type", "string"}, {"enum", {"quantize", "zoom", "drumMap"}}};
+		const Json eventColorsSchema = {
+			{"type", "string"}, {"enum", {"velocity", "pitch", "channel", "part", "soundSlot"}}};
 		const Json visibleSoundsSchema = {{"type", "string"}, {"enum", {"all", "withEvents", "inUse"}}};
 		const Json expressionTypeSchema = {
 			{"type", "string"}, {"enum", std::vector<std::string>(g_expressionNames.begin(), g_expressionNames.end())}};
@@ -708,7 +805,8 @@ namespace gnubase::engine
 			{"autoSelectControllers", boolean}, {"pitchVisibility", boolean}, {"reverseSounds", boolean},
 			{"visibleSounds", visibleSoundsSchema}, {"soloInstrument", boolean}, {"showNoteLength", boolean},
 			{"gridType", gridTypeSchema}, {"showExpression", boolean}, {"expressionDoubleClick", boolean},
-			{"expressionType", expressionTypeSchema}, {"acousticFeedback", boolean}};
+			{"expressionType", expressionTypeSchema}, {"acousticFeedback", boolean}, {"eventColors", eventColorsSchema},
+			{"indicateTranspositions", boolean}};
 		Json viewSchema = {{"type", "object"},
 			{"properties",
 				{{"editor", editorSchema}, {"open", {{"type", "boolean"}}}, {"parts", idsSchema},
@@ -721,9 +819,16 @@ namespace gnubase::engine
 					"content", "pitchVisibility", "reverseSounds", "visibleSounds", "soundsInUse", "soundNames",
 					"soloInstrument", "showNoteLength", "gridType", "lanes", "showLanes", "soundSlotsLane",
 					"collapsedGroups", "autoSelectControllers", "controllerSelection", "eventSelection",
-					"showExpression", "expressionDoubleClick", "expressionType", "acousticFeedback"}}};
+					"showExpression", "expressionDoubleClick", "expressionType", "acousticFeedback", "eventColors",
+					"indicateTranspositions", "transpositions"}}};
 		viewSchema["properties"].update(keyEditorSchema);
 		viewSchema["properties"]["soundsInUse"] = {{"type", {"array", "null"}}, {"items", idSchema}};
+		const Json integer = {{"type", "integer"}};
+		const Json stepSchema = {{"type", "object"}, {"required", {"position", "semitones"}},
+			{"properties", {{"position", integer}, {"semitones", integer}}}};
+		const Json transpositionSchema = {{"type", "object"}, {"required", {"part", "steps"}},
+			{"properties", {{"part", idSchema}, {"steps", {{"type", "array"}, {"items", stepSchema}}}}}};
+		viewSchema["properties"]["transpositions"] = {{"type", "array"}, {"items", transpositionSchema}};
 		viewSchema["properties"]["soundNames"] = {
 			{"type", {"array", "null"}}, {"items", {{"type", "string"}}}, {"minItems", 128}, {"maxItems", 128}};
 		const std::string viewText =
@@ -754,8 +859,10 @@ namespace gnubase::engine
 			"(through its drum map's O-notes) whose pads its instrument plays, the built-in drum machine of a drum "
 			"track (drum.create) or of the instrument track a MIDI track plays to, null for an instrument that can't "
 			"tell; with inUse the selection leaves out the notes of the sounds it hides. soundNames: the names of the "
-			"active track's drum sounds by pitch (p. 1239), its drum map's, else with its GM Default name list "
-			"(track.set gmNames) General MIDI's, else null; the editors show them. soloInstrument (Solo Instrument, "
+			"active track's drum sounds by pitch (p. 1239), its drum map's, else by its name list (track.set "
+			"nameList), General MIDI's with gm, with pads the names of the pads that play something on the drum "
+			"machine it plays and empty strings for the other pitches, else null; the editors show them. "
+			"soloInstrument (Solo Instrument, "
 			"p. 1223) plays, of the tracks with a drum map "
 			"that its selected notes are on, only the notes of the selected notes' sounds, while it is open with "
 			"content drum, also of the sounds played in through the I-notes (midi.inject without drumSounds), while "
@@ -781,7 +888,16 @@ namespace gnubase::engine
 			"makes a double click on a note open the expression editor instead of deleting it, and expressionType is "
 			"the expression it edits: volume, pan, tuning, vibrato, expression, brightness or pressure. "
 			"acousticFeedback: the editor plays a note while it is moved or drawn, and a note whose velocity the "
-			"velocity lane edits (pp. 1192, 1259). View state: no "
+			"velocity lane edits (pp. 1192, 1259). eventColors, the events' colors (pp. 1133-1134): velocity (the "
+			"default), pitch or channel, the color the user setting ui.eventColors gives each note's velocity range, "
+			"pitch class or channel; part, their part's color, its own or else its track's; or soundSlot, the color "
+			"of the sound slot of the track's articulation map that each note plays. In the list editor channel and "
+			"part also color the controller events, channel those with a channel. "
+			"indicateTranspositions (Indicate Transpositions, pp. 419, 1260) "
+			"shows the notes at the pitches they play: transpositions then gives, for each MIDI part shown, steps "
+			"{position, semitones}, from the part's start and where a transpose event changes it, in project ticks: "
+			"the semitones its notes from there on play transposed by, its own transpose, the root key's step and "
+			"the transpose track's (transpose.add) as playback adds them; empty while it is off. View state: no "
 			"undo steps, not saved, and a new or loaded project closes the editors. An edit, undo or redo that "
 			"changes an open editor's parts (removes, adds, brings back or reorders them) or closes it, and a "
 			"project that closes it, emit editor.changed with its view.";
@@ -791,15 +907,20 @@ namespace gnubase::engine
 			return Json{{"type", "object"}, {"properties", properties}, {"required", {"editor"}},
 				{"additionalProperties", false}};
 		};
-		const auto store = [views, &model](const std::string& editor, const EditorView& view, CommandContext& context)
+		const auto store = [views, live, &model](
+							   const std::string& editor, const EditorView& view, CommandContext& context)
 		{
 			EditorView& stored = (*views)[editor];
+			const bool took = stored.project == model.openedRevision() && takesInput(stored);
 			stored = view;
 			stored.project = model.openedRevision();
 			dropUneditable(model.project(), stored);
 			stored.announcedOpen = stored.open;
 			stored.announced = ordered(model.project(), stored.parts);
 			Json result = viewJson(model.project(), editor, stored);
+			if (takesInput(stored) && !took)
+				live->editor = editor;
+			listen(*live, !inputEditor(*live, *views, model).empty(), context);
 			model.updateSoloNotes();
 			context.emit("editor.changed", result);
 			return result;
@@ -893,7 +1014,8 @@ namespace gnubase::engine
 					{"soundSlotsLane", boolean}, {"collapsedGroups", groupsSchema}, {"autoSelectControllers", boolean},
 					{"controllerSelection", controllerSelectionSchema}, {"eventSelection", idsSchema},
 					{"showExpression", boolean}, {"expressionDoubleClick", boolean},
-					{"expressionType", expressionTypeSchema}, {"acousticFeedback", boolean}}),
+					{"expressionType", expressionTypeSchema}, {"acousticFeedback", boolean},
+					{"eventColors", eventColorsSchema}, {"indicateTranspositions", boolean}}),
 				viewSchema, false},
 			[views, &model, store](CommandContext& context)
 			{
@@ -1086,6 +1208,8 @@ namespace gnubase::engine
 				view.expressionDoubleClick = parameters.value("expressionDoubleClick", view.expressionDoubleClick);
 				view.expressionType = parameters.value("expressionType", view.expressionType);
 				view.acousticFeedback = parameters.value("acousticFeedback", view.acousticFeedback);
+				view.eventColors = parameters.value("eventColors", view.eventColors);
+				view.indicateTranspositions = parameters.value("indicateTranspositions", view.indicateTranspositions);
 				const bool autoSelectTurnsOn = parameters.value("autoSelectControllers", view.autoSelectControllers) &&
 					!view.autoSelectControllers;
 				if (parameters.contains("autoSelectControllers"))
@@ -1161,13 +1285,15 @@ namespace gnubase::engine
 				return Json{{"tracks", openInPlace(*views, model)}};
 			});
 
-		Json inputSchema = editorOnly({{"notes",
-			{{"type", "array"}, {"minItems", 1},
-				{"items",
-					{{"type", "object"}, {"additionalProperties", false}, {"required", {"pitch"}},
-						{"properties",
-							{{"pitch", idSchema}, {"velocity", {{"type", "number"}}},
-								{"releaseVelocity", {{"type", "number"}}}}}}}}}});
+		Json inputSchema =
+			editorOnly({{"notes",
+							{{"type", "array"}, {"minItems", 1},
+								{"items",
+									{{"type", "object"}, {"additionalProperties", false}, {"required", {"pitch"}},
+										{"properties",
+											{{"pitch", idSchema}, {"velocity", {{"type", "number"}}},
+												{"releaseVelocity", {{"type", "number"}}}}}}}}},
+				{"steps", {{"type", "integer"}}}});
 		inputSchema["required"] = {"editor", "notes"};
 		model.addEdit(engine,
 			{"editor.input", 1,
@@ -1179,10 +1305,12 @@ namespace gnubase::engine
 				"last note before the cursor that stays (else its first after it, else channel 0), and the cursor "
 				"moves on by a step of the quantize grid; moveInsert first moves the part's notes from the cursor on "
 				"by a step, or by the longest inserted note where that is longer, and without keepNotes the notes "
-				"that start within the step go. With midiInput (and stepInput off), the first selected note takes the "
-				"lowest "
-				"note's pitch, velocity and release velocity, as far as recordPitch, recordVelocity and "
-				"recordReleaseVelocity say, and the other notes of a chord are added with its position and length; "
+				"that start within the step go. steps, as editor.step counts Right and Left Arrow while the keys "
+				"are held (p. 1220), makes the notes that many quantize steps longer, or shorter down to a step, "
+				"and with more, the cursor's step that many steps longer too. With midiInput (and stepInput off), the "
+				"first selected note takes the lowest note's pitch, velocity and release velocity, as far as "
+				"recordPitch, recordVelocity and recordReleaseVelocity say, and the other notes of a chord are added "
+				"with its position and length; "
 				"with keepNotes, all of them are added and the selected note stays. Then the next note of its part "
 				"is selected. Velocities that aren't recorded are insertVelocity's and the default release velocity. "
 				"One undo step. Returns the part and its notes added or changed.",
@@ -1213,7 +1341,9 @@ namespace gnubase::engine
 					const time::Ticks at = view.stepPosition - start;
 					require(at >= 0 && view.stepPosition < partEnd(project, part),
 						"the step input cursor isn't within the active part");
-					const time::Ticks step = project.quantize.grid.ticks();
+					const time::Ticks grid = project.quantize.grid.ticks();
+					const int steps = parameters.value("steps", 0);
+					const time::Ticks step = grid * (1 + std::max(steps, 0)); // where the cursor moves on
 					const time::Ticks end = partEnd(project, part) - start;
 					// The I-notes (p. 1239), and lengths that end at the part's end at the latest.
 					std::vector<std::pair<Played, time::Ticks>> inserted;
@@ -1221,8 +1351,9 @@ namespace gnubase::engine
 					for (Played each : played)
 					{
 						each.pitch = midi::inputPitch(project, part.track, each.pitch);
+						const time::Ticks quantized = noteLength(project, view, part.track, each.pitch);
 						const time::Ticks length =
-							std::min(noteLength(project, view, part.track, each.pitch), end - at);
+							std::min(std::max(quantized + (steps * grid), std::min(quantized, grid)), end - at);
 						inserted.emplace_back(each, length);
 						longest = std::max(longest, length);
 					}
@@ -1321,6 +1452,114 @@ namespace gnubase::engine
 				Json notes = changed;
 				notes.insert(notes.end(), added.begin(), added.end());
 				return Json{{"part", partId}, {"notes", notes}};
+			});
+
+		engine.registerCommand(
+			{"editor.played", 1,
+				"MIDI input played into the key editors' step and MIDI input (reference manual pp. 1219-1220), as "
+				"midi.activity posts it: the engine runs it with the notes the tracks get from all MIDI inputs and "
+				"the chord pads while an editor's step or MIDI input is on (midi.activityListen with post), so a "
+				"chord pad's remote key puts in the pad's chord, not its own pitch (#2154). notes: each with its "
+				"pitch, velocity (0 to 127) and whether it is a note-on (on). The keys pressed until all of them are "
+				"up again are one chord: then editor.input runs with its notes, each with its note-on velocity and "
+				"its note-off velocity, in the editor whose step or MIDI input went on last, or else the first one "
+				"with it on. Lost notes forget the keys down, with their chord, since their note-offs may be lost, "
+				"and the next key starts afresh: cleared, true when the input was dropped before these notes, as when "
+				"a device started, forgets the keys down before them; dropped, how many notes didn't fit after these, "
+				"as when the queue was full, forgets those still down after them. "
+				"Returns the chords it sent, each the notes as editor.input takes them.",
+				{{"type", "object"}, {"additionalProperties", false}, {"required", {"notes"}},
+					{"properties",
+						{{"notes",
+							 {{"type", "array"},
+								 {"items",
+									 {{"type", "object"}, {"additionalProperties", false},
+										 {"required", {"pitch", "velocity", "on"}},
+										 {"properties",
+											 {{"pitch", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}},
+												 {"velocity", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}},
+												 {"on", boolean}}}}}}},
+							{"dropped", {{"type", "integer"}, {"minimum", 0}}}, {"cleared", boolean}}}},
+				{{"type", "object"}, {"required", {"chords"}}, {"properties", {{"chords", {{"type", "array"}}}}}},
+				false},
+			[views, live, &model, &engine](CommandContext& context)
+			{
+				context.leaveOutOfLog();
+				const std::string editor = inputEditor(*live, *views, model);
+				listen(*live, !editor.empty(), context);
+				Json chords = Json::array();
+				const auto forget = [&live]
+				{
+					live->down.clear();
+					live->chord = Json::array();
+					live->steps = 0;
+				};
+				if (context.parameters().value("cleared", false))
+					forget();
+				for (const Json& each : context.parameters().at("notes"))
+				{
+					if (editor.empty())
+						break;
+					const int pitch = each.at("pitch").get<int>();
+					const int velocity = each.at("velocity").get<int>();
+					if (each.at("on").get<bool>())
+					{
+						const bool fresh = std::none_of(live->chord.begin(), live->chord.end(),
+							[pitch](const Json& note) { return note.at("pitch") == pitch; });
+						live->down.insert(pitch);
+						if (fresh)
+							live->chord.push_back({{"pitch", pitch}, {"velocity", velocity / 127.0}});
+					}
+					else if (const auto down = live->down.find(pitch); down != live->down.end())
+					{
+						live->down.erase(down);
+						for (Json& note : live->chord)
+							if (note.at("pitch") == pitch)
+								note["releaseVelocity"] = velocity / 127.0;
+						if (live->down.empty())
+						{
+							engine.post(
+								"editor.input", {{"editor", editor}, {"notes", live->chord}, {"steps", live->steps}});
+							chords.push_back(live->chord);
+							live->chord = Json::array();
+							live->steps = 0;
+						}
+					}
+				}
+				if (context.parameters().value("dropped", 0) > 0)
+					forget();
+				return Json{{"chords", chords}};
+			});
+
+		engine.registerCommand(
+			{"editor.step", 1,
+				"Right Arrow and Left Arrow in a key editor's step input (reference manual p. 1220): steps, such as 1 "
+				"or -1, moves the step input cursor by that many steps of the quantize grid, not before the project's "
+				"start, so that Right Arrow inserts a rest; while keys played on the MIDI inputs are held for this "
+				"editor (editor.played), it makes their chord that many quantize steps longer or shorter instead, "
+				"which editor.input then inserts. Returns whether keys were held and the steps their chord has, or "
+				"the cursor's new position.",
+				editorOnly({{"steps", {{"type", "integer"}}}}),
+				{{"type", "object"}, {"required", {"held"}},
+					{"properties",
+						{{"held", boolean}, {"steps", {{"type", "integer"}}},
+							{"stepPosition", {{"type", "integer"}}}}}},
+				false},
+			[views, live, &model](CommandContext& context)
+			{
+				const std::string editor = context.parameters().at("editor").get<std::string>();
+				const int steps = context.parameters().value("steps", 1);
+				const EditorView view = current(*views, model, editor);
+				require(view.open && view.stepInput, "step input is off");
+				if (!live->down.empty() && inputEditor(*live, *views, model) == editor)
+				{
+					live->steps += steps;
+					return Json{{"held", true}, {"steps", live->steps}};
+				}
+				const time::Ticks grid = model.project().quantize.grid.ticks();
+				const time::Ticks position = std::max<time::Ticks>(view.stepPosition + (steps * grid), 0);
+				context.call("editor.set", {{"editor", editor}, {"stepPosition", position}});
+				return Json{{"held", false}, {"stepPosition", position}};
 			});
 	}
 }

@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -49,19 +50,34 @@ namespace gnubase::engine
 			return channel->second;
 		}
 
-		// Loads the section into the sampler: its clip, and its start and end as the sampler's.
-		void load(Channel& channel, const SampleSection& section)
+		// Loads the section into the sampler: its clip, and its start and end as the sampler's, in both its A and B
+		// settings. Settings that aren't kept go back to their defaults, the B ones to a copy of A.
+		void load(Channel& channel, const SampleSection& section, bool keepSettings)
 		{
 			channel.sample = section.clip;
+			if (!keepSettings)
+			{
+				channel.instrumentParameters.clear();
+				channel.settingsB = false;
+				channel.otherParameters.reset();
+			}
 			const auto length = static_cast<double>(section.length);
 			const double start = static_cast<double>(section.start) / length;
 			const double end = static_cast<double>(section.end) / length;
-			channel.instrumentParameters.erase(Sampler::Start);
-			channel.instrumentParameters.erase(Sampler::End);
-			if (start > 0.0)
-				channel.instrumentParameters[Sampler::Start] = start;
-			if (end < 1.0)
-				channel.instrumentParameters[Sampler::End] = end;
+			const auto reset = [start, end](std::map<uint32_t, double>& settings)
+			{
+				// The sample's own settings are the new sample's (Lock Parameter Settings, p. 715).
+				for (const uint32_t id : {Sampler::RootKey, Sampler::LoopStart, Sampler::LoopEnd, Sampler::FadeIn,
+						 Sampler::FadeOut, Sampler::LoopCrossfade, Sampler::Start, Sampler::End})
+					settings.erase(id);
+				if (start > 0.0)
+					settings[Sampler::Start] = start;
+				if (end < 1.0)
+					settings[Sampler::End] = end;
+			};
+			reset(channel.instrumentParameters);
+			if (channel.otherParameters)
+				reset(*channel.otherParameters);
 		}
 
 		double parameter(const Channel& channel, uint32_t id, double defaultValue)
@@ -179,7 +195,8 @@ namespace gnubase::engine
 			{"sampler.create", 1,
 				"Creates a sampler track (reference manual pp. 143-144, 711): an instrument track whose channel plays "
 				"the built-in sampler, named name (default: Sampler and a number), at the end of the track list or as "
-				"track.add places it with parent and index, playing into output as track.add's does. " +
+				"track.add places it with parent and index, playing into output as track.add's does, from midiInput as "
+				"channel.set's (default all, p. 144). " +
 					sectionText +
 					" Without a sample it starts empty. The sample's start and end are the sampler's Start and End "
 					"parameters, shares of the clip. Emits track.added and channel.changed, and for path media.added, "
@@ -187,7 +204,7 @@ namespace gnubase::engine
 					"its channel.",
 				objectSchema({{"event", integer}, {"clip", integer}, {"path", {{"type", "string"}}}, {"start", integer},
 					{"end", integer}, {"name", {{"type", "string"}}}, {"parent", integer}, {"index", integer},
-					{"output", integer}}),
+					{"output", integer}, {"midiInput", {{"type", "string"}}}}),
 				resultSchema, false},
 			"Create sampler track",
 			[&model](Project& project, CommandContext& context)
@@ -205,7 +222,10 @@ namespace gnubase::engine
 				const Json added = model.runEdit("track.add", project, track, context);
 				Channel& channel = project.channels.at(added.at("channel").at("id").get<ObjectId>());
 				if (sample)
-					load(channel, section);
+					load(channel, section, false);
+				if (parameters.contains("midiInput")) // channel.set checks it
+					model.runEdit("channel.set", project,
+						{{"channel", channel.id}, {"midiInput", parameters.at("midiInput")}}, context);
 				return result(project, channel, context);
 			});
 
@@ -214,11 +234,11 @@ namespace gnubase::engine
 				"Loads a sample into a sampler track (reference manual p. 710; Apply Hot Swap, p. 716), in place of "
 				"the one it has, while it plays. " +
 					sectionText +
-					" Its settings go back to their defaults, unless keepSettings (Lock Parameter Settings, p. 715) "
-					"keeps those that aren't the sample's: all but the root key, start, end, the fades and the loop's "
-					"start, end and crossfade. Emits channel.changed, and for path media.added, clip.added, "
-					"clip.changed "
-					"and, when it makes the folder, poolFolder.added. Returns the track and its channel.",
+					" Its settings go back to their defaults and to A (p. 713), unless keepSettings (Lock Parameter "
+					"Settings, p. 715) keeps those that aren't the sample's, in A and B: all but the root key, start, "
+					"end, the fades and the loop's start, end and crossfade. Emits channel.changed, and for path "
+					"media.added, clip.added, clip.changed and, when it makes the folder, poolFolder.added. Returns "
+					"the track and its channel.",
 				objectSchema({{"track", integer}, {"event", integer}, {"clip", integer}, {"path", {{"type", "string"}}},
 								 {"start", integer}, {"end", integer}, {"keepSettings", {{"type", "boolean"}}}},
 					{"track"}),
@@ -228,14 +248,27 @@ namespace gnubase::engine
 			{
 				const Json parameters = samplerClip(model, project, context);
 				Channel& channel = samplerChannel(project, parameters.at("track").get<ObjectId>());
-				const SampleSection section = sampleSection(project, parameters);
-				if (parameters.value("keepSettings", false))
-					for (const uint32_t id : {Sampler::RootKey, Sampler::LoopStart, Sampler::LoopEnd, Sampler::FadeIn,
-							 Sampler::FadeOut, Sampler::LoopCrossfade})
-						channel.instrumentParameters.erase(id);
-				else
-					channel.instrumentParameters.clear();
-				load(channel, section);
+				load(channel, sampleSection(project, parameters), parameters.value("keepSettings", false));
+				return result(project, channel, context);
+			});
+
+		model.addEdit(engine,
+			{"sampler.switchSettings", 1,
+				"Switch between A/B Settings (reference manual p. 713): the sampler of a sampler track plays its other "
+				"settings, the values of all its parameters, and keeps the ones it played for the next switch. B "
+				"starts as a copy of A. The channel's settingsB tells which play. Loading a sample goes back to A, "
+				"unless keepSettings, and another instrument drops both. Emits channel.changed. Returns the track and "
+				"its channel.",
+				objectSchema({{"track", integer}}, {"track"}), resultSchema, false},
+			"Switch A/B settings",
+			[](Project& project, CommandContext& context)
+			{
+				Channel& channel = samplerChannel(project, context.parameters().at("track").get<ObjectId>());
+				std::map<uint32_t, double> other =
+					channel.otherParameters ? std::move(*channel.otherParameters) : channel.instrumentParameters;
+				channel.otherParameters = std::move(channel.instrumentParameters);
+				channel.instrumentParameters = std::move(other);
+				channel.settingsB = !channel.settingsB;
 				return result(project, channel, context);
 			});
 

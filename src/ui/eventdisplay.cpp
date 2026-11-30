@@ -2,6 +2,7 @@
 #include "ui/eventdisplay.h"
 
 #include "platform/log.h"
+#include "ui/cursors.h"
 #include "ui/rmlui.h"
 #include "ui/widgets.h"
 
@@ -102,7 +103,8 @@ namespace gnubase::ui
 
 	EventDisplay::EventDisplay(engine::Engine& engine, EngineBinding& binding, Rml::Element& root)
 		: m_engine(engine), m_binding(binding), m_wheelSteps(binding.stepOwner("event display") + "wheel"),
-		  m_root(root.GetObserverPtr()), m_document(root.GetOwnerDocument())
+		  m_curveSteps(binding.stepOwner("event display") + "curve"), m_root(root.GetObserverPtr()),
+		  m_document(root.GetOwnerDocument())
 	{
 		m_overview = &add(root, "div", "overview");
 		m_overviewEvents = &addCanvas<EventLanes>(*m_overview, "event-lanes", "overview-events");
@@ -219,8 +221,8 @@ namespace gnubase::ui
 					format != event.data.end() && m_project.is_object())
 					m_project["timeFormat"] = *format;
 			}));
-		m_subscriptions.push_back(
-			m_binding.on("transport.changed", [this](const engine::Event& event) { followTransport(event.data); }));
+		m_subscriptions.push_back(m_binding.on(
+			"transport.changed", [this](const engine::Event& event) { followTransport(event.data, event.request); }));
 		m_subscriptions.push_back(
 			m_binding.on("chordPads.changed", [this](const engine::Event& event) { followChordPads(event.data); }));
 		m_binding.send("chordPads.get", Json::object(),
@@ -279,6 +281,12 @@ namespace gnubase::ui
 					m_wheelVolume = wheel->get<bool>();
 					m_wheelVolumeKnown = true;
 				}
+				if (const auto splits = values.find("editing.rangeToolSplitsPartlySelectedEvents");
+					splits != values.end())
+				{
+					m_rangeSplits = splits->get<bool>();
+					m_rangeSplitsKnown = true;
+				}
 				if (const auto muted = values.find("editing.treatMutedAudioLikeDeleted"); muted != values.end())
 				{
 					m_treatMutedKnown = true;
@@ -301,7 +309,7 @@ namespace gnubase::ui
 			[this, alive](const engine::Result& result)
 			{
 				if (!alive.expired() && result.ok())
-					followTransport(result.value);
+					followTransport(result.value, result.request);
 			});
 		m_binding.send("settings.get", {{"key", "ui.zoomPresets"}},
 			[this, alive](const engine::Result& result)
@@ -365,6 +373,12 @@ namespace gnubase::ui
 			{
 				if (!alive.expired() && result.ok() && !m_wheelVolumeKnown)
 					m_wheelVolume = result.value.at("value").get<bool>();
+			});
+		m_binding.send("settings.get", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}},
+			[this, alive](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && !m_rangeSplitsKnown)
+					m_rangeSplits = result.value.at("value").get<bool>();
 			});
 		m_binding.send("settings.get", {{"key", "editing.treatMutedAudioLikeDeleted"}},
 			[this, alive](const engine::Result& result)
@@ -872,6 +886,8 @@ namespace gnubase::ui
 			if (std::any_of(m_events.begin(), m_events.end(), [id](const Shown& shown) { return shown.id == id; }))
 				selection.push_back(id);
 		m_selection = std::move(selection);
+		if (!std::binary_search(m_selection.begin(), m_selection.end(), m_curveEvent))
+			m_curvePoints.clear(); // the selected curve points go with their event
 		setLanes();
 		showSelection();
 		m_length = project.value("length", g_defaultProjectLength);
@@ -957,8 +973,11 @@ namespace gnubase::ui
 		showPointer();
 	}
 
-	void EventDisplay::followTransport(const Json& status)
+	void EventDisplay::followTransport(const Json& status, engine::RequestId request)
 	{
+		// The cursor that a nudge moved goes on from where it is, not from where an older nudge's echo says (#569).
+		if (request != 0 && request < m_nudged)
+			return;
 		setCursor(status.at("position").get<int64_t>());
 		m_left = status.value("left", m_left);
 		m_right = status.value("right", m_right);
@@ -1614,6 +1633,8 @@ namespace gnubase::ui
 		case Rml::EventId::Mousedown:
 			if (inInPlaceEditor(target))
 				break; // the editor's (ui/inplaceeditor.h)
+			if (target != nullptr && target->Closest(".arranger-lane-event") != nullptr)
+				break; // the arranger track's lane's (ui/transposetrack.h), which lets it propagate for RmlUi's drag
 			runWaitingActions();
 			if (!alive())
 				break;
@@ -1636,6 +1657,14 @@ namespace gnubase::ui
 				const double y = (event.GetParameter<float>("mouse_y", 0.0F) - m_area->GetAbsoluteTop()) / dpRatio();
 				m_crossVertical->SetProperty(Rml::PropertyId::Left, dp(x));
 				m_crossHorizontal->SetProperty(Rml::PropertyId::Top, dp(y));
+				if (inInPlaceEditor(target))
+				{
+					// The in-place editor's own tool chooses its pointers, the OS's arrow where it sets none (#2171).
+					m_mouse.reset();
+					if (m_drag == Drag::None)
+						setPointer(*m_area, "");
+					break;
+				}
 				// The mouse pointer for what a press there does, with the modifier keys held.
 				m_mouse = std::make_pair(dpFrom(*m_lanes, event.GetParameter<float>("mouse_x", 0.0F)),
 					(event.GetParameter<float>("mouse_y", 0.0F) - m_lanes->GetAbsoluteTop()) / dpRatio());

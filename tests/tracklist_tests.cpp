@@ -3,6 +3,7 @@
 // UI tools drive it: every control changes the engine's project, every change from elsewhere shows, and tracks are
 // selected, renamed, moved, sized, folded, duplicated, disabled and removed.
 #include "testutils/commandholds.h"
+#include "testutils/testutils.h"
 #include "uiapp.h"
 
 #include "engine/document/serialize.h"
@@ -26,6 +27,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <filesystem>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -1558,6 +1560,37 @@ TEST_CASE("the track controls settings dialog offers MIDI Channel for MIDI track
 		[&] { return elements(tracks.app, row(midi) + " select[control=midiChannel]").size() == 1; }));
 }
 
+TEST_CASE("the track controls settings dialog offers Programs for MIDI and instrument tracks", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t midi = tracks.add({{"type", "midi"}});
+	const uint64_t instrument = tracks.add({{"type", "instrument"}});
+	tracks.rows(2);
+
+	// Programs is among the hidden controls of MIDI and instrument tracks (reference manual pp. 194-195), not of audio
+	// tracks.
+	const auto open = [&tracks] { return !elements(tracks.app, "#track-controls-dialog").empty(); };
+	tracks.click("#track-controls-settings");
+	REQUIRE(tracks.app.waitUntil(open));
+	CHECK(elements(tracks.app, "#hidden-controls > [value=program]").empty()); // audio, the first type
+	for (const char* type : {"midi", "instrument"})
+	{
+		tracks.click(std::string("#controls-types > [value=") + type + "]");
+		tracks.click("#hidden-controls > [value=program]");
+		tracks.click("#controls-add");
+		CHECK(elements(tracks.app, "#visible-controls > [value=program]").size() == 1);
+	}
+	tracks.click("#controls-ok");
+	REQUIRE(tracks.app.waitUntil([&] { return !open(); }));
+
+	const Json controls = tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	CHECK(controls.at("midi").back() == "program");
+	CHECK(controls.at("instrument").back() == "program");
+	for (const uint64_t track : {midi, instrument})
+		CHECK(tracks.app.waitUntil(
+			[&] { return elements(tracks.app, row(track) + " select[control=program]").size() == 1; }));
+}
+
 TEST_CASE("the track controls settings dialog keeps the tempo track's controls and chooses them", "[ui]")
 {
 	Tracks tracks;
@@ -2159,13 +2192,23 @@ TEST_CASE("The render and freeze dialogs render and freeze with their options an
 	CHECK(ran("track.freeze").back() == freeze);
 	CHECK(tracks.app.call("settings.get", {{"key", "render.freezeTail"}}).at("value") == 2.0);
 	CHECK(tracks.app.call("settings.get", {{"key", "render.freezeInserts"}}).at("value") == false);
-	run("track.freezeSelectedSettings"); // every one frozen: unfreezes them without asking
+	// Every one frozen: Unfreeze Channel Options (p. 993), Keep Freeze Files at first. Its Delete Freeze Files
+	// unfreezes, and Selected Tracks (with Current Settings) unfreezes with it too.
+	run("track.freezeSelectedSettings");
+	REQUIRE(shown("#unfreeze-options-dialog"));
+	CHECK(elements(tracks.app, "#unfreeze-keep").at(0).at("attributes").contains("checked"));
+	tracks.click("#unfreeze-delete");
+	tracks.click("#unfreeze-options-ok");
 	REQUIRE(tracks.app.waitUntil([&frozen] { return !frozen(); }));
+	const Json unfreeze = {{"tracks", {synth}}, {"deleteFiles", true}};
+	CHECK(ran("track.unfreeze").back() == unfreeze);
+	CHECK(tracks.app.call("settings.get", {{"key", "render.deleteFreezeFiles"}}).at("value") == true);
 	run("track.freezeSelected");
 	REQUIRE(tracks.app.waitUntil(frozen, rendering));
 	CHECK(ran("track.freeze").back() == freeze);
 	run("track.freezeSelected");
 	REQUIRE(tracks.app.waitUntil([&frozen] { return !frozen(); }));
+	CHECK(ran("track.unfreeze").back() == unfreeze);
 
 	// Render Tracks, for the selected track: its options render and are saved.
 	run("track.renderSettings");
@@ -2174,6 +2217,7 @@ TEST_CASE("The render and freeze dialogs render and freeze with their options an
 	choose("#render-mode", "Up");
 	choose("#render-format", "Down");
 	choose("#render-source", "Down");
+	choose("#render-tail-mode", "Up"); // Seconds
 	type("#render-tail", 2, "1");
 	tracks.click("#render-custom-name");
 	type("#render-name", 1, "Bounce");
@@ -2223,6 +2267,148 @@ TEST_CASE("The render and freeze dialogs render and freeze with their options an
 	tracks.rows(4, rendering);
 	CHECK(ran("track.renderInPlace").back() == expected);
 	CHECK(tracks.channel(synth).at("mute") == false);
+
+	// Render Selection of a range has Source Events too: Mute Source Events mutes what the range reaches into.
+	tracks.app.call("event.set", {{"events", {part.at("part").at("id")}}, {"mute", false}});
+	tracks.display.select({});
+	run("tool.rangeSelection");
+	tracks.display.setRange(ui::RangeSelection{2400, 7200, {synth}});
+	run("track.renderSettings");
+	REQUIRE(shown("#render-settings-dialog"));
+	CHECK(elements(tracks.app, "#render-settings-title").at(0).at("text") == "Render Selection");
+	CHECK(elements(tracks.app, "#render-source-events").at(0).at("value") == "mute");
+	tracks.click("#render-settings-render");
+	tracks.rows(5, rendering);
+	expected.erase("events");
+	expected["start"] = 2400;
+	expected["end"] = 7200;
+	CHECK(ran("track.renderInPlace").back() == expected);
+	CHECK(partMuted());
+}
+
+TEST_CASE("The render dialog's Tail Mode, File Path and Mix down to One Audio File reach the render (#760)", "[ui]")
+{
+	// Reference manual pp. 1473, 1476: the tail in bars and beats, a folder of its own, and one file of several
+	// tracks, which is there only for several tracks and renders them only while they don't render dry.
+	Tracks tracks;
+	tracks.app.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	std::vector<uint64_t> synths;
+	for (const char* name : {"One", "Two"})
+	{
+		synths.push_back(
+			tracks.add({{"type", "instrument"}, {"instrument", "testSynth"}, {"timeBase", "linear"}, {"name", name}}));
+		const Json part =
+			tracks.app.call("midiPart.add", {{"track", synths.back()}, {"position", 0}, {"length", 4800}});
+		tracks.app.call("note.add",
+			{{"part", part.at("part").at("id")},
+				{"notes", {{{"position", 0}, {"length", 100000}, {"pitch", 60}, {"velocity", 0.8}}}}});
+	}
+	tracks.rows(2);
+	const auto ran = [&tracks]
+	{
+		Json found = Json::array();
+		const Json log = tracks.app.call("engine.commandLog");
+		for (const Json& each : log.at("commands"))
+			if (each.at("command") == "track.renderInPlace")
+				found.push_back(each.at("parameters"));
+		return found;
+	};
+	const auto run = [&tracks](const char* command)
+	{ tracks.app.keys().run(command, Json::object(), tracks.app.main(), nullptr); };
+	const auto shown = [&tracks](const char* selector)
+	{ return tracks.app.waitUntil([&] { return elements(tracks.app, selector).size() == 1; }); };
+	const auto choose = [&tracks](const char* select, const char* key, int times)
+	{
+		tracks.click(select);
+		for (int i = 0; i < times; ++i)
+			tracks.app.ui().key(std::nullopt, key);
+		tracks.click(select);
+	};
+	const auto tail = [&tracks](const char* text)
+	{
+		tracks.click("#render-tail", {}, 2);
+		tracks.app.ui().key(std::nullopt, "Mod+A");
+		tracks.app.ui().text(std::nullopt, text);
+		tracks.app.ui().key(std::nullopt, "Enter");
+		tracks.app.shell().step(std::chrono::milliseconds(0));
+		return std::stod(elements(tracks.app, "#render-tail").at(0).at("attributes").at("value").get<std::string>());
+	};
+	const auto disabled = [&tracks]
+	{ return elements(tracks.app, "#render-mixdown").at(0).value("attributes", Json::object()).contains("disabled"); };
+	const std::chrono::seconds rendering(60);
+	const gnubase::test::TempDir folder;
+
+	// Tail Mode is Off at first; Bars & Beats takes at most 16 bars, track.renderInPlace's limit.
+	tracks.list.select(synths);
+	run("track.renderSettings");
+	REQUIRE(shown("#render-settings-dialog"));
+	CHECK(elements(tracks.app, "#render-tail-mode").at(0).at("value") == "off");
+	CHECK(tail("30") == 30.0);
+	choose("#render-tail-mode", "Up", 2); // Bars & Beats
+	CHECK(
+		std::stod(elements(tracks.app, "#render-tail").at(0).at("attributes").at("value").get<std::string>()) == 16.0);
+	CHECK(tail("20") == 16.0);
+	CHECK(tail("2") == 2.0);
+	// Nothing mixes down under Dry (p. 280).
+	CHECK(!disabled());
+	choose("#render-processing", "Up", 1); // Dry
+	CHECK(disabled());
+	choose("#render-processing", "Down", 1); // Channel Settings
+	CHECK(!disabled());
+	tracks.click("#render-folder-choose");
+	REQUIRE(tracks.app.waitUntil([&tracks] { return tracks.app.shell().fileDialogs().size() == 1; }));
+	const auto [dialog, chooser] = *tracks.app.shell().fileDialogs().begin();
+	CHECK(chooser.kind == ui::FileDialogKind::Folder);
+	tracks.app.shell().answerFileDialog(dialog, {folder.path()});
+	REQUIRE(tracks.app.waitUntil(
+		[&] { return elements(tracks.app, "#render-folder").at(0).at("value") == folder.path().u8string(); }));
+	tracks.click("#render-mixdown");
+	tracks.click("#render-settings-render");
+	tracks.rows(3, rendering);
+	const Json options = {{"mode", "oneEvent"}, {"processing", "channelSettings"}, {"sampleFormat", "float32"},
+		{"sourceTracks", "keep"}, {"hideSourceTracks", false}, {"tailBars", 2.0}, {"folder", folder.path().u8string()},
+		{"mixdown", true}};
+	CHECK(tracks.app.call("settings.get", {{"key", "render.options"}}).at("value") == options);
+	Json expected = options;
+	expected.erase("mode"); // a mixdown is one event
+	expected["tracks"] = synths;
+	CHECK(ran().back() == expected);
+	CHECK(std::filesystem::exists(folder.path() / "Mixdown.wav"));
+
+	// One track has nothing to mix down with, in the dialog nor with the current settings.
+	tracks.list.select({synths.front()});
+	run("track.renderSettings");
+	REQUIRE(shown("#render-settings-dialog"));
+	CHECK(elements(tracks.app, "#render-mixdown").empty());
+	CHECK(elements(tracks.app, "#render-folder").at(0).at("value") == folder.path().u8string());
+	tracks.click("#render-settings-render");
+	tracks.rows(4, rendering);
+	expected = options;
+	expected["tracks"] = Json::array({synths.front()});
+	expected.erase("mixdown");
+	CHECK(ran().back() == expected);
+	CHECK(tracks.app.call("settings.get", {{"key", "render.options"}}).at("value") == options);
+
+	// Off renders without the saved tail.
+	tracks.list.select({synths.front()});
+	run("track.renderSettings");
+	REQUIRE(shown("#render-settings-dialog"));
+	CHECK(elements(tracks.app, "#render-tail-mode").at(0).at("value") == "bars");
+	choose("#render-tail-mode", "Down", 2); // Off
+	tracks.click("#render-settings-render");
+	tracks.rows(5, rendering);
+	CHECK(!ran().back().contains("tail"));
+	CHECK(!ran().back().contains("tailBars"));
+	CHECK(!tracks.app.call("settings.get", {{"key", "render.options"}}).at("value").contains("tailBars"));
+
+	// The dialog listens to its button and options: a new track list closes it, and nothing listens to the old one.
+	tracks.list.select({synths.front()});
+	run("track.renderSettings");
+	REQUIRE(shown("#render-settings-dialog"));
+	tracks.app.appUi().showProject();
+	for (int i = 0; i < 3; ++i)
+		tracks.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(elements(tracks.app, "#render-settings-dialog").empty());
 }
 
 TEST_CASE(

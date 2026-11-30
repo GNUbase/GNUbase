@@ -3,6 +3,7 @@
 // real engine, and the markers window and the marker key commands in the app's UI.
 #include "engine/engine.h"
 #include "engine/time/tempomap.h"
+#include "testutils/commandholds.h"
 #include "testutils/fakeui.h"
 #include "ui/automation.h"
 #include "ui/canvas.h"
@@ -26,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <optional>
 #include <string>
@@ -431,254 +433,252 @@ namespace
 	{
 		return app.call("marker.add", parameters).at("marker").at("id").get<uint64_t>();
 	}
+}
 
-	TEST_CASE("the markers window lists the active marker track's markers to locate, edit, add and remove", "[ui]")
+TEST_CASE("the markers window lists the active marker track's markers to locate, edit, add and remove", "[ui]")
+{
+	test::UiApp app;
+	const auto track = app.call("track.add", {{"type", "marker"}}).at("track").at("id").get<uint64_t>();
+	app.call("marker.add", {{"position", 2 * g_quarter}, {"name", "Intro"}});
+	app.call("marker.add", {{"type", "cycle"}, {"position", 4 * g_quarter}, {"end", 8 * g_quarter}, {"name", "Verse"}});
+
+	// Mod+M opens it in a window of its own.
+	app.ui().key(std::nullopt, "Mod+M");
+	REQUIRE(app.waitUntil(
+		[&app] { return app.appUi().markers() != nullptr && app.appUi().markers()->markers().size() == 2; }));
+	const ui::WindowId window = app.appUi().markersWindow();
+	ui::MarkersWindow& markers = *app.appUi().markers();
+	Rml::ElementDocument& document = markersDocument(app);
+	Rml::ElementList rows;
+	document.QuerySelectorAll(rows, "#marker-rows tr");
+	REQUIRE(rows.size() == 2);
+	const ui::TimeContext context;
+	CHECK(rows[1]->QuerySelector(".type")->GetInnerRML() == "Cycle");
+	CHECK(field(document, 1, "position") == ui::formatTime(ui::TimeFormat::BarsBeats, 2.0, context));
+	CHECK(field(document, 1, "end") == ui::formatTime(ui::TimeFormat::BarsBeats, 4.0, context));
+	// The marker track list's selected track, as the UI tools see it.
+	const auto picked = [&app, window]
 	{
-		test::UiApp app;
-		const auto track = app.call("track.add", {{"type", "marker"}}).at("track").at("id").get<uint64_t>();
-		app.call("marker.add", {{"position", 2 * g_quarter}, {"name", "Intro"}});
-		app.call(
-			"marker.add", {{"type", "cycle"}, {"position", 4 * g_quarter}, {"end", 8 * g_quarter}, {"name", "Verse"}});
+		for (const Json& option : test::selectOptions(app, "#marker-track", window))
+			if (option.at("selected").get<bool>())
+				return option.at("value").get<std::string>();
+		return std::string();
+	};
+	CHECK(picked() == std::to_string(track));
 
-		// Mod+M opens it in a window of its own.
-		app.ui().key(std::nullopt, "Mod+M");
-		REQUIRE(app.waitUntil(
-			[&app] { return app.appUi().markers() != nullptr && app.appUi().markers()->markers().size() == 2; }));
-		const ui::WindowId window = app.appUi().markersWindow();
-		ui::MarkersWindow& markers = *app.appUi().markers();
-		Rml::ElementDocument& document = markersDocument(app);
-		Rml::ElementList rows;
-		document.QuerySelectorAll(rows, "#marker-rows tr");
-		REQUIRE(rows.size() == 2);
-		const ui::TimeContext context;
-		CHECK(rows[1]->QuerySelector(".type")->GetInnerRML() == "Cycle");
-		CHECK(field(document, 1, "position") == ui::formatTime(ui::TimeFormat::BarsBeats, 2.0, context));
-		CHECK(field(document, 1, "end") == ui::formatTime(ui::TimeFormat::BarsBeats, 4.0, context));
-		// The marker track list's selected track, as the UI tools see it.
-		const auto picked = [&app, window]
-		{
-			for (const Json& option : test::selectOptions(app, "#marker-track", window))
-				if (option.at("selected").get<bool>())
-					return option.at("value").get<std::string>();
-			return std::string();
-		};
-		CHECK(picked() == std::to_string(track));
+	// A click in the locate column locates there, and the arrow shows at the marker at the cursor.
+	app.ui().click(window, at("#marker-rows .locate", 1), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&app] { return cursor(app) == 4 * g_quarterSamples; }));
+	REQUIRE(app.waitUntil([&document] { return document.QuerySelector("#marker-rows tr.at-cursor") != nullptr; }));
+	CHECK(document.QuerySelector("#marker-rows tr.at-cursor")->GetAttribute<uint64_t>("value", 0) ==
+		markers.markers()[1].id);
 
-		// A click in the locate column locates there, and the arrow shows at the marker at the cursor.
-		app.ui().click(window, at("#marker-rows .locate", 1), ui::MouseButton::Left, 1, {});
-		REQUIRE(app.waitUntil([&app] { return cursor(app) == 4 * g_quarterSamples; }));
-		REQUIRE(app.waitUntil([&document] { return document.QuerySelector("#marker-rows tr.at-cursor") != nullptr; }));
-		CHECK(document.QuerySelector("#marker-rows tr.at-cursor")->GetAttribute<uint64_t>("value", 0) ==
-			markers.markers()[1].id);
+	// Descriptions and id numbers are edited in place, Enter taking them.
+	app.ui().click(window, at("#marker-rows .description input", 0), ui::MouseButton::Left, 1, {});
+	app.ui().key(window, "Mod+A");
+	app.ui().text(window, "Start");
+	app.ui().key(window, "Enter");
+	REQUIRE(app.waitUntil([&markers] { return markers.markers()[0].name == "Start"; })); // the rows again
+	app.ui().click(window, at("#marker-rows .number input", 1), ui::MouseButton::Left, 1, {});
+	app.ui().key(window, "Mod+A");
+	app.ui().text(window, "4");
+	app.ui().key(window, "Enter");
+	REQUIRE(app.waitUntil([&markers] { return markers.markers()[1].number == 4; }));
 
-		// Descriptions and id numbers are edited in place, Enter taking them.
-		app.ui().click(window, at("#marker-rows .description input", 0), ui::MouseButton::Left, 1, {});
-		app.ui().key(window, "Mod+A");
-		app.ui().text(window, "Start");
-		app.ui().key(window, "Enter");
-		REQUIRE(app.waitUntil([&markers] { return markers.markers()[0].name == "Start"; })); // the rows again
-		app.ui().click(window, at("#marker-rows .number input", 1), ui::MouseButton::Left, 1, {});
-		app.ui().key(window, "Mod+A");
-		app.ui().text(window, "4");
-		app.ui().key(window, "Enter");
-		REQUIRE(app.waitUntil([&markers] { return markers.markers()[1].number == 4; }));
+	// The functions: reassign the cycle markers' ids, move the selected markers to the cursor.
+	app.ui().click(window, at("#marker-functions"), ui::MouseButton::Left, 1, {});
+	app.ui().click(window, at("#reassign-cycle-ids"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&markers] { return markers.markers()[1].number == 1; }));
+	app.ui().click(window, at("#marker-rows .type", 0), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&markers] { return markers.selection().size() == 1; }));
+	app.call("transport.locate", {{"position", 12 * g_quarterSamples}});
+	app.ui().click(window, at("#marker-functions"), ui::MouseButton::Left, 1, {});
+	app.ui().click(window, at("#move-to-cursor"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&markers] { return markers.markers()[1].start == Approx(6.0); }));
+	CHECK(markerList(app)[1].at("position") == 12 * g_quarter);
+	CHECK(markerList(app)[1].at("name") == "Start");
 
-		// The functions: reassign the cycle markers' ids, move the selected markers to the cursor.
-		app.ui().click(window, at("#marker-functions"), ui::MouseButton::Left, 1, {});
-		app.ui().click(window, at("#reassign-cycle-ids"), ui::MouseButton::Left, 1, {});
-		REQUIRE(app.waitUntil([&markers] { return markers.markers()[1].number == 1; }));
-		app.ui().click(window, at("#marker-rows .type", 0), ui::MouseButton::Left, 1, {});
-		REQUIRE(app.waitUntil([&markers] { return markers.selection().size() == 1; }));
-		app.call("transport.locate", {{"position", 12 * g_quarterSamples}});
-		app.ui().click(window, at("#marker-functions"), ui::MouseButton::Left, 1, {});
-		app.ui().click(window, at("#move-to-cursor"), ui::MouseButton::Left, 1, {});
-		REQUIRE(app.waitUntil([&markers] { return markers.markers()[1].start == Approx(6.0); }));
-		CHECK(markerList(app)[1].at("position") == 12 * g_quarter);
-		CHECK(markerList(app)[1].at("name") == "Start");
+	// Enter in the list locates to the selected marker.
+	app.ui().click(window, at("#marker-rows .type", 0), ui::MouseButton::Left, 1, {});
+	app.ui().key(window, "Enter");
+	REQUIRE(app.waitUntil([&app] { return cursor(app) == 4 * g_quarterSamples; }));
 
-		// Enter in the list locates to the selected marker.
-		app.ui().click(window, at("#marker-rows .type", 0), ui::MouseButton::Left, 1, {});
-		app.ui().key(window, "Enter");
-		REQUIRE(app.waitUntil([&app] { return cursor(app) == 4 * g_quarterSamples; }));
+	// Add and remove: a position marker at the cursor, a cycle marker at the locators, the selected ones go.
+	app.call("transport.set", {{"left", g_quarterSamples}, {"right", 2 * g_quarterSamples}});
+	app.ui().click(window, at("#add-position-marker"), ui::MouseButton::Left, 1, {});
+	app.ui().click(window, at("#add-cycle-marker"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&markers] { return markers.markers().size() == 4; }));
+	CHECK(markers.markers()[0].cycle);
+	app.ui().click(window, at("#marker-rows .type", 0), ui::MouseButton::Left, 1, {});
+	app.ui().click(window, at("#remove-marker"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&markers] { return markers.markers().size() == 3; }));
+	CHECK_FALSE(markers.markers()[0].cycle);
 
-		// Add and remove: a position marker at the cursor, a cycle marker at the locators, the selected ones go.
-		app.call("transport.set", {{"left", g_quarterSamples}, {"right", 2 * g_quarterSamples}});
-		app.ui().click(window, at("#add-position-marker"), ui::MouseButton::Left, 1, {});
-		app.ui().click(window, at("#add-cycle-marker"), ui::MouseButton::Left, 1, {});
-		REQUIRE(app.waitUntil([&markers] { return markers.markers().size() == 4; }));
-		CHECK(markers.markers()[0].cycle);
-		app.ui().click(window, at("#marker-rows .type", 0), ui::MouseButton::Left, 1, {});
-		app.ui().click(window, at("#remove-marker"), ui::MouseButton::Left, 1, {});
-		REQUIRE(app.waitUntil([&markers] { return markers.markers().size() == 3; }));
-		CHECK_FALSE(markers.markers()[0].cycle);
+	// The marker track list activates the marker track picked.
+	const auto other = app.call("track.add", {{"type", "marker"}}).at("track").at("id").get<uint64_t>();
+	REQUIRE(app.waitUntil([&markers] { return markers.markers().empty(); }));
+	CHECK(test::selectOptions(app, "#marker-track", window).size() == 2);
+	REQUIRE(picked() == std::to_string(other));
+	// Opened, one up to the first track, closed.
+	app.ui().click(window, at("#marker-track"), ui::MouseButton::Left, 1, {});
+	app.ui().key(window, "Up");
+	app.ui().click(window, at("#marker-track"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&app, track] { return app.call("project.get").at("activeMarkerTrack") == track; }));
+	REQUIRE(app.waitUntil([&markers] { return markers.markers().size() == 3; }));
 
-		// The marker track list activates the marker track picked.
-		const auto other = app.call("track.add", {{"type", "marker"}}).at("track").at("id").get<uint64_t>();
-		REQUIRE(app.waitUntil([&markers] { return markers.markers().empty(); }));
-		CHECK(test::selectOptions(app, "#marker-track", window).size() == 2);
-		REQUIRE(picked() == std::to_string(other));
-		// Opened, one up to the first track, closed.
-		app.ui().click(window, at("#marker-track"), ui::MouseButton::Left, 1, {});
-		app.ui().key(window, "Up");
-		app.ui().click(window, at("#marker-track"), ui::MouseButton::Left, 1, {});
-		REQUIRE(app.waitUntil([&app, track] { return app.call("project.get").at("activeMarkerTrack") == track; }));
-		REQUIRE(app.waitUntil([&markers] { return markers.markers().size() == 3; }));
+	// Mod+M again closes it, also from its own window.
+	app.ui().key(window, "Mod+M");
+	REQUIRE(app.waitUntil([&app] { return app.appUi().markers() == nullptr; }));
+	CHECK(app.shell().find(window) == nullptr);
+}
 
-		// Mod+M again closes it, also from its own window.
-		app.ui().key(window, "Mod+M");
-		REQUIRE(app.waitUntil([&app] { return app.appUi().markers() == nullptr; }));
-		CHECK(app.shell().find(window) == nullptr);
-	}
+TEST_CASE("the markers window's locate arrow follows the project's sample rate", "[ui]")
+{
+	// The window learns the cursor before the project; the arrow converts it at the project's rate, not at 48 kHz.
+	test::UiApp app;
+	app.call("track.add", {{"type", "marker"}});
+	app.call("project.set", {{"sampleRate", 44100.0}});
+	app.call("marker.add", {{"position", g_quarter}});
+	app.call("marker.add", {{"position", 2 * g_quarter}}); // one second: sample 44100
+	app.call("transport.locate", {{"position", 44100}});
 
-	TEST_CASE("the markers window's locate arrow follows the project's sample rate", "[ui]")
+	app.ui().key(std::nullopt, "Mod+M");
+	REQUIRE(app.waitUntil(
+		[&app] { return app.appUi().markers() != nullptr && app.appUi().markers()->markers().size() == 2; }));
+	Rml::ElementDocument& document = markersDocument(app);
+	REQUIRE(app.waitUntil([&document] { return document.QuerySelector("#marker-rows tr.at-cursor") != nullptr; }));
+	CHECK(document.QuerySelector("#marker-rows tr.at-cursor")->GetAttribute<uint64_t>("value", 0) ==
+		app.appUi().markers()->markers()[1].id);
+}
+
+TEST_CASE("during playback the markers window draws in the steps its arrow moves in, and in no other", "[ui]")
+{
+	test::UiApp app;
+	app.call("track.add", {{"type", "marker"}});
+	app.call("marker.add", {{"position", 2 * g_quarter}}); // one second
+	app.call("marker.add", {{"position", 3 * g_quarter}});
+	openMarkers(app, 2);
+	const ui::Window* window = app.shell().find(app.appUi().markersWindow());
+	REQUIRE(window != nullptr);
+	Rml::ElementDocument& document = markersDocument(app);
+	const auto arrow = [&document]
 	{
-		// The window learns the cursor before the project; the arrow converts it at the project's rate, not at 48 kHz.
-		test::UiApp app;
-		app.call("track.add", {{"type", "marker"}});
-		app.call("project.set", {{"sampleRate", 44100.0}});
-		app.call("marker.add", {{"position", g_quarter}});
-		app.call("marker.add", {{"position", 2 * g_quarter}}); // one second: sample 44100
-		app.call("transport.locate", {{"position", 44100}});
+		const Rml::Element* row = document.QuerySelector("#marker-rows tr.at-cursor");
+		return row != nullptr ? row->GetAttribute<uint64_t>("value", 0) : uint64_t{0};
+	};
+	app.call("audio.setDevice", {{"blockSize", 256}}); // the dummy device
+	app.call("audio.start");
+	app.call("transport.play");
+	REQUIRE(app.waitUntil([&app] { return app.call("transport.get").at("playing") == true; }));
+	settle(app); // what the transport's events changed
+	REQUIRE(arrow() == 0);
 
-		app.ui().key(std::nullopt, "Mod+M");
-		REQUIRE(app.waitUntil(
-			[&app] { return app.appUi().markers() != nullptr && app.appUi().markers()->markers().size() == 2; }));
-		Rml::ElementDocument& document = markersDocument(app);
-		REQUIRE(app.waitUntil([&document] { return document.QuerySelector("#marker-rows tr.at-cursor") != nullptr; }));
-		CHECK(document.QuerySelector("#marker-rows tr.at-cursor")->GetAttribute<uint64_t>("value", 0) ==
-			app.appUi().markers()->markers()[1].id);
-	}
-
-	TEST_CASE("during playback the markers window draws in the steps its arrow moves in, and in no other", "[ui]")
+	// No input from here on: the window follows the playback position, but its document changes only when the
+	// arrow moves to the next marker.
+	int moved = 0;
+	int still = 0;
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	while (moved < 2 && std::chrono::steady_clock::now() < deadline)
 	{
-		test::UiApp app;
-		app.call("track.add", {{"type", "marker"}});
-		app.call("marker.add", {{"position", 2 * g_quarter}}); // one second
-		app.call("marker.add", {{"position", 3 * g_quarter}});
-		openMarkers(app, 2);
-		const ui::Window* window = app.shell().find(app.appUi().markersWindow());
-		REQUIRE(window != nullptr);
-		Rml::ElementDocument& document = markersDocument(app);
-		const auto arrow = [&document]
+		const uint64_t before = arrow();
+		const uint64_t frames = window->frames();
+		app.shell().step(milliseconds(20));
+		if (arrow() != before)
 		{
-			const Rml::Element* row = document.QuerySelector("#marker-rows tr.at-cursor");
-			return row != nullptr ? row->GetAttribute<uint64_t>("value", 0) : uint64_t{0};
-		};
-		app.call("audio.setDevice", {{"blockSize", 256}}); // the dummy device
-		app.call("audio.start");
-		app.call("transport.play");
-		REQUIRE(app.waitUntil([&app] { return app.call("transport.get").at("playing") == true; }));
-		settle(app); // what the transport's events changed
-		REQUIRE(arrow() == 0);
-
-		// No input from here on: the window follows the playback position, but its document changes only when the
-		// arrow moves to the next marker.
-		int moved = 0;
-		int still = 0;
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-		while (moved < 2 && std::chrono::steady_clock::now() < deadline)
-		{
-			const uint64_t before = arrow();
-			const uint64_t frames = window->frames();
-			app.shell().step(milliseconds(20));
-			if (arrow() != before)
-			{
-				++moved;
-				CHECK(window->frames() == frames + 1);
-			}
-			else
-			{
-				++still;
-				CHECK(window->frames() == frames);
-			}
+			++moved;
+			CHECK(window->frames() == frames + 1);
 		}
-		CHECK(moved == 2);
-		CHECK(still > 10);
-		app.call("transport.stop");
-		app.call("audio.stop");
+		else
+		{
+			++still;
+			CHECK(window->frames() == frames);
+		}
 	}
+	CHECK(moved == 2);
+	CHECK(still > 10);
+	app.call("transport.stop");
+	app.call("audio.stop");
+}
 
-	TEST_CASE("closing the markers window ends its project reads and playback watch", "[ui]")
-	{
-		test::UiApp app;
-		app.call("track.add", {{"type", "marker"}});
-		app.call("marker.add", {{"position", g_quarter}});
-		openMarkers(app, 1);
-		app.call("transport.play");
-		settle(app);
-		CHECK(app.appUi().binding().update()); // the open window watches playback, even without an audio device
+TEST_CASE("closing the markers window ends its project reads and playback watch", "[ui]")
+{
+	test::UiApp app;
+	app.call("track.add", {{"type", "marker"}});
+	app.call("marker.add", {{"position", g_quarter}});
+	openMarkers(app, 1);
+	app.call("transport.play");
+	settle(app);
+	CHECK(app.appUi().binding().update()); // the open window watches playback, even without an audio device
 
-		SDL_Event close{};
-		close.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
-		close.window.windowID = app.appUi().markersWindow();
-		REQUIRE(SDL_PushEvent(&close));
-		REQUIRE(app.waitUntil([&app] { return app.appUi().markers() == nullptr; }));
-		settle(app);
-		CHECK(!app.appUi().binding().update()); // no other view is open to watch playback
+	SDL_Event close{};
+	close.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+	close.window.windowID = app.appUi().markersWindow();
+	REQUIRE(SDL_PushEvent(&close));
+	REQUIRE(app.waitUntil([&app] { return app.appUi().markers() == nullptr; }));
+	settle(app);
+	CHECK(!app.appUi().binding().update()); // no other view is open to watch playback
 
-		// An edit after the close must not leave a project read waiting for the closed window.
-		app.call("marker.add", {{"position", 2 * g_quarter}});
-		app.appUi().binding().update();
-		CHECK(app.appUi().binding().waiting("project.get") == 0);
-		app.call("transport.stop");
-		const ui::MarkersWindow& reopened = openMarkers(app, 2);
-		CHECK(reopened.markers()[1].start == 1.0);
-	}
+	// An edit after the close must not leave a project read waiting for the closed window.
+	app.call("marker.add", {{"position", 2 * g_quarter}});
+	app.appUi().binding().update();
+	CHECK(app.appUi().binding().waiting("project.get") == 0);
+	app.call("transport.stop");
+	const ui::MarkersWindow& reopened = openMarkers(app, 2);
+	CHECK(reopened.markers()[1].start == 1.0);
+}
 
-	TEST_CASE("marker overlays leave the event lanes as the mouse target", "[ui]")
-	{
-		test::UiApp app;
-		// Put both marker overlays above the ordinary lanes, without the muted and selected event overlays that
-		// cover them in the project window, so either marker overlay intercepting input fails this check.
-		app.show("marker-overlays.rml");
-		const Json target = app.ui().move(std::nullopt, at("event-lanes.events")).at("element");
-		CHECK(target.at("tag") == "event-lanes");
-		CHECK(target.at("classes") == Json::array({"events"}));
-	}
+TEST_CASE("marker overlays leave the event lanes as the mouse target", "[ui]")
+{
+	test::UiApp app;
+	// Put both marker overlays above the ordinary lanes, without the muted and selected event overlays that
+	// cover them in the project window, so either marker overlay intercepting input fails this check.
+	app.show("marker-overlays.rml");
+	const Json target = app.ui().move(std::nullopt, at("event-lanes.events")).at("element");
+	CHECK(target.at("tag") == "event-lanes");
+	CHECK(target.at("classes") == Json::array({"events"}));
+}
 
-	TEST_CASE("the markers window's lengths don't count from the project's start time", "[ui]")
-	{
-		test::UiApp app;
-		app.call("track.add", {{"type", "marker"}});
-		app.call("project.set", {{"startTime", 3600.0}});
-		app.call("marker.add", {{"type", "cycle"}, {"position", 4 * g_quarter}, {"end", 8 * g_quarter}}); // 2 seconds
-		app.call("project.set", {{"timeFormat", "seconds"}});
+TEST_CASE("the markers window's lengths don't count from the project's start time", "[ui]")
+{
+	test::UiApp app;
+	app.call("track.add", {{"type", "marker"}});
+	app.call("project.set", {{"startTime", 3600.0}});
+	app.call("marker.add", {{"type", "cycle"}, {"position", 4 * g_quarter}, {"end", 8 * g_quarter}}); // 2 seconds
+	app.call("project.set", {{"timeFormat", "seconds"}});
 
-		openMarkers(app, 1);
-		Rml::ElementDocument& document = markersDocument(app);
-		REQUIRE(app.waitUntil([&document] { return field(document, 0, "length") == std::string("0:00:02.000"); }));
-	}
+	openMarkers(app, 1);
+	Rml::ElementDocument& document = markersDocument(app);
+	REQUIRE(app.waitUntil([&document] { return field(document, 0, "length") == std::string("0:00:02.000"); }));
+}
 
-	TEST_CASE("key commands locate to markers, set them and recall cycle markers", "[ui]")
-	{
-		test::UiApp app;
-		app.call("track.add", {{"type", "marker"}});
-		app.call("marker.add", {{"position", 2 * g_quarter}});
-		app.call("marker.add", {{"type", "cycle"}, {"position", 4 * g_quarter}, {"end", 8 * g_quarter}});
+TEST_CASE("key commands locate to markers, set them and recall cycle markers", "[ui]")
+{
+	test::UiApp app;
+	app.call("track.add", {{"type", "marker"}});
+	app.call("marker.add", {{"position", 2 * g_quarter}});
+	app.call("marker.add", {{"type", "cycle"}, {"position", 4 * g_quarter}, {"end", 8 * g_quarter}});
 
-		app.ui().key(std::nullopt, "Shift+N");
-		REQUIRE(app.waitUntil([&app] { return cursor(app) == 2 * g_quarterSamples; }));
-		app.ui().key(std::nullopt, "Shift+N");
-		REQUIRE(app.waitUntil([&app] { return cursor(app) == 4 * g_quarterSamples; }));
-		app.ui().key(std::nullopt, "Shift+B");
-		REQUIRE(app.waitUntil([&app] { return cursor(app) == 2 * g_quarterSamples; }));
+	app.ui().key(std::nullopt, "Shift+N");
+	REQUIRE(app.waitUntil([&app] { return cursor(app) == 2 * g_quarterSamples; }));
+	app.ui().key(std::nullopt, "Shift+N");
+	REQUIRE(app.waitUntil([&app] { return cursor(app) == 4 * g_quarterSamples; }));
+	app.ui().key(std::nullopt, "Shift+B");
+	REQUIRE(app.waitUntil([&app] { return cursor(app) == 2 * g_quarterSamples; }));
 
-		// Set Marker 3 at the cursor, then To Marker 3 from elsewhere.
-		app.call("transport.locate", {{"position", 10 * g_quarterSamples}});
-		app.ui().key(std::nullopt, "Mod+3");
-		REQUIRE(app.waitUntil([&app] { return markerList(app).size() == 3; }));
-		app.call("transport.locate", {{"position", 0}});
-		app.ui().key(std::nullopt, "Shift+3");
-		REQUIRE(app.waitUntil([&app] { return cursor(app) == 10 * g_quarterSamples; }));
+	// Set Marker 3 at the cursor, then To Marker 3 from elsewhere.
+	app.call("transport.locate", {{"position", 10 * g_quarterSamples}});
+	app.ui().key(std::nullopt, "Mod+3");
+	REQUIRE(app.waitUntil([&app] { return markerList(app).size() == 3; }));
+	app.call("transport.locate", {{"position", 0}});
+	app.ui().key(std::nullopt, "Shift+3");
+	REQUIRE(app.waitUntil([&app] { return cursor(app) == 10 * g_quarterSamples; }));
 
-		// Recall Cycle Marker 1 sets the locators; Insert adds a position marker at the cursor.
-		app.ui().key(std::nullopt, "Shift+Num1");
-		REQUIRE(app.waitUntil([&app] { return app.call("transport.get").at("right") == 8 * g_quarterSamples; }));
-		CHECK(app.call("transport.get").at("left") == 4 * g_quarterSamples);
-		app.ui().key(std::nullopt, "Insert");
-		REQUIRE(app.waitUntil([&app] { return markerList(app).size() == 4; }));
-	}
-
+	// Recall Cycle Marker 1 sets the locators; Insert adds a position marker at the cursor.
+	app.ui().key(std::nullopt, "Shift+Num1");
+	REQUIRE(app.waitUntil([&app] { return app.call("transport.get").at("right") == 8 * g_quarterSamples; }));
+	CHECK(app.call("transport.get").at("left") == 4 * g_quarterSamples);
+	app.ui().key(std::nullopt, "Insert");
+	REQUIRE(app.waitUntil([&app] { return markerList(app).size() == 4; }));
 }
 
 TEST_CASE("the markers window edits positions, ends and lengths in the time format", "[ui]")
@@ -1001,7 +1001,14 @@ TEST_CASE("the markers window scrolls to the locate arrow, and Page Up and Page 
 	app.ui().key(window, "PageDown");
 	REQUIRE(app.waitUntil([&selected] { return selected() > 1; }));
 	const int page = selected();
-	CHECK(page < 30);
+	// One row less than the body rows the list shows: its header row doesn't count.
+	document.UpdateDocument();
+	Rml::Element* head = document.QuerySelector("#marker-list thead");
+	REQUIRE(head != nullptr);
+	const float rowHeight = markerRows(document)[0]->GetOffsetHeight();
+	const int shown = static_cast<int>((list->GetClientHeight() - head->GetOffsetHeight()) / rowHeight);
+	REQUIRE(shown > 2);
+	CHECK(page == shown - 1);
 	CHECK(inView(markerRows(document)[static_cast<size_t>(page)]));
 	app.ui().key(window, "PageDown");
 	REQUIRE(app.waitUntil([&selected, page] { return selected() == 2 * page; }));
@@ -1173,6 +1180,393 @@ TEST_CASE("the marker settings: marker ids on the marker track, cycle follows an
 	REQUIRE(app.waitUntil([&lines, intro] { return lines.selection() == std::vector<uint64_t>{intro}; }));
 	const ui::MarkersWindow& reopened = openMarkers(app, 2);
 	REQUIRE(app.waitUntil([&reopened, intro] { return reopened.selection() == std::vector<uint64_t>{intro}; }));
+}
+
+TEST_CASE("the markers window's toggles send their own state, also two clicks before the engine answers, and go back "
+		  "when it refuses (#563)",
+	"[ui]")
+{
+	test::CommandHolds holds; // declared before the app: its engine's command thread waits in hold()
+	test::UiApp app;
+	const test::ReleaseHolds releaseHolds{holds};
+	app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	app.call("track.add", {{"type", "marker"}});
+	openMarkers(app, 0);
+	const ui::WindowId window = app.appUi().markersWindow();
+	Rml::ElementDocument& document = markersDocument(app);
+	const auto checked = [&document](const char* id) { return document.GetElementById(id)->HasAttribute("checked"); };
+	const auto answered = [&app]
+	{ return app.waitUntil([&app] { return app.appUi().binding().waiting("settings.set") == 0; }); };
+	REQUIRE(app.waitUntil([&checked] { return checked("marker-auto-scroll"); }));
+
+	// Two clicks before the engine answers the first one turn the setting off and on again, as the toggle shows.
+	engine::Client holder(app.engine(), "holder");
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	app.ui().click(window, at("#marker-auto-scroll"), ui::MouseButton::Left, 1, {});
+	app.ui().click(window, at("#marker-auto-scroll"), ui::MouseButton::Left, 1, {});
+	holds.release(1);
+	REQUIRE(answered());
+	settle(app);
+	CHECK(setting(app, "ui.markersAutoScroll") == true);
+	CHECK(checked("marker-auto-scroll"));
+
+	// A setting the engine refuses (here the settings file can't be written) leaves the toggle as the setting is.
+	const std::filesystem::path folder = app.engine().settingsDirectory();
+	REQUIRE(!folder.empty());
+	std::filesystem::remove_all(folder);
+	std::ofstream(folder) << "not a folder";
+	app.ui().click(window, at("#marker-auto-scroll"), ui::MouseButton::Left, 1, {});
+	REQUIRE(answered());
+	settle(app);
+	CHECK(setting(app, "ui.markersAutoScroll") == true);
+	CHECK(checked("marker-auto-scroll"));
+}
+
+TEST_CASE(
+	"the markers window sorts by a click at the left edge of its first column, and arrows the sorted header (#563)",
+	"[ui]")
+{
+	test::UiApp app;
+	app.call("track.add", {{"type", "marker"}});
+	addMarker(app, {{"position", 2 * g_quarter}, {"name", "B"}});
+	addMarker(app, {{"position", 4 * g_quarter}, {"name", "A"}});
+	openMarkers(app, 2);
+	const ui::WindowId window = app.appUi().markersWindow();
+	Rml::ElementDocument& document = markersDocument(app);
+	const auto arrows = [&document]
+	{
+		Rml::ElementList found;
+		document.QuerySelectorAll(found, "#marker-head .sort-arrow");
+		return found;
+	};
+
+	// The header the list is sorted by has the arrow, only that one.
+	REQUIRE(arrows().size() == 1);
+	CHECK(document.QuerySelector("#marker-head td.position .sort-arrow") != nullptr);
+
+	// A press next to the locate column, within reach of the line between it and the first column, is a press on the
+	// first column: it sorts, and a second click turns the order around.
+	for (const bool descending : {false, true})
+	{
+		document.UpdateDocument();
+		Rml::Element* number = document.QuerySelector("#marker-head td.number");
+		REQUIRE(number != nullptr);
+		app.ui().click(window, pointIn(*number, 1.0F), ui::MouseButton::Left, 1, {});
+		REQUIRE(app.waitUntil(
+			[&app, descending]
+			{
+				const Json columns = setting(app, "ui.markerColumns");
+				return columns.value("sort", "") == "number" && columns.value("descending", false) == descending;
+			}));
+		Rml::Element* sorted = document.QuerySelector("#marker-head td.number");
+		REQUIRE(sorted != nullptr);
+		CHECK(sorted->IsClassSet("descending") == descending);
+		CHECK(arrows().size() == 1);
+		CHECK(sorted->QuerySelector(".sort-arrow") != nullptr);
+	}
+}
+
+TEST_CASE("the markers window hides and shows its columns, all but Locate and Position (#563, #564)", "[ui]")
+{
+	test::UiApp app;
+	app.call("track.add", {{"type", "marker"}});
+	addMarker(app, {{"position", 2 * g_quarter}, {"name", "B"}});
+	addMarker(app, {{"type", "cycle"}, {"position", 4 * g_quarter}, {"end", 6 * g_quarter}, {"name", "A"}});
+	openMarkers(app, 2);
+	const ui::WindowId window = app.appUi().markersWindow();
+	Rml::ElementDocument& document = markersDocument(app);
+	const auto checked = [&document](const char* id) { return document.GetElementById(id)->HasAttribute("checked"); };
+	using Columns = std::vector<std::string>;
+	const Columns all = {"number", "type", "position", "end", "length", "description"};
+	CHECK(headerOrder(document) == all);
+	CHECK(checked("column-description"));
+
+	// A column turned off in the Columns menu leaves the header and the rows, and is kept in the setting.
+	app.ui().click(window, at("#marker-columns"), ui::MouseButton::Left, 1, {});
+	app.ui().click(window, at("#column-description"), ui::MouseButton::Left, 1, {});
+	app.ui().click(window, at("#marker-columns"), ui::MouseButton::Left, 1, {});
+	app.ui().click(window, at("#column-type"), ui::MouseButton::Left, 1, {});
+	const Columns shown = {"number", "position", "end", "length"};
+	REQUIRE(app.waitUntil([&document, &shown] { return headerOrder(document) == shown; }));
+	CHECK(field(document, 1, "description") == std::nullopt);
+	CHECK(markerRows(document)[0]->QuerySelector(".type") == nullptr);
+	CHECK(field(document, 1, "position").has_value());
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			return setting(app, "ui.markerColumns").value("hidden", Json::array()) ==
+				Json::array({"type", "description"});
+		}));
+	CHECK(!checked("column-description"));
+	CHECK(!checked("column-type"));
+	CHECK(checked("column-end"));
+
+	// The same in the menu turns it on again, in its place.
+	app.ui().click(window, at("#marker-columns"), ui::MouseButton::Left, 1, {});
+	app.ui().click(window, at("#column-type"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil(
+		[&document] { return headerOrder(document) == Columns{"number", "type", "position", "end", "length"}; }));
+
+	// The setting from MCP or Lua applies at once, also to the menu, a column named twice counting once. The Position
+	// column can't be hidden, nor can a column be hidden that isn't one.
+	for (const char* column : {"position", "volume"})
+	{
+		const engine::Result refused =
+			engine::Client(app.engine())
+				.call("settings.set", {{"key", "ui.markerColumns"}, {"value", {{"hidden", {column}}}}});
+		CHECK(!refused.ok());
+	}
+	// A member the setting doesn't have, such as a misspelled one, is refused too, in the object and in the widths.
+	for (const Json& value : {Json{{"hiden", {"type"}}}, Json{{"widths", {{"volume", 40}}}}})
+	{
+		const engine::Result refused =
+			engine::Client(app.engine()).call("settings.set", {{"key", "ui.markerColumns"}, {"value", value}});
+		CHECK(!refused.ok());
+	}
+	app.call("settings.set", {{"key", "ui.markerColumns"}, {"value", {{"hidden", {"number", "number"}}}}});
+	REQUIRE(app.waitUntil(
+		[&document] { return headerOrder(document) == Columns{"type", "position", "end", "length", "description"}; }));
+	REQUIRE(app.waitUntil([&checked] { return !checked("column-number") && checked("column-description"); }));
+	CHECK(document.QuerySelector("#marker-columns-menu #column-position") == nullptr);
+
+	// Hidden columns stay hidden when the window opens again.
+	app.ui().key(window, "Mod+M");
+	REQUIRE(app.waitUntil([&app] { return app.appUi().markers() == nullptr; }));
+	openMarkers(app, 2);
+	Rml::ElementDocument& reopened = markersDocument(app);
+	REQUIRE(app.waitUntil([&reopened] { return headerOrder(reopened).front() == "type"; }));
+	CHECK(headerOrder(reopened).size() == 5);
+}
+
+TEST_CASE("a description or length typed into one of several selected rows goes to the others even if it is the "
+		  "row's own (#564)",
+	"[ui]")
+{
+	test::UiApp app;
+	app.call("track.add", {{"type", "marker"}});
+	app.call("marker.add", {{"type", "cycle"}, {"position", 0}, {"end", 2 * g_quarter}, {"name", "One"}});
+	app.call("marker.add", {{"position", 4 * g_quarter}, {"name", "Two"}});
+	app.call("marker.add", {{"type", "cycle"}, {"position", 8 * g_quarter}, {"end", 9 * g_quarter}, {"name", "Three"}});
+	ui::MarkersWindow& markers = openMarkers(app, 3);
+	const ui::WindowId window = app.appUi().markersWindow();
+	app.ui().click(window, at("#marker-rows .type", 0), ui::MouseButton::Left, 1, {});
+	app.ui().click(window, at("#marker-rows .type", 2), ui::MouseButton::Left, 1, {"shift"});
+	REQUIRE(app.waitUntil([&markers] { return markers.selection().size() == 3; }));
+
+	edit(app, 0, "description", "One");
+	REQUIRE(app.waitUntil(
+		[&app] { return markerList(app)[1].at("name") == "One" && markerList(app)[2].at("name") == "One"; }));
+	REQUIRE(markers.selection().size() == 3);
+	edit(app, 0, "length", "0.2.0.0");
+	REQUIRE(app.waitUntil([&app] { return markerField(app, 2, "end") == 10 * g_quarter; }));
+	CHECK(markerField(app, 0, "end") == 2 * g_quarter);
+}
+
+TEST_CASE("a field left without an edit changes nothing, after the row's own text was typed into it (#564)", "[ui]")
+{
+	test::UiApp app;
+	app.call("track.add", {{"type", "marker"}});
+	app.call("marker.add", {{"position", 0}, {"name", "One"}});
+	app.call("marker.add", {{"position", 4 * g_quarter}, {"name", "Two"}});
+	app.call("marker.add", {{"position", 8 * g_quarter}, {"name", "Three"}});
+	ui::MarkersWindow& markers = openMarkers(app, 3);
+	const ui::WindowId window = app.appUi().markersWindow();
+	const size_t steps = app.call("history.get").at("steps").size();
+
+	// With only the row selected, its own text typed into it changes nothing, and the field leaves with no edit.
+	app.ui().click(window, at("#marker-rows .type", 1), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&markers] { return markers.selection().size() == 1; }));
+	app.ui().click(window, at("#marker-rows .description input", 1), ui::MouseButton::Left, 1, {});
+	app.ui().key(window, "Mod+A");
+	app.ui().text(window, "Two");
+	const Rml::Element* input = markersDocument(app).QuerySelector("#marker-rows tr:nth-child(2) .description input");
+	REQUIRE(input != nullptr);
+	CHECK(input->HasAttribute("edited"));
+	app.ui().key(window, "Enter");
+	CHECK(!input->HasAttribute("edited")); // the commit took what was typed, whether it sent a change or not
+	settle(app);
+	CHECK(app.call("history.get").at("steps").size() == steps);
+
+	// Several rows selected, the field focused and left without typing: still nothing.
+	app.ui().click(window, at("#marker-rows .type", 0), ui::MouseButton::Left, 1, {});
+	app.ui().click(window, at("#marker-rows .type", 2), ui::MouseButton::Left, 1, {"shift"});
+	REQUIRE(app.waitUntil([&markers] { return markers.selection().size() == 3; }));
+	app.ui().click(window, at("#marker-rows .description input", 1), ui::MouseButton::Left, 1, {});
+	app.ui().key(window, "Enter");
+	settle(app);
+	CHECK(markerList(app)[0].at("name") == "One");
+	CHECK(markerList(app)[2].at("name") == "Three");
+	CHECK(app.call("history.get").at("steps").size() == steps);
+}
+
+TEST_CASE("a position typed in another notation of the time it has sends no change (#564)", "[ui]")
+{
+	test::CommandHolds holds; // declared before the app: its engine's command thread waits in hold()
+	test::UiApp app;
+	const test::ReleaseHolds releaseHolds{holds};
+	app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	app.call("track.add", {{"type", "marker"}});
+	app.call("marker.add", {{"type", "cycle"}, {"position", 4 * g_quarter}, {"end", 8 * g_quarter}});
+	openMarkers(app, 1);
+	Rml::ElementDocument& document = markersDocument(app);
+	REQUIRE(field(document, 0, "position") == "2.1.1.0");
+	REQUIRE(field(document, 0, "length") == "1.0.0.0");
+	engine::Client holder(app.engine(), "holder");
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+
+	// Bar 2 is 2.1.1.0, and the end 3.1.1.0 is 3 as well; the changes that are none are not sent, a real one is.
+	edit(app, 0, "position", "2");
+	edit(app, 0, "end", "3");
+	edit(app, 0, "length", "1.0");
+	CHECK(app.appUi().binding().waiting("marker.set") == 0);
+	// The fields show the times as they are written again.
+	REQUIRE(app.waitUntil(
+		[&document]
+		{
+			return field(document, 0, "position") == "2.1.1.0" && field(document, 0, "end") == "3.1.1.0" &&
+				field(document, 0, "length") == "1.0.0.0";
+		}));
+	edit(app, 0, "end", "4");
+	CHECK(app.appUi().binding().waiting("marker.set") == 1);
+	holds.release(1);
+	REQUIRE(app.waitUntil([&app] { return markerField(app, 0, "end") == 12 * g_quarter; }));
+}
+
+TEST_CASE("the markers window sorts empty cells last and descriptions without regard to the case of non-ASCII "
+		  "letters (#564)",
+	"[ui]")
+{
+	test::UiApp app;
+	app.call("track.add", {{"type", "marker"}});
+	const uint64_t position = addMarker(app,
+		{{"position", 2 * g_quarter},
+			{"name",
+				"\xC3\xA9"
+				"a"}});
+	const uint64_t longer = addMarker(app,
+		{{"type", "cycle"}, {"position", 4 * g_quarter}, {"end", 10 * g_quarter},
+			{"name",
+				"\xC3\x89"
+				"b"}});
+	const uint64_t shorter =
+		addMarker(app, {{"type", "cycle"}, {"position", 6 * g_quarter}, {"end", 8 * g_quarter}, {"name", "Z"}});
+	openMarkers(app, 3);
+	const ui::WindowId window = app.appUi().markersWindow();
+	Rml::ElementDocument& document = markersDocument(app);
+	using Ids = std::vector<uint64_t>;
+
+	// End and Length: the cycle markers by them, in either direction, and the position marker, which has none, after.
+	app.ui().click(window, at("#marker-head td.end"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil(
+		[&document, position, longer, shorter] { return rowOrder(document) == Ids{shorter, longer, position}; }));
+	app.ui().click(window, at("#marker-head td.end"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil(
+		[&document, position, longer, shorter] { return rowOrder(document) == Ids{longer, shorter, position}; }));
+	app.ui().click(window, at("#marker-head td.length"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil(
+		[&document, position, longer, shorter] { return rowOrder(document) == Ids{shorter, longer, position}; }));
+
+	// Descriptions: an accented capital letter sorts with its small one, as the ASCII ones do.
+	app.ui().click(window, at("#marker-head td.description"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil(
+		[&document, position, longer, shorter] { return rowOrder(document) == Ids{shorter, position, longer}; }));
+}
+
+TEST_CASE(
+	"with Sync Selection the project window follows the markers window when the marker track changes (#564)", "[ui]")
+{
+	test::UiApp app;
+	app.appUi().showProject();
+	const auto first = app.call("track.add", {{"type", "marker"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t intro = addMarker(app, {{"position", g_quarter}, {"name", "Intro"}});
+	app.call("track.add", {{"type", "marker"}});
+	const uint64_t other = addMarker(app, {{"position", 2 * g_quarter}, {"name", "Other"}});
+	app.call("marker.activateTrack", {{"track", first}});
+	openMarkers(app, 1);
+	const ui::WindowId window = app.appUi().markersWindow();
+	REQUIRE(app.appUi().markerLines() != nullptr);
+	const ui::MarkerLines& lines = *app.appUi().markerLines();
+	app.ui().click(window, at("#marker-rows .type", 0), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&lines, intro] { return lines.selection() == std::vector<uint64_t>{intro}; }));
+
+	// Its marker is not listed any more: neither window has it selected.
+	app.call("marker.activateTrack", {{"track", app.call("project.get").at("tracks").back().at("id")}});
+	REQUIRE(app.waitUntil([&app, other] { return app.appUi().markers()->markers().front().id == other; }));
+	REQUIRE(app.waitUntil([&lines] { return lines.selection().empty(); }));
+	CHECK(app.appUi().markers()->selection().empty());
+}
+
+TEST_CASE(
+	"markers selected in the markers window with Sync Selection deselect the project window's events (#606)", "[ui]")
+{
+	test::UiApp app;
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.call("track.add", {{"type", "marker"}});
+	const uint64_t intro = addMarker(app, {{"position", g_quarter}, {"name", "Intro"}});
+	const auto midi = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t part =
+		app.call("midiPart.add", {{"track", midi}, {"position", 0}, {"length", 4 * g_quarter}, {"name", "Part"}})
+			.at("part")
+			.at("id")
+			.get<uint64_t>();
+	openMarkers(app, 1);
+	const ui::WindowId window = app.appUi().markersWindow();
+	REQUIRE(app.waitUntil([&display] { return display.project().at("midiParts").size() == 1; }));
+	REQUIRE(app.appUi().markerLines() != nullptr);
+	const ui::MarkerLines& lines = *app.appUi().markerLines();
+	display.select({part});
+	REQUIRE(display.selection() == std::vector<uint64_t>{part});
+
+	// A marker selected in the markers window selects it in the project window, where the events are deselected: the
+	// project window selects events or markers, so that Delete and the other edits act on one kind.
+	app.ui().click(window, at("#marker-rows .type", 0), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&lines, intro] { return lines.selection() == std::vector<uint64_t>{intro}; }));
+	CHECK(display.selection().empty());
+}
+
+TEST_CASE("markers selected in the markers window deselect the arranger and time signature events too (#606)", "[ui]")
+{
+	test::UiApp app;
+	app.appUi().showProject();
+	app.call("track.add", {{"type", "marker"}});
+	const uint64_t intro = addMarker(app, {{"position", g_quarter}, {"name", "Intro"}});
+	app.call("track.add", {{"type", "signature"}});
+	app.call("signature.add", {{"bar", 4}, {"numerator", 3}, {"denominator", 4}});
+	app.call("track.add", {{"type", "arranger"}});
+	app.call("arranger.add", {{"position", 0}, {"end", 4 * g_quarter}});
+	openMarkers(app, 1);
+	const ui::WindowId window = app.appUi().markersWindow();
+	ui::SignatureRow& signatures = app.appUi().signatureLane()->row();
+	const ui::MarkerLines& lines = *app.appUi().markerLines();
+	const auto selectedArranger = [&app]
+	{
+		Rml::Context& context = app.main().context();
+		Rml::ElementList found;
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			context.GetDocument(i)->QuerySelectorAll(found, ".arranger-lane-event.selected");
+		return found.size();
+	};
+	REQUIRE(app.waitUntil(
+		[&app] { return app.ui().dom(std::nullopt, ".arranger-lane-event", 0).at("elements").size() == 1; }));
+
+	// An arranger event selected on its lane, then a marker in the markers window: the event is deselected.
+	app.ui().click(std::nullopt, at(".arranger-lane-event"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&selectedArranger] { return selectedArranger() == 1; }));
+	app.ui().click(window, at("#marker-rows .type", 0), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&lines, intro] { return lines.selection() == std::vector<uint64_t>{intro}; }));
+	CHECK(selectedArranger() == 0);
+
+	// The same for a time signature event.
+	signatures.setSelection({4});
+	app.ui().click(window, at("#marker-rows .type", 0), ui::MouseButton::Left, 1, {"ctrl"});
+	app.ui().click(window, at("#marker-rows .type", 0), ui::MouseButton::Left, 1, {"ctrl"});
+	REQUIRE(app.waitUntil([&signatures] { return signatures.selection().empty(); }));
 }
 
 TEST_CASE("File > Export and File > Import > Markers write and read the marker file chosen", "[ui]")

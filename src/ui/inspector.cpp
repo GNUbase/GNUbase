@@ -5,6 +5,8 @@
 #include "engine/midi/modifiers.h"
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
+#include "ui/midipatches.h"
+#include "ui/transposetrack.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
@@ -18,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -250,9 +253,10 @@ namespace gnubase::ui
 			return rml + "</div>";
 		}
 
-		// The Note Expression section (pp. 1300-1302, #1513): its bypass, a row per expression with its input's short
-		// name (the In column), of which a click selects one, and that one's Parameter Details: its input (Input), MIDI
-		// Learn, and its range (Max. Value and Min. Value).
+		// The Note Expression section (pp. 1300-1302, #1513): its bypass, a row per expression with its visibility
+		// (#2120) and its input's short name (the In column), of which a click selects one, that one's Parameter
+		// Details: its Parameter Color (#2120), a color of the project's color set, its input (Input), MIDI Learn, and
+		// its range (Max. Value and Min. Value), and the Global section's Show Additional Functions.
 		std::string noteExpressionRml()
 		{
 			std::string rml =
@@ -264,9 +268,13 @@ namespace gnubase::ui
 				std::string name = engine::g_expressionNames.at(i);
 				name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
 				rml += R"(<div class="inspector-row list-item" expression=")" + std::to_string(i) +
-					R"("><span class="expression-in"/><span>)" + name + "</span></div>";
+					R"("><button type="toggle" class="toggle" control="noteExpression-visible" title="Visibility"/>)"
+					R"(<span class="expression-in"/><span class="expression-name">)" +
+					name + "</span></div>";
 			}
 			rml += R"(<div class="inspector-list-title">Parameter Details</div>)";
+			rml += row("expressionColor", "Color",
+				R"(<span class="color-swatch"/><select control="noteExpression-color" title="Parameter Color"/>)");
 			rml += row("expressionInput", "Input", R"(<select control="noteExpression-input" title="Input"/>)");
 			rml += R"(<div class="inspector-buttons"><button type="toggle" class="toggle")"
 				   R"( control="noteExpression-learn" title="MIDI Learn">Learn</button></div>)";
@@ -281,7 +289,10 @@ namespace gnubase::ui
 				field += R"(. Value"/>)";
 				rml += row("expression-" + end, label, field);
 			}
-			return rml + "</div>";
+			return rml +
+				R"(<div class="inspector-list-title">Global</div><div class="inspector-buttons">)"
+				R"(<button class="inspector-expression-functions" title="Show Additional Functions">)"
+				R"(Functions</button></div></div>)";
 		}
 
 		// An expression's input as the In column shows it: PB, AT or a controller's number (p. 1304).
@@ -294,11 +305,14 @@ namespace gnubase::ui
 			return input.rfind("cc", 0) == 0 ? input.substr(2) : "";
 		}
 
-		Options expressionInputs()
+		// The inputs Input offers: the controllers but those the MIDI Controller Setup hides (#2120, p. 1302), and the
+		// input set.
+		Options expressionInputs(const std::bitset<128>& hidden, const std::string& input)
 		{
 			Options options = {{"none", "Off"}, {"pitchBend", "Pitchbend"}, {"aftertouch", "Aftertouch"}};
-			for (int number = 0; number < 128; ++number)
-				options.emplace_back("cc" + std::to_string(number), "CC " + std::to_string(number));
+			for (size_t number = 0; number < hidden.size(); ++number)
+				if (const std::string value = "cc" + std::to_string(number); !hidden.test(number) || value == input)
+					options.emplace_back(value, "CC " + std::to_string(number));
 			return options;
 		}
 
@@ -481,53 +495,6 @@ namespace gnubase::ui
 			return type == "audio" || type == "instrument" || type == "midi";
 		}
 
-		// A MIDI track's patch as the program selector's value: "off", or the program and bank, "5:300" ("5:" without a
-		// bank).
-		std::string patchValue(const Json& program, const Json& bank)
-		{
-			if (!program.is_number_integer())
-				return "off";
-			return std::to_string(program.get<int>()) + ":" + (bank.is_number_integer() ? bank.dump() : "");
-		}
-
-		// The program selector's choices (reference manual pp. 1108, 1113): a device's patches by name, or without one
-		// programs 1 to 128 (keeping the bank), always with Off, and the channel's own patch if no choice has it.
-		Options programs(const Json* device, const Json& channel)
-		{
-			Options options{{"off", "Off"}};
-			const Json bank = channel.value("bank", Json());
-			if (device == nullptr)
-			{
-				for (int program = 0; program < 128; ++program)
-					options.emplace_back(patchValue(program, bank), std::to_string(program + 1));
-				return options;
-			}
-			// The bank that the Bank Assignment (p. 1109) gives the track's MIDI channel, else all of them. A track on
-			// Any uses channel 1's bank: GNUbase's choice, the manual doesn't say.
-			Json banks = device->at("banks");
-			const Json midiChannel = channel.value("midiChannel", Json());
-			const Json assigned =
-				device->value("bankAssignment", Json::object())
-					.value(std::to_string(midiChannel.is_number_integer() ? midiChannel.get<int>() + 1 : 1), Json());
-			if (assigned.is_number_integer() && assigned.get<int64_t>() >= 0 && assigned.get<size_t>() < banks.size())
-				banks = Json::array({banks.at(assigned.get<size_t>())});
-			for (const Json& deviceBank : banks)
-				for (const Json& patch : deviceBank.at("patches"))
-				{
-					std::string name;
-					for (const std::string& part : {banks.size() > 1 ? deviceBank.at("name").get<std::string>() : "",
-							 patch.value("folder", std::string()), patch.at("name").get<std::string>()})
-						if (!part.empty())
-							name += (name.empty() ? "" : " / ") + part;
-					options.emplace_back(patchValue(patch.at("program"), patch.value("bank", Json())), name);
-				}
-			const std::string current = patchValue(channel.value("program", Json()), bank);
-			if (std::none_of(
-					options.begin(), options.end(), [&](const auto& option) { return option.first == current; }))
-				options.emplace_back(current, "Program " + std::to_string(channel.at("program").get<int>() + 1));
-			return options;
-		}
-
 		// A channel's input transformer mode: off, project or track.
 		std::string inputTransformerMode(const Json& channel)
 		{
@@ -570,6 +537,11 @@ namespace gnubase::ui
 					  m_devicesKnown = true;
 					  m_stale = true;
 				  }
+				  if (const auto hidden = values.find("ui.hiddenControllers"); hidden != values.end())
+				  {
+					  hideControllers(*hidden);
+					  m_hiddenKnown = true;
+				  }
 			  })),
 		  m_inPlaceChanged(binding.on("editor.changed",
 			  [this](const engine::Event& event)
@@ -606,16 +578,24 @@ namespace gnubase::ui
 		  m_transportChanged(
 			  binding.on("transport.changed", [this](const engine::Event& event) { followArranger(event.data); })),
 		  // MIDI Learn assigns the next controller, pitch bend or aftertouch the track receives (p. 1304): from the
-		  // MIDI inputs among all MIDI inputs while its MIDI input is All MIDI Inputs, else none.
+		  // MIDI inputs among all MIDI inputs while its MIDI input is All MIDI Inputs, from its port while that is a
+		  // single port (#641), else none.
 		  m_activity(binding.on("midi.activity",
 			  [this](const engine::Event& event)
 			  {
-				  if (!m_learning || m_channel.value("midiInput", std::string("all")) != "all")
+				  if (!m_learning)
 					  return;
+				  const std::string from = m_channel.value("midiInput", std::string("all"));
+				  const auto received = [&](const Json& message)
+				  {
+					  const std::string backend = message.value("backend", std::string());
+					  const std::string id = message.value("id", std::string());
+					  return from == "all" ? m_notInAllInputs.count(backend + " " + id) == 0
+										   : from == backend + "/in/" + id;
+				  };
 				  for (const Json& message : event.data.at("received"))
-					  if (const std::string input = learnedInput(message.at("bytes")); m_learning && !input.empty() &&
-						  m_notInAllInputs.count(
-							  message.value("backend", std::string()) + " " + message.value("id", std::string())) == 0)
+					  if (const std::string input = learnedInput(message.at("bytes"));
+						  m_learning && !input.empty() && received(message))
 					  {
 						  learn(false);
 						  sendExpressionInput({{"input", input}});
@@ -650,8 +630,17 @@ namespace gnubase::ui
 				R"(<menu id="inspector-retrospective-menu">)"
 				R"(<menuitem class="retrospective-linear">Insert as Linear Recording</menuitem>)"
 				R"(<menuitem class="retrospective-cycle">Insert as Cycle Recording</menuitem>)"
-				R"(<menuitem class="retrospective-empty">Empty Retrospective Record Buffer</menuitem></menu>)");
-			for (Rml::ObserverPtr<Rml::Element>* kept : {&m_stepMenu, &m_retrospectiveMenu})
+				R"(<menuitem class="retrospective-empty">Empty Retrospective Record Buffer</menuitem></menu>)"
+				R"(<menu id="inspector-expression-menu">)"
+				R"(<menuitem type="toggle" class="expression-used">Show only used Expressions</menuitem>)"
+				R"(<menuitem class="expression-all-visible">Make all Expressions visible</menuitem>)"
+				R"(<menuitem class="expression-only-edited">Make only edited Expression visible</menuitem>)"
+				R"(<menuitem class="expression-load-inputs">Load Input Assignment...</menuitem>)"
+				R"(<menuitem class="expression-save-inputs">Save Input Assignment...</menuitem>)"
+				R"(<menuitem class="expression-controller-setup")"
+				R"( onclick="gnubase.ui.command{command = 'midi.controllerSetup'}">MIDI Controller Setup</menuitem>)"
+				R"(</menu>)");
+			for (Rml::ObserverPtr<Rml::Element>* kept : {&m_stepMenu, &m_retrospectiveMenu, &m_expressionMenu})
 			{
 				Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 				menu->AddEventListener(Rml::EventId::Click, this);
@@ -664,6 +653,7 @@ namespace gnubase::ui
 		root.AddEventListener(Rml::EventId::Dblclick, this, true); // before a step name's own (showArranger)
 		root.AddEventListener(Rml::EventId::Blur, this, true);     // blur doesn't bubble
 		root.AddEventListener(Rml::EventId::Keydown, this, true);  // Escape leaves the notepad
+		root.AddEventListener(g_arrangerDrop, this);               // arranger events dragged from the lane
 		for (const Rml::EventId id : {Rml::EventId::Dragstart, Rml::EventId::Drag, Rml::EventId::Dragend})
 			root.AddEventListener(id, this); // the MIDI inserts' divider
 
@@ -677,6 +667,13 @@ namespace gnubase::ui
 					return;
 				m_devices = result.value.at("value");
 				m_stale = true;
+			});
+		// And the controllers the MIDI Controller Setup hides (#2120, p. 1302), which Input doesn't offer.
+		m_binding.send("settings.get", {{"key", "ui.hiddenControllers"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && !m_hiddenKnown)
+					hideControllers(result.value.at("value"));
 			});
 		// The MIDI effects the slots offer, with their parameters (midiEffect.list).
 		m_binding.send("midiEffect.list", Json::object(),
@@ -701,7 +698,7 @@ namespace gnubase::ui
 		{
 			logging::warning("The inspector cannot stop listening for MIDI input: {}", error.what());
 		}
-		for (Rml::Element* menu : {m_stepMenu.get(), m_retrospectiveMenu.get()})
+		for (Rml::Element* menu : {m_stepMenu.get(), m_retrospectiveMenu.get(), m_expressionMenu.get()})
 			if (menu != nullptr)
 			{
 				menu->RemoveEventListener(Rml::EventId::Click, this);
@@ -716,6 +713,7 @@ namespace gnubase::ui
 		m_root->RemoveEventListener(Rml::EventId::Dblclick, this, true);
 		m_root->RemoveEventListener(Rml::EventId::Blur, this, true);
 		m_root->RemoveEventListener(Rml::EventId::Keydown, this, true);
+		m_root->RemoveEventListener(g_arrangerDrop, this);
 		for (const Rml::EventId id : {Rml::EventId::Dragstart, Rml::EventId::Drag, Rml::EventId::Dragend})
 			m_root->RemoveEventListener(id, this);
 		if (Rml::ElementDocument* document = m_root->GetOwnerDocument())
@@ -1133,13 +1131,30 @@ namespace gnubase::ui
 					std::to_string(channel->at("output").get<uint64_t>()));
 			if (Rml::Element* input = element("select[control=input]"); input != nullptr && type == "audio")
 				widgets::fill(*input, inputChoices(*m_project), std::to_string(channel->at("input").get<uint64_t>()));
-			// A MIDI or instrument track's MIDI input: all MIDI inputs, the chord pads (reference manual p. 1367) or
-			// none.
+			// A MIDI or instrument track's MIDI input: all MIDI inputs, the chord pads (reference manual p. 1367),
+			// none, or a single MIDI input (p. 348, #641), also one that isn't there now.
 			if (Rml::Element* input = element("select[control=input]");
 				input != nullptr && (type == "midi" || type == "instrument"))
-				widgets::fill(*input,
-					{{"all", "All MIDI Inputs"}, {"chordPads", "Chord Pads"}, {"none", "Not Connected"}},
-					channel->value("midiInput", std::string("all")));
+			{
+				if (!m_portsAsked)
+				{
+					m_portsAsked = true;
+					m_binding.send("midi.ports", Json::object(),
+						[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+						{
+							if (!alive.expired() && result.ok())
+								readPorts(result.value);
+						});
+				}
+				widgets::Options inputs{
+					{"all", "All MIDI Inputs"}, {"chordPads", "Chord Pads"}, {"none", "Not Connected"}};
+				inputs.insert(inputs.end(), m_inputPorts.begin(), m_inputPorts.end());
+				const std::string midiInput = channel->value("midiInput", std::string("all"));
+				if (std::none_of(
+						inputs.begin(), inputs.end(), [&](const auto& each) { return each.first == midiInput; }))
+					inputs.emplace_back(midiInput, midiInput);
+				widgets::fill(*input, inputs, midiInput);
+			}
 			if (type == "midi")
 			{
 				// The MIDI channel its patch, MIDI volume and pan go out on (reference manual p. 349): Any or 1-16.
@@ -1160,8 +1175,7 @@ namespace gnubase::ui
 					widgets::fill(*select, devices, named);
 				const Json bank = channel->value("bank", Json());
 				if (Rml::Element* program = element("select[control=program]"))
-					widgets::fill(
-						*program, programs(device, *channel), patchValue(channel->value("program", Json()), bank));
+					widgets::fill(*program, midipatches::options(m_devices, *channel), midipatches::value(*channel));
 				if (Rml::Element* field = element("textdisplay[control=bank]"))
 					field->SetAttribute(
 						"value", bank.is_number_integer() ? std::to_string(bank.get<int>() + 1) : "Off");
@@ -1181,7 +1195,16 @@ namespace gnubase::ui
 				for (const char* section : {"midiInserts", "midiSends"})
 					showMidiEffects(section, channel->at(section));
 			if (noteTrack && channel->contains("noteExpression"))
+			{
+				// The expressions that the track's notes have points of, for Show only used Expressions (p. 1302).
+				m_usedExpressions.clear();
+				for (const Json& part : m_project->value("midiParts", Json::array()))
+					if (part.at("track") == m_track)
+						for (const Json& note : part.at("notes"))
+							for (const Json& point : note.value("expressions", Json::array()))
+								m_usedExpressions.insert(point.at("type").get<std::string>());
 				showNoteExpression(channel->at("noteExpression"));
+			}
 
 			// The inserts: an overview of the slots, bypassed and deactivated ones marked.
 			std::string slots;
@@ -1308,6 +1331,14 @@ namespace gnubase::ui
 		}
 	}
 
+	void Inspector::hideControllers(const Json& hidden)
+	{
+		m_hiddenControllers.reset();
+		for (const Json& number : hidden)
+			m_hiddenControllers.set(number.get<size_t>() % m_hiddenControllers.size());
+		m_stale = true; // the next update shows Input's controllers
+	}
+
 	void Inspector::showNoteExpression(const Json& setup)
 	{
 		const auto [low, high] = engine::expressionRange(static_cast<plugin::NoteExpression>(m_expression));
@@ -1325,12 +1356,30 @@ namespace gnubase::ui
 			if (index == m_expression)
 				selected = input;
 		}
+		const Json hidden = setup.value("hidden", Json::array());
 		Rml::ElementList rows;
 		m_root->QuerySelectorAll(rows, "[section=noteExpression] [expression]");
 		for (Rml::Element* row : rows)
 		{
 			const auto index = row->GetAttribute<size_t>("expression", 0);
 			setClass(*row, "selected", index == m_expression);
+			// Visibility (#2120, p. 1301), and the used expressions marked with an asterisk, the others hidden with
+			// Show only used Expressions (p. 1302).
+			const std::string type = engine::g_expressionNames.at(std::min(index, shorts.size() - 1));
+			const bool used = m_usedExpressions.count(type) != 0;
+			setClass(*row, "unavailable", m_onlyUsed && !used);
+			if (Rml::Element* visible = row->QuerySelector("[control=noteExpression-visible]"))
+			{
+				if (std::find(hidden.begin(), hidden.end(), type) == hidden.end())
+					visible->SetAttribute("checked", "");
+				else
+					visible->RemoveAttribute("checked");
+			}
+			std::string name = (used ? "*" : "") + type;
+			name[used ? 1 : 0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[used ? 1 : 0])));
+			if (Rml::Element* label = row->QuerySelector(".expression-name");
+				label != nullptr && label->GetInnerRML() != name)
+				label->SetInnerRML(name);
 			if (Rml::Element* in = row->QuerySelector(".expression-in");
 				in != nullptr && index < shorts.size() && in->GetInnerRML() != shorts.at(index))
 				in->SetInnerRML(shorts.at(index));
@@ -1346,8 +1395,37 @@ namespace gnubase::ui
 				else
 					button->RemoveAttribute("checked");
 			}
+		if (Rml::Element* item = m_expressionMenu ? m_expressionMenu->QuerySelector(".expression-used") : nullptr)
+		{
+			if (m_onlyUsed)
+				item->SetAttribute("checked", "");
+			else
+				item->RemoveAttribute("checked");
+		}
 		if (Rml::Element* input = control("input"))
-			widgets::fill(*input, expressionInputs(), selected.at("input").get<std::string>());
+			widgets::fill(*input, expressionInputs(m_hiddenControllers, selected.at("input").get<std::string>()),
+				selected.at("input").get<std::string>());
+		// Parameter Color (p. 1301): Default, the theme's, or a color of the project's color set, which the swatch
+		// shows; a color no longer in the set is listed as it is.
+		std::string color;
+		for (const Json& each : setup.value("colors", Json::array()))
+			if (each.at("type") == engine::g_expressionNames.at(m_expression))
+				color = each.at("color").get<std::string>();
+		Options colors = {{"", "Default"}};
+		for (const Json& each : m_project->value("colors", Json::array()))
+			colors.emplace_back(each.at("color").get<std::string>(), each.at("name").get<std::string>());
+		if (std::none_of(colors.begin(), colors.end(), [&color](const auto& option) { return option.first == color; }))
+			colors.emplace_back(color, color);
+		if (Rml::Element* select = control("color"))
+			widgets::fill(*select, colors, color);
+		if (Rml::Element* swatch =
+				m_root->QuerySelector("[section=noteExpression] [row=expressionColor] .color-swatch"))
+		{
+			if (color.empty())
+				swatch->RemoveProperty(Rml::PropertyId::BackgroundColor);
+			else
+				swatch->SetProperty("background-color", color); // the color the user picked, user data
+		}
 		for (const char* end : {"max", "min"})
 			if (Rml::Element* field = control(end))
 			{
@@ -1386,9 +1464,19 @@ namespace gnubase::ui
 	void Inspector::readPorts(const Json& ports)
 	{
 		m_notInAllInputs.clear();
+		m_inputPorts.clear();
 		for (const Json& port : ports.value("ports", Json::array()))
-			if (port.value("input", false) && !port.value("inAllInputs", true))
-				m_notInAllInputs.insert(port.value("backend", std::string()) + " " + port.value("id", std::string()));
+		{
+			const std::string backend = port.value("backend", std::string());
+			const std::string id = port.value("id", std::string());
+			if (!port.value("input", false))
+				continue;
+			if (!port.value("inAllInputs", true))
+				m_notInAllInputs.insert(backend + " " += id);
+			if (port.value("visible", true))
+				m_inputPorts.emplace_back(backend + "/in/" += id, port.value("showAs", id));
+		}
+		m_stale = true;
 	}
 
 	void Inspector::showMidiEffects(const std::string& section, const Json& rack)
@@ -1597,6 +1685,13 @@ namespace gnubase::ui
 		Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr)
 			return;
+		if (event.GetType() == g_arrangerDrop)
+		{
+			dropOnChain(event);
+			return;
+		}
+		if (event.GetId() == Rml::EventId::Mousedown || event.GetId() == Rml::EventId::Keydown)
+			m_shiftAlt = event.GetParameter("shift_key", false) && event.GetParameter("alt_key", false);
 		switch (event.GetId())
 		{
 		case Rml::EventId::Mousedown:
@@ -1699,16 +1794,22 @@ namespace gnubase::ui
 					: target->Closest(".inspector-retrospective");
 				button != nullptr && m_retrospectiveMenu)
 			{
-				// Insert as Cycle Recording only for input from two or more cycle laps (p. 355, #2067).
+				// Insert as Cycle Recording only for input from two or more cycle laps (p. 355, #2067), as the answer
+				// to this opening says, not to an earlier one (#2096).
 				if (Rml::Element* item = m_retrospectiveMenu->QuerySelector(".retrospective-cycle"); item != nullptr)
 				{
 					item->SetAttribute("disabled", "");
 					if (m_track != 0)
 						m_binding.send("midi.getRetrospective", {{"track", m_track}},
-							[item = item->GetObserverPtr()](const engine::Result& result)
+							[this, item = item->GetObserverPtr(), opened = ++m_retrospectiveOpened](
+								const engine::Result& result)
 							{
-								if (item && result.ok() && result.value.at("cycleLaps").get<size_t>() > 1)
+								if (!item || opened != m_retrospectiveOpened)
+									return;
+								if (result.ok() && result.value.at("cycleLaps").get<size_t>() > 1)
 									item->RemoveAttribute("disabled");
+								else
+									item->SetAttribute("disabled", "");
 							});
 				}
 				openMenu(*m_retrospectiveMenu.get(),
@@ -1746,6 +1847,29 @@ namespace gnubase::ui
 							{{"tracks", tracks}, {"version", up->GetAttribute<int>("version", 1)}}, whenRefused());
 					break;
 				}
+			// Show Additional Functions (p. 1302, #2120) opens its pop-up menu: Show only used Expressions shows only
+			// the rows of the expressions the track's notes have points of, the others set the visibility.
+			if (target->IsClassSet("inspector-expression-functions") && m_expressionMenu)
+				openMenu(*m_expressionMenu.get(),
+					{target->GetAbsoluteLeft(), target->GetAbsoluteTop() + target->GetOffsetHeight()});
+			// Load and Save Input Assignment (pp. 1302, 1304) ask for the file.
+			if (m_track != 0 && m_inputAssignmentFile &&
+				(target->IsClassSet("expression-load-inputs") || target->IsClassSet("expression-save-inputs")))
+				m_inputAssignmentFile(m_track, target->IsClassSet("expression-save-inputs"));
+			if (target->IsClassSet("expression-used") && m_channel.is_object())
+			{
+				m_onlyUsed = !m_onlyUsed;
+				showNoteExpression(m_channel.at("noteExpression"));
+			}
+			if (m_track != 0 &&
+				(target->IsClassSet("expression-all-visible") || target->IsClassSet("expression-only-edited")))
+			{
+				Json hidden = Json::array();
+				for (size_t i = 0; i < engine::g_expressionNames.size(); ++i)
+					if (target->IsClassSet("expression-only-edited") && i != m_expression)
+						hidden.push_back(engine::g_expressionNames.at(i));
+				m_binding.send("noteExpression.set", {{"track", m_track}, {"hidden", hidden}}, whenRefused());
+			}
 			// A click on an expression's row selects it for Parameter Details.
 			if (const Rml::Element* row = target->HasAttribute("expression") ? target : target->Closest("[expression]");
 				row != nullptr && m_channel.is_object())
@@ -1818,7 +1942,7 @@ namespace gnubase::ui
 		}
 	}
 
-	void Inspector::dropOnChain(const Rml::Event& event)
+	void Inspector::dropOnChain(Rml::Event& event)
 	{
 		const std::optional<int> step = std::exchange(m_stepPressed, std::nullopt);
 		const std::optional<uint64_t> added = std::exchange(m_eventPressed, std::nullopt);
@@ -1850,6 +1974,16 @@ namespace gnubase::ui
 		else if (added)
 		{
 			parameters["addEvents"] = {*added};
+		}
+		else if (event.GetType() == g_arrangerDrop) // from the lane, which leaves them where they are
+		{
+			Rml::StringList ids;
+			Rml::StringUtilities::ExpandString(ids, event.GetParameter<Rml::String>("events", ""), ' ');
+			Json events = Json::array();
+			for (const Rml::String& id : ids)
+				events.push_back(std::strtoull(id.c_str(), nullptr, 10));
+			parameters["addEvents"] = std::move(events);
+			event.StopPropagation();
 		}
 		else
 		{
@@ -2056,6 +2190,32 @@ namespace gnubase::ui
 				{{"track", m_track}, {"bypass", event.GetParameter<bool>("value", false)}}, whenRefused());
 			return;
 		}
+		if (name == "noteExpression-visible")
+		{
+			// The expression of the row shown or hidden in the key editor (p. 1301, #2120).
+			const Rml::Element* row = control.Closest("[expression]");
+			const size_t index = row != nullptr ? row->GetAttribute<size_t>("expression", 0) : 0;
+			const std::string type =
+				engine::g_expressionNames.at(std::min(index, engine::g_expressionNames.size() - 1));
+			Json hidden = Json::array();
+			for (const Json& each : m_channel.at("noteExpression").value("hidden", Json::array()))
+				if (each != type)
+					hidden.push_back(each);
+			if (!event.GetParameter<bool>("value", false))
+				hidden.push_back(type);
+			m_binding.send("noteExpression.set", {{"track", m_track}, {"hidden", hidden}}, whenRefused());
+			return;
+		}
+		if (name == "noteExpression-color")
+		{
+			m_binding.send("noteExpression.set",
+				{{"track", m_track},
+					{"colors",
+						{{{"type", engine::g_expressionNames.at(m_expression)},
+							{"color", event.GetParameter<Rml::String>("value", "")}}}}},
+				whenRefused());
+			return;
+		}
 		if (name == "noteExpression-input")
 		{
 			sendExpressionInput({{"input", event.GetParameter<Rml::String>("value", "none")}});
@@ -2089,11 +2249,23 @@ namespace gnubase::ui
 			key = name == "record" ? "recordEnable" : name;
 			value = event.GetParameter<bool>("value", false);
 		}
-		else if (const auto picked = event.GetParameter<Rml::String>("value", "");
-			name == "input" && (picked == "all" || picked == "chordPads" || picked == "none"))
+		else if (const auto picked = event.GetParameter<Rml::String>("value", ""); name == "input" &&
+			(picked == "all" || picked == "chordPads" || picked == "none" || picked.find("/in/") != std::string::npos))
 		{
 			key = "midiInput"; // a MIDI or instrument track's
 			value = picked;
+			if (m_shiftAlt) // that of every selected MIDI or instrument track, in one undo step (p. 348)
+			{
+				Json commands = Json::array();
+				for (const uint64_t id : m_selected)
+					if (const Json* track = findIn(m_project, "tracks", id);
+						track != nullptr && (track->at("type") == "midi" || track->at("type") == "instrument"))
+						commands.push_back({{"command", "channel.set"},
+							{"parameters", {{"channel", track->at("channel")}, {key, value}}}});
+				m_binding.send("history.transaction", {{"description", "Change MIDI Input"}, {"commands", commands}},
+					whenRefused());
+				return;
+			}
 		}
 		else if (name == "input" || name == "output")
 		{
@@ -2126,19 +2298,9 @@ namespace gnubase::ui
 		}
 		else if (name == "program")
 		{
-			// The patch's program and bank: "off", or "5:300" ("5:" without a bank).
-			const auto chosen = event.GetParameter<Rml::String>("value", "off");
-			const size_t colon = chosen.find(':');
-			if (colon == std::string::npos)
-			{
-				if (!m_channel.value("program", Json()).is_null())
-					sendChannel({{"program", nullptr}});
-				return;
-			}
-			const Json program = std::stoi(chosen.substr(0, colon));
-			const Json bank = colon + 1 < chosen.size() ? Json(std::stoi(chosen.substr(colon + 1))) : Json(nullptr);
-			if (m_channel.value("program", Json()) != program || m_channel.value("bank", Json()) != bank)
-				sendChannel({{"program", program}, {"bank", bank}});
+			if (Json patch = midipatches::choose(m_channel, event.GetParameter<Rml::String>("value", "off"));
+				!patch.is_null())
+				sendChannel(std::move(patch));
 			return;
 		}
 		// Not what it is already, such as a drop-down list that show filled.
@@ -2167,9 +2329,32 @@ namespace gnubase::ui
 		if (path.size() == 3 && path[2] == "target")
 		{
 			const auto target = event.GetParameter<Rml::String>("value", "");
-			if (current.at(key).at(index).at("target") == target)
+			const Json& before = current.at(key).at(index);
+			if (before.at("target") == target)
 				return;
 			pair[index]["target"] = target;
+			// A generator going from pitches or velocities to ticks or back keeps the numbers it shows, as far as
+			// they fit, rather than values in the other unit: Pitch -12 to 12 would show as Position 0 to 0 (#870).
+			// Its values go with every new target, from the channel shown: keys stepping through the open list send a
+			// target for each step, before the channel has the steps before, and the last one sent decides.
+			if (key == "random")
+			{
+				const bool from = showsTicks(before);
+				const bool to = showsTicks(Json{{"target", target}});
+				const int64_t limit = to ? engine::midi::g_maxRandomTicks / g_ticksPerShownTick : 127;
+				for (const char* field : {"minimum", "maximum"})
+				{
+					const auto value = before.at(field).get<int64_t>();
+					if (from == to)
+					{
+						pair[index][field] = value;
+						continue;
+					}
+					const int64_t shown = std::clamp<int64_t>(
+						to ? value : std::llround(static_cast<double>(value) / g_ticksPerShownTick), -limit, limit);
+					pair[index][field] = to ? shown * g_ticksPerShownTick : shown;
+				}
+			}
 			sendChannel({{"modifiers", {{key, std::move(pair)}}}});
 			return;
 		}

@@ -17,7 +17,9 @@ its track's.
   `project.get`, at least one `{name, color}`. New projects have the factory set of 16 colors
   (`project.factoryColors`). `project.set` `colors` replaces the set, one undo step, and `project.changed` announces
   it. `project.new` gives a new project the user setting `editing.defaultColors` (p. 118), a set as `project.set`
-  takes it, or the factory set while it's empty, as it is at first; a template keeps its own.
+  takes it, or the factory set while it's empty, as it is at first; a template keeps its own. The project the engine
+  starts with gets it too (#2119), since the start screen's Close, headless runs and MCP clients stay in it: when the
+  settings hold a default color set or a Default bus preset, the engine queues a `project.new` before any command.
 - **Colors for new tracks** (pp. 214, 1621): the user setting `editing.autoTrackColor` chooses the color `track.add`
   gives a track when no `color` is given: `default` (the default color, the default), `previous` (the color of the
   track above it in the list: the one before it among its siblings, or the last track inside that one if it's a
@@ -45,12 +47,14 @@ its track's.
   waveform in a lighter shade of it, and selected events lit over it (#1312); the other themes fill events opaque.
   The tint outlines colored events also where the theme gives uncolored ones no outline, and waveforms keep the
   events' inset off their lanes' edges themselves (#1332, [canvas.md](canvas.md)).
-- **Select Color for Selected Tracks or Events** (pp. 112–115): the toolbar's `#select-color` opens `#color-menu`,
-  which `ui::ColorMenu` (`src/ui/colormenu.h`) fills from the color set each time it opens, a swatch and the name per
-  color. With events selected in the display, a color goes to them (`event.set`) and the first item, Set Event Color
-  to Track, makes them follow their track again; otherwise the color goes to the selected tracks, one undo step
-  "Colorize Tracks", and the first item is Set Track Color to Default. Each item has the attribute `color`, the color
-  it gives or empty.
+- **Select Color for Selected Tracks or Events** (pp. 112–115): the toolbar's `#select-color` opens `#color-menu`, which
+  `ui::ColorMenu` (`src/ui/colormenu.h`) fills from the color set each time it opens: a swatch and the name per color
+  with the user setting `ui.selectColorsByName` (Select Colors by Name, p. 118), otherwise swatches only, ten to a row,
+  each with its color's name in its attribute `title` as its tooltip, the menu with the class `swatches`. It follows the
+  setting at once, also in the Choose Track Color and Choose Event Color panes below. With events selected in the
+  display, a color goes to them (`event.set`) and the first item, Set Event Color to Track, makes them follow their
+  track again; otherwise the color goes to the selected tracks, one undo step "Colorize Tracks", and the first item is
+  Set Track Color to Default. Each item has the attribute `color`, the color it gives or empty.
 - **Colorizing single tracks** (p. 113): an Alt-click on the left area of a track in the track list, its color strip
   or its row left of its name, or on the header of the inspector's Basics section opens the same menu at the mouse as
   the Choose Track Color pane. Its color goes to that one track, also with events selected ("Colorize Tracks"); the
@@ -82,19 +86,39 @@ its track's.
   and parts in a missing color the one replacing it, one undo step (`history.transaction`, "Change project"); Cancel
   drops the changes. The Options tab (p. 118): Save Color Set as Default (`#colors-save-default`) saves the set being
   edited, not yet applied, in `editing.defaultColors` for new projects; Reset Color Set to Default
-  (`#colors-reset-default`) puts that set, or the factory set while none is saved, in place of the set being edited.
+  (`#colors-reset-default`) puts that set, or the factory set while none is saved, in place of the set being edited;
+  Select Colors by Name (`#colors-by-name`) shows `ui.selectColorsByName`, and Apply sets it (Cancel drops a change).
+- **The MIDI editors' Event Colors** (pp. 1133-1136, 1269): the key, drum and in-place editors' toolbar button
+  `#key-event-colors` opens a menu that sets the editor view's `eventColors` (`editor.set`, view state): `velocity`,
+  the default, `pitch` and `channel`, each note in the color the user setting `ui.eventColors` gives its velocity's
+  range (8 ranges of 16 velocities each, 0-15 to 112-127), its pitch class (12, from C) or its MIDI channel (16);
+  `part`, each note in its part's color, its own or else its track's; `soundSlot`, in the color of the sound slot of its
+  track's articulation map that it plays (`midi::soundSlots`, [articulation-maps.md](articulation-maps.md)). There is no
+  item for the style sheets' colors, as in the reference. Notes without such a color, selected notes and those of
+  parts that aren't editable keep the style sheets' look. A colored note has the color as `background-color` and in
+  its attribute `color`. The menu's Setup (disabled for Part and Sound Slot, p. 1134) opens the scheme's setup dialog,
+  `resources/ui/event-colors.rml` (Velocity, Pitch or Channel Colors Setup, pp. 1134-1136): a row per color with its
+  swatch and what it is for, and the color picker for the selected one; OK sets `ui.eventColors`, which the editors
+  follow at once, and Cancel drops the changes. The colors are the user's, not the project's.
+- **The list editor's Event Colors** (pp. 1133-1134, 1249, 1255): its toolbar's `#list-event-colors` opens
+  `#list-event-colors-menu` with the same schemes and Setup, on the same `eventColors` of its view, and colors the
+  events in its event display (`.list-event`): Velocity and Pitch the notes, Channel every event with a channel (all
+  but SysEx and directions), Part every event, Sound Slot the notes. Selected events and those of parts that aren't
+  editable keep the style sheets' look; a colored one has the color as `background-color` and in its attribute
+  `color`.
 - **Styling.** The swatches and the color strip get `background-color` from code because the color is user data
   (CLAUDE.md, UI conventions); `tests/stylerules_tests.cpp` lists those files, and checks the documents' Lua too.
 
 ## Not yet
 
-The Options tab's Select Colors by Name (p. 118), colorizing track
-controls and mixer channels with their track's color (p. 1621, with the mixer, #106, and the inspector, #89), and the
-MIDI editors' event colors menu (p. 1133).
+Colorizing track controls and mixer channels with their track's color (pp. 1621-1622, with the mixer, #106, and the
+inspector, #89), and the Event Colors menu's Grid Match, Voice and Scale/Chords with their Setup dialogs
+(pp. 1134-1136).
 
 ## Checks
 
-- `tests/color_tests.cpp`: `editing.defaultColors` for `project.new`, a bad color refused and empty for the factory
+- `tests/color_tests.cpp`: `editing.defaultColors` for `project.new` and for the project an engine starts with (with
+  a Default bus preset), a bad color refused and empty for the factory
   set; `event.set` colors audio events and parts, also locked ones, null follows the track again,
   split pieces keep it, undo, bad colors and the empty string refused; the factory set, `project.set` `colors` with
   its event, undo and redo, and refused sets; every `editing.autoTrackColor` mode, `lastApplied` across `project.new`,
@@ -105,11 +129,20 @@ MIDI editors' event colors menu (p. 1133).
   left of the name and the inspector's Basics header, for that one track, also of an inspector in a window of its
   own; the color tool's button, its strip and wheel, and its Ctrl-click pane coloring a part; the setup dialog's
   remove, duplicate, recolor, insert, rename, reset color, apply, reset to factory settings and cancel, and its
-  options: Save Color Set as Default saving the edited set, which the next new project gets, and Reset Color Set to
-  Default taking it; its presets: 8 basic colors with unique names, tints in both sort orders, 128 colors, 16 in one
+  options: Save Color Set as Default saving the edited set, which the next new project gets, Reset Color Set to
+  Default taking it, and Select Colors by Name, swatches with tooltips without it and names with it, Cancel dropping
+  and Apply setting it; its presets: 8 basic colors with unique names, tints in both sort orders, 128 colors, 16 in one
   tint as the factory set and 24 applied; the missing project colors of 8 basic colors, the mouse over one
   highlighting its replacement, and Apply replacing them in tracks and parts but not other colors, undone in one step;
   a color recolored in the picker listed as missing and replaced in its track by its new color.
+- `tests/keyeditor_tests.cpp`: `eventColors` as view state, Velocity at first, refused values; `ui.eventColors`, its
+  sizes and refused colors; `tests/keyeditor_ui_tests.cpp`: the Event Colors menu's Velocity, Pitch, Channel and Part,
+  no Default, a selected note keeping its look, the drum and in-place editors' menus and the notes of a part that
+  isn't editable keeping their look; the Channel and Pitch setup dialogs, OK keeping a recolored channel and Cancel
+  dropping a change, Part and Sound Slot without Setup and Velocity with it again; `tests/color_tests.cpp`: the list
+  editor's menu, Velocity and Pitch coloring notes, Channel and Part controller events too, a selected event keeping its
+  look, Setup disabled for Part and opening Channel Colors Setup, and a changed `ui.eventColors` followed at once;
+  `tests/articulationmaps_ui_tests.cpp`: Sound Slot, a slot without a color, and the slot following a note's attributes.
 - `tests/eventediting_tests.cpp`: the color tool coloring an event and the selection, Alt taking an event's own
   color, its track's, or none from a track with the default color, the wheel's steps and Ctrl asking for the pane.
 - `tests/canvas_tests.cpp`: an event with a color of its own is filled with it, outlined by `stroke-color`, or by

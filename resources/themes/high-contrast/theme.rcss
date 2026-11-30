@@ -153,6 +153,10 @@
 	{
 		color: #ffff00;
 	}
+	listview thead td .sort-arrow
+	{
+		decorator: svg(dropdown-arrow.svg);
+	}
 	tabset tabs
 	{
 		decorator: svg-ninepatch(tabbar.svg, 6 6 6 6);
@@ -944,6 +948,18 @@
 	{
 		color: #000000;
 	}
+	.mixer-clip
+	{
+		background-color: #404040;
+	}
+	.mixer-clip.clipped
+	{
+		background-color: #ff8c8c;
+	}
+	.mixer-meter-scale span, .meter-display .meter-scale span
+	{
+		font-size: 8dp;
+	}
 	.midi-editor .editor-part, .in-place-editor .editor-part
 	{
 		color: #c8c8c8;
@@ -1039,8 +1055,8 @@
 	}
 	.key-expression-step
 	{
-		border-top-width: 1px;
-		border-top-color: #ffffff;
+		height: 1px;
+		background-color: #ffffff;
 	}
 	.key-expression-editor
 	{
@@ -1050,7 +1066,7 @@
 	}
 	.key-expression-editor .key-expression-step
 	{
-		border-top-color: #00ffff;
+		background-color: #00ffff;
 	}
 	.in-place-editor
 	{
@@ -1555,6 +1571,10 @@
 	{
 		color: #ff8c8c;
 	}
+	.meter-headroom
+	{
+		background-color: #ff8c8c;
+	}
 	.info-line.multiple .info-field
 	{
 		color: #ffff00;
@@ -1620,6 +1640,16 @@
 		border-color: #ffffff;
 	}
 	.onscreen-keyboard .white-key.pressed, .onscreen-keyboard .black-key.pressed
+	{
+		background-color: #ffff00;
+	}
+	.onscreen-keyboard .keyboard-wheel
+	{
+		background-color: #000000;
+		border-color: #ffffff;
+		border-width: 1dp;
+	}
+	.onscreen-keyboard .keyboard-wheel-value
 	{
 		background-color: #ffff00;
 	}

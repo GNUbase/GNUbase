@@ -13,18 +13,35 @@
 	min-height: 0;
 }
 
+/* The toolbar wraps button by button, as it did before it had sections: they are inline in its lines, so that a
+   narrow editor doesn't move a whole section to the next line (#1766). It wraps onto three rows of the 24 dp buttons
+   at most, below its 4 dp padding: a narrower editor hides those that don't fit, the last first, so that it keeps its
+   note display and its lanes' footer, also at a dp ratio of 2 (#2169). */
 .key-editor-toolbar
 {
+	display: block;
 	flex-shrink: 0;
-	flex-wrap: wrap;
 	height: auto;
 	min-height: 32dp;
+	padding: 4dp 6dp 0 6dp;
+	max-height: 76dp;
+	overflow: hidden;
 }
 
-.key-editor-toolbar .separator
+.key-editor-toolbar .toolbar-section
 {
-	display: inline-block;
-	width: 8dp;
+	display: inline;
+}
+
+/* Lines as high as the buttons, which their text's baseline would make a little higher. */
+.key-editor-toolbar button, .key-editor-toolbar valuefield
+{
+	vertical-align: top;
+}
+
+.key-editor-toolbar .toolbar-section.hidden
+{
+	display: none;
 }
 
 .key-editor-toolbar valuefield
@@ -272,14 +289,14 @@
 }
 
 /* Per-note expression (reference manual pp. 1303-1313, docs/features/note-expression.md). Code places each step of an
-   expression, from one point to the next, in percent of its note or of the expression editor: a line at its value.
+   expression, from one point to the next, in percent of its note or of the expression editor: a line at its value,
+   which the theme draws as the step's background, in the expression's Parameter Color if it has one (#2120).
    The expression editor lies over the note display on the selected notes' time, which code centers on the row of the
    note double-clicked and keeps inside the note display; its parameter button sits at its top left, and the area
    below is where the draw and erase tools edit. */
 .key-expression-step
 {
 	position: absolute;
-	height: 0;
 	pointer-events: none; /* the note or the expression editor's area takes the mouse */
 }
 
@@ -477,10 +494,21 @@
 	display: none;
 }
 
-.in-place-editor.toolbar-shown .key-editor-toolbar,
+.in-place-editor.toolbar-shown .key-editor-toolbar
+{
+	display: block;
+}
+
 .in-place-editor.toolbar-shown .key-editor-info
 {
 	display: flex;
+}
+
+/* The in-place editor's toolbar shows all its items: the three rows are for the lower zone's editor (#2169). */
+.in-place-editor .key-editor-toolbar
+{
+	max-height: none;
+	overflow: visible;
 }
 
 /* The parts' row as wide as the grid, which the note display's scroll bar (base.rcss) narrows: the parts lie on the

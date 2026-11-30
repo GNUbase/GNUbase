@@ -58,6 +58,11 @@ namespace gnubase::engine::metronome
 		// Opens a file the way sample() does, without keeping it. Throws std::exception if it can't be read.
 		static void check(const std::string& path);
 
+		// Drops the decoded files other than these, by path and sample rate: those the settings no longer use.
+		void keepOnly(const std::vector<std::pair<std::string, double>>& used);
+		// How many files the library keeps decoded, each at a sample rate.
+		size_t decodedCount() const { return m_decoded.size(); }
+
 		// What tells whether a file changed: its time and size, or nothing if it isn't there.
 		struct Stamp
 		{
@@ -102,6 +107,12 @@ namespace gnubase::engine::metronome
 
 		void process(const graph::ProcessContext& context) noexcept override;
 		void reset() noexcept override; // silences the clicks that ring
+
+		// Audio thread: whether the MIDI click's note is on, by channel * 128 + pitch. forget lets it go without a
+		// note-off, for an instrument it no longer plays on that ends it (InstrumentChannel::releaseNotesOf).
+		bool holds(uint16_t index) const noexcept { return m_noteOn && index == noteIndex(); }
+		uint16_t noteIndex() const noexcept { return static_cast<uint16_t>((m_noteChannel * 128) + m_noteKey); }
+		void forget() noexcept { m_noteOn = false; }
 
 	private:
 		struct Voice

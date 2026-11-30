@@ -18,12 +18,13 @@ changes nothing if it fails; `range.copy` changes nothing in the project at all.
 |---|---|---|
 | `range.split` | Splits the events and parts at the range's edges (at its start for a range of no length) | p. 293 |
 | `range.crop` | Cuts the events and parts that cross an edge to the range; those inside or outside stay | pp. 293-294 |
-| `range.delete` | Deletes what is in the range, and the part of the cycle markers it lies in; `time` (Delete Time) closes the gap | pp. 292, 425 |
+| `range.delete` | Deletes what is in the range, markers too; `time` (Delete Time) closes the gap | pp. 292, 425 |
 | `range.insertSilence` | Moves what lies after the range's start, cut there, on by the range's length | pp. 292-293 |
 | `range.copy` | Copies the range to the range clipboard; without a range everything between the locators (Global Copy); with `events` those events and parts whole | p. 292 |
 | `range.cut` | `range.copy`, then `range.delete`; `time` (Cut Time) closes the gap; with `events` it copies and removes those | pp. 292, 425 |
 | `range.paste` | Pastes the clipboard at `position` (default the cursor) or `positionTicks`, with `origin` (Paste at Origin) at the copied range's start, or with `relative` (Paste Relative to Cursor) as far from the cursor as it was when copied; `time` (Paste Time) first makes room; `selectedTrack` and `snap` paste events as Paste does | pp. 270, 292 |
 | `range.move` | Moves what is in the range to `position` or `positionTicks`, on the same tracks or from `track` on, without the clipboard; `copy` leaves it and pastes a copy | pp. 291, 432 |
+| `range.set` | Splits at the range's edges and mutes or unmutes (`mute`) what is in it, as `event.set` does; locked events only when they lie wholly in it. `whole` splits nothing and sets every event the range reaches into, for Mute Source Events of a range ([render-in-place.md](render-in-place.md)) | pp. 277, 293, 1476 |
 
 - **Cuts at the edges.** Events and parts that cross an edge are split there first, as `event.split` splits them, so
   only what lies in the range is affected (p. 291). A MIDI part's notes across an edge stay in the part they start in,
@@ -92,9 +93,9 @@ changes nothing if it fails; `range.copy` changes nothing in the project at all.
   finds no track there, or one of a type that can't take what was copied from it, goes onto the track it came from.
   With `snap` a clipboard of events lands so that the snap point of its first audio event (not one in a part), or that
   event's start, lies at the position; a range's copy pastes at its start as without it.
-- **Cycle markers.** Without `time`, `range.delete` and `range.cut` take the range out of a cycle marker on a marker
-  track in the range that it lies in (p. 425): shortened, or split in two ([markers.md](markers.md)). Other markers
-  stay.
+- **Markers.** Without `time`, `range.delete` and `range.cut` take the range out of the markers on the marker tracks
+  in the range as out of events (p. 425, #1190): the markers in it go, and a cycle marker across an edge is shortened,
+  or split in two, the piece after the range keeping its id and number ([markers.md](markers.md)).
 - **Moving** (`range.move`) cuts what lies in the range at its edges and moves it to `position`, in one undo step and
   leaving the clipboard as it is. What moves keeps its id, so an editor open on a moved part keeps it, a crossfade
   between two moved events stays, also one between an audio part's event and an event outside the part when both move,
@@ -190,8 +191,21 @@ The info line shows the range, made with the range selection tool or, with the s
 selection tool: Range Start, Range End, Range Length, Top Track and Bottom Track, which set it (pp. 287-288,
 [inspector.md](inspector.md)).
 
-Not yet (#1910): Range Tool Splits Partly Selected Events, and the range in the editors (they come with their
-tickets).
+Range Tool Splits Partly Selected Events (`editing.rangeToolSplitsPartlySelectedEvents`, off by default, on the
+preferences' Editing page, pp. 293, 1595): on, Mute and Unmute (`edit.mute`, `edit.unmute`) on a range with a length cut
+what lies in it out at its edges and mute or unmute that (`range.set`, p. 277), and Range Start and Range End to Cursor
+(`edit.moveStartToCursor`, `edit.moveEndToCursor`) move what lies in it so that its start or end is at the project
+cursor (`range.move`), where the range goes (p. 259); Mod+clicking the toolbar's Move Left and Move Right
+(`edit.nudgeContentsLeft`, `edit.nudgeContentsRight`, p. 257) moves it a grid step, and Range to Selected Track
+(`edit.toSelectedTrack`, pp. 259-260) onto the tracks from the first selected one on, the range's top track onto it,
+with the range in both. Off, these work on the selected events, as without a range. Mute Source Events of a range
+render (p. 1476, [render-in-place.md](render-in-place.md)) follows it too: on, it mutes what lies in the range, cut at
+its edges (`range.set`); off, every event and part the range reaches into, whole (`range.set` with `whole`). The manual
+describes only the preference on. Dragging the range's contents and Duplicate cut at the edges either way, and the
+nudges move the range, not its contents (p. 290). Invert Phase (p. 276) isn't in GNUbase yet: it should follow the
+preference too (#2178).
+
+Not yet: the range in the editors (it comes with its ticket).
 
 ## Checks
 
@@ -268,6 +282,17 @@ tickets).
   start, and a range's copy at its start; a range cutting a MIDI part with control changes on two channels, pitch bend
   and a program change, its copy and the piece after it starting with the curves' values and no program change, the
   piece before it unchanged, and undo.
+- `tests/eventedit_tests.cpp`, `range.set`: muting cuts the audio event and the MIDI part at the edges and mutes the
+  pieces in the range, unmuting unmutes them, each one undo step that takes the cuts back too; a locked event across an
+  edge stays whole and unmuted, one wholly in the range is muted; a range of no length and one without `mute` refused.
+- `tests/eventediting_tests.cpp`, Range Tool Splits Partly Selected Events: off, Mute on a range with no selected
+  events changes nothing; on, Mute cuts out and mutes the range's contents in one undo step and Unmute unmutes them,
+  and Range Start to Cursor and Range End to Cursor move the contents and the range to the cursor.
+- `tests/eventediting_tests.cpp`, #2178: Event/Range to Selected Track moves a selected audio event and MIDI part two
+  tracks down where they are, in one undo step, and with the preference what lies in the range and the range with it;
+  nudging the contents moves the selected event off and the range's contents and the range a grid step on, and back.
+- `tests/inspector_tests.cpp`: the toolbar's Nudge section, hidden by default; Move Right nudges the selected part,
+  with Mod what lies in the range, cut out of it, and Move Left the range alone.
 - `tests/eventediting_tests.cpp` (fake window system, real engine): the commands exist; without a range the range
   commands can't run, and Paste can't until a cut, nor after `project.new`; split, Delete Time, cut and paste on a
   selection range, which stays; paste at the cursor without a range, selecting what it pasted, and Paste at Origin where

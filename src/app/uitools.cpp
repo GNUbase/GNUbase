@@ -330,11 +330,12 @@ namespace gnubase::app
 			"and on the keypad Num0 to Num9, NumEnter, Num* Num/ Num+ Num- Num.; modifiers Mod (the platform's "
 			"command key: Cmd on macOS, Ctrl elsewhere), Ctrl, Shift, Alt and Meta (Cmd). A key that the focused "
 			"element doesn't use runs its key command, e.g. Space starts or stops playback. With action down the key "
-			"stays pressed until an action up for it, e.g. Num+, Forward, winds until then. Keys don't type text: use "
-			"ui_text for that. Returns the element with the keyboard focus.",
+			"stays pressed until an action up for it, e.g. Num+, Forward, winds until then; action repeat after it is "
+			"one of the OS's key repeats, which only some key commands run again, such as the key editor's Up and "
+			"Down. Keys don't type text: use ui_text for that. Returns the element with the keyboard focus.",
 			object({{"window", windowProperty()}, {"keys", {{"type", "string"}}},
 					   {"action",
-						   {{"type", "string"}, {"enum", {"press", "down", "up"}},
+						   {{"type", "string"}, {"enum", {"press", "down", "up", "repeat"}},
 							   {"description", "press (the default) presses and releases the key."}}}},
 				{"keys"}),
 			focusResult, false,
@@ -347,6 +348,8 @@ namespace gnubase::app
 						keyAction = ui::KeyAction::Down;
 					else if (action == "up")
 						keyAction = ui::KeyAction::Up;
+					else if (action == "repeat")
+						keyAction = ui::KeyAction::Repeat;
 					return ui.key(windowOf(arguments), arguments.at("keys").get<std::string>(), keyAction);
 				})});
 
@@ -372,9 +375,11 @@ namespace gnubase::app
 
 		tools.push_back({"ui_window",
 			"Does what the Windows dialog does to a window: activate brings it to the front with the keyboard focus, "
-			"restored if it is minimized; minimize minimizes it; restore restores it if it is minimized.",
+			"restored if it is minimized; minimize minimizes it; restore restores it if it is minimized. deactivate "
+			"makes it lose the keyboard focus, as when another application comes to the front: keys and buttons "
+			"held there go up, e.g. Forward stops winding.",
 			object({{"window", windowProperty()},
-					   {"action", {{"type", "string"}, {"enum", {"activate", "minimize", "restore"}}}}},
+					   {"action", {{"type", "string"}, {"enum", {"activate", "deactivate", "minimize", "restore"}}}}},
 				{"action"}),
 			object(Json::object()), false,
 			run([](ui::Automation& ui, const Json& arguments)

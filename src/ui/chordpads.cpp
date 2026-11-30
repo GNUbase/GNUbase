@@ -2,6 +2,7 @@
 #include "ui/chordpads.h"
 
 #include "platform/log.h"
+#include "ui/cursors.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Context.h>
@@ -965,6 +966,7 @@ namespace gnubase::ui
 				showKeyboard();
 				showDropTarget();
 			}
+			showDragPointer(heldModifiers(event).alt);
 			return;
 		}
 		case Rml::EventId::Mouseup:
@@ -1128,6 +1130,7 @@ namespace gnubase::ui
 			return;
 		const int from = m_pressed;
 		m_pressed = -1;
+		showDragPointer(false);
 		send("chordPads.trigger", {{"pad", from}, {"on", false}});
 		// Released over another pad of the panel: swapped, or with Alt copied.
 		const Rml::Element* over = withAttribute(target, "pad");
@@ -1710,6 +1713,28 @@ namespace gnubase::ui
 			setClass(key, "modifier", m_pads.at("remote").get<bool>() && modifiers && modifierKeys.count(pitch) != 0);
 			setClass(key, "hover", hoveredKey.is_number() && hoveredKey.get<int>() == pitch);
 		}
+	}
+
+	// While a pad is dragged over another one, the pointer says what letting go there does: with Alt the copy pointer;
+	// the not-allowed one over a locked pad, which takes neither a swap nor a copy, and for a locked pad dragged
+	// without Alt, which can't be swapped away (docs/features/pointers.md).
+	void ChordPadsPanel::showDragPointer(bool alt)
+	{
+		Rml::Element* root = m_root.get();
+		Rml::Element* pads = root != nullptr ? root->QuerySelector(".chord-pads") : nullptr;
+		if (pads == nullptr)
+			return;
+		const Json& items = m_pads.at("pads");
+		const auto locked = [&items](int pad) { return items[static_cast<size_t>(pad)].at("locked").get<bool>(); };
+		const int count = static_cast<int>(items.size());
+		const bool over =
+			m_pressed >= 0 && m_pressed < count && m_hovered >= 0 && m_hovered < count && m_hovered != m_pressed;
+		std::string pointer;
+		if (over && (locked(m_hovered) || (!alt && locked(m_pressed))))
+			pointer = "no-drop";
+		else if (over && alt)
+			pointer = "copy";
+		setPointer(*pads, pointer);
 	}
 
 	void ChordPadsPanel::showDropTarget()

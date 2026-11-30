@@ -40,7 +40,15 @@ key editor's tools edit; lane presets, the line tool's modes and Auto Select Con
 | `autoSelectControllers` | Selecting notes selects the controller events from their start to their end | p. 1188 |
 | `controllerSelection` | The selected controller events, each `{part, controller}`, of the editable parts; removed ones leave it, closing the editor clears it | p. 1188 |
 
-**Lane presets** are the user setting `ui.controllerLanePresets`, each a name and its lanes (p. 1166).
+**Lane presets** are the user setting `ui.controllerLanePresets`, each a name and its lanes (p. 1166). Organize
+Presets (#737) renames and deletes them in the dialog the zoom presets have, `zoom-presets.rml`.
+
+**The MIDI Controller Setup** (#737, p. 1165) hides controllers: the user setting `ui.hiddenControllers` lists the
+controllers, 0 to 127, that the lane menus (named and in Continuous Controllers, a group of sixteen with none left is
+left out) and the inspector's Note Expression Input ([note-expression-setup.md](note-expression-setup.md)) don't list;
+none by default. Its dialog, `midi-controller-setup.rml`, which the UI command `midi.controllerSetup` opens, lists the
+Hidden and the Visible Controllers by name, Search shows those whose name has the text typed, Add >> shows the selected
+hidden one, << Remove hides the selected visible one, and OK saves the setting.
 
 ## In the UI
 
@@ -66,10 +74,12 @@ track, the lanes keep their height.
                                       closes the editor (p. 1261, in-place-editor.md); its buttons are as high
                                       as it, 22 dp (#1774)
     #controller-lane-create           Create Controller Lane, menu #controller-create-menu: the lane types,
-                                      named controllers and all 128 in Continuous Controllers; Show Used
+                                      named controllers and in Continuous Controllers those not hidden; Show Used
                                       Controllers, Show Velocity Lane Only, Show/Hide Controller Lanes
     #controller-lane-setup            Controller Lane Setup, menu #controller-setup-menu: the presets, Add
-                                      Preset... (controller-lane-preset.rml), Remove Preset
+                                      Preset... (controller-lane-preset.rml), Set up Available
+                                      Controllers... (midi.controllerSetup), Organize Presets...,
+                                      Remove Preset
 ```
 
 Code places and sizes the bars and steps in percent of their area; `resources/styles/controllerlanes.rcss` lays the
@@ -101,6 +111,13 @@ part, or else channel 0.
   element, #864), so a drag released outside the lanes, also over a floating panel, ends there, with its effect at that
   point. A left press anywhere in the window while a drag goes on means its mouseup never came (released outside the
   window): the drag ends without its effect. Only the left button ends or cancels a drag.
+- **Undo names** (#2106): a value drag or painting on a note lane, and adding or deleting Articulations lane attributes,
+  use "Change notes" for one part or several. A controller value drag uses "Change controllers", painting controllers
+  "Add controllers", and the line tool "Draw controller line", also when events are removed first. Deleting only
+  Articulations lane directions uses "Remove controllers"; deleting attributes together with directions uses "Change
+  notes". Apply in a play probability or velocity variance lane's menu uses "Apply note modifiers", Reset "Change
+  notes". A lone command still goes on its own; several go in one `history.transaction` named as the lone command's undo
+  step, so a gesture keeps its name however many commands it sends.
 - **Rendering**: `show` keeps the view and the parts it shows, not the whole project, and indexes the parts and the
   selection once, so each lane's items take a pass over the parts' notes or events.
 
@@ -108,11 +125,12 @@ part, or else channel 0.
 
 The controller event editor and its smart controls (p. 1187); ramps and curves between controller events and Type of New
 Controller Events (pp. 1159, 1181); the pitchbend lane's semitone grid, Grid Settings and Snap Pitchbend Events
-(pp. 1173-1176); SysEx and dynamics lanes, and the Dynamics Mapping Setup (pp. 1177-1179); the MIDI Controller Setup
-dialog, RPN and NRPN controllers (p. 1165); the poly pressure lane's pitch menu and editing its events with
+(pp. 1173-1176); SysEx and dynamics lanes, and the Dynamics Mapping Setup (pp. 1177-1179); RPN and NRPN controllers
+(p. 1165), and with them the MIDI Controller Setup's tree of controller kinds and its Expand All and Collapse All, as
+its lists hold the 128 controllers only; the poly pressure lane's pitch menu and editing its events with
 Ctrl+Alt (pp. 1179-1180); the context menu's Cut, Copy, Paste and Paste at Origin, and pasting notes as modulation
 (pp. 1160, 1180); the rhombus for controllers with automation and the value at the project cursor (pp. 1161, 1166);
-the divider between the note display and the lanes (p. 1158); renaming presets in an Organize Presets dialog; a
+the divider between the note display and the lanes (p. 1158); a
 channel per lane; a velocity variance and play probability chosen anew on each cycle pass; MIDI file export,
 Merge MIDI in Loop and Freeze MIDI Modifiers applying them; the line tool's modifier keys and its use in the note
 display; the selection rectangle on lanes; the info line for controller events. The drum editor
@@ -133,16 +151,22 @@ editor's lanes.
 - `tests/controllerlanes_ui_tests.cpp` drives the app with `ui::Automation`: the lane-type buttons inside their headers
   and the footer's buttons inside the footer in every theme, also with the keyboard focus' frame; velocity bars at their
   notes, dragged, painted and drawn with the line tool; a lane from the Create Controller Lane menu, events drawn,
-  painted, selected, dragged and erased; the line tool's line, square, parabola, sine, triangle and Paint modes from its
-  menu, which shows only after the second click; Ctrl painting only where the mouse went; poly pressure lanes taking the
-  selected note's pitch and program change lanes; Show Used Controllers, a lane's type, Select All Events on Lane,
-  Remove This Lane, play probability drawn, applied and reset, Apply and Reset MIDI Velocity Variance over two parts as
-  one undo step, Show/Hide and Show Velocity Lane Only; a right click below a lane's name adding a lane and removing
-  that one; the line tool and painting on a lane whose events are on another channel; drags released outside the lanes
-  and over another document of the window, and never released (#864); a right release and press during a value drag
-  ending nothing; the line tool released left of the part and over the toolbar; a value drag over the selected notes of
-  two parts as one undo step; a poly pressure lane with two selected notes; with Acoustic Feedback, a velocity drag
-  playing its note at the velocity pressed and then at the one it sets, the draw tool the note it paints, and nothing
-  with it off; Auto Select Controllers with a note moved; a preset saved with Add Preset, loaded and removed with Remove
-  Preset; events drawn on a lane playing back; a step that another event now starts with losing its width (#1580).
-  `tests/uithemes_tests.cpp`: every theme draws play probability and velocity variance bars dashed.
+  painted, selected, dragged and erased; the line tool's line, also with Quantize Link on the 1/4 grid (#832), square,
+  parabola, sine, triangle and Paint modes from its menu, which shows only after the second click; Ctrl painting only
+  where the mouse went; poly pressure lanes taking the selected note's pitch and program change lanes; Show Used
+  Controllers, a lane's type, Select All Events on Lane, Remove This Lane, play probability drawn, applied and reset,
+  Apply and Reset MIDI Velocity Variance over two parts as one undo step, Show/Hide and Show Velocity Lane Only; a right
+  click below a lane's name adding a lane and removing that one; the line tool and painting on a lane whose events are
+  on another channel; drags released outside the lanes and over another document of the window, and never released
+  (#864); a right release and press during a value drag ending nothing; the line tool released left of the part and over
+  the toolbar; a value drag over the selected notes of two parts as one undo step; the same undo names over one part and
+  two for value drags and painting on all four note lanes, controller value drags, adding attributes and deleting
+  attributes, directions or both on the Articulations lane, and controller painting and lines with and without events to
+  replace; a poly pressure lane with two selected notes; with Acoustic Feedback, a velocity drag playing its note at the
+  velocity pressed and then at the one it sets, the draw tool the note it paints, and nothing with it off; Auto Select
+  Controllers with a note moved; a preset saved with Add Preset, loaded, removed with Remove Preset, renamed and deleted
+  with Organize Presets; events drawn on a lane playing back; a step that another event now starts with losing its width
+  (#1580); hidden controllers leaving the lane menus, also a group of sixteen and Continuous Controllers with all theirs
+  hidden, and the MIDI Controller Setup dialog's Add >>, << Remove, Search, Cancel and OK. `tests/settings_tests.cpp`:
+  the range of `ui.hiddenControllers`. `tests/uithemes_tests.cpp`: every theme draws play probability and velocity
+  variance bars dashed.

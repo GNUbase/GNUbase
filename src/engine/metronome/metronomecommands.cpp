@@ -70,12 +70,9 @@ namespace gnubase::engine::metronome
 	void registerMetronomeCommands(ProjectModel& model, Engine& engine)
 	{
 		const Json integer = {{"type", "integer"}};
-		const Json settingsResult = {{"type", "object"},
-			{"properties",
-				{{"whilePlaying", {{"type", "boolean"}}}, {"whileRecording", {{"type", "boolean"}}},
-					{"audio", {{"type", "object"}}}, {"midi", {{"type", "object"}}}, {"countIn", {{"type", "object"}}},
-					{"patterns", {{"type", "array"}}}}},
-			{"required", {"whilePlaying", "whileRecording", "audio", "midi", "countIn", "patterns"}}};
+		// What metronome.set takes, all of it: the API references list the fields of audio, midi and countIn.
+		Json settingsResult = settingsSchema();
+		settingsResult["required"] = {"whilePlaying", "whileRecording", "audio", "midi", "countIn", "patterns"};
 
 		engine.registerCommand(
 			{"metronome.get", 1, "The project's metronome settings and click patterns (see metronome.set).",
@@ -91,7 +88,9 @@ namespace gnubase::engine::metronome
 				"accent "
 				"1 to 4 by index, beeps [{frequency (Hz, 20-20000), level}] and samples [{path (an audio file, up to "
 				"10 s are played, or null), level}]. midi: the MIDI click; enabled, destination (an instrument "
-				"channel, or null), channel (1-16) and per accent notes [{note (0-127), velocity (0-1)}]. countIn: "
+				"channel, or null) or port (a MIDI output port's key, backend/out/id as channel.set midiPort takes "
+				"it, empty for none; the two replace each other, and a call that gives both is refused), channel "
+				"(1-16) and per accent notes [{note (0-127), velocity (0-1)}]. countIn: "
 				"enabled (transport.record from stop counts in first, whether the click is on or not), bars (1-16) "
 				"and signature: start (the signature and tempo where recording starts), project (the bars before "
 				"where playback starts, as the project has them) or custom (customSignature {numerator, "

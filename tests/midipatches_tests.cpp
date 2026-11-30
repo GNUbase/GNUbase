@@ -129,11 +129,16 @@ TEST_CASE("MIDI device banks are replaced through the engine without changing ot
 	Client client(engine);
 	run(client, "midiDevice.install", {{"name", "Synth"}});
 	const Json other = run(client, "midiDevice.install", {{"name", "Other"}, {"template", "gm"}}).at("device");
-	const Json banks = {{{"name", "Custom"}, {"patches", Json::array()}}};
+	// Folders that New Folder made are kept even while they are empty, nested ones with / in their paths.
+	const Json banks = {{{"name", "Custom"}, {"patches", Json::array()}, {"folders", {"Keys", "Keys/Pianos"}}}};
 	CHECK(run(client, "midiDevice.set", {{"name", "Synth"}, {"banks", banks}}).at("device") ==
 		Json{{"name", "Synth"}, {"banks", banks}});
 	CHECK(!client.call("midiDevice.set", {{"name", "Missing"}, {"banks", banks}}).ok());
 	CHECK(!client.call("midiDevice.set", {{"name", "Synth"}, {"banks", {{{"name", "Broken"}}}}}).ok());
+	CHECK(!client
+			.call("midiDevice.set",
+				{{"name", "Synth"}, {"banks", {{{"name", "Broken"}, {"patches", Json::array()}, {"folders", {1}}}}}})
+			.ok());
 	CHECK(run(client, "settings.get", {{"key", "midi.devices"}}).at("value").at("Synth").at("banks") == banks);
 	run(client, "midiDevice.set", {{"name", "Synth"}, {"banks", Json::array()}});
 	const Json devices = run(client, "settings.get", {{"key", "midi.devices"}}).at("value");
@@ -174,14 +179,22 @@ TEST_CASE("Export Setup writes the MIDI devices into a file, which Import Setup 
 							{"patches",
 								{{{"name", "Piano & <Strings>"}, {"program", 0}, {"bank", 300}, {"folder", "Keys"}},
 									{{"name", "Lead"}, {"program", 127}}}}},
-		{{"name", "Drums"}, {"patches", {{{"name", "Kit"}, {"program", 8}}}}}};
+		{{"name", "Drums"}, {"patches", {{{"name", "Kit"}, {"program", 8}}}}, {"folders", {"Kits", "Kits/Rock"}}}};
+	// Device panels, reference manual p. 1115.
+	const Json panels = {{{"name", "Filter <A>"}, {"channel", 3},
+							 {"controls",
+								 {{{"name", "Cutoff"}, {"controller", 74}},
+									 {{"name", "Hold"}, {"kind", "switch"}, {"controller", 64}, {"min", 0},
+										 {"max", 127}, {"default", 127}}}}},
+		{{"name", "Empty"}, {"controls", Json::array()}}};
 	Json devices;
 	{
 		Engine engine;
 		Client client(engine);
 		run(client, "midiDevice.install", {{"name", "Sound Module"}, {"template", "gm"}});
 		run(client, "midiDevice.install", {{"name", "Synth \"X\""}});
-		run(client, "midiDevice.set", {{"name", "Synth \"X\""}, {"banks", banks}, {"bankAssignment", {{"10", 1}}}});
+		run(client, "midiDevice.set",
+			{{"name", "Synth \"X\""}, {"banks", banks}, {"bankAssignment", {{"10", 1}}}, {"panels", panels}});
 		run(client, "midiDevice.export", {{"path", path}});
 		devices = run(client, "settings.get", {{"key", "midi.devices"}}).at("value");
 	}
@@ -193,7 +206,8 @@ TEST_CASE("Export Setup writes the MIDI devices into a file, which Import Setup 
 	const Json read = run(client, "midiDevice.readSetup", {{"path", path}}).at("devices");
 	REQUIRE(read.size() == 2);
 	CHECK(read[0] == Json{{"name", "Sound Module"}, {"banks", devices.at("Sound Module").at("banks")}});
-	CHECK(read[1] == Json{{"name", "Synth \"X\""}, {"banks", banks}, {"bankAssignment", {{"10", 1}}}});
+	CHECK(read[1] ==
+		Json{{"name", "Synth \"X\""}, {"banks", banks}, {"bankAssignment", {{"10", 1}}}, {"panels", panels}});
 	CHECK(installed().empty());
 
 	// The devices chosen, all of them without a choice; a name that is taken or not in the file is refused, and then
@@ -234,6 +248,13 @@ TEST_CASE("Export Setup writes the MIDI devices into a file, which Import Setup 
 					   "</Device></MidiDevices>"),
 		ContainsSubstring("bank it doesn't have"));
 	CHECK_THAT(refused("<MidiDevices><Device/></MidiDevices>"), ContainsSubstring("no name"));
+	CHECK_THAT(refused(R"(<MidiDevices><Device name="A"><Panel name="P"><Control name="C" controller="128"/></Panel>)"
+					   "</Device></MidiDevices>"),
+		ContainsSubstring("controller"));
+	CHECK_THAT(
+		refused(R"(<MidiDevices><Device name="A"><Panel name="P"><Control name="C" controller="7" min="9" max="5"/>)"
+				"</Panel></Device></MidiDevices>"),
+		ContainsSubstring("min <= default <= max"));
 	CHECK(installed() == devices);
 }
 

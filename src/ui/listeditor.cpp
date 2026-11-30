@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/listeditor.h"
 
+#include "engine/midi/articulationmaps.h"
 #include "engine/midi/chords.h"
 #include "engine/midi/midivalues.h"
 #include "engine/midi/quantizesettings.h"
@@ -20,6 +21,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <sstream>
 #include <tuple>
 #include <utility>
@@ -34,7 +36,8 @@ namespace gnubase::ui
 		constexpr int64_t g_minVelocity = 1; // a note on with velocity 0 is a note off
 		constexpr double g_maxController = 4294967295.0;
 		constexpr int64_t g_bendCenter = 8192;
-		constexpr float g_edge = 6.0F; // dp at a note's end where the object selection tool resizes it
+		constexpr int64_t g_maxBank = 16383; // MIDI's bank select: 14 bits
+		constexpr float g_edge = 6.0F;       // dp at a note's end where the object selection tool resizes it
 
 		// What the root hears in the bubble phase.
 		constexpr std::array<Rml::EventId, 6> g_events = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
@@ -68,6 +71,15 @@ namespace gnubase::ui
 			{"secondary", "Secondary Value"},
 			{"channel", "Channel"},
 			{"attributes", "Attributes"},
+		}};
+
+		// The Event Colors menu's schemes (pp. 1133-1134), as editor.set's eventColors names them.
+		constexpr std::array<std::pair<const char*, const char*>, 5> g_eventColors = {{
+			{"velocity", "Velocity"},
+			{"pitch", "Pitch"},
+			{"channel", "Channel"},
+			{"part", "Part"},
+			{"soundSlot", "Sound Slot"},
 		}};
 
 		// The Focus menu (p. 1250).
@@ -240,7 +252,8 @@ namespace gnubase::ui
 			R"(<span class="separator"/><button id="list-insert-type" menu="list-insert-type-menu" )"
 			R"(title="Insert Event Type"/><button id="list-length-quantize" menu="list-length-menu" )"
 			R"(title="Length Quantize"/><valuefield id="list-insert-velocity" min="1" max="127" default="100" )"
-			R"(step="1" decimals="0" title="Note Insert Velocity"/></div>)"
+			R"(step="1" decimals="0" title="Note Insert Velocity"/><span class="separator"/>)"
+			R"(<button id="list-event-colors" menu="list-event-colors-menu" title="Event Colors"/></div>)"
 			R"(<div class="toolbar list-editor-filters"><button id="list-focus" menu="list-focus-menu" title="Focus"/>)" +
 			filters + R"(</div><div class="list-editor-header list-row">)" + header +
 			R"(<div class="list-event-lane"/><div class="list-value-lane"/></div>)"
@@ -261,9 +274,16 @@ namespace gnubase::ui
 		std::string focuses;
 		for (const auto& [focus, label] : g_focuses)
 			focuses += std::string(R"(<menuitem type="toggle" focus=")") + focus + R"(">)" + label + "</menuitem>";
+		std::string schemes;
+		for (const auto& [scheme, label] : g_eventColors)
+			schemes +=
+				std::string(R"(<menuitem type="toggle" event-colors=")") + scheme + R"(">)" + label + "</menuitem>";
+		// The articulations menu stays last (openArticulationMenu).
 		for (const std::string& rml : {R"(<menu id="list-insert-type-menu">)" + types + "</menu>",
 				 R"(<menu id="list-length-menu">)" + lengths + "</menu>",
 				 R"(<menu id="list-focus-menu">)" + focuses + "</menu>",
+				 R"(<menu id="list-event-colors-menu">)" + schemes +
+					 R"(<menuitem event-colors-setup="">Setup...</menuitem></menu>)",
 				 std::string(R"(<menu id="list-articulations-menu"/>)")})
 		{
 			const Rml::ElementPtr holder = document->CreateElement("div");
@@ -288,6 +308,27 @@ namespace gnubase::ui
 			{
 				if (!alive.expired() && result.ok())
 					followTransport(result.value);
+			});
+		// The Event Colors menu's colors, which their setup dialogs change.
+		const auto schemeColors = [this](const Json& colors)
+		{
+			m_schemeColors = colors;
+			const Json project = m_project;
+			const Json view = m_view;
+			show(project, view);
+		};
+		m_subscriptions.push_back(m_binding.on("settings.changed",
+			[schemeColors](const engine::Event& event)
+			{
+				const Json& values = event.data.at("values");
+				if (const auto colors = values.find("ui.eventColors"); colors != values.end())
+					schemeColors(*colors);
+			}));
+		m_binding.send("settings.get", {{"key", "ui.eventColors"}},
+			[this, schemeColors, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && m_schemeColors.is_null()) // newer changes win
+					schemeColors(result.value.at("value"));
 			});
 	}
 
@@ -352,6 +393,7 @@ namespace gnubase::ui
 					ticksOf(track, position + part.at("length").get<int64_t>(), time),
 					std::find(editable.begin(), editable.end(), id) != editable.end()};
 				m_parts.push_back(item);
+				const size_t first = m_rows.size();
 				for (const Json& note : part.at("notes"))
 				{
 					Row row;
@@ -383,6 +425,8 @@ namespace gnubase::ui
 					row.number = controller.value("number", 0);
 					row.value = controller.value("value", 0.0);
 					row.channel = controller.value("channel", 0);
+					if (controller.contains("bank"))
+						row.bank = controller.at("bank").get<int>();
 					row.data = controller.value("data", std::vector<int>());
 					row.articulation = controller.value("articulation", std::string());
 					row.reset = controller.value("reset", false);
@@ -391,6 +435,7 @@ namespace gnubase::ui
 					row.editable = item.editable;
 					m_rows.push_back(row);
 				}
+				eventColors(part, track, map, first);
 			}
 		// In playback order (p. 1251): by time, notes first.
 		std::stable_sort(m_rows.begin(), m_rows.end(),
@@ -465,6 +510,8 @@ namespace gnubase::ui
 				return std::lround(row.value * g_maxVelocity);
 			if (type == "controller" || type == "polyPressure")
 				return toMidi1(row.value);
+			if (type == "program" && row.bank)
+				return *row.bank;
 		}
 		if (field == "secondary" && type == "note")
 			return std::lround(row.release * g_maxVelocity);
@@ -557,6 +604,10 @@ namespace gnubase::ui
 		for (const auto& [focus, name] : g_focuses)
 			if (m_focus == focus)
 				label(root->QuerySelector("#list-focus"), name);
+		const std::string colors = m_view.value("eventColors", std::string("velocity"));
+		for (const auto& [scheme, name] : g_eventColors)
+			if (colors == scheme)
+				label(root->QuerySelector("#list-event-colors"), name);
 		// Not the Attributes column's menu, whose items are checked for its row (openArticulationMenu).
 		for (const Rml::ObserverPtr<Rml::Element>& menu : m_menus)
 			if (Rml::Element* element = menu.get(); element != nullptr && element != m_menus.back().get())
@@ -564,9 +615,24 @@ namespace gnubase::ui
 				Rml::ElementList items;
 				element->QuerySelectorAll(items, "menuitem");
 				for (Rml::Element* item : items)
+				{
+					if (item->HasAttribute("event-colors-setup"))
+					{
+						// Part and Sound Slot have no setup (p. 1134).
+						if (const bool none = colors == "part" || colors == "soundSlot";
+							none != item->HasAttribute("disabled"))
+						{
+							if (none)
+								item->SetAttribute("disabled", "");
+							else
+								item->RemoveAttribute("disabled");
+						}
+						continue;
+					}
 					setChecked(*item,
 						attribute(*item, "insert-type") == m_insertType || attribute(*item, "length") == length ||
-							attribute(*item, "focus") == m_focus);
+							attribute(*item, "focus") == m_focus || attribute(*item, "event-colors") == colors);
+				}
 			}
 		setAttribute(root->QuerySelector("#list-insert-velocity"), "value",
 			std::to_string(std::lround(m_view.value("insertVelocity", 100.0 / g_maxVelocity) * g_maxVelocity)));
@@ -591,7 +657,7 @@ namespace gnubase::ui
 			for (const auto& [field, name] : g_fields)
 			{
 				const bool editable = row.editable &&
-					(number(row, field) ||
+					(number(row, field) || (field == std::string("value") && row.type == "program") ||
 						(field == std::string("attributes") &&
 							(row.type == "sysEx" || row.type == "articulation" || row.isNote())));
 				const bool menu =
@@ -636,6 +702,22 @@ namespace gnubase::ui
 				event->SetProperty(Rml::PropertyId::Left, percent(left));
 				if (row->isNote())
 					event->SetProperty(Rml::PropertyId::Width, percent(width));
+				// The Event Colors menu's color, which is user data (CLAUDE.md, UI conventions); selected events and
+				// those of parts that aren't editable keep the style sheets' look.
+				const std::string color = row->editable && !selected(*row) ? row->color : std::string();
+				if (attribute(*event, "color") != color)
+				{
+					if (color.empty())
+					{
+						event->RemoveAttribute("color");
+						event->RemoveProperty("background-color");
+					}
+					else
+					{
+						event->SetAttribute("color", color);
+						event->SetProperty("background-color", color);
+					}
+				}
 			}
 			if (Rml::Element* value = element->QuerySelector(".list-value"))
 			{
@@ -789,18 +871,43 @@ namespace gnubase::ui
 		m_binding.send("editor.set", std::move(parameters));
 	}
 
-	// Sends the changes, each part's note.* or controller.* command: one alone, several in a history.transaction.
-	void ListEditor::edit(const std::string& description, std::map<std::pair<uint64_t, std::string>, Json> changes)
+	// Sends the changes, each part's note.* or controller.* command: one alone, so that an edit that changes nothing
+	// counts as no change, several in a history.transaction named as the engine names its lone command, "Change notes"
+	// or "Remove controllers", or for notes and controller events together "Change events", "Remove events" or "Add
+	// events": a gesture keeps its undo name however many parts it reaches (#2138).
+	void ListEditor::edit(std::map<std::pair<uint64_t, std::string>, Json> changes)
 	{
 		Json commands = Json::array();
+		bool notes = false;
+		bool controllers = false;
 		for (auto& [key, items] : changes)
+		{
+			const bool note = key.second.rfind("note.", 0) == 0;
+			notes = notes || note;
+			controllers = controllers || !note;
 			commands.push_back({{"command", key.second},
-				{"parameters",
-					{{"part", key.first}, {key.second.rfind("note.", 0) == 0 ? "notes" : "controllers", items}}}});
+				{"parameters", {{"part", key.first}, {note ? "notes" : "controllers", items}}}});
+		}
 		if (commands.size() == 1)
+		{
 			m_binding.send(commands[0].at("command").get<std::string>(), commands[0].at("parameters"));
+		}
 		else if (!commands.empty())
+		{
+			// Every command of a gesture does the same: add, remove or set.
+			const std::string& command = changes.begin()->first.second;
+			const std::string verb = command.substr(command.find('.') + 1);
+			std::string description = "Change ";
+			if (verb == "add")
+				description = "Add ";
+			else if (verb == "remove")
+				description = "Remove ";
+			if (notes && controllers)
+				description += "events";
+			else
+				description += notes ? "notes" : "controllers";
 			m_binding.send("history.transaction", {{"description", description}, {"commands", std::move(commands)}});
+		}
 	}
 
 	// A value typed into the event list (p. 1254): for a selected event, every selected event that has the field
@@ -813,13 +920,13 @@ namespace gnubase::ui
 			if (const std::optional<std::vector<int>> data = parseHex(typed); data && edited.type == "sysEx")
 			{
 				changes[{edited.part, "controller.set"}].push_back({{"id", edited.id}, {"data", *data}});
-				edit("Change SysEx", std::move(changes));
+				edit(std::move(changes));
 			}
 			else if (edited.isNote())
 			{
 				// The note's attributes, names separated by commas; empty clears them (p. 1291).
 				changes[{edited.part, "note.set"}].push_back({{"id", edited.id}, {"articulations", splitNames(typed)}});
-				edit("Change Articulations", std::move(changes));
+				edit(std::move(changes));
 			}
 			else if (edited.type == "articulation")
 			{
@@ -831,9 +938,14 @@ namespace gnubase::ui
 				if (!name.empty())
 				{
 					changes[{edited.part, "controller.set"}].push_back({{"id", edited.id}, {"articulation", name}});
-					edit("Change Articulation", std::move(changes));
+					edit(std::move(changes));
 				}
 			}
+			return;
+		}
+		if (field == "value" && edited.type == "program")
+		{
+			editBank(edited, typed);
 			return;
 		}
 		const std::optional<int64_t> typedValue = parse(field, typed, edited);
@@ -881,7 +993,35 @@ namespace gnubase::ui
 				change["number"] = std::clamp<int64_t>(value, 0, 127);
 			changes[{row->part, row->isNote() ? "note.set" : "controller.set"}].push_back(change);
 		}
-		edit("Change events", std::move(changes));
+		edit(std::move(changes));
+	}
+
+	// A program change's bank, typed into its Main Value: for a selected one, every selected program change takes it,
+	// by as much as the typed one where both have a bank, with Ctrl (Cmd) the same; nothing typed takes the banks away.
+	void ListEditor::editBank(const Row& edited, const std::string& typed)
+	{
+		const std::optional<int64_t> bank = parse("value", typed, edited);
+		if (!bank && !Rml::StringUtilities::StripWhitespace(typed).empty())
+			return;
+		std::vector<const Row*> rows = {&edited};
+		if (selected(edited))
+			rows = selectedRows();
+		std::map<std::pair<uint64_t, std::string>, Json> changes;
+		for (const Row* row : rows)
+		{
+			if (!row->editable || row->type != "program")
+				continue;
+			Json value = nullptr;
+			if (bank)
+			{
+				int64_t to = *bank;
+				if (!m_ctrl && edited.bank && row->bank)
+					to = *row->bank + (*bank - *edited.bank);
+				value = std::clamp<int64_t>(to, 0, g_maxBank);
+			}
+			changes[{row->part, "controller.set"}].push_back({{"id", row->id}, {"bank", value}});
+		}
+		edit(std::move(changes));
 	}
 
 	// Draws an event of the Insert Event Type (p. 1254): a note of the length quantize's length and the insert
@@ -941,7 +1081,7 @@ namespace gnubase::ui
 		for (const Row* row : selectedRows())
 			if (row->editable)
 				changes[{row->part, row->isNote() ? "note.remove" : "controller.remove"}].push_back(row->id);
-		edit("Delete", std::move(changes));
+		edit(std::move(changes));
 	}
 
 	void ListEditor::openArticulationMenu(const Row& row)
@@ -971,7 +1111,7 @@ namespace gnubase::ui
 				{{"id", row->id}, {"articulations", toggleAttribute(*map, row->articulations, name)}});
 		else if (name != row->articulation)
 			changes[{row->part, "controller.set"}].push_back({{"id", row->id}, {"articulation", name}});
-		edit("Change Articulations", std::move(changes));
+		edit(std::move(changes));
 	}
 
 	void ListEditor::click(Rml::Element& target, bool ctrl)
@@ -998,6 +1138,17 @@ namespace gnubase::ui
 			setView({{"lengthQuantize", attribute(target, "length")}});
 			return;
 		}
+		else if (target.HasAttribute("event-colors"))
+		{
+			setView({{"eventColors", attribute(target, "event-colors")}});
+			return;
+		}
+		else if (target.HasAttribute("event-colors-setup"))
+		{
+			if (!target.HasAttribute("disabled"))
+				openColorsSetup();
+			return;
+		}
 		else if (target.HasAttribute("event-type"))
 		{
 			// A click hides or shows the type; with Ctrl (Cmd) it shows that type alone, and again all (p. 1254).
@@ -1020,6 +1171,67 @@ namespace gnubase::ui
 			return;
 		}
 		render();
+	}
+
+	void ListEditor::eventColors(const Json& part, const Json& track, const Json* map, size_t first)
+	{
+		const std::string colors = m_view.value("eventColors", std::string("velocity"));
+		if (colors == "part")
+		{
+			const Json own = part.value("color", Json());
+			const Json color = own.is_string() ? own : track.value("color", Json());
+			for (size_t i = first; i < m_rows.size() && color.is_string(); ++i)
+				m_rows[i].color = color.get<std::string>();
+			return;
+		}
+		if (colors == "soundSlot")
+		{
+			if (map == nullptr)
+				return;
+			const Json& slots = map->at("slots");
+			const auto played = engine::midi::soundSlots(*map, part);
+			for (size_t i = first; i < m_rows.size(); ++i)
+				if (const auto slot = played.find(m_rows[i].id);
+					m_rows[i].isNote() && slot != played.end() && slot->second < slots.size())
+					m_rows[i].color = slots.at(slot->second).value("color", std::string());
+			return;
+		}
+		if (!m_schemeColors.is_object())
+			return;
+		const auto scheme = m_schemeColors.find(colors);
+		if (scheme == m_schemeColors.end())
+			return;
+		for (size_t i = first; i < m_rows.size(); ++i)
+		{
+			Row& row = m_rows[i];
+			std::optional<size_t> index;
+			if (colors == "channel" && hasChannel(row.type))
+				index = static_cast<size_t>(row.channel);
+			else if (colors == "velocity" && row.isNote())
+				index = static_cast<size_t>(std::lround(row.value * g_maxVelocity)) / 16;
+			else if (colors == "pitch" && row.isNote())
+				index = static_cast<size_t>(row.number) % 12;
+			if (index.has_value() && *index < scheme->size())
+				row.color = scheme->at(*index).get<std::string>();
+		}
+	}
+
+	void ListEditor::openColorsSetup()
+	{
+		const Rml::Element* root = m_root.get();
+		if (root == nullptr || root->GetContext() == nullptr)
+			return;
+		const std::string path = std::filesystem::u8path(root->GetOwnerDocument()->GetSourceURL())
+									 .replace_filename("event-colors.rml")
+									 .generic_u8string();
+		Rml::ElementDocument* dialog = root->GetContext()->LoadDocument(path);
+		if (dialog == nullptr)
+		{
+			logging::warning("The list editor can't open the dialog {}", path);
+			return;
+		}
+		dialog->SetAttribute("scheme", m_view.value("eventColors", std::string("velocity")));
+		dialog->Show(Rml::ModalFlag::Modal);
 	}
 
 	void ListEditor::ProcessEvent(Rml::Event& event)
@@ -1321,7 +1533,7 @@ namespace gnubase::ui
 				changes[{row.part, row.isNote() ? "note.set" : "controller.set"}].push_back(change);
 			}
 			m_values.clear();
-			edit("Change values", std::move(changes));
+			edit(std::move(changes));
 		}
 		else if (gesture == Gesture::Resize && m_pressed)
 		{
@@ -1334,7 +1546,7 @@ namespace gnubase::ui
 				if (row->editable && row->isNote() && delta != 0)
 					changes[{row->part, "note.set"}].push_back(
 						{{"id", row->id}, {"length", std::max<int64_t>(row->length + delta, 1)}});
-			edit("Resize", std::move(changes));
+			edit(std::move(changes));
 		}
 		else if (gesture == Gesture::Move && m_pressed)
 		{
@@ -1366,7 +1578,7 @@ namespace gnubase::ui
 				copied["position"] = position;
 				changes[{row->part, row->isNote() ? "note.add" : "controller.add"}].push_back(std::move(copied));
 			}
-			edit(m_copy ? "Copy" : "Move", std::move(changes));
+			edit(std::move(changes));
 		}
 	}
 }

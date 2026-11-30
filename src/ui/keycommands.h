@@ -8,7 +8,9 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -66,6 +68,9 @@ namespace gnubase::ui
 		std::function<void(Window& window, Rml::Element* zone)> run;
 		// For a command that runs while its key or button is held, such as winding: when it goes up. Optional.
 		std::function<void()> release;
+		// Runs again on each of the OS's key repeats while its key is held, such as transposing with Up (#2109);
+		// others run once per press.
+		bool repeats = false;
 	};
 
 	// Keys bound to a command, with the parameters an engine command gets, in a focus zone or, without one, everywhere.
@@ -125,15 +130,22 @@ namespace gnubase::ui
 		// The binding that press would run for the keys in the window now, with its zone, or nullopt.
 		std::optional<KeyBinding> bound(Window& window, const KeyPress& keys) const;
 		// The key went up: ends the commands that its presses run while it is held (UiCommand::release), whatever
-		// the modifiers are now. KI_UNKNOWN ends every one, as when the window lost the keyboard focus.
+		// the modifiers are now. focusLost ends every one, as when the window lost the keyboard focus.
 		void released(const KeyPress& keys);
 
-		// Runs a command as a key would, e.g. for a menu item.
+		// Runs a command once, e.g. for a menu item or a script: one that runs while held (UiCommand::release) runs and
+		// ends at once, as a key pressed and released at once does.
 		void run(const std::string& command, const engine::Json& parameters, Window& window, Rml::Element* zone);
+		// Runs a command as its key going down does: one that runs while held goes on until release, e.g. for a button
+		// that is held and released.
+		void start(const std::string& command, const engine::Json& parameters, Window& window, Rml::Element* zone);
 		// Ends a command that runs while held, as its key going up would, e.g. for a button released.
 		void release(const std::string& command);
-		// The window that run last sent the engine command from, for a dialog about its result, or 0 if none.
-		WindowId sentFrom(const std::string& command) const;
+		// The window that run sent the engine command of this request from, for a dialog about its result, or 0 if
+		// none, e.g. for a command sent through the binding directly. Each is kept for commands of keepSentFrom only,
+		// until it is asked for (#2096).
+		WindowId sentFrom(engine::RequestId request);
+		void keepSentFrom(std::string command) { m_keepSentFrom.insert(std::move(command)); }
 
 		// The user's key commands and macros, as the user settings ui.keyCommands and ui.macros have them: each entry
 		// of keyCommands gives a command, with its parameters, all its keys, which replace its default keys in the zone
@@ -210,6 +222,9 @@ namespace gnubase::ui
 		std::vector<Bound> m_effective;                  // what the keys run: the defaults with the user's key commands
 		std::vector<std::pair<int, std::string>> m_held; // the keys down with the commands they run while held
 		uint64_t m_revision = 0;                         // of m_effective
-		std::map<std::string, WindowId> m_sentFrom;      // by engine command
+		std::set<std::string> m_keepSentFrom;
+		// By request; shared with the sends that afterAwaited holds.
+		std::shared_ptr<std::map<engine::RequestId, WindowId>> m_sentFrom =
+			std::make_shared<std::map<engine::RequestId, WindowId>>();
 	};
 }

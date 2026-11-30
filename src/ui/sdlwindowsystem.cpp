@@ -764,14 +764,15 @@ namespace gnubase::ui
 			}
 			const bool unused = RmlSDL::InputEventHandler(target->second, window, event);
 			WindowEvent input{WindowEventKind::Input, id};
-			if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && unused) // one key command per press
+			// One key command per press, and again on the OS's key repeats for those that ask for them.
+			if (event.type == SDL_EVENT_KEY_DOWN && unused)
 				input.key = KeyPress{RmlSDL::ConvertKey(static_cast<int>(event.key.key)), RmlSDL::GetKeyModifierState(),
-					positionOf(event.key.scancode)};
+					positionOf(event.key.scancode), false, event.key.repeat};
 			else if (event.type == SDL_EVENT_KEY_UP)
 				input.keyUp =
 					KeyPress{RmlSDL::ConvertKey(static_cast<int>(event.key.key)), 0, positionOf(event.key.scancode)};
 			else if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) // a key held then goes up elsewhere
-				input.keyUp = KeyPress{Rml::Input::KI_UNKNOWN, 0};
+				input.keyUp = KeyPress{Rml::Input::KI_UNKNOWN, 0, Rml::Input::KI_UNKNOWN, true};
 			return input;
 		}
 		if (const std::optional<WindowEventKind> kind = kindOf(event.type))

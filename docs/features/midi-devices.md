@@ -16,12 +16,16 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   plays over it where it is. `project.get` shows them with the channel, the project file keeps them in GNUbase's entry,
   and undo takes them back.
 - **MIDI devices** (pp. 1109–1114) are the user setting `midi.devices`, so they belong to the user, not to a project, as
-  in the reference: devices by name, each with banks, each bank a name and patches, each patch a name, a program, an
-  optional bank and an optional folder it is listed in. `midiDevice.install` installs one: with `template` `gm` General
+  in the reference: devices by name, each with banks, each bank a name, patches and optional folders, each patch a name,
+  a program, an optional bank and an optional folder it is listed in, a path with `/` between nested folders
+  (`Keys/Pianos`). A bank's `folders` are folders it keeps while no patch is in them. `midiDevice.install` installs one: with `template` `gm` General
   MIDI's 128 programs in the bank GM, in folders by family (the reference's GM Device), or with `empty`, the default, no
   banks (Define New). `midiDevice.remove` removes one. Banks and patches are edited with `midiDevice.set` (one installed
   device's `name` and `banks`, returning the device) or `settings.set`; both check the same schema. A MIDI track names a
   device with `channel.set` `device` (empty for none); a device that is removed keeps the tracks' program and bank.
+  A device's `output` (`midiDevice.set`) is the MIDI output port it is connected to, where its tracks play unless
+  they play to an instrument or a port of their own ([midi-output.md](midi-output.md)); Export Setup leaves it out, as
+  it belongs to the machine.
 - **The inspector** (p. 1113, [inspector.md](inspector.md)). Its Routing section has three more rows on MIDI tracks:
   Device (`select[control=device]`: No Device, the installed devices, and a device the track names that isn't
   installed, "(not installed)"), Bank (`textdisplay[control=bank]`, "Off" or 1 to 16384: a double click types it,
@@ -30,6 +34,9 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   the device's patches by name ("Folder / Name", with the bank's name first when the device has several banks), each
   with its program and bank, and lists the track's own patch as "Program N" if no patch has it. Programs and banks
   show from 1, as in the reference; the engine counts from 0, as MIDI does. The inspector follows `settings.changed`.
+- **The track list's Programs** (p. 195, [track-list.md](track-list.md)): the track control `program`
+  (`select[control=program]`) on MIDI tracks, which the track controls settings dialog adds. It offers what the
+  inspector's program selector offers, from the same code (`src/ui/midipatches.h`), and follows `settings.changed`.
 - **The MIDI device manager** (pp. 1109–1113): `resources/ui/midi-devices.rml`, a modal dialog that the UI command
   `window.midiDeviceManager` opens, as Studio > More Options > MIDI Device Manager does ([main-menu.md](main-menu.md));
   running it again brings the open one to the front. It lists the installed devices and shows the selected one's patch
@@ -37,13 +44,20 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   new one (Define New) with the name typed and selects it; Remove Device removes the selected one. Changes go to the
   engine at once (its Lua runs `midiDevice.install` and `midiDevice.remove`), and failures show at the bottom. The open
   dialog follows `settings.changed`, keeping the selected device while it is installed, and groups patches by folder
-  even when they are interleaved in the setting. Enable Edit unlocks Create Bank, New Preset and Add Multiple Presets,
-  renaming a bank, folder or preset, editing a preset's program (1 to 128), optional bank (blank or 1 to 16384) and
-  folder, and removing a bank, folder or preset. Apply writes these edits with `midiDevice.set`; invalid numbers leave
+  even when they are interleaved in the setting. Enable Edit unlocks Create Bank, New Folder, New Preset and Add
+  Multiple Presets, renaming a bank, folder or preset, editing a preset's program (1 to 128), optional bank (blank or 1
+  to 16384) and folder, removing a bank, folder or preset, and moving presets by drag and drop (p. 1111). Apply writes these edits with `midiDevice.set`; invalid numbers leave
   the setting unchanged. A preset's folder field groups it with other presets of that folder; a blank field puts it
   directly in its bank. Add Multiple Presets takes a count and uses the selected preset's name (with numbered suffixes),
   starting program, bank and folder, or starts at program 1 without a template. The range must fit programs 1 to 128.
   Backspace in the patch tree removes its selected bank, folder or preset when Enable Edit is on.
+- **Folders** (p. 1111). New Folder makes a folder ("New Folder", numbered when the name is taken) in the selected bank
+  or folder, or in the selected preset's folder, and keeps it while it is empty; New Preset and Add Multiple Presets add
+  theirs in the selected folder too. Folders nest: the tree shows a folder's subfolders and presets in the order they
+  first appear in the bank's patches, then its folders without presets. Renaming a folder (a name without `/`) takes the
+  folders and presets inside it along, and removing it removes them. A preset dragged onto a bank or a folder goes to
+  its end, one dragged onto a preset goes before it, into that preset's bank and folder. The folder it leaves stays,
+  also once it has no preset left.
 - **Bank Assignment** (pp. 1109, 1111). A device with several banks can give a MIDI channel one of them:
   `bankAssignment`, the bank's index in `banks` by the channel's number from `"1"` to `"16"`, which `midiDevice.set`
   replaces (a channel it leaves out uses all banks) and keeps by index when it is left out, dropping indices past the
@@ -54,8 +68,8 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   of the banks after it keep theirs (`tests/mididevices_ui_tests.cpp`, `tests/midipatches_tests.cpp`).
 - **Export Setup and Import Setup** (pp. 1110, 1115). `midiDevice.export` writes every installed device, with its banks,
   patches and Bank Assignment, into a MIDI device setup file: XML of GNUbase's own, `<MidiDevices>` with a
-  `<Device name>` each, its `<Bank name>`s with their `<Patch name program bank folder>`s and its
-  `<BankAssignment channel bank>`s, programs and banks from 0 as in `midi.devices`. The reference's setup files have a
+  `<Device name>` each, its `<Bank name>`s with their `<Patch name program bank folder>`s and `<Folder name>`s, and
+  its `<BankAssignment channel bank>`s, programs and banks from 0 as in `midi.devices`. The reference's setup files have a
   format of their own, which GNUbase doesn't read. `midiDevice.readSetup` lists a file's devices without installing
   them, and `midiDevice.import` installs the ones it names, or all: a name that is installed already or that the file
   doesn't have installs none, and the file's devices are checked against the schema of `midi.devices`. The manager's
@@ -64,15 +78,35 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   (`resources/ui/import-midi-devices.rml`), which lists its devices with a check box each, checked unless a device of
   that name is installed, and installs the checked ones with OK, or shows why it couldn't. They are the UI commands
   `midiDevice.exportSetup` and `midiDevice.importSetup`.
+- **Device panels** (pp. 1115–1117, and the separate document MIDI Devices it cites, pp. 10–17). A device's `panels`
+  (`midiDevice.set`, kept when left out, an empty list removes them) are panels of control objects assigned to MIDI
+  controllers: each panel a name and the MIDI channel it sends on (`channel`, 1 to 16, 1 if left out), each control a
+  name, a `kind` (`knob`, the default, `fader` or `switch`), the `controller` it sends (0 to 127), a range from `min`
+  (0) to `max` (127) and the `default` it starts at (`min`). Panels of a device and the controls of a panel have names
+  of their own, a default lies within its range, and a switch's default is its `min` or its `max`; `midiDevice.set`
+  and Import Setup refuse other panels. `midiDevice.sendControl` sends a control's value, within its range (a switch
+  only its `min` or `max`), as a controller message on the panel's channel to the device's `output`, now, from the
+  command thread, as `midi.reset` does ([midi-output.md](midi-output.md)); without an output it sends nothing and says
+  so (`sent`). Export Setup and Import Setup take the panels along as `<Panel name channel>`s with their `<Control name
+  kind controller min max default>`s. The manager's Open Device (p. 1115) opens the selected device's panels
+  (`resources/ui/midi-device-panel.rml`, the Lua function `gnubase.ui.openDevicePanel`) over it: one panel at a time,
+  chosen from its panels by name, each control as a knob, a fader or a check box for a switch, at its default, as the
+  reference opens a device, with its value below it. Every change of a control sends it; the panel says so when the
+  device has no output, and follows `settings.changed`. GNUbase's panels are a format of its own, as the reference's
+  panel files have no published schema.
 
 ## Not yet
 
-- Devices playing through a MIDI output port: MIDI tracks don't play to MIDI ports yet, so a device has no Output
-  and doesn't replace the track's output routing as in the reference (p. 1113); the track names it beside its output.
-- The remaining manager editing commands (New Folder for empty or nested folders and drag and drop; pp. 1111–1112).
-  Preset events other than bank select MSB and LSB and program change (p. 1112), the reference's other device scripts
-  (XG and the instruments'), device maps and device panels with their automation (pp. 1115–1117), and the program
-  selector in the track list.
+- The manager's Output for a device and choosing a device in the Output Routing (p. 1113): a device's `output` is set
+  with `midiDevice.set`, and a track that names the device plays there unless it plays to an instrument or a port of
+  its own ([midi-output.md](midi-output.md)).
+- Preset events other than bank select MSB and LSB and program change (p. 1112), and the reference's other device
+  scripts (XG and the instruments').
+- More of device panels (pp. 1115–1117, MIDI Devices pp. 7–35): building them in the Edit Panel window (objects,
+  backgrounds and labels, placing, sizing and aligning them, the Control Parameter Assignment), the device structure
+  with its nodes, variables and parameters apart from controls, subpanels and templates, SysEx parameters, snapshots,
+  the panel in a window of its own beside the project, the inspector's and the mixer's Device Panel section, the
+  current values a panel keeps, and the MIDI Device Automation track that Write Automation writes from the panel.
 
 ## Checks
 
@@ -85,32 +119,46 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   program change alone without a bank, nothing without a program, and a device's patch; stopping after a part's program
   and controllers without resending the track's values, Return to Start resending them, rerouting while stopped and
   playing, loading ignoring program and bank on non-MIDI channels, the device bank limit checked, and `midiDevice.set`
-  replacing banks and empty lists without changing other devices or accepting missing devices or malformed banks;
-  `midiDevice.export` writing a setup that `midiDevice.readSetup` lists without installing and `midiDevice.import`
-  installs, chosen devices or all, refusing taken names, names the file doesn't have, files that are missing or aren't
-  setups, broken patches and a device twice. On a MIDI track's channel ([mixer.md](mixer.md)): the patch, MIDI volume
-  and pan going out on it and again on another; its parts', automation's (a controller, pitch bend and channel pressure)
-  and input's events (notes, controllers, pitch bend, pressure and program changes) on it, a held key's note-off on the
-  channel its note-on went to, and Any keeping theirs; a drum sound's own channel; sound slots' output events in
-  playback and from remote triggers (key switches with and without latch, program changes), a selected slot going out
-  again on a new channel and back to Any, and one with a channel of its own staying there; a send before the MIDI
-  modifiers getting the input there, through the drum map (a drum sound on Any and one with a channel of its own), Live
-  Input and the slot that the remote triggers selected, without the trigger, also once it starts to play again after the
-  trigger, with the map's slots changed before, and while a trigger without latch is held, whose release brings the
-  default slot back there too; and automation lanes of one controller playing there side by side: of two, only the one
-  whose latest point lies latest sending where playback starts or locates; two lanes of the MIDI volume, the first
-  sending the channel's before its first point and in its gaps, the second nothing; every point sent, also one that
-  repeats its lane's value, and the value a lane's last point left standing in its gap sent again at a locate, also past
-  two lanes that end at one position, where the second one's terminator wins; a point that a gap follows, a terminator
-  that repeats its lane's value and the lanes' last points with virgin territory, each sent when played through and
-  again at a locate past it; and at a cycle jump the value of the lane whose point lies latest.
+  replacing banks, empty lists and a bank's empty and nested folders without changing other devices or accepting missing
+  devices or malformed banks; `midiDevice.export` writing a setup, with its banks' folders and its panels, that
+  `midiDevice.readSetup` lists without installing and `midiDevice.import` installs, chosen devices or all, refusing
+  taken names, names the file doesn't have, files that are missing or aren't setups, broken patches and controls and a
+  device twice. On a MIDI track's channel ([mixer.md](mixer.md)): the patch, MIDI volume and pan going out on it and
+  again on another; its parts', automation's (a controller, pitch bend and channel pressure) and input's events (notes,
+  controllers, pitch bend, pressure and program changes) on it, a held key's note-off on the channel its note-on went
+  to, and Any keeping theirs; a drum sound's own channel; sound slots' output events in playback and from remote
+  triggers (key switches with and without latch, program changes), a selected slot going out again on a new channel and
+  back to Any, and one with a channel of its own staying there; a send before the MIDI modifiers getting the input
+  there, through the drum map (a drum sound on Any and one with a channel of its own), Live Input and the slot that the
+  remote triggers selected, without the trigger, also once it starts to play again after the trigger, with the map's
+  slots changed before, and while a trigger without latch is held, whose release brings the default slot back there too;
+  and automation lanes of one controller playing there side by side: of two, only the one whose latest point lies latest
+  sending where playback starts or locates; two lanes of the MIDI volume, the first sending the channel's before its
+  first point and in its gaps, the second nothing; every point sent, also one that repeats its lane's value, and the
+  value a lane's last point left standing in its gap sent again at a locate, also past two lanes that end at one
+  position, where the second one's terminator wins; a point that a gap follows, a terminator that repeats its lane's
+  value and the lanes' last points with virgin territory, each sent when played through and again at a locate past it;
+  and at a cycle jump the value of the lane whose point lies latest.
 - `tests/mididevices_ui_tests.cpp` drives the app with `ui::Automation`: the inspector choosing a program and typing a
   bank, then with an installed device its patches by name, the bank row gone, the track's own patch listed, a patch
-  chosen and a removed device shown as not installed; the MIDI device manager installing a GM device with its bank,
-  folders and patches, defining a new one, refusing a taken name, removing the selected device and closing; following
-  external installs, settings edits and removals while preserving selection, closing and reopening, interleaved folders
-  shown once with all their patches, and Enable Edit creating, renaming and removing banks, folders and presets, editing
-  program, optional bank and folder, escaping names, Backspace removal, adding a preset range from a template, and
-  refusing invalid numbers or an overflowing range without changing settings; Export Setup writing every device into the
-  file chosen and Import Setup offering the file's devices, the installed ones unchecked, installing the checked ones
-  and showing why a taken name installs none.
+  chosen and a removed device shown as not installed; the track list's Programs on a MIDI track choosing a program that
+  keeps the bank, then a device's patch by name, and on an instrument track its instrument's programs, showing the one
+  the instrument's parameters have and the current one again when No Program is chosen; the MIDI device manager
+  installing a GM device with its bank, folders and patches, defining a new one, refusing a taken name, removing the
+  selected device and closing; following external installs, settings edits and removals while preserving selection,
+  closing and reopening, interleaved folders shown once with all their patches, and Enable Edit creating, renaming and
+  removing banks, folders and presets, editing program, optional bank and folder, escaping names, Backspace removal,
+  adding a preset range from a template, and refusing invalid numbers or an overflowing range without changing settings;
+  New Folder making empty and nested folders with unique names, a renamed folder taking its subfolders along and
+  refusing `/`, a preset added in a nested folder, presets dragged onto another bank, onto a preset and onto a folder, a
+  folder removed with what is inside it, and a drag without Enable Edit moving nothing; Export Setup writing every
+  device into the file chosen and Import Setup offering the file's devices, the installed ones unchecked, installing the
+  checked ones and showing why a taken name installs none; Open Device showing a device's panel with a knob, a fader and
+  a switch at their defaults, the knob's Up key and the switch sending their controllers on the panel's channel to the
+  device's output (a dummy loopback), the panel saying so and sending nothing once the device has no output, another
+  panel chosen, and none once the device's panels are gone.
+- `tests/midioutput_tests.cpp`: `midiDevice.sendControl` sending a panel's controls to the device's output on the
+  panel's channel, nothing without an output, refusing values outside the range, a switch's values between its two,
+  and panels and controls the device doesn't have; `midiDevice.set` keeping panels when left out, removing them with
+  an empty list, and refusing two panels or controls of one name, a default outside the range and a switch's default
+  between its min and its max.

@@ -10,10 +10,14 @@
 #include "ui/docking.h"
 #include "ui/keyeditor.h"
 #include "ui/midieditor.h"
+#include "ui/shell.h"
 #include "ui/tracklist.h"
 
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Input.h>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -43,6 +47,24 @@ namespace
 		const Json& box = found[0].at("box");
 		return point(box.at("x").get<int>() + (box.at("width").get<int>() / 2),
 			box.at("y").get<int>() + (box.at("height").get<int>() / 2));
+	}
+
+	// The middle of the part of an element that a scrolling container shows, for an element larger than the
+	// container: scrolling it into view only lines up one of its edges, which leaves its middle hidden.
+	ui::Target middleShown(test::UiApp& app, const std::string& selector, const std::string& container)
+	{
+		const auto box = [&](const std::string& matching)
+		{ return app.ui().dom(std::nullopt, matching, 0).at("elements").at(0).at("box"); };
+		const Json shown = box(selector);
+		const Json view = box(container);
+		const auto centre = [&](const char* start, const char* length)
+		{
+			const int from = std::max(shown.at(start).get<int>(), view.at(start).get<int>());
+			const int to = std::min(shown.at(start).get<int>() + shown.at(length).get<int>(),
+				view.at(start).get<int>() + view.at(length).get<int>());
+			return from + ((to - from) / 2);
+		};
+		return point(centre("x", "width"), centre("y", "height"));
 	}
 
 	// The pointer that shows, by the name the style sheets give it: empty for the OS's arrow.
@@ -216,6 +238,16 @@ TEST_CASE("a note's ends in the key editor show the resize pointer, unless Shift
 	CHECK(over(x + width - 2, y, {"shift"}).empty());
 	CHECK(over(x + width - 3, y, {"ctrl"}).empty());
 	CHECK(over(x + width - 2, y) == "resize");
+	// And those going down and up while the mouse rests (#1857), also before the key event's modifiers say so.
+	Rml::Context& context = app.shell().find(window)->context();
+	context.ProcessKeyDown(Rml::Input::KI_LSHIFT, Rml::Input::KM_SHIFT);
+	CHECK(pointer(app).empty());
+	context.ProcessKeyUp(Rml::Input::KI_LSHIFT, 0);
+	CHECK(pointer(app) == "resize");
+	context.ProcessKeyDown(Rml::Input::KI_LCONTROL, 0);
+	CHECK(pointer(app).empty());
+	context.ProcessKeyUp(Rml::Input::KI_LCONTROL, Rml::Input::KM_CTRL);
+	CHECK(pointer(app) == "resize");
 	// The draw tool draws there.
 	app.ui().click(window, at(".key-tool[key-tool=draw]"), ui::MouseButton::Left, 1, {});
 	CHECK(over(x + width - 2, y) == "tool-draw");
@@ -239,4 +271,194 @@ TEST_CASE("a mixer channel's name, which a drag moves, shows the pointing hand, 
 	REQUIRE(app.ui().dom(mixer, fader, 0).at("elements").size() == 1);
 	app.ui().move(mixer, at(fader));
 	CHECK(pointer(app).empty());
+}
+
+TEST_CASE("the controller lanes show the tools' pointers in the drum and the in-place editors too", "[ui]")
+{
+	// tests/controllerlanes_ui_tests.cpp checks each tool on the key editor's lanes; the style sheets choose by the
+	// tool of the .key-editor around them, which the drum and the in-place editors are as well.
+	test::UiApp app({1200, 800});
+	app.setDpRatio(1.0F);
+	const uint64_t track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const Json part =
+		app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * time::g_ticksPerQuarter}})
+			.at("part");
+	const Json lanes = {{{"type", "velocity"}}, {{"type", "controller"}, {"number", 1}}};
+	SECTION("the drum editor, whose draw tool is the drumstick in the note display")
+	{
+		app.call("track.set", {{"track", track}, {"drumMap", app.call("project.get").at("drumMaps").at(0).at("id")}});
+		app.call("editor.open", {{"editor", "window"}, {"parts", Json::array({part.at("id")})}});
+		REQUIRE(app.waitUntil([&app] { return app.appUi().editorWindow() != nullptr; }));
+		const ui::WindowId window = app.appUi().editorWindowId();
+		app.call("editor.set", {{"editor", "window"}, {"lanes", lanes}});
+		const std::string area = ".drum-editor .controller-lane[lane-kind=controller] .controller-lane-area";
+		REQUIRE(app.waitUntil([&] { return app.ui().dom(window, area, 0).at("elements").size() == 1; }));
+		app.ui().click(window, at(".key-tool[key-tool=draw]"), ui::MouseButton::Left, 1, {});
+		app.ui().move(window, at(area));
+		CHECK(pointer(app) == "tool-draw");
+		app.ui().click(window, at(".key-tool[key-tool=line]"), ui::MouseButton::Left, 1, {});
+		app.ui().move(window, at(area));
+		CHECK(pointer(app) == "tool-line");
+	}
+	SECTION("the in-place editor")
+	{
+		app.appUi().showProject();
+		app.appUi().trackList()->select({track});
+		app.call("editor.inPlace", {{"tracks", {track}}, {"open", true}});
+		app.call("editor.set", {{"editor", "inPlace:" + std::to_string(track)}, {"lanes", lanes}});
+		const std::string editor = ".in-place-editor[track=\"" + std::to_string(track) + "\"]";
+		const std::string area = editor + " .controller-lane[lane-kind=controller] .controller-lane-area";
+		REQUIRE(app.waitUntil([&] { return app.ui().dom(std::nullopt, area, 0).at("elements").size() == 1; }));
+		// The toolbar shows with the triangle in the track's row (reference manual p. 1259).
+		app.ui().click(std::nullopt,
+			at(".track-list listitem[value=\"" + std::to_string(track) + "\"] .in-place-toolbar-toggle"),
+			ui::MouseButton::Left, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+		app.ui().click(std::nullopt, at(editor + " .key-tool[key-tool=draw]"), ui::MouseButton::Left, 1, {});
+		app.ui().move(std::nullopt, at(area));
+		CHECK(pointer(app) == "tool-draw");
+		app.ui().click(std::nullopt, at(editor + " .key-tool[key-tool=erase]"), ui::MouseButton::Left, 1, {});
+		app.ui().move(std::nullopt, at(area));
+		CHECK(pointer(app).empty()); // no controller event there to erase
+	}
+}
+
+TEST_CASE("the project window's tool pointer doesn't show through the in-place editor", "[ui]")
+{
+	// The in-place editor sits in the event lanes; where its own tool sets no pointer, the OS's arrow shows, not the
+	// project window's draw tool (#2171).
+	test::UiApp app({1200, 800});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	const uint64_t track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * time::g_ticksPerQuarter}});
+	app.shell().step(std::chrono::milliseconds(0));
+	app.keys().run("tool.draw", Json::object(), app.main(), nullptr);
+	REQUIRE(pointerOver(app, middle(app, "event-lanes.events")) == "tool-draw"); // over the project window's lanes
+	app.appUi().trackList()->select({track});
+	app.call("editor.inPlace", {{"tracks", {track}}, {"open", true}});
+	app.call("editor.set",
+		{{"editor", "inPlace:" + std::to_string(track)}, {"lanes", {{{"type", "controller"}, {"number", 1}}}}});
+	const std::string editor = ".in-place-editor[track=\"" + std::to_string(track) + "\"]";
+	const std::string grid = editor + " .key-editor-grid";
+	const std::string area = editor + " .controller-lane[lane-kind=controller] .controller-lane-area";
+	REQUIRE(app.waitUntil([&] { return app.ui().dom(std::nullopt, area, 0).at("elements").size() == 1; }));
+	app.ui().click(std::nullopt,
+		at(".track-list listitem[value=\"" + std::to_string(track) + "\"] .in-place-toolbar-toggle"),
+		ui::MouseButton::Left, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	// Where the note display shows the grid: in a window smaller than asked for, such as CI's, the display is shorter
+	// than the grid's 128 pitch rows.
+	const std::string body = editor + " .key-editor-body";
+	CHECK(pointerOver(app, middleShown(app, grid, body)).empty()); // the in-place object selection tool
+	CHECK(pointerOver(app, at(area)).empty());
+	app.ui().click(std::nullopt, at(editor + " .key-tool[key-tool=erase]"), ui::MouseButton::Left, 1, {});
+	CHECK(pointerOver(app, at(area)).empty()); // no controller event there to erase
+	CHECK(pointerOver(app, middleShown(app, grid, body)) == "tool-erase");
+}
+
+// While a dock tab or a setup pane's section button is dragged, the not-allowed pointer shows where a drop does
+// nothing: anywhere but over another tab of its own tab group or another section button of its own pane (#1857). It
+// goes when the button goes up.
+TEST_CASE("a dragged dock tab or setup section shows the not-allowed pointer where it can't be dropped", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.setDpRatio(0.75F); // the transport bar's Click section fits
+	app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "left", true);
+	app.appUi().docking().setVisible("project", "lower", true);
+	app.appUi().docking().setVisible("project", "transportBar", true);
+	app.shell().step(std::chrono::milliseconds(0));
+	const auto tabs = [&app]
+	{
+		std::vector<std::string> names;
+		const Json found = app.ui().dom(std::nullopt, "#lower-zone tab", 0).at("elements");
+		for (const Json& tab : found)
+			names.push_back(tab.at("attributes").at("panel").get<std::string>());
+		return names;
+	};
+	const std::vector<std::string> before = tabs();
+
+	const ui::Target mixer = middle(app, "tab[panel=mixer]");
+	const ui::Point from = mixer.point.value_or(ui::Point{});
+	app.ui().press(std::nullopt, mixer, ui::MouseButton::Left);
+	CHECK(pointerOver(app, point(from.x + 4, from.y)) == "not-allowed"); // over itself, where it stays
+	CHECK(pointerOver(app, middle(app, "tab[panel=pool]")).empty());
+	CHECK(pointerOver(app, middle(app, "#lower-zone")) == "not-allowed");
+	CHECK(pointerOver(app, middle(app, "tab[panel=inspector]")) == "not-allowed"); // another tab group's
+	CHECK(pointerOver(app, middle(app, "tab[panel=editor]")).empty());
+	app.ui().move(std::nullopt, middle(app, "#lower-zone"));
+	app.ui().release(std::nullopt, middle(app, "#lower-zone"), ui::MouseButton::Left);
+	CHECK(tabs() == before);
+	CHECK(pointerOver(app, middle(app, "tab[panel=mixer]")).empty());
+
+	app.ui().click(std::nullopt, at("#transport-bar [section=click]"), ui::MouseButton::Right, 1, {});
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json found = app.ui().dom(std::nullopt, "#transport-setup", 0).at("elements");
+			return found.size() == 1 && found[0].at("visible").get<bool>();
+		}));
+	app.ui().press(std::nullopt, middle(app, "#transport-setup [setup-section=locators]"), ui::MouseButton::Left);
+	CHECK(pointerOver(app, middle(app, "#transport-setup [setup-section=punchPoints]")).empty());
+	CHECK(pointerOver(app, middle(app, "#transport-setup [setup-all=transport]")) == "not-allowed");
+	CHECK(pointerOver(app, middle(app, "#transport-setup [setup-section=locators]")) == "not-allowed"); // itself
+	app.ui().release(std::nullopt, middle(app, "#transport-setup [setup-section=locators]"), ui::MouseButton::Left);
+	CHECK(pointerOver(app, middle(app, "#transport-setup [setup-section=locators]")).empty());
+}
+
+// A chord pad dragged onto another one swaps their chords, with Alt copies its chord there (reference manual
+// pp. 1361-1362), under the copy pointer; a locked pad takes neither, and shows the not-allowed pointer, as does a
+// locked pad dragged without Alt, which can't be swapped away but can be copied from (#1857).
+TEST_CASE("a chord pad dragged with Alt shows the copy pointer, onto a locked pad the not-allowed one", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	app.keys().run("window.chordPads", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&app] { return app.ui().dom(std::nullopt, ".chord-pad", 0).at("elements").size() == 12; }));
+	app.call("chordPads.setPad", {{"pad", 2}, {"locked", true}});
+	app.shell().step(std::chrono::milliseconds(0));
+	// The middle of a pad, or a few pixels right of it: the modifiers count from mouse moves.
+	const auto pad = [&app](int index, int right = 0)
+	{
+		const ui::Target found = middle(app, ".chord-pad[pad=\"" + std::to_string(index) + "\"]");
+		const ui::Point at = found.point.value_or(ui::Point{});
+		return point(at.x + right, at.y);
+	};
+	const Json chord = app.call("chordPads.get").at("pads").at(0).at("chord");
+
+	app.ui().press(std::nullopt, pad(0), ui::MouseButton::Left);
+	CHECK(pointerOver(app, pad(1)).empty()); // a swap
+	app.ui().move(std::nullopt, pad(1, 4), {"alt"});
+	CHECK(pointer(app) == "copy");
+	app.ui().move(std::nullopt, pad(0), {"alt"});
+	CHECK(pointer(app).empty()); // over itself
+	app.ui().move(std::nullopt, pad(2), {"alt"});
+	CHECK(pointer(app) == "not-allowed");
+	app.ui().move(std::nullopt, pad(2, 4));
+	CHECK(pointer(app) == "not-allowed");
+	app.ui().move(std::nullopt, pad(1), {"alt"});
+	CHECK(pointer(app) == "copy");
+	app.ui().release(std::nullopt, pad(1), ui::MouseButton::Left, {"alt"});
+	REQUIRE(app.waitUntil([&app, &chord] { return app.call("chordPads.get").at("pads").at(1).at("chord") == chord; }));
+	CHECK(pointerOver(app, pad(1)).empty());
+	CHECK(pointerOver(app, pad(2)).empty());
+
+	app.ui().press(std::nullopt, pad(2), ui::MouseButton::Left);
+	CHECK(pointerOver(app, pad(1)) == "not-allowed"); // a swap, which a locked pad refuses
+	app.ui().move(std::nullopt, pad(1, 4), {"alt"});
+	CHECK(pointer(app) == "copy");
+	app.ui().move(std::nullopt, pad(2));
+	app.ui().release(std::nullopt, pad(2), ui::MouseButton::Left);
+	CHECK(pointerOver(app, pad(1)).empty());
+}
+
+// Text that runs something when clicked, as a link does, shows the pointing hand (#1857).
+TEST_CASE("the status line's record format, which opens Project Setup, shows the pointing hand", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "statusLine", true);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(pointerOver(app, middle(app, "#record-format")) == "pointer");
 }

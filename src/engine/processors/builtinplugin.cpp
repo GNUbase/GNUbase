@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <optional>
+#include <string>
 
 namespace gnubase::engine::processors
 {
@@ -156,6 +157,8 @@ namespace gnubase::engine::processors
 			return static_cast<plugin::NotePorts*>(this);
 		if (id == plugin::KeySwitches::extensionId() && !keySwitches().empty())
 			return static_cast<plugin::KeySwitches*>(this);
+		if (id == plugin::Presets::extensionId() && !builtinPrograms(m_info.id).empty())
+			return static_cast<plugin::Presets*>(this);
 		return plugin::provide<plugin::AudioPorts, plugin::Params, plugin::State, plugin::Latency, plugin::Tail>(
 			this, id);
 	}
@@ -344,6 +347,34 @@ namespace gnubase::engine::processors
 		if (m_info.id == "testSynth")
 			return {{"Sustain", 0}, {"Staccato", 1}};
 		return {};
+	}
+
+	std::vector<plugin::PresetInfo> BuiltinPlugin::presets()
+	{
+		std::vector<plugin::PresetInfo> result;
+		for (const ProgramInfo& program : builtinPrograms(m_info.id))
+			result.push_back({program.name, {}, std::to_string(result.size()), {}, plugin::PresetInfo::Factory});
+		return result;
+	}
+
+	bool BuiltinPlugin::loadPreset(const plugin::PresetInfo& preset)
+	{
+		const std::vector<ProgramInfo>& programs = builtinPrograms(m_info.id);
+		const ProgramInfo* program = nullptr;
+		for (size_t i = 0; i < programs.size(); ++i)
+			if (preset.location.empty() && preset.key == std::to_string(i))
+				program = &programs[i];
+		if (program == nullptr)
+			return false;
+		for (const ParameterInfo& parameter : m_info.parameters)
+		{
+			const auto value = std::find_if(program->values.begin(), program->values.end(),
+				[&parameter](const auto& each) { return each.first == parameter.id; });
+			setValue(parameter.id, value != program->values.end() ? value->second : parameter.defaultValue);
+		}
+		if (auto* hostParams = plugin::extension<plugin::HostParams>(m_host))
+			hostParams->rescanParams(plugin::HostParams::Values);
+		return true;
 	}
 
 	uint32_t BuiltinPlugin::latency() const

@@ -559,7 +559,7 @@ namespace gnubase::engine
 			{"color", colorJson(track.color)}, {"timeBase", timeBaseName(track.timeBase)}, {"parent", track.parent},
 			{"channel", track.channel}, {"autoFades", track.autoFades ? toJson(*track.autoFades) : Json(nullptr)},
 			{"enabled", track.enabled}, {"picture", track.picture}, {"frozen", nullptr}, {"drumMap", track.drumMap},
-			{"articulationMap", track.articulationMap}, {"gmNames", track.gmNames},
+			{"articulationMap", track.articulationMap}, {"nameList", track.nameList},
 			{"groupEditing", track.groupEditing}, {"lock", track.lock}};
 		if (track.frozen)
 			json["frozen"] = {{"path", track.frozen->path}, {"sampleRate", track.frozen->sampleRate},
@@ -585,13 +585,20 @@ namespace gnubase::engine
 
 	Json toJson(const Channel& channel)
 	{
-		Json parameters = Json::array();
-		for (const auto& [parameter, value] : channel.instrumentParameters)
-			parameters.push_back({{"parameter", parameter}, {"value", value}});
+		const auto list = [](const std::map<uint32_t, double>& values)
+		{
+			Json items = Json::array();
+			for (const auto& [parameter, value] : values)
+				items.push_back({{"parameter", parameter}, {"value", value}});
+			return items;
+		};
+		Json parameters = list(channel.instrumentParameters);
 		Json json = {{"id", channel.id}, {"track", channel.track}, {"format", formatName(channel.format)},
 			{"channels", channelCount(channel.format)}, {"input", channel.input}, {"output", channel.output},
 			{"instrument", channel.instrument}, {"instrumentParameters", std::move(parameters)},
-			{"sample", channel.sample}, {"volume", channel.volume}, {"pan", channel.pan},
+			{"sample", channel.sample}, {"settingsB", channel.settingsB},
+			{"otherParameters", channel.otherParameters ? list(*channel.otherParameters) : Json(nullptr)},
+			{"volume", channel.volume}, {"pan", channel.pan},
 			{"panner", channel.panner == StereoPanner::Combined ? "combined" : "balance"}, {"panLeft", channel.panLeft},
 			{"panRight", channel.panRight}, {"panBypass", channel.panBypass},
 			{"midiVolume", channel.midiVolume ? Json(*channel.midiVolume) : Json(nullptr)},
@@ -599,10 +606,10 @@ namespace gnubase::engine
 			{"program", channel.program ? Json(*channel.program) : Json(nullptr)},
 			{"bank", channel.bank ? Json(*channel.bank) : Json(nullptr)},
 			{"midiChannel", channel.midiChannel ? Json(*channel.midiChannel) : Json(nullptr)},
-			{"device", channel.device}, {"monitor", channel.monitor}, {"recordEnable", channel.recordEnable},
-			{"midiInput", channel.midiInput}, {"mute", channel.mute}, {"solo", channel.solo},
-			{"soloDefeat", channel.soloDefeat}, {"listen", channel.listen}, {"slots", channel.slots},
-			{"notes", channel.notes}, {"modifiers", toJson(channel.modifiers)},
+			{"device", channel.device}, {"midiPort", channel.midiPort}, {"monitor", channel.monitor},
+			{"recordEnable", channel.recordEnable}, {"midiInput", channel.midiInput}, {"mute", channel.mute},
+			{"solo", channel.solo}, {"soloDefeat", channel.soloDefeat}, {"listen", channel.listen},
+			{"slots", channel.slots}, {"notes", channel.notes}, {"modifiers", toJson(channel.modifiers)},
 			{"midiInserts", toJson(channel.midiInserts, false)}, {"midiSends", toJson(channel.midiSends, true)},
 			{"inputTransformer", midi::toJson(channel.inputTransformer)},
 			{"noteExpression", toJson(channel.noteExpression)}};
@@ -1534,7 +1541,9 @@ namespace gnubase::engine
 			case AutomationTargetType::Pan:
 			case AutomationTargetType::PanLeft:
 			case AutomationTargetType::PanRight:
-				fits = project.channels.at(track.channel).format != ChannelFormat::None;
+				// A VCA fader has a volume without audio, as automationLane.add allows.
+				fits = project.channels.at(track.channel).format != ChannelFormat::None ||
+					(track.type == TrackType::Vca && lane.target.type == AutomationTargetType::Volume);
 				minimum = lane.target.type == AutomationTargetType::Volume ? g_minChannelVolume : -1.0;
 				maximum = lane.target.type == AutomationTargetType::Volume ? project.maxVolume : 1.0;
 				break;
@@ -1892,7 +1901,14 @@ namespace gnubase::engine
 			inputs.push_back({{"type", g_expressionNames.at(static_cast<size_t>(type))},
 				{"input", input.message ? midi::messageName(*input.message) : "none"}, {"min", input.min},
 				{"max", input.max}});
-		return {{"bypass", setup.bypass}, {"inputs", std::move(inputs)}};
+		Json hidden = Json::array();
+		for (const plugin::NoteExpression type : setup.hidden)
+			hidden.push_back(g_expressionNames.at(static_cast<size_t>(type)));
+		Json colors = Json::array();
+		for (const auto& [type, color] : setup.colors)
+			colors.push_back({{"type", g_expressionNames.at(static_cast<size_t>(type))}, {"color", color}});
+		return {{"bypass", setup.bypass}, {"inputs", std::move(inputs)}, {"hidden", std::move(hidden)},
+			{"colors", std::move(colors)}};
 	}
 
 	NoteExpressionSetup noteExpressionFromJson(const Json& json, const NoteExpressionSetup& fallback, bool loading)
@@ -1901,16 +1917,47 @@ namespace gnubase::engine
 			throw std::invalid_argument("noteExpression must be an object");
 		NoteExpressionSetup setup = fallback;
 		read(json, "bypass", setup.bypass, "noteExpression");
-		for (const Json& item : json.value("inputs", Json::array()))
+		// An expression by its name; unknown ones are refused, or left out when loading.
+		const auto expression = [loading](const Json& named, const char* where) -> std::optional<plugin::NoteExpression>
 		{
-			const auto name = item.at("type").get<std::string>();
+			const auto name = named.get<std::string>();
 			const auto index = static_cast<size_t>(
 				std::find(g_expressionNames.begin(), g_expressionNames.end(), name) - g_expressionNames.begin());
-			if (index == g_expressionNames.size() && loading)
+			if (index < g_expressionNames.size())
+				return static_cast<plugin::NoteExpression>(index);
+			if (!loading)
+				throw std::invalid_argument(
+					std::string("noteExpression.") + where + ": there is no expression " + name);
+			return std::nullopt;
+		};
+		if (json.contains("hidden"))
+		{
+			setup.hidden.clear();
+			for (const Json& named : json.at("hidden"))
+				if (const std::optional<plugin::NoteExpression> type = expression(named, "hidden"))
+					setup.hidden.insert(*type);
+		}
+		// Parameter Colors (#2120): "#rrggbb", or empty for the theme's; a project file's other values are dropped.
+		for (const Json& item : json.value("colors", Json::array()))
+		{
+			const std::optional<plugin::NoteExpression> type = expression(item.at("type"), "colors");
+			const auto color = item.value("color", std::string());
+			if (!color.empty() && !isColor(color) && !loading)
+				throw std::invalid_argument("noteExpression.colors: a color must be #rrggbb or empty, not " + color);
+			if (!type)
 				continue;
-			if (index == g_expressionNames.size())
-				throw std::invalid_argument("noteExpression.inputs: there is no expression " + name);
-			const auto type = static_cast<plugin::NoteExpression>(index);
+			if (isColor(color))
+				setup.colors[*type] = color;
+			else
+				setup.colors.erase(*type);
+		}
+		for (const Json& item : json.value("inputs", Json::array()))
+		{
+			const std::optional<plugin::NoteExpression> known = expression(item.at("type"), "inputs");
+			if (!known)
+				continue;
+			const plugin::NoteExpression type = *known;
+			const std::string name = g_expressionNames.at(static_cast<size_t>(type));
 			const auto found = setup.inputs.find(type);
 			ExpressionInput input = found != setup.inputs.end() ? found->second : ExpressionInput::none(type);
 			const std::string where = "noteExpression.inputs." + name;
@@ -2277,7 +2324,10 @@ namespace gnubase::engine
 			track.picture = item.value("picture", std::string());               // files from before #106 have none
 			track.drumMap = item.value("drumMap", ObjectId{0});                 // and before #129 none
 			track.articulationMap = item.value("articulationMap", ObjectId{0}); // and before #175 none
-			track.gmNames = item.value("gmNames", false);                       // and before #1493 No Names
+			// Before #1838 the name list was gmNames, before #1493 No Names.
+			track.nameList = item.value("nameList", std::string(item.value("gmNames", false) ? "gm" : "none"));
+			if (track.nameList != "none" && track.nameList != "gm" && track.nameList != "pads")
+				throw std::invalid_argument("unknown name list " + track.nameList);
 			track.groupEditing = track.type == TrackType::Folder && item.value("groupEditing", false); // #1579
 			track.lock = track.type == TrackType::Signature && item.value("lock", false);              // and #729
 			if (const Json frozen = item.value("frozen", Json()); !frozen.is_null()) // and before #116 none
@@ -2362,6 +2412,8 @@ namespace gnubase::engine
 			if (const Json stored = item.value("midiChannel", Json()); !stored.is_null())
 				channel.midiChannel = static_cast<int>(checkedNumber(stored, 0.0, 15.0, name + " midiChannel"));
 			channel.device = item.value("device", std::string());
+			if (track != project.trackById.end() && track->second.type == TrackType::Midi)
+				channel.midiPort = item.value("midiPort", std::string());
 			// An instrument this build doesn't have, e.g. in a file from a newer one, or one on a track that doesn't
 			// play instruments: the channel plays none.
 			if (!processors::isInstrument(channel.instrument) || track == project.trackById.end() ||
@@ -2373,6 +2425,12 @@ namespace gnubase::engine
 			// Only the sampler plays a sample; files from before sampler tracks have none. Checked once the clips are
 			// read.
 			channel.sample = channel.instrument == "sampler" ? item.value("sample", ObjectId{0}) : 0;
+			// Only the sampler has A/B settings; files from before them have A alone.
+			channel.settingsB = channel.instrument == "sampler" && item.value("settingsB", false);
+			channel.otherParameters.reset();
+			if (const Json other = item.value("otherParameters", Json());
+				channel.instrument == "sampler" && !other.is_null())
+				channel.otherParameters = instrumentParametersFromJson(other, channel.instrument, name);
 			// Only the drum machine has pads (#182); their clips too are checked once the clips are read.
 			channel.pads.clear();
 			if (channel.instrument == "drumMachine")
@@ -2391,18 +2449,36 @@ namespace gnubase::engine
 			const TrackType type = track != project.trackById.end() ? track->second.type : TrackType::Folder;
 			const bool midi = type == TrackType::Midi || type == TrackType::Instrument;
 			const bool buttons = type == TrackType::Audio || midi || type == TrackType::Vca;
+			// A VCA channel has a fader and its buttons, but no audio, routing or pan, as channel.set keeps it, and
+			// so no sends or slots: a hand-edited entry's are left out, as the DAWproject import leaves out another
+			// application's (#867).
+			if (type == TrackType::Vca)
+			{
+				channel.format = ChannelFormat::None;
+				channel.input = 0;
+				channel.output = 0;
+				channel.pan = 0.0;
+				channel.panner = StereoPanner::Balance;
+				channel.panLeft = -1.0;
+				channel.panRight = 1.0;
+				channel.panBypass = false;
+			}
 			channel.monitor = buttons && item.value("monitor", false);
 			channel.recordEnable = buttons && item.value("recordEnable", false);
 			const std::string midiInput = item.value("midiInput", std::string());
-			channel.midiInput = midi && (midiInput == "none" || midiInput == "chordPads") ? midiInput : "all";
+			channel.midiInput =
+				midi && (midiInput == "none" || midiInput == "chordPads" || midiInput.find("/in/") != std::string::npos)
+				? midiInput
+				: "all";
 			channel.mute = item.value("mute", false); // files from before mute and solo have neither
 			channel.solo = item.value("solo", false);
 			channel.soloDefeat = item.value("soloDefeat", false); // files from before #109 have neither
 			channel.listen =
 				(channel.format != ChannelFormat::None || type == TrackType::Vca) && item.value("listen", false);
-			channel.slots = item.value("slots", std::vector<ObjectId>()); // files from before #282 have none
-			channel.notes = item.value("notes", std::string());           // files from before #89 have none
-			channel.sections = sectionsFromJson(item);                    // files from before #107 have them off
+			if (type != TrackType::Vca)
+				channel.slots = item.value("slots", std::vector<ObjectId>()); // files from before #282 have none
+			channel.notes = item.value("notes", std::string());               // files from before #89 have none
+			channel.sections = sectionsFromJson(item);                        // files from before #107 have them off
 			// Files from before #134 have no modifiers, nor do tracks other than MIDI and instrument tracks.
 			if (midi && item.contains("modifiers"))
 				channel.modifiers = modifiersFromJson(item.at("modifiers"));
@@ -2436,11 +2512,16 @@ namespace gnubase::engine
 			}
 			project.channels[id] = std::move(channel);
 		}
-		// Every slot is in the list of its channel, which has audio, once, and no channel lists more than it may.
+		// Every slot is in the list of its channel, which has audio, once, and no channel lists more than it may. A
+		// VCA channel's go with its list.
 		for (const Json& item : json.value("slots", Json::array()))
 		{
 			Slot slot = slotFromJson(item);
 			const auto channel = project.channels.find(slot.channel);
+			if (channel != project.channels.end())
+				if (const auto track = project.trackById.find(channel->second.track);
+					track != project.trackById.end() && track->second.type == TrackType::Vca)
+					continue;
 			if (channel == project.channels.end() || channel->second.format == ChannelFormat::None)
 				throw std::invalid_argument("slot " + std::to_string(slot.id) + " is on no channel with audio");
 			const ObjectId id = slot.id;

@@ -1204,6 +1204,9 @@ meter .meter-peak
 	padding: 2dp 3dp;
 	white-space: nowrap;
 	overflow: hidden;
+	/* So that a release outside the window, which hovers nothing, still ends the drag (dragend): the arranger editor's
+	   window takes events dropped on it (p. 409). */
+	drag: drag;
 }
 
 /* An arranger event's edges, which a drag resizes it by. */
@@ -1233,6 +1236,18 @@ meter .meter-peak
 	display: flex;
 	flex-direction: column;
 	height: 100%;
+}
+
+/* While a pad is dragged over another one (docs/features/pointers.md): with Alt it copies its chord there, a locked
+   pad takes it not at all, and a locked pad dragged without Alt can't be swapped away. */
+.chord-pads[pointer=copy]
+{
+	cursor: copy;
+}
+
+.chord-pads[pointer=no-drop]
+{
+	cursor: not-allowed;
 }
 
 .chord-pads-toolbar
@@ -1929,6 +1944,15 @@ meter .meter-peak
 	padding: 0 2dp;
 }
 
+/* A MIDI track's Programs (docs/features/midi-devices.md): Off, 1 to 128, or its device's patches by name. */
+.track-list .track-controls select.program
+{
+	width: 96dp;
+	height: 18dp;
+	margin-left: 2dp;
+	padding: 0 2dp;
+}
+
 /* The chord track's Select Track for Auditioning (docs/features/chord-track.md). */
 .track-list .track-controls select.chord-audition
 {
@@ -2195,6 +2219,26 @@ menuitem .track-version-id
 	box-sizing: border-box; /* a theme's border inside the swatch */
 }
 
+/* Without Select Colors by Name the color panes show the colors as swatches, ten to a row, each color's name as its
+   tooltip (docs/features/colors.md, reference manual p. 118); the reset item keeps a row of its own. */
+menu.swatches
+{
+	width: 220dp;
+}
+
+menu.swatches menuitem[title]
+{
+	display: inline-block;
+	padding: 3dp;
+}
+
+menu.swatches menuitem[title] .color-swatch
+{
+	width: 16dp;
+	height: 16dp;
+	margin-right: 0;
+}
+
 /* The color tool's color, a strip under its icon (docs/features/tools.md); code gives it the color. */
 button[tool=color]
 {
@@ -2303,6 +2347,22 @@ listitem.parent > .tree-toggle, tr.parent .tree-toggle
 }
 
 listitem.expanded > .tree-toggle, tr.expanded .tree-toggle
+{
+	transform: none;
+}
+
+/* The arrow in the header a table is sorted by (the markers window): up for the ascending order, down for the
+   descending one (.descending on its header). The themes draw it. */
+listview thead td .sort-arrow
+{
+	display: inline-block;
+	width: 12dp;
+	height: 8dp;
+	margin-left: 4dp;
+	transform: rotate(180deg);
+}
+
+listview thead td.descending .sort-arrow
 {
 	transform: none;
 }
@@ -2440,6 +2500,12 @@ splitter.column .splitter-grip-horizontal
 	drag: drag-drop;
 }
 
+/* A dragged tab or setup section button where its drop does nothing (docs/features/pointers.md). */
+.docking [zone] tabset tab[pointer=no-drop], .setup-pane [setup-section][pointer=no-drop]
+{
+	cursor: not-allowed;
+}
+
 .docking [zone] tabset panels, .docking [zone] tabset panel
 {
 	display: flex;
@@ -2495,6 +2561,12 @@ splitter.column .splitter-grip-horizontal
 	align-items: center;
 	white-space: nowrap;
 	overflow: hidden;
+}
+
+/* A status line field that a click opens a dialog from, as a link does: Record Format opens Project Setup. */
+.status-line .status-field[onclick]
+{
+	cursor: pointer;
 }
 
 .docking .strip.info-line
@@ -2809,11 +2881,18 @@ splitter.column .splitter-grip-horizontal
 }
 
 /* The meter display (ui/meterpanel.h): the master meter's page, or with .loudness the loudness meter's, each with
-   its reset under its values, over the buttons that switch between them; the selected one is .checked. */
+   its reset under its values, over the buttons that switch between them; the selected one is .checked. It fills its
+   panel and scrolls when the meter settings pane makes it taller. */
 .meter-display
 {
 	display: block;
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
 	padding: 6dp;
+	overflow-y: auto;
 }
 
 .meter-display .meter-loudness, .meter-display.loudness .meter-master
@@ -2829,13 +2908,54 @@ splitter.column .splitter-grip-horizontal
 .meter-display .meter-bars
 {
 	display: block;
-	height: 160dp;
+	height: 144dp;
+	margin-bottom: 6dp;
 }
 
 .meter-display .meter-bars meter
 {
-	height: 160dp;
+	height: 144dp;
 	margin-right: 2dp;
+}
+
+/* A page's scale (reference manual p. 534) left of its bars: its marks, whose middles code places at their levels'
+   heights, and its headroom's line. The scale switches above the master meter's bars. */
+.meter-display .meter-scale
+{
+	float: left;
+	position: relative;
+	width: 22dp;
+	height: 144dp;
+	margin-right: 4dp;
+}
+
+.meter-display .meter-scale span
+{
+	position: absolute;
+	right: 0;
+	height: 10dp;
+	margin-top: -5dp;
+	line-height: 10dp;
+}
+
+.meter-headroom
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	height: 1px;
+}
+
+.meter-display .meter-scales, .meter-display .meter-unit
+{
+	display: block;
+	margin-bottom: 8dp;
+}
+
+.meter-display .meter-scales select
+{
+	width: 96dp;
+	margin-right: 4dp;
 }
 
 .meter-display .meter-values div
@@ -2885,6 +3005,23 @@ splitter.column .splitter-grip-horizontal
 .meter-display .meter-settings select
 {
 	width: 84dp;
+}
+
+/* The measurement presets (p. 539): under their list, the name to save under, Save and Remove. */
+.meter-display .meter-preset input
+{
+	width: 100dp;
+}
+
+.meter-display .meter-settings select.meter-presets
+{
+	width: 120dp;
+}
+
+.meter-display .meter-preset button
+{
+	min-width: 0;
+	margin-left: 4dp;
 }
 
 /* A threshold's reference and tolerance (p. 539), after its name. */

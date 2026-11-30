@@ -12,6 +12,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -164,6 +165,42 @@ namespace
 
 		size_t steps() { return app.call("history.get").at("steps").size(); }
 
+		// Overlapping notes let the same lane gesture reach one part or two without changing its coordinates.
+		Json openNotes(bool both)
+		{
+			Json parts = {part};
+			if (both)
+				parts.push_back(app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", g_bar}})
+						.at("part")
+						.at("id"));
+			Json selection = Json::array();
+			for (const Json& each : parts)
+			{
+				const Json note =
+					app.call("note.add",
+						   {{"part", each},
+							   {"notes",
+								   {{{"position", 4 * g_sixteenth}, {"length", 4 * g_sixteenth}, {"pitch", 60},
+									   {"velocity", 0.5}, {"releaseVelocity", 0.5}, {"probability", 0.5}}}}})
+						.at("notes")
+						.at(0)
+						.at("id");
+				selection.push_back({{"part", each}, {"note", note}});
+			}
+			app.call("editor.open", {{"editor", "window"}, {"parts", parts}});
+			app.call("editor.set", {{"editor", "window"}, {"selection", selection}});
+			REQUIRE(app.waitUntil([&] { return elements(".controller-bar.selected").size() == selection.size(); }));
+			return selection;
+		}
+
+		void expectStep(size_t before, const std::string& name)
+		{
+			REQUIRE(app.waitUntil([&] { return app.call("history.get").at("position") == before + 1; }));
+			const Json history = app.call("history.get");
+			REQUIRE(history.at("steps").size() == before + 1);
+			CHECK(history.at("steps").at(before).at("action") == name);
+		}
+
 		// The right end of the editor window's toolbar's empty space, where a click does nothing.
 		ui::Target spare()
 		{
@@ -182,6 +219,158 @@ namespace
 		uint64_t track = 0;
 		uint64_t part = 0;
 	};
+}
+
+TEST_CASE("note lane value drags and painting keep their undo name over one part and two", "[ui]")
+{
+	const bool both = GENERATE(false, true);
+	const std::string lane = GENERATE("velocity", "offVelocity", "probability", "velocityVariance");
+	const std::string tool = GENERATE("objectSelection", "draw");
+	CAPTURE(both, lane, tool);
+	Fixture f;
+	const Json selection = f.openNotes(both);
+	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", lane}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane[lane-kind=" + lane + "]").size() == 1; }));
+	f.tool(tool);
+	const Json before = f.app.call("project.get").at("midiParts");
+	const size_t steps = f.steps();
+	f.drag(f.at(0, 4.1, 0.25), f.at(0, 4.1, 0.75));
+	f.expectStep(steps, "Change notes");
+	const Json after = f.app.call("project.get").at("midiParts");
+	REQUIRE(after.size() == selection.size());
+	for (size_t i = 0; i < after.size(); ++i)
+		CHECK(after.at(i).at("notes") != before.at(i).at("notes"));
+	f.app.call("history.undo");
+	CHECK(f.app.call("project.get").at("midiParts") == before);
+}
+
+TEST_CASE("controller painting and lines keep their undo name with and without events to replace", "[ui]")
+{
+	const bool both = GENERATE(false, true);
+	const bool replace = GENERATE(false, true);
+	const std::string tool = GENERATE("draw", "line");
+	CAPTURE(both, replace, tool);
+	Fixture f;
+	f.openNotes(both);
+	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 1}}}}});
+	// Two channels make the line tool remove events before controller.line, just as painting does before add.
+	if (replace)
+		f.app.call("controller.add",
+			{{"part", f.part},
+				{"controllers",
+					{{{"position", 4 * g_sixteenth}, {"number", 1}, {"channel", 2}, {"value", 0.2}},
+						{{"position", 5 * g_sixteenth}, {"number", 1}, {"channel", 3}, {"value", 0.3}}}}});
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements(".controller-lane[lane-kind=controller]").size() == 1 && f.shows(0); }));
+	f.tool(tool);
+	const Json before = f.app.call("project.get").at("midiParts");
+	const size_t steps = f.steps();
+	f.drag(f.at(0, 4.1, 0.25), f.at(0, 7.1, 0.75));
+	f.expectStep(steps, tool == "draw" ? "Add controllers" : "Draw controller line");
+	CHECK(f.controllers().size() == 4);
+	f.app.call("history.undo");
+	CHECK(f.app.call("project.get").at("midiParts") == before);
+}
+
+TEST_CASE("controller value drags keep their undo name over one part and two", "[ui]")
+{
+	const bool both = GENERATE(false, true);
+	CAPTURE(both);
+	Fixture f;
+	const Json notes = f.openNotes(both);
+	Json selection = Json::array();
+	for (const Json& note : notes)
+	{
+		const Json id = f.app
+							.call("controller.add",
+								{{"part", note.at("part")},
+									{"controllers", {{{"position", 4 * g_sixteenth}, {"number", 1}, {"value", 0.5}}}}})
+							.at("controllers")
+							.at(0)
+							.at("id");
+		selection.push_back({{"part", note.at("part")}, {"controller", id}});
+	}
+	f.app.call("editor.set",
+		{{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 1}}}},
+			{"controllerSelection", selection}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-step.selected").size() == selection.size(); }));
+	const Json before = f.app.call("project.get").at("midiParts");
+	const size_t steps = f.steps();
+	f.drag(f.at(0, 4.1, 0.25), f.at(0, 4.1, 0.75));
+	f.expectStep(steps, "Change controllers");
+	const Json after = f.app.call("project.get").at("midiParts");
+	for (size_t i = 0; i < after.size(); ++i)
+		CHECK(after.at(i).at("controllers") != before.at(i).at("controllers"));
+	f.app.call("history.undo");
+	CHECK(f.app.call("project.get").at("midiParts") == before);
+}
+
+TEST_CASE("Articulations lane attributes keep their undo name over one part and two", "[ui]")
+{
+	const bool both = GENERATE(false, true);
+	const std::string deleted = GENERATE("attributes", "directions", "both");
+	CAPTURE(both, deleted);
+	Fixture f;
+	const Json selection = f.openNotes(both);
+	const Json map = f.app
+						 .call("articulationMap.add",
+							 {{"name", "Strings"}, {"groups", {"Length"}},
+								 {"articulations",
+									 {{{"name", "Staccato"}, {"type", "attribute"}, {"group", 0}},
+										 {{"name", "Arco"}, {"type", "direction"}, {"group", 0}}}}})
+						 .at("map")
+						 .at("id");
+	f.app.call("track.set", {{"track", f.track}, {"articulationMap", map}});
+	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "articulations"}}}}});
+	const std::string row = ".controller-lane-area .articulation-row[articulation-row=\"0\"]";
+	REQUIRE(f.app.waitUntil([&] { return f.elements(row).size() == 1; }));
+	const auto at = [&]
+	{
+		const Json box = f.box(row);
+		return ui::Target{"", 0,
+			ui::Point{f.at(0, 5, 0.5).point.value_or(ui::Point{}).x,
+				static_cast<int>(std::lround(box.at("y").get<double>() + (box.at("height").get<double>() / 2)))}};
+	};
+	f.tool("draw");
+	const size_t steps = f.steps();
+	f.click(at());
+	f.expectStep(steps, "Change notes");
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".articulation-item.attribute").size() == selection.size(); }));
+	Json directions = Json::array();
+	if (deleted != "attributes")
+		for (const Json& note : selection)
+		{
+			const Json id =
+				f.app
+					.call("controller.add",
+						{{"part", note.at("part")},
+							{"controllers",
+								{{{"position", 4 * g_sixteenth}, {"type", "articulation"}, {"articulation", "Arco"}}}}})
+					.at("controllers")
+					.at(0)
+					.at("id");
+			directions.push_back({{"part", note.at("part")}, {"controller", id}});
+		}
+	// Select the attributes through the lane to give it the keyboard focus, then select both parts' notes.
+	f.tool("objectSelection");
+	f.click(at());
+	const Json notes = deleted == "directions" ? Json::array() : selection;
+	f.app.call("editor.set", {{"editor", "window"}, {"selection", notes}, {"controllerSelection", directions}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return f.elements(".articulation-item.attribute.selected").size() == notes.size() &&
+				f.elements(".articulation-item.direction.selected").size() == directions.size();
+		}));
+	const Json before = f.app.call("project.get").at("midiParts");
+	const size_t beforeDelete = f.steps();
+	f.app.ui().key(f.window, "Delete");
+	f.expectStep(beforeDelete, deleted == "directions" ? "Remove controllers" : "Change notes");
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements(".articulation-item").size() == (deleted == "directions" ? selection.size() : 0); }));
+	CHECK(f.midiPart().at("notes").size() == 1);
+	f.app.call("history.undo");
+	CHECK(f.app.call("project.get").at("midiParts") == before);
 }
 
 TEST_CASE("the velocity lane shows the notes' velocities as bars that the tools change", "[ui]")
@@ -386,6 +575,13 @@ TEST_CASE("the line tool's modes draw lines, parabolas and periodic curves on a 
 	CHECK(f.controllers()[4].at("type") == "pitchBend");
 	CHECK(f.controllers()[4].at("value").get<double>() == Approx(0.5).margin(0.05));
 	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(0) + " .controller-step").size() == 9; }));
+	// Quantize Link takes the density from the quantize grid, 1/4: over the two quarters an event on each, and the
+	// end (#832).
+	f.app.call("editor.set", {{"editor", "window"}, {"lengthQuantize", "link"}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#key-length-quantize").at(0).at("text") == "Quantize Link"; }));
+	f.drag(f.at(0, 0, 0.0), f.at(0, 8, 1.0));
+	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 3; }));
+	CHECK(f.controllers()[1].at("value").get<double>() == Approx(0.5).margin(0.05));
 
 	// A second click on the line tool opens its modes, whose menu is in the document but closed until then. Square
 	// goes from the start value to the end value and back every period, the quantize grid; the length quantize sets
@@ -481,13 +677,17 @@ TEST_CASE("the lane menus change and remove lanes, select their events and apply
 	f.tool("draw");
 	f.click(f.at(1, 4.1, 0.0));
 	REQUIRE(f.app.waitUntil([&] { return f.note(ids[1]).value("probability", 1.0) < 0.05; }));
+	const size_t applying = f.steps();
 	f.choose(".controller-lane-type[lane-menu=\"1\"]", "#controller-lane-menu menuitem[lane-action=applyProbability]");
+	f.expectStep(applying, "Apply note modifiers"); // the lone command's name, as over several parts (#2106)
 	REQUIRE(f.app.waitUntil([&] { return f.note(ids[1]).is_null(); }));
 	CHECK_FALSE(f.note(ids[0]).is_null());
 	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(1) + " .controller-bar").size() == 1; }));
 	// Reset sets it back to 100 %.
 	f.app.call("note.set", {{"part", f.part}, {"notes", {{{"id", ids[0]}, {"probability", 0.5}}}}});
+	const size_t resetting = f.steps();
 	f.choose(".controller-lane-type[lane-menu=\"1\"]", "#controller-lane-menu menuitem[lane-action=resetProbability]");
+	f.expectStep(resetting, "Change notes");
 	REQUIRE(f.app.waitUntil([&] { return !f.note(ids[0]).contains("probability"); }));
 
 	// Show/Hide Controller Lanes, and Show Velocity Lane Only.
@@ -589,6 +789,43 @@ TEST_CASE("controller lane presets save the lanes shown and bring them back", "[
 	f.choose("#controller-lane-setup", "#controller-setup-menu menuitem[lane-preset=Expressive]");
 	REQUIRE(f.app.waitUntil([&] { return f.lanes().size() == 3; }));
 	CHECK(f.lanes()[2] == Json{{"type", "controller"}, {"number", 11}});
+
+	// Organize Presets (#737, p. 1166) renames the first preset and deletes the second.
+	const Json expressive = presets().at(0);
+	f.app.call("settings.set",
+		{{"key", "ui.controllerLanePresets"},
+			{"value", Json::array({expressive, {{"name", "Plain"}, {"lanes", {{{"type", "velocity"}}}}}})}});
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#controller-setup-menu menuitem[lane-preset=Plain]").empty(); }));
+	f.choose("#controller-lane-setup", "#controller-setup-menu menuitem[lane-action=organizePresets]");
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#zoom-presets-list .preset").size() == 2; }));
+	f.click(of("#zoom-presets-list .preset input"));
+	f.app.ui().key(f.window, "Mod+A");
+	f.app.ui().text(f.window, "Soft");
+	f.click(of("#zoom-presets-list .preset[index=\"1\"] button"));
+	f.click(of("#zoom-presets-dialog button[result=ok]"));
+	REQUIRE(f.app.waitUntil([&] { return presets().size() == 1; }));
+	CHECK(presets().at(0).at("name") == "Soft");
+	CHECK(presets().at(0).at("lanes") == expressive.at("lanes"));
+
+	// A preset renamed to the name of another that is kept keeps its old name: the setup menu finds presets by name.
+	f.app.call("settings.set",
+		{{"key", "ui.controllerLanePresets"},
+			{"value",
+				Json::array({presets().at(0), {{"name", "Plain"}, {"lanes", {{{"type", "velocity"}}}}},
+					{{"name", "Other"}, {"lanes", {{{"type", "velocity"}}}}}})}});
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#controller-setup-menu menuitem[lane-preset=Other]").empty(); }));
+	f.choose("#controller-lane-setup", "#controller-setup-menu menuitem[lane-action=organizePresets]");
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#zoom-presets-list .preset").size() == 3; }));
+	f.click(of("#zoom-presets-list .preset[index=\"1\"] input"));
+	f.app.ui().key(f.window, "Mod+A");
+	f.app.ui().text(f.window, "Soft");
+	f.click(of("#zoom-presets-list .preset[index=\"2\"] input"));
+	f.app.ui().key(f.window, "Mod+A");
+	f.app.ui().text(f.window, "Third");
+	f.click(of("#zoom-presets-dialog button[result=ok]"));
+	REQUIRE(f.app.waitUntil([&] { return presets().size() == 3 && presets().at(2).at("name") == "Third"; }));
+	CHECK(presets().at(0).at("name") == "Soft");
+	CHECK(presets().at(1).at("name") == "Plain");
 }
 
 TEST_CASE("controller lanes that are gone before the presets' answer comes leave the answer alone", "[ui]")
@@ -783,8 +1020,11 @@ TEST_CASE("Apply and Reset MIDI Velocity Variance change the notes of every part
 	};
 	REQUIRE(varied() == 3);
 
-	// Apply gives the notes of both parts the velocity they play with, in one history.transaction: one undo step.
+	// Apply gives the notes of both parts the velocity they play with, in one history.transaction: one undo step,
+	// named as the lone note.apply over one part is (#2106).
+	const size_t applying = f.steps();
 	f.choose(R"(.controller-lane-type[lane-menu="1"])", "#controller-lane-menu menuitem[lane-action=applyVariance]");
+	f.expectStep(applying, "Apply note modifiers");
 	REQUIRE(f.app.waitUntil([&] { return varied() == 0; }));
 	for (const double velocity : velocities())
 		CHECK(velocity >= 0.5 - 1e-4);
@@ -797,7 +1037,9 @@ TEST_CASE("Apply and Reset MIDI Velocity Variance change the notes of every part
 
 	// Reset sets the variance back to 0 and keeps the velocities, also one undo step.
 	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(1) + " .controller-bar").size() == 3; }));
+	const size_t resetting = f.app.call("history.get").at("position").get<size_t>(); // the undone step goes
 	f.choose(R"(.controller-lane-type[lane-menu="1"])", "#controller-lane-menu menuitem[lane-action=resetVariance]");
+	f.expectStep(resetting, "Change notes");
 	REQUIRE(f.app.waitUntil([&] { return varied() == 0; }));
 	for (const double velocity : velocities())
 		CHECK(velocity == Approx(0.5).margin(1e-4));
@@ -1125,7 +1367,146 @@ TEST_CASE("the object selection tool shows a pointing hand over pitchbend events
 	CHECK(pointer(0) == "pointer");
 	CHECK(pointer(1).empty());
 	f.tool("draw");
-	CHECK(pointer(0).empty());
+	CHECK(pointer(0) == "tool-draw");
 	f.tool("objectSelection");
 	CHECK(pointer(0) == "pointer");
+}
+
+TEST_CASE("the tools show their pointers on the controller lanes where a press does what they do", "[ui]")
+{
+	// Reference manual pp. 1180-1181, 1186: the draw and line tools add events on the lanes, the erase tool removes
+	// controller events but leaves the notes' bars. Pp. 1288-1289: on the Articulations lane the draw tool adds
+	// articulations to their rows, the erase and mute tools act on articulations.
+	Fixture f;
+	f.add({4});
+	const Json map =
+		f.app
+			.call("articulationMap.add",
+				{{"name", "Strings"}, {"articulations", {{{"name", "Arco"}, {"type", "direction"}, {"group", 0}}}}})
+			.at("map")
+			.at("id");
+	f.app.call("track.set", {{"track", f.track}, {"articulationMap", map}});
+	f.app.call("editor.set",
+		{{"editor", "window"},
+			{"lanes", {{{"type", "velocity"}}, {{"type", "controller"}, {"number", 1}}, {{"type", "articulations"}}}}});
+	f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 8 * g_sixteenth}, {"type", "controller"}, {"number", 1}, {"value", 0.5}},
+					{{"position", 8 * g_sixteenth}, {"type", "articulation"}, {"articulation", "Arco"}}}}});
+	const std::string step = Fixture::area(1) + " .controller-step";
+	const std::string direction = ".articulation-item.direction";
+	const std::string row = ".articulation-row[articulation-row=\"0\"]";
+	REQUIRE(f.app.waitUntil([&] { return f.elements(step).size() == 1 && f.elements(direction).size() == 1; }));
+	// The row of the articulation left of its direction, and the lanes above the bars and the step.
+	const Json rowBox = f.box(row);
+	const ui::Target emptyRow{"", 0,
+		ui::Point{f.at(0, 2, 0.5).point.value_or(ui::Point{}).x,
+			static_cast<int>(std::lround(rowBox.at("y").get<double>() + (rowBox.at("height").get<double>() / 2)))}};
+	const ui::Target velocity = f.at(0, 12, 0.9);
+	const ui::Target controller = f.at(1, 12, 0.9);
+	const auto over = [&f](const ui::Target& target)
+	{
+		f.app.ui().move(f.window, target);
+		f.app.shell().step(std::chrono::milliseconds(0));
+		return f.app.ui().windows().at("cursor").get<std::string>();
+	};
+	CHECK(over(controller).empty()); // the object selection tool
+	f.tool("draw");
+	CHECK(over(velocity) == "tool-draw");
+	CHECK(over(controller) == "tool-draw");
+	CHECK(over(of(step)) == "tool-draw");
+	CHECK(over(emptyRow) == "tool-draw");
+	f.tool("line");
+	CHECK(over(velocity) == "tool-line");
+	CHECK(over(controller) == "tool-line");
+	CHECK(over(emptyRow).empty());
+	f.tool("erase");
+	CHECK(over(of(step)) == "tool-erase");
+	CHECK(over(of(direction)) == "tool-erase");
+	CHECK(over(of(Fixture::area(0) + " .controller-bar")).empty());
+	CHECK(over(controller).empty());
+	CHECK(over(emptyRow).empty());
+	f.tool("mute");
+	CHECK(over(of(direction)) == "tool-mute");
+	CHECK(over(of(step)).empty());
+	CHECK(over(emptyRow).empty());
+}
+
+TEST_CASE(
+	"the MIDI Controller Setup hides controllers from the lane menus, and its dialog shows and hides them", "[ui]")
+{
+	// #737, reference manual p. 1165.
+	Fixture f;
+	const std::string modulation = R"(#controller-create-menu menuitem[lane-type="controller"][lane-number="1"])";
+	const std::string group = R"(#controller-create-menu menuitem[lane-type="controller"][lane-number="20"])";
+	const auto hidden = [&] { return f.app.call("settings.get", {{"key", "ui.hiddenControllers"}}).at("value"); };
+	REQUIRE(f.elements(modulation).size() == 2); // named and in Continuous Controllers
+	f.app.call("settings.set", {{"key", "ui.hiddenControllers"}, {"value", {1, 20}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(modulation).empty(); }));
+	CHECK(f.elements(group).empty());
+	CHECK(f.elements(R"(#controller-lane-menu menuitem[lane-type="controller"][lane-number="1"])").empty());
+	CHECK(f.elements(R"(#controller-create-menu menuitem[lane-type="controller"][lane-number="21"])").size() == 1);
+
+	// Set up Available Controllers opens the dialog: Add >> shows CC 1 again, Search finds CC 7 by its name, which
+	// << Remove hides; Cancel keeps the setting, OK saves it.
+	const auto open = [&] { return !f.elements("#controller-setup-dialog").empty(); };
+	f.choose("#controller-lane-setup", "#controller-setup-menu #controller-available");
+	REQUIRE(f.app.waitUntil(open));
+	CHECK(f.elements("#hidden-controllers > listitem").size() == 2);
+	CHECK(f.elements("#visible-controllers > listitem").size() == 126);
+	f.click(of("#hidden-controllers > [value=\"1\"]"));
+	f.click(of("#controllers-add"));
+	CHECK(f.elements("#visible-controllers > [value=\"1\"]").size() == 1);
+	f.click(of("#controllers-cancel"));
+	REQUIRE(f.app.waitUntil([&] { return !open(); }));
+	CHECK(hidden() == Json({1, 20}));
+
+	f.choose("#controller-lane-setup", "#controller-setup-menu #controller-available");
+	REQUIRE(f.app.waitUntil(open));
+	f.click(of("#hidden-controllers > [value=\"1\"]"));
+	f.click(of("#controllers-add"));
+	f.click(of("#controller-search"));
+	f.app.ui().text(f.window, "volume");
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#visible-controllers > listitem").size() == 1; }));
+	CHECK(f.elements("#hidden-controllers > listitem").empty());
+	f.click(of("#visible-controllers > [value=\"7\"]"));
+	f.click(of("#controllers-remove"));
+	CHECK(f.elements("#hidden-controllers > [value=\"7\"]").size() == 1);
+	f.click(of("#controllers-ok"));
+	REQUIRE(f.app.waitUntil([&] { return hidden() == Json({7, 20}); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(modulation).size() == 2; }));
+	CHECK(f.elements(R"(#controller-create-menu menuitem[lane-type="controller"][lane-number="7"])").empty());
+}
+
+TEST_CASE("the lane menus leave out a group of sixteen with all its controllers hidden, and Continuous Controllers "
+		  "with all 128 hidden",
+	"[ui]")
+{
+	// #737, reference manual p. 1165.
+	Fixture f;
+	const auto controller = [](int number)
+	{
+		return R"(#controller-create-menu menuitem[lane-type="controller"][lane-number=")" + std::to_string(number) +
+			R"("])";
+	};
+	const std::string groups = "#controller-create-menu menu menu";
+	REQUIRE(f.elements(groups).size() == 8);
+	Json hidden = Json::array();
+	for (int number = 16; number < 32; ++number)
+		hidden.push_back(number);
+	f.app.call("settings.set", {{"key", "ui.hiddenControllers"}, {"value", hidden}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(groups).size() == 7; }));
+	for (int number = 16; number < 32; ++number)
+		CHECK(f.elements(controller(number)).empty());
+	CHECK(f.elements(controller(0)).size() == 1);
+	CHECK(f.elements(controller(32)).size() == 1);
+
+	hidden = Json::array();
+	for (int number = 0; number < 128; ++number)
+		hidden.push_back(number);
+	f.app.call("settings.set", {{"key", "ui.hiddenControllers"}, {"value", hidden}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#controller-create-menu menu").empty(); }));
+	CHECK(f.elements(R"(#controller-create-menu menuitem[lane-type="controller"])").empty());
+	CHECK(f.elements(R"(#controller-create-menu menuitem[lane-type="velocity"])").size() == 1);
 }

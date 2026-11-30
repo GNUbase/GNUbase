@@ -10,7 +10,8 @@ add_library(gnubase-testutils STATIC
 	testutils/slowframe.h
 	testutils/stopandjoin.h
 	testutils/tempfolder.cpp testutils/tempfolder.h
-	testutils/testutils.cpp testutils/testutils.h)
+	testutils/testutils.cpp testutils/testutils.h
+	testutils/ticks.h)
 target_include_directories(gnubase-testutils PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(gnubase-testutils PUBLIC gnubase-ui)
 target_link_libraries(gnubase-testutils PRIVATE Catch2::Catch2 miniz)
@@ -132,6 +133,7 @@ add_executable(gnubase-tests
 	midifunctions_tests.cpp
 	midifunctions_ui_tests.cpp
 	midimodifiers_tests.cpp
+	midioutput_tests.cpp
 	midipatches_tests.cpp
 	midirecording_tests.cpp
 	midirules_ui_tests.cpp
@@ -202,6 +204,7 @@ add_executable(gnubase-tests
 	testing_tests.cpp
 	testrun_tempfolder.cpp
 	testutils_tests.cpp
+	text_tests.cpp
 	theme_tests.cpp
 	time_tests.cpp
 	timeformat_tests.cpp

@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -73,8 +74,12 @@ namespace gnubase::engine::midi
 						{"program", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}},
 						{"bank", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxBank}}}}},
 				{"required", {"name", "program"}}};
+			// folders: the folders that the bank lists even without patches (New Folder, reference manual p. 1111),
+			// as paths with / between nested folders, as a patch's folder.
 			const Json bank = {{"type", "object"},
-				{"properties", {{"name", {{"type", "string"}}}, {"patches", {{"type", "array"}, {"items", patch}}}}},
+				{"properties",
+					{{"name", {{"type", "string"}}}, {"patches", {{"type", "array"}, {"items", patch}}},
+						{"folders", {{"type", "array"}, {"items", {{"type", "string"}}}}}}},
 				{"required", {"name", "patches"}}};
 			return {{"type", "array"}, {"items", bank}};
 		}
@@ -88,9 +93,77 @@ namespace gnubase::engine::midi
 			return {{"type", "object"}, {"properties", std::move(channels)}, {"additionalProperties", false}};
 		}
 
+		// Device panels (reference manual pp. 1115-1117, MIDI Devices pp. 10-17): each a name, the MIDI channel it
+		// sends on (1 to 16, 1 if left out) and its controls, each a name, a kind (knob, the default, fader or switch)
+		// and the MIDI controller it sends, with a range from min (0) to max (127) and the default value it starts at
+		// (min). A switch sends only min and max.
+		Json panelsSchema()
+		{
+			const Json value = {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}};
+			const Json control = {{"type", "object"},
+				{"properties",
+					{{"name", {{"type", "string"}}},
+						{"kind", {{"type", "string"}, {"enum", {"knob", "fader", "switch"}}}}, {"controller", value},
+						{"min", value}, {"max", value}, {"default", value}}},
+				{"required", {"name", "controller"}}, {"additionalProperties", false}};
+			const Json panel = {{"type", "object"},
+				{"properties",
+					{{"name", {{"type", "string"}}},
+						{"channel", {{"type", "integer"}, {"minimum", 1}, {"maximum", 16}}},
+						{"controls", {{"type", "array"}, {"items", control}}}}},
+				{"required", {"name", "controls"}}, {"additionalProperties", false}};
+			return {{"type", "array"}, {"items", panel}};
+		}
+
+		// What the schema can't say: panels and the controls of a panel have names of their own, by which
+		// midiDevice.sendControl finds them, a control's default lies within its range, and a switch's default is its
+		// min or its max, the only values it sends.
+		void checkPanels(const Json& panels, const std::string& device)
+		{
+			std::set<std::string> names;
+			for (const Json& panel : panels)
+			{
+				const auto name = panel.at("name").get<std::string>();
+				if (!names.insert(name).second)
+					throw CommandError(std::string(device).append(" has two panels ").append(name));
+				std::set<std::string> controls;
+				for (const Json& control : panel.at("controls"))
+				{
+					const auto controlName = control.at("name").get<std::string>();
+					if (!controls.insert(controlName).second)
+						throw CommandError(std::string("the panel ")
+								.append(name)
+								.append(" of ")
+								.append(device)
+								.append(" has two controls ")
+								.append(controlName));
+					const int min = control.value("min", 0);
+					const int max = control.value("max", 127);
+					const int start = control.value("default", min);
+					if (min > max || start < min || start > max)
+						throw CommandError(std::string("the control ")
+								.append(controlName)
+								.append(" of ")
+								.append(name)
+								.append(" of ")
+								.append(device)
+								.append(" needs min <= default <= max"));
+					if (control.value("kind", "knob") == "switch" && start != min && start != max)
+						throw CommandError(std::string("the switch ")
+								.append(controlName)
+								.append(" of ")
+								.append(name)
+								.append(" of ")
+								.append(device)
+								.append(" needs its min or its max as its default"));
+				}
+			}
+		}
+
 		// Export Setup and Import Setup (reference manual pp. 1110, 1115): MIDI devices in an XML file of GNUbase's,
 		// <MidiDevices> with a <Device name> each, its <Bank name>s with their <Patch name program bank folder>s and
-		// its <BankAssignment channel bank>s. Programs and banks count from 0, as in midi.devices.
+		// <Folder name>s, its <BankAssignment channel bank>s and its <Panel name channel>s with their
+		// <Control name kind controller min max default>s. Programs and banks count from 0, as in midi.devices.
 		std::string writeSetup(const Json& devices)
 		{
 			pugi::xml_document document;
@@ -113,6 +186,8 @@ namespace gnubase::engine::midi
 						if (patch.contains("folder"))
 							patchNode.append_attribute("folder") = patch.at("folder").get<std::string>().c_str();
 					}
+					for (const Json& folder : bank.value("folders", Json::array()))
+						bankNode.append_child("Folder").append_attribute("name") = folder.get<std::string>().c_str();
 				}
 				const Json assignment = device.value("bankAssignment", Json::object());
 				for (const auto& [channel, bank] : assignment.items())
@@ -120,6 +195,22 @@ namespace gnubase::engine::midi
 					pugi::xml_node assigned = node.append_child("BankAssignment");
 					assigned.append_attribute("channel") = channel.c_str();
 					assigned.append_attribute("bank") = bank.get<int>();
+				}
+				for (const Json& panel : device.value("panels", Json::array()))
+				{
+					pugi::xml_node panelNode = node.append_child("Panel");
+					panelNode.append_attribute("name") = panel.at("name").get<std::string>().c_str();
+					if (panel.contains("channel"))
+						panelNode.append_attribute("channel") = panel.at("channel").get<int>();
+					for (const Json& control : panel.at("controls"))
+					{
+						pugi::xml_node controlNode = panelNode.append_child("Control");
+						for (const auto& [key, value] : control.items())
+							if (value.is_string())
+								controlNode.append_attribute(key.c_str()) = value.get<std::string>().c_str();
+							else
+								controlNode.append_attribute(key.c_str()) = value.get<int>();
+					}
 				}
 			}
 			std::ostringstream text;
@@ -177,7 +268,10 @@ namespace gnubase::engine::midi
 							patch["folder"] = folder.value();
 						patches.push_back(std::move(patch));
 					}
-					banks.push_back({{"name", bankNode.attribute("name").value()}, {"patches", std::move(patches)}});
+					Json bank = {{"name", bankNode.attribute("name").value()}, {"patches", std::move(patches)}};
+					for (const pugi::xml_node folder : bankNode.children("Folder"))
+						bank["folders"].push_back(folder.attribute("name").value());
+					banks.push_back(std::move(bank));
 				}
 				Json device = {{"banks", std::move(banks)}};
 				Json assignment = Json::object();
@@ -189,6 +283,24 @@ namespace gnubase::engine::midi
 				}
 				if (!assignment.empty())
 					device["bankAssignment"] = std::move(assignment);
+				for (const pugi::xml_node panelNode : node.children("Panel"))
+				{
+					Json panel = {{"name", panelNode.attribute("name").value()}, {"controls", Json::array()}};
+					const std::string of = " of panel " + panel.at("name").get<std::string>() + " of " + name;
+					readNumber(panel, "channel", panelNode.attribute("channel"), "the channel" + of);
+					for (const pugi::xml_node controlNode : panelNode.children("Control"))
+					{
+						Json control = {{"name", controlNode.attribute("name").value()}};
+						if (const pugi::xml_attribute kind = controlNode.attribute("kind"))
+							control["kind"] = kind.value();
+						for (const char* key : {"controller", "min", "max", "default"})
+							readNumber(control, key, controlNode.attribute(key),
+								std::string("the ") + key + " of control " + control.at("name").get<std::string>() +
+									of);
+						panel["controls"].push_back(std::move(control));
+					}
+					device["panels"].push_back(std::move(panel));
+				}
 				byName[name] = device;
 				device["name"] = name;
 				devices.push_back(std::move(device));
@@ -205,6 +317,7 @@ namespace gnubase::engine::midi
 								.append(" of ")
 								.append(name)
 								.append(" is assigned a bank it doesn't have"));
+				checkPanels(device.value("panels", Json::array()), name);
 			}
 			return devices;
 		}
@@ -214,7 +327,10 @@ namespace gnubase::engine::midi
 	{
 		return {{"type", "object"},
 			{"additionalProperties",
-				{{"type", "object"}, {"properties", {{"banks", banksSchema()}, {"bankAssignment", assignmentSchema()}}},
+				{{"type", "object"},
+					{"properties",
+						{{"banks", banksSchema()}, {"bankAssignment", assignmentSchema()},
+							{"output", {{"type", "string"}}}, {"panels", panelsSchema()}}},
 					{"required", {"banks"}}}}};
 	}
 
@@ -222,7 +338,8 @@ namespace gnubase::engine::midi
 	{
 		const Json device = {{"type", "object"},
 			{"properties",
-				{{"name", {{"type", "string"}}}, {"banks", banksSchema()}, {"bankAssignment", assignmentSchema()}}},
+				{{"name", {{"type", "string"}}}, {"banks", banksSchema()}, {"bankAssignment", assignmentSchema()},
+					{"output", {{"type", "string"}}}, {"panels", panelsSchema()}}},
 			{"required", {"name", "banks"}}};
 		Json installSchema = nameSchema();
 		installSchema["properties"]["template"] = {{"type", "string"}, {"enum", {"empty", "gm"}}};
@@ -257,16 +374,28 @@ namespace gnubase::engine::midi
 		Json editSchema = nameSchema();
 		editSchema["properties"]["banks"] = banksSchema();
 		editSchema["properties"]["bankAssignment"] = assignmentSchema();
+		editSchema["properties"]["output"] = {{"type", "string"}};
+		editSchema["properties"]["panels"] = panelsSchema();
 		editSchema["required"].push_back("banks");
 		engine.registerCommand(
 			{"midiDevice.set", 1,
 				"Replaces an installed MIDI device's patch banks (reference manual pp. 1111-1114). Each bank has a "
-				"name and patches; each patch has a name, program (0 to 127), optional bank (0 to 16383) and folder. "
+				"name, patches and optional folders; each patch has a name, program (0 to 127), optional bank (0 to "
+				"16383) and folder, a path with / between nested folders. folders lists folders that the bank keeps "
+				"even while no patch is in them (New Folder). "
 				"bankAssignment, the Bank Assignment (p. 1109), replaces the bank that MIDI channels use, by index "
 				"in banks, keyed by the channel's number from \"1\" to \"16\": the program selector of a MIDI track "
 				"on such a channel (Any is 1) offers only that bank's patches. Without it the device keeps its "
 				"assignment by index and drops indices past the last bank, so a caller that removes a bank passes the "
-				"shifted assignment. Edits only this device in the user setting midi.devices, "
+				"shifted assignment. output is the MIDI output port the device is connected to (p. 1113), its key as "
+				"channel.set midiPort takes it (backend/out/id), empty for none, kept when left out: a MIDI track that "
+				"names the device and plays to neither an instrument nor a port of its own plays there. "
+				"panels, the device panels (pp. 1115-1117), replaces them, kept when left out: each a unique name, "
+				"the MIDI channel it sends on (1 to 16, 1 if left out) and its controls, each a unique name, a kind "
+				"(knob, the default, fader or switch), the MIDI controller it sends (0 to 127), a range from min (0) "
+				"to max (127) and a default (min) within it, a switch's its min or its max; midiDevice.sendControl "
+				"sends a control's value. "
+				"Edits only this device in the user setting midi.devices, "
 				"announces settings.changed, and returns the device. Tracks keep their selected program and bank.",
 				editSchema, {{"type", "object"}, {"properties", {{"device", device}}}, {"required", {"device"}}},
 				false},
@@ -275,6 +404,8 @@ namespace gnubase::engine::midi
 				const Json& parameters = context.parameters();
 				const auto name = parameters.at("name").get<std::string>();
 				const Json& banks = parameters.at("banks");
+				if (parameters.contains("panels"))
+					checkPanels(parameters.at("panels"), name);
 				if (parameters.contains("bankAssignment"))
 					for (const auto& [channel, bank] : parameters.at("bankAssignment").items())
 						if (bank.get<size_t>() >= banks.size())
@@ -297,6 +428,14 @@ namespace gnubase::engine::midi
 						device.erase("bankAssignment");
 						if (!assignment.empty())
 							device["bankAssignment"] = std::move(assignment);
+						if (parameters.contains("output"))
+							device["output"] = parameters.at("output");
+						if (device.value("output", std::string()).empty())
+							device.erase("output");
+						if (parameters.contains("panels"))
+							device["panels"] = parameters.at("panels");
+						if (device.value("panels", Json::array()).empty())
+							device.erase("panels");
 						changed[name] = device;
 						return changed;
 					});
@@ -309,8 +448,8 @@ namespace gnubase::engine::midi
 			{"properties", {{"devices", {{"type", "array"}, {"items", device}}}}}, {"required", {"devices"}}};
 		engine.registerCommand(
 			{"midiDevice.export", 1,
-				"Export Setup (reference manual p. 1110): writes every installed MIDI device, with its banks, patches "
-				"and Bank Assignment, into a MIDI device setup file at path, XML that midiDevice.readSetup and "
+				"Export Setup (reference manual p. 1110): writes every installed MIDI device, with its banks, patches, "
+				"Bank Assignment and panels, into a MIDI device setup file at path, XML that midiDevice.readSetup and "
 				"midiDevice.import read.",
 				pathSchema, Json::object(), true, false, true},
 			[](CommandContext& context)

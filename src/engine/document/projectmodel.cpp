@@ -621,6 +621,7 @@ namespace gnubase::engine
 					point.position = time::rebase(point.position, base, project.tempo, project.sampleRate);
 				context.emit("automationLane.changed", {{"lane", toJson(lane)}});
 			}
+		syncStashedSharedParts(track);
 		track.timeOffset =
 			time::rebase({track.timeBase, track.timeOffset}, base, project.tempo, project.sampleRate).value;
 		track.timeBase = base;
@@ -672,12 +673,15 @@ namespace gnubase::engine
 				context->emit("automationLane.changed", {{"lane", toJson(lane)}});
 		}
 		for (auto& [id, track] : project.trackById)
+		{
+			syncStashedSharedParts(track);
 			if (track.type == TrackType::Ruler && track.timeBase == time::TimeBase::Linear)
 			{
 				track.timeOffset = rescale(track.timeOffset, factor);
 				if (context != nullptr)
 					context->emit("track.changed", {{"track", toJson(track)}});
 			}
+		}
 		project.sampleRate = sampleRate;
 		// At a lower rate, a short cycle marker may become shorter than a sample, in either time base.
 		for (auto& [id, marker] : project.markers)
@@ -1202,6 +1206,17 @@ namespace gnubase::engine
 			{
 				changed.output = parameters.at("output").get<ObjectId>();
 				checkOutput(project, changed, changed.output);
+				if (changed.output != 0)
+					changed.midiPort.clear();
+			}
+			if (parameters.contains("midiPort"))
+			{
+				changed.midiPort = parameters.at("midiPort").get<std::string>();
+				require(type == TrackType::Midi || changed.midiPort.empty(), "only MIDI channels play to a MIDI port");
+				require(changed.midiPort.empty() || changed.output == 0 || !parameters.contains("output"),
+					"a MIDI channel plays to an instrument or to a MIDI port, not both");
+				if (!changed.midiPort.empty())
+					changed.output = 0;
 			}
 			if (parameters.contains("instrument"))
 			{
@@ -1218,7 +1233,9 @@ namespace gnubase::engine
 				if (changed.instrument != channel.instrument)
 				{
 					changed.instrumentParameters.clear();
-					changed.sample = 0;   // only the sampler plays one
+					changed.sample = 0;        // only the sampler plays one
+					changed.settingsB = false; // and has A/B settings
+					changed.otherParameters.reset();
 					changed.pads.clear(); // and only the drum machine has pads (#182)
 				}
 			}
@@ -1260,8 +1277,9 @@ namespace gnubase::engine
 		// tracks play into a new group channel, or send to a new effect channel with the given send, or else their
 		// first send without a destination, at the user setting audio.defaultSendLevel. Those that can't be routed
 		// are left out: tracks without an audio channel (MIDI, marker and ruler tracks, folders without a group
-		// channel, whose tracks are meant only when they are selected themselves) and, without send, tracks with no
-		// free send.
+		// channel, whose tracks are meant only when they are selected themselves), without send tracks with no free
+		// send, and tracks whose routing would close a loop, such as the group channel of the folder that the new
+		// track goes into.
 		void routeTo(Project& project, const Channel& added, const Json& parameters, CommandContext& context)
 		{
 			const TrackType type = project.trackById.at(added.track).type;
@@ -1285,6 +1303,8 @@ namespace gnubase::engine
 				if (source == project.channels.end() || source->second.format == ChannelFormat::None)
 					continue;
 				Channel& channel = source->second;
+				if (loops(project, channel.id, added.id))
+					continue;
 				if (type == TrackType::Group)
 				{
 					checkOutput(project, channel, added.id);
@@ -1303,8 +1323,6 @@ namespace gnubase::engine
 					}
 					if (send == nullptr)
 						continue;
-					require(!routingLoops(project, channel.id, added.id),
-						"sending channel " + idText(channel.id) + " to " + idText(added.id) + " would make a loop");
 					*send = {added.id, true, level, false};
 				}
 				context.emit("channel.changed", {{"channel", toJson(channel)}});
@@ -1577,10 +1595,11 @@ namespace gnubase::engine
 				require(track.drumMap == 0 || project.drumMaps.count(track.drumMap) != 0,
 					"no drum map " + std::to_string(track.drumMap));
 			}
-			if (parameters.contains("gmNames"))
+			if (parameters.contains("nameList"))
 			{
-				track.gmNames = parameters.at("gmNames").get<bool>();
-				require(!track.gmNames || track.type == TrackType::Midi || track.type == TrackType::Instrument,
+				track.nameList = parameters.at("nameList").get<std::string>();
+				require(
+					track.nameList == "none" || track.type == TrackType::Midi || track.type == TrackType::Instrument,
 					"only MIDI and instrument tracks have a name list");
 			}
 			if (parameters.contains("articulationMap"))
@@ -1709,11 +1728,7 @@ namespace gnubase::engine
 				event.id = events.at(event.id);
 				event.front = 0;
 				event.track = copy.id;
-				const auto from = events.find(event.crossfade.from);
-				event.crossfade.from = from == events.end() ? 0 : from->second;
-				// The copies' slices reset into the copy of their event, not into the original track's (#1668).
-				const auto sliced = events.find(event.slicedFrom);
-				event.slicedFrom = sliced == events.end() ? 0 : sliced->second;
+				remapCopiedEvent(event, events);
 				const auto part = audioParts.find(event.part);
 				event.part = part == audioParts.end() ? 0 : part->second;
 				project.audioEvents[event.id] = event;
@@ -2196,6 +2211,9 @@ namespace gnubase::engine
 				require(type == TrackType::Midi || type == TrackType::Instrument,
 					"only MIDI and instrument tracks have midiInput");
 				changed.midiInput = parameters.at("midiInput").get<std::string>();
+				require(changed.midiInput == "all" || changed.midiInput == "chordPads" || changed.midiInput == "none" ||
+						changed.midiInput.find("/in/") != std::string::npos,
+					"midiInput must be all, chordPads, none or a MIDI input's midi.portSettings key");
 			}
 			changed.mute = parameters.value("mute", changed.mute);
 			changed.solo = parameters.value("solo", changed.solo);
@@ -3494,6 +3512,7 @@ namespace gnubase::engine
 			{"channel.set", "Change channel"},
 			{"channel.deactivateAll", "Deactivate all states"},
 			{"parameter.set", "Change parameter"},
+			{"instrument.loadProgram", "Load program"},
 			{"plugin.insert", "Insert plugin"},
 			{"plugin.remove", "Remove plugin"},
 			{"plugin.move", "Move plugin"},
@@ -3818,6 +3837,7 @@ namespace gnubase::engine
 					m_project = std::move(before);
 					m_automationFollowsEvents = followsEvents;
 					m_clipboard = clipboard;
+					tieUnfrozenFiles(0);
 					throw;
 				}
 				announceWarpedEvents(before, m_project, context);
@@ -3908,22 +3928,29 @@ namespace gnubase::engine
 			if (change.empty())
 			{
 				m_history.removeLast();
+				tieUnfrozenFiles(0);
 			}
 			else
 			{
 				HistoryStep& step = m_history.step(steps.size() - 1);
 				step.change = std::move(change);
 				step.movedTracks.insert(step.movedTracks.end(), m_movingTracks.begin(), m_movingTracks.end());
+				tieUnfrozenFiles(step.id);
 			}
 			announceHistory(context, true);
 			return;
 		}
 		ProjectChange change = known ? std::move(*known) : difference(before, m_project);
 		if (change.empty())
+		{
+			tieUnfrozenFiles(0);
 			return;
+		}
 		HistoryStep step{std::move(action), now(), {}, std::move(change), std::move(merge)};
 		step.movedTracks = m_movingTracks;
 		m_history.record(std::move(step));
+		tieUnfrozenFiles(steps.back().id);
+		deleteUnfrozenFiles(false); // the steps it dropped may have been unfreezes that delete their files
 		announceHistory(context, true);
 	}
 
@@ -4011,6 +4038,9 @@ namespace gnubase::engine
 		for (int64_t i = 0; i < steps; ++i)
 		{
 			const HistoryStep& step = undo ? m_history.undo() : m_history.redo();
+			for (UnfrozenFile& file : m_unfrozenFiles)
+				if (file.step == step.id)
+					file.done = !undo;
 			apply(m_project, step.change, direction);
 			announce(*this, m_project, step.change, direction, context);
 		}
@@ -4128,6 +4158,14 @@ namespace gnubase::engine
 			for (size_t i = first; i < position; ++i)
 				joined->movedTracks.insert(
 					joined->movedTracks.end(), steps[i].movedTracks.begin(), steps[i].movedTracks.end());
+		// The joined step keeps the last one's id; its unfreezes are done in it, or undone if it changes nothing.
+		for (UnfrozenFile& file : m_unfrozenFiles)
+			for (size_t i = first; i < position; ++i)
+				if (file.step == steps[i].id)
+				{
+					file.step = steps[position - 1].id;
+					file.done = joined.has_value();
+				}
 		m_history.join(first, std::move(joined));
 		announceHistory(context);
 		return {{"steps", position - first}};
@@ -4172,6 +4210,7 @@ namespace gnubase::engine
 				const auto maxSteps = context.parameters().at("maxSteps").get<int64_t>();
 				require(maxSteps >= 0, "maxSteps must not be negative");
 				m_history.setMaxSteps(static_cast<size_t>(maxSteps));
+				deleteUnfrozenFiles(false);
 				announceHistory(context);
 				return Json::object();
 			});
@@ -4351,7 +4390,9 @@ namespace gnubase::engine
 		addControl(engine,
 			{"project.load", 1,
 				"Replaces the project with a DAWproject file and clears the undo history. Media files embedded in "
-				"it are extracted to mediaFolder, by default a folder named after the file next to it. With "
+				"it are extracted to mediaFolder, by default the folder <name> media next to it, "
+				"named after the file as its versions are (see project.saveNewVersion): Song media for Song.dawproject "
+				"and Song.dawproject., Mix v2.1 media for Mix v2.1. With "
 				"revision, it loads only if the project is still at that revision (see project.revision), and fails "
 				"otherwise, so that no change made meanwhile is lost. An auto save (see project.autoSave) opens "
 				"without a file and with unsaved changes, and isn't a recent project. A sample rate outside the "
@@ -4370,8 +4411,7 @@ namespace gnubase::engine
 							std::to_string(parameters.at("revision").get<uint64_t>()));
 				const std::string path = parameters.at("path").get<std::string>();
 				const std::filesystem::path file = std::filesystem::u8path(path);
-				const std::string folder = parameters.value("mediaFolder",
-					(file.parent_path() / std::filesystem::u8path(file.stem().u8string() + " media")).u8string());
+				const std::string folder = parameters.value("mediaFolder", extractedMediaFolderFor(file).u8string());
 				Project project;
 				std::vector<std::string> warnings;
 				try
@@ -4634,8 +4674,9 @@ namespace gnubase::engine
 				"Selected Tracks), and for an effect track, they send to its channel with send (1 to 8), or else "
 				"their first send without a destination, switched on, after the fader and at the user setting "
 				"audio.defaultSendLevel (Effect Track to Selected Tracks, Add Effect Track to Send); tracks without "
-				"an audio channel, such as MIDI tracks and folders without a group channel, and without send those "
-				"with no free send, are left out; for a VCA track, their channels go into a new link group that it "
+				"an audio channel, such as MIDI tracks and folders without a group channel, without send those with "
+				"no free send, and those whose routing would close a loop are left out; for a VCA track, their "
+				"channels go into a new link group that it "
 				"controls (linkGroup.add; Add VCA Track to Selected Tracks), tracks without a channel left out. "
 				"projectFolder "
 				"puts a group, effect or VCA track into the project's Group, FX or VCA folder, the first folder of "
@@ -4682,8 +4723,9 @@ namespace gnubase::engine
 				"nothing and is silent. groupChannel turns a folder's group channel on or off: a new one is stereo "
 				"and plays through the next group channel up, or the main output; the audio of the tracks inside "
 				"then plays through it, or without it through the next group channel up, or the main output, and "
-				"its automation and the routing of other channels to it go. Channels routed elsewhere by hand or "
-				"disconnected keep their routing. With the user setting editing.applyFolderColor, a folder's new "
+				"its automation and the routing of other channels to it go, and it leaves its link group, which goes "
+				"if it has no channels left (linkGroup.removed). Channels routed elsewhere by hand or disconnected "
+				"keep their routing. With the user setting editing.applyFolderColor, a folder's new "
 				"color goes to the tracks inside it. groupEditing turns a folder's Group Editing mode on or off "
 				"(reference manual p. 274): in the project window, selecting an event, a part or a range on a track "
 				"inside it then selects those of its other tracks with the same start and end too. picture is an image "
@@ -4695,16 +4737,17 @@ namespace gnubase::engine
 				"(articulationMap.add), or 0 for none, whose remote triggers also select the sound slot of the notes "
 				"played into the track (midi.inject, its MIDI input): a trigger key or program doesn't play but sends "
 				"the slot's output events, and the notes after it get the slot's channel, transpose and velocity. "
-				"gmNames, for a MIDI or instrument track, is its name list (reference manual p. 1239): true for GM "
-				"Default, which names its pitches by General MIDI's percussion sounds in the editors while it has no "
-				"drum map, false for No Names. lock, for the signature track, is its Lock (reference manual p. 163): "
+				"nameList, for a MIDI or instrument track, is its name list (reference manual p. 1239), which names "
+				"its pitches in the editors while it has no drum map: gm for GM Default, General MIDI's percussion "
+				"sounds, pads for the names of the pads of the drum machine it plays (drum.create), none for No "
+				"Names. lock, for the signature track, is its Lock (reference manual p. 163): "
 				"while it is on, signature.add, signature.set and signature.remove are refused.",
 				objectSchema(
 					{{"track", idSchema}, {"name", stringSchema}, {"color", color}, {"timeBase", timeBases},
 						{"timeFormat", timeFormats}, {"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema},
 						{"enabled", booleanSchema}, {"groupChannel", booleanSchema}, {"groupEditing", booleanSchema},
 						{"picture", stringSchema}, {"drumMap", idSchema}, {"articulationMap", idSchema},
-						{"gmNames", booleanSchema}, {"lock", booleanSchema}},
+						{"nameList", enumSchema({"none", "gm", "pads"})}, {"lock", booleanSchema}},
 					{"track"}),
 				resultSchema({"track"}), false},
 			setTrack);
@@ -4734,7 +4777,10 @@ namespace gnubase::engine
 				"marker tracks without events, parts, markers or automation, and folders without tracks, unless "
 				"another track's channel plays or sends into theirs (an instrument track a MIDI track plays, a "
 				"folder's group channel). Plugins in a channel's slots and an instrument track's instrument don't keep "
-				"a track. Group, effect, VCA, ruler, tempo and signature tracks stay. If the active marker track goes, "
+				"a track. Group, effect, VCA, ruler, tempo and signature tracks stay. The channels of the tracks it "
+				"removes "
+				"leave their link groups, and a group left without channels goes (linkGroup.removed). If the active "
+				"marker track goes, "
 				"the topmost marker track that stays becomes the active one. What it removes "
 				"can leave others empty, such as a folder that held only empty tracks, so it looks again until no "
 				"empty track is left. One undo step; none if nothing is empty. Returns the tracks removed, from top "
@@ -4778,7 +4824,13 @@ namespace gnubase::engine
 				"sent. midiChannel is the MIDI channel they go out on, 0 to 15, or null (Any, the default) for MIDI "
 				"channel 1. A MIDI track set to a channel also plays its parts' notes and controller events, what its "
 				"input plays and its MIDI automation on it; Any keeps their own channels. device names the "
-				"installed MIDI device (midiDevice.install) whose patches choose them, or is empty. monitor and "
+				"installed MIDI device (midiDevice.install) whose patches choose them, or is empty. midiPort is the "
+				"MIDI output port a MIDI channel plays to instead of an instrument, by its key in midi.portSettings "
+				"(backend/out/id, see midi.ports), or empty for none, the default: its events go there at the times "
+				"of their frames, one output latency ahead, and are dropped while the port isn't connected, which "
+				"keeps "
+				"the routing; setting it "
+				"clears output, and an output clears it. monitor and "
 				"recordEnable are an audio track's buttons: monitor hears the input bus, recordEnable arms the track "
 				"for recording "
 				"and, by the user setting audio.autoMonitoring, monitors too: manual never, whileRecordEnabled always, "
@@ -4786,7 +4838,9 @@ namespace gnubase::engine
 				"Monitoring glides in and out over one audio block. MIDI and instrument tracks have them too: "
 				"recordEnable arms the track for MIDI recording, and while either is on, the track plays what comes "
 				"from its MIDI input, midiInput: all (all MIDI inputs, the default), chordPads (only the chord pads, "
-				"which play into it also with Chord Pad Output Mode off, chordPads.set outputMode) or none. "
+				"which play into it also with Chord Pad Output Mode off, chordPads.set outputMode), none, or a single "
+				"MIDI input port, by its midi.portSettings key such as dummy/in/Keys (reference manual p. 348), also "
+				"one outside all MIDI inputs or not there now. "
 				"inputTransformer (MIDI "
 				"and instrument tracks): {mode, modules}, mode off, track (its own modules) or project (those of "
 				"midi.setInputTransformer), modules as midi.setInputTransformer takes them; the modules that are on "
@@ -4858,8 +4912,8 @@ namespace gnubase::engine
 						{"midiVolume", {{"type", {"integer", "null"}}}}, {"midiPan", {{"type", {"integer", "null"}}}},
 						{"program", {{"type", {"integer", "null"}}}}, {"bank", {{"type", {"integer", "null"}}}},
 						{"midiChannel", {{"type", {"integer", "null"}}}}, {"device", stringSchema},
-						{"volume", numberSchema}, {"pan", numberSchema}, {"monitor", booleanSchema},
-						{"recordEnable", booleanSchema}, {"midiInput", enumSchema({"all", "chordPads", "none"})},
+						{"midiPort", stringSchema}, {"volume", numberSchema}, {"pan", numberSchema},
+						{"monitor", booleanSchema}, {"recordEnable", booleanSchema}, {"midiInput", stringSchema},
 						{"mute", booleanSchema}, {"solo", booleanSchema}, {"exclusive", booleanSchema},
 						{"soloDefeat", booleanSchema}, {"listen", booleanSchema}, {"notes", stringSchema},
 						{"linked", booleanSchema}, {"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]},
@@ -4917,7 +4971,8 @@ namespace gnubase::engine
 				"Points media files at other files, such as copies, as one undo step. Each new file must be an audio "
 				"file with sample frames and the media file's sample rate and channel count; the media file takes its "
 				"length. Clip fades, warp data, hitpoints, regions and audio events that extend past a shorter file's "
-				"end are trimmed to it or removed if they no longer fit. An entry "
+				"end are trimmed to it or removed if they no longer fit. Events' slice origins and both quantize "
+				"reset timings are trimmed too, in every track version, so resetting stays within the file. An entry "
 				"with from applies only if the media file is still there and still points at from; one with length "
 				"only if its new file can be read, fits and has that many sample frames (not none); otherwise it is "
 				"skipped. With "
@@ -5320,20 +5375,23 @@ namespace gnubase::engine
 				"file, and the media folder in it where media.add with copy and media.prepareArchive put audio files, "
 				"all null for a project that has no file yet; and name, which project.backup names the backup by "
 				"default: the project file's name without the .dawproject extension, or else the project's name, "
-				"either made a name that files can have on every platform.",
+				"either made a name that files can have on every platform; and autoSaveOf, for a project opened from "
+				"an auto save (see project.autoSave) of a project file, that file, next to the folder Auto Saves and "
+				"named as the auto save without its number, which may be gone: null otherwise, also for an auto save "
+				"of an untitled project. Save proposes it.",
 				objectSchema(Json::object()),
 				objectSchema({{"file", nullableString}, {"folder", nullableString}, {"mediaFolder", nullableString},
-								 {"name", stringSchema}},
-					{"file", "folder", "mediaFolder", "name"}),
+								 {"name", stringSchema}, {"autoSaveOf", nullableString}},
+					{"file", "folder", "mediaFolder", "name", "autoSaveOf"}),
 				true},
 			[this](Project&, CommandContext&)
 			{
 				if (m_file.empty())
-					return Json{
-						{"file", nullptr}, {"folder", nullptr}, {"mediaFolder", nullptr}, {"name", backupName()}};
+					return Json{{"file", nullptr}, {"folder", nullptr}, {"mediaFolder", nullptr},
+						{"name", backupName()}, {"autoSaveOf", m_autoSaveOf.empty() ? Json() : Json(m_autoSaveOf)}};
 				const std::filesystem::path file = std::filesystem::u8path(m_file);
 				return Json{{"file", m_file}, {"folder", file.parent_path().u8string()},
-					{"mediaFolder", mediaFolderFor(file).u8string()}, {"name", backupName()}};
+					{"mediaFolder", mediaFolderFor(file).u8string()}, {"name", backupName()}, {"autoSaveOf", nullptr}};
 			});
 
 		const Json integerSchema = {{"type", "integer"}};

@@ -8,6 +8,7 @@
 #include "uiapp.h"
 
 #include "engine/engine.h"
+#include "engine/midi/modifiers.h"
 #include "engine/time/tempomap.h"
 #include "platform/hosttime.h"
 #include "platform/midi/dummyport.h"
@@ -596,6 +597,48 @@ TEST_CASE("the project window selects events or markers, and the info line shows
 		[&] { return hasClass(window.app, "#info-line", "markers") && hasClass(window.app, "#info-line", "empty"); }));
 }
 
+TEST_CASE(
+	"the info line moves cycle markers by position alone, and parses a typed length at each marker (#599)", "[ui]")
+{
+	Window window;
+	const uint64_t track = window.addTrack({{"type", "marker"}, {"timeBase", "musical"}});
+	// 120 BPM for two bars, 60 BPM after, so that a time in seconds isn't the same stretch in beats everywhere.
+	window.call("tempo.add", {{"position", 8 * g_quarter}, {"bpm", 60.0}, {"ramp", false}});
+	const auto add = [&window, track](int64_t position, int64_t end, const char* name)
+	{
+		return window
+			.call("marker.add",
+				{{"track", track}, {"type", "cycle"}, {"position", position}, {"end", end}, {"name", name}})
+			.at("marker")
+			.at("id")
+			.get<uint64_t>();
+	};
+	const uint64_t early = add(0, 4 * g_quarter, "Early");
+	const uint64_t late = add(12 * g_quarter, 16 * g_quarter, "Late");
+	const auto marker = [&window](uint64_t id) { return window.find("markers", id); };
+	const ui::MarkerLines& lines = *window.app.appUi().markerLines();
+	const auto select = [&window, &lines](const std::vector<uint64_t>& ids, const char* first)
+	{
+		window.app.appUi().markerLines()->setSelection(ids);
+		window.app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(window.shows("#info-line textdisplay[field=name]", first));
+		REQUIRE(lines.selection() == ids);
+	};
+
+	// A new position alone: the marker keeps its length in beats, though 4 beats across the tempo change are not as
+	// many seconds as before.
+	select({early}, "Early");
+	window.type("#info-line textdisplay[field=start]", "2.3.1.0");
+	REQUIRE(window.app.waitUntil([&] { return marker(early).at("position") == 6 * g_quarter; }));
+	CHECK(marker(early).at("end") == 10 * g_quarter);
+
+	// Ctrl+Enter on the length gives every selected cycle marker the length typed, counted from its own start.
+	select({early, late}, "Early");
+	window.type("#info-line textdisplay[field=length]", "0.2.0.0", "Ctrl+Enter");
+	REQUIRE(window.app.waitUntil([&] { return marker(late).at("end") == 14 * g_quarter; }));
+	CHECK(marker(early).at("end") == 8 * g_quarter);
+}
+
 TEST_CASE("an untouched Ctrl+Enter on a marker's start gives every selected marker the first one's position", "[ui]")
 {
 	Window window;
@@ -1140,15 +1183,34 @@ TEST_CASE("the inspector's Retrospective Recording menu inserts the track's buff
 	play(62, 100, 1000, 2000);
 	choose("retrospective-linear");
 	REQUIRE(window.app.waitUntil([&] { return pitches() == std::vector<std::vector<int64_t>>{{62}}; }));
-	// Without input from cycle laps it stays disabled.
+	// Without input from cycle laps it stays disabled, also once the answer is in (#2096).
+	ui::EngineBinding& binding = window.app.appUi().binding();
+	const auto answered = [&] { return binding.waiting("midi.getRetrospective") == 0; };
 	play(63, 100, 1000, 2000);
 	window.click(".inspector .inspector-retrospective");
 	CHECK(window.call("midi.getRetrospective", {{"track", track}}).at("cycleLaps") == 0);
-	REQUIRE(window.app.waitUntil([&] { return elements(window.app, cycleDisabled).size() == 1; }));
+	REQUIRE(window.app.waitUntil(answered));
+	CHECK(elements(window.app, cycleDisabled).size() == 1);
 	window.click("#inspector-retrospective-menu menuitem.retrospective-empty");
 
 	// Insert as Cycle Recording: a part per lap.
 	window.call("transport.set", {{"left", 0}, {"right", 20000}, {"cycle", true}});
+	window.call("transport.play");
+	play(64, 5000, 8000, 20000);
+	play(65, 5000, 8000, 10000);
+	window.call("transport.stop");
+	window.call("audio.render", {{"frames", 64}});
+	// An answer from an earlier opening, here from before Empty Retrospective Record Buffer, doesn't enable it: the
+	// answers come in together, without a step of the UI in between (#2096).
+	const auto clickNow = [&](const std::string& selector)
+	{ window.app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {}); };
+	clickNow(".inspector .inspector-retrospective");
+	clickNow("#inspector-retrospective-menu menuitem.retrospective-empty");
+	clickNow(".inspector .inspector-retrospective");
+	REQUIRE(window.app.waitUntil(answered));
+	CHECK(window.call("midi.getRetrospective", {{"track", track}}).at("cycleLaps") == 0);
+	CHECK(elements(window.app, cycleDisabled).size() == 1);
+	window.app.ui().key(std::nullopt, "Escape");
 	window.call("transport.play");
 	play(64, 5000, 8000, 20000);
 	play(65, 5000, 8000, 10000);
@@ -1249,7 +1311,7 @@ TEST_CASE("the toolbar's setup pane shows, hides and orders its sections, with p
 	ui::Docking& docking = window.app.appUi().docking();
 	const std::vector<std::string> defaults = docking.sections("project", "toolbar");
 	CHECK(defaults ==
-		std::vector<std::string>{"tools", "autoScroll", "zoomPresets", "snap", "gridType", "quantize", "color",
+		std::vector<std::string>{"tools", "autoScroll", "zoomPresets", "snap", "gridType", "quantize", "color", "nudge",
 			"trackVisibility", "states", "rootKey", "zones"});
 	const auto openPane = [&window]
 	{
@@ -1340,17 +1402,83 @@ TEST_CASE("the toolbar's setup pane shows, hides and orders its sections, with p
 	atEdges(quantizeFirst);
 }
 
+TEST_CASE("the toolbar's Nudge section nudges, and with Mod Move Left and Move Right nudge a range's contents", "[ui]")
+{
+	// Reference manual pp. 62-63, 257 (#2178). Hidden by default, as the setup pane shows it.
+	Window window(1024);
+	CHECK(hasClass(window.app, "#toolbar [section=nudge]", "hidden"));
+	window.app.appUi().docking().setSectionHidden("project", "toolbar", "nudge", false);
+	// First in the toolbar, so that it has room in a window as narrow as the CI runners' monitors.
+	window.app.appUi().docking().moveSection("project", "toolbar", "nudge", "tools");
+	const uint64_t track = window.addTrack({{"type", "midi"}});
+	const uint64_t part = window.addPart(track, 4 * g_quarter, 4 * g_quarter, "Part");
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return !hasClass(window.app, "#toolbar [section=nudge]", "hidden") &&
+				!hasClass(window.app, "#toolbar [section=nudge]", "no-room");
+		}));
+	const auto click = [&window](const char* button, const std::vector<std::string>& modifiers = {})
+	{
+		window.app.ui().click(std::nullopt, {std::string("#toolbar button[nudge=") + button + "]", 0, std::nullopt},
+			ui::MouseButton::Left, 1, modifiers);
+		window.app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// Move Right moves the selected part.
+	window.display.select({part});
+	click("edit.nudgeRight");
+	REQUIRE(window.app.waitUntil([&] { return window.part(part).at("position") != 4 * g_quarter; }));
+	const int64_t step = window.part(part).at("position").get<int64_t>() - (4 * g_quarter);
+	CHECK(step > 0);
+
+	window.call("history.undo");
+	REQUIRE(window.app.waitUntil([&] { return window.part(part).at("position") == 4 * g_quarter; }));
+
+	// With a range in the part, from 2.5 to 3 seconds, and Range Tool Splits Partly Selected Events, Mod and Move
+	// Right move what lies in it, cut out of the part, and the range with it; Move Left moves the range alone.
+	window.call("settings.set", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}, {"value", true}});
+	window.display.setTool(ui::Tool::RangeSelection);
+	window.display.setRange(ui::RangeSelection{120000, 144000, {track}});
+	window.app.shell().step(std::chrono::milliseconds(0));
+	click("edit.nudgeRight", {"ctrl"});
+	REQUIRE(window.app.waitUntil([&] { return window.call("project.get").at("midiParts").size() == 3; }));
+	const int64_t moved = window.display.range().value_or(ui::RangeSelection{}).start;
+	CHECK(moved > 120000);
+	click("edit.nudgeLeft");
+	REQUIRE(window.app.waitUntil([&] { return window.display.range().value_or(ui::RangeSelection{}).start < moved; }));
+	CHECK(window.call("project.get").at("midiParts").size() == 3);
+}
+
 namespace
 {
+	// The toolbar's sections in their order, without those hidden in the setup pane, such as the Nudge section by
+	// default.
+	std::vector<std::string> shownSections(Window& window)
+	{
+		std::vector<std::string> shown;
+		for (const std::string& name : window.app.appUi().docking().sections("project", "toolbar"))
+			if (!hasClass(window.app, "#toolbar [section=" + name + "]", "hidden"))
+				shown.push_back(name);
+		return shown;
+	}
+
 	// Checks what the room in the project window's toolbar shows of an order of its sections (#1178, #1188): the
 	// shown sections before the spacer come first, those the window has no room for (.no-room) after them, and the
 	// first of those would not fit where the spacer is; no button covers the next one, the gaps are those of the
 	// order `expected` measured, and the last section ends as far from the toolbar's right edge as the first button
 	// starts from its left one. Returns the sections shown. Steps the shell first, unless step is false.
 	std::vector<std::string> checkToolbarRoom(
-		Window& window, const std::vector<std::string>& order, const ToolbarGaps& expected, bool step = true)
+		Window& window, const std::vector<std::string>& sections, const ToolbarGaps& expected, bool step = true)
 	{
-		const ToolbarGaps gaps = toolbarGaps(window, order, step);
+		if (step)
+			window.app.shell().step(std::chrono::milliseconds(0));
+		// The sections hidden in the setup pane, such as the Nudge section by default, take no room.
+		std::vector<std::string> order;
+		for (const std::string& name : sections)
+			if (!hasClass(window.app, "#toolbar [section=" + name + "]", "hidden"))
+				order.push_back(name);
+		const ToolbarGaps gaps = toolbarGaps(window, order, false);
 		const double ratio = window.app.main().dpRatio();
 		if (gaps.between.empty())
 			CHECK(std::abs(gaps.inset - expected.inset) <= 1.0); // no gap between sections before the last place
@@ -1414,7 +1542,7 @@ TEST_CASE("the toolbar shows the sections it has room for, the last before the s
 		Window window(width);
 		REQUIRE(window.app.main().pixelSize().width == width); // a smaller display would test something else
 		ui::Docking& docking = window.app.appUi().docking();
-		const std::vector<std::string> defaults = docking.sections("project", "toolbar");
+		const std::vector<std::string> defaults = shownSections(window);
 		// Narrower in dp first, then wider: the sections the room hid show again.
 		std::vector<float> ratios = {1.25F, 1.0F};
 		if (width == 1024)
@@ -1450,8 +1578,7 @@ TEST_CASE("Warp Quantize On/Off goes from the toolbar before any section does", 
 {
 	// The reference's toolbar hides its items one after another as the window narrows (the reference manual, p. 65).
 	Window window(1024);
-	const ui::Docking& docking = window.app.appUi().docking();
-	const std::vector<std::string> defaults = docking.sections("project", "toolbar");
+	const std::vector<std::string> defaults = shownSections(window);
 	const auto noRoom = [&window](const std::string& selector) { return hasClass(window.app, selector, "no-room"); };
 	const std::string warp = "#toolbar-quantize-warp";
 	// Narrower in dp step by step, from about 1463 dp, until the quantize section goes, and on until the section
@@ -1505,7 +1632,7 @@ TEST_CASE("the toolbar makes room for its sections with the widest labels, and f
 		Window window(width);
 		REQUIRE(window.app.main().pixelSize().width == width);
 		ui::Docking& docking = window.app.appUi().docking();
-		const std::vector<std::string> defaults = docking.sections("project", "toolbar");
+		const std::vector<std::string> defaults = shownSections(window);
 		const ToolbarGaps reference = toolbarGaps(window, defaults);
 		const std::vector<std::string> before = checkToolbarRoom(window, defaults, reference);
 
@@ -2574,6 +2701,163 @@ TEST_CASE("the inspector's MIDI Modifiers section shows and changes the track's 
 	CHECK(hasClass(window.app, ".inspector [section=modifiers]", "unavailable"));
 }
 
+TEST_CASE("Ctrl+Enter on the first part's untouched Transpose or Velocity takes its value for all", "[ui]")
+{
+	Window window;
+	const uint64_t midi = window.addTrack({{"type", "midi"}});
+	const uint64_t first = window.addPart(midi, 4 * g_quarter, 4 * g_quarter, "Intro");
+	const uint64_t second = window.addPart(midi, 12 * g_quarter, 8 * g_quarter, "Verse");
+	window.call("midiPart.set", {{"part", first}, {"transpose", 3}, {"velocity", -8}});
+	window.call("midiPart.set", {{"part", second}, {"transpose", -5}, {"velocity", 20}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("midiParts").size() == 2; }));
+	window.display.select({second, first});
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, "#info-line", "multiple"); }));
+	for (const auto& each : std::vector<std::pair<std::string, int>>{{"transpose", 3}, {"velocity", -8}})
+	{
+		const std::string& field = each.first;
+		const int value = each.second;
+		INFO(field);
+		const std::string selector = "#info-line valuefield[field=" + field + "]";
+		REQUIRE(window.shows(selector, std::to_string(value)));
+		window.click(selector, ui::MouseButton::Left, 2);
+		window.app.ui().key(std::nullopt, "Ctrl+Enter");
+		REQUIRE(window.app.waitUntil([&] { return window.part(second).at(field) == value; }));
+		CHECK(window.part(first).at(field) == value);
+	}
+}
+
+TEST_CASE("a part held at its limit by a relative drag of the info line's Transpose ends where it started", "[ui]")
+{
+	Window window;
+	const uint64_t midi = window.addTrack({{"type", "midi"}});
+	const uint64_t first = window.addPart(midi, 4 * g_quarter, 4 * g_quarter, "Intro");
+	const uint64_t second = window.addPart(midi, 12 * g_quarter, 8 * g_quarter, "Verse");
+	window.call("midiPart.set", {{"part", second}, {"transpose", 120}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("midiParts").size() == 2; }));
+	window.display.select({first, second});
+	REQUIRE(window.shows("#info-line textdisplay[field=name]", "Intro"));
+	const std::string field = "#info-line valuefield[field=transpose]";
+	REQUIRE(window.shows(field, "0"));
+
+	// Up until the second part is held at 127, the project arriving after each step, and back down to the start.
+	test::LateDrag drag(window.app, std::nullopt, field);
+	int steps = 0;
+	while (drag.value() < 10.0 && steps < 200)
+	{
+		drag.move(1, -1);
+		++steps;
+	}
+	REQUIRE(drag.value() >= 10.0);
+	REQUIRE(window.app.waitUntil([&] { return window.part(second).at("transpose") == 127; }));
+	drag.move(steps, 1);
+	drag.release();
+	REQUIRE(window.app.waitUntil([&] { return window.part(first).at("transpose") == 0; }));
+	CHECK(window.part(second).at("transpose") == 120);
+}
+
+TEST_CASE("an audio event held at 6 dB by a relative drag of the info line's volume ends where it started", "[ui]")
+{
+	Window window;
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"timeBase", "linear"}});
+	const Json media =
+		window.call("media.add", {{"path", "take.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 480000}})
+			.at("media");
+	const Json clip = window.call("clip.add", {{"media", media.at("id")}}).at("clip");
+	const auto add = [&](int64_t position)
+	{
+		return window
+			.call("audioEvent.add",
+				{{"track", audio}, {"clip", clip.at("id")}, {"position", position}, {"length", 24000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	};
+	const uint64_t first = add(0);
+	const uint64_t second = add(48000);
+	window.call("audioEvent.set", {{"event", second}, {"volume", 5.0}});
+	const auto volume = [&](uint64_t id) { return window.find("audioEvents", id).at("volume").get<double>(); };
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("audioEvents").size() == 2; }));
+	window.display.select({first, second});
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, "#info-line", "multiple"); }));
+	const std::string field = "#info-line valuefield[field=volume]";
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			const std::string shown = attribute(window.app, field, "value");
+			return !shown.empty() && std::stod(shown) == 0.0;
+		}));
+
+	// Up until the second event is held at 6 dB, the project arriving after each step, and back down to the start.
+	test::LateDrag drag(window.app, std::nullopt, field);
+	int steps = 0;
+	while (drag.value() < 2.0 && steps < 200)
+	{
+		drag.move(1, -1);
+		++steps;
+	}
+	REQUIRE(drag.value() >= 2.0);
+	REQUIRE(window.app.waitUntil([&] { return volume(second) == 6.0; }));
+	drag.move(steps, 1);
+	drag.release();
+	REQUIRE(window.app.waitUntil([&] { return volume(first) == 0.0; }));
+	CHECK(volume(second) == 5.0);
+}
+
+TEST_CASE("the inspector's random generators keep the values they show when their target changes unit", "[ui]")
+{
+	Window window;
+	const uint64_t keys = window.addTrack({{"type", "instrument"}, {"name", "Keys"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 1; }));
+	window.list.select({keys});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	for (const char* section : {"basics", "routing"})
+		window.click(".inspector [section=" + std::string(section) + "] .section-header");
+	const auto random = [&] { return window.channel(keys).at("modifiers").at("random")[1]; };
+	const std::string target = ".inspector select[control=modifiers-random-1-target]";
+	const std::string minimum = ".inspector valuefield[control=modifiers-random-1-minimum]";
+	const std::string maximum = ".inspector valuefield[control=modifiers-random-1-maximum]";
+	// Moves the target's choice by steps in its list: off, position, pitch, velocity, length.
+	const auto choose = [&](const char* key, int steps)
+	{
+		window.click(target);
+		for (int i = 0; i < steps; ++i)
+			window.app.ui().key(std::nullopt, key);
+		window.click(target);
+	};
+	constexpr int64_t perShown = time::g_ticksPerQuarter / 480;
+	window.call("channel.set",
+		{{"channel", window.channel(keys).at("id")},
+			{"modifiers", {{"random", {Json::object(), {{"target", "pitch"}, {"minimum", -12}, {"maximum", 12}}}}}}});
+	REQUIRE(window.shows(minimum, "-12"));
+
+	// Pitch to Position: the same numbers in ticks of 480 to a quarter note, with the limits of ticks, as one undo
+	// step.
+	const int64_t position = window.historyPosition();
+	choose("Up", 1);
+	REQUIRE(window.app.waitUntil([&] { return random().at("target") == "position"; }));
+	CHECK(random() == Json{{"target", "position"}, {"minimum", -12 * perShown}, {"maximum", 12 * perShown}});
+	CHECK(window.historyPosition() == position + 1);
+	CHECK(window.shows(minimum, "-12"));
+	CHECK(window.shows(maximum, "12"));
+	REQUIRE(window.app.waitUntil([&] { return attribute(window.app, maximum, "max") == "480"; }));
+
+	// Length is in ticks too: the values stay; its maximum goes up to a quarter note.
+	choose("Down", 3);
+	REQUIRE(window.app.waitUntil([&] { return random().at("target") == "length"; }));
+	CHECK(random().at("minimum") == -12 * perShown);
+	window.type(maximum, "480");
+	REQUIRE(window.app.waitUntil([&] { return random().at("maximum") == engine::midi::g_maxRandomTicks; }));
+
+	// Back to Velocity: the numbers shown, kept within -127 to 127, which are its limits again.
+	choose("Up", 1);
+	REQUIRE(window.app.waitUntil([&] { return random().at("target") == "velocity"; }));
+	CHECK(random() == Json{{"target", "velocity"}, {"minimum", -12}, {"maximum", 127}});
+	CHECK(window.shows(minimum, "-12"));
+	CHECK(window.shows(maximum, "127"));
+	REQUIRE(window.app.waitUntil([&] { return attribute(window.app, minimum, "min") == "-127"; }));
+	CHECK(attribute(window.app, maximum, "max") == "127");
+}
+
 TEST_CASE("a MIDI modifier or a part's transpose dragged back to where it started while the engine answers late ends "
 		  "there",
 	"[ui]")
@@ -2621,10 +2905,15 @@ TEST_CASE("a MIDI modifier or a part's transpose dragged back to where it starte
 		"#info-line valuefield[field=transpose]", [&] { return window.part(part).at("transpose").get<int64_t>(); });
 }
 
-TEST_CASE("the inspector routes a MIDI or instrument track's MIDI input from all MIDI inputs or the chord pads", "[ui]")
+TEST_CASE("the inspector routes a MIDI or instrument track's MIDI input from all MIDI inputs, the chord pads or a port",
+	"[ui]")
 {
-	// Reference manual p. 1367: Chord Pads as the input routing (#1089).
-	Window window;
+	// Reference manual p. 1367: Chord Pads as the input routing (#1089); p. 348: a single MIDI input (#641).
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("Keys");
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	Window window(1200, std::move(backends));
 	const uint64_t keys = window.addTrack({{"type", "instrument"}, {"name", "Keys"}});
 	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 1; }));
 	window.list.select({keys});
@@ -2638,6 +2927,110 @@ TEST_CASE("the inspector routes a MIDI or instrument track's MIDI input from all
 	// Another client's choice shows.
 	window.call("channel.set", {{"channel", window.channel(keys).at("id")}, {"midiInput", "none"}});
 	CHECK(window.shows(".inspector select[control=input]", "none"));
+	// The input ports come after Not Connected, by the names they show as.
+	window.call("midi.setPort", {{"id", "Keys"}, {"input", true}, {"showAs", "My keys"}});
+	const auto lists = [&]
+	{
+		Rml::Context& context = window.app.main().context();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(
+					context.GetDocument(i)->QuerySelector(".inspector select[control=input]")))
+				for (int option = 0; option < select->GetNumOptions(); ++option)
+					if (select->GetOption(option)->GetAttribute<Rml::String>("value", "") == "dummy/in/Keys")
+						return select->GetOption(option)->GetInnerRML() == "My keys";
+		return false;
+	};
+	REQUIRE(window.app.waitUntil(lists));
+	window.click(".inspector select[control=input]");
+	window.app.ui().key(std::nullopt, "Down");
+	window.click(".inspector select[control=input]");
+	REQUIRE(window.app.waitUntil([&] { return window.channel(keys).at("midiInput") == "dummy/in/Keys"; }));
+	CHECK(window.shows(".inspector select[control=input]", "dummy/in/Keys"));
+}
+
+TEST_CASE(
+	"Shift+Alt in the inspector's Input Routing sets the MIDI input of every selected MIDI or instrument track", "[ui]")
+{
+	// Reference manual p. 348 (#2182), in one undo step; the selected audio track has no MIDI input.
+	Window window;
+	const uint64_t keys = window.addTrack({{"type", "instrument"}, {"name", "Keys"}});
+	const uint64_t bass = window.addTrack({{"type", "midi"}, {"name", "Bass"}});
+	const uint64_t vox = window.addTrack({{"type", "audio"}, {"name", "Vox"}});
+	const uint64_t lead = window.addTrack({{"type", "instrument"}, {"name", "Lead"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 4; }));
+	window.list.select({keys, bass, vox});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	// A track's channel in the project window's copy of the project, which the inspector shows. The copy follows the
+	// engine late: an answer asked for before a choice may arrive after it and show the old input again until the
+	// choice's own change arrives. Waiting on the engine alone, the list could show "all" after the undo only because
+	// the choice hadn't arrived yet; picking Chord Pads while the list then showed it again changed nothing (#2228).
+	const auto shown = [&](uint64_t track)
+	{
+		const Json& project = window.display.project();
+		for (const Json& each : project.at("tracks"))
+			if (each.at("id") == track)
+				for (const Json& channel : project.at("channels"))
+					if (channel.at("id") == each.at("channel"))
+						return channel;
+		return Json(); // null: at() throws, which waitUntil waits out
+	};
+	// Chord Pads, the list's second choice, clicked holding the modifiers.
+	const auto chooseChordPads = [&](const std::vector<std::string>& modifiers)
+	{
+		REQUIRE(window.shows(".inspector select[control=input]", "all"));
+		window.click(".inspector select[control=input]");
+		// RmlUi lays an open list out when it draws it, and the shell doesn't draw a hidden window on every step
+		// everywhere (Linux CI): a screenshot draws it.
+		window.app.screenshot("inspector-input-list-open", {200, 200});
+		Rml::Element* option = nullptr;
+		Rml::Context& context = window.app.main().context();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(
+					context.GetDocument(i)->QuerySelector(".inspector select[control=input]")))
+				option = select->GetOption(1);
+		REQUIRE(option != nullptr);
+		const Rml::Vector2f at =
+			option->GetAbsoluteOffset(Rml::BoxArea::Border) + (option->GetBox().GetSize(Rml::BoxArea::Border) / 2.0F);
+		window.app.ui().click(std::nullopt,
+			{"", 0, ui::Point{static_cast<int>(std::lround(at.x)), static_cast<int>(std::lround(at.y))}},
+			ui::MouseButton::Left, 1, modifiers);
+		window.app.shell().step(std::chrono::milliseconds(0));
+	};
+	// Without them, only the track the inspector shows.
+	chooseChordPads({});
+	REQUIRE(window.app.waitUntil([&] { return shown(keys).at("midiInput") == "chordPads"; }));
+	CHECK(window.channel(bass).at("midiInput") == "all");
+	window.call("history.undo");
+	const int64_t position = window.historyPosition();
+	chooseChordPads({"shift", "alt"});
+	REQUIRE(window.app.waitUntil([&] { return shown(bass).at("midiInput") == "chordPads"; }));
+	CHECK(window.channel(keys).at("midiInput") == "chordPads");
+	CHECK(window.channel(lead).at("midiInput") == "all");
+	CHECK(window.historyPosition() == position + 1);
+	window.call("history.undo");
+	CHECK(window.channel(keys).at("midiInput") == "all");
+	CHECK(window.channel(bass).at("midiInput") == "all");
+
+	// The same from the keyboard: Down in the open list, with and without the modifiers.
+	const auto downToChordPads = [&](const std::string& keyName)
+	{
+		REQUIRE(window.shows(".inspector select[control=input]", "all"));
+		window.click(".inspector select[control=input]");
+		window.app.ui().key(std::nullopt, keyName);
+		window.click(".inspector select[control=input]");
+	};
+	downToChordPads("Down");
+	REQUIRE(window.app.waitUntil([&] { return shown(keys).at("midiInput") == "chordPads"; }));
+	CHECK(window.channel(bass).at("midiInput") == "all");
+	window.call("history.undo");
+	downToChordPads("Shift+Alt+Down");
+	REQUIRE(window.app.waitUntil([&] { return shown(bass).at("midiInput") == "chordPads"; }));
+	CHECK(window.channel(keys).at("midiInput") == "chordPads");
+	CHECK(window.channel(lead).at("midiInput") == "all");
+	CHECK(window.historyPosition() == position + 1);
+	window.call("history.undo");
+	CHECK(window.channel(keys).at("midiInput") == "all");
+	CHECK(window.channel(bass).at("midiInput") == "all");
 }
 
 TEST_CASE("the inspector's MIDI Inserts and MIDI Sends sections show and change the track's MIDI effects", "[ui]")
@@ -2837,4 +3230,18 @@ TEST_CASE("the inspector's Note Expression section shows and changes the track's
 	CHECK_FALSE(hasClass(window.app, section + "button[control=noteExpression-learn]", "checked"));
 	window.call("history.undo");
 	REQUIRE(window.app.waitUntil([&] { return setup().at("inputs") == Json::array({tuning}); }));
+
+	// With a single port as the track's MIDI input, Learn takes the controllers of that port only, also of one outside
+	// all MIDI inputs (#641).
+	window.call("channel.set", {{"channel", window.channel(keys).at("id")}, {"midiInput", "dummy/in/" + pads}});
+	window.click(section + "button[control=noteExpression-learn]");
+	REQUIRE(window.app.waitUntil(
+		[&] { return hasClass(window.app, section + "button[control=noteExpression-learn]", "checked"); }));
+	REQUIRE(send(*keysOut, 23));
+	for (int i = 0; i < 3; ++i)
+		window.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(setup().at("inputs").size() == 1);
+	REQUIRE(send(*padsOut, 24));
+	REQUIRE(window.app.waitUntil([&] { return setup().at("inputs").size() == 2; }));
+	CHECK(setup().at("inputs").at(1).at("input") == "cc24");
 }

@@ -2,6 +2,7 @@
 #include "ui/docking.h"
 
 #include "platform/log.h"
+#include "ui/cursors.h"
 #include "ui/displays.h"
 #include "ui/keycommands.h"
 #include "ui/livereload.h"
@@ -31,9 +32,9 @@ namespace gnubase::ui
 		using engine::Json;
 
 		// The events a docking window's document gets, all but focus as they bubble up.
-		constexpr std::array<Rml::EventId, 8> g_events = {Rml::EventId::Change, Rml::EventId::Click,
-			Rml::EventId::Dblclick, Rml::EventId::Dragend, Rml::EventId::Dragdrop, Rml::EventId::Keydown,
-			Rml::EventId::Mousedown, Rml::EventId::Tabchange};
+		constexpr std::array<Rml::EventId, 9> g_events = {Rml::EventId::Change, Rml::EventId::Click,
+			Rml::EventId::Dblclick, Rml::EventId::Dragend, Rml::EventId::Dragdrop, Rml::EventId::Dragmove,
+			Rml::EventId::Keydown, Rml::EventId::Mousedown, Rml::EventId::Tabchange};
 
 		// The order in which Tab activates the zones (p. 100): the project zone, the Channel zone, then the left, lower
 		// and right zones.
@@ -43,12 +44,35 @@ namespace gnubase::ui
 		constexpr Size g_panelWindowSize{800, 500};
 		constexpr double g_mostSize = 100000.0; // dp a zone or resizable element can have, whatever ui.layout says
 
+		// Whether a window's title bar has Show Menu Bar in its context menu (Windows, reference manual p. 55): a strip
+		// with default="title-bar" is hidden by default there, and shown elsewhere, so that the user can reach it
+		// (#2092).
+#ifdef _WIN32
+		constexpr bool g_menuBarInTitleBar = true;
+#else
+		constexpr bool g_menuBarInTitleBar = false;
+#endif
+
 		// The nearest element from element up that has the attribute, or null.
 		Rml::Element* closestWith(Rml::Element* element, const char* attribute)
 		{
 			while (element != nullptr && !element->HasAttribute(attribute))
 				element = element->GetParentNode();
 			return element;
+		}
+
+		// Whether a tab or a setup pane's section button that is dragged can be dropped onto the element: a tab onto a
+		// tab of its own tab group, a section button onto one of its own pane.
+		bool takesDrop(Rml::Element& dragged, Rml::Element* onto)
+		{
+			if (dragged.GetTagName() == "tab")
+			{
+				Rml::Element* tab = closestWith(onto, "panel");
+				return tab != nullptr && tab->GetTagName() == "tab" &&
+					closestWith(tab, "zone") == closestWith(&dragged, "zone");
+			}
+			Rml::Element* item = closestWith(onto, "setup-section");
+			return item != nullptr && closestWith(item, "setup") == closestWith(&dragged, "setup");
 		}
 
 		// Whether Tab belongs to the element, as RmlUi or the widget handles it, rather than to the zones: a text
@@ -202,7 +226,7 @@ namespace gnubase::ui
 	Docking::Docking(engine::Engine& engine, EngineBinding& binding, Shell& shell, std::filesystem::path panelWindow,
 		bool hiddenWindows)
 		: m_binding(binding), m_shell(shell), m_panelWindow(std::move(panelWindow)), m_hiddenWindows(hiddenWindows),
-		  m_reloadEvent(g_documentReloadEvent), m_closeEvent(g_dialogCloseEvent)
+		  m_reloadEvent(g_documentReloadEvent), m_closeEvent(g_dialogCloseEvent), m_sectionsEvent(g_sectionsAddedEvent)
 	{
 		const engine::Result layout = engine::Client(engine).call("settings.get", {{"key", "ui.layout"}});
 		if (layout.ok() && layout.value.at("value").is_object())
@@ -288,11 +312,13 @@ namespace gnubase::ui
 		{
 			document.AddEventListener(Rml::EventId::Focus, this, true);
 			document.AddEventListener(m_reloadEvent, this);
+			document.AddEventListener(m_sectionsEvent, this);
 		}
 		else
 		{
 			document.RemoveEventListener(Rml::EventId::Focus, this, true);
 			document.RemoveEventListener(m_reloadEvent, this);
+			document.RemoveEventListener(m_sectionsEvent, this);
 		}
 	}
 
@@ -391,6 +417,11 @@ namespace gnubase::ui
 					item->SetInnerRML(known.label);
 				}
 		return learned;
+	}
+
+	void sectionsAdded(Rml::Element& element)
+	{
+		element.DispatchEvent(g_sectionsAddedEvent, {});
 	}
 
 	void Docking::arrangeSections(Rml::Element& element)
@@ -679,7 +710,10 @@ namespace gnubase::ui
 		if (value != nullptr && value->is_boolean())
 			return value->get<bool>();
 		const Rml::Element* strip = element(window, "[strip=" + name + "]");
-		return strip == nullptr || attribute(*strip, "default") != "hidden";
+		if (strip == nullptr)
+			return true;
+		const std::string shown = attribute(*strip, "default");
+		return shown != "hidden" && (shown != "title-bar" || !g_menuBarInTitleBar);
 	}
 
 	void Docking::setVisible(const std::string& window, const std::string& name, bool visible)
@@ -885,8 +919,30 @@ namespace gnubase::ui
 	void Docking::setSectionHidden(
 		const std::string& window, const std::string& set, const std::string& id, bool hidden)
 	{
+		if (changeSection(window, set, id, hidden))
+		{
+			save();
+			apply();
+		}
+	}
+
+	void Docking::showAllSections(const std::string& window, const std::string& set)
+	{
+		// One save for all, not one for each section (#566).
+		bool changed = false;
+		for (const std::string& id : sections(window, set))
+			changed = changeSection(window, set, id, false) || changed;
+		if (changed)
+		{
+			save();
+			apply();
+		}
+	}
+
+	bool Docking::changeSection(const std::string& window, const std::string& set, const std::string& id, bool hidden)
+	{
 		if (section(window, set, id) == nullptr)
-			return;
+			return false;
 		// Every hidden one, so that the defaults no longer count, and the order, so that a later set can tell which
 		// sections this one had; with those the window doesn't know. Without a saved hidden list those still have
 		// their defaults, which the window doesn't know either: the default list names them, so that they keep them.
@@ -909,8 +965,7 @@ namespace gnubase::ui
 			json.erase("default");
 		else
 			json["default"] = defaults;
-		save();
-		apply();
+		return true;
 	}
 
 	void Docking::resetSections(const std::string& window, const std::string& set)
@@ -1102,10 +1157,10 @@ namespace gnubase::ui
 		}
 	}
 
-	void Docking::addWindow(
-		const std::string& name, std::function<WindowId()> current, std::function<void(bool open)> setOpen)
+	void Docking::addWindow(const std::string& name, std::function<WindowId()> current,
+		std::function<void(bool open)> setOpen, std::function<void()> placed)
 	{
-		AppWindow window{name, std::move(current), std::move(setOpen), false, {}, false};
+		AppWindow window{name, std::move(current), std::move(setOpen), std::move(placed), false, {}, false};
 		const WindowId id = window.current();
 		window.open = id != 0 && m_shell.find(id) != nullptr;
 		if (window.open)
@@ -1160,6 +1215,8 @@ namespace gnubase::ui
 				m_shell.setMaximized(id, false); // the saved bounds are the normal ones
 				m_shell.setBounds(id, *saved);
 				window.bounds = m_shell.bounds(id);
+				if (window.placed)
+					window.placed(); // bounds it changes go into ui.layout with the next saveWindows
 			}
 			m_shell.setMaximized(id, maximized);
 			window.maximized = maximized;
@@ -1182,6 +1239,25 @@ namespace gnubase::ui
 		if (entry.value("fittedWidth", Json()) == width)
 			return;
 		entry["fittedWidth"] = width;
+		m_unsaved = true;
+	}
+
+	std::optional<float> Docking::boundsScale(const std::string& name) const
+	{
+		const Json* scale = find(m_layout, {"windows", name, "uiScale"});
+		if (scale == nullptr || !scale->is_number() || !(scale->get<float>() > 0.0F))
+			return std::nullopt;
+		return scale->get<float>();
+	}
+
+	void Docking::setBoundsScale(const std::string& name, float scale)
+	{
+		Json& entry = m_layout["windows"][name];
+		if (!entry.is_object())
+			entry = Json::object();
+		if (entry.value("uiScale", Json()) == scale)
+			return;
+		entry["uiScale"] = scale;
 		m_unsaved = true;
 	}
 
@@ -1598,6 +1674,11 @@ namespace gnubase::ui
 				}
 			return;
 		}
+		if (event.GetType() == m_sectionsEvent)
+		{
+			arrangeSections(*target);
+			return;
+		}
 		if (event.GetType() == m_closeEvent)
 		{
 			if (target->GetOwnerDocument() == m_presetDialog.get())
@@ -1636,6 +1717,15 @@ namespace gnubase::ui
 		case Rml::EventId::Dragend:
 			if (target->GetTagName() == "splitter" && target->HasAttribute("for"))
 				save();
+			else if (target->GetTagName() == "tab" || target->HasAttribute("setup-section"))
+				setPointer(*target, "");
+			break;
+		case Rml::EventId::Dragmove:
+			// A dragged tab or section button shows the not-allowed pointer where its drop does nothing
+			// (docs/features/pointers.md).
+			if (auto* dragged = static_cast<Rml::Element*>(event.GetParameter<void*>("drag_element", nullptr));
+				dragged != nullptr && (dragged->GetTagName() == "tab" || dragged->HasAttribute("setup-section")))
+				setPointer(*dragged, takesDrop(*dragged, target) ? "" : "no-drop");
 			break;
 		case Rml::EventId::Dblclick:
 			// A zone's splitter hides it; an element that isn't a zone, such as the track list, stays.
@@ -1682,12 +1772,8 @@ namespace gnubase::ui
 			}
 			else if (const Rml::Element* all = closestWith(target, "setup-all"); all != nullptr && !window.empty())
 			{
-				later(
-					[this, window = std::move(window), set = attribute(*all, "setup-all")]
-					{
-						for (const std::string& id : sections(window, set))
-							setSectionHidden(window, set, id, false);
-					});
+				later([this, window = std::move(window), set = attribute(*all, "setup-all")]
+					{ showAllSections(window, set); });
 			}
 			else if (const Rml::Element* button = closestWith(target, "id");
 				button != nullptr && button->GetId() == "dock")

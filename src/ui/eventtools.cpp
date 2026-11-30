@@ -264,6 +264,7 @@ namespace gnubase::ui
 		if (!alive() || !m_mouse || m_drag != Drag::None)
 			return;
 		setPointer(*m_area, pointerAt(m_mouse->first, m_mouse->second, m_held));
+		showBendHandle();
 	}
 
 	void EventDisplay::showContextMenus()

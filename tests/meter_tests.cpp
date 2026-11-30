@@ -7,6 +7,7 @@
 #include "engine/engine.h"
 #include "testutils/heldjob.h"
 #include "testutils/stopandjoin.h"
+#include "testutils/testutils.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -926,7 +927,8 @@ TEST_CASE("meter.get refuses a channel deleted while no device runs", "[integrat
 	REQUIRE(waitForLost(client, true));
 	run(client, "track.remove", {{"track", added.at("track").at("id")}});
 	CHECK_THAT(reject(client, "meter.get", {{"channels", {channel}}}), ContainsSubstring(std::to_string(channel)));
-	CHECK(run(client, "meter.get").at("channels").empty());
+	// Only the busses are left.
+	CHECK(run(client, "meter.get").at("channels").size() == run(client, "project.get").at("busses").size());
 }
 
 TEST_CASE("a mono channel's second side starts over when it moves to a mono bus and back", "[integration]")
@@ -975,7 +977,60 @@ TEST_CASE("meter.get lists the channels asked for, also before they played", "[i
 	REQUIRE(meters.at("channels").size() == 1);
 	CHECK(meters.at("channels").at(0).at("peak").empty());
 	CHECK(run(client, "meter.get", {{"channels", Json::array()}}).at("channels").empty());
-	CHECK(run(client, "meter.get").at("channels").size() == 1);
+	// Every channel, then the busses (the input and output channels).
+	const Json all = run(client, "meter.get").at("channels");
+	const Json busses = run(client, "project.get").at("busses");
+	REQUIRE(all.size() == 1 + busses.size());
+	CHECK(all.at(0).at("channel") == channel);
+	CHECK(all.at(1).at("channel") == busses.at(0).at("id"));
+}
+
+TEST_CASE("the input and output busses' meters read what goes through them", "[integration]")
+{
+	// A 1 kHz sine at -6 dBFS on the inputs, monitored by a stereo audio track that plays on the main mix.
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"blockSize", 64},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 1000.0}, {"Level", 0.5}}}}}});
+	const auto channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+	ObjectId input = 0;
+	ObjectId output = 0;
+	const Json project = run(client, "project.get");
+	for (const Json& bus : project.at("busses"))
+		if (bus.at("direction") == "input" && input == 0)
+			input = bus.at("id").get<ObjectId>();
+		else if (bus.at("mainMix") == true)
+			output = bus.at("id").get<ObjectId>();
+	REQUIRE(input != 0);
+	REQUIRE(output != 0);
+	const auto meters = [&] { return run(client, "meter.get", {{"channels", {input, output}}}).at("channels"); };
+	run(client, "audio.render", {{"frames", 4800}});
+	// The input bus reads the device's inputs whether a track plays them or not; the main mix stays silent.
+	Json read = meters();
+	REQUIRE(read.at(0).at("peak").size() == 2);
+	CHECK(read.at(0).at("peak").at(1).get<double>() == Approx(-6.02).margin(0.05));
+	REQUIRE(read.at(1).at("peak").size() == 2);
+	CHECK(read.at(1).at("peak").at(0).is_null());
+
+	run(client, "channel.set", {{"channel", channel}, {"monitor", true}});
+	run(client, "audio.render", {{"frames", 4800}});
+	read = meters();
+	CHECK(read.at(1).at("peak").at(0).get<double>() == Approx(-6.02).margin(0.05));
+	CHECK(read.at(1).at("peakMax").at(1).get<double>() == Approx(-6.02).margin(0.05));
+
+	// The frame reader reads them as channels; a reset of the channels' maxima resets theirs too.
+	MeterFrame frame;
+	frame.channels = {input, output};
+	engine.readMeters(frame);
+	REQUIRE(frame.levels.size() == 2);
+	REQUIRE(frame.levels[1].channels == 2);
+	CHECK(decibels(frame.levels[1].peakMax[0]) == Approx(-6.02).margin(0.05));
+	run(client, "meter.reset", {{"meters", "channels"}});
+	read = meters();
+	CHECK(read.at(0).at("peakMax").at(0).is_null());
+	CHECK(read.at(1).at("peakMax").at(0).is_null());
+	CHECK_FALSE(run(client, "meter.get").at("main").at("peakMax").at(0).is_null());
 }
 
 TEST_CASE("the loudness meter reads EBU Tech 3341's changing levels", "[unit]")
@@ -1608,4 +1663,58 @@ TEST_CASE("the loudness measurement goes on when a lost device returns, and star
 		CHECK(loudness.at("seconds").get<double>() == Approx(1.0).margin(0.1));
 		CHECK(loudness.at("integrated").get<double>() == Approx(-6.02).margin(0.1));
 	}
+}
+
+TEST_CASE("measurement presets keep the thresholds and those another process saved meanwhile", "[unit]")
+{
+	// Reference manual p. 539: presets of the meter display's thresholds, in the user setting meter.presets. Two
+	// engines on one settings folder stand for two GNUbase processes.
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	Engine otherEngine(gnubase::audio::makeBackends(), dir.path());
+	Client other(otherEngine);
+	const auto presets = [&client] { return run(client, "settings.get", {{"key", "meter.presets"}}).at("value"); };
+
+	// A preset holds all eight thresholds, the current ones unless given.
+	run(client, "settings.set", {{"key", "meter.integratedReference"}, {"value", -16.0}});
+	run(client, "meter.savePreset", {{"name", "Streaming"}});
+	run(other, "meter.savePreset", {{"name", "Broadcast"}, {"values", {{"meter.truePeakReference", -2.0}}}});
+	run(client, "meter.savePreset", {{"name", "Loud"}, {"values", {{"meter.momentaryMaxTolerance", 2.0}}}});
+	const Json saved = presets();
+	REQUIRE(saved.size() == 3);
+	CHECK(saved.at("Streaming").size() == 8);
+	CHECK(saved.at("Streaming").at("meter.integratedReference") == -16.0);
+	CHECK(saved.at("Streaming").at("meter.truePeakReference") == -1.0);
+	CHECK(saved.at("Broadcast").at("meter.truePeakReference") == -2.0);
+	CHECK(saved.at("Loud").at("meter.momentaryMaxTolerance") == 2.0);
+	CHECK(saved.at("Loud").at("meter.integratedReference") == -16.0);
+
+	// Each value must be a threshold that fits its setting, and the name not empty.
+	CHECK_THAT(reject(client, "meter.savePreset", {{"name", "x"}, {"values", {{"meter.truePeakReference", 9.0}}}}),
+		ContainsSubstring("meter.truePeakReference"));
+	CHECK_THAT(reject(client, "meter.savePreset", {{"name", "x"}, {"values", {{"meter.scale", "din"}}}}),
+		ContainsSubstring("meter.scale"));
+	CHECK_THAT(reject(client, "meter.savePreset", {{"name", ""}}), ContainsSubstring("name"));
+	// Nor can settings.set put any other setting into a preset, which couldn't be loaded.
+	CHECK_THAT(reject(client, "settings.set", {{"key", "meter.presets"}, {"value", {{"x", {{"meter.scale", "din"}}}}}}),
+		ContainsSubstring("meter.presets"));
+
+	// Removing one keeps the others, also those the other process saved.
+	run(client, "meter.removePreset", {{"name", "Streaming"}});
+	CHECK(presets().size() == 2);
+	CHECK(presets().contains("Broadcast"));
+	CHECK_THAT(reject(client, "meter.removePreset", {{"name", "Streaming"}}), ContainsSubstring("Streaming"));
+}
+
+TEST_CASE("the alignment level is one of the levels of its list", "[unit]")
+{
+	// Reference manual p. 534: -9, -12, -14, -15, -18, -20 or -22 dBFS.
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	run(client, "settings.set", {{"key", "meter.alignmentLevel"}, {"value", -9}});
+	CHECK(run(client, "settings.get", {{"key", "meter.alignmentLevel"}}).at("value") == -9);
+	CHECK_THAT(reject(client, "settings.set", {{"key", "meter.alignmentLevel"}, {"value", -16}}),
+		ContainsSubstring("meter.alignmentLevel"));
 }

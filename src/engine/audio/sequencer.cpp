@@ -2,6 +2,7 @@
 #include "engine/audio/sequencer.h"
 
 #include "engine/graph/graph.h"
+#include "engine/metronome/metronome.h"
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/midivalues.h"
 #include "engine/plugins/pluginslot.h"
@@ -483,7 +484,7 @@ namespace gnubase::engine
 			auto unmodified = std::make_unique<MidiSequence>();
 			unmodified->notes = sequence->preNotes;
 			unmodified->expressions = sequence->preExpressions;
-			unmodified->controllers = sequence->controllers;
+			unmodified->controllers = sequence->preCompiled ? sequence->preControllers : sequence->controllers;
 			unmodified->chase = sequence->chase;
 			// The input on the track's MIDI channel, through the drum map's input mapping or Live Input and the
 			// articulation map's remote triggers, as the parts' notes in preNotes go through both maps.
@@ -1003,6 +1004,13 @@ namespace gnubase::engine
 			}
 			moveAddOns(sequence.articulations, sequence.inputChannel, 0, out);
 		}
+		if (m_inputEnding)
+		{
+			m_inputEnding = false;
+			for (uint16_t index = 0; index < g_notes; ++index)
+				if (std::exchange(m_inputEnds[index], false) && m_inputHeld[index])
+					endInput(index, 0, out);
+		}
 		for (graph::ProcessEvent event : m_input)
 		{
 			// The bypass leaves out the input's expression where it plays; the track still records it.
@@ -1017,9 +1025,8 @@ namespace gnubase::engine
 			}
 			auto ends = static_cast<uint16_t>(g_notes);
 			const bool plays = modifyInput(sequence, transport.position + event.offset, event, ends);
-			// Still held if the buffer was full: then a stop ends it.
-			if (ends != g_notes && out.add(noteEvent(graph::ProcessEvent::Type::NoteOff, ends, event.offset)))
-				m_inputHeld[ends] = false;
+			if (ends != g_notes)
+				endInput(ends, event.offset, out);
 			if (!plays)
 				continue;
 			out.add(event);
@@ -1656,6 +1663,18 @@ namespace gnubase::engine
 		return true;
 	}
 
+	void MidiSequencer::endInput(uint16_t index, uint32_t offset, graph::EventBuffer& out) noexcept
+	{
+		if (out.add(noteEvent(graph::ProcessEvent::Type::NoteOff, index, offset)))
+		{
+			m_inputHeld[index] = false;
+			return;
+		}
+		// No room: still held, it ends in the next block, as endAll's notes do (#870).
+		m_inputEnds[index] = true;
+		m_inputEnding = true;
+	}
+
 	void MidiSequencer::endAll(uint32_t offset, graph::EventBuffer& out) noexcept
 	{
 		size_t kept = 0;
@@ -1709,26 +1728,31 @@ namespace gnubase::engine
 		}
 	}
 
-	void MidiSequencer::thru(const graph::EventBuffer& events, bool on) noexcept
+	void MidiSequencer::thru(const graph::EventBuffer& events, bool on, uint64_t port) noexcept
 	{
 		using Type = graph::ProcessEvent::Type;
 		constexpr std::array<uint8_t, 3> pedals = {64, 66, 69};
-		if (on)
-		{
-			m_input.merge(events);
-			for (const graph::ProcessEvent& event : events)
-				if (event.type == Type::NoteOn || event.type == Type::NoteOff)
-					m_thruDown[((event.channel % 16) * 128) + (event.key % 128)] = event.type == Type::NoteOn;
-				else if (event.type == Type::Controller && graph::holdsNotes(event.key))
-					m_thruPedals[(size_t{event.channel % 16U} * 3) +
-						static_cast<size_t>(std::find(pedals.begin(), pedals.end(), event.key) - pedals.begin())] =
-						!graph::endsNotes(event);
-			m_thruHolds = m_thruHolds || !events.empty();
+		if (m_thruHolds && (!on || port != m_thruPort))
+			releaseThru();
+		m_thruPort = port;
+		if (!on)
 			return;
-		}
-		if (!m_thruHolds)
-			return;
-		// Turned off while a key or pedal is held: its release would never come.
+		m_input.merge(events);
+		for (const graph::ProcessEvent& event : events)
+			if (event.type == Type::NoteOn || event.type == Type::NoteOff)
+				m_thruDown[((event.channel % 16) * 128) + (event.key % 128)] = event.type == Type::NoteOn;
+			else if (event.type == Type::Controller && graph::holdsNotes(event.key))
+				m_thruPedals[(size_t{event.channel % 16U} * 3) +
+					static_cast<size_t>(std::find(pedals.begin(), pedals.end(), event.key) - pedals.begin())] =
+					!graph::endsNotes(event);
+		m_thruHolds = m_thruHolds || !events.empty();
+	}
+
+	void MidiSequencer::releaseThru() noexcept
+	{
+		using Type = graph::ProcessEvent::Type;
+		constexpr std::array<uint8_t, 3> pedals = {64, 66, 69};
+		// Turned off or moved to another source while a key or pedal is held: its release would never come.
 		m_input.nextSource();
 		graph::ProcessEvent release;
 		release.type = Type::NoteOff;
@@ -1766,6 +1790,19 @@ namespace gnubase::engine
 	{
 		release(departed, staying, stayingSends, passed);
 		departed.forget();
+	}
+
+	void InstrumentChannel::releaseNotesOf(metronome::Metronome& departed,
+		const std::vector<std::shared_ptr<MidiSequencer>>& staying,
+		const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends, const std::vector<PassedNotes>& passed) noexcept
+	{
+		// Forgotten only where it played: rerouted elsewhere and back within one block, the program's release is for
+		// an instrument that never got the note, and the note-off must still reach the one that holds it.
+		const uint16_t index = departed.noteIndex();
+		const bool here = index < m_held.size() && m_held[index] && departed.holds(index);
+		release(departed, staying, stayingSends, passed);
+		if (here)
+			departed.forget();
 	}
 
 	MidiSendTap::MidiSendTap(std::shared_ptr<MidiSequencer> source, size_t slot)

@@ -9,6 +9,7 @@
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "platform/text.h"
 
 #include <algorithm>
 #include <array>
@@ -418,7 +419,6 @@ namespace gnubase::engine
 			return {{"start", *start}, {"end", *end}};
 		}
 
-		// Moves the cursor to the next marker after it, or the previous one before it. Without one it stays.
 		// With the user setting transport.cycleFollowsMarkers, locating to a marker sets the locators to it: a cycle
 		// marker's range, or from a position marker to the next marker after it on its track (none: they stay).
 		void followMarker(const Project& project, CommandContext& context, const Marker& marker)
@@ -580,13 +580,6 @@ namespace gnubase::engine
 			return first < last ? std::string(first, last) : std::string();
 		}
 
-		std::string lowered(std::string text)
-		{
-			std::transform(text.begin(), text.end(), text.begin(),
-				[](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
-			return text;
-		}
-
 		// A time in beats or seconds as ticks or samples.
 		int64_t fromCsvTime(
 			const Project& project, time::TimeBase base, std::string text, const char* column, bool decimalComma)
@@ -620,7 +613,7 @@ namespace gnubase::engine
 				return found != columns.end() && found->second < record.size() ? record[found->second] : std::string();
 			};
 			const std::string name = trimmed(field("track"));
-			const std::string baseName = lowered(trimmed(field("time base")));
+			const std::string baseName = gnubase::text::asciiLower(trimmed(field("time base")));
 			require(baseName.empty() || baseName == "musical" || baseName == "linear",
 				"Time Base must be Musical or Linear");
 			const time::TimeBase base = timeBaseFromName(baseName);
@@ -638,7 +631,7 @@ namespace gnubase::engine
 			require(track->base == base, "the markers of a track must have one Time Base");
 			require(track->name == name, "the markers of a track must have one Track name");
 
-			const std::string type = lowered(trimmed(field("type")));
+			const std::string type = gnubase::text::asciiLower(trimmed(field("type")));
 			if (type == "track")
 			{
 				for (const char* column : {"id", "position", "end", "description", "color"})
@@ -675,7 +668,7 @@ namespace gnubase::engine
 			// Choose the separator by the Position header, not punctuation in a quoted description or column name.
 			const bool decimalComma = !records.empty() &&
 				std::none_of(records[0].begin(), records[0].end(),
-					[](const std::string& column) { return lowered(trimmed(column)) == "position"; });
+					[](const std::string& column) { return gnubase::text::asciiLower(trimmed(column)) == "position"; });
 			if (decimalComma)
 				records = csvRecords(text, ';');
 
@@ -683,7 +676,7 @@ namespace gnubase::engine
 			std::map<std::string, size_t> columns;
 			if (!records.empty())
 				for (size_t i = 0; i < records[0].size(); ++i)
-					columns.emplace(lowered(trimmed(records[0][i])), i);
+					columns.emplace(gnubase::text::asciiLower(trimmed(records[0][i])), i);
 			require(columns.count("position") != 0, path + " has no header row with a Position column");
 
 			std::vector<CsvTrack> tracks;
@@ -704,6 +697,7 @@ namespace gnubase::engine
 			return tracks;
 		}
 
+		// Moves the cursor to the next marker after it, or the previous one before it. Without one it stays.
 		Json locateNeighbour(const Project& project, CommandContext& context, bool next)
 		{
 			const time::Samples cursor = context.call("transport.get").at("position").get<time::Samples>();
@@ -724,48 +718,6 @@ namespace gnubase::engine
 			context.call("transport.locate", {{"position", target->position}});
 			followMarker(project, context, *target->marker);
 			return {{"marker", toJson(*target->marker)}, {"position", target->position}};
-		}
-	}
-
-	// ponytail: option (b) of #1190. Whether a range that covers a cycle marker whole or reaches out of it cuts it
-	// too is for a maintainer to decide; the manual only describes a range in the cycle marker.
-	void cutCycleMarkers(Project& project, time::Samples start, time::Samples end, const std::vector<ObjectId>& tracks,
-		CommandContext& context)
-	{
-		std::vector<ObjectId> cut;
-		for (const auto& [id, marker] : project.markers)
-		{
-			if (marker.type != MarkerType::Cycle ||
-				std::find(tracks.begin(), tracks.end(), marker.track) == tracks.end())
-				continue;
-			const time::Samples from = samples(project, marker.position);
-			const time::Samples to = samples(project, marker.end);
-			if (from <= start && end <= to && (from != start || to != end))
-				cut.push_back(id);
-		}
-		for (const ObjectId id : cut)
-		{
-			Marker& marker = project.markers.at(id);
-			const Track& track = project.trackById.at(marker.track);
-			const time::Samples from = samples(project, marker.position);
-			const time::Samples to = samples(project, marker.end);
-			if (from < start && end < to)
-			{
-				// The part after the range: a cycle marker of its own.
-				Marker after = marker;
-				after.id = project.newId();
-				after.position = fromSamples(project, track, end);
-				keepMinimumLength(project, after);
-				after.number = firstFreeNumber(project, after);
-				project.markers[after.id] = after;
-				context.emit("marker.added", {{"marker", toJson(after)}});
-			}
-			if (from < start)
-				marker.end = fromSamples(project, track, start);
-			else
-				marker.position = fromSamples(project, track, end);
-			keepMinimumLength(project, marker);
-			context.emit("marker.changed", {{"marker", toJson(marker)}});
 		}
 	}
 

@@ -31,8 +31,9 @@ and activating versions across tracks.
   stores none either. The project rules' `hasTrackVersion` ([project-rules.md](project-rules.md), pp. 1434-1435) finds
   the tracks with more than one version, which the track version indicator marks (p. 232), not one that stores only its
   first, as a new imported track does for the ID it shares (#1629). A duplicated version's shared copies are a group of
-  their own, with note and controller ids of their own that they share with each other and with nothing else: two
-  versions never play together, so a group across them is none, and the first switch would take it apart.
+  their own, MIDI parts with note and controller ids of their own that they share with each other and with nothing
+  else, audio parts with events of their own: two versions never play together, so a group across them is none, and
+  the first switch would take it apart.
 - **`project.get` and the project file.** Each such track has `versions` (`[{id, name}]`) and `activeVersion`;
   `versionContents` lists what the inactive versions hold (`[{track, version, audioEvents, audioParts, midiParts}]`),
   which GNUbase's entry of the DAWproject file keeps. Other applications see the active versions only. Ids loaded go
@@ -42,16 +43,18 @@ and activating versions across tracks.
   backups keep and minimize their media (`forEveryAudioEvent`). A clip in musical mode without a tempo takes the
   project's at its first event on an inactive version when it has none on the active ones ([warp.md](warp.md)).
   `media.relinkResampled`, including when called by `media.conform`, rescales their audio events and crossfades.
-  `track.duplicate` copies every version with ids of its own, and the copies of a version's shared MIDI parts get a
-  group of their own as `trackVersion.duplicate` gives them (its copies of the parts that play stay in their group, as
-  those play together), `track.removeEmpty` keeps a track with more than one version, and the track list's warning
+  `track.duplicate` copies every version with ids of its own, and the copies of a version's shared MIDI and audio parts
+  get a group of their own as `trackVersion.duplicate` gives them (its copies of the parts that play stay in their
+  group, as those play together), `track.removeEmpty` keeps a track with more than one version, and the track list's warning
   before Remove Selected Tracks counts them too. A new time base or sample rate moves inactive versions' events and
-  parts as it moves the active ones. A tempo change retimes notes and controllers in their linear MIDI parts, and
+  parts as it moves the active ones, rounding each position by itself; then each of a version's shared audio copies
+  gets its events where the copy with the lowest id has them from its start (`syncStashedSharedParts`, #2148), as
+  `syncSharedParts` makes the copies that play alike again after the command. A tempo change retimes notes and controllers in their linear MIDI parts, and
   separates a version's shared copies whose notes it retimes apart, as it separates those that play
-  ([time-base.md](time-base.md)). A MIDI part that goes into an inactive version stops being a shared copy of the parts
-  that play, since only the active parts are edited together ([parts-and-events.md](parts-and-events.md)); a group
-  every copy of which goes into the version stays one, with its group and its note and controller ids, and edits reach
-  all of them again once it is active. A group is never spread over two versions, since two versions never play
+  ([time-base.md](time-base.md)). A MIDI or audio part that goes into an inactive version stops being a shared copy of
+  the parts that play, since only the active parts are edited together ([parts-and-events.md](parts-and-events.md)); a
+  group every copy of which goes into the version stays one, MIDI parts with their note and controller ids, and edits
+  reach all of them again once it is active. A group is never spread over two versions, since two versions never play
   together.
 - **One visitor for the rewrites that reach every event and part.** `forEveryEventAndPart` (`document.h`) calls three
   visitors with every audio event, audio part and MIDI part of the project, those that inactive versions hold too,
@@ -70,7 +73,9 @@ activated, across two tracks with one ID, and checks duplicating, names, deletin
 that a tempo change retimes apart, an inactive version's group that a tempo change splits into sets of several copies
 (the largest keeps the group and its note ids, the other shares new ids in a new group), a tempo change that splits a
 playing group and an inactive one at once, with `midiPart.changed` for the playing copies only, the shared copies a
-version keeps, the group of its own that a duplicated version's shared copies get, and the tracks a command skips.
+version keeps, the group of its own that a duplicated version's shared copies get, the tracks a command skips, and an
+inactive version's shared audio copies alike as those that play after a new sample rate or a new time base across a
+tempo change.
 
 ## UI
 

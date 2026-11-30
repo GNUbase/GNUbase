@@ -11,6 +11,7 @@
 
 #include <array>
 #include <atomic>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -214,6 +215,15 @@ namespace gnubase::engine
 
 	class PreFaderTap;
 
+	// A channel's pre-fader tap that its fader mutes, by how much: 1 as the fader mutes the channel, 0 not at all, and
+	// in between while it glides over the block from `from` to `to`, frame by frame as ChannelStrip::glide.
+	struct MutedTap
+	{
+		PreFaderTap* tap = nullptr;
+		float from = 1.0f;
+		float to = 1.0f;
+	};
+
 	// A channel's fader: a linear gain, then its panner. A mono channel on a stereo destination is placed with the
 	// pan law and becomes stereo; a stereo channel has a balance as in the built-in gainPan (the side panned away from
 	// is lowered, the center is unity gain) or the combined panner, which places its left and its right channel each
@@ -234,16 +244,17 @@ namespace gnubase::engine
 		ChannelFader();
 
 		// Audio thread. The context has the channel's own channels; a mono panner writes the second one of its
-		// stereo output after them. muted, if any, is scaled by the mute alone, frame by frame as the channel is;
-		// unpanned, if any, by the gain and the mute, without the panner.
-		void process(const graph::ProcessContext& context, const Panning& panning, PreFaderTap* muted = nullptr,
-			PreFaderTap* unpanned = nullptr) noexcept;
+		// stereo output after them. muted's tap, if any, is scaled by the mute alone, frame by frame as the channel
+		// is, as far as muted says; unpanned, if any, by the gain and the mute, without the panner; panned, if any,
+		// with the panner's output channels, gets the audio through the panner alone, without the gain and the mute.
+		void process(const graph::ProcessContext& context, const Panning& panning, const MutedTap& muted = {},
+			PreFaderTap* unpanned = nullptr, PreFaderTap* panned = nullptr) noexcept;
 
 	private:
 		using Ramp = ParameterRamp;
 
-		void render(const graph::ProcessContext& context, const Panning& panning, PreFaderTap* muted,
-			PreFaderTap* unpanned, uint32_t begin, uint32_t end) noexcept;
+		void render(const graph::ProcessContext& context, const Panning& panning, const MutedTap& muted,
+			PreFaderTap* unpanned, PreFaderTap* panned, uint32_t begin, uint32_t end) noexcept;
 
 		Ramp m_volume;
 		Ramp m_pan;
@@ -336,6 +347,10 @@ namespace gnubase::engine
 		// and the output's, 0 while the channel is silent: soloed out or on a disabled track (RenderChannel::quiet;
 		// the mute button mutes through the fader)
 		float outputGain = -1.0f;
+		// Audio thread: how far the fader's mute muted the pre-fader sends in the last block, 1 with Mute Pre-Send
+		// when Mute and 0 without (MutedTap), -1 before the first block and while the channel has no pre-fader
+		// sends; a new graph glides from it to its setting.
+		float preSendsMuted = -1.0f;
 		// Audio thread: the fader's automation events of the block, from a channel's source node to its fader node
 		// when plugin slots are between them; the source node always runs first.
 		graph::EventBuffer faderEvents{graph::g_maxEventsPerBlock};
@@ -407,12 +422,13 @@ namespace gnubase::engine
 
 	// Where mixdown.export's point takes a channel's audio from inside its strip (docs/features/render-in-place.md):
 	// what its source plays, before the pre section and the plugin slots; after the slots, before the strip's other
-	// sections; or after those, before the fader.
+	// sections; after those, before the fader; or after the panner, without the fader and the mute.
 	enum class RenderPoint : uint8_t
 	{
 		Source,
 		Inserts,
 		Strip,
+		Panner,
 	};
 
 	// Which part of a channel a strip runs: all of it, or, on a channel with plugin slots, what comes before them in
@@ -452,6 +468,15 @@ namespace gnubase::engine
 		bool active(bool playing, bool recording) const noexcept;
 	};
 
+	// A MIDI track's notes that its drum sounds play on MIDI output ports of their own (RenderChannel::soundPorts):
+	// their keys (graph::noteKey), and in each block the events of those notes, which its ChannelStrip took out of
+	// what the channel plays, for the audio engine to send there after the graph.
+	struct SoundPortEvents
+	{
+		std::bitset<size_t{16} * 128> keys;
+		graph::EventBuffer events{graph::g_maxEventsPerBlock};
+	};
+
 	// The processor of a channel node: the channel's source (a track player, a sequencer or an instrument, or
 	// nothing for a group or effect channel) with the automation events added to its input, the strip's sections
 	// (the pre section after the source, the others before the fader), then the fader and its panner. A new strip is
@@ -476,8 +501,10 @@ namespace gnubase::engine
 		uint32_t latency() const override;
 
 		// Command thread, before the graph compiles: where the strip leaves its audio before the fader in every block;
-		// with followMute (Mute Pre-Send when Mute), muted as the fader mutes the channel, so that mute automation
-		// mutes the pre-fader sends too, from its sample on.
+		// with followMute (Mute Pre-Send when Mute), muted as the fader mutes the channel, so that the mute button and
+		// mute automation mute the pre-fader sends too, the automation from its sample on, and a handover between them
+		// lets nothing through. A graph with the other setting than the one before glides to it over its first block,
+		// so the sends of a muted channel glide out or in.
 		void tapPreFader(std::shared_ptr<PreFaderTap> tap, bool followMute)
 		{
 			m_tap = std::move(tap);
@@ -529,6 +556,9 @@ namespace gnubase::engine
 			m_midiOutput = output;
 			m_sentAgain = graph::EventBuffer(graph::g_maxEventsPerBlock);
 		}
+		// Command thread, before the graph compiles, MIDI tracks: in every block, after the mute and the meter, the
+		// events of the notes in sounds' keys leave the strip's output for sounds' events.
+		void playsSoundPorts(std::shared_ptr<SoundPortEvents> sounds) { m_soundPorts = std::move(sounds); }
 
 		// Scales the block's first channels from gain to target, frame by frame, and keeps target as the gain; a gain
 		// below 0 (before the first block) starts at the target.
@@ -573,9 +603,10 @@ namespace gnubase::engine
 		bool m_keepChase = false;
 		std::vector<graph::ProcessEvent> m_channelKinds; // see chasedWhenHeard
 		std::shared_ptr<const MidiSequencer> m_chaser;
-		uint64_t m_project = 0;         // see playsProject
-		ObjectId m_midiOutput = 0;      // this graph's MIDI destination (playsMidiTrack)
-		std::vector<float> m_midiLevel; // a block of meterMidi's levels, on a MIDI track's strip
+		uint64_t m_project = 0;                        // see playsProject
+		ObjectId m_midiOutput = 0;                     // this graph's MIDI destination (playsMidiTrack)
+		std::vector<float> m_midiLevel;                // a block of meterMidi's levels, on a MIDI track's strip
+		std::shared_ptr<SoundPortEvents> m_soundPorts; // see playsSoundPorts
 	};
 
 	// The processor of a send node (graph::NodeKind::Send): a post-fader send's input is its channel's output, a
@@ -599,12 +630,13 @@ namespace gnubase::engine
 		bool m_fromSilence = false; // audio thread: until the first block
 	};
 
-	// The processor of a VCA fader's meter node (graph::NodeKind::VcaMeter): it measures the sum of the outputs of the
-	// channels the VCA fader controls into its channel state's meter.
-	class VcaMeterStrip : public graph::Processor
+	// The processor of a VCA fader's meter node (graph::NodeKind::VcaMeter), which measures the sum of the outputs of
+	// the channels the VCA fader controls, and of an input or output bus, which measures what goes through it: it
+	// measures its node's audio into its channel state's meter and leaves the audio as it is.
+	class MeterStrip : public graph::Processor
 	{
 	public:
-		explicit VcaMeterStrip(std::shared_ptr<ChannelState> state) : m_state(std::move(state)) {}
+		explicit MeterStrip(std::shared_ptr<ChannelState> state) : m_state(std::move(state)) {}
 
 		void process(const graph::ProcessContext& context) noexcept override
 		{
