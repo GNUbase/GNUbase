@@ -348,7 +348,10 @@ namespace gnubase::engine::midi
 			const Json& lane = parameters.at("lane");
 			const std::string type = lane.at("type").get<std::string>();
 			require(isControllerLane(type), "lane.type must be a controller lane type, not " + type);
-			const ControllerType laneType = *controllerTypeFromName(type);
+			const std::optional<ControllerType> laneTypeOption = controllerTypeFromName(type);
+			if (!laneTypeOption.has_value())
+				throw CommandError("lane.type must be a controller lane type, not " + type);
+			const ControllerType laneType = *laneTypeOption;
 			const int64_t number = lane.value("number", int64_t{0});
 			require(number >= 0 && number <= 127, "lane.number must be 0 to 127");
 			std::optional<int64_t> channel;
@@ -445,7 +448,9 @@ namespace gnubase::engine::midi
 					it = part.controllers.erase(it);
 				}
 				else
+				{
 					++it;
+				}
 			}
 
 			Json added = Json::array();
@@ -599,7 +604,7 @@ namespace gnubase::engine::midi
 			{"properties", {{"type", {{"type", "string"}}}, {"number", integer}, {"channel", integer}}}};
 		const Json pastedResult = {{"type", "object"}, {"required", {"controllers", "removed"}},
 			{"properties", {{"controllers", {{"type", "array"}}}, {"removed", controllerIds}}}};
-		model.addControl(engine,
+		ProjectModel::addControl(engine,
 			{"note.copy", 1,
 				"Copies notes of a MIDI part to the lane clipboard, so that controller.paste on a controller lane "
 				"pastes them "
@@ -616,7 +621,7 @@ namespace gnubase::engine::midi
 			[&model](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				MidiPart& part = findPart(model.project(), parameters);
+				const MidiPart& part = findPart(model.project(), parameters);
 				LaneClipboard clipboard;
 				MidiPart copied;
 				copied.id = part.id;
@@ -625,7 +630,7 @@ namespace gnubase::engine::midi
 				copied.length = part.length;
 				for (const ObjectId id : namedNotes(part, parameters))
 					copied.notes[id] = part.notes.at(id);
-				const int64_t count = static_cast<int64_t>(copied.notes.size());
+				const auto count = static_cast<int64_t>(copied.notes.size());
 				clipboard.midiParts.push_back(std::move(copied));
 				model.setLaneClipboard(std::make_shared<const LaneClipboard>(std::move(clipboard)));
 				const Json result = {{"notes", count}};
@@ -633,7 +638,7 @@ namespace gnubase::engine::midi
 				return result;
 			});
 
-		model.addControl(engine,
+		ProjectModel::addControl(engine,
 			{"controller.copy", 1,
 				"Copies controller events of a MIDI part to the lane clipboard for controller.paste, as the controller "
 				"lane "
