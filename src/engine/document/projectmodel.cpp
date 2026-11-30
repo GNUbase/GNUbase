@@ -5202,7 +5202,7 @@ namespace gnubase::engine
 		midi::registerControllerLaneCommands(*this, engine);
 		registerMidiFileCommands(engine);
 		registerAudioFileCommands(engine, jobs);
-		registerRecordingCommands(engine);
+		registerRecordingCommands(engine, jobs);
 		registerRenderCommands(engine);
 		registerPoolCommands(engine, jobs);
 		registerFadeCommands(engine);

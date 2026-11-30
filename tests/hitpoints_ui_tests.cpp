@@ -400,3 +400,73 @@ TEST_CASE("Alt+N and Alt+B locate to the hitpoints of the selected track's audio
 	app.ui().key(std::nullopt, "Alt+B");
 	REQUIRE(app.waitUntil([&] { return cursor() == g_second + 12000; }));
 }
+
+TEST_CASE("the project window shows the selected audio event's hitpoints while the zoom is high enough", "[ui]")
+{
+	test::UiApp app{{1200, 800}};
+	app.setDpRatio(0.5F); // window pixels per dp, as the arranger tests set
+	ui::EventDisplay& display = app.appUi().showProject();
+	test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "bursts.wav";
+	test::Audio bursts;
+	bursts.samples.assign(g_second, 0.0F);
+	for (const int64_t burst : g_bursts)
+		for (int64_t i = 0; i < 6000; ++i)
+			bursts.samples[static_cast<size_t>(burst + i)] =
+				static_cast<float>(0.5 * std::sin(static_cast<double>(i) * 2.0 * 3.14159265358979323846 / 48.0) *
+					std::exp(-static_cast<double>(i) / 960.0));
+	test::writeWav(file, bursts);
+	const auto track = app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+	const Json media = app.call("media.add", {{"path", file.u8string()}}).at("media");
+	const auto clip = app.call("clip.add", {{"media", media.at("id")}}).at("clip").at("id").get<uint64_t>();
+	const auto event =
+		app.call("audioEvent.add",
+			   {{"track", track}, {"clip", clip}, {"position", g_second}, {"offset", 0}, {"length", g_second}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	REQUIRE(app.waitUntil([&] { return display.project().at("audioEvents").size() == 1; }));
+	app.call("clip.detectHitpoints", {{"clip", clip}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			for (const Json& each : display.project().at("clips"))
+				if (each.at("id") == clip)
+					return each.at("hitpoints").size() == g_bursts.size();
+			return false;
+		}));
+
+	const auto lines = [&] { return app.ui().dom(std::nullopt, ".event-display .hitpoint-line", 0).at("elements"); };
+	const auto markers = [&] { return app.ui().dom(std::nullopt, ".event-display .hitpoint", 0).at("elements"); };
+	// Without a selected event, none show.
+	CHECK(lines().empty());
+
+	// Selected and zoomed in onto the event, every hitpoint shows where it plays, in the event's lane.
+	display.select({event});
+	display.zoomTo(1.0, 2.0);
+	REQUIRE(app.waitUntil([&] { return lines().size() == g_bursts.size(); }));
+	REQUIRE(markers().size() == g_bursts.size());
+	const Json area = app.ui().dom(std::nullopt, ".event-display .hitpoints", 0).at("elements").at(0).at("box");
+	const ui::TimelineView& view = display.view();
+	for (size_t i = 0; i < g_bursts.size(); ++i)
+	{
+		const double at = static_cast<double>(g_second + g_bursts[i]) / 48000.0; // seconds where the burst plays
+		const double expected = area.at("x").get<double>() + (at - view.start) / view.scale * 0.5;
+		CHECK(std::abs(lines().at(i).at("box").at("x").get<double>() - expected) < 2.0);
+	}
+
+	// A filter that leaves every hitpoint out (the bursts peak at -6 dBFS, a threshold of 0 dBFS leaves them all
+	// out) shows none, and undoing it shows them again.
+	app.call("clip.setHitpointFilter", {{"clip", clip}, {"threshold", 0.0}});
+	REQUIRE(app.waitUntil([&] { return lines().empty(); }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return lines().size() == g_bursts.size(); }));
+
+	// Zoomed out, the hitpoints come closer than 4 dp and only the first still shows.
+	display.zoomTo(0.0, 1000.0);
+	REQUIRE(app.waitUntil([&] { return lines().size() == 1; }));
+
+	// Without a selection again, none show.
+	display.select({});
+	REQUIRE(app.waitUntil([&] { return lines().empty(); }));
+}

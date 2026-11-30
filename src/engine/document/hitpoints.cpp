@@ -615,6 +615,28 @@ namespace gnubase::engine
 		return hitpoints;
 	}
 
+	bool automaticHitpointDetection(CommandContext& context)
+	{
+		return context.call("settings.get", {{"key", "editing.automaticHitpointDetection"}}).at("value").get<bool>();
+	}
+
+	Json startDetectHitpointsJob(ProjectModel& model, Jobs& jobs, ObjectId clip)
+	{
+		const Project& project = model.project();
+		const auto found = project.clips.find(clip);
+		require(found != project.clips.end(), "no clip " + std::to_string(clip));
+		return jobs.start("clip.detectHitpoints",
+			[clip, media = project.media.at(found->second.media), opened = model.openedRevision()](JobContext& job)
+			{
+				Json hitpoints = Json::array();
+				for (const Hitpoint& hitpoint : detectHitpoints(media, &job))
+					hitpoints.push_back(
+						{{"position", hitpoint.position}, {"peak", hitpoint.peak}, {"intensity", hitpoint.intensity}});
+				return job.command("clip.setHitpoints",
+					{{"clip", clip}, {"hitpoints", std::move(hitpoints)}, {"project", opened}, {"path", media.path}});
+			});
+	}
+
 	void registerHitpointCommands(ProjectModel& model, Engine& engine, Jobs& jobs)
 	{
 		registerSliceEdits(model, engine);
@@ -682,22 +704,7 @@ namespace gnubase::engine
 			[&model, &jobs](CommandContext& context)
 			{
 				const auto id = context.parameters().at("clip").get<ObjectId>();
-				const Project& project = model.project();
-				const auto found = project.clips.find(id);
-				require(found != project.clips.end(), "no clip " + std::to_string(id));
-				return Json{{"job",
-					jobs.start("clip.detectHitpoints",
-						[id, media = project.media.at(found->second.media), opened = model.openedRevision()](
-							JobContext& job)
-						{
-							Json hitpoints = Json::array();
-							for (const Hitpoint& hitpoint : detectHitpoints(media, &job))
-								hitpoints.push_back({{"position", hitpoint.position}, {"peak", hitpoint.peak},
-									{"intensity", hitpoint.intensity}});
-							return job.command("clip.setHitpoints",
-								{{"clip", id}, {"hitpoints", std::move(hitpoints)}, {"project", opened},
-									{"path", media.path}});
-						})}};
+				return Json{{"job", startDetectHitpointsJob(model, jobs, id)}};
 			});
 
 		model.addEdit(engine,

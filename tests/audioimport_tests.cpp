@@ -40,6 +40,13 @@ namespace
 		return result.value;
 	}
 
+	// Automatic hitpoint detection off: these tests check the import's own undo steps, not the clip.detectHitpoints
+	// job that starts on every import while editing.automaticHitpointDetection is on (tests/hitpoints_tests.cpp).
+	void noAutoHitpoints(Client& client)
+	{
+		run(client, "settings.set", {{"key", "editing.automaticHitpointDetection"}, {"value", false}});
+	}
+
 	std::string reject(Client& client, const std::string& command, Json parameters)
 	{
 		const Result result = client.call(command, std::move(parameters));
@@ -165,6 +172,7 @@ namespace
 		{
 			fs::create_directories(folder);
 			run(client, "project.save", {{"path", utf8(folder / "Song.dawproject")}, {"embedMedia", false}});
+			noAutoHitpoints(client);
 		}
 	};
 }
@@ -199,6 +207,7 @@ TEST_CASE("audioFile.import puts files of every supported format on new tracks a
 
 	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
 	Client client(engine);
+	noAutoHitpoints(client);
 	const Json result = run(client, "audioFile.import", {{"files", files}, {"position", 96000}});
 	REQUIRE(result.at("tracks").size() == files.size());
 	REQUIRE(result.at("events").size() == files.size());
@@ -251,6 +260,7 @@ TEST_CASE("audioFile.import lays files out one after another on one track", "[in
 
 	Engine engine;
 	Client client(engine);
+	noAutoHitpoints(client);
 
 	SECTION("on a new track with oneTrack")
 	{
@@ -399,6 +409,7 @@ TEST_CASE("audioFile.import converts MP3 and Ogg Vorbis files of an unsaved proj
 		dataFile("sine440.mp3"), dataFile("sine440.ogg"), utf8(dir.path() / "take.flac")};
 	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
 	Client client(engine);
+	noAutoHitpoints(client);
 	const fs::path recordings = dir.path() / "settings" / "Recordings";
 
 	// A file that fails after an MP3 file was converted: nothing is imported and the converted file is removed.
@@ -459,6 +470,7 @@ TEST_CASE("audioFile.import refuses MP3 files of an unsaved project without a fo
 	const test::TempFolderAt temporary(file); // and there is no settings folder
 	Engine engine;
 	Client client(engine);
+	noAutoHitpoints(client);
 	const Json before = run(client, "project.get");
 	CHECK_THAT(
 		reject(client, "audioFile.import", {{"files", {dataFile("sine440.mp3")}}}), ContainsSubstring("no folder"));
@@ -717,6 +729,7 @@ TEST_CASE("audioFile.import rejects what it can't do and then changes nothing", 
 	const std::string slow = utf8(dir.path() / "slow.wav");
 	Engine engine;
 	Client client(engine);
+	noAutoHitpoints(client);
 
 	CHECK_THAT(reject(client, "audioFile.import", {{"files", Json::array()}}), ContainsSubstring("files"));
 	CHECK_THAT(reject(client, "audioFile.import", {{"files", {utf8(dir.path() / "gone.wav")}}}),

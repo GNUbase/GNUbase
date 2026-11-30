@@ -10,6 +10,12 @@ since a long recording takes seconds: `analysis::OnsetDetector` (`src/engine/ana
 file in blocks on the job's thread, and the job then sets the hitpoints with `clip.setHitpoints`, one undo step. A
 clip removed meanwhile, another project opened or the clip's file relinked fails the job.
 
+When an audio file is added to the project by importing (`audioFile.import`, also into the pool with `clipsOnly`) or by
+recording (`recording.add`), its clip's hitpoints are detected automatically with the same job, if the user setting
+`editing.automaticHitpointDetection` (Enable Automatic Hitpoint Detection, Preferences > Editing > Audio, reference
+manual p. 1598) is on, which it is by default. The job is one of its own, not part of the import's or the recording's
+undo step.
+
 Each channel's peak level is followed by two envelopes, one of the samples and one of their differences (the high
 frequencies, so that a hi-hat stands out over a kick drum's decay), which jump up with the signal and fall with a
 50 ms time constant. Where either rises by 6 dB or more within 5 ms, from at least -60 dBFS, a sound starts: at the
@@ -153,13 +159,18 @@ cursor to the next or previous hitpoint of the audio events on the first selecte
 and `track.locatePreviousHitpoint` take the hitpoints that count, inside the section each event plays, at the project
 positions where they play. Without one there the cursor stays. These locate commands are no edits.
 
+Also in the project window, the hitpoints that count are shown for the selected audio event, provided that the zoom
+factor is high enough (p. 636): a line across the event's lane with a handle at its top at each one that plays inside
+the event, as in the sample editor's display, at least 4 dp apart, so that a flam zoomed out keeps the first of them.
+They are `.event-display .hitpoint` markers with their `.hitpoint-line` and `.hitpoint-handle`;
+`resources/styles/base.rcss` lays them out and the themes color them.
+
 ## Not yet
 
-Automatic detection when audio is imported or recorded (the Editing - Audio preference, which can start the same job)
-and the hitpoints of the selected event in the project window; the Beats filter and warp markers, which need the clip's
-musical definition and warping (#144); the MIDI notes' destinations First Selected Track in the UI (the engine takes
-`track`), which replaces the parts of earlier conversions, and Project Clipboard. The detection is checked on
-synthesized loops only; recorded drum loops with hand-annotated onsets (room sound, bleed, flams) are yet to come.
+The Beats filter and warp markers, which need the clip's musical definition and warping (#144); the MIDI notes'
+destinations First Selected Track in the UI (the engine takes `track`), which replaces the parts of earlier
+conversions, and Project Clipboard. The detection is checked on synthesized loops only; recorded drum loops with
+hand-annotated onsets (room sound, bleed, flams) are yet to come.
 
 ## Checks
 
@@ -220,3 +231,13 @@ synthesized loops only; recorded drum loops with hand-annotated onsets (room sou
 - `tests/hitpoints_ui_tests.cpp` drives the sample editor with `ui::Automation`: Edit Hitpoints showing the detected
   hitpoints at their frames, the threshold slider's drag as one undo step, Remove All; the handle, Shift, Ctrl and
   Alt, Alt and the drag, playing a slice without stopping on release; MIDI Notes with its options and Slices.
+
+- `tests/hitpoints_tests.cpp`: with `editing.automaticHitpointDetection` on, its default, `audioFile.import` (with
+  events, and `clipsOnly` into the pool) and `recording.add` each start a `clip.detectHitpoints` job whose result
+  sets the new clip's hitpoints to the loop's hits within 5 ms, which the project then has; with the setting off, no
+  job starts and the clip keeps none.
+
+- `tests/hitpoints_ui_tests.cpp`: the project window shows the selected audio event's hitpoints at where they play
+  while the zoom is high enough, none without a selection or while the filter leaves them all out, and only the first
+  once they come closer than 4 dp; the preferences dialog shows `editing.automaticHitpointDetection` on its
+  Editing - Audio page (`tests/preferences_tests.cpp`).

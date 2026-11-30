@@ -35,7 +35,8 @@ presets to preferences and clients can tell them from the settings that have a p
     Commands for Selecting Tracks only
     (`ui.upDownSelectsTracksOnly`). Audio: Treat Muted Audio Events like Deleted (`editing.treatMutedAudioLikeDeleted`,
     [comping.md](comping.md)), Use Mouse Wheel for Event Volume and Fades (`editing.wheelEventVolumeAndFades`,
-    [volume-curves.md](volume-curves.md)), On Import Audio Files (`editing.onImportAudio`) and its settings, Copy Files
+    [volume-curves.md](volume-curves.md)), Enable Automatic Hitpoint Detection (`editing.automaticHitpointDetection`,
+    [hitpoints.md](hitpoints.md)), On Import Audio Files (`editing.onImportAudio`) and its settings, Copy Files
     to Project Folder, Convert to Project Sample Rate, Split Channels and Name Format (`editing.importAudio*`,
     [file-import.md](file-import.md)). MIDI: Legato Overlap (`editing.legatoOverlap`), Legato Mode: Between Selected
     Notes Only (`editing.legatoBetweenSelected`). Tool Modifiers: each action's modifier keys (`ui.toolModifiers`, over

@@ -11,6 +11,7 @@
 namespace gnubase::engine
 {
 	class Engine;
+	class CommandContext;
 	class JobContext;
 	class Jobs;
 	class ProjectModel;
@@ -18,6 +19,16 @@ namespace gnubase::engine
 	// The onsets of a media file as hitpoints, intensities relative to the sharpest. Reads the file; throws
 	// CommandError if it can't. With a job, checks for job.cancel and reports its progress between blocks.
 	std::vector<Hitpoint> detectHitpoints(const MediaFile& media, JobContext* job = nullptr);
+
+	// The job clip.detectHitpoints starts: reads the clip's file, then sets what it found with clip.setHitpoints, one
+	// undo step of its own, refusing a clip removed meanwhile, another project opened or the media relinked. The
+	// automatic detection on import or record (editing.automaticHitpointDetection, reference manual pp. 637, 1598)
+	// starts the same job for the clip just added. Returns the job as job.get shows it.
+	Json startDetectHitpointsJob(ProjectModel& model, Jobs& jobs, ObjectId clip);
+
+	// Whether the user setting editing.automaticHitpointDetection is on (reference manual p. 1598): imported or newly
+	// recorded audio gets its hitpoints detected automatically.
+	bool automaticHitpointDetection(CommandContext& context);
 
 	// The groove of an audio event's hitpoints that count (event.fromHitpoints with groove, quantize.extractGroove): a
 	// position at each, the groove as long as the event and its origin the tick where the event starts. Throws

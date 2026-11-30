@@ -579,6 +579,10 @@
 	{
 		background-color: #10dff2;
 	}
+	.event-display .hitpoint-line, .event-display .hitpoint-handle
+	{
+		background-color: #10dff2;
+	}
 	.event-display event-lanes.grid-lines
 	{
 		color: #323646;
