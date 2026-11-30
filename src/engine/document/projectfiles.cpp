@@ -224,6 +224,7 @@ namespace gnubase::engine
 		// An auto save opens untitled and unsaved, so that saving it neither overwrites the auto save nor makes Auto
 		// Saves the project folder.
 		const bool autoSave = isAutoSave(fs::u8path(file));
+		deleteUnfrozenFiles(true, &project); // the project closes, but keeps what either project is frozen with
 		// The color the user last applied is the application's (reference manual p. 1621), not the project's.
 		project.lastAppliedColor = std::move(m_project.lastAppliedColor);
 		m_project = std::move(project);

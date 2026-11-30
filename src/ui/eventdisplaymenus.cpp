@@ -212,6 +212,16 @@ namespace gnubase::ui
 				setTool(*tool);
 			return;
 		}
+		// The toolbar's Nudge section (reference manual pp. 62-63): with Mod, Move Left and Move Right nudge what lies
+		// in the selection range (p. 257).
+		if (const Rml::Element* button = closest(target, "button"); button != nullptr && button->HasAttribute("nudge"))
+		{
+			const auto action = m_actions.find(button->GetAttribute<Rml::String>(
+				control && button->HasAttribute("nudge-contents") ? "nudge-contents" : "nudge", ""));
+			if (action != m_actions.end())
+				action->second();
+			return;
+		}
 		if (const Rml::Element* button = closest(target, "button");
 			std::find(m_stateButtons.begin(), m_stateButtons.end(), button) != m_stateButtons.end())
 		{

@@ -4,7 +4,8 @@
      whose Inspector has the Global Tracks section, and the main zone, which ui::MidiEditor fills with its toolbar, the
      global tracks and the parts (#midi-editor). app::AppUi opens and closes it as the engine's editor view window
      opens and closes (editor.open, editor.close). Its menu bar has the reduced menus of a window other than the project
-     window (reference manual p. 55, docs/features/main-menu.md), hidden until the user shows it. -->
+     window (reference manual p. 55, docs/features/main-menu.md), hidden on Windows until the user shows it from the
+     title bar, shown elsewhere (#2092). -->
 <rml>
 <head>
 	<title>Editor</title>
@@ -29,7 +30,7 @@
 	</style>
 </head>
 <body class="docking">
-	<menubar id="menu-bar" strip="menuBar" default="hidden">
+	<menubar id="menu-bar" strip="menuBar" default="title-bar">
 		<button menu="file-menu">File</button>
 		<button menu="edit-menu">Edit</button>
 		<button menu="window-menu">Window</button>

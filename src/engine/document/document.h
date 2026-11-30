@@ -341,6 +341,11 @@ namespace gnubase::engine
 		// Sampler tracks, instrument tracks that play the built-in sampler (#180): the pool clip whose media file the
 		// sampler plays, or 0 for none (docs/features/sampler-track.md).
 		ObjectId sample = 0;
+		// Sampler tracks: Switch between A/B Settings (reference manual p. 713). While settingsB, instrumentParameters
+		// are the B settings and otherParameters the A ones, else the other way round; none until the first switch,
+		// which starts B as a copy of A.
+		bool settingsB = false;
+		std::optional<std::map<uint32_t, double>> otherParameters = std::nullopt;
 		// Drum tracks, instrument tracks that play the built-in drum machine (#182): the pads with a name or a
 		// sample, by pad, which is the MIDI note that plays it (docs/features/drum-track.md).
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
@@ -1894,13 +1899,13 @@ namespace gnubase::engine
 		return std::tie(a.id, a.track, a.format, a.input, a.output, a.instrument, a.volume, a.pan, a.panner, a.panLeft,
 				   a.panRight, a.panBypass, a.midiVolume, a.midiPan, a.program, a.bank, a.midiChannel, a.device,
 				   a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
-				   a.instrumentParameters, a.sample, a.pads, a.monitor, a.recordEnable, a.midiInput, a.mute, a.solo,
-				   a.soloDefeat, a.listen, a.slots, a.notes, a.sections, a.sends) ==
+				   a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
+				   a.midiInput, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.notes, a.sections, a.sends) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
 				b.panRight, b.panBypass, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel, b.device,
 				b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
-				b.instrumentParameters, b.sample, b.pads, b.monitor, b.recordEnable, b.midiInput, b.mute, b.solo,
-				b.soloDefeat, b.listen, b.slots, b.notes, b.sections, b.sends);
+				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
+				b.midiInput, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.notes, b.sections, b.sends);
 	}
 
 	inline bool operator==(const Slot& a, const Slot& b)

@@ -58,14 +58,19 @@ it up in `app::AppUi`.
   binding was found in, or for a binding for everywhere the innermost zone, so it knows which editor to zoom.
 - **What doesn't run.** Nothing runs while a modal document has the focus, so typing into a dialog never edits the
   project. Lock keys (Caps Lock, Num Lock, Scroll Lock) don't change what a key does. A key held down runs its command
-  once; the OS's key repeats don't run it again, so holding Space doesn't start and stop playback over and over.
+  once; the OS's key repeats (`KeyPress::repeat`) don't run it again, so holding Space doesn't start and stop playback
+  over and over. Only a UI command with `repeats` runs again on each repeat (#2109): the key editor's
+  `keyEditor.transposeUp`, `transposeDown`, `transposeOctaveUp` and `transposeOctaveDown`, so holding Up goes on
+  transposing the selected notes (reference manual p. 1214). Engine commands, macros and commands with a `release`
+  run once per press; the on-screen keyboard's notes play on without starting again.
 - **Held keys.** A UI command with a `release` runs while its key is held, such as Forward, which winds: the key going
   up ends it (`KeyCommands::released`), whatever modifiers are still down, and so does the window losing the keyboard
   focus, which `KeyPress::focusLost` reports; a key that RmlUi can't map (a letter of another layout, a media key) is
   `KI_UNKNOWN` and ends nothing (#569). A button held starts it with `KeyCommands::start` and ends it with `release`.
   `KeyCommands::run`, which menu items, scripts (`gnubase.ui.command`) and macros use, has nothing to end it, so such a
   command runs once: it starts and ends at once, as a key pressed and released at once does (#566).
-  `ui::Automation::key` and MCP's `ui_key` press and release a key, or only press (`down`) or release (`up`) it.
+  `ui::Automation::key` and MCP's `ui_key` press and release a key, or only press (`down`) or release (`up`) it, and
+  `repeat` sends one of the OS's key repeats of a key held down.
 
 ## Default key map
 
@@ -134,6 +139,7 @@ UI commands are added after the key map, so their keys are bound where the app a
 | 1 to 9 | `tool.objectSelection`, `tool.rangeSelection`, `tool.split`, `tool.glue`, `tool.erase`, `tool.zoom`, `tool.mute`, `tool.draw`, `tool.play` | Object Selection Tool to Play Tool ([tools.md](tools.md)) |
 | F9, F10 | `tool.previous`, `tool.next` | Select Previous/Next Tool |
 | Alt+Shift+1 | `tool.combineSelectionTools` | Combine Selection Tools |
+| Alt+N, Alt+B | `locate.nextHitpoint`, `locate.previousHitpoint` | Locate to Next/Previous Hitpoint ([hitpoints.md](hitpoints.md)) |
 
 The other edit commands ([parts-and-events.md](parts-and-events.md)) have no default keys in the reference. The
 transport controls' commands (F2, the enter commands, Exchange Time Formats, P for Locators to Selection) are in

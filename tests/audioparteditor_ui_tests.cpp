@@ -1386,6 +1386,10 @@ TEST_CASE("a move of the audio part editor pressed on its event's edge keeps the
 	const float ratio = f.app.main().context().GetDensityIndependentPixelRatio();
 	f.app.call("settings.set", {{"key", "ui.scale"}, {"value", scale}});
 	f.open();
+	// Without the menu bar, which shows by default where the title bar can't show it (#2092): its height would move the
+	// display's top off the fifths of a pixel that the lanes below need.
+	if (f.elements("#menu-bar.hidden").empty())
+		f.app.keys().run("window.menuBar", Json::object(), *f.app.shell().find(f.window), nullptr);
 	REQUIRE(f.app.waitUntil(
 		[&] { return std::abs(f.context().GetDensityIndependentPixelRatio() - (ratio * scale)) < 0.01; }));
 	f.settle();

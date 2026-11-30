@@ -83,9 +83,17 @@ menu input.mixer-find-search
 	text-align: center;
 }
 
+/* A VCA fader's link group, and its pop-up menu's button. */
+.mixer-vca
+{
+	align-self: stretch;
+	margin-bottom: 4dp;
+}
+
 .mixer-vca-group
 {
-	margin-bottom: 4dp;
+	flex: 1;
+	min-width: 0;
 }
 
 .mixer-picture

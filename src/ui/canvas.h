@@ -288,6 +288,8 @@ namespace gnubase::ui
 		std::vector<engine::GainPoint> points;
 		bool handles = false;         // squares at the points
 		std::vector<size_t> selected; // the points whose squares are drawn in stroke-color, as selected
+		// The bend handle between this point and the next (reference manual p. 400): a square half as big, half way.
+		std::optional<size_t> bend;
 	};
 	inline constexpr double g_volumeLineTop = 1.9952623149688795; // +6 dB, the most an event's volume can be
 

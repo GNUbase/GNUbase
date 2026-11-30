@@ -1038,6 +1038,8 @@ namespace gnubase::engine
 			}
 			channel.instrument = sound.instrument;
 			channel.instrumentParameters = sound.instrumentParameters;
+			channel.settingsB = false; // the preset's settings are A
+			channel.otherParameters.reset();
 			if (sound.instrument == "sampler") // its sample, as copies take it (#1503)
 				channel.sample = copier.clip(sound.sample, samplerPoolFolder);
 			if (sound.instrument == "drumMachine") // the pads with their names and samples, as copies take them (#1361)
@@ -1126,6 +1128,8 @@ namespace gnubase::engine
 				preset.presetKeeps = keep;
 				for (auto& [id, channel] : preset.channels)
 				{
+					channel.settingsB = false; // the settings it plays are the preset's A, for every preset command
+					channel.otherParameters.reset();
 					const auto track = preset.trackById.find(channel.track);
 					if (track == preset.trackById.end() || track->second.type != TrackType::Midi)
 						continue;

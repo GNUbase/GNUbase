@@ -207,6 +207,7 @@ namespace gnubase::ui
 			R"(<div class="sampler-hint">Select a sampler track</div>)"
 			R"(<div class="sampler-toolbar">)"
 			R"(<button id="sampler-read" type="toggle" title="Read Automation" disabled="">Read</button>)"
+			R"(<button id="sampler-ab" type="toggle" title="Switch between A/B Settings">A</button>)"
 			R"(<span id="sampler-received" class="sampler-received" title="Event Received Indicator"/>)"
 			R"(<button id="sampler-zero" type="toggle" title="Snap to Zero Crossing">Zero</button>)"
 			R"(<button id="sampler-import" title="Import Audio File">Import</button>)"
@@ -499,6 +500,9 @@ namespace gnubase::ui
 			}
 		}
 		setChecked(find("sampler-lock"), m_lock);
+		const bool settingsB = m_channel.is_object() && m_channel.value("settingsB", false);
+		setChecked(find("sampler-ab"), settingsB);
+		setText(find("sampler-ab"), settingsB ? "B" : "A");
 		setChecked(find("sampler-read"), m_reading);
 		if (Rml::Element* read = find("sampler-read");
 			read != nullptr && read->HasAttribute("disabled") != m_lanes.empty())
@@ -1187,6 +1191,19 @@ namespace gnubase::ui
 							if (!result.ok())
 								show(); // the toggle shows the engine's state again: a refusal brings no project read
 						});
+				return;
+			}
+			if (!m_showing && target != nullptr && target->GetId() == "sampler-ab" && m_track != 0)
+			{
+				m_binding.send("sampler.switchSettings", {{"track", m_track}},
+					[this, alive = std::weak_ptr<bool>(m_alive), track = m_track](const engine::Result& result)
+					{
+						if (alive.expired() || track != m_track)
+							return;
+						showMessage(result.ok() ? "" : "Switch between A/B Settings failed: " + result.error);
+						if (!result.ok())
+							show(); // the toggle shows the engine's state again
+					});
 				return;
 			}
 			if (!m_showing && target != nullptr && target->GetId() == "sampler-zero")

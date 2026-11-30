@@ -1293,6 +1293,9 @@ TEST_CASE("sampler.create takes the track's MIDI input", "[integration]")
 		if (each.at("id") == channel)
 			CHECK(each.at("midiInput") == "none");
 	CHECK(run(client, "sampler.create", {{"midiInput", "chordPads"}}).at("channel").at("midiInput") == "chordPads");
+	// A single MIDI input port, as channel.set takes it (p. 348, #2182).
+	CHECK(run(client, "sampler.create", {{"midiInput", "dummy/in/Keys"}}).at("channel").at("midiInput") ==
+		"dummy/in/Keys");
 	CHECK_THAT(reject(client, "sampler.create", {{"midiInput", "keys"}}), ContainsSubstring("midiInput"));
 	// One undo step with the track.
 	const size_t tracks = run(client, "project.get").at("tracks").size();
@@ -1454,6 +1457,135 @@ TEST_CASE("sampler.normalize sets the sample gain so that the peak reaches the l
 	// A missing file isn't silent.
 	fs::remove(session.file);
 	CHECK_THAT(reject(client, "sampler.normalize", {{"track", track}}), ContainsSubstring("missing"));
+}
+
+TEST_CASE("sampler.switchSettings switches between the A and B settings, which the project keeps", "[integration]")
+{
+	// Switch between A/B Settings (reference manual p. 713, #1122).
+	Session session;
+	Client& client = session.client;
+	const Json created = run(client, "sampler.create", {{"clip", session.clip}});
+	const auto track = created.at("track").at("id");
+	const auto channel = created.at("channel").at("id");
+	CHECK(created.at("channel").at("settingsB") == false);
+	const auto setParameter = [&](uint32_t id, double value)
+	{
+		run(client, "parameter.set",
+			{{"channel", channel}, {"target", {{"type", "instrument"}, {"parameter", id}}}, {"value", value}});
+	};
+	const auto channelOf = [&](const Json& project)
+	{
+		for (const Json& item : project.at("channels"))
+			if (item.at("id") == channel)
+				return item;
+		return Json();
+	};
+	setParameter(Sampler::Volume, -12.0);
+
+	// B starts as a copy of A; each keeps its own changes.
+	Json switched = run(client, "sampler.switchSettings", {{"track", track}});
+	CHECK(switched.at("channel").at("settingsB") == true);
+	CHECK(instrumentParameter(switched.at("channel"), Sampler::Volume) == -12.0);
+	setParameter(Sampler::Volume, -6.0);
+	switched = run(client, "sampler.switchSettings", {{"track", track}});
+	CHECK(switched.at("channel").at("settingsB") == false);
+	CHECK(instrumentParameter(switched.at("channel"), Sampler::Volume) == -12.0);
+	switched = run(client, "sampler.switchSettings", {{"track", track}});
+	CHECK(instrumentParameter(switched.at("channel"), Sampler::Volume) == -6.0);
+
+	// One undo step each.
+	run(client, "history.undo");
+	Json now = channelOf(run(client, "project.get"));
+	CHECK(now.at("settingsB") == false);
+	CHECK(instrumentParameter(now, Sampler::Volume) == -12.0);
+	run(client, "history.redo");
+
+	// The project keeps both.
+	const std::string path = (session.folder.path() / "ab.dawproject").u8string();
+	run(client, "project.save", {{"path", path}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", path}});
+	now = channelOf(run(client, "project.get"));
+	CHECK(now.at("settingsB") == true);
+	CHECK(instrumentParameter(now, Sampler::Volume) == -6.0);
+	switched = run(client, "sampler.switchSettings", {{"track", track}});
+	CHECK(instrumentParameter(switched.at("channel"), Sampler::Volume) == -12.0);
+
+	// Loading a sample sets the settings anew: A again, and B starts as a copy of it.
+	setParameter(Sampler::Volume, -3.0);
+	run(client, "sampler.switchSettings", {{"track", track}});
+	Json loaded = run(client, "sampler.load", {{"track", track}, {"clip", session.clip}});
+	CHECK(loaded.at("channel").at("settingsB") == false);
+	CHECK(loaded.at("channel").at("otherParameters").is_null());
+	// With Lock Parameter Settings both keep what isn't the sample's.
+	setParameter(Sampler::RootKey, 48.0);
+	run(client, "sampler.switchSettings", {{"track", track}});
+	setParameter(Sampler::Volume, -9.0);
+	loaded = run(client, "sampler.load", {{"track", track}, {"clip", session.clip}, {"keepSettings", true}});
+	CHECK(loaded.at("channel").at("settingsB") == true);
+	CHECK(instrumentParameter(loaded.at("channel"), Sampler::Volume) == -9.0);
+	CHECK(instrumentParameter(loaded.at("channel"), Sampler::RootKey) == -1.0);
+	switched = run(client, "sampler.switchSettings", {{"track", track}});
+	CHECK(instrumentParameter(switched.at("channel"), Sampler::Volume) == -1.0);
+	CHECK(instrumentParameter(switched.at("channel"), Sampler::RootKey) == -1.0);
+
+	// Another instrument drops both.
+	run(client, "channel.set", {{"channel", channel}, {"instrument", "testSynth"}});
+	now = channelOf(run(client, "project.get"));
+	CHECK(now.at("settingsB") == false);
+	CHECK(now.at("otherParameters").is_null());
+	CHECK_THAT(reject(client, "sampler.switchSettings", {{"track", track}}), ContainsSubstring("no sampler track"));
+}
+
+TEST_CASE("a track preset saved while the sampler plays B gives B's settings as A", "[integration]")
+{
+	// A preset's settings are A, whichever preset command takes them (#1122).
+	Session session;
+	Client& client = session.client;
+	const Json created = run(client, "sampler.create", {{"clip", session.clip}});
+	const auto track = created.at("track").at("id");
+	const auto setVolume = [&](const Json& channel, double value)
+	{
+		run(client, "parameter.set",
+			{{"channel", channel}, {"target", {{"type", "instrument"}, {"parameter", Sampler::Volume}}},
+				{"value", value}});
+	};
+	setVolume(created.at("channel").at("id"), -12.0);
+	run(client, "sampler.switchSettings", {{"track", track}});
+	setVolume(created.at("channel").at("id"), -6.0);
+	run(client, "track.savePreset", {{"tracks", Json::array({track})}, {"name", "B"}});
+	const auto samplers = [&]
+	{
+		std::vector<Json> found;
+		const Json project = run(client, "project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("instrument") == "sampler")
+				found.push_back(channel);
+		return found;
+	};
+	const auto checkA = [](const Json& channel)
+	{
+		CHECK(channel.at("settingsB") == false);
+		CHECK(channel.at("otherParameters").is_null());
+		CHECK(instrumentParameter(channel, Sampler::Volume) == -6.0);
+	};
+
+	// Loaded onto a sampler track that plays B.
+	run(client, "project.new");
+	const Json other = run(client, "sampler.create", {{"path", session.file.u8string()}});
+	run(client, "sampler.switchSettings", {{"track", other.at("track").at("id")}});
+	setVolume(other.at("channel").at("id"), -3.0);
+	run(client, "track.loadPreset", {{"tracks", Json::array({other.at("track").at("id")})}, {"name", "B"}});
+	std::vector<Json> channels = samplers();
+	REQUIRE(channels.size() == 1);
+	checkA(channels[0]);
+
+	// Added as a track of its own.
+	run(client, "project.new");
+	run(client, "track.addFromPreset", {{"name", "B"}});
+	channels = samplers();
+	REQUIRE(channels.size() == 1);
+	checkA(channels[0]);
 }
 
 TEST_CASE("sampler.zeroCrossings moves positions to where the sample crosses zero", "[integration]")

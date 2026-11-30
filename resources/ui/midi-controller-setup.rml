@@ -1,0 +1,162 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The MIDI Controller Setup dialog (#737, docs/features/controller-lanes.md, reference manual pp. 1165, 1302): which
+     MIDI controllers the controller lane menus and the inspector's Note Expression Input list. app::AppUi opens it
+     (the UI command midi.controllerSetup, Controller Lane Setup's Set up Available Controllers and the Note Expression
+     section's Show Additional Functions). Its Lua edits a copy of the user setting ui.hiddenControllers, Search shows
+     the controllers whose name has the text typed, and OK saves it with settings.set. -->
+<rml>
+<head>
+	<title>MIDI Controller Setup</title>
+	<style>
+		dialog
+		{
+			width: 480dp;
+		}
+
+		.content
+		{
+			display: flex;
+			height: 240dp;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.controllers-list
+		{
+			flex: 1;
+		}
+
+		.controllers-list listview
+		{
+			height: 210dp;
+		}
+
+		.controllers-buttons
+		{
+			display: flex;
+			flex-direction: column;
+			justify-content: center;
+			margin: 0 8dp;
+		}
+
+		.controllers-buttons button
+		{
+			margin-bottom: 6dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			justify-content: flex-end;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row button
+		{
+			margin-left: 6dp;
+		}
+
+		.search
+		{
+			justify-content: flex-start;
+		}
+
+		.search input
+		{
+			flex: 1;
+			margin-left: 6dp;
+		}
+	</style>
+	<script>
+		ControllerSetup = {}
+		local dialog = ControllerSetup
+
+		-- The names the controller lane menus give controllers (ui/controllerlanes.cpp).
+		local named = {[1] = "Modulation", [7] = "Volume", [10] = "Pan", [11] = "Expression", [64] = "Sustain"}
+		local hidden = {} -- by controller number, as the dialog edits ui.hiddenControllers
+
+		local function name(number)
+			return named[number] and (named[number] .. " (CC " .. number .. ")") or ("CC " .. number)
+		end
+
+		local function valueOf(document, id)
+			local value = document:GetElementById(id):GetAttribute("value")
+			return value ~= nil and tostring(value) or ""
+		end
+
+		function dialog.load(document)
+			for _, number in ipairs(gnubase.settings.get{key = "ui.hiddenControllers"}.value) do
+				hidden[number] = true
+			end
+			dialog.show(document)
+		end
+
+		-- Both lists, of the controllers whose name has the search text, keeping the one moved selected.
+		function dialog.show(document, selected)
+			local search = string.lower(valueOf(document, "controller-search"))
+			local rows = {[true] = {}, [false] = {}}
+			for number = 0, 127 do
+				local text = name(number)
+				if search == "" or string.find(string.lower(text), search, 1, true) then
+					local list = rows[hidden[number] == true]
+					list[#list + 1] = '<listitem value="' .. number .. '">' .. text .. "</listitem>"
+				end
+			end
+			for id, isHidden in pairs({["hidden-controllers"] = true, ["visible-controllers"] = false}) do
+				local list = document:GetElementById(id)
+				list.inner_rml = table.concat(rows[isHidden])
+				local shown = selected ~= nil and (hidden[selected] == true) == isHidden
+				list:SetAttribute("value", shown and tostring(selected) or "")
+			end
+		end
+
+		-- Add >> shows the selected hidden controller, << Remove hides the selected visible one.
+		function dialog.move(document, from, hide)
+			local number = tonumber(valueOf(document, from))
+			if number == nil then
+				return
+			end
+			hidden[number] = hide or nil
+			dialog.show(document, number)
+		end
+
+		function dialog.apply(document)
+			local value = {}
+			for number = 0, 127 do
+				if hidden[number] then
+					value[#value + 1] = number
+				end
+			end
+			gnubase.settings.set{key = "ui.hiddenControllers", value = value}
+			document:Close()
+		end
+	</script>
+</head>
+<body onload="ControllerSetup.load(document)">
+	<dialog id="controller-setup-dialog">
+		<div class="dialog-titlebar">MIDI Controller Setup</div>
+		<div class="row search">
+			<label for="controller-search">Search</label>
+			<input type="text" id="controller-search" onchange="ControllerSetup.show(document)"/>
+		</div>
+		<div class="content">
+			<div class="controllers-list">
+				<div>Hidden Controllers</div>
+				<listview id="hidden-controllers"/>
+			</div>
+			<div class="controllers-buttons">
+				<button id="controllers-add" onclick="ControllerSetup.move(document, 'hidden-controllers', false)">Add &gt;&gt;</button>
+				<button id="controllers-remove" onclick="ControllerSetup.move(document, 'visible-controllers', true)">&lt;&lt; Remove</button>
+			</div>
+			<div class="controllers-list">
+				<div>Visible Controllers</div>
+				<listview id="visible-controllers"/>
+			</div>
+		</div>
+		<div class="row">
+			<button id="controllers-cancel" result="cancel">Cancel</button>
+			<button id="controllers-ok" class="primary" onclick="ControllerSetup.apply(document)">OK</button>
+		</div>
+	</dialog>
+</body>
+</rml>

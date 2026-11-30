@@ -64,11 +64,12 @@ namespace gnubase::engine
 		MidiPorts(const MidiPorts&) = delete;
 		MidiPorts& operator=(const MidiPorts&) = delete;
 
-		// Registers midi.padListen, midi.activityListen, midi.ports, midi.setPort, midi.refresh, midi.monitor and
-		// midi.activity. When a backend's ports change, the engine refreshes them on its own.
+		// Registers midi.padListen, midi.activityListen, midi.ports, midi.setPort, midi.reset, midi.refresh,
+		// midi.monitor and midi.activity. When a backend's ports change, the engine refreshes them on its own.
 		void registerCommands(Engine& engine);
 
-		// Lists the ports again, opens new and returning visible inputs, closes the others. True if anything changed.
+		// Lists the ports again, opens new and returning visible inputs, closes the others, and opens the outputs
+		// that something plays to as they come and closes them as they go. True if an input or the list changed.
 		bool refresh();
 
 		// After a command changed midi.portSettings: the listed ports follow their settings, opening or closing inputs,
@@ -96,19 +97,24 @@ namespace gnubase::engine
 		// of their own, so that no other input, such as an MPE controller's expression, crowds them out (#2154).
 		void notesPlayed(const graph::EventBuffer& allInputs, const PadBuffers& pads) noexcept;
 
-		// Command thread: the slot of the output port with this key in midi.portSettings (backend/out/id), for send. It
-		// opens the first time and stays open; -1 while no such port is there or if it doesn't open.
+		// Command thread: the slot of the output port with this key in midi.portSettings (backend/out/id), for send.
+		// The key keeps it for good. The port opens the first time, or once it is plugged in (refresh), closes when it
+		// is unplugged and opens again when it comes back; meanwhile what the slot gets is dropped.
 		int outputSlot(const std::string& key);
+
+		// Command thread: All Notes Off and Reset All Controllers on every MIDI channel of the open outputs, now
+		// (midi.reset).
+		void reset();
 
 		// The notes a channel started on an output and hasn't ended there, by MIDI channel * 128 + pitch.
 		using HeldNotes = std::bitset<size_t{16} * 128>;
 
 		// Audio thread, after the graph processed the block: queues the events that a channel played in it for an
 		// output slot, each at time, the host time of the block's first frame, plus its offset at the sample rate,
-		// and keeps the notes it holds there in held. The sender thread passes them on to the port, which sends them
-		// then. What doesn't fit is dropped.
-		void send(
-			int slot, const graph::EventBuffer& events, HostTime time, double sampleRate, HeldNotes& held) noexcept;
+		// and keeps the notes it holds there in held. With only, just the events of those notes (graph::noteKey). The
+		// sender thread passes them on to the port, which sends them then. What doesn't fit is dropped.
+		void send(int slot, const graph::EventBuffer& events, HostTime time, double sampleRate, HeldNotes& held,
+			const HeldNotes* only = nullptr) noexcept;
 		// Audio thread: a channel left the output slot. Queues note-offs at time for the notes in held that staying,
 		// those of the channels still playing there, doesn't hold, and forgets held's notes.
 		void release(int slot, HeldNotes& held, const HeldNotes& staying, HostTime time) noexcept;
@@ -179,6 +185,9 @@ namespace gnubase::engine
 			HostTime time = 0;
 		};
 		void sendQueued(); // the sender thread
+		// Command thread: the present output port with this key, opened, or null.
+		std::unique_ptr<gnubase::midi::Output> openOutput(const std::string& key);
+		void followOutputs(); // opens the outputs of the slots whose port came, closes those whose port went
 
 		static constexpr int g_keyboardSlot = -1; // the on-screen keyboard's in the input queue
 		static constexpr int g_padsSlot = -2;     // the chord pads' first player's, the others' below it
@@ -302,7 +311,7 @@ namespace gnubase::engine
 		// sends to them, woken by the audio thread.
 		rt::SpscQueue<Outgoing> m_outgoing{4096};
 		std::mutex m_outputMutex; // guards m_outputs between the command thread and the sender
-		std::vector<std::unique_ptr<gnubase::midi::Output>> m_outputs;
+		std::vector<std::unique_ptr<gnubase::midi::Output>> m_outputs; // null while its port isn't there
 		std::map<std::string, int> m_outputSlots;
 		rt::Semaphore m_sendWake;
 		std::atomic<bool> m_stopSending{false};

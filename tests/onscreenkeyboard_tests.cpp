@@ -375,7 +375,7 @@ TEST_CASE("the on-screen keyboard plays computer keys by their places, labels th
 	render(app);
 	CHECK(writes() == 0);
 	document.DispatchEvent(Rml::EventId::Mouseup, {{"button", Rml::Variant(0)}});
-	const Json saved = {{"octave", 5}, {"velocity", 80}};
+	const Json saved = {{"octave", 5}, {"velocity", 80}, {"display", "piano"}};
 	REQUIRE(app.waitUntil(
 		[&app, &saved] { return app.call("settings.get", {{"key", "ui.onScreenKeyboard"}}).at("value") == saved; }));
 	CHECK(writes() == 1);
@@ -387,4 +387,203 @@ TEST_CASE("the on-screen keyboard plays computer keys by their places, labels th
 	const Json velocity = app.ui().dom(app.appUi().keyboardWindow(), "#velocity-value", 0).at("elements");
 	REQUIRE(velocity.size() == 1);
 	CHECK(velocity[0].value("text", std::string()) == "80");
+}
+
+TEST_CASE("a computer key held down plays one note, whatever the OS's key repeats (#2109)", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	app.ui().key(std::nullopt, "Alt+K");
+	REQUIRE(app.waitUntil([&app] { return app.appUi().keyboard() != nullptr; }));
+	// The note-ons and note-offs the keyboard sent.
+	const auto sent = [&app](int status)
+	{
+		const Json log = app.call("engine.commandLog").at("commands");
+		return std::count_if(log.begin(), log.end(),
+			[status](const Json& entry)
+			{
+				return entry.at("command") == "midi.keyboard" &&
+					entry.at("parameters").at("messages").at(0).at("bytes").at(0) == status;
+			});
+	};
+
+	// Z down, two repeats and up.
+	app.ui().key(std::nullopt, "Z", ui::KeyAction::Down);
+	app.ui().key(std::nullopt, "Z", ui::KeyAction::Repeat);
+	app.ui().key(std::nullopt, "Z", ui::KeyAction::Repeat);
+	CHECK(keyElement(app, 0).IsClassSet("pressed"));
+	app.ui().key(std::nullopt, "Z", ui::KeyAction::Up);
+	CHECK(!keyElement(app, 0).IsClassSet("pressed"));
+	REQUIRE(app.waitUntil([&sent] { return sent(0x80) == 1; }));
+	render(app);
+	CHECK(sent(0x90) == 1);
+	CHECK(sent(0x80) == 1);
+}
+
+TEST_CASE("the on-screen keyboard switches to the computer keyboard display mode and bends and modulates the notes "
+		  "dragged on a key (#691)",
+	"[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	app.ui().key(std::nullopt, "Alt+K");
+	REQUIRE(app.waitUntil([&app] { return app.appUi().keyboard() != nullptr; }));
+	const ui::WindowId window = app.appUi().keyboardWindow();
+	const auto box = [&app, window](const std::string& selector)
+	{
+		const Json found = app.ui().dom(window, selector, 0).at("elements");
+		REQUIRE(found.size() == 1);
+		return found[0].at("box");
+	};
+	const auto rows = [&app, window] { return app.ui().dom(window, ".key-row", 0).at("elements").size(); };
+	const auto checked = [&app, window]
+	{ return app.ui().dom(window, "#keyboard-type[checked]", 0).at("elements").size() == 1; };
+
+	// The piano keyboard at first: one row of 29 keys, the upper row's C (Q, key 12) right of the lowest key (Z).
+	CHECK(rows() == 1);
+	CHECK(!checked());
+	CHECK(box("[note=\"12\"]").at("x").get<int>() > box("[note=\"0\"]").at("x").get<int>());
+	CHECK(app.ui().dom(window, "[note]", 0).at("elements").size() == 29);
+	// Change On-Screen Keyboard Type switches to the computer keyboard mode (reference manual p. 333): the upper row's
+	// 17 keys only, the number row's black keys over the letter row's white ones, which only that row plays.
+	app.ui().click(window, {"#keyboard-type", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(rows() == 1);
+	CHECK(checked());
+	CHECK(app.ui().dom(window, "[note]", 0).at("elements").size() == 17);
+	CHECK(app.ui().dom(window, "[note=\"11\"]", 0).at("elements").empty());
+	CHECK(box("[note=\"13\"]").at("y").get<int>() < box("[note=\"12\"]").at("y").get<int>());
+	// The note-ons the keyboard sent, by note.
+	const auto noteOns = [&app]
+	{
+		std::vector<int> notes;
+		const Json log = app.call("engine.commandLog");
+		for (const Json& entry : log.at("commands"))
+			if (entry.at("command") == "midi.keyboard")
+			{
+				const Json& bytes = entry.at("parameters").at("messages").at(0).at("bytes");
+				if (bytes.at(0) == 0x90)
+					notes.push_back(bytes.at(1).get<int>());
+			}
+		return notes;
+	};
+	// Z and comma of the lower row play nothing in it, Q the upper C.
+	app.ui().key(std::nullopt, "Z", ui::KeyAction::Down);
+	app.ui().key(std::nullopt, ",", ui::KeyAction::Down);
+	CHECK(app.ui().dom(window, ".pressed", 0).at("elements").empty());
+	app.ui().key(std::nullopt, ",", ui::KeyAction::Up);
+	app.ui().key(std::nullopt, "Z", ui::KeyAction::Up);
+	app.ui().key(std::nullopt, "Q", ui::KeyAction::Down);
+	CHECK(keyElement(app, 12).IsClassSet("pressed"));
+	app.ui().key(std::nullopt, "Q", ui::KeyAction::Up);
+	CHECK(!keyElement(app, 12).IsClassSet("pressed"));
+	REQUIRE(app.waitUntil([&noteOns] { return !noteOns().empty(); }));
+	CHECK(noteOns() == std::vector<int>{72});
+	// The button is for the mouse: after the click, Space starts playback (p. 332) and leaves the mode as it was.
+	app.ui().key(std::nullopt, "Space");
+	REQUIRE(app.waitUntil([&app] { return app.call("transport.get").at("playing").get<bool>(); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(checked());
+	CHECK(app.ui().dom(window, "[note]", 0).at("elements").size() == 17);
+	app.call("transport.stop");
+	// It is part of the user setting, which lasts across restarts.
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			return app.call("settings.get", {{"key", "ui.onScreenKeyboard"}}).at("value").value("display", "") ==
+				"computer";
+		}));
+	app.restart();
+	app.appUi().showProject();
+	app.ui().key(std::nullopt, "Alt+K");
+	REQUIRE(app.waitUntil([&app] { return app.appUi().keyboard() != nullptr; }));
+	const ui::WindowId reopened = app.appUi().keyboardWindow();
+	CHECK(app.ui().dom(reopened, "[note]", 0).at("elements").size() == 17);
+
+	// The pitch bend and modulation messages the keyboard sent, as [status, data 1, data 2].
+	const auto sent = [&app]
+	{
+		std::vector<std::vector<int>> messages;
+		const Json log = app.call("engine.commandLog");
+		for (const Json& entry : log.at("commands"))
+			if (entry.at("command") == "midi.keyboard")
+			{
+				const Json& bytes = entry.at("parameters").at("messages").at(0).at("bytes");
+				if (bytes.at(0) == 0xE0 || bytes.at(0) == 0xB0)
+					messages.push_back(bytes.get<std::vector<int>>());
+			}
+		return messages;
+	};
+	const auto indicator = [&app, reopened](const std::string& id)
+	{
+		const Json found = app.ui().dom(reopened, "#" + id + " .keyboard-wheel-value", 0).at("elements");
+		REQUIRE(found.size() == 1);
+		return found[0].at("box").at("height").get<float>();
+	};
+	float ratio = 1.0F;
+	const Json windows = app.ui().windows();
+	for (const Json& open : windows.at("windows"))
+		if (open.at("id") == reopened)
+			ratio = open.at("dpRatio").get<float>();
+	const Json key = app.ui().dom(reopened, "[note=\"24\"]", 0).at("elements").at(0).at("box");
+	const ui::Point at{key.at("x").get<int>() + (key.at("width").get<int>() / 2),
+		key.at("y").get<int>() + (key.at("height").get<int>() / 2)};
+	const auto to = [&at, ratio](float dx, float dy)
+	{
+		return ui::Target{"", 0,
+			ui::Point{
+				at.x + static_cast<int>(std::lround(dx * ratio)), at.y + static_cast<int>(std::lround(dy * ratio))}};
+	};
+	CHECK(indicator("pitch-bend") == 0.0F);
+	CHECK(indicator("modulation") == 0.0F);
+	// The messages arrive in the engine's command log once it ran them: the first count of them.
+	const auto waitSent = [&app, &sent](size_t count)
+	{
+		REQUIRE(app.waitUntil([&sent, count] { return sent().size() >= count; }));
+		const std::vector<std::vector<int>> messages = sent();
+		CHECK(messages.size() == count);
+		return messages;
+	};
+	// Dragging a key left or right bends its note (p. 333), all the way down at 128 dp: a 14-bit value, 8192 in the
+	// middle, low byte first.
+	app.ui().press(reopened, {"", 0, at}, ui::MouseButton::Left);
+	CHECK(keyElement(app, 24).IsClassSet("pressed"));
+	app.ui().move(reopened, to(-200.0F, 0.0F));
+	CHECK(waitSent(1).back() == std::vector<int>{0xE0, 0, 0});
+	CHECK(indicator("pitch-bend") > 0.0F);
+	// Up modulates it, down takes some of the modulation back.
+	app.ui().move(reopened, to(-200.0F, -20.0F));
+	const std::vector<int> up = waitSent(2).back();
+	REQUIRE(up.size() == 3);
+	CHECK(up[0] == 0xB0);
+	CHECK(up[1] == 1);
+	CHECK(up[2] > 0);
+	CHECK(indicator("modulation") > 0.0F);
+	app.ui().move(reopened, to(-200.0F, -10.0F));
+	const std::vector<int> down = waitSent(3).back();
+	REQUIRE(down.size() == 3);
+	CHECK(down[0] == 0xB0);
+	CHECK(down[2] < up[2]);
+	// The button going up ends the note, and the pitch bend springs back to the middle; the modulation stays, as a
+	// modulation wheel's does.
+	app.ui().release(reopened, to(-200.0F, -10.0F), ui::MouseButton::Left);
+	CHECK(!keyElement(app, 24).IsClassSet("pressed"));
+	CHECK(waitSent(4).back() == std::vector<int>{0xE0, 0, 64});
+	CHECK(indicator("pitch-bend") == 0.0F);
+	CHECK(indicator("modulation") > 0.0F);
+	// The next drag modulates from there.
+	app.ui().press(reopened, {"", 0, at}, ui::MouseButton::Left);
+	app.ui().move(reopened, to(0.0F, -1.0F));
+	const std::vector<int> more = waitSent(5).back();
+	REQUIRE(more.size() == 3);
+	CHECK(more[0] == 0xB0);
+	CHECK(more[2] > down[2]);
+	app.ui().release(reopened, to(0.0F, -1.0F), ui::MouseButton::Left);
+	// The window closing during a drag, with Alt+K, which it keeps, ends the note and springs the pitch bend back.
+	app.ui().press(reopened, {"", 0, at}, ui::MouseButton::Left);
+	app.ui().move(reopened, to(-200.0F, 0.0F));
+	CHECK(waitSent(6).back() == std::vector<int>{0xE0, 0, 0});
+	app.ui().key(std::nullopt, "Alt+K");
+	REQUIRE(app.waitUntil([&app] { return app.appUi().keyboard() == nullptr; }));
+	CHECK(waitSent(7).back() == std::vector<int>{0xE0, 0, 64});
 }

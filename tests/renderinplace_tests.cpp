@@ -1344,7 +1344,7 @@ TEST_CASE("render in place mutes the source events and hides the source tracks i
 	const Session::Track source = project.addTrack("Ramp");
 	const Json event = run(project.client, "project.get").at("audioEvents").at(0).at("id");
 	CHECK_THAT(reject(project.client, "track.renderInPlace", {{"tracks", {source.track}}, {"sourceEvents", "mute"}}),
-		ContainsSubstring("events"));
+		ContainsSubstring("events or a range"));
 	const Json rendered = run(project.client, "track.renderInPlace",
 		{{"tracks", {source.track}}, {"events", {event}}, {"sourceEvents", "mute"}, {"hideSourceTracks", true}});
 	const auto muted = [&project, &event]
@@ -1362,6 +1362,151 @@ TEST_CASE("render in place mutes the source events and hides the source tracks i
 	run(project.client, "history.undo");
 	CHECK_FALSE(muted());
 	CHECK(run(project.client, "trackVisibility.get").at("hidden") == Json::array({source.track}));
+}
+
+TEST_CASE("render in place mutes a range's source events as the range tool's preference says (#760)", "[integration]")
+{
+	// Mute Source Events for a range selection (reference manual p. 1476) follows Range Tool Splits Partly Selected
+	// Events (pp. 293, 1595), as Mute on a range does: on, the events are cut at the range's edges and what lies in
+	// it is muted; off, every event the range touches is muted whole. Either way in the render's undo step.
+	Session project;
+	const Session::Track source = project.addTrack("Ramp"); // from 1000 to 7000
+	const Json range = {{"tracks", {source.track}}, {"start", 2000}, {"end", 4000}, {"sourceEvents", "mute"}};
+	const auto events = [&project, &source]
+	{
+		std::vector<std::pair<int64_t, bool>> found;
+		const Json state = run(project.client, "project.get");
+		for (const Json& each : state.at("audioEvents"))
+			if (each.at("track") == source.track)
+				found.emplace_back(each.at("position").get<int64_t>(), each.at("mute").get<bool>());
+		std::sort(found.begin(), found.end());
+		return found;
+	};
+	using Events = std::vector<std::pair<int64_t, bool>>;
+	run(project.client, "track.renderInPlace", range);
+	CHECK(events() == Events{{1000, true}});
+	run(project.client, "history.undo");
+	CHECK(events() == Events{{1000, false}});
+	run(project.client, "settings.set", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}, {"value", true}});
+	run(project.client, "track.renderInPlace", range);
+	CHECK(events() == Events{{1000, false}, {2000, true}, {4000, false}});
+	run(project.client, "history.undo");
+	CHECK(events() == Events{{1000, false}});
+}
+
+TEST_CASE("an unfreeze with deleteFiles deletes the freeze files once it can't be undone (#760)", "[integration]")
+{
+	// Delete Freeze Files (reference manual p. 993). Nothing may be lost while the unfreeze can still be undone, so
+	// the files go once its undo step is gone: dropped from the history, or the project closed.
+	Session project;
+	const Session::Track audio = project.addTrack("Ramp");
+	const auto freeze = [&project, &audio]
+	{
+		const Json frozen = run(project.client, "track.freeze", {{"tracks", {audio.track}}, {"tail", 0}});
+		return fs::u8path(frozen.at("tracks").at(0).at("frozen").at("path").get<std::string>());
+	};
+	const auto unfreeze = [&project, &audio](bool deleteFiles)
+	{ run(project.client, "track.unfreeze", {{"tracks", {audio.track}}, {"deleteFiles", deleteFiles}}); };
+	const auto rename = [&project, &audio](const char* name)
+	{ run(project.client, "track.set", {{"track", audio.track}, {"name", name}}); };
+
+	// Undone, and the redo dropped by another edit: the track is frozen with it again.
+	const fs::path first = freeze();
+	unfreeze(true);
+	CHECK(fs::exists(first));
+	run(project.client, "history.undo");
+	rename("Undone");
+	CHECK(fs::exists(first));
+	REQUIRE(project.track(audio.track).at("frozen").at("path") == first.u8string());
+	// Dropped from the history once it is the oldest step beyond the limit.
+	unfreeze(true);
+	run(project.client, "history.set", {{"maxSteps", 1}});
+	CHECK(fs::exists(first));
+	rename("Dropped");
+	CHECK_FALSE(fs::exists(first));
+	run(project.client, "history.set", {{"maxSteps", 0}});
+	// Undone, and its redo dropped by an unfreeze with Keep Freeze Files: that one stands, also once it is dropped.
+	const fs::path second = freeze();
+	unfreeze(true);
+	run(project.client, "history.undo");
+	unfreeze(false);
+	run(project.client, "history.set", {{"maxSteps", 1}});
+	rename("Kept");
+	CHECK(fs::exists(second));
+	run(project.client, "history.set", {{"maxSteps", 0}});
+
+	// Closing the project deletes the files of the unfreezes that are done, and keeps those kept or undone.
+	const fs::path kept = freeze();
+	unfreeze(false);
+	const fs::path deleted = freeze();
+	unfreeze(true);
+	const fs::path replaced = freeze();
+	unfreeze(true);
+	run(project.client, "history.undo");
+	unfreeze(false);
+	const fs::path undone = freeze();
+	unfreeze(true);
+	run(project.client, "history.undo");
+	CHECK(fs::exists(deleted));
+	run(project.client, "project.new");
+	CHECK(fs::exists(kept));
+	CHECK_FALSE(fs::exists(deleted));
+	CHECK(fs::exists(replaced));
+	CHECK(fs::exists(undone));
+}
+
+TEST_CASE(
+	"an unfreeze with deleteFiles keeps the freeze file that the project opened next plays (#760)", "[integration]")
+{
+	// A revert, or loading the same file again, reuses the freeze file extracted from the project file.
+	Session project;
+	const Session::Track audio = project.addTrack("Ramp");
+	run(project.client, "track.freeze", {{"tracks", {audio.track}}, {"tail", 0}});
+	const fs::path file = project.folder.path() / "revert.dawproject";
+	run(project.client, "project.save", {{"path", file.u8string()}});
+	run(project.client, "project.load", {{"path", file.u8string()}});
+	const std::string extracted = project.track(audio.track).at("frozen").at("path").get<std::string>();
+	run(project.client, "track.unfreeze", {{"tracks", {audio.track}}, {"deleteFiles", true}});
+	run(project.client, "project.revert");
+	CHECK(project.track(audio.track).at("frozen").at("path") == extracted);
+	CHECK(fs::exists(fs::u8path(extracted)));
+}
+
+TEST_CASE(
+	"an unfreeze with deleteFiles keeps the freeze file that a duplicate of the track plays (#760)", "[integration]")
+{
+	// A duplicated frozen track plays the same freeze file, which the saved project still refers to.
+	Session project;
+	const Session::Track audio = project.addTrack("Ramp");
+	run(project.client, "track.freeze", {{"tracks", {audio.track}}, {"tail", 0}});
+	const ObjectId duplicate =
+		run(project.client, "track.duplicate", {{"track", audio.track}}).at("track").at("id").get<ObjectId>();
+	const std::string frozen = project.track(duplicate).at("frozen").at("path").get<std::string>();
+	REQUIRE(project.track(audio.track).at("frozen").at("path") == frozen);
+	run(project.client, "project.save",
+		{{"path", (project.folder.path() / "duplicate.dawproject").u8string()}, {"embedMedia", false}});
+	run(project.client, "track.unfreeze", {{"tracks", {audio.track}}, {"deleteFiles", true}});
+	run(project.client, "project.new");
+	CHECK(fs::exists(fs::u8path(frozen)));
+}
+
+TEST_CASE("an unfreeze with deleteFiles deletes the freeze file when the engine shuts down (#760)", "[integration]")
+{
+	// Shutting down closes the project. The file goes into a folder that outlives the session's own.
+	const gnubase::test::TempDir folder;
+	fs::path frozen;
+	{
+		Session project;
+		const Session::Track audio = project.addTrack("Ramp");
+		run(project.client, "track.freeze", {{"tracks", {audio.track}}, {"tail", 0}});
+		const fs::path file = folder.path() / "shutdown.dawproject";
+		run(project.client, "project.save", {{"path", file.u8string()}});
+		run(project.client, "project.load", {{"path", file.u8string()}});
+		frozen = fs::u8path(project.track(audio.track).at("frozen").at("path").get<std::string>());
+		run(project.client, "track.unfreeze", {{"tracks", {audio.track}}, {"deleteFiles", true}});
+		CHECK(fs::exists(frozen));
+	}
+	CHECK_FALSE(fs::exists(frozen));
 }
 
 TEST_CASE("hiding the source tracks still works once a hidden track has been removed", "[integration]")

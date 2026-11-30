@@ -137,8 +137,10 @@ times before the project start. Direct `event.move` and `event.copy` requests wi
 The edit commands are in `actions()`, for the key command system to bind (#57): `edit.delete`, `edit.mute`,
 `edit.unmute`, `edit.lock`, `edit.unlock`, `edit.splitAtCursor` and `edit.splitLoop` (the selection, or every event
 there), `edit.glue`, `edit.duplicate`, `edit.repeat`, `edit.fillLoop`, `edit.toRealCopy`, `edit.moveStartToCursor`,
-`edit.moveEndToCursor`, the nudges `edit.nudgeLeft`, `edit.nudgeRight`, `edit.nudgeStartLeft`, `edit.nudgeStartRight`,
-`edit.nudgeEndLeft` and `edit.nudgeEndRight` (a step of the snap grid, [snap.md](snap.md)), and the select
+`edit.moveEndToCursor`, `edit.toSelectedTrack` (Edit > Move > Event/Range to Selected Track, pp. 259-260: onto the
+tracks from the first selected one on, as many tracks apart as they are, where they are, in one undo step), the nudges
+`edit.nudgeLeft`, `edit.nudgeRight`, `edit.nudgeStartLeft`, `edit.nudgeStartRight`, `edit.nudgeEndLeft` and
+`edit.nudgeEndRight` (a step of the snap grid, [snap.md](snap.md)), and the select
 submenu `edit.selectAll`, `edit.selectNone`, `edit.invertSelection`, `edit.selectInLoop`,
 `edit.selectFromStartToCursor`, `edit.selectFromCursorToEnd` and `edit.selectUnderCursor` (on every track, not yet only
 on the track list's selected tracks). `edit.repeat` opens the Repeat Events dialog (`resources/ui/repeat-events.rml`,
@@ -157,6 +159,12 @@ rounded to the nearest; the selected events show them while the button is held, 
 Copies, duplicates and new parts become the selection. `app::AppUi` binds the reference's keys for them in the project
 window ([key-commands.md](key-commands.md)): Delete and Backspace delete, Mod+D duplicates, Mod+K repeats, Alt+X splits
 at the cursor, Mod and the arrows nudge, and so on.
+
+The toolbar's Nudge section (`[section=nudge]`, hidden by default, pp. 62-63, 257) has Nudge Start Left and Right, Move
+Left and Right and Nudge End Left and Right, buttons with a `nudge` attribute that run those actions. With Mod, Move
+Left and Move Right run `edit.nudgeContentsLeft` and `edit.nudgeContentsRight` (their `nudge-contents`), which nudge
+what lies in a selection range ([range-editing.md](range-editing.md)). Not yet: the Nudge Settings pop-up menu, a nudge
+grid of its own (p. 258); the nudges take the snap grid's step.
 
 - **Drag delay** (p. 256). A press on events moves them only once it is held for 200 ms, so that a click doesn't
   move them by accident; a drag released sooner does nothing. The reference's Drag Delay setting comes with the

@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The on-screen keyboard (docs/features/onscreen-keyboard.md, reference manual pp. 332-334), in a window of its own.
-     ui::OnScreenKeyboard fills #white-keys and #black-keys with the keys, a black key in each .black-slot between two
-     white keys, and follows the octave and velocity sliders. -->
+     ui::OnScreenKeyboard fills #keys with a .key-row of keys, all 29 for the piano keyboard or the upper row's 17 for
+     the computer keyboard display mode, its white keys and a black key in each .black-slot between two of them, and
+     follows the octave and velocity sliders, the display mode's button and the pitch bend and modulation indicators.
+     Its toolbar's button is for the mouse, so Space still starts and stops playback after a click on it. -->
 <rml>
 <head>
 	<title>On-Screen Keyboard</title>
@@ -40,16 +42,51 @@
 			margin-right: 16dp;
 		}
 
-		#keys
+		/* The pitch bend and modulation indicators (reference manual p. 333), left of the keys: ui::OnScreenKeyboard sets
+		   each value's top and height. */
+		#keyboard-wheels
 		{
 			position: absolute;
 			left: 8dp;
+			top: 36dp;
+			width: 28dp;
+			bottom: 8dp;
+			display: flex;
+			justify-content: space-between;
+		}
+
+		.keyboard-wheel
+		{
+			width: 12dp;
+			position: relative;
+		}
+
+		.keyboard-wheel-value
+		{
+			position: absolute;
+			left: 0;
+			right: 0;
+		}
+
+		#keys
+		{
+			position: absolute;
+			left: 44dp;
 			top: 36dp;
 			right: 8dp;
 			bottom: 8dp;
 		}
 
-		#white-keys
+		.key-row
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+		}
+
+		.white-keys
 		{
 			position: absolute;
 			left: 0;
@@ -67,14 +104,13 @@
 			border-width: 1px;
 		}
 
-		/* 17 slots as wide as the white keys, shifted by half a key, so each slot's middle is where two white keys
-		   meet. */
-		#black-keys
+		/* A slot as wide as a white key above each one, with the black key centred where it meets the next. */
+		.black-keys
 		{
 			position: absolute;
-			left: 2.941%;
+			left: 0;
 			top: 0;
-			width: 100%;
+			right: 0;
 			height: 60%;
 			display: flex;
 			pointer-events: none; /* the white keys get the clicks between the black keys */
@@ -89,13 +125,30 @@
 		.black-key
 		{
 			position: absolute;
-			left: 20%;
+			left: 70%;
 			top: 0;
-			right: 20%;
+			right: -30%;
 			bottom: 0;
 			box-sizing: border-box;
 			border-width: 1px;
 			pointer-events: auto;
+		}
+
+		/* The computer keyboard's keys are all as large, the black ones' row above the white ones'. */
+		.computer-keyboard .white-keys
+		{
+			top: 50%;
+		}
+
+		.computer-keyboard .black-keys
+		{
+			height: 50%;
+		}
+
+		.computer-keyboard .black-key
+		{
+			left: 55%;
+			right: -45%;
 		}
 
 		/* The computer key that plays the key, at its bottom. */
@@ -117,10 +170,12 @@
 		<span class="text-label">Velocity</span>
 		<slider id="velocity" min="1" max="127" step="1" default="100" value="100"></slider>
 		<span id="velocity-value" class="keyboard-value"></span>
+		<button id="keyboard-type" type="toggle" title="Change On-Screen Keyboard Type">Computer Keyboard</button>
 	</div>
-	<div id="keys">
-		<div id="white-keys"></div>
-		<div id="black-keys"></div>
+	<div id="keyboard-wheels">
+		<div id="pitch-bend" class="keyboard-wheel" title="Pitchbend"><div class="keyboard-wheel-value"></div></div>
+		<div id="modulation" class="keyboard-wheel" title="Modulation"><div class="keyboard-wheel-value"></div></div>
 	</div>
+	<div id="keys"></div>
 </body>
 </rml>

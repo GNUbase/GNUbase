@@ -1024,6 +1024,20 @@ namespace gnubase::engine
 		{
 			muteMidi(context.eventsOut, context.transport);
 			meterMidi(context);
+			if (m_soundPorts)
+			{
+				SoundPortEvents& sounds = *m_soundPorts;
+				const auto toPort = [&sounds](const graph::ProcessEvent& event) noexcept
+				{
+					const int key = graph::noteKey(event);
+					return key >= 0 && sounds.keys.test(static_cast<size_t>(key));
+				};
+				sounds.events.clear();
+				for (const graph::ProcessEvent& event : context.eventsOut)
+					if (toPort(event))
+						sounds.events.add(event); // as large as eventsOut
+				context.eventsOut.removeIf(toPort);
+			}
 		}
 		render(RenderPoint::Source, context);
 		m_state->sections.processPre(m_faderEvents, context.audio, context.channels, context.frames);

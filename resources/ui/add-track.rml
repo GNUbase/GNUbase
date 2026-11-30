@@ -173,10 +173,17 @@
 				end
 				return field("Audio Inputs", dropdown("track-input", options))
 			end,
-			-- The track's MIDI input, as channel.set's midiInput.
+			-- The track's MIDI input, as channel.set's midiInput: then the visible input ports, by the names they show as
+			-- (reference manual p. 348), as the inspector lists them.
 			midiInput = function()
-				return field("Input Routing", dropdown("track-midi-input", {option("all", "All MIDI Inputs", true),
-					option("chordPads", "Chord Pads"), option("none", "Not Connected")}))
+				local options = {option("all", "All MIDI Inputs", true), option("chordPads", "Chord Pads"),
+					option("none", "Not Connected")}
+				for _, port in ipairs(gnubase.midi.ports().ports) do
+					if port.input and port.visible ~= false then
+						options[#options + 1] = option(port.backend .. "/in/" .. port.id, port.showAs or port.id)
+					end
+				end
+				return field("Input Routing", dropdown("track-midi-input", options))
 			end,
 			instrument = function()
 				local options = {option("", "No Instrument", true)}

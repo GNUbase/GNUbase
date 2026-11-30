@@ -9,6 +9,7 @@
 #include "engine/processors/builtinplugin.h"
 #include "engine/processors/gainpan.h"
 #include "engine/processors/midieffects.h"
+#include "engine/processors/testsynth.h"
 #include "plugin/checkedplugin.h"
 #include "plugin/events.h"
 #include "plugin/extensions.h"
@@ -252,6 +253,45 @@ TEST_CASE("an instrument reports its key switches through the plugin wrapper", "
 	REQUIRE(sampler);
 	REQUIRE(sampler->init());
 	CHECK(extension<KeySwitches>(*sampler) == nullptr);
+}
+
+TEST_CASE("an instrument lists its programs through the plugin wrapper and loads one", "[unit]")
+{
+	// The instrument track's Programs (reference manual p. 194) choose one of these.
+	BuiltinFactory factory;
+	TestHost host;
+	const std::unique_ptr<Plugin> synth = factory.create("builtin:testSynth", host);
+	REQUIRE(synth);
+	REQUIRE(synth->init());
+	auto* presets = extension<Presets>(*synth);
+	REQUIRE(presets != nullptr);
+	const std::vector<PresetInfo> listed = presets->presets();
+	REQUIRE(listed.size() == 2);
+	CHECK(listed[0].name == "Pluck");
+	CHECK(listed[1].name == "Pad");
+	CHECK(listed[1].location.empty());
+	CHECK(listed[1].key == "1");
+	CHECK(listed[1].flags == PresetInfo::Factory);
+
+	// Every parameter takes the program's value, or its default where the program has none.
+	const auto* params = extension<Params>(*synth);
+	double level = 0.0;
+	REQUIRE(presets->loadPreset(listed[1]));
+	REQUIRE(params->paramValue(engine::processors::TestSynth::Level, level));
+	CHECK(level == 0.2);
+	REQUIRE(presets->loadPreset(listed[0]));
+	REQUIRE(params->paramValue(engine::processors::TestSynth::Level, level));
+	CHECK(level == 0.25);
+	double attack = 0.0;
+	REQUIRE(params->paramValue(engine::processors::TestSynth::Attack, attack));
+	CHECK(attack == 0.001);
+	CHECK(!presets->loadPreset(PresetInfo{"Pad", "", "2", "", PresetInfo::Factory}));
+
+	// A plugin without programs has no such extension.
+	const std::unique_ptr<Plugin> sampler = factory.create("builtin:sampler", host);
+	REQUIRE(sampler);
+	REQUIRE(sampler->init());
+	CHECK(extension<Presets>(*sampler) == nullptr);
 }
 
 TEST_CASE("no built-in processor has a built-in MIDI effect's id, so a builtin: id names one of them", "[unit]")

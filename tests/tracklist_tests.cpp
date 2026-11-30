@@ -1560,30 +1560,35 @@ TEST_CASE("the track controls settings dialog offers MIDI Channel for MIDI track
 		[&] { return elements(tracks.app, row(midi) + " select[control=midiChannel]").size() == 1; }));
 }
 
-TEST_CASE("the track controls settings dialog offers Programs for MIDI tracks only", "[ui]")
+TEST_CASE("the track controls settings dialog offers Programs for MIDI and instrument tracks", "[ui]")
 {
 	Tracks tracks;
 	const uint64_t midi = tracks.add({{"type", "midi"}});
-	tracks.rows(1);
+	const uint64_t instrument = tracks.add({{"type", "instrument"}});
+	tracks.rows(2);
 
-	// Programs is among the hidden controls of MIDI tracks (reference manual p. 195), not of audio or instrument
+	// Programs is among the hidden controls of MIDI and instrument tracks (reference manual pp. 194-195), not of audio
 	// tracks.
 	const auto open = [&tracks] { return !elements(tracks.app, "#track-controls-dialog").empty(); };
 	tracks.click("#track-controls-settings");
 	REQUIRE(tracks.app.waitUntil(open));
 	CHECK(elements(tracks.app, "#hidden-controls > [value=program]").empty()); // audio, the first type
-	tracks.click("#controls-types > [value=instrument]");
-	CHECK(elements(tracks.app, "#hidden-controls > [value=program]").empty());
-	tracks.click("#controls-types > [value=midi]");
-	tracks.click("#hidden-controls > [value=program]");
-	tracks.click("#controls-add");
-	CHECK(elements(tracks.app, "#visible-controls > [value=program]").size() == 1);
+	for (const char* type : {"midi", "instrument"})
+	{
+		tracks.click(std::string("#controls-types > [value=") + type + "]");
+		tracks.click("#hidden-controls > [value=program]");
+		tracks.click("#controls-add");
+		CHECK(elements(tracks.app, "#visible-controls > [value=program]").size() == 1);
+	}
 	tracks.click("#controls-ok");
 	REQUIRE(tracks.app.waitUntil([&] { return !open(); }));
 
-	CHECK(tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value").at("midi").back() == "program");
-	CHECK(
-		tracks.app.waitUntil([&] { return elements(tracks.app, row(midi) + " select[control=program]").size() == 1; }));
+	const Json controls = tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	CHECK(controls.at("midi").back() == "program");
+	CHECK(controls.at("instrument").back() == "program");
+	for (const uint64_t track : {midi, instrument})
+		CHECK(tracks.app.waitUntil(
+			[&] { return elements(tracks.app, row(track) + " select[control=program]").size() == 1; }));
 }
 
 TEST_CASE("the track controls settings dialog keeps the tempo track's controls and chooses them", "[ui]")
@@ -2187,13 +2192,23 @@ TEST_CASE("The render and freeze dialogs render and freeze with their options an
 	CHECK(ran("track.freeze").back() == freeze);
 	CHECK(tracks.app.call("settings.get", {{"key", "render.freezeTail"}}).at("value") == 2.0);
 	CHECK(tracks.app.call("settings.get", {{"key", "render.freezeInserts"}}).at("value") == false);
-	run("track.freezeSelectedSettings"); // every one frozen: unfreezes them without asking
+	// Every one frozen: Unfreeze Channel Options (p. 993), Keep Freeze Files at first. Its Delete Freeze Files
+	// unfreezes, and Selected Tracks (with Current Settings) unfreezes with it too.
+	run("track.freezeSelectedSettings");
+	REQUIRE(shown("#unfreeze-options-dialog"));
+	CHECK(elements(tracks.app, "#unfreeze-keep").at(0).at("attributes").contains("checked"));
+	tracks.click("#unfreeze-delete");
+	tracks.click("#unfreeze-options-ok");
 	REQUIRE(tracks.app.waitUntil([&frozen] { return !frozen(); }));
+	const Json unfreeze = {{"tracks", {synth}}, {"deleteFiles", true}};
+	CHECK(ran("track.unfreeze").back() == unfreeze);
+	CHECK(tracks.app.call("settings.get", {{"key", "render.deleteFreezeFiles"}}).at("value") == true);
 	run("track.freezeSelected");
 	REQUIRE(tracks.app.waitUntil(frozen, rendering));
 	CHECK(ran("track.freeze").back() == freeze);
 	run("track.freezeSelected");
 	REQUIRE(tracks.app.waitUntil([&frozen] { return !frozen(); }));
+	CHECK(ran("track.unfreeze").back() == unfreeze);
 
 	// Render Tracks, for the selected track: its options render and are saved.
 	run("track.renderSettings");
@@ -2252,6 +2267,23 @@ TEST_CASE("The render and freeze dialogs render and freeze with their options an
 	tracks.rows(4, rendering);
 	CHECK(ran("track.renderInPlace").back() == expected);
 	CHECK(tracks.channel(synth).at("mute") == false);
+
+	// Render Selection of a range has Source Events too: Mute Source Events mutes what the range reaches into.
+	tracks.app.call("event.set", {{"events", {part.at("part").at("id")}}, {"mute", false}});
+	tracks.display.select({});
+	run("tool.rangeSelection");
+	tracks.display.setRange(ui::RangeSelection{2400, 7200, {synth}});
+	run("track.renderSettings");
+	REQUIRE(shown("#render-settings-dialog"));
+	CHECK(elements(tracks.app, "#render-settings-title").at(0).at("text") == "Render Selection");
+	CHECK(elements(tracks.app, "#render-source-events").at(0).at("value") == "mute");
+	tracks.click("#render-settings-render");
+	tracks.rows(5, rendering);
+	expected.erase("events");
+	expected["start"] = 2400;
+	expected["end"] = 7200;
+	CHECK(ran("track.renderInPlace").back() == expected);
+	CHECK(partMuted());
 }
 
 TEST_CASE("The render dialog's Tail Mode, File Path and Mix down to One Audio File reach the render (#760)", "[ui]")

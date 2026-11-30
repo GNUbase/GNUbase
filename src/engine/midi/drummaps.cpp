@@ -379,11 +379,11 @@ namespace gnubase::engine::midi
 			"it has: name; snap, the note value (such as 1/16, 1/8T or 1/4.) that the drum editor snaps to and that "
 			"is the length of the sound's new notes with lengthQuantize drumMap; mute, it doesn't play; iNote, the "
 			"note played in (editor.input, recording) that becomes the pitch; oNote, the note that plays; channel, "
-			"0-15, the MIDI channel it plays on, or null (or -1) for Any, the note's own; output, the MIDI output it "
-			"plays on, "
-			"or empty for the track's (Default). The map is {id, name, sounds: [{pitch, name, snap, mute, iNote, "
-			"oNote, channel, output}], order}, as project.get lists the project's drumMaps; tracks use one with "
-			"track.set drumMap.";
+			"0-15, the MIDI channel it plays on, or null (or -1) for Any, the note's own; output, the MIDI output port "
+			"that a MIDI track plays it on, by its key as channel.set midiPort takes it (backend/out/id), instead of "
+			"the track's output, or empty for the track's (Default). The map is {id, name, sounds: [{pitch, name, "
+			"snap, mute, iNote, oNote, channel, output}], order}, as project.get lists the project's drumMaps; "
+			"tracks use one with track.set drumMap.";
 		const auto object = [](Json properties, std::vector<std::string> required)
 		{
 			return Json{{"type", "object"}, {"properties", std::move(properties)}, {"required", std::move(required)},

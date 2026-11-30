@@ -969,6 +969,31 @@ TEST_CASE("range.set splits the events and parts at the range's edges and mutes 
 	f.fails("range.set", f.range());
 }
 
+TEST_CASE("range.set with whole sets every event and part the range reaches into, whole (#760)", "[unit]")
+{
+	// Mute Source Events of a range with Range Tool Splits Partly Selected Events off (reference manual p. 1476).
+	RangeFixture f;
+	const int64_t other = f.track("audio", "linear");
+	const int64_t before = f.audioEvent(other);
+	f.call("event.move", {{"events", {before}}, {"delta", -g_second / 2}}); // 0.5 to 2.5 seconds: ends at the start
+	const int64_t after = f.audioEvent(other);
+	f.call("event.move", {{"events", {after}}, {"delta", 3 * g_second}}); // 4 to 6 seconds, after the range
+	std::vector<int64_t> set =
+		f.call("range.set", f.range({{"tracks", {f.audioTrack, f.midiTrack, other}}, {"mute", true}, {"whole", true}}))
+			.at("events")
+			.get<std::vector<int64_t>>();
+	std::sort(set.begin(), set.end());
+	std::vector<int64_t> crossing{f.event, f.midiPart};
+	std::sort(crossing.begin(), crossing.end());
+	CHECK(set == crossing);
+	CHECK(f.spans(f.audioTrack) == Spans{{g_second, 3 * g_second}});
+	CHECK(f.spans(f.midiTrack) == Spans{{2 * g_second, 4 * g_second}});
+	CHECK(f.audio(f.event).at("mute") == true);
+	CHECK(f.midi(f.midiPart).at("mute") == true);
+	CHECK_FALSE(f.audio(before).value("mute", false));
+	CHECK_FALSE(f.audio(after).value("mute", false));
+}
+
 TEST_CASE("range.delete removes what is in the range, and with time closes the gap", "[unit]")
 {
 	RangeFixture f;

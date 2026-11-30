@@ -1009,5 +1009,47 @@ namespace gnubase::engine
 				run("note.add", {{"part", part}, {"notes", notes}});
 				return Json{{"track", track}, {"part", part}};
 			});
+
+		// Locating to hitpoints in the project window (reference manual p. 641): through those that count in the
+		// sections a track's audio events play.
+		for (const bool next : {true, false})
+			engine.registerCommand(
+				{next ? "track.locateNextHitpoint" : "track.locatePreviousHitpoint", 1,
+					next
+						? "Moves the project cursor to the next hitpoint after it of an audio event on a track (Alt+N, "
+						  "reference manual p. 641): the hitpoints that count, inside the section each event plays. "
+						  "Without one the cursor stays and event is null. Returns the event and the cursor in "
+						  "samples."
+						: "Moves the project cursor to the previous hitpoint before it of an audio event on a track "
+						  "(Alt+B, reference manual p. 641), like track.locateNextHitpoint.",
+					objectSchema({{"track", integer}}, {"track"}),
+					objectSchema(
+						{{"event", {{"type", {"integer", "null"}}}}, {"position", integer}}, {"event", "position"}),
+					false},
+				[&model, next](CommandContext& context)
+				{
+					const Project& project = model.project();
+					const auto track = context.parameters().at("track").get<ObjectId>();
+					require(project.trackById.count(track) != 0, "no track " + std::to_string(track));
+					const auto cursor = context.call("transport.get").at("position").get<time::Samples>();
+					std::optional<std::pair<time::Samples, ObjectId>> target;
+					for (const auto& [id, event] : project.audioEvents)
+					{
+						if (event.track != track)
+							continue;
+						for (const Hitpoint* point :
+							counting(project.clips.at(event.clip), event.offset, event.offset + event.length))
+						{
+							const time::Samples at = sampleOf(project, event, point->position);
+							if (next ? at > cursor && (!target || at < target->first)
+									 : at < cursor && (!target || at > target->first))
+								target = std::make_pair(at, id);
+						}
+					}
+					if (!target)
+						return Json{{"event", nullptr}, {"position", cursor}};
+					context.call("transport.locate", {{"position", target->first}});
+					return Json{{"event", target->second}, {"position", target->first}};
+				});
 	}
 }

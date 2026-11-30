@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -304,11 +305,14 @@ namespace gnubase::ui
 			return input.rfind("cc", 0) == 0 ? input.substr(2) : "";
 		}
 
-		Options expressionInputs()
+		// The inputs Input offers: the controllers but those the MIDI Controller Setup hides (#2120, p. 1302), and the
+		// input set.
+		Options expressionInputs(const std::bitset<128>& hidden, const std::string& input)
 		{
 			Options options = {{"none", "Off"}, {"pitchBend", "Pitchbend"}, {"aftertouch", "Aftertouch"}};
-			for (int number = 0; number < 128; ++number)
-				options.emplace_back("cc" + std::to_string(number), "CC " + std::to_string(number));
+			for (size_t number = 0; number < hidden.size(); ++number)
+				if (const std::string value = "cc" + std::to_string(number); !hidden.test(number) || value == input)
+					options.emplace_back(value, "CC " + std::to_string(number));
 			return options;
 		}
 
@@ -533,6 +537,11 @@ namespace gnubase::ui
 					  m_devicesKnown = true;
 					  m_stale = true;
 				  }
+				  if (const auto hidden = values.find("ui.hiddenControllers"); hidden != values.end())
+				  {
+					  hideControllers(*hidden);
+					  m_hiddenKnown = true;
+				  }
 			  })),
 		  m_inPlaceChanged(binding.on("editor.changed",
 			  [this](const engine::Event& event)
@@ -627,7 +636,10 @@ namespace gnubase::ui
 				R"(<menuitem class="expression-all-visible">Make all Expressions visible</menuitem>)"
 				R"(<menuitem class="expression-only-edited">Make only edited Expression visible</menuitem>)"
 				R"(<menuitem class="expression-load-inputs">Load Input Assignment...</menuitem>)"
-				R"(<menuitem class="expression-save-inputs">Save Input Assignment...</menuitem></menu>)");
+				R"(<menuitem class="expression-save-inputs">Save Input Assignment...</menuitem>)"
+				R"(<menuitem class="expression-controller-setup")"
+				R"( onclick="gnubase.ui.command{command = 'midi.controllerSetup'}">MIDI Controller Setup</menuitem>)"
+				R"(</menu>)");
 			for (Rml::ObserverPtr<Rml::Element>* kept : {&m_stepMenu, &m_retrospectiveMenu, &m_expressionMenu})
 			{
 				Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
@@ -655,6 +667,13 @@ namespace gnubase::ui
 					return;
 				m_devices = result.value.at("value");
 				m_stale = true;
+			});
+		// And the controllers the MIDI Controller Setup hides (#2120, p. 1302), which Input doesn't offer.
+		m_binding.send("settings.get", {{"key", "ui.hiddenControllers"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && !m_hiddenKnown)
+					hideControllers(result.value.at("value"));
 			});
 		// The MIDI effects the slots offer, with their parameters (midiEffect.list).
 		m_binding.send("midiEffect.list", Json::object(),
@@ -1312,6 +1331,14 @@ namespace gnubase::ui
 		}
 	}
 
+	void Inspector::hideControllers(const Json& hidden)
+	{
+		m_hiddenControllers.reset();
+		for (const Json& number : hidden)
+			m_hiddenControllers.set(number.get<size_t>() % m_hiddenControllers.size());
+		m_stale = true; // the next update shows Input's controllers
+	}
+
 	void Inspector::showNoteExpression(const Json& setup)
 	{
 		const auto [low, high] = engine::expressionRange(static_cast<plugin::NoteExpression>(m_expression));
@@ -1376,7 +1403,8 @@ namespace gnubase::ui
 				item->RemoveAttribute("checked");
 		}
 		if (Rml::Element* input = control("input"))
-			widgets::fill(*input, expressionInputs(), selected.at("input").get<std::string>());
+			widgets::fill(*input, expressionInputs(m_hiddenControllers, selected.at("input").get<std::string>()),
+				selected.at("input").get<std::string>());
 		// Parameter Color (p. 1301): Default, the theme's, or a color of the project's color set, which the swatch
 		// shows; a color no longer in the set is listed as it is.
 		std::string color;
@@ -1662,6 +1690,8 @@ namespace gnubase::ui
 			dropOnChain(event);
 			return;
 		}
+		if (event.GetId() == Rml::EventId::Mousedown || event.GetId() == Rml::EventId::Keydown)
+			m_shiftAlt = event.GetParameter("shift_key", false) && event.GetParameter("alt_key", false);
 		switch (event.GetId())
 		{
 		case Rml::EventId::Mousedown:
@@ -2224,6 +2254,18 @@ namespace gnubase::ui
 		{
 			key = "midiInput"; // a MIDI or instrument track's
 			value = picked;
+			if (m_shiftAlt) // that of every selected MIDI or instrument track, in one undo step (p. 348)
+			{
+				Json commands = Json::array();
+				for (const uint64_t id : m_selected)
+					if (const Json* track = findIn(m_project, "tracks", id);
+						track != nullptr && (track->at("type") == "midi" || track->at("type") == "instrument"))
+						commands.push_back({{"command", "channel.set"},
+							{"parameters", {{"channel", track->at("channel")}, {key, value}}}});
+				m_binding.send("history.transaction", {{"description", "Change MIDI Input"}, {"commands", commands}},
+					whenRefused());
+				return;
+			}
 		}
 		else if (name == "input" || name == "output")
 		{

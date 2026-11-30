@@ -22,6 +22,7 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 
 #include <SDL3/SDL.h>
 
@@ -723,6 +724,77 @@ TEST_CASE("Add Sampler Track opens the add track dialog on its Sampler page", "[
 			CHECK(each.at("instrument") == "sampler");
 			CHECK(each.at("midiInput") == "none");
 		}
+}
+
+TEST_CASE("Switch between A/B Settings in the sampler panel's toolbar plays and shows the other settings", "[ui]")
+{
+	// Reference manual p. 713.
+	Fixture f;
+	f.open();
+	const auto shown = [&](double cutoff)
+	{
+		const Json control = f.elements(f.control("Cutoff"));
+		return control.size() == 1 &&
+			std::abs(std::stod(control.at(0).at("attributes").value("value", "0")) - cutoff) < 1e-3;
+	};
+	f.set("Cutoff", 1000.0);
+	REQUIRE(f.app.waitUntil([&] { return shown(1000.0); }));
+	CHECK(f.elements("#sampler-ab").at(0).value("text", "") == "A");
+
+	f.click("#sampler-ab");
+	REQUIRE(f.app.waitUntil([&] { return f.samplerChannel().at("settingsB") == true; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#sampler-ab").at(0).value("text", "") == "B"; }));
+	CHECK(!f.elements("#sampler-ab[checked]").empty());
+	f.set("Cutoff", 2000.0); // B's own
+	REQUIRE(f.app.waitUntil([&] { return shown(2000.0); }));
+
+	f.click("#sampler-ab");
+	REQUIRE(f.app.waitUntil([&] { return f.samplerChannel().at("settingsB") == false; }));
+	REQUIRE(f.app.waitUntil([&] { return shown(1000.0) && f.elements("#sampler-ab").at(0).value("text", "") == "A"; }));
+	CHECK(f.elements("#sampler-ab[checked]").empty());
+
+	// A switch from elsewhere shows too.
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return shown(2000.0) && !f.elements("#sampler-ab[checked]").empty(); }));
+}
+
+TEST_CASE("the add track dialog's Input Routing offers the visible MIDI input ports by the names they show as", "[ui]")
+{
+	// Reference manual pp. 144, 348 (#2182): after Not Connected, as the inspector lists them.
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("Keys");
+	backend->addLoopback("Remote");
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	Fixture f(std::move(backends));
+	f.app.call("midi.setPort", {{"id", "Keys"}, {"input", true}, {"showAs", "My keys"}});
+	f.app.call("midi.setPort", {{"id", "Remote"}, {"input", true}, {"visible", false}});
+	f.app.keys().run("project.addSamplerTrack", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#add-track-dialog").empty(); }));
+	std::vector<std::pair<std::string, std::string>> options;
+	Rml::Context& context = f.app.main().context();
+	for (int i = 0; i < context.GetNumDocuments(); ++i)
+		if (auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(
+				context.GetDocument(i)->QuerySelector("#track-midi-input")))
+			for (int option = 0; option < select->GetNumOptions(); ++option)
+				options.emplace_back(select->GetOption(option)->GetAttribute<Rml::String>("value", ""),
+					select->GetOption(option)->GetInnerRML());
+	CHECK(options ==
+		std::vector<std::pair<std::string, std::string>>{{"all", "All MIDI Inputs"}, {"chordPads", "Chord Pads"},
+			{"none", "Not Connected"}, {"dummy/in/Keys", "My keys"}});
+	f.click("#track-midi-input");
+	for (int i = 0; i < 3; ++i)
+		f.app.ui().key(std::nullopt, "Down");
+	f.click("#track-midi-input");
+	REQUIRE(f.elements("#track-midi-input").at(0).value("value", "") == "dummy/in/Keys");
+	f.click("#add-track-confirm");
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#add-track-dialog").empty(); }));
+	const Json project = f.app.call("project.get");
+	const Json& added = project.at("tracks").back();
+	CHECK(added.at("name") == "Sampler 02");
+	for (const Json& each : project.at("channels"))
+		if (each.at("id") == added.at("channel"))
+			CHECK(each.at("midiInput") == "dummy/in/Keys");
 }
 
 TEST_CASE("Read Automation in the sampler panel's toolbar reads all of the track's automation lanes", "[ui]")

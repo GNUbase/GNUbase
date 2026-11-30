@@ -1232,7 +1232,9 @@ namespace gnubase::engine
 				if (changed.instrument != channel.instrument)
 				{
 					changed.instrumentParameters.clear();
-					changed.sample = 0;   // only the sampler plays one
+					changed.sample = 0;        // only the sampler plays one
+					changed.settingsB = false; // and has A/B settings
+					changed.otherParameters.reset();
 					changed.pads.clear(); // and only the drum machine has pads (#182)
 				}
 			}
@@ -3509,6 +3511,7 @@ namespace gnubase::engine
 			{"channel.set", "Change channel"},
 			{"channel.deactivateAll", "Deactivate all states"},
 			{"parameter.set", "Change parameter"},
+			{"instrument.loadProgram", "Load program"},
 			{"plugin.insert", "Insert plugin"},
 			{"plugin.remove", "Remove plugin"},
 			{"plugin.move", "Move plugin"},
@@ -3833,6 +3836,7 @@ namespace gnubase::engine
 					m_project = std::move(before);
 					m_automationFollowsEvents = followsEvents;
 					m_clipboard = clipboard;
+					tieUnfrozenFiles(0);
 					throw;
 				}
 				announceWarpedEvents(before, m_project, context);
@@ -3923,22 +3927,29 @@ namespace gnubase::engine
 			if (change.empty())
 			{
 				m_history.removeLast();
+				tieUnfrozenFiles(0);
 			}
 			else
 			{
 				HistoryStep& step = m_history.step(steps.size() - 1);
 				step.change = std::move(change);
 				step.movedTracks.insert(step.movedTracks.end(), m_movingTracks.begin(), m_movingTracks.end());
+				tieUnfrozenFiles(step.id);
 			}
 			announceHistory(context, true);
 			return;
 		}
 		ProjectChange change = known ? std::move(*known) : difference(before, m_project);
 		if (change.empty())
+		{
+			tieUnfrozenFiles(0);
 			return;
+		}
 		HistoryStep step{std::move(action), now(), {}, std::move(change), std::move(merge)};
 		step.movedTracks = m_movingTracks;
 		m_history.record(std::move(step));
+		tieUnfrozenFiles(steps.back().id);
+		deleteUnfrozenFiles(false); // the steps it dropped may have been unfreezes that delete their files
 		announceHistory(context, true);
 	}
 
@@ -4026,6 +4037,9 @@ namespace gnubase::engine
 		for (int64_t i = 0; i < steps; ++i)
 		{
 			const HistoryStep& step = undo ? m_history.undo() : m_history.redo();
+			for (UnfrozenFile& file : m_unfrozenFiles)
+				if (file.step == step.id)
+					file.done = !undo;
 			apply(m_project, step.change, direction);
 			announce(*this, m_project, step.change, direction, context);
 		}
@@ -4143,6 +4157,14 @@ namespace gnubase::engine
 			for (size_t i = first; i < position; ++i)
 				joined->movedTracks.insert(
 					joined->movedTracks.end(), steps[i].movedTracks.begin(), steps[i].movedTracks.end());
+		// The joined step keeps the last one's id; its unfreezes are done in it, or undone if it changes nothing.
+		for (UnfrozenFile& file : m_unfrozenFiles)
+			for (size_t i = first; i < position; ++i)
+				if (file.step == steps[i].id)
+				{
+					file.step = steps[position - 1].id;
+					file.done = joined.has_value();
+				}
 		m_history.join(first, std::move(joined));
 		announceHistory(context);
 		return {{"steps", position - first}};
@@ -4187,6 +4209,7 @@ namespace gnubase::engine
 				const auto maxSteps = context.parameters().at("maxSteps").get<int64_t>();
 				require(maxSteps >= 0, "maxSteps must not be negative");
 				m_history.setMaxSteps(static_cast<size_t>(maxSteps));
+				deleteUnfrozenFiles(false);
 				announceHistory(context);
 				return Json::object();
 			});

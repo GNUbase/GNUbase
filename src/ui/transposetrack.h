@@ -88,6 +88,13 @@ namespace gnubase::ui
 		bool removeSelected();
 		// Told when a click selects arranger events, so that the other selections go (AppUi).
 		void onSelect(std::function<void()> handler) { m_onSelect = std::move(handler); }
+		// Told of arranger events dropped outside the lane's window, such as on the arranger editor's chain list in a
+		// window of its own: their ids as g_arrangerDrop has them and where the mouse is, in the lane's window's
+		// pixels; whether something took them (AppUi).
+		void onDropElsewhere(std::function<bool(const std::string&, float, float)> handler)
+		{
+			m_dropElsewhere = std::move(handler);
+		}
 
 	private:
 		struct Event
@@ -136,7 +143,8 @@ namespace gnubase::ui
 		void move(Rml::Event& event);
 		void release(Rml::Event& event);
 		// Drops the arranger event dragged, or the selected ones in timeline order if it is one of them, where the
-		// release is outside the lane (g_arrangerDrop); whether something took them.
+		// release is outside the lane (g_arrangerDrop), also outside its window (onDropElsewhere); whether something
+		// took them.
 		bool dropOutside(Rml::Event& event, uint64_t dragged);
 		const Event* find(uint64_t id) const;
 		// Shows an event moved (or an arranger event's edge, m_edge) as a drag dx dp across moves it, if it moves that
@@ -184,6 +192,7 @@ namespace gnubase::ui
 		Edge m_edge = Edge::None;                         // the arranger event's edge pressed
 		std::vector<uint64_t> m_selection;                // the arranger events selected
 		std::function<void()> m_onSelect;
+		std::function<bool(const std::string&, float, float)> m_dropElsewhere;
 		std::optional<Moved> m_moved;                           // what a drag moves
 		std::optional<std::pair<double, float>> m_draw;         // where the draw tool pressed, in seconds and pixels
 		std::optional<std::pair<double, double>> m_drawn;       // what it draws, seconds, until m_added shows

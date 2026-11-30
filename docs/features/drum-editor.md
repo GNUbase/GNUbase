@@ -21,7 +21,7 @@ saved before #129 get it when they load.
 | `iNote` | The note played in that becomes this pitch | p. 1239 |
 | `oNote` | The note that plays | pp. 1239-1240 |
 | `channel` | 0-15, the MIDI channel it plays on, or `null` (or -1, as Lua sends it) for Any: the note's own | p. 1238 |
-| `output` | The MIDI output it plays on, empty for the track's (Default) | p. 1238 |
+| `output` | The MIDI output port it plays on, by its key (`backend/out/id`, [midi-output.md](midi-output.md)), empty for the track's (Default) | p. 1238 |
 
 | Command | What it does | Reference |
 |---|---|---|
@@ -125,10 +125,10 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
 
 - **Drum sound list** (pp. 1233-1234). The rows follow the map's order; without a map they go up from pitch 0 and name
   the pitches only. A double click edits a field, which sends `drumMap.set`: the name, the snap as a note value, the
-  I-note and O-note as a name such as C1 or a number, the channel as 1-16 or Any, the output as a name or Default. The
-  mute button mutes the sound. A click on a sound's pitch auditions it (p. 1236): it goes into the track as if
-  played (`midi.inject` with `drumSounds`), so the map plays it on the sound's O-note and channel while the mouse is
-  down, also when an earlier sound has its I-note. With Pitch Visibility and Reverse Drum Sound List the list goes
+  I-note and O-note as a name such as C1 or a number, the channel as 1-16 or Any, the output as the port's key (`backend/out/id`) or Default.
+  The mute button mutes the sound. A click on a sound's pitch auditions it (p. 1236): it goes into the track as if
+  played (`midi.inject` with `drumSounds`), so the map plays it on the sound's O-note, channel and output while the
+  mouse is down, also when an earlier sound has its I-note. With Pitch Visibility and Reverse Drum Sound List the list goes
   from the bottom of the map's order; with Show Drum Sounds with Events it has only the sounds that the shown parts
   have notes of, and the grid a row for each of them (all of them while the parts have none); with Show Drum Sounds in
   Use by Instrument those of `soundsInUse`, an option the menu disables while the instrument can't tell. The notes of
@@ -185,9 +185,9 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
 
 ## Not yet
 
-Outputs per sound in playback and MIDI thru (the sounds play on the track's output), so also the setup's Output pop-up
-and auditioning there: MIDI tracks play to a MIDI output port only as a whole yet ([midi-output.md](midi-output.md)),
-not per sound; name lists other than GM Default and the pads' names, such as a MIDI device's; Show Drum Sounds in Use by
+The setup's Output pop-up and auditioning there (a sound's output plays on a MIDI output port of its own,
+[midi-output.md](midi-output.md), but the setup takes it as the port's key in a text field), and outputs per sound on
+instruments; name lists other than GM Default and the pads' names, such as a MIDI device's; Show Drum Sounds in Use by
 Instrument for plugin instruments, which needs a wrapper extension for the pads they play; showing drum notes in the
 project window's parts, once parts show their notes (#1313); Create Drum Map from Instrument (p. 1238); reordering the
 list by dragging; the score settings (Display Note, Noteheads, Voice, Instrument Type, Technique); importing the

@@ -44,6 +44,15 @@ namespace gnubase::ui
 		constexpr Size g_panelWindowSize{800, 500};
 		constexpr double g_mostSize = 100000.0; // dp a zone or resizable element can have, whatever ui.layout says
 
+		// Whether a window's title bar has Show Menu Bar in its context menu (Windows, reference manual p. 55): a strip
+		// with default="title-bar" is hidden by default there, and shown elsewhere, so that the user can reach it
+		// (#2092).
+#ifdef _WIN32
+		constexpr bool g_menuBarInTitleBar = true;
+#else
+		constexpr bool g_menuBarInTitleBar = false;
+#endif
+
 		// The nearest element from element up that has the attribute, or null.
 		Rml::Element* closestWith(Rml::Element* element, const char* attribute)
 		{
@@ -701,7 +710,10 @@ namespace gnubase::ui
 		if (value != nullptr && value->is_boolean())
 			return value->get<bool>();
 		const Rml::Element* strip = element(window, "[strip=" + name + "]");
-		return strip == nullptr || attribute(*strip, "default") != "hidden";
+		if (strip == nullptr)
+			return true;
+		const std::string shown = attribute(*strip, "default");
+		return shown != "hidden" && (shown != "title-bar" || !g_menuBarInTitleBar);
 	}
 
 	void Docking::setVisible(const std::string& window, const std::string& name, bool visible)

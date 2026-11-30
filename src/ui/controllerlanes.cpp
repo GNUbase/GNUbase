@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cmath>
 #include <filesystem>
 #include <map>
@@ -44,7 +45,8 @@ namespace gnubase::ui
 			{"articulations", "Articulations"},
 		}};
 
-		// Controllers the menus list by name; all 128 are in the Continuous Controllers submenu.
+		// Controllers the menus list by name; the Continuous Controllers submenu has all those the MIDI Controller
+		// Setup doesn't hide.
 		constexpr std::array<std::pair<int, const char*>, 5> g_namedControllers = {{
 			{1, "Modulation"},
 			{7, "Volume"},
@@ -106,8 +108,9 @@ namespace gnubase::ui
 			return value;
 		}
 
-		// A lane type's items for a menu: the types, named controllers and every controller by sixteen.
-		std::string typeItems()
+		// A lane type's items for a menu: the types, named controllers and every controller by sixteen, but those the
+		// MIDI Controller Setup hides (p. 1165).
+		std::string typeItems(const std::bitset<128>& hidden)
 		{
 			std::string rml;
 			const auto item = [](const std::string& type, int number, const std::string& text)
@@ -119,14 +122,20 @@ namespace gnubase::ui
 				rml += item(type, 0, name);
 			rml += "<menuseparator/>";
 			for (const auto& [number, name] : g_namedControllers)
-				rml += item("controller", number, laneName("controller", number));
+				if (!hidden.test(static_cast<size_t>(number)))
+					rml += item("controller", number, laneName("controller", number));
+			if (hidden.all())
+				return rml;
 			rml += "<menuitem>Continuous Controllers<menu>";
 			for (int group = 0; group < 128; group += 16)
 			{
-				rml += "<menuitem>CC " + std::to_string(group) + "-" + std::to_string(group + 15) + "<menu>";
+				std::string items;
 				for (int number = group; number < group + 16; ++number)
-					rml += item("controller", number, laneName("controller", number));
-				rml += "</menu></menuitem>";
+					if (!hidden.test(static_cast<size_t>(number)))
+						items += item("controller", number, laneName("controller", number));
+				if (!items.empty())
+					rml += "<menuitem>CC " + std::to_string(group) + "-" + std::to_string(group + 15) + "<menu>" +
+						items + "</menu></menuitem>";
 			}
 			return rml + "</menu></menuitem>";
 		}
@@ -202,26 +211,7 @@ namespace gnubase::ui
 			R"(<button id="controller-lane-setup" menu="controller-setup-menu)" +
 			m_menuSuffix + R"(" title="Controller Lane Setup">Setup</button></div>)");
 		Rml::ElementDocument* document = root.GetOwnerDocument();
-		const std::array<std::pair<const char*, std::string>, 5> menus = {{
-			{"controller-lane-menu",
-				typeItems() + "<menuseparator/>" + actionItem("selectAll", "Select All Events on Lane") +
-					actionItem("remove", "Remove This Lane") + "<menuseparator/>" +
-					actionItem("applyProbability", "Apply MIDI Play Probability") +
-					actionItem("resetProbability", "Reset MIDI Play Probability") +
-					actionItem("applyVariance", "Apply MIDI Velocity Variance") +
-					actionItem("resetVariance", "Reset MIDI Velocity Variance")},
-			{"controller-create-menu",
-				typeItems() + "<menuseparator/>" + actionItem("showUsed", "Show Used Controllers") +
-					actionItem("velocityOnly", "Show Velocity Lane Only") +
-					actionItem("toggle", "Show/Hide Controller Lanes")},
-			{"controller-setup-menu", ""},
-			// What a right click below a lane's name opens (p. 1261): the lanes to add, and this one to remove.
-			{"controller-lane-context-menu",
-				typeItems() + "<menuseparator/>" + actionItem("remove", "Remove This Lane")},
-			// The event pop-up menu of a direction on the Articulations lane (p. 1290), Reset checked on a reset.
-			{"controller-articulation-menu", R"(<menuitem type="toggle" lane-action="reset">Reset</menuitem>)"},
-		}};
-		for (const auto& [id, items] : menus)
+		for (const auto& [id, items] : menus())
 		{
 			const Rml::ElementPtr holder = document->CreateElement("div");
 			holder->SetInnerRML(std::string(R"(<menu id=")") + id + m_menuSuffix + R"(">)" + items + "</menu>");
@@ -235,7 +225,7 @@ namespace gnubase::ui
 				 Rml::EventId::Keydown, Rml::EventId::Blur})
 			root.AddEventListener(event, this);
 
-		// The presets are a user setting (p. 1166).
+		// The presets (p. 1166) and the controllers the MIDI Controller Setup hides (p. 1165) are user settings.
 		m_subscriptions.push_back(m_binding.on("settings.changed",
 			[this](const engine::Event& event)
 			{
@@ -246,6 +236,11 @@ namespace gnubase::ui
 					m_presetsKnown = true;
 					render();
 				}
+				if (const auto hidden = values.find("ui.hiddenControllers"); hidden != values.end())
+				{
+					m_hiddenKnown = true;
+					hideControllers(*hidden);
+				}
 			}));
 		m_binding.send("settings.get", {{"key", "ui.controllerLanePresets"}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
@@ -255,6 +250,47 @@ namespace gnubase::ui
 				m_presets = result.value.at("value");
 				render();
 			});
+		m_binding.send("settings.get", {{"key", "ui.hiddenControllers"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && !m_hiddenKnown)
+					hideControllers(result.value.at("value"));
+			});
+	}
+
+	std::array<std::pair<const char*, std::string>, 5> ControllerLanes::menus() const
+	{
+		return {{
+			{"controller-lane-menu",
+				typeItems(m_hidden) + "<menuseparator/>" + actionItem("selectAll", "Select All Events on Lane") +
+					actionItem("remove", "Remove This Lane") + "<menuseparator/>" +
+					actionItem("applyProbability", "Apply MIDI Play Probability") +
+					actionItem("resetProbability", "Reset MIDI Play Probability") +
+					actionItem("applyVariance", "Apply MIDI Velocity Variance") +
+					actionItem("resetVariance", "Reset MIDI Velocity Variance")},
+			{"controller-create-menu",
+				typeItems(m_hidden) + "<menuseparator/>" + actionItem("showUsed", "Show Used Controllers") +
+					actionItem("velocityOnly", "Show Velocity Lane Only") +
+					actionItem("toggle", "Show/Hide Controller Lanes")},
+			{"controller-setup-menu", ""},
+			// What a right click below a lane's name opens (p. 1261): the lanes to add, and this one to remove.
+			{"controller-lane-context-menu",
+				typeItems(m_hidden) + "<menuseparator/>" + actionItem("remove", "Remove This Lane")},
+			// The event pop-up menu of a direction on the Articulations lane (p. 1290), Reset checked on a reset.
+			{"controller-articulation-menu", R"(<menuitem type="toggle" lane-action="reset">Reset</menuitem>)"},
+		}};
+	}
+
+	void ControllerLanes::hideControllers(const Json& hidden)
+	{
+		m_hidden.reset();
+		for (const Json& number : hidden)
+			m_hidden.set(number.get<size_t>() % m_hidden.size());
+		// The setup menu, which render fills, stays.
+		const auto items = menus();
+		for (size_t i = 0; i < items.size() && i < m_menus.size(); ++i)
+			if (Rml::Element* menu = m_menus[i].get(); menu != nullptr && i != 2)
+				menu->SetInnerRML(items.at(i).second);
 	}
 
 	ControllerLanes::~ControllerLanes()
@@ -539,6 +575,8 @@ namespace gnubase::ui
 			}
 			const std::string items = presets + (presets.empty() ? "" : "<menuseparator/>") +
 				actionItem("addPreset", "Add Preset...") +
+				R"(<menuitem id="controller-available" onclick="gnubase.ui.command{command = 'midi.controllerSetup'}">)"
+				"Set up Available Controllers...</menuitem>" +
 				(removes.empty() ? "" : actionItem("organizePresets", "Organize Presets...")) +
 				(removes.empty() ? ""
 								 : R"(<menuitem id="controller-remove-preset">Remove Preset<menu>)" + removes +

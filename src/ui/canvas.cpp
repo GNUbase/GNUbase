@@ -974,6 +974,18 @@ namespace gnubase::ui
 								? colour
 								: handle);
 					}
+					if (const size_t bend = volume.bend.value_or(volume.points.size()); bend + 1 < volume.points.size())
+					{
+						const double position =
+							static_cast<double>(volume.points[bend].position + volume.points[bend + 1].position) / 2.0;
+						const double middle =
+							volume.start + ((position - static_cast<double>(volume.offset)) / volume.rate);
+						const double x = std::round(middle / frame.unitsPerPixel) - frame.left;
+						const double at = y(gain(x));
+						quad(mesh, static_cast<float>(x - (handleSize / 4.0)),
+							static_cast<float>(at - (handleSize / 4.0)), static_cast<float>(x + (handleSize / 4.0)),
+							static_cast<float>(at + (handleSize / 4.0)), handle);
+					}
 				}
 			// Fade handles at the top of the lane, event volume controls at its bottom.
 			if (handle.alpha != 0)

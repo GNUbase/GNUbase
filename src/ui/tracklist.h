@@ -92,9 +92,10 @@ namespace gnubase::ui
 		// track.duplicateSelected, track.disableSelected, track.enableSelected, track.toggleFolding (the selected
 		// folders), track.foldAll, track.unfoldAll and track.flipFolding; track.freezeSelected (freezes the selected
 		// audio and instrument tracks, or unfreezes them if every one is frozen), track.freezeSelectedSettings (the
-		// same, asking for its options first in the document's freeze-options.rml), track.renderSelected (renders
-		// them in place, or the event display's selected events and parts or selection range) and track.renderSettings
-		// (the same, asking for the options first in the document's render-settings.rml); and for folder tracks
+		// same, asking for its options first in the document's freeze-options.rml or unfreeze-options.rml),
+		// track.renderSelected (renders them in place, or the event display's selected events and parts or selection
+		// range) and track.renderSettings (the same, asking for the options first in the document's
+		// render-settings.rml); and for folder tracks
 		// track.enableSelectedGroupChannels, track.disableSelectedGroupChannels, track.moveSelectedToNewFolder and
 		// track.moveSelectedToNewFolderWithGroupChannel; and for automation tracks
 		// (#121) track.toggleAutomationSelected (shows the selected tracks' automation, or hides it if every one shows
@@ -197,7 +198,8 @@ namespace gnubase::ui
 		void rulerChange(Rml::Element& control, const std::string& value);
 		// The MIDI channel a MIDI track's row chose (channel.set midiChannel).
 		void midiChannelChange(Rml::Element& control, const std::string& value);
-		// The patch a MIDI track's Programs chose (channel.set program and bank).
+		// The patch a MIDI track's Programs chose (channel.set program and bank), or the program an instrument track's
+		// chose (instrument.loadProgram).
 		void programChange(Rml::Element& control, const std::string& value);
 		void step(int direction);
 		void reveal(uint64_t track); // scrolls the display so that the track's lane shows
@@ -244,7 +246,8 @@ namespace gnubase::ui
 		// Render in place and freeze (docs/features/render-in-place.md): the Render Tracks or Render Selection dialog
 		// (render-settings.rml) for target, track.renderInPlace's tracks and selection, or Freeze Channel Options
 		// (freeze-options.rml) for target's tracks, filled from options, render.options or track.freeze's tail and
-		// includeInserts (render.freezeTail, render.freezeInserts).
+		// includeInserts (render.freezeTail, render.freezeInserts), or Unfreeze Channel Options (unfreeze-options.rml)
+		// with track.unfreeze's deleteFiles (render.deleteFreezeFiles).
 		void openRenderDialog(const char* file, engine::Json target, const engine::Json& options);
 		void closedRenderDialog(Rml::Event& event);
 		// Runs the commands as one undo step; done, if any, gets its result.
@@ -291,6 +294,7 @@ namespace gnubase::ui
 		std::string m_tempoType = "auto";                      // editing.tempoType
 		engine::Json m_devices = engine::Json::object();       // midi.devices, for Programs
 		bool m_devicesKnown = false;                           // settings.changed came before settings.get's answer
+		engine::Json m_processors = engine::Json::object();    // processor.list by id, for instruments' Programs
 		// The rows' Current Tempo and Type of New Tempo Points, kept by showState so that a frame doesn't search for
 		// them (#1406); one whose row went is null.
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_tempoFields;

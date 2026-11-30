@@ -78,40 +78,80 @@ namespace gnubase::engine
 		listOnce();
 		if (const auto found = m_outputSlots.find(key); found != m_outputSlots.end())
 			return found->second;
-		// ponytail: an output stays open, also when its device goes and comes back; reopen it on hot-plug when a
-		// backend needs that.
+		std::unique_ptr<gnubase::midi::Output> output = openOutput(key);
+		const std::scoped_lock lock(m_outputMutex);
+		const auto slot = static_cast<int>(m_outputs.size());
+		m_outputs.push_back(std::move(output));
+		m_outputSlots[key] = slot;
+		if (!m_sender.joinable())
+			m_sender = std::thread([this] { sendQueued(); });
+		return slot;
+	}
+
+	std::unique_ptr<gnubase::midi::Output> MidiPorts::openOutput(const std::string& key)
+	{
 		for (const Port& port : m_ports)
 		{
 			if (port.info.input || !port.present || MidiPorts::key(port) != key)
 				continue;
-			std::unique_ptr<gnubase::midi::Output> output;
 			try
 			{
-				output = port.backend->openOutput(port.info.id);
+				return port.backend->openOutput(port.info.id);
 			}
 			catch (const std::runtime_error& error)
 			{
 				logging::warning("Cannot open the MIDI output {}: {}", port.info.name, error.what());
-				return -1;
 			}
-			const std::scoped_lock lock(m_outputMutex);
-			const auto slot = static_cast<int>(m_outputs.size());
-			m_outputs.push_back(std::move(output));
-			m_outputSlots[key] = slot;
-			if (!m_sender.joinable())
-				m_sender = std::thread([this] { sendQueued(); });
-			return slot;
 		}
-		return -1;
+		return nullptr;
 	}
 
-	void MidiPorts::send(
-		int slot, const graph::EventBuffer& events, HostTime time, double sampleRate, HeldNotes& held) noexcept
+	void MidiPorts::followOutputs()
+	{
+		for (const auto& [key, slot] : m_outputSlots)
+		{
+			const bool present = std::any_of(m_ports.begin(), m_ports.end(), [&key = key](const Port& port)
+				{ return !port.info.input && port.present && MidiPorts::key(port) == key; });
+			// Only this thread changes m_outputs, so it reads them without the lock.
+			std::unique_ptr<gnubase::midi::Output>& open = m_outputs.at(static_cast<size_t>(slot));
+			if (present == (open != nullptr))
+				continue;
+			std::unique_ptr<gnubase::midi::Output> output = present ? openOutput(key) : nullptr;
+			const std::scoped_lock lock(m_outputMutex);
+			open = std::move(output); // closes one that went
+		}
+	}
+
+	void MidiPorts::reset()
+	{
+		const std::scoped_lock lock(m_outputMutex);
+		const HostTime now = hostTime();
+		for (const std::unique_ptr<gnubase::midi::Output>& output : m_outputs)
+			for (uint8_t channel = 0; output && channel < 16; ++channel)
+				for (const uint8_t controller : {uint8_t{123}, uint8_t{121}}) // All Notes Off, Reset All Controllers
+					try
+					{
+						audio::MidiMessage message;
+						message.size = 3;
+						message.bytes = {static_cast<uint8_t>(0xB0 | channel), controller, 0};
+						output->send(message, now);
+					}
+					catch (const std::exception& error)
+					{
+						logging::warning("A MIDI output didn't take a message: {}", error.what());
+					}
+	}
+
+	void MidiPorts::send(int slot, const graph::EventBuffer& events, HostTime time, double sampleRate, HeldNotes& held,
+		const HeldNotes* only) noexcept
 	{
 		std::array<audio::MidiMessage, 3> messages;
 		bool queued = false;
 		for (const graph::ProcessEvent& event : events)
 		{
+			const int key = graph::noteKey(event);
+			if (only != nullptr && (key < 0 || !only->test(static_cast<size_t>(key))))
+				continue;
 			const HostTime due = time + static_cast<HostTime>(std::llround(event.offset * 1e9 / sampleRate));
 			const size_t count = MidiTap::toMidi1(event, messages);
 			for (size_t i = 0; i < count; ++i)
@@ -161,7 +201,9 @@ namespace gnubase::engine
 			while (m_outgoing.tryPop(next))
 				try
 				{
-					m_outputs.at(static_cast<size_t>(next.slot))->send(next.message, next.time);
+					// Nothing while the port isn't there.
+					if (const auto& output = m_outputs.at(static_cast<size_t>(next.slot)))
+						output->send(next.message, next.time);
 				}
 				catch (const std::exception& error)
 				{
@@ -180,6 +222,7 @@ namespace gnubase::engine
 	{
 		const bool listed = listHardware();
 		const bool followed = followSettings();
+		followOutputs();
 		return listed || followed;
 	}
 
@@ -912,9 +955,23 @@ namespace gnubase::engine
 				Json::parse(R"({"type": "object"})"), false},
 			[this, &engine](CommandContext& context) { return setPort(engine, context); });
 		engine.registerCommand(
+			{"midi.reset", 1,
+				"MIDI > Reset (reference manual p. 351), the panic button: sends All Notes Off (CC 123) and Reset All "
+				"Controllers (CC 121) on all 16 MIDI channels to every open MIDI output: each port that a routing "
+				"named since the engine started (channel.set midiPort, a MIDI device's output, the metronome's MIDI "
+				"click) and that is present, now. Instruments inside "
+				"GNUbase aren't reset.",
+				CommandInfo{}.parameters, Json{{"type", "object"}}, false},
+			[this](CommandContext&)
+			{
+				reset();
+				return Json::object();
+			});
+		engine.registerCommand(
 			{"midi.refresh", 1,
-				"Lists the MIDI ports again: opens new and returning visible inputs and marks unplugged ports as not "
-				"present. Runs on its own when a backend reports that its ports changed.",
+				"Lists the MIDI ports again: opens new and returning visible inputs, opens the outputs that something "
+				"plays to once their port is there, closes the outputs whose port went and marks unplugged ports as "
+				"not present. Runs on its own when a backend reports that its ports changed.",
 				CommandInfo{}.parameters, portsSchema(), false},
 			[this](CommandContext& context)
 			{

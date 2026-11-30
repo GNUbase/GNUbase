@@ -74,7 +74,8 @@ project window.
   Quit), Edit (Undo, Redo, Key Commands...), Studio (Mixer to Mixer 4, On-Screen Keyboard, Studio Setup...) and Window
   (Windows...) (p. 55). Its Set up Window Layout pane has Menu Bar too, GNUbase's own addition for platforms whose
   title bar has no Show Menu Bar item. The editor window (`resources/ui/editor.rml`) has File, Edit (Undo, Redo, Cut,
-  Copy, Paste, Delete, Select All, Select None, Quantize) and Window.
+  Copy, Paste, Delete, Select All, Select None, Quantize) and Window. It has no such pane, so its menu bar is hidden by
+  default only on Windows, whose title bar can show it, and shows elsewhere (`default="title-bar"`, #2092).
 
 ## Menus
 
@@ -117,7 +118,8 @@ the File menu's Import item shows its arrow, the mouse moves from File to Edit, 
 and Alt opens and closes the File menu (mouse moves and key presses, as MCP's `ui_move` and `ui_key` do). A menu with an
 item whose command doesn't exist or is empty, whose parameters an engine command doesn't take or has of the wrong type,
 that gives a UI command parameters, or whose parameters aren't a JSON object throws and leaves the document as it was;
-a mixer window's and the editor window's menu bars, hidden at first, show, hide and show again from Show Menu Bar in
+a mixer window's and the editor window's menu bars, hidden at first (the editor window's only on Windows, and hidden
+with `window.menuBar` elsewhere, #2092), show, hide and show again from Show Menu Bar in
 their title bar's context menu (on Windows, picked by sending the system menu's `WM_SYSCOMMAND` to the window, which also checks the item's check
 mark; `window.menuBar` elsewhere), Edit > Undo in each takes back the track added last, and the mixer's Set up Window
 Layout pane hides its menu bar while the project window's stays;

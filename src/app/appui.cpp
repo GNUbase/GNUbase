@@ -50,6 +50,18 @@ namespace gnubase::app
 			return ui::Themes(resources);
 		}
 
+		// A point in one window's pixels, also outside it as captured mouse input is, in another window's pixels.
+		std::optional<Rml::Vector2f> inWindow(const ui::Rect& from, const ui::Size& fromPixels, const ui::Rect& to,
+			const ui::Size& toPixels, float x, float y)
+		{
+			if (fromPixels.width <= 0 || fromPixels.height <= 0 || to.width <= 0 || to.height <= 0)
+				return std::nullopt;
+			const double screenX = from.x + (static_cast<double>(x) * from.width / fromPixels.width);
+			const double screenY = from.y + (static_cast<double>(y) * from.height / fromPixels.height);
+			return Rml::Vector2f(static_cast<float>((screenX - to.x) * toPixels.width / to.width),
+				static_cast<float>((screenY - to.y) * toPixels.height / to.height));
+		}
+
 		// The tracks that track.import or track.export left out (skipped) for the message that tells, or empty.
 		std::string leftOut(const engine::Json& result)
 		{
@@ -152,7 +164,7 @@ namespace gnubase::app
 			const char* keys;
 		};
 
-		constexpr std::array<ProjectCommand, 104> g_projectCommands{{
+		constexpr std::array<ProjectCommand, 107> g_projectCommands{{
 			{"zoom.in", "Zooms the project window in.", "H"},
 			{"zoom.out", "Zooms the project window out.", "G"},
 			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
@@ -242,6 +254,14 @@ namespace gnubase::app
 			{"edit.nudgeBottomDown", "Moves the bottom of the selection range down a track.", "Alt+Down"},
 			{"edit.moveStartToCursor", "Moves the selected events so that they start at the project cursor.", "Mod+L"},
 			{"edit.moveEndToCursor", "Moves the selected events so that they end at the project cursor.", nullptr},
+			{"edit.toSelectedTrack",
+				"Moves the selected events, or what lies in the selection range, onto the selected track and the "
+				"tracks after it.",
+				nullptr},
+			{"edit.nudgeContentsLeft", "Moves what lies in the selection range, or else the selected events, left.",
+				nullptr},
+			{"edit.nudgeContentsRight", "Moves what lies in the selection range, or else the selected events, right.",
+				nullptr},
 			{"edit.selectAll", "Selects every event in the project window.", "Mod+A"},
 			{"edit.selectNone", "Selects no events.", "Mod+Shift+A"},
 			{"edit.invertSelection", "Selects the events that aren't selected, and no others.", "Mod+Alt+I"},
@@ -360,12 +380,13 @@ namespace gnubase::app
 			{"track.freezeSelected",
 				"Freezes the selected audio and instrument tracks with the Tail Size of render.freezeTail and the "
 				"Include Inserts for Instrument Tracks of render.freezeInserts, or unfreezes them if every one is "
-				"frozen.",
+				"frozen, deleting the freeze files as render.deleteFreezeFiles says.",
 				nullptr},
 			{"track.freezeSelectedSettings",
 				"Opens Freeze Channel Options for the selected audio and instrument tracks that aren't frozen, and "
 				"freezes them with its Tail Size and Include Inserts for Instrument Tracks (render.freezeTail, "
-				"render.freezeInserts); unfreezes them if every one is frozen.",
+				"render.freezeInserts); if every one is frozen, opens Unfreeze Channel Options and unfreezes them, "
+				"deleting the freeze files or keeping them (render.deleteFreezeFiles).",
 				nullptr},
 			{"track.renderSelected",
 				"Renders in place with the options of the user setting render.options: the selected audio events, "
@@ -2053,6 +2074,8 @@ namespace gnubase::app
 		m_chordLane = std::make_unique<ui::GlobalEventLane>(*m_eventDisplay, m_binding, ui::LaneKind::Chord);
 		m_scaleLane = std::make_unique<ui::GlobalEventLane>(*m_eventDisplay, m_binding, ui::LaneKind::Scale);
 		m_arrangerLane = std::make_unique<ui::GlobalEventLane>(*m_eventDisplay, m_binding, ui::LaneKind::Arranger);
+		m_arrangerLane->onDropElsewhere(
+			[this](const std::string& events, float x, float y) { return dropArrangerEvents(events, x, y); });
 		m_rulerLanes = std::make_unique<ui::RulerLanes>(*m_eventDisplay);
 		m_inPlace = std::make_unique<ui::InPlaceEditors>(*m_eventDisplay, m_binding);
 		if (m_infoLine)
@@ -2228,12 +2251,15 @@ namespace gnubase::app
 			throw std::runtime_error("cannot load the on-screen keyboard from " + file.u8string());
 		}
 		document->Show();
-		// The octave and velocity, user settings (ui.onScreenKeyboard).
+		// The octave, velocity and display mode, user settings (ui.onScreenKeyboard).
 		if (const engine::Result saved =
 				engine::Client(m_engine).call("settings.get", {{"key", "ui.onScreenKeyboard"}});
 			saved.ok())
+		{
+			const engine::Json& value = saved.value.at("value");
 			m_keyboardSettings = {
-				saved.value.at("value").value("octave", 3), saved.value.at("value").value("velocity", 100)};
+				value.value("octave", 3), value.value("velocity", 100), value.value("display", "") == "computer"};
+		}
 		m_keyboard = std::make_unique<ui::OnScreenKeyboard>(m_binding, *document, m_keyboardSettings,
 			[this](Rml::Input::KeyIdentifier position) { return m_shell.keyLabel(position); });
 		m_docking.saveWindows();
@@ -3436,6 +3462,23 @@ namespace gnubase::app
 						return track.at("type") == "folder" && track.value("groupEditing", false);
 				return false;
 			});
+		// Locating to hitpoints in the project window (p. 641): of the audio events on the first selected track.
+		for (const bool next : {true, false})
+		{
+			const char* id = next ? "locate.nextHitpoint" : "locate.previousHitpoint";
+			m_keys.add({id,
+				next ? "Moves the project cursor to the next hitpoint of the selected track's audio events."
+					 : "Moves the project cursor to the previous hitpoint of the selected track's audio events.",
+				[this, next](ui::Window&, Rml::Element*)
+				{
+					if (m_trackList && !m_trackList->selection().empty())
+						m_binding.send(next ? "track.locateNextHitpoint" : "track.locatePreviousHitpoint",
+							{{"track", m_trackList->selection().front()}});
+				}});
+			m_keys.enableWhen(
+				id, [this](ui::Window&, Rml::Element*) { return m_trackList && !m_trackList->selection().empty(); });
+			m_keys.bind({next ? "Alt+N" : "Alt+B", id, engine::Json::object(), "project"});
+		}
 	}
 
 	// Show Sampler, and the sampler panel's zoom (p. 717) on the project window's zoom keys while the panel has the
@@ -3496,16 +3539,24 @@ namespace gnubase::app
 		if (pixels.width <= 0 || pixels.height <= 0 ||
 			(mouseX >= 0 && mouseY >= 0 && mouseX < pixels.width && mouseY < pixels.height))
 			return;
-		const ui::Rect from = m_shell.bounds(source->id());
-		const ui::Rect to = m_shell.bounds(m_main.id());
-		const ui::Size targetPixels = m_main.pixelSize();
-		if (to.width <= 0 || to.height <= 0)
-			return;
-		const double screenX = from.x + (mouseX * from.width / pixels.width);
-		const double screenY = from.y + (mouseY * from.height / pixels.height);
-		const auto targetX = static_cast<float>((screenX - to.x) * targetPixels.width / to.width);
-		const auto targetY = static_cast<float>((screenY - to.y) * targetPixels.height / to.height);
-		m_eventDisplay->dropRegion(region, targetX, targetY);
+		if (const std::optional<Rml::Vector2f> point =
+				inWindow(m_shell.bounds(source->id()), pixels, m_shell.bounds(m_main.id()), m_main.pixelSize(), x, y))
+			m_eventDisplay->dropRegion(region, point->x, point->y);
+	}
+
+	bool AppUi::dropArrangerEvents(const std::string& events, float x, float y)
+	{
+		const ui::Window* editor = m_shell.find(m_arrangerWindow);
+		if (editor == nullptr)
+			return false;
+		const std::optional<Rml::Vector2f> point = inWindow(
+			m_shell.bounds(m_main.id()), m_main.pixelSize(), m_shell.bounds(editor->id()), editor->pixelSize(), x, y);
+		if (!point)
+			return false;
+		Rml::Element* target = editor->context().GetElementAtPoint(*point);
+		return target != nullptr &&
+			!target->DispatchEvent(
+				ui::g_arrangerDrop, {{"events", Rml::Variant(events)}, {"mouse_y", Rml::Variant(point->y)}});
 	}
 
 	void AppUi::openAudioFunction(const std::string& file, bool sampleEditor, const std::string& clips)

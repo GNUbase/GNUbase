@@ -57,6 +57,10 @@ note expression setup"; what a call leaves out stays as it was. `project.get` li
   a track the file's assignments in place of its own, one undo step ("Load input assignment"), read as a project
   file's are; the bypass, visibility and colors stay. Show Additional Functions' Load Input Assignment... and Save
   Input Assignment... ask for the file (`.neinput`, GNUbase's own JSON, not the reference's format) and run them.
+- **MIDI Controller Setup** (pp. 1165, 1302, #2120): Show Additional Functions' MIDI Controller Setup opens the dialog
+  of the controller lanes ([controller-lanes.md](controller-lanes.md), `midi.controllerSetup`), and Input lists only
+  the controllers it doesn't hide (the user setting `ui.hiddenControllers`), and the expression's input also when
+  that is hidden.
 - **Live input** (p. 1303): the track's MIDI input plays each assigned message as the expression of the notes the
   input holds on the message's channel, every one of them getting the same value, over the expression's range: the
   message's lowest value plays `min`, its highest `max`. The sequencer turns them into note expression events before
@@ -86,14 +90,16 @@ controllers into its notes' points, leaves the others and those no note sounds a
 `tests/noteexpression_ui_tests.cpp` checks Convert to Note Expression in the MIDI menu on an editor's two parts;
 Parameter Selection and the lines over the notes without the hidden expressions but those a note uses; and the
 inspector's visibility buttons, the used expression's asterisk, Show Additional Functions' items with Load and Save
-Input Assignment through the file dialog, and Parameter Color with its swatch; and the key editor's lines in an
-expression's color. The engine tests check `hidden` and `colors` with their order, what a call leaves out,
-`noteExpression.changed`, saving, loading and undo, and an input assignment saved as a file and loaded into another
-track, and the files that `noteExpression.loadInputs` refuses.
+Input Assignment through the file dialog, MIDI Controller Setup and Input without the controllers it hides, and
+Parameter Color with its swatch; and the key editor's lines in an expression's color. The engine tests check `hidden`
+and `colors` with their order, what a call leaves out, `noteExpression.changed`, saving, loading and undo, and an input
+assignment saved as a file and loaded into another track, and the files that `noteExpression.loadInputs` refuses.
 
 ## Not yet
 
-- Show Additional Functions' MIDI Controller Setup (pp. 1165, 1302), once the dialog exists (#737, #2120).
+- MIDI controllers, pitchbend, aftertouch and poly pressure as expressions of their own in the Note Expression section,
+  where the MIDI Controller Setup decides which controllers it lists (pp. 1293-1294, 1300, 1302, #2207): the notes have
+  the seven common expressions only, so the setting filters Input instead.
 - Record MIDI as Note Expression, Overdub Note Exp. and its Latch Buffer (p. 1302): recording into the notes of the
   parts that play, which the input doesn't hold (#1515); the release phases of Convert to Note Expression (p. 1316,
   #1515).

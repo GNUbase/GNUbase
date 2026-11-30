@@ -53,7 +53,8 @@ namespace gnubase::engine::processors
 								public plugin::State,
 								public plugin::Latency,
 								public plugin::Tail,
-								public plugin::KeySwitches
+								public plugin::KeySwitches,
+								public plugin::Presets
 	{
 	public:
 		// The transport segments of a block it takes: as many as a plugin slot or a track's sequencer gives
@@ -107,6 +108,12 @@ namespace gnubase::engine::processors
 		// KeySwitches: the test synth's only, Sustain (C-2) and Staccato (C#-2), for tests of Import Key Switches;
 		// they play like any other note. The others have no such extension.
 		std::vector<plugin::KeySwitch> keySwitches() override;
+
+		// Presets: the processor's programs (builtinPrograms), factory presets inside the plugin with their index as
+		// key. Loading one sets every parameter to the program's value or its default. Only for processors with
+		// programs.
+		std::vector<plugin::PresetInfo> presets() override;
+		bool loadPreset(const plugin::PresetInfo& preset) override;
 
 	private:
 		int indexOf(uint32_t param) const;
