@@ -696,7 +696,7 @@ namespace gnubase::engine::midi
 				Json taken = Json::array();
 				const LaneClipboard clipboard =
 					clipboardOfControllers(model.project(), context.parameters().at("copies"), false, taken, nullptr);
-				model.setLaneClipboard(std::make_shared<const LaneClipboard>(std::move(clipboard)));
+				model.setLaneClipboard(std::make_shared<const LaneClipboard>(clipboard));
 				const Json result = {{"controllers", static_cast<int64_t>(taken.size())}};
 				context.emit("laneClipboard.changed", result);
 				return result;
@@ -719,7 +719,7 @@ namespace gnubase::engine::midi
 				Json taken = Json::array();
 				const LaneClipboard clipboard =
 					clipboardOfControllers(project, context.parameters().at("copies"), true, taken, &context);
-				model.setLaneClipboard(std::make_shared<const LaneClipboard>(std::move(clipboard)));
+				model.setLaneClipboard(std::make_shared<const LaneClipboard>(clipboard));
 				const Json result = {{"controllers", static_cast<int64_t>(taken.size())}, {"removed", taken}};
 				context.emit("laneClipboard.changed", {{"controllers", static_cast<int64_t>(taken.size())}});
 				return result;
