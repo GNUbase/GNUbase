@@ -695,12 +695,14 @@ namespace gnubase::ui
 				show();
 			}
 
-			// The fill is as tall as the meter, so that the level crops it rather than squeezing it.
+			// The fill, and the slices of the color handles, are as tall as the meter, so that the level crops them
+			// rather than squeezing them.
 			void OnResize() override
 			{
 				Rml::Element::OnResize();
 				m_fill->SetProperty("height", format(GetClientHeight()) + "px");
 				m_rmsFill->SetProperty("height", format(GetClientHeight()) + "px");
+				sizeMeterColors(*this);
 			}
 
 		private:

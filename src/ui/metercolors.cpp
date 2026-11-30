@@ -177,6 +177,20 @@ namespace gnubase::ui
 		return handles.back().upper;
 	}
 
+	void sizeMeterColors(Rml::Element& meter)
+	{
+		// As tall as the meter, anchored at the bar's bottom, as the theme's fill is: a bar below the top then crops
+		// the slices instead of squeezing them, so that the color at its top is the level it shows.
+		const std::string height = widgets::format(meter.GetClientHeight()) + "px";
+		for (const char* part : {".meter-level", ".meter-rms"})
+		{
+			Rml::Element* bar = meter.QuerySelector(part);
+			Rml::Element* slices = bar != nullptr ? bar->QuerySelector(".meter-colors") : nullptr;
+			if (slices != nullptr)
+				slices->SetProperty("height", height);
+		}
+	}
+
 	void drawMeterColors(Rml::Element& meter, const std::vector<MeterColorHandle>& handles)
 	{
 		std::vector<Rml::Element*> bars;
@@ -216,5 +230,6 @@ namespace gnubase::ui
 				slice->SetProperty("background-color", meterHandleColor(handles, (low + high) / 2.0F));
 			}
 		}
+		sizeMeterColors(meter);
 	}
 }

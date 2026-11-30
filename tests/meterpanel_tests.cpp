@@ -18,7 +18,10 @@
 #include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <RmlUi/Core/Property.h>
 #include <RmlUi/Core/Types.h>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+
+using Catch::Approx;
 
 #include <chrono>
 #include <cmath>
@@ -988,6 +991,19 @@ TEST_CASE("the meters draw a scale's color handles as solid slices, and the them
 	REQUIRE(rms.size() == 60);
 	CHECK(background(rms[0]) == Rml::Colourb(0x20, 0x40, 0x60, 255));
 	CHECK(background(rms[59]) == Rml::Colourb(0xd0, 0x30, 0x30, 255));
+
+	// The slices are the whole scale, as tall as the meter, and the bar crops them (p. 467: the color tells the
+	// level). The sine is at -6 dBFS, so the bar covers nine tenths of the meter: the top slice reaches the meter's
+	// top, above the bar, and a slice is a decibel of the meter, not of the bar.
+	Rml::Element* level = master()->QuerySelector(".meter-level");
+	REQUIRE(level != nullptr);
+	const float meterTop = master()->GetAbsoluteOffset(Rml::BoxArea::Border).y;
+	const float meterHeight = master()->GetBox().GetSize(Rml::BoxArea::Border).y;
+	CHECK(level->GetAbsoluteOffset(Rml::BoxArea::Border).y > meterTop + (meterHeight / 20.0F));
+	CHECK(slices[59]->GetAbsoluteOffset(Rml::BoxArea::Border).y == Approx(meterTop).margin(0.5F));
+	CHECK(slices[59]->GetBox().GetSize(Rml::BoxArea::Border).y == Approx(meterHeight / 60.0F).epsilon(0.02));
+	CHECK(rms[59]->GetAbsoluteOffset(Rml::BoxArea::Border).y == Approx(meterTop).margin(0.5F));
+	CHECK(rms[59]->GetBox().GetSize(Rml::BoxArea::Border).y == Approx(meterHeight / 60.0F).epsilon(0.02));
 
 	// The master meter draws its scale's handles (p. 534): another scale has none, and removing all of a scale's
 	// handles takes it back to the theme.

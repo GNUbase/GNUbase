@@ -768,12 +768,13 @@ meter.colored .meter-fill
 	display: none;
 }
 
+/* The bar's slices, as tall as the meter and anchored at its bottom (ui/metercolors.cpp), so that a level crops them:
+   the colors up to the level show, and the color at its top is the level it reads. */
 meter .meter-colors
 {
 	position: absolute;
 	left: 0;
 	right: 0;
-	top: 0;
 	bottom: 0;
 }
 

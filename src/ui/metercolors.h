@@ -39,4 +39,8 @@ namespace gnubase::ui
 	// they step. Sets the class .colored on the meter, which hides the theme's fill. Without handles the bar keeps
 	// the theme's fill and the class goes.
 	void drawMeterColors(Rml::Element& meter, const std::vector<MeterColorHandle>& handles);
+
+	// Makes the slices as tall as the meter, so that a bar below the top crops them instead of squeezing them: a
+	// level then shows the colors up to its own height and no more. The meter calls it when it is laid out.
+	void sizeMeterColors(Rml::Element& meter);
 }
