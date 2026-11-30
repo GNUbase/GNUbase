@@ -632,7 +632,10 @@ namespace gnubase::engine
 		time::Samples length = 0; // in the clip's sample frames
 		double volume = 0.0;      // dB, from g_minEventVolume to g_maxEventVolume
 		bool mute = false;
-		bool lock = false;   // event.* commands don't move, resize, split, glue or remove it
+		bool lock = false; // event.* commands don't move, resize, split, glue or remove it
+		// Its phase inverted (reference manual pp. 276-277, #2178): playback multiplies its samples by -1, so a fade
+		// or a volume curve keeps the sign.
+		bool invertPhase = false;
 		Fade fadeIn;         // from the event's start
 		Fade fadeOut;        // up to the event's end
 		Crossfade crossfade; // from the event before; replaces the fade in, and from's fade out
@@ -2024,11 +2027,11 @@ namespace gnubase::engine
 
 	inline bool operator==(const AudioEvent& a, const AudioEvent& b)
 	{
-		return std::tie(a.id, a.track, a.position, a.clip, a.offset, a.length, a.volume, a.mute, a.lock, a.fadeIn,
-				   a.fadeOut, a.crossfade, a.snapPoint, a.color, a.part, a.lane, a.volumeCurve, a.front, a.rank,
-				   a.quantizeOrigin, a.sliceOrigin, a.slicedFrom, a.rootKey, a.independent, a.transpose) ==
-			std::tie(b.id, b.track, b.position, b.clip, b.offset, b.length, b.volume, b.mute, b.lock, b.fadeIn,
-				b.fadeOut, b.crossfade, b.snapPoint, b.color, b.part, b.lane, b.volumeCurve, b.front, b.rank,
+		return std::tie(a.id, a.track, a.position, a.clip, a.offset, a.length, a.volume, a.mute, a.lock, a.invertPhase,
+				   a.fadeIn, a.fadeOut, a.crossfade, a.snapPoint, a.color, a.part, a.lane, a.volumeCurve, a.front,
+				   a.rank, a.quantizeOrigin, a.sliceOrigin, a.slicedFrom, a.rootKey, a.independent, a.transpose) ==
+			std::tie(b.id, b.track, b.position, b.clip, b.offset, b.length, b.volume, b.mute, b.lock, b.invertPhase,
+				b.fadeIn, b.fadeOut, b.crossfade, b.snapPoint, b.color, b.part, b.lane, b.volumeCurve, b.front, b.rank,
 				b.quantizeOrigin, b.sliceOrigin, b.slicedFrom, b.rootKey, b.independent, b.transpose);
 	}
 

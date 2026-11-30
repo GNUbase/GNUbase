@@ -21,6 +21,7 @@ Layout and Mod+I show and hide ([docking.md](docking.md)). It follows the event 
     select[field=topTrack], [field=bottomTrack]             a selection range's top and bottom track
     textdisplay[field=pitch]  a note's pitch as a name (an in-place editor's notes, below)
     valuefield[field=volume]  audio events, in dB; .unavailable for parts
+    button[field=invertPhase]                               audio events, checked while their phase is inverted
     button[field=mute], button[field=lock]                  toggle buttons
     valuefield[field=transpose]                             MIDI parts, -127 to 127; audio events, -24 to 24
     valuefield[field=velocity]                              MIDI parts, -127 to 127; .unavailable for others
@@ -30,16 +31,18 @@ Layout and Mod+I show and hide ([docking.md](docking.md)). It follows the event 
     textdisplay[field=value], button[field=terminator]      an automation point's value and Terminator (Yes/No)
 ```
 
-- **Editing** (p. 72). A double click edits a display or the volume as text, Enter takes it; mute and lock are toggles.
+- **Editing** (p. 72). A double click edits a display or the volume as text, Enter takes it; mute, lock and Invert
+  Phase are toggles.
   The edit goes to every selected event or part, relative to its own value: a new start moves them all by as much
   as the first one moves, a new end or length resizes them all by as much (`event.move`, `event.resize` at the end).
   A drag, wheel turns or a held arrow key on the volume, transpose or velocity go from each one's value where the
   gesture started, so that one held at its limit on the way keeps its distance to the others on the way back.
   With Ctrl (Cmd) held when Enter takes the value, every one gets the value typed: the same start, end, length or
-  volume, also when it is the first one's own value. Names go to every selected part, audio and MIDI alike (`event.set`), the volume to every selected audio event
-  (`audioEvent.set`, -144 to 6 dB), mute and lock to all (`event.set`). Each edit is one `history.transaction`, so one
-  undo restores every event; a drag, wheel turns or a held arrow key on the volume are one undo step too
-  ([edit-history.md](edit-history.md), gestures).
+  volume, also when it is the first one's own value. Names go to every selected part, audio and MIDI alike
+  (`event.set`), the volume to every selected audio event (`audioEvent.set`, -144 to 6 dB), mute and lock to all
+  (`event.set`), and Invert Phase to the audio events among them (`event.set` `invertPhase`, pp. 276-277). Each edit
+  is one `history.transaction`, so one undo restores every event; a drag, wheel turns or a held arrow key on the
+  volume are one undo step too ([edit-history.md](edit-history.md), gestures).
 - **Transpose and Velocity** (p. 1107): a MIDI part's transpose in semitones and velocity offset, which add to the
   track's MIDI modifiers ([midi-modifiers.md](midi-modifiers.md)). Like the volume they change every selected part by
   as much as the first one changes, kept from -127 to 127, or with Ctrl+Enter give them all the value typed
