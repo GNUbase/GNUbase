@@ -29,6 +29,11 @@ the pool and conforming files to the project's sample rate. The engine commands 
   too: a clip without any has nowhere to keep a key, so `clip.set` refuses its `rootKey` (#1719).
 - **`pool.removeUnused`** removes the clips that no audio event uses, then the media files no clip uses, as one undo
   step. The files stay on disk.
+- **`media.prepareArchive`** gathers external media, freeze files and track pictures into `Audio`, `Freeze` and `Track
+  Pictures` in the project folder as one undo step ([backup.md](backup.md)). Shared pictures are copied once; unreadable
+  pictures are reported in `missing` with `tracks`, `path` and `picture: true`. Tracks whose picture changed during
+  copying keep the edit and are listed in `changedTracks`; unused copies are removed. Save again without embedding to
+  keep the new relative paths.
 - **`media.cleanup`** lists the files that loads extracted and nothing uses (#1827), as the reference's Cleanup did:
   those in the project's media folder (`<name> media` next to its project file, named as its versions are: `Song
   media` for `Song.dawproject` and `Song.dawproject.`, `Mix v2.1 media` for a file `Mix v2.1`, #798) and in the track presets'
@@ -144,21 +149,20 @@ the pool and conforming files to the project's sample rate. The engine commands 
   changed, and `AppUi`'s step reads it once the panel shows again.
 - **Messages.** `#pool-message` says what the last pool command did: how many missing files Find Missing Files found,
   what Remove Unused Media and Remove Missing Files removed, how many files Conform Files converted, how many files
-  Prepare Archive copied and how many media files and frozen tracks it left alone because they changed meanwhile
-  (`changed`, `changedTracks`, #2001), what Clean Up Media Folders removed from the disk, or why one failed, with the
-  state class `.error`, which the themes color as danger. The app hears the results of
-  `pool.removeUnused`, `media.locate`, `media.removeMissing`, `media.conform` and `media.prepareArchive` (Media >
-  Prepare Archive, [backup.md](backup.md)) from the toolbar, the Media menu and
-  the folder dialog alike (`EngineBinding::onResult`, [ui-engine-binding.md](ui-engine-binding.md)) and opens the
-  pool to show them, bringing its window to the front if it is in one of its own, so Conform Files on a project that
-  was never saved says to save it first. For Find Missing Files and Conform Files the result is a job: the line
-  follows its `job.progress` (e.g. "Conform Files: 42 %, slow.wav") and shows what it did from its `job.finished`,
-  or that it failed or was cancelled. A job that ended before its command's result came is asked for with `job.get`.
-  While a job runs, the line's row (`.pool-status`) has the state class `.running`, which shows Stop (`#pool-stop`,
-  as the reference's file search dialog has, p. 751); Stop sends `job.cancel` for it. Stop is only hidden otherwise
-  (`visibility`), so the row keeps its height and the list doesn't move when a job starts.
-  A rename, a move or New Folder that fails says so there too, and so does a folder dialog of Find Missing Files that
-  fails (`AppUi::reportInPool`).
+  Prepare Archive copied and how many media files and tracks it left alone because they changed meanwhile (`changed`,
+  `changedTracks`, #2001), what Clean Up Media Folders removed from the disk, or why one failed, with the state class
+  `.error`, which the themes color as danger. The app hears the results of `pool.removeUnused`, `media.locate`,
+  `media.removeMissing`, `media.conform` and `media.prepareArchive` (Media > Prepare Archive, [backup.md](backup.md))
+  from the toolbar, the Media menu and the folder dialog alike (`EngineBinding::onResult`,
+  [ui-engine-binding.md](ui-engine-binding.md)) and opens the pool to show them, bringing its window to the front if it
+  is in one of its own, so Conform Files on a project that was never saved says to save it first. For Find Missing Files
+  and Conform Files the result is a job: the line follows its `job.progress` (e.g. "Conform Files: 42 %, slow.wav") and
+  shows what it did from its `job.finished`, or that it failed or was cancelled. A job that ended before its command's
+  result came is asked for with `job.get`. While a job runs, the line's row (`.pool-status`) has the state class
+  `.running`, which shows Stop (`#pool-stop`, as the reference's file search dialog has, p. 751); Stop sends
+  `job.cancel` for it. Stop is only hidden otherwise (`visibility`), so the row keeps its height and the list doesn't
+  move when a job starts. A rename, a move or New Folder that fails says so there too, and so does a folder dialog of
+  Find Missing Files that fails (`AppUi::reportInPool`).
 - **Editing.** The names of folders and clips are fields: what is typed renames them (`poolFolder.set`, `clip.set`)
   with Enter or when the field loses the focus; a name typed away keeps the old one. Clips dragged onto a folder's
   row move into it (`clip.set`, several selected clips in one `history.transaction`). A drag lasts only while the
@@ -201,6 +205,10 @@ relinking, in active and inactive track versions. Both resets restore the rescal
 offsets beyond a shorter file's end, saved snap points and stretched fade outs. Saved crossfades scale each side with
 its own file, even when only the origin still refers to a changed source; undo/redo restore both states, and empty
 quantize originals still remove their split pieces on reset.
+
+`tests/pool_tests.cpp` also checks picture-copy jobs during edits, track removal, cancellation, project replacement and
+saving elsewhere, plus guarded `track.relinkPicture` and its undo/redo. See [backup.md](backup.md) for moving the
+resulting project folders.
 
 `tests/audiofunctions_ui_tests.cpp` opens Statistics and Spectrum Analyzer through the Audio menu in the pool's zone and
 the same commands in its floating window. It analyzes a whole unused clip independently of the selected project event,
