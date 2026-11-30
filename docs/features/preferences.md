@@ -97,11 +97,11 @@ presets to preferences and clients can tell them from the settings that have a p
   controls, so the Tool Modifiers question looks them up when it is answered, not when it was asked, and its Cancel
   puts the list back to what the page has then.
 - **Presets.** The Preference Presets list, a name field, Save, Rename and Delete. Save keeps what the dialog shows,
-  applied or not, on every page, or with Save marked preferences only on the pages marked in the Save column that
-  then shows in the list of pages. Choosing a preset puts its values into the dialog; the preferences it lacks keep
-  what the dialog shows, and Apply or OK sends them. Rename gives the chosen preset the name in the field; Delete
-  removes it. What the engine refuses, such as Delete with no preset chosen, shows its message and changes nothing,
-  not even the name field.
+  applied or not, on every page, or with Save marked preferences only on the pages marked in the Save column that then
+  shows in the list of pages; it leaves out a page's setting that isn't a preference, such as the meter color handles.
+  Choosing a preset puts its values into the dialog; the preferences it lacks keep what the dialog shows, and Apply or
+  OK sends them. Rename gives the chosen preset the name in the field; Delete removes it. What the engine refuses, such
+  as Delete with no preset chosen, shows its message and changes nothing, not even the name field.
 - **Lua.** The dialog finds the themes with `gnubase.ui.themes()` (returns `themes`, each with its `id` and the name
   to show for it), the default tool modifiers with `gnubase.ui.toolModifierDefaults()` (returns `modifiers`) and the
   meter scales with `gnubase.ui.meterScales{alignment}` (returns `scales`, each with its `id`, the `name` to show for it

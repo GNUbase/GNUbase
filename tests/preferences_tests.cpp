@@ -810,6 +810,14 @@ TEST_CASE("Metering - Appearance edits each scale's meter color handles, which t
 	CHECK(saved.at("digital3").at(0).at("lower") == "#e0a020");
 	CHECK(saved.at("digital3").at(0).at("upper") == "#206040");
 
+	// A preset holds the preferences, not the handles, which aren't one: preferences.savePreset takes preferences.
+	type(app, "#preferences-preset-name", "Meter");
+	click(app, "#preferences-save-preset");
+	const Json presets = app.call("settings.get", Json{{"key", "preferences.presets"}}).at("value");
+	REQUIRE(presets.contains("Meter"));
+	CHECK(presets.at("Meter").contains("ui.removeTracksWarning")); // every page
+	CHECK(!presets.at("Meter").contains("meter.colorHandles"));
+
 	// Removing all of a scale's handles takes it back to the theme.
 	click(app, "#meter-colors-meter .meter-handle:not(.off)");
 	click(app, "#meter-colors-remove");

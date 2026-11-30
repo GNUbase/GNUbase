@@ -967,12 +967,13 @@
 
 		-- Reads the settings from the engine and fills the pages.
 		function prefs.load(document)
-			prefs.saved, prefs.defaults, prefs.schemas = {}, {}, {}
+			prefs.saved, prefs.defaults, prefs.schemas, prefs.preferences = {}, {}, {}, {}
 			prefs.colors = nil -- Metering - Appearance reads the handles again
 			for _, entry in ipairs(gnubase.settings.list().settings) do
 				prefs.saved[entry.key] = entry.value
 				prefs.defaults[entry.key] = entry.default
 				prefs.schemas[entry.key] = entry.schema
+				prefs.preferences[entry.key] = entry.preference
 			end
 			prefs.toolDefaults = gnubase.ui.toolModifierDefaults().modifiers
 			prefs.themes = gnubase.ui.themes().themes
@@ -1257,7 +1258,11 @@
 			for _, page in ipairs(pages) do
 				if not markedOnly or checked(document:GetElementById("save-" .. page.id)) then
 					for _, key in ipairs(keysOf(page)) do
-						saved[key] = values[key]
+						-- A preset holds preferences, which preferences.savePreset takes only: a page's
+						-- setting that isn't one, such as the meter color handles, stays out.
+						if prefs.preferences[key] then
+							saved[key] = values[key]
+						end
 					end
 				end
 			end
