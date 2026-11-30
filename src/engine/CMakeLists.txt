@@ -142,6 +142,7 @@ add_library(gnubase-engine STATIC
 	document/midiedits.cpp
 	document/midifilecommands.cpp
 	document/mixerviews.cpp document/mixerviews.h
+	document/nudge.cpp document/nudge.h
 	document/parameters.cpp
 	document/pool.cpp
 	document/projectfiles.cpp

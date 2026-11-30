@@ -158,8 +158,10 @@ namespace gnubase::ui
 		}
 		else
 		{
-			// Global Tracks, and Chord Editing (pp. 1215-1218): the selected notes' chord, the 3-note and 4-note
-			// chord buttons, Inversions and Drop Notes.
+			// The inspector's Chord Editing section (pp. 1215-1218): the selected notes' chord, the 3-note and
+			// 4-note chord buttons, Inversions and Drop Notes. The editor window's inspector (GlobalTracks) has the
+			// Global Tracks section above it (pp. 1144-1146); the lower zone editor doesn't (p. 1144), so the
+			// project window's left zone's Editor tab (EditorInspector, pp. 77, 1200) has only this one.
 			std::string chords;
 			for (const engine::midi::ChordType& type : engine::midi::chordTypes())
 				chords += std::string(R"(<button class="editor-chord" chord=")") + type.name + R"(" title=")" +
@@ -170,11 +172,19 @@ namespace gnubase::ui
 					 {"drop3", "Drop 3"}, {"drop24", "Drop 2 + 4"}})
 				voicings += std::string(R"(<button class="editor-voicing" voicing=")") + voicing + R"(">)" + label +
 					"</button>";
-			root.SetInnerRML(R"(<div class="editor-global-tracks-section"><div class="section-header">Global )"
-							 R"(Tracks</div><div class="editor-global-track-list"/></div>)"
-							 R"(<div class="editor-chord-editing"><div class="section-header">Chord Editing</div>)"
-							 R"(<div class="editor-chord-type display"/><div class="editor-chords">)" +
-				chords + R"(</div><div class="editor-voicings">)" + voicings + "</div></div>");
+			const std::string chordEditing =
+				R"(<div class="editor-chord-editing"><div class="section-header">Chord Editing</div>)"
+				R"(<div class="editor-chord-type display"/><div class="editor-chords">)" +
+				chords + R"(</div><div class="editor-voicings">)" + voicings + "</div></div>";
+			root.SetInnerRML(m_part == EditorPart::GlobalTracks
+					? R"(<div class="editor-global-tracks-section"><div class="section-header">Global )"
+					  R"(Tracks</div><div class="editor-global-track-list"/></div>)" +
+						chordEditing
+					: chordEditing);
+			// Until the lower zone shows the key editor with parts, the Editor tab is empty (p. 77).
+			if (m_part == EditorPart::EditorInspector)
+				if (Rml::Element* section = root.QuerySelector(".editor-chord-editing"))
+					section->SetClass("empty", true);
 		}
 		for (const Rml::EventId event : g_events)
 			root.AddEventListener(event, this);
@@ -380,8 +390,16 @@ namespace gnubase::ui
 		}
 		else
 		{
-			setInner(root->QuerySelector(".editor-global-track-list"), globalTracksRml());
-			setInner(root->QuerySelector(".editor-chord-type"), encode(chordName()));
+			if (m_part == EditorPart::GlobalTracks)
+				setInner(root->QuerySelector(".editor-global-track-list"), globalTracksRml());
+			// The project window's Editor tab shows the lower zone editor's inspector sections only while the lower
+			// zone shows the key editor with parts (pp. 77, 1200), else it is empty: the drum editor's inspector has
+			// no Chord Editing (p. 1232). The editor window's inspector shows them always.
+			const std::string content = m_view.value("content", std::string("key"));
+			const bool shows = m_part == EditorPart::GlobalTracks || (content == "key" && !m_view.at("parts").empty());
+			if (Rml::Element* section = root->QuerySelector(".editor-chord-editing"))
+				section->SetClass("empty", !shows);
+			setInner(root->QuerySelector(".editor-chord-type"), shows ? encode(chordName()) : "");
 		}
 		if (Rml::Context* context = root->GetContext())
 			context->RequestNextUpdate(0);

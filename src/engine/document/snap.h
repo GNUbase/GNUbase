@@ -73,7 +73,9 @@ namespace gnubase::engine
 		UserFrames, // the frames, at the user's frame rate
 	};
 
+	// The number of time formats and of grid types, in the order of their names.
 	inline constexpr size_t g_gridFormatCount = 5;
+	inline constexpr size_t g_gridTypeCount = 18;
 
 	// Whether a grid type is one of the format's.
 	bool hasGrid(GridFormat format, GridType grid);

@@ -291,6 +291,14 @@ namespace gnubase::ui
 		// toggle button #snap, menus #snap-type-menu and #grid-type-menu (the grid types of the ruler's time format),
 		// whose buttons #snap-type and #grid-type show the choice, and a toggle button #snap-zero-crossing.
 		const engine::SnapSettings& snap() const { return m_snap; }
+		// The nudge grid (#2206, reference manual pp. 62, 258, 267, docs/features/snap.md): the snap grid that the
+		// nudge buttons and the nudge key commands use, which the project keeps (nudge.get) and the menu
+		// #nudge-settings-menu changes. The mouse keeps the snap grid. #nudge-settings opens the menu, the points
+		// beside it (button #nudge-show-buttons) show the section's buttons (div #nudge-commands) and hide them
+		// again.
+		const engine::NudgeSettings& nudge() const { return m_nudge; }
+		bool nudgeButtonsShown() const { return m_nudgeButtonsShown; }
+		void showNudgeButtons(bool shown);
 		// Where a point dragged to seconds snaps to, in seconds, from where it was (for grid relative), as the
 		// display's own drags snap: e.g. markers on the marker track (ui/markers.h). The magnets (samples) attract as
 		// the events' edges do, e.g. the other arranger events' edges for one on the arranger track's lane.
@@ -622,6 +630,9 @@ namespace gnubase::ui
 		void showPresets();
 		void showAutoScroll();
 		void showSnap();
+		void showNudge();
+		void takeNudge(const engine::Json& settings); // from nudge.changed or project.get
+		void setNudge(const engine::Json& settings);  // sends nudge.set
 		void showRootKey(const engine::Json& project);
 		void showStates(const engine::Json& project);
 		void setSnap(const engine::Json& settings); // sends snap.set; one with a format counts in m_formatsSent
@@ -718,7 +729,15 @@ namespace gnubase::ui
 		int64_t samples(double seconds) const;
 		// Snapping (eventediting.cpp): where a point at seconds goes, from where it was for grid relative; the
 		// selection's edges and snap points don't attract.
-		engine::SnapGrid snapGrid() const;
+		// The project's grid at a time format (by default the ruler's): its tempo, signatures, quantize settings,
+		// start time and the frame rate of that format.
+		engine::SnapGrid snapGrid(std::optional<engine::GridFormat> format = std::nullopt) const;
+		// The nudge grid's time format and step in use: the snap grid's, the primary time format's or its own
+		// (reference manual pp. 62, 258).
+		engine::GridFormat nudgeFormat() const;
+		engine::GridType nudgeGridType() const;
+		// The primary time format, the project setup's (project.get's timeFormat, reference manual p. 317).
+		engine::GridFormat primaryFormat() const;
 		time::Position snapAt(
 			double seconds, std::optional<double> from, const std::vector<time::Samples>& magnets = {}) const;
 		// The distance from seconds to a snapped position as event.move and event.resize take it: ticks when the grid
@@ -1209,6 +1228,8 @@ namespace gnubase::ui
 		std::vector<CycleMarker> m_cycleMarkers;
 		std::vector<int64_t> m_markers; // every marker track's markers' positions and ends, in samples, for snapping
 		engine::SnapSettings m_snap;
+		engine::NudgeSettings m_nudge;
+		bool m_nudgeButtonsShown = false; // the Nudge section's buttons, which its points show (p. 62)
 		int m_formatsSent = 0; // snap.set {format} from the ruler or the grid type menu that isn't answered yet
 		engine::midi::QuantizeSettings m_quantize;
 		Rml::Element* m_snapButton = nullptr;
@@ -1217,6 +1238,9 @@ namespace gnubase::ui
 		Rml::Element* m_gridTypeButton = nullptr;
 		Rml::Element* m_gridTypeMenu = nullptr;
 		Rml::Element* m_zeroCrossingButton = nullptr;
+		Rml::Element* m_nudgeMenu = nullptr;
+		Rml::Element* m_nudgeButtonsToggle = nullptr; // the points beside the Nudge Settings
+		Rml::Element* m_nudgeButtonsRow = nullptr;
 		Rml::Element* m_rootKeyButton = nullptr; // the Project Root Key (#168)
 		Rml::Element* m_rootKeyMenu = nullptr;
 		Rml::ObserverPtr<Rml::Element> m_dialog; // the dialog document open now
