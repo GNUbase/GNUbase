@@ -70,8 +70,8 @@ They emit `drumMap.added`, `drumMap.changed` and `drumMap.removed` with the map 
   is heard is what is rendered, so switch it off before rendering the whole kit.
 - **Sound outputs** (p. 1238): each MIDI note keeps its sound's output when its O-note or MIDI channel is shared with
   another sound or changed by transposition. A sounding note ends on the output where it started after the sound's
-  output changes, also from the track's instrument to a port. This applies to parts, MIDI thru and auditions; [midi-
-  output.md](midi-output.md) describes the port routing and its tests.
+  output changes, also from the track's instrument to a port. This applies to parts, MIDI thru and auditions;
+  [MIDI output](midi-output.md) describes the port routing and its tests.
 - **Loading**: a note's pitch must be 0-127 and its channel 0-15 in the GNUbase entry of a project (as the DAWproject
   import clamps them), since the maps and the editors take the pitch as an index; an entry that has others is
   damaged, and the project loads from `project.xml`.
