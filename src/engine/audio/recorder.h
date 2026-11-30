@@ -33,7 +33,17 @@
 
 namespace gnubase::engine
 {
-	// A record-enabled audio track: the device input each channel of its file records, or -1 for silence.
+	// How many channels of what the graph feeds a track's input a chunk holds, after its device input channels: a
+	// track that records a channel or an output bus takes the channels of its source from them, one channel of the
+	// source per channel of its file, and the source's last one beyond (reference manual pp. 472-473).
+	inline constexpr int g_graphChannels = 16;
+
+	// How far back the graph's fed audio reaches in a chunk, in device frames, which is the most record offset it
+	// makes up for: what a track records arrives there, and is read that many frames back (Recorder::process).
+	inline constexpr int64_t g_graphDelay = 16384;
+
+	// A record-enabled audio track: the chunk channels each channel of its file records, or -1 for silence: the
+	// device input ports of its input bus, or the graph channels of what the channel or output bus it records plays.
 	struct RecordTrack
 	{
 		ObjectId track = 0;
@@ -180,14 +190,14 @@ namespace gnubase::engine
 	};
 
 	// Records the input of record-enabled tracks while the transport records (docs/features/recording.md,
-	// docs/features/midi-recording.md). The audio thread hands each block's audio input, with the project position
-	// each frame belongs at, and the MIDI input of MIDI and instrument tracks to the recorder's disk thread through
-	// lock-free queues; it never waits, and a block that finds no free chunk is lost and counted. The disk thread
-	// writes one file per audio track from where recording starts to where it ends, and a take per run of consecutive
-	// positions: a cycle lap, or what was recorded between a punch in and a punch out. MIDI tracks record their input
-	// the same way, without the record offset. When the recording ends it reports the files and their takes, and the
-	// MIDI tracks' notes and controller events, as recording.add takes them. MIDI input that isn't recorded goes into
-	// each track's retrospective buffer.
+	// docs/features/midi-recording.md). The audio thread hands each block's audio input, the audio the graph feeds the
+	// tracks that record a channel or an output bus, with the project position each frame belongs at, and the MIDI
+	// input of MIDI and instrument tracks to the recorder's disk thread through lock-free queues; it never waits, and
+	// a block that finds no free chunk is lost and counted. The disk thread writes one file per audio track from where
+	// recording starts to where it ends, and a take per run of consecutive positions: a cycle lap, or what was
+	// recorded between a punch in and a punch out. MIDI tracks record their input the same way, without the record
+	// offset. When the recording ends it reports the files and their takes, and the MIDI tracks' notes and controller
+	// events, as recording.add takes them. MIDI input that isn't recorded goes into each track's retrospective buffer.
 	class Recorder
 	{
 	public:
@@ -213,10 +223,14 @@ namespace gnubase::engine
 
 		// Audio thread: a block of the device's input, each frame of which belongs where played says the transport
 		// played the frame offset frames before it (recorded only if the transport recorded then), and what the
-		// sequencers' MIDI input plays in the block, recorded where the transport plays it. What came in at all MIDI
-		// inputs goes into a retrospective buffer of its own, that of channel 0 (Insert from All MIDI Inputs, #641).
+		// sequencers' MIDI input plays in the block, recorded where the transport plays it. graph holds the audio the
+		// graph feeds the tracks that record a channel or an output bus, graphSources of its channels, which arrives
+		// where it is played: each frame of them is kept until a chunk reads it offset frames later. What came in at
+		// all MIDI inputs goes into a retrospective buffer of its own, that of channel 0 (Insert from All MIDI Inputs,
+		// #641).
 		void process(const audio::DeviceBlock& block, const PlayedPositions& played, int64_t offset,
-			const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs) noexcept;
+			const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs,
+			const float* const* graph = nullptr, size_t graphSources = 0) noexcept;
 
 		// Command thread, while it calls process itself (an offline render): if the chunks the audio thread sent fill
 		// half the pool, waits until the disk thread has handled all of them, so that no block finds the pool empty.
@@ -257,8 +271,9 @@ namespace gnubase::engine
 			uint64_t deviceFrame = 0;
 			time::Samples position = -1;
 			uint32_t frames = 0;
-			std::vector<float> samples; // audio: every input channel, interleaved
-			bool midi = false;          // MIDI input instead
+			// audio: every input channel and every graph channel (Recorder::stride), interleaved
+			std::vector<float> samples;
+			bool midi = false; // MIDI input instead
 			std::vector<MidiInput> events;
 			size_t eventCount = 0;
 			uint64_t setup = 0;           // the latest setup when it was sent (m_setupCount)
@@ -338,11 +353,16 @@ namespace gnubase::engine
 		void resetHistory();
 		// Audio thread: hands frames frames from offset in the block on, or false if no chunk is free.
 		bool send(const audio::DeviceBlock& block, uint32_t offset, uint32_t frames, time::Samples position) noexcept;
+		// Audio thread: keeps what the graph feeds the tracks that record a channel or an output bus for the frames of
+		// the block, for the chunks that read it the send delay back.
+		void keepGraph(uint64_t position, uint32_t frames, const float* const* graph, size_t sources) noexcept;
 		void processMidi(const audio::DeviceBlock& block, const PlayedPositions& played,
 			const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs) noexcept;
 		bool sendMidi(const audio::DeviceBlock& block, const PlayedPositions& played,
 			const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs, uint32_t offset,
 			uint32_t frames, time::Samples position) noexcept;
+		// The channels of each frame of a chunk: the device's inputs, then the graph's (g_graphChannels).
+		size_t stride() const { return static_cast<size_t>(m_channels) + static_cast<size_t>(g_graphChannels); }
 
 		Notify m_notify;
 		CreateWriter m_createWriter;
@@ -361,6 +381,10 @@ namespace gnubase::engine
 		bool m_midiSending = false;    // the same for MIDI
 		time::Samples m_midiNext = -1; // where the recorded MIDI run that was handed over last goes on, or -1
 		uint64_t m_midiNextFrame = 0;  // ... at this device frame
+		// The graph's fed audio: its frames per channel, a power of two, and the record offset send reads it back by.
+		size_t m_graphStride = 0;
+		int64_t m_sendDelay = 0;
+		std::vector<float> m_graph; // g_graphChannels rings of m_graphStride frames, one after the other
 		std::atomic<bool> m_armed{false};
 		std::atomic<bool> m_midiArmed{false};
 		std::atomic<uint64_t> m_dropped{0};
