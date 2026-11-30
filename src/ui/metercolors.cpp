@@ -53,8 +53,8 @@ namespace gnubase::ui
 			Rgb mixed{};
 			for (size_t channel = 0; channel < mixed.size(); ++channel)
 			{
-				const float from = static_cast<float>(lower->at(channel));
-				const float to = static_cast<float>(upper->at(channel));
+				const auto from = static_cast<float>(lower->at(channel));
+				const auto to = static_cast<float>(upper->at(channel));
 				mixed[channel] = static_cast<int>(std::lround(from + ((to - from) * fraction)));
 			}
 			return hex(mixed);
@@ -181,8 +181,8 @@ namespace gnubase::ui
 	{
 		std::vector<Rml::Element*> bars;
 		for (const char* part : {".meter-level", ".meter-rms"})
-			if (Rml::Element* bar = meter.QuerySelector(part))
-				bars.push_back(bar);
+			if (Rml::Element* found = meter.QuerySelector(part); found != nullptr)
+				bars.push_back(found);
 		for (Rml::Element* bar : bars)
 			emptyBar(*bar);
 		meter.SetClass("colored", !handles.empty());
