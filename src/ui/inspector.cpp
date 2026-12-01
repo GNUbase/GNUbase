@@ -1940,6 +1940,13 @@ namespace gnubase::ui
 		if (m_effectMenu == nullptr)
 			return;
 		std::string rml = R"(<input type="text" class="insert-search" placeholder="Search"/>)";
+		// A loaded slot's selector offers No Effect at its top, which removes the slot's effect (p. 548).
+		if (m_channel.is_object())
+		{
+			const Json& slotIds = m_channel.value("slots", Json::array());
+			if (m_effectMenuSlot >= 0 && static_cast<size_t>(m_effectMenuSlot) < slotIds.size())
+				rml += R"(<menuitem class="no-effect">No Effect</menuitem><menuseparator/>)";
+		}
 		// The favorites first, under their own header, then all the effects the build has.
 		std::vector<const Json*> favorites;
 		for (const Json& plugin : m_effectFavorites)
@@ -2006,18 +2013,61 @@ namespace gnubase::ui
 			event.StopPropagation();
 			return;
 		}
+		// No Effect removes the loaded slot's effect (p. 548).
+		if (const Rml::Element* none = target->IsClassSet("no-effect") ? target : target->Closest("menuitem.no-effect");
+			none != nullptr)
+		{
+			if (m_effectMenuSlot < 0 || !m_channel.is_object())
+				return;
+			const Json& slotIds = m_channel.value("slots", Json::array());
+			if (static_cast<size_t>(m_effectMenuSlot) >= slotIds.size())
+				return;
+			m_binding.send("plugin.remove", {{"slot", slotIds.at(m_effectMenuSlot)}}, whenRefused());
+			return;
+		}
 		// An effect chosen goes into the slot the selector opened for (p. 544).
 		const Rml::Element* item = target->HasAttribute("effect") ? target : target->Closest("menuitem[effect]");
 		if (item == nullptr || m_effectMenuSlot < 0 || !m_channel.is_object())
 			return;
-		m_binding.send("plugin.insert",
-			{{"channel", m_channel.at("id")}, {"plugin", item->GetAttribute<Rml::String>("effect", "")},
-				{"index", m_effectMenuSlot}},
+		const Json& slotIds = m_channel.value("slots", Json::array());
+		const std::string plugin = item->GetAttribute<Rml::String>("effect", "");
+		const Json channelId = m_channel.at("id");
+		if (static_cast<size_t>(m_effectMenuSlot) < slotIds.size())
+		{
+			// The slot is loaded: the chosen effect replaces its effect, as one undo step (p. 548).
+			const Json commands = Json::array(
+				{Json{{"command", "plugin.remove"}, {"parameters", {{"slot", slotIds.at(m_effectMenuSlot)}}}},
+					Json{{"command", "plugin.insert"},
+						{"parameters", {{"channel", channelId}, {"plugin", plugin}, {"index", m_effectMenuSlot}}}}});
+			m_binding.send("history.transaction", {{"description", "Replace Insert Effect"}, {"commands", commands}},
+				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (alive.expired())
+						return;
+					if (!result.ok())
+					{
+						m_stale = true; // a refused answer is not ignored: show the engine's state again
+						return;
+					}
+					// The control panel of the new effect opens (p. 563).
+					m_openPanels.insert(result.value.at("results").at(1).at("slot").at("id").get<uint64_t>());
+				});
+			return;
+		}
+		// The row is empty and past the last plugin: the effect goes at the end of the packed slot list, which
+		// is plugin.insert's default index (the engine refuses the row's own index).
+		m_binding.send("plugin.insert", {{"channel", channelId}, {"plugin", plugin}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
+				if (alive.expired())
+					return;
+				if (!result.ok())
+				{
+					m_stale = true; // a refused answer is not ignored: show the engine's state again
+					return;
+				}
 				// The control panel of the new effect opens (p. 563).
-				if (!alive.expired() && result.ok())
-					m_openPanels.insert(result.value.at("slot").at("id").get<uint64_t>());
+				m_openPanels.insert(result.value.at("slot").at("id").get<uint64_t>());
 			});
 	}
 

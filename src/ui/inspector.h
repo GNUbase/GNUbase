@@ -194,7 +194,7 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_expressionMenu; // Note Expression's Show Additional Functions
 		Rml::ObserverPtr<Rml::Element> m_effectMenu;     // the inserts' effect selector
 		Rml::ObserverPtr<Rml::Element> m_insertMenu;     // an insert slot's context menu
-		int m_effectMenuSlot = -1;                       // the slot the selector inserts into
+		int m_effectMenuSlot = -1;                       // the slot the selector acts on: replaces, or fills at the end
 		int m_menuSlot = -1;                             // the slot the context menu's items act on
 		bool m_refillEffectMenu = false;                 // a favorite changed while the selector is open
 		std::set<uint64_t> m_openPanels;                 // the slots whose control panels are open

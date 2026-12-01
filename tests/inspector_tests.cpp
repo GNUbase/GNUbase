@@ -1055,26 +1055,54 @@ TEST_CASE("the inspector's Inserts section selects effects with search and favor
 	window.click(first + " .insert-edit");
 	CHECK(hasClass(window.app, first, "open"));
 
-	// The slot's context menu inserts another effect above the loaded one, and removes it again.
-	window.click(first + " .insert-name", ui::MouseButton::Right);
-	REQUIRE(hasClass(window.app, "#inspector-insert-menu", "open"));
-	CHECK_FALSE(hasClass(window.app, "#inspector-insert-menu .insert-menu-remove", "disabled"));
-	window.click("#inspector-insert-menu .insert-menu-select");
+	// An empty row past the first free one takes the effect at the end of the packed slot list: the engine
+	// refuses the row's own index as plugin.insert's index.
+	window.click(".inspector [section=inserts] .insert[slot=5] .insert-name");
 	REQUIRE(hasClass(window.app, "#inspector-effect-menu", "open"));
+	CHECK(elements(window.app, "#inspector-effect-menu menuitem.no-effect").empty()); // no effect to remove yet
 	window.click("#inspector-effect-menu menuitem[effect=\"builtin:eq\"]");
 	REQUIRE(window.app.waitUntil([&] { return slots().size() == 2; }));
-	CHECK(listed()[0].at("plugin") == "builtin:eq");
-	CHECK(listed()[1].at("plugin") == "builtin:gainPan");
-	// The inspector shows both slots before the menu acts on the second one.
+	CHECK(listed()[0].at("plugin") == "builtin:gainPan");
+	CHECK(listed()[1].at("plugin") == "builtin:eq"); // at the end, not in row 5
+	// The inspector shows both slots before the next menu acts on one of them.
 	REQUIRE(window.app.waitUntil([&] { return elements(window.app, ".inspector .insert:not(.empty)").size() == 2; }));
+
+	// A loaded slot's selector replaces its effect in one undo step, and offers No Effect to remove it (p. 548).
 	window.click(".inspector [section=inserts] .insert[slot=1] .insert-name", ui::MouseButton::Right);
 	REQUIRE(hasClass(window.app, "#inspector-insert-menu", "open"));
 	CHECK_FALSE(element(window.app, "#inspector-insert-menu .insert-menu-remove")
 			.value("attributes", Json::object())
 			.contains("disabled"));
+	window.click("#inspector-insert-menu .insert-menu-select");
+	REQUIRE(hasClass(window.app, "#inspector-effect-menu", "open"));
+	CHECK(!elements(window.app, "#inspector-effect-menu menuitem.no-effect").empty());
+	window.click("#inspector-effect-menu menuitem[effect=\"builtin:gainPan\"]");
+	REQUIRE(window.app.waitUntil([&] { return listed()[1].at("plugin") == "builtin:gainPan"; }));
+	CHECK(slots().size() == 2); // replaced in its slot, not pushed down
+	window.call("history.undo");
+	REQUIRE(window.app.waitUntil([&] { return listed()[1].at("plugin") == "builtin:eq"; }));
+	CHECK(slots().size() == 2); // one undo step brought the replaced effect back
+
+	// No Effect in a loaded slot's selector removes its effect (p. 548); the inspector shows both slots again
+	// after the undo first, so its context menu sees the second one loaded.
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, ".inspector .insert:not(.empty)").size() == 2; }));
+	window.click(".inspector [section=inserts] .insert[slot=1] .insert-name", ui::MouseButton::Right);
+	REQUIRE(hasClass(window.app, "#inspector-insert-menu", "open"));
+	window.click("#inspector-insert-menu .insert-menu-select");
+	REQUIRE(hasClass(window.app, "#inspector-effect-menu", "open"));
+	window.click("#inspector-effect-menu menuitem.no-effect");
+	REQUIRE(window.app.waitUntil([&] { return slots().size() == 1; }));
+	CHECK(listed()[0].at("plugin") == "builtin:gainPan");
+	window.call("history.undo");
+	REQUIRE(window.app.waitUntil([&] { return slots().size() == 2 && listed()[1].at("plugin") == "builtin:eq"; }));
+
+	// The slot's context menu removes the insert as well; the inspector shows both slots after the undo first.
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, ".inspector .insert:not(.empty)").size() == 2; }));
+	window.click(".inspector [section=inserts] .insert[slot=1] .insert-name", ui::MouseButton::Right);
+	REQUIRE(hasClass(window.app, "#inspector-insert-menu", "open"));
 	window.click("#inspector-insert-menu .insert-menu-remove");
 	REQUIRE(window.app.waitUntil([&] { return slots().size() == 1; }));
-	CHECK(listed()[0].at("plugin") == "builtin:eq");
+	CHECK(listed()[0].at("plugin") == "builtin:gainPan");
 
 	// An empty slot's context menu offers no removal; the inspector shows the one slot left first.
 	REQUIRE(window.app.waitUntil([&] { return elements(window.app, ".inspector .insert:not(.empty)").size() == 1; }));
