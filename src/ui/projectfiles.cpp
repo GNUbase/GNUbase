@@ -973,6 +973,12 @@ namespace gnubase::ui
 			});
 	}
 
+	void ProjectFiles::openFile(Window& window, const std::string& file)
+	{
+		unlessUnsaved(window,
+			[this, file, done = reportFailure(window)] { m_binding.send("project.load", {{"path", file}}, done); });
+	}
+
 	void ProjectFiles::saveAs(Window& window)
 	{
 		endTyping(m_shell);

@@ -633,9 +633,15 @@
 				parameters.appendChainName = options.appendChainName == true
 				parameters.useChainName = options.useChainName == true
 				parameters.addNumber = options.addNumber == true
-				parameters.openNewProjects = options.openNewProjects == true
 			end
-			gnubase.arranger.flatten(parameters)
+			local result = gnubase.arranger.flatten(parameters)
+			-- Open New Projects (p. 409): the first of the new files opens through the File menu's open path
+			-- (gnubase.ui.openProject), which asks about the open project's unsaved changes first, as File > Open
+			-- does. The engine command writes the files and doesn't open one itself.
+			if options.destination == "newProject" and options.openNewProjects == true and
+				result.projects ~= nil and #result.projects > 0 then
+				gnubase.ui.openProject{path = result.projects[1].file}
+			end
 		end
 
 		function editor.load(document)

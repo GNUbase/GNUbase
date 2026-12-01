@@ -92,9 +92,9 @@ leaves the project as it is, with no undo step, and saves a flattened copy per c
 given), with `embedMedia` as `project.save` has it. The new project is named after the project's file, or after the
 project itself when it has none, with `useChainName` after its chain, with `appendChainName` with the chain name
 appended, and with `addNumber` with the next free number
-after its name - also when the plain name is taken, so that the project's own file is never overwritten. With
-`openNewProjects` the first of the new files opens, as `project.load` does. The result lists the new files as
-`projects` ({file, name, chain}), empty for `destination` `current`.
+after its name - also when the plain name is taken, so that the project's own file is never overwritten. The open
+project stays as it is: opening a new file goes through the UI's open path, which asks about unsaved changes first.
+The result lists the new files as `projects` ({file, name, chain}), empty for `destination` `current`.
 
 ## UI
 
@@ -192,9 +192,12 @@ after its name - also when the plain name is taken, so that the project's own fi
   only with Current Chain as the source, and New Project with its naming options Append Chain Name, Use Chain Name,
   Add Number, and Open New Projects), and Options: Keep Arranger Track, Rename Arranger Events (only with Keep
   Arranger Track), Make Real Event Copies and Don't Split Events (`source`, `chains`, `destination`,
-  `appendChainName`, `useChainName`, `addNumber`, `openNewProjects`, `keepTrack`, `renameEvents`, `realCopies`,
-  `dontSplit`), with Flatten and Go Back. Flatten Chain flattens with them too; Go Back and closing the editor keep
-  them while GNUbase runs. The Current Arranger Chain list has a row per step, with its locate
+  `appendChainName`, `useChainName`, `addNumber`, `keepTrack`, `renameEvents`, `realCopies`, `dontSplit`), with
+  Flatten and Go Back. Flatten Chain flattens with them too; Go Back and closing the editor keep them while GNUbase
+  runs. With Open New Projects, Flatten opens the first of the new files through the File menu's open path
+  (`gnubase.ui.openProject`, [ui-lua.md](ui-lua.md)), which asks about the open project's unsaved changes first, as
+  File > Open does; the engine command writes the files and opens none itself. The Current Arranger Chain list has a
+  row per step, with its locate
   arrow (a button that plays from the step's event, shown on every row, p. 410), its repeats and its mode, and a button
   that removes it; the Arranger Events list has a row per event in timeline order, whose arrow triggers it and whose
   Append button adds it to the chain. The row of the step or event playing is `.current`, highlighted by the theme.
@@ -220,14 +223,16 @@ linearly against the chain's audio, with undo, and its notes cut at the sections
 it, with `renameEvents` numbering the events, and an event's repeats as shared copies of its parts or with
 `realCopies` real ones; flattening to new projects, with the source (current, checked, all) and the destination's
 naming options (append chain name, use chain name, add number), the validation of what doesn't go together, no undo
-step for the project itself, the new project loaded back flattened, and `openNewProjects` opening it.
+step for the project itself, the new project loaded back flattened, and that the open project stays as it is: the
+opening of a new file is the UI's open path, which asks about unsaved changes first.
 `tests/lua/ui/arranger.lua` opens the arranger editor and drives it, with its step buttons disabled outside arranger
 mode, a locate arrow on every row, renaming the active chain, and renaming a step's event with Alt and a double click,
 across a refresh while it is typed, selecting steps and removing the selected ones, a chain edit selecting none, and
 moving, copying and inserting steps by drag and drop, a click on one of the steps selected selecting it alone, and
 flattening with the flatten options, which Go Back and closing the editor keep, with their source and destination:
 All Chains disabling Current Project, Checked Chains' list of the chains to check, and New Project with Use Chain
-Name and Open New Projects opening the checked chain's flattened project.
+Name and Open New Projects, whose flatten asks about the open project's unsaved changes (Cancel keeps the project,
+Discard opens the checked chain's flattened project named after it).
 `tests/arranger_ui_tests.cpp`: the arranger track's lane showing an event as wide as
 its section with its name, the draw tool drawing one over the stretch dragged and, with a click, from the bar line at or
 before it to the next one, both snapped to bars; with the snap type Events, drawing from and to other arranger events'

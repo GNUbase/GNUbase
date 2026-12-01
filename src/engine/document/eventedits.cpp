@@ -4308,15 +4308,16 @@ namespace gnubase::engine
 				"project itself when it has none, with useChainName after its chain, with appendChainName with the "
 				"chain name appended, and with addNumber with the next "
 				"free number after its name (also when the plain name is taken, so that the project's own file is "
-				"never overwritten). With openNewProjects the first of the new files opens (as project.load does). "
+				"never overwritten). The open project stays as it is: opening a new file goes through the UI's open "
+				"path, which asks about unsaved changes first. "
 				"destination current (Current Project) goes with source current only. Returns also projects, the new "
 				"files as {file, name, chain}, empty for destination current.",
 				schema({{"chain", integer()}, {"keepTrack", boolean()}, {"dontSplit", boolean()},
 						   {"renameEvents", boolean()}, {"realCopies", boolean()},
 						   {"source", enumSchema({"current", "checked", "all"})}, {"chains", events()},
 						   {"destination", enumSchema({"current", "newProject"})}, {"appendChainName", boolean()},
-						   {"useChainName", boolean()}, {"addNumber", boolean()}, {"openNewProjects", boolean()},
-						   {"folder", stringSchema()}, {"embedMedia", boolean()}},
+						   {"useChainName", boolean()}, {"addNumber", boolean()}, {"folder", stringSchema()},
+						   {"embedMedia", boolean()}},
 					{}),
 				schema(
 					{{"start", integer()}, {"end", integer()},
@@ -4378,8 +4379,7 @@ namespace gnubase::engine
 				{
 					require(source == "current",
 						"Current Project as the destination goes with Current Chain as the source");
-					for (const char* option :
-						{"appendChainName", "useChainName", "addNumber", "openNewProjects", "folder", "embedMedia"})
+					for (const char* option : {"appendChainName", "useChainName", "addNumber", "folder", "embedMedia"})
 						require(!parameters.contains(option),
 							std::string("the new project options go with destination newProject: ") + option);
 				}
@@ -4449,12 +4449,6 @@ namespace gnubase::engine
 				// The edits ran on copies: what they announced says nothing about this project.
 				for (const std::string& name : context.eventNames())
 					context.discardEvents(name);
-				if (parameters.value("openNewProjects", false))
-				{
-					context.call("project.load", {{"path", projects[0].at("file")}});
-					// The project was replaced, not edited: there is nothing of this command to undo.
-					context.markUnchanged();
-				}
 				Json flattened = {{"start", first.at("start")}, {"end", first.at("end")}};
 				flattened["projects"] = std::move(projects);
 				return flattened;

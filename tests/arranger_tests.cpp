@@ -1265,25 +1265,39 @@ TEST_CASE("flatten to new projects: source, destination and the naming options",
 	CHECK(checked.at("end") == 1600);
 }
 
-TEST_CASE("flatten to a new project with openNewProjects opens it", "[integration]")
+TEST_CASE("flatten to a new project leaves the open project as it is; opening the file is the UI's open path",
+	"[integration]")
 {
+	// The engine command writes the new files and says what they are, but doesn't open one: with one open project,
+	// replacing it asks about unsaved changes first, which is the UI's open path (ProjectFiles::unlessUnsaved), not
+	// the engine's.
 	const gnubase::test::TempDir dir;
 	Song song;
 	run(song.client, "arranger.setChain", {{"steps", {{{"event", song.b}}, {{"event", song.a}, {"repeats", 2}}}}});
-	run(song.client, "project.save", {{"path", (dir.path() / "Song.dawproject").u8string()}});
-	const Json result = run(song.client, "arranger.flatten",
-		{{"destination", "newProject"}, {"useChainName", true}, {"openNewProjects", true}, {"keepTrack", true}});
+	const std::string projectFile = (dir.path() / "Song.dawproject").u8string();
+	run(song.client, "project.save", {{"path", projectFile}});
+	const Json historyBefore = run(song.client, "history.get");
+	const Json result = run(
+		song.client, "arranger.flatten", {{"destination", "newProject"}, {"useChainName", true}, {"keepTrack", true}});
 	REQUIRE(result.at("projects").size() == 1);
 	const std::string file = result.at("projects")[0].at("file").get<std::string>();
-	// The new project is the open one now: the chain flattened in it, its name, and no undo step of this command.
-	CHECK(run(song.client, "project.location").at("file") == file);
-	CHECK(run(song.client, "project.get").at("name") == "Chain 1");
-	const Json arranger = run(song.client, "arranger.get");
-	CHECK(arranger.at("track") != 0); // Keep Arranger Track
-	REQUIRE(arranger.at("events").size() == 3);
-	CHECK(arranger.at("events")[0].at("start") == 2000);
-	CHECK(arranger.at("events")[2].at("start") == 3100);
-	CHECK(reject(song.client, "history.undo") == "nothing to undo");
+	CHECK(std::filesystem::exists(file));
+	// The open project stays as it is: its file, its chain, no undo step of this command.
+	CHECK(run(song.client, "project.location").at("file") == projectFile);
+	CHECK(run(song.client, "arranger.get").at("chains").size() == 1);
+	CHECK(run(song.client, "history.get") == historyBefore);
+	// The new file holds the chain flattened, with the arranger track kept.
+	{
+		Engine engine;
+		Client client{engine};
+		run(client, "project.load", {{"path", file}});
+		CHECK(run(client, "project.get").at("name") == "Chain 1");
+		const Json arranger = run(client, "arranger.get");
+		CHECK(arranger.at("track") != 0); // Keep Arranger Track
+		REQUIRE(arranger.at("events").size() == 3);
+		CHECK(arranger.at("events")[0].at("start") == 2000);
+		CHECK(arranger.at("events")[2].at("start") == 3100);
+	}
 }
 
 TEST_CASE("flatten to a new project needs a folder when the project has no file", "[integration]")
