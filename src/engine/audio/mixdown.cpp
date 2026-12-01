@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -57,6 +58,7 @@ namespace gnubase::engine
 			std::optional<double> normalize; // the peak in dBFS
 			bool overwrite = false;
 			std::optional<BroadcastInfo> broadcast;
+			std::string channelMode = "interleaved";
 		};
 
 		struct PreparedMixdown
@@ -168,6 +170,11 @@ namespace gnubase::engine
 			std::string name;
 			int node = -1;
 			int channels = 0;
+			int sourceChannels = 0;
+			int firstChannel = 0;
+			std::string speaker;
+			bool downmix = false;
+			float monoGain = 1.0F;
 			fs::path path;
 			fs::path part;
 			fs::path ready;
@@ -228,6 +235,7 @@ namespace gnubase::engine
 				require(*result.normalize >= -60.0 && *result.normalize <= 0.0, "normalize must be from -60 to 0 dB");
 			}
 			result.overwrite = parameters.value("conflicts", std::string("unique")) == "overwrite";
+			result.channelMode = parameters.value("channelMode", std::string("interleaved"));
 			if (const auto chunk = parameters.find("broadcastWave"); chunk != parameters.end())
 			{
 				require(result.format == AudioFormat::Wav, "a Broadcast Wave chunk goes into WAV files only");
@@ -236,6 +244,23 @@ namespace gnubase::engine
 						chunk->value("reference", std::string()), chunk->value("timeReference", uint64_t{0}));
 			}
 			return result;
+		}
+
+		// A render point before the panner keeps the channel's own speaker arrangement.
+		ChannelFormat mixdownFormat(const RenderSnapshot& snapshot, ObjectId object, const std::string& point)
+		{
+			for (const RenderBus& bus : snapshot.busses)
+				if (bus.id == object)
+					return bus.format;
+			for (const RenderChannel& channel : snapshot.channels)
+				if (channel.id == object)
+				{
+					const ChannelFormat panned = pannerOutput(channel.panner);
+					if ((point == "output" || point == "panner") && panned != ChannelFormat::None)
+						return panned;
+					return channel.format;
+				}
+			return ChannelFormat::None;
 		}
 
 		// A file name from a track or bus name: characters that some file systems refuse become _.
@@ -386,6 +411,7 @@ namespace gnubase::engine
 				"the device runs at " + std::to_string(std::lround(m_device->format().sampleRate)) +
 					" Hz, not at the project's sample rate of " + std::to_string(std::lround(projectRate)) +
 					" Hz; set the device to the project's sample rate");
+			std::map<ObjectId, std::shared_ptr<PreFaderTap>> taps;
 			for (Target& target : targets)
 			{
 				if (point)
@@ -396,17 +422,30 @@ namespace gnubase::engine
 					require(channel != channels.end(), target.name + " is a bus: only channels render from a point");
 					// After the panner, in the format it makes: a mono channel's stereo on a stereo output.
 					const ChannelFormat panned = pannerOutput(channel->panner);
-					target.channels = channelCount(
+					target.sourceChannels = channelCount(
 						*point == RenderPoint::Panner && panned != ChannelFormat::None ? panned : channel->format);
-					target.tap = std::make_shared<PreFaderTap>(target.channels);
+					// Every split file reads the same tap, which is filled only once per rendered channel.
+					auto& tap = taps[target.object];
+					if (!tap)
+						tap = std::make_shared<PreFaderTap>(target.sourceChannels);
+					target.tap = tap;
 				}
 				else
 				{
 					const graph::CompiledGraph& graph = m_programs->latest().graph;
 					target.node = graph.find(target.object);
-					target.channels = target.node >= 0 ? graph.outputChannels(target.node) : 0;
+					target.sourceChannels = target.node >= 0 ? graph.outputChannels(target.node) : 0;
 				}
-				require(target.channels > 0, target.name + " has no audio");
+				require(target.sourceChannels > 0, target.name + " has no audio");
+				target.channels = target.sourceChannels;
+				if (format.channelMode == "mono" || format.channelMode == "split")
+					target.channels = 1;
+				else if (format.channelMode == "leftRight")
+					target.channels = 2;
+				target.downmix = format.channelMode == "mono" && target.sourceChannels > 1;
+				target.monoGain = target.sourceChannels == 2
+					? static_cast<float>(panGains(m_snapshots.latest().panLaw, 0.0).first)
+					: 1.0F / static_cast<float>(target.sourceChannels);
 			}
 			Cleanup cleanup{targets};
 			try
@@ -508,13 +547,27 @@ namespace gnubase::engine
 							for (Target& target : targets)
 							{
 								const auto channels = static_cast<size_t>(target.channels);
-								for (size_t c = 0; c < channels; ++c)
+								const auto audio = [&](int c)
+								{ return target.tap ? target.tap->channel(c) : graph.audio(target.node)[c]; };
+								if (target.downmix)
 								{
-									const float* audio = target.tap ? target.tap->channel(static_cast<int>(c))
-																	: graph.audio(target.node)[c];
+									std::fill_n(target.block.data(), frames, 0.0F);
+									for (int c = 0; c < target.sourceChannels; ++c)
+									{
+										const float* source = audio(c);
+										for (uint32_t i = 0; i < frames; ++i)
+											target.block[i] += source[i];
+									}
 									for (uint32_t i = 0; i < frames; ++i)
-										target.block[(i * channels) + c] = audio[i];
+										target.block[i] *= target.monoGain;
 								}
+								else
+									for (size_t c = 0; c < channels; ++c)
+									{
+										const float* source = audio(target.firstChannel + static_cast<int>(c));
+										for (uint32_t i = 0; i < frames; ++i)
+											target.block[(i * channels) + c] = source[i];
+									}
 								target.resampler->process(target.block.data(), frames, target.converted);
 								write(target);
 							}
@@ -539,6 +592,8 @@ namespace gnubase::engine
 					finish(target, format, frames, job);
 					files.push_back({{"channel", target.object}, {"name", target.name},
 						{"path", fs::absolute(target.path).u8string()}, {"frames", frames}});
+					if (!target.speaker.empty())
+						files.back()["speaker"] = target.speaker;
 				}
 				if (job != nullptr)
 					job->checkCancelled();
@@ -583,23 +638,36 @@ namespace gnubase::engine
 			const fs::path folder = fs::u8path(parameters.at("folder").get<std::string>());
 			const std::string name = parameters.value("name", std::string());
 			const auto path = parameters.find("path"); // mixdown.quickExport's file, the one target's
-			std::vector<Target> targets(objects.size());
+			const std::string from = parameters.value("point", std::string("output"));
+			std::vector<Target> targets;
 			std::set<fs::path> taken;
-			for (size_t i = 0; i < objects.size(); ++i)
+			for (const ObjectId object : objects)
 			{
-				const std::optional<std::string> found = nameOf(project, objects[i]);
+				const std::optional<std::string> found = nameOf(project, object);
 				if (!found)
-					throw CommandError("there is no bus or channel " + std::to_string(objects[i]));
-				targets[i].object = objects[i];
-				targets[i].name = *found;
-				targets[i].path = path != parameters.end()
-					? fs::u8path(path->get<std::string>())
-					: claim(folder, objects.size() == 1 ? name : name + " - " + targets[i].name,
-						  extensionOf(format.format), format.overwrite, taken);
-				taken.insert(targets[i].path);
+					throw CommandError("there is no bus or channel " + std::to_string(object));
+				const auto& layout = speakers(mixdownFormat(snapshot, object, from));
+				const size_t count = format.channelMode == "split" ? layout.size() : 1;
+				for (size_t c = 0; c < count; ++c)
+				{
+					Target target;
+					target.object = object;
+					target.name = *found;
+					std::string stem = objects.size() == 1 ? name : name + " - " + target.name;
+					if (format.channelMode == "split")
+					{
+						target.firstChannel = static_cast<int>(c);
+						target.speaker = speakerName(layout[c]);
+						stem += "-" + target.speaker;
+					}
+					target.path = path != parameters.end()
+						? fs::u8path(path->get<std::string>())
+						: claim(folder, stem, extensionOf(format.format), format.overwrite, taken);
+					taken.insert(target.path);
+					targets.push_back(std::move(target));
+				}
 			}
 			std::optional<RenderPoint> point;
-			const std::string from = parameters.value("point", std::string("output"));
 			if (from == "source")
 				point = RenderPoint::Source;
 			else if (from == "inserts")
@@ -675,6 +743,13 @@ namespace gnubase::engine
 					std::any_of(snapshot.channels.begin(), snapshot.channels.end(),
 						[object](const RenderChannel& channel) { return channel.id == object; }),
 				name.value_or("") + " is a bus: only channels render from a point");
+			if (format.channelMode == "leftRight")
+			{
+				const auto& layout =
+					speakers(mixdownFormat(snapshot, object, request.value("point", std::string("output"))));
+				require(layout.size() >= 2 && layout[0] == Speaker::L && layout[1] == Speaker::R,
+					name.value_or("") + " has no left and right speakers");
+			}
 		}
 		request["channels"] = objects;
 		const auto prepared = std::make_shared<PreparedMixdown>();
@@ -763,8 +838,15 @@ namespace gnubase::engine
 				"panner; default: the main mix) puts out into a file of its own in folder, which is created if "
 				"needed. The file is called name, or name - <channel name> for several channels, with the format's "
 				"extension. format: wav (the default), aiff or flac. sampleFormat: int16, int24 (the default), int32, "
-				"float32 or float64; AIFF takes the integer ones, FLAC int16 and int24. sampleRate: the file's, "
-				"converted from the project's (the default). dither: TPDF dither for int16 and int24. normalize: the "
+				"float32 or float64; AIFF takes the integer ones, FLAC int16 and int24. "
+				"channelMode: interleaved (the default) keeps all speakers in one file; split writes a mono file per "
+				"speaker, suffixed -L, -R, -LFE and so on, and each file result includes its speaker. mono sums stereo "
+				"at the project's pan law center gain, averages all surround speakers including LFE, and leaves mono "
+				"unchanged. leftRight extracts only L and R into a stereo file, refusing sources without those "
+				"speakers. "
+				"Modes use the selected point's format, after its panner when applicable, before rate conversion, "
+				"normalization and dither; split files are normalized individually. sampleRate: the file's, converted "
+				"from the project's (the default). dither: TPDF dither for int16 and int24. normalize: the "
 				"file's peak in dBFS (-60 to 0). conflicts: unique (the default) adds a number to a name that is "
 				"taken, overwrite replaces the file. broadcastWave gives WAV files a Broadcast Wave chunk: its "
 				"description, author and reference default to the preferences audio.broadcastDescription, "
@@ -789,6 +871,7 @@ namespace gnubase::engine
 					"channels": {"type": "array", "items": {"type": "integer"}},
 					"start": {"type": "integer", "minimum": 0}, "end": {"type": "integer", "minimum": 0},
 					"format": {"type": "string", "enum": ["wav", "aiff", "flac"]},
+					"channelMode": {"type": "string", "enum": ["interleaved", "split", "mono", "leftRight"]},
 					"sampleFormat": {"type": "string", "enum": ["int16", "int24", "int32", "float32", "float64"]},
 					"sampleRate": {"type": "number"}, "dither": {"type": "boolean"}, "normalize": {"type": "number"},
 					"conflicts": {"type": "string", "enum": ["unique", "overwrite"]},
