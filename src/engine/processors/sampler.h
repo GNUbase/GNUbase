@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -32,6 +33,60 @@ namespace gnubase::engine::processors
 
 	inline constexpr int g_samplerVoices = 128;
 
+	// The multi-node envelopes' node parameters (reference manual pp. 722-727): their ids start here, above the
+	// scalar ones, in strides of one per envelope. The amp envelope's first four nodes are its attack, sustain and
+	// release nodes, which the Attack, Decay, Sustain and Release parameters set.
+	inline constexpr uint32_t g_samplerNodeBase = 1024;
+	inline constexpr int g_samplerEnvelopeNodes = 512; // nodes per envelope, as the reference allows (p. 723)
+	inline constexpr uint32_t g_samplerEnvelopeStride = 2 + 2 * g_samplerEnvelopeNodes;
+
+	// The three envelopes (pp. 722-727): pitch, filter and amp.
+	enum Envelope : uint8_t
+	{
+		PitchEnvelope = 0,
+		FilterEnvelope,
+		AmpEnvelope,
+	};
+
+	constexpr uint32_t envelopeParameter(int envelope, uint32_t offset)
+	{
+		return g_samplerNodeBase + (static_cast<uint32_t>(envelope) * g_samplerEnvelopeStride) + offset;
+	}
+	constexpr uint32_t envelopeNodeCount(int envelope)
+	{
+		return envelopeParameter(envelope, 0);
+	}
+	constexpr uint32_t envelopeSustainNode(int envelope)
+	{
+		return envelopeParameter(envelope, 1);
+	}
+	constexpr uint32_t envelopeNodeTime(int envelope, int node)
+	{
+		return envelopeParameter(envelope, 2 + (2 * static_cast<uint32_t>(node)));
+	}
+	constexpr uint32_t envelopeNodeLevel(int envelope, int node)
+	{
+		return envelopeParameter(envelope, 3 + (2 * static_cast<uint32_t>(node)));
+	}
+
+	// One envelope's shape (pp. 722-727): its nodes, times in seconds from the note's start and levels 0 to 1, sorted
+	// by time, and the sustain node's index. Immutable, handed from the command thread like the sample.
+	struct EnvelopeShape
+	{
+		struct Node
+		{
+			double time;
+			double level;
+		};
+		std::vector<Node> nodes;
+		int sustain = 0;
+	};
+
+	struct Modulations
+	{
+		std::array<EnvelopeShape, 3> envelopes;
+	};
+
 	// A built-in instrument that plays samples of the pool, which the audio engine's sample loader reads for it: the
 	// sampler (one slot) and the drum machine (a slot per pad).
 	class SamplePlayer : public graph::Processor
@@ -46,13 +101,15 @@ namespace gnubase::engine::processors
 	// The sampler track's instrument (#180, reference manual pp. 712-735): plays a sample chromatically from its root
 	// key, or in slice mode a slice per key from the root key up. Positions (start, end, loop start and end) are
 	// shares of the sample's length, so they stay where they are when the sample's sample rate changes. Reverse plays
-	// the sample backwards with every position measured from its end. Each voice has an amp envelope (attack, decay,
-	// sustain, release) and its own filter, whose cutoff follows the key by the key follow share. Glide bends a new
-	// note's pitch from the note before; the fades and the loop's crossfade are shares of the sample too.
+	// the sample backwards with every position measured from its end. Each voice has a multi-node amp envelope
+	// (pp. 722-727), and the pitch and filter envelopes modulate its pitch and cutoff; the two monophonic LFOs
+	// (p. 728) modulate the pitch, cutoff, volume and pan of all voices. Each voice has its own filter, whose cutoff
+	// follows the key by the key follow share. Glide bends a new note's pitch from the note before; the fades and the
+	// loop's crossfade are shares of the sample too.
 	class Sampler : public SamplePlayer
 	{
 	public:
-		enum Parameter : uint8_t
+		enum Parameter : uint16_t
 		{
 			RootKey,
 			KeyLow,
@@ -91,6 +148,52 @@ namespace gnubase::engine::processors
 			FadeIn, // shares of the sample, like Start and End
 			FadeOut,
 			LoopCrossfade,
+			PitchEnvAmount,    // st, how far the pitch envelope reaches (p. 725)
+			PitchEnvMode,      // Sustain, Loop, One shot, Shaper (p. 724)
+			PitchEnvVelocity,  // %, how much the key's velocity scales the envelope (p. 724)
+			FilterEnvAmount,   // st, how far the filter envelope moves the cutoff
+			FilterEnvMode,     // Sustain, Loop, One shot, Shaper
+			FilterEnvVelocity, // %
+			AmpEnvMode,        // Sustain, Loop, One shot, Shaper
+			AmpEnvVelocity,    // %
+			PitchLfo,          // None, LFO 1, LFO 2 (p. 721)
+			PitchLfoDepth,     // st
+			FilterLfo,         // None, LFO 1, LFO 2 (p. 722)
+			FilterLfoDepth,    // st
+			VolumeLfo,         // None, LFO 1, LFO 2 (p. 722)
+			VolumeLfoDepth,    // dB
+			PanLfo,            // None, LFO 1, LFO 2 (p. 722)
+			PanLfoDepth,
+			Lfo1, // the two LFOs' parameters: Lfo1 + lfo * g_lfoStride + LfoParameter (p. 728-729)
+		};
+
+		// A LFO's parameters (pp. 728-729), at Lfo1 + lfo * g_lfoStride + field.
+		enum LfoParameter : uint8_t
+		{
+			LfoWaveform, // Sine, Triangle, Saw, Pulse, Ramp, Log, S&H 1, S&H 2
+			LfoShape,
+			LfoFrequency,   // Hz, with Sync off
+			LfoSync,        // Off, Tempo + retrigger
+			LfoNote,        // index into dsp::Delay::noteValues(), with Sync on
+			LfoPhase,       // 0 to 1, where a retriggered LFO starts
+			LfoRandomPhase, // RND: a retriggered LFO starts at a random phase
+			LfoRetrigger,   // Off, First note, Each note
+			LfoModWheel,    // %, how much the modulation wheel scales the LFO's output
+		};
+		static constexpr uint32_t g_lfoStride = 16;
+		static constexpr uint32_t g_lfoFields = LfoModWheel + 1; // the LFO parameters per LFO
+		static constexpr uint32_t lfoParameter(int lfo, int field)
+		{
+			return Lfo1 + (static_cast<uint32_t>(lfo) * g_lfoStride) + static_cast<uint32_t>(field);
+		}
+
+		// How an envelope plays back (p. 724).
+		enum class EnvMode : uint8_t
+		{
+			Sustain,
+			Loop,
+			OneShot,
+			Shaper,
 		};
 
 		enum class Loop : uint8_t
@@ -108,6 +211,10 @@ namespace gnubase::engine::processors
 		// Command thread: the sample to play from the next block on. Voices that play keep their positions.
 		void setSample(std::shared_ptr<const Sample> sample);
 		void setSample(size_t /*slot*/, std::shared_ptr<const Sample> sample) override { setSample(std::move(sample)); }
+		// Command thread: the envelopes' node values (those not given: their defaults), from the next block on. Like
+		// the drum machine's pads, the nodes have more parameters than a block's events can hold, so they come with
+		// the channel's values instead of parameter events, and aren't automatable.
+		void setModulationValues(const std::map<uint32_t, double>& values);
 		void collect() override;
 
 		void process(const graph::ProcessContext& context) noexcept override;
@@ -128,6 +235,16 @@ namespace gnubase::engine::processors
 			Release,
 		};
 
+		// One voice's run through one envelope: where it is and its level.
+		struct EnvRun
+		{
+			double time = 0.0;  // seconds since the note's start
+			uint16_t node = 0;  // the segment it is in
+			double level = 0.0; // its level at the last frame
+			bool released = false;
+			bool done = false;
+		};
+
 		struct Voice
 		{
 			bool active = false;
@@ -145,10 +262,16 @@ namespace gnubase::engine::processors
 			bool loopedOnce = false;
 			double amplitude = 1.0;
 			Stage stage = Stage::Attack;
-			double level = 0.0;
-			double releaseStep = 0.0;
+			bool fading = false;      // taken over by a monophonic note: falls out in a few ms
+			double releaseStep = 0.0; // its level a frame while fading
+			std::array<EnvRun, 3> env{};
 			dsp::Biquad filter;
 			std::array<dsp::BiquadState, 2> state{};
+		};
+
+		struct Lfo
+		{
+			double phase = 0.0; // 0 to 1, free-running unless retriggered
 		};
 
 		void noteOn(uint8_t channel, uint8_t note, uint16_t velocity) noexcept;
@@ -170,19 +293,35 @@ namespace gnubase::engine::processors
 		};
 		LoopRange loopOf(const Voice& voice, double frames) const noexcept;
 		bool advance(Voice& voice, double step, double frames) const noexcept;
-		double increment(const Voice& voice, const Sample& sample) const noexcept;
-		double envelope(Voice& voice) noexcept;
-		dsp::Biquad filterFor(const Voice& voice) const noexcept;
+		double increment(const Voice& voice, const Sample& sample, double modulation) const noexcept;
+		double envelope(
+			Voice& voice, int envelope, const EnvelopeShape::Node* nodes, size_t count, int sustainNode) noexcept;
+		double velocityScale(int envelope, const Voice& voice) const noexcept;
+		EnvMode envelopeMode(int envelope) const noexcept;
+		dsp::Biquad filterFor(const Voice& voice, double cutoffModulation) const noexcept;
+		double lfoFrequency(int lfo, double bpm) const noexcept;
+		double lfoWave(int lfo, double phase) const noexcept;
+		void retriggerLfo(int lfo, uint8_t note, bool firstNote) noexcept;
 
 		rt::SnapshotPublisher<std::shared_ptr<const Sample>> m_sample;
+		rt::SnapshotPublisher<std::shared_ptr<const Modulations>> m_modulations;
 		const Sample* m_playing = nullptr; // what the block that runs plays: m_sample's, acquired once per block
 		double m_sampleRate = 48000.0;
-		std::array<double, LoopCrossfade + 1> m_values{};
-		double m_bend = 0.0; // -1 to 1
+		std::array<double, g_samplerNodeBase> m_values{};
+		double m_bend = 0.0;  // -1 to 1
+		double m_wheel = 0.0; // controller 1, 0 to 1
 		uint64_t m_notes = 0;
 		int m_lastNote = -1; // the key started last, where glide starts from once nothing sounds
 		// When each key went down (0: up), so releasing the monophonic note goes back to the latest held.
 		std::array<uint64_t, 128> m_heldSince{};
+		std::array<Lfo, 2> m_lfo{};
+		// The LFOs' output and the modulations they give, per frame of the block: the LFOs are calculated once and
+		// feed all voices (p. 728).
+		std::vector<std::array<float, 4>> m_frameMod{};
+		// The amp envelope's nodes of the block that runs: its first four are the attack, sustain and release nodes
+		// that the Attack, Decay, Sustain and Release parameters set, so that automating them works; the rest come
+		// with the channel's values.
+		std::array<EnvelopeShape::Node, g_samplerEnvelopeNodes> m_ampNodes{};
 		std::array<Voice, g_samplerVoices> m_voices{};
 	};
 }
