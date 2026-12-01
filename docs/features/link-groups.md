@@ -35,8 +35,11 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
   was given, and a plugin's parameter through `parameter.set` goes on by as much as it moved, stopping at its ends, a
   stepped parameter as it is now. `automation` passes an automation lane's read/write state on to the linked channels'
   lanes for the same target (`automationLane.set` and `automationLane.add`). `routing` passes the input and output on as
-  they are given, to each channel that can take them: a MIDI channel keeps its own when its output must be an
-  instrument's, and a routing that would close a loop is left out, as a send to itself is. `selection` is the flag the
+  they are given, to each channel that can take them: the input takes every source an audio track can record, an input
+  bus, an output bus, a group or an effect channel ([routing.md](routing.md), reference manual pp. 472-473); a MIDI
+  channel keeps its own when its output must be an instrument's, and a send to itself is left out. Each linked channel's
+  new input gets `channel.set`'s loop check, with the channel as the command would leave it: one that would record what
+  comes back to it refuses the whole change, so nothing changes and no undo step is added. `selection` is the flag the
   views read when a channel gets selected (p. 460). `channel.set`, `parameter.set`, `plugin.set` and
   `automationLane.set` do it in the same undo step, announcing each channel, slot or lane; with `linked` false they
   change only the channel, as the mixer's Sus does (p. 460). Exclusive solo leaves the channels the solo went to
@@ -116,7 +119,9 @@ curve (pp. 516, 519); VCA mute automation.
   `linked` false, exclusive solo, one undo step; `parameter.set` passing on what the group links and not what it
   doesn't; a channel moving between groups, removing tracks and unlinking; refusals. The group's JSON with the links
   that are on by default (`volume`, `sends`, `routing` and `selection`, p. 458); the routing passing the output on as it
-  is given, a MIDI channel keeping its own, `linked` false; the inserts at the slot level: one slot's bypass and active
+  is given and the input on to every source an audio track can record, a MIDI channel keeping its own, a linked
+  channel's input that would close a loop refusing the whole change with nothing changed and no undo step of its own,
+  `linked` false; the inserts at the slot level: one slot's bypass and active
   going on to the same slot of the others, only the switch the command was given, other slots unaffected, and a plugin
   parameter going on by as much as it moved with its end, a different plugin's slot keeping its parameter; the
   automation read/write going on to the linked channels' lanes for the same target; the

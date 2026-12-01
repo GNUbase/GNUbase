@@ -2186,9 +2186,10 @@ namespace gnubase::engine
 							if (typeOf(to) != TrackType::Audio)
 								continue; // only audio tracks have an input
 							trial.input = parameters.at("input").get<ObjectId>();
-							const Bus* bus = busOrNull(project, trial.input);
-							require(trial.input == 0 || (bus != nullptr && bus->direction == BusDirection::Input),
-								"input must be an input bus");
+							// As channel.set: an audio track records what an input bus brings in, and what an
+							// output bus, a group or an effect channel plays (reference manual pp. 472-473).
+							require(trial.input == 0 || isInputSource(project, trial.input),
+								"input must be an input bus, an output bus, a group or an effect channel");
 						}
 						else
 						{
@@ -2206,6 +2207,14 @@ namespace gnubase::engine
 					to = trial;
 				}
 			}
+			// Each linked channel's new input gets channel.set's loop check, with the channel as the command
+			// would leave it: one that would record what comes back to it refuses the whole change, so nothing
+			// changes and the command leaves no undo step.
+			if (parameters.contains("input"))
+				for (auto& [other, to] : changed)
+					if (to.input != 0)
+						require(!routingLoops(project, to.input, other, &to),
+							"recording channel " + idText(to.input) + " into " + idText(other) + " would make a loop");
 			const std::pair<const char*, bool Channel::*> buttons[] = {{"mute", &Channel::mute},
 				{"solo", &Channel::solo}, {"soloDefeat", &Channel::soloDefeat}, {"listen", &Channel::listen},
 				{"monitor", &Channel::monitor}, {"recordEnable", &Channel::recordEnable}};
