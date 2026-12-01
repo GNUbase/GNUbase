@@ -144,6 +144,13 @@ namespace gnubase::ui
 				show();
 			}));
 		m_subscriptions.push_back(m_binding.on("project.reset", [this](const engine::Event&) { requestQuantize(); }));
+		m_subscriptions.push_back(m_binding.on("metronome.changed",
+			[this](const engine::Event& event)
+			{
+				m_countIn = event.data.at("countIn").at("enabled").get<bool>();
+				show();
+			}));
+		m_subscriptions.push_back(m_binding.on("project.reset", [this](const engine::Event&) { requestMetronome(); }));
 		m_subscriptions.push_back(m_binding.on("project.changed",
 			[this](const engine::Event& event)
 			{
@@ -168,6 +175,7 @@ namespace gnubase::ui
 		const std::weak_ptr<bool> alive = m_alive;
 		requestProject();
 		requestQuantize();
+		requestMetronome();
 		m_binding.send("transport.get", Json::object(),
 			[this, alive](const engine::Result& result)
 			{
@@ -410,6 +418,18 @@ namespace gnubase::ui
 			});
 	}
 
+	void TransportControls::requestMetronome()
+	{
+		m_binding.send("metronome.get", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				m_countIn = result.value.at("countIn").at("enabled").get<bool>();
+				show();
+			});
+	}
+
 	void TransportControls::onShown(std::function<void()> shown)
 	{
 		if (m_unanswered == 0)
@@ -564,6 +584,13 @@ namespace gnubase::ui
 				if (attribute(*field, "field") == "tap")
 				{
 					tap();
+					return;
+				}
+				if (attribute(*field, "field") == "countIn")
+				{
+					m_countIn = !m_countIn; // until metronome.changed says so
+					m_binding.send("metronome.set", {{"countIn", {{"enabled", m_countIn}}}});
+					show();
 					return;
 				}
 			}
@@ -830,6 +857,8 @@ namespace gnubase::ui
 			setChecked(*element, m_tempoTrackActive);
 		for (Rml::Element* element : all("[field=autoQuantize]"))
 			setChecked(*element, m_autoQuantize);
+		for (Rml::Element* element : all("[field=countIn]"))
+			setChecked(*element, m_countIn);
 		for (Rml::Element* element : all("[field=tap]"))
 			element->SetClass("tapping", !m_taps.empty());
 		const time::TimeSignature signature = m_time.signatures.signatureAt(0);

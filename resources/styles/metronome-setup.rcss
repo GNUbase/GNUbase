@@ -1,0 +1,66 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+dialog
+{
+	width: 660dp;
+}
+
+.content
+{
+	display: flex;
+	margin: 8dp 12dp;
+}
+
+.column
+{
+	flex: 1;
+	min-width: 0dp;
+}
+
+.column + .column
+{
+	margin-left: 16dp;
+}
+
+.section
+{
+	margin: 12dp 0 6dp 0;
+}
+
+.field
+{
+	display: flex;
+	align-items: center;
+	min-height: 28dp;
+}
+
+.field .label
+{
+	width: 220dp;
+}
+
+.field input.text
+{
+	width: 56dp;
+}
+
+#click-outputs
+{
+	max-height: 140dp;
+	overflow-y: auto;
+}
+
+.row
+{
+	display: flex;
+	margin: 8dp 12dp 0 12dp;
+}
+
+#metronome-message
+{
+	flex: 1;
+}
+
+.row button
+{
+	margin-left: 6dp;
+}
