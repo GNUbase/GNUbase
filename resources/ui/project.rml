@@ -429,6 +429,8 @@
 		<menuitem command="window.sampler">Show Sampler</menuitem>
 		<!-- The drum machine (reference manual p. 938, docs/features/drum-track.md) -->
 		<menuitem command="window.drumMachine">Show Drum Machine</menuitem>
+		<!-- The automation panel (reference manual pp. 882-894, docs/features/automation-panel.md) -->
+		<menuitem command="window.automation">Automation</menuitem>
 		<menuseparator/>
 		<menuitem command="track.removeSelected">Remove Selected Tracks</menuitem>
 		<menuitem command="track.removeEmpty">Remove Empty Tracks</menuitem>
@@ -645,6 +647,21 @@
 	</menu>
 	<!-- The parameter selector of an automation track, which ui::TrackList fills (reference manual p. 880) -->
 	<menu id="automation-parameter-menu"/>
+	<!-- The automation panel's Automation Functions menu (reference manual p. 889, docs/features/automation-panel.md),
+	     which ui::AutomationPanel runs -->
+	<menu id="automation-functions-menu">
+		<menuitem function="deleteAll">Delete All Automation in Project</menuitem>
+		<menuitem function="deleteSelectedTracks">Delete Automation of Selected Tracks</menuitem>
+		<menuitem function="deleteInRange">Delete Automation in Range</menuitem>
+		<menuseparator/>
+		<menuitem function="copyAll">Copy Automation of All Tracks</menuitem>
+		<menuitem function="copySelected">Copy Automation of Selected Tracks</menuitem>
+		<menuitem function="copySelectedParameters">Copy Automation of Selected Parameters</menuitem>
+		<menuseparator/>
+		<menuitem function="pasteAll">Paste Automation of All Tracks</menuitem>
+		<menuitem function="pasteSelected">Paste Automation of Selected Tracks</menuitem>
+		<menuitem function="pasteSelectedParameters">Paste Automation of Selected Parameters</menuitem>
+	</menu>
 	<!-- The Track Versions pop-up menu (reference manual p. 231), which ui::TrackList fills with the versions of the
 	     track whose arrow opened it and with its functions, and runs the clicks on -->
 	<menu id="track-versions-menu"/>

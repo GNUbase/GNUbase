@@ -477,6 +477,9 @@ namespace gnubase::ui
 		const engine::Json* unaddedLane(uint64_t lane) const;
 		// automationLane.targets for a track whose automation shows, or null until it is in.
 		const engine::Json* automationTargets(uint64_t track) const;
+		// The track's last touched parameters' targets, most recent first (automation.touched): the parameter
+		// selector lists them at the top (reference manual p. 880, #123).
+		std::vector<engine::Json> touchedTargets(uint64_t track) const;
 		// The selected automation points, by lane, also in the root's attribute automation-selection ("lane:point"
 		// pairs). Selecting events deselects them, and the other way round.
 		const std::map<uint64_t, std::set<uint64_t>>& selectedPoints() const { return m_selectedPoints; }
@@ -992,6 +995,9 @@ namespace gnubase::ui
 		void replacePoints(const AutomationView& lane, double start, double end, const std::vector<CurvePoint>& points);
 		void showPointSelection();
 		std::vector<uint64_t> openLanes(uint64_t track) const; // the lanes a track shows, that still exist
+		// Show at Top (reference manual p. 894): the last touched parameter's automation track goes to the top of
+		// its track's (#123).
+		void moveTouchedToTop();
 
 		engine::Engine& m_engine;
 		EngineBinding& m_binding;
@@ -1257,6 +1263,8 @@ namespace gnubase::ui
 		uint64_t m_nextUnadded = uint64_t{1} << 52;                 // above the project's ids, exact as a double
 		std::map<uint64_t, engine::Json> m_targets;                 // automationLane.targets, by track
 		std::map<uint64_t, std::string> m_targetsKeys; // by track, what its targets depended on when last asked
+		engine::Json m_touched = engine::Json::array(); // automation.touched: the last touched parameters, newest first
+		std::string m_lastTouchedParameter = "off"; // automation.set's lastTouchedParameter, from automation.changed
 		std::vector<uint64_t> m_laneAutomation;        // each display lane's automation lane, or 0
 		std::vector<int> m_laneTakes;                  // each display lane's track lane, or -1
 		std::set<uint64_t> m_lanesShown;               // the tracks whose lanes show

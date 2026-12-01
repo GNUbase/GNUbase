@@ -3350,3 +3350,68 @@ colorpicker valuefield
 {
 	width: 84dp;
 }
+
+/* The automation panel (ui/automationpanel.h, reference manual pp. 882-894, docs/features/automation-panel.md): the
+   Operations and Settings tabs, the view switch, and the pages below them. The horizontal view lays the pages' rows
+   out in a row, the compact vertical one (the state class .vertical) in a column, where the buttons show only their
+   icons. */
+.automation-panel
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	display: flex;
+	flex-direction: column;
+	overflow: auto;
+}
+
+.automation-panel .automation-tabs
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	gap: 4dp;
+	padding: 4dp;
+}
+
+.automation-panel .automation-tabs .automation-view
+{
+	margin-left: auto;
+}
+
+.automation-panel .automation-page
+{
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4dp 12dp;
+	padding: 4dp;
+}
+
+.automation-panel.vertical .automation-page
+{
+	flex-direction: column;
+	flex-wrap: nowrap;
+	align-items: stretch;
+}
+
+.automation-panel .automation-page.hidden
+{
+	display: none;
+}
+
+.automation-panel .automation-option
+{
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	gap: 4dp;
+}
+
+.automation-panel .automation-option input[type="text"]
+{
+	width: 60dp;
+}
