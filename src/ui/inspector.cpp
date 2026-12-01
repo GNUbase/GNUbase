@@ -2030,7 +2030,7 @@ namespace gnubase::ui
 		if (item == nullptr || m_effectMenuSlot < 0 || !m_channel.is_object())
 			return;
 		const Json& slotIds = m_channel.value("slots", Json::array());
-		const std::string plugin = item->GetAttribute<Rml::String>("effect", "");
+		const auto plugin = item->GetAttribute<Rml::String>("effect", "");
 		const Json channelId = m_channel.at("id");
 		if (static_cast<size_t>(m_effectMenuSlot) < slotIds.size())
 		{
