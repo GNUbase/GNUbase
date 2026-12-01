@@ -197,6 +197,35 @@ namespace gnubase::engine::midi
 	// Mirrors the selected notes in time: where a note ended, its mirror image starts.
 	void invert(MidiPart& part, const NoteSelection& selection, time::Ticks partLength, const NewId& newId);
 
+	// Strum (#1856).
+
+	enum class StrumDirection : uint8_t
+	{
+		Up,          // from the lowest note of each chord up
+		Down,        // from the highest note of each chord down
+		Alternating, // one chord up, the next down
+	};
+
+	struct StrumSettings
+	{
+		time::Ticks spacing = 0; // the time between successive notes of a chord
+		// A chord is the selected notes that start within window ticks of the first of them, on one MIDI channel;
+		// single notes stay where they are.
+		time::Ticks window = 0;
+		StrumDirection direction = StrumDirection::Up;
+		double random = 0.0;           // 0 to 1: up to this part of the spacing added to each note's offset, at random
+		time::Ticks minimumLength = 1; // a note never ends up shorter than this
+		uint64_t seed = 0;             // the random variation's seed; 0: from the part's and the notes' ids
+	};
+
+	// Spreads the notes of each chord of the selection in time, so that a block chord sounds strummed: the notes'
+	// starts move by their rank in the chord times spacing, plus the random part, and their ends stay, so a strummed
+	// chord still ends together. direction up starts at the lowest note of each chord, down at the highest, alternating
+	// one chord up and the next down, in the order the chords start. A note that would end up shorter than
+	// minimumLength keeps that minimum. The random part of each note's offset comes from seed, or from the part's and
+	// the note's ids when seed is 0, so the same seed gives the same result.
+	void strum(MidiPart& part, const NoteSelection& selection, const StrumSettings& settings);
+
 	// Automation.
 
 	struct AutomationChanges

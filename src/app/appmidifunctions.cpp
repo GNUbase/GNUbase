@@ -45,7 +45,7 @@ namespace gnubase::app
 			const char* description;
 		};
 
-		constexpr std::array<MidiFunction, 14> g_midiFunctions{{
+		constexpr std::array<MidiFunction, 15> g_midiFunctions{{
 			{"midi.functionsLegato", "midi.legato", nullptr, true,
 				"Extends the selected MIDI notes or parts' notes to the next notes, by Legato Overlap "
 				"(editing.legatoOverlap), or to the next selected notes with editing.legatoBetweenSelected."},
@@ -73,6 +73,10 @@ namespace gnubase::app
 				"Reverses the playback order of the selected MIDI notes or parts' events."},
 			{"midi.functionsMirror", "midi.invert", nullptr, true,
 				"Mirrors the selected MIDI notes or parts' events in time."},
+			{"midi.functionsStrum", "midi.strum", nullptr, true,
+				"Spreads the notes of each chord of the selected MIDI notes or parts in time, so that a block chord "
+				"sounds strummed, by the settings editing.strumSpacing, editing.strumDirection and "
+				"editing.strumRandom."},
 			// O-Note Conversion (#882, p. 1240), in the MIDI menu itself.
 			{"midi.convertONotes", "midi.oNoteConversion", nullptr, true,
 				"Gives the selected MIDI notes or parts' notes their drum sounds' O-notes as pitches."},
@@ -163,6 +167,30 @@ namespace gnubase::app
 						parameters["mode"] = each.mode;
 					if (command == "midi.fixVelocities")
 						parameters["velocity"] = target.insertVelocity;
+					if (command == "midi.strum")
+					{
+						// Strum's settings: the spacing in ticks of 480 to a quarter note, the direction and the
+						// random variation.
+						m_binding.send("settings.list", Json::object(),
+							[this, parameters = parameters](const engine::Result& result) mutable
+							{
+								if (!result.ok())
+									return;
+								for (const Json& setting : result.value.at("settings"))
+								{
+									const std::string key = setting.at("key").get<std::string>();
+									if (key == "editing.strumSpacing")
+										parameters["spacing"] =
+											setting.at("value").get<int64_t>() * (time::g_ticksPerQuarter / 480);
+									else if (key == "editing.strumDirection")
+										parameters["direction"] = setting.at("value").get<std::string>();
+									else if (key == "editing.strumRandom")
+										parameters["random"] = setting.at("value").get<double>();
+								}
+								m_binding.send("midi.strum", parameters);
+							});
+						return;
+					}
 					if (command == "midi.legato")
 					{
 						// Legato Overlap, whose ticks are 480 to a quarter note, and Legato Mode (p. 1599).
