@@ -3490,3 +3490,60 @@ TEST_CASE("the inspector's Note Expression section shows and changes the track's
 	REQUIRE(window.app.waitUntil([&] { return setup().at("inputs").size() == 2; }));
 	CHECK(setup().at("inputs").at(1).at("input") == "cc24");
 }
+
+TEST_CASE("the inspector's Freeze Channel button freezes and unfreezes the shown track, lit while frozen", "[ui]")
+{
+	// Reference manual pp. 220, 991-993: Freeze Channel in the inspector freezes the active track only, whatever else
+	// is selected (p. 220), opens the Freeze Channel Options dialog, and on a frozen track the Unfreeze Channel Options
+	// dialog; the button lights up while the track is frozen.
+	Window window;
+	window.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const uint64_t synth = window.addTrack(
+		{{"type", "instrument"}, {"instrument", "testSynth"}, {"name", "Synth"}, {"timeBase", "linear"}});
+	const uint64_t part = window.addPart(synth, 0, 4800, "Part");
+	window.call("note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", 100000}, {"pitch", 60}, {"velocity", 0.8}}}}});
+	const uint64_t other = window.addTrack({{"type", "audio"}, {"name", "Other"}});
+	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 3; }));
+
+	const std::string freeze = ".inspector button[control=freeze]";
+	// Only audio and instrument tracks have the button.
+	window.list.select({midi});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	CHECK(hasClass(window.app, freeze, "unavailable"));
+	window.list.select({synth});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Synth"));
+	CHECK(!hasClass(window.app, freeze, "unavailable"));
+	CHECK(!hasClass(window.app, freeze, "checked"));
+
+	// The track is frozen, as project.get tells it.
+	const auto frozen = [&window](uint64_t track)
+	{
+		const Json project = window.call("project.get");
+		for (const Json& each : project.at("tracks"))
+			if (each.at("id") == track)
+				return !each.at("frozen").is_null();
+		return false;
+	};
+	const auto dialog = [&window](const char* id)
+	{ return window.app.waitUntil([&] { return elements(window.app, id).size() == 1; }); };
+	const std::chrono::seconds rendering(60);
+
+	// With another track selected too, only the shown one freezes (p. 220).
+	window.list.select({synth, other});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Synth"));
+	window.click(freeze);
+	REQUIRE(dialog("#freeze-options-dialog"));
+	window.click("#freeze-options-ok");
+	REQUIRE(window.app.waitUntil([&] { return frozen(synth); }, rendering));
+	CHECK(!frozen(other));
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, freeze, "checked"); }));
+
+	// On the frozen track, the Unfreeze Channel Options dialog opens; OK unfreezes it, and the button goes dark.
+	window.click(freeze);
+	REQUIRE(dialog("#unfreeze-options-dialog"));
+	window.click("#unfreeze-options-ok");
+	REQUIRE(window.app.waitUntil([&] { return !frozen(synth); }, rendering));
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, freeze, "checked"); }));
+}

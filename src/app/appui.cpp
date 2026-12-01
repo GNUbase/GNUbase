@@ -1296,6 +1296,7 @@ namespace gnubase::app
 				openDialog(callingWindow(), "confirm.rml");
 				return engine::Json::object();
 			});
+		addOpenProjectFunction();
 		for (const ProjectCommand& command : g_projectCommands)
 		{
 			m_keys.add({command.id, command.description,
@@ -2491,6 +2492,17 @@ namespace gnubase::app
 			if (m_trackList)
 				m_trackList->select({track});
 		};
+		// Freeze Channel on a strip (reference manual pp. 220, 991-993): the track list opens the freeze or unfreeze
+		// options for the strip's track in the strip's window, later in the step, outside the click.
+		actions.freezeChannel = [this](Rml::Element& from, uint64_t track)
+		{
+			m_shell.post(
+				[this, from = from.GetObserverPtr(), track]
+				{
+					if (m_trackList && from)
+						m_trackList->freezeChannelSettings(from.get(), track);
+				});
+		};
 		return actions;
 	}
 
@@ -3106,6 +3118,24 @@ namespace gnubase::app
 		}
 	}
 
+	void AppUi::addOpenProjectFunction()
+	{
+		// Opens a project file through the File menu's open path, which asks about unsaved changes first
+		// (ProjectFiles::unlessUnsaved): gnubase.ui.openProject{path = file}, which the arranger editor's Open New
+		// Projects calls after arranger.flatten wrote the new projects. It runs in the calling document's window.
+		m_lua.addFunction("ui.openProject",
+			[this](const engine::Json& parameters)
+			{
+				if (!parameters.is_object() || !parameters.contains("path") || !parameters.at("path").is_string())
+					throw std::invalid_argument("ui.openProject needs a table with the file's path");
+				for (const auto& item : parameters.items())
+					if (item.key() != "path")
+						throw std::invalid_argument("ui.openProject takes a path, not " + item.key());
+				m_files.openFile(callingWindow(), parameters.at("path").get<std::string>());
+				return engine::Json::object();
+			});
+	}
+
 	void AppUi::addTrackFileCommands()
 	{
 		const auto selection = [this]
@@ -3291,6 +3321,18 @@ namespace gnubase::app
 			[this] { m_shell.post([this] { openArranger(); }); });
 		m_inspector = inspector;
 		inspector->setInputAssignmentFile([this](uint64_t track, bool save) { chooseInputAssignment(track, save); });
+		// Freeze Channel in the inspector (reference manual pp. 220, 991-993): the track list opens the freeze or
+		// unfreeze options for the shown track in the project window, later in the step.
+		inspector->setFreezeChannel(
+			[this](uint64_t track)
+			{
+				m_shell.post(
+					[this, track]
+					{
+						if (m_trackList)
+							m_trackList->freezeChannelSettings(nullptr, track);
+					});
+			});
 		// In a window of its own, the Choose Track Color pane needs a menu in its document (#2026).
 		Rml::ElementDocument* document = element.GetOwnerDocument();
 		if (document == nullptr || !document->HasAttribute("panel"))
