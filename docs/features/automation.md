@@ -44,9 +44,9 @@ enable: with it on,
 while the transport
   plays is written as a point of the lane's write pass at the project cursor, in the track's time
 base; the points join
-  that command's undo step. `automationLane.list` reports `writing` while a pass runs, which with
-`write` is the write
-  status a W button shows: off, enabled, or writing. The pass starts where the control is first
+  that command's undo step. `automation.get`'s `writingLanes`
+  lists the lanes a write pass of which runs now, which with `write` is the write status a W button shows: off, enabled,
+  or writing. The pass starts where the control is first
 touched, replaces the
   lane's points from there on as it writes them ("if you draw over existing events, a new curve
 is created", p. 872), and

@@ -1080,9 +1080,17 @@ namespace gnubase::engine
 			{
 				const double k = 6.0 * from->curve;
 				const double bent = k == 0.0 ? x : (1.0 - std::exp(-k * x)) / (1.0 - std::exp(-k));
-				return from->value + (to->value - from->value) * bent;
+				return from->value + ((to->value - from->value) * bent);
 			}
-			return from->value + (to->value - from->value) * x;
+			return from->value + ((to->value - from->value) * x);
+		}
+
+		// Where the project cursor is, in a track's time base.
+		int64_t cursorInBase(const Project& project, const Track& track, const Json& transport)
+		{
+			return time::rebase({time::TimeBase::Linear, transport.at("position").get<int64_t>()}, track.timeBase,
+				project.tempo, project.sampleRate)
+				.value;
 		}
 
 		Json addAutomationLane(Project& project, CommandContext& context)
@@ -3885,14 +3893,6 @@ namespace gnubase::engine
 	// control released in Touch mode, Write clicked off or the lane's writing suspended, playback stopped
 	// (transportCommandRan), or in Cross-Over mode when the value crosses the previous curve.
 
-	// Where the project cursor is, in a track's time base.
-	static int64_t cursorInBase(const Project& project, const Track& track, const Json& transport)
-	{
-		return time::rebase({time::TimeBase::Linear, transport.at("position").get<int64_t>()}, track.timeBase,
-			project.tempo, project.sampleRate)
-			.value;
-	}
-
 	void ProjectModel::writeChangedChannelAutomation(Project& project, CommandContext& context, const Json& parameters)
 	{
 		bool anyWrite = false;
@@ -3922,12 +3922,27 @@ namespace gnubase::engine
 				continue;
 			AutomationTarget target;
 			target.type = type;
-			const double value = type == AutomationTargetType::Volume ? after.volume
-				: type == AutomationTargetType::Pan                   ? after.pan
-				: type == AutomationTargetType::PanLeft               ? after.panLeft
-				: type == AutomationTargetType::PanRight              ? after.panRight
-				: after.mute                                          ? 1.0
-																	  : 0.0;
+			double value = 0.0;
+			switch (type)
+			{
+			case AutomationTargetType::Volume:
+				value = after.volume;
+				break;
+			case AutomationTargetType::Pan:
+				value = after.pan;
+				break;
+			case AutomationTargetType::PanLeft:
+				value = after.panLeft;
+				break;
+			case AutomationTargetType::PanRight:
+				value = after.panRight;
+				break;
+			case AutomationTargetType::Mute:
+				value = after.mute ? 1.0 : 0.0;
+				break;
+			default:
+				break;
+			}
 			writeAutomationPoint(project, context, track->first, target, value, transport);
 		}
 	}
@@ -4073,13 +4088,11 @@ namespace gnubase::engine
 		{
 			// From the punch out to the end of the project, so the value holds there even with virgin territory.
 			for (auto it = lane.points.begin(); it != lane.points.end();)
+			{
 				if (it->second.position.value == at)
-				{
 					it->second.terminator = false;
-					++it;
-				}
-				else
-					++it;
+				++it;
+			}
 			pointAt(longestPosition(project, track.timeBase), pass.lastValue, AutomationShape::Step, false);
 		}
 		if (m_fillLoop)
@@ -4109,10 +4122,13 @@ namespace gnubase::engine
 			// Every gap between the lane's points is filled with the last value the pass found (p. 891).
 			std::vector<int64_t> gaps;
 			for (const auto& [id, point] : lane.points)
+			{
+				const int64_t gapAt = point.position.value;
 				if (point.terminator &&
 					std::any_of(lane.points.begin(), lane.points.end(),
-						[&point](const auto& other) { return other.second.position.value > point.position.value; }))
-					gaps.push_back(point.position.value);
+						[gapAt](const auto& other) { return other.second.position.value > gapAt; }))
+					gaps.push_back(gapAt);
+			}
 			for (const int64_t gapAt : gaps)
 				pointAt(gapAt, pass.lastValue, AutomationShape::Step, false);
 		}
@@ -5735,7 +5751,7 @@ namespace gnubase::engine
 			[this](Project& project, CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				AutomationLane& lane =
+				const AutomationLane& lane =
 					find(project.automation, parameters.at("lane").get<ObjectId>(), "automation lane");
 				const bool punchesOut =
 					(parameters.contains("write") && !parameters.at("write").get<bool>() && lane.write) ||
@@ -5753,20 +5769,10 @@ namespace gnubase::engine
 		add(engine,
 			{"automationLane.list", 1,
 				"The automation lanes of a track, or of every track in track order, with their points sorted by "
-				"position. writing: whether a write pass of the lane is running now, which with write is the write "
-				"status (off, enabled, writing).",
+				"position.",
 				objectSchema({{"track", idSchema}}),
 				{{"type", "object"}, {"properties", {{"lanes", {{"type", "array"}}}}}, {"required", {"lanes"}}}, true},
-			[this](Project& project, CommandContext& context)
-			{
-				Json result = listAutomationLanes(project, context);
-				for (Json& lane : result.at("lanes"))
-				{
-					const auto pass = m_automationPasses.find(lane.at("id").get<ObjectId>());
-					lane["writing"] = pass != m_automationPasses.end() && pass->second.active;
-				}
-				return result;
-			});
+			[](Project& project, CommandContext& context) { return listAutomationLanes(project, context); });
 
 		const Json point = objectSchema({{"position", idSchema}, {"value", numberSchema}, {"shape", shape},
 											{"curve", numberSchema}, {"terminator", booleanSchema}},
@@ -5806,7 +5812,15 @@ namespace gnubase::engine
 		const Json settingsProperties = {{"followsEvents", booleanSchema}, {"virginTerritory", booleanSchema},
 			{"writeMode", writeMode}, {"fillToPunch", booleanSchema}, {"fillToStart", booleanSchema},
 			{"fillToEnd", booleanSchema}, {"fillLoop", booleanSchema}, {"fillGaps", booleanSchema}};
-		const Json settings = objectSchema(settingsProperties, {"followsEvents", "virginTerritory"});
+		const Json settingsResult = {{"type", "object"},
+			{"properties",
+				{{"followsEvents", booleanSchema}, {"virginTerritory", booleanSchema}, {"writeMode", writeMode},
+					{"fillToPunch", booleanSchema}, {"fillToStart", booleanSchema}, {"fillToEnd", booleanSchema},
+					{"fillLoop", booleanSchema}, {"fillGaps", booleanSchema},
+					{"writingLanes", {{"type", "array"}, {"items", idSchema}}}}},
+			{"required",
+				{"followsEvents", "virginTerritory", "writeMode", "fillToPunch", "fillToStart", "fillToEnd", "fillLoop",
+					"fillGaps", "writingLanes"}}};
 		const auto writeModeName = [](AutomationWriteMode mode)
 		{
 			switch (mode)
@@ -5822,10 +5836,16 @@ namespace gnubase::engine
 		};
 		const auto settingsJson = [this, writeModeName]()
 		{
-			return Json{{"followsEvents", m_automationFollowsEvents}, {"virginTerritory", m_project.virginTerritory},
+			Json result = {{"followsEvents", m_automationFollowsEvents}, {"virginTerritory", m_project.virginTerritory},
 				{"writeMode", writeModeName(m_automationWriteMode)}, {"fillToPunch", m_fillToPunch},
 				{"fillToStart", m_fillToStart}, {"fillToEnd", m_fillToEnd}, {"fillLoop", m_fillLoop},
 				{"fillGaps", m_fillGaps}};
+			Json writing = Json::array();
+			for (const auto& [id, pass] : m_automationPasses)
+				if (pass.active)
+					writing.push_back(id);
+			result["writingLanes"] = std::move(writing);
+			return result;
 		};
 		addControl(engine,
 			{"automation.get", 1,
@@ -5838,8 +5858,9 @@ namespace gnubase::engine
 				"global automation write mode, touch, latch or crossover, how a write pass ends when the control is "
 				"released or writing is punched out (see automation.punchOut). fillToPunch, fillToStart, fillToEnd, "
 				"fillLoop and fillGaps (default false; pp. 890-891): the fill options, what a punch out writes across "
-				"their sections of a lane.",
-				objectSchema({}), settings, true},
+				"their sections of a lane. writingLanes: the lanes a write pass of which is running now, which with "
+				"their write flag is the write status a W button shows (off, enabled, writing).",
+				objectSchema({}), settingsResult, true},
 			[settingsJson](CommandContext&) { return settingsJson(); });
 		// Only a change of virginTerritory changes the project (project.revision): the rest are the user's settings.
 		// A transaction can run it, and if the transaction fails, addEdit puts them back.
@@ -5849,8 +5870,8 @@ namespace gnubase::engine
 			"an undo step, and run on its own only a change of virginTerritory changes the project "
 			"(project.revision); in a transaction, the transaction counts as a change.",
 			// What is given changes; the rest stays as it is.
-			objectSchema(settingsProperties), settings, false};
-		Handler set = [this, settingsJson, writeModeName](Project& project, CommandContext& context)
+			objectSchema(settingsProperties), settingsResult, false};
+		Handler set = [this, settingsJson](Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
 			m_automationFollowsEvents = parameters.value("followsEvents", m_automationFollowsEvents);
@@ -5858,9 +5879,12 @@ namespace gnubase::engine
 			if (parameters.contains("writeMode"))
 			{
 				const std::string name = parameters.at("writeMode").get<std::string>();
-				m_automationWriteMode = name == "touch" ? AutomationWriteMode::Touch
-					: name == "crossover"               ? AutomationWriteMode::Crossover
-														: AutomationWriteMode::Latch;
+				if (name == "touch")
+					m_automationWriteMode = AutomationWriteMode::Touch;
+				else if (name == "crossover")
+					m_automationWriteMode = AutomationWriteMode::Crossover;
+				else
+					m_automationWriteMode = AutomationWriteMode::Latch;
 			}
 			m_fillToPunch = parameters.value("fillToPunch", m_fillToPunch);
 			m_fillToStart = parameters.value("fillToStart", m_fillToStart);
@@ -5913,8 +5937,10 @@ namespace gnubase::engine
 							lanes.push_back(id);
 				}
 				else
+				{
 					for (const auto& [id, lane] : project.automation)
 						lanes.push_back(id);
+				}
 				for (const Json& id : lanes)
 					endPassOfLane(project, context, id.get<ObjectId>());
 				return Json{{"lanes", std::move(lanes)}};

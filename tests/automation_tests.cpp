@@ -39,6 +39,15 @@ using gnubase::test::ticks;
 
 namespace
 {
+	// The settings automation.get reports: followsEvents and virginTerritory as given, the default write mode
+	// (latch), no fill option and no writing lane.
+	Json expectedSettings(bool followsEvents, bool virginTerritory)
+	{
+		return {{"followsEvents", followsEvents}, {"virginTerritory", virginTerritory}, {"writeMode", "latch"},
+			{"fillToPunch", false}, {"fillToStart", false}, {"fillToEnd", false}, {"fillLoop", false},
+			{"fillGaps", false}, {"writingLanes", Json::array()}};
+	}
+
 	Json run(Client& client, const std::string& command, Json parameters = Json::object())
 	{
 		const Result result = client.call(command, std::move(parameters));
@@ -1317,10 +1326,9 @@ TEST_CASE("virgin territory is a project setting, and terminators end curves, wi
 	run(client, "history.undo");
 	CHECK(terminatorOf());
 
-	CHECK(run(client, "automation.get") == Json{{"followsEvents", false}, {"virginTerritory", false}});
+	CHECK(run(client, "automation.get") == expectedSettings(false, false));
 	const size_t steps = run(client, "history.get").at("steps").size();
-	CHECK(run(client, "automation.set", {{"virginTerritory", true}}) ==
-		Json{{"followsEvents", false}, {"virginTerritory", true}});
+	CHECK(run(client, "automation.set", {{"virginTerritory", true}}) == expectedSettings(false, true));
 	CHECK(run(client, "history.get").at("steps").size() == steps); // a setting, not an undo step
 	run(client, "history.undo");                                   // the points' addition
 	CHECK(run(client, "automation.get").at("virginTerritory") == true);
@@ -1361,7 +1369,7 @@ TEST_CASE("only virgin territory changes the project, and a failed transaction t
 				{{{"command", "automation.set"}, {"parameters", {{"followsEvents", true}, {"virginTerritory", false}}}},
 					{{"command", "track.remove"}, {"parameters", {{"track", 12345}}}}}}});
 	CHECK_THAT(error, ContainsSubstring("commands[1]"));
-	CHECK(run(client, "automation.get") == Json{{"followsEvents", false}, {"virginTerritory", true}});
+	CHECK(run(client, "automation.get") == expectedSettings(false, true));
 	CHECK(revision() == changed);
 
 	// One that succeeds keeps them.
@@ -1370,7 +1378,7 @@ TEST_CASE("only virgin territory changes the project, and a failed transaction t
 			{"commands",
 				{{{"command", "automation.set"},
 					{"parameters", {{"followsEvents", true}, {"virginTerritory", false}}}}}}});
-	CHECK(run(client, "automation.get") == Json{{"followsEvents", true}, {"virginTerritory", false}});
+	CHECK(run(client, "automation.get") == expectedSettings(true, false));
 	run(client, "automation.set", {{"followsEvents", false}});
 }
 
@@ -3529,13 +3537,11 @@ namespace
 		return points;
 	}
 
-	bool writing(Client& client, ObjectId track, ObjectId lane)
+	bool writing(Client& client, ObjectId lane)
 	{
-		const Json listed = run(client, "automationLane.list", {{"track", track}});
-		for (const Json& each : listed.at("lanes"))
-			if (each.at("id").get<ObjectId>() == lane)
-				return each.at("writing").get<bool>();
-		return false;
+		const Json writingLanes = run(client, "automation.get").at("writingLanes");
+		return std::any_of(
+			writingLanes.begin(), writingLanes.end(), [lane](const Json& id) { return id.get<ObjectId>() == lane; });
 	}
 
 	// A write pass in progress: the dummy device running, an audio track with a write-enabled volume lane, playing.
@@ -3584,7 +3590,7 @@ TEST_CASE("automation write passes record parameter gestures per write mode", "[
 		run(pass.client, "automation.set", {{"writeMode", "touch"}});
 		REQUIRE(waitPast(pass.client, 4800));
 		pass.write(-3.0);
-		CHECK(writing(pass.client, pass.track, pass.lane));
+		CHECK(writing(pass.client, pass.lane));
 		REQUIRE(waitPast(pass.client, 9600));
 		pass.write(0.0);
 		REQUIRE(waitPast(pass.client, 14400));
@@ -3605,7 +3611,7 @@ TEST_CASE("automation write passes record parameter gestures per write mode", "[
 		CHECK(!points[3].terminator);
 		CHECK(points[4].position == 96000); // the point past the punch out comes back
 		CHECK(points[4].value == -18.0);
-		CHECK(!writing(pass.client, pass.track, pass.lane));
+		CHECK(!writing(pass.client, pass.lane));
 	}
 
 	SECTION("latch keeps the last value until the punch out")
@@ -3646,7 +3652,7 @@ TEST_CASE("automation write passes record parameter gestures per write mode", "[
 		CHECK(points[2].shape == "step"); // punched out: the last value is kept
 		CHECK(!points[2].terminator);
 		CHECK(points[3].position == 96000);
-		CHECK(!writing(pass.client, pass.track, pass.lane));
+		CHECK(!writing(pass.client, pass.lane));
 	}
 
 	SECTION("a lane without write enabled records nothing")
@@ -3656,7 +3662,7 @@ TEST_CASE("automation write passes record parameter gestures per write mode", "[
 		REQUIRE(waitPast(pass.client, 4800));
 		pass.write(-3.0);
 		CHECK(writtenPoints(pass.client, pass.track, pass.lane).empty());
-		CHECK(!writing(pass.client, pass.track, pass.lane));
+		CHECK(!writing(pass.client, pass.lane));
 	}
 
 	SECTION("turning write off punches a running pass out, and nothing is written after")
@@ -3675,11 +3681,10 @@ TEST_CASE("automation write passes record parameter gestures per write mode", "[
 			if (point.value == 0.0 && point.shape == "step")
 				kept = true;
 		CHECK(kept);
-		CHECK(!writing(pass.client, pass.track, pass.lane));
+		CHECK(!writing(pass.client, pass.lane));
 		REQUIRE(waitPast(pass.client, 14400));
 		pass.write(-24.0);
-		points = writtenPoints(pass.client, pass.track, pass.lane);
-		CHECK(points.size() == 3);
+		CHECK(writtenPoints(pass.client, pass.track, pass.lane).size() == points.size()); // write is off: nothing more
 	}
 
 	SECTION("a suspended lane's writing punches out of a running pass")
@@ -3698,8 +3703,7 @@ TEST_CASE("automation write passes record parameter gestures per write mode", "[
 		CHECK(kept);
 		REQUIRE(waitPast(pass.client, 9600));
 		pass.write(-24.0);
-		points = writtenPoints(pass.client, pass.track, pass.lane);
-		CHECK(points.size() == 2); // suspended: nothing more is written
+		CHECK(writtenPoints(pass.client, pass.track, pass.lane).size() == points.size()); // suspended: nothing more
 	}
 }
 
@@ -3709,7 +3713,7 @@ TEST_CASE("stopping playback punches a running write pass out", "[integration]")
 	pass.previousCurve();
 	REQUIRE(waitPast(pass.client, 4800));
 	pass.write(-3.0);
-	CHECK(writing(pass.client, pass.track, pass.lane));
+	CHECK(writing(pass.client, pass.lane));
 	run(pass.client, "transport.stop");
 	const std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
 	REQUIRE(points.size() >= 3);
@@ -3723,7 +3727,7 @@ TEST_CASE("stopping playback punches a running write pass out", "[integration]")
 		if (points[i].value == -3.0 && points[i].shape == "step")
 			kept = true;
 	CHECK(kept);
-	CHECK(!writing(pass.client, pass.track, pass.lane));
+	CHECK(!writing(pass.client, pass.lane));
 }
 
 TEST_CASE("a write pass that ends in a gap ends with a terminator point", "[integration]")
