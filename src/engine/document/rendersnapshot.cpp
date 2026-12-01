@@ -799,7 +799,7 @@ namespace gnubase::engine
 		{
 			busIndex[bus.id] = static_cast<int>(snapshot->busses.size());
 			snapshot->busses.push_back(
-				{bus.id, bus.direction, bus.format, bus.ports, -1, bus.parentChannels, bus.mainMix});
+				{bus.id, bus.direction, bus.format, bus.ports, -1, bus.parentChannels, bus.mainMix, bus.volume});
 		}
 		for (size_t i = 0; i < project.busses.size(); ++i)
 			if (project.busses[i].parent != 0)

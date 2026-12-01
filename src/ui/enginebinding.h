@@ -42,6 +42,11 @@ namespace gnubase::ui
 	engine::Json* takeChannel(
 		engine::Json& project, const engine::Event& channelChanged, engine::Json* before = nullptr);
 
+	// Puts the bus that a bus.changed or bus.volume.changed brings into a project as project.get returned it, in
+	// place of the one with its id: project.get shows busses the same way. Returns the bus's place in the project's
+	// busses, or null if it has none of that id.
+	engine::Json* takeBus(engine::Json& project, const engine::Event& busChanged);
+
 	// The channel.changed of a step, kept until the step's history.changed tells whether it changed only channels
 	// (#1881). Only then may a view put them into the project it read: a step that changed more is read again, and its
 	// channels alone could name what the project doesn't have yet, such as the new channel of a track.add that routes
@@ -50,9 +55,11 @@ namespace gnubase::ui
 	{
 	public:
 		void keep(const engine::Event& channelChanged) { m_kept.push_back(channelChanged); }
-		// Of a history.changed or project.reset: the kept channel.changed, in the order they came, if the step changed
-		// only channels (changedOnly); none otherwise. Either way they go.
-		std::vector<engine::Event> settle(const engine::Event& changed);
+		// Of a history.changed or project.reset: the kept events, in the order they came, if the step changed only
+		// those names (changedOnly); none otherwise. Either way they go. names: what counts as a channel, e.g. the
+		// mixer also keeps bus.changed and bus.volume.changed, for the busses' names, ports and faders.
+		std::vector<engine::Event> settle(
+			const engine::Event& changed, std::initializer_list<std::string_view> names = {"channel.changed"});
 
 	private:
 		std::vector<engine::Event> m_kept;
@@ -65,9 +72,9 @@ namespace gnubase::ui
 	// For a view that shows no channel, but what comes from channels: the pool shows which clips the sampler tracks
 	// and drum pads play, a drum editor which pitches the drum pads play. It keeps each step's channel.changed and
 	// the channels as they were, and tells at the step's history.changed whether the step changed only channels, and
-	// of them only levels and sends (#1881). The view needn't ask again then, also not during a drag; after any other
-	// channel-only step, such as Reset Pad, it does. A channel it hasn't seen in a channel.changed or a project read
-	// counts as changed.
+	// of them only levels and sends (#1881), or only busses' volumes (bus.volume.changed), which no channel shows.
+	// The view needn't ask again then, also not during a drag; after any other channel-only step, such as Reset Pad,
+	// it does. A channel it hasn't seen in a channel.changed or a project read counts as changed.
 	class LevelSteps
 	{
 	public:

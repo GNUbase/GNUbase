@@ -550,7 +550,8 @@ namespace gnubase::engine
 	{
 		return {{"id", bus.id}, {"name", bus.name}, {"direction", directionName(bus.direction)},
 			{"format", formatName(bus.format)}, {"channels", channelCount(bus.format)}, {"ports", bus.ports},
-			{"parent", bus.parent}, {"parentChannels", bus.parentChannels}, {"mainMix", bus.mainMix}};
+			{"parent", bus.parent}, {"parentChannels", bus.parentChannels}, {"mainMix", bus.mainMix},
+			{"volume", bus.volume}};
 	}
 
 	Json toJson(const Track& track)
@@ -2309,7 +2310,8 @@ namespace gnubase::engine
 			project.busses.push_back({item.at("id").get<ObjectId>(), item.at("name").get<std::string>(),
 				item.at("direction") == "input" ? BusDirection::Input : BusDirection::Output, formatFromJson(item),
 				item.value("ports", std::vector<std::string>()), item.value("parent", ObjectId{0}),
-				parentChannelsFromJson(item.value("parentChannels", Json::array())), item.value("mainMix", false)});
+				parentChannelsFromJson(item.value("parentChannels", Json::array())), item.value("mainMix", false),
+				item.value("volume", 0.0)});
 		for (const Bus& bus : project.busses)
 			if (const std::string problem = busProblem(project, bus); !problem.empty())
 				throw std::invalid_argument("bus " + std::to_string(bus.id) + ": " + problem);

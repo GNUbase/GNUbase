@@ -56,6 +56,7 @@ namespace gnubase::engine
 		ObjectId parent = 0;             // child busses: a top-level bus of the same direction
 		std::vector<int> parentChannels; // child busses: the parent's channel each of its channels is
 		bool mainMix = false;            // the default output; exactly one top-level output bus has it
+		double volume = 0.0;             // the fader, in dB from g_minChannelVolume to the project's maximum volume
 	};
 
 	enum class TrackType : uint8_t
@@ -1925,8 +1926,9 @@ namespace gnubase::engine
 
 	inline bool operator==(const Bus& a, const Bus& b)
 	{
-		return std::tie(a.id, a.name, a.direction, a.format, a.ports, a.parent, a.parentChannels, a.mainMix) ==
-			std::tie(b.id, b.name, b.direction, b.format, b.ports, b.parent, b.parentChannels, b.mainMix);
+		return std::tie(
+				   a.id, a.name, a.direction, a.format, a.ports, a.parent, a.parentChannels, a.mainMix, a.volume) ==
+			std::tie(b.id, b.name, b.direction, b.format, b.ports, b.parent, b.parentChannels, b.mainMix, b.volume);
 	}
 
 	inline bool operator==(const Channel& a, const Channel& b)
