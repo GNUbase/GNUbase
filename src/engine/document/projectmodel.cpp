@@ -1728,6 +1728,11 @@ namespace gnubase::engine
 				channels[copy.channel] = channel.id;
 				copy.channel = channel.id;
 				project.channels[channel.id] = std::move(channel);
+				// The quick controls' plugin targets go to the copied slots, as the lanes' do below.
+				for (std::optional<AutomationTarget>& control : copy.quickControls)
+					if (control.has_value() && control->type == AutomationTargetType::Plugin)
+						if (const auto copied = slots.find(control->slot); copied != slots.end())
+							control->slot = copied->second;
 			}
 			added.emplace_back("track.added", Json{{"track", nullptr}, {"channel", nullptr}});
 			const size_t trackEvent = added.size() - 1;

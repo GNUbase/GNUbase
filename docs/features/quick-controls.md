@@ -20,6 +20,8 @@ control. Assignments are saved with the project.
   (`gnubase.json`), as an array of 8 targets or nulls. Files from before them have none; an entry whose type this
   build doesn't know, e.g. from a newer one, leaves its slot empty. A target that no longer fits the channel, e.g. a
   plugin parameter whose plugin was removed, lists with its target but no value, and `quickControl.set` refuses it.
+  Duplicating a track (`track.duplicate`) gives the copied plugins new slot ids and remaps the quick controls' plugin
+  targets to them, as it does the automation lanes'.
 - **Inspector.** The Quick Controls section (`[section=quickControls]`, pp. 1007–1010) shows a row per slot: a
   drop-down list of the track's parameters (No Parameter first) for the assignment, and the value — a drop-down list
   of the options for a stepped parameter, a value field for the others. A drag, wheel turns or a held arrow key on the
@@ -47,7 +49,9 @@ the slots (pp. 1088–1090, saved globally, with pick-up mode), which needs the 
   value and text, stopped at the range, stepped parameters rounded and set by an option's name, the channel's value
   changed, one undo step, and the refusals (empty slot, slot out of range, value and text at once, text that isn't a
   value); `quickControl.clear` in one undo step; the assignments saved with the project, in `projectFromJson` and
-  `project.save`/`project.load`, files from before them and with an unknown target type.
+  `project.save`/`project.load`, files from before them and with an unknown target type; and duplicating a track
+  remapping a plugin parameter's quick control to the copied slot, which `quickControl.set` then changes on the copy
+  only.
 - `tests/quickcontrols_ui_tests.cpp`: the inspector's section assigns Volume and Mute to slots from the drop-down
   lists, the value field and the options list change the parameters (one undo step, undo takes it back), No Parameter
   and Remove All QC Assignments from the section header's context menu clear the slots, the section is unavailable on

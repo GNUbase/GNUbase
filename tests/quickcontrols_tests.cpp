@@ -6,6 +6,7 @@
 #include "engine/dawproject/dawproject.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "engine/processors/gainpan.h"
 #include "engine/processors/testsynth.h"
 #include "testutils/testutils.h"
 
@@ -291,4 +292,51 @@ TEST_CASE("quick control assignments are saved with the project, and files from 
 		if (track.at("id") == audio.track)
 			track.at("quickControls").at(0) = {{"type", "futureTarget"}};
 	CHECK(projectFromJson(newer).trackById.at(audio.track).quickControls.at(0).has_value() == false);
+}
+
+TEST_CASE("duplicating a track remaps its quick controls' plugin targets to the copied slots", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const TestTrack audio = addTrack(client, "audio");
+	const ObjectId pluginSlot =
+		run(client, "plugin.insert", {{"channel", audio.channel}, {"plugin", "builtin:gainPan"}})
+			.at("slot")
+			.at("id")
+			.get<ObjectId>();
+	const Json pluginTarget = {{"type", "plugin"}, {"slot", pluginSlot}, {"parameter", processors::GainPan::Gain}};
+	assign(client, audio.track, 0, pluginTarget);
+	assign(client, audio.track, 1, {{"type", "volume"}});
+
+	// The copy's slots get new ids, and the quick control on the plugin parameter names the copy's slot, not the
+	// original's.
+	const ObjectId copy = run(client, "track.duplicate", {{"track", audio.track}}).at("track").at("id").get<ObjectId>();
+	const Json copied = run(client, "project.get").at("tracks");
+	const auto found = std::find_if(copied.begin(), copied.end(), [copy](const Json& t) { return t.at("id") == copy; });
+	REQUIRE(found != copied.end());
+	const ObjectId copiedChannel = found->at("channel").get<ObjectId>();
+	const Json copiedSlots = channel(client, copiedChannel).at("slots");
+	REQUIRE(copiedSlots.size() == 1);
+	const ObjectId copiedSlot = copiedSlots.at(0).get<ObjectId>();
+	CHECK(copiedSlot != pluginSlot);
+	CHECK(found->at("quickControls").at(0) ==
+		Json{{"type", "plugin"}, {"slot", copiedSlot}, {"parameter", processors::GainPan::Gain}});
+	CHECK(found->at("quickControls").at(1) == Json{{"type", "volume"}});
+
+	// The copy's slot lists the parameter, and quickControl.set on the copy changes the copy's slot only.
+	CHECK(slot(list(client, copy), 0).at("name") == "Gain");
+	run(client, "quickControl.set", {{"track", copy}, {"slot", 0}, {"value", -6.0}});
+	const Json slotsNow = run(client, "project.get").at("slots");
+	const auto valueOf = [&slotsNow](ObjectId id)
+	{
+		const auto at =
+			std::find_if(slotsNow.begin(), slotsNow.end(), [id](const Json& s) { return s.at("id") == id; });
+		REQUIRE(at != slotsNow.end());
+		for (const Json& parameter : at->at("parameters"))
+			if (parameter.at("parameter") == processors::GainPan::Gain)
+				return parameter.at("value").get<double>();
+		return 0.0;
+	};
+	CHECK(valueOf(copiedSlot) == -6.0);
+	CHECK(valueOf(pluginSlot) == 0.0);
 }
