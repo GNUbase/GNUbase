@@ -119,9 +119,10 @@ namespace gnubase::ui
 
 	// Fills an element of a document with the event display and follows the project through the engine binding: an
 	// overview line, the ruler, a lane of events per track, the project cursor and the cross-hair cursor, classed for
-	// the style sheets. While playing it reads the playback position once a frame. Use it on the UI thread; the
-	// engine and the binding must outlive it. If the element goes, e.g. when live reload loads its document again,
-	// the display shows nothing more.
+	// the style sheets. While playing it reads the playback position once a frame. It reads the whole project after a
+	// change through reads, shared with the other views that do (the marker lines, the markers window, the MIDI
+	// editors). Use it on the UI thread; the engine, the binding and reads must outlive it. If the element goes, e.g.
+	// when live reload loads its document again, the display shows nothing more.
 	//
 	// The document may have the display's menus and buttons, which the display then drives (eventdisplaymenus.cpp,
 	// resources/ui/project.rml): a ruler time format menu #ruler-format-menu, which a right click in the ruler opens
@@ -132,7 +133,7 @@ namespace gnubase::ui
 	class EventDisplay final : private Rml::EventListener
 	{
 	public:
-		EventDisplay(engine::Engine& engine, EngineBinding& binding, Rml::Element& root);
+		EventDisplay(engine::Engine& engine, EngineBinding& binding, ProjectReads& reads, Rml::Element& root);
 		~EventDisplay() override;
 		EventDisplay(const EventDisplay&) = delete;
 		EventDisplay& operator=(const EventDisplay&) = delete;
@@ -995,6 +996,7 @@ namespace gnubase::ui
 
 		engine::Engine& m_engine;
 		EngineBinding& m_binding;
+		ProjectReads& m_reads;
 		const std::string m_wheelSteps; // what the wheel's steps over events change, for EngineBinding::sendStep
 		const std::string m_curveSteps; // what Nudge and Delete of selected curve points change, as m_wheelSteps
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for the binding's answers after it went

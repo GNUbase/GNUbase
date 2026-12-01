@@ -106,6 +106,40 @@ namespace gnubase::ui
 		return levels;
 	}
 
+	void ProjectReads::read(std::function<void(const engine::Result&)> done)
+	{
+		if (m_loading && m_binding.handed() != m_sentAt)
+		{
+			m_next.push_back(std::move(done));
+			return;
+		}
+		m_current.push_back(std::move(done));
+		if (!m_loading)
+			send();
+	}
+
+	void ProjectReads::send()
+	{
+		m_loading = true;
+		m_sentAt = m_binding.handed();
+		m_binding.send("project.get", engine::Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired())
+					return;
+				m_loading = false;
+				const std::vector<std::function<void(const engine::Result&)>> done = std::exchange(m_current, {});
+				// Before the answer goes on, so that an editor that asks again in it joins the next read.
+				if (!m_next.empty())
+				{
+					m_current = std::exchange(m_next, {});
+					send();
+				}
+				for (const std::function<void(const engine::Result&)>& each : done)
+					each(result);
+			});
+	}
+
 	Subscription::Subscription(Subscription&& other) noexcept
 		: m_binding(std::exchange(other.m_binding, nullptr)), m_id(other.m_id)
 	{
