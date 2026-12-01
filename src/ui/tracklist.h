@@ -129,8 +129,9 @@ namespace gnubase::ui
 		}
 		// Freeze Channel in the inspector and the mixer (reference manual pp. 220, 991-993), for one track: opens
 		// the document's freeze-options.rml for an audio or instrument track that isn't frozen, else
-		// unfreeze-options.rml for a frozen one.
-		void freezeChannelSettings(uint64_t track);
+		// unfreeze-options.rml for a frozen one. The dialog loads into the window of from, or the track list's own
+		// window for a null from, as the inspector's button asks.
+		void freezeChannelSettings(Rml::Element* from, uint64_t track);
 
 	private:
 		// A track as the list shows it, from the event display's project.
@@ -251,7 +252,8 @@ namespace gnubase::ui
 		// (render-settings.rml) for target, track.renderInPlace's tracks and selection, or Freeze Channel Options
 		// (freeze-options.rml) for target's tracks, filled from options, render.options or track.freeze's tail and
 		// includeInserts (render.freezeTail, render.freezeInserts), or Unfreeze Channel Options (unfreeze-options.rml)
-		// with track.unfreeze's deleteFiles (render.deleteFreezeFiles).
+		// with track.unfreeze's deleteFiles (render.deleteFreezeFiles). The dialog loads into the window of
+		// m_dialogFrom, the element that asked for it, or the track list's own window without one.
 		void openRenderDialog(const char* file, engine::Json target, const engine::Json& options);
 		void closedRenderDialog(Rml::Event& event);
 		// A user setting read with settings.get, then called back with its value.
@@ -259,10 +261,11 @@ namespace gnubase::ui
 		// track.freeze's tail and includeInserts from the user settings render.freezeTail and render.freezeInserts.
 		void withFreezeOptions(std::function<void(const engine::Json&)> then);
 		// track.unfreeze's deleteFiles from the user setting render.deleteFreezeFiles; ask opens unfreeze-options.rml.
-		void unfreezeTracks(std::vector<uint64_t> tracks, bool ask);
+		void unfreezeTracks(std::vector<uint64_t> tracks, bool ask, Rml::ObserverPtr<Rml::Element> from = {});
 		// Freezes the tracks that aren't frozen, or unfreezes them when every one is; ask opens the freeze and unfreeze
-		// dialogs, else the commands run with the saved settings.
-		void freezeTracks(const std::vector<uint64_t>& tracks, bool ask);
+		// dialogs, else the commands run with the saved settings. from is the element whose window the dialogs open
+		// in, empty for the track list's own window.
+		void freezeTracks(const std::vector<uint64_t>& tracks, bool ask, Rml::ObserverPtr<Rml::Element> from = {});
 		// Runs the commands as one undo step; done, if any, gets its result.
 		void transaction(const std::string& description, engine::Json commands,
 			std::function<void(const engine::Result&)> done = {});
@@ -326,6 +329,7 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_chordDialog;  // a chord track dialog while open
 		std::vector<uint64_t> m_chordParts;            // the MIDI parts it is for
 		Rml::ObserverPtr<Rml::Element> m_renderDialog; // a render or freeze dialog while open
+		Rml::ObserverPtr<Rml::Element> m_dialogFrom;   // the element whose window the next dialog opens in
 		engine::Json m_renderTarget;                   // what it renders, see openRenderDialog
 		engine::Json m_renderOptions;                  // the options it opened with
 		Rml::ObserverPtr<Rml::Element> m_renameDialog; // rename-version.rml while open

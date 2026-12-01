@@ -1852,7 +1852,7 @@ namespace gnubase::ui
 					if (control == "freeze")
 					{
 						if (channel->track != 0 && m_actions.freezeChannel)
-							m_actions.freezeChannel(channel->track);
+							m_actions.freezeChannel(*target, channel->track);
 					}
 					else
 					{

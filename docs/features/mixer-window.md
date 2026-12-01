@@ -72,8 +72,9 @@ control's last step answered, its strip shows the engine's value; a refused one 
   strip's dB law (#107); its value and dB text show the channel's volume.
 - **Freeze Channel** (pp. 220, 991–993): the strip of an audio or instrument track has F beside its name
   (`.mixer-top button[control=freeze]`), lit (`.checked`) while the track plays its freeze file. A click opens the
-  Freeze Channel Options dialog for the strip's track, or the Unfreeze Channel Options dialog while it is frozen, as
-  the inspector's button does ([render-in-place.md](render-in-place.md)).
+  Freeze Channel Options dialog for the strip's track in the mixer's own window, or the Unfreeze Channel Options
+  dialog while it is frozen, as the inspector's button does in the project window
+  ([render-in-place.md](render-in-place.md)).
 - **Following the project.** Strips are made again only when the channels shown or their order change; otherwise the
   names, pictures, notes, buttons and faders are set where they are, so a fader being dragged stays under the mouse.
   A drag, wheel turns or a held arrow key on the fader, a knob or a value field is one undo step, sent with

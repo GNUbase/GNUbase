@@ -1975,8 +1975,9 @@ TEST_CASE("a fader drag in a project of 64 tracks reports its time per move", "[
 
 TEST_CASE("a channel strip's Freeze Channel button freezes and unfreezes its track, lit while frozen", "[ui]")
 {
-	// Reference manual pp. 220, 991-993: Freeze Channel on the strip opens the Freeze Channel Options dialog, and on a
-	// frozen track the Unfreeze Channel Options dialog; the button lights up while the track is frozen.
+	// Reference manual pp. 220, 991-993: Freeze Channel on the strip opens the Freeze Channel Options dialog, in the
+	// mixer's own window, and on a frozen track the Unfreeze Channel Options dialog; the button lights up while the
+	// track is frozen.
 	test::UiApp app({1200, 700});
 	ui::EventDisplay& display = app.appUi().showProject();
 	app.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
@@ -2009,22 +2010,27 @@ TEST_CASE("a channel strip's Freeze Channel button freezes and unfreezes its tra
 				return !each.at("frozen").is_null();
 		return false;
 	};
-	const auto dialog = [&app](const char* id)
-	{ return app.waitUntil([&] { return elements(app, std::nullopt, id).size() == 1; }); };
+	// The dialogs open in the mixer's own window, not the project window's.
+	const auto dialog = [&app, window](const char* id)
+	{
+		return app.waitUntil(
+			[&] { return elements(app, window, id).size() == 1 && elements(app, std::nullopt, id).empty(); });
+	};
 	const std::chrono::seconds rendering(60);
 
-	// Click Freeze Channel: the Freeze Channel Options dialog opens in the project window; OK freezes the track, and
+	// Click Freeze Channel: the Freeze Channel Options dialog opens in the mixer window; OK freezes the track, and
 	// the strip's button lights up.
 	click(app, window, freeze);
 	REQUIRE(dialog("#freeze-options-dialog"));
-	click(app, std::nullopt, "#freeze-options-ok");
+	click(app, window, "#freeze-options-ok");
 	REQUIRE(app.waitUntil([&] { return frozen(); }, rendering));
 	REQUIRE(app.waitUntil([&] { return has(element(app, window, freeze), "checked"); }));
 
-	// On the frozen track, the Unfreeze Channel Options dialog opens; OK unfreezes it, and the button goes dark.
+	// On the frozen track, the Unfreeze Channel Options dialog opens in the mixer window too; OK unfreezes it, and
+	// the button goes dark.
 	click(app, window, freeze);
 	REQUIRE(dialog("#unfreeze-options-dialog"));
-	click(app, std::nullopt, "#unfreeze-options-ok");
+	click(app, window, "#unfreeze-options-ok");
 	REQUIRE(app.waitUntil([&] { return !frozen(); }, rendering));
 	REQUIRE(app.waitUntil([&] { return !has(element(app, window, freeze), "checked"); }));
 }

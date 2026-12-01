@@ -101,7 +101,7 @@ namespace gnubase::ui
 		std::function<void(Rml::Element& from, uint64_t track, int send)> addEffectTrack;
 		// Freeze Channel on a strip (reference manual pp. 220, 991-993): opens the freeze or unfreeze options for the
 		// strip's track, in the window of the element.
-		std::function<void(uint64_t track)> freezeChannel;
+		std::function<void(Rml::Element& from, uint64_t track)> freezeChannel;
 		// The channel settings window went to another track's channel by itself (previous, next, Go to Output).
 		std::function<void(uint64_t track)> wentTo;
 	};

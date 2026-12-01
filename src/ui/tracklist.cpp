@@ -2611,21 +2611,26 @@ namespace gnubase::ui
 			});
 	}
 
-	void TrackList::unfreezeTracks(std::vector<uint64_t> tracks, bool ask)
+	void TrackList::unfreezeTracks(std::vector<uint64_t> tracks, bool ask, Rml::ObserverPtr<Rml::Element> from)
 	{
 		// track.unfreeze's deleteFiles from the user setting (Unfreeze Channel Options, p. 993).
 		readSetting("render.deleteFreezeFiles",
-			[this, tracks = std::move(tracks), ask](const Json& deleteFiles)
+			[this, tracks = std::move(tracks), ask, from = std::move(from)](const Json& deleteFiles)
 			{
 				const Json target = {{"tracks", tracks}};
 				if (ask)
+				{
+					m_dialogFrom = from; // where the dialog opens, the window of the element that asked
 					openRenderDialog("unfreeze-options.rml", target, {{"deleteFiles", deleteFiles}});
+				}
 				else
+				{
 					m_binding.send("track.unfreeze", {{"tracks", tracks}, {"deleteFiles", deleteFiles}});
+				}
 			});
 	}
 
-	void TrackList::freezeTracks(const std::vector<uint64_t>& tracks, bool ask)
+	void TrackList::freezeTracks(const std::vector<uint64_t>& tracks, bool ask, Rml::ObserverPtr<Rml::Element> from)
 	{
 		// The tracks that aren't frozen, or if every one is, the frozen ones (to unfreeze).
 		const Json& project = m_display.project();
@@ -2640,10 +2645,11 @@ namespace gnubase::ui
 		}
 		if (!unfrozen.empty())
 			withFreezeOptions(
-				[this, ask, tracks = std::move(unfrozen)](const Json& options)
+				[this, ask, tracks = std::move(unfrozen), from = std::move(from)](const Json& options)
 				{
 					if (ask)
 					{
+						m_dialogFrom = from; // where the dialog opens, the window of the element that asked
 						openRenderDialog("freeze-options.rml", {{"tracks", tracks}}, options);
 					}
 					else
@@ -2654,28 +2660,37 @@ namespace gnubase::ui
 					}
 				});
 		else if (!frozen.empty())
-			unfreezeTracks(std::move(frozen), ask);
+			unfreezeTracks(std::move(frozen), ask, std::move(from));
 	}
 
-	void TrackList::freezeChannelSettings(uint64_t track)
+	void TrackList::freezeChannelSettings(Rml::Element* from, uint64_t track)
 	{
 		// Freeze Channel in the inspector and the mixer (reference manual pp. 220, 991-993) freezes the one track,
-		// whatever else is selected (p. 220), and only audio and instrument tracks freeze.
+		// whatever else is selected (p. 220), and only audio and instrument tracks freeze. The dialogs open in the
+		// window of from, a mixer strip's element, or this list's own window for the inspector's button.
 		const auto found = m_index.find(track);
 		if (found == m_index.end())
 			return;
 		if (const std::string& type = m_tracks[found->second].type; type == "audio" || type == "instrument")
-			freezeTracks({track}, true);
+			freezeTracks({track}, true, from != nullptr ? from->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>());
 	}
 
 	void TrackList::openRenderDialog(const char* file, Json target, const Json& options)
 	{
 		if (m_renderDialog || !alive())
 			return;
+		// The dialog opens in the window of the element that asked for it, such as a mixer strip's, or this list's
+		// own window; an element that went, its window closed, falls back to this list's.
+		const Rml::ObserverPtr<Rml::Element> from = std::exchange(m_dialogFrom, {});
+		Rml::Context* into = from ? from->GetContext() : nullptr;
+		if (into == nullptr && m_root)
+			into = m_root->GetContext();
+		if (into == nullptr)
+			return;
 		const std::string path = std::filesystem::u8path(m_root->GetOwnerDocument()->GetSourceURL())
 									 .replace_filename(file)
 									 .generic_u8string();
-		Rml::ElementDocument* dialog = m_root->GetContext()->LoadDocument(path);
+		Rml::ElementDocument* dialog = into->LoadDocument(path);
 		if (dialog == nullptr)
 		{
 			logging::warning("The track list can't open the dialog {}", path);

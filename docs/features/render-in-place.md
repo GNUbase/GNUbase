@@ -198,11 +198,11 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   Files (`render.deleteFreezeFiles`, Keep at first) unfreezes them with `deleteFiles` or without. Selected Tracks
   (with Current Settings) unfreezes with the saved one (tested).
 - The **Freeze Channel buttons** (pp. 220, 991-993): the inspector's Basics section (`button[control=freeze]`, on audio
-  and instrument tracks) and each mixer strip of an audio or instrument track (`button[control=freeze]` in its buttons,
+  and instrument tracks) and each mixer strip of an audio or instrument track (`button[control=freeze]` beside its name,
   [inspector.md](inspector.md), [mixer-window.md](mixer-window.md)). Both light up (`.checked`) while the track is frozen.
   A click opens the same Freeze Channel Options or Unfreeze Channel Options dialog as the menu command, for the one
-  track: the inspector's for the shown track, the active one whatever else is selected (p. 220), the strip's for its
-  own.
+  track: the inspector's for the shown track, the active one whatever else is selected (p. 220), in the project window,
+  and the strip's for its own track in the mixer's window.
 - Render renders what the event display selects (pp. 1474-1477): the selected audio events, audio parts and MIDI parts
   on audio and instrument tracks (`events`, each on its own track); without them, the selection range on its audio and
   instrument tracks (`start` and `end`); without that, the selected tracks. It is enabled while any of them is
@@ -246,7 +246,7 @@ Selection of a range mutes what it reaches into; Tail Mode in bars, a File Path 
 there, Dry disables the mixdown, Off renders without the saved tail, one track renders without the mixdown, and the
 dialog closes with the track list that opened it. `tests/inspector_tests.cpp` and `tests/mixerwindow_tests.cpp` check
 the Freeze Channel buttons of the inspector and the mixer strips: there only on audio and instrument tracks, opening
-the freeze and unfreeze dialogs for their one track, and lit while the track is frozen. `tests/mixdown_ui_tests.cpp` uses the real app's automation API to check the rendering state class,
+the freeze and unfreeze dialogs for their one track — in the mixer's window for a strip —, and lit while the track is frozen. `tests/mixdown_ui_tests.cpp` uses the real app's automation API to check the rendering state class,
 progress and Cancel for all three background render commands.
 
 A shutdown regression in `tests/renderinplace_tests.cpp` stops command posting during an active multi-track freeze or
