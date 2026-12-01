@@ -84,9 +84,9 @@ namespace gnubase::engine
 		}
 	}
 
-	Constrained constrainDecision(uint32_t latency, uint32_t threshold, bool hasLowLatency)
+	Constrained constrainDecision(uint32_t latency, uint32_t threshold, bool hasLowLatency, bool alreadyLowLatency)
 	{
-		if (latency <= threshold)
+		if (latency <= threshold || alreadyLowLatency)
 			return Constrained::Keep;
 		return hasLowLatency ? Constrained::LowLatency : Constrained::Off;
 	}
@@ -101,7 +101,7 @@ namespace gnubase::engine
 				"milliseconds (ms), and with lowLatency whether latency constraining switched the plugin to its "
 				"low-latency mode and off whether it turned the plugin off, both while the user setting "
 				"audio.constrainLatency is on, and hasLowLatency whether the plugin has a low-latency mode at all "
-				"(the overview marks those (*), the rest (**) — reference manual p. 499); the channel strip's modules "
+				"(the overview marks those (*), the rest (**) - reference manual p. 499); the channel strip's modules "
 				"that add latency (the limiter's look-ahead while it is on); and the panner. Each source has its "
 				"type: \"insert\", \"strip\" or \"panner\". total "
 				"and totalMs add them up. A slot whose plugin isn't made yet, with no audio device open or inactive "

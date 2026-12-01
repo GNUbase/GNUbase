@@ -190,14 +190,10 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 
 ## Not yet
 
-Channel selection and the agents and Move Selected Channels commands that work on it, dragging several channels at once
-and the green drop line; the Zones tab (locking channels to the left and right), the History and Snapshots tabs and the
-right zone; the channel overview, the meter bridge, the inserts section (#113), routing several selected channels at
-once (p. 471) and the channel meters' colors (the +3 dB digital scale's color handles, pp. 467-468,
-[metering.md](metering.md)); selecting the channel that Find Track/Channel finds, channel visibility configurations,
-linking mixers ([link-groups.md](link-groups.md) links channels), the zoom palette and the transport buttons of the
-toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and faders
-of busses. The windows' places are kept in `ui.layout` and workspaces ([workspaces.md](workspaces.md)).
+The Zones tab (locking channels to the left and right), the History and Snapshots tabs and
+the right zone; the channel overview, the meter bridge, the inserts section (#113), routing several selected channels at once (p. 471) and the
+channel meters' colors (the +3 dB digital scale's color handles, pp. 467-468, [metering.md](metering.md)); channel visibility configurations, linking mixers ([link-groups.md](link-groups.md) links channels), the zoom palette and the transport buttons of the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and the Functions menu of the mixer windows (pp. 461-462). The
+windows' places are kept in `ui.layout` and workspaces ([workspaces.md](workspaces.md)).
 
 ## Checks
 
@@ -235,11 +231,11 @@ of busses. The windows' places are kept in `ui.layout` and workspaces ([workspac
   the strip made again shows the engine's volume; a strip made again while its fader's step is in flight shows the
   engine's volume at once, not the widget's default. The lower zone's mixer in the default theme, with colored and plain
   names, is compared with the golden image `lower-zone-mixer.png`.
-The Channel Latency section, shown from the setup pane, reads the channel's total latency
-from `channel.latency` as a limiter in a slot reports its 1 ms and the strip's limiter adds its look-ahead, the Open
-Channel Latency Overview button opens the dialog with the insert and panner rows and the total in ms and samples and is
-disabled while there is no latency (#119, [latency-and-monitoring.md](latency-and-monitoring.md),
-`tests/channellatency_tests.cpp`).
+  The Channel Latency section, shown from the setup pane, reads the channel's total latency from `channel.latency`
+  as a limiter in a slot reports its 1 ms and the strip's limiter adds its look-ahead, the Open Channel Latency
+  Overview button opens the dialog with the insert and panner rows and the total in ms and samples and is disabled
+  while there is no latency (#119, [latency-and-monitoring.md](latency-and-monitoring.md),
+  `tests/channellatency_tests.cpp`).
 - `tests/meterpanel_tests.cpp`: an audio channel's strip meter shows no bars and `-inf` before it played, then a bar
   per side at the sine's level with its peak mark, in the frame that the master meter shows the same peak;
   a MIDI channel's has no bars until a note played and then one bar at the note's velocity, and a click on the peak

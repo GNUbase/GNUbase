@@ -72,7 +72,8 @@ namespace
 		FAIL("no " << type << " source");
 	}
 
-	// A plugin with a low-latency mode (plugin::LowLatency): 100 samples of latency, none in the mode.
+	// A plugin with a low-latency mode (plugin::LowLatency): 100 samples of latency, 50 in the mode -- still above a
+	// 0 ms threshold, so a rebuild must keep it playing, not drop it from the graph.
 	class LowLatencyPlugin final : public gnubase::plugin::Plugin,
 								   public gnubase::plugin::Latency,
 								   public gnubase::plugin::LowLatency
@@ -96,7 +97,7 @@ namespace
 			return gnubase::plugin::provide<gnubase::plugin::Latency, gnubase::plugin::LowLatency>(this, id);
 		}
 
-		uint32_t latency() const override { return m_low ? 0 : 100; }
+		uint32_t latency() const override { return m_low ? 50 : 100; }
 		bool setLowLatency(bool enabled) override
 		{
 			m_low = enabled;
@@ -112,11 +113,16 @@ namespace
 
 TEST_CASE("constrainDecision turns off what has no low-latency mode above the threshold", "[unit]")
 {
-	CHECK(constrainDecision(0, 0, false) == Constrained::Keep);
-	CHECK(constrainDecision(48, 48, false) == Constrained::Keep);
-	CHECK(constrainDecision(49, 48, false) == Constrained::Off);
-	CHECK(constrainDecision(49, 48, true) == Constrained::LowLatency);
-	CHECK(constrainDecision(1000, 0, true) == Constrained::LowLatency);
+	CHECK(constrainDecision(0, 0, false, false) == Constrained::Keep);
+	CHECK(constrainDecision(48, 48, false, false) == Constrained::Keep);
+	CHECK(constrainDecision(49, 48, false, false) == Constrained::Off);
+	CHECK(constrainDecision(49, 48, true, false) == Constrained::LowLatency);
+	CHECK(constrainDecision(1000, 0, true, false) == Constrained::LowLatency);
+	// Already in its low-latency mode, a plugin keeps playing even if the mode still reports more than the
+	// threshold: the switch only starts once, so a rebuild must not drop the plugin from the graph.
+	CHECK(constrainDecision(1000, 0, true, true) == Constrained::Keep);
+	CHECK(constrainDecision(49, 48, true, true) == Constrained::Keep);
+	CHECK(constrainDecision(1000, 0, false, true) == Constrained::Keep);
 }
 
 TEST_CASE("channel.latency reports the slots' plugins' latency, the strip's limiter and the panner, and the total",
@@ -296,8 +302,10 @@ TEST_CASE("the low-latency switch leaves the graph, switches the plugin and swit
 	slots.update(wanted, 48000.0, 128);
 	REQUIRE(slots.processor(1) != nullptr);
 	CHECK(made->lowLatency());
-	CHECK(slots.processor(1)->latency() == 0); // the latency as it now is
+	CHECK(slots.processor(1)->latency() == 50); // the latency as it now is, still above the 0 ms threshold
 	CHECK(slots.lowLatency(1));
+	// The next graph build reads that latency again and, the plugin already in its mode, keeps it playing.
+	CHECK(constrainDecision(slots.processor(1)->latency(), 0, true, slots.lowLatency(1)) == Constrained::Keep);
 
 	// Constraining off switches it back, the same way.
 	slots.setLowLatency(1, false);
@@ -309,5 +317,6 @@ TEST_CASE("the low-latency switch leaves the graph, switches the plugin and swit
 	CHECK(!made->lowLatency());
 	CHECK(slots.processor(1)->latency() == 100);
 	CHECK(!slots.lowLatency(1));
+	CHECK(constrainDecision(100, 0, true, slots.lowLatency(1)) == Constrained::LowLatency); // would switch again
 	CHECK(slots.hasLowLatency(1)); // the plugin still has the mode
 }

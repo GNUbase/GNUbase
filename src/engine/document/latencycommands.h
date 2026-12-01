@@ -13,7 +13,8 @@ namespace gnubase::engine
 	// What latency constraining does with a plugin in a slot of a channel on a live path (reference manual p. 994):
 	// a plugin with a low-latency mode gets it turned on, so its latency drops; one without is turned off, so its
 	// latency doesn't delay the live path. A plugin whose latency is at or below the threshold (in samples) is left
-	// as it is.
+	// as it is, and so is one already in its low-latency mode, even if that still reports more than the threshold:
+	// it keeps playing (p. 499: such a plugin gets its mode switched on, not turned off).
 	enum class Constrained : uint8_t
 	{
 		Keep,
@@ -21,7 +22,7 @@ namespace gnubase::engine
 		Off,
 	};
 
-	Constrained constrainDecision(uint32_t latency, uint32_t threshold, bool hasLowLatency);
+	Constrained constrainDecision(uint32_t latency, uint32_t threshold, bool hasLowLatency, bool alreadyLowLatency);
 
 	// The channel latency overview (#119, reference manual pp. 498-499, docs/features/latency-and-monitoring.md):
 	// channel.latency reads the latency each of a channel's insert slots, strip modules and panner adds.

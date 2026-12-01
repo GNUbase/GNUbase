@@ -1107,7 +1107,10 @@ namespace gnubase::engine
 				const auto slot = std::static_pointer_cast<plugins::PluginSlot>(node.processor);
 				m_constrainedOff.erase(node.object); // set again below if it is turned off now
 				const bool hasLowLatency = plugin::extension<plugin::LowLatency>(slot->plugin()) != nullptr;
-				switch (constrainDecision(slot->latency(), m_constrainThreshold, hasLowLatency))
+				// A plugin already in its low-latency mode keeps playing even if that still reports more than the
+				// threshold: the decision below answers Keep for it, so the graph doesn't drop it for good.
+				switch (constrainDecision(
+					slot->latency(), m_constrainThreshold, hasLowLatency, m_slots->lowLatency(node.object)))
 				{
 				case Constrained::Keep:
 					break;

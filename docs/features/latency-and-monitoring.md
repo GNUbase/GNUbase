@@ -30,6 +30,8 @@ How recorded input lines up with what played, and how input is heard while it is
   constrained at the graph build (`AudioEngine::attachSlots`): a plugin with the `plugin::LowLatency` extension is
   switched to its low-latency mode (`SlotInstances::setLowLatency`), out of the graph while the job thread switches
   and activates it again, so its latency drops, and one without is turned off, its node left out of the graph so the
-  audio passes the slot unchanged. Turning the setting off or the channel leaving the live path switches the plugins
-  back, from the instances' own state. `channel.latency` reports the affected slots with `off` or `lowLatency`, and
+  audio passes the slot unchanged; a plugin already in its low-latency mode keeps playing, even if that still reports
+  more than the threshold (p. 499: it gets the mode switched on, not turned off). Turning the setting off or the
+  channel leaving the live path switches the plugins back, from the instances' own state. `channel.latency` reports
+  the affected slots with `off` or `lowLatency`, and
   their latency as it now is. Full delay compensation across the graph, which constraining limits, is #71's.
