@@ -223,7 +223,8 @@ namespace gnubase::app
 			{"audio.closeGapsCrossfade", "Closes gaps between selected audio events with crossfades.", nullptr},
 			{"audio.closeGapsTimeStretch", "Closes gaps between selected audio events with time stretch.", nullptr},
 			{"audio.deleteOverlaps", "Deletes overlaps between selected audio events.", nullptr},
-			{"audio.detectSilence", "Opens the Detect Silence dialog for the selected audio events.", nullptr},
+			{"audio.detectSilence", "Opens the Detect Silence dialog for the selected audio events or pool clips.",
+				nullptr},
 			{"audio.spectrumAnalyzer", "Opens the Spectrum Analyzer for selected audio events or pool clips.", nullptr},
 			{"audio.statistics", "Opens Statistics for selected audio events or pool clips.", nullptr},
 			// Sampler tracks (docs/features/sampler-track.md).
@@ -1324,7 +1325,8 @@ namespace gnubase::app
 			m_keys.enableWhen(command.id,
 				[this, id = std::string(command.id)](ui::Window& window, Rml::Element* zone)
 				{
-					if ((id == "audio.spectrumAnalyzer" || id == "audio.statistics") && poolAudioTarget(window, zone))
+					if ((id == "audio.detectSilence" || id == "audio.spectrumAnalyzer" || id == "audio.statistics") &&
+						poolAudioTarget(window, zone))
 					{
 						const auto pool = m_pool.lock();
 						return pool && !pool->analysisClips().empty();
@@ -3454,7 +3456,7 @@ namespace gnubase::app
 			file = "statistics.rml";
 		if (file == nullptr)
 			return false;
-		if (command != "audio.detectSilence" && poolAudioTarget(window, zone))
+		if (poolAudioTarget(window, zone))
 		{
 			if (const auto pool = m_pool.lock(); pool && !pool->analysisClips().empty())
 				openAudioFunction(file, false, pool->analysisClips());

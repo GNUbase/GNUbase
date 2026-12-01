@@ -107,7 +107,8 @@ namespace
 			INFO(command << ": " << result.error);
 			REQUIRE(result.ok());
 			if (command != "clip.statistics" && command != "clip.estimatePitch" && command != "clip.spectrum" &&
-				command != "clip.detectSilence" && command != "event.stripSilence")
+				command != "clip.detectSilence" && command != "event.stripSilence" &&
+				command != "clip.addSilenceRegions")
 				return result.value;
 			const Json job = test::waitForJob(client, result.value.at("job").at("id").get<uint64_t>());
 			INFO(job);
@@ -849,13 +850,17 @@ TEST_CASE("clip.spectrum shows the levels of a signal's frequencies", "[unit]")
 
 TEST_CASE("audio function jobs keep commands available and report progress or cancellation", "[unit]")
 {
-	for (const std::string command :
-		{"clip.statistics", "clip.estimatePitch", "clip.spectrum", "clip.detectSilence", "event.stripSilence"})
+	for (const std::string command : {"clip.statistics", "clip.estimatePitch", "clip.spectrum", "clip.detectSilence",
+			 "event.stripSilence", "clip.addSilenceRegions"})
 	{
 		INFO(command);
 		Fixture f;
 		f.add(tones(), "jobs");
-		const Json parameters = command == "event.stripSilence" ? Json{{"events", {f.event}}} : Json{{"clip", f.clip}};
+		Json parameters = Json{{"clip", f.clip}};
+		if (command == "event.stripSilence")
+			parameters = Json{{"events", {f.event}}};
+		else if (command == "clip.addSilenceRegions")
+			parameters = Json{{"clips", {f.clip}}};
 		const Json before = f.call("project.get");
 		std::vector<Json> progress;
 		const Json cancelled = test::whileHeld(
@@ -909,8 +914,8 @@ TEST_CASE("Strip Silence jobs never apply sections to a changed project", "[unit
 
 TEST_CASE("audio function jobs report unreadable files without changing the document", "[unit]")
 {
-	for (const std::string command :
-		{"clip.statistics", "clip.estimatePitch", "clip.spectrum", "clip.detectSilence", "event.stripSilence"})
+	for (const std::string command : {"clip.statistics", "clip.estimatePitch", "clip.spectrum", "clip.detectSilence",
+			 "event.stripSilence", "clip.addSilenceRegions"})
 	{
 		INFO(command);
 		Fixture f;
@@ -918,7 +923,11 @@ TEST_CASE("audio function jobs report unreadable files without changing the docu
 		test::settlePeaks(f.client);
 		const Json before = f.call("project.get");
 		REQUIRE(std::filesystem::remove(f.dir.path() / "missing.wav"));
-		const Json parameters = command == "event.stripSilence" ? Json{{"events", {f.event}}} : Json{{"clip", f.clip}};
+		Json parameters = Json{{"clip", f.clip}};
+		if (command == "event.stripSilence")
+			parameters = Json{{"events", {f.event}}};
+		else if (command == "clip.addSilenceRegions")
+			parameters = Json{{"clips", {f.clip}}};
 		CHECK_THAT(f.fails(command, parameters), ContainsSubstring("can't read"));
 		CHECK(f.call("project.get") == before);
 	}
@@ -944,4 +953,113 @@ TEST_CASE("applying measured silence sections validates every range and needs no
 	CHECK(f.call("event.applySilenceSections", parameters).at("events").size() == 1);
 	f.call("history.undo");
 	CHECK(f.call("project.get") == before);
+}
+
+TEST_CASE("clip.addSilenceRegions adds a region per non-silent section of whole clips, as one undo step", "[unit]")
+{
+	Fixture f;
+	const int64_t clip = f.add(tones(), "tones");
+	// A second, unused clip of the same media, as the pool lists it.
+	const int64_t other =
+		f.call("clip.add", {{"media", f.call("project.get").at("clips").at(0).at("media")}, {"name", "Other"}})
+			.at("clip")
+			.at("id")
+			.get<int64_t>();
+
+	// One clip: its two sounds become regions named from autoNumberStart, one undo step, the event untouched.
+	const Json processed = f.call("clip.addSilenceRegions",
+		{{"clips", {clip}}, {"minimumClosed", 0}, {"regionName", "Take"}, {"autoNumberStart", 3}});
+	CHECK(processed.at("sections") == 2);
+	CHECK(processed.at("clips") == Json::array({clip}));
+	REQUIRE(processed.at("regions").size() == 2);
+	CHECK(f.call("history.get").at("steps").back().at("action") == "Detect silence");
+	Json regions = f.call("project.get").at("clips").at(0).at("regions");
+	REQUIRE(regions.size() == 2);
+	CHECK(regions.at(0).at("name") == "Take 3");
+	CHECK(regions.at(1).at("name") == "Take 4");
+	CHECK(std::abs(regions.at(0).at("start").get<int64_t>() - at(0.5)) <= 48);
+	CHECK(std::abs(regions.at(0).at("end").get<int64_t>() - at(1.5)) <= 48);
+	CHECK(std::abs(regions.at(1).at("start").get<int64_t>() - at(2.0)) <= 48);
+	CHECK(std::abs(regions.at(1).at("end").get<int64_t>() - at(2.5)) <= 48);
+	CHECK(f.call("project.get").at("audioEvents").size() == 1);
+	f.call("history.undo");
+	CHECK(f.call("project.get").at("clips").at(0).at("regions").empty());
+
+	// Several clips at once, as Process All Selected does: the region numbers run across them.
+	const Json all = f.call("clip.addSilenceRegions", {{"clips", {clip, other}}, {"minimumClosed", 0}});
+	CHECK(all.at("sections") == 4);
+	REQUIRE(all.at("regions").size() == 4);
+	CHECK(f.call("project.get").at("clips").at(0).at("regions").at(0).at("name") == "Region 1");
+	CHECK(f.call("project.get").at("clips").at(1).at("regions").at(0).at("name") == "Region 3");
+	CHECK(f.call("project.get").at("clips").at(1).at("regions").at(1).at("name") == "Region 4");
+	f.call("history.undo");
+	CHECK(f.call("project.get").at("clips").at(0).at("regions").empty());
+	CHECK(f.call("project.get").at("clips").at(1).at("regions").empty());
+
+	CHECK_THAT(f.fails("clip.addSilenceRegions", {{"clips", {999}}}), ContainsSubstring("no clip 999"));
+	CHECK_THAT(f.fails("clip.addSilenceRegions", {{"clips", {clip, clip}}}), ContainsSubstring("duplicate clip"));
+	CHECK_THAT(f.fails("clip.addSilenceRegions", {{"clips", Json::array()}}), ContainsSubstring("must not be empty"));
+	CHECK_THAT(f.fails("clip.addSilenceRegions", {{"clips", {clip}}, {"openThreshold", -20}, {"closeThreshold", -10}}),
+		ContainsSubstring("closeThreshold must not be higher"));
+}
+
+TEST_CASE("clip.applySilenceRegions takes measured sections without reading the file and validates them", "[unit]")
+{
+	Fixture f;
+	const int64_t clip = f.add(tones(), "sections");
+	test::settlePeaks(f.client);
+	const Json before = f.call("project.get");
+	Json parameters = {{"clips", {clip}}, {"revision", f.call("project.revision").at("revision")}};
+	for (const Json& sections : {Json::array(), Json{{{{"start", -1}, {"end", 100}}}},
+			 Json{{{{"start", 100}, {"end", 50}}}}, Json{{{{"start", 0}, {"end", 4 * g_rate}}}},
+			 Json{{{{"start", 100}, {"end", 200}}, {{"start", 150}, {"end", 300}}}}})
+	{
+		parameters["sections"] = sections;
+		CHECK(!f.fails("clip.applySilenceRegions", parameters).empty());
+		CHECK(f.call("project.get") == before);
+	}
+	// A stale revision fails too.
+	parameters["sections"] = Json{{{{"start", at(0.5)}, {"end", at(1.5)}}}};
+	parameters["revision"] = parameters.at("revision").get<int64_t>() + 1;
+	CHECK_THAT(f.fails("clip.applySilenceRegions", parameters), ContainsSubstring("changed meanwhile"));
+	parameters["revision"] = f.call("project.revision").at("revision");
+	// With the file gone, the measured sections still apply.
+	REQUIRE(std::filesystem::remove(f.dir.path() / "sections.wav"));
+	const Json applied = f.call("clip.applySilenceRegions", parameters);
+	CHECK(applied.at("sections") == 1);
+	REQUIRE(applied.at("regions").size() == 1);
+	const Json regions = f.call("project.get").at("clips").at(0).at("regions");
+	REQUIRE(regions.size() == 1);
+	CHECK(regions.at(0).at("name") == "Region 1");
+	CHECK(regions.at(0).at("start").get<int64_t>() == at(0.5));
+	CHECK(regions.at(0).at("end").get<int64_t>() == at(1.5));
+	f.call("history.undo");
+	CHECK(f.call("project.get") == before);
+}
+
+TEST_CASE("clip.addSilenceRegions jobs never apply sections to a changed project", "[unit]")
+{
+	for (const std::string change : {"edit", "undo", "new project", "remove"})
+	{
+		INFO(change);
+		Fixture f;
+		const int64_t clip = f.add(tones(), "stale");
+		Json changed;
+		const Json done = test::whileHeld(f.engine, f.client, "clip.addSilenceRegions", {{"clips", {clip}}},
+			[&](uint64_t)
+			{
+				if (change == "edit")
+					f.call("event.set", {{"events", {f.event}}, {"lock", true}});
+				else if (change == "undo")
+					f.call("history.undo");
+				else if (change == "new project")
+					f.call("project.new");
+				else
+					f.call("event.remove", {{"events", {f.event}}});
+				changed = f.call("project.get");
+			});
+		CHECK(done.at("state") == "failed");
+		CHECK_THAT(done.at("error").get<std::string>(), ContainsSubstring("changed meanwhile"));
+		CHECK(f.call("project.get") == changed);
+	}
 }
