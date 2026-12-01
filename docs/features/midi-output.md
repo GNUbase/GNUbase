@@ -15,6 +15,16 @@ directly or through a MIDI device, and so can the metronome's MIDI click.
   device's output, on the track's MIDI channel. This is GNUbase's form of the reference's choice of the device in the
   Output Routing: the track's own instrument or port comes first. A change of a device's output takes the tracks along
   at once, and the notes they held on the old port end there.
+- **MIDI sends** (reference manual p. 1106). A MIDI or instrument track's send slot takes a MIDI output port key as its
+  `output` (`channel.set` `midiSends` `slots`), beside the existing instrument channel id or 0 for Track Output. Each
+  send plays its effect's events to that port alongside the track's main output, with controllers, pitch bend and
+  pressure, before or after the modifiers and inserts according to Pre. A send to the track's own port merges with the
+  main output, so its controllers arrive once. Port sends follow the track's mute button, mute automation, solo and
+  disable state through their own MIDI strip. Each send keeps its notes independently on the port: removing, bypassing,
+  switching off or rerouting it ends the notes it started there, except those another source still holds. Note-offs left
+  over from a previous destination cannot end another source's notes on the new port. Timing, disconnected ports and
+  hot-plug use the same sender as direct routing. Undo and project files keep the port output; removing the effect
+  clears it. MCP `channel_set` and Lua `gnubase.channel.set` accept the same output.
 - **The MIDI click** (`metronome.set` `midi` `port`, [metronome.md](metronome.md)) plays to a port instead of an
   instrument: the two replace each other. It goes after the channels, with the same timing.
 - **MIDI > Reset** (p. 351), the panic button: `midi.reset` sends All Notes Off (CC 123) and Reset All Controllers
@@ -66,10 +76,15 @@ output, MIDI expression points keeping their sound's port after transposition wi
 note-off of a sound that leaves its port. `tests/rtcheck_tests.cpp` also covers live drum notes sharing a pitch on
 separate ports, transposition, graph changes and mute without allocating.
 
+Port send tests in `tests/midioutput_tests.cpp` cover MIDI and instrument tracks, sample timing, Pre, controllers, mute,
+a send to the track's own port, deterministic processing, rerouting and bypass with shared notes, undo and project
+files. `tests/rtcheck_tests.cpp` covers port sends and rerouting without allocating or locking.
+`tests/mcptools_tests.cpp` and `tests/lua/midi.lua` cover the generated bindings; `tests/inspector_tests.cpp` checks
+displaying an output port set through the engine API.
+
 Not yet:
 - The inspector's and the track list's choice of a port or a device in the Output Routing, and the MIDI device
   manager's Output.
-- MIDI sends to a port.
 - MIDI > Reset for the instruments inside GNUbase, its menu item, and Reset on Stop (p. 1610).
 - The Drum Map Setup's Output pop-up of the ports (it has a text field for the key) and auditioning in the setup.
 - MIDI effects keep their existing voice matching by channel and pitch. Equal notes on different sound outputs can

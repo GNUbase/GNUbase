@@ -922,32 +922,32 @@ namespace gnubase::engine
 			m_slots->retire(generation);
 	}
 
+	std::string AudioEngine::midiOutputPort(const RenderChannel& channel) const
+	{
+		const auto device = m_deviceOutputs.find(channel.device);
+		if (!channel.midiOutputPort.empty() || channel.type != TrackType::Midi ||
+			channel.output.kind != RenderTarget::Kind::None || device == m_deviceOutputs.end())
+			return channel.midiOutputPort;
+		return device->second;
+	}
+
 	void AudioEngine::attachPorts(const RenderSnapshot& snapshot, Program& program, uint64_t generation)
 	{
 		// A channel that comes back to its port before its release ran keeps its notes there.
-		std::map<std::pair<ObjectId, int>, std::shared_ptr<MidiPorts::HeldNotes>> kept;
-		// A MIDI channel that plays to neither an instrument nor a port of its own plays to its device's (p. 1113).
-		const auto portOf = [this](const RenderChannel& channel)
-		{
-			const auto device = m_deviceOutputs.find(channel.device);
-			if (!channel.midiOutputPort.empty() || channel.type != TrackType::Midi ||
-				channel.output.kind != RenderTarget::Kind::None || device == m_deviceOutputs.end())
-				return channel.midiOutputPort;
-			return device->second;
-		};
+		std::map<std::tuple<ObjectId, size_t, int>, std::shared_ptr<MidiPorts::HeldNotes>> kept;
 		// What plays to a port: a channel, some of its drum sounds, or the MIDI click as channel 0 after them, with
 		// its node and the port's key.
 		const auto attach = [&](ObjectId source, int node, const std::string& port,
-								const std::shared_ptr<const SoundPortEvents>& sounds, uint32_t output)
+								const std::shared_ptr<const SoundPortEvents>& sounds, uint32_t output, size_t send = 0)
 		{
 			if (port.empty())
 				return;
 			const int slot = m_midi.outputSlot(port);
-			const std::pair<ObjectId, int> key{source, slot};
+			const std::tuple<ObjectId, size_t, int> key{source, send, slot};
 			// Drum sounds on the port of the channel's MIDI device share the channel's notes there.
 			if (const auto shared = kept.find(key); shared != kept.end())
 			{
-				program.midiOutputs.push_back({node, slot, shared->second, sounds, output});
+				program.midiOutputs.push_back({node, slot, shared->second, sounds, output, send != 0});
 				return;
 			}
 			std::shared_ptr<MidiPorts::HeldNotes> held;
@@ -962,16 +962,25 @@ namespace gnubase::engine
 			}
 			if (!held)
 				held = std::make_shared<MidiPorts::HeldNotes>();
-			program.midiOutputs.push_back({node, slot, held, sounds, output});
+			program.midiOutputs.push_back({node, slot, held, sounds, output, send != 0});
 			kept.emplace(key, std::move(held));
 		};
 		for (const RenderChannel& channel : snapshot.channels)
 		{
 			const int node = program.graph.find(channel.id);
-			attach(channel.id, node, portOf(channel), nullptr, {});
+			const std::string own = midiOutputPort(channel);
+			attach(channel.id, node, own, nullptr, {});
 			if (const auto sounds = m_soundPorts.find(channel.id); sounds != m_soundPorts.end())
 				for (const std::string& port : channel.soundPorts)
 					attach(channel.id, node, port, sounds->second, static_cast<uint32_t>(m_midi.outputSlot(port) + 1));
+			for (size_t s = 0; s < channel.midiSends.slots.size(); ++s)
+			{
+				const midi::EffectSlot& send = channel.midiSends.slots[s];
+				const auto found = m_portSends.find({channel.id, s});
+				if (!channel.midiSends.bypass && send.on && !send.effect.empty() && send.port != own &&
+					found != m_portSends.end())
+					attach(channel.id, found->second.node, send.port, nullptr, {}, s + 1);
+			}
 		}
 		if (snapshot.metronome.midi && m_clickNode >= 0)
 			attach(0, m_clickNode, snapshot.metronome.port, nullptr, {});
@@ -986,7 +995,7 @@ namespace gnubase::engine
 				[started](const PendingPortRelease& release) { return release.generation <= started; }),
 			m_portReleases.end());
 		for (const PendingPortRelease& release : m_portReleases)
-			program.portReleases.push_back({-1, release.channelAndSlot.second, release.held, nullptr, {}});
+			program.portReleases.push_back({-1, std::get<2>(release.channelAndSlot), release.held, nullptr, {}});
 	}
 
 	int AudioEngine::sourceNode(ObjectId channel) const
@@ -1119,8 +1128,13 @@ namespace gnubase::engine
 			resolve(sequence->drumInput);
 
 			for (size_t s = 0; s < channel.midiSendOutputs.size(); ++s)
+			{
 				if (const int output = channel.midiSendOutputs[s]; output >= 0)
 					sequence->sendOutputs[s] = snapshot.channels[static_cast<size_t>(output)].id;
+				// A send to the track's own port merges with its output, as one to its own instrument does.
+				if (sequence->sends.slots[s].port == midiOutputPort(channel))
+					sequence->sends.slots[s].port.clear();
+			}
 			// An instrument chases the controller events of the MIDI tracks routed to it with its own, so the latest of
 			// each kind wins, whichever track it is on; not those of a track that its mute button mutes (a mute lane's
 			// track it chases, not knowing where the lane mutes). A routed track chases its own into its strip alone
@@ -1211,13 +1225,40 @@ namespace gnubase::engine
 		// The MIDI sends to other instrument tracks, in the order of their nodes (graph::describe). A send keeps its
 		// way while it plays to the same instrument; one that goes leaves its notes to end there.
 		size_t sendNode = 0;
+		std::map<std::pair<ObjectId, size_t>, PortSend> portSends;
 		for (const RenderChannel& channel : snapshot.channels)
 			for (size_t s = 0; s < channel.midiSendOutputs.size(); ++s)
 			{
-				if (channel.midiSendOutputs[s] < 0)
+				if (channel.midiSendOutputs[s] == -1)
 					continue;
 				while (desc.nodes[sendNode].kind != graph::NodeKind::MidiSend)
 					++sendNode;
+				if (channel.midiSendOutputs[s] == -2)
+				{
+					const std::pair<ObjectId, size_t> key{channel.id, s};
+					const std::string& port = channel.midiSends.slots[s].port;
+					const auto old = m_portSends.find(key);
+					const auto state =
+						old != m_portSends.end() && old->second.port == port && m_opened == snapshot.opened
+						? old->second.state
+						: std::make_shared<ChannelState>();
+					// Only the track's mute automation: its controllers already went through the send effect.
+					std::unique_ptr<ChannelAutomation> automation = channelAutomation(channel, snapshot.maxVolume);
+					automation->lanes.erase(
+						std::remove_if(automation->lanes.begin(), automation->lanes.end(),
+							[](const PlayedLane& lane) { return lane.target.type != AutomationTargetType::Mute; }),
+						automation->lanes.end());
+					if (!automation->sameContent(state->automation.latest()))
+						state->automation.setAutomation(std::move(automation));
+					auto strip = std::make_shared<ChannelStrip>(state,
+						std::make_shared<MidiSendTap>(sequencers.at(channel.id), s), Panning{}, std::nullopt,
+						channel.quiet);
+					strip->playsMidiTrack();
+					strip->playsProject(snapshot.opened);
+					portSends[key] = {static_cast<int>(sendNode), port, state};
+					desc.nodes[sendNode++].processor = std::move(strip);
+					continue;
+				}
 				const ObjectId target = snapshot.channels[static_cast<size_t>(channel.midiSendOutputs[s])].id;
 				Instrument& instrument = instruments.at(target);
 				const std::pair<ObjectId, size_t> key{channel.id, s};
@@ -1243,6 +1284,7 @@ namespace gnubase::engine
 		m_sequencers = std::move(sequencers);
 		m_inputTransformers = std::move(transformers);
 		m_instruments = std::move(instruments);
+		m_portSends = std::move(portSends);
 		m_opened = snapshot.opened;
 		updateSamples();
 	}
@@ -1802,7 +1844,7 @@ namespace gnubase::engine
 		// In the order of the channels, so that the ports get the same for any number of threads.
 		for (const PortOutput& port : program.midiOutputs)
 			m_midi.send(port.slot, port.sounds ? port.sounds->events : program.graph.eventsOut(port.node), portTime,
-				format.sampleRate, *port.held, port.sounds ? static_cast<int64_t>(port.output) : -1);
+				format.sampleRate, *port.held, port.sounds ? static_cast<int64_t>(port.output) : -1, port.send);
 		// What the graph fed the tracks that record a channel or an output bus, after their faders, which the recorder
 		// copies in this block: the graph plays them before those tracks, as their input's connections say.
 		for (size_t s = 0; s < program.recordSources.size(); ++s)

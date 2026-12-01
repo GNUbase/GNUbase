@@ -3382,6 +3382,12 @@ TEST_CASE("the inspector's MIDI Inserts and MIDI Sends sections show and change 
 	CHECK(window.shows(".inspector valuefield[control=midiSends-0-parameter-gate]", "20"));
 	window.call("history.undo");
 	CHECK(window.shows(".inspector valuefield[control=midiSends-0-parameter-gate]", "75"));
+	// An output set through the engine API can be a port, including one that isn't connected here.
+	window.call("channel.set",
+		{{"channel", window.channel(keys).at("id")}, {"midiSends", {{"slots", {{{"output", "dummy/out/Send"}}}}}}});
+	REQUIRE(window.shows(".inspector select[control=midiSends-0-output]", "dummy/out/Send"));
+	choose(".inspector select[control=midiSends-0-output]", 0);
+	CHECK(sends().at("slots")[0].at("output") == "dummy/out/Send");
 
 	// Tracks without notes don't have them.
 	window.list.select({vox});

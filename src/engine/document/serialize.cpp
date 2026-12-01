@@ -2116,7 +2116,7 @@ namespace gnubase::engine
 				}
 			slots.push_back({{"effect", slot.effect}, {"on", slot.on}, {"parameters", std::move(parameters)}});
 			if (sends)
-				slots.back()["output"] = slot.output;
+				slots.back()["output"] = slot.port.empty() ? Json(slot.output) : Json(slot.port);
 		}
 		Json json = {{"bypass", rack.bypass}, {"slots", std::move(slots)}};
 		if (sends)
@@ -2172,9 +2172,11 @@ namespace gnubase::engine
 				const Json& output = given.at("output");
 				if (!sends)
 					throw std::invalid_argument(name + ".output: only the MIDI sends play to another output");
-				if (!output.is_number_integer() || output.get<int64_t>() < 0)
-					throw std::invalid_argument(name + ".output must be a channel id, or 0 for the track's output");
-				slot.output = output.get<uint64_t>();
+				if (!output.is_string() && (!output.is_number_integer() || output.get<int64_t>() < 0))
+					throw std::invalid_argument(
+						name + ".output must be a channel id, a MIDI output port key, or 0 for the track's output");
+				slot.port = output.is_string() ? output.get<std::string>() : std::string();
+				slot.output = output.is_string() ? 0 : output.get<uint64_t>();
 			}
 			if (given.contains("effect"))
 			{
@@ -2189,7 +2191,10 @@ namespace gnubase::engine
 					// A send whose effect is removed plays nowhere: an output the inspector doesn't show any more
 					// mustn't count as a loop (#1149).
 					if (id.empty() && !given.contains("output"))
+					{
 						slot.output = 0;
+						slot.port.clear();
+					}
 					slot.effect = id;
 					slot.parameters.clear();
 					if (info != nullptr)
@@ -2505,7 +2510,10 @@ namespace gnubase::engine
 				// Files from before #1350 can give a send without an effect an output, which channel.set refuses.
 				for (midi::EffectSlot& slot : channel.midiSends.slots)
 					if (slot.effect.empty())
+					{
 						slot.output = 0;
+						slot.port.clear();
+					}
 			}
 			// Files from before #178 have no input transformers.
 			if (midi && item.contains("inputTransformer"))

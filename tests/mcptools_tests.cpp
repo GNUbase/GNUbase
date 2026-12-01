@@ -117,6 +117,17 @@ TEST_CASE("MCP clients create, save and open projects", "[integration]")
 		ContainsSubstring("missing.dawproject"));
 }
 
+TEST_CASE("MCP clients route MIDI sends to output ports", "[integration]")
+{
+	Engine engine;
+	McpClient mcp(engine);
+	const Json channel = mcp.call("track_add", {{"type", "midi"}}).at("channel").at("id");
+	const Json changed = mcp.call("channel_set",
+		{{"channel", channel},
+			{"midiSends", {{"slots", {{{"effect", "chordGenerator"}, {"output", "dummy/out/Send"}}}}}}});
+	CHECK(changed.at("channel").at("midiSends").at("slots")[0].at("output") == "dummy/out/Send");
+}
+
 TEST_CASE("MCP clients list, add, change, move and remove tracks", "[integration]")
 {
 	Engine engine;
