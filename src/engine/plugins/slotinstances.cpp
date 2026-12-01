@@ -22,6 +22,7 @@ namespace gnubase::engine::plugins
 		{
 			Deactivate,
 			Reactivate,
+			LowLatency, // switches the plugin's low-latency mode to Instance::lowLatency and activates it again
 			Destroy,
 		};
 	}
@@ -148,6 +149,7 @@ namespace gnubase::engine::plugins
 		bool inGraph = false;
 		bool leaving = false;            // waits for retire
 		Action action = Action::Destroy; // what retire does with it
+		bool lowLatency = false;         // the low-latency mode Action::LowLatency switches to
 		double triedRate = 0.0;          // what it was last activated for: a plugin that failed isn't tried again
 		uint32_t triedFrames = 0;
 
@@ -187,6 +189,12 @@ namespace gnubase::engine::plugins
 					break;
 				case Action::Reactivate:
 					current->deactivate();
+					set({current, sampleRate > 0.0 && current->activate(sampleRate, maxFrames) ? "active" : "failed"});
+					break;
+				case Action::LowLatency:
+					current->deactivate();
+					if (plugin::LowLatency* low = plugin::extension<plugin::LowLatency>(current->plugin()))
+						low->setLowLatency(lowLatency);
 					set({current, sampleRate > 0.0 && current->activate(sampleRate, maxFrames) ? "active" : "failed"});
 					break;
 				}
@@ -346,6 +354,22 @@ namespace gnubase::engine::plugins
 			m_leaving.push_back(instance->second);
 			instance = m_instances.erase(instance);
 		}
+	}
+
+	void SlotInstances::setLowLatency(uint64_t slot, bool enabled)
+	{
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+			return;
+		const std::shared_ptr<Instance>& instance = found->second;
+		if (instance->lowLatency == enabled || instance->leaving)
+			return; // retire comes first
+		instance->lowLatency = enabled;
+		instance->action = Action::LowLatency;
+		// Out of the graph first, if it is in one: retire acts once the audio thread runs a graph without it.
+		instance->inGraph = false;
+		instance->leaving = true;
+		m_leaving.push_back(instance);
 	}
 
 	std::shared_ptr<PluginSlot> SlotInstances::processor(uint64_t slot) const

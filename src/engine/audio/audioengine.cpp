@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audio/audioengine.h"
 
+#include "engine/document/latencycommands.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/stripparameters.h"
 #include "engine/engine.h"
@@ -607,7 +608,8 @@ namespace gnubase::engine
 			(m_snapshots.latest().revision != m_revision || autoMonitoring() != m_autoMonitoring ||
 				listenGains() != m_listenGains || m_settings.get(settings::g_audioMutePreSends) != m_mutePreSends ||
 				meterPosition() != m_meterPosition || deviceOutputs() != m_deviceOutputs ||
-				m_settings.get(settings::g_editingTreatMutedAudioLikeDeleted) != m_treatMutedAudioLikeDeleted))
+				m_settings.get(settings::g_editingTreatMutedAudioLikeDeleted) != m_treatMutedAudioLikeDeleted ||
+				constrainLatency() != m_constrainLatency || constrainThreshold() != m_constrainThreshold))
 			rebuild();
 		updateRecorder();
 	}
@@ -674,6 +676,19 @@ namespace gnubase::engine
 		return AutoMonitoring::TapeMachine;
 	}
 
+	bool AudioEngine::constrainLatency() const
+	{
+		return m_settings.get(settings::g_audioConstrainLatency);
+	}
+
+	uint32_t AudioEngine::constrainThreshold() const
+	{
+		// The user setting is in milliseconds; the graph compares samples at the device's rate.
+		const double rate = m_device ? m_device->format().sampleRate : m_snapshots.latest().sampleRate;
+		const double ms = std::max(0.0, m_settings.get(settings::g_audioConstrainLatencyThreshold));
+		return static_cast<uint32_t>(std::lround(ms * rate / 1000.0));
+	}
+
 	MeterPosition AudioEngine::meterPosition() const
 	{
 		const std::string position = m_settings.get(settings::g_meterPosition);
@@ -706,6 +721,8 @@ namespace gnubase::engine
 		m_mutePreSends = m_settings.get(settings::g_audioMutePreSends);
 		m_meterPosition = meterPosition();
 		m_treatMutedAudioLikeDeleted = m_settings.get(settings::g_editingTreatMutedAudioLikeDeleted);
+		m_constrainLatency = constrainLatency();
+		m_constrainThreshold = constrainThreshold();
 		const audio::DeviceFormat& format = m_device->format();
 		// Channels that stopped listening stay on the listen bus until their listen node glided them out.
 		std::vector<ObjectId> fading;
@@ -968,6 +985,23 @@ namespace gnubase::engine
 		return status.empty() ? "loading" : status; // the graph is built again after the command
 	}
 
+	Json AudioEngine::slotLatency(ObjectId slot) const
+	{
+		// A slot latency constraining turned off adds none: its node passes the audio unchanged.
+		const bool off = m_constrainedOff.count(slot) != 0;
+		uint32_t latency = 0;
+		bool lowLatency = false;
+		if (!off && m_device && m_slots)
+			if (const std::shared_ptr<plugins::PluginSlot> processor = m_slots->processor(slot))
+			{
+				latency = processor->latency();
+				if (const plugin::LowLatency* low = plugin::extension<plugin::LowLatency>(processor->plugin()))
+					lowLatency = low->lowLatency();
+			}
+		return {
+			{"latency", latency}, {"lowLatency", lowLatency || m_constrainedLowLatency.count(slot) != 0}, {"off", off}};
+	}
+
 	void AudioEngine::attachSlots(const RenderSnapshot& snapshot, graph::GraphDesc& desc)
 	{
 		if (!m_slots)
@@ -978,9 +1012,55 @@ namespace gnubase::engine
 				wanted.push_back({&slot, static_cast<uint32_t>(channelCount(channel.format))});
 		const audio::DeviceFormat& format = m_device->format();
 		m_slots->update(wanted, format.sampleRate, format.blockSize);
+		// Latency constraining (the user settings audio.constrainLatency and audio.constrainLatencyThreshold,
+		// reference manual p. 994, #119) applies to the slots of channels on a live path: instrument channels,
+		// record-enabled audio tracks, group and effect channels.
+		std::map<ObjectId, bool> livePath; // per slot: its channel is one
+		for (const RenderChannel& channel : snapshot.channels)
+		{
+			const bool live = channel.type == TrackType::Instrument || channel.type == TrackType::Group ||
+				channel.type == TrackType::Effect || (channel.type == TrackType::Audio && channel.recordEnable);
+			for (const RenderSlot& slot : channel.slots)
+				livePath[slot.id] = live;
+		}
 		for (graph::NodeDesc& node : desc.nodes)
 			if (node.kind == graph::NodeKind::PluginSlot)
+			{
 				node.processor = m_slots->processor(node.object);
+				if (!node.processor)
+				{
+					m_constrainedOff.erase(node.object);
+					m_constrainedLowLatency.erase(node.object);
+					continue;
+				}
+				const bool live = livePath[node.object];
+				if (!m_constrainLatency || !live)
+				{
+					// Not constrained: a slot the last build left out or switched to low latency goes back to normal.
+					m_constrainedOff.erase(node.object);
+					if (m_constrainedLowLatency.erase(node.object) != 0)
+						m_slots->setLowLatency(node.object, false);
+					continue;
+				}
+				const auto slot = std::static_pointer_cast<plugins::PluginSlot>(node.processor);
+				m_constrainedOff.erase(node.object); // set again below if it is turned off now
+				const bool hasLowLatency = plugin::extension<plugin::LowLatency>(slot->plugin()) != nullptr;
+				switch (constrainDecision(slot->latency(), m_constrainThreshold, hasLowLatency))
+				{
+				case Constrained::Keep:
+					break;
+				case Constrained::LowLatency:
+					// The plugin reports its lower latency once it is activated again in its low-latency mode;
+					// until then the graph keeps it as it is.
+					m_constrainedLowLatency.insert(node.object);
+					m_slots->setLowLatency(node.object, true);
+					break;
+				case Constrained::Off:
+					node.processor = nullptr; // turned off: the audio passes the slot unchanged
+					m_constrainedOff.insert(node.object);
+					break;
+				}
+			}
 	}
 
 	void AudioEngine::attachMidi(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation)
