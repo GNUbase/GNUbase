@@ -4228,7 +4228,9 @@ namespace gnubase::engine
 			for (auto it = lane.points.begin(); it != lane.points.end();)
 			{
 				if (it->second.position.value > at)
+				{
 					it = lane.points.erase(it);
+				}
 				else
 				{
 					if (it->second.position.value == at)
