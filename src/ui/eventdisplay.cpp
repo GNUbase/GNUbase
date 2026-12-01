@@ -694,13 +694,13 @@ namespace gnubase::ui
 				m_trackNames[lanes[track]].names.push_back({start, end - start, nameOf(event)});
 			}
 			m_events.push_back({event.at("id").get<uint64_t>(), lanes[track], start, end, event.value("mute", false),
-				std::nullopt, !onTrackLane, !onTrackLane});
+				std::nullopt, !onTrackLane, !onTrackLane, {}});
 			if (const std::optional<size_t> taken = takeLane(event))
 			{
 				m_tracks[*taken].events.push_back(span);
 				m_trackNames[*taken].names.push_back({start, end - start, nameOf(event)});
 				m_events.push_back({event.at("id").get<uint64_t>(), *taken, start, end, event.value("mute", false),
-					std::nullopt, false, !onTrackLane});
+					std::nullopt, false, !onTrackLane, {}});
 			}
 			m_end = std::max(m_end, end);
 		};
@@ -831,7 +831,7 @@ namespace gnubase::ui
 				if (counted != clipHitpoints.end())
 					for (const int64_t frame : counted->second)
 					{
-						const double at = (frame - event.at("offset").get<double>()) / waveRate;
+						const double at = (static_cast<double>(frame) - event.at("offset").get<double>()) / waveRate;
 						if (at >= 0.0 && at < length)
 							hitpoints.push_back(start + at);
 					}
@@ -1373,7 +1373,7 @@ namespace gnubase::ui
 					continue;
 				last = x;
 				rml += R"(<div class="hitpoint"><div class="hitpoint-line"/><div class="hitpoint-handle"/></div>)";
-				placed.push_back({x, shown.lane});
+				placed.emplace_back(x, shown.lane);
 			}
 		}
 		if (rml != m_hitpointRows)
@@ -1384,10 +1384,10 @@ namespace gnubase::ui
 		for (size_t i = 0; i < placed.size(); ++i)
 			if (Rml::Element* marker = m_hitpoints->GetChild(static_cast<int>(i)))
 			{
+				const size_t lane = placed[i].second;
 				marker->SetProperty(Rml::PropertyId::Left, dp(placed[i].first));
-				marker->SetProperty(Rml::PropertyId::Top, dp(m_laneTops[placed[i].second] - m_view.top));
-				marker->SetProperty(
-					Rml::PropertyId::Height, dp(m_laneTops[placed[i].second + 1] - m_laneTops[placed[i].second]));
+				marker->SetProperty(Rml::PropertyId::Top, dp(m_laneTops[lane] - m_view.top));
+				marker->SetProperty(Rml::PropertyId::Height, dp(m_laneTops[lane + 1] - m_laneTops[lane]));
 			}
 	}
 

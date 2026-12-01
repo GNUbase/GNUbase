@@ -406,7 +406,7 @@ TEST_CASE("the project window shows the selected audio event's hitpoints while t
 	test::UiApp app{{1200, 800}};
 	app.setDpRatio(0.5F); // window pixels per dp, as the arranger tests set
 	ui::EventDisplay& display = app.appUi().showProject();
-	test::TempDir dir;
+	const test::TempDir dir;
 	const std::filesystem::path file = dir.path() / "bursts.wav";
 	test::Audio bursts;
 	bursts.samples.assign(g_second, 0.0F);
@@ -451,7 +451,7 @@ TEST_CASE("the project window shows the selected audio event's hitpoints while t
 	for (size_t i = 0; i < g_bursts.size(); ++i)
 	{
 		const double at = static_cast<double>(g_second + g_bursts[i]) / 48000.0; // seconds where the burst plays
-		const double expected = area.at("x").get<double>() + (at - view.start) / view.scale * 0.5;
+		const double expected = area.at("x").get<double>() + ((at - view.start) / view.scale) * 0.5;
 		CHECK(std::abs(lines().at(i).at("box").at("x").get<double>() - expected) < 2.0);
 	}
 

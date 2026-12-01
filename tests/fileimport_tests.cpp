@@ -380,6 +380,8 @@ TEST_CASE("File > Import > Audio File puts the files on the selected audio track
 	const std::string snare = writeAudio(dir.path() / "snare.wav", 4800);
 	test::UiApp app({900, 640});
 	ui::EventDisplay& display = app.appUi().showProject();
+	// Automatic hitpoint detection off: the undo steps this checks are the import's, not the detection job's.
+	app.call("settings.set", {{"key", "editing.automaticHitpointDetection"}, {"value", false}});
 	const auto add = [&app](const Json& parameters)
 	{ return app.call("track.add", parameters).at("track").at("id").get<uint64_t>(); };
 	const uint64_t keys = add({{"type", "midi"}, {"name", "Keys"}});

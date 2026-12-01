@@ -1297,7 +1297,7 @@ TEST_CASE("Flatten discards slice origins and removes files after an outer rollb
 
 TEST_CASE("imported and recorded audio gets its hitpoints detected automatically", "[integration]")
 {
-	test::TempDir dir;
+	const test::TempDir dir;
 	engine::Engine engine;
 	engine::Client client(engine, "automatic hitpoint detection test");
 	const auto call = [&](const std::string& command, const Json& parameters = Json::object())
