@@ -42,6 +42,14 @@
 	overflow: hidden;
 }
 
+/* The in-place editor's lane headers are in its track's row of the track list, under the keyboard (#1766, reference
+   manual p. 1259), so the header in the editor takes no width: the lane's area spans the lane, under the note
+   display's grid. The header keeps its height, which the Articulations lane's row needs. */
+.controller-lanes.headers-out .controller-lane-header
+{
+	width: 0;
+}
+
 /* As wide as the header inside its frame, not a text button's 64 dp, which the header would cut off (#1774). */
 .controller-lane-type
 {
@@ -139,7 +147,7 @@
 	display: block;
 }
 
-.controller-lane[lane-kind=articulations] .controller-lane-type
+.controller-lane-header[lane-kind=articulations] .controller-lane-type
 {
 	display: block; /* not on a line of the header's, which is taller than the row beside it */
 	height: 14dp;

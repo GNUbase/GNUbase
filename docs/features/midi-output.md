@@ -30,14 +30,14 @@ directly or through a MIDI device, and so can the metronome's MIDI click.
   Default (empty) or the track's own port plays on the track's. Each note carries its sound's output through the render
   snapshot and sequencer, independently of its played pitch and MIDI channel. Sounds that share an O-note and channel
   keep their own outputs, including after the track's MIDI modifiers, global transposition or an articulation slot
-  changes the note's pitch or channel. Poly pressure and note expression follow the note too; controllers and programs
-  stay on the track's output. MIDI thru and the drum editor's auditions take the same way. Output indices become stable
-  MIDI port slots on the command thread, before the audio thread runs; the sequencer uses a fixed pool for notes on
-  ports, without allocating. The strip takes events with an output index out of what the track's instrument plays
-  (`SoundPortEvents`), and the sender selects them by that index. A note-off retains the output of its note-on after a
-  sound's output changes, including a note that started on the track's instrument or port and one whose old port another
-  sound still uses. When the last of a track's sounds leaves a port, its held notes end there at the next block.
-  Instrument tracks play their sounds on their own instrument.
+  changes the note's pitch or channel. Poly pressure and note expression, including MIDI expression points, follow the
+  note too; part controllers and programs stay on the track's output. MIDI thru and the drum editor's auditions take the
+  same way. Output indices become stable MIDI port slots on the command thread, before the audio thread runs; the
+  sequencer uses a fixed pool for notes on ports, without allocating. The strip takes events with an output index out of
+  what the track's instrument plays (`SoundPortEvents`), and the sender selects them by that index. A note-off retains
+  the output of its note-on after a sound's output changes, including a note that started on the track's instrument or
+  port and one whose old port another sound still uses. When the last of a track's sounds leaves a port, its held notes
+  end there at the next block. Instrument tracks play their sounds on their own instrument.
 - **Timing.** After the graph processed a block, the audio thread queues each port channel's events, lock-free and
   without allocating, in the order of the channels (`MidiPorts::send` in `src/engine/audio/midiports.h`): each at the
   host time of the block's start plus its frame offset and the device's output latency, as it reported it last
@@ -62,8 +62,9 @@ MIDI thru, not on the track's instrument, a sound on the track's own port, a sou
 outputs for sounds sharing a note and channel in playback and MIDI thru, modifiers, global and articulation
 transposition keeping the sound's output, the original output retained when a sounding note's map changes, also on an
 instrument and a port another sound still uses, live transposed notes, muting every output, MIDI inserts preserving the
-output, and the note-off of a sound that leaves its port. `tests/rtcheck_tests.cpp` also covers live drum notes sharing
-a pitch on separate ports, transposition, graph changes and mute without allocating.
+output, MIDI expression points keeping their sound's port after transposition with a shared key and channel, and the
+note-off of a sound that leaves its port. `tests/rtcheck_tests.cpp` also covers live drum notes sharing a pitch on
+separate ports, transposition, graph changes and mute without allocating.
 
 Not yet:
 - The inspector's and the track list's choice of a port or a device in the Output Routing, and the MIDI device

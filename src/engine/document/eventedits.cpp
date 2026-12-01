@@ -4110,6 +4110,8 @@ namespace gnubase::engine
 				clipboard.cursor = cursorOf(context);
 				Json result = clipboardInfo(clipboard);
 				m_clipboard = std::make_shared<const RangeClipboard>(std::move(clipboard));
+				// The notes it copied are what a paste on a controller lane makes modulation of (#737, p. 1180).
+				m_laneClipboard = std::make_shared<const LaneClipboard>(LaneClipboard{{}, m_clipboard->midiParts});
 				context.emit("rangeClipboard.changed", result);
 				return result;
 			});
@@ -4137,6 +4139,8 @@ namespace gnubase::engine
 						removeItem(project, item, 0, context);
 					Json result = clipboardInfo(clipboard);
 					m_clipboard = std::make_shared<const RangeClipboard>(std::move(clipboard));
+					// The notes it cut are what a paste on a controller lane makes modulation of (#737, p. 1180).
+					m_laneClipboard = std::make_shared<const LaneClipboard>(LaneClipboard{{}, m_clipboard->midiParts});
 					context.emit("rangeClipboard.changed", result);
 					return result;
 				}
@@ -4150,6 +4154,8 @@ namespace gnubase::engine
 					cutMarkers(project, cut, context);
 				Json result = clipboardInfo(clipboard);
 				m_clipboard = std::make_shared<const RangeClipboard>(std::move(clipboard));
+				// The notes it cut are what a paste on a controller lane makes modulation of (#737, p. 1180).
+				m_laneClipboard = std::make_shared<const LaneClipboard>(LaneClipboard{{}, m_clipboard->midiParts});
 				context.emit("rangeClipboard.changed", result);
 				return result;
 			});

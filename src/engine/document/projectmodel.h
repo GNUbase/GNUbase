@@ -128,6 +128,20 @@ namespace gnubase::engine
 		std::vector<std::pair<size_t, size_t>> lanes;
 	};
 
+	// What the controller lane context menu's Cut and Copy keep for controller.paste, and what range.copy and
+	// range.cut keep of the notes they copy, so that pasting on a lane can make modulation of them
+	// (controllerlanes.cpp, eventedits.cpp, reference manual pp. 1160, 1180): whichever was copied last. Not part of
+	// the project or of undo.
+	struct LaneClipboard
+	{
+		// The events cut or copied on a lane, of every part they came from, with their positions in project
+		// ticks as they were when copied, so that a paste doesn't depend on the source part still existing or
+		// staying where it was.
+		std::vector<Controller> controllers;
+		// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
+		std::vector<MidiPart> midiParts; // the notes an editor copied, as the range clipboard holds them whole
+	};
+
 	// What automation.copy keeps for automation.paste (eventedits.cpp, reference manual pp. 878-879): the automation
 	// of lanes in a range as range.copy keeps it, with what finds a lane's parameter on other tracks. Not part of the
 	// project or of undo.
@@ -171,6 +185,9 @@ namespace gnubase::engine
 		// Registers a command defined in another file, such as quantize.* (#132). A command that changes the project
 		// is one undo step named action, like the commands here, and transactions can run it.
 		void addEdit(Engine& engine, CommandInfo info, std::string action, Handler handler);
+		// Registers a command that manages the project or its history and records no undo step, such as the clipboards'
+		// copies.
+		static void addControl(Engine& engine, CommandInfo info, std::function<Json(CommandContext& context)> handler);
 		// Runs a command registered with addEdit as part of the command running: on its project, with its events
 		// going out with that command's and its changes in that command's undo step. Checks parameter and result
 		// schemas and synchronizes shared parts before returning, so the next edit sees their current contents.
@@ -218,6 +235,14 @@ namespace gnubase::engine
 
 		// What the plugin.* commands report as a slot's status: the audio engine's (AudioEngine::slotStatus).
 		void setSlotStatus(std::function<std::string(ObjectId slot)> status) { m_slotStatus = std::move(status); }
+		// The project the commands run on, and the lane clipboard of the controller lanes (#128): controller.copy,
+		// controller.cut, note.copy and range.copy set it. Only on the command thread.
+		Project& project() { return m_project; }
+		const std::shared_ptr<const LaneClipboard>& laneClipboard() const { return m_laneClipboard; }
+		void setLaneClipboard(std::shared_ptr<const LaneClipboard> clipboard)
+		{
+			m_laneClipboard = std::move(clipboard);
+		}
 		// A slot of the project as the plugin.* commands and their plugin.changed events describe it, with its index
 		// and status; null for no such slot. Only on the command thread.
 		Json describeSlot(const Project& project, ObjectId slot) const;
@@ -231,9 +256,6 @@ namespace gnubase::engine
 		// changed becomes an undo step, named after the command (see g_actions in the .cpp) or, for a
 		// transaction, after its description, and a new render snapshot is published.
 		void add(Engine& engine, CommandInfo info, Handler handler);
-
-		// Registers a command that manages the project or its history and records no undo step.
-		static void addControl(Engine& engine, CommandInfo info, std::function<Json(CommandContext& context)> handler);
 
 		void registerAutomationCommands(Engine& engine);
 		void registerHistoryCommands(Engine& engine);
@@ -356,6 +378,9 @@ namespace gnubase::engine
 		// range.copy and range.cut; shared, so that an edit can keep the one before it cheaply and put it back if it
 		// fails, as range.cut in a failed history.transaction must leave it.
 		std::shared_ptr<const RangeClipboard> m_clipboard;
+		// The controller lanes' clipboard: controller.copy and controller.cut, and the notes range.copy and range.cut
+		// copy. Shared like m_clipboard, so that an edit can keep the one before it and put it back if it fails.
+		std::shared_ptr<const LaneClipboard> m_laneClipboard;
 		std::function<std::string(ObjectId)> m_slotStatus;
 		// What the chord pads' remote keys and chordPads.listen keep about the project, cleared when another one opens.
 		std::function<void(CommandContext& context)> m_chordPadsOpened;

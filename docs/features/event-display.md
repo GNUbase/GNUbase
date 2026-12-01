@@ -48,14 +48,15 @@ the lanes and the display has the class `cross-hair` (`setCrossHair`), with the 
 attributes show the view to MCP's `ui_dom`.
 
 - **Data.** On `history.changed` (every change to the project and every undo) and `project.reset` it asks for
-  `project.get` again, one request at a time, but not after a step that changed only channels, whose
-  `channel.changed` it takes into the project it read instead (#1881, [ui-engine-binding.md](ui-engine-binding.md)),
-  and shows each track's audio events and MIDI parts in seconds: musical
-  positions through the tempo map, linear ones by the sample rate, audio lengths by their media file's rate, and a
-  warped event's by its `playedLength`, where its warp ends it, its waveform stretched evenly over it
-  ([warp.md](warp.md)). The
-  project cursor follows `transport.changed`, and while playing `Engine::playbackPosition` once a frame. Reading the
-  whole project after each change is simple; reading only what the events name can come when projects get large.
+  `project.get` again, through the app's shared project reads (`ui::ProjectReads`, #378), so that the views that read
+  the whole project after a change (the marker lines, the markers window, the MIDI editors) share one read per
+  change, but not after a step that changed only channels, whose `channel.changed` it takes into the project it read
+  instead (#1881, [ui-engine-binding.md](ui-engine-binding.md)), and shows each track's audio events and MIDI parts in
+  seconds: musical positions through the tempo map, linear ones by the sample rate, audio lengths by their media
+  file's rate, and a warped event's by its `playedLength`, where its warp ends it, its waveform stretched evenly over
+  it ([warp.md](warp.md)). The project cursor follows `transport.changed`, and while playing
+  `Engine::playbackPosition` once a frame. Reading the whole project after each change is simple; reading only what
+  the events name can come when projects get large.
 - **Time axis.** Seconds from the project start, so that the view keeps its time when the sample rate changes. Nothing
   scrolls before the project start.
 - **Live reload** loads `project.rml` again without the display in it; reopen the app.
