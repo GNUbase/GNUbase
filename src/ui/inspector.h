@@ -27,13 +27,13 @@ namespace Rml
 namespace gnubase::ui
 {
 	// Fills an element with the inspector of a track: its name (<textdisplay class="inspector-name">) above the
-	// sections of the set "inspector" (docs/features/docking.md): basics (mute, solo, record and monitor buttons, and
-	// volume and pan value fields), routing (input and output drop-down lists, and a MIDI track's device, bank and
-	// program by the user setting midi.devices, and a MIDI or instrument track's input transformer: Off, Project, Track
-	// and, while it is on, Open Panel...), MIDI modifiers (MIDI and instrument tracks: bypass, value fields and
-	// the random generators' and ranges' targets), MIDI inserts and sends (MIDI and instrument tracks: their slots'
-	// effects and control panels), note expression (MIDI and instrument tracks: bypass, input assignments, MIDI Learn
-	// and ranges), Arranger Track (the arranger track: its chain and events lists and jump mode, see
+	// sections of the set "inspector" (docs/features/docking.md): basics (mute, solo, record, monitor and freeze
+	// buttons, and volume and pan value fields), routing (input and output drop-down lists, and a MIDI track's device,
+	// bank and program by the user setting midi.devices, and a MIDI or instrument track's input transformer: Off,
+	// Project, Track and, while it is on, Open Panel...), MIDI modifiers (MIDI and instrument tracks: bypass, value
+	// fields and the random generators' and ranges' targets), MIDI inserts and sends (MIDI and instrument tracks: their
+	// slots' effects and control panels), note expression (MIDI and instrument tracks: bypass, input assignments, MIDI
+	// Learn and ranges), Arranger Track (the arranger track: its chain and events lists and jump mode, see
 	// showArranger), inserts (the channel's plugin slots) and notepad (the channel's
 	// notes in a <textarea>). A click on a section's header closes or opens it (.collapsed); what a track doesn't have
 	// gets the class unavailable. The controls send engine commands. The element has the class empty without a track.
@@ -68,6 +68,10 @@ namespace gnubase::ui
 		{
 			m_inputAssignmentFile = std::move(choose);
 		}
+
+		// What the basics section's Freeze Channel button (reference manual pp. 220, 991-993) runs for the track
+		// shown, the active one of the selected tracks (p. 220): opens the freeze or unfreeze options.
+		void setFreezeChannel(std::function<void(uint64_t track)> freeze) { m_freezeChannel = std::move(freeze); }
 
 	private:
 		void ProcessEvent(Rml::Event& event) override;
@@ -151,6 +155,7 @@ namespace gnubase::ui
 		std::function<void(uint64_t track, bool project)> m_openInputTransformer;
 		std::function<void()> m_openArranger;
 		std::function<void(uint64_t track, bool save)> m_inputAssignmentFile;
+		std::function<void(uint64_t track)> m_freezeChannel;
 		uint64_t m_track = 0;
 		std::vector<uint64_t> m_selected; // the tracks the inspector shows, the first one's details
 		uint64_t m_loads = 0;

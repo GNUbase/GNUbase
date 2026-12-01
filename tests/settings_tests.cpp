@@ -782,6 +782,32 @@ TEST_CASE("every earlier version of the user settings file still loads", "[unit]
 	CHECK(found == settings::userFormat().version);
 }
 
+TEST_CASE("an older ui.eventColors without the gridMatch palette migrates with the user's colors kept", "[unit]")
+{
+	// A settings file of version 1 holds ui.eventColors with the velocity, pitch and channel palettes only; the
+	// migration to version 2 adds the default gridMatch palette to it and keeps the colors the user chose (#553).
+	const TempDir dir;
+	const fs::path file = dir.path() / "settings.json";
+	const Json defaults = settings::Store(settings::userFormat()).value("ui.eventColors");
+	Json old = defaults;
+	old.erase("gridMatch");
+	old.at("velocity").at(0) = "#111111";
+	writeText(file, Json{{"version", 1}, {"values", {{"ui.eventColors", old}}}}.dump());
+	const settings::Store store(settings::userFormat(), dir.path());
+	CHECK(store.loadReport().status == settings::LoadStatus::Migrated);
+	CHECK(store.loadReport().fileVersion == 1);
+	CHECK(store.loadReport().problems.empty());
+	const Json& colors = store.value("ui.eventColors");
+	CHECK(colors.at("velocity").at(0) == "#111111"); // the user's color kept
+	CHECK(colors.at("pitch") == defaults.at("pitch"));
+	CHECK(colors.at("channel") == defaults.at("channel"));
+	CHECK(colors.at("gridMatch") == defaults.at("gridMatch")); // the default palette added
+	CHECK(colors.at("gridMatch").size() == 17);
+	CHECK(readJson(file).at("version") == 2); // saved at the current version
+	CHECK(readJson(file).at("values").at("ui.eventColors").at("gridMatch") == defaults.at("gridMatch"));
+	CHECK(fs::exists(dir.path() / "settings.v1.json")); // the old file kept, for going back to an older GNUbase
+}
+
 TEST_CASE("the user settings have typed keys with valid defaults", "[unit]")
 {
 	const settings::Store store(settings::userFormat());
@@ -838,7 +864,7 @@ TEST_CASE("settings.get, settings.set and settings.reset change the user setting
 		const Event changed = nextEvent(client);
 		CHECK(changed.name == "settings.changed");
 		CHECK(changed.data == Json::parse(R"({"values": {"ui.scale": 1.5}})"));
-		CHECK(readJson(file) == Json::parse(R"({"version": 1, "values": {"ui.scale": 1.5}})"));
+		CHECK(readJson(file) == Json::parse(R"({"version": 2, "values": {"ui.scale": 1.5}})"));
 
 		const gnubase::engine::Result invalid = client.call("settings.set", {{"key", "ui.scale"}, {"value", 40}});
 		CHECK(invalid.error == "ui.scale must be at most 4");
@@ -852,7 +878,7 @@ TEST_CASE("settings.get, settings.set and settings.reset change the user setting
 
 		const Json list = client.call("settings.list").value;
 		CHECK(list.at("file") == file.u8string());
-		CHECK(list.at("version") == 1);
+		CHECK(list.at("version") == 2);
 		CHECK(list.at("load").at("status") == "missing");
 		CHECK(list.at("load").at("readOnly") == false);
 		const Json& entries = list.at("settings");

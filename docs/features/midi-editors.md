@@ -108,11 +108,12 @@ sends `editor.*` commands.
   opens the view with them, and again whenever the selection changes; without a selection it stays empty. Return and a
   double click still open the editor where Double-click opens Editor in a Window says. The app asks the engine first,
   so that an `editor.open` on its way, such as the editor window's Open in Lower Zone, keeps its parts.
-- **Project reads** (#625). Each `ui::MidiEditor` (up to six: the lower zone's editor, both Visibility tabs, the
+- **Project reads** (#625, #378). Each `ui::MidiEditor` (up to six: the lower zone's editor, both Visibility tabs, the
   editor window's editor and its inspector, the project window's Editor inspector) needs the project after every
-  change, but those that ask while the binding
-  hands on the same answer or event share one `project.get` (`ui::ProjectReads`, which `app::AppUi` owns). One that
-  asks later while that read is out gets the next read, which goes out once the first is answered.
+  change, and so do the event display, the marker lines and the markers window; those that ask while the binding hands
+  on the same answer or event share one `project.get` (`ui::ProjectReads`, which `app::AppUi` owns together with the
+  views that read the whole project). One that asks later while that read is out gets the next read, which goes out
+  once the first is answered.
 - **Following the selection** (p. 1153): when the project window's selection changes, its MIDI parts, or else its
   audio parts, open in every open editor that doesn't keep its contents.
 - **Commands**: `editor.openClose` (Mod+E and Return in the project window, Edit > Open/Close Editor, p. 1189) opens
@@ -136,7 +137,7 @@ Visibility tab's checks with the check box skins.
 ## Not yet
 
 The list editor's setup panes of the toolbar and the info line (p. 1575), which the key, drum and in-place editors have
-([docking.md](docking.md)); the event colors Grid Match, Voice and Scale/Chords, and the list editor's, the Part Editing
+([docking.md](docking.md)); the event colors Voice and Scale/Chords, and the list editor's, the Part Editing
 Mode's effect on a selection rectangle and Show Part Borders, Independent Track Loop, the global tracks' events and
 editing them, Find Tracks, track visibility configurations and agents, the Track Display and its settings, selecting
 tracks in the Visibility tab, the preference Editor Content Follows Event Selection, Open Editor Commands open Editors

@@ -74,11 +74,12 @@ namespace gnubase::ui
 		}};
 
 		// The Event Colors menu's schemes (pp. 1133-1134), as editor.set's eventColors names them.
-		constexpr std::array<std::pair<const char*, const char*>, 5> g_eventColors = {{
+		constexpr std::array<std::pair<const char*, const char*>, 6> g_eventColors = {{
 			{"velocity", "Velocity"},
 			{"pitch", "Pitch"},
 			{"channel", "Channel"},
 			{"part", "Part"},
+			{"gridMatch", "Grid Match"},
 			{"soundSlot", "Sound Slot"},
 		}};
 
@@ -1206,16 +1207,29 @@ namespace gnubase::ui
 		const auto scheme = m_schemeColors.find(colors);
 		if (scheme == m_schemeColors.end())
 			return;
+		const int64_t gridTicks = colors == "gridMatch" ? grid() : 0;
 		for (size_t i = first; i < m_rows.size(); ++i)
 		{
 			Row& row = m_rows[i];
 			std::optional<size_t> index;
 			if (colors == "channel" && hasChannel(row.type))
+			{
 				index = static_cast<size_t>(row.channel);
+			}
 			else if (colors == "velocity" && row.isNote())
+			{
 				index = static_cast<size_t>(std::lround(row.value * g_maxVelocity)) / 16;
+			}
 			else if (colors == "pitch" && row.isNote())
+			{
 				index = static_cast<size_t>(row.number) % 12;
+			}
+			else if (colors == "gridMatch" && gridTicks > 0 && scheme->size() >= 2)
+			{
+				// On the grid, the color of the cell within its bar; off it, the palette's last color (p. 1133).
+				const auto cell = gridMatchCell(row.start, gridTicks, m_time, static_cast<int64_t>(scheme->size()) - 1);
+				index = cell.has_value() ? static_cast<size_t>(*cell) : static_cast<size_t>(scheme->size() - 1);
+			}
 			if (index.has_value() && *index < scheme->size())
 				row.color = scheme->at(*index).get<std::string>();
 		}
