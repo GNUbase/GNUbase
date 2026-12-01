@@ -1894,7 +1894,7 @@ namespace gnubase::ui
 		}
 		if (field != "parameter" || path.size() != 4)
 			return;
-		const uint32_t parameter = static_cast<uint32_t>(std::strtoul(path[3].c_str(), nullptr, 10));
+		const auto parameter = static_cast<uint32_t>(std::strtoul(path[3].c_str(), nullptr, 10));
 		const bool select = event.GetTargetElement() != nullptr && event.GetTargetElement()->GetTagName() == "select";
 		const double value = select ? std::strtod(event.GetParameter<Rml::String>("value", "0").c_str(), nullptr)
 									: static_cast<double>(event.GetParameter<float>("value", 0.0F));
