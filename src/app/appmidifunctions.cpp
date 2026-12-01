@@ -554,6 +554,19 @@ namespace gnubase::app
 			m_keys.bind({command.keys, command.id, Json::object(), "keyEditor"});
 		}
 		m_keys.bind({"Backspace", "keyEditor.delete", Json::object(), "keyEditor"});
+		// Copy (Mod+C in the note display, reference manual p. 1180): the selected notes go on the lane clipboard, for
+		// the controller lane context menu's Paste to make modulation of.
+		m_keys.add({"keyEditor.copy",
+			"Copies the key editor's selected notes to the lane clipboard, for pasting on a controller lane as "
+			"modulation.",
+			[keyEditorOf](ui::Window& /*window*/, Rml::Element* zone)
+			{
+				if (ui::KeyEditor* keys = keyEditorOf(zone))
+					keys->copySelected();
+			}});
+		m_keys.enableWhen("keyEditor.copy", [keyEditorOf](ui::Window& /*window*/, Rml::Element* zone)
+			{ return keyEditorOf(zone) != nullptr && keyEditorOf(zone)->hasSelection(); });
+		m_keys.bind({"Mod+C", "keyEditor.copy", Json::object(), "keyEditor"});
 		// Right and Left Arrow in step input (p. 1220): the step input cursor, or the length of the chord whose keys
 		// are held; with step input off they select the next or previous event, as elsewhere.
 		for (const auto& [id, description, steps, keys] : {std::tuple{"keyEditor.stepRight",

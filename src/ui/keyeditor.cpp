@@ -1863,6 +1863,21 @@ namespace gnubase::ui
 		edit("Remove notes", std::move(commands));
 	}
 
+	// Copy (Mod+C in the note display, p. 1180): the selected notes of every part go on the lane clipboard in one
+	// note.copy, so that the lane context menu's Paste makes modulation of all of them.
+	void KeyEditor::copySelected()
+	{
+		std::map<uint64_t, Json> notes;
+		for (const Note* note : selectedNotes())
+			notes[note->part].push_back(note->id);
+		if (notes.empty())
+			return;
+		Json copies = Json::array();
+		for (auto& [part, ids] : notes)
+			copies.push_back({{"part", part}, {"notes", std::move(ids)}});
+		m_binding.send("note.copy", {{"copies", std::move(copies)}});
+	}
+
 	// Relative to the pitches the engine has (note.move within each part), not to those shown: the OS's key repeats of
 	// Up and Down come faster than the project read that shows the last step, and each must transpose once more
 	// (#2109). The engine refuses a move past the pitches 0 to 127 for all of them, too.
