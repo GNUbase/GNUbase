@@ -188,13 +188,17 @@ namespace gnubase::ui
 					{
 						bool channels = false;
 						for (const engine::Event& step : steps)
-							if (step.data.find("channel") != step.data.end())
+						{
+							if (step.data.contains("channel"))
 							{
 								takeChannel(step);
 								channels = true;
 							}
 							else
+							{
 								takeBus(m_project, step); // a bus's fader; the project shows busses too
+							}
+						}
 						if (channels)
 						{
 							showStates(m_project); // the toolbar's mute, solo and listen buttons

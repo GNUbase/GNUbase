@@ -2244,6 +2244,8 @@ TEST_CASE("Find Track/Channel selects the channel it finds, and a bus's strip ha
 	for (const Json& entry : project.at("busses"))
 		if (entry.at("id") == input)
 			CHECK(entry.at("volume") == Catch::Approx(inDragged.value).margin(0.001));
+}
+
 TEST_CASE("a channel strip's Freeze Channel button freezes and unfreezes its track, lit while frozen", "[ui]")
 {
 	// Reference manual pp. 220, 991-993: Freeze Channel on the strip opens the Freeze Channel Options dialog, in the

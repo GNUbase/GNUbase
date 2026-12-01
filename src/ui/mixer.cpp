@@ -506,7 +506,7 @@ namespace gnubase::ui
 			for (const Json& bus : project.at("busses"))
 				if (bus.at("direction") == direction && bus.at("parent") == 0)
 					result.push_back({bus.at("id").get<uint64_t>(), 0, direction, bus.at("name").get<std::string>(),
-						nullptr, {}, {}, bus.value("volume", 0.0)});
+						nullptr, {}, {}, bus.value("volume", 0.0), false});
 		};
 		busses("input");
 		std::map<uint64_t, const Json*> channels;
@@ -523,7 +523,7 @@ namespace gnubase::ui
 				track.value("picture", std::string()),
 				color.is_string() && relativeLuminance(color.get<std::string>()).has_value() ? color.get<std::string>()
 																							 : std::string(),
-				!track.value("frozen", Json()).is_null()});
+				0.0, !track.value("frozen", Json()).is_null()});
 		}
 		busses("output");
 		return result;

@@ -2476,7 +2476,9 @@ namespace gnubase::engine
 			{
 				const auto match = find(previous, bus.id);
 				if (match == previous.end())
+				{
 					context.emit("bus.added", {{"bus", toJson(bus)}});
+				}
 				else if (!(*match == bus))
 				{
 					// Only the bus's volume — its fader — changed: a bus.volume.changed, so that a view that shows no
