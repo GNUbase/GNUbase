@@ -1465,6 +1465,14 @@ TEST_CASE("the toolbar's Nudge section nudges, and with Mod Move Left and Move R
 			return !hasClass(window.app, "#toolbar [section=nudge]", "hidden") &&
 				!hasClass(window.app, "#toolbar [section=nudge]", "no-room");
 		}));
+	// The section's buttons come up after a click on the points to the right of the Nudge Settings (p. 62).
+	window.click("#toolbar #nudge-show-buttons");
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return !elements(window.app, "#toolbar button[nudge=edit.nudgeRight]").empty() &&
+				element(window.app, "#toolbar button[nudge=edit.nudgeRight]").at("visible").get<bool>();
+		}));
 	const auto click = [&window](const char* button, const std::vector<std::string>& modifiers = {})
 	{
 		window.app.ui().click(std::nullopt, {std::string("#toolbar button[nudge=") + button + "]", 0, std::nullopt},
@@ -1483,7 +1491,16 @@ TEST_CASE("the toolbar's Nudge section nudges, and with Mod Move Left and Move R
 	REQUIRE(window.app.waitUntil([&] { return window.part(part).at("position") == 4 * g_quarter; }));
 
 	// With a range in the part, from 2.5 to 3 seconds, and Range Tool Splits Partly Selected Events, Mod and Move
-	// Right move what lies in it, cut out of the part, and the range with it; Move Left moves the range alone.
+	// Right move what lies in it, cut out of the part, and the range with it; Move Left moves the range alone. Both
+	// take the nudge grid's step, a beat, while the snap grid's is a bar (p. 257).
+	window.call("nudge.set", {{"linkToGrid", false}, {"format", "barsBeats"}, {"grid", "beat"}});
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return window.display.nudge().source == engine::NudgeGridSource::Own &&
+				window.display.nudge().grids.at(static_cast<size_t>(engine::GridFormat::BarsBeats)) ==
+				engine::GridType::Beat;
+		}));
 	window.call("settings.set", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}, {"value", true}});
 	window.display.setTool(ui::Tool::RangeSelection);
 	window.display.setRange(ui::RangeSelection{120000, 144000, {track}});
@@ -1491,10 +1508,141 @@ TEST_CASE("the toolbar's Nudge section nudges, and with Mod Move Left and Move R
 	click("edit.nudgeRight", {"ctrl"});
 	REQUIRE(window.app.waitUntil([&] { return window.call("project.get").at("midiParts").size() == 3; }));
 	const int64_t moved = window.display.range().value_or(ui::RangeSelection{}).start;
-	CHECK(moved > 120000);
+	CHECK(moved == 144000); // a beat, 24000 samples at 120 BPM, not the snap grid's bar
 	click("edit.nudgeLeft");
-	REQUIRE(window.app.waitUntil([&] { return window.display.range().value_or(ui::RangeSelection{}).start < moved; }));
+	REQUIRE(
+		window.app.waitUntil([&] { return window.display.range().value_or(ui::RangeSelection{}).start == 120000; }));
 	CHECK(window.call("project.get").at("midiParts").size() == 3);
+}
+
+// The points beside the Nudge Settings show the section's buttons, and the Nudge Settings' menu gives the nudge
+// commands a snap grid of their own (#2206, reference manual pp. 62, 257-258, 267).
+TEST_CASE(
+	"the Nudge section's points show its buttons, and its settings menu gives the nudges a grid of their own", "[ui]")
+{
+	Window window(1024);
+	window.app.appUi().docking().setSectionHidden("project", "toolbar", "nudge", false);
+	window.app.appUi().docking().moveSection("project", "toolbar", "nudge", "tools");
+	const uint64_t track = window.addTrack({{"type", "midi"}});
+	const uint64_t part = window.addPart(track, 4 * g_quarter, 4 * g_quarter, "Part");
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return !hasClass(window.app, "#toolbar [section=nudge]", "hidden") &&
+				!hasClass(window.app, "#toolbar [section=nudge]", "no-room") &&
+				!elements(window.app, "#toolbar #nudge-commands").empty();
+		}));
+	const auto visible = [&window](const std::string& selector)
+	{ return element(window.app, selector).at("visible").get<bool>(); };
+	const auto nudge = [&window] { return window.call("nudge.get"); };
+	const auto steps = [&window] { return elements(window.app, "#nudge-settings-menu > menuitem[nudge-grid]").size(); };
+
+	// The points to the right of the Nudge Settings show the buttons, and hide them again.
+	CHECK(!visible("#toolbar button[nudge=edit.nudgeRight]"));
+	CHECK(visible("#toolbar #nudge-settings"));
+	window.click("#toolbar #nudge-show-buttons");
+	REQUIRE(window.app.waitUntil([&] { return visible("#toolbar button[nudge=edit.nudgeRight]"); }));
+	CHECK(hasClass(window.app, "#toolbar #nudge-show-buttons", "checked"));
+	window.click("#toolbar #nudge-show-buttons");
+	REQUIRE(window.app.waitUntil([&] { return !visible("#toolbar button[nudge=edit.nudgeRight]"); }));
+	window.click("#toolbar #nudge-show-buttons");
+	REQUIRE(window.app.waitUntil([&] { return visible("#toolbar button[nudge=edit.nudgeRight]"); }));
+
+	// The snap grid is a bar, and the nudge grid is linked to it: the menu checks Link to Grid, no format, and has
+	// that grid's steps.
+	window.call("snap.set", {{"on", true}, {"grid", "bar"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.snap().grid() == engine::GridType::Bar; }));
+	window.click("#toolbar #nudge-settings");
+	REQUIRE(window.app.waitUntil([&] { return visible("#nudge-settings-menu"); }));
+	CHECK(hasClass(window.app, "#nudge-settings-menu > menuitem[nudge-link=grid]", "checked"));
+	CHECK(!hasClass(window.app, "#nudge-settings-menu > menuitem[nudge-link=primaryTimeFormat]", "checked"));
+	CHECK(!hasClass(window.app, "#nudge-settings-menu > menuitem[nudge-format=barsBeats]", "checked"));
+	CHECK(steps() == 3); // bar, beat and quantize, not adapt to zoom, which the view chooses
+	CHECK(hasClass(window.app, "#nudge-settings-menu > menuitem[nudge-grid=bar]", "checked"));
+
+	// A time format of its own deactivates both links (p. 258); its step is the nudges' then, a beat here.
+	window.click("#nudge-settings-menu > menuitem[nudge-format=barsBeats]");
+	REQUIRE(window.app.waitUntil([&] { return nudge().at("format") == "barsBeats"; }));
+	REQUIRE(window.app.waitUntil(
+		[&] { return nudge().at("linkToGrid") == false && nudge().at("linkToPrimaryTimeFormat") == false; }));
+	REQUIRE(window.app.waitUntil([&] { return window.display.nudge().source == engine::NudgeGridSource::Own; }));
+	window.click("#toolbar #nudge-settings");
+	REQUIRE(window.app.waitUntil([&] { return visible("#nudge-settings-menu"); }));
+	CHECK(hasClass(window.app, "#nudge-settings-menu > menuitem[nudge-format=barsBeats]", "checked"));
+	CHECK(!hasClass(window.app, "#nudge-settings-menu > menuitem[nudge-link=grid]", "checked"));
+	window.click("#nudge-settings-menu > menuitem[nudge-grid=beat]");
+	REQUIRE(window.app.waitUntil([&] { return nudge().at("grids").at("barsBeats") == "beat"; }));
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return window.display.nudge().grids.at(static_cast<size_t>(engine::GridFormat::BarsBeats)) ==
+				engine::GridType::Beat;
+		}));
+	window.display.select({part});
+	window.click("#toolbar button[nudge=edit.nudgeRight]");
+	REQUIRE(window.app.waitUntil([&] { return window.part(part).at("position") == 5 * g_quarter; }));
+
+	// Seconds keep a step of their own: a second moves the part two quarters at 120 BPM.
+	window.click("#toolbar #nudge-settings");
+	REQUIRE(window.app.waitUntil([&] { return visible("#nudge-settings-menu"); }));
+	window.click("#nudge-settings-menu > menuitem[nudge-format=seconds]");
+	REQUIRE(window.app.waitUntil([&] { return nudge().at("format") == "seconds"; }));
+	REQUIRE(window.app.waitUntil([&] { return steps() == 4; })); // 1ms, 10ms, 100ms and 1000ms
+	window.click("#toolbar #nudge-settings");
+	REQUIRE(window.app.waitUntil([&] { return visible("#nudge-settings-menu"); }));
+	window.click("#nudge-settings-menu > menuitem[nudge-grid=1000ms]");
+	REQUIRE(window.app.waitUntil([&] { return nudge().at("grids").at("seconds") == "1000ms"; }));
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return window.display.nudge().grids.at(static_cast<size_t>(engine::GridFormat::Seconds)) ==
+				engine::GridType::Ms1000;
+		}));
+	window.click("#toolbar button[nudge=edit.nudgeRight]");
+	REQUIRE(window.app.waitUntil([&] { return window.part(part).at("position") == 7 * g_quarter; }));
+
+	// Link to Primary Time Format follows the project's time format, bars and beats, at the step width that it keeps
+	// there: the beat chosen above. Clicking the link that is on turns both off again.
+	window.click("#toolbar #nudge-settings");
+	REQUIRE(window.app.waitUntil([&] { return visible("#nudge-settings-menu"); }));
+	window.click("#nudge-settings-menu > menuitem[nudge-link=primaryTimeFormat]");
+	REQUIRE(window.app.waitUntil([&] { return nudge().at("linkToPrimaryTimeFormat") == true; }));
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.display.nudge().source == engine::NudgeGridSource::PrimaryTimeFormat; }));
+	window.click("#toolbar button[nudge=edit.nudgeRight]");
+	REQUIRE(window.app.waitUntil([&] { return window.part(part).at("position") == 8 * g_quarter; }));
+	window.click("#toolbar #nudge-settings");
+	REQUIRE(window.app.waitUntil([&] { return visible("#nudge-settings-menu"); }));
+	CHECK(hasClass(window.app, "#nudge-settings-menu > menuitem[nudge-link=primaryTimeFormat]", "checked"));
+	window.click("#nudge-settings-menu > menuitem[nudge-link=primaryTimeFormat]");
+	REQUIRE(window.app.waitUntil([&] { return nudge().at("linkToPrimaryTimeFormat") == false; }));
+	REQUIRE(window.app.waitUntil([&] { return nudge().at("linkToGrid") == false; }));
+
+	// Under a link, a step belongs to the format the nudge grid follows and leaves the own format as it is: linked to
+	// the primary time format, bars and beats, a bar keeps seconds as the own format.
+	window.click("#toolbar #nudge-settings");
+	REQUIRE(window.app.waitUntil([&] { return visible("#nudge-settings-menu"); }));
+	window.click("#nudge-settings-menu > menuitem[nudge-link=primaryTimeFormat]");
+	REQUIRE(window.app.waitUntil([&] { return nudge().at("linkToPrimaryTimeFormat") == true; }));
+	window.click("#toolbar #nudge-settings");
+	REQUIRE(window.app.waitUntil([&] { return visible("#nudge-settings-menu"); }));
+	window.click("#nudge-settings-menu > menuitem[nudge-grid=bar]");
+	REQUIRE(window.app.waitUntil([&] { return nudge().at("grids").at("barsBeats") == "bar"; }));
+	CHECK(nudge().at("format") == "seconds");
+	CHECK(nudge().at("linkToPrimaryTimeFormat") == true);
+
+	// Under Link to Grid the nudges take the snap grid's step (p. 62), so the menu changes the snap grid, as the grid
+	// type menu does, and the nudge grid stays linked to it.
+	window.click("#toolbar #nudge-settings");
+	REQUIRE(window.app.waitUntil([&] { return visible("#nudge-settings-menu"); }));
+	window.click("#nudge-settings-menu > menuitem[nudge-link=grid]");
+	REQUIRE(window.app.waitUntil([&] { return nudge().at("linkToGrid") == true; }));
+	window.click("#toolbar #nudge-settings");
+	REQUIRE(window.app.waitUntil([&] { return visible("#nudge-settings-menu"); }));
+	window.click("#nudge-settings-menu > menuitem[nudge-grid=beat]");
+	REQUIRE(window.app.waitUntil([&] { return window.call("snap.get").at("grid") == "beat"; }));
+	CHECK(nudge().at("linkToGrid") == true);
+	CHECK(nudge().at("format") == "seconds");
 }
 
 namespace
@@ -2492,6 +2640,56 @@ TEST_CASE("the inspector's output list leaves out the channels whose audio would
 	window.list.select({drums});
 	REQUIRE(window.app.waitUntil([&] { return lists(id(reverb)); }));
 	CHECK(lists(id(bus)));
+}
+
+TEST_CASE("the inspector's input list offers output busses and group and effect channels whose audio doesn't come back",
+	"[ui]")
+{
+	Window window;
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Guitar"}});
+	const uint64_t drums = window.addTrack({{"type", "group"}, {"name", "Drums"}});
+	const uint64_t reverb = window.addTrack({{"type", "effect"}, {"name", "Reverb"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 3; }));
+	const auto id = [&](uint64_t track) { return std::to_string(window.channel(track).at("id").get<uint64_t>()); };
+	// The project's busses: the input bus and the main mix.
+	const Json busses = window.call("project.get").at("busses");
+	REQUIRE(busses.size() == 2);
+	REQUIRE(busses[0].at("direction") == "input");
+	REQUIRE(busses[1].at("direction") == "output");
+	const std::string in = std::to_string(busses[0].at("id").get<uint64_t>());
+	const std::string out = std::to_string(busses[1].at("id").get<uint64_t>());
+	// The values of the input list's options.
+	const auto options = [&]
+	{
+		std::vector<std::string> values;
+		Rml::Context& context = window.app.main().context();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(
+					context.GetDocument(i)->QuerySelector(".inspector select[control=input]")))
+				for (int option = 0; option < select->GetNumOptions(); ++option)
+					values.push_back(select->GetOption(option)->GetAttribute<Rml::String>("value", ""));
+		return values;
+	};
+
+	// An audio track records from the input busses, and from the group and effect channels that don't play into it; the
+	// main mix is where it plays (reference manual pp. 472-473).
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Guitar"));
+	REQUIRE(
+		window.app.waitUntil([&] { return options() == std::vector<std::string>{"0", in, id(drums), id(reverb)}; }));
+	// Playing into Drums, it can record neither it nor the main mix its audio reaches through it.
+	window.call(
+		"channel.set", {{"channel", window.channel(audio).at("id")}, {"output", window.channel(drums).at("id")}});
+	REQUIRE(window.app.waitUntil([&] { return options() == std::vector<std::string>{"0", in, id(reverb)}; }));
+	// Disconnected, it can record the main mix and Drums. Sending to Reverb puts that one out, and the main mix its
+	// audio reaches through Reverb: Reverb's audio holds the track's own.
+	window.call("channel.set", {{"channel", window.channel(audio).at("id")}, {"output", 0}});
+	REQUIRE(window.app.waitUntil(
+		[&] { return options() == std::vector<std::string>{"0", in, out, id(drums), id(reverb)}; }));
+	window.call("channel.set",
+		{{"channel", window.channel(audio).at("id")},
+			{"sends", {{{"send", 1}, {"destination", window.channel(reverb).at("id")}}}}});
+	REQUIRE(window.app.waitUntil([&] { return options() == std::vector<std::string>{"0", in, id(drums)}; }));
 }
 
 TEST_CASE("the info line asks for the selection only while it shows", "[ui]")

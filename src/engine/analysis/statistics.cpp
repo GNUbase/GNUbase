@@ -1,19 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/analysis/statistics.h"
+#include "engine/analysis/fft.h"
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstdint>
 #include <limits>
+#include <vector>
 
 namespace gnubase::engine::analysis
 {
 	namespace
 	{
+		constexpr double g_pi = 3.14159265358979323846;
 		constexpr double g_hold = 0.020;    // seconds below the close threshold that close a section
 		constexpr double g_rmsPart = 0.010; // seconds: Max. RMS windows start this far apart
 		constexpr int g_mantissaBits = 24;  // a float's
 		constexpr int g_floatDepth = 32;
+
+		constexpr size_t g_pitchFft = 8192;     // the zero-padded FFT of the pitch window's spectrum
+		constexpr double g_pitchLow = 40.0;     // Hz, the lowest fundamental estimated
+		constexpr double g_pitchHigh = 2000.0;  // Hz, the highest
+		constexpr size_t g_pitchHarmonics = 32; // the most harmonics a salience sums
+		constexpr double g_subharmonic = 0.8;   // a subharmonic this close to the strongest salience is the fundamental
+		constexpr double g_fundamental = 0.2;   // the fundamental bin's share of the loudest harmonic required
+		constexpr double g_clarity = 4.0;       // the strongest salience over the average one, for a clear pitch
 
 		double linear(double decibels)
 		{
@@ -148,37 +160,99 @@ namespace gnubase::engine::analysis
 		keepWindow();
 		if (m_best.empty())
 			return std::nullopt;
-		// Cumulative mean normalized squared differences: take the first periodic minimum, rather than the
-		// loudest harmonic. Each lag compares the same number of samples; DC cancels in the differences.
-		const size_t half = m_best.size() / 2;
-		const size_t last = std::min(half - 1, static_cast<size_t>(m_rate / 40.0) + 1);
-		std::vector<double> differences(last + 1, 0.0);
-		std::vector<double> normalized(last + 1, 1.0);
-		double sum = 0.0;
-		for (size_t lag = 1; lag <= last; ++lag)
+
+		// The magnitude spectrum of the loudest window, Hann-windowed and zero-padded.
+		const size_t length = m_best.size();
+		std::vector<std::complex<double>> data(g_pitchFft);
+		for (size_t i = 0; i < length; ++i)
 		{
-			for (size_t i = 0; i < half; ++i)
-			{
-				const double delta = m_best[i] - m_best[i + lag];
-				differences[lag] += delta * delta;
-			}
-			sum += differences[lag];
-			if (sum > 0.0)
-				normalized[lag] = differences[lag] * static_cast<double>(lag) / sum;
+			const double hann =
+				0.5 - (0.5 * std::cos(2.0 * g_pi * static_cast<double>(i) / static_cast<double>(length - 1)));
+			data[i] = hann * m_best[i];
 		}
-		for (size_t lag = 2; lag < last; ++lag)
+		Fft(g_pitchFft).transform(data);
+		const size_t bins = (g_pitchFft / 2) + 1;
+		std::vector<double> magnitude(bins);
+		for (size_t k = 0; k < bins; ++k)
+			magnitude[k] = std::abs(data[k]);
+		const double binWidth = m_rate / static_cast<double>(g_pitchFft);
+		const double nyquist = m_rate / 2.0;
+		const double highest = std::min(g_pitchHigh, nyquist);
+
+		// The magnitude between bins, linearly.
+		const auto magnitudeAt = [&](double frequency)
 		{
-			if (normalized[lag] >= 0.1 || normalized[lag] > normalized[lag - 1] ||
-				normalized[lag] > normalized[lag + 1])
-				continue;
-			const double curve = differences[lag - 1] - (2.0 * differences[lag]) + differences[lag + 1];
-			const double shift = curve > 0.0 ? 0.5 * (differences[lag - 1] - differences[lag + 1]) / curve : 0.0;
-			const double pitch = m_rate / (static_cast<double>(lag) + std::clamp(shift, -0.5, 0.5));
-			if (pitch >= 40.0 && pitch <= 2000.0)
-				return pitch;
-			return std::nullopt; // don't turn an unsupported high pitch into a lower subharmonic
+			if (!(frequency > 0.0) || frequency >= nyquist)
+				return 0.0;
+			const double at = frequency / binWidth;
+			const size_t below = std::min(bins - 1, static_cast<size_t>(at));
+			const size_t above = std::min(bins - 1, below + 1);
+			const double fraction = at - static_cast<double>(below);
+			return (magnitude[below] * (1.0 - fraction)) + (magnitude[above] * fraction);
+		};
+		// The harmonic salience of a fundamental: its harmonics' magnitudes, weighted down with their number.
+		const auto salience = [&](double fundamental)
+		{
+			const size_t harmonics = std::min(g_pitchHarmonics, static_cast<size_t>(nyquist / fundamental));
+			double sum = 0.0;
+			for (size_t k = 1; k <= harmonics; ++k)
+				sum += magnitudeAt(static_cast<double>(k) * fundamental) / static_cast<double>(k);
+			return sum;
+		};
+
+		// The salience of every candidate fundamental, one per bin from the lowest to the highest.
+		const auto first = static_cast<size_t>(std::ceil(g_pitchLow / binWidth));
+		const auto last = static_cast<size_t>(std::floor(highest / binWidth));
+		if (last < first)
+			return std::nullopt;
+		std::vector<double> saliences(last - first + 1);
+		double total = 0.0;
+		for (size_t i = 0; i < saliences.size(); ++i)
+		{
+			saliences[i] = salience(static_cast<double>(first + i) * binWidth);
+			total += saliences[i];
 		}
-		return std::nullopt;
+		const double average = total / static_cast<double>(saliences.size());
+		std::vector<double> sorted(saliences);
+		const size_t middle = sorted.size() / 2;
+		std::nth_element(sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>(middle), sorted.end());
+		const double median = sorted[middle];
+
+		// The strongest fundamental by salience, not the loudest bin: a subharmonic whose harmonic series carries
+		// nearly as much is the fundamental of a series whose overtones are louder.
+		const size_t strongest =
+			static_cast<size_t>(std::max_element(saliences.begin(), saliences.end()) - saliences.begin());
+		const double strongestSalience = saliences[strongest];
+		const double strongestFrequency = static_cast<double>(first + strongest) * binWidth;
+		double fundamental = strongestFrequency;
+		for (size_t divisor = 2; strongestFrequency / static_cast<double>(divisor) >= g_pitchLow; ++divisor)
+		{
+			if (salience(strongestFrequency / static_cast<double>(divisor)) >= g_subharmonic * strongestSalience)
+				fundamental = strongestFrequency / static_cast<double>(divisor);
+		}
+
+		// Refine between bins with a parabola through the salience around the fundamental, in log frequency.
+		const double step = binWidth / fundamental;
+		const double left = salience(fundamental * std::exp(-step));
+		const double center = salience(fundamental);
+		const double right = salience(fundamental * std::exp(step));
+		const double curve = left - (2.0 * center) + right;
+		const double shift = curve != 0.0 ? std::clamp(0.5 * (left - right) / curve, -0.5, 0.5) : 0.0;
+		fundamental *= std::exp(shift * step);
+
+		// A pitch needs its fundamental present (not only a subharmonic of an unsupported high tone) and a
+		// salience peak clear over the spectrum's average: noise, drums and a flat salience give none.
+		const size_t harmonics = std::min(g_pitchHarmonics, static_cast<size_t>(nyquist / fundamental));
+		double loudestHarmonic = 0.0;
+		for (size_t k = 1; k <= harmonics; ++k)
+			loudestHarmonic = std::max(loudestHarmonic, magnitudeAt(static_cast<double>(k) * fundamental));
+		if (magnitudeAt(fundamental) < g_fundamental * loudestHarmonic)
+			return std::nullopt;
+		if (!(strongestSalience > g_clarity * average) || !(strongestSalience > g_clarity * median))
+			return std::nullopt;
+		if (fundamental < g_pitchLow || fundamental > g_pitchHigh)
+			return std::nullopt;
+		return fundamental;
 	}
 
 	StatisticsMeter::StatisticsMeter(double sampleRate, int channels)

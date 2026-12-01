@@ -12,12 +12,14 @@
 #include <functional>
 #include <initializer_list>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 // The UI-engine binding (#50): user actions go to the engine as commands, and the UI's state follows the engine's
 // events and, for values that change faster than the UI draws, what it reads once a frame. docs/features/
@@ -78,6 +80,31 @@ namespace gnubase::ui
 	private:
 		std::vector<engine::Event> m_kept;
 		std::map<uint64_t, engine::Json> m_channels; // as the last channel.changed of each brought it
+	};
+
+	// The project reads of the views that read the whole project (project.get) after a change (#625, #378): the MIDI
+	// editors, the event display, the marker lines and the markers window ask after every change, and those that ask
+	// while the binding hands on the same answer or event share one project.get. One asked later, while that read is
+	// out, gets the next one, sent once it is answered, as what it asked for may have changed after the read went
+	// out. Use it on the UI thread; the binding must outlive it.
+	class ProjectReads
+	{
+	public:
+		explicit ProjectReads(EngineBinding& binding) : m_binding(binding) {}
+
+		// Calls done with project.get's result once a read answers that was sent while the binding handed on what it
+		// hands on now (EngineBinding::handed), or later.
+		void read(std::function<void(const engine::Result&)> done);
+
+	private:
+		void send();
+
+		EngineBinding& m_binding;
+		bool m_loading = false;
+		uint64_t m_sentAt = 0; // EngineBinding::handed() when the read out was sent
+		std::vector<std::function<void(const engine::Result&)>> m_current; // waiting for the read out
+		std::vector<std::function<void(const engine::Result&)>> m_next;    // for the next one
+		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);      // for answers that come after it went
 	};
 
 	// A handler that the binding calls while the subscription exists. Subscriptions must not outlive their binding.

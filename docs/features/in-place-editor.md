@@ -42,10 +42,16 @@ keep its own height.
   .in-place-editors                   over the event lanes, no height of its own
     .in-place-editor[track]           over its track's own lane; .hidden while a folded folder hides the track,
                                       .toolbar-shown while the toolbar shows; the focus zone "inPlace"
-      .key-editor                     the key editor (key-editor.md): the parts' row, keyboard, grid, controller lanes
+      .key-editor                     the key editor (key-editor.md): the parts' row, grid, controller lanes; its
+                                      keyboard is not here but in the track's row, so the grid takes the whole
+                                      width of the event display
         .key-editor-toolbar           starts with the section parts (Multiple Part Controls): button.in-place-editing-mode
                                       and button.in-place-active-part; its sections are the set inPlaceToolbar
 #track-list listitem[value=<track>]   the track's row (track-list.md); .in-place while its editor is open
+  .track-keyboard                     the host of the editor's keyboard, at the row's right edge beside the editor
+                                      (p. 1259): the editor fills it with the piano keyboard (key-editor.md)
+  .track-lane-headers                 under the keyboard, the host of the editor's controller lane headers
+                                      (controller-lanes.md): a header per lane, at its lane's height
   button.in-place-toolbar-toggle      the triangle at its upper right, shown while .in-place: shows or hides the
                                       toolbar and the info line (p. 1259), .checked while they show
 menu#in-place-editing-mode-menu-inPlace-<track>, menu#in-place-active-part-menu-inPlace-<track>   in the body
@@ -53,8 +59,10 @@ menu#in-place-editing-mode-menu-inPlace-<track>, menu#in-place-active-part-menu-
 
 - **Timeline.** The key editor's grid lies on the project window's timeline: once a frame (`InPlaceEditors::update`)
   the grid's left and right edges get the times the ruler has there (`KeyEditor::setTimeRange`), so the notes and the
-  parts' boxes are under their times while the project window zooms and scrolls. The keyboard at the left covers the
-  start of the view. Between the edges the axis is linear in seconds on the tempo map, as the ruler is
+  parts' boxes are under their times while the project window zooms and scrolls. The keyboard sits in the track list's
+  column, in the track's row at its right edge beside the editor (p. 1259), so the grid starts at the event display's
+  left edge and covers the start of the view itself. Between the edges the axis is linear in seconds on the tempo
+  map, as the ruler is
   (`axisFraction` and `axisTicks` in `src/ui/timeformat.h`), for the notes, the parts' boxes, the controller lanes'
   bars and steps and where a click or a drop lands, so across a tempo change in the view they stay under the ruler;
   a note's expression lines inside it are linear in ticks. The tempo map is the display's (`EventDisplay::time`),
@@ -64,8 +72,14 @@ menu#in-place-editing-mode-menu-inPlace-<track>, menu#in-place-active-part-menu-
 - **Editing** is the key editor's: its tools, the toolbox on a right click, the transpose palette, step and MIDI input,
   the info line and the controller lanes, sent as `note.*` and `editor.set` for the view `inPlace:<track>`. Presses,
   clicks and double clicks in an in-place editor stay there: the event display doesn't select, move or add parts under
-  it. A drag on its keyboard's left part zooms and scrolls the pitches, and a right click below a lane's name adds and
-  removes controller lanes (p. 1261, [key-editor.md](key-editor.md), [controller-lanes.md](controller-lanes.md)).
+  it. A press on a key of the keyboard in the track's row plays its pitch, and a drag on its left part zooms and
+  scrolls the pitches (p. 1261). The controller lane headers sit in the row too, under the keyboard
+  (`.track-lane-headers`), each at its lane's height and scrolled with the lane list: the lane's name menu chooses
+  what the lane shows, and a right click below a lane's name adds and removes controller lanes (p. 1261,
+  [key-editor.md](key-editor.md), [controller-lanes.md](controller-lanes.md)). The editor's own headers take no width
+  then, so the lanes' areas span the editor under the grid. The keyboard and the headers follow the editor
+  (`KeyEditor::setKeysHost`, `KeyEditor::setLaneHeaderHost`, `KeyEditor::placeKeys`, `KeyEditor::placeLaneHeaders`,
+  once a frame): the keyboard is as high as the note display's rows and scrolled with them.
   Dragging the selected notes onto another in-place editor's grid sends one `note.move` per source part, which moves
   them to that track's part at the drop, keeping their ids, their distances to the pressed one and every other field
   they have, as one undo step; the selected controller events go along, as in a move within the editor (p. 1188), each
@@ -104,7 +118,7 @@ menu#in-place-editing-mode-menu-inPlace-<track>, menu#in-place-active-part-menu-
 
 ## Not yet
 
-Tracked in #1766: the keyboard in the track list's column. The toolbar's Acoustic Feedback, Indicate Transpositions
+The toolbar's Acoustic Feedback, Indicate Transpositions
 and Event Colors are the key editor's, velocity edits on the velocity lane included, and so are the setup panes of the
 toolbar and the info line ([key-editor.md](key-editor.md)).
 
@@ -126,9 +140,12 @@ toolbar and the info line ([key-editor.md](key-editor.md)).
   and an instrument track's, beside the lower zone's key editor, each with menus and a selection of its own, the
   multiple part controls setting their editor's editing mode and active part, and closing one leaving the other's menus;
   the track's lanes keeping their height, a folded folder hiding the editor; a time-linear track's notes on the
-  timeline; a key of the keyboard held while the editor closes ending its pitch (key-editor.md); Q in the editor
-  quantizing its selected note and not the selected part; a drag on the keyboard's left part zooming the pitches and
-  scrolling them; a double click on the lanes' footer strip closing it, and one on the strip's buttons not; a note
+  timeline; a key of the keyboard in the track's row held while the editor closes ending its pitch, and the keyboard
+  leaving the row with the editor (key-editor.md); Q in the editor quantizing its selected note and not the selected
+  part; a drag on the keyboard's left part in the track's row zooming the pitches and scrolling them, in the row's
+  keyboard as in the editor's rows; the lane headers in the row under the keyboard, each at its lane's height, the
+  lane menu opened from the row choosing the lane's controller, and the Articulations lane's controls clicked in
+  the row; a double click on the lanes' footer strip closing it, and one on the strip's buttons not; a note
   dragged into another in-place editor moving to that track's part with its id, as one undo step, with the other
   selected note, back with an undo into its selection, and dropped where the other track has no part or where a note
   wouldn't fit staying where it is; a selected controller event going along to the other part with its id, back with the
@@ -136,8 +153,10 @@ toolbar and the info line ([key-editor.md](key-editor.md)).
   waiting for a MIDI or instrument track; a note being drawn moving with the notes while the project window zooms; the
   track list's Edit In-Place, only on MIDI tracks, opening and closing the editor and checked while it is open, and the
   triangle at the upper right of the row while it is open showing and hiding the toolbar, hidden again after the editor
-  closes; the notes under the ruler across a tempo change in the view, also after zooming and scrolling, and a click
-  on a note after the tempo change selecting it; with Acoustic Feedback turned on in the toolbar, a note playing on the
+  closes; the keyboard hosted by the track's row beside the editor, which the event display's start no longer covers,
+  as high as the note display and scrolled with it; the notes under the ruler across a tempo change in the view, also
+  after zooming and scrolling, and a click on a note after the tempo change selecting it; with Acoustic Feedback turned
+  on in the toolbar, a note playing on the
   instrument track while it is pressed, at the pitch it is dragged to and until its release, and a note while it is
   drawn, and nothing with it off; Indicate Transpositions from the toolbar showing the notes of a part that follows
   the project root key on the rows they play at; the toolbar's and the info line's setup panes, with the sets of the

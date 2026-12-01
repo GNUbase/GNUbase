@@ -101,8 +101,9 @@ namespace gnubase::ui
 		}
 	}
 
-	EventDisplay::EventDisplay(engine::Engine& engine, EngineBinding& binding, Rml::Element& root)
-		: m_engine(engine), m_binding(binding), m_wheelSteps(binding.stepOwner("event display") + "wheel"),
+	EventDisplay::EventDisplay(engine::Engine& engine, EngineBinding& binding, ProjectReads& reads, Rml::Element& root)
+		: m_engine(engine), m_binding(binding), m_reads(reads),
+		  m_wheelSteps(binding.stepOwner("event display") + "wheel"),
 		  m_curveSteps(binding.stepOwner("event display") + "curve"), m_root(root.GetObserverPtr()),
 		  m_document(root.GetOwnerDocument())
 	{
@@ -213,13 +214,17 @@ namespace gnubase::ui
 			}));
 		m_subscriptions.push_back(
 			m_binding.on("rangeClipboard.changed", [this](const engine::Event&) { m_copied = true; }));
-		// The ruler follows snap.changed; keep the cached primary format without another project.get.
+		// The ruler follows snap.changed; keep the cached primary format without another project.get, and the nudge
+		// settings' steps with it while the nudge grid follows it.
 		m_subscriptions.push_back(m_binding.on("project.changed",
 			[this](const engine::Event& event)
 			{
 				if (const auto format = event.data.find("timeFormat");
 					format != event.data.end() && m_project.is_object())
+				{
 					m_project["timeFormat"] = *format;
+					showNudge();
+				}
 			}));
 		m_subscriptions.push_back(m_binding.on(
 			"transport.changed", [this](const engine::Event& event) { followTransport(event.data, event.request); }));
@@ -236,7 +241,10 @@ namespace gnubase::ui
 			{
 				takeSnap(event.data);
 				showSnap();
+				showNudge(); // the nudge grid follows it while it is linked to the snap grid
 			}));
+		m_subscriptions.push_back(
+			m_binding.on("nudge.changed", [this](const engine::Event& event) { takeNudge(event.data); }));
 		m_subscriptions.push_back(m_binding.on("quantize.changed",
 			[this](const engine::Event& event)
 			{
@@ -475,8 +483,10 @@ namespace gnubase::ui
 			m_layoutListener();
 	}
 
-	// ponytail: reads the whole project after every change but the channels' (#1881); read only what the events name
-	// if large projects lag.
+	// Reads the whole project after every change but the channels' (#1881), through the shared reads, so that the
+	// views that read it too (the marker lines, the markers window, the MIDI editors) share one project.get per
+	// change (#378); while one read is out, a newer change only marks a re-read, so each answer loads the project
+	// once. Read only what the events name if large projects lag.
 	void EventDisplay::requestProject()
 	{
 		if (m_loading)
@@ -485,7 +495,7 @@ namespace gnubase::ui
 			return;
 		}
 		m_loading = true;
-		m_binding.send("project.get", Json::object(),
+		m_reads.read(
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired())
@@ -499,6 +509,7 @@ namespace gnubase::ui
 					m_read = m_binding.handed();
 					// Settings, not undo steps: only a fresh answer has them, not m_project shown again later.
 					takeSnap(m_project.at("snap"));
+					takeNudge(m_project.at("nudge"));
 					m_quantize = engine::midi::quantizeSettingsFromJson(m_project.at("quantize"));
 					resizeProjectChanged();
 					showProject();

@@ -2261,6 +2261,7 @@ namespace gnubase::engine
 		Json document = toJson(project);
 		document["nextId"] = project.nextId;
 		document["snap"] = toJson(project.snap, true); // with a newer build's grid types
+		document["nudge"] = toJson(project.nudge);
 		Json media = Json::object();
 		for (const auto& [id, mediaPath] : exporter.mediaPaths())
 			media[std::to_string(id)] = mediaPath;

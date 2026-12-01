@@ -92,6 +92,7 @@ endif()
 
 add_library(gnubase-engine STATIC
 	analysis/analysis.cpp analysis/analysis.h
+	analysis/fft.h
 	analysis/onsets.cpp analysis/onsets.h
 	analysis/statistics.cpp analysis/statistics.h
 	analysis/tempodetect.cpp analysis/tempodetect.h
@@ -142,6 +143,7 @@ add_library(gnubase-engine STATIC
 	document/midiedits.cpp
 	document/midifilecommands.cpp
 	document/mixerviews.cpp document/mixerviews.h
+	document/nudge.cpp document/nudge.h
 	document/parameters.cpp
 	document/pool.cpp
 	document/projectfiles.cpp
@@ -192,6 +194,7 @@ add_library(gnubase-engine STATIC
 	midi/devices.cpp midi/devices.h
 	midi/drummaps.cpp midi/drummaps.h
 	midi/effects.h
+	midi/expressionevent.h
 	midi/functioncommands.cpp midi/functioncommands.h
 	midi/functions.cpp midi/functions.h
 	midi/harmony.cpp midi/harmony.h

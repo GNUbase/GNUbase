@@ -32,34 +32,12 @@ namespace gnubase::ui
 	// What a MidiEditor shows of its editor.
 	enum class EditorPart : std::uint8_t
 	{
-		Editor,       // the toolbar and the events
-		Visibility,   // the Visibility tab (reference manual pp. 1148-1153)
-		GlobalTracks, // the inspector: Global Tracks (pp. 1144-1146), the editor window's only, and Chord Editing
-	};
-
-	// The project reads of the MIDI editors (#625): up to five of them (the lower zone's editor, both Visibility tabs,
-	// the editor window's editor and its inspector) ask for the project after every change, and those that ask while
-	// the binding hands on the same answer or event share one project.get. One asked later, while that read is out,
-	// gets the next one, sent once it is answered, as what it asked for may have changed after the read went out. Use
-	// it on the UI thread; the binding must outlive it.
-	class ProjectReads
-	{
-	public:
-		explicit ProjectReads(EngineBinding& binding) : m_binding(binding) {}
-
-		// Calls done with project.get's result once a read answers that was sent while the binding handed on what it
-		// hands on now (EngineBinding::handed), or later.
-		void read(std::function<void(const engine::Result&)> done);
-
-	private:
-		void send();
-
-		EngineBinding& m_binding;
-		bool m_loading = false;
-		uint64_t m_sentAt = 0; // EngineBinding::handed() when the read out was sent
-		std::vector<std::function<void(const engine::Result&)>> m_current; // waiting for the read out
-		std::vector<std::function<void(const engine::Result&)>> m_next;    // for the next one
-		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);      // for answers that come after it went
+		Editor,          // the toolbar and the events
+		Visibility,      // the Visibility tab (reference manual pp. 1148-1153)
+		GlobalTracks,    // the editor window's inspector: Global Tracks (pp. 1144-1146) and Chord Editing
+		EditorInspector, // the project window's left zone's Editor tab: the lower zone editor's inspector sections,
+						 // the Chord Editing for now (pp. 77, 1200); empty while the lower zone shows no key editor
+						 // (the drum editor's inspector has no Chord Editing, p. 1232)
 	};
 
 	// Fills an element with a part of a MIDI editor and follows the engine's editor view (editor.get, editor.changed)
@@ -68,11 +46,13 @@ namespace gnubase::ui
 	// Open in Separate Window or Open in Lower Zone; under it the global tracks (window only) and the key editor
 	// (ui/keyeditor.h), the list editor (ui/listeditor.h) or for audio parts the audio part editor
 	// (ui/audioparteditor.h), as the view's content says, whose parts a click
-	// activates. The inspector's Chord Editing section (pp. 1215-1218) shows the
-	// chord of the selected notes and changes it with note.voicing. Every change goes to the engine as editor.*
+	// activates. Every change goes to the engine as editor.*
 	// commands. moved, if given, runs once Open in Separate Window or Open in Lower Zone has sent the parts to the
-	// other editor. It reads the project through reads, shared with the other editors. Use it on the UI thread; the
-	// binding and reads must outlive it.
+	// other editor. The inspector's Chord Editing section (pp. 1215-1218) shows the chord of the selected notes and
+	// changes it with note.voicing: in the editor window's inspector (EditorPart::GlobalTracks), and for the lower
+	// zone's editor in the project window's left zone's Editor tab (EditorPart::EditorInspector, pp. 77, 1200). It
+	// reads the project through reads, shared with the other views that read the whole project. Use it on the UI
+	// thread; the binding and reads must outlive it.
 	class MidiEditor final : private Rml::EventListener
 	{
 	public:

@@ -150,7 +150,7 @@ there), `edit.glue`, `edit.duplicate`, `edit.repeat`, `edit.fillLoop`, `edit.toR
 `edit.moveEndToCursor`, `edit.toSelectedTrack` (Edit > Move > Event/Range to Selected Track, pp. 259-260: onto the
 tracks from the first selected one on, as many tracks apart as they are, where they are, in one undo step), the nudges
 `edit.nudgeLeft`, `edit.nudgeRight`, `edit.nudgeStartLeft`, `edit.nudgeStartRight`, `edit.nudgeEndLeft` and
-`edit.nudgeEndRight` (a step of the snap grid, [snap.md](snap.md)), and the select
+`edit.nudgeEndRight` (a step of the nudge grid, [snap.md](snap.md)), and the select
 submenu `edit.selectAll`, `edit.selectNone`, `edit.invertSelection`, `edit.selectInLoop`,
 `edit.selectFromStartToCursor`, `edit.selectFromCursorToEnd` and `edit.selectUnderCursor` (on every track, not yet only
 on the track list's selected tracks). `edit.repeat` opens the Repeat Events dialog (`resources/ui/repeat-events.rml`,
@@ -170,11 +170,14 @@ Copies, duplicates and new parts become the selection. `app::AppUi` binds the re
 window ([key-commands.md](key-commands.md)): Delete and Backspace delete, Mod+D duplicates, Mod+K repeats, Alt+X splits
 at the cursor, Mod and the arrows nudge, and so on.
 
-The toolbar's Nudge section (`[section=nudge]`, hidden by default, pp. 62-63, 257) has Nudge Start Left and Right, Move
-Left and Right and Nudge End Left and Right, buttons with a `nudge` attribute that run those actions. With Mod, Move
-Left and Move Right run `edit.nudgeContentsLeft` and `edit.nudgeContentsRight` (their `nudge-contents`), which nudge
-what lies in a selection range ([range-editing.md](range-editing.md)). Not yet: the Nudge Settings pop-up menu, a nudge
-grid of its own (p. 258); the nudges take the snap grid's step.
+The toolbar's Nudge section (`[section=nudge]`, hidden by default, pp. 62-63, 257-258, 267) has the Nudge Settings,
+whose button `#nudge-settings` opens the menu `#nudge-settings-menu` of the nudge grid ([snap.md](snap.md)); the points
+beside them, `#nudge-show-buttons`, which show the section's buttons (`#nudge-commands`) and hide them again (p. 62);
+and those buttons: Nudge Start Left and Right, Move Left and Right and Nudge End Left and Right, with a `nudge`
+attribute that runs those actions. With Mod, Move Left and Move Right run `edit.nudgeContentsLeft` and
+`edit.nudgeContentsRight` (their `nudge-contents`), which nudge what lies in a selection range
+([range-editing.md](range-editing.md)). The buttons and the key commands move and resize by a step of the nudge grid,
+while the mouse keeps the snap grid (p. 258).
 
 - **Drag delay** (p. 256). A press on events moves them only once it is held for 200 ms, so that a click doesn't
   move them by accident; a drag released sooner does nothing. The reference's Drag Delay setting comes with the
@@ -259,7 +262,8 @@ Not yet: the info line (#89, which `event.get` feeds), and scrolling an event th
 - The project-start checks cover move and copy previews and release at 1024 by 600, single and multiple selections,
   snapping on and off, musical and linear tracks, other tracks, and one-step undo. The fake-window checks cover left
   nudges, moving to the cursor, a musical preview across a tempo change, and musical nudges of mixed audio/MIDI
-  selections across a tempo change.
+  selections across a tempo change; and the nudge grid: the mouse keeping the snap grid while the nudges move and
+  resize by the nudge grid's step, its own and linked to the primary time format.
 - `tests/mixdown_tests.cpp` and `tests/dawproject_tests.cpp`, the inverted phase (#2178): an inverted audio event
   exports its audio with every sample negated, and two events playing the same audio, one of them inverted, cancel out
   to silence; GNUbase's entry keeps the phase through a save and a load.

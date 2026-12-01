@@ -49,16 +49,17 @@ namespace gnubase::ui
 	// All buttons show (reference manual pp. 58, 447).
 	bool anyChannelHas(const engine::Json& project, const std::string& state);
 
-	// Whether the audio of channel from reaches channel to through outputs and sends, as the engine checks for loops
+	// Whether the audio of channel from reaches channel to through outputs, sends and the tracks that record a channel
 	// (engine::routingLoops): a channel can't play into one whose audio comes back to it. The mixer's send destination
-	// lists and the inspector's output list leave such channels out.
+	// and input lists and the inspector's output and input lists leave such channels out.
 	bool routesTo(const engine::Json& project, uint64_t from, uint64_t to);
 
 	// Where the channel of a track of the type can play: output busses, group and effect channels whose audio doesn't
 	// come back to it (routesTo), or for MIDI tracks the instrument channels, as in the add track dialog; and where an
-	// audio track records from. The inspector's and the mixer's routing lists (reference manual pp. 471-473).
+	// audio track records from: the input busses, and the output busses and group and effect channels whose audio
+	// doesn't come back to it. The inspector's and the mixer's routing lists (reference manual pp. 471-473).
 	widgets::Options outputChoices(const engine::Json& project, const std::string& type, uint64_t channel);
-	widgets::Options inputChoices(const engine::Json& project);
+	widgets::Options inputChoices(const engine::Json& project, uint64_t channel);
 
 	// Click and hold on a solo button switches solo defeat, as Alt-click does (p. 466): a view tells it where the mouse
 	// went down, and asks at the click on a solo button (control="solo") whether the press there was that long.
@@ -241,6 +242,8 @@ namespace gnubase::ui
 		bool m_holdForever = false;
 		std::chrono::milliseconds m_peakHoldTime{2000};
 		double m_fallback = 20.0; // dB per second
+		// The +3 dB digital scale's color handles (meter.colorHandles, pp. 467-468), which the channel meters draw.
+		std::string m_handles;
 		struct HeldPeak
 		{
 			float level = 0.0f;

@@ -69,7 +69,12 @@ sends `editor.*` commands.
   .editor-visibility-name           a click activates a shown track, or expands or collapses a folder, a double click
                                     shows it exclusively
 .editor-global-tracks-section       button.editor-global-toggle[track] per global track, .checked while shown
-.editor-chord-editing               the inspector's Chord Editing section (key-editor.md)
+                                    (the editor window's inspector only, p. 1144)
+.editor-chord-editing               the inspector's Chord Editing section (key-editor.md): in the editor window's
+                                    inspector, under Global Tracks, and in the project window's left zone's Editor
+                                    tab (the panel lowerEditorInspector) for the lower zone's editor, where it is
+                                    .empty while the lower zone shows no key editor (pp. 77, 1200; the drum
+                                    editor's inspector has no Chord Editing, p. 1232)
 ```
 
 - **Activate Part for Editing** lists the parts under their tracks' names (disabled items `.editor-menu-track`), the
@@ -89,7 +94,10 @@ sends `editor.*` commands.
   opens and closes as the view `window` does, whichever client opens it; its left zone has the Visibility tab
   (`editorVisibility`) and the Inspector with the Global Tracks section (`editorInspector`). The view `lower` shows the
   project window's Editor panel in the lower zone, and the project window's Visibility tab has the lower zone editor's
-  on its Editor page ([track-visibility.md](track-visibility.md)).
+  on its Editor page ([track-visibility.md](track-visibility.md)). The lower zone editor's inspector sections show in
+  the project window's left zone's Editor tab (the panel `lowerEditorInspector`, pp. 77, 1200): the key editor's Chord
+  Editing for now, empty while the lower zone shows no key editor, and no Global Tracks, which the lower zone editor
+  doesn't have (p. 1144). The drum editor's inspector has no Chord Editing (p. 1232), so the tab is empty for it too.
   Closing the editor window, or hiding the lower zone while the Editor panel is docked there, closes the view, so Keep
   Editor Contents goes off (p. 1153); another tab of the lower zone in front of it doesn't. A new project closes both.
   Until the engine answers that `editor.close`, an `editor.changed` with the view open that was already on its way,
@@ -100,10 +108,12 @@ sends `editor.*` commands.
   opens the view with them, and again whenever the selection changes; without a selection it stays empty. Return and a
   double click still open the editor where Double-click opens Editor in a Window says. The app asks the engine first,
   so that an `editor.open` on its way, such as the editor window's Open in Lower Zone, keeps its parts.
-- **Project reads** (#625). Each `ui::MidiEditor` (up to five: the lower zone's editor, both Visibility tabs, the
-  editor window's editor and its inspector) needs the project after every change, but those that ask while the binding
-  hands on the same answer or event share one `project.get` (`ui::ProjectReads`, which `app::AppUi` owns). One that
-  asks later while that read is out gets the next read, which goes out once the first is answered.
+- **Project reads** (#625, #378). Each `ui::MidiEditor` (up to six: the lower zone's editor, both Visibility tabs, the
+  editor window's editor and its inspector, the project window's Editor inspector) needs the project after every
+  change, and so do the event display, the marker lines and the markers window; those that ask while the binding hands
+  on the same answer or event share one `project.get` (`ui::ProjectReads`, which `app::AppUi` owns together with the
+  views that read the whole project). One that asks later while that read is out gets the next read, which goes out
+  once the first is answered.
 - **Following the selection** (p. 1153): when the project window's selection changes, its MIDI parts, or else its
   audio parts, open in every open editor that doesn't keep its contents.
 - **Commands**: `editor.openClose` (Mod+E and Return in the project window, Edit > Open/Close Editor, p. 1189) opens
@@ -127,7 +137,7 @@ Visibility tab's checks with the check box skins.
 ## Not yet
 
 The list editor's setup panes of the toolbar and the info line (p. 1575), which the key, drum and in-place editors have
-([docking.md](docking.md)); the event colors Grid Match, Voice and Scale/Chords, and the list editor's, the Part Editing
+([docking.md](docking.md)); the event colors Voice and Scale/Chords, and the list editor's, the Part Editing
 Mode's effect on a selection rectangle and Show Part Borders, Independent Track Loop, the global tracks' events and
 editing them, Find Tracks, track visibility configurations and agents, the Track Display and its settings, selecting
 tracks in the Visibility tab, the preference Editor Content Follows Event Selection, Open Editor Commands open Editors
