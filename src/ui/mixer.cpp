@@ -944,7 +944,7 @@ namespace gnubase::ui
 	{
 		leaveNotes();
 		Rml::Element& container = *m_strips.get();
-		Rml::Element* line = m_dropLine.get(); // the drop line stays
+		const Rml::Element* line = m_dropLine.get(); // the drop line stays
 		for (int i = container.GetNumChildren() - 1; i >= 0; --i)
 			if (Rml::Element* child = container.GetChild(i); child != line)
 				container.RemoveChild(child);
@@ -2155,7 +2155,7 @@ namespace gnubase::ui
 		case Rml::EventId::Mousedown:
 		{
 			const int button = event.GetParameter<int>("button", 0);
-			if (Rml::Element* strip = closest(target, "mixer-channel", m_root.get()))
+			if (const Rml::Element* strip = closest(target, "mixer-channel", m_root.get()))
 			{
 				// A click selects the channel, Ctrl/Cmd-click toggles it, Shift-click the range from the anchor; a
 				// right click on one that isn't selected selects it alone, for the context menu (pp. 219, 496). A
@@ -2214,7 +2214,7 @@ namespace gnubase::ui
 			if (m_dragged == 0)
 				break;
 			// The green line where the dragged channels go (reference manual p. 496).
-			if (Rml::Element* strip = closest(target, "mixer-channel", m_strips.get()))
+			if (const Rml::Element* strip = closest(target, "mixer-channel", m_strips.get()))
 			{
 				const uint64_t onto = idAttribute(*strip, "channel");
 				if (onto != m_dragged)

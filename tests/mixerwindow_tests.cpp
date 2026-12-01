@@ -2137,7 +2137,7 @@ TEST_CASE("Find Track/Channel selects the channel it finds, and a bus's strip ha
 {
 	test::UiApp app({1200, 700});
 	app.appUi().showProject();
-	const Added a = addTrack(app, "audio", "Alpha");
+	addTrack(app, "audio", "Alpha");
 	const Added b = addTrack(app, "audio", "Beta");
 	const uint64_t input = bus(app, "input");
 	const uint64_t output = bus(app, "output");

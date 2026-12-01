@@ -675,7 +675,7 @@ namespace gnubase::engine
 			}
 			for (uint32_t frame = 0; frame < context.frames; ++frame)
 			{
-				const float gain = static_cast<float>(fader.next());
+				const auto gain = static_cast<float>(fader.next());
 				for (int c = 0; c < context.channels; ++c)
 					context.audio[c][frame] *= gain;
 			}
