@@ -61,6 +61,8 @@ control's last step answered, its strip shows the engine's value; a refused one 
       .mixer-notes[section=notes]       Notepad, hidden by default: textarea.mixer-notes-field
       .mixer-fader[section=fader]       Fader: the panner (.mixer-pan), M, S and L (button[control], solo-mute-listen.md), the fader and .mixer-volume
         button.mixer-edit               Edit Channel Settings on a track's channel (channel-settings.md)
+      .mixer-latency[section=latency]  Channel Latency (audio channels), hidden by default: .mixer-latency-value, the total in ms,
+        and button.mixer-latency-overview, Open Channel Latency Overview (#119, latency-and-monitoring.md)
 ```
 
 - **Channels** (p. 438): the input busses first, then the channels of the tracks from top to bottom (audio,
@@ -115,6 +117,16 @@ control's last step answered, its strip shows the engine's value; a refused one 
   changes, so a note still being typed counts as one. Another project that came in the meantime (`project.reset`) drops
   it, as the inspector does. The picture section shows the track's picture (an `<img>`, or an `<svg>` for SVG files); a
   double click opens the OS's file dialog for a picture, in the mixer's window, then `track.set`.
+- **Channel Latency** (pp. 498-499, #119, [latency-and-monitoring.md](latency-and-monitoring.md)): an audio channel's
+  strip has a Channel Latency section, hidden by default and shown from the Set up Window Layout pane. Its readout
+  (`.mixer-latency-value`) shows the channel's total latency in ms, with the samples in its tooltip, from the engine's
+  `channel.latency`, which the mixer reads when the project, a slot's plugin, latency constraining or the channel's
+  slots, strip limiter or record enable change; while the total is 0, the section's Open Channel Latency Overview button
+  (`.mixer-latency-overview`) is disabled, as the overview is available only if latencies are present (p. 498). The
+  button opens the Channel Latency Overview dialog (`resources/ui/channel-latency.rml`) for the channel: one row per
+  source of its `channel.latency` — its name (marked `(*)` in its low-latency mode, `(**)` turned off by latency
+  constraining), its type (insert effect, channel strip module or panner), its latency in ms and in samples — and a
+  Total Channel Latency row.
 
 ## Windows and the lower zone
 
@@ -160,11 +172,14 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 
 ## Not yet
 
-Channel selection and the agents and Move Selected Channels commands that work on it, dragging several channels at
-once and the green drop line; the Zones tab (locking channels to the left and right), the History and Snapshots tabs and
-the right zone; the channel overview, the meter bridge, Channel Latency, the inserts section (#113), routing several selected channels at once (p. 471) and the
-channel meters' colors (the +3 dB digital scale's color handles, pp. 467-468, [metering.md](metering.md)); selecting the channel that Find Track/Channel finds, channel visibility configurations, linking mixers ([link-groups.md](link-groups.md) links channels), the zoom palette and the transport buttons of the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and faders of busses. The
-windows' places are kept in `ui.layout` and workspaces ([workspaces.md](workspaces.md)).
+Channel selection and the agents and Move Selected Channels commands that work on it, dragging several channels at once
+and the green drop line; the Zones tab (locking channels to the left and right), the History and Snapshots tabs and the
+right zone; the channel overview, the meter bridge, the inserts section (#113), routing several selected channels at
+once (p. 471) and the channel meters' colors (the +3 dB digital scale's color handles, pp. 467-468,
+[metering.md](metering.md)); selecting the channel that Find Track/Channel finds, channel visibility configurations,
+linking mixers ([link-groups.md](link-groups.md) links channels), the zoom palette and the transport buttons of the
+toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and faders
+of busses. The windows' places are kept in `ui.layout` and workspaces ([workspaces.md](workspaces.md)).
 
 ## Checks
 
@@ -176,32 +191,36 @@ windows' places are kept in `ui.layout` and workspaces ([workspaces.md](workspac
   to it once the original is gone, kept by `media.cleanup`, and referred to relative to the file when not embedded, so
   it loads from a folder that moved.
 - `tests/mixerwindow_tests.cpp` drives the app with `ui::Automation`: F3 opens a mixer window with the busses and the
-  channels in the track list's order and closes it again; tracks added, renamed, moved and removed by the engine show at
-  once; the fader, the dB text and the mute and solo buttons both ways; two windows, the Visibility tab and the type
-  filter hiding channels in one window only, Show All Channels and undoing and redoing it, and `mixer.set` from the
-  engine; Find Track/Channel listing the channels but the filtered types, narrowing them as typed, and showing a hidden
-  channel and scrolling to channels outside the view; Alt+F3 showing the lower zone's mixer with its own view and hiding the zone again; a closed window letting go of its mixer; the setup
-  pane's Pictures, Notepad and Fader, notes from the engine and typed in the notepad, and dropped when another project
-  loads, kept on Escape, a save from the project window, a strip made again and the window closing, a note being typed
-  making Revert ask about unsaved changes, a picture shown and removed, chosen with a double click in the mixer window's
-  file dialog, two visibility changes within one step, a name drag ended outside the mixer moving nothing, the
-  Visibility tab in a window of its own opening and closing with its mixer window, and channel names dragged onto others
-  reordering the tracks, while
-  busses stay. The Routing section lists the input busses, and the output busses and the group and effect channels a
-  channel can play into, an instrument for a MIDI track, sends `channel.set` and follows the engine. A strip's name shows its track's color as `track.set` changes it, marked bright or not, and the theme's once the color is gone. A fader and a send's level
-  dragged and the panner turned while the engine answers late follow the mouse, never back, end where the engine is, and
-  are one undo step; values set through MCP show at once, and during a drag when it ends. A fader step the engine
-  refuses, its track being gone, shows in the command log, leaves no undo step and, once an undo brings the track back,
-  the strip made again shows the engine's volume; a strip made again while its fader's step is in flight shows the
-  engine's volume at once, not the widget's default. The lower zone's mixer in the default theme, with colored and plain
-  names, is compared with the golden image `lower-zone-mixer.png`.
-- `tests/meterpanel_tests.cpp`: an audio channel's strip meter shows no bars and `-inf` before it played, then a bar
-  per side at the sine's level with its peak mark, in the frame that the master meter shows the same peak;
-  a MIDI channel's has no bars until a note played and then one bar at the note's velocity, and a click on the peak
-  level resets the channels' maxima, not the master meter's. A strip's bars go from -60 to +3 dB, and its scale's marks
-  sit at their levels' heights beside them. The Global Meter Settings menu: a mark that holds the peak
-  for the peak hold time while the level falls and then falls, Hold Forever's mark at the maximum past that time, Reset
-  Meters, Hold Peaks off without marks, and Meter Position, which sets `meter.position`, follows it, and moves the bar
-  to the level measured there. A strip's bar falls back from a peak by `meter.fallback`, not at once. The input and
-  output channels' strips show their busses' meters and clipping indicators, which light above 0 dBFS, stay lit and go
-  dark with a click.
+channels in the track list's order and closes it again; tracks added, renamed, moved and removed by the engine show at
+once; the fader, the dB text and the mute and solo buttons both ways; two windows, the Visibility tab and the type
+filter hiding channels in one window only, Show All Channels and undoing and redoing it, and `mixer.set` from the
+engine; Find Track/Channel listing the channels but the filtered types, narrowing them as typed, and showing a hidden
+channel and scrolling to channels outside the view; Alt+F3 showing the lower zone's mixer with its own view and hiding
+the zone again; a closed window letting go of its mixer; the setup pane's Pictures, Notepad and Fader, notes from the
+engine and typed in the notepad, and dropped when another project loads, kept on Escape, a save from the project window,
+a strip made again and the window closing, a note being typed making Revert ask about unsaved changes, a picture shown
+and removed, chosen with a double click in the mixer window's file dialog, two visibility changes within one step, a
+name drag ended outside the mixer moving nothing, the Visibility tab in a window of its own opening and closing with its
+mixer window, and channel names dragged onto others reordering the tracks, while busses stay. The Routing section lists
+the input busses, and the output busses and the group and effect channels a channel can play into, an instrument for a
+MIDI track, sends `channel.set` and follows the engine. A strip's name shows its track's color as `track.set` changes
+it, marked bright or not, and the theme's once the color is gone. A fader and a send's level dragged and the panner
+turned while the engine answers late follow the mouse, never back, end where the engine is, and are one undo step;
+values set through MCP show at once, and during a drag when it ends. A fader step the engine refuses, its track being
+gone, shows in the command log, leaves no undo step and, once an undo brings the track back, the strip made again shows
+the engine's volume; a strip made again while its fader's step is in flight shows the engine's volume at once, not the
+widget's default. The lower zone's mixer in the default theme, with colored and plain names, is compared with the golden
+image `lower-zone-mixer.png`. The Channel Latency section, shown from the setup pane, reads the channel's total latency
+from `channel.latency` as a limiter in a slot reports its 1 ms and the strip's limiter adds its look-ahead, the Open
+Channel Latency Overview button opens the dialog with the insert and panner rows and the total in ms and samples and is
+disabled while there is no latency (#119, [latency-and-monitoring.md](latency-and-monitoring.md),
+`tests/channellatency_tests.cpp`). - `tests/meterpanel_tests.cpp`: an audio channel's strip meter shows no bars and
+`-inf` before it played, then a bar per side at the sine's level with its peak mark, in the frame that the master meter
+shows the same peak; a MIDI channel's has no bars until a note played and then one bar at the note's velocity, and a
+click on the peak level resets the channels' maxima, not the master meter's. A strip's bars go from -60 to +3 dB, and
+its scale's marks sit at their levels' heights beside them. The Global Meter Settings menu: a mark that holds the peak
+for the peak hold time while the level falls and then falls, Hold Forever's mark at the maximum past that time, Reset
+Meters, Hold Peaks off without marks, and Meter Position, which sets `meter.position`, follows it, and moves the bar to
+the level measured there. A strip's bar falls back from a peak by `meter.fallback`, not at once. The input and output
+channels' strips show their busses' meters and clipping indicators, which light above 0 dBFS, stay lit and go dark with
+a click.
