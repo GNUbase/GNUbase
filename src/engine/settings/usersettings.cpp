@@ -657,6 +657,18 @@ namespace gnubase::engine::settings
 					"the start of the next note, in ticks of 480 per quarter note, -1920 to 1920; negative values "
 					"leave a gap.",
 					Json{{"type", "integer"}, {"minimum", -1920}, {"maximum", 1920}}, 0, true},
+				{"editing.strumSpacing",
+					"Strum (MIDI > Functions > Strum, #1856): the time between successive notes of a chord, in "
+					"ticks of 480 per quarter note, 1 to 1920.",
+					Json{{"type", "integer"}, {"minimum", 1}, {"maximum", 1920}}, 30, true},
+				{"editing.strumDirection",
+					"Strum's direction (MIDI > Functions > Strum, #1856): up from the lowest note of each chord, "
+					"down from the highest, or alternating one chord up and the next down.",
+					Json{{"type", "string"}, {"enum", {"up", "down", "alternating"}}}, "up", true},
+				{"editing.strumRandom",
+					"Strum's random variation (MIDI > Functions > Strum, #1856): up to this part of the spacing "
+					"added to each note's offset, 0 to 1.",
+					Json{{"type", "number"}, {"minimum", 0}, {"maximum", 1}}, 0.0, true},
 				{"editing.onImportAudio",
 					"What importing audio files in the project window does (reference manual p. 357): "
 					"openOptionsDialog opens the Import Options dialog, useSettings imports at once with the "
