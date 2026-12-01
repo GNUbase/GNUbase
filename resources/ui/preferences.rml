@@ -401,6 +401,11 @@
 					{"default", "Use Track's Default Color"}, {"previous", "Use Previous Track Color"},
 					{"previousPlusOne", "Use Previous Track Color +1"}, {"lastApplied", "Use Last Applied Color"},
 					{"random", "Use Random Track Color"}}}}},
+			-- The VST page (reference manual p. 1622): latency constraining (#119, p. 994).
+			{id = "vst", name = "VST", items = {
+				{key = "audio.constrainLatency", label = "Constrain Delay Compensation"},
+				{key = "audio.constrainLatencyThreshold", label = "Delay Compensation Threshold (for Recording)",
+					unit = "ms"}}},
 			{id = "audio", name = "Audio", items = {
 				{key = "audio.mutePreSends", label = "Mute Pre-Send when Mute"},
 				{key = "audio.defaultSendLevel", label = "Default Send Level", unit = "dB"},

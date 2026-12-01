@@ -660,8 +660,29 @@ namespace gnubase::ui
 					m_dropping = false;
 					requestView();
 				}));
-		m_subscriptions.push_back(
-			m_binding.on("channel.changed", [this](const engine::Event& event) { m_channelSteps.keep(event); }));
+		m_subscriptions.push_back(m_binding.on("channel.changed",
+			[this](const engine::Event& event)
+			{
+				m_channelSteps.keep(event);
+				// The Channel Latency section follows what changes a channel's latency: its slots, the strip
+				// limiter, whether it records.
+				const Json& changed = event.data.at("channel");
+				const Json channels = m_project.value("channels", Json::array()); // a copy, so before stays valid
+				const Json* before = nullptr;
+				for (const Json& each : channels)
+					if (each.value("id", Json()) == changed.value("id", Json()))
+						before = &each;
+				const auto relevant = [](const Json& channel)
+				{
+					return Json{{"slots", channel.value("slots", Json::array())},
+						{"recordEnable", channel.value("recordEnable", false)},
+						{"limiter", channel.value("strip", Json::object()).value("limiter", Json::object())}};
+				};
+				if (before == nullptr || relevant(*before) != relevant(changed))
+					requestLatencies();
+			}));
+		// A slot's plugin became ready or changed its latency: the overview shows what it reports now.
+		m_subscriptions.push_back(m_binding.on("plugin.changed", [this](const engine::Event&) { requestLatencies(); }));
 		m_subscriptions.push_back(m_binding.on("mixer.changed",
 			[this](const engine::Event& event)
 			{
@@ -677,7 +698,12 @@ namespace gnubase::ui
 			[this](const engine::Event& event)
 			{
 				for (const auto& [key, value] : event.data.at("values").items())
+				{
 					setting(key, value);
+					// Latency constraining changes what the overview shows as off or in a low-latency mode (#119).
+					if (key == "audio.constrainLatency" || key == "audio.constrainLatencyThreshold")
+						requestLatencies();
+				}
 			}));
 		for (const char* key : {"audio.defaultSendLevel", "meter.colorHandles", "meter.holdPeaks", "meter.holdForever",
 				 "meter.peakHoldTime", "meter.position", "meter.fallback"})
@@ -718,6 +744,11 @@ namespace gnubase::ui
 			// Nothing changes the group any more: the dialog goes too.
 			dialog->RemoveEventListener(g_dialogCloseEvent, this);
 			dialog->RemoveEventListener(Rml::EventId::Change, this);
+			closeDialog(*dialog, "cancel");
+		}
+		if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_latencyDialog.get()))
+		{
+			dialog->RemoveEventListener(g_dialogCloseEvent, this);
 			closeDialog(*dialog, "cancel");
 		}
 		if (Rml::Element* window = m_window.get())
@@ -852,6 +883,8 @@ namespace gnubase::ui
 					setChecked(*item, m_hiddenTypes.count(type) == 0);
 		showVisibilityList();
 		scrollToRevealed();
+		showLatencies();
+		requestLatencies();
 		if (Rml::Context* context = strips->GetContext())
 			context->RequestNextUpdate(0);
 	}
@@ -966,6 +999,13 @@ namespace gnubase::ui
 				m_metered->push_back(channel->id);
 			}
 			rml += "</div>";
+			// The Channel Latency section (reference manual p. 498): the channel's total latency, and the button
+			// that opens the Channel Latency Overview. Only an audio channel has it.
+			if (audio)
+				rml += R"(<div class="mixer-latency" section="latency" label="Channel Latency" default="hidden">)"
+					   R"(<span class="mixer-latency-value" title="Channel Latency"/>)"
+					   R"(<button class="mixer-latency-overview" latency-overview="" )"
+					   R"(title="Open Channel Latency Overview">Overview</button></div>)";
 			Rml::Element* strip = container.AppendChild(document->CreateElement("div"));
 			strip->SetClass("mixer-channel", true);
 			strip->SetAttribute("sections", "channel");
@@ -1639,6 +1679,139 @@ namespace gnubase::ui
 		}
 	}
 
+	// The Channel Latency section and overview (#119, reference manual pp. 498-499): channel.latency for the shown
+	// channels, kept in m_latency by channel id.
+	void Mixer::requestLatencies()
+	{
+		// The busses the mixer shows have no channel in the project, so no latency either.
+		std::vector<uint64_t> channels;
+		for (const MixerChannel& channel : m_channels)
+			if (channel.channel != nullptr && std::find(m_shown.begin(), m_shown.end(), channel.id) != m_shown.end())
+				channels.push_back(channel.id);
+		if (channels.empty())
+		{
+			m_latency.clear();
+			showLatencies();
+			return;
+		}
+		m_binding.send("channel.latency", Json{{"channels", std::move(channels)}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				m_latency.clear();
+				for (const Json& channel : result.value.at("channels"))
+					m_latency[channel.at("channel").get<uint64_t>()] = channel;
+				showLatencies();
+			});
+	}
+
+	// Each strip's Channel Latency readout, from m_latency: the channel's total latency in ms, with the samples in
+	// its tooltip, and the overview button disabled while there is no latency to show (reference manual p. 498).
+	void Mixer::showLatencies()
+	{
+		const Json empty = {{"total", 0}, {"totalMs", 0.0}};
+		for (const auto& [id, strip] : m_stripOf)
+		{
+			Rml::Element* value = strip->QuerySelector(".mixer-latency-value");
+			Rml::Element* button = strip->QuerySelector(".mixer-latency-overview");
+			if (value == nullptr && button == nullptr)
+				continue;
+			const auto found = m_latency.find(id);
+			const Json& latency = found != m_latency.end() ? found->second : empty;
+			if (value != nullptr)
+			{
+				std::ostringstream text;
+				text.imbue(std::locale::classic());
+				text << std::fixed << std::setprecision(2) << latency.at("totalMs").get<double>() << " ms";
+				setText(*value, text.str());
+				value->SetAttribute("title", std::to_string(latency.at("total").get<uint64_t>()) + " samples");
+			}
+			if (button != nullptr)
+			{
+				if (latency.at("total").get<uint64_t>() == 0)
+					button->SetAttribute("disabled", "");
+				else
+					button->RemoveAttribute("disabled");
+			}
+		}
+	}
+
+	// Open Channel Latency Overview (reference manual p. 498): the dialog for the channel, filled from
+	// channel.latency as it answers.
+	void Mixer::openLatencyOverview(uint64_t channel)
+	{
+		if (m_latencyDialog || !m_root || m_root->GetContext() == nullptr)
+			return;
+		const std::string path = std::filesystem::u8path(m_root->GetOwnerDocument()->GetSourceURL())
+									 .replace_filename("channel-latency.rml")
+									 .generic_u8string();
+		Rml::ElementDocument* dialog = m_root->GetContext()->LoadDocument(path);
+		if (dialog == nullptr)
+			return;
+		m_latencyDialog = dialog->GetObserverPtr();
+		m_latencyDialogChannel = channel;
+		std::string title = "Channel Latency Overview";
+		for (const MixerChannel& each : m_channels)
+			if (each.id == channel)
+				title += " - " + each.name;
+		if (Rml::Element* bar = dialog->QuerySelector(".dialog-titlebar"))
+			setText(*bar, title);
+		dialog->AddEventListener(g_dialogCloseEvent, this);
+		dialog->Show(Rml::ModalFlag::Modal);
+		m_binding.send("channel.latency", Json{{"channels", {channel}}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok() || m_latencyDialog == nullptr ||
+					result.value.at("channels").empty())
+					return;
+				fillLatencyOverview(result.value.at("channels").at(0));
+			});
+	}
+
+	// The overview dialog's rows (reference manual p. 499): one per source, with its name (marked (*) in its
+	// low-latency mode or (**) turned off by latency constraining), its type, and its latency in ms and samples,
+	// then the total.
+	void Mixer::fillLatencyOverview(const Json& latency)
+	{
+		Rml::Element* dialog = m_latencyDialog.get();
+		Rml::Element* body = dialog != nullptr ? dialog->QuerySelector(".latency-rows") : nullptr;
+		if (body == nullptr)
+			return;
+		const auto cell = [](std::string& rml, const std::string& text, const char* cls)
+		{ rml += "<td class=\"" + std::string(cls) + "\">" + encode(text) + "</td>"; };
+		const auto ms = [](double value)
+		{
+			std::ostringstream text;
+			text.imbue(std::locale::classic());
+			text << std::fixed << std::setprecision(2) << value;
+			return text.str();
+		};
+		std::string rml;
+		for (const Json& source : latency.at("sources"))
+		{
+			std::string name = source.at("name").get<std::string>();
+			if (source.value("off", false))
+				name += " (**)";
+			else if (source.value("lowLatency", false))
+				name += " (*)";
+			const std::string type = source.at("type") == "insert" ? "Insert effect"
+				: source.at("type") == "strip"                     ? "Channel strip module"
+																   : "Panner";
+			rml += "<tr>";
+			cell(rml, name, "name");
+			cell(rml, type, "type");
+			cell(rml, ms(source.at("ms").get<double>()), "ms");
+			cell(rml, std::to_string(source.at("latency").get<uint64_t>()), "samples");
+			rml += "</tr>";
+		}
+		rml += "<tr class=\"total\"><td class=\"name\">Total Channel Latency</td><td class=\"type\"></td><td "
+			   "class=\"ms\">" +
+			encode(ms(latency.at("totalMs").get<double>())) + "</td><td class=\"samples\">" +
+			std::to_string(latency.at("total").get<uint64_t>()) + "</td></tr>";
+		body->SetInnerRML(rml);
+	}
+
 	void Mixer::linkSettingsEvent(Rml::Event& event)
 	{
 		Rml::Element* dialog = m_linkDialog.get();
@@ -1676,6 +1849,15 @@ namespace gnubase::ui
 
 	void Mixer::ProcessEvent(Rml::Event& event)
 	{
+		if (m_latencyDialog && event.GetCurrentElement() == m_latencyDialog.get())
+		{
+			if (event.GetType() == g_dialogCloseEvent)
+			{
+				m_latencyDialog->RemoveEventListener(g_dialogCloseEvent, this);
+				m_latencyDialog.reset();
+			}
+			return;
+		}
 		if (m_linkDialog && event.GetCurrentElement() == m_linkDialog.get())
 		{
 			linkSettingsEvent(event);
@@ -1839,6 +2021,12 @@ namespace gnubase::ui
 			{
 				if (const MixerChannel* channel = channelOf(target); channel != nullptr && m_actions.editChannel)
 					m_actions.editChannel(channel->track);
+			}
+			else if (target->HasAttribute("latency-overview"))
+			{
+				// Open Channel Latency Overview (reference manual p. 498).
+				if (const MixerChannel* channel = channelOf(target))
+					openLatencyOverview(channel->id);
 			}
 			else if (target->HasAttribute("meter-position"))
 			{

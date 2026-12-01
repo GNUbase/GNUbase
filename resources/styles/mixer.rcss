@@ -289,6 +289,26 @@ menu input.mixer-find-search
 	cursor: pointer;
 }
 
+/* The Channel Latency section (reference manual p. 498): the channel's total latency under the fader section's
+   readouts, and the button that opens the Channel Latency Overview. */
+.mixer-latency
+{
+	flex-shrink: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	margin-top: 4dp;
+}
+
+.mixer-latency-value
+{
+}
+
+.mixer-latency-overview
+{
+	margin-top: 2dp;
+}
+
 .mixer-visibility
 {
 	display: flex;
