@@ -33,7 +33,7 @@ namespace gnubase::engine
 	// The events of one kind, in time order, for chasing: a run of an index's events, or of an order vector.
 	struct ChaseLane
 	{
-		uint16_t kind = 0; // channel * 128 + pitch or number; programs and pitch bends follow (MidiSequencer::g_chased)
+		uint32_t kind = 0; // channel * 128 + pitch or number; programs and pitch bends follow (MidiSequencer::g_chased)
 		uint32_t first = 0;
 		uint32_t last = 0;
 	};
@@ -300,7 +300,8 @@ namespace gnubase::engine
 		// Audio thread: whether the note, channel * 128 + pitch, sounds.
 		bool sounds(uint16_t index) const noexcept;
 
-		// Audio thread: the sounding notes, as channel * 128 + pitch, ascending.
+		// Audio thread: sounding voice indices, ascending; below g_notes they are channel * 128 + pitch,
+		// above it voices on MIDI output ports.
 		const uint16_t* soundingBegin() const noexcept { return m_sounding.data(); }
 		const uint16_t* soundingEnd() const noexcept { return m_sounding.data() + m_soundingCount; }
 
@@ -312,7 +313,11 @@ namespace gnubase::engine
 		// them (InstrumentChannel::releaseNotesOf).
 		void forget() noexcept
 		{
-			m_soundingCount = 0;
+			size_t kept = 0;
+			for (size_t i = 0; i < m_soundingCount; ++i)
+				if (m_sounding[i] >= g_notes)
+					m_sounding[kept++] = m_sounding[i];
+			m_soundingCount = kept;
 			m_inputHeld.fill(false);
 			forgetEffects();
 		}
@@ -400,8 +405,8 @@ namespace gnubase::engine
 		// note goes elsewhere this time sets ends to where the first one went, which still sounds: that note ends
 		// first, so that no note hangs, unless another held key plays it too: a note that several held keys play
 		// ends with the last of their note-offs (Live Input moves keys onto one note).
-		bool modifyInput(
-			const MidiSequence& sequence, int64_t position, graph::ProcessEvent& event, uint16_t& ends) noexcept;
+		bool modifyInput(const MidiSequence& sequence, int64_t position, graph::ProcessEvent& event, uint16_t& ends,
+			uint32_t& endOutput) noexcept;
 		// A note-on on the channel of its input: the keys there that aren't held lose the note their expression went
 		// to, which has faded as far as MPE is concerned.
 		void forgetReleased(uint8_t channel) noexcept;
@@ -435,12 +440,15 @@ namespace gnubase::engine
 			const MidiSequence& sequence, const graph::TransportSegment& segment, graph::EventBuffer& out) noexcept;
 		// Each returns false if the event buffer was full; then the note didn't start or end (though noteOn may have
 		// ended the same pitch first).
-		bool noteOn(const RenderNote& note, uint32_t offset, graph::EventBuffer& out) noexcept;
+		bool noteOn(const RenderNote& note, uint32_t offset, graph::EventBuffer& out, bool live = false) noexcept;
+		uint16_t routedIndex(uint16_t key, uint32_t output) const noexcept;
+		graph::ProcessEvent soundingEvent(
+			graph::ProcessEvent::Type type, uint16_t index, uint32_t offset) const noexcept;
 		bool noteOff(uint16_t index, uint32_t offset, graph::EventBuffer& out) noexcept;
 		// Notes it can't end for a full buffer end as soon as there is room.
 		void endAll(uint32_t offset, graph::EventBuffer& out) noexcept;
 		// Ends a note its input holds; if the buffer is full, at the start of the next block (m_inputEnds).
-		void endInput(uint16_t index, uint32_t offset, graph::EventBuffer& out) noexcept;
+		void endInput(uint16_t index, uint32_t offset, graph::EventBuffer& out, uint32_t output = 0) noexcept;
 		// Finds the controller events to chase at a position; sendChased sends them, false if the buffer filled first.
 		// Stopped, it takes the events at the position too. heardAgain: only those of the tracks heard again in this
 		// block, of a soloed-out or disabled one's every kind, of one muted by its button only the kinds its channel
@@ -462,7 +470,7 @@ namespace gnubase::engine
 			bool played = false; // one of its kind is at the position and plays there: not chased
 			uint32_t value = 0;
 			uint16_t track = 0; // in MidiSequence::chase
-			uint16_t kind = 0;
+			uint32_t kind = 0;
 			ControllerType type = ControllerType::Control;
 			uint8_t number = 0;
 			uint8_t channel = 0;
@@ -473,9 +481,12 @@ namespace gnubase::engine
 		MidiEffectHost m_host;
 		std::shared_ptr<plugin::Factory> m_factory;
 		rt::SnapshotPublisher<MidiSequence> m_sequence;
-		std::atomic<uint8_t> m_chase{0};            // MidiChase as flags
-		std::array<int64_t, g_notes> m_ends{};      // where each sounding note ends
-		std::array<uint16_t, g_notes> m_sounding{}; // the sounding notes, as channel * 128 + pitch, in order
+		std::atomic<uint8_t> m_chase{0};                // MidiChase as flags
+		std::array<int64_t, 2 * g_notes> m_ends{};      // where each sounding note ends
+		std::array<uint16_t, 2 * g_notes> m_sounding{}; // the sounding notes, as channel * 128 + pitch, in order
+		// Extra voices for notes on ports: equal channel and pitch on different outputs must not end one another.
+		std::array<RenderNote, g_notes> m_routed{};
+		std::array<bool, g_notes> m_routedLive{};
 		size_t m_soundingCount = 0;
 		int64_t m_next = -1;       // where playback goes on without a jump; -1 while stopped
 		int64_t m_cursor = -1;     // while stopped, the position whose controller events were sent last; -1 if unknown
@@ -485,7 +496,7 @@ namespace gnubase::engine
 		std::array<Chased, g_chased> m_chased{};
 		size_t m_chasedCount = 0;
 		size_t m_chasedSent = 0;
-		std::array<uint32_t, g_notes> m_chasedNotes{}; // while chasing: the notes to start, as indices into notes
+		std::array<uint32_t, 2 * g_notes> m_chasedNotes{}; // while chasing: the notes to start, as indices into notes
 		std::array<bool, g_chased> m_resent{}; // while chasing tracks heard again: the kinds their channels sent
 		graph::EventBuffer m_input;
 		graph::EventBuffer m_direct;                      // see direct
@@ -504,9 +515,10 @@ namespace gnubase::engine
 		// Where each note of its input went after the modifiers, as channel * 128 + pitch; g_notes: left out, or no
 		// note-on came. It stays after the note-off, for the note's expression while it fades (forgetReleased).
 		std::array<uint16_t, g_notes> m_inputTo{};
-		std::array<bool, g_notes> m_inputDown{};     // the keys of its input, as channel * 128 + pitch, that are held
-		std::array<uint16_t, g_notes> m_inputKeys{}; // how many held keys play each note, as channel * 128 + pitch
-		uint64_t m_random = 0;                       // the random modifiers' seed for the next note of its input
+		std::array<uint32_t, g_notes> m_inputOutput{}; // destination of each input key's note-on, kept for its note-off
+		std::array<bool, g_notes> m_inputDown{};       // the keys of its input, as channel * 128 + pitch, that are held
+		std::array<uint16_t, g_notes> m_inputKeys{};   // how many held keys play each note, as channel * 128 + pitch
+		uint64_t m_random = 0;                         // the random modifiers' seed for the next note of its input
 		// The sound slot its input's remote triggers selected, -1 for none yet (the default slot plays), the channel
 		// its on events went to, and without latch the slot again while the key that selected it is held, else -1.
 		int m_inputSlot = -1;
@@ -585,6 +597,7 @@ namespace gnubase::engine
 		// Notes the inserts' output played a note-on for and no note-off since: with effects but no inserts, the
 		// track's own events.
 		std::array<bool, g_notes> m_insertsHeld{};
+		std::array<graph::EventBuffer, 1 + midi::g_effectSlots> m_routedEffectHeld;
 		// Per slot, the inserts' then the sends', the values the automation sent its effect's parameters last (NaN:
 		// none), and the effect they were for.
 		std::array<std::array<double, g_automated>, 2 * midi::g_effectSlots> m_automated{};

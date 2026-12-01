@@ -42,7 +42,7 @@ end)
 
 test.case("settings.list describes every setting and where the file is", function()
 	local list = gnubase.settings.list()
-	test.equal(list.version, 1)
+	test.equal(list.version, 2)
 	test.ok(list.file:find("settings.json", 1, true), list.file)
 	local keys = {}
 	for _, setting in ipairs(list.settings) do
