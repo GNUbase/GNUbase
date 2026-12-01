@@ -3967,7 +3967,7 @@ TEST_CASE("the Fades menu's commands fade to the range, crossfade and remove fad
 
 TEST_CASE("dragging a crossfade out of its event removes it", "[unit]")
 {
-	// Reference manual p. 395: a crossfade is also removed by clicking and dragging it outside the event. The
+	// Reference manual p. 396: a crossfade is also removed by clicking and dragging it outside the event. The
 	// second event from 2.25 to 2.75 seconds overlaps the first (2 to 2.5) from 2.25 to 2.5, x 225 to 250 dp.
 	Fixture f;
 	f.call("snap.set", {{"on", false}});

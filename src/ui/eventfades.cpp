@@ -170,7 +170,7 @@ namespace gnubase::ui
 
 	void EventDisplay::crossfadeUp(double y)
 	{
-		// Released outside the event's lane, the crossfade is removed (reference manual p. 395); inside, the drag
+		// Released outside the event's lane, the crossfade is removed (reference manual p. 396); inside, the drag
 		// does nothing.
 		const auto shown = std::find_if(
 			m_events.begin(), m_events.end(), [this](const Shown& event) { return event.id == m_dragEvent; });

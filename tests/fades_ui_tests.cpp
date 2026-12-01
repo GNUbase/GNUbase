@@ -478,54 +478,50 @@ TEST_CASE("As Default in the crossfade editor sets the default crossfade, which 
 
 TEST_CASE("the crossfade editor's Play buttons audition the crossfade's parts", "[ui]")
 {
-	// Reference manual p. 391: Play Fade Out, Play Crossfade and Play Fade In audition the crossfade's parts,
-	// straight to the outputs as audition.start plays a track from a position to an end.
+	// Reference manual p. 392: Play Fade Out, Play Crossfade and Play Fade In audition the crossfade's parts: the
+	// outgoing event with its fade out, both events, the incoming event with its fade in. audition.start plays only
+	// the given events of the track, from a position to an end.
 	test::UiApp app({900, 700});
 	ui::EventDisplay& display = app.appUi().showProject();
 	const Events events(app);
 	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
 	app.call("event.crossfade", {{"events", {events.first, events.second}}});
-	REQUIRE(app.waitUntil([&app, &events] { return eventOf(app, events.second).at("crossfade").is_object(); }));
-	// An asymmetric crossfade: the fade in 100 ms, the fade out 50 ms. The overlap is 36000 to 48000 samples.
-	app.call("crossfade.set", {{"from", events.first}, {"to", events.second}, {"length", 4800}, {"outLength", 2400}});
-	REQUIRE(app.waitUntil(
-		[&display] { return display.project().at("audioEvents")[1].at("crossfade").at("length") == 4800; }));
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
 	display.select({events.first, events.second});
 	run(app, "audio.crossfade", "#crossfade-editor");
-	CHECK(element(app, "#crossfade-in-length").at("value") == "100.0");
-	CHECK(element(app, "#crossfade-out-length").at("value") == "50.0");
+	// A default crossfade takes the whole overlap, 36000 to 48000 samples: all three buttons play that range, each
+	// its own events.
+	CHECK(element(app, "#crossfade-in-length").at("value") == "250.0");
+	CHECK(element(app, "#crossfade-out-length").at("value") == "250.0");
 
-	// Play Crossfade: the whole crossfade area, the overlap of the two events.
 	size_t played = commands(app, "audition.start").size();
-	click(app, "#crossfade-play");
-	REQUIRE(app.waitUntil([&app, &played] { return commands(app, "audition.start").size() > played; }));
-	++played;
-	Json last = commands(app, "audition.start").back();
-	CHECK(last.at("track") == events.track);
-	CHECK(last.at("position") == 36000);
-	CHECK(last.at("end") == 48000);
+	const auto clickPlay = [&](const char* button, const Json& shownEvents)
+	{
+		click(app, button);
+		REQUIRE(app.waitUntil([&app, &played] { return commands(app, "audition.start").size() > played; }));
+		++played;
+		const Json last = commands(app, "audition.start").back();
+		CHECK(last.at("track") == events.track);
+		CHECK(last.at("position") == 36000);
+		CHECK(last.at("end") == 48000);
+		CHECK(last.at("events") == shownEvents);
+	};
 
-	// Play Fade In: the fade in's stretch from the overlap's start; Play Fade Out: the fade out's up to its end.
-	click(app, "#crossfade-play-in");
-	REQUIRE(app.waitUntil([&app, &played] { return commands(app, "audition.start").size() > played; }));
-	++played;
-	last = commands(app, "audition.start").back();
-	CHECK(last.at("position") == 36000);
-	CHECK(last.at("end") == 40800);
-	click(app, "#crossfade-play-out");
-	REQUIRE(app.waitUntil([&app, &played] { return commands(app, "audition.start").size() > played; }));
-	++played;
-	last = commands(app, "audition.start").back();
-	CHECK(last.at("position") == 45600);
-	CHECK(last.at("end") == 48000);
+	// Play Fade Out: only the outgoing event, with its fade out.
+	clickPlay("#crossfade-play-out", Json::array({events.first}));
+	// Play Crossfade: both events.
+	clickPlay("#crossfade-play", Json::array({events.first, events.second}));
+	// Play Fade In: only the incoming event, with its fade in.
+	clickPlay("#crossfade-play-in", Json::array({events.second}));
 
 	// A length typed in the dialog is the range the button auditions, up to the overlap.
 	type(app, "#crossfade-in-length", "500");
 	click(app, "#crossfade-play-in");
 	REQUIRE(app.waitUntil([&app, &played] { return commands(app, "audition.start").size() > played; }));
-	last = commands(app, "audition.start").back();
+	const Json last = commands(app, "audition.start").back();
 	CHECK(last.at("position") == 36000);
 	CHECK(last.at("end") == 48000); // 500 ms up to the overlap's end
+	CHECK(last.at("events") == Json::array({events.second}));
 
 	// Closing the editor stops the audition.
 	const size_t stops = commands(app, "audition.stop").size();

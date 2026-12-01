@@ -1243,7 +1243,7 @@ namespace gnubase::ui
 		if (!selected && !m_clickToggles)
 			select({shown->id});
 		// A crossfade's zone, where its events overlap (reference manual p. 389): dragged out of the event, it
-		// removes the crossfade (p. 395); dragged across, it moves the event as a press outside the zone does.
+		// removes the crossfade (p. 396); dragged across, it moves the event as a press outside the zone does.
 		if (edge == 0 && !add && !toolModifier && crossfadeDown(*shown, x))
 			return;
 		if (atStart)
@@ -1343,7 +1343,7 @@ namespace gnubase::ui
 			return;
 		}
 		// A crossfade dragged across its zone moves the event, as a press outside the zone does; dragged up or
-		// down, it can be dragged out of the event to remove it (reference manual p. 395).
+		// down, it can be dragged out of the event to remove it (reference manual p. 396).
 		if (m_drag == Drag::Crossfade && std::abs(dx) > std::abs(dy))
 			m_drag = Drag::Events;
 		if (m_drag == Drag::Crossfade)

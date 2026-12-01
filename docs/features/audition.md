@@ -4,7 +4,7 @@ Listening to one audio track without the transport (#470, reference manual pp. 2
 in the project window ([tools.md](tools.md)), and the commands behind them, which MCP and Lua have too. The code is
 `Audition` in `src/engine/audio/audition.h`; the audio engine owns one. The crossfade editor's Play Fade Out, Play
 Crossfade and Play Fade In buttons audition the crossfade's parts on its track the same way
-([fades.md](fades.md), reference manual p. 391).
+([fades.md](fades.md), reference manual p. 392).
 
 ## Commands
 
@@ -44,6 +44,13 @@ a media file or a clip of the project.
 is muted without skipping time, as Detect Silence's Mute Gaps requires (reference manual p. 604). Omitting sections
 plays normally; an empty array plays silence. Sections are validated and converted to device samples on the command
 thread. The audio thread reads an immutable mask and applies gain in its existing, preallocated buffer.
+
+With `track`, `audition.start` also accepts `events`: ids of the track's audio events (1 to 4096 of them). Only
+those events then play, with their volume, fades and crossfade curves, as the crossfade editor's Play Fade Out,
+Play Crossfade and Play Fade In buttons use it (reference manual p. 392): with only the outgoing event, or only
+the incoming one, the other stays silent, so that each button plays its own part of the overlap rather than the
+whole track. The ids are validated against the track on the command thread, and the audio thread plays the
+track's playlist filtered down to them.
 
 ## How it plays
 
