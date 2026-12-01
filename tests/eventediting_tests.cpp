@@ -3989,7 +3989,7 @@ TEST_CASE("dragging a crossfade out of its event removes it", "[unit]")
 				return each;
 		return Json{};
 	};
-	REQUIRE(f.waitUntil([&f, &shownEvent, second] { return shownEvent(second).at("crossfade").is_object(); }));
+	REQUIRE(f.waitUntil([&shownEvent, second] { return shownEvent(second).at("crossfade").is_object(); }));
 	const auto crossfadeOf = [&f](uint64_t id)
 	{
 		for (const Json& each : f.audioEvents())
@@ -4003,9 +4003,9 @@ TEST_CASE("dragging a crossfade out of its event removes it", "[unit]")
 	// coordinates, so the test holds whatever the window's layout is.
 	const auto view = f.display.view();
 	const double rate = f.call("project.get").at("sampleRate").get<double>();
-	const double zone = ((108000.0 + 120000.0) / 2.0 / rate - view.start) / view.scale;  // the overlap's centre
-	const double inY = f.lanes("events")[0].height / 2.0;                                // in the event's lane
-	const double outY = f.lanes("events")[0].height + f.lanes("events")[1].height / 2.0; // the lane below
+	const double zone = (((108000.0 + 120000.0) / 2.0 / rate) - view.start) / view.scale;  // the overlap's centre
+	const double inY = f.lanes("events")[0].height / 2.0;                                  // in the event's lane
+	const double outY = f.lanes("events")[0].height + (f.lanes("events")[1].height / 2.0); // the lane below
 
 	// A click in the crossfade's zone, where the events overlap, selects and removes nothing.
 	f.click(zone, inY);
@@ -4017,10 +4017,10 @@ TEST_CASE("dragging a crossfade out of its event removes it", "[unit]")
 
 	// Dragged out of the lane, the crossfade is removed, as one undo step.
 	f.drag(zone, inY, zone, outY);
-	REQUIRE(f.waitUntil([&f, &crossfadeOf, second] { return crossfadeOf(second).is_null(); }));
+	REQUIRE(f.waitUntil([&crossfadeOf, second] { return crossfadeOf(second).is_null(); }));
 	CHECK(f.call("history.get").at("steps").back().at("action") == "Remove crossfades");
 	f.call("history.undo");
-	REQUIRE(f.waitUntil([&f, &crossfadeOf, second] { return crossfadeOf(second).is_object(); }));
+	REQUIRE(f.waitUntil([&crossfadeOf, second] { return crossfadeOf(second).is_object(); }));
 
 	// A drag across the zone moves the event, as a press outside the zone does.
 	f.drag(zone, inY, zone + 23, inY);
