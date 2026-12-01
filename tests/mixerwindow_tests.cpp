@@ -1852,113 +1852,133 @@ namespace
 			addTrack(app, "audio", "Track " + std::to_string(track + 1));
 		return guitar;
 	}
+
+	// Every view read the whole project after each step of a drag, which lagged behind the mouse in large projects
+	// (#1881): the views take channel.changed instead, and read only after other changes. The test cases below drag in
+	// a project of 18 tracks, with the project window, the inspector and the mixer open. Each gesture has a test case
+	// of its own, since each starts the app: all five in one took 170 to 300 s under tsan, and ctest stops a test at
+	// 300 s.
+	struct DragFixture
+	{
+		DragFixture() : app({1024, 600}), display(app.appUi().showProject())
+		{
+			app.appUi().docking().open("inspector");
+			guitar = addTracks(app, 16);
+			// A selected part, which the info line shows (event.get) after each project read.
+			const Added keys = addTrack(app, "midi", "Keys");
+			const Json part =
+				app.call("midiPart.add", {{"track", keys.track}, {"position", 0}, {"length", 1920}}).at("part");
+			REQUIRE(app.waitUntil([&] { return display.project().at("midiParts").size() == 1; }));
+			display.select({part.at("id").get<uint64_t>()});
+			app.appUi().trackList()->select({guitar.track});
+			window = openMixer(app, 1);
+			fader = strip(guitar.channel) + " fader";
+			REQUIRE(app.waitUntil(
+				[this] { return elements(app, window, fader).size() == 1 && valueOf(app, main, field) == 0.0; }));
+			position = historyPosition(app);
+		}
+
+		Json channel() { return channelJson(app, guitar.channel); }
+
+		test::UiApp app;
+		ui::EventDisplay& display;
+		Added guitar;
+		Window window;
+		const Window main = std::nullopt;
+		std::string fader;
+		const std::string field = ".inspector valuefield[control=volume]";
+		int64_t position = 0;
+	};
 }
 
-TEST_CASE("a fader, panner or send drag follows the mouse without reading the project, in one undo step", "[ui]")
+TEST_CASE("a fader drag follows the mouse without reading the project, in one undo step", "[ui]")
 {
-	// Every view read the whole project after each step of a drag, which lagged behind the mouse in large projects
-	// (#1881): the views take channel.changed instead, and read only after other changes.
-	test::UiApp app({1024, 600});
-	ui::EventDisplay& display = app.appUi().showProject();
-	app.appUi().docking().open("inspector");
-	const Added guitar = addTracks(app, 16);
-	// A selected part, which the info line shows (event.get) after each project read.
-	const Added keys = addTrack(app, "midi", "Keys");
-	const Json part = app.call("midiPart.add", {{"track", keys.track}, {"position", 0}, {"length", 1920}}).at("part");
-	REQUIRE(app.waitUntil([&] { return display.project().at("midiParts").size() == 1; }));
-	display.select({part.at("id").get<uint64_t>()});
-	app.appUi().trackList()->select({guitar.track});
-	const Window window = openMixer(app, 1);
-	const Window main = std::nullopt;
-	const std::string fader = strip(guitar.channel) + " fader";
-	const std::string field = ".inspector valuefield[control=volume]";
-	REQUIRE(
-		app.waitUntil([&] { return elements(app, window, fader).size() == 1 && valueOf(app, main, field) == 0.0; }));
-	const auto channel = [&] { return channelJson(app, guitar.channel); };
-	const int64_t position = historyPosition(app);
+	DragFixture f;
+	const Drag dragged = drag(f.app, f.window, f.fader, 100);
+	CHECK(dragged.reads <= 1);
+	CHECK(dragged.queries <= 2);
+	CHECK(dragged.value < 0.0);
+	// The fader, its dB text, the inspector and the engine end at the same value, in one undo step.
+	CHECK(f.channel().at("volume") == Catch::Approx(dragged.value).margin(0.001));
+	const auto text = [&f]
+	{ return element(f.app, f.window, strip(f.guitar.channel) + " .mixer-volume").at("text").get<std::string>(); };
+	CHECK(std::stod(text()) == Catch::Approx(dragged.value).margin(0.051));
+	CHECK(valueOf(f.app, f.main, f.field) == Catch::Approx(dragged.value).margin(0.051));
+	CHECK(historyPosition(f.app) == f.position + 1);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil(
+		[&f] { return valueOf(f.app, f.window, f.fader) == 0.0 && valueOf(f.app, f.main, f.field) == 0.0; }));
+	CHECK(text() == "0.0");
+	CHECK(f.channel().at("volume") == 0.0);
 
-	SECTION("the fader")
-	{
-		const Drag dragged = drag(app, window, fader, 100);
-		CHECK(dragged.reads <= 1);
-		CHECK(dragged.queries <= 2);
-		CHECK(dragged.value < 0.0);
-		// The fader, its dB text, the inspector and the engine end at the same value, in one undo step.
-		CHECK(channel().at("volume") == Catch::Approx(dragged.value).margin(0.001));
-		const auto text = [&]
-		{ return element(app, window, strip(guitar.channel) + " .mixer-volume").at("text").get<std::string>(); };
-		CHECK(std::stod(text()) == Catch::Approx(dragged.value).margin(0.051));
-		CHECK(valueOf(app, main, field) == Catch::Approx(dragged.value).margin(0.051));
-		CHECK(historyPosition(app) == position + 1);
-		app.call("history.undo");
-		REQUIRE(app.waitUntil([&] { return valueOf(app, window, fader) == 0.0 && valueOf(app, main, field) == 0.0; }));
-		CHECK(text() == "0.0");
-		CHECK(channel().at("volume") == 0.0);
+	// A step that changes more than a channel still has those views ask, so the counts above see them.
+	size_t asked = 0;
+	const ui::Subscription inPlace =
+		f.app.appUi().binding().onResult("editor.inPlace", [&asked](const engine::Result&) { ++asked; });
+	f.app.call("track.set", {{"track", f.guitar.track}, {"name", "Lead"}});
+	CHECK(f.app.waitUntil([&asked] { return asked != 0; }));
+}
 
-		// A step that changes more than a channel still has those views ask, so the counts above see them.
-		size_t asked = 0;
-		const ui::Subscription inPlace =
-			app.appUi().binding().onResult("editor.inPlace", [&asked](const engine::Result&) { ++asked; });
-		app.call("track.set", {{"track", guitar.track}, {"name", "Lead"}});
-		CHECK(app.waitUntil([&asked] { return asked != 0; }));
-	}
+TEST_CASE(
+	"a drag of the inspector's volume field follows the mouse without reading the project, in one undo step", "[ui]")
+{
+	DragFixture f;
+	const Drag dragged = drag(f.app, f.main, f.field, 100);
+	CHECK(dragged.reads <= 1);
+	CHECK(dragged.queries <= 2);
+	CHECK(dragged.value != 0.0);
+	CHECK(f.channel().at("volume") == Catch::Approx(dragged.value).margin(0.051));
+	REQUIRE(f.app.waitUntil(
+		[&] { return valueOf(f.app, f.window, f.fader) == Catch::Approx(dragged.value).margin(0.051); }));
+	CHECK(historyPosition(f.app) == f.position + 1);
+}
 
-	SECTION("the inspector's volume field")
-	{
-		const Drag dragged = drag(app, main, field, 100);
-		CHECK(dragged.reads <= 1);
-		CHECK(dragged.queries <= 2);
-		CHECK(dragged.value != 0.0);
-		CHECK(channel().at("volume") == Catch::Approx(dragged.value).margin(0.051));
-		REQUIRE(
-			app.waitUntil([&] { return valueOf(app, window, fader) == Catch::Approx(dragged.value).margin(0.051); }));
-		CHECK(historyPosition(app) == position + 1);
-	}
+TEST_CASE("a panner drag follows the mouse without reading the project, in one undo step", "[ui]")
+{
+	DragFixture f;
+	const std::string pan = strip(f.guitar.channel) + " [param=pan]";
+	const Drag dragged = drag(f.app, f.window, pan, 100);
+	CHECK(dragged.reads <= 1);
+	CHECK(dragged.queries <= 2);
+	CHECK(dragged.value != 0.0);
+	CHECK(f.channel().at("pan") == Catch::Approx(dragged.value).margin(1e-4));
+	CHECK(historyPosition(f.app) == f.position + 1);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return valueOf(f.app, f.window, pan) == 0.0; }));
+	CHECK(f.channel().at("pan") == 0.0);
+}
 
-	SECTION("the panner")
-	{
-		const std::string pan = strip(guitar.channel) + " [param=pan]";
-		const Drag dragged = drag(app, window, pan, 100);
-		CHECK(dragged.reads <= 1);
-		CHECK(dragged.queries <= 2);
-		CHECK(dragged.value != 0.0);
-		CHECK(channel().at("pan") == Catch::Approx(dragged.value).margin(1e-4));
-		CHECK(historyPosition(app) == position + 1);
-		app.call("history.undo");
-		REQUIRE(app.waitUntil([&] { return valueOf(app, window, pan) == 0.0; }));
-		CHECK(channel().at("pan") == 0.0);
-	}
+TEST_CASE("wheel turns on a panner follow the mouse without reading the project, in one undo step", "[ui]")
+{
+	// The ticket's other gestures, wheel turns and held arrow keys, send their steps as a drag does (sendStep).
+	DragFixture f;
+	const std::string pan = strip(f.guitar.channel) + " [param=pan]";
+	const Drag turned = drag(f.app, f.window, pan, 30, Gesture::Wheel);
+	CHECK(turned.reads <= 1);
+	CHECK(turned.queries <= 2);
+	CHECK(turned.value < 0.0);
+	CHECK(f.channel().at("pan") == Catch::Approx(turned.value).margin(1e-4));
+	CHECK(historyPosition(f.app) == f.position + 1);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return valueOf(f.app, f.window, pan) == 0.0; }));
+	CHECK(f.channel().at("pan") == 0.0);
+}
 
-	SECTION("wheel turns on the panner")
-	{
-		// The ticket's other gestures, wheel turns and held arrow keys, send their steps as a drag does (sendStep).
-		const std::string pan = strip(guitar.channel) + " [param=pan]";
-		const Drag turned = drag(app, window, pan, 30, Gesture::Wheel);
-		CHECK(turned.reads <= 1);
-		CHECK(turned.queries <= 2);
-		CHECK(turned.value < 0.0);
-		CHECK(channel().at("pan") == Catch::Approx(turned.value).margin(1e-4));
-		CHECK(historyPosition(app) == position + 1);
-		app.call("history.undo");
-		REQUIRE(app.waitUntil([&] { return valueOf(app, window, pan) == 0.0; }));
-		CHECK(channel().at("pan") == 0.0);
-	}
-
-	SECTION("a send's level")
-	{
-		showSends(app, window, guitar.channel);
-		const std::string knob = strip(guitar.channel) + " [param=\"sends.1.level\"]";
-		const double before = valueOf(app, window, knob);
-		const Drag dragged = drag(app, window, knob, 100);
-		CHECK(dragged.reads <= 1);
-		CHECK(dragged.queries <= 2);
-		CHECK(dragged.value < before);
-		CHECK(channel().at("sends")[0].at("level") == Catch::Approx(dragged.value).margin(0.001));
-		CHECK(historyPosition(app) == position + 1);
-		app.call("history.undo");
-		REQUIRE(app.waitUntil([&] { return valueOf(app, window, knob) == before; }));
-		CHECK(channel().at("sends")[0].at("level") == before);
-	}
+TEST_CASE("a send level drag follows the mouse without reading the project, in one undo step", "[ui]")
+{
+	DragFixture f;
+	showSends(f.app, f.window, f.guitar.channel);
+	const std::string knob = strip(f.guitar.channel) + " [param=\"sends.1.level\"]";
+	const double before = valueOf(f.app, f.window, knob);
+	const Drag dragged = drag(f.app, f.window, knob, 100);
+	CHECK(dragged.reads <= 1);
+	CHECK(dragged.queries <= 2);
+	CHECK(dragged.value < before);
+	CHECK(f.channel().at("sends")[0].at("level") == Catch::Approx(dragged.value).margin(0.001));
+	CHECK(historyPosition(f.app) == f.position + 1);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return valueOf(f.app, f.window, knob) == before; }));
+	CHECK(f.channel().at("sends")[0].at("level") == before);
 }
 
 TEST_CASE("an editor opened after a channel last changed asks for no view when a fader moves it", "[ui]")
