@@ -105,7 +105,8 @@ namespace
 		ui::Window& window = ui.shell.open(spec());
 		ui::EngineBinding binding{engine, [this] { ui.shell.wake(); }};
 		Rml::ElementDocument& document = load();
-		ui::EventDisplay display{engine, binding, *document.GetElementById("display")};
+		ui::ProjectReads reads{binding};
+		ui::EventDisplay display{engine, binding, reads, *document.GetElementById("display")};
 		ui::RulerLanes lanes{display};
 	};
 

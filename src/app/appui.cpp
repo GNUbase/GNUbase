@@ -751,7 +751,7 @@ namespace gnubase::app
 				added.create = [this, editor = added.id == "editor"](Rml::Element& element)
 				{
 					Rml::Element& page = editor || !m_trackVisibility ? element : m_trackVisibility->showPanel(element);
-					auto shown = std::make_shared<ui::MidiEditor>(m_binding, m_editorReads, page, "lower",
+					auto shown = std::make_shared<ui::MidiEditor>(m_binding, m_projectReads, page, "lower",
 						editor ? ui::EditorPart::Editor : ui::EditorPart::Visibility);
 					shown->setDrumMapSetup([this] { m_shell.post([this] { openDrumMaps(m_main); }); });
 					shown->setPlaybackPosition([this] { return m_engine.playbackPosition(); });
@@ -765,7 +765,7 @@ namespace gnubase::app
 				added.create = [this](Rml::Element& element)
 				{
 					return std::make_shared<ui::MidiEditor>(
-						m_binding, m_editorReads, element, "lower", ui::EditorPart::EditorInspector);
+						m_binding, m_projectReads, element, "lower", ui::EditorPart::EditorInspector);
 				};
 			// The meter display (reference manual pp. 533-538, docs/features/metering.md).
 			else if (added.id == "meter")
@@ -2033,7 +2033,7 @@ namespace gnubase::app
 		m_trackList.reset();
 		m_infoLine.reset();
 		m_toolbarQuantize.reset();
-		m_eventDisplay = std::make_unique<ui::EventDisplay>(m_engine, m_binding, *root);
+		m_eventDisplay = std::make_unique<ui::EventDisplay>(m_engine, m_binding, m_projectReads, *root);
 		// Imports into the project window that the engine refuses say why, as the project file commands do (#1976).
 		m_eventDisplay->onImportFailed([this](const std::string& error) { m_files.showError(m_main.id(), error); });
 		// A double click on a part opens it where the preference says (p. 1603).
@@ -2095,7 +2095,7 @@ namespace gnubase::app
 		m_workspacesMenu.reset();
 		if (Rml::Element* workspaces = document->GetElementById("workspaces-menu"))
 			m_workspacesMenu = std::make_unique<ui::WorkspacesMenu>(m_binding, *workspaces);
-		m_markerLines = std::make_unique<ui::MarkerLines>(*m_eventDisplay, m_binding);
+		m_markerLines = std::make_unique<ui::MarkerLines>(*m_eventDisplay, m_binding, m_projectReads);
 		m_tempoLane = std::make_unique<ui::TempoLane>(*m_eventDisplay, m_binding);
 		m_signatureLane = std::make_unique<ui::SignatureLane>(*m_eventDisplay, m_binding);
 		m_transposeLane = std::make_unique<ui::GlobalEventLane>(*m_eventDisplay, m_binding);
@@ -2228,7 +2228,7 @@ namespace gnubase::app
 			throw std::runtime_error("cannot load the markers window from " + file.u8string());
 		}
 		document->Show();
-		m_markers = std::make_unique<ui::MarkersWindow>(m_engine, m_binding, *document);
+		m_markers = std::make_unique<ui::MarkersWindow>(m_engine, m_binding, m_projectReads, *document);
 		// Sync Selection: the markers window's selection is the project window's.
 		m_markers->onSelect(
 			[this](const std::vector<uint64_t>& selection)
@@ -2606,12 +2606,12 @@ namespace gnubase::app
 		m_docking.add({"editorVisibility", "Visibility", "editorWindow", "left", [this](Rml::Element& element)
 			{
 				return std::make_shared<ui::MidiEditor>(
-					m_binding, m_editorReads, element, "window", ui::EditorPart::Visibility);
+					m_binding, m_projectReads, element, "window", ui::EditorPart::Visibility);
 			}});
 		m_docking.add({"editorInspector", "Inspector", "editorWindow", "left", [this](Rml::Element& element)
 			{
 				return std::make_shared<ui::MidiEditor>(
-					m_binding, m_editorReads, element, "window", ui::EditorPart::GlobalTracks);
+					m_binding, m_projectReads, element, "window", ui::EditorPart::GlobalTracks);
 			}});
 		m_editorSubscriptions.push_back(
 			m_binding.on("editor.changed", [this](const engine::Event& event) { followEditor(event.data); }));
@@ -2918,7 +2918,7 @@ namespace gnubase::app
 		document->Show();
 		// Open in Lower Zone opens the Editor tab in the lower zone (reference manual, p. 1198).
 		m_editor.editor = std::make_unique<ui::MidiEditor>(
-			m_binding, m_editorReads, *root, "window", ui::EditorPart::Editor, [this] { m_docking.open("editor"); });
+			m_binding, m_projectReads, *root, "window", ui::EditorPart::Editor, [this] { m_docking.open("editor"); });
 		m_editor.editor->setPlaybackPosition([this] { return m_engine.playbackPosition(); });
 		m_editor.editor->setDrumMapSetup(
 			[this]
