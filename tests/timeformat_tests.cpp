@@ -331,3 +331,27 @@ TEST_CASE("the time context comes from the project as project.get returns it", "
 	CHECK(context.startTime == 0.0);
 	CHECK(context.barOffset == 0);
 }
+
+TEST_CASE("the event colors' Grid Match counts the grid from each bar's start, as quantize does", "[unit]")
+{
+	// Quantize lays its grid lines from each bar's start (midi/quantize.cpp's addBar), so after a bar whose length
+	// isn't a multiple of the grid, a grid line no longer falls on a multiple of the grid from the project's start.
+	// A 7/8 bar with a 1/4 grid is the case: its next bar's downbeat lies at 3.5 quarters.
+	ui::TimeContext context;
+	context.signatures = time::SignatureMap({{0, {7, 8}}, {1, {4, 4}}});
+	const int64_t grid = g_ticksPerQuarter;             // 1/4
+	const int64_t downbeat = 7 * g_ticksPerQuarter / 2; // the bar after the 7/8 one starts here
+	CHECK(downbeat % grid != 0);                        // off the multiples of the grid from the project's start
+	// The 7/8 bar's own start and the next bar's downbeat are both on the grid, in their bars' first cells.
+	CHECK(ui::gridMatchCell(0, grid, context, 16) == 0);
+	CHECK(ui::gridMatchCell(downbeat, grid, context, 16) == 0);
+	// A note inside the 7/8 bar that isn't on the grid (an eighth in), and one a tick after the downbeat, are off it.
+	CHECK(!ui::gridMatchCell(g_ticksPerQuarter / 2, grid, context, 16).has_value());
+	CHECK(!ui::gridMatchCell(downbeat + 1, grid, context, 16).has_value());
+	// In the 4/4 bar after it, the cells count from that bar's start.
+	const int64_t second = downbeat + (4 * g_ticksPerQuarter);
+	CHECK(ui::gridMatchCell(second + (2 * grid), grid, context, 16) == 2);
+	CHECK(!ui::gridMatchCell(second + (2 * grid) + 1, grid, context, 16).has_value());
+	// A bad grid leaves every position off the grid.
+	CHECK(!ui::gridMatchCell(0, 0, context, 16).has_value());
+}

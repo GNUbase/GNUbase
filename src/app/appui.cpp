@@ -146,10 +146,11 @@ namespace gnubase::app
 			const char* zone;
 		};
 
-		constexpr std::array<ProjectPanel, 6> g_projectPanels{{
+		constexpr std::array<ProjectPanel, 7> g_projectPanels{{
 			{"channel", "Channel", "channel"},
 			{"inspector", "Inspector", "left"},
 			{"visibility", "Visibility", "left"},
+			{"lowerEditorInspector", "Editor", "left"},
 			{"editor", "Editor", "lower"},
 			{"media", "Media", "right"},
 			{"meter", "Meter", "right"},
@@ -222,7 +223,8 @@ namespace gnubase::app
 			{"audio.closeGapsCrossfade", "Closes gaps between selected audio events with crossfades.", nullptr},
 			{"audio.closeGapsTimeStretch", "Closes gaps between selected audio events with time stretch.", nullptr},
 			{"audio.deleteOverlaps", "Deletes overlaps between selected audio events.", nullptr},
-			{"audio.detectSilence", "Opens the Detect Silence dialog for the selected audio events.", nullptr},
+			{"audio.detectSilence", "Opens the Detect Silence dialog for the selected audio events or pool clips.",
+				nullptr},
 			{"audio.spectrumAnalyzer", "Opens the Spectrum Analyzer for selected audio events or pool clips.", nullptr},
 			{"audio.statistics", "Opens Statistics for selected audio events or pool clips.", nullptr},
 			// Sampler tracks (docs/features/sampler-track.md).
@@ -757,6 +759,14 @@ namespace gnubase::app
 						m_lowerEditor = shown;
 					return std::shared_ptr<void>(shown);
 				};
+			// The left zone's Editor tab: the lower zone editor's inspector sections, the key editor's Chord
+			// Editing for now (reference manual pp. 77, 1200); Global Tracks isn't among them (p. 1144).
+			else if (added.id == "lowerEditorInspector")
+				added.create = [this](Rml::Element& element)
+				{
+					return std::make_shared<ui::MidiEditor>(
+						m_binding, m_editorReads, element, "lower", ui::EditorPart::EditorInspector);
+				};
 			// The meter display (reference manual pp. 533-538, docs/features/metering.md).
 			else if (added.id == "meter")
 				added.create = [this](Rml::Element& element)
@@ -976,6 +986,19 @@ namespace gnubase::app
 				for (const ui::Theme& theme : m_themes.themes())
 					themes.push_back({{"id", theme.id}, {"name", theme.name}});
 				return engine::Json{{"themes", std::move(themes)}};
+			});
+		// For the Metering - Appearance preferences' Scale list and its meter: the Peak Program Meter scales with
+		// their range at the alignment level, as the meters draw them (ui/meterpanel.h).
+		m_lua.addFunction("ui.meterScales",
+			[](const engine::Json& parameters)
+			{
+				engine::Json scales = engine::Json::array();
+				for (const auto& [id, name] : ui::meterScaleNames())
+				{
+					const ui::MeterScale scale = ui::meterScale(id, parameters.value("alignment", -18.0F));
+					scales.push_back({{"id", id}, {"name", name}, {"min", scale.min}, {"max", scale.max}});
+				}
+				return engine::Json{{"scales", std::move(scales)}};
 			});
 		m_lua.addFunction("ui.toolModifierDefaults",
 			[](const engine::Json&) { return engine::Json{{"modifiers", ui::EventDisplay::defaultToolModifiers()}}; });
@@ -1302,7 +1325,8 @@ namespace gnubase::app
 			m_keys.enableWhen(command.id,
 				[this, id = std::string(command.id)](ui::Window& window, Rml::Element* zone)
 				{
-					if ((id == "audio.spectrumAnalyzer" || id == "audio.statistics") && poolAudioTarget(window, zone))
+					if ((id == "audio.detectSilence" || id == "audio.spectrumAnalyzer" || id == "audio.statistics") &&
+						poolAudioTarget(window, zone))
 					{
 						const auto pool = m_pool.lock();
 						return pool && !pool->analysisClips().empty();
@@ -3454,7 +3478,7 @@ namespace gnubase::app
 			file = "statistics.rml";
 		if (file == nullptr)
 			return false;
-		if (command != "audio.detectSilence" && poolAudioTarget(window, zone))
+		if (poolAudioTarget(window, zone))
 		{
 			if (const auto pool = m_pool.lock(); pool && !pool->analysisClips().empty())
 				openAudioFunction(file, false, pool->analysisClips());

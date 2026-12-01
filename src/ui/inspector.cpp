@@ -1139,7 +1139,8 @@ namespace gnubase::ui
 				widgets::fill(*output, outputChoices(*m_project, type, id),
 					std::to_string(channel->at("output").get<uint64_t>()));
 			if (Rml::Element* input = element("select[control=input]"); input != nullptr && type == "audio")
-				widgets::fill(*input, inputChoices(*m_project), std::to_string(channel->at("input").get<uint64_t>()));
+				widgets::fill(
+					*input, inputChoices(*m_project, id), std::to_string(channel->at("input").get<uint64_t>()));
 			// A MIDI or instrument track's MIDI input: all MIDI inputs, the chord pads (reference manual p. 1367),
 			// none, or a single MIDI input (p. 348, #641), also one that isn't there now.
 			if (Rml::Element* input = element("select[control=input]");

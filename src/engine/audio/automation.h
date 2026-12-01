@@ -368,6 +368,7 @@ namespace gnubase::engine
 		// unmuting sets again, also a continuous pedal's half pedal; and what the mute dropped, which unmuting sends.
 		bool midiMuted = false;
 		std::array<bool, g_midiNotes> midiHeld{};
+		graph::EventBuffer midiRoutedHeld{g_midiNotes}; // notes on ports, retaining their output for mute's note-offs
 		std::array<std::array<uint32_t, 3>, 16> midiPedals{};
 		DroppedMidi midiDropped;
 		// Audio thread, MIDI tracks: the project whose track the strip saw last (RenderSnapshot::opened). Channel ids
@@ -469,11 +470,10 @@ namespace gnubase::engine
 	};
 
 	// A MIDI track's notes that its drum sounds play on MIDI output ports of their own (RenderChannel::soundPorts):
-	// their keys (graph::noteKey), and in each block the events of those notes, which its ChannelStrip took out of
+	// in each block the events with an output index, which its ChannelStrip took out of
 	// what the channel plays, for the audio engine to send there after the graph.
 	struct SoundPortEvents
 	{
-		std::bitset<size_t{16} * 128> keys;
 		graph::EventBuffer events{graph::g_maxEventsPerBlock};
 	};
 

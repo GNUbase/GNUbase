@@ -55,8 +55,8 @@ equalizer and the strip's dynamics, and their controls in the mixer. The fader a
   gain and Q at 10n+1 to 10n+5, the gate 50 to 54, the compressor 60 to 65 and the limiter 70 to 72, each switch
   first. Switches are 0 or 1, the slopes (6 to 48 dB per octave) and band types stepped choices, so their lanes are
   step curves. `automationLane.targets` groups them as Pre, Equalizer and Strip. `parameter.set` of the equalizer's
-  and the dynamics' parameters passes the change on to the other channels of the channel's link group as `channel.set`
-  does; the pre section's stays the channel's own, as with `channel.set` ([link-groups.md](link-groups.md)). A frozen
+  and the dynamics' parameters passes the change on to the other channels of the channel's link group by as much as
+  it moved, as `channel.set` does; the pre section's stays the channel's own, as with `channel.set` ([link-groups.md](link-groups.md)). A frozen
   track still plays the lanes of the sections after the plugin slots; its freeze file has the pre section's.
 
 ## In the mixer

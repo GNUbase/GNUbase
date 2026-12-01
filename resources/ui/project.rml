@@ -8,7 +8,9 @@
      (docs/features/event-display.md): the ruler's arrow button .ruler-format, #ruler-format-menu, #zoom-presets-menu,
      #auto-scroll and #auto-scroll-menu, and the snap controls #snap, #snap-type, #snap-type-menu, #grid-type,
      #grid-type-menu (which the display fills with the ruler format's grid types) and #snap-zero-crossing
-     (docs/features/snap.md), and the Project Root Key #root-key with #root-key-menu (docs/features/transpose.md). Its
+     (docs/features/snap.md), the Nudge Settings #nudge-settings with their menu #nudge-settings-menu, which gives the
+     nudges a grid of their own, and the points #nudge-show-buttons that show the Nudge section's buttons, and the
+     Project Root Key #root-key with #root-key-menu (docs/features/transpose.md). Its
      dialogs are zoom-preset.rml, zoom-presets.rml and repeat-events.rml, next to this
      file. ui::TrackList fills #track-list under its global track controls (docs/features/track-list.md): #add-track
      opens the add track dialog (add-track.rml), #track-controls-settings the track controls settings dialog
@@ -141,15 +143,21 @@
 		<div class="toolbar-section" section="color" label="Color Menu">
 			<button id="select-color" class="icon-only" menu="color-menu" title="Select Color for Selected Tracks or Events"><svg class="icon" src="../icons/general-color.svg"/></button>
 		</div>
-		<!-- Nudge (reference manual pp. 62-63, 257): the nudges of the selected events or the selection range, which
-		     ui::EventDisplay runs; Mod and Move Left or Move Right nudge what lies in the range instead -->
+		<!-- Nudge (reference manual pp. 62-63, 257-258, 267): the Nudge Settings, whose menu #nudge-settings-menu gives
+		     the nudges a snap grid of their own (docs/features/snap.md, ui::EventDisplay), the points beside them that
+		     show the buttons, and the nudges of the selected events or the selection range, which ui::EventDisplay
+		     runs; Mod and Move Left or Move Right nudge what lies in the range instead -->
 		<div class="toolbar-section" section="nudge" label="Nudge" default="hidden">
-			<button nudge="edit.nudgeStartLeft" class="icon-only" title="Nudge Start Left"><svg class="icon" src="../icons/nudge-start-left.svg"/></button>
-			<button nudge="edit.nudgeStartRight" class="icon-only" title="Nudge Start Right"><svg class="icon" src="../icons/nudge-start-right.svg"/></button>
-			<button nudge="edit.nudgeLeft" nudge-contents="edit.nudgeContentsLeft" class="icon-only" title="Move Left"><svg class="icon" src="../icons/nudge-move-left.svg"/></button>
-			<button nudge="edit.nudgeRight" nudge-contents="edit.nudgeContentsRight" class="icon-only" title="Move Right"><svg class="icon" src="../icons/nudge-move-right.svg"/></button>
-			<button nudge="edit.nudgeEndLeft" class="icon-only" title="Nudge End Left"><svg class="icon" src="../icons/nudge-end-left.svg"/></button>
-			<button nudge="edit.nudgeEndRight" class="icon-only" title="Nudge End Right"><svg class="icon" src="../icons/nudge-end-right.svg"/></button>
+			<button id="nudge-settings" menu="nudge-settings-menu" title="Nudge Settings">Nudge Settings</button>
+			<button id="nudge-show-buttons" class="icon-only" title="Show Nudge Buttons"><svg class="icon" src="../icons/general-more.svg"/></button>
+			<div id="nudge-commands" class="nudge-commands hidden">
+				<button nudge="edit.nudgeStartLeft" class="icon-only" title="Nudge Start Left"><svg class="icon" src="../icons/nudge-start-left.svg"/></button>
+				<button nudge="edit.nudgeStartRight" class="icon-only" title="Nudge Start Right"><svg class="icon" src="../icons/nudge-start-right.svg"/></button>
+				<button nudge="edit.nudgeLeft" nudge-contents="edit.nudgeContentsLeft" class="icon-only" title="Move Left"><svg class="icon" src="../icons/nudge-move-left.svg"/></button>
+				<button nudge="edit.nudgeRight" nudge-contents="edit.nudgeContentsRight" class="icon-only" title="Move Right"><svg class="icon" src="../icons/nudge-move-right.svg"/></button>
+				<button nudge="edit.nudgeEndLeft" class="icon-only" title="Nudge End Left"><svg class="icon" src="../icons/nudge-end-left.svg"/></button>
+				<button nudge="edit.nudgeEndRight" class="icon-only" title="Nudge End Right"><svg class="icon" src="../icons/nudge-end-right.svg"/></button>
+			</div>
 		</div>
 		<div class="toolbar-section" section="trackVisibility" label="Track Visibility Configurations">
 			<button id="track-visibility-configurations" menu="track-visibility-configurations-menu" title="Track Visibility Configurations">Configurations</button>
@@ -570,6 +578,7 @@
 				<menuseparator/>
 				<menuitem command="midi.functionsReverse">Reverse</menuitem>
 				<menuitem command="midi.functionsMirror">Mirror</menuitem>
+				<menuitem command="midi.functionsStrum">Strum</menuitem>
 				<menuseparator/>
 				<menuitem command="midi.calculateTempo">Calculate Tempo from MIDI Events...</menuitem>
 			</menu>
@@ -811,6 +820,21 @@
 		<menuitem snap-type="eventsGridCursor">Events + Grid + Cursor</menuitem>
 	</menu>
 	<menu id="grid-type-menu"/>
+	<!-- The nudge grid (reference manual pp. 62, 258, 267): the snap grid that the nudge commands use. The links take
+	     each other's place and both off leave it a time format of its own, so choosing a format deactivates them;
+	     ui::EventDisplay checks them and appends the step of the format the nudge grid follows after the last
+	     separator -->
+	<menu id="nudge-settings-menu">
+		<menuitem nudge-link="grid">Link to Grid</menuitem>
+		<menuitem nudge-link="primaryTimeFormat">Link to Primary Time Format</menuitem>
+		<menuseparator/>
+		<menuitem nudge-format="barsBeats">Bars+Beats</menuitem>
+		<menuitem nudge-format="seconds">Seconds</menuitem>
+		<menuitem nudge-format="timecode">Timecode</menuitem>
+		<menuitem nudge-format="samples">Samples</menuitem>
+		<menuitem nudge-format="userFrames">fps (User)</menuitem>
+		<menuseparator/>
+	</menu>
 	<!-- The tools' modes, which a second click on the tool's button opens (reference manual pp. 252, 265, 873) -->
 	<menu id="object-selection-menu">
 		<menuitem sizing="normal">Normal Sizing</menuitem>

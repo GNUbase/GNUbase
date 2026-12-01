@@ -63,7 +63,10 @@ presets to preferences and clients can tell them from the settings that have a p
     (`midi.recordFilter`); the Thru section waits for MIDI thru filtering. MIDI File: the Import Options
     (`midi.import*`, [file-import.md](file-import.md)); its Export Options wait for the export preferences.
   - Metering: Meters' Peak Hold Time (`meter.peakHoldTime`) and Meters' Fallback (`meter.fallback`),
-    [mixer-window.md](mixer-window.md).
+    [mixer-window.md](mixer-window.md). Appearance, the scales' color handles (`meter.colorHandles`), which the page
+    edits as the meters draw them: a Scale list, Add and Remove, and a handle's level and colors
+    ([metering.md](metering.md), pp. 467-468 and 1614). The colors new handles take (`meter.colorHandleColors`) are no
+    preference: nothing in the dialog edits them.
   - Record: Stop after Automatic Punch Out (`audio.stopAfterPunchOut`; switched off during the post-roll, playback
     goes on; `tests/recording_tests.cpp`). Audio: Audio Pre-Record Seconds (`audio.preRecordSeconds`), and the
     Broadcast Wave strings, Description, Author and Reference (`audio.broadcast*`, p. 1615, text fields). MIDI: Snap MIDI
@@ -74,11 +77,12 @@ presets to preferences and clients can tell them from the settings that have a p
     (`editing.autoTrackColor`).
   - Audio, the reference's page of the audio system's preferences (p. 1622): Mute Pre-Send when Mute
     (`audio.mutePreSends`), Default Send Level (`audio.defaultSendLevel`), Auto Monitoring (`audio.autoMonitoring`).
-- **Not preferences.** User settings that have a place of their own stay there, and their definitions say so by
-  leaving the preference flag off: Studio Setup's devices and ports, the markers window's options, the tempo track's
-  type of new tempo events and Tap Tempo Mode, the layout, presets and sizes the UI keeps. Every setting with the flag
-  must be on a page, and every setting on a page must have it (`tests/preferences_tests.cpp` checks both), so a feature
-  that adds a preference flags it and adds it to the dialog's `pages` table.
+- **Not preferences.** User settings that have a place of their own stay there, and their definitions say so by leaving
+  the preference flag off: Studio Setup's devices and ports, the meter display's scale and alignment level, which the
+  display edits, the markers window's options, the tempo track's type of new tempo events and Tap Tempo Mode, the
+  layout, presets and sizes the UI keeps. Every setting with the flag must be on a page, and every setting on a page
+  must have it (`tests/preferences_tests.cpp` checks both), so a feature that adds a preference flags it and adds it to
+  the dialog's `pages` table.
 - **Apply, OK, Cancel, Defaults.** Apply sends what the pages changed, in one `settings.set` with `values`, and shows
   what the engine has then; OK does the same and closes, and Enter anywhere in the dialog is OK, as in every dialog
   (`ui/popupwidgets.cpp`); Cancel and Escape drop it. Defaults puts the shown page's preferences back to their defaults
@@ -94,14 +98,15 @@ presets to preferences and clients can tell them from the settings that have a p
   controls, so the Tool Modifiers question looks them up when it is answered, not when it was asked, and its Cancel
   puts the list back to what the page has then.
 - **Presets.** The Preference Presets list, a name field, Save, Rename and Delete. Save keeps what the dialog shows,
-  applied or not, on every page, or with Save marked preferences only on the pages marked in the Save column that
-  then shows in the list of pages. Choosing a preset puts its values into the dialog; the preferences it lacks keep
-  what the dialog shows, and Apply or OK sends them. Rename gives the chosen preset the name in the field; Delete
-  removes it. What the engine refuses, such as Delete with no preset chosen, shows its message and changes nothing,
-  not even the name field.
-- **Lua.** The dialog finds the themes with `gnubase.ui.themes()` (returns `themes`, each with its `id` and the `name`
-  to show for it) and the default tool modifiers with `gnubase.ui.toolModifierDefaults()` (returns `modifiers`), which
-  `app::AppUi` adds to the UI's Lua.
+  applied or not, on every page, or with Save marked preferences only on the pages marked in the Save column that then
+  shows in the list of pages. Choosing a preset puts its values into the dialog; the preferences it lacks keep what the
+  dialog shows, and Apply or OK sends them. Rename gives the chosen preset the name in the field; Delete removes it.
+  What the engine refuses, such as Delete with no preset chosen, shows its message and changes nothing, not even the
+  name field.
+- **Lua.** The dialog finds the themes with `gnubase.ui.themes()` (returns `themes`, each with its `id` and the name
+  to show for it), the default tool modifiers with `gnubase.ui.toolModifierDefaults()` (returns `modifiers`) and the
+  meter scales with `gnubase.ui.meterScales{alignment}` (returns `scales`, each with its `id`, the `name` to show for it
+  and its range, `min` and `max`), which `app::AppUi` adds to the UI's Lua.
 
 ## Not yet
 

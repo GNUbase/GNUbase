@@ -428,6 +428,14 @@
 	{
 		opacity: 0.4;
 	}
+	.meter-handle
+	{
+		background-color: #aeb7d0;
+	}
+	.meter-handle.selected
+	{
+		background-color: #10dff2;
+	}
 	.tree-toggle
 	{
 		decorator: svg(dropdown-arrow.svg);
@@ -862,6 +870,12 @@
 		background-color: #f1f4ff33;
 	}
 	.event-display .tool-rectangle
+	{
+		border-width: 1dp;
+		border-color: #10dff2;
+		background-color: #10dff21a;
+	}
+	.list-editor-rows .tool-rectangle
 	{
 		border-width: 1dp;
 		border-color: #10dff2;
