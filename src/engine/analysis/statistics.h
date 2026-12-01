@@ -62,8 +62,10 @@ namespace gnubase::engine::analysis
 		std::vector<Section> m_sections;
 	};
 
-	// Monophonic fundamental, 40-2000 Hz, from the loudest 2048-sample window after averaging down to about 12 kHz.
-	// Bounded memory and work at finish; no estimate for nonperiodic, silent or too short audio.
+	// The estimated fundamental, 40-2000 Hz, of the loudest 2048-sample window after averaging down to about
+	// 12 kHz: the strongest fundamental by harmonic salience over the window's spectrum, so that polyphonic audio
+	// gives its strongest root, and a fundamental beneath louder overtones keeps its pitch. Bounded memory and
+	// work at finish; no estimate for nonperiodic, silent or too short audio.
 	class PitchEstimator
 	{
 	public:

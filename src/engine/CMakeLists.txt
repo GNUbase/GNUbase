@@ -92,6 +92,7 @@ endif()
 
 add_library(gnubase-engine STATIC
 	analysis/analysis.cpp analysis/analysis.h
+	analysis/fft.h
 	analysis/onsets.cpp analysis/onsets.h
 	analysis/statistics.cpp analysis/statistics.h
 	analysis/tempodetect.cpp analysis/tempodetect.h
