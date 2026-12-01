@@ -5367,7 +5367,8 @@ namespace gnubase::engine
 				"per-note expression: points {type, position, value}, position in ticks from the note's start (at most "
 				"the longest project's end, also past the note's end), type "
 				"volume (a linear gain 0-4), pan (0-1, 0.5 the center), tuning (semitones, -120 to 120), vibrato, "
-				"expression, brightness or pressure (0-1).",
+				"expression, brightness or pressure (0-1). MIDI kinds cc0-cc127, pitchBend, aftertouch and "
+				"polyPressure take values 0-1, with pitchBend centered at 0.5, and play as MIDI on the note's channel.",
 				objectSchema({{"part", idSchema}, {"notes", arraySchema(note)}}, {"part", "notes"}),
 				{{"type", "object"}, {"properties", {{"notes", {{"type", "array"}}}}}, {"required", {"notes"}}}, false},
 			addNotes);

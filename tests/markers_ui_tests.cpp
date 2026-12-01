@@ -152,8 +152,9 @@ namespace
 		ui::Window& window = ui.shell.open(spec());
 		ui::EngineBinding binding{engine, [this] { ui.shell.wake(); }};
 		Rml::ElementDocument& document = load();
-		ui::EventDisplay display{engine, binding, *document.GetElementById("display")};
-		ui::MarkerLines markers{display, binding};
+		ui::ProjectReads reads{binding};
+		ui::EventDisplay display{engine, binding, reads, *document.GetElementById("display")};
+		ui::MarkerLines markers{display, binding, reads};
 		ui::Automation automation{ui.shell};
 		uint64_t audio = 0;
 		uint64_t first = 0;
@@ -317,6 +318,61 @@ TEST_CASE("marker events and Alt-click skip hidden tracks", "[unit]")
 	CHECK(top(shown[1]) == Approx(40.0).margin(0.5));
 	CHECK(top(shown[2]) == Approx(80.0).margin(0.5));
 	CHECK(top(shown[3]) == Approx(80.0).margin(0.5));
+}
+
+TEST_CASE("one undo step with the event display, the marker lines and the markers window open reads the whole project "
+		  "once (#378)",
+	"[unit]")
+{
+	Fixture f;
+	f.call("track.add", {{"type", "marker"}});
+	f.call("marker.add", {{"position", 2 * g_quarter}, {"name", "Verse"}});
+	REQUIRE(f.waitUntil([&f] { return f.lines() == std::vector<double>{1.0}; }));
+
+	// The markers window in the same fake window, on the shipped document.
+	Rml::ElementDocument* loaded =
+		f.window.context().LoadDocument(std::string(GNUBASE_RESOURCES_DIR) + "/ui/markers.rml");
+	REQUIRE(loaded != nullptr);
+	loaded->Show();
+	ui::MarkersWindow markersWindow(f.engine, f.binding, f.reads, *loaded);
+	REQUIRE(f.waitUntil([&markersWindow] { return markersWindow.markers().size() == 1; }));
+	REQUIRE(f.waitUntil([&f] { return f.binding.waiting("project.get") == 0; }));
+
+	// How many whole-project reads the UI sends for one undo step: the three views share one.
+	size_t reads = 0;
+	const ui::Subscription counted = f.binding.onResult("project.get", [&reads](const engine::Result&) { ++reads; });
+	f.call("history.undo");
+	// Each of the three views got the one answer: the marker is gone from all of them.
+	REQUIRE(f.waitUntil(
+		[&f, &markersWindow]
+		{
+			return f.lines().empty() && markersWindow.markers().empty() && f.display.project().is_object() &&
+				f.display.project().at("markers").empty();
+		}));
+	REQUIRE(f.waitUntil([&f] { return f.binding.waiting("project.get") == 0; }));
+	CHECK(reads == 1);
+}
+
+TEST_CASE("changes that arrive while a project read is out load each view once per answer (#378)", "[unit]")
+{
+	Fixture f;
+	f.call("track.add", {{"type", "marker"}});
+	f.call("marker.add", {{"position", g_quarter}});
+	REQUIRE(f.waitUntil([&f] { return f.display.answers() != 0 && f.binding.waiting("project.get") == 0; }));
+
+	const uint64_t answers = f.display.answers();
+	size_t reads = 0;
+	const ui::Subscription counted = f.binding.onResult("project.get", [&reads](const engine::Result&) { ++reads; });
+	// Three changes before the binding hands anything on: the shell isn't stepped between the calls, so their
+	// history.changed events arrive while the first read is still out.
+	f.call("marker.add", {{"position", 2 * g_quarter}});
+	f.call("marker.add", {{"position", 3 * g_quarter}});
+	f.call("marker.add", {{"position", 4 * g_quarter}});
+	REQUIRE(
+		f.waitUntil([&f] { return f.display.project().is_object() && f.display.project().at("markers").size() == 4; }));
+	REQUIRE(f.waitUntil([&f] { return f.binding.waiting("project.get") == 0; }));
+	// The display loaded once per project.get answer, not once per change queued on the read.
+	CHECK(f.display.answers() - answers == reads);
 }
 
 namespace

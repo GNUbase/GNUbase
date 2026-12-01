@@ -40,31 +40,6 @@ namespace gnubase::ui
 						 // (the drum editor's inspector has no Chord Editing, p. 1232)
 	};
 
-	// The project reads of the MIDI editors (#625): up to six of them (the lower zone's editor, both Visibility tabs,
-	// the editor window's editor and its inspector, the project window's Editor inspector) ask for the project after
-	// every change, and those that ask while the binding hands on the same answer or event share one project.get. One
-	// asked later, while that read is out, gets the next one, sent once it is answered, as what it asked for may have
-	// changed after the read went out. Use it on the UI thread; the binding must outlive it.
-	class ProjectReads
-	{
-	public:
-		explicit ProjectReads(EngineBinding& binding) : m_binding(binding) {}
-
-		// Calls done with project.get's result once a read answers that was sent while the binding handed on what it
-		// hands on now (EngineBinding::handed), or later.
-		void read(std::function<void(const engine::Result&)> done);
-
-	private:
-		void send();
-
-		EngineBinding& m_binding;
-		bool m_loading = false;
-		uint64_t m_sentAt = 0; // EngineBinding::handed() when the read out was sent
-		std::vector<std::function<void(const engine::Result&)>> m_current; // waiting for the read out
-		std::vector<std::function<void(const engine::Result&)>> m_next;    // for the next one
-		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);      // for answers that come after it went
-	};
-
 	// Fills an element with a part of a MIDI editor and follows the engine's editor view (editor.get, editor.changed)
 	// and the project, whichever client changes them. view is the editor's name in editor.* (lower or window). The
 	// editor's toolbar has Keep Editor Contents, the Part Editing Mode menu, the Activate Part for Editing menu and
@@ -76,8 +51,8 @@ namespace gnubase::ui
 	// other editor. The inspector's Chord Editing section (pp. 1215-1218) shows the chord of the selected notes and
 	// changes it with note.voicing: in the editor window's inspector (EditorPart::GlobalTracks), and for the lower
 	// zone's editor in the project window's left zone's Editor tab (EditorPart::EditorInspector, pp. 77, 1200). It
-	// reads the project through reads, shared with the other editors. Use it on the UI thread; the binding and reads
-	// must outlive it.
+	// reads the project through reads, shared with the other views that read the whole project. Use it on the UI
+	// thread; the binding and reads must outlive it.
 	class MidiEditor final : private Rml::EventListener
 	{
 	public:

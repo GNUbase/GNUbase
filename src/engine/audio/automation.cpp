@@ -1027,8 +1027,8 @@ namespace gnubase::engine
 			if (m_soundPorts)
 			{
 				SoundPortEvents& sounds = *m_soundPorts;
-				const auto toPort = [](const graph::ProcessEvent& event) noexcept
-				{ return event.output != 0 && graph::noteKey(event) >= 0; };
+				// MIDI note expression is already converted to controllers, but keeps its sound's output.
+				const auto toPort = [](const graph::ProcessEvent& event) noexcept { return event.output != 0; };
 				sounds.events.clear();
 				for (const graph::ProcessEvent& event : context.eventsOut)
 					if (toPort(event))

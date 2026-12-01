@@ -296,7 +296,7 @@ namespace gnubase::engine
 				expressions.erase(std::remove_if(expressions.begin(), expressions.end(),
 									  [&](const ExpressionPoint& point)
 									  {
-										  return g_expressionNames.at(static_cast<size_t>(point.type)) == type &&
+										  return g_pointExpressionNames.at(static_cast<size_t>(point.type)) == type &&
 											  point.position >= from && point.position <= to;
 									  }),
 					expressions.end());
@@ -365,14 +365,14 @@ namespace gnubase::engine
 			time::Ticks cut, const std::vector<ExpressionPoint>& from, time::Ticks at, AtStart atStart)
 		{
 			std::vector<ExpressionPoint> result;
-			std::array<std::optional<double>, g_expressionNames.size()> playing{}; // by type, at the join
+			std::array<std::optional<double>, g_pointExpressionNames.size()> playing{}; // by type, at the join
 			for (const ExpressionPoint& point : points)
 				if (point.position < cut)
 				{
 					result.push_back(point);
 					playing.at(static_cast<size_t>(point.type)) = point.value;
 				}
-			std::array<bool, g_expressionNames.size()> starts{};
+			std::array<bool, g_pointExpressionNames.size()> starts{};
 			for (const ExpressionPoint& point : from)
 				if (atStart(point.position))
 					starts.at(static_cast<size_t>(point.type)) = true;
@@ -711,10 +711,11 @@ namespace gnubase::engine
 				"to is before its from and points outside it or out of range (see note.add). Changes that leave every "
 				"note's points as they were change nothing, and the project doesn't count as modified, run on its "
 				"own: in a history.transaction the transaction counts as a change. The changes are one undo step. "
+				"MIDI kinds cc0-cc127, pitchBend, aftertouch and polyPressure take values 0-1, bend centered at 0.5. "
 				"Returns the notes whose points changed.",
 				{{"type", "object"}, {"additionalProperties", false}, {"required", {"part", "type", "notes"}},
 					{"properties",
-						{{"part", integer}, {"type", {{"type", "string"}, {"enum", g_expressionNames}}},
+						{{"part", integer}, {"type", {{"type", "string"}, {"enum", g_pointExpressionNames}}},
 							{"notes", {{"type", "array"}, {"items", span}}}}}},
 				resultSchema("notes"), false},
 			replaceExpression);

@@ -169,7 +169,8 @@ namespace
 		ui::Window& window = ui.shell.open(spec());
 		ui::EngineBinding binding{engine, [this] { ui.shell.wake(); }};
 		Rml::ElementDocument& document = load();
-		ui::EventDisplay display{engine, binding, *document.GetElementById("display")};
+		ui::ProjectReads reads{binding};
+		ui::EventDisplay display{engine, binding, reads, *document.GetElementById("display")};
 		ui::Automation automation{ui.shell};
 		uint64_t event = 0;
 		uint64_t part = 0;
@@ -2342,7 +2343,8 @@ TEST_CASE("an event display that goes away while the play tool auditions ends th
 		// A display of its own, in front of the fixture's, in the same place.
 		Rml::ElementDocument& document = f.load();
 		document.PullToFront();
-		auto display = std::make_unique<ui::EventDisplay>(f.engine, f.binding, *document.GetElementById("display"));
+		auto display =
+			std::make_unique<ui::EventDisplay>(f.engine, f.binding, f.reads, *document.GetElementById("display"));
 		REQUIRE(f.waitUntil(
 			[&document]
 			{
@@ -2634,7 +2636,7 @@ TEST_CASE("an action that waits for zero crossings does nothing once its event d
 	Fixture f;
 	// A second event display, whose action waits for an awaited query that the binding hasn't handed on yet.
 	Rml::Element* element = f.document.AppendChild(f.document.CreateElement("div"));
-	auto other = std::make_unique<ui::EventDisplay>(f.engine, f.binding, *element);
+	auto other = std::make_unique<ui::EventDisplay>(f.engine, f.binding, f.reads, *element);
 	// Its action toggles Snap, a command that would show in the command log.
 	bool answered = false;
 	const Json snap = f.call("snap.get").at("on");

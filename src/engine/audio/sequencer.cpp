@@ -4,6 +4,7 @@
 #include "engine/graph/graph.h"
 #include "engine/metronome/metronome.h"
 #include "engine/midi/articulationmaps.h"
+#include "engine/midi/expressionevent.h"
 #include "engine/midi/midivalues.h"
 #include "engine/plugins/pluginslot.h"
 #include "platform/log.h"
@@ -1230,9 +1231,9 @@ namespace gnubase::engine
 				const uint16_t index = expression->output == 0 ? key : routedIndex(key, expression->output);
 				if (index < 2 * g_notes && sounds(index))
 				{
-					graph::ProcessEvent event = soundingEvent(graph::ProcessEvent::Type::NoteExpression, index, offset);
-					event.parameter = plugin::expressionId(expression->type);
-					event.parameterValue = expression->value;
+					graph::ProcessEvent event = midi::expressionEvent(
+						expression->type, expression->value, expression->channel, expression->pitch, offset);
+					event.output = expression->output;
 					if (!out.add(event))
 						return;
 				}
