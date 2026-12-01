@@ -62,6 +62,10 @@ namespace gnubase::ui
 		// Starts a new empty project unless the user wants to keep unsaved changes, asking in the window, then runs
 		// then (File > Import > MIDI File into a new project, #478). A failure shows its error instead.
 		void newProject(Window& window, std::function<void()> then);
+		// Opens a project file as File > Open's chosen file and the start screen's recent projects do: unlessUnsaved
+		// asks about unsaved changes first. For a document's Lua, gnubase.ui.openProject{path = file}, such as the
+		// arranger editor's Open New Projects after arranger.flatten wrote the new projects.
+		void openFile(Window& window, const std::string& file);
 		// Logs the error and shows it in a dialog in the window (project-error.rml): also for the File menu's other
 		// commands that read or write files, such as importing and exporting tracks.
 		void showError(WindowId window, const std::string& error);
