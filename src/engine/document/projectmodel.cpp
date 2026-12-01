@@ -4223,21 +4223,17 @@ namespace gnubase::engine
 		}
 		if (m_fillToEnd)
 		{
-			// From the punch out to the end of the project the old curve is overwritten (pp. 890-891), so the value
-			// holds there even with virgin territory.
+			// From the punch out to the end of the project the old curve is overwritten with the found value
+			// (pp. 890-891, "the automation curve takes the found value setting, from where you punched out to the
+			// end of the project"), whatever the write mode, so the value holds there even with virgin territory.
 			for (auto it = lane.points.begin(); it != lane.points.end();)
 			{
 				if (it->second.position.value > at)
-				{
 					it = lane.points.erase(it);
-				}
 				else
-				{
-					if (it->second.position.value == at)
-						it->second.terminator = false;
 					++it;
-				}
 			}
+			pointAt(at, pass.lastValue, AutomationShape::Step, false);
 			pointAt(longestPosition(project, track.timeBase), pass.lastValue, AutomationShape::Step, false);
 		}
 		if (m_fillLoop)

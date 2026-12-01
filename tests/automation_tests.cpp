@@ -3894,6 +3894,31 @@ TEST_CASE("the fill options write the found value across their sections at the p
 			CHECK(point.position != 96000);
 	}
 
+	SECTION("to end in touch mode holds the found value from the punch out on (p. 891)")
+	{
+		WritePass pass;
+		pass.previousCurve();
+		run(pass.client, "automation.set", {{"writeMode", "touch"}, {"fillToEnd", true}});
+		REQUIRE(waitPast(pass.client, 4800));
+		pass.write(-3.0);
+		REQUIRE(waitPast(pass.client, 9600));
+		run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
+		const std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
+		REQUIRE(points.size() == 4);
+		CHECK(points[0].position == 0);
+		CHECK(points[0].value == -6.0);
+		CHECK(points[1].value == -3.0);
+		CHECK(points[2].position > points[1].position);
+		CHECK(points[2].value == -3.0); // the found value at the punch out, not the touch return
+		CHECK(points[2].shape == "step");
+		CHECK(!points[2].terminator);
+		CHECK(points[3].position > points[2].position); // at the end of the longest project
+		CHECK(points[3].value == -3.0);
+		CHECK(points[3].shape == "step");
+		for (const Written& point : points)
+			CHECK(point.position != 96000);
+	}
+
 	SECTION("loop fills between the locators")
 	{
 		WritePass pass;

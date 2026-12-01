@@ -60,8 +60,9 @@ MIDI part moves the points in its range with it and replaces the points where it
 - **Fill options** (`automation.set`'s fillToPunch, fillToStart, fillToEnd, fillLoop and fillGaps, settings, default
   false; pp. 890-891) write the last value the pass found across their sections at the punch out, overwriting what is
   there: from the punch out back to where the pass punched in, from the punch out to the start of the project, from the
-  punch out to the end of the longest project (so that no old point stands past the punch out), between the left and
-  right locators, or into every gap between the lane's points.
+  punch out to the end of the longest project (where the point at the punch out is the found value as a step too,
+  whatever the write mode, so that no old point stands past it), between the left and right locators, or into every gap
+  between the lane's points.
 
 ## Playback
 
@@ -78,8 +79,8 @@ MIDI part moves the points in its range with it and replaces the points where it
   latches whatever the mode), a lane without write recording nothing, turning write off or suspending the writing
   punching a running pass out, stopping playback punching it out, a pass that ends in a gap ending with a terminator
   point with virgin territory, the fill options to punch, to start, to end (overwriting the old curve from the punch out
-  to the project end), loop and gaps, a suspended lane not reading, and the lane's flags round-tripping through the
-  project file.
+  to the project end, in latch and in touch mode), loop and gaps, a suspended lane not reading, and the lane's flags
+  round-tripping through the project file.
 
 - `tests/automation_tests.cpp`: mute lanes
 as step curves that override the button; switching between the button and mute automation lets no audio through at block
