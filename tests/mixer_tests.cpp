@@ -102,6 +102,16 @@ namespace
 		return samples;
 	}
 
+	// The project's main mix, the default output bus.
+	ObjectId mainMix(Client& client)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& entry : project.at("busses"))
+			if (entry.at("mainMix") == true)
+				return entry.at("id").get<ObjectId>();
+		return 0;
+	}
+
 	// Whether every frame of an output is the sine times the gain at that frame.
 	void checkGain(const std::vector<float>& output, const std::function<double(size_t)>& gainAt, size_t from = 0)
 	{
@@ -295,6 +305,26 @@ TEST_CASE("volume and pan changes during playback ramp instead of jumping", "[in
 	run(mixer.client, "transport.play");
 	run(mixer.client, "audio.render", {{"frames", 1024}});
 	mixer.set({{"volume", -20.0}});
+	run(mixer.client, "audio.render", {{"frames", 976}});
+	// From the first frame after the change, the gain moves in a straight line for 5 ms (240 frames at 48 kHz).
+	const double target = gain(-20.0);
+	checkGain(mixer.output(0, 2000),
+		[target](size_t i)
+		{
+			if (i < 1024)
+				return 1.0;
+			const double x = std::min(1.0, static_cast<double>(i - 1024) / 240.0);
+			return 1.0 + ((target - 1.0) * x);
+		});
+}
+
+TEST_CASE("a bus's fader change during playback ramps instead of jumping", "[integration]")
+{
+	Mixer mixer;
+	const ObjectId out = mainMix(mixer.client);
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 1024}});
+	run(mixer.client, "bus.set", {{"bus", out}, {"volume", -20.0}});
 	run(mixer.client, "audio.render", {{"frames", 976}});
 	// From the first frame after the change, the gain moves in a straight line for 5 ms (240 frames at 48 kHz).
 	const double target = gain(-20.0);
