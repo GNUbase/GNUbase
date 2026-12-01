@@ -447,17 +447,18 @@ namespace gnubase::ui
 			for (size_t slot = 0; slot < engine::g_maxSlots; ++slot)
 			{
 				const std::string name = "inserts-" + std::to_string(slot);
-				rml += R"(<div class="insert" slot=")" + std::to_string(slot) +
-					R"(" contextmenu="inspector-insert-menu"><div class="inspector-row">)"
-					R"(<button type="toggle" class="toggle insert-bypass" control=")" +
-					name +
-					R"(-bypass" title="Bypass Effect">B</button>)"
-					R"(<button class="insert-name" title="Select Effect, or open the Effect Control Panel"/>)"
-					R"(<button type="toggle" class="toggle insert-active" control=")" +
-					name +
-					R"(-active" title="Activate Effect">A</button>)"
-					R"(<button class="insert-edit" title="Open/Close Effect Control Panel">e</button></div>)"
-					R"(<div class="insert-panel"/></div>)";
+				rml += R"(<div class="insert" slot=")";
+				rml += std::to_string(slot);
+				rml += R"(" contextmenu="inspector-insert-menu"><div class="inspector-row">)"
+					   R"(<button type="toggle" class="toggle insert-bypass" control=")";
+				rml += name;
+				rml += R"(-bypass" title="Bypass Effect">B</button>)"
+					   R"(<button class="insert-name" title="Select Effect, or open the Effect Control Panel"/>)"
+					   R"(<button type="toggle" class="toggle insert-active" control=")";
+				rml += name;
+				rml += R"(-active" title="Activate Effect">A</button>)"
+					   R"(<button class="insert-edit" title="Open/Close Effect Control Panel">e</button></div>)"
+					   R"(<div class="insert-panel"/></div>)";
 			}
 			return rml + "</div>";
 		}
@@ -477,18 +478,29 @@ namespace gnubase::ui
 				std::string field;
 				if (!parameter.at("options").empty())
 				{
-					field = R"(<select control=")" + control + R"(" title=")" + label + R"("/>)";
+					field = R"(<select control=")";
+					field += control;
+					field += R"(" title=")";
+					field += label;
+					field += R"("/>)";
 					rml += row(id, label, field);
 					continue;
 				}
 				const bool stepped = parameter.at("stepped").get<bool>();
-				field = R"(<valuefield control=")" + control + R"(" min=")" +
-					widgets::format(parameter.at("minimum").get<float>()) + R"(" max=")" +
-					widgets::format(parameter.at("maximum").get<float>()) + R"(" default=")" +
-					widgets::format(parameter.at("default").get<float>()) +
-					(stepped ? R"(" step="1" decimals="0)" : R"(" step="0.5" decimals="1)") + R"(" unit=")" +
-					Rml::StringUtilities::EncodeRml(parameter.at("unit").get<std::string>()) + R"(" title=")" + label +
-					R"("/>)";
+				field = R"(<valuefield control=")";
+				field += control;
+				field += R"(" min=")";
+				field += widgets::format(parameter.at("minimum").get<float>());
+				field += R"(" max=")";
+				field += widgets::format(parameter.at("maximum").get<float>());
+				field += R"(" default=")";
+				field += widgets::format(parameter.at("default").get<float>());
+				field += stepped ? R"(" step="1" decimals="0)" : R"(" step="0.5" decimals="1)";
+				field += R"(" unit=")";
+				field += Rml::StringUtilities::EncodeRml(parameter.at("unit").get<std::string>());
+				field += R"(" title=")";
+				field += label;
+				field += R"("/>)";
 				rml += row(id, label, field);
 			}
 			return rml;
@@ -1952,7 +1964,7 @@ namespace gnubase::ui
 
 	void Inspector::effectMenuClick(Rml::Event& event)
 	{
-		Rml::Element* target = event.GetTargetElement();
+		const Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr || m_effectMenu == nullptr)
 			return;
 		// A star marks or unmarks a favorite, without choosing the effect: the menu stays open.
@@ -1963,7 +1975,7 @@ namespace gnubase::ui
 			const Rml::Element* item = star->Closest("menuitem");
 			if (item == nullptr)
 				return;
-			const std::string plugin = item->GetAttribute<Rml::String>("effect", "");
+			const auto plugin = item->GetAttribute<Rml::String>("effect", "");
 			Json favorites = m_effectFavorites;
 			const auto found = std::find(favorites.begin(), favorites.end(), plugin);
 			if (found != favorites.end())
@@ -2256,7 +2268,7 @@ namespace gnubase::ui
 			}
 			// An insert slot's name: an empty slot opens the effect selector, a loaded one its control panel (pp.
 			// 544, 563); the edit button does the same as the name.
-			if (Rml::Element* box = (target->IsClassSet("insert-name") || target->IsClassSet("insert-edit"))
+			if (auto* box = (target->IsClassSet("insert-name") || target->IsClassSet("insert-edit"))
 					? target->Closest(".insert")
 					: nullptr;
 				box != nullptr && m_channel.is_object())
@@ -2318,7 +2330,9 @@ namespace gnubase::ui
 			break;
 		case Rml::EventId::Change:
 			if (!m_showing && !m_dropping && target->HasAttribute("control"))
+			{
 				change(*target, event);
+			}
 			else if (!m_showing && target->IsClassSet("insert-search") && m_effectMenu.get() != nullptr &&
 				target->Closest("menu") == m_effectMenu.get())
 			{
