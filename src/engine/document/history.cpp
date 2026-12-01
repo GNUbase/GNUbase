@@ -129,6 +129,9 @@ namespace gnubase::engine
 			copy.track = lane->track;
 			copy.target = lane->target;
 			copy.read = lane->read;
+			copy.write = lane->write;
+			copy.suspendRead = lane->suspendRead;
+			copy.suspendWrite = lane->suspendWrite;
 			return copy;
 		}
 	}
@@ -293,6 +296,9 @@ namespace gnubase::engine
 			lane.track = target->track;
 			lane.target = target->target;
 			lane.read = target->read;
+			lane.write = target->write;
+			lane.suspendRead = target->suspendRead;
+			lane.suspendWrite = target->suspendWrite;
 			applyObjects(lane.points, laneChange.points, direction);
 		}
 	}

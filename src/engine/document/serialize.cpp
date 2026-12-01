@@ -1110,6 +1110,7 @@ namespace gnubase::engine
 		for (const AutomationPoint* point : points)
 			list.push_back(toJson(*point));
 		return {{"id", lane.id}, {"track", lane.track}, {"target", toJson(lane.target)}, {"read", lane.read},
+			{"write", lane.write}, {"suspendRead", lane.suspendRead}, {"suspendWrite", lane.suspendWrite},
 			{"points", std::move(list)}};
 	}
 
@@ -1521,6 +1522,10 @@ namespace gnubase::engine
 			lane.id = item.at("id").get<ObjectId>();
 			lane.track = item.at("track").get<ObjectId>();
 			lane.read = item.at("read").get<bool>();
+			// Files from before the write modes (#122) have none of these.
+			lane.write = item.value("write", false);
+			lane.suspendRead = item.value("suspendRead", false);
+			lane.suspendWrite = item.value("suspendWrite", false);
 			const std::string name = "automation lane " + std::to_string(lane.id);
 			const auto found = project.trackById.find(lane.track);
 			if (found == project.trackById.end() || project.channels.count(found->second.channel) == 0)
