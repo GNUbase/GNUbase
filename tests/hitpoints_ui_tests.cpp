@@ -451,7 +451,7 @@ TEST_CASE("the project window shows the selected audio event's hitpoints while t
 	for (size_t i = 0; i < g_bursts.size(); ++i)
 	{
 		const double at = static_cast<double>(g_second + g_bursts[i]) / 48000.0; // seconds where the burst plays
-		const double expected = area.at("x").get<double>() + ((at - view.start) / view.scale) * 0.5;
+		const double expected = area.at("x").get<double>() + (((at - view.start) / view.scale) * 0.5);
 		CHECK(std::abs(lines().at(i).at("box").at("x").get<double>() - expected) < 2.0);
 	}
 
