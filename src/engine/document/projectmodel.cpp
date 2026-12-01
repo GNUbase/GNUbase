@@ -3581,6 +3581,9 @@ namespace gnubase::engine
 			{"channel.set", "Change channel"},
 			{"channel.deactivateAll", "Deactivate all states"},
 			{"parameter.set", "Change parameter"},
+			{"quickControl.assign", "Assign quick control"},
+			{"quickControl.set", "Change quick control"},
+			{"quickControl.clear", "Remove all quick control assignments"},
 			{"instrument.loadProgram", "Load program"},
 			{"plugin.insert", "Insert plugin"},
 			{"plugin.remove", "Remove plugin"},
@@ -5300,6 +5303,7 @@ namespace gnubase::engine
 		registerSignatureCommands(engine);
 		registerAutomationCommands(engine);
 		registerParameterCommands(engine);
+		registerQuickControlCommands(engine);
 		registerSlotCommands(engine);
 		midi::registerQuantizeCommands(*this, engine);
 		registerAudioQuantizeCommands(*this, engine);

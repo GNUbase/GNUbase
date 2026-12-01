@@ -6,7 +6,8 @@
 // step and changes nothing if it fails (ProjectModel::add); playback takes the values from the render snapshot like
 // those of channel.set, and the parameters a link group links go on to the channel's other channels as channel.set
 // passes them on (docs/features/link-groups.md). instrument.loadProgram loads a program of an instrument track's
-// instrument into its parameters.
+// instrument into its parameters. The quickControl.* commands (#195, docs/features/quick-controls.md) assign those
+// parameters to a track's quick control slots and change their values.
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
@@ -416,11 +417,12 @@ namespace gnubase::engine
 				describe(project, channel, findParameter(project, channel, target(parameters.at("target"))))}};
 		}
 
-		Json setParameter(Project& project, CommandContext& context, const ProjectModel& model)
+		// Takes a value or a text for the parameter, stops at its range, sets it, announces the channel or slot it
+		// changed and passes it on to linked channels, and returns the parameter. Shared by parameter.set and
+		// quickControl.set.
+		Json applyParameterValue(Project& project, CommandContext& context, const ProjectModel& model, Channel& channel,
+			const ChannelParameter& parameter, const Json& parameters)
 		{
-			const Json& parameters = context.parameters();
-			Channel& channel = findChannel(project, parameters);
-			const ChannelParameter parameter = findParameter(project, channel, target(parameters.at("target")));
 			const processors::ParameterInfo& info = parameter.info;
 			require(parameters.contains("value") != parameters.contains("text"), "give a value or text, not both");
 			double newValue = 0.0;
@@ -448,6 +450,14 @@ namespace gnubase::engine
 				context.emit("channel.changed", {{"channel", toJson(channel)}});
 			passOn(project, channel, parameter, before, newValue, parameters.value("linked", true), context);
 			return {{"parameter", describe(project, channel, parameter)}};
+		}
+
+		Json setParameter(Project& project, CommandContext& context, const ProjectModel& model)
+		{
+			const Json& parameters = context.parameters();
+			Channel& channel = findChannel(project, parameters);
+			const ChannelParameter parameter = findParameter(project, channel, target(parameters.at("target")));
+			return applyParameterValue(project, context, model, channel, parameter, parameters);
 		}
 
 		// The host of an instrument that only loads a program.
@@ -485,6 +495,111 @@ namespace gnubase::engine
 					channel.instrumentParameters[parameter.id] = value;
 			context.emit("channel.changed", {{"channel", toJson(channel)}});
 			return Json::object();
+		}
+
+		// Track quick controls (#195, reference manual pp. 1007-1013): the track a quickControl.* command names, which
+		// must have a channel: quick controls are available for the track types that have one (audio, MIDI, instrument,
+		// group, effect and VCA tracks).
+		Track& quickControlTrack(Project& project, const Json& parameters)
+		{
+			const auto id = parameters.at("track").get<ObjectId>();
+			const auto found = project.trackById.find(id);
+			require(found != project.trackById.end(), "no track " + idText(id));
+			require(found->second.channel != 0 && project.channels.count(found->second.channel) != 0,
+				"track " + idText(id) + " has no channel");
+			return found->second;
+		}
+
+		// The slot a quickControl.* command names, 0 to 7.
+		size_t quickControlSlot(const Json& parameters)
+		{
+			require(parameters.contains("slot") && parameters.at("slot").is_number_integer(), "slot is required");
+			const int64_t slot = parameters.at("slot").get<int64_t>();
+			require(slot >= 0 && slot < static_cast<int64_t>(g_maxQuickControls),
+				"slot must be 0 to " + std::to_string(g_maxQuickControls - 1));
+			return static_cast<size_t>(slot);
+		}
+
+		// What quickControl.list reports for one slot: the slot and its target, and for an assigned one the
+		// parameter's description as parameter.list returns it, with the slot added. A target that no longer fits the
+		// channel, e.g. from a newer build's file, reports no parameter.
+		Json describeQuickControl(const Project& project, const Track& track, size_t slot)
+		{
+			Json item = {{"slot", slot},
+				{"target", track.quickControls.at(slot) ? toJson(*track.quickControls.at(slot)) : Json(nullptr)}};
+			if (!track.quickControls.at(slot).has_value())
+				return item;
+			const Channel& channel = project.channels.at(track.channel);
+			const std::vector<ChannelParameter> parameters = channelParameters(project, channel);
+			const auto found = std::find_if(parameters.begin(), parameters.end(),
+				[&target = *track.quickControls.at(slot)](const ChannelParameter& parameter)
+				{ return parameter.target == target; });
+			if (found == parameters.end())
+				return item;
+			Json description = describe(project, channel, *found);
+			description["slot"] = slot;
+			return description;
+		}
+
+		Json quickControlSlots(const Project& project, const Track& track)
+		{
+			Json slots = Json::array();
+			for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
+				slots.push_back(describeQuickControl(project, track, slot));
+			return {{"quickControls", std::move(slots)}};
+		}
+
+		Json listQuickControls(Project& project, CommandContext& context)
+		{
+			const Track& track = quickControlTrack(project, context.parameters());
+			return quickControlSlots(project, track);
+		}
+
+		// Assigns a channel parameter to a slot (null clears it), checked against the channel's parameters as
+		// parameter.list lists them.
+		Json assignQuickControl(Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			Track& track = quickControlTrack(project, parameters);
+			const size_t slot = quickControlSlot(parameters);
+			if (parameters.contains("target") && !parameters.at("target").is_null())
+			{
+				const AutomationTarget assigned = target(parameters.at("target"));
+				findParameter(project, project.channels.at(track.channel), assigned);
+				track.quickControls.at(slot) = assigned;
+			}
+			else
+				track.quickControls.at(slot) = std::nullopt;
+			context.emit("track.changed", {{"track", toJson(track)}});
+			return quickControlSlots(project, track);
+		}
+
+		// Changes the value of the parameter assigned to a slot, as parameter.set does for the track's channel.
+		Json setQuickControl(Project& project, CommandContext& context, const ProjectModel& model)
+		{
+			const Json& parameters = context.parameters();
+			Track& track = quickControlTrack(project, parameters);
+			const size_t slot = quickControlSlot(parameters);
+			require(track.quickControls.at(slot).has_value(),
+				"slot " + std::to_string(slot) + " has no parameter assigned");
+			Channel& channel = project.channels.at(track.channel);
+			const ChannelParameter parameter = findParameter(project, channel, *track.quickControls.at(slot));
+			return applyParameterValue(project, context, model, channel, parameter, parameters);
+		}
+
+		// Remove All QC Assignments (reference manual p. 1010): clears every slot.
+		Json clearQuickControls(Project& project, CommandContext& context)
+		{
+			Track& track = quickControlTrack(project, context.parameters());
+			bool hadAny = false;
+			for (std::optional<AutomationTarget>& slot : track.quickControls)
+			{
+				hadAny = hadAny || slot.has_value();
+				slot = std::nullopt;
+			}
+			if (hadAny)
+				context.emit("track.changed", {{"track", toJson(track)}});
+			return quickControlSlots(project, track);
 		}
 	}
 
@@ -578,5 +693,65 @@ namespace gnubase::engine
 				objectSchema({{"track", idSchema}}, {"track"}),
 				objectSchema({{"targets", {{"type", "array"}, {"items", targetItem}}}}, {"targets"}), true},
 			listAutomationTargets);
+	}
+
+	void ProjectModel::registerQuickControlCommands(Engine& engine)
+	{
+		const Json idSchema = {{"type", "integer"}};
+		const Json slotSchema = {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxQuickControls - 1}};
+		const Json targetSchema = objectSchema(
+			{{"type",
+				 {{"type", "string"},
+					 {"enum",
+						 {"volume", "pan", "panLeft", "panRight", "mute", "instrument", "plugin", "strip",
+							 "midiEffect"}}}},
+				{"parameter", {{"type", "integer"}, {"minimum", 0}, {"maximum", UINT32_MAX}}},
+				{"slot", {{"type", "integer"}, {"minimum", 0}}}, {"number", {{"type", "integer"}, {"minimum", 0}}}},
+			{"type"});
+		const Json slotsResult = {{"type", "object"},
+			{"properties", {{"quickControls", {{"type", "array"}, {"items", {{"type", "object"}}}}}}},
+			{"required", {"quickControls"}}};
+
+		add(engine,
+			{"quickControl.list", 1,
+				"A track's 8 quick controls (reference manual pp. 1007-1013), for the track types that have a channel: "
+				"audio, MIDI, instrument, group, effect and VCA tracks. Each slot has its index (slot, 0 to 7) and its "
+				"target, the automation target of the channel parameter assigned to it, or null for an empty slot; an "
+				"assigned slot also has the parameter as parameter.list describes it (name, minimum, maximum, default, "
+				"unit, stepped, options, value, text), with its slot. Assignments are saved with the project.",
+				objectSchema({{"track", idSchema}}, {"track"}), slotsResult, true},
+			listQuickControls);
+		add(engine,
+			{"quickControl.assign", 1,
+				"Assigns a channel parameter to one of a track's quick control slots (reference manual p. 1008): the "
+				"target as parameter.list names it, which must be one of the track's channel's parameters, or null to "
+				"remove the slot's assignment (No Parameter, p. 1010). One undo step. Emits track.changed. Returns the "
+				"track's quick controls as quickControl.list does.",
+				objectSchema({{"track", idSchema}, {"slot", slotSchema}, {"target", {{"type", {"object", "null"}}}}},
+					{"track", "slot"}),
+				slotsResult, false},
+			assignQuickControl);
+		add(engine,
+			{"quickControl.set", 1,
+				"Sets the static value of the parameter assigned to one of a track's quick control slots, from either "
+				"value or text, exactly as parameter.set does for the track's channel: values beyond the range stop at "
+				"its ends, stepped parameters round to whole numbers, and on a channel in a link group a change of the "
+				"fader's volume, pan or mute or of the strip's equalizer or dynamics goes on to its other channels "
+				"unless linked is false. The slot must have a parameter assigned. One undo step. Returns the "
+				"parameter.",
+				objectSchema({{"track", idSchema}, {"slot", slotSchema}, {"value", {{"type", "number"}}},
+								 {"text", {{"type", "string"}}}, {"linked", {{"type", "boolean"}}}},
+					{"track", "slot"}),
+				{{"type", "object"}, {"properties", {{"parameter", {{"type", "object"}}}}},
+					{"required", {"parameter"}}},
+				false},
+			[this](Project& project, CommandContext& context) { return setQuickControl(project, context, *this); });
+		add(engine,
+			{"quickControl.clear", 1,
+				"Removes all of a track's quick control assignments (Remove All QC Assignments, reference manual "
+				"p. 1010). One undo step. Emits track.changed. Returns the track's quick controls as quickControl.list "
+				"does.",
+				objectSchema({{"track", idSchema}}, {"track"}), slotsResult, false},
+			clearQuickControls);
 	}
 }

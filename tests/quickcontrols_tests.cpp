@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Track quick controls (#195, reference manual pp. 1007-1013, docs/features/quick-controls.md): quickControl.list
+// lists a track's 8 slots, quickControl.assign assigns a channel parameter to one or clears it, quickControl.set
+// changes the assigned parameter's value, and quickControl.clear removes all assignments; all in one undo step, and
+// saved with the project.
+#include "engine/dawproject/dawproject.h"
+#include "engine/document/serialize.h"
+#include "engine/engine.h"
+#include "engine/processors/testsynth.h"
+#include "testutils/testutils.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <algorithm>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+using namespace gnubase::engine;
+using Catch::Matchers::ContainsSubstring;
+
+namespace
+{
+	Json run(Client& client, const std::string& command, Json parameters = Json::object())
+	{
+		const Result result = client.call(command, std::move(parameters));
+		INFO(command << " failed: " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	}
+
+	std::string reject(Client& client, const std::string& command, Json parameters)
+	{
+		const Result result = client.call(command, std::move(parameters));
+		INFO(command << " succeeded: " << result.value.dump());
+		REQUIRE(!result.ok());
+		return result.error;
+	}
+
+	struct TestTrack
+	{
+		ObjectId track = 0;
+		ObjectId channel = 0;
+	};
+
+	TestTrack addTrack(Client& client, const char* type)
+	{
+		const Json added = run(client, "track.add", {{"type", type}});
+		return {added.at("track").at("id").get<ObjectId>(), added.at("channel").at("id").get<ObjectId>()};
+	}
+
+	TestTrack addSynth(Client& client)
+	{
+		const TestTrack synth = addTrack(client, "instrument");
+		run(client, "channel.set", {{"channel", synth.channel}, {"instrument", "testSynth"}});
+		return synth;
+	}
+
+	Json list(Client& client, ObjectId track)
+	{
+		return run(client, "quickControl.list", {{"track", track}}).at("quickControls");
+	}
+
+	Json assign(Client& client, ObjectId track, int slot, const Json& target)
+	{
+		return run(client, "quickControl.assign", {{"track", track}, {"slot", slot}, {"target", target}})
+			.at("quickControls");
+	}
+
+	Json channel(Client& client, ObjectId channelId)
+	{
+		const Json channels = run(client, "project.get").at("channels");
+		const auto found = std::find_if(
+			channels.begin(), channels.end(), [channelId](const Json& c) { return c.at("id") == channelId; });
+		REQUIRE(found != channels.end());
+		return *found;
+	}
+
+	Json slot(const Json& slots, int index)
+	{
+		REQUIRE(slots.size() == g_maxQuickControls);
+		return slots.at(index);
+	}
+}
+
+TEST_CASE("quickControl.list lists a track's 8 empty slots, and refuses tracks without a channel", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const TestTrack audio = addTrack(client, "audio");
+	const Json slots = list(client, audio.track);
+	REQUIRE(slots.size() == 8);
+	for (const Json& each : slots)
+	{
+		CHECK(each.at("target").is_null());
+		CHECK_FALSE(each.contains("name"));
+	}
+	CHECK(slot(slots, 0).at("slot") == 0);
+	CHECK(slot(slots, 7).at("slot") == 7);
+	// The assignments are saved with the project, in project.get's track.
+	const Json tracks = run(client, "project.get").at("tracks");
+	const auto found =
+		std::find_if(tracks.begin(), tracks.end(), [id = audio.track](const Json& t) { return t.at("id") == id; });
+	REQUIRE(found != tracks.end());
+	CHECK(found->at("quickControls").size() == 8);
+	CHECK(found->at("quickControls").at(0).is_null());
+
+	CHECK_THAT(reject(client, "quickControl.list", {{"track", 9999}}), ContainsSubstring("9999"));
+	const ObjectId marker = run(client, "track.add", {{"type", "marker"}}).at("track").at("id").get<ObjectId>();
+	CHECK_THAT(reject(client, "quickControl.list", {{"track", marker}}), ContainsSubstring("no channel"));
+}
+
+TEST_CASE("quickControl.assign assigns a channel parameter to a slot, one undo step, and clears it again", "[unit]")
+{
+	Engine engine;
+	Client sender(engine);
+	Client listener(engine);
+	const TestTrack audio = addTrack(sender, "audio");
+
+	// Volume on slot 1: the slot lists the parameter with its value and display text.
+	const Json assigned = assign(sender, audio.track, 0, {{"type", "volume"}});
+	CHECK(slot(assigned, 0).at("target") == Json{{"type", "volume"}});
+	CHECK(slot(assigned, 0).at("name") == "Volume");
+	CHECK(slot(assigned, 0).at("value") == 0.0);
+	CHECK(slot(assigned, 0).at("text") == "0.00 dB");
+	CHECK(slot(assigned, 0).at("unit") == "dB");
+	CHECK(slot(assigned, 1).at("target").is_null());
+	CHECK(slot(list(sender, audio.track), 0).at("target") == Json{{"type", "volume"}});
+
+	// The assignment is announced as a track.changed, to every client.
+	std::vector<std::string> names;
+	while (const auto message = listener.poll())
+		if (const auto* event = std::get_if<Event>(&*message))
+		{
+			names.push_back(event->name);
+			if (event->name == "track.changed")
+				CHECK(event->data.at("track").at("quickControls").at(0) == Json{{"type", "volume"}});
+		}
+	CHECK(std::find(names.begin(), names.end(), "track.changed") != names.end());
+
+	// Pan on slot 2, mute (stepped, with options) on slot 3.
+	assign(sender, audio.track, 1, {{"type", "pan"}});
+	assign(sender, audio.track, 2, {{"type", "mute"}});
+	const Json slots = list(sender, audio.track);
+	CHECK(slot(slots, 1).at("name") == "Pan");
+	CHECK(slot(slots, 2).at("stepped") == true);
+	CHECK(slot(slots, 2).at("options") == Json::array({"Off", "On"}));
+
+	// A strip parameter, and one of an instrument track's instrument.
+	assign(sender, audio.track, 3, {{"type", "strip"}, {"parameter", 0}});
+	CHECK(slot(list(sender, audio.track), 3).at("target") == Json{{"type", "strip"}, {"parameter", 0}});
+	const TestTrack synth = addSynth(sender);
+	assign(sender, synth.track, 0, {{"type", "instrument"}, {"parameter", processors::TestSynth::Level}});
+	CHECK(slot(list(sender, synth.track), 0).at("name") == "Level");
+
+	// A MIDI track's only parameter is mute.
+	const TestTrack midi = addTrack(sender, "midi");
+	assign(sender, midi.track, 0, {{"type", "mute"}});
+	CHECK_THAT(
+		reject(sender, "quickControl.assign", {{"track", midi.track}, {"slot", 1}, {"target", {{"type", "volume"}}}}),
+		ContainsSubstring("no volume"));
+
+	// Refused: a slot out of range, a target the channel doesn't have, a target with a key that doesn't belong to it.
+	CHECK_THAT(
+		reject(sender, "quickControl.assign", {{"track", audio.track}, {"slot", 8}, {"target", {{"type", "volume"}}}}),
+		ContainsSubstring("slot"));
+	CHECK_THAT(reject(sender, "quickControl.assign",
+				   {{"track", audio.track}, {"slot", 0}, {"target", {{"type", "strip"}, {"parameter", 999}}}}),
+		ContainsSubstring("999"));
+	CHECK_THAT(reject(sender, "quickControl.assign",
+				   {{"track", audio.track}, {"slot", 0}, {"target", {{"type", "volume"}, {"slot", 5}}}}),
+		ContainsSubstring("doesn't belong"));
+	CHECK_THAT(reject(sender, "quickControl.assign",
+				   {{"track", audio.track}, {"slot", 0}, {"target", {{"type", "controller"}, {"number", 7}}}}),
+		ContainsSubstring("target.type"));
+
+	// Assigning again replaces the slot, and null clears it: both one undo step, and undo takes them back.
+	assign(sender, audio.track, 0, {{"type", "pan"}});
+	CHECK(slot(list(sender, audio.track), 0).at("target") == Json{{"type", "pan"}});
+	assign(sender, audio.track, 0, Json());
+	CHECK(slot(list(sender, audio.track), 0).at("target").is_null());
+	run(sender, "history.undo");
+	CHECK(slot(list(sender, audio.track), 0).at("target") == Json{{"type", "pan"}});
+	run(sender, "history.undo");
+	CHECK(slot(list(sender, audio.track), 0).at("target") == Json{{"type", "volume"}});
+	run(sender, "history.redo");
+	run(sender, "history.redo");
+	CHECK(slot(list(sender, audio.track), 0).at("target").is_null());
+}
+
+TEST_CASE("quickControl.set changes the assigned parameter's value, one undo step, and refuses an empty slot", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const TestTrack audio = addTrack(client, "audio");
+	assign(client, audio.track, 0, {{"type", "volume"}});
+	assign(client, audio.track, 1, {{"type", "mute"}});
+
+	// By value and by display text, stopped at the range; the result is the parameter, as parameter.set returns it.
+	const Json changed =
+		run(client, "quickControl.set", {{"track", audio.track}, {"slot", 0}, {"value", -6.0}}).at("parameter");
+	CHECK(changed.at("target") == Json{{"type", "volume"}});
+	CHECK(changed.at("value") == -6.0);
+	CHECK(channel(client, audio.channel).at("volume") == -6.0);
+	run(client, "quickControl.set", {{"track", audio.track}, {"slot", 0}, {"text", "-12 dB"}});
+	CHECK(channel(client, audio.channel).at("volume") == -12.0);
+	run(client, "quickControl.set", {{"track", audio.track}, {"slot", 0}, {"value", -1000.0}});
+	CHECK(channel(client, audio.channel).at("volume") == g_minChannelVolume);
+	// A stepped parameter rounds to whole numbers, and takes an option's name as text.
+	run(client, "quickControl.set", {{"track", audio.track}, {"slot", 1}, {"value", 0.6}});
+	CHECK(channel(client, audio.channel).at("mute") == true);
+	run(client, "quickControl.set", {{"track", audio.track}, {"slot", 1}, {"text", "Off"}});
+	CHECK(channel(client, audio.channel).at("mute") == false);
+	// The list shows the new values.
+	CHECK(slot(list(client, audio.track), 0).at("text") == "-144.00 dB");
+
+	// An empty slot, a slot out of range, a value and text at once, and text that isn't a value.
+	CHECK_THAT(reject(client, "quickControl.set", {{"track", audio.track}, {"slot", 4}, {"value", 1.0}}),
+		ContainsSubstring("no parameter"));
+	CHECK_THAT(reject(client, "quickControl.set", {{"track", audio.track}, {"slot", 8}, {"value", 1.0}}),
+		ContainsSubstring("slot"));
+	CHECK_THAT(reject(client, "quickControl.set", {{"track", audio.track}, {"slot", 0}, {"value", 1.0}, {"text", "1"}}),
+		ContainsSubstring("not both"));
+	CHECK_THAT(reject(client, "quickControl.set", {{"track", audio.track}, {"slot", 0}, {"text", "loud"}}),
+		ContainsSubstring("loud"));
+
+	// One undo step takes each value back: the mute's two sets, the -144, the -12, then the -6.
+	run(client, "history.undo");
+	run(client, "history.undo");
+	run(client, "history.undo");
+	CHECK(channel(client, audio.channel).at("volume") == -12.0);
+	run(client, "history.undo");
+	CHECK(channel(client, audio.channel).at("volume") == -6.0);
+	run(client, "history.undo");
+	CHECK(channel(client, audio.channel).at("volume") == 0.0);
+}
+
+TEST_CASE("quickControl.clear removes all assignments in one undo step", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const TestTrack audio = addTrack(client, "audio");
+	assign(client, audio.track, 0, {{"type", "volume"}});
+	assign(client, audio.track, 7, {{"type", "pan"}});
+	run(client, "quickControl.clear", {{"track", audio.track}});
+	for (const Json& each : list(client, audio.track))
+		CHECK(each.at("target").is_null());
+	run(client, "history.undo");
+	CHECK(slot(list(client, audio.track), 0).at("target") == Json{{"type", "volume"}});
+	CHECK(slot(list(client, audio.track), 7).at("target") == Json{{"type", "pan"}});
+	CHECK_THAT(reject(client, "quickControl.clear", {{"track", 9999}}), ContainsSubstring("9999"));
+}
+
+TEST_CASE("quick control assignments are saved with the project, and files from before them load", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const TestTrack audio = addTrack(client, "audio");
+	const TestTrack synth = addSynth(client);
+	assign(client, audio.track, 0, {{"type", "volume"}});
+	assign(client, audio.track, 2, {{"type", "strip"}, {"parameter", 3}});
+	assign(client, synth.track, 1, {{"type", "instrument"}, {"parameter", processors::TestSynth::Level}});
+
+	const Json saved = run(client, "project.get");
+	const Project loaded = projectFromJson(saved);
+	CHECK(loaded.trackById.at(audio.track).quickControls.at(0) == AutomationTarget{AutomationTargetType::Volume});
+	CHECK(loaded.trackById.at(audio.track).quickControls.at(2)->type == AutomationTargetType::Strip);
+	CHECK(loaded.trackById.at(audio.track).quickControls.at(2)->parameter == 3);
+	CHECK(loaded.trackById.at(synth.track).quickControls.at(1)->type == AutomationTargetType::Instrument);
+	CHECK(loaded.trackById.at(synth.track).quickControls.at(1)->parameter == processors::TestSynth::Level);
+	CHECK(loaded.trackById.at(audio.track).quickControls.at(1).has_value() == false);
+	CHECK(toJson(loaded) == saved);
+
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "quickcontrols.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	CHECK(slot(list(client, audio.track), 0).at("target") == Json{{"type", "volume"}});
+	CHECK(slot(list(client, synth.track), 1).at("name") == "Level");
+
+	// A file from before #195 has no quick controls, and one from a newer build with an unknown target type leaves the
+	// slot empty.
+	Json old = saved;
+	for (Json& track : old.at("tracks"))
+		track.erase("quickControls");
+	CHECK(projectFromJson(old).trackById.at(audio.track).quickControls.at(0).has_value() == false);
+	Json newer = saved;
+	for (Json& track : newer.at("tracks"))
+		if (track.at("id") == audio.track)
+			track.at("quickControls").at(0) = {{"type", "futureTarget"}};
+	CHECK(projectFromJson(newer).trackById.at(audio.track).quickControls.at(0).has_value() == false);
+}
