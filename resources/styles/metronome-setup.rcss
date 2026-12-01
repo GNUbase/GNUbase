@@ -1,0 +1,66 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#metronome-setup
+{
+	width: 660dp;
+}
+
+#metronome-setup .content
+{
+	display: flex;
+	margin: 8dp 12dp;
+}
+
+#metronome-setup .column
+{
+	flex: 1;
+	min-width: 0dp;
+}
+
+#metronome-setup .column + .column
+{
+	margin-left: 16dp;
+}
+
+#metronome-setup .section
+{
+	margin: 12dp 0 6dp 0;
+}
+
+#metronome-setup .field
+{
+	display: flex;
+	align-items: center;
+	min-height: 28dp;
+}
+
+#metronome-setup .field .label
+{
+	width: 220dp;
+}
+
+#metronome-setup .field input.text
+{
+	width: 56dp;
+}
+
+#metronome-setup #click-outputs
+{
+	max-height: 140dp;
+	overflow-y: auto;
+}
+
+#metronome-setup .row
+{
+	display: flex;
+	margin: 8dp 12dp 0 12dp;
+}
+
+#metronome-setup #metronome-message
+{
+	flex: 1;
+}
+
+#metronome-setup .row button
+{
+	margin-left: 6dp;
+}

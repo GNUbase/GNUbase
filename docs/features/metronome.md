@@ -10,7 +10,34 @@ The click that follows the project's tempo and time signatures, pickup bars incl
 - **Accents and patterns**: there are four accents, 1 the strongest. A bar of a signature without its own pattern clicks once per beat of the signature, accent 1 on the first. A pattern (`patterns`, one per signature with a numerator up to 64) divides the bar into up to 64 equal clicks and gives each an accent 1–4 or 0 for silence, e.g. 6/8 as two clicks per bar or 7/8 as 2+2+3.
 - **Count-in** (`countIn`): with `enabled`, `transport.record` from stop counts in `bars` 1–16 first, whether the switch is on or not; playing, and recording while playing, don't count in. It ends where playback starts, the pre-roll's start if there is one. Its `signature` is `start` (the signature and tempo where recording starts), `project` (the bars before where playback starts, as the project has them, with their tempo changes; it begins `bars` bars before the bar playback starts in and runs up to the start, so from a start within a bar it also counts that bar's first beats) or `custom` (`customSignature` at the tempo where recording starts).
 
-Patterns per signature event, as opposed to per signature, and the setup dialog come later.
+## General setup and transport controls
+
+The transport bar and transport panel have Activate Count-in beside Activate Metronome Click (reference manual p. 299).
+It changes only `metronome.set` `countIn.enabled`; it leaves the click switch and the other count-in settings alone.
+Both controls follow `metronome.changed` and read the settings again after a new project is loaded. Open Metronome Setup
+beside them, or Transport > Metronome Setup, opens one modal dialog (`window.metronomeSetup`).
+
+The General page (reference manual pp. 325-326) edits Activate Metronome Click, Use Audio Click, Use MIDI Click, Audio
+Click Outputs, Click while Playing, Click while Recording, Click during Count-In, Number of Bars in Count-In and the
+three count-in signature modes. Custom signatures have separate numerator and denominator fields. Selecting no explicit
+audio output uses the main mix, as the engine does. The output list contains the project's output busses.
+
+OK sends only fields edited since the dialog opened through `metronome.set` and `transport.set`. The engine validates
+the metronome settings before the click switch is changed; an error keeps the dialog open and shows its reason. Cancel
+discards edits. Click sounds and patterns stay as they were, including changes made by another client while the dialog
+is open. A new project closes the dialog.
+
+The Click Sounds and Click Patterns pages, click audition, sound presets, the pattern library, the transport's pattern
+editor, patterns per signature event and grid line emphasis from patterns remain for later slices of #101.
+
+## Checks
+
+`tests/metronome_ui_tests.cpp` drives the real app through the automation API: the bar and panel's count-in switches
+following one another and a new project, opening setup from the panel, General settings and audio output routing, custom
+and project signatures, unchanged sounds and patterns, cancellation, invalid count-in settings, untouched remote edits,
+opening from the Transport menu, a single dialog keeping its edits and closing on a new project.
+`tests/metronome_tests.cpp` covers the engine's settings, persistence, the signature-change audio golden, deterministic
+clicks, count-ins, MIDI destinations, audio outputs, sample sounds, pickup bars and playback/recording options.
 
 ## Processing
 - The metronome is a built-in processor (`Metronome`), added to the graph as its last node, so that the switch turns the click on without a rebuild. Its mono output goes to the chosen output busses, its events to the destination instrument channel, so busses sum it in their fixed order like every other input.

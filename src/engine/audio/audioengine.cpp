@@ -1199,6 +1199,8 @@ namespace gnubase::engine
 				instrument.samples = channel.samples;
 				if (auto* drums = dynamic_cast<processors::DrumMachine*>(instrument.player.get()))
 					drums->setPadValues(channel.instrumentParameters, automatedInstrumentParameters(channel));
+				else if (auto* sampler = dynamic_cast<processors::Sampler*>(instrument.player.get()))
+					sampler->setModulationValues(channel.instrumentParameters);
 				instrument.sources = from;
 				processor = instrument.channel;
 				instruments[channel.id] = instrument;
@@ -1506,7 +1508,8 @@ namespace gnubase::engine
 						next[number][slot];
 			state->sendsProject = snapshot.opened;
 		}
-		// The input and output busses' meters (reference manual p. 468), with the VCA faders' in the channel states.
+		// The input and output busses' faders and meters (reference manual pp. 440, 468), with the VCA faders'
+		// meters in the channel states.
 		for (graph::NodeDesc& node : desc.nodes)
 			if (node.kind == graph::NodeKind::VcaMeter || node.kind == graph::NodeKind::InputBus ||
 				node.kind == graph::NodeKind::OutputBus)
@@ -1515,7 +1518,14 @@ namespace gnubase::engine
 				const std::shared_ptr<ChannelState> state =
 					kept != m_channelStates.end() ? kept->second : std::make_shared<ChannelState>();
 				states[node.object] = state;
-				node.processor = std::make_shared<MeterStrip>(state);
+				if (node.kind == graph::NodeKind::VcaMeter)
+				{
+					node.processor = std::make_shared<MeterStrip>(state);
+					continue;
+				}
+				const auto bus = std::find_if(snapshot.busses.begin(), snapshot.busses.end(),
+					[&node](const RenderBus& candidate) { return candidate.id == node.object; });
+				node.processor = std::make_shared<BusStrip>(state, bus != snapshot.busses.end() ? bus->volume : 0.0);
 			}
 		for (graph::NodeDesc& node : desc.nodes)
 			if (node.kind == graph::NodeKind::Listen)
@@ -3859,6 +3869,8 @@ namespace gnubase::engine
 							devicePorts(m_snapshots.latest().busses, m_inputPorts, m_outputPorts));
 					Json result = transportStatus();
 					context.emit("transport.changed", result);
+					if (m_transportHook)
+						m_transportHook(context, result); // a stopped playback punches running write passes out
 					return result;
 				});
 		};
@@ -4028,6 +4040,8 @@ namespace gnubase::engine
 				}
 				Json result = transportStatus();
 				context.emit("transport.changed", result);
+				if (m_transportHook)
+					m_transportHook(context, result); // playback that stopped on its own punches write passes out
 				return result;
 			});
 		engine.registerCommand(

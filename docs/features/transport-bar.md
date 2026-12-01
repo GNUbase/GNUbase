@@ -22,7 +22,7 @@ are by attributes, which `TransportControls` follows:
 | Time Displays | primary and secondary time format menus and displays, Exchange Time Formats | the project cursor; `transport.locate`; `time.exchangeFormats` |
 | Pre-roll & Post-roll | Activate Pre-roll, Pre-roll Amount, Activate Post-roll, Post-roll Amount (p. 318), hidden by default | `transport.toggle` `preRoll`, `postRoll`; `transport.set` `preRollAmount`, `postRollAmount` |
 | Tempo & Time Signature | Activate Tempo Track, tempo, Tap Tempo, Tap Tempo Mode, time signature | `project.set` `tempoTrackActive`, `tempo`, `signature`; `tempo.set`; `tempo.tap`, `transport.tapTempoMode` ([tempo-track.md](tempo-track.md)) |
-| Click | Activate Metronome Click | `transport.toggle` `metronome` |
+| Click & Count-in | Activate Metronome Click, Activate Count-in, Open Metronome Setup | `transport.toggle` `metronome`; `metronome.set` `countIn.enabled`; `window.metronomeSetup` ([metronome.md](metronome.md)) |
 
 The sections keep the width of their controls. The transport bar shows the sections it has room for, as the toolbar
 does (`fit="room"`, [docking.md](docking.md)): in a project window under about 1240 dp wide the last sections go, the
@@ -112,14 +112,14 @@ display at 150 % (#1450).
 
 ## Sections and setup panes
 
-The transport bar's sections are the docking system's set of sections `transport` ([docking.md](docking.md)):
-MIDI Auto Quantize (hidden by default), Left Divider, Locators, Locator Range Duration, Punch Points, Transport
-Controls, Time Displays, Tempo & Time Signature, Right Divider and Click; the panel's are the same without the dividers.
-A right click on the transport bar opens its setup pane (the reference's Set up Transport Bar, p. 306), a toggle
-button per section that shows or hides it, Show All, Reset All and presets ([docking.md](docking.md)); on Tap Tempo
-it opens the Tap Tempo Mode menu instead. The transport panel is a docking window of its own, `transportPanel`, with
-the same pane for its own sections (Set up Transport Panel, p. 295). Both are kept in `ui.layout`, under `windows`,
-`project` and `transportPanel`, `sections`, `transport`.
+The transport bar's sections are the docking system's set of sections `transport` ([docking.md](docking.md)): MIDI Auto
+Quantize (hidden by default), Left Divider, Locators, Locator Range Duration, Punch Points, Transport Controls, Time
+Displays, Tempo & Time Signature, Right Divider and Click & Count-in; the panel's are the same without the dividers. A
+right click on the transport bar opens its setup pane (the reference's Set up Transport Bar, p. 306), a toggle button
+per section that shows or hides it, Show All, Reset All and presets ([docking.md](docking.md)); on Tap Tempo it opens
+the Tap Tempo Mode menu instead. The transport panel is a docking window of its own, `transportPanel`, with the same
+pane for its own sections (Set up Transport Panel, p. 295). Both are kept in `ui.layout`, under `windows`, `project` and
+`transportPanel`, `sections`, `transport`.
 
 ## Windows
 
@@ -198,11 +198,10 @@ transport pop-up window.
 
 ## Not yet
 
-The sections that come with their features: the record modes (#96, #97), retrospective record, the punch positions
-apart from the locators (p. 319) and the Transport menu's Pre-roll & Post-roll items that play around the selection
-(p. 303), the click behaviour itself (#101), external sync, count-in and the click pattern (#101), the markers section
-(#91), input and output activity and the audio performance meter. Also: Start from selection; the time display
-window's transparency (a studio setup page, p. 313).
+The sections that come with their features: the record modes (#96, #97), retrospective record, the punch positions apart
+from the locators (p. 319) and the Transport menu's Pre-roll & Post-roll items that play around the selection (p. 303),
+external sync and the click pattern editor (#101), the markers section (#91), input and output activity and the audio
+performance meter. Also: Start from selection; the time display window's transparency (a studio setup page, p. 313).
 
 ## Checks
 

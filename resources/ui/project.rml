@@ -714,6 +714,8 @@
 				<menuitem command="marker.locatePrevious">Locate Previous Marker</menuitem>
 			</menu>
 		</menuitem>
+		<menuseparator/>
+		<menuitem command="window.metronomeSetup">Metronome Setup...</menuitem>
 	</menu>
 	<menu id="studio-menu">
 		<menuitem command="window.mixer">Mixer</menuitem>

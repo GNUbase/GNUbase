@@ -2,12 +2,14 @@
 // Exporting audio mixdowns (#115, docs/features/mixdown.md): mixdown.export and mixdown.quickExport.
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/resampler.h"
+#include "engine/document/channelformat.h"
 #include "engine/document/document.h"
 #include "engine/engine.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -130,6 +132,35 @@ namespace
 			run(client, "audioEvent.add",
 				{{"track", track}, {"clip", clip}, {"position", position}, {"offset", 0}, {"length", length}});
 			return added.at("channel").at("id").get<ObjectId>();
+		}
+
+		// Distinct, non-cancelling audio per speaker, routed without format conversion.
+		std::pair<ObjectId, ObjectId> addFormatTrack(const std::string& format)
+		{
+			const ChannelFormat arrangement = formatFromName(format).value_or(ChannelFormat::None);
+			REQUIRE(arrangement != ChannelFormat::None);
+			const int channels = channelCount(arrangement);
+			gnubase::test::Audio audio;
+			audio.channels = channels;
+			for (int frame = 0; frame < 6000; ++frame)
+				for (int c = 0; c < channels; ++c)
+					audio.samples.push_back(static_cast<float>((frame % 127) + c + 1) / 1024.0F);
+			const fs::path file = media.path() / "speakers.wav";
+			gnubase::test::writeWav(file, audio);
+			const Json mediaId = run(client, "media.add", {{"path", file.u8string()}}).at("media").at("id");
+			const Json clipId = run(client, "clip.add", {{"media", mediaId}}).at("clip").at("id");
+			const auto bus = run(client, "bus.add", {{"direction", "output"}, {"format", format}, {"name", "Speakers"}})
+								 .at("bus")
+								 .at("id")
+								 .get<ObjectId>();
+			const Json added = run(client, "track.add",
+				{{"type", "audio"}, {"timeBase", "linear"}, {"format", format}, {"name", "Source"}});
+			const auto channel = added.at("channel").at("id").get<ObjectId>();
+			run(client, "channel.set", {{"channel", channel}, {"output", bus}});
+			run(client, "audioEvent.add",
+				{{"track", added.at("track").at("id")}, {"clip", clipId}, {"position", 0}, {"offset", 0},
+					{"length", 6000}});
+			return {channel, bus};
 		}
 
 		Json exportMixdown(Json parameters)
@@ -566,4 +597,215 @@ TEST_CASE("cancelling a background overwrite export keeps the existing file", "[
 	CHECK(finished.at("state") == "cancelled");
 	CHECK(readFile(path.u8string()).samples == before);
 	CHECK(std::distance(fs::directory_iterator(project.folder.path()), fs::directory_iterator()) == 1);
+}
+
+TEST_CASE("mixdown channel mode splits every speaker without changing its samples", "[integration]")
+{
+	Session project;
+	const std::string format = GENERATE("mono", "stereo", "LRS+LFE", "5.1", "7.1");
+	const auto [channel, bus] = project.addFormatTrack(format);
+	const ChannelFormat arrangement = formatFromName(format).value_or(ChannelFormat::None);
+	REQUIRE(arrangement != ChannelFormat::None);
+	const auto& layout = speakers(arrangement);
+	const Read interleaved = readFile(
+		project.exportedFile({{"channels", {bus}}, {"start", 113}, {"end", 4116}, {"sampleFormat", "float32"}}));
+	REQUIRE(peakOf(interleaved.samples) > 0.0F);
+	const Json files = project
+						   .exportMixdown({{"name", "split"}, {"channels", {channel, bus}}, {"start", 113},
+							   {"end", 4116}, {"sampleFormat", "float32"}, {"channelMode", "split"}})
+						   .at("files");
+	REQUIRE(files.size() == layout.size() * 2);
+	for (size_t i = 0; i < files.size(); ++i)
+	{
+		const size_t speaker = i % layout.size();
+		const Json& file = files.at(i);
+		CHECK(file.at("channel") == (i < layout.size() ? channel : bus));
+		CHECK(file.at("speaker") == speakerName(layout[speaker]));
+		CHECK_THAT(
+			file.at("path").get<std::string>(), EndsWith(std::string("-") + speakerName(layout[speaker]) + ".wav"));
+		const Read mono = readFile(file.at("path").get<std::string>());
+		CHECK(mono.info.channels == 1);
+		CHECK(mono.info.frames == 4003);
+		std::vector<float> expected;
+		expected.reserve(mono.samples.size());
+		for (size_t frame = 0; frame < mono.samples.size(); ++frame)
+			expected.push_back(interleaved.samples[(frame * layout.size()) + speaker]);
+		CHECK(firstDifference(mono.samples, expected) == -1);
+	}
+}
+
+TEST_CASE("mixdown channel mode interleaved keeps the default export samples", "[integration]")
+{
+	Session project;
+	project.addFormatTrack("stereo");
+	project.addTrack("Ramp", 0);
+	const Read original = readFile(project.exportedFile({{"start", 113}, {"end", 4116}, {"sampleFormat", "float32"}}));
+	const Read explicitMode = readFile(project.exportedFile(
+		{{"start", 113}, {"end", 4116}, {"sampleFormat", "float32"}, {"channelMode", "interleaved"}}));
+	CHECK(explicitMode.info.channels == 2);
+	CHECK(firstDifference(explicitMode.samples, original.samples) == -1);
+}
+
+TEST_CASE("mixdown channel mode mono applies the stereo pan law", "[integration]")
+{
+	Session project;
+	const std::string law = GENERATE("0dB", "-3dB", "-4.5dB", "-6dB", "equalPower");
+	run(project.client, "project.set", {{"panLaw", law}});
+	const auto [channel, bus] = project.addFormatTrack("stereo");
+	const Read stereo =
+		readFile(project.exportedFile({{"channels", {bus}}, {"start", 0}, {"end", 1001}, {"sampleFormat", "float32"}}));
+	const Read mono = readFile(project.exportedFile(
+		{{"channels", {bus}}, {"start", 0}, {"end", 1001}, {"sampleFormat", "float32"}, {"channelMode", "mono"}}));
+	CHECK(mono.info.channels == 1);
+	const float gain = law == "equalPower" ? static_cast<float>(std::sqrt(0.5))
+										   : static_cast<float>(std::pow(10.0, std::stod(law) / 20.0));
+	std::vector<float> expected;
+	expected.reserve(mono.samples.size());
+	for (size_t frame = 0; frame < mono.samples.size(); ++frame)
+		expected.push_back((stereo.samples[frame * 2] + stereo.samples[(frame * 2) + 1]) * gain);
+	CHECK(firstDifference(mono.samples, expected) == -1);
+}
+
+TEST_CASE("mixdown channel mode mono averages surround and preserves mono", "[integration]")
+{
+	Session project;
+	const std::string format = GENERATE("mono", "LRS+LFE", "5.1", "7.1");
+	const auto [channel, bus] = project.addFormatTrack(format);
+	const Read source = readFile(
+		project.exportedFile({{"channels", {channel}}, {"start", 0}, {"end", 1001}, {"sampleFormat", "float32"}}));
+	const Read mono = readFile(project.exportedFile(
+		{{"channels", {channel}}, {"start", 0}, {"end", 1001}, {"sampleFormat", "float32"}, {"channelMode", "mono"}}));
+	CHECK(mono.info.channels == 1);
+	std::vector<float> expected;
+	for (size_t frame = 0; frame < mono.samples.size(); ++frame)
+	{
+		float sum = 0.0F;
+		for (int c = 0; c < source.info.channels; ++c)
+			sum += source.samples[(frame * static_cast<size_t>(source.info.channels)) + static_cast<size_t>(c)];
+		expected.push_back(sum * (1.0F / static_cast<float>(source.info.channels)));
+	}
+	CHECK(firstDifference(mono.samples, expected) == -1);
+}
+
+TEST_CASE("mixdown channel mode extracts only L and R from surround", "[integration]")
+{
+	Session project;
+	const std::string format = GENERATE("stereo", "LRS+LFE", "5.1", "7.1");
+	const auto [channel, bus] = project.addFormatTrack(format);
+	const Read source = readFile(
+		project.exportedFile({{"channels", {bus}}, {"start", 37}, {"end", 1038}, {"sampleFormat", "float32"}}));
+	const Read stereo = readFile(project.exportedFile({{"channels", {bus}}, {"start", 37}, {"end", 1038},
+		{"sampleFormat", "float32"}, {"channelMode", "leftRight"}}));
+	CHECK(stereo.info.channels == 2);
+	CHECK(stereo.info.frames == 1001);
+	std::vector<float> expected;
+	for (size_t frame = 0; frame < stereo.samples.size() / 2; ++frame)
+		for (size_t c = 0; c < 2; ++c)
+			expected.push_back(source.samples[(frame * static_cast<size_t>(source.info.channels)) + c]);
+	CHECK(firstDifference(stereo.samples, expected) == -1);
+}
+
+TEST_CASE("mixdown channel mode validates L and R before creating a folder", "[integration]")
+{
+	Session project;
+	const auto [channel, bus] = project.addFormatTrack("mono");
+	const fs::path folder = project.folder.path() / "absent";
+	const Result result = project.client.call("mixdown.export",
+		{{"folder", folder.u8string()}, {"name", "mix"}, {"channels", {bus}}, {"start", 0}, {"end", 1001},
+			{"channelMode", "leftRight"}});
+	REQUIRE(!result.ok());
+	CHECK_THAT(result.error, ContainsSubstring("left and right"));
+	CHECK(!fs::exists(folder));
+}
+
+TEST_CASE("mixdown channel mode split converts and normalizes each file", "[integration]")
+{
+	Session project;
+	const auto [channel, bus] = project.addFormatTrack("stereo");
+	const std::string format = GENERATE("wav", "aiff", "flac");
+	const Json files =
+		project
+			.exportMixdown({{"channels", {bus}}, {"start", 0}, {"end", 6000}, {"format", format},
+				{"sampleFormat", "int24"}, {"sampleRate", 44100}, {"normalize", -6.0}, {"channelMode", "split"}})
+			.at("files");
+	REQUIRE(files.size() == 2);
+	for (const Json& file : files)
+	{
+		const Read mono = readFile(file.at("path").get<std::string>());
+		CHECK(mono.info.channels == 1);
+		CHECK(mono.info.sampleRate == 44100);
+		CHECK(mono.info.frames == Resampler::outputLength(6000, 48000, 44100));
+		CHECK(std::abs(peakOf(mono.samples) - std::pow(10.0F, -6.0F / 20.0F)) < 0.000001F);
+	}
+}
+
+TEST_CASE("mixdown channel mode split cancellation removes every reserved file", "[integration]")
+{
+	Session project;
+	const auto [channel, bus] = project.addFormatTrack("5.1");
+	const Json finished = gnubase::test::whileHeld(project.engine, project.client, "mixdown.export",
+		{{"folder", project.folder.path().u8string()}, {"name", "mix"}, {"channels", {bus}}, {"start", 0},
+			{"end", 6000}, {"channelMode", "split"}},
+		[&](uint64_t job) { run(project.client, "job.cancel", {{"job", job}}); });
+	CHECK(finished.at("state") == "cancelled");
+	CHECK(fs::directory_iterator(project.folder.path()) == fs::directory_iterator());
+}
+
+TEST_CASE("mixdown channel mode split follows the panner or the requested render point", "[integration]")
+{
+	Session project;
+	const auto [channel, bus] = project.addFormatTrack("mono");
+	ObjectId mainMix = 0;
+	const Json document = run(project.client, "project.get");
+	for (const Json& output : document.at("busses"))
+		if (output.at("mainMix") == true)
+			mainMix = output.at("id").get<ObjectId>();
+	run(project.client, "channel.set", {{"channel", channel}, {"output", mainMix}, {"pan", 0.6}});
+	const std::string point = GENERATE("output", "panner", "source", "inserts", "strip");
+	const Json parameters = {
+		{"channels", {channel}}, {"start", 0}, {"end", 1001}, {"point", point}, {"sampleFormat", "float32"}};
+	const Read source = readFile(project.exportedFile(parameters));
+	CHECK(source.info.channels == ((point == "output" || point == "panner") ? 2 : 1));
+	Json split = parameters;
+	split["channelMode"] = "split";
+	const Json files = project.exportMixdown(split).at("files");
+	REQUIRE(files.size() == static_cast<size_t>(source.info.channels));
+	for (size_t c = 0; c < files.size(); ++c)
+	{
+		const Read mono = readFile(files.at(c).at("path").get<std::string>());
+		CHECK(mono.info.channels == 1);
+		std::vector<float> expected;
+		expected.reserve(mono.samples.size());
+		for (size_t frame = 0; frame < mono.samples.size(); ++frame)
+			expected.push_back(source.samples[(frame * files.size()) + c]);
+		CHECK(firstDifference(mono.samples, expected) == -1);
+	}
+}
+
+TEST_CASE("mixdown channel mode split preserves conflicts and deterministic dither", "[integration]")
+{
+	Session project;
+	const auto [channel, bus] = project.addFormatTrack("stereo");
+	const Json parameters = {{"channels", {bus}}, {"start", 0}, {"end", 1001}, {"channelMode", "split"},
+		{"sampleFormat", "int16"}, {"dither", true}};
+	const Json first = project.exportMixdown(parameters).at("files");
+	const Json second = project.exportMixdown(parameters).at("files");
+	REQUIRE(first.size() == 2);
+	REQUIRE(second.size() == 2);
+	for (size_t i = 0; i < first.size(); ++i)
+	{
+		const std::string original = first.at(i).at("path").get<std::string>();
+		const std::string unique = second.at(i).at("path").get<std::string>();
+		CHECK_THAT(unique, EndsWith(" (2).wav"));
+		CHECK(readFile(original).samples == readFile(unique).samples);
+	}
+	const Json finished = gnubase::test::whileHeld(project.engine, project.client, "mixdown.export",
+		{{"folder", project.folder.path().u8string()}, {"name", "mix"}, {"channels", {bus}}, {"start", 0},
+			{"end", 6000}, {"channelMode", "split"}, {"conflicts", "overwrite"}},
+		[&](uint64_t job) { run(project.client, "job.cancel", {{"job", job}}); });
+	CHECK(finished.at("state") == "cancelled");
+	CHECK(std::distance(fs::directory_iterator(project.folder.path()), fs::directory_iterator()) == 4);
+	for (size_t i = 0; i < first.size(); ++i)
+		CHECK(readFile(first.at(i).at("path").get<std::string>()).samples ==
+			readFile(second.at(i).at("path").get<std::string>()).samples);
 }

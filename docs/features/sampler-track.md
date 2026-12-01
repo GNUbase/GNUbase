@@ -36,10 +36,18 @@ The sampler's settings are its parameters (`processor.list`, `parameter.set`, au
 | Section | Parameters | Reference |
 |---|---|---|
 | Keyboard | Root key (default 60), Key low and Key high (the key range), Pitchbend range (0-24 semitones) | pp. 713, 730, 733-734 |
-| Pitch | Fixed pitch, Octave, Coarse (semitones), Fine (cents), Glide (ms, 0: off) and Fingered | pp. 714, 721 |
+| Pitch | Fixed pitch, Octave, Coarse (semitones), Fine (cents), Glide (ms, 0: off), Fingered, the pitch envelope's
+  amount (semitones), mode and velocity, and the pitch LFO's source and depth (semitones) | pp. 714, 721, 724-725, 729 |
 | Playback | Start, End, Loop start and Loop end (shares of the sample, 0 to 1), Fade in, Fade out and Loop crossfade (lengths, shares of the sample too), Loop mode (No loop, Continuous, Alternate, Once, Until release, Alternate until release), Reverse, One shot, Playback mode (Normal or Slice), Slices, Monophonic, Legato, Sample gain | pp. 714-720, 732 |
-| Filter | Filter on, type (low pass, high pass, band pass: 12 dB/oct), Cutoff, Resonance, Drive, Cutoff key follow | pp. 721-722 |
-| Amp | Volume, Pan, and the amp envelope: Attack, Decay, Sustain, Release | p. 722 |
+| Filter | Filter on, type (low pass, high pass, band pass: 12 dB/oct), Cutoff, Resonance, Drive, Cutoff key follow,
+  the filter envelope's amount (semitones), mode and velocity, and the filter LFO's source and depth (semitones) | pp. 721-725, 729 |
+| Amp | Volume, Pan, the amp envelope's Attack, Decay, Sustain, Release (its attack, sustain and release nodes, p. 726),
+  mode and velocity, and the volume and pan LFOs' source and depth (dB, -1 to 1) | pp. 722, 729 |
+| LFO | Each of the two LFOs: waveform (sine, triangle, saw, pulse, ramp, log, S&H 1, S&H 2), Shape, Frequency (Hz),
+  Sync (off or tempo + retrigger), Note, Phase, Random phase, Retrigger (off, first note, each note) and Modulation
+  wheel | pp. 728-729 |
+| Envelopes | Each of the three envelopes' node count, sustain node and up to 512 nodes' time (s) and level (0 to 1), as
+  parameters with ids from 1024 on, in strides of one per envelope (pitch, filter, amp) | pp. 722-727 |
 
 How it plays:
 
@@ -71,6 +79,30 @@ How it plays:
   monophonic note and takes over only the latest.
 - Each voice has its own filter, whose cutoff rises with the key by the key follow share (100 %: exactly with the
   pitch), after Drive's tanh saturation; Drive belongs to the filter section (p. 722) and is off with the filter.
+- The pitch, filter and amp envelopes (pp. 722-727) are multi-node: each has up to 512 nodes, a time in seconds from the
+  note's start and a level from 0 to 1, and a sustain node, and each voice plays its own run through them in one of the
+  modes of p. 724: Sustain holds at the sustain node while the key is held and continues after it on release; Loop
+  repeats from the sustain node to the last node while held; One shot plays to the last node whatever the key does;
+  Shaper repeats the whole envelope, and the pitch and filter envelopes keep looping after the key goes up while the amp
+  envelope stops playing at once. A key released before the sustain node continues with the stages after it, from the
+  level it has then. The pitch envelope adds its amount in semitones to the pitch, the filter envelope moves the cutoff
+  by its amount in semitones, and the amp envelope is the voice's level; each is scaled by its velocity parameter and
+  the key's velocity. The amp envelope's first four nodes are its attack, sustain and release nodes, which the Attack,
+  Decay, Sustain and Release parameters set (p. 726), so automating those works. While a pitch or cutoff modulation is
+  active, the pitch and the cutoff update every 32 frames, counted per voice, so any block size updates on the same
+  frames; with no modulation they are calculated once per block, as before the envelopes and LFOs.
+
+  The nodes are parameters like the others, with ids from 1024 on in strides of one per envelope (node count, sustain
+  node, then each node's time and level), so they save with the channel and take part in the A/B settings and track
+  presets. Like the drum machine's pads, with more of them than a block's events can hold, they reach the sampler
+  with the channel's values (Sampler::setModulationValues at the graph's rebuild), not with per-block parameter
+  events, and aren't automatable.
+- The two LFOs (p. 728) are monophonic: each is calculated once per frame and feeds all voices. Each has a waveform
+  (sine, triangle, saw, pulse, ramp, log, S&H 1, S&H 2) with a Shape, a frequency in Hz or, with Sync, a note value at
+  the project's tempo, a start Phase (random with RND, from a fixed hash, so rendering stays deterministic), a
+  Retrigger (off, first note, each note) and a Modulation wheel share that scales its output. The pitch, filter,
+  volume and pan LFO parameters choose the LFO (none, 1 or 2) and its depth: the pitch and cutoff in semitones, the
+  volume in dB and the pan from -1 to 1.
 - All Sound Off (controller 120) silences the voices of its MIDI channel at once, One shot ones too, and forgets the
   held keys, so monophonic mode doesn't play a stuck key again when another one ends; Reset All Controllers (121)
   takes the pitch bend back to none. The panel's MIDI Reset sends both (p. 716).
@@ -100,11 +132,11 @@ How it plays:
   command thread, or waits there for the loader's read of it.
 
 Not yet: warped (time-stretched) playback with sync to the tempo, the quality modes, transient, grid and manual slicing
-with fades and the slices' MIDI phrase, the pitch and filter envelopes and a multi-node amp envelope, the LFOs, Trim
-Sample, Hot Swap Preview Sample that restores the sample before, the sampler panel's own undo history, loading a MIDI
-part dragged onto the panel (rendered through its instrument, p. 711) and an audio event dragged onto the panel in a
-window of its own, and transferring the sample to another instrument, which needs a plugin wrapper extension for
-samples. The toolbar's Write Automation (with the write modes, #122) and preset section, and the Add Track dialog's
+with fades and the slices' MIDI phrase, the envelope editors in the panel (the nodes are parameters, but the panel
+shows no node editor yet), Trim Sample, Hot Swap Preview Sample that restores the sample before, the sampler panel's
+own undo history, loading a MIDI part dragged onto the panel (rendered through its instrument, p. 711) and an audio
+event dragged onto the panel in a window of its own, and transferring the sample to another instrument, which needs a
+plugin wrapper extension for samples. The toolbar's Write Automation (with the write modes, #122) and preset section, and the Add Track dialog's
 Event Type ([add-track.md](add-track.md)), are open too (#1122).
 
 ## In the UI
@@ -172,10 +204,10 @@ root `.sampler-panel` has the class `.empty`):
   frames per pixel the waveform shows sample columns rather than repeated block peaks ([peaks.md](peaks.md)). The
   markers, the bars, the loop and the shades lie in the part shown, markers outside it are hidden (`.out-of-view`), and
   drags count in it. The zoom is the panel's own, the whole sample again with another one.
-- **Sections** (`.sampler-section`): Playback, Pitch, Filter, Amp and Keyboard, a control per parameter of
+- **Sections** (`.sampler-section`): Playback, Pitch, Filter, Amp, LFO and Keyboard, a control per parameter of
   `processor.list`'s sampler (`[parameter]`, `#sampler-parameter-<id>`): a toggle for those that are on or off, a
   drop-down list for those with options, a value field for the others, each gesture one undo step (`parameter.set`
-  through `EngineBinding::sendStep`).
+  through `EngineBinding::sendStep`). The envelopes' node parameters have no controls yet; their editors come later.
 - **Keyboard** (`.sampler-key`, attribute `key`): the root key `.root`, keys outside the key range `.outside`; a click
   sets the root key. Above it the root key handle and the key range's handles (`.sampler-handle`, attribute `handle`:
   root, low, high; p. 730) sit on their keys, in a row each, so that none lies over another however narrow the keys
@@ -241,3 +273,13 @@ sliders, with a marker's drag while zoomed in. Then `sampler.create`'s `midiInpu
 and the Add Track dialog's Input Routing and the toolbar's Read Automation into `tests/sampler_ui_tests.cpp`.
 #1122 then added the zoom's key commands and an audio event dragged from the event display onto the panel to
 `tests/sampler_ui_tests.cpp`.
+
+#1122 added the pitch, filter and amp envelopes and the two LFOs (reference manual pp. 722-729): to
+`tests/sampler_tests.cpp` the pitch envelope's amount, ramp over time and velocity scaling, the filter envelope moving
+the cutoff, the amp envelope's modes and nodes beyond its attack, sustain and release nodes, the LFOs' volume, pitch,
+retrigger, modulation wheel and tempo sync, and their determinism with the random waveforms, plus the nodes and LFO
+settings as parameters that the A/B settings and the project keep and that reach the instrument in a render;
+`tests/rtcheck_tests.cpp` got the envelopes and LFOs at their extremes without allocating; `tests/sampler_ui_tests.cpp`
+got the new sections' controls. The review of #2257 added a key released during the attack, which then fades from its
+level over the release time, the Shaper envelopes after the release (the pitch and filter ones looping on, the amp one
+stopping at once) and the modulation's update frames not depending on the block size, to `tests/sampler_tests.cpp`.

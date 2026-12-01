@@ -48,10 +48,27 @@ namespace gnubase::ui
 		return nullptr;
 	}
 
-	std::vector<engine::Event> ChannelSteps::settle(const engine::Event& changed)
+	engine::Json* takeBus(engine::Json& project, const engine::Event& busChanged)
+	{
+		const auto bus = busChanged.data.find("bus");
+		const auto busses = project.find("busses");
+		if (bus == busChanged.data.end() || !bus->is_object() || busses == project.end() || !busses->is_array())
+			return nullptr;
+		const engine::Json id = bus->value("id", engine::Json());
+		for (engine::Json& each : *busses)
+			if (each.is_object() && each.value("id", engine::Json()) == id)
+			{
+				each = *bus; // in place, so pointers into the project stay valid
+				return &each;
+			}
+		return nullptr;
+	}
+
+	std::vector<engine::Event> ChannelSteps::settle(
+		const engine::Event& changed, std::initializer_list<std::string_view> names)
 	{
 		std::vector<engine::Event> kept = std::exchange(m_kept, {});
-		if (!changedOnly(changed, {"channel.changed"}))
+		if (!changedOnly(changed, names))
 			kept.clear();
 		return kept;
 	}
@@ -89,7 +106,8 @@ namespace gnubase::ui
 			m_channels.clear(); // the next project's channels may have the same ids
 			return false;
 		}
-		bool levels = changedOnly(changed, {"channel.changed"});
+		// A step that changed only busses' volumes changes no channel either, so it needs no view (#1881).
+		bool levels = changedOnly(changed, {"channel.changed", "bus.volume.changed"});
 		// Every kept channel is the channel as it is now, also after a step that changed more: a later step that
 		// changes it back isn't levels only.
 		for (const engine::Event& event : kept)
