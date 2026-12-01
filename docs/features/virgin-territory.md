@@ -55,7 +55,9 @@ Yes sets `terminator` on every selected point, one undo step, and makes the gap 
 
 - Write modes (#122): with virgin territory a pass that ends inside a gap ends with a terminator, so that automation
   data is found only where a pass wrote it (p. 881).
-- The automation panel's settings page.
+
+The automation panel's Settings page, which sets this among its options, is in
+[automation-panel.md](automation-panel.md).
 
 ## Checks
 
