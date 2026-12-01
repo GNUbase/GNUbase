@@ -562,12 +562,14 @@ namespace gnubase::engine
 										target.block[i] *= target.monoGain;
 								}
 								else
+								{
 									for (size_t c = 0; c < channels; ++c)
 									{
 										const float* source = audio(target.firstChannel + static_cast<int>(c));
 										for (uint32_t i = 0; i < frames; ++i)
 											target.block[(i * channels) + c] = source[i];
 									}
+								}
 								target.resampler->process(target.block.data(), frames, target.converted);
 								write(target);
 							}

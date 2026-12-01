@@ -137,9 +137,9 @@ namespace
 		// Distinct, non-cancelling audio per speaker, routed without format conversion.
 		std::pair<ObjectId, ObjectId> addFormatTrack(const std::string& format)
 		{
-			const auto arrangement = formatFromName(format);
-			REQUIRE(arrangement.has_value());
-			const int channels = channelCount(arrangement.value());
+			const ChannelFormat arrangement = formatFromName(format).value_or(ChannelFormat::None);
+			REQUIRE(arrangement != ChannelFormat::None);
+			const int channels = channelCount(arrangement);
 			gnubase::test::Audio audio;
 			audio.channels = channels;
 			for (int frame = 0; frame < 6000; ++frame)
@@ -604,9 +604,9 @@ TEST_CASE("mixdown channel mode splits every speaker without changing its sample
 	Session project;
 	const std::string format = GENERATE("mono", "stereo", "LRS+LFE", "5.1", "7.1");
 	const auto [channel, bus] = project.addFormatTrack(format);
-	const auto arrangement = formatFromName(format);
-	REQUIRE(arrangement.has_value());
-	const auto& layout = speakers(arrangement.value());
+	const ChannelFormat arrangement = formatFromName(format).value_or(ChannelFormat::None);
+	REQUIRE(arrangement != ChannelFormat::None);
+	const auto& layout = speakers(arrangement);
 	const Read interleaved = readFile(
 		project.exportedFile({{"channels", {bus}}, {"start", 113}, {"end", 4116}, {"sampleFormat", "float32"}}));
 	REQUIRE(peakOf(interleaved.samples) > 0.0F);
@@ -627,6 +627,7 @@ TEST_CASE("mixdown channel mode splits every speaker without changing its sample
 		CHECK(mono.info.channels == 1);
 		CHECK(mono.info.frames == 4003);
 		std::vector<float> expected;
+		expected.reserve(mono.samples.size());
 		for (size_t frame = 0; frame < mono.samples.size(); ++frame)
 			expected.push_back(interleaved.samples[(frame * layout.size()) + speaker]);
 		CHECK(firstDifference(mono.samples, expected) == -1);
@@ -659,6 +660,7 @@ TEST_CASE("mixdown channel mode mono applies the stereo pan law", "[integration]
 	const float gain = law == "equalPower" ? static_cast<float>(std::sqrt(0.5))
 										   : static_cast<float>(std::pow(10.0, std::stod(law) / 20.0));
 	std::vector<float> expected;
+	expected.reserve(mono.samples.size());
 	for (size_t frame = 0; frame < mono.samples.size(); ++frame)
 		expected.push_back((stereo.samples[frame * 2] + stereo.samples[(frame * 2) + 1]) * gain);
 	CHECK(firstDifference(mono.samples, expected) == -1);
@@ -773,6 +775,7 @@ TEST_CASE("mixdown channel mode split follows the panner or the requested render
 		const Read mono = readFile(files.at(c).at("path").get<std::string>());
 		CHECK(mono.info.channels == 1);
 		std::vector<float> expected;
+		expected.reserve(mono.samples.size());
 		for (size_t frame = 0; frame < mono.samples.size(); ++frame)
 			expected.push_back(source.samples[(frame * files.size()) + c]);
 		CHECK(firstDifference(mono.samples, expected) == -1);
