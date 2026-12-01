@@ -330,11 +330,13 @@ namespace gnubase::ui
 		if (open == m_openAutomation.end())
 			return lanes;
 		for (const uint64_t lane : open->second)
-			if (const auto found = m_automation.find(lane); found != m_automation.end() && found->second.track == track)
+		{
+			const auto known = m_automation.find(lane);
+			const auto unadded = m_unadded.find(lane);
+			if ((known != m_automation.end() && known->second.track == track) ||
+				(unadded != m_unadded.end() && unadded->second.at("track").get<uint64_t>() == track))
 				lanes.push_back(lane);
-			else if (const auto unadded = m_unadded.find(lane);
-				unadded != m_unadded.end() && unadded->second.at("track").get<uint64_t>() == track)
-				lanes.push_back(lane);
+		}
 		return lanes;
 	}
 

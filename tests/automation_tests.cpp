@@ -3497,9 +3497,12 @@ namespace
 {
 	// The automation panel's Settings page (reference manual pp. 893-894): the settings automation.get returns and
 	// automation.set changes, all of them the user's, not the project's, like followsEvents.
-	const Json g_panelDefaults = {{"followsEvents", false}, {"virginTerritory", false}, {"showDataOnTracks", true},
-		{"continueOnTransportJump", false}, {"revealOnWrite", false}, {"lastTouchedParameter", "off"},
-		{"returnTime", 0.0}, {"reductionLevel", 50.0}, {"spikeDetectionRange", 0.0}, {"freezeTrim", "manually"}};
+	Json panelDefaults()
+	{
+		return {{"followsEvents", false}, {"virginTerritory", false}, {"showDataOnTracks", true},
+			{"continueOnTransportJump", false}, {"revealOnWrite", false}, {"lastTouchedParameter", "off"},
+			{"returnTime", 0.0}, {"reductionLevel", 50.0}, {"spikeDetectionRange", 0.0}, {"freezeTrim", "manually"}};
+	}
 
 	ObjectId linearAudioTrack(Client& client)
 	{
@@ -3524,7 +3527,7 @@ TEST_CASE("the automation panel's settings ride on automation.get and automation
 {
 	Engine engine;
 	Client client(engine);
-	CHECK(run(client, "automation.get") == g_panelDefaults);
+	CHECK(run(client, "automation.get") == panelDefaults());
 
 	// Every one of them changes, and comes back in automation.get and in automation.set's result.
 	const Json set = run(client, "automation.set",

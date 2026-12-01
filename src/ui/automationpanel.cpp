@@ -73,20 +73,6 @@ namespace gnubase::ui
 			R"(</div>)"
 			R"(</div>)";
 
-		// What an Automation Functions menu item runs: nothing, for the document command the panel sends itself, or
-		// a UI command that runs in the project window (reference manual p. 889).
-		const std::pair<const char*, const char*> g_functions[] = {
-			{"deleteAll", nullptr},
-			{"deleteSelectedTracks", "automation.deleteSelectedTracks"},
-			{"deleteInRange", "automation.deleteInRange"},
-			{"copyAll", "track.copyAutomationAll"},
-			{"copySelected", "track.copyAutomationSelected"},
-			{"copySelectedParameters", "track.copyAutomationSelectedParameters"},
-			{"pasteAll", "track.pasteAutomationAll"},
-			{"pasteSelected", "track.pasteAutomationSelected"},
-			{"pasteSelectedParameters", "track.pasteAutomationSelectedParameters"},
-		};
-
 		// The control with the setting name in the panel, e.g. the checkbox of showDataOnTracks.
 		Rml::Element* settingControl(Rml::Element& root, const std::string& name)
 		{
@@ -148,7 +134,7 @@ namespace gnubase::ui
 
 	void AutomationPanel::ProcessEvent(Rml::Event& event)
 	{
-		Rml::Element* target = event.GetTargetElement();
+		const Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr || !m_root)
 			return;
 		if (event.GetId() == Rml::EventId::Click)
@@ -288,7 +274,20 @@ namespace gnubase::ui
 
 	void AutomationPanel::function(const std::string& name)
 	{
-		for (const auto& [item, command] : g_functions)
+		// What a menu item runs: nothing, for the document command the panel sends itself, or a UI command that
+		// runs in the project window (reference manual p. 889).
+		const std::pair<const char*, const char*> functions[] = {
+			{"deleteAll", nullptr},
+			{"deleteSelectedTracks", "automation.deleteSelectedTracks"},
+			{"deleteInRange", "automation.deleteInRange"},
+			{"copyAll", "track.copyAutomationAll"},
+			{"copySelected", "track.copyAutomationSelected"},
+			{"copySelectedParameters", "track.copyAutomationSelectedParameters"},
+			{"pasteAll", "track.pasteAutomationAll"},
+			{"pasteSelected", "track.pasteAutomationSelected"},
+			{"pasteSelectedParameters", "track.pasteAutomationSelectedParameters"},
+		};
+		for (const auto& [item, command] : functions)
 			if (name == item)
 			{
 				if (command == nullptr) // Delete All Automation in Project is a document command

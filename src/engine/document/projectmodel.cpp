@@ -1218,7 +1218,9 @@ namespace gnubase::engine
 								point = lane.points.erase(point);
 							}
 							else
+							{
 								++point;
+							}
 						if (!removed.empty())
 							context.emit("automationPoint.removed", {{"lane", id}, {"points", std::move(removed)}});
 					}
@@ -1233,7 +1235,9 @@ namespace gnubase::engine
 						lane = project.automation.erase(lane);
 					}
 					else
+					{
 						++lane;
+					}
 			return Json::object();
 		}
 
