@@ -2,9 +2,13 @@
 // The channel latency overview and latency constraining (#119, reference manual pp. 498-499, 994,
 // docs/features/latency-and-monitoring.md): channel.latency reads the latency each of a channel's insert slots, strip
 // modules and panner adds, and while the user setting audio.constrainLatency is on, the slots of channels on a live
-// path above audio.constrainLatencyThreshold are turned off (channel.latency reports them off, with no latency).
+// path above audio.constrainLatencyThreshold are turned off (channel.latency reports them off, with no latency) or
+// switched to their plugin's low-latency mode. Plugins on effect channels are disregarded (p. 994).
 #include "engine/document/latencycommands.h"
 #include "engine/engine.h"
+#include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginslot.h"
+#include "engine/plugins/slotinstances.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
@@ -12,9 +16,13 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <string>
+#include <thread>
+#include <vector>
 
 using namespace gnubase::engine;
 using Catch::Matchers::ContainsSubstring;
@@ -63,6 +71,43 @@ namespace
 				return source;
 		FAIL("no " << type << " source");
 	}
+
+	// A plugin with a low-latency mode (plugin::LowLatency): 100 samples of latency, none in the mode.
+	class LowLatencyPlugin final : public gnubase::plugin::Plugin,
+								   public gnubase::plugin::Latency,
+								   public gnubase::plugin::LowLatency
+	{
+	public:
+		LowLatencyPlugin() { m_descriptor.id = "test:lowlatency"; }
+
+		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
+		bool init() override { return true; }
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override { return true; }
+		void deactivate() override {}
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+		gnubase::plugin::ProcessStatus process(const gnubase::plugin::Process& /*process*/) noexcept override
+		{
+			return gnubase::plugin::ProcessStatus::Continue;
+		}
+		void* extension(std::string_view id) override
+		{
+			return gnubase::plugin::provide<gnubase::plugin::Latency, gnubase::plugin::LowLatency>(this, id);
+		}
+
+		uint32_t latency() const override { return m_low ? 0 : 100; }
+		bool setLowLatency(bool enabled) override
+		{
+			m_low = enabled;
+			return true;
+		}
+		bool lowLatency() const override { return m_low; }
+
+	private:
+		gnubase::plugin::Descriptor m_descriptor;
+		bool m_low = false;
+	};
 }
 
 TEST_CASE("constrainDecision turns off what has no low-latency mode above the threshold", "[unit]")
@@ -101,6 +146,7 @@ TEST_CASE("channel.latency reports the slots' plugins' latency, the strip's limi
 	CHECK_THAT(insertSource.at("ms").get<double>(), WithinAbs(1.0, 0.001));
 	CHECK(!insertSource.at("off").get<bool>());
 	CHECK(!insertSource.at("lowLatency").get<bool>());
+	CHECK(!insertSource.at("hasLowLatency").get<bool>()); // the limiter builtin has no low-latency mode
 	CHECK(latency.at("total") == 48);
 	CHECK_THAT(latency.at("totalMs").get<double>(), WithinAbs(1.0, 0.001));
 
@@ -180,4 +226,88 @@ TEST_CASE(
 	CHECK(!sourceOf(latency, "insert").at("off").get<bool>());
 	CHECK(sourceOf(latency, "insert").at("latency") == 48);
 	CHECK(latency.at("total") == 48);
+}
+
+TEST_CASE("latency constraining disregards effect channels, and applies to group channels", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	audioTrack(client); // the dummy device open at 48 kHz
+	const ObjectId effect = run(client, "track.add", {{"type", "effect"}}).at("channel").at("id").get<ObjectId>();
+	const ObjectId group = run(client, "track.add", {{"type", "group"}}).at("channel").at("id").get<ObjectId>();
+	const ObjectId effectSlot = insert(client, effect, "builtin:limiter");
+	const ObjectId groupSlot = insert(client, group, "builtin:limiter");
+	waitForPlugin(client, effectSlot, "active");
+	waitForPlugin(client, groupSlot, "active");
+
+	// Constraining on, threshold 0 ms: the effect channel's slot stays, plugins on effect channels are disregarded
+	// (reference manual p. 994); the group channel is on a live path, so its slot is turned off.
+	run(client, "settings.set", {{"key", "audio.constrainLatency"}, {"value", true}});
+	Json latency = latencyOf(client, effect);
+	CHECK(!sourceOf(latency, "insert").at("off").get<bool>());
+	CHECK(sourceOf(latency, "insert").at("latency") == 48);
+	CHECK(latency.at("total") == 48);
+	latency = latencyOf(client, group);
+	CHECK(sourceOf(latency, "insert").at("off").get<bool>());
+	CHECK(sourceOf(latency, "insert").at("latency") == 0);
+	CHECK(latency.at("total") == 0);
+}
+
+TEST_CASE("the low-latency switch leaves the graph, switches the plugin and switches it back", "[unit]")
+{
+	plugins::HostManager jobs;
+	LowLatencyPlugin* made = nullptr;
+	plugins::SlotInstances slots(
+		jobs, [] {}, [](uint64_t /*generation*/) { return true; },
+		[&made](const std::string& /*plugin*/, uint32_t /*channels*/,
+			gnubase::plugin::Host& /*host*/) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			auto plugin = std::make_unique<LowLatencyPlugin>();
+			made = plugin.get();
+			return plugin;
+		});
+	RenderSlot slot;
+	slot.id = 1;
+	slot.plugin = "test:lowlatency";
+	const std::vector<plugins::SlotInstances::Wanted> wanted{{&slot, 2}};
+	const auto settled = [&slots](const char* status)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (std::chrono::steady_clock::now() < deadline && slots.status(1) != status)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		CHECK(slots.status(1) == status);
+	};
+
+	// The plugin is made, active and in the graph with its 100 samples.
+	slots.update(wanted, 48000.0, 128);
+	settled("active");
+	slots.update(wanted, 48000.0, 128);
+	REQUIRE(slots.processor(1) != nullptr);
+	CHECK(slots.processor(1)->latency() == 100);
+	CHECK(!slots.lowLatency(1));
+	CHECK(slots.hasLowLatency(1));
+
+	// Constraining switches it: the slot leaves the graph at once, so the graph published next does not run the
+	// plugin while the job thread deactivates, switches and activates it.
+	slots.setLowLatency(1, true);
+	CHECK(slots.processor(1) == nullptr);
+	slots.retire(1);   // the graph without it is published
+	settled("active"); // the retirement's job ran: deactivated, switched, activated again
+	slots.update(wanted, 48000.0, 128);
+	REQUIRE(slots.processor(1) != nullptr);
+	CHECK(made->lowLatency());
+	CHECK(slots.processor(1)->latency() == 0); // the latency as it now is
+	CHECK(slots.lowLatency(1));
+
+	// Constraining off switches it back, the same way.
+	slots.setLowLatency(1, false);
+	CHECK(slots.processor(1) == nullptr);
+	slots.retire(2);
+	settled("active");
+	slots.update(wanted, 48000.0, 128);
+	REQUIRE(slots.processor(1) != nullptr);
+	CHECK(!made->lowLatency());
+	CHECK(slots.processor(1)->latency() == 100);
+	CHECK(!slots.lowLatency(1));
+	CHECK(slots.hasLowLatency(1)); // the plugin still has the mode
 }

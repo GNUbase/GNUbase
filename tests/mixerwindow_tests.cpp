@@ -2069,21 +2069,23 @@ TEST_CASE("the mixer's Channel Latency section and overview show a channel's lat
 			.at("attributes")
 			.contains("disabled"));
 
-	// The overview (reference manual p. 499): the insert and the panner, then the total, in ms and samples.
+	// The overview (reference manual p. 499): the insert and the panner, then the total in the foot, in ms and
+	// samples. The limiter builtin has no low-latency mode, so its latency is marked (**).
 	click(app, window, strip(guitar.channel) + " .mixer-latency-overview");
 	CHECK(element(app, window, "#channel-latency-dialog .dialog-titlebar").at("text") ==
 		"Channel Latency Overview - Guitar");
 	REQUIRE(
-		app.waitUntil([&] { return elements(app, window, "#channel-latency-dialog .latency-rows tr").size() == 3; }));
+		app.waitUntil([&] { return elements(app, window, "#channel-latency-dialog .latency-rows tr").size() == 2; }));
 	const Json rows = elements(app, window, "#channel-latency-dialog .latency-rows tr");
-	CHECK(elements(app, window, "#channel-latency-dialog .latency-rows tr")[0].at("text").get<std::string>().find(
-			  "Limiter") == 0);
+	CHECK(rows.at(0).at("text").get<std::string>().find("Limiter") == 0);
 	CHECK(rows.at(0).at("text").get<std::string>().find("Insert effect") != std::string::npos);
-	CHECK(rows.at(0).at("text").get<std::string>().find("1.00") != std::string::npos);
+	CHECK(rows.at(0).at("text").get<std::string>().find("1.00 (**)") != std::string::npos);
 	CHECK(rows.at(0).at("text").get<std::string>().find("48") != std::string::npos);
 	CHECK(rows.at(1).at("text").get<std::string>().find("Panner") != std::string::npos);
-	CHECK(rows.at(2).at("text").get<std::string>().find("Total Channel Latency") == 0);
-	CHECK(rows.at(2).at("text").get<std::string>().find("1.00") != std::string::npos);
+	const Json total = elements(app, window, "#channel-latency-dialog .latency-total tr");
+	REQUIRE(total.size() == 1);
+	CHECK(total.at(0).at("text").get<std::string>().find("Total Channel Latency") == 0);
+	CHECK(total.at(0).at("text").get<std::string>().find("1.00") != std::string::npos);
 	click(app, window, "#channel-latency-dialog .buttons button");
 	REQUIRE(app.waitUntil([&] { return elements(app, window, "#channel-latency-dialog").empty(); }));
 

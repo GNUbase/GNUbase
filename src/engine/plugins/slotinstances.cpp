@@ -372,6 +372,21 @@ namespace gnubase::engine::plugins
 		m_leaving.push_back(instance);
 	}
 
+	bool SlotInstances::lowLatency(uint64_t slot) const
+	{
+		const auto found = m_instances.find(slot);
+		return found != m_instances.end() && found->second->lowLatency;
+	}
+
+	bool SlotInstances::hasLowLatency(uint64_t slot) const
+	{
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+			return false;
+		const std::shared_ptr<PluginSlot> processor = found->second->currentProcessor();
+		return processor != nullptr && plugin::extension<plugin::LowLatency>(processor->plugin()) != nullptr;
+	}
+
 	std::shared_ptr<PluginSlot> SlotInstances::processor(uint64_t slot) const
 	{
 		const auto found = m_instances.find(slot);

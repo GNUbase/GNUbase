@@ -486,11 +486,11 @@ namespace gnubase::engine
 		// The graph's latency constraining (the user settings audio.constrainLatency and
 		// audio.constrainLatencyThreshold, reference manual p. 994): while on, the insert slots of channels on a live
 		// path whose plugins report more latency than the threshold are turned off or switched to their low-latency
-		// mode (#119). The slots the last graph build left out (off) and those it switched to low latency.
+		// mode (#119). The slots the last graph build left out (off); the low-latency switches live in the slots'
+		// instances (SlotInstances::setLowLatency).
 		bool m_constrainLatency = false;
 		uint32_t m_constrainThreshold = 0; // in samples, at the device's rate
 		std::set<ObjectId> m_constrainedOff;
-		std::set<ObjectId> m_constrainedLowLatency;
 		bool constrainLatency() const;       // the user setting audio.constrainLatency
 		uint32_t constrainThreshold() const; // the user setting audio.constrainLatencyThreshold, in samples
 		float m_dim = 1.0f;                  // audio thread: the main mix's gain at the end of the last block

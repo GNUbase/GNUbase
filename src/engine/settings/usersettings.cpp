@@ -510,8 +510,9 @@ namespace gnubase::engine::settings
 					Json{{"type", "object"}}, Json{{"input", Json::object()}, {"output", Json::object()}}},
 				{"audio.constrainLatency",
 					"Constrain Delay Compensation (reference manual p. 994): while on, the insert plugins of channels "
-					"on a live path (instrument channels, record-enabled audio tracks, group and effect channels) "
-					"whose latency is above audio.constrainLatencyThreshold are turned off, and those with a "
+					"on a live path (instrument channels, record-enabled audio tracks, group and output channels; "
+					"plugins on effect channels are disregarded) whose latency is above "
+					"audio.constrainLatencyThreshold are turned off, and those with a "
 					"low-latency mode get it turned on, so that they don't delay playing live or recording. "
 					"channel.latency reports which slots it applies to.",
 					Json{{"type", "boolean"}}, false, true},

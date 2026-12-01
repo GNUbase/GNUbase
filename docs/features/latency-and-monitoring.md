@@ -18,15 +18,18 @@ How recorded input lines up with what played, and how input is heard while it is
   modules that add latency (the limiter's 1 ms look-ahead while it is on or an automation lane could turn it on), then
   the panner (GNUbase's panners add none yet). Each source has its `type`: `insert`, `strip` or `panner`. The slots'
   latencies come from the audio engine (`AudioEngine::slotLatency` through `PluginSlot::latency`), which also reports
-  which of them latency constraining turned off (`off`) or switched to a low-latency mode (`lowLatency`). The mixer
-  shows the overview in its Channel Latency section and dialog ([mixer-window.md](mixer-window.md)).
+  whether the plugin has a low-latency mode (`hasLowLatency`) and which of them latency constraining turned off (`off`)
+  or switched to that mode (`lowLatency`). The mixer shows the overview in its Channel Latency section and dialog,
+  marking each insert's latency (*) with a mode or (**) without, whether or not constraining is on (p. 499)
+  ([mixer-window.md](mixer-window.md)).
 - **Latency constraining** (#119, reference manual p. 994, Constrain Delay Compensation; the threshold is the Delay
   Compensation Threshold for Recording on p. 1622). While the user setting `audio.constrainLatency` is on, the insert
-  slots of channels on a live path — instrument channels, record-enabled audio tracks, group and effect channels — whose
+  slots of channels on a live path — instrument channels, record-enabled audio tracks, group and output channels;
+  plugins on effect channels are disregarded — whose
   plugins report more latency than `audio.constrainLatencyThreshold` (in ms, 0 by default, so all of them) are
   constrained at the graph build (`AudioEngine::attachSlots`): a plugin with the `plugin::LowLatency` extension is
-  switched to its low-latency mode and activated again, so its latency drops (`SlotInstances::setLowLatency`), and one
-  without is turned off, its node left out of the graph so the audio passes the slot unchanged. Turning the setting off,
-  or the channel leaving the live path, turns the plugins back. `channel.latency` reports the affected slots with `off`
-  or `lowLatency`, and their latency as it now is. Full delay compensation across the graph, which constraining limits,
-  is #71's.
+  switched to its low-latency mode (`SlotInstances::setLowLatency`), out of the graph while the job thread switches
+  and activates it again, so its latency drops, and one without is turned off, its node left out of the graph so the
+  audio passes the slot unchanged. Turning the setting off or the channel leaving the live path switches the plugins
+  back, from the instances' own state. `channel.latency` reports the affected slots with `off` or `lowLatency`, and
+  their latency as it now is. Full delay compensation across the graph, which constraining limits, is #71's.

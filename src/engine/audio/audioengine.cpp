@@ -1055,16 +1055,11 @@ namespace gnubase::engine
 		// A slot latency constraining turned off adds none: its node passes the audio unchanged.
 		const bool off = m_constrainedOff.count(slot) != 0;
 		uint32_t latency = 0;
-		bool lowLatency = false;
 		if (!off && m_device && m_slots)
 			if (const std::shared_ptr<plugins::PluginSlot> processor = m_slots->processor(slot))
-			{
 				latency = processor->latency();
-				if (const plugin::LowLatency* low = plugin::extension<plugin::LowLatency>(processor->plugin()))
-					lowLatency = low->lowLatency();
-			}
-		return {
-			{"latency", latency}, {"lowLatency", lowLatency || m_constrainedLowLatency.count(slot) != 0}, {"off", off}};
+		return {{"latency", latency}, {"lowLatency", m_slots && m_slots->lowLatency(slot)}, {"off", off},
+			{"hasLowLatency", m_slots && m_slots->hasLowLatency(slot)}};
 	}
 
 	void AudioEngine::attachSlots(const RenderSnapshot& snapshot, graph::GraphDesc& desc)
@@ -1079,32 +1074,34 @@ namespace gnubase::engine
 		m_slots->update(wanted, format.sampleRate, format.blockSize);
 		// Latency constraining (the user settings audio.constrainLatency and audio.constrainLatencyThreshold,
 		// reference manual p. 994, #119) applies to the slots of channels on a live path: instrument channels,
-		// record-enabled audio tracks, group and effect channels.
+		// record-enabled audio tracks, group and output channels. Plugins on effect channels are disregarded.
+		// (Output channels have no slots yet.)
 		std::map<ObjectId, bool> livePath; // per slot: its channel is one
 		for (const RenderChannel& channel : snapshot.channels)
 		{
 			const bool live = channel.type == TrackType::Instrument || channel.type == TrackType::Group ||
-				channel.type == TrackType::Effect || (channel.type == TrackType::Audio && channel.recordEnable);
+				(channel.type == TrackType::Audio && channel.recordEnable);
 			for (const RenderSlot& slot : channel.slots)
 				livePath[slot.id] = live;
 		}
 		for (graph::NodeDesc& node : desc.nodes)
 			if (node.kind == graph::NodeKind::PluginSlot)
 			{
+				const auto liveSlot = livePath.find(node.object);
+				const bool live = liveSlot != livePath.end() && liveSlot->second;
+				if (!m_constrainLatency || !live)
+				{
+					// Not constrained: a plugin constraining switched to its low-latency mode goes back to
+					// normal, out of the graph while the job thread switches it. Does nothing for the rest.
+					m_constrainedOff.erase(node.object);
+					m_slots->setLowLatency(node.object, false);
+					node.processor = m_slots->processor(node.object);
+					continue;
+				}
 				node.processor = m_slots->processor(node.object);
 				if (!node.processor)
 				{
 					m_constrainedOff.erase(node.object);
-					m_constrainedLowLatency.erase(node.object);
-					continue;
-				}
-				const bool live = livePath[node.object];
-				if (!m_constrainLatency || !live)
-				{
-					// Not constrained: a slot the last build left out or switched to low latency goes back to normal.
-					m_constrainedOff.erase(node.object);
-					if (m_constrainedLowLatency.erase(node.object) != 0)
-						m_slots->setLowLatency(node.object, false);
 					continue;
 				}
 				const auto slot = std::static_pointer_cast<plugins::PluginSlot>(node.processor);
@@ -1115,10 +1112,11 @@ namespace gnubase::engine
 				case Constrained::Keep:
 					break;
 				case Constrained::LowLatency:
-					// The plugin reports its lower latency once it is activated again in its low-latency mode;
-					// until then the graph keeps it as it is.
-					m_constrainedLowLatency.insert(node.object);
+					// The plugin leaves the graph while the job thread deactivates, switches and activates it
+					// again, so its node gets no processor now: the graph published with it must not run it.
+					// It comes back once its job has run, as any reactivated plugin does.
 					m_slots->setLowLatency(node.object, true);
+					node.processor = nullptr;
 					break;
 				case Constrained::Off:
 					node.processor = nullptr; // turned off: the audio passes the slot unchanged

@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The Channel Latency Overview dialog (reference manual pp. 498-499, docs/features/latency-and-monitoring.md,
      #119): ui::Mixer opens it with a strip's Open Channel Latency Overview button and fills .latency-rows with one
-     row per source of the channel's channel.latency entry — its name (marked (*) in its low-latency mode or (**)
-     turned off by latency constraining), its type, its latency in ms and in samples — and a total row. -->
+     row per source of the channel's channel.latency entry — its name, its type, and its latency in ms (marked (*) if
+     the plugin has a low-latency mode, (**) if not) and in samples — and .latency-total with the total. The title
+     bar, table heads and foot come from base.rcss. -->
 <rml>
 <head>
 	<title>Channel Latency Overview</title>
@@ -10,12 +11,6 @@
 		dialog
 		{
 			width: 420dp;
-		}
-
-		.dialog-titlebar
-		{
-			margin: 8dp 12dp;
-			font-weight: bold;
 		}
 
 		.latency-table
@@ -31,20 +26,9 @@
 			padding: 2dp 6dp;
 		}
 
-		.latency-table th
-		{
-			border-bottom: 1px solid;
-		}
-
 		.latency-table .ms, .latency-table .samples
 		{
 			text-align: right;
-		}
-
-		.latency-table .total td
-		{
-			border-top: 1px solid;
-			font-weight: bold;
 		}
 
 		.buttons
@@ -63,6 +47,7 @@
 				<tr><th>Name</th><th>Type</th><th>Latency (ms)</th><th>Latency (Samples)</th></tr>
 			</thead>
 			<tbody class="latency-rows"/>
+			<tfoot class="latency-total"/>
 		</table>
 		<div class="buttons">
 			<button class="primary" result="ok">Close</button>

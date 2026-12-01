@@ -2,8 +2,8 @@
 // The channel latency overview (#119, reference manual pp. 498-499, docs/features/latency-and-monitoring.md):
 // channel.latency reads the latency that each of an audio channel's insert slots, channel strip modules and panner
 // adds, in samples and in milliseconds, and the channel's total. The slots' latencies come from the audio engine
-// (ProjectModel::setSlotLatency), which also reports which of them latency constraining turns off or switches to a
-// low-latency mode while the user setting audio.constrainLatency is on.
+// (ProjectModel::setSlotLatency), which also reports whether the plugin has a low-latency mode and which of them
+// latency constraining turns off or switches to that mode while the user setting audio.constrainLatency is on.
 #include "engine/document/latencycommands.h"
 
 #include "engine/document/projectmodel.h"
@@ -65,7 +65,7 @@ namespace gnubase::engine
 				const uint64_t latency = reported.value("latency", 0);
 				total += latency;
 				Json extra = {{"slot", id}, {"lowLatency", reported.value("lowLatency", false)},
-					{"off", reported.value("off", false)}};
+					{"off", reported.value("off", false)}, {"hasLowLatency", reported.value("hasLowLatency", false)}};
 				sources.push_back(source(
 					slot.name.empty() ? slot.plugin : slot.name, "insert", latency, sampleRate, std::move(extra)));
 			}
@@ -100,8 +100,10 @@ namespace gnubase::engine
 				"insert slot with its plugin's name and the latency the plugin reports in samples (latency) and "
 				"milliseconds (ms), and with lowLatency whether latency constraining switched the plugin to its "
 				"low-latency mode and off whether it turned the plugin off, both while the user setting "
-				"audio.constrainLatency is on; the channel strip's modules that add latency (the limiter's look-ahead "
-				"while it is on); and the panner. Each source has its type: \"insert\", \"strip\" or \"panner\". total "
+				"audio.constrainLatency is on, and hasLowLatency whether the plugin has a low-latency mode at all "
+				"(the overview marks those (*), the rest (**) — reference manual p. 499); the channel strip's modules "
+				"that add latency (the limiter's look-ahead while it is on); and the panner. Each source has its "
+				"type: \"insert\", \"strip\" or \"panner\". total "
 				"and totalMs add them up. A slot whose plugin isn't made yet, with no audio device open or inactive "
 				"reports 0. MIDI and VCA channels have no sources and a total of 0. sampleRate is the project's.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
@@ -119,7 +121,8 @@ namespace gnubase::engine
 							"latency": {"type": "integer", "minimum": 0},
 							"ms": {"type": "number", "minimum": 0},
 							"lowLatency": {"type": "boolean"},
-							"off": {"type": "boolean"}}}},
+							"off": {"type": "boolean"},
+							"hasLowLatency": {"type": "boolean"}}}},
 						"total": {"type": "integer", "minimum": 0},
 						"totalMs": {"type": "number", "minimum": 0}}}}}})"),
 				true},

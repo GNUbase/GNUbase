@@ -681,13 +681,13 @@ namespace gnubase::ui
 			{
 				m_channelSteps.keep(event);
 				// The Channel Latency section follows what changes a channel's latency: its slots, the strip
-				// limiter, whether it records.
+				// limiter, whether it records. Nothing here changes m_project, so a reference into it is enough.
 				const Json& changed = event.data.at("channel");
-				const Json channels = m_project.value("channels", Json::array()); // a copy, so before stays valid
 				const Json* before = nullptr;
-				for (const Json& each : channels)
-					if (each.value("id", Json()) == changed.value("id", Json()))
-						before = &each;
+				if (const auto channels = m_project.find("channels"); channels != m_project.end())
+					for (const Json& each : *channels)
+						if (each.value("id", Json()) == changed.value("id", Json()))
+							before = &each;
 				const auto relevant = [](const Json& channel)
 				{
 					return Json{{"slots", channel.value("slots", Json::array())},
@@ -1803,14 +1803,16 @@ namespace gnubase::ui
 			});
 	}
 
-	// The overview dialog's rows (reference manual p. 499): one per source, with its name (marked (*) in its
-	// low-latency mode or (**) turned off by latency constraining), its type, and its latency in ms and samples,
-	// then the total.
+	// The overview dialog's rows (reference manual p. 499): one per source, with its name, its type, and its latency
+	// in ms and samples — the ms value marked (*) when the plugin has a low-latency mode, which constraining switches
+	// on, and (**) when it has none, which constraining turns off above the threshold, whether or not it is on —
+	// then the total in the table's foot.
 	void Mixer::fillLatencyOverview(const Json& latency)
 	{
 		Rml::Element* dialog = m_latencyDialog.get();
 		Rml::Element* body = dialog != nullptr ? dialog->QuerySelector(".latency-rows") : nullptr;
-		if (body == nullptr)
+		Rml::Element* foot = dialog != nullptr ? dialog->QuerySelector(".latency-total") : nullptr;
+		if (body == nullptr || foot == nullptr)
 			return;
 		const auto cell = [](std::string& rml, const std::string& text, const char* cls)
 		{ rml += "<td class=\"" + std::string(cls) + "\">" + encode(text) + "</td>"; };
@@ -1824,28 +1826,30 @@ namespace gnubase::ui
 		std::string rml;
 		for (const Json& source : latency.at("sources"))
 		{
-			std::string name = source.at("name").get<std::string>();
-			if (source.value("off", false))
-				name += " (**)";
-			else if (source.value("lowLatency", false))
-				name += " (*)";
 			std::string type = "Panner";
+			std::string msText = ms(source.at("ms").get<double>());
 			if (source.at("type") == "insert")
+			{
 				type = "Insert effect";
+				msText += source.value("hasLowLatency", false) ? " (*)" : " (**)";
+			}
 			else if (source.at("type") == "strip")
+			{
 				type = "Channel strip module";
+			}
 			rml += "<tr>";
-			cell(rml, name, "name");
+			cell(rml, source.at("name").get<std::string>(), "name");
 			cell(rml, type, "type");
-			cell(rml, ms(source.at("ms").get<double>()), "ms");
+			cell(rml, msText, "ms");
 			cell(rml, std::to_string(source.at("latency").get<uint64_t>()), "samples");
 			rml += "</tr>";
 		}
-		rml += "<tr class=\"total\"><td class=\"name\">Total Channel Latency</td><td class=\"type\"></td><td "
-			   "class=\"ms\">" +
-			encode(ms(latency.at("totalMs").get<double>())) + "</td><td class=\"samples\">" +
-			std::to_string(latency.at("total").get<uint64_t>()) + "</td></tr>";
 		body->SetInnerRML(rml);
+		std::string total;
+		total += R"(<tr><td class="name">Total Channel Latency</td><td class="type"></td><td class="ms">)" +
+			encode(ms(latency.at("totalMs").get<double>())) + R"(</td><td class="samples">)" +
+			std::to_string(latency.at("total").get<uint64_t>()) + "</td></tr>";
+		foot->SetInnerRML(total);
 	}
 
 	void Mixer::linkSettingsEvent(Rml::Event& event)

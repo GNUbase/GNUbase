@@ -221,7 +221,8 @@ image `lower-zone-mixer.png`. The Channel Latency section, shown from the setup 
 from `channel.latency` as a limiter in a slot reports its 1 ms and the strip's limiter adds its look-ahead, the Open
 Channel Latency Overview button opens the dialog with the insert and panner rows and the total in ms and samples and is
 disabled while there is no latency (#119, [latency-and-monitoring.md](latency-and-monitoring.md),
-`tests/channellatency_tests.cpp`). - `tests/meterpanel_tests.cpp`: an audio channel's strip meter shows no bars and
+`tests/channellatency_tests.cpp`).
+- `tests/meterpanel_tests.cpp`: an audio channel's strip meter shows no bars and
 `-inf` before it played, then a bar per side at the sine's level with its peak mark, in the frame that the master meter
 shows the same peak; a MIDI channel's has no bars until a note played and then one bar at the note's velocity, and a
 click on the peak level resets the channels' maxima, not the master meter's. A strip's bars go from -60 to +3 dB, and
