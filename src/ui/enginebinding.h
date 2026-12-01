@@ -48,9 +48,11 @@ namespace gnubase::ui
 	{
 	public:
 		void keep(const engine::Event& channelChanged) { m_kept.push_back(channelChanged); }
-		// Of a history.changed or project.reset: the kept channel.changed, in the order they came, if the step changed
-		// only channels (changedOnly); none otherwise. Either way they go.
-		std::vector<engine::Event> settle(const engine::Event& changed);
+		// Of a history.changed or project.reset: the kept events, in the order they came, if the step changed only
+		// those names (changedOnly); none otherwise. Either way they go. names: what counts as a channel, e.g. the
+		// mixer also keeps bus.changed, for the busses' faders.
+		std::vector<engine::Event> settle(
+			const engine::Event& changed, std::initializer_list<std::string_view> names = {"channel.changed"});
 
 	private:
 		std::vector<engine::Event> m_kept;

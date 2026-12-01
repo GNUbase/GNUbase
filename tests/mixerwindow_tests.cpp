@@ -30,6 +30,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -1971,4 +1972,227 @@ TEST_CASE("a fader drag in a project of 64 tracks reports its time per move", "[
 		<< sum / static_cast<double>(times.size()) << " ms per move on average, " << times[times.size() / 2]
 		<< " ms median, " << times[(times.size() * 9) / 10] << " ms at the 90th percentile; " << dragged.reads
 		<< " project reads");
+}
+
+TEST_CASE("the mixer selects channels, and the agents and Move Selected Channels work on the selection", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "audio", "A");
+	const Added b = addTrack(app, "audio", "B");
+	const Added c = addTrack(app, "audio", "C");
+	const Added d = addTrack(app, "audio", "D");
+	const uint64_t input = bus(app, "input");
+	const uint64_t output = bus(app, "output");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 6; }));
+
+	const auto selected = [&]
+	{
+		std::vector<uint64_t> ids;
+		for (const Json& strip : elements(app, window, ".mixer-channel.selected"))
+			ids.push_back(std::stoull(strip.at("attributes").at("channel").get<std::string>()));
+		return ids;
+	};
+	const auto trackOrder = [&]
+	{
+		const Json project = app.call("project.get");
+		std::vector<uint64_t> ids;
+		for (const Json& track : project.at("tracks"))
+			ids.push_back(track.at("id").get<uint64_t>());
+		return ids;
+	};
+	const auto name = [](const Added& track) { return strip(track.channel) + " .mixer-channel-name"; };
+	// Opens the strip context menu's Move Selected Channels submenu.
+	const auto openMoveMenu = [&]
+	{
+		REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-channel-menu"), "open"); }));
+		app.ui().move(window, {"#mixer-channel-menu > menuitem", 0, std::nullopt});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// A click selects the channel, and one in the fader section outside the strips clears the selection.
+	click(app, window, name(a));
+	CHECK(selected() == std::vector<uint64_t>{a.channel});
+	click(app, window, name(b));
+	CHECK(selected() == std::vector<uint64_t>{b.channel});
+	app.ui().click(window, {".mixer-channels", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(selected().empty());
+
+	// Ctrl-click adds a channel to the selection, Shift-click selects the range from the anchor.
+	click(app, window, name(a));
+	app.ui().click(window, {name(c), 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(selected() == std::vector<uint64_t>{a.channel, c.channel});
+	app.ui().click(window, {name(d), 0, std::nullopt}, ui::MouseButton::Left, 1, {"shift"});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(selected() == std::vector<uint64_t>{c.channel, d.channel});
+	app.ui().click(window, {name(a), 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(selected() == std::vector<uint64_t>{a.channel, c.channel, d.channel});
+
+	// The agents that use the selection (reference manual p. 456) are disabled while nothing is selected.
+	app.ui().click(window, {".mixer-channels", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, window, "#mixer-agents");
+	CHECK(
+		element(app, window, "#mixer-agents-menu menuitem[agent=showSelected]").at("attributes").contains("disabled"));
+	CHECK(
+		element(app, window, "#mixer-agents-menu menuitem[agent=hideSelected]").at("attributes").contains("disabled"));
+	app.ui().key(window, "Escape");
+
+	// Show Only Selected Channels shows the selected ones alone, Hide Selected hides them.
+	click(app, window, name(a));
+	app.ui().click(window, {name(c), 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, window, "#mixer-agents");
+	click(app, window, "#mixer-agents-menu menuitem[agent=showSelected]");
+	REQUIRE(app.waitUntil([&] { return strips(app, window) == std::vector<uint64_t>{a.channel, c.channel}; }));
+	const Json hidden = app.call("mixer.get", {{"mixer", "window1"}}).at("hidden");
+	CHECK(std::set<uint64_t>(hidden.begin(), hidden.end()) == std::set<uint64_t>{input, b.channel, d.channel, output});
+	click(app, window, "#mixer-agents");
+	click(app, window, "#mixer-agents-menu menuitem[agent=showAll]");
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 6; }));
+	click(app, window, "#mixer-agents");
+	click(app, window, "#mixer-agents-menu menuitem[agent=hideSelected]");
+	REQUIRE(app.waitUntil(
+		[&] { return strips(app, window) == std::vector<uint64_t>{input, b.channel, d.channel, output}; }));
+	click(app, window, "#mixer-agents");
+	click(app, window, "#mixer-agents-menu menuitem[agent=showAll]");
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 6; }));
+
+	// A right click on a channel that isn't selected selects it alone, for the strip's context menu.
+	app.ui().click(window, {name(b), 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(selected() == std::vector<uint64_t>{b.channel});
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-channel-menu"), "open"); }));
+
+	// Move Selected Channels (reference manual p. 496): the selected channels move as one block.
+	click(app, window, name(a));
+	app.ui().click(window, {name(b), 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(selected() == std::vector<uint64_t>({a.channel, b.channel}));
+	app.ui().click(window, {name(b), 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	openMoveMenu();
+	click(app, window, "#mixer-channel-menu menuitem[move-selected=next]");
+	REQUIRE(app.waitUntil([&] { return trackOrder() == std::vector<uint64_t>{c.track, a.track, b.track, d.track}; }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return strips(app, window) ==
+				std::vector<uint64_t>{input, c.channel, a.channel, b.channel, d.channel, output};
+		}));
+	app.ui().click(window, {name(a), 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	openMoveMenu();
+	click(app, window, "#mixer-channel-menu menuitem[move-selected=first]");
+	REQUIRE(app.waitUntil([&] { return trackOrder() == std::vector<uint64_t>{a.track, b.track, c.track, d.track}; }));
+	app.ui().click(window, {name(b), 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	openMoveMenu();
+	click(app, window, "#mixer-channel-menu menuitem[move-selected=last]");
+	REQUIRE(app.waitUntil([&] { return trackOrder() == std::vector<uint64_t>{c.track, d.track, a.track, b.track}; }));
+
+	// Dragging several selected channels at once (pp. 496-497) shows the drop line where they go, and moves them all
+	// there: A and B are selected and dragged onto C, which they came from behind, so they go before it.
+	click(app, window, name(a));
+	app.ui().click(window, {name(b), 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(selected() == std::vector<uint64_t>({a.channel, b.channel}));
+	app.ui().press(window, {name(a), 0, std::nullopt}, ui::MouseButton::Left, {});
+	app.ui().move(window, {name(c), 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(has(element(app, window, ".mixer-drop-line"), "shown"));
+	app.ui().release(window, {name(c), 0, std::nullopt}, ui::MouseButton::Left, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!has(element(app, window, ".mixer-drop-line"), "shown"));
+	REQUIRE(app.waitUntil([&] { return trackOrder() == std::vector<uint64_t>{a.track, b.track, c.track, d.track}; }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return strips(app, window) ==
+				std::vector<uint64_t>{input, a.channel, b.channel, c.channel, d.channel, output};
+		}));
+
+	// To New Folder moves the selected tracks into a new folder.
+	app.ui().click(window, {name(a), 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	openMoveMenu();
+	click(app, window, "#mixer-channel-menu menuitem[move-selected=newFolder]");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json project = app.call("project.get");
+			uint64_t parent = 0;
+			for (const Json& track : project.at("tracks"))
+				if (track.at("id") == a.track)
+					parent = track.at("parent").get<uint64_t>();
+			REQUIRE(parent != 0);
+			for (const Json& track : project.at("tracks"))
+				if (track.at("id") == b.track)
+					CHECK(track.at("parent") == parent);
+			return true;
+		}));
+}
+
+TEST_CASE("Find Track/Channel selects the channel it finds, and a bus's strip has a fader that sends bus.set", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "audio", "Alpha");
+	const Added b = addTrack(app, "audio", "Beta");
+	const uint64_t input = bus(app, "input");
+	const uint64_t output = bus(app, "output");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 4; }));
+
+	const auto selected = [&]
+	{
+		std::vector<uint64_t> ids;
+		for (const Json& strip : elements(app, window, ".mixer-channel.selected"))
+			ids.push_back(std::stoull(strip.at("attributes").at("channel").get<std::string>()));
+		return ids;
+	};
+
+	// The channel Find Track/Channel picks is selected (reference manual pp. 449-450).
+	click(app, window, "#mixer-find");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-find-menu"), "open"); }));
+	click(app, window, "#mixer-find-menu menuitem[find=" + std::to_string(b.channel) + "]");
+	CHECK(selected() == std::vector<uint64_t>{b.channel});
+
+	// An input or output bus's strip has a fader and its dB text (reference manual p. 440), which sends bus.set as one
+	// undo step, and the engine's answer shows.
+	CHECK(elements(app, window, strip(input) + " fader").size() == 1);
+	CHECK(elements(app, window, strip(output) + " fader").size() == 1);
+	CHECK(element(app, window, strip(output) + " .mixer-volume").at("text") == "0.0");
+	const std::string fader = strip(output) + " fader";
+	const int64_t position = historyPosition(app);
+	const Drag dragged = drag(app, window, fader, 20);
+	CHECK(dragged.value < 0.0);
+	const auto busVolume = [&]
+	{
+		const Json project = app.call("project.get");
+		for (const Json& entry : project.at("busses"))
+			if (entry.at("id") == output)
+				return entry.at("volume").get<double>();
+		return 0.0;
+	};
+	CHECK(busVolume() == Catch::Approx(dragged.value).margin(0.001));
+	CHECK(valueOf(app, window, fader) == Catch::Approx(dragged.value).margin(0.001));
+	CHECK(std::stod(element(app, window, strip(output) + " .mixer-volume").at("text").get<std::string>()) ==
+		Catch::Approx(dragged.value).margin(0.051));
+	CHECK(historyPosition(app) == position + 1);
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return busVolume() == 0.0 && valueOf(app, window, fader) == 0.0; }));
+	CHECK(element(app, window, strip(output) + " .mixer-volume").at("text") == "0.0");
+
+	// The input bus's fader works the same, and a MIDI channel's strip still has none.
+	const Added midi = addTrack(app, "midi", "Keys");
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 5; }));
+	CHECK(elements(app, window, strip(midi.channel) + " fader").empty());
+	const std::string inFader = strip(input) + " fader";
+	const Drag inDragged = drag(app, window, inFader, 20);
+	CHECK(inDragged.value < 0.0);
+	const Json project = app.call("project.get");
+	for (const Json& entry : project.at("busses"))
+		if (entry.at("id") == input)
+			CHECK(entry.at("volume") == Catch::Approx(inDragged.value).margin(0.001));
 }

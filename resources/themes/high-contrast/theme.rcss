@@ -953,6 +953,15 @@
 		border-right-width: 1dp;
 		border-right-color: #ffffff;
 	}
+	.mixer-channel.selected
+	{
+		background-color: #34340b;
+		border-right-color: #ffff00;
+	}
+	.mixer-drop-line
+	{
+		background-color: #40ff80;
+	}
 	.mixer-channel-name.colored
 	{
 		color: #ffffff;

@@ -350,6 +350,49 @@ TEST_CASE("output busses play on their ports, and busses that share a port add u
 	CHECK(sounds(peaks[7]));
 }
 
+TEST_CASE("a bus's fader scales what goes through it, as an undo step saved with the project", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "bus-fader.dawproject").u8string();
+	Engine engine;
+	Client client(engine);
+	openDevice(client, 2, 8);
+	const ObjectId stereoOut = busIds(client, "output")[0];
+	const ObjectId stereoIn = busIds(client, "input")[0];
+	addTrack(client, stereoOut); // monitors the sine of the first input bus on the output
+	const auto gain = [](double decibels) { return std::pow(10.0, decibels / 20.0); };
+	CHECK(sounds(outputPeaks(client, 8)[0]));
+
+	// The output bus's fader (reference manual p. 440) scales what goes to the device.
+	run(client, "bus.set", {{"bus", stereoOut}, {"volume", -6.0}});
+	CHECK(bus(client, stereoOut).at("volume") == -6.0);
+	CHECK(sounds(outputPeaks(client, 8)[0], static_cast<float>(gain(-6.0))));
+
+	// The input bus's fader scales what the tracks get from the device.
+	run(client, "history.undo");
+	run(client, "bus.set", {{"bus", stereoIn}, {"volume", -6.0}});
+	CHECK(sounds(outputPeaks(client, 8)[0], static_cast<float>(gain(-6.0))));
+
+	// One undo step takes the fader back.
+	run(client, "history.undo");
+	CHECK(bus(client, stereoIn).at("volume") == 0.0);
+	CHECK(sounds(outputPeaks(client, 8)[0]));
+
+	// The fader is clamped from -144 dB to the project's maximum volume.
+	run(client, "bus.set", {{"bus", stereoOut}, {"volume", 100.0}});
+	CHECK(bus(client, stereoOut).at("volume") == 6.0);
+	run(client, "bus.set", {{"bus", stereoOut}, {"volume", -200.0}});
+	CHECK(bus(client, stereoOut).at("volume") == -144.0);
+
+	// The fader is saved with the project.
+	run(client, "bus.set", {{"bus", stereoOut}, {"volume", -3.0}});
+	const Json before = run(client, "project.get").at("busses");
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	CHECK(run(client, "project.get").at("busses") == before);
+}
+
 TEST_CASE("input busses take their ports, input child busses their parent's channels", "[integration]")
 {
 	Engine engine;
@@ -563,7 +606,7 @@ TEST_CASE("bus presets: standard, from the device's ports, and the user's own", 
 	CHECK(mine.at("kind") == "user");
 	REQUIRE(mine.at("busses").size() == 3);
 	CHECK(mine.at("busses")[2].at("children")[0] ==
-		Json{{"name", "Stereo (Ls Rs)"}, {"format", "stereo"}, {"parentChannels", {2, 3}}});
+		Json{{"name", "Stereo (Ls Rs)"}, {"format", "stereo"}, {"parentChannels", {2, 3}}, {"volume", 0.0}});
 	run(client, "project.new");
 	const Json busses = run(client, "project.get").at("busses");
 	REQUIRE(busses.size() == 5); // three inputs, one child and the stereo output
@@ -712,7 +755,7 @@ TEST_CASE("project.new gives a new project the bus configuration of the project 
 	CHECK(recorded.at("output")[1].at("name") == "Surround");
 	CHECK(recorded.at("output")[1].at("mainMix") == true);
 	CHECK(recorded.at("output")[1].at("children")[0] ==
-		Json{{"name", "Stereo (Ls Rs)"}, {"format", "stereo"}, {"parentChannels", {4, 5}}});
+		Json{{"name", "Stereo (Ls Rs)"}, {"format", "stereo"}, {"parentChannels", {4, 5}}, {"volume", 0.0}});
 
 	// The next new project gets the configuration of this one.
 	run(client, "bus.set", {{"bus", busIds(client, "output")[0]}, {"name", "Monitor"}});

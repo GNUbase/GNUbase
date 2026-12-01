@@ -48,10 +48,11 @@ namespace gnubase::ui
 		return nullptr;
 	}
 
-	std::vector<engine::Event> ChannelSteps::settle(const engine::Event& changed)
+	std::vector<engine::Event> ChannelSteps::settle(
+		const engine::Event& changed, std::initializer_list<std::string_view> names)
 	{
 		std::vector<engine::Event> kept = std::exchange(m_kept, {});
-		if (!changedOnly(changed, {"channel.changed"}))
+		if (!changedOnly(changed, names))
 			kept.clear();
 		return kept;
 	}

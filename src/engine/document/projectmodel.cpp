@@ -2451,6 +2451,8 @@ namespace gnubase::engine
 				bus.name = parameters.at("name").get<std::string>();
 			if (parameters.contains("ports"))
 				bus.ports = parameters.at("ports").get<std::vector<std::string>>();
+			if (parameters.contains("volume"))
+				bus.volume = std::clamp(parameters.at("volume").get<double>(), g_minChannelVolume, project.maxVolume);
 			if (parameters.contains("mainMix"))
 			{
 				require(parameters.at("mainMix").get<bool>(), "make another bus the main mix instead");
@@ -2577,9 +2579,9 @@ namespace gnubase::engine
 				for (const Bus& child : project.busses)
 					if (child.parent == bus.id)
 						children.push_back({{"name", child.name}, {"format", formatName(child.format)},
-							{"parentChannels", child.parentChannels}});
+							{"parentChannels", child.parentChannels}, {"volume", child.volume}});
 				Json entry = {{"name", bus.name}, {"format", formatName(bus.format)}, {"ports", bus.ports},
-					{"children", std::move(children)}};
+					{"children", std::move(children)}, {"volume", bus.volume}};
 				if (mainMix)
 					entry["mainMix"] = bus.mainMix;
 				busses.push_back(std::move(entry));
@@ -2661,10 +2663,12 @@ namespace gnubase::engine
 				{
 					const ObjectId parent = project.newId();
 					created.push_back({parent, item.at("name").get<std::string>(), direction, format(item),
-						item.value("ports", std::vector<std::string>()), 0, {}, false});
+						item.value("ports", std::vector<std::string>()), 0, {}, false,
+						std::clamp(item.value("volume", 0.0), g_minChannelVolume, project.maxVolume)});
 					for (const Json& child : item.value("children", Json::array()))
 						created.push_back({project.newId(), child.at("name").get<std::string>(), direction,
-							format(child), {}, parent, parentChannelsFromJson(child.at("parentChannels")), false});
+							format(child), {}, parent, parentChannelsFromJson(child.at("parentChannels")), false,
+							std::clamp(child.value("volume", 0.0), g_minChannelVolume, project.maxVolume)});
 				}
 			}
 			catch (const Json::exception& error)
@@ -4648,10 +4652,11 @@ namespace gnubase::engine
 			addBus);
 		add(engine,
 			{"bus.set", 1,
-				"Renames a bus, changes its ports (as in bus.add; [] for consecutive ports in bus order) or makes it "
-				"the main mix (mainMix: true), the output bus new channels are routed to and that is monitored.",
-				objectSchema(
-					{{"bus", idSchema}, {"name", stringSchema}, {"ports", portNames}, {"mainMix", booleanSchema}},
+				"Renames a bus, changes its ports (as in bus.add; [] for consecutive ports in bus order), its volume "
+				"(the fader, in dB, clamped from -144 to the project's maximum volume) or makes it the main mix "
+				"(mainMix: true), the output bus new channels are routed to and that is monitored.",
+				objectSchema({{"bus", idSchema}, {"name", stringSchema}, {"ports", portNames},
+								 {"mainMix", booleanSchema}, {"volume", numberSchema}},
 					{"bus"}),
 				resultSchema({"bus"}), false},
 			setBus);
