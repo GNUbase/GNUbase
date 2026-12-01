@@ -339,6 +339,105 @@ test.case("the editor moves and copies steps dragged and takes events dropped", 
 	test.equal(order(), "BCAAC")
 end)
 
+test.case("the flatten options' source and destination flatten to new projects", function()
+	test.cleanup(function()
+		if #ui.windows().windows > 1 then ui.command{command = "window.arranger"} end
+		-- the options stay while GNUbase runs: back to the defaults for the next case
+		ArrangerEditor.flattenOptions = {source = "current", destination = "current", chains = {}}
+	end)
+	-- Two chains: Chain 1 plays B then A, Short plays A once. A track added after the new project, so that the
+	-- project has unsaved changes to ask about.
+	gnubase.track.add{type = "arranger", timeBase = "linear"}
+	local a = gnubase.arranger.add{position = 0, ["end"] = 48000}.event
+	local b = gnubase.arranger.add{position = 48000, ["end"] = 96000}.event
+	gnubase.arranger.setChain{steps = {{event = b.id}, {event = a.id}}}
+	gnubase.arranger.addChain{name = "Short"}
+	gnubase.arranger.setChain{steps = {{event = a.id}}}
+	gnubase.arranger.setMode{chain = gnubase.arranger.get().chains[1].id}
+	gnubase.track.add{type = "midi"} -- unsaved
+	-- The last case's cleanup closes its editor in a later UI step: once it has, window.arranger opens a new one.
+	for _ = 1, 50 do
+		if arrangerWindow() == nil then break end
+		pcall(ui.wait, {selector = "#no-such-element", seconds = 0.05})
+	end
+	ui.command{command = "window.arranger"}
+	local window = openedWindow()
+	test.ok(window)
+	-- Every step asks for the window as it is now, so that a window.arranger that still lands late moves the
+	-- steps to the new window instead of a closed one.
+	local function win()
+		local id = arrangerWindow()
+		test.ok(id)
+		return id
+	end
+	local function attribute(selector, name)
+		local element = ui.dom{window = win(), selector = selector, depth = 0}.elements[1]
+		return element ~= nil and element.attributes ~= nil and element.attributes[name] ~= nil
+	end
+	ui.wait{window = win(), selector = "#step-1"}
+
+	-- Flatten (with Options & Preferences) (p. 408): Source Current Chain and Destination Current Project as they
+	-- come, the naming options hidden until New Project is the destination.
+	ui.click{window = win(), selector = "#flatten-with-options"}
+	ui.wait{window = win(), selector = "#flatten-source-current"}
+	test.ok(attribute("#flatten-source-current", "checked"))
+	test.ok(attribute("#flatten-destination-current", "checked"))
+	test.ok(not attribute("#flatten-destination-current", "disabled"))
+	ui.wait{window = win(), selector = "#flatten-naming", visible = false}
+
+	-- All Chains: Current Project is only available with Current Chain (p. 408), so New Project is chosen and the
+	-- naming options show.
+	ui.click{window = win(), selector = "#flatten-source-all"}
+	test.ok(attribute("#flatten-source-all", "checked"))
+	test.ok(attribute("#flatten-destination-current", "disabled"))
+	test.ok(attribute("#flatten-destination-new", "checked"))
+	ui.wait{window = win(), selector = "#flatten-naming", visible = true}
+
+	-- Checked Chains opens the list of the chains, one box per chain (p. 408); check the second one.
+	ui.click{window = win(), selector = "#flatten-source-checked"}
+	ui.wait{window = win(), selector = "#flatten-chains", visible = true}
+	local chains = gnubase.arranger.get().chains
+	test.equal(#chains, 2)
+	test.equal(#ui.dom{window = win(), selector = "#flatten-chains .flatten-row", depth = 0}.elements, 2)
+	ui.click{window = win(), selector = "#flatten-chain-" .. chains[2].id}
+	test.ok(attribute("#flatten-chain-" .. chains[2].id, "checked"))
+	test.ok(not attribute("#flatten-chain-" .. chains[1].id, "checked"))
+
+	-- Use Chain Name and Open New Projects, then Flatten. The engine writes the new file and doesn't open it: the
+	-- editor opens the first of them through the File menu's open path (gnubase.ui.openProject), which asks about
+	-- the open project's unsaved changes first, as File > Open does. Cancel keeps the project open with its
+	-- changes; the new file may still be written.
+	ui.click{window = win(), selector = "#flatten-use-name"}
+	ui.click{window = win(), selector = "#flatten-open-projects"}
+	ui.click{window = win(), selector = "#flatten-with-options"} -- the panel, in the window as it is now
+	ui.click{window = win(), selector = "#flatten-now"}
+	ui.wait{window = win(), selector = "#discard-changes-dialog"}
+	ui.click{window = win(), selector = "#discard-changes-dialog button[result=cancel]"}
+	ui.wait{window = win(), selector = "#discard-changes-dialog", visible = false}
+	test.equal(gnubase.project.location().file, nil) -- still no file: the open project is the one before
+	test.equal(#gnubase.arranger.get().chains, 2)
+	test.equal(#gnubase.project.get().tracks, 2) -- the added track is still there
+
+	-- Flatten again and Discard: the checked chain's new project opens, named after the chain (the first run's
+	-- file has the plain name, so a number went on this one), with the chain flattened in it and no arranger track
+	-- (Keep Arranger Track is off).
+	ui.click{window = win(), selector = "#flatten-with-options"}
+	ui.wait{window = win(), selector = "#flatten-source-checked"}
+	ui.click{window = win(), selector = "#flatten-now"}
+	ui.wait{window = win(), selector = "#discard-changes-dialog"}
+	ui.click{window = win(), selector = "#discard-changes"}
+	local file
+	for _ = 1, 50 do
+		file = gnubase.project.location().file
+		if file ~= nil and file:match("%.dawproject$") then break end
+		pcall(ui.wait, {selector = "#no-such-element", seconds = 0.05})
+	end
+	test.matches(file or "", "Short")
+	test.matches(file or "", "%.dawproject$")
+	test.ok(gnubase.project.get().name:match("^Short") ~= nil)
+	test.equal(gnubase.arranger.get().track, 0)
+end)
+
 test.case("the editor flattens with the flatten options it keeps", function()
 	test.cleanup(function()
 		if #ui.windows().windows > 1 then ui.command{command = "window.arranger"} end
@@ -349,6 +448,11 @@ test.case("the editor flattens with the flatten options it keeps", function()
 	gnubase.midiPart.add{track = midi.id, position = 0, length = 960}
 	local a = gnubase.arranger.add{position = 0, ["end"] = 48000}.event
 	gnubase.arranger.setChain{steps = {{event = a.id, repeats = 2}}}
+	-- The last case's cleanup closes its editor in a later UI step: once it has, window.arranger opens a new one.
+	for _ = 1, 50 do
+		if arrangerWindow() == nil then break end
+		pcall(ui.wait, {selector = "#no-such-element", seconds = 0.05})
+	end
 	ui.command{command = "window.arranger"}
 	local window = openedWindow()
 	test.ok(window)
