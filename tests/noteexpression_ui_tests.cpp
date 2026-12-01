@@ -144,8 +144,10 @@ TEST_CASE("MIDI expressions can be selected, drawn and erased in the expression 
 	const std::vector<std::pair<std::string, std::string>> types = {{"pitchBend", "Pitchbend"},
 		{"aftertouch", "Aftertouch"}, {"polyPressure", "Poly Pressure"}, {"cc0", "CC 0"}, {"cc74", "CC 74"},
 		{"cc127", "CC 127"}};
-	for (const auto& [type, label] : types)
+	for (const auto& each : types)
 	{
+		const std::string& type = each.first;
+		const std::string& label = each.second;
 		INFO(type);
 		const std::string selector = "menuitem[expression-type=" + type + "]";
 		REQUIRE(f.elements(selector).size() == 1);

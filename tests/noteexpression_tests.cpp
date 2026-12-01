@@ -1226,7 +1226,7 @@ TEST_CASE("MIDI expression input assignments round trip every kind through proje
 		inputs.push_back(input(type.c_str(), type.c_str(), 0.0, 1.0));
 	run(client, "noteExpression.set", {{"track", setup.track}, {"inputs", inputs}});
 	CHECK(setupOf(client, setup.channel).at("inputs") == inputs);
-	gnubase::test::TempDir dir;
+	const gnubase::test::TempDir dir;
 	const std::string projectFile = (dir.path() / "midi-inputs.dawproject").u8string();
 	const std::string inputFile = (dir.path() / "midi-inputs.neinput").u8string();
 	run(client, "project.save", {{"path", projectFile}});
