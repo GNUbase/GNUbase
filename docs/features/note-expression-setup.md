@@ -16,15 +16,14 @@ note expression setup"; what a call leaves out stays as it was. `project.get` li
   (`compilePart` in `src/engine/document/rendersnapshot.cpp`), so neither the instrument nor MIDI sends before the
   modifiers get them, nor the MPE initial values that come before a note of a channel whose notes express. The notes
   keep their points, which play again once the bypass is off.
-- **Input assignments** (p. 1301): each of the seven expressions has an input, the MIDI message mapped to it, named as
-  the MPE setup's messages are (`midi::messageName`, `midi::messageNamed`): `none`, `pitchBend`, `aftertouch` or a
-  controller, `cc0` to `cc127`. And its value range, `min` and `max` in the expression's unit and range
-  (`expressionRange`: volume 0-4, tuning -120 to 120 semitones, the others 0-1), the whole range by default; `min`
-  above `max` reverses it. `inputs` lists only the expressions that have a message or a narrower range, sorted as the
-  expressions are (volume, pan, tuning, vibrato, expression, brightness, pressure), and an expression set back to no
-  message and its whole range is no longer listed. `noteExpression.set` refuses other tracks, unknown expressions
-  and messages and values out of range, changing nothing; a project file's values out of range load clamped, an
-  unknown message as none and an unknown expression not at all.
+- **Input assignments** (p. 1301): each common or MIDI expression has an input, the MIDI message mapped to it: `none`,
+  `pitchBend`, `aftertouch`, `polyPressure` or a controller, `cc0` to `cc127`. And its value range, `min` and `max` in
+  the expression's unit and range (`expressionRange`: volume 0-4, tuning -120 to 120 semitones, the others 0-1), the
+  whole range by default; `min` above `max` reverses it. `inputs` lists only the expressions that have a message or a
+  narrower range, sorted as the expressions are (the seven common kinds, then pitchBend, aftertouch, polyPressure and
+  cc0-cc127), and an expression set back to no message and its whole range is no longer listed. `noteExpression.set`
+  refuses other tracks, unknown expressions and messages and values out of range, changing nothing; a project file's
+  values out of range load clamped, an unknown message as none and an unknown expression not at all.
 
 - **The inspector's Note Expression section** (pp. 1300-1304, `src/ui/inspector.cpp`): its bypass button, a row per
   expression with its input's short name in the In column (PB, AT or the controller's number), of which a click
@@ -34,20 +33,19 @@ note expression setup"; what a call leaves out stays as it was. `project.get` li
   expression's input: from the inputs among all MIDI inputs (`midi.ports` `inAllInputs`) while the track's MIDI input
   is All MIDI Inputs, else none. It ends when another expression is selected or the inspector shows another track.
   Every change is a `noteExpression.set`.
-- **Visibility** (p. 1301, #2120): `hidden` lists the expressions that the key editor doesn't show, in the
+- **Visibility** (p. 1301, #2120): `hidden` lists the common expressions that the key editor doesn't show, in the
   expressions' order, none by default; a call with `hidden` replaces the list. Over a track's notes in the key editor
   and the in-place editors, a hidden expression draws no lines, and the expression editor's Parameter Selection lists
-  only the expressions that the selected notes have points of or their tracks show (p. 1309). A change of the list
-  emits `noteExpression.changed` besides `channel.changed`, so that the editors read the notes again, which they don't
-  after a step of channels only. In the inspector each expression's row has its visibility button. The Global
-  section's Show Additional Functions (p. 1302) opens a menu: Show only used Expressions shows only the rows of the
-  expressions that the track's notes have points of, which are marked with an asterisk (\*) whether it is on or not;
-  Make all Expressions visible empties `hidden`, and Make only edited Expression visible hides all but the selected
-  expression.
-- **Parameter Color** (p. 1301, #2120): `colors` lists the expressions that have a color of their own, `{type, color}`
-  with the color as `#rrggbb`, in the expressions' order; a call's empty color gives the expression the theme's again.
-  The key editor and the in-place editors draw the expression's lines over the notes and in the expression editor in
-  it: the themes draw a line as the step's background, which the color replaces (`KeyEditor::stepsRml`). A change
+  only the expressions that the selected notes have points of or their tracks show (p. 1309). A change of the list emits
+  `noteExpression.changed` besides `channel.changed`, so that the editors read the notes again, which they don't after a
+  step of channels only. In the inspector each expression's row has its visibility button. The Global section's Show
+  Additional Functions (p. 1302) opens a menu: Show only used Expressions shows only the rows of the expressions that
+  the track's notes have points of, which are marked with an asterisk (\*) whether it is on or not; Make all Expressions
+  visible empties `hidden`, and Make only edited Expression visible hides all but the selected expression.
+- **Parameter Color** (p. 1301, #2120): `colors` lists the common expressions that have a color of their own, `{type,
+  color}` with the color as `#rrggbb`, in the expressions' order; a call's empty color gives the expression the theme's
+  again. The key editor and the in-place editors draw the expression's lines over the notes and in the expression editor
+  in it: the themes draw a line as the step's background, which the color replaces (`KeyEditor::stepsRml`). A change
   emits `noteExpression.changed` too, as one of `hidden` does. In the inspector's Parameter Details, the selected
   expression's Color offers Default and the colors of the project's color set ([colors.md](colors.md)), and its swatch
   shows the color; a color no longer in the set is listed by its value. Being user data, it is the one color the
@@ -72,14 +70,18 @@ note expression setup"; what a call leaves out stays as it was. `project.get` li
 
 - **Recording** (pp. 1302, 1316, #1515): what the input plays of an assigned message records into the notes that sound
   as their expression points, as MPE input does, and not as controller events; every note held on the message's channel
-  gets the value.
+  gets the value, while poly pressure addresses only its key's held note. MIDI expression kinds play as ordinary MIDI
+  after following their note through the track's modifiers, channel and drum output; the bypass suppresses playback but
+  keeps the recorded points.
+
 - **Convert to Note Expression** (p. 1316, #1515): `noteExpression.convert` turns a part's controller events whose
   message the setup assigns into points of the notes that sound at them on their channel, over the expression's range,
-  and removes them from the part, one undo step ("Convert to note expression"). An event that no note sounds at stays,
-  so that nothing is lost, as the reference's release phases keep it. MIDI > Note Expression > Convert to Note
-  Expression (`midi.convertToNoteExpression`, `src/app/appmidifunctions.cpp`) runs it on the parts the MIDI menu's
-  functions take: an editor's (those with selected notes, else all it edits) or the project window's selected ones,
-  several in one undo step.
+  including MIDI expression kinds, and removes them from the part, one undo step ("Convert to note expression"). Poly
+  pressure converts only into notes of its key. An event that no note sounds at stays, so that nothing is lost, as the
+  reference's release phases keep it. MIDI > Note Expression > Convert to Note Expression
+  (`midi.convertToNoteExpression`, `src/app/appmidifunctions.cpp`) runs it on the parts the MIDI menu's functions take:
+  an editor's (those with selected notes, else all it edits) or the project window's selected ones, several in one undo
+  step.
 
 `tests/noteexpression_tests.cpp` checks `noteExpression.set` with `project.get`, what a call leaves out, an expression
 back at its default leaving the list, saving and loading, undo, the refusals and a file's values loaded clamped, and
@@ -93,7 +95,11 @@ inspector's visibility buttons, the used expression's asterisk, Show Additional 
 Input Assignment through the file dialog, MIDI Controller Setup and Input without the controllers it hides, and
 Parameter Color with its swatch; and the key editor's lines in an expression's color. The engine tests check `hidden`
 and `colors` with their order, what a call leaves out, `noteExpression.changed`, saving, loading and undo, and an input
-assignment saved as a file and loaded into another track, and the files that `noteExpression.loadInputs` refuses.
+assignment saved as a file and loaded into another track, and the files that `noteExpression.loadInputs` refuses. The
+MIDI input-assignment tests cover every controller and pitch bend, aftertouch and poly pressure through project files,
+input-assignment files and undo; live MIDI messages and recording with and without bypass; matching channels and poly
+pressure keys; reversed conversion ranges, unmatched controllers kept and conversion undo. The MIDI-menu test converts
+the four MIDI expression families as well as a common expression, on two parts in one undo step.
 
 ## Not yet
 
