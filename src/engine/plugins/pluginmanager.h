@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -46,6 +47,12 @@ namespace gnubase::engine::plugins
 		// thread.
 		Json entry(const std::string& id) const;
 
+		// Whether a plugin is hidden, and whether it is in its kind's active collection. The plugin selectors offer
+		// only plugins that are neither (reference manual pp. 999, 1005). Command thread.
+		bool hidden(const std::string& id) const;
+		bool inActiveCollection(const std::string& id) const;
+		bool offered(const std::string& id) const { return !hidden(id) && inActiveCollection(id); }
+
 	private:
 		struct Known
 		{
@@ -53,13 +60,15 @@ namespace gnubase::engine::plugins
 			std::string path;
 		};
 
+		std::optional<Known> lookup(const std::string& id) const;
+		static Json kindValue(const Json& setting, const std::string& kind);
 		Json get() const;
-		std::vector<std::pair<std::string, Json>> collectionList(const Json& collectionsValue) const;
-		Json collectionsState(const Json& value) const;
-		Json defaultEntries() const;
+		Json kindState(const Json& kindSetting, const std::string& kind) const;
+		std::vector<std::pair<std::string, Json>> collectionList(
+			const Json& kindSetting, const std::string& kind) const;
+		Json defaultEntries(const std::string& kind, const Json& stored) const;
 		Json entryJson(const std::string& id, const Known& known, const Json& settingsValue) const;
-		Json collectionsEvent(const Json& value) const;
-		Json setCollections(CommandContext& context, const std::function<Json(Json&)>& change);
+		Json setCollections(CommandContext& context, const std::string& kind, const std::function<Json(Json&)>& change);
 		static void checkEntry(const Json& entry);
 		static std::string kindOf(const plugin::Descriptor& descriptor);
 

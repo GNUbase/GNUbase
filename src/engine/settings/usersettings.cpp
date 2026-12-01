@@ -65,6 +65,19 @@ namespace gnubase::engine::settings
 				{"required", Json::array({"type"})}, {"additionalProperties", false}};
 		}
 
+		// One kind's part of plugins.collections (docs/features/plugin-manager.md): the active collection's name,
+		// and the collections by name, each an ordered list of entries.
+		Json kindCollectionsSchema()
+		{
+			return {{"type", "object"},
+				{"properties",
+					{{"active", {{"type", "string"}, {"minLength", 1}}},
+						{"collections",
+							{{"type", "object"},
+								{"additionalProperties", {{"type", "array"}, {"items", collectionEntrySchema()}}}}}}},
+				{"required", Json::array({"active", "collections"})}, {"additionalProperties", false}};
+		}
+
 		// The setting as text for command descriptions: "`ui.scale` (number, 0.5 to 4, default 1.0): The UI scale".
 		std::string summary(const Definition& definition)
 		{
@@ -1001,20 +1014,23 @@ namespace gnubase::engine::settings
 								{"required", Json::array({"id"})}, {"additionalProperties", false}}}},
 					Json::array()},
 				{"plugins.collections",
-					"The plug-in collections of the plugin manager window (reference manual pp. 999-1004), by name: "
-					"each an ordered list of entries, a plug-in ({\"type\": \"plugin\", \"id\": ...}), a folder of "
-					"plug-ins ({\"type\": \"folder\", \"name\": ..., \"plugins\": [...]}) or a separator "
-					"({\"type\": \"separator\"}). active is the collection whose plug-ins the selectors show; the "
-					"Default collection is always there, and until its entries are set they are all known plug-ins.",
+					"The plug-in collections of the plugin manager window (reference manual pp. 999-1004), per kind "
+					"of plug-in (effect, instrument, note-effect, other): each kind has its own active collection and "
+					"its own collections, by name, each an ordered list of entries, a plug-in "
+					"({\"type\": \"plugin\", \"id\": ...}), a folder of plug-ins ({\"type\": \"folder\", \"name\": "
+					"..., \"plugins\": [...]}) or a separator ({\"type\": \"separator\"}). active is the collection "
+					"whose plug-ins the selectors show; the Default collection is always there and also takes every "
+					"plug-in found later (p. 999).",
 					Json{{"type", "object"},
 						{"properties",
-							{{"active", {{"type", "string"}, {"minLength", 1}}},
-								{"collections",
-									{{"type", "object"},
-										{"additionalProperties",
-											{{"type", "array"}, {"items", collectionEntrySchema()}}}}}}},
-						{"required", Json::array({"active", "collections"})}, {"additionalProperties", false}},
-					Json{{"active", "Default"}, {"collections", Json::object()}}},
+							{{"effect", kindCollectionsSchema()}, {"instrument", kindCollectionsSchema()},
+								{"note-effect", kindCollectionsSchema()}, {"other", kindCollectionsSchema()}}},
+						{"required", Json::array({"effect", "instrument", "note-effect", "other"})},
+						{"additionalProperties", false}},
+					Json{{"effect", Json{{"active", "Default"}, {"collections", Json::object()}}},
+						{"instrument", Json{{"active", "Default"}, {"collections", Json::object()}}},
+						{"note-effect", Json{{"active", "Default"}, {"collections", Json::object()}}},
+						{"other", Json{{"active", "Default"}, {"collections", Json::object()}}}}},
 				{"plugins.hidden",
 					"The plug-ins the plugin manager window hides from all collections (reference manual p. 1005), "
 					"by id: they stay out of the selectors (plugins.setHidden).",

@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "engine/midi/drummaps.h"
+#include "engine/plugins/pluginmanager.h"
 #include "engine/processors/drummachine.h"
 #include "engine/processors/effects.h"
 #include "engine/processors/gainpan.h"
@@ -504,22 +505,28 @@ namespace gnubase::engine::processors
 	{
 		engine.registerCommand(
 			{"processor.list", 1,
-				"Every built-in processor: its id, name, description, whether it is an instrument, and its parameters "
+				"Every built-in processor the plugin selectors offer: its id, name, description, whether it is an "
+				"instrument, and its parameters "
 				"with their ids, ranges, defaults and units. A stepped parameter takes whole numbers only; its "
 				"options, if any, name its values from the minimum on. The drum machine's has padNames too: the "
 				"name of each pad, by note, that has neither a name of its own nor a sample, the General MIDI "
 				"sound's of its note (empty outside them); a pad's sound (a copy's) names it by another note's. "
 				"Each has its programs, which instrument.loadProgram loads: a name and the values it gives some "
-				"parameters, the others staying at their defaults (only the test synth has any so far).",
+				"parameters, the others staying at their defaults (only the test synth has any so far). Hidden "
+				"plugins (plugins.setHidden) and plugins outside their kind's active collection "
+				"(plugins.collectionActivate) are left out.",
 				CommandInfo{}.parameters,
 				Json::parse(R"({"type": "object", "properties": {"processors": {"type": "array"}},
 					"required": ["processors"]})"),
 				true},
-			[](CommandContext&)
+			[&engine](CommandContext&)
 			{
+				const plugins::PluginManager& manager = engine.pluginManager();
 				Json list = Json::array();
 				for (const BuiltinInfo& info : builtins())
 				{
+					if (!manager.offered("builtin:" + info.id))
+						continue;
 					Json item = toJson(info);
 					item["programs"] = Json::array();
 					for (const ProgramInfo& program : builtinPrograms(info.id))

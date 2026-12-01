@@ -12,12 +12,12 @@ plugins are the built-in ones and every third-party plugin that a plugin host pr
 `plugins.get` returns the window's whole state: `formats`, the formats of the known plugins, and `plugins`, each with
 its `id` (`<format>:<format id>`), `format`, `formatId`, `name`, `vendor`, `version`, `path` (empty for a built-in),
 `kind` (`effect`, `instrument`, `note-effect` or `other`, from the descriptor's features), `features`, `hidden`,
-`blocklisted` and the `collections` it is in, sorted by format, then name. `plugins.info` takes one `plugin` id and
-returns the same, plus `instances`, how many of it run in plugin host processes. An unknown id fails with `no plugin
-<id>`.
+`blocklisted` and the `collections` of its kind it is in, sorted by format, then name. `plugins.info` takes one
+`plugin` id and returns the same, plus `instances`, how many of it run in plugin host processes. An unknown id fails
+with `no plugin <id>`.
 
 `plugins.changed` announces every change: `plugins` with the entries that changed (their `hidden` or `blocklisted`
-flag, or just `id` and `blocklisted: false` for a reactivated one), `collections` with `activeCollection` for a
+flag, or just `id` and `blocklisted: false` for a reactivated one), `collections` with one kind's state for a
 collection change, and `added` with the ids of plugins that became known, which the engine broadcasts when a host
 process creates a plugin.
 
@@ -30,31 +30,45 @@ stay unknown to `plugin.insert`.
 
 Both are user settings: `plugins.hidden`, the hidden ids, and `plugins.blocklist`, the blocklisted plugins with
 their `id`, `path` and `reason`. A blocklisted plugin is installed but not loaded, so it is on the blocklist and out
-of the Default collection, not in the list.
+of the Default collections, not in the list.
+
+## What the selectors offer
+
+The plugin selectors read `processor.list` and insert with `plugin.insert`; both leave out a plugin that is hidden or
+outside its kind's active collection (`PluginManager::offered`). With the defaults — nothing hidden, every kind's
+Default active — they offer every known plugin.
 
 ## Collections
 
-In collections (pp. 999–1004), only the active one's plugins are shown in the selectors. The Default collection is
-always there and cannot be renamed or deleted; until its entries are set, they are every known plugin that is not
-blocklisted, sorted by name. A collection's `entries` are an ordered list of `{"type": "plugin", "id": ...}`,
+Collections are per kind of plugin (pp. 1000–1004): `effect`, `instrument`, `note-effect` and `other` each have their
+own set of collections and their own active collection, each with a Default. Only the active collection's plugins
+are shown in that kind's selectors. A collection's `entries` are an ordered list of `{"type": "plugin", "id": ...}`,
 `{"type": "folder", "name": ..., "plugins": [...]}` and `{"type": "separator"}`; plugin ids the engine doesn't know
 stay, grayed out.
 
-- `plugins.collectionAdd` `name`, and `all: true` for every known plugin or `copy` for another collection's entries
-  (`Default` for the default one).
-- `plugins.collectionActivate` `name`.
-- `plugins.collectionRename` `name` `newName`, except the Default one.
-- `plugins.collectionRemove` `name`, except the Default one; if it was active, the Default becomes active.
-- `plugins.collectionSetEntries` `name` `entries`, the whole ordered list, as the window's drag and drop leaves it.
+- `plugins.collectionAdd` `kind` `name`, and `all: true` for every known plugin of the kind or `copy` for another of
+  the kind's collections (`Default` for the default one).
+- `plugins.collectionActivate` `kind` `name`.
+- `plugins.collectionRename` `kind` `name` `newName`, except the Default one.
+- `plugins.collectionRemove` `kind` `name`, except the Default one; if it was the kind's active one, the Default
+  becomes active.
+- `plugins.collectionSetEntries` `kind` `name` `entries`, the whole ordered list, as the window's drag and drop leaves
+  it.
 
-The collections are the `plugins.collections` user setting: `active` and `collections`, the entries by name. All the
-commands emit `plugins.changed` with the new collections and active one, and change the setting with
-`Engine::modifySetting`, so another GNUbase process's changes stay.
+The Default collection of a kind always holds every known plugin of the kind that is not blocklisted: its stored
+entries first, then every plugin found later appended (p. 999), so a plugin a host process creates or the scan finds
+joins it even after its entries were set.
+
+The collections are the `plugins.collections` user setting, one part per kind: `active` and `collections`, the
+entries by name. All the commands emit `plugins.changed` with the changed kind's collections and active one, and
+change the setting with `Engine::modifySetting`, so another GNUbase process's changes stay.
 
 ## Tests
 
-- `tests/pluginmanager_tests.cpp`: `plugins.get` with the built-in plugins, `plugins.info`, hiding with the
-  settings file read back after a restart, blocklisting and reactivating, the collections' commands with their
-  errors and events, and the test plugins (`test:gain`, `test:synth`) loaded through the tests' plugin host, which
-  join the known plugins of their format with their instances counted.
+- `tests/pluginmanager_tests.cpp`: `plugins.get` with the built-in plugins and a Default per kind, `plugins.info`,
+  hiding with the settings file read back after a restart and the selectors (`processor.list`, `plugin.insert`)
+  following it, blocklisting and reactivating, the collections' commands per kind with their errors and events —
+  activating an effect collection leaves the instruments' active one alone, and `all` takes only its kind —, the test
+  plugins (`test:gain`, `test:synth`) loaded through the tests' plugin host, and a plugin found after the Default's
+  entries were set joining it.
 - `tests/coverage_tests.cpp` covers every command's MCP tool and Lua binding.

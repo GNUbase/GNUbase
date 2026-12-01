@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The plugin manager window's engine side (#117, reference manual pp. 999-1006): the plugins.* commands, which list
 // the known plugins per format, hide them, reactivate blocklisted ones, and manage the plug-in collections. The
-// window itself is the UI's; everything it shows comes from these commands.
+// window itself is the UI's; everything it shows comes from these commands. Collections are per kind of plugin
+// (effect, instrument, note effect), each kind with its own active collection and its own Default (pp. 1000-1004).
 #include "engine/plugins/pluginmanager.h"
 
 #include "engine/engine.h"
@@ -10,6 +11,7 @@
 #include "engine/settings/store.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -23,11 +25,17 @@ namespace gnubase::engine::plugins
 		constexpr const char* g_blocklistKey = "plugins.blocklist";
 		constexpr const char* g_collectionsKey = "plugins.collections";
 		constexpr const char* g_defaultCollection = "Default";
+		constexpr std::array g_kinds = {"effect", "instrument", "note-effect", "other"};
 
 		void require(bool condition, const std::string& message)
 		{
 			if (!condition)
 				throw CommandError(message);
+		}
+
+		Json kindSchema()
+		{
+			return {{"type", "string"}, {"enum", Json::array({"effect", "instrument", "note-effect", "other"})}};
 		}
 
 		Json pluginSchema()
@@ -36,10 +44,7 @@ namespace gnubase::engine::plugins
 				{"properties",
 					{{"id", {{"type", "string"}}}, {"format", {{"type", "string"}}}, {"formatId", {{"type", "string"}}},
 						{"name", {{"type", "string"}}}, {"vendor", {{"type", "string"}}},
-						{"version", {{"type", "string"}}}, {"path", {{"type", "string"}}},
-						{"kind",
-							{{"type", "string"},
-								{"enum", Json::array({"effect", "instrument", "note-effect", "other"})}}},
+						{"version", {{"type", "string"}}}, {"path", {{"type", "string"}}}, {"kind", kindSchema()},
 						{"features", {{"type", "array"}, {"items", {{"type", "string"}}}}},
 						{"hidden", {{"type", "boolean"}}}, {"blocklisted", {{"type", "boolean"}}},
 						{"collections", {{"type", "array"}, {"items", {{"type", "string"}}}}},
@@ -68,7 +73,8 @@ namespace gnubase::engine::plugins
 				{"required", Json::array({"name", "default", "entries"})}, {"additionalProperties", false}};
 		}
 
-		Json stateSchema()
+		// One kind's collections: the active one's name, and the collections by name.
+		Json kindStateSchema()
 		{
 			return {{"type", "object"},
 				{"properties",
@@ -77,7 +83,19 @@ namespace gnubase::engine::plugins
 				{"required", Json::array({"collections", "activeCollection"})}, {"additionalProperties", false}};
 		}
 
+		Json collectionsResultSchema()
+		{
+			return {{"type", "object"},
+				{"properties", {{"collections", {{"type", "object"}, {"additionalProperties", kindStateSchema()}}}}},
+				{"required", Json::array({"collections"})}, {"additionalProperties", false}};
+		}
+
 		Json pluginIdSchema()
+		{
+			return {{"type", "string"}, {"minLength", 1}};
+		}
+
+		Json nameSchema()
 		{
 			return {{"type", "string"}, {"minLength", 1}};
 		}
@@ -147,37 +165,63 @@ namespace gnubase::engine::plugins
 		return "other";
 	}
 
-	// The collections as a list: the Default one first, with its stored entries or, until they are set, every known
-	// plugin that is not blocklisted, then the others by name.
-	std::vector<std::pair<std::string, Json>> PluginManager::collectionList(const Json& collectionsValue) const
+	std::optional<PluginManager::Known> PluginManager::lookup(const std::string& id) const
+	{
+		const std::scoped_lock lock(m_mutex);
+		const auto found = m_known.find(id);
+		return found != m_known.end() ? std::optional<Known>(found->second) : std::nullopt;
+	}
+
+	// One kind's part of the plugins.collections setting, or its default when the file has none.
+	Json PluginManager::kindValue(const Json& setting, const std::string& kind)
+	{
+		if (setting.is_object() && setting.contains(kind) && setting.at(kind).is_object())
+			return setting.at(kind);
+		return Json{{"active", g_defaultCollection}, {"collections", Json::object()}};
+	}
+
+	// The Default collection of a kind: its stored entries, then every known plugin of the kind that is not
+	// blocklisted and not in them yet — every plugin found joins the Default (reference manual p. 999).
+	Json PluginManager::defaultEntries(const std::string& kind, const Json& stored) const
+	{
+		Json entries = stored.is_array() ? stored : Json::array();
+		std::vector<std::pair<std::string, std::string>> byName; // name, id
+		{
+			const std::scoped_lock lock(m_mutex);
+			for (const auto& [id, known] : m_known)
+				if (kindOf(known.descriptor) == kind)
+					byName.emplace_back(known.descriptor.name, id);
+		}
+		std::sort(byName.begin(), byName.end());
+		const std::vector<std::string> blocked = blocklisted(m_store.value(g_blocklistKey));
+		for (const auto& [name, id] : byName)
+			if (std::find(blocked.begin(), blocked.end(), id) == blocked.end() && !holdsPlugin(entries, id))
+				entries.push_back({{"type", "plugin"}, {"id", id}});
+		return entries;
+	}
+
+	// A kind's collections as a list: the Default one first, then the others by name.
+	std::vector<std::pair<std::string, Json>> PluginManager::collectionList(
+		const Json& kindSetting, const std::string& kind) const
 	{
 		std::vector<std::pair<std::string, Json>> list;
-		const Json& collections = collectionsValue.at("collections");
+		const Json& collections = kindSetting.at("collections");
 		if (collections.contains(g_defaultCollection))
-			list.emplace_back(g_defaultCollection, collections.at(g_defaultCollection));
+			list.emplace_back(g_defaultCollection, defaultEntries(kind, collections.at(g_defaultCollection)));
 		else
-			list.emplace_back(g_defaultCollection, defaultEntries());
+			list.emplace_back(g_defaultCollection, defaultEntries(kind, Json::array()));
 		for (const auto& item : collections.items())
 			if (item.key() != g_defaultCollection)
 				list.emplace_back(item.key(), item.value());
 		return list;
 	}
 
-	Json PluginManager::defaultEntries() const
+	Json PluginManager::kindState(const Json& kindSetting, const std::string& kind) const
 	{
-		std::vector<std::pair<std::string, std::string>> byName; // name, id
-		{
-			const std::scoped_lock lock(m_mutex);
-			for (const auto& [id, known] : m_known)
-				byName.emplace_back(known.descriptor.name, id);
-		}
-		std::sort(byName.begin(), byName.end());
-		const std::vector<std::string> blocked = blocklisted(m_store.value(g_blocklistKey));
-		Json entries = Json::array();
-		for (const auto& [name, id] : byName)
-			if (std::find(blocked.begin(), blocked.end(), id) == blocked.end())
-				entries.push_back({{"type", "plugin"}, {"id", id}});
-		return entries;
+		Json list = Json::array();
+		for (const auto& [name, entries] : collectionList(kindSetting, kind))
+			list.push_back({{"name", name}, {"default", name == g_defaultCollection}, {"entries", entries}});
+		return {{"activeCollection", kindSetting.at("active")}, {"collections", std::move(list)}};
 	}
 
 	Json PluginManager::entryJson(const std::string& id, const Known& known, const Json& settingsValue) const
@@ -185,44 +229,45 @@ namespace gnubase::engine::plugins
 		const Json& hidden = settingsValue.at("hidden");
 		const Json& blocklist = settingsValue.at("blocklist");
 		const Json& collections = settingsValue.at("collections");
+		const std::string kind = kindOf(known.descriptor);
 		Json names = Json::array();
-		for (const auto& [name, entries] : collectionList(collections))
+		for (const auto& [name, entries] : collectionList(kindValue(collections, kind), kind))
 			if (holdsPlugin(entries, id))
 				names.push_back(name);
 		return {{"id", id}, {"format", known.descriptor.format}, {"formatId", known.descriptor.formatId},
 			{"name", known.descriptor.name}, {"vendor", known.descriptor.vendor}, {"version", known.descriptor.version},
-			{"path", known.path}, {"kind", kindOf(known.descriptor)}, {"features", known.descriptor.features},
+			{"path", known.path}, {"kind", kind}, {"features", known.descriptor.features},
 			{"hidden", contains(hidden, id)}, {"blocklisted", contains(Json(blocklisted(blocklist)), id)},
 			{"collections", std::move(names)}};
 	}
 
 	Json PluginManager::entry(const std::string& id) const
 	{
-		Known known;
-		{
-			const std::scoped_lock lock(m_mutex);
-			const auto found = m_known.find(id);
-			if (found == m_known.end())
-				return nullptr;
-			known = found->second;
-		}
+		const auto known = lookup(id);
+		if (!known)
+			return nullptr;
 		const Json settingsValue = Json{{"hidden", m_store.value(g_hiddenKey)},
 			{"blocklist", m_store.value(g_blocklistKey)}, {"collections", m_store.value(g_collectionsKey)}};
-		return entryJson(id, known, settingsValue);
+		return entryJson(id, *known, settingsValue);
 	}
 
-	Json PluginManager::collectionsState(const Json& value) const
+	bool PluginManager::hidden(const std::string& id) const
 	{
-		Json list = Json::array();
-		for (const auto& [name, entries] : collectionList(value))
-			list.push_back({{"name", name}, {"default", name == g_defaultCollection}, {"entries", entries}});
-		return {{"activeCollection", value.at("active")}, {"collections", std::move(list)}};
+		return contains(m_store.value(g_hiddenKey), id);
 	}
 
-	Json PluginManager::collectionsEvent(const Json& value) const
+	bool PluginManager::inActiveCollection(const std::string& id) const
 	{
-		const Json state = collectionsState(value);
-		return {{"collections", state.at("collections")}, {"activeCollection", state.at("activeCollection")}};
+		const auto known = lookup(id);
+		if (!known)
+			return false;
+		const std::string kind = kindOf(known->descriptor);
+		const Json kindSetting = kindValue(m_store.value(g_collectionsKey), kind);
+		const std::string& active = kindSetting.at("active").get<std::string>();
+		for (const auto& [name, entries] : collectionList(kindSetting, kind))
+			if (name == active)
+				return holdsPlugin(entries, id);
+		return false;
 	}
 
 	Json PluginManager::get() const
@@ -252,10 +297,11 @@ namespace gnubase::engine::plugins
 				return a.at("id") < b.at("id");
 			});
 		std::sort(formats.begin(), formats.end());
-		const Json state = collectionsState(settingsValue.at("collections"));
+		Json collections = Json::object();
+		for (const char* kind : g_kinds)
+			collections[kind] = kindState(kindValue(settingsValue.at("collections"), kind), kind);
 		return {{"formats", std::move(formats)}, {"plugins", std::move(plugins)},
-			{"blocklist", settingsValue.at("blocklist")}, {"collections", state.at("collections")},
-			{"activeCollection", state.at("activeCollection")}};
+			{"blocklist", settingsValue.at("blocklist")}, {"collections", std::move(collections)}};
 	}
 
 	void PluginManager::checkEntry(const Json& entry)
@@ -270,18 +316,23 @@ namespace gnubase::engine::plugins
 			require(entry.size() == 1, R"(a separator entry is {"type": "separator"})");
 	}
 
-	Json PluginManager::setCollections(CommandContext& context, const std::function<Json(Json&)>& change)
+	Json PluginManager::setCollections(
+		CommandContext& context, const std::string& kind, const std::function<Json(Json&)>& change)
 	{
 		const Json value = m_engine.modifySetting(context, g_collectionsKey,
-			[&change](const Json& current)
+			[&change, &kind](const Json& current)
 			{
-				Json value = current.is_object()
-					? current
-					: Json{{"active", g_defaultCollection}, {"collections", Json::object()}};
-				return change(value);
+				Json value = current.is_object() ? current : Json::object();
+				Json& kindValue = value[kind];
+				if (!kindValue.is_object())
+					kindValue = Json{{"active", g_defaultCollection}, {"collections", Json::object()}};
+				change(kindValue);
+				return value;
 			});
-		context.emit("plugins.changed", collectionsEvent(value));
-		return collectionsState(value);
+		const Json state = kindState(value.at(kind), kind);
+		const Json result = {{"collections", Json::object({{kind, state}})}};
+		context.emit("plugins.changed", result);
+		return result;
 	}
 
 	void PluginManager::registerCommands(Engine& engine)
@@ -289,18 +340,18 @@ namespace gnubase::engine::plugins
 		engine.registerCommand(
 			{"plugins.get", 1,
 				"The plugin manager window's data (reference manual pp. 999-1006): formats, the plugins the engine "
-				"knows per format with their hidden and blocklisted flags and the collections they are in, the "
-				"blocklist, the collections and the active one. The built-in plugins are always known; third-party "
-				"ones are the plugin scan's (#66) and, until then, the ones a host process created.",
+				"knows per format with their hidden and blocklisted flags and the collections of their kind they are "
+				"in, the blocklist, and the collections with the active one, per kind (effect, instrument, "
+				"note-effect, other). The built-in plugins are always known; third-party ones are the plugin scan's "
+				"(#66) and, until then, the ones a host process created.",
 				CommandInfo{}.parameters,
 				Json{{"type", "object"},
 					{"properties",
 						{{"formats", {{"type", "array"}, {"items", {{"type", "string"}}}}},
 							{"plugins", {{"type", "array"}, {"items", pluginSchema()}}},
 							{"blocklist", {{"type", "array"}, {"items", {{"type", "object"}}}}},
-							{"collections", {{"type", "array"}, {"items", collectionSchema()}}},
-							{"activeCollection", {{"type", "string"}}}}},
-					{"required", Json::array({"formats", "plugins", "blocklist", "collections", "activeCollection"})},
+							{"collections", {{"type", "object"}, {"additionalProperties", kindStateSchema()}}}}},
+					{"required", Json::array({"formats", "plugins", "blocklist", "collections"})},
 					{"additionalProperties", false}},
 				true},
 			[this](CommandContext&) { return get(); });
@@ -397,23 +448,24 @@ namespace gnubase::engine::plugins
 
 		engine.registerCommand(
 			{"plugins.collectionAdd", 1,
-				"Creates a plug-in collection (reference manual pp. 1002-1004): empty, with every known plugin "
-				"(all: true), or with another collection's entries (copy: its name, \"Default\" for the default "
-				"one). Emits plugins.changed.",
-				Json{{"type", "object"}, {"additionalProperties", false}, {"required", Json::array({"name"})},
+				"Creates a plug-in collection of one kind (reference manual pp. 1002-1004): empty, with every known "
+				"plugin of the kind (all: true), or with another collection of the kind's entries (copy: its name, "
+				"\"Default\" for the default one). Emits plugins.changed.",
+				Json{{"type", "object"}, {"additionalProperties", false}, {"required", Json::array({"kind", "name"})},
 					{"properties",
-						{{"name", {{"type", "string"}, {"minLength", 1}}},
-							{"copy", {{"type", "string"}, {"minLength", 1}}}, {"all", {{"type", "boolean"}}}}}},
-				stateSchema(), false},
+						{{"kind", kindSchema()}, {"name", nameSchema()}, {"copy", nameSchema()},
+							{"all", {{"type", "boolean"}}}}}},
+				collectionsResultSchema(), false},
 			[this](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
+				const std::string& kind = parameters.at("kind").get<std::string>();
 				const std::string& name = parameters.at("name").get<std::string>();
 				const bool hasCopy = parameters.contains("copy");
 				const bool hasAll = parameters.contains("all");
 				require(!hasCopy || !hasAll, "copy and all exclude each other");
-				return setCollections(context,
-					[this, &name, &parameters, hasCopy, hasAll](Json& value)
+				return setCollections(context, kind,
+					[this, &name, &parameters, hasCopy, hasAll, &kind](Json& value)
 					{
 						Json& collections = value.at("collections");
 						require(name != g_defaultCollection && !collections.contains(name),
@@ -421,14 +473,14 @@ namespace gnubase::engine::plugins
 						Json entries = Json::array();
 						if (hasAll)
 						{
-							entries = defaultEntries();
+							entries = defaultEntries(kind, Json::array());
 						}
 						else if (hasCopy)
 						{
 							const std::string& source = parameters.at("copy").get<std::string>();
 							if (source == g_defaultCollection && !collections.contains(source))
 							{
-								entries = defaultEntries();
+								entries = defaultEntries(kind, Json::array());
 							}
 							else
 							{
@@ -443,15 +495,17 @@ namespace gnubase::engine::plugins
 
 		engine.registerCommand(
 			{"plugins.collectionRemove", 1,
-				"Deletes a plug-in collection, except the Default one (reference manual p. 1002). If it was the "
-				"active one, the Default becomes active. Emits plugins.changed.",
-				Json{{"type", "object"}, {"additionalProperties", false}, {"required", Json::array({"name"})},
-					{"properties", {{"name", {{"type", "string"}, {"minLength", 1}}}}}},
-				stateSchema(), false},
+				"Deletes a plug-in collection of one kind, except the Default one (reference manual p. 1002). If it "
+				"was the kind's active one, the Default becomes active. Emits plugins.changed.",
+				Json{{"type", "object"}, {"additionalProperties", false}, {"required", Json::array({"kind", "name"})},
+					{"properties", {{"kind", kindSchema()}, {"name", nameSchema()}}}},
+				collectionsResultSchema(), false},
 			[this](CommandContext& context)
 			{
-				const std::string& name = context.parameters().at("name").get<std::string>();
-				return setCollections(context,
+				const Json& parameters = context.parameters();
+				const std::string& kind = parameters.at("kind").get<std::string>();
+				const std::string& name = parameters.at("name").get<std::string>();
+				return setCollections(context, kind,
 					[&name](Json& value)
 					{
 						Json& collections = value.at("collections");
@@ -466,20 +520,19 @@ namespace gnubase::engine::plugins
 
 		engine.registerCommand(
 			{"plugins.collectionRename", 1,
-				"Renames a plug-in collection, except the Default one (reference manual p. 1003). Emits "
+				"Renames a plug-in collection of one kind, except the Default one (reference manual p. 1003). Emits "
 				"plugins.changed.",
 				Json{{"type", "object"}, {"additionalProperties", false},
-					{"required", Json::array({"name", "newName"})},
-					{"properties",
-						{{"name", {{"type", "string"}, {"minLength", 1}}},
-							{"newName", {{"type", "string"}, {"minLength", 1}}}}}},
-				stateSchema(), false},
+					{"required", Json::array({"kind", "name", "newName"})},
+					{"properties", {{"kind", kindSchema()}, {"name", nameSchema()}, {"newName", nameSchema()}}}},
+				collectionsResultSchema(), false},
 			[this](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
+				const std::string& kind = parameters.at("kind").get<std::string>();
 				const std::string& name = parameters.at("name").get<std::string>();
 				const std::string& newName = parameters.at("newName").get<std::string>();
-				return setCollections(context,
+				return setCollections(context, kind,
 					[&](Json& value)
 					{
 						Json& collections = value.at("collections");
@@ -498,15 +551,17 @@ namespace gnubase::engine::plugins
 
 		engine.registerCommand(
 			{"plugins.collectionActivate", 1,
-				"Activates a plug-in collection (reference manual pp. 999, 1002): only the active collection's "
-				"plugins are shown in the plugin selectors. Emits plugins.changed.",
-				Json{{"type", "object"}, {"additionalProperties", false}, {"required", Json::array({"name"})},
-					{"properties", {{"name", {{"type", "string"}, {"minLength", 1}}}}}},
-				stateSchema(), false},
+				"Activates a plug-in collection of one kind (reference manual pp. 999, 1002): only that kind's active "
+				"collection's plugins are shown in the plugin selectors. Emits plugins.changed.",
+				Json{{"type", "object"}, {"additionalProperties", false}, {"required", Json::array({"kind", "name"})},
+					{"properties", {{"kind", kindSchema()}, {"name", nameSchema()}}}},
+				collectionsResultSchema(), false},
 			[this](CommandContext& context)
 			{
-				const std::string& name = context.parameters().at("name").get<std::string>();
-				return setCollections(context,
+				const Json& parameters = context.parameters();
+				const std::string& kind = parameters.at("kind").get<std::string>();
+				const std::string& name = parameters.at("name").get<std::string>();
+				return setCollections(context, kind,
 					[&name](Json& value)
 					{
 						const Json& collections = value.at("collections");
@@ -520,21 +575,23 @@ namespace gnubase::engine::plugins
 			{"plugins.collectionSetEntries", 1,
 				"Sets a plug-in collection's entries (reference manual pp. 1002-1004): its whole ordered list, of "
 				"plug-ins, folders of plug-ins and separators, as the window's drag and drop leaves them. Plugin ids "
-				"the engine doesn't know stay, grayed out. Emits plugins.changed.",
+				"the engine doesn't know stay, grayed out. The Default collection also takes every plugin found later "
+				"(p. 999). Emits plugins.changed.",
 				Json{{"type", "object"}, {"additionalProperties", false},
-					{"required", Json::array({"name", "entries"})},
+					{"required", Json::array({"kind", "name", "entries"})},
 					{"properties",
-						{{"name", {{"type", "string"}, {"minLength", 1}}},
+						{{"kind", kindSchema()}, {"name", nameSchema()},
 							{"entries", {{"type", "array"}, {"items", entrySchema()}}}}}},
-				stateSchema(), false},
+				collectionsResultSchema(), false},
 			[this](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
+				const std::string& kind = parameters.at("kind").get<std::string>();
 				const std::string& name = parameters.at("name").get<std::string>();
 				const Json& entries = parameters.at("entries");
 				for (const Json& entry : entries)
 					checkEntry(entry);
-				return setCollections(context,
+				return setCollections(context, kind,
 					[&](Json& value)
 					{
 						Json& collections = value.at("collections");
