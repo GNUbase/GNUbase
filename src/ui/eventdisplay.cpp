@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -37,7 +38,8 @@ namespace gnubase::ui
 		// Zoom limits, in seconds per dp: about half a sample at 48 kHz, and an hour in a minute of dp.
 		constexpr double g_minScale = 1e-5;
 		constexpr double g_maxScale = 60.0;
-		constexpr double g_cutDistance = 4.0; // dp between the cutting positions for them to show
+		constexpr double g_cutDistance = 4.0;      // dp between the cutting positions for them to show
+		constexpr double g_hitpointDistance = 4.0; // dp between hitpoints for them to show in the project window
 		constexpr double g_minTrackZoom = 0.25;
 		constexpr double g_maxTrackZoom = 8.0;
 		constexpr double g_zoomStep = 2.0;            // zoom in and out
@@ -125,6 +127,7 @@ namespace gnubase::ui
 		m_fadeLines = &addCanvas<FadeLines>(*m_area, "fade-lines", "fades");
 		m_partMarks = &add(*m_area, "div", "part-marks");
 		m_cuts = &add(*m_area, "div", "cutting-positions");
+		m_hitpoints = &add(*m_area, "div", "hitpoints");
 		m_volumeReadout = &add(*m_area, "div", "volume-readout tooltip");
 		m_automationArea = &add(*m_area, "div", "automation-lanes");
 		m_editor = &add(*m_area, "div", "automation-editor");
@@ -643,6 +646,15 @@ namespace gnubase::ui
 			clipMedia[clip.at("id").get<uint64_t>()] = clip.at("media").get<uint64_t>();
 			clipNames[clip.at("id").get<uint64_t>()] = clip.value("name", std::string());
 		}
+		std::map<uint64_t, std::vector<int64_t>> clipHitpoints; // by clip, the hitpoints that count, in clip frames
+		for (const Json& clip : project.at("clips"))
+		{
+			std::vector<int64_t> points;
+			for (const Json& hitpoint : clip.value("hitpoints", Json::array()))
+				if (hitpoint.value("active", false))
+					points.push_back(hitpoint.at("position").get<int64_t>());
+			clipHitpoints[clip.at("id").get<uint64_t>()] = std::move(points);
+		}
 		// The name an event shows: an audio event its clip's, as it has none of its own (#1313).
 		const auto nameOf = [&clipNames](const Json& event)
 		{
@@ -693,13 +705,13 @@ namespace gnubase::ui
 				m_trackNames[lanes[track]].names.push_back({start, end - start, nameOf(event)});
 			}
 			m_events.push_back({event.at("id").get<uint64_t>(), lanes[track], start, end, event.value("mute", false),
-				std::nullopt, !onTrackLane, !onTrackLane});
+				std::nullopt, !onTrackLane, !onTrackLane, {}});
 			if (const std::optional<size_t> taken = takeLane(event))
 			{
 				m_tracks[*taken].events.push_back(span);
 				m_trackNames[*taken].names.push_back({start, end - start, nameOf(event)});
 				m_events.push_back({event.at("id").get<uint64_t>(), *taken, start, end, event.value("mute", false),
-					std::nullopt, false, !onTrackLane});
+					std::nullopt, false, !onTrackLane, {}});
 			}
 			m_end = std::max(m_end, end);
 		};
@@ -821,6 +833,22 @@ namespace gnubase::ui
 			for (auto shown = m_events.rbegin(); shown != m_events.rend() && shown->id == event.at("id"); ++shown)
 				if (into >= 0.0 && into < length)
 					shown->snapPoint = start + into;
+			// The hitpoints that count inside the event, where they play (reference manual p. 636): the project
+			// window shows them for the selected event.
+			std::vector<double> hitpoints;
+			if (waveRate > 0.0)
+			{
+				const auto counted = clipHitpoints.find(event.at("clip").get<uint64_t>());
+				if (counted != clipHitpoints.end())
+					for (const int64_t frame : counted->second)
+					{
+						const double at = (static_cast<double>(frame) - event.at("offset").get<double>()) / waveRate;
+						if (at >= 0.0 && at < length)
+							hitpoints.push_back(start + at);
+					}
+			}
+			for (auto shown = m_events.rbegin(); shown != m_events.rend() && shown->id == event.at("id"); ++shown)
+				shown->hitpoints = hitpoints;
 			if (rate > 0.0)
 				readFades(event, rate, waveRate);
 			if (const std::optional<size_t> taken = takeLane(event); taken && file != media.end() && rate > 0.0)
@@ -982,6 +1010,7 @@ namespace gnubase::ui
 		showFades();
 		showAutomationLanes();
 		showPointer();
+		placeHitpoints();
 	}
 
 	void EventDisplay::followTransport(const Json& status, engine::RequestId request)
@@ -1202,6 +1231,7 @@ namespace gnubase::ui
 		placeAutomation();
 		placePartMarks();
 		placeCuttingPositions();
+		placeHitpoints();
 		showGrid();
 
 		// The overview line shows the whole project, and the view as a rectangle.
@@ -1330,6 +1360,46 @@ namespace gnubase::ui
 		for (size_t i = 0; i < lines.size(); ++i)
 			if (Rml::Element* line = m_cuts->GetChild(static_cast<int>(i)))
 				line->SetProperty(Rml::PropertyId::Left, dp(lines[i]));
+	}
+
+	// The selected audio events' hitpoints (reference manual p. 636): a line with a handle at the top of the event's
+	// lane at each hitpoint that counts, while the zoom is high enough for them to be g_hitpointDistance dp apart.
+	void EventDisplay::placeHitpoints()
+	{
+		if (!alive())
+			return;
+		const double scale = m_view.scale > 0.0 ? m_view.scale : g_minScale;
+		std::string rml;
+		std::vector<std::pair<double, size_t>> placed; // x in dp, lane
+		for (const Shown& shown : m_events)
+		{
+			if (shown.hitpoints.empty() || !std::binary_search(m_selection.begin(), m_selection.end(), shown.id) ||
+				shown.lane + 1 >= m_laneTops.size())
+				continue;
+			double last = std::numeric_limits<double>::lowest();
+			for (const double at : shown.hitpoints)
+			{
+				const double x = (at - m_view.start) / scale;
+				if (x < 0.0 || x > width() || x - last < g_hitpointDistance)
+					continue;
+				last = x;
+				rml += R"(<div class="hitpoint"><div class="hitpoint-line"/><div class="hitpoint-handle"/></div>)";
+				placed.emplace_back(x, shown.lane);
+			}
+		}
+		if (rml != m_hitpointRows)
+		{
+			m_hitpointRows = rml;
+			m_hitpoints->SetInnerRML(rml);
+		}
+		for (size_t i = 0; i < placed.size(); ++i)
+			if (Rml::Element* marker = m_hitpoints->GetChild(static_cast<int>(i)))
+			{
+				const size_t lane = placed[i].second;
+				marker->SetProperty(Rml::PropertyId::Left, dp(placed[i].first));
+				marker->SetProperty(Rml::PropertyId::Top, dp(m_laneTops[lane] - m_view.top));
+				marker->SetProperty(Rml::PropertyId::Height, dp(m_laneTops[lane + 1] - m_laneTops[lane]));
+			}
 	}
 
 	double EventDisplay::ownHeight(uint64_t track) const
@@ -1857,6 +1927,7 @@ namespace gnubase::ui
 		case Drag::Click:
 		case Drag::FadeIn:
 		case Drag::FadeOut:
+		case Drag::Crossfade:
 		case Drag::Automation:
 		case Drag::Volume:
 		case Drag::VolumePoint:

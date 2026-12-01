@@ -280,9 +280,9 @@ namespace gnubase::engine
 		Json importMidiFile(Project& project, CommandContext& context);
 		void registerAudioFileCommands(Engine& engine, Jobs& jobs); // audiofilecommands.cpp: audioFile.import
 		Json importAudioFiles(Project& project, CommandContext& context, Jobs& jobs);
-		void registerRecordingCommands(Engine& engine); // recording.cpp: recording.add
-		void registerRenderCommands(Engine& engine);    // renderinplace.cpp: track.freeze, track.renderInPlace
-		Json addRecording(Project& project, CommandContext& context);
+		void registerRecordingCommands(Engine& engine, Jobs& jobs); // recording.cpp: recording.add
+		void registerRenderCommands(Engine& engine); // renderinplace.cpp: track.freeze, track.renderInPlace
+		Json addRecording(Project& project, CommandContext& context, Jobs& jobs);
 		void registerPoolCommands(Engine& engine, Jobs& jobs); // pool.cpp: pool.*, poolFolder.*, clip.set, media (#93)
 		void registerFadeCommands(Engine& engine);             // fadeedits.cpp: fades, crossfades and auto fades
 		void registerWarpCommands(Engine& engine);      // warp.cpp: musical mode, definition grid, warp markers (#144)
