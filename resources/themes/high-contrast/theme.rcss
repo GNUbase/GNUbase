@@ -1601,6 +1601,18 @@
 	{
 		color: #c8c8c8;
 	}
+	.inspector .insert.empty .insert-name
+	{
+		color: #c8c8c8;
+	}
+	menuitem svg.effect-favorite
+	{
+		color: #c8c8c8;
+	}
+	menuitem.favorite svg.effect-favorite
+	{
+		color: #ffff00;
+	}
 	.inspector .midi-effect-slot.off select
 	{
 		color: #c8c8c8;

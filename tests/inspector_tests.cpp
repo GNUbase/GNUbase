@@ -896,15 +896,15 @@ TEST_CASE("the inspector shows the selected track, and its controls change the t
 	CHECK(attribute(window.app, ".inspector select[control=input]", "value") ==
 		std::to_string(window.channel(audio).at("input").get<uint64_t>()));
 
-	// Inserts: an overview of the slots, bypassed ones marked.
+	// Inserts: the slots, the loaded one marked when bypassed.
 	const uint64_t slot =
 		window.call("plugin.insert", {{"channel", window.channel(audio).at("id")}, {"plugin", "builtin:eq"}})
 			.at("slot")
 			.at("id")
 			.get<uint64_t>();
-	REQUIRE(window.app.waitUntil([&] { return elements(window.app, ".inspector .insert").size() == 1; }));
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, ".inspector .insert:not(.empty)").size() == 1; }));
 	window.call("plugin.set", {{"slot", slot}, {"bypass", true}});
-	CHECK(window.app.waitUntil([&] { return hasClass(window.app, ".inspector .insert", "bypassed"); }));
+	CHECK(window.app.waitUntil([&] { return hasClass(window.app, ".inspector .insert[slot=0]", "bypassed"); }));
 
 	// The notepad: what is typed is the channel's notes once the field loses the focus.
 	window.click(".inspector textarea.notepad");
@@ -961,6 +961,130 @@ TEST_CASE("the inspector shows the selected track, and its controls change the t
 	window.list.select({marker});
 	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, ".inspector [section=basics]", "unavailable"); }));
 	CHECK(hasClass(window.app, ".inspector [section=notepad]", "unavailable"));
+}
+
+TEST_CASE("the inspector's Inserts section selects effects with search and favorites, and bypasses, deactivates and "
+		  "removes them",
+	"[ui]")
+{
+	Window window;
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Vox"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 1; }));
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Vox"));
+	CHECK_FALSE(hasClass(window.app, ".inspector [section=inserts]", "unavailable"));
+	const auto slots = [&] { return window.channel(audio).at("slots"); };
+	const auto listed = [&]
+	{ return window.call("plugin.list", {{"channel", window.channel(audio).at("id")}}).at("slots"); };
+	const std::string first = ".inspector [section=inserts] .insert[slot=0]";
+
+	// All sixteen slots show; an empty one offers the effect selector (reference manual p. 544), which lists the
+	// effects, not the instruments.
+	CHECK(elements(window.app, ".inspector [section=inserts] .insert").size() == 16);
+	CHECK(hasClass(window.app, first, "empty"));
+	CHECK(element(window.app, first + " .insert-name").at("text") == "1");
+	window.click(first + " .insert-name");
+	REQUIRE(hasClass(window.app, "#inspector-effect-menu", "open"));
+	CHECK(!elements(window.app, "#inspector-effect-menu menuitem[effect=\"builtin:eq\"]").empty());
+	CHECK(!elements(window.app, "#inspector-effect-menu menuitem[effect=\"builtin:gainPan\"]").empty());
+	CHECK(elements(window.app, "#inspector-effect-menu menuitem[effect=\"builtin:testSynth\"]").empty());
+
+	// The search leaves out the effects whose name doesn't have the text, in any case.
+	window.click("#inspector-effect-menu input.insert-search");
+	window.app.ui().text(std::nullopt, "GAIN");
+	window.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(hasClass(window.app, "#inspector-effect-menu menuitem[effect=\"builtin:eq\"]", "hidden"));
+	CHECK_FALSE(hasClass(window.app, "#inspector-effect-menu menuitem[effect=\"builtin:gainPan\"]", "hidden"));
+	for (int i = 0; i < 4; ++i)
+		window.app.ui().key(std::nullopt, "Backspace");
+	window.app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(hasClass(window.app, "#inspector-effect-menu menuitem[effect=\"builtin:eq\"]", "hidden"));
+
+	// A star marks a favorite, which the selector lists under Favorites, without inserting anything (p. 563).
+	window.click("#inspector-effect-menu menuitem[effect=\"builtin:eq\"] .effect-favorite");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.call("settings.get", {{"key", "ui.effectFavorites"}}).at("value").size() == 1; }));
+	CHECK(window.call("settings.get", {{"key", "ui.effectFavorites"}}).at("value")[0] == "builtin:eq");
+	CHECK(slots().empty());
+	CHECK(hasClass(window.app, "#inspector-effect-menu", "open"));
+	REQUIRE(
+		window.app.waitUntil([&] { return !elements(window.app, "#inspector-effect-menu .effect-header").empty(); }));
+	CHECK(hasClass(window.app, "#inspector-effect-menu menuitem[effect=\"builtin:eq\"]", "favorite"));
+	// Clicking the star again takes the favorite away.
+	window.click("#inspector-effect-menu menuitem[effect=\"builtin:eq\"] .effect-favorite");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.call("settings.get", {{"key", "ui.effectFavorites"}}).at("value").empty(); }));
+	window.click("#inspector-effect-menu menuitem[effect=\"builtin:eq\"] .effect-favorite");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.call("settings.get", {{"key", "ui.effectFavorites"}}).at("value").size() == 1; }));
+
+	// An effect chosen goes into the slot, active and not bypassed, and its control panel opens (pp. 544, 563).
+	window.click("#inspector-effect-menu menuitem[effect=\"builtin:gainPan\"]");
+	REQUIRE(window.app.waitUntil([&] { return slots().size() == 1; }));
+	CHECK(listed()[0].at("plugin") == "builtin:gainPan");
+	CHECK(listed()[0].at("active") == true);
+	CHECK(listed()[0].at("bypass") == false);
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, first, "empty"); }));
+	CHECK(element(window.app, first + " .insert-name").at("text") == "Gain and pan");
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, first, "open"); }));
+	// Its parameters show, and a change in one goes to the engine (parameter.set).
+	const std::string gain = first + " valuefield[control=inserts-0-parameter-0]";
+	REQUIRE(window.app.waitUntil([&] { return !elements(window.app, gain).empty(); }));
+	window.type(gain, "-6");
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			const Json parameters = window.call("plugin.get", {{"slot", slots()[0]}}).at("slot").at("parameters");
+			return std::any_of(parameters.begin(), parameters.end(),
+				[](const Json& each) { return each.at("parameter") == 0 && each.at("value") == -6.0; });
+		}));
+
+	// Bypass and deactivate (pp. 547-548): the slot says so.
+	window.click(first + " button[control=inserts-0-bypass]");
+	REQUIRE(window.app.waitUntil([&] { return listed()[0].at("bypass") == true; }));
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, first, "bypassed"); }));
+	window.click(first + " button[control=inserts-0-active]");
+	REQUIRE(window.app.waitUntil([&] { return listed()[0].at("active") == false; }));
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, first, "inactive"); }));
+	window.click(first + " button[control=inserts-0-active]");
+	REQUIRE(window.app.waitUntil([&] { return listed()[0].at("active") == true; }));
+
+	// A click on the loaded slot's name closes and opens its control panel, as the edit button does.
+	window.click(first + " .insert-name");
+	CHECK_FALSE(hasClass(window.app, first, "open"));
+	window.click(first + " .insert-edit");
+	CHECK(hasClass(window.app, first, "open"));
+
+	// The slot's context menu inserts another effect above the loaded one, and removes it again.
+	window.click(first + " .insert-name", ui::MouseButton::Right);
+	REQUIRE(hasClass(window.app, "#inspector-insert-menu", "open"));
+	CHECK_FALSE(hasClass(window.app, "#inspector-insert-menu .insert-menu-remove", "disabled"));
+	window.click("#inspector-insert-menu .insert-menu-select");
+	REQUIRE(hasClass(window.app, "#inspector-effect-menu", "open"));
+	window.click("#inspector-effect-menu menuitem[effect=\"builtin:eq\"]");
+	REQUIRE(window.app.waitUntil([&] { return slots().size() == 2; }));
+	CHECK(listed()[0].at("plugin") == "builtin:eq");
+	CHECK(listed()[1].at("plugin") == "builtin:gainPan");
+	// The inspector shows both slots before the menu acts on the second one.
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, ".inspector .insert:not(.empty)").size() == 2; }));
+	window.click(".inspector [section=inserts] .insert[slot=1] .insert-name", ui::MouseButton::Right);
+	REQUIRE(hasClass(window.app, "#inspector-insert-menu", "open"));
+	CHECK_FALSE(element(window.app, "#inspector-insert-menu .insert-menu-remove")
+			.value("attributes", Json::object())
+			.contains("disabled"));
+	window.click("#inspector-insert-menu .insert-menu-remove");
+	REQUIRE(window.app.waitUntil([&] { return slots().size() == 1; }));
+	CHECK(listed()[0].at("plugin") == "builtin:eq");
+
+	// An empty slot's context menu offers no removal; the inspector shows the one slot left first.
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, ".inspector .insert:not(.empty)").size() == 1; }));
+	window.click(".inspector [section=inserts] .insert[slot=5] .insert-name", ui::MouseButton::Right);
+	REQUIRE(hasClass(window.app, "#inspector-insert-menu", "open"));
+	CHECK(element(window.app, "#inspector-insert-menu .insert-menu-remove")
+			.value("attributes", Json::object())
+			.contains("disabled"));
+	window.app.ui().key(std::nullopt, "Escape");
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, "#inspector-insert-menu", "open"); }));
 }
 
 TEST_CASE("the inspector's setup pane saves and recalls presets, and Reset All brings the default order back", "[ui]")

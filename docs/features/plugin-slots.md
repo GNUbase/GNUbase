@@ -34,6 +34,14 @@ new channel and index, then `automationLane.removed` for the lanes of its parame
 order as redoing the move, and as undoing it, which adds the lanes back. Within a channel only the order changes,
 which `channel.changed` carries.
 
+## In the UI
+
+The inspector's Inserts section (docs/features/inspector.md) shows a channel's slots, one row each: a click on an empty
+slot's name opens the effect selector, which lists the effects of `processor.list` (not the instruments) with a search
+field and favorites (the user setting `ui.effectFavorites`), and inserts the chosen one with `plugin.insert`; a loaded
+slot's name or its edit button opens its control panel, whose parameter controls send `parameter.set`. Bypass and
+Activate per slot send `plugin.set`, and a slot's context menu selects another effect for it or removes the slot.
+
 ## Files
 
 In a DAWproject file, a built-in plugin is a `BuiltinDevice` in its channel's `Devices`, with a `RealParameter` for

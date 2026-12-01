@@ -2736,6 +2736,64 @@ splitter.column .splitter-grip-horizontal
 	padding: 2dp 6dp;
 }
 
+/* The Inserts section's slots (docs/features/inspector.md, #113): a row per slot with its bypass and activate
+   buttons, its name, which opens the effect selector when the slot is empty and else the effect control panel, and
+   its edit button; the panel shows while the slot is open. */
+.insert .insert-name
+{
+	flex: 1 1 0;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-align: left;
+}
+
+.insert .insert-bypass, .insert .insert-active, .insert .insert-edit
+{
+	flex-shrink: 0;
+	min-width: 0;
+	width: 22dp;
+	padding: 0;
+	text-align: center;
+}
+
+.insert .insert-edit
+{
+	margin-left: 2dp;
+}
+
+.insert.empty .insert-edit
+{
+	visibility: hidden;
+}
+
+.insert-panel
+{
+	display: none;
+	padding-left: 8dp;
+}
+
+.insert.open .insert-panel
+{
+	display: block;
+}
+
+/* The effect selector's search field (docs/features/inspector.md), and its favorite star on an item's right. */
+menu input.insert-search
+{
+	display: block;
+	width: 200dp;
+	margin: 2dp 4dp;
+}
+
+menuitem svg.effect-favorite
+{
+	float: right;
+	width: 12dp;
+	height: 12dp;
+	margin: 3dp 0 0 16dp;
+}
+
 /* The Track Versions section (docs/features/track-versions.md): the ID of the active version, the indicator that
    shows while the track has more than one, and the list a click activates one of. */
 .inspector-version-id
