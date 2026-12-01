@@ -118,6 +118,8 @@ sends engine commands, so whatever another client changes shows at once.
         .track-keyboard               .in-place rows: the host of the in-place editor's keyboard, at the row's right
                                           edge (p. 1259); the editor fills it (in-place-editor.md), and the row's
                                           right padding keeps the name and controls clear of it
+        .track-lane-headers           .in-place rows: under the keyboard, the host of the editor's controller lane
+                                          headers, one per lane at its lane's height (in-place-editor.md)
     .drop-line                    where dragged tracks go, .shown while dragging
 ```
 

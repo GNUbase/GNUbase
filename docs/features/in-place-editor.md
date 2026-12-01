@@ -50,6 +50,8 @@ keep its own height.
 #track-list listitem[value=<track>]   the track's row (track-list.md); .in-place while its editor is open
   .track-keyboard                     the host of the editor's keyboard, at the row's right edge beside the editor
                                       (p. 1259): the editor fills it with the piano keyboard (key-editor.md)
+  .track-lane-headers                 under the keyboard, the host of the editor's controller lane headers
+                                      (controller-lanes.md): a header per lane, at its lane's height
   button.in-place-toolbar-toggle      the triangle at its upper right, shown while .in-place: shows or hides the
                                       toolbar and the info line (p. 1259), .checked while they show
 menu#in-place-editing-mode-menu-inPlace-<track>, menu#in-place-active-part-menu-inPlace-<track>   in the body
@@ -71,10 +73,13 @@ menu#in-place-editing-mode-menu-inPlace-<track>, menu#in-place-active-part-menu-
   the info line and the controller lanes, sent as `note.*` and `editor.set` for the view `inPlace:<track>`. Presses,
   clicks and double clicks in an in-place editor stay there: the event display doesn't select, move or add parts under
   it. A press on a key of the keyboard in the track's row plays its pitch, and a drag on its left part zooms and
-  scrolls the pitches (p. 1261), and a right click below a lane's name adds and removes controller lanes
-  ([key-editor.md](key-editor.md), [controller-lanes.md](controller-lanes.md)). The keyboard follows the editor's
-  pitch zoom and scrolling: it is as high as the note display's rows and scrolled with them (`KeyEditor::setKeysHost`,
-  `KeyEditor::placeKeys`).
+  scrolls the pitches (p. 1261). The controller lane headers sit in the row too, under the keyboard
+  (`.track-lane-headers`), each at its lane's height and scrolled with the lane list: the lane's name menu chooses
+  what the lane shows, and a right click below a lane's name adds and removes controller lanes (p. 1261,
+  [key-editor.md](key-editor.md), [controller-lanes.md](controller-lanes.md)). The editor's own headers take no width
+  then, so the lanes' areas span the editor under the grid. The keyboard and the headers follow the editor
+  (`KeyEditor::setKeysHost`, `KeyEditor::setLaneHeaderHost`, `KeyEditor::placeKeys`, `KeyEditor::placeLaneHeaders`,
+  once a frame): the keyboard is as high as the note display's rows and scrolled with them.
   Dragging the selected notes onto another in-place editor's grid sends one `note.move` per source part, which moves
   them to that track's part at the drop, keeping their ids, their distances to the pressed one and every other field
   they have, as one undo step; the selected controller events go along, as in a move within the editor (p. 1188), each
@@ -138,8 +143,9 @@ toolbar and the info line ([key-editor.md](key-editor.md)).
   timeline; a key of the keyboard in the track's row held while the editor closes ending its pitch, and the keyboard
   leaving the row with the editor (key-editor.md); Q in the editor quantizing its selected note and not the selected
   part; a drag on the keyboard's left part in the track's row zooming the pitches and scrolling them, in the row's
-  keyboard as in the editor's rows; a double click on the lanes' footer strip closing it, and one on the strip's
-  buttons not; a note
+  keyboard as in the editor's rows; the lane headers in the row under the keyboard, each at its lane's height, the
+  lane menu opened from the row choosing the lane's controller, and the Articulations lane's controls clicked in
+  the row; a double click on the lanes' footer strip closing it, and one on the strip's buttons not; a note
   dragged into another in-place editor moving to that track's part with its id, as one undo step, with the other
   selected note, back with an undo into its selection, and dropped where the other track has no part or where a note
   wouldn't fit staying where it is; a selected controller event going along to the other part with its id, back with the

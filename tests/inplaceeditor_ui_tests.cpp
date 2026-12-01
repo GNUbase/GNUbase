@@ -79,12 +79,14 @@ namespace
 
 		std::string editor() const { return ".in-place-editor[track=\"" + std::to_string(track) + "\"]"; }
 
-		// The keyboard in a track's row of the track list, beside its in-place editor (reference manual p. 1259).
-		static std::string keysOf(uint64_t of)
-		{
-			return ".track-list listitem[value=\"" + std::to_string(of) + "\"] .key-editor-keys";
-		}
+		// A track's row in the track list, and in it the strip at its right edge that hosts the in-place editor's
+		// keyboard and, under it, its controller lane headers (reference manual p. 1259).
+		static std::string rowOf(uint64_t of) { return ".track-list listitem[value=\"" + std::to_string(of) + "\"]"; }
+		std::string row() const { return rowOf(track); }
+		static std::string keysOf(uint64_t of) { return rowOf(of) + " .key-editor-keys"; }
 		std::string keys() const { return keysOf(track); }
+		static std::string laneHeadersOf(uint64_t of) { return rowOf(of) + " .track-lane-headers"; }
+		std::string laneHeaders() const { return laneHeadersOf(track); }
 
 		// The toolbar's triangle at the upper right of the track's row in the track list (reference manual p. 1259).
 		std::string triangle() const
@@ -541,6 +543,111 @@ TEST_CASE("dragging the keyboard's left part zooms the pitches of an in-place ed
 	f.app.ui().drag(std::nullopt, {"", 0, ui::Point{left, high}}, {"", 0, ui::Point{left, high - 80}});
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(std::abs(f.box(f.keys() + " .key-editor-key[pitch=\"127\"]").at("y").get<double>() - (top - 80)) <= 1);
+}
+
+TEST_CASE("the in-place editor's lane menu opens from the track's row and chooses a controller", "[ui]")
+{
+	// Reference manual pp. 1160-1161: the lane's name button, in the lane header in the track's row under the
+	// keyboard (p. 1259), opens the lane menu, which chooses what the lane shows.
+	Fixture f;
+	f.app.call("editor.inPlace", {{"tracks", {f.track}}, {"open", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(f.editor() + " .key-note").size() == 2; }));
+	f.app.call("editor.set",
+		{{"editor", "inPlace:" + std::to_string(f.track)},
+			{"lanes", {{{"type", "velocity"}}, {{"type", "controller"}, {"number", 1}}}}});
+	// The row hosts a header per lane, under the keyboard, each at its lane's height in the editor.
+	REQUIRE(f.app.waitUntil([&] { return f.elements(f.laneHeaders() + " .controller-lane-header").size() == 2; }));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json headers = f.elements(f.laneHeaders() + " .controller-lane-header");
+			const Json lanes = f.elements(f.editor() + " .controller-lane");
+			if (headers.size() != 2 || lanes.size() != 2)
+				return false;
+			for (size_t i = 0; i < 2; ++i)
+			{
+				const Json header = headers.at(i).at("box");
+				const Json lane = lanes.at(i).at("box");
+				if (std::abs(header.at("y").get<double>() - lane.at("y").get<double>()) > 1 ||
+					std::abs(header.at("height").get<double>() - lane.at("height").get<double>()) > 1)
+					return false;
+			}
+			return true;
+		}));
+	const Json keyboardHost = f.box(f.row() + " .track-keyboard");
+	const Json headersHost = f.box(f.laneHeaders());
+	CHECK(headersHost.at("y").get<double>() >=
+		keyboardHost.at("y").get<double>() + keyboardHost.at("height").get<double>() - 1);
+	// The editor's own headers take no width: the lanes' areas span the editor, under the grid.
+	CHECK(f.box(f.editor() + " .controller-lane-header").at("width").get<double>() <= 1);
+	CHECK(std::abs(f.box(f.editor() + " .controller-lane-area").at("x").get<double>() -
+			  f.box(f.editor()).at("x").get<double>()) <= 1);
+
+	// The lane menu opens from the row's header and changes the lane's type.
+	const std::string menu = "#controller-lane-menu-inPlace-" + std::to_string(f.track);
+	f.click(f.laneHeaders() + " .controller-lane-type[lane-menu=\"1\"]");
+	f.click(menu + " menuitem[lane-type=probability]");
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("lanes").at(1).at("type") == "probability"; }));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements(f.laneHeaders() + " .controller-lane-type").at(1).at("text") == "Play Probability"; }));
+}
+
+TEST_CASE("the Articulations lane's controls work from the in-place editor's row", "[ui]")
+{
+	// Reference manual pp. 1287-1288: Collapse All Groups, Expand All Groups and Show/Hide Sound Slots Lane, in the
+	// Articulations lane's header in the track's row under the keyboard (p. 1259).
+	Fixture f;
+	const Json map = f.app.call("articulationMap.add",
+		{{"name", "Strings"}, {"groups", {"Length", "Style"}},
+			{"articulations",
+				{{{"name", "Arco"}, {"type", "direction"}, {"group", 0}},
+					{{"name", "Pizzicato"}, {"type", "direction"}, {"group", 1}}}},
+			{"slots", {{{"name", "Arco"}}}}});
+	f.app.call("track.set", {{"track", f.track}, {"articulationMap", map.at("map").at("id")}});
+	f.app.call("editor.inPlace", {{"tracks", {f.track}}, {"open", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(f.editor() + " .key-note").size() == 2; }));
+	f.app.call("editor.set",
+		{{"editor", "inPlace:" + std::to_string(f.track)},
+			{"lanes", {{{"type", "velocity"}}, {{"type", "articulations"}}}}});
+	// The articulations' names and the lane's controls are in the row's header, at the lane's height.
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return f.elements(f.laneHeaders() + " .articulation-name").size() == 2 &&
+				f.elements(f.laneHeaders() + " .articulation-control").size() == 3;
+		}));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json header = f.box(f.laneHeaders() + " .controller-lane-header[lane=\"1\"]");
+			const Json lane = f.box(f.editor() + " .controller-lane[lane=\"1\"]");
+			return std::abs(header.at("y").get<double>() - lane.at("y").get<double>()) <= 1 &&
+				std::abs(header.at("height").get<double>() - lane.at("height").get<double>()) <= 1;
+		}));
+
+	// A lane's control in the row, clicked once its header has followed the lane list's scroll into view: the
+	// Articulations lane lies below the velocity lane, past the lane list's lower edge, so the list is scrolled first.
+	const auto control = [&](const std::string& action)
+	{
+		const std::string button = f.laneHeaders() + " .articulation-control[lane-action=" + action + "]";
+		f.app.ui().wheel(std::nullopt, {f.editor() + " .controller-lane-list", 0, std::nullopt}, 0.0F, 6.0F);
+		REQUIRE(f.app.waitUntil(
+			[&]
+			{
+				const Json host = f.box(f.laneHeaders());
+				const Json box = f.box(button);
+				return box.at("y").get<double>() >= host.at("y").get<double>() - 1 &&
+					box.at("y").get<double>() + box.at("height").get<double>() <=
+					host.at("y").get<double>() + host.at("height").get<double>() + 1;
+			}));
+		f.click(button);
+	};
+
+	// Collapse All Groups and Expand All Groups, clicked in the row.
+	control("collapseGroups");
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("collapsedGroups") == Json::array({0, 1}); }));
+	control("expandGroups");
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("collapsedGroups").empty(); }));
 }
 
 TEST_CASE("a double click on the lanes' footer closes the in-place editor", "[ui]")
