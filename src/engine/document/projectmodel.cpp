@@ -4041,7 +4041,9 @@ namespace gnubase::engine
 					throw;
 				}
 				announceWarpedEvents(before, m_project, context);
-				if (action.empty()) // a transaction
+				if (context.unrecorded())
+					announceHistory(context, false); // no undo step: the history stays as it was
+				else if (action.empty())             // a transaction
 					record(context.parameters().at("description").get<std::string>(), before, std::move(change),
 						context, context.parameters().value("merge", std::string()));
 				else

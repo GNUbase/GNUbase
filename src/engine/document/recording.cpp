@@ -599,9 +599,11 @@ namespace gnubase::engine
 			}
 			const ObjectId clip = run("clip.add", {{"media", added.at("id")}}).at("clip").at("id").get<ObjectId>();
 			// Enable Automatic Hitpoint Detection (editing.automaticHitpointDetection, reference manual p. 1598):
-			// the recorded file's clip gets its hitpoints detected in a job of its own, as an imported file does.
+			// the recorded file's clip gets its hitpoints detected in a job of its own, as an imported file does,
+			// but with no undo step of its own — the detected hitpoints are analysis of the clip, which goes with
+			// the clip when the recording is undone.
 			if (automaticHitpointDetection(context))
-				startDetectHitpointsJob(*this, jobs, clip);
+				startDetectHitpointsJob(*this, jobs, clip, false);
 			media.push_back(added.at("id"));
 			clips.push_back(clip);
 			// A cycle recording divides its clip into regions, one per take (reference manual p. 226), named by lap.

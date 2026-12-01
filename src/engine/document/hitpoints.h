@@ -20,11 +20,12 @@ namespace gnubase::engine
 	// CommandError if it can't. With a job, checks for job.cancel and reports its progress between blocks.
 	std::vector<Hitpoint> detectHitpoints(const MediaFile& media, JobContext* job = nullptr);
 
-	// The job clip.detectHitpoints starts: reads the clip's file, then sets what it found with clip.setHitpoints, one
-	// undo step of its own, refusing a clip removed meanwhile, another project opened or the media relinked. The
-	// automatic detection on import or record (editing.automaticHitpointDetection, reference manual pp. 637, 1598)
-	// starts the same job for the clip just added. Returns the job as job.get shows it.
-	Json startDetectHitpointsJob(ProjectModel& model, Jobs& jobs, ObjectId clip);
+	// The job clip.detectHitpoints starts: reads the clip's file, then sets what it found with clip.setHitpoints,
+	// refusing a clip removed meanwhile, another project opened or the media relinked. The automatic detection on
+	// import or record (editing.automaticHitpointDetection, reference manual pp. 637, 1598) starts the same job for
+	// the clip just added, with step false, so that the detected hitpoints are analysis the history doesn't record;
+	// the command itself records an undo step. Returns the job as job.get shows it.
+	Json startDetectHitpointsJob(ProjectModel& model, Jobs& jobs, ObjectId clip, bool step = true);
 
 	// Whether the user setting editing.automaticHitpointDetection is on (reference manual p. 1598): imported or newly
 	// recorded audio gets its hitpoints detected automatically.

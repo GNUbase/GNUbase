@@ -213,9 +213,10 @@ namespace gnubase::engine
 					const Json clip = run("clip.add", clipParameters).at("clip");
 					// Enable Automatic Hitpoint Detection (editing.automaticHitpointDetection, reference manual
 					// p. 1598): the imported file's clip gets its hitpoints detected in a job of its own, as
-					// clip.detectHitpoints runs it.
+					// clip.detectHitpoints runs it, but with no undo step of its own — the detected hitpoints are
+					// analysis of the clip, which goes with the clip when the import is undone.
 					if (automaticHitpointDetection(context))
-						startDetectHitpointsJob(*this, jobs, clip.at("id").get<ObjectId>());
+						startDetectHitpointsJob(*this, jobs, clip.at("id").get<ObjectId>(), false);
 					if (clipsOnly)
 						continue;
 

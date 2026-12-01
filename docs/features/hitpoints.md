@@ -13,8 +13,10 @@ clip removed meanwhile, another project opened or the clip's file relinked fails
 When an audio file is added to the project by importing (`audioFile.import`, also into the pool with `clipsOnly`) or by
 recording (`recording.add`), its clip's hitpoints are detected automatically with the same job, if the user setting
 `editing.automaticHitpointDetection` (Enable Automatic Hitpoint Detection, Preferences > Editing > Audio, reference
-manual p. 1598) is on, which it is by default. The job is one of its own, not part of the import's or the recording's
-undo step.
+manual p. 1598) is on, which it is by default. The job is one of its own, and its result is applied with
+`clip.setHitpoints` `step: false`, so that it records no undo step of its own: the detected hitpoints are analysis of
+the clip, which goes with the clip when the import's or the recording's step is undone, and the job's result doesn't
+drop the redo history whenever it lands.
 
 Each channel's peak level is followed by two envelopes, one of the samples and one of their differences (the high
 frequencies, so that a hi-hat stands out over a kick drum's decay), which jump up with the signal and fall with a
@@ -42,7 +44,7 @@ DAWproject has no place for. Each command is one undo step and emits `clip.chang
 | Command | What it does | Reference |
 |---|---|---|
 | `clip.detectHitpoints` | Detects the clip's hitpoints, in place of those it has then, as a job | p. 637 |
-| `clip.setHitpoints` | Sets a clip's hitpoints as given: what the detection found, or hitpoints from elsewhere | |
+| `clip.setHitpoints` | Sets a clip's hitpoints as given: what the detection found, or hitpoints from elsewhere; `step: false` (engine-posted commands only, the automatic detection's job) records no undo step | |
 | `clip.setHitpointFilter` | Threshold, Intensity and Minimum Length | p. 638 |
 | `clip.addHitpoint` | Inserts one, locked, measured where it is | p. 640 |
 | `clip.setHitpoint` | Moves (and so locks and measures) one, locks, disables or resets it | p. 640 |
@@ -234,8 +236,9 @@ hand-annotated onsets (room sound, bleed, flams) are yet to come.
 
 - `tests/hitpoints_tests.cpp`: with `editing.automaticHitpointDetection` on, its default, `audioFile.import` (with
   events, and `clipsOnly` into the pool) and `recording.add` each start a `clip.detectHitpoints` job whose result
-  sets the new clip's hitpoints to the loop's hits within 5 ms, which the project then has; with the setting off, no
-  job starts and the clip keeps none.
+  sets the new clip's hitpoints to the loop's hits within 5 ms, which the project then has; the detection records no
+  undo step of its own, so the import or recording stays one step and one Undo after the job ended removes it, and
+  the redo history survives the job's result; with the setting off, no job starts and the clip keeps none.
 
 - `tests/hitpoints_ui_tests.cpp`: the project window shows the selected audio event's hitpoints at where they play
   while the zoom is high enough, none without a selection or while the filter leaves them all out, and only the first

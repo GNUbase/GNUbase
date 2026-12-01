@@ -167,9 +167,6 @@ namespace
 			run(client, "settings.set", {{"key", "audio.autoMonitoring"}, {"value", "manual"}});
 			run(client, "project.set", {{"recordBitDepth", "float32"}});
 			run(client, "project.save", {{"path", (dir.path() / "take.dawproject").u8string()}});
-			// Automatic hitpoint detection off: these tests check the recording's own undo steps, not the
-			// clip.detectHitpoints job that starts on every recorded clip (tests/hitpoints_tests.cpp).
-			run(client, "settings.set", {{"key", "editing.automaticHitpointDetection"}, {"value", false}});
 			const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
 			track = idOf(added, "track");
 			channel = idOf(added, "channel");
@@ -912,8 +909,6 @@ TEST_CASE("recording.add applies the audio record modes to the events a take ove
 	const gnubase::test::TempDir dir;
 	Engine engine;
 	Client client(engine);
-	// Automatic hitpoint detection off: this checks the recording's own undo step, not the detection job's.
-	run(client, "settings.set", {{"key", "editing.automaticHitpointDetection"}, {"value", false}});
 	const std::string file = writeRamp(dir, 2000);
 	const ObjectId track = idOf(run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}), "track");
 	const ObjectId media = idOf(run(client, "media.add", {{"path", file}}), "media");

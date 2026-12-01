@@ -1124,8 +1124,6 @@ TEST_CASE("a recording of an audio and a MIDI track together is one recording.ad
 		{{"blockSize", 64}, {"captureSeconds", 1},
 			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 440.0}, {"Level", 0.5}}}}}});
 	run(client, "settings.set", {{"key", "audio.autoMonitoring"}, {"value", "manual"}});
-	// Automatic hitpoint detection off: this checks the recording's own undo step, not the detection job's.
-	run(client, "settings.set", {{"key", "editing.automaticHitpointDetection"}, {"value", false}});
 	run(client, "project.save", {{"path", (dir.path() / "take.dawproject").u8string()}});
 	const Json audio = run(client, "track.add", {{"type", "audio"}});
 	run(client, "channel.set", {{"channel", audio.at("channel").at("id")}, {"recordEnable", true}});

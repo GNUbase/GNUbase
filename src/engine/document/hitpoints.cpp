@@ -620,20 +620,22 @@ namespace gnubase::engine
 		return context.call("settings.get", {{"key", "editing.automaticHitpointDetection"}}).at("value").get<bool>();
 	}
 
-	Json startDetectHitpointsJob(ProjectModel& model, Jobs& jobs, ObjectId clip)
+	Json startDetectHitpointsJob(ProjectModel& model, Jobs& jobs, ObjectId clip, bool step)
 	{
 		const Project& project = model.project();
 		const auto found = project.clips.find(clip);
 		require(found != project.clips.end(), "no clip " + std::to_string(clip));
 		return jobs.start("clip.detectHitpoints",
-			[clip, media = project.media.at(found->second.media), opened = model.openedRevision()](JobContext& job)
+			[clip, step, media = project.media.at(found->second.media), opened = model.openedRevision()](
+				JobContext& job)
 			{
 				Json hitpoints = Json::array();
 				for (const Hitpoint& hitpoint : detectHitpoints(media, &job))
 					hitpoints.push_back(
 						{{"position", hitpoint.position}, {"peak", hitpoint.peak}, {"intensity", hitpoint.intensity}});
 				return job.command("clip.setHitpoints",
-					{{"clip", clip}, {"hitpoints", std::move(hitpoints)}, {"project", opened}, {"path", media.path}});
+					{{"clip", clip}, {"hitpoints", std::move(hitpoints)}, {"project", opened}, {"path", media.path},
+						{"step", step}});
 			});
 	}
 
@@ -714,10 +716,14 @@ namespace gnubase::engine
 				"intensity (0-1), and may say whether it is locked and disabled (default false); active is ignored, "
 				"so that a clip's hitpoints can be given as they come. With project (project.revision's), it fails if "
 				"another project was opened since; with path, if the clip's media file has another path now (it was "
-				"relinked), so that a job's hitpoints never go to another clip or file. " +
+				"relinked), so that a job's hitpoints never go to another clip or file. With step false, only for a "
+				"command the engine posted itself, such as the automatic hitpoint detection's job: the hitpoints are "
+				"set, announced and published as usual, but no undo step is recorded and the redo history stays — the "
+				"detected hitpoints are analysis of the clip, which goes with the clip when the step that added it is "
+				"undone. " +
 					hitpointsText,
 				objectSchema(
-					{{"clip", integer}, {"project", integer}, {"path", {{"type", "string"}}},
+					{{"clip", integer}, {"project", integer}, {"path", {{"type", "string"}}}, {"step", boolean},
 						{"hitpoints",
 							{{"type", "array"},
 								{"items",
@@ -730,6 +736,10 @@ namespace gnubase::engine
 			[&model](Project& project, CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
+				const bool step = parameters.value("step", true);
+				require(step || context.internal(), "step can be false only for a command the engine posted itself");
+				if (!step)
+					context.markUnrecorded();
 				require(!parameters.contains("project") ||
 						parameters.at("project").get<uint64_t>() == model.openedRevision(),
 					"another project was opened meanwhile");

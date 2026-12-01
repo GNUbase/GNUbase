@@ -1374,6 +1374,55 @@ TEST_CASE("imported and recorded audio gets its hitpoints detected automatically
 		waitForDetection(clip);
 	}
 
+	// With the setting on, the detection's result is analysis of the clip that history doesn't record: the import (or
+	// recording) is one undo step, and one Undo after the job ended removes it, hitpoints with it; the job's result
+	// doesn't add a step or drop the redo history meanwhile.
+	SECTION("the detection adds no undo step: one Undo after its job ended removes the import")
+	{
+		call("audioFile.import", {{"files", Json::array({file})}});
+		const int64_t clip = call("project.get").at("clips").at(0).at("id").get<int64_t>();
+		call("track.add", {{"type", "midi"}}); // another step, then undone, so that a redo history is there to keep
+		call("history.undo");
+		waitForDetection(clip); // the job ends meanwhile
+		Json history = call("history.get");
+		CHECK(history.at("steps").size() == 2); // Import audio files, Add track — no step for the hitpoints
+		CHECK(history.at("position") == 1);
+		CHECK(history.at("steps").at(1).at("action") == "Add track");
+		call("history.undo"); // one Undo removes the import
+		history = call("history.get");
+		CHECK(history.at("position") == 0);
+		CHECK(history.at("steps").size() == 2); // still no step of the detection's own
+		const Json undone = call("project.get");
+		CHECK(undone.at("audioEvents").empty());
+		CHECK(undone.at("clips").empty()); // the clip went with the import, hitpoints with the clip
+		call("history.redo");
+		CHECK(call("project.get").at("clips").at(0).at("id") == clip);
+	}
+
+	SECTION("the detection adds no undo step: one Undo after its job ended removes the recording")
+	{
+		const auto track = call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+		const Json result = call("recording.add",
+			{{"tracks",
+				Json::array({{{"track", track}, {"path", file},
+					{"takes", Json::array({{{"position", 0}, {"offset", 0}, {"length", 48000}}})}}})}});
+		const int64_t clip = result.at("clips").at(0).get<int64_t>();
+		call("track.add", {{"type", "midi"}});
+		call("history.undo");
+		waitForDetection(clip);
+		Json history = call("history.get");
+		CHECK(history.at("steps").size() == 3); // Add track, Record, Add track — no step for the hitpoints
+		CHECK(history.at("position") == 2);
+		CHECK(history.at("steps").at(1).at("action") == "Record");
+		call("history.undo"); // one Undo removes the recording
+		history = call("history.get");
+		CHECK(history.at("position") == 1);
+		CHECK(history.at("steps").size() == 3);
+		const Json undone = call("project.get");
+		CHECK(undone.at("audioEvents").empty());
+		CHECK(undone.at("clips").empty());
+	}
+
 	SECTION("with Enable Automatic Hitpoint Detection off, no job starts")
 	{
 		call("settings.set", {{"key", "editing.automaticHitpointDetection"}, {"value", false}});
