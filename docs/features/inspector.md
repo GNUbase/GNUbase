@@ -143,6 +143,12 @@ no editor is displayed in the lower zone.
                                    valuefield[control=noteExpression-max] and [control=noteExpression-min],
                                    button.inspector-expression-functions, which opens #inspector-expression-menu
                                    (.expression-used, .expression-all-visible, .expression-only-edited)
+    [section=quickControls]        tracks with a channel (#195, [quick-controls.md](quick-controls.md)): a row per
+                                   slot [slot=0..7] with select[control=quickControl-0] (the assigned parameter,
+                                   No Parameter for an empty slot) and its value in .quick-control-value
+                                   (select[control=quickControl-0-value] for a stepped parameter with options,
+                                   valuefield otherwise); the section's context menu
+                                   #inspector-quickcontrols-menu has Remove All QC Assignments (p. 1010)
     [section=chords]               MIDI and instrument tracks with a chord track: select[control=followChords]
     [section=articulations]        MIDI and instrument tracks: select[control=articulationMap],
                                    button.inspector-articulation-setup
@@ -205,6 +211,12 @@ no editor is displayed in the lower zone.
   Details: Input, MIDI Learn and its Max. and Min. Value, and Show Additional Functions: Show only used Expressions,
   Make all Expressions visible and Make only edited Expression visible, sent with `noteExpression.set` (`hidden` for
   the visibility).
+- **Quick Controls** (pp. 1007-1010, [quick-controls.md](quick-controls.md)): a row per slot with the parameter assigned
+  to it, chosen from the track's channel's parameters (`quickControl.assign`, No Parameter clears the slot), and its
+  value: a drop-down list of the options for a stepped parameter, a value field for the others, sent with
+  `quickControl.set`, where a drag, wheel turns or a held arrow key are one undo step. A right click on the section
+  header opens its context menu with Remove All QC Assignments (`quickControl.clear`). The slots and the parameters are
+  read with `quickControl.list` and `parameter.list` whenever the track shown or the project read changes.
 - **Chords** (pp. 1338-1340, [chord-track.md](chord-track.md)): MIDI and instrument tracks' Follow Chord Track
   (`chord.follow` `mode`), with Single Voice its voice and master, This Track's Voicings and Live Input, while the
   project has a chord track.
@@ -295,4 +307,8 @@ controller from a MIDI input, not from one outside all MIDI inputs, and ending w
   unavailable; Range Start, Range Length and Range End setting the range with no undo step, a start past the end and an
   end before the start changing nothing; Top Track and Bottom Track taking tracks in and out, not past the other edge;
   and another tool giving the info line back to the selected part with its own labels.
+- `tests/quickcontrols_ui_tests.cpp`: the Quick Controls section (#195, [quick-controls.md](quick-controls.md))
+  assigning parameters to slots from the drop-down lists, its value field and options list changing them in one undo
+  step, No Parameter and Remove All QC Assignments clearing the slots, the section unavailable on a track without a
+  channel, and another client's assignments and values showing.
 - `tests/mixerwindow_tests.cpp`: a drag of a mixer fader is one undo step.
