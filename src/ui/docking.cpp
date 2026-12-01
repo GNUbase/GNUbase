@@ -42,6 +42,8 @@ namespace gnubase::ui
 
 		// A panel in a window of its own opens this big, centred on the primary monitor, until the user moves it.
 		constexpr Size g_panelWindowSize{800, 500};
+		// A strip in a window of its own opens this big, centred on the primary monitor, until it has bounds.
+		constexpr Size g_stripWindowSize{800, 40};
 		constexpr double g_mostSize = 100000.0; // dp a zone or resizable element can have, whatever ui.layout says
 
 		// Whether a window's title bar has Show Menu Bar in its context menu (Windows, reference manual p. 55): a strip
@@ -271,6 +273,16 @@ namespace gnubase::ui
 						setFloating(id, false);
 						return;
 					}
+				// A floating strip's window closed: the strip docks where it was docked before.
+				for (auto& [id, shown] : m_stripShown)
+					if (shown.window == window.id())
+						if (const Strip* info = strip(id))
+						{
+							const auto docked = m_stripDocked.find(info->window + "/" + id);
+							setStripPlace(info->window, id,
+								docked != m_stripDocked.end() ? docked->second : defaultStripPlace(info->window, id));
+							return;
+						}
 			});
 		// Whenever a window's context updates to draw it, or for a screenshot: the window's size, the UI scale, a label
 		// the engine binding changed or the shown sections may have changed the room. The layout is the draw's own.
@@ -294,6 +306,12 @@ namespace gnubase::ui
 			if (Rml::Element* document = attached.document.get())
 				listen(*document, false);
 		for (auto& [id, shown] : m_shown)
+		{
+			shown.content.reset();
+			if (Rml::Element* document = shown.document.get())
+				listen(*document, false);
+		}
+		for (auto& [id, shown] : m_stripShown)
 		{
 			shown.content.reset();
 			if (Rml::Element* document = shown.document.get())
@@ -332,12 +350,20 @@ namespace gnubase::ui
 		apply();
 	}
 
+	void Docking::addStrip(Strip strip)
+	{
+		if (this->strip(strip.id) != nullptr)
+			throw std::invalid_argument("there is a strip " + strip.id + " already");
+		m_strips.push_back(std::move(strip));
+		apply();
+	}
+
 	void Docking::attach(const std::string& name, Rml::ElementDocument& document)
 	{
 		Attached& attached = m_windows[name];
 		if (Rml::Element* old = attached.document.get())
 			listen(*old, false);
-		attached = Attached{document.GetObserverPtr(), {}, {}, {}};
+		attached = Attached{document.GetObserverPtr(), {}, {}, {}, {}};
 		for (Rml::Element* container : elements(document, "[fit=room]"))
 			attached.fits.push_back(container->GetObserverPtr());
 		for (Rml::Element* zone : elements(document, "[zone]"))
@@ -351,10 +377,29 @@ namespace gnubase::ui
 			if (zone->QuerySelector(".zone-frame") == nullptr)
 				zone->AppendChild(document.CreateElement("div"))->SetClass("zone-frame", true);
 		}
+		// Each strip's default place, from where it is in the document: above the zones "top", below them "bottom".
+		if (const Rml::Element* zones = document.QuerySelector(".zones"))
+			for (const Rml::Element* strip : elements(document, "[strip]"))
+			{
+				bool top = false;
+				for (const Rml::Element* child = zones->GetParentNode()->GetFirstChild(); child != nullptr;
+					child = child->GetNextSibling())
+				{
+					if (child == strip)
+					{
+						top = true;
+						break;
+					}
+					if (child == zones)
+						break;
+				}
+				attached.stripDefaults[attribute(*strip, "strip")] = top ? "top" : "bottom";
+			}
 		makeMenus(name, attached);
 		listen(document, true);
 		document.UpdateDocument(); // for the flex directions that tell a zone's size from its height
 		applyWindow(name, attached);
+		applyStrips(true); // a strip that ui.layout has floating from the last session opens in its window
 	}
 
 	std::vector<Rml::Element*> Docking::elements(Rml::Element& root, const std::string& selector)
@@ -663,6 +708,11 @@ namespace gnubase::ui
 		for (const auto& [name, attached] : m_windows)
 			if (attached.document.get() == element.GetOwnerDocument())
 				return name;
+		// A floating strip's window belongs to its docking window too.
+		for (const auto& [id, shown] : m_stripShown)
+			if (shown.document.get() == element.GetOwnerDocument())
+				if (const Strip* info = strip(id))
+					return info->window;
 		return {};
 	}
 
@@ -670,6 +720,72 @@ namespace gnubase::ui
 	{
 		const auto it = std::find_if(m_panels.begin(), m_panels.end(), [&id](const Panel& p) { return p.id == id; });
 		return it == m_panels.end() ? nullptr : &*it;
+	}
+
+	const Strip* Docking::strip(const std::string& id) const
+	{
+		const auto it = std::find_if(m_strips.begin(), m_strips.end(), [&id](const Strip& s) { return s.id == id; });
+		return it == m_strips.end() ? nullptr : &*it;
+	}
+
+	Json& Docking::stripEntry(const std::string& window, const std::string& name)
+	{
+		Json& strips = m_layout["windows"][window]["strips"];
+		if (!strips.is_object())
+			strips = Json::object();
+		Json& entry = strips[name];
+		if (!entry.is_object())
+			entry = Json{{"visible", visible(window, name)}};
+		return entry;
+	}
+
+	std::string Docking::defaultStripPlace(const std::string& window, const std::string& name) const
+	{
+		const auto attached = m_windows.find(window);
+		if (attached != m_windows.end())
+			if (const auto it = attached->second.stripDefaults.find(name); it != attached->second.stripDefaults.end())
+				return it->second;
+		return "bottom";
+	}
+
+	std::string Docking::stripPlace(const std::string& window, const std::string& name) const
+	{
+		if (const Json* entry = find(m_layout, {"windows", window, "strips", name});
+			entry != nullptr && entry->is_object())
+			if (const Json* place = find(*entry, {"place"}); place != nullptr && place->is_string())
+			{
+				const std::string value = place->get<std::string>();
+				if (value == "top" || value == "bottom" || value == "floating")
+					return value;
+			}
+		return defaultStripPlace(window, name);
+	}
+
+	void Docking::setStripPlace(const std::string& window, const std::string& name, const std::string& place)
+	{
+		if (place != "top" && place != "bottom" && place != "floating")
+			return;
+		if (element(window, "[strip=" + name + "]") == nullptr)
+			return;
+		if (place == "floating" && strip(name) == nullptr) // only a registered strip can float
+			return;
+		if (stripPlace(window, name) == place)
+			return;
+		Json& entry = stripEntry(window, name);
+		// A window that is about to close keeps its bounds, for the next time the strip floats.
+		if (const StripShown& shown = m_stripShown[name]; shown.window != 0 && m_shell.find(shown.window) != nullptr)
+			keepBounds(entry, m_shell.bounds(shown.window), m_shell.displays());
+		entry["place"] = place;
+		if (place != "floating")
+			m_stripDocked[window + "/" + name] = place;
+		save();
+		apply();
+	}
+
+	Window* Docking::stripWindow(const std::string& id)
+	{
+		const auto it = m_stripShown.find(id);
+		return it == m_stripShown.end() || it->second.window == 0 ? nullptr : m_shell.find(it->second.window);
 	}
 
 	Json& Docking::zone(const std::string& window, const std::string& zone)
@@ -709,6 +825,9 @@ namespace gnubase::ui
 		const Json* value = find(m_layout, {"windows", window, "strips", name});
 		if (value != nullptr && value->is_boolean())
 			return value->get<bool>();
+		if (value != nullptr && value->is_object())
+			if (const Json* shown = find(*value, {"visible"}); shown != nullptr && shown->is_boolean())
+				return shown->get<bool>();
 		const Rml::Element* strip = element(window, "[strip=" + name + "]");
 		if (strip == nullptr)
 			return true;
@@ -727,7 +846,11 @@ namespace gnubase::ui
 			Json& strips = m_layout["windows"][window]["strips"];
 			if (!strips.is_object())
 				strips = Json::object();
-			strips[name] = visible;
+			// An entry that says where the strip is keeps its place; a plain one stays a boolean.
+			if (strips[name].is_object())
+				strips[name]["visible"] = visible;
+			else
+				strips[name] = visible;
 		}
 		save();
 		apply();
@@ -1104,6 +1227,12 @@ namespace gnubase::ui
 		for (const auto& [id, shown] : m_shown)
 			if (shown.window != 0 && m_shell.find(shown.window) != nullptr)
 				changed = keepBounds(m_layout["panels"][id], m_shell.bounds(shown.window), displays) || changed;
+		// A floating strip's window keeps its bounds and monitor in its strip's entry (#1322).
+		for (const auto& [id, shown] : m_stripShown)
+			if (shown.window != 0 && m_shell.find(shown.window) != nullptr)
+				if (const Strip* info = strip(id))
+					changed =
+						keepBounds(stripEntry(info->window, id), m_shell.bounds(shown.window), displays) || changed;
 		for (AppWindow& window : m_appWindows)
 		{
 			const WindowId id = window.current();
@@ -1154,6 +1283,8 @@ namespace gnubase::ui
 		{
 			applyFloating(false);
 			applyFloating(true);
+			applyStrips(false);
+			applyStrips(true);
 		}
 	}
 
@@ -1287,9 +1418,11 @@ namespace gnubase::ui
 	void Docking::apply()
 	{
 		applyFloating(false);
+		applyStrips(false);
 		for (auto& [name, attached] : m_windows)
 			applyWindow(name, attached);
 		applyFloating(true);
+		applyStrips(true);
 	}
 
 	void Docking::applyWindow(const std::string& window, Attached& attached)
@@ -1315,8 +1448,66 @@ namespace gnubase::ui
 		}
 		for (Rml::Element* sized : elements(*document, "[resizable]"))
 			applySize(*sized, find(m_layout, {"windows", window, "sizes", attribute(*sized, "resizable")}));
-		for (Rml::Element* strip : elements(*document, "[strip]"))
-			strip->SetClass("hidden", !visible(window, attribute(*strip, "strip")));
+		// The strips sit above or below the zones as ui.layout says: the top ones before the zones, the bottom ones
+		// after them, each in the document's order. A floating strip's element hides; its window shows it (#1322).
+		std::vector<Rml::Element*> tops;
+		std::vector<Rml::Element*> bottoms;
+		for (Rml::Element* stripElement : elements(*document, "[strip]"))
+		{
+			const std::string name = attribute(*stripElement, "strip");
+			const std::string place = stripPlace(window, name);
+			const bool floating = place == "floating" && strip(name) != nullptr;
+			if (!stripElement->IsClassSet("hidden"))
+			{
+				std::string key = window;
+				key += '/';
+				key += name;
+				m_stripHeights[key] = stripElement->GetBox().GetSize().y;
+			}
+			stripElement->SetClass("hidden", floating || !visible(window, name));
+			(place == "top" ? tops : bottoms).push_back(stripElement);
+		}
+		if (Rml::Element* zones = document->QuerySelector(".zones"))
+			if (Rml::Element* parent = zones->GetParentNode())
+			{
+				// Moves the strip to just before the element, or just after it when before is null.
+				const auto move = [parent](Rml::Element* strip, Rml::Element* before, Rml::Element* after)
+				{
+					if (before != nullptr)
+					{
+						if (strip->GetNextSibling() == before)
+							return strip;
+						Rml::ElementPtr taken = strip->GetParentNode()->RemoveChild(strip);
+						return parent->InsertBefore(std::move(taken), before);
+					}
+					if (after != nullptr && strip->GetPreviousSibling() == after)
+						return strip;
+					Rml::ElementPtr taken = strip->GetParentNode()->RemoveChild(strip);
+					return parent->InsertBefore(std::move(taken), after != nullptr ? after->GetNextSibling() : nullptr);
+				};
+				Rml::Element* anchor = zones;
+				for (Rml::Element* strip : tops)
+					move(strip, anchor, nullptr);
+				Rml::Element* after = anchor;
+				for (Rml::Element* strip : bottoms)
+					after = move(strip, nullptr, after);
+			}
+		// The context menu items that dock a strip or float it check where the strip is.
+		for (Rml::Element* item : elements(*document, "menuitem[strip-place]"))
+		{
+			const Rml::Element* menu = item;
+			while (menu != nullptr && menu->GetTagName() != "menu")
+				menu = menu->GetParentNode();
+			if (menu == nullptr || menu->GetId().empty())
+				continue;
+			const Rml::Element* strip = document->QuerySelector("[strip][contextmenu=" + menu->GetId() + "]");
+			if (strip == nullptr)
+				continue;
+			if (stripPlace(window, attribute(*strip, "strip")) == attribute(*item, "strip-place"))
+				item->SetAttribute("checked", "");
+			else
+				item->RemoveAttribute("checked");
+		}
 		// Show Menu Bar in the title bar's context menu of a window with a menu bar (Windows, reference manual p. 55).
 		if (document->QuerySelector("[strip=menuBar]") != nullptr)
 			for (const Window* shown : m_shell.windows())
@@ -1547,6 +1738,114 @@ namespace gnubase::ui
 		return content != nullptr;
 	}
 
+	// Closes the windows of strips that dock again, or opens those of strips that float in a window of their own
+	// (#1322): a top-level window that renders at its own monitor's scale, with the strip's bounds and monitor from
+	// ui.layout, moved onto a connected one if its monitor is gone.
+	void Docking::applyStrips(bool open)
+	{
+		for (const Strip& strip : m_strips)
+		{
+			const auto attached = m_windows.find(strip.window);
+			if (attached == m_windows.end() || attached->second.document.get() == nullptr)
+				continue;
+			// A strip of an app window that is closed, such as a mixer window's, waits for it.
+			const bool closed = std::any_of(m_appWindows.begin(), m_appWindows.end(), [&strip](const AppWindow& window)
+				{ return window.name == strip.window && window.setOpen && !window.open; });
+			const bool alone =
+				stripPlace(strip.window, strip.id) == "floating" && visible(strip.window, strip.id) && !closed;
+			StripShown& shown = m_stripShown[strip.id];
+			if (!open && !alone && shown.window != 0)
+			{
+				const WindowId window = shown.window;
+				shown = StripShown{};
+				m_shell.close(window);
+			}
+			else if (open && alone && shown.window == 0)
+			{
+				WindowSpec spec;
+				spec.title = strip.title;
+				spec.hidden = m_hiddenWindows;
+				// Where it was last, on a connected monitor; without saved bounds as wide as its window and as high
+				// as the strip was, centred.
+				const Json* entry = find(m_layout, {"windows", strip.window, "strips", strip.id});
+				spec.bounds = savedBounds(entry, g_stripWindowSize, m_shell.displays());
+				if (!spec.bounds)
+				{
+					spec.size = g_stripWindowSize;
+					for (const Window* host : m_shell.windows())
+						if (&host->context() == attached->second.document->GetContext())
+							spec.size.width = m_shell.bounds(host->id()).width;
+					if (const auto height = m_stripHeights.find(strip.window + "/" + strip.id);
+						height != m_stripHeights.end() && height->second > 0.0F)
+						spec.size.height = static_cast<int>(height->second);
+				}
+				try
+				{
+					const Window& window = m_shell.open(spec);
+					const std::filesystem::path stripWindow =
+						std::filesystem::path(m_panelWindow).replace_filename("strip-window.rml");
+					Rml::ElementDocument* document = window.context().LoadDocument(stripWindow.generic_u8string());
+					if (document == nullptr || document->GetElementById("strip") == nullptr)
+					{
+						m_shell.close(window.id());
+						logging::error("Cannot load the strip window {}", stripWindow.u8string());
+						continue;
+					}
+					document->Show();
+					shown.window = window.id();
+					if (!fillStripWindow(strip, shown, *document))
+						logging::warning("{} has no #strip now; the strip {} shows nothing until it docks",
+							stripWindow.u8string(), strip.id);
+				}
+				catch (const std::runtime_error& error)
+				{
+					logging::error("Cannot open a window for the strip {}: {}", strip.id, error.what());
+				}
+			}
+		}
+	}
+
+	bool Docking::fillStripWindow(const Strip& strip, StripShown& shown, Rml::ElementDocument& document)
+	{
+		auto attached = m_windows.find(strip.window);
+		document.SetTitle(strip.title);
+		document.SetAttribute("strip", strip.id);
+		listen(document, true);
+		shown.document = document.GetObserverPtr();
+		Rml::Element* content = document.GetElementById("strip");
+		if (content == nullptr)
+			return false;
+		// The strip's own look and attributes, from its element in the docking window, but the window's own context
+		// menu, which docks the strip.
+		if (attached != m_windows.end())
+			if (const Rml::Element* docked = attached->second.document->QuerySelector("[strip=" + strip.id + "]"))
+			{
+				for (const auto& [name, value] : docked->GetAttributes())
+					if (name != "contextmenu" && name != "id") // the window's own menu and element
+						content->SetAttribute(name, value);
+				content->SetClassNames(docked->GetClassNames());
+				content->SetClass("strip", true);
+				content->SetClass("hidden", false);
+			}
+		if (const Rml::Element* menu = document.GetElementById("strip-menu"))
+			content->SetAttribute("contextmenu", menu->GetId());
+		if (strip.create)
+			shown.content = strip.create(*content);
+		if (attached != m_windows.end())
+		{
+			// The sections the strip's create made there, in the user's order and hidden as ui.layout says.
+			learnSections(attached->second, document);
+			applySections(strip.window, attached->second, document);
+		}
+		for (Rml::Element* item : elements(document, "menuitem[strip-place]"))
+			if (attribute(*item, "strip-place") == stripPlace(strip.window, strip.id))
+				item->SetAttribute("checked", "");
+			else
+				item->RemoveAttribute("checked");
+		document.GetContext()->RequestNextUpdate(0);
+		return true;
+	}
+
 	void Docking::reload(Rml::ElementDocument& old, Rml::ElementDocument& loaded)
 	{
 		const auto attached =
@@ -1574,6 +1873,18 @@ namespace gnubase::ui
 				if (info != nullptr && !fillPanelWindow(*info, shown, loaded))
 					logging::warning("{} has no #panel-content now; the panel {} shows nothing until it docks",
 						m_panelWindow.u8string(), id);
+				return;
+			}
+		// A floating strip's window loaded again.
+		for (auto& [id, shown] : m_stripShown)
+			if (shown.document.get() == &old)
+			{
+				listen(old, false);
+				shown.content.reset();
+				const Strip* info = strip(id);
+				if (info != nullptr && !fillStripWindow(*info, shown, loaded))
+					logging::warning(
+						"the strip window has no #strip now; the strip {} shows nothing until it docks", id);
 				return;
 			}
 	}
@@ -1779,6 +2090,20 @@ namespace gnubase::ui
 				button != nullptr && button->GetId() == "dock")
 			{
 				later([this, id = attribute(*target->GetOwnerDocument(), "panel")] { setFloating(id, false); });
+			}
+			// A strip's context menu item that docks it at the window's top or bottom, or floats it (#1322).
+			else if (const Rml::Element* dockItem = closestWith(target, "strip-place");
+				dockItem != nullptr && !window.empty())
+			{
+				const Rml::Element* menu = target;
+				while (menu != nullptr && menu->GetTagName() != "menu")
+					menu = menu->GetParentNode();
+				const Rml::Element* stripElement = menu != nullptr && !menu->GetId().empty()
+					? target->GetOwnerDocument()->QuerySelector("[strip][contextmenu=" + menu->GetId() + "]")
+					: nullptr;
+				if (stripElement != nullptr)
+					later([this, window = std::move(window), name = attribute(*stripElement, "strip"),
+							  place = attribute(*dockItem, "strip-place")] { setStripPlace(window, name, place); });
 			}
 			else if (const Rml::Element* hider = closestWith(target, "hide"); hider != nullptr && !window.empty())
 			{

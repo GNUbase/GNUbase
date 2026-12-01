@@ -24,9 +24,9 @@ are by attributes, which `TransportControls` follows:
 | Tempo & Time Signature | Activate Tempo Track, tempo, Tap Tempo, Tap Tempo Mode, time signature | `project.set` `tempoTrackActive`, `tempo`, `signature`; `tempo.set`; `tempo.tap`, `transport.tapTempoMode` ([tempo-track.md](tempo-track.md)) |
 | Click | Activate Metronome Click | `transport.toggle` `metronome` |
 
-The sections keep the width of their controls. The transport bar shows the sections it has room for, as the toolbar
-does (`fit="room"`, [docking.md](docking.md)): in a project window under about 1240 dp wide the last sections go, the
-last of the order first, and come back in a wider one. The Left and Right Divider (pp. 307, 310, 65), hidden by
+The sections keep the width of their controls, and are centred in the strip, not packed to its left (#1322). The
+transport bar shows the sections it has room for, as the toolbar does (`fit="room"`, [docking.md](docking.md)): in a
+project window under about 1240 dp wide the last sections go, the last of the order first, and come back in a wider one. The Left and Right Divider (pp. 307, 310, 65), hidden by
 default, keep the sections outside them shown: those before the left divider and those after the right one, which
 stands before Click; the sections between them go instead. The setup pane shows, hides and moves them as sections, and
 they show as a line. The transport panel takes the width of its sections and has no dividers; one sized too narrow for
@@ -115,9 +115,11 @@ display at 150 % (#1450).
 The transport bar's sections are the docking system's set of sections `transport` ([docking.md](docking.md)):
 MIDI Auto Quantize (hidden by default), Left Divider, Locators, Locator Range Duration, Punch Points, Transport
 Controls, Time Displays, Tempo & Time Signature, Right Divider and Click; the panel's are the same without the dividers.
-A right click on the transport bar opens its setup pane (the reference's Set up Transport Bar, p. 306), a toggle
-button per section that shows or hides it, Show All, Reset All and presets ([docking.md](docking.md)); on Tap Tempo
-it opens the Tap Tempo Mode menu instead. The transport panel is a docking window of its own, `transportPanel`, with
+A right click on the transport bar opens its setup pane (the reference's Set up Transport Bar, p. 306), with Dock at
+Top, Dock at Bottom and Float in Window above it (#1322), then a toggle  button per section that shows or hides it, Show
+All, Reset All and presets ([docking.md](docking.md)); on Tap Tempo  it opens the Tap Tempo Mode menu instead. The bar
+is a movable strip ([docking.md](docking.md)): it can dock at the project window's top or bottom, or float in a window
+of its own, where it keeps its sections and its controls work the same. The transport panel is a docking window of its own, `transportPanel`, with
 the same pane for its own sections (Set up Transport Panel, p. 295). Both are kept in `ui.layout`, under `windows`,
 `project` and `transportPanel`, `sections`, `transport`.
 

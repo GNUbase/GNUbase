@@ -338,6 +338,7 @@ namespace gnubase::app
 		void followSampleEditor(const engine::Json& view);
 		// Quantizing (#132, docs/features/quantize.md, appquantize.cpp): the quantize panel, the Edit menu's quantize
 		// commands and what they quantize.
+		void addStrips();
 		void addQuantize();
 		// The commands that quantize what a command run in the window and zone takes: the notes of an editor, by part,
 		// or all notes of each part (none), and the editor's length quantize (empty for the project window).
@@ -475,6 +476,8 @@ namespace gnubase::app
 		ui::WindowId m_maxRecordTimeWindow = 0;
 		std::unique_ptr<ui::StatusLine> m_maxRecordTime; // the Max. Record Time window's
 		std::unique_ptr<ui::TransportControls> m_transportBar;
+		// The transport bar floated in a window of its own (#1322), while it floats there; the docking system owns it.
+		std::weak_ptr<ui::TransportControls> m_floatingTransportBar;
 		TransportWindow m_transportPanel;
 		TransportWindow m_timeDisplay;
 		ui::TransportPanelFit m_panelFit{m_shell, m_docking};   // the transport panel's width
