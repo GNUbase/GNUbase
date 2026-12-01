@@ -6,9 +6,11 @@
 #include "engine/audio/transport.h"
 #include "engine/document/chordtrack.h"
 #include "engine/document/document.h"
+#include "engine/document/hitpoints.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "engine/jobs/jobs.h"
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/drummaps.h"
 #include "engine/time/signaturemap.h"
@@ -399,7 +401,7 @@ namespace gnubase::engine
 		}
 	}
 
-	void ProjectModel::registerRecordingCommands(Engine& engine)
+	void ProjectModel::registerRecordingCommands(Engine& engine, Jobs& jobs)
 	{
 		const Json integer = {{"type", "integer"}};
 		const Json number = {{"type", "number"}};
@@ -488,10 +490,10 @@ namespace gnubase::engine
 				{{"type", "object"}, {"properties", {{"media", ids}, {"clips", ids}, {"events", ids}, {"parts", ids}}},
 					{"required", {"media", "clips", "events", "parts"}}},
 				false},
-			[this](Project& project, CommandContext& context) { return addRecording(project, context); });
+			[this, &jobs](Project& project, CommandContext& context) { return addRecording(project, context, jobs); });
 	}
 
-	Json ProjectModel::addRecording(Project& project, CommandContext& context)
+	Json ProjectModel::addRecording(Project& project, CommandContext& context, Jobs& jobs)
 	{
 		const Json& parameters = context.parameters();
 		const std::string mode = parameters.value("mode", std::string(g_audioRecordModes[0]));
@@ -596,6 +598,12 @@ namespace gnubase::engine
 				takes.push_back(next);
 			}
 			const ObjectId clip = run("clip.add", {{"media", added.at("id")}}).at("clip").at("id").get<ObjectId>();
+			// Enable Automatic Hitpoint Detection (editing.automaticHitpointDetection, reference manual p. 1598):
+			// the recorded file's clip gets its hitpoints detected in a job of its own, as an imported file does,
+			// but with no undo step of its own — the detected hitpoints are analysis of the clip, which goes with
+			// the clip when the recording is undone.
+			if (automaticHitpointDetection(context))
+				startDetectHitpointsJob(*this, jobs, clip, false);
 			media.push_back(added.at("id"));
 			clips.push_back(clip);
 			// A cycle recording divides its clip into regions, one per take (reference manual p. 226), named by lap.

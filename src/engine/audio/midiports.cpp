@@ -192,14 +192,13 @@ namespace gnubase::engine
 	}
 
 	void MidiPorts::send(int slot, const graph::EventBuffer& events, HostTime time, double sampleRate, HeldNotes& held,
-		const HeldNotes* only) noexcept
+		int64_t onlyOutput) noexcept
 	{
 		std::array<audio::MidiMessage, 3> messages;
 		bool queued = false;
 		for (const graph::ProcessEvent& event : events)
 		{
-			const int key = graph::noteKey(event);
-			if (only != nullptr && (key < 0 || !only->test(static_cast<size_t>(key))))
+			if (onlyOutput >= 0 && event.output != static_cast<uint32_t>(onlyOutput))
 				continue;
 			const HostTime due = time + static_cast<HostTime>(std::llround(event.offset * 1e9 / sampleRate));
 			const size_t count = MidiTap::toMidi1(event, messages);

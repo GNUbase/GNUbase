@@ -206,7 +206,6 @@ it, on a connected monitor (moved onto one, as every window, architecture.md "UI
 and keeps its width, position and monitor there, checked twice a second and when it closes. Closing the window docks the
 strip where it was docked before. The floating window's own context menu has the same three items.
 
-
 ## The layout and the engine
 
 The whole layout is the user setting `ui.layout` ([settings.md](settings.md)), so it survives a restart and any client
@@ -232,15 +231,15 @@ their way to the engine it ignores the echoes, so a quick second change doesn't 
 ```
 
 The setting has only what the user changed; what it leaves out has its default from the document's attributes and the
-panels' order. A strip's entry is whether it is shown, or what it says and where a movable one is: `place` "top", "bottom"
-or "floating", with the floating window's `bounds` and `monitor`. A set's `order` has the sections it names in that order, and puts each one it doesn't name, such as a
-section new since the set was saved, after the section before it in the document. Once a set has `hidden`, it lists
-every hidden section the set knows, those its `order` or `hidden` names, so their defaults no longer count; a section
-it doesn't know has its default, so an older set or preset keeps the transport bar's new dividers hidden. Showing or
-hiding a section saves the `order` with `hidden`. Panels, zones and sections it names that don't exist are ignored, so
-a layout from a newer GNUbase still loads.
-The app's top-level windows are in it too, with whether they are open, their bounds and monitors, and workspaces
-keep copies of it by name ([workspaces.md](workspaces.md)).
+panels' order. A strip's entry is whether it is shown, or what it says and where a movable one is: `place` "top",
+"bottom" or "floating", with the floating window's `bounds` and `monitor`. A set's `order` has the sections it names in
+that order, and puts each one it doesn't name, such as a section new since the set was saved, after the section before
+it in the document. Once a set has `hidden`, it lists every hidden section the set knows, those its `order` or `hidden`
+names, so their defaults no longer count; a section it doesn't know has its default, so an older set or preset keeps the
+transport bar's new dividers hidden. Showing or hiding a section saves the `order` with `hidden`. Panels, zones and
+sections it names that don't exist are ignored, so a layout from a newer GNUbase still loads. The app's top-level
+windows are in it too, with whether they are open, their bounds and monitors, and workspaces keep copies of it by name
+([workspaces.md](workspaces.md)).
 
 ## Key commands
 
@@ -284,16 +283,15 @@ Double-click opens Editor in a Window the last two open the editor window instea
 ## Not yet
 
 Removing and renaming setup pane presets; the setup panes of the list and audio part editors' toolbars and info lines
-(p. 1575), which have no sections yet; the toolbar's Left and Right Divider (p. 65),
-sections with `divider` as the transport bar has. Sections in a panel that shows in a window of its own keep the
-document's order; the Channel zone's contents (p. 73) with the channel strip (#107), shown as its zone's one tab until
-then; a theme look for tabs at the bottom, whose active tab has its marker on the side away from the panels; dragging a
-tab out of its zone to open it in a window; and after live reload, what the app fills outside panels (the transport bar and its sections, the event display, the
-mixer, editor and transport panel windows) stays empty until GNUbase opens again. Of the movable strips (#1322):
+(p. 1575), which have no sections yet; the toolbar's Left and Right Divider (p. 65), sections with `divider` as the
+transport bar has. Sections in a panel that shows in a window of its own keep the document's order; the Channel zone's
+contents (p. 73) with the channel strip (#107), shown as its zone's one tab until then; a theme look for tabs at the
+bottom, whose active tab has its marker on the side away from the panels; dragging a tab out of its zone to open it in a
+window; and after live reload, what the app fills outside panels (the transport bar and its sections, the event display,
+the mixer, editor and transport panel windows) stays empty until GNUbase opens again. Of the movable strips (#1322):
 dragging a strip by a grip, with a drop indicator at the window's top and bottom edges; the toolbar, the info line and
 the status line as movable strips, which need their fill moved into an addStrip create like the transport bar's; docking
 a strip inside a zone (left, right, lower).
-
 
 ## Checks
 

@@ -165,7 +165,8 @@ namespace
 		ui::Window& window = ui.shell.open(spec());
 		ui::EngineBinding binding{engine, [this] { ui.shell.wake(); }};
 		Rml::ElementDocument& document = load();
-		ui::EventDisplay display{engine, binding, *document.GetElementById("display")};
+		ui::ProjectReads reads{binding};
+		ui::EventDisplay display{engine, binding, reads, *document.GetElementById("display")};
 		ui::Automation automation{ui.shell};
 	};
 
@@ -1123,7 +1124,7 @@ TEST_CASE("an event display opens with the event display preferences stored befo
 	Rml::Element* root = fixture.document.AppendChild(fixture.document.CreateElement("div"));
 	root->SetClass("event-display", true);
 	root->SetAttribute("style", "position: absolute; left: 0; top: 0; right: 0; bottom: 0;");
-	const ui::EventDisplay opened{fixture.engine, fixture.binding, *root};
+	const ui::EventDisplay opened{fixture.engine, fixture.binding, fixture.reads, *root};
 	const auto* lanes = dynamic_cast<ui::EventLanes*>(root->QuerySelector("event-lanes.events"));
 	const auto* names = dynamic_cast<ui::EventNames*>(root->QuerySelector(".event-area event-names"));
 	const auto* contents = dynamic_cast<ui::PartContents*>(root->QuerySelector(".event-area part-contents"));

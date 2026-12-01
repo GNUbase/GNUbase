@@ -73,8 +73,8 @@ namespace gnubase::ui
 			m_subscriptions.push_back(m_binding.on(event,
 				[this](const engine::Event& changed)
 				{
-					if (changedOnly(changed, {"channel.changed"}))
-						return; // a step that changed only channels, which it doesn't show (#1881)
+					if (changedOnly(changed, {"channel.changed", "bus.volume.changed"}))
+						return; // a step that changed only channels or a bus's volume, which it doesn't show (#1881)
 					requestProject();
 					requestVisibility();
 				}));

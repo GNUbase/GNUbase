@@ -24,16 +24,16 @@ now also keeps the app's top-level windows under `windows`, by name, next to the
 ```
 
 - **Windows** (`ui::Docking::addWindow`): `project` (the main window), `mixer1` to `mixer4`, `markers`,
-  `onScreenKeyboard`, `tempoTrack`, `arranger`, `transportPanel`, `timeDisplay`, `maxRecordTime` and `scriptConsole` (the script
-  console, [scripts.md](scripts.md)) have `open`, `bounds` and `monitor`; `channelSettings`, `editor` and `sampleEditor`, which open and close with what they show, have only
-  `bounds` and `monitor`. A window's entry gets its bounds and its monitor's name (the monitor it overlaps most) once
-  it opens, moves or resizes, checked twice a second and at once when a window opens or closes through its command,
-  and `open` when that changes. A window that never moved adds nothing, so the layout keeps only what the user did.
-  When GNUbase starts, a window that `ui.layout` from the last session has open but that is closed gets `open: false`
-  at once (and the other way round), so that a workspace added then has the windows as they are. Panels in windows
-  of their own keep their monitor too, and so does a floating strip, whose entry under `windows`, `project`, `strips` keeps
-  where it is docked (top or bottom) or that it floats, with its window's bounds and monitor (#1322). The transport
-  panel's entry also has `fittedWidth`, the width it last took from
+  `onScreenKeyboard`, `tempoTrack`, `arranger`, `transportPanel`, `timeDisplay`, `maxRecordTime` and `scriptConsole`
+  (the script console, [scripts.md](scripts.md)) have `open`, `bounds` and `monitor`; `channelSettings`, `editor` and
+  `sampleEditor`, which open and close with what they show, have only `bounds` and `monitor`. A window's entry gets its
+  bounds and its monitor's name (the monitor it overlaps most) once it opens, moves or resizes, checked twice a second
+  and at once when a window opens or closes through its command, and `open` when that changes. A window that never moved
+  adds nothing, so the layout keeps only what the user did. When GNUbase starts, a window that `ui.layout` from the last
+  session has open but that is closed gets `open: false` at once (and the other way round), so that a workspace added
+  then has the windows as they are. Panels in windows of their own keep their monitor too, and so does a floating strip,
+  whose entry under `windows`, `project`, `strips` keeps where it is docked (top or bottom) or that it floats, with its
+  window's bounds and monitor (#1322). The transport panel's entry also has `fittedWidth`, the width it last took from
   its sections, which it follows while its bounds have that width, and the time display window's has `uiScale`, the UI
   scale its bounds were saved at, from which they are scaled to the one now when it opens or a workspace places it
   ([transport-bar.md](transport-bar.md)).

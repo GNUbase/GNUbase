@@ -389,8 +389,8 @@ namespace gnubase::ui
 			return event.GetParameter<int>(key, 0) != 0;
 		}
 
-		constexpr std::array<Rml::EventId, 5> g_rootEvents = {Rml::EventId::Click, Rml::EventId::Dblclick,
-			Rml::EventId::Change, Rml::EventId::Mousedown, Rml::EventId::Dragend};
+		constexpr std::array<Rml::EventId, 6> g_rootEvents = {Rml::EventId::Click, Rml::EventId::Dblclick,
+			Rml::EventId::Change, Rml::EventId::Mousedown, Rml::EventId::Mousemove, Rml::EventId::Dragend};
 	}
 
 	Json soloClick(const Json& channel, bool exclusive, bool defeat)
@@ -506,7 +506,7 @@ namespace gnubase::ui
 			for (const Json& bus : project.at("busses"))
 				if (bus.at("direction") == direction && bus.at("parent") == 0)
 					result.push_back({bus.at("id").get<uint64_t>(), 0, direction, bus.at("name").get<std::string>(),
-						nullptr, {}, {}});
+						nullptr, {}, {}, bus.value("volume", 0.0), false});
 		};
 		busses("input");
 		std::map<uint64_t, const Json*> channels;
@@ -522,7 +522,8 @@ namespace gnubase::ui
 				trackType(track.at("type").get<std::string>()), track.at("name").get<std::string>(), channel->second,
 				track.value("picture", std::string()),
 				color.is_string() && relativeLuminance(color.get<std::string>()).has_value() ? color.get<std::string>()
-																							 : std::string()});
+																							 : std::string(),
+				0.0, !track.value("frozen", Json()).is_null()});
 		}
 		busses("output");
 		return result;
@@ -569,9 +570,11 @@ namespace gnubase::ui
 		rml += R"(<button id="mixer-layout" menu="mixer-layout-pane" class="icon-only" title="Set up Window Layout">)"
 			   R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
 			   R"(<div class="mixer-channels")" +
-			std::string(settings ? "" : R"( contextmenu="mixer-channels-menu")") + "/></div>";
+			std::string(settings ? "" : R"( contextmenu="mixer-channels-menu")") +
+			R"("><div class="mixer-drop-line"/></div>)";
 		root.SetInnerRML(rml);
 		m_strips = root.QuerySelector(".mixer-channels")->GetObserverPtr();
+		m_dropLine = root.QuerySelector(".mixer-drop-line")->GetObserverPtr();
 		if (Rml::Element* filter = root.QuerySelector("#mixer-filter"))
 			m_filter = filter->GetObserverPtr();
 
@@ -591,12 +594,23 @@ namespace gnubase::ui
 		std::vector<std::pair<std::string, std::string>> menus = {
 			{R"(<menu id="mixer-filter-menu">)", filter},
 			{R"(<menu id="mixer-agents-menu">)",
-				R"(<menuitem agent="showAll">Show All Channels</menuitem><menuseparator/>)"
+				R"(<menuitem agent="showAll">Show All Channels</menuitem>)"
+				R"(<menuitem agent="showSelected">Show Only Selected Channels</menuitem>)"
+				R"(<menuitem agent="hideSelected">Hide Selected Channels</menuitem><menuseparator/>)"
 				R"(<menuitem agent="undo">Undo Visibility Change</menuitem>)"
 				R"(<menuitem agent="redo">Redo Visibility Change</menuitem>)"},
 			{R"(<menu id="mixer-find-menu">)", ""}, // showFindMenu fills it
 			// The fader section's context menu (reference manual p. 516).
 			{R"(<menu id="mixer-channels-menu">)", R"(<menuitem add-track="vca">Add VCA Track</menuitem>)"},
+			// A strip's context menu: Move Selected Channels (reference manual p. 496).
+			{R"(<menu id="mixer-channel-menu">)",
+				R"(<menuitem>Move Selected Channels<menu>)"
+				R"(<menuitem move-selected="newFolder">To New Folder</menuitem>)"
+				R"(<menuitem move-selected="previous">To Previous Available Position</menuitem>)"
+				R"(<menuitem move-selected="next">To Next Available Position</menuitem>)"
+				R"(<menuitem move-selected="first">To First Available Position</menuitem>)"
+				R"(<menuitem move-selected="last">To Last Available Position</menuitem>)"
+				R"(</menu></menuitem>)"},
 		};
 		if (settings)
 			menus = {{R"(<menu id="settings-functions-menu">)",
@@ -637,19 +651,20 @@ namespace gnubase::ui
 			m_window->AddEventListener(Rml::EventId::Mouseup, this);
 		}
 
-		// Every change to the project is an undo step or a new project. A step that changed only channels, such as each
-		// step of a fader drag, needs no read: their channel.changed brings them (#1881).
+		// Every change to the project is an undo step or a new project. A step that changed only channels or busses,
+		// such as each step of a fader drag, needs no read: their events bring them (#1881).
 		for (const char* event : {"history.changed", "project.reset"})
 			m_subscriptions.push_back(m_binding.on(event,
 				[this, reset = std::string(event) == "project.reset"](const engine::Event& changed)
 				{
-					const std::vector<engine::Event> channels = m_channelSteps.settle(changed);
-					if (changedOnly(changed, {"channel.changed"}))
+					const std::vector<engine::Event> steps =
+						m_channelSteps.settle(changed, {"channel.changed", "bus.changed", "bus.volume.changed"});
+					if (changedOnly(changed, {"channel.changed", "bus.changed", "bus.volume.changed"}))
 					{
 						// New routing changes which destinations the other strips' sends can take, and a new routing
 						// or format which strips routed into a channel have a panner.
 						bool rerouted = false;
-						for (const engine::Event& each : channels)
+						for (const engine::Event& each : steps)
 						{
 							Json before;
 							if (const Json* channel = takeChannel(m_project, each, &before))
@@ -659,6 +674,16 @@ namespace gnubase::ui
 									before.value("input", Json()) != channel->value("input", Json()) ||
 									before.value("format", Json()) != channel->value("format", Json());
 								showChannel(channel->at("id").get<uint64_t>());
+							}
+							else if (const Json* bus = takeBus(m_project, each))
+							{
+								// A bus's fader, which its strip shows.
+								const uint64_t id = bus->at("id").get<uint64_t>();
+								const auto shown = std::find_if(m_channels.begin(), m_channels.end(),
+									[id](const MixerChannel& c) { return c.id == id; });
+								if (shown != m_channels.end())
+									shown->volume = bus->value("volume", 0.0);
+								showChannel(id);
 							}
 						}
 						if (rerouted)
@@ -677,6 +702,10 @@ namespace gnubase::ui
 				}));
 		m_subscriptions.push_back(
 			m_binding.on("channel.changed", [this](const engine::Event& event) { m_channelSteps.keep(event); }));
+		m_subscriptions.push_back(
+			m_binding.on("bus.changed", [this](const engine::Event& event) { m_channelSteps.keep(event); }));
+		m_subscriptions.push_back(
+			m_binding.on("bus.volume.changed", [this](const engine::Event& event) { m_channelSteps.keep(event); }));
 		m_subscriptions.push_back(m_binding.on("mixer.changed",
 			[this](const engine::Event& event)
 			{
@@ -853,6 +882,16 @@ namespace gnubase::ui
 		}
 		for (const MixerChannel* channel : shown)
 			updateStrip(*m_stripOf.at(channel->id), *channel);
+		// A channel that went leaves the selection; the strips show which are selected.
+		for (auto i = m_selected.begin(); i != m_selected.end();)
+		{
+			if (std::none_of(
+					m_channels.begin(), m_channels.end(), [id = *i](const MixerChannel& c) { return c.id == id; }))
+				i = m_selected.erase(i);
+			else
+				++i;
+		}
+		showSelection();
 		if (settings)
 			showSettingsToolbar();
 
@@ -905,8 +944,10 @@ namespace gnubase::ui
 	{
 		leaveNotes();
 		Rml::Element& container = *m_strips.get();
-		while (container.GetNumChildren() > 0)
-			container.RemoveChild(container.GetFirstChild());
+		const Rml::Element* line = m_dropLine.get(); // the drop line stays
+		for (int i = container.GetNumChildren() - 1; i >= 0; --i)
+			if (Rml::Element* child = container.GetChild(i); child != line)
+				container.RemoveChild(child);
 		m_stripOf.clear();
 		m_metered->clear();
 		Rml::ElementDocument* document = container.GetOwnerDocument();
@@ -914,8 +955,14 @@ namespace gnubase::ui
 		{
 			const bool audio = channel->channel != nullptr && channel->channel->at("format") != "none";
 			const bool vca = channel->type == "vca"; // a fader and buttons (reference manual p. 515)
-			// The display line opens its menu, and a double click types its group's name (p. 459).
-			std::string rml = R"(<div class="mixer-channel-name"/><textdisplay class="mixer-link")" +
+			// The display line opens its menu, and a double click types its group's name (p. 459). The strip's top row
+			// has the name and, on an audio or instrument track, Freeze Channel (reference manual pp. 220, 991-993),
+			// lit while the track is frozen.
+			std::string rml = R"(<div class="mixer-top"><div class="mixer-channel-name"/>)" +
+				std::string(channel->channel != nullptr && (channel->type == "audio" || channel->type == "instrument")
+						? R"(<button class="toggle freeze" control="freeze" title="Freeze Channel">F</button>)"
+						: "") +
+				R"(</div><textdisplay class="mixer-link")" +
 				std::string(channel->channel != nullptr ? R"( menu="mixer-link-menu" title="Link Settings")" : "") +
 				R"(/><div class="mixer-picture" section="picture" label="Pictures" default="hidden"/>)";
 			// The Routing section, only in the mixers (reference manual p. 471): an audio track's input bus, and where
@@ -966,15 +1013,15 @@ namespace gnubase::ui
 				rml += R"(<button class="mixer-edit" edit="" title="Edit Channel Settings">e</button>)";
 			// The fader, from -60 dB, linear until the channel strip's dB law (#107), and the meter of an audio or MIDI
 			// channel, of a VCA fader's channels summed (p. 516) or of an input or output bus, whose bars come once the
-			// engine measured it (showMeters). MIDI channels and busses have no fader here yet; busses have a clipping
-			// indicator over the meter (p. 468).
+			// engine measured it (showMeters). MIDI channels have no fader; a bus has one (p. 440) and a clipping
+			// indicator over its meter (p. 468).
 			const bool midi = channel->type == "midi";
 			const bool bus = channel->channel == nullptr;
 			if (audio || vca || midi || bus)
 			{
 				rml += std::string(bus ? R"(<div class="mixer-clip" title="Clipping Indicator"/>)" : "") +
 					R"(<div class="mixer-level">)" +
-					(midi || bus ? "" : R"(<fader min="-60" max="6" default="0" step="0.1"/>)") + channelMeterScale() +
+					(midi ? "" : R"(<fader min="-60" max="6" default="0" step="0.1"/>)") + channelMeterScale() +
 					R"(<div class="mixer-meter" contextmenu="mixer-meter-menu"/></div>)"
 					R"(<div class="mixer-readouts"><span class="mixer-volume"/>)"
 					R"(<span class="mixer-peak" title="Meter Peak Level"/></div>)";
@@ -986,6 +1033,8 @@ namespace gnubase::ui
 			strip->SetAttribute("sections", "channel");
 			strip->SetAttribute("channel", std::to_string(channel->id));
 			strip->SetAttribute("type", channel->type);
+			if (m_kind != MixerKind::ChannelSettings)
+				strip->SetAttribute("contextmenu", "mixer-channel-menu"); // Move Selected Channels (p. 496)
 			strip->SetInnerRML(rml);
 			m_stripOf[channel->id] = strip;
 		}
@@ -1160,6 +1209,21 @@ namespace gnubase::ui
 				image->SetAttribute("src", channel.picture);
 			}
 		}
+		// The fader of a channel or of a bus (p. 440): the channel's volume, or the bus's.
+		if (Rml::Element* fader = strip.QuerySelector("fader"))
+		{
+			const double volume =
+				channel.channel != nullptr ? channel.channel->at("volume").get<double>() : channel.volume;
+			const std::string max = widgets::format(m_project.value("maxVolume", 6.0F));
+			if (attribute(*fader, "max") != max)
+				fader->SetAttribute("max", max);
+			// Not while the fader is ahead of the engine; a strip made again shows the engine's volume at once.
+			const std::string value = widgets::format(static_cast<float>(volume));
+			if (attribute(*fader, "value") != value &&
+				!(fader->HasAttribute("value") && m_binding.sending(stepKey(m_stepOwner, channel.id, "volume"))))
+				fader->SetAttribute("value", value);
+			showVolume(*fader);
+		}
 		if (channel.channel == nullptr)
 			return;
 		const Json& json = *channel.channel;
@@ -1196,6 +1260,9 @@ namespace gnubase::ui
 		for (const char* control : {"mute", "solo", "listen"})
 			if (Rml::Element* button = strip.QuerySelector(std::string("button[control=") + control + "]"))
 				button->SetClass("checked", json.at(control).get<bool>());
+		// Freeze Channel (reference manual pp. 220, 991-993) lights up while the track plays its freeze file.
+		if (Rml::Element* button = strip.QuerySelector("button[control=freeze]"))
+			button->SetClass("checked", channel.frozen);
 		if (Rml::Element* solo = strip.QuerySelector("button[control=solo]"))
 			solo->SetClass("defeated", json.at("soloDefeat").get<bool>());
 		strip.SetClass("combined", json.value("panner", std::string()) == "combined");
@@ -1253,19 +1320,6 @@ namespace gnubase::ui
 			}
 		}
 		m_updating = false;
-		if (Rml::Element* fader = strip.QuerySelector("fader"))
-		{
-			const double volume = json.at("volume").get<double>();
-			const std::string max = widgets::format(m_project.value("maxVolume", 6.0F));
-			if (attribute(*fader, "max") != max)
-				fader->SetAttribute("max", max);
-			// Not while the fader is ahead of the engine; a strip made again shows the engine's volume at once.
-			const std::string value = widgets::format(static_cast<float>(volume));
-			if (attribute(*fader, "value") != value &&
-				!(fader->HasAttribute("value") && m_binding.sending(stepKey(m_stepOwner, channel.id, "volume"))))
-				fader->SetAttribute("value", value);
-			showVolume(*fader);
-		}
 	}
 
 	void Mixer::showTrack(uint64_t track)
@@ -1414,36 +1468,225 @@ namespace gnubase::ui
 		return found == m_channels.end() ? nullptr : &*found;
 	}
 
-	// The dragged channel takes the place of the one it is dropped on (reference manual p. 496): its track moves into
-	// that track's folder, after it when it came from the left, before it otherwise.
-	void Mixer::drop(uint64_t onto)
+	void Mixer::select(uint64_t id, bool additive, bool range)
+	{
+		const auto at = [this](uint64_t which)
+		{
+			return std::find_if(
+				m_channels.begin(), m_channels.end(), [which](const MixerChannel& c) { return c.id == which; });
+		};
+		if (range && m_anchor != 0)
+		{
+			// The channels from the anchor to this one, in the mixer's order (reference manual p. 219).
+			const auto first = at(m_anchor);
+			const auto last = at(id);
+			if (first != m_channels.end() && last != m_channels.end())
+			{
+				const auto lo = std::min(first, last);
+				const auto hi = std::max(first, last);
+				m_selected.clear();
+				for (auto channel = lo; channel <= hi; ++channel)
+					m_selected.insert(channel->id);
+			}
+		}
+		else if (additive)
+		{
+			if (m_selected.erase(id) == 0)
+				m_selected.insert(id);
+			m_anchor = id;
+		}
+		else
+		{
+			m_selected = {id};
+			m_anchor = id;
+		}
+		showSelection();
+	}
+
+	void Mixer::showSelection()
+	{
+		for (const auto& [id, strip] : m_stripOf)
+			strip->SetClass("selected", m_selected.count(id) != 0);
+	}
+
+	std::vector<uint64_t> Mixer::selectedTracks() const
+	{
+		std::map<uint64_t, uint64_t> parents;
+		for (const Json& track : m_project.at("tracks"))
+			parents[track.at("id").get<uint64_t>()] = track.at("parent").get<uint64_t>();
+		std::set<uint64_t> selected;
+		for (const MixerChannel& channel : m_channels)
+			if (channel.track != 0 && m_selected.count(channel.id) != 0)
+				selected.insert(channel.track);
+		std::vector<uint64_t> tracks;
+		for (const MixerChannel& channel : m_channels)
+			if (channel.track != 0 && selected.count(channel.track) != 0)
+			{
+				// Not one inside another selected folder: moving the folder moves it.
+				bool inside = false;
+				for (uint64_t up = parents[channel.track]; up != 0 && !inside; up = parents[up])
+					inside = selected.count(up) != 0;
+				if (!inside)
+					tracks.push_back(channel.track);
+			}
+		return tracks;
+	}
+
+	void Mixer::agent(const std::string& agent)
+	{
+		if (agent != "showSelected" && agent != "hideSelected")
+			return;
+		const bool show = agent == "showSelected";
+		for (const MixerChannel& channel : m_channels)
+			if ((m_selected.count(channel.id) == 0) == show)
+				m_hidden.insert(channel.id);
+		sendView({{"hidden", m_hidden}});
+	}
+
+	void Mixer::showAgentsMenu()
+	{
+		const auto menu = std::find_if(m_menus.begin(), m_menus.end(),
+			[](const Rml::ObserverPtr<Rml::Element>& each) { return each && each->GetId() == "mixer-agents-menu"; });
+		if (menu == m_menus.end())
+			return;
+		for (const char* name : {"showSelected", "hideSelected"})
+			if (Rml::Element* item = (*menu)->QuerySelector(std::string("[agent=") + name + "]"))
+			{
+				if (m_selected.empty())
+					item->SetAttribute("disabled", "");
+				else
+					item->RemoveAttribute("disabled");
+			}
+	}
+
+	// Move Selected Channels (reference manual p. 496): the selected channels move as one block to the position the
+	// command names, among the tracks that have a channel, in the mixer's order.
+	void Mixer::moveSelected(const std::string& command)
+	{
+		const std::vector<uint64_t> tracks = selectedTracks();
+		if (tracks.empty())
+			return;
+		if (command == "newFolder")
+		{
+			m_binding.send("track.add", {{"type", "folder"}, {"tracks", tracks}});
+			return;
+		}
+		std::vector<uint64_t> movable; // the tracks with a channel, in mixer order
+		for (const MixerChannel& channel : m_channels)
+			if (channel.track != 0)
+				movable.push_back(channel.track);
+		const auto at = [&movable](uint64_t track) { return std::find(movable.begin(), movable.end(), track); };
+		const auto channelOfTrack = [this](uint64_t track)
+		{
+			const auto found = std::find_if(
+				m_channels.begin(), m_channels.end(), [track](const MixerChannel& c) { return c.track == track; });
+			return found != m_channels.end() ? found->id : 0;
+		};
+		const auto first = at(tracks.front());
+		const auto last = at(tracks.back());
+		if (first == movable.end() || last == movable.end())
+			return;
+		const size_t i = static_cast<size_t>(first - movable.begin());
+		const size_t j = static_cast<size_t>(last - movable.begin());
+		if (command == "first" && i != 0)
+			dropTracks(channelOfTrack(movable.front()), false);
+		else if (command == "last" && j + 1 != movable.size())
+			dropTracks(channelOfTrack(movable.back()), true);
+		else if (command == "previous" && i > 0)
+			dropTracks(channelOfTrack(movable[i - 1]), false);
+		else if (command == "next" && j + 1 < movable.size())
+			dropTracks(channelOfTrack(movable[j + 1]), true);
+	}
+
+	bool Mixer::dropAfter(uint64_t onto) const
+	{
+		// The dragged channels go after the strip they are dropped on when they came from the left, before it
+		// otherwise (reference manual p. 496).
+		const auto position = [this](uint64_t id)
+		{
+			const auto at =
+				std::find_if(m_channels.begin(), m_channels.end(), [id](const MixerChannel& c) { return c.id == id; });
+			return at == m_channels.end() ? m_channels.size() : static_cast<size_t>(at - m_channels.begin());
+		};
+		return position(m_dragged) < position(onto);
+	}
+
+	// The selected channels take the place of the one they are dropped on (reference manual pp. 496-497): their tracks
+	// move into that track's folder, after it when they came from the left, before it otherwise, in one undo step.
+	void Mixer::dropTracks(uint64_t onto, bool after)
 	{
 		const auto find = [this](uint64_t id)
 		{
 			return std::find_if(
 				m_channels.begin(), m_channels.end(), [id](const MixerChannel& c) { return c.id == id; });
 		};
-		const auto from = find(m_dragged);
 		const auto to = find(onto);
-		if (from == m_channels.end() || to == m_channels.end() || from->track == 0 || to->track == 0 || from == to)
-			return;
+		if (to == m_channels.end() || to->track == 0)
+			return; // busses keep their places
+		const std::vector<uint64_t> moving = selectedTracks();
+		const std::set<uint64_t> movingSet(moving.begin(), moving.end());
+		if (movingSet.count(to->track) != 0)
+			return; // dropped onto one of them
 		std::map<uint64_t, uint64_t> parents;
 		std::map<uint64_t, std::vector<uint64_t>> children;
 		for (const Json& track : m_project.at("tracks"))
 		{
 			const auto id = track.at("id").get<uint64_t>();
 			parents[id] = track.at("parent").get<uint64_t>();
-			if (id != from->track)
-				children[parents[id]].push_back(id);
+			children[parents[id]].push_back(id);
 		}
 		const uint64_t parent = parents[to->track];
+		// Not into a folder that is itself moved, or into itself.
 		for (uint64_t up = parent; up != 0; up = parents[up])
-			if (up == from->track)
-				return; // not into itself
-		const std::vector<uint64_t>& siblings = children[parent];
-		const auto index =
-			(std::find(siblings.begin(), siblings.end(), to->track) - siblings.begin()) + (from < to ? 1 : 0);
-		m_binding.send("track.move", {{"track", from->track}, {"parent", parent}, {"index", index}});
+			if (movingSet.count(up) != 0)
+				return;
+		Json commands = Json::array();
+		size_t inserted = 0; // after the anchor: each one goes behind the ones before it
+		for (const uint64_t track : moving)
+		{
+			// Simulates the moves, so that each track.move's index counts the tracks as the moves before left them,
+			// as track.move counts it without the moved track.
+			std::vector<uint64_t>& from = children[parents[track]];
+			from.erase(std::find(from.begin(), from.end(), track));
+			std::vector<uint64_t>& into = children[parent];
+			const auto at = std::find(into.begin(), into.end(), to->track);
+			if (at == into.end())
+				continue;
+			const auto index = static_cast<size_t>(at - into.begin()) + (after ? 1 + inserted : 0);
+			into.insert(into.begin() + static_cast<std::ptrdiff_t>(index), track);
+			++inserted;
+			commands.push_back(
+				{{"command", "track.move"}, {"parameters", {{"track", track}, {"parent", parent}, {"index", index}}}});
+		}
+		if (!commands.empty())
+			m_binding.send(
+				"history.transaction", {{"description", "Move Channels"}, {"commands", std::move(commands)}});
+	}
+
+	void Mixer::showDropLine(uint64_t onto, bool after)
+	{
+		const auto strip = m_stripOf.find(onto);
+		Rml::Element* line = m_dropLine.get();
+		if (strip == m_stripOf.end() || line == nullptr || m_strips == nullptr)
+		{
+			hideDropLine();
+			return;
+		}
+		Rml::Element& target = *strip->second;
+		const float left = target.GetAbsoluteLeft() - m_strips->GetAbsoluteLeft() + m_strips->GetScrollLeft() +
+			(after ? target.GetOffsetWidth() : 0.0F);
+		line->SetProperty(Rml::PropertyId::Left, Rml::Property(left, Rml::Unit::PX));
+		line->SetClass("shown", true);
+		m_dropTarget = onto;
+		m_dropAfter = after;
+		m_dragMoved = true;
+	}
+
+	void Mixer::hideDropLine()
+	{
+		if (Rml::Element* line = m_dropLine.get())
+			line->SetClass("shown", false);
+		m_dropTarget = 0;
 	}
 
 	void Mixer::showFindMenu()
@@ -1484,6 +1727,7 @@ namespace gnubase::ui
 	{
 		if (m_hidden.count(channel) != 0)
 			setHidden(channel, false);
+		select(channel, false, false); // Find Track/Channel selects the channel it finds (pp. 449-450)
 		m_revealing = channel;
 		scrollToRevealed();
 	}
@@ -1611,7 +1855,8 @@ namespace gnubase::ui
 			fader = faders.front().first;
 		if (Rml::Element* select = field("vcaFader"))
 			widgets::fill(*select, faders, fader);
-		for (const std::string link : {"vca", "volume", "pan", "eq", "dynamics", "sends", "mute", "record"})
+		for (const std::string link : {"vca", "volume", "pan", "eq", "dynamics", "sends", "inserts", "mute",
+				 "automation", "routing", "selection", "record"})
 			if (Rml::Element* box = field(link))
 			{
 				if (link == "vca" ? vca != 0 : group->value(link, false))
@@ -1644,15 +1889,22 @@ namespace gnubase::ui
 				element->SetAttribute("disabled", "");
 		};
 		enable(dialog->QuerySelector("[link=vcaFader]"), on);
-		Rml::Element* volume = dialog->QuerySelector("[link=volume]");
-		enable(volume, !on);
-		if (volume != nullptr && vcaChanged)
-		{
-			if (on)
-				volume->RemoveAttribute("checked");
-			else
-				volume->SetAttribute("checked", "");
-		}
+		// With a VCA fader, only the sends and the routing stay on (reference manual p. 458): the dialog turns the
+		// others off and disables them, and turning Use VCA Fader off again turns the volume back on (p. 517).
+		for (const std::string link : {"volume", "pan", "eq", "dynamics", "sends", "inserts", "mute", "automation",
+				 "routing", "selection", "record"})
+			if (Rml::Element* box = dialog->QuerySelector("[link=" + link + "]"))
+			{
+				const bool stays = link == "sends" || link == "routing";
+				enable(box, stays || !on);
+				if (vcaChanged && !stays)
+				{
+					if (on)
+						box->RemoveAttribute("checked");
+					else if (link == "volume")
+						box->SetAttribute("checked", "");
+				}
+			}
 	}
 
 	void Mixer::linkSettingsEvent(Rml::Event& event)
@@ -1683,7 +1935,8 @@ namespace gnubase::ui
 		const auto* fader = dynamic_cast<Rml::ElementFormControl*>(field("vcaFader"));
 		const bool vca = checked("vca") && fader != nullptr && !fader->GetValue().empty();
 		parameters["vca"] = vca ? std::stoull(fader->GetValue()) : 0;
-		for (const char* link : {"pan", "eq", "dynamics", "sends", "mute", "record"})
+		for (const char* link :
+			{"pan", "eq", "dynamics", "sends", "inserts", "mute", "automation", "routing", "selection", "record"})
 			parameters[link] = checked(link);
 		if (!vca)
 			parameters["volume"] = checked("volume");
@@ -1757,9 +2010,13 @@ namespace gnubase::ui
 					const float volume = event.GetParameter("value", 0.0F);
 					showVolume(*target); // with the fader, ahead of the engine
 					const std::string what = stepKey(m_stepOwner, channel->id, "volume");
+					// A bus's fader sends bus.set (reference manual p. 440), a channel's channel.set.
+					const bool bus = channel->channel == nullptr;
 					m_binding.sendStep(event.GetParameter("gesture", 0), what, "Change Volume",
-						Json::array({Json{{"command", "channel.set"},
-							{"parameters", {{"channel", channel->id}, {"volume", volume}}}}}),
+						Json::array({Json{{"command", bus ? "bus.set" : "channel.set"},
+							{"parameters",
+								bus ? Json{{"bus", channel->id}, {"volume", volume}}
+									: Json{{"channel", channel->id}, {"volume", volume}}}}}),
 						whenAnswered(what, channel->id));
 				}
 			}
@@ -1821,9 +2078,17 @@ namespace gnubase::ui
 				m_hidden.clear();
 				sendView({{"hidden", Json::array()}});
 			}
-			else if (const std::string agent = attribute(*target, "agent"); agent == "undo" || agent == "redo")
+			else if (const std::string agent = attribute(*target, "agent"); !agent.empty())
 			{
-				m_binding.send(agent == "undo" ? "mixer.undoVisibility" : "mixer.redoVisibility", {{"mixer", m_view}});
+				if (agent == "undo" || agent == "redo")
+					m_binding.send(
+						agent == "undo" ? "mixer.undoVisibility" : "mixer.redoVisibility", {{"mixer", m_view}});
+				else if (!target->HasAttribute("disabled"))
+					this->agent(agent); // Show Only Selected, Hide Selected (reference manual p. 456)
+			}
+			else if (target->HasAttribute("move-selected"))
+			{
+				moveSelected(attribute(*target, "move-selected")); // Move Selected Channels (p. 496)
 			}
 			else if (target->HasAttribute("link"))
 			{
@@ -1874,15 +2139,25 @@ namespace gnubase::ui
 			{
 				if (const MixerChannel* channel = channelOf(target); channel != nullptr && channel->channel != nullptr)
 				{
-					// Solo: Ctrl-click (Cmd on macOS) solos exclusively, Alt-click and click and hold switch solo
-					// defeat (p. 466).
 					const std::string control = attribute(*target, "control");
-					Json parameters = control == "solo"
-						? soloClick(*channel->channel, held(event, "ctrl_key") || held(event, "meta_key"),
-							  held(event, "alt_key") || m_soloHold.held(*target))
-						: Json{{control, !channel->channel->at(control).get<bool>()}};
-					parameters["channel"] = channel->id;
-					m_binding.send("channel.set", std::move(parameters));
+					// Freeze Channel (reference manual pp. 220, 991-993) goes to the strip's track, through the app's
+					// freeze or unfreeze options.
+					if (control == "freeze")
+					{
+						if (channel->track != 0 && m_actions.freezeChannel)
+							m_actions.freezeChannel(*target, channel->track);
+					}
+					else
+					{
+						// Solo: Ctrl-click (Cmd on macOS) solos exclusively, Alt-click and click and hold switch solo
+						// defeat (p. 466).
+						Json parameters = control == "solo"
+							? soloClick(*channel->channel, held(event, "ctrl_key") || held(event, "meta_key"),
+								  held(event, "alt_key") || m_soloHold.held(*target))
+							: Json{{control, !channel->channel->at(control).get<bool>()}};
+						parameters["channel"] = channel->id;
+						m_binding.send("channel.set", std::move(parameters));
+					}
 				}
 			}
 			break;
@@ -1908,30 +2183,99 @@ namespace gnubase::ui
 			break;
 		case Rml::EventId::Mousedown:
 		{
+			const int button = event.GetParameter<int>("button", 0);
+			if (const Rml::Element* strip = closest(target, "mixer-channel", m_root.get()))
+			{
+				// A click selects the channel, Ctrl/Cmd-click toggles it, Shift-click the range from the anchor; a
+				// right click on one that isn't selected selects it alone, for the context menu (pp. 219, 496). A
+				// plain press on one that is selected keeps the selection, until the release tells it was no drag.
+				const uint64_t id = idAttribute(*strip, "channel");
+				m_pressed = button == 0 ? id : 0;
+				m_pressedPlain =
+					button == 0 && !held(event, "ctrl_key") && !held(event, "meta_key") && !held(event, "shift_key");
+				m_pressedSelected = m_selected.count(id) != 0;
+				m_dragMoved = false;
+				if (button == 1)
+				{
+					if (!m_pressedSelected)
+						select(id, false, false);
+				}
+				else if (button == 0)
+				{
+					if (held(event, "ctrl_key") || held(event, "meta_key"))
+						select(id, true, false);
+					else if (held(event, "shift_key"))
+						select(id, false, true);
+					else if (!m_pressedSelected)
+						select(id, false, false);
+				}
+			}
+			else if (button == 0 && m_strips && m_strips->Contains(target))
+			{
+				m_pressed = 0;
+				m_selected.clear(); // a click in the fader section outside the strips
+				showSelection();
+			}
 			const MixerChannel* channel =
 				closest(target, "mixer-channel-name", m_root.get()) != nullptr ? channelOf(target) : nullptr;
 			m_dragged = channel != nullptr ? channel->id : 0;
+			if (channel != nullptr && button == 0 && m_selected.count(channel->id) == 0)
+				select(channel->id, false, false); // dragging a channel that isn't selected moves it alone
 			m_soloHold.pressed(target);
 			if (target->GetId() == "mixer-find" ||
 				(target->GetParentNode() != nullptr && target->GetParentNode()->GetId() == "mixer-find"))
 				showFindMenu(); // before the popup behavior opens it on the click
+			if (target->GetId() == "mixer-agents" ||
+				(target->GetParentNode() != nullptr && target->GetParentNode()->GetId() == "mixer-agents"))
+				showAgentsMenu(); // the selection agents are disabled while nothing is selected
 			// The press fills the display line's or the VCA fader's menu, which the popup behavior opens on the click,
 			// as the list editor's menus do.
-			if (Rml::Element* line = closest(target, "mixer-link", m_root.get());
-				line != nullptr && event.GetParameter("button", 0) == 0)
+			if (Rml::Element* line = closest(target, "mixer-link", m_root.get()); line != nullptr && button == 0)
 				if (const MixerChannel* pressed = channelOf(line); pressed != nullptr && pressed->channel != nullptr)
 					showLinkMenu(pressed->id);
-			if (Rml::Element* button = closest(target, "mixer-vca-menu", m_root.get());
-				button != nullptr && event.GetParameter("button", 0) == 0)
-				if (const MixerChannel* pressed = channelOf(button))
+			if (Rml::Element* vcaButton = closest(target, "mixer-vca-menu", m_root.get());
+				vcaButton != nullptr && event.GetParameter<int>("button", 0) == 0)
+				if (const MixerChannel* pressed = channelOf(vcaButton))
 					showLinkMenu(pressed->id, true);
 			break;
 		}
+		case Rml::EventId::Mousemove:
+			if (m_dragged == 0)
+				break;
+			// The green line where the dragged channels go (reference manual p. 496).
+			if (const Rml::Element* strip = closest(target, "mixer-channel", m_strips.get()))
+			{
+				const uint64_t onto = idAttribute(*strip, "channel");
+				if (onto != m_dragged)
+					showDropLine(onto, dropAfter(onto));
+				else
+					hideDropLine();
+			}
+			else
+			{
+				hideDropLine();
+			}
+			break;
 		case Rml::EventId::Mouseup: // anywhere in the window
-			if (const MixerChannel* channel = m_root && m_root->Contains(target) ? channelOf(target) : nullptr;
-				channel != nullptr && m_dragged != 0)
-				drop(channel->id);
-			m_dragged = 0;
+			if (event.GetParameter<int>("button", 0) == 0 && m_pressed != 0 && m_pressedPlain && m_pressedSelected &&
+				!m_dragMoved)
+				select(m_pressed, false, false); // a click on a selected channel selects it alone
+			m_pressed = 0;
+			if (m_dragged != 0)
+			{
+				uint64_t onto = m_dropTarget;
+				bool after = m_dropAfter;
+				if (onto == 0 && m_root && m_root->Contains(target))
+					if (const MixerChannel* channel = channelOf(target))
+					{
+						onto = channel->id;
+						after = dropAfter(onto);
+					}
+				if (onto != 0)
+					dropTracks(onto, after);
+				hideDropLine();
+				m_dragged = 0;
+			}
 			break;
 		case Rml::EventId::Keydown:
 			// Escape closes the notepad (reference manual p. 498), keeping what was typed.

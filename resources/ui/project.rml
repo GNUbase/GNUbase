@@ -578,6 +578,7 @@
 				<menuseparator/>
 				<menuitem command="midi.functionsReverse">Reverse</menuitem>
 				<menuitem command="midi.functionsMirror">Mirror</menuitem>
+				<menuitem command="midi.functionsStrum">Strum</menuitem>
 				<menuseparator/>
 				<menuitem command="midi.calculateTempo">Calculate Tempo from MIDI Events...</menuitem>
 			</menu>
@@ -713,6 +714,8 @@
 				<menuitem command="marker.locatePrevious">Locate Previous Marker</menuitem>
 			</menu>
 		</menuitem>
+		<menuseparator/>
+		<menuitem command="window.metronomeSetup">Metronome Setup...</menuitem>
 	</menu>
 	<menu id="studio-menu">
 		<menuitem command="window.mixer">Mixer</menuitem>

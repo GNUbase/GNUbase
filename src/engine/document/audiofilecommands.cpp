@@ -6,6 +6,7 @@
 #include "engine/audiofile/resampler.h"
 #include "engine/document/channelformat.h"
 #include "engine/document/document.h"
+#include "engine/document/hitpoints.h"
 #include "engine/document/projectmodel.h"
 #include "engine/engine.h"
 #include "engine/jobs/jobs.h"
@@ -210,6 +211,12 @@ namespace gnubase::engine
 					if (!splits)
 						clipParameters["name"] = fs::u8path(path).stem().u8string(); // not a converted copy's name
 					const Json clip = run("clip.add", clipParameters).at("clip");
+					// Enable Automatic Hitpoint Detection (editing.automaticHitpointDetection, reference manual
+					// p. 1598): the imported file's clip gets its hitpoints detected in a job of its own, as
+					// clip.detectHitpoints runs it, but with no undo step of its own — the detected hitpoints are
+					// analysis of the clip, which goes with the clip when the import is undone.
+					if (automaticHitpointDetection(context))
+						startDetectHitpointsJob(*this, jobs, clip.at("id").get<ObjectId>(), false);
 					if (clipsOnly)
 						continue;
 

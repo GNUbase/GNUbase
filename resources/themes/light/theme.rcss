@@ -585,6 +585,10 @@
 	{
 		background-color: #0969da;
 	}
+	.event-display .hitpoint-line, .event-display .hitpoint-handle
+	{
+		background-color: #0969da;
+	}
 	.event-display event-lanes.grid-lines
 	{
 		color: #c8cdd4;
@@ -952,6 +956,15 @@
 	{
 		border-right-width: 1dp;
 		border-right-color: #b9c1cc;
+	}
+	.mixer-channel.selected
+	{
+		background-color: #d1e2f7;
+		border-right-color: #0969da;
+	}
+	.mixer-drop-line
+	{
+		background-color: #157f5b;
 	}
 	.mixer-channel-name.colored
 	{
