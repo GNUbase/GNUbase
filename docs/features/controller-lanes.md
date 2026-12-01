@@ -22,6 +22,18 @@ key editor's tools edit; lane presets, the line tool's modes and Auto Select Con
   gives the others a probability of 1; `velocityVariance` writes the velocity they play with and a variance of 0. For
   the notes named, by default all of the part's. One undo step. Shared copies share their notes, so Apply in one copy
   applies that copy's choice to every copy: the others then play what it played, not their own choice from before.
+- **The lane clipboard** (pp. 1160, 1180) holds what was copied last. `controller.copy` and `controller.cut` take
+  `copies`, a list of `{part, controllers}` each, and put every part's named events on it, with their positions in
+  project ticks as they are now, so that a paste doesn't depend on a source part still existing or staying where it was
+  (`controller.cut` also removes them, one undo step "Cut"); `note.copy` takes `copies` of `{part, notes}` and puts the
+  notes on it; `range.copy` and `range.cut` put the notes they copy on it. `controller.paste` pastes it on a controller
+  lane of a part, at `position` in project ticks, default the project cursor, in the part there, default the one at the
+  cursor that starts latest, or with `origin` where it was copied from: the copied events come as events of the lane's
+  type and number, keeping their positions and values, so that data copies between different CC lanes, and the copied
+  notes come as events at their positions with their velocities as the values, as modulation. The pasted events take the
+  lane's `channel`, or keep the channel they were copied with, and the lane's events in the pasted span go. One undo
+  step "Paste".
+
 - **`controller.line`** (p. 1186) draws on a lane: `lane` is `{type, number, channel}`, `from` and `to` are positions
   in the part and values, `mode` is `line`, `parabola` (with `reverse` fast first), or `sine`, `triangle` and `square`,
   which go from the start value to the end value and back every `period` ticks. On a note lane the notes starting in
@@ -100,7 +112,10 @@ part, or else channel 0.
 - **Auto Select Controllers** is a button of the key editor's toolbar (`.key-input[setting=autoSelectControllers]`).
   Selected controller events move with the notes that the object selection tool moves (p. 1188).
 - **A right click below a lane's name** (p. 1261) opens `#controller-lane-context-menu` at the mouse: the lane types,
-  named controllers and the Continuous Controllers to add a lane, and Remove This Lane of the lane it opened for.
+  named controllers and the Continuous Controllers to add a lane, Remove This Lane of the lane it opened for, and Cut,
+  Copy, Paste and Paste at Origin (p. 1160) for the selected controller events, which paste on that lane at the project
+  cursor, in the part there, or where they were copied from; whatever was copied last pastes, so notes copied in the
+  note display with Mod+C (`keyEditor.copy`, p. 1180) paste as modulation of the lane's controller.
 - **Bars are thin**: a press on a note lane that misses a bar takes the note starting nearest in the grid cell.
 - **Acoustic Feedback** (p. 1259): while the key editor's `acousticFeedback` is on, a value drag on the velocity lane
   plays the pressed note at its own velocity, then at that velocity moved by as far as the mouse went, which the
@@ -124,18 +139,16 @@ part, or else channel 0.
 ## Not yet
 
 The controller event editor and its smart controls (p. 1187); ramps and curves between controller events and Type of New
-Controller Events (pp. 1159, 1181); the pitchbend lane's semitone grid, Grid Settings and Snap Pitchbend Events
-(pp. 1173-1176); SysEx and dynamics lanes, and the Dynamics Mapping Setup (pp. 1177-1179); RPN and NRPN controllers
-(p. 1165), and with them the MIDI Controller Setup's tree of controller kinds and its Expand All and Collapse All, as
-its lists hold the 128 controllers only; the poly pressure lane's pitch menu and editing its events with
-Ctrl+Alt (pp. 1179-1180); the context menu's Cut, Copy, Paste and Paste at Origin, and pasting notes as modulation
-(pp. 1160, 1180); the rhombus for controllers with automation and the value at the project cursor (pp. 1161, 1166);
-the divider between the note display and the lanes (p. 1158); a
-channel per lane; a velocity variance and play probability chosen anew on each cycle pass; MIDI file export,
-Merge MIDI in Loop and Freeze MIDI Modifiers applying them; the line tool's modifier keys and its use in the note
-display; the selection rectangle on lanes; the info line for controller events. The drum editor
-([drum-editor.md](drum-editor.md)) and the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key
-editor's lanes.
+Controller Events (pp. 1159, 1181); the pitchbend lane's semitone grid, Grid Settings and Snap Pitchbend Events (pp.
+1173-1176); SysEx and dynamics lanes, and the Dynamics Mapping Setup (pp. 1177-1179); RPN and NRPN controllers (p.
+1165), and with them the MIDI Controller Setup's tree of controller kinds and its Expand All and Collapse All, as its
+lists hold the 128 controllers only; the poly pressure lane's pitch menu and editing its events with Ctrl+Alt (pp.
+1179-1180); the rhombus for controllers with automation and the value at the project cursor (pp. 1161, 1166); the
+divider between the note display and the lanes (p. 1158); a channel per lane; a velocity variance and play probability
+chosen anew on each cycle pass; MIDI file export, Merge MIDI in Loop and Freeze MIDI Modifiers applying them; the line
+tool's modifier keys and its use in the note display; the selection rectangle on lanes; the info line for controller
+events. The drum editor ([drum-editor.md](drum-editor.md)) and the in-place editor
+([in-place-editor.md](in-place-editor.md)) have the key editor's lanes.
 
 ## Checks
 
@@ -143,11 +156,16 @@ editor's lanes.
   and undo, saved and loaded; playback leaving out notes of probability 0, about half of those of 0.5 and the same ones
   each time, velocities varied within the variance up and down; `note.apply` keeping what plays and writing the played
   velocities, for named notes, with undo; `controller.line`'s line, parabola (and reversed), sine, triangle and square
-  on a controller lane, replacing only that lane's events in the range, a program change lane, its errors; on note
-  lanes for velocities, off velocities, probabilities and variances, named notes and undo; events it draws playing
-  back through `midi.capture`; `controller.line` refusing positions at or past the part's end, also on a linear track, and
-  lines of more than 65536 events; `note.apply` in a shared copy; the views' lanes, `showLanes`,
-  `controllerSelection` and Auto Select Controllers; `soundSlotsLane` and `collapsedGroups`.
+  on a controller lane, replacing only that lane's events in the range, a program change lane, its errors; on note lanes
+  for velocities, off velocities, probabilities and variances, named notes and undo; events it draws playing back
+  through `midi.capture`; the lane clipboard: `controller.copy`, `controller.cut` and `controller.paste`'s paste at a
+  position and at origin, between CC lanes, onto pitchbend and program lanes, with a channel of the lane's, replacing
+  the lane's events in the pasted span, one undo step, and their refusals; `controller.paste` into the part at the
+  project cursor; one `controller.cut` over two parts, and pasting at origin after the source part moved or was removed;
+  `note.copy` and pasting the notes as modulation, also what `range.copy` copied; `controller.line` refusing positions
+  at or past the part's end, also on a linear track, and lines of more than 65536 events; `note.apply` in a shared copy;
+  the views' lanes, `showLanes`, `controllerSelection` and Auto Select Controllers; `soundSlotsLane` and
+  `collapsedGroups`.
 - `tests/controllerlanes_ui_tests.cpp` drives the app with `ui::Automation`: the lane-type buttons inside their headers
   and the footer's buttons inside the footer in every theme, also with the keyboard focus' frame; velocity bars at their
   notes, dragged, painted and drawn with the line tool; a lane from the Create Controller Lane menu, events drawn,
@@ -156,17 +174,18 @@ editor's lanes.
   where the mouse went; poly pressure lanes taking the selected note's pitch and program change lanes; Show Used
   Controllers, a lane's type, Select All Events on Lane, Remove This Lane, play probability drawn, applied and reset,
   Apply and Reset MIDI Velocity Variance over two parts as one undo step, Show/Hide and Show Velocity Lane Only; a right
-  click below a lane's name adding a lane and removing that one; the line tool and painting on a lane whose events are
-  on another channel; drags released outside the lanes and over another document of the window, and never released
-  (#864); a right release and press during a value drag ending nothing; the line tool released left of the part and over
-  the toolbar; a value drag over the selected notes of two parts as one undo step; the same undo names over one part and
-  two for value drags and painting on all four note lanes, controller value drags, adding attributes and deleting
-  attributes, directions or both on the Articulations lane, and controller painting and lines with and without events to
-  replace; a poly pressure lane with two selected notes; with Acoustic Feedback, a velocity drag playing its note at the
-  velocity pressed and then at the one it sets, the draw tool the note it paints, and nothing with it off; Auto Select
-  Controllers with a note moved; a preset saved with Add Preset, loaded, removed with Remove Preset, renamed and deleted
-  with Organize Presets; events drawn on a lane playing back; a step that another event now starts with losing its width
-  (#1580); hidden controllers leaving the lane menus, also a group of sixteen and Continuous Controllers with all theirs
-  hidden, and the MIDI Controller Setup dialog's Add >>, << Remove, Search, Cancel and OK. `tests/settings_tests.cpp`:
-  the range of `ui.hiddenControllers`. `tests/uithemes_tests.cpp`: every theme draws play probability and velocity
-  variance bars dashed.
+  click below a lane's name adding a lane and removing that one, and its Cut, Copy, Paste and Paste at Origin on the
+  selected events of two parts, and pasting notes copied with Mod+C in the note display as modulation; the line tool and
+  painting on a lane whose events are on another channel; drags released outside the lanes and over another document of
+  the window, and never released (#864); a right release and press during a value drag ending nothing; the line tool
+  released left of the part and over the toolbar; a value drag over the selected notes of two parts as one undo step;
+  the same undo names over one part and two for value drags and painting on all four note lanes, controller value drags,
+  adding attributes and deleting attributes, directions or both on the Articulations lane, and controller painting and
+  lines with and without events to replace; a poly pressure lane with two selected notes; with Acoustic Feedback, a
+  velocity drag playing its note at the velocity pressed and then at the one it sets, the draw tool the note it paints,
+  and nothing with it off; Auto Select Controllers with a note moved; a preset saved with Add Preset, loaded, removed
+  with Remove Preset, renamed and deleted with Organize Presets; events drawn on a lane playing back; a step that
+  another event now starts with losing its width (#1580); hidden controllers leaving the lane menus, also a group of
+  sixteen and Continuous Controllers with all theirs hidden, and the MIDI Controller Setup dialog's Add >>, << Remove,
+  Search, Cancel and OK. `tests/settings_tests.cpp`: the range of `ui.hiddenControllers`. `tests/uithemes_tests.cpp`:
+  every theme draws play probability and velocity variance bars dashed.

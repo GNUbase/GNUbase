@@ -27,6 +27,7 @@ namespace Rml
 namespace gnubase::ui
 {
 	class ControllerLanes;
+	struct TimeContext;
 }
 
 namespace gnubase::time
@@ -112,6 +113,11 @@ namespace gnubase::ui
 		void transpose(int semitones);
 		// Deletes the selected notes (keyEditor.delete).
 		void removeSelected();
+		// Copies the selected notes to the lane clipboard (keyEditor.copy, Mod+C in the note display), so that pasting
+		// on a controller lane makes modulation of them (reference manual p. 1180).
+		void copySelected();
+		// Whether any notes are selected, for key commands that need a selection (keyEditor.copy).
+		bool hasSelection() const { return !m_selection.empty(); }
 		// Right and Left Arrow in step input (keyEditor.stepRight and stepLeft, p. 1220): moves the step input cursor
 		// by steps of the quantize grid, or makes the chord whose keys are held that much longer or shorter
 		// (editor.step). False while step input is off.
@@ -280,7 +286,7 @@ namespace gnubase::ui
 		void showSchemeColors(const engine::Json& colors); // ui.eventColors, and the notes in them
 		void openColorsSetup(); // the Event Colors menu's Setup (pp. 1134-1136): resources/ui/event-colors.rml
 		void noteColors(const std::string& colors, const engine::Json& part, const engine::Json& track,
-			const std::map<uint64_t, const engine::Json*>& maps);
+			int64_t partStart, const TimeContext& time, const std::map<uint64_t, const engine::Json*>& maps);
 
 		// The note display's point under the mouse: project ticks and pitch.
 		std::pair<double, int> at(const Rml::Event& event) const;

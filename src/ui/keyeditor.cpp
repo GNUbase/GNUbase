@@ -478,6 +478,7 @@ namespace gnubase::ui
 			R"(<menuitem type="toggle" event-colors="pitch">Pitch</menuitem>)"
 			R"(<menuitem type="toggle" event-colors="channel">Channel</menuitem>)"
 			R"(<menuitem type="toggle" event-colors="part">Part</menuitem>)"
+			R"(<menuitem type="toggle" event-colors="gridMatch">Grid Match</menuitem>)"
 			R"(<menuitem type="toggle" event-colors="soundSlot">Sound Slot</menuitem>)"
 			R"(<menuitem event-colors-setup="">Setup...</menuitem></menu>)" +
 			// The toolbar's and the info line's setup panes.
@@ -674,7 +675,7 @@ namespace gnubase::ui
 					ticksOf(track, position + part.at("length").get<int64_t>(), time),
 					std::find(editable.begin(), editable.end(), id) != editable.end()};
 				m_parts.push_back(item);
-				noteColors(colors, part, track, maps);
+				noteColors(colors, part, track, item.start, time, maps);
 				if (const auto found = setups.find(track.value("channel", uint64_t{0})); found != setups.end())
 				{
 					for (const Json& type : found->second.value("hidden", Json::array()))
@@ -878,20 +879,34 @@ namespace gnubase::ui
 
 	// The colors of a part's notes for the Event Colors menu (pp. 1133-1134, 1269): velocity, pitch and channel, the
 	// color ui.eventColors gives each note's velocity range of 16, pitch class or channel; part, the part's own color
-	// or else its track's; soundSlot, the color of the slot of its track's articulation map that each note plays.
-	void KeyEditor::noteColors(
-		const std::string& colors, const Json& part, const Json& track, const std::map<uint64_t, const Json*>& maps)
+	// or else its track's; gridMatch, the color ui.eventColors gives the note's grid position, the cell within its
+	// bar when it starts on the quantize grid, or the palette's last color when it starts off it, so that notes that
+	// don't start at the same grid position differ (p. 1133); soundSlot, the color of the slot of its track's
+	// articulation map that each note plays.
+	void KeyEditor::noteColors(const std::string& colors, const Json& part, const Json& track, int64_t partStart,
+		const TimeContext& time, const std::map<uint64_t, const Json*>& maps)
 	{
 		const auto id = part.at("id").get<uint64_t>();
 		if (const auto scheme = m_schemeColors.find(colors); scheme != m_schemeColors.end())
 		{
+			const int64_t grid = colors == "gridMatch" ? quantizeGrid() : 0;
 			for (const Json& note : part.at("notes"))
 			{
 				auto index = note.at("channel").get<size_t>();
 				if (colors == "velocity")
+				{
 					index = static_cast<size_t>(std::lround(note.at("velocity").get<double>() * g_maxVelocity)) / 16;
+				}
 				else if (colors == "pitch")
+				{
 					index = note.at("pitch").get<size_t>() % 12;
+				}
+				else if (colors == "gridMatch" && grid > 0 && scheme->size() >= 2)
+				{
+					const int64_t start = partStart + note.at("position").get<int64_t>();
+					const auto cell = gridMatchCell(start, grid, time, static_cast<int64_t>(scheme->size()) - 1);
+					index = cell.has_value() ? static_cast<size_t>(*cell) : static_cast<size_t>(scheme->size() - 1);
+				}
 				if (index < scheme->size())
 					m_noteColors[{id, note.at("id").get<uint64_t>()}] = scheme->at(index).get<std::string>();
 			}
@@ -1846,6 +1861,21 @@ namespace gnubase::ui
 		for (auto& [part, ids] : notes)
 			commands.push_back({{"command", "note.remove"}, {"parameters", {{"part", part}, {"notes", ids}}}});
 		edit("Remove notes", std::move(commands));
+	}
+
+	// Copy (Mod+C in the note display, p. 1180): the selected notes of every part go on the lane clipboard in one
+	// note.copy, so that the lane context menu's Paste makes modulation of all of them.
+	void KeyEditor::copySelected()
+	{
+		std::map<uint64_t, Json> notes;
+		for (const Note* note : selectedNotes())
+			notes[note->part].push_back(note->id);
+		if (notes.empty())
+			return;
+		Json copies = Json::array();
+		for (auto& [part, ids] : notes)
+			copies.push_back({{"part", part}, {"notes", std::move(ids)}});
+		m_binding.send("note.copy", {{"copies", std::move(copies)}});
 	}
 
 	// Relative to the pitches the engine has (note.move within each part), not to those shown: the OS's key repeats of

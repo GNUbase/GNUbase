@@ -312,6 +312,9 @@ namespace gnubase::engine
 		m_free.reset();
 		m_midiFree.reset();
 		m_filled.reset();
+		m_graph = {};
+		m_graphStride = 0;
+		m_sendDelay = 0;
 		m_inFlight.store(0, std::memory_order_relaxed);
 		resetHistory();
 		// The next device counts its frames from 0 again: what was kept so far is no input just before its recordings,
@@ -334,9 +337,17 @@ namespace gnubase::engine
 		m_filled = std::make_unique<rt::SpscQueue<Chunk*>>(count + g_midiChunks);
 		for (Chunk& each : m_chunks)
 		{
-			each.samples.resize(static_cast<size_t>(maxFrames) * static_cast<size_t>(m_channels));
+			each.samples.resize(static_cast<size_t>(maxFrames) * stride());
 			m_free->tryPush(&each);
 		}
+		// The graph's fed audio, which send reads the record offset back: a power of two frames per channel, so that
+		// the read wraps with a mask, and no channel that a track records is left without one.
+		size_t graphStride = 1;
+		while (graphStride < static_cast<size_t>(g_graphDelay) + maxFrames)
+			graphStride <<= 1;
+		m_graphStride = graphStride;
+		m_sendDelay = 0;
+		m_graph.assign(graphStride * static_cast<size_t>(g_graphChannels), 0.0f);
 		for (Chunk& each : m_midiChunks)
 		{
 			each.midi = true;
@@ -465,10 +476,15 @@ namespace gnubase::engine
 	}
 
 	void Recorder::process(const audio::DeviceBlock& block, const PlayedPositions& played, int64_t offset,
-		const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs) noexcept
+		const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs, const float* const* graph,
+		size_t graphSources) noexcept
 	{
 		if (!m_filled)
 			return;
+		// The graph's fed audio first, for the frames of every run, recorded or not: the chunks read it the send delay
+		// back, which keeps what a track records where the transport played it, as the device's inputs are kept.
+		m_sendDelay = std::clamp<int64_t>(offset, 0, g_graphDelay);
+		keepGraph(block.position, block.frames, graph, graphSources);
 		processMidi(
 			block, played, sequencers, allInputs); // first: a MIDI recording ends before the audio one it goes with
 		if (!m_armed.load(std::memory_order_acquire))
@@ -506,13 +522,43 @@ namespace gnubase::engine
 		chunk->position = position;
 		chunk->frames = frames;
 		chunk->setup = m_latestSetup.load(std::memory_order_relaxed); // at least the one that armed it (acquire)
+		// The device's inputs where they were, and the graph's fed audio the record offset back, where the transport
+		// played it, as the device's inputs come back there too.
+		const size_t channels = stride();
+		const size_t mask = m_graphStride - 1;
 		size_t n = 0;
 		for (uint32_t i = 0; i < frames; ++i)
+		{
 			for (int c = 0; c < m_channels; ++c)
-				chunk->samples[n++] = block.inputs[c][offset + i];
+				chunk->samples[n + static_cast<size_t>(c)] = block.inputs[c][offset + i];
+			const int64_t kept = static_cast<int64_t>(chunk->deviceFrame + i) - m_sendDelay;
+			for (int g = 0; g < g_graphChannels; ++g)
+			{
+				const auto to = n + static_cast<size_t>(m_channels) + static_cast<size_t>(g);
+				chunk->samples[to] = kept < 0 || m_graphStride == 0
+					? 0.0f
+					: m_graph[(static_cast<size_t>(g) * m_graphStride) + (static_cast<size_t>(kept) & mask)];
+			}
+			n += channels;
+		}
 		m_inFlight.fetch_add(1, std::memory_order_relaxed);
 		m_filled->tryPush(chunk); // there is room for every chunk
 		return true;
+	}
+
+	void Recorder::keepGraph(uint64_t position, uint32_t frames, const float* const* graph, size_t sources) noexcept
+	{
+		if (graph == nullptr || m_graphStride == 0)
+			return;
+		const size_t mask = m_graphStride - 1;
+		for (size_t g = 0; g < sources && g < static_cast<size_t>(g_graphChannels); ++g)
+		{
+			if (graph[g] == nullptr)
+				continue;
+			float* ring = m_graph.data() + (g * m_graphStride);
+			for (uint32_t i = 0; i < frames; ++i)
+				ring[(position + i) & mask] = graph[g][i];
+		}
 	}
 
 	void Recorder::processMidi(const audio::DeviceBlock& block, const PlayedPositions& played,
@@ -677,7 +723,7 @@ namespace gnubase::engine
 			const auto gap = static_cast<time::Samples>(chunk.deviceFrame - m_deviceEnd);
 			if (chunk.position > takeEnd && chunk.position - takeEnd == gap && chunk.deviceFrame > m_deviceEnd)
 			{
-				const std::vector<float> silence(static_cast<size_t>(gap) * static_cast<size_t>(m_channels), 0.0f);
+				const std::vector<float> silence(static_cast<size_t>(gap) * stride(), 0.0f);
 				write(silence.data(), static_cast<uint32_t>(gap));
 				m_takes.back().length += gap;
 			}
@@ -774,7 +820,7 @@ namespace gnubase::engine
 		}
 
 		// The history holds the armed tracks' ports only: in pieces of all channels, as write takes them.
-		const auto channels = static_cast<size_t>(m_channels);
+		const size_t channels = stride();
 		std::vector<float> piece(std::min(before, g_historyPiece) * channels, 0.0f);
 		for (size_t done = 0; done < before;)
 		{
@@ -794,7 +840,7 @@ namespace gnubase::engine
 
 	void Recorder::write(const float* samples, uint32_t frames)
 	{
-		const auto channels = static_cast<size_t>(m_channels);
+		const size_t channels = stride();
 		for (size_t index = 0, count = m_files.size(); index < count; ++index) // not the files that a full one adds
 		{
 			File& file = m_files[index];
@@ -1126,7 +1172,7 @@ namespace gnubase::engine
 			return;
 		if (chunk.deviceFrame != m_historyEnd)
 			m_historyFrames = 0; // frames are missing in between
-		const auto channels = static_cast<size_t>(m_channels);
+		const size_t channels = stride();
 		for (size_t i = 0; i < chunk.frames; ++i)
 		{
 			const size_t index = (m_historyStart + m_historyFrames) % capacity;

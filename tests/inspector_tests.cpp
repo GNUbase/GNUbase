@@ -2642,6 +2642,56 @@ TEST_CASE("the inspector's output list leaves out the channels whose audio would
 	CHECK(lists(id(bus)));
 }
 
+TEST_CASE("the inspector's input list offers output busses and group and effect channels whose audio doesn't come back",
+	"[ui]")
+{
+	Window window;
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Guitar"}});
+	const uint64_t drums = window.addTrack({{"type", "group"}, {"name", "Drums"}});
+	const uint64_t reverb = window.addTrack({{"type", "effect"}, {"name", "Reverb"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 3; }));
+	const auto id = [&](uint64_t track) { return std::to_string(window.channel(track).at("id").get<uint64_t>()); };
+	// The project's busses: the input bus and the main mix.
+	const Json busses = window.call("project.get").at("busses");
+	REQUIRE(busses.size() == 2);
+	REQUIRE(busses[0].at("direction") == "input");
+	REQUIRE(busses[1].at("direction") == "output");
+	const std::string in = std::to_string(busses[0].at("id").get<uint64_t>());
+	const std::string out = std::to_string(busses[1].at("id").get<uint64_t>());
+	// The values of the input list's options.
+	const auto options = [&]
+	{
+		std::vector<std::string> values;
+		Rml::Context& context = window.app.main().context();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(
+					context.GetDocument(i)->QuerySelector(".inspector select[control=input]")))
+				for (int option = 0; option < select->GetNumOptions(); ++option)
+					values.push_back(select->GetOption(option)->GetAttribute<Rml::String>("value", ""));
+		return values;
+	};
+
+	// An audio track records from the input busses, and from the group and effect channels that don't play into it; the
+	// main mix is where it plays (reference manual pp. 472-473).
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Guitar"));
+	REQUIRE(
+		window.app.waitUntil([&] { return options() == std::vector<std::string>{"0", in, id(drums), id(reverb)}; }));
+	// Playing into Drums, it can record neither it nor the main mix its audio reaches through it.
+	window.call(
+		"channel.set", {{"channel", window.channel(audio).at("id")}, {"output", window.channel(drums).at("id")}});
+	REQUIRE(window.app.waitUntil([&] { return options() == std::vector<std::string>{"0", in, id(reverb)}; }));
+	// Disconnected, it can record the main mix and Drums. Sending to Reverb puts that one out, and the main mix its
+	// audio reaches through Reverb: Reverb's audio holds the track's own.
+	window.call("channel.set", {{"channel", window.channel(audio).at("id")}, {"output", 0}});
+	REQUIRE(window.app.waitUntil(
+		[&] { return options() == std::vector<std::string>{"0", in, out, id(drums), id(reverb)}; }));
+	window.call("channel.set",
+		{{"channel", window.channel(audio).at("id")},
+			{"sends", {{{"send", 1}, {"destination", window.channel(reverb).at("id")}}}}});
+	REQUIRE(window.app.waitUntil([&] { return options() == std::vector<std::string>{"0", in, id(drums)}; }));
+}
+
 TEST_CASE("the info line asks for the selection only while it shows", "[ui]")
 {
 	Window window;

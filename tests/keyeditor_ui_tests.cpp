@@ -2705,15 +2705,22 @@ TEST_CASE("the drum editor and the in-place editor color notes through their eve
 	CHECK(color(editor, own).empty());
 }
 
-TEST_CASE("the event colors menu colors notes by velocity, pitch or channel as their setup dialogs set", "[ui]")
+TEST_CASE("the event colors menu colors notes by velocity, pitch, channel or grid position", "[ui]")
 {
-	// Velocity, the scheme at first, Pitch and Channel (reference manual pp. 1133-1136): each note in the color of its
-	// velocity's range, its pitch class or its channel (ui.eventColors). Setup opens the scheme's dialog of colors,
-	// whose OK keeps the picker's changes and Cancel drops them; Part and Sound Slot have no Setup. There is no
-	// Default.
+	// Velocity, the scheme at first, Pitch, Channel and Grid Match (reference manual pp. 1133-1136): each note in the
+	// color of its velocity's range, its pitch class, its channel or its grid position, the cell within its bar when
+	// it starts on the quantize grid, the palette's last color when it starts off it (ui.eventColors). Setup opens the
+	// scheme's dialog of colors, whose OK keeps the picker's changes and Cancel drops them; Part and Sound Slot have
+	// no Setup. There is no Default.
 	Fixture f;
-	const std::vector<uint64_t> ids = f.add({{0, 60, g_quarter}, {g_quarter, 61, g_quarter}});
+	const std::vector<uint64_t> ids = f.add(
+		{{0, 60, g_quarter}, {g_quarter, 61, g_quarter}, {g_quarter + 1, 62, g_quarter / 2}, // a tick after the beat
+			{g_quarter - 1, 63, g_quarter / 2},                                              // a tick before it
+			{7 * g_quarter / 2, 64, g_quarter / 2},         // the downbeat after a 7/8 bar
+			{(7 * g_quarter / 2) + 1, 65, g_quarter / 2}}); // a tick after it
 	f.app.call("note.set", {{"part", f.part}, {"notes", {{{"id", ids[1]}, {"velocity", 1.0}, {"channel", 2}}}}});
+	f.app.call("quantize.set", {{"settings", {{"grid", "1/4"}}}});                   // a quarter per grid cell
+	f.app.call("signature.add", {{"bar", 0}, {"numerator", 7}, {"denominator", 8}}); // the first bar is 7/8 long
 	const Json colors = f.app.call("settings.get", {{"key", "ui.eventColors"}}).at("value");
 	const auto color = [&](uint64_t note)
 	{
@@ -2772,6 +2779,35 @@ TEST_CASE("the event colors menu colors notes by velocity, pitch or channel as t
 	REQUIRE(f.app.waitUntil([&] { return !open(); }));
 	CHECK(f.app.call("settings.get", {{"key", "ui.eventColors"}}).at("value") == changed);
 	CHECK(color(ids[0]) == colors.at("pitch").at(0));
+
+	// Grid Match (p. 1133): a note starting on a grid line in the color of its position in the bar, one starting off
+	// the grid in the palette's last color, so that a chord's notes that don't start at the same grid position —
+	// here one tick apart — get different colors.
+	choose("[event-colors=gridMatch]");
+	REQUIRE(f.app.waitUntil([&] { return color(ids[0]) == colors.at("gridMatch").at(0); })); // at the project start
+	CHECK(color(ids[1]) == colors.at("gridMatch").at(1));  // a quarter on, the bar's second position
+	CHECK(color(ids[2]) == colors.at("gridMatch").at(16)); // a tick after the beat: off the grid
+	CHECK(color(ids[3]) == colors.at("gridMatch").at(16)); // a tick before it: off the grid
+	CHECK(color(ids[2]) != color(ids[1]));
+	// The grid counts from each bar's start, as quantize's does: the downbeat after the 7/8 bar (at 3.5 quarters,
+	// not a multiple of the grid from the project's start) is on the grid in the bar's first position, and a tick
+	// after it is off the grid.
+	CHECK(color(ids[4]) == colors.at("gridMatch").at(0));
+	CHECK(color(ids[5]) == colors.at("gridMatch").at(16));
+	CHECK(color(ids[4]) != color(ids[5]));
+	CHECK(f.view().at("eventColors") == "gridMatch");
+	choose("[event-colors-setup]");
+	REQUIRE(f.app.waitUntil(open));
+	CHECK(f.elements("#event-colors-dialog .dialog-titlebar").at(0).value("text", "") == "Grid Colors Setup");
+	REQUIRE(f.elements("#event-colors-list > listitem").size() == 17);
+	f.click(of("#event-colors-list > listitem[value=\"2\"]"));
+	recolor("#101010");
+	f.click(of("#event-colors-ok"));
+	REQUIRE(f.app.waitUntil([&] { return !open(); }));
+	REQUIRE(f.app.waitUntil([&] { return color(ids[1]) == "#101010"; }));
+	changed["gridMatch"][1] = "#101010";
+	CHECK(f.app.call("settings.get", {{"key", "ui.eventColors"}}).at("value") == changed);
+	CHECK(color(ids[0]) == colors.at("gridMatch").at(0));
 
 	// Part has no setup.
 	choose("[event-colors=part]");

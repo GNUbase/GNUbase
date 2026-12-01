@@ -769,7 +769,7 @@ namespace gnubase::engine
 		const Json boolean = {{"type", "boolean"}};
 		const Json gridTypeSchema = {{"type", "string"}, {"enum", {"quantize", "zoom", "drumMap"}}};
 		const Json eventColorsSchema = {
-			{"type", "string"}, {"enum", {"velocity", "pitch", "channel", "part", "soundSlot"}}};
+			{"type", "string"}, {"enum", {"velocity", "pitch", "channel", "part", "gridMatch", "soundSlot"}}};
 		const Json visibleSoundsSchema = {{"type", "string"}, {"enum", {"all", "withEvents", "inUse"}}};
 		const Json expressionTypeSchema = {
 			{"type", "string"}, {"enum", std::vector<std::string>(g_expressionNames.begin(), g_expressionNames.end())}};
@@ -890,9 +890,11 @@ namespace gnubase::engine
 			"acousticFeedback: the editor plays a note while it is moved or drawn, and a note whose velocity the "
 			"velocity lane edits (pp. 1192, 1259). eventColors, the events' colors (pp. 1133-1134): velocity (the "
 			"default), pitch or channel, the color the user setting ui.eventColors gives each note's velocity range, "
-			"pitch class or channel; part, their part's color, its own or else its track's; or soundSlot, the color "
+			"pitch class or channel; part, their part's color, its own or else its track's; gridMatch, the color "
+			"the user setting ui.eventColors gives the note's grid position, the cell within its bar when it starts on "
+			"the quantize grid, or the palette's last color when it starts off it (p. 1133); or soundSlot, the color "
 			"of the sound slot of the track's articulation map that each note plays. In the list editor channel and "
-			"part also color the controller events, channel those with a channel. "
+			"part also color the controller events, channel those with a channel, and gridMatch every event. "
 			"indicateTranspositions (Indicate Transpositions, pp. 419, 1260) "
 			"shows the notes at the pitches they play: transpositions then gives, for each MIDI part shown, steps "
 			"{position, semitones}, from the part's start and where a transpose event changes it, in project ticks: "

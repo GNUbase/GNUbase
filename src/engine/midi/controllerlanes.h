@@ -60,6 +60,7 @@ namespace gnubase::engine::midi
 		std::map<uint16_t, Key> m_keys; // by channel * 128 + pitch, channel 0 with m_anyChannel
 	};
 
-	// Registers note.apply and controller.line.
+	// Registers note.apply and controller.line, and the lane context menu's controller.copy, controller.cut and
+	// controller.paste (pp. 1160, 1180).
 	void registerControllerLaneCommands(ProjectModel& model, Engine& engine);
 }

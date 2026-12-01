@@ -773,7 +773,9 @@ TEST_CASE("recording audio, with cycle laps and a punch out, passes the RT check
 TEST_CASE("MIDI injected into tracks and captured from instruments passes the RT checker", "[unit]")
 {
 	using gnubase::engine::Json;
-	gnubase::engine::Engine engine;
+	std::vector<std::unique_ptr<gnubase::midi::Backend>> midiBackends;
+	midiBackends.push_back(std::make_unique<gnubase::midi::DummyBackend>());
+	gnubase::engine::Engine engine(gnubase::audio::makeBackends(), {}, std::move(midiBackends));
 	gnubase::engine::Client client(engine);
 	const auto run = [&client](const std::string& command, const Json& parameters)
 	{
@@ -785,9 +787,17 @@ TEST_CASE("MIDI injected into tracks and captured from instruments passes the RT
 	run("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
 	const Json instrumentTrack = run("track.add", {{"type", "instrument"}});
 	const Json instrument = instrumentTrack.at("channel").at("id");
-	const Json midi = run("track.add", {{"type", "midi"}}).at("channel").at("id");
+	const Json midiTrack = run("track.add", {{"type", "midi"}});
+	const Json midi = midiTrack.at("channel").at("id");
 	run("channel.set", {{"channel", instrument}, {"instrument", "testSynth"}});
 	run("channel.set", {{"channel", midi}, {"output", instrument}});
+	// Equal played pitches on different ports, live transposition, graph changes and mute's routed note-offs.
+	run("drumMap.add",
+		{{"track", midiTrack.at("track").at("id")},
+			{"sounds",
+				{{{"pitch", 92}, {"output", "dummy/out/One"}},
+					{{"pitch", 93}, {"oNote", 92}, {"output", "dummy/out/Two"}}}}});
+	run("channel.set", {{"channel", midi}, {"modifiers", {{"transpose", 12}}}});
 	// The instrument track's articulation map: some of the notes are remote triggers of its sound slots (#175), two
 	// of them add-on slots of one group, of which one ends the other (#1667).
 	const Json addOnOutputs = {{{"status", "controller"}, {"data1", 68}, {"data2", 127}},
@@ -823,7 +833,7 @@ TEST_CASE("MIDI injected into tracks and captured from instruments passes the RT
 
 	const RecordViolations record;
 	run("audio.render", {{"frames", 2400}});
-	run("track.add", {{"type", "midi"}}); // a new graph, swapped in between blocks
+	run("channel.set", {{"channel", midi}, {"mute", true}}); // a new graph, ending notes on both ports
 	run("audio.render", {{"frames", 2400}});
 	run("midi.capture", Json::object());
 	CHECK(g_violations == 0);
