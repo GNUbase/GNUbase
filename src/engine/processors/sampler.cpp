@@ -2,6 +2,7 @@
 #include "engine/processors/sampler.h"
 
 #include "engine/audiofile/audiofile.h"
+#include "engine/dsp/delay.h"
 #include "engine/dsp/dsp.h"
 #include "engine/processors/builtin.h"
 
@@ -18,6 +19,8 @@ namespace gnubase::engine::processors
 {
 	namespace
 	{
+		constexpr double g_pi = 3.14159265358979323846;
+
 		// Catmull-Rom between y1 and y2 at t (0 to 1): exactly y1 at 0, so a sample played at its own pitch comes out
 		// unchanged.
 		double hermite(double y0, double y1, double y2, double y3, double t)
@@ -35,6 +38,92 @@ namespace gnubase::engine::processors
 
 		// How long a voice that a monophonic note takes over fades out.
 		constexpr double g_takeOverMs = 5.0;
+
+		// A deterministic hash to [0, 1), for the LFOs' random waveforms and phases: the same project and input give
+		// the same output on any number of threads.
+		double hash01(uint64_t x)
+		{
+			x += 0x9E3779B97F4A7C15ULL;
+			x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+			x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+			x ^= x >> 31;
+			return static_cast<double>(x >> 11) * (1.0 / 9007199254740992.0);
+		}
+
+		// The sampler's parameter defaults, by id.
+		const std::vector<double>& parameterDefaults()
+		{
+			static const std::vector<double> defaults = []
+			{
+				std::vector<double> values(g_samplerNodeBase + (3 * g_samplerEnvelopeStride), 0.0);
+				if (const BuiltinInfo* info = findBuiltin("sampler"))
+					for (const ParameterInfo& parameter : info->parameters)
+						if (parameter.id < values.size())
+							values[parameter.id] = parameter.defaultValue;
+				return values;
+			}();
+			return defaults;
+		}
+
+		double parameterDefault(uint32_t id)
+		{
+			const std::vector<double>& defaults = parameterDefaults();
+			return id < defaults.size() ? defaults[id] : 0.0;
+		}
+
+		double valueOr(const std::map<uint32_t, double>& values, uint32_t id)
+		{
+			const auto found = values.find(id);
+			return found != values.end() ? found->second : parameterDefault(id);
+		}
+
+		// One envelope's shape from the channel's parameter values (pp. 722-727): its node count, sustain node and
+		// nodes, times in seconds clamped to rise, levels 0 to 1. The amp envelope's first four nodes are its attack,
+		// sustain and release nodes, which the Attack, Decay, Sustain and Release parameters set (p. 726).
+		EnvelopeShape envelopeShape(const std::map<uint32_t, double>& values, int envelope)
+		{
+			EnvelopeShape shape;
+			const bool amp = envelope == AmpEnvelope;
+			int count = static_cast<int>(std::lround(valueOr(values, envelopeNodeCount(envelope))));
+			// The amp envelope's first four nodes are its attack, sustain and release nodes (p. 726), which the
+			// Attack, Decay, Sustain and Release parameters set; render builds them from the parameters.
+			count = std::clamp(count, amp ? 4 : 1, g_samplerEnvelopeNodes);
+			shape.sustain = static_cast<int>(std::lround(valueOr(values, envelopeSustainNode(envelope))));
+			shape.sustain = std::clamp(shape.sustain, 0, count - 1);
+			double lastTime = 0.0;
+			for (int node = 0; node < count; ++node)
+			{
+				double time = std::clamp(valueOr(values, envelopeNodeTime(envelope, node)), 0.0, 100.0);
+				time = std::max(time, lastTime);
+				lastTime = time;
+				const double level = std::clamp(valueOr(values, envelopeNodeLevel(envelope, node)), 0.0, 1.0);
+				shape.nodes.push_back({time, level});
+			}
+			return shape;
+		}
+
+		Modulations modulationsFrom(const std::map<uint32_t, double>& values)
+		{
+			Modulations modulations;
+			for (int envelope = 0; envelope < 3; ++envelope)
+				modulations.envelopes[envelope] = envelopeShape(values, envelope);
+			return modulations;
+		}
+
+		bool same(const Modulations& a, const Modulations& b)
+		{
+			for (int envelope = 0; envelope < 3; ++envelope)
+			{
+				const EnvelopeShape& x = a.envelopes[envelope];
+				const EnvelopeShape& y = b.envelopes[envelope];
+				if (x.sustain != y.sustain || x.nodes.size() != y.nodes.size())
+					return false;
+				for (size_t node = 0; node < x.nodes.size(); ++node)
+					if (x.nodes[node].time != y.nodes[node].time || x.nodes[node].level != y.nodes[node].level)
+						return false;
+			}
+			return true;
+		}
 
 		std::shared_ptr<const Sample> loadSample(const std::string& path)
 		{
@@ -126,11 +215,14 @@ namespace gnubase::engine::processors
 	}
 
 	Sampler::Sampler()
-		: m_sample(std::make_unique<const std::shared_ptr<const Sample>>(std::make_shared<const Sample>()))
+		: m_sample(std::make_unique<const std::shared_ptr<const Sample>>(std::make_shared<const Sample>())),
+		  m_modulations(std::make_unique<const std::shared_ptr<const Modulations>>(
+			  std::make_shared<const Modulations>(modulationsFrom({}))))
 	{
 		if (const BuiltinInfo* info = findBuiltin("sampler"))
 			for (const ParameterInfo& parameter : info->parameters)
-				m_values.at(parameter.id) = parameter.defaultValue;
+				if (parameter.id < m_values.size())
+					m_values.at(parameter.id) = parameter.defaultValue;
 	}
 
 	void Sampler::setSample(std::shared_ptr<const Sample> sample)
@@ -138,14 +230,24 @@ namespace gnubase::engine::processors
 		m_sample.publish(std::make_unique<const std::shared_ptr<const Sample>>(std::move(sample)));
 	}
 
+	void Sampler::setModulationValues(const std::map<uint32_t, double>& values)
+	{
+		auto modulations = std::make_shared<Modulations>(modulationsFrom(values));
+		if (same(*m_modulations.latest(), *modulations))
+			return;
+		m_modulations.publish(std::make_unique<const std::shared_ptr<const Modulations>>(std::move(modulations)));
+	}
+
 	void Sampler::collect()
 	{
 		m_sample.collect();
+		m_modulations.collect();
 	}
 
-	void Sampler::prepare(double sampleRate, uint32_t /*maxFrames*/)
+	void Sampler::prepare(double sampleRate, uint32_t maxFrames)
 	{
 		m_sampleRate = sampleRate;
+		m_frameMod.resize(maxFrames);
 	}
 
 	void Sampler::reset() noexcept
@@ -154,6 +256,9 @@ namespace gnubase::engine::processors
 			voice.active = false;
 		m_heldSince.fill(0);
 		m_bend = 0.0;
+		m_wheel = 0.0;
+		for (Lfo& lfo : m_lfo)
+			lfo.phase = 0.0;
 		m_lastNote = -1;
 	}
 
@@ -203,9 +308,9 @@ namespace gnubase::engine::processors
 		m_lastNote = note;
 		voice.position = voice.from;
 		voice.amplitude = velocity / 65535.0;
-		voice.level = m_values[Attack] > 0.0 ? 0.0 : 1.0;
-		voice.stage = m_values[Attack] > 0.0 ? Stage::Attack : Stage::Decay;
-		voice.filter = filterFor(voice);
+		voice.stage = Stage::Attack;
+		voice.filter = filterFor(voice, 0.0);
+		voice.modTick = g_samplerModFrames; // the first frame updates the pitch and cutoff modulation
 	}
 
 	void Sampler::release(Voice& voice) noexcept
@@ -214,11 +319,10 @@ namespace gnubase::engine::processors
 		if (m_values[OneShot] >= 0.5 || voice.stage == Stage::Release)
 			return;
 		voice.stage = Stage::Release;
-		const double frames = std::round(milliseconds(m_values[Release], m_sampleRate));
-		if (frames < 1.0)
-			voice.active = false;
-		else
-			voice.releaseStep = voice.level / frames;
+		// The envelopes continue with the stages after their sustain node (p. 724); while a note is held, Sustain
+		// mode holds at its sustain node, so they go on from there.
+		for (EnvRun& run : voice.env)
+			run.released = true;
 	}
 
 	// Ends a voice quickly but without a click, also a one-shot one: the envelope ends it once its level is 0.
@@ -226,7 +330,10 @@ namespace gnubase::engine::processors
 	{
 		voice.held = false;
 		voice.stage = Stage::Release;
-		voice.releaseStep = voice.level / std::max(std::round(milliseconds(g_takeOverMs, m_sampleRate)), 1.0);
+		voice.fading = true;
+		voice.env[AmpEnvelope].released = true;
+		voice.releaseStep =
+			voice.env[AmpEnvelope].level / std::max(std::round(milliseconds(g_takeOverMs, m_sampleRate)), 1.0);
 	}
 
 	// Monophonic mode: the voice that plays the note, the one started last that isn't released.
@@ -290,6 +397,12 @@ namespace gnubase::engine::processors
 				   : (note < std::round(m_values[KeyLow]) || note > std::round(m_values[KeyHigh])))
 			return;
 
+		// A note retriggers the LFOs (p. 729): each note, or the first one while no other key is held.
+		const bool firstNote =
+			std::none_of(m_heldSince.begin(), m_heldSince.end(), [](uint64_t held) { return held != 0; });
+		for (int lfo = 0; lfo < 2; ++lfo)
+			retriggerLfo(lfo, note, firstNote);
+
 		const double from = glideFrom(); // before the notes it takes over fade out
 		// Also in polyphonic mode, so that a key held when monophonic mode comes on is known as held (#1180).
 		m_heldSince[note] = m_notes + 1;
@@ -308,7 +421,7 @@ namespace gnubase::engine::processors
 				playing->started = ++m_notes;
 				glide(*playing, from);
 				m_lastNote = note;
-				playing->filter = filterFor(*playing);
+				playing->filter = filterFor(*playing, 0.0);
 				return;
 			}
 			// Every voice fades out, also those of notes from before monophonic mode or still releasing.
@@ -358,7 +471,7 @@ namespace gnubase::engine::processors
 				voice.note = back;
 				glide(voice, from);
 				m_lastNote = back;
-				voice.filter = filterFor(voice);
+				voice.filter = filterFor(voice, 0.0);
 				continue;
 			}
 			const auto velocity = static_cast<uint16_t>(std::lround(voice.amplitude * 65535.0));
@@ -367,11 +480,12 @@ namespace gnubase::engine::processors
 		}
 	}
 
-	dsp::Biquad Sampler::filterFor(const Voice& voice) const noexcept
+	dsp::Biquad Sampler::filterFor(const Voice& voice, double cutoffModulation) const noexcept
 	{
 		const double keys = voice.key - std::round(m_values[RootKey]);
 		const double cutoff = std::clamp(
-			m_values[Cutoff] * std::pow(2.0, keys * m_values[KeyFollow] / 1200.0), 20.0, 0.49 * m_sampleRate);
+			m_values[Cutoff] * std::pow(2.0, (keys * m_values[KeyFollow] / 1200.0) + (cutoffModulation / 12.0)), 20.0,
+			0.49 * m_sampleRate);
 		// 0 % resonance is a Butterworth response, 100 % a Q of about 23.
 		const double q = 0.7071 * std::pow(2.0, m_values[Resonance] / 20.0);
 		const auto type = static_cast<int>(std::round(m_values[FilterType]));
@@ -382,12 +496,12 @@ namespace gnubase::engine::processors
 		return dsp::Biquad::lowPass(m_sampleRate, cutoff, q);
 	}
 
-	double Sampler::increment(const Voice& voice, const Sample& sample) const noexcept
+	double Sampler::increment(const Voice& voice, const Sample& sample, double modulation) const noexcept
 	{
 		const bool keyed = !voice.slice && m_values[FixedPitch] < 0.5;
 		const double semitones = (keyed ? voice.key - std::round(m_values[RootKey]) : 0.0) +
 			(12.0 * std::round(m_values[Octave])) + std::round(m_values[Coarse]) + (m_values[Fine] / 100.0) +
-			(m_bend * std::round(m_values[PitchBendRange]));
+			(m_bend * std::round(m_values[PitchBendRange])) + modulation;
 		return std::pow(2.0, semitones / 12.0) * sample.sampleRate / m_sampleRate;
 	}
 
@@ -438,44 +552,210 @@ namespace gnubase::engine::processors
 		return voice.position < voice.to;
 	}
 
-	double Sampler::envelope(Voice& voice) noexcept
+	Sampler::EnvMode Sampler::envelopeMode(int envelope) const noexcept
 	{
-		switch (voice.stage)
+		uint32_t id = AmpEnvMode;
+		if (envelope == PitchEnvelope)
+			id = PitchEnvMode;
+		else if (envelope == FilterEnvelope)
+			id = FilterEnvMode;
+		return static_cast<EnvMode>(std::clamp(static_cast<int>(std::lround(m_values[id])), 0, 3));
+	}
+
+	// How much the key's velocity scales an envelope's level (p. 724): 0 % none, 100 % the key's velocity.
+	double Sampler::velocityScale(int envelope, const Voice& voice) const noexcept
+	{
+		uint32_t id = AmpEnvVelocity;
+		if (envelope == PitchEnvelope)
+			id = PitchEnvVelocity;
+		else if (envelope == FilterEnvelope)
+			id = FilterEnvVelocity;
+		const double velocity = std::clamp(m_values[id] / 100.0, 0.0, 1.0);
+		return (1.0 - velocity) + (velocity * voice.amplitude);
+	}
+
+	// Advances one voice's run through one of its envelopes by a frame and returns its level (pp. 724-725). Sustain
+	// holds at the sustain node while the key is held and continues after it when released; Loop repeats from the
+	// sustain node to the last one while held; One shot plays to the last node whatever the key does; Shaper repeats
+	// the whole envelope, and the pitch and filter envelopes keep doing so after the key goes up while the amp
+	// envelope stops playing at once (p. 724). A key released before the sustain node continues with the stages
+	// after it, from the level it has then.
+	double Sampler::envelope(
+		Voice& voice, int envelope, const EnvelopeShape::Node* nodes, size_t count, int sustainNode) noexcept
+	{
+		EnvRun& run = voice.env[envelope];
+		if (run.done)
+			return run.level;
+		const size_t last = count - 1;
+		const EnvMode mode = envelopeMode(envelope);
+		const bool amp = envelope == AmpEnvelope;
+		const size_t sustain = std::min(static_cast<size_t>(sustainNode), last);
+		run.time += 1.0 / m_sampleRate;
+		// A frame's time can land a rounding off a node's time, so nodes count as reached within this much.
+		const auto reached = [](double time, double nodeTime) { return time + 1e-9 >= nodeTime; };
+		if (mode == EnvMode::Shaper && amp && run.released)
 		{
-		case Stage::Attack:
+			// Shaper: the amp envelope stops playing at once when the note is released (p. 724).
+			run.level = 0.0;
+			run.done = true;
+			return run.level;
+		}
+		if (run.released && !run.jumped && mode != EnvMode::OneShot && mode != EnvMode::Shaper && run.node < sustain)
 		{
-			voice.level += 1.0 / std::max(milliseconds(m_values[Attack], m_sampleRate), 1.0);
-			if (voice.level >= 1.0)
+			// Released before the sustain node: the envelope continues with the stages after it, from the level it
+			// has now (p. 724).
+			run.node = static_cast<uint16_t>(sustain);
+			run.time = nodes[sustain].time;
+			run.fromLevel = run.level;
+			run.jumped = true;
+		}
+		if (mode == EnvMode::Shaper)
+		{
+			// Shaper loops the whole envelope, and the pitch and filter envelopes keep looping after the release.
+			const double length = nodes[last].time;
+			if (length > 0.0 && reached(run.time, length))
 			{
-				voice.level = 1.0;
-				voice.stage = Stage::Decay;
+				run.time -= length;
+				run.node = 0;
 			}
+		}
+		else if (!run.released)
+		{
+			if (mode == EnvMode::Sustain && reached(run.time, nodes[sustain].time))
+			{
+				run.time = nodes[sustain].time;
+				run.node = static_cast<uint16_t>(sustain);
+				run.level = nodes[sustain].level;
+				return run.level;
+			}
+			if (mode == EnvMode::Loop && reached(run.time, nodes[last].time) && nodes[last].time > nodes[sustain].time)
+			{
+				run.time = nodes[sustain].time;
+				run.node = static_cast<uint16_t>(sustain);
+			}
+		}
+		while (run.node < last && reached(run.time, nodes[run.node + 1].time))
+		{
+			++run.node;
+			run.jumped = false;
+		}
+		if (run.node >= last)
+		{
+			run.level = nodes[last].level;
+			if (run.released || mode == EnvMode::OneShot)
+				run.done = true;
+		}
+		else
+		{
+			const double from = nodes[run.node].time;
+			const double span = nodes[run.node + 1].time - from;
+			const double share = span > 0.0 ? std::clamp((run.time - from) / span, 0.0, 1.0) : 1.0;
+			const double fromLevel = run.jumped ? run.fromLevel : nodes[run.node].level;
+			run.level = fromLevel + ((nodes[run.node + 1].level - fromLevel) * share);
+		}
+		return run.level;
+	}
+
+	// The LFO's frequency in Hz (p. 729): the frequency parameter with Sync off, else the note value at the tempo.
+	double Sampler::lfoFrequency(int lfo, double bpm) const noexcept
+	{
+		if (m_values[lfoParameter(lfo, LfoSync)] >= 0.5)
+		{
+			const auto note = static_cast<size_t>(
+				std::clamp(static_cast<int>(std::lround(m_values[lfoParameter(lfo, LfoNote)])), 0, 15));
+			const double quarters = dsp::Delay::noteValues()[note].quarters;
+			return quarters > 0.0 ? bpm / (quarters * 60.0) : 0.0;
+		}
+		return std::max(m_values[lfoParameter(lfo, LfoFrequency)], 0.0);
+	}
+
+	// A note retriggers an LFO (p. 729): with Each note on every note-on, with First note when no other key is held.
+	// The start phase is the phase parameter, or a random one with RND.
+	void Sampler::retriggerLfo(int lfo, uint8_t note, bool firstNote) noexcept
+	{
+		const auto retrigger = static_cast<int>(std::lround(m_values[lfoParameter(lfo, LfoRetrigger)]));
+		if (retrigger == 0 || (retrigger == 1 && !firstNote))
+			return;
+		if (m_values[lfoParameter(lfo, LfoRandomPhase)] >= 0.5)
+			m_lfo[lfo].phase = hash01((m_notes * 128ULL) + note);
+		else
+			m_lfo[lfo].phase = std::clamp(m_values[lfoParameter(lfo, LfoPhase)], 0.0, 1.0);
+	}
+
+	// One LFO's output at a phase (p. 729): the waveform, with the shape parameter bending it, scaled by the
+	// modulation wheel's share.
+	double Sampler::lfoWave(int lfo, double phase) const noexcept
+	{
+		const auto waveform =
+			static_cast<int>(std::clamp(static_cast<int>(std::lround(m_values[lfoParameter(lfo, LfoWaveform)])), 0, 7));
+		const double shape = std::clamp(m_values[lfoParameter(lfo, LfoShape)], 0.0, 1.0);
+		const double p = phase - std::floor(phase);
+		double value = 0.0;
+		switch (waveform)
+		{
+		case 1: // Triangle, the shape flattens it towards a trapezoid
+		{
+			const double triangle = p < 0.5 ? (4.0 * p) - 1.0 : 3.0 - (4.0 * p);
+			value = std::clamp(triangle / std::max(1.0 - (0.8 * shape), 0.2), -1.0, 1.0);
 			break;
 		}
-		case Stage::Decay:
+		case 2: // Saw, the shape goes ramp down, triangle, ramp up
 		{
-			const double sustain = std::clamp(m_values[Sustain] / 100.0, 0.0, 1.0);
-			voice.level -= (1.0 - sustain) / std::max(milliseconds(m_values[Decay], m_sampleRate), 1.0);
-			if (voice.level <= sustain)
-			{
-				voice.level = sustain;
-				voice.stage = Stage::Sustain;
-			}
+			const double down = (2.0 * p) - 1.0;
+			const double up = 1.0 - (2.0 * p);
+			const double triangle = p < 0.5 ? (4.0 * p) - 1.0 : 3.0 - (4.0 * p);
+			value = shape < 0.5 ? (down * (1.0 - (2.0 * shape))) + (triangle * (2.0 * shape))
+								: (triangle * (2.0 - (2.0 * shape))) + (up * ((2.0 * shape) - 1.0));
 			break;
 		}
-		case Stage::Sustain:
-			voice.level = std::clamp(m_values[Sustain] / 100.0, 0.0, 1.0);
-			break;
-		case Stage::Release:
-			voice.level -= voice.releaseStep;
-			if (voice.level <= 0.0)
-			{
-				voice.level = 0.0;
-				voice.active = false;
-			}
+		case 3: // Pulse, the shape is the high state's share
+		{
+			const double duty = 0.05 + (0.9 * shape);
+			value = p < duty ? 1.0 : -1.0;
 			break;
 		}
-		return voice.level;
+		case 4: // Ramp, the shape adds silence before the ramp up
+		{
+			const double silence = 1.0 - shape;
+			value = p < silence ? 0.0 : -1.0 + (2.0 * (p - silence) / std::max(shape, 1e-6));
+			break;
+		}
+		case 5: // Log, the shape bends the ramp's curvature from negative to positive
+		{
+			const double t = (2.0 * p) - 1.0;
+			const double k = std::pow(2.0, (0.5 - shape) * 4.0);
+			value = std::copysign(std::pow(std::abs(t), k), t);
+			break;
+		}
+		case 6:
+		case 7: // S&H, stepped random values, the shape ramps between the steps; S&H 2's alternate high and low
+		{
+			const double x = p * 8.0;
+			const auto segment = static_cast<uint64_t>(x);
+			const double frac = x - static_cast<double>(segment);
+			const uint64_t salt = waveform == 7 ? 0x9E37ULL : 0ULL;
+			const double a = hash01((segment * 2) + lfo + salt);
+			const double b = hash01(((segment + 1) * 2) + lfo + salt);
+			double low = (a * 2.0) - 1.0;
+			double high = (b * 2.0) - 1.0;
+			if (waveform == 7)
+			{
+				low = (segment % 2 == 0 ? 1.0 : -1.0) * (0.5 + (0.5 * a));
+				high = ((segment + 1) % 2 == 0 ? 1.0 : -1.0) * (0.5 + (0.5 * b));
+			}
+			value =
+				frac < (1.0 - shape) ? low : low + ((high - low) * ((frac - (1.0 - shape)) / std::max(shape, 1e-6)));
+			break;
+		}
+		default: // Sine, the shape adds harmonics
+		{
+			const double sine = std::sin(2.0 * g_pi * p);
+			value = ((1.0 - shape) * sine) + (shape * std::tanh(3.0 * sine));
+			break;
+		}
+		}
+		const double wheel = std::clamp(m_values[lfoParameter(lfo, LfoModWheel)] / 100.0, 0.0, 1.0);
+		return value * (1.0 - (wheel * (1.0 - m_wheel)));
 	}
 
 	void Sampler::render(
@@ -485,6 +765,26 @@ namespace gnubase::engine::processors
 			std::memset(context.audio[c] + begin, 0, (end - begin) * sizeof(float));
 		if (context.channels == 0 || sample.frames() == 0)
 			return;
+		const Modulations& modulations = *m_modulations.acquire();
+		// The amp envelope's nodes of this block: its attack, sustain and release nodes from the Attack, Decay,
+		// Sustain and Release parameters, then its own nodes from the channel's values (p. 726).
+		const EnvelopeShape& ampShape = modulations.envelopes[AmpEnvelope];
+		const size_t ampCount = std::max(ampShape.nodes.size(), size_t{4});
+		const double attack = m_values[Attack] / 1000.0;
+		const double decay = m_values[Decay] / 1000.0;
+		const double release = m_values[Release] / 1000.0;
+		m_ampNodes[0] = {0.0, 0.0};
+		m_ampNodes[1] = {attack, 1.0};
+		m_ampNodes[2] = {attack + decay, std::clamp(m_values[Sustain] / 100.0, 0.0, 1.0)};
+		m_ampNodes[3] = {attack + decay + release, 0.0};
+		for (size_t node = 4; node < ampCount; ++node)
+		{
+			m_ampNodes[node] = ampShape.nodes[node];
+			m_ampNodes[node].time = std::max(m_ampNodes[node].time, m_ampNodes[node - 1].time);
+		}
+		const int ampSustain = std::clamp(ampShape.sustain, 0, static_cast<int>(ampCount) - 1);
+		const EnvelopeShape& pitchShape = modulations.envelopes[PitchEnvelope];
+		const EnvelopeShape& filterShape = modulations.envelopes[FilterEnvelope];
 		const int64_t frames = sample.frames();
 		const bool reverse = m_values[Reverse] >= 0.5;
 		const bool stereo = !sample.right.empty();
@@ -508,29 +808,79 @@ namespace gnubase::engine::processors
 		const double crossfade = std::max(m_values[LoopCrossfade], 0.0) * length;
 		const double gain = dsp::dbToGain(m_values[Volume] + m_values[Gain]);
 		const double pan = std::clamp(m_values[Pan], -1.0, 1.0);
-		const double leftPan = std::min(1.0, 1.0 - pan);
-		const double rightPan = std::min(1.0, 1.0 + pan);
 		const bool filter = m_values[FilterOn] >= 0.5;
 		const double drive = filter && m_values[Drive] > 0.0 ? dsp::dbToGain(m_values[Drive]) : 0.0; // p. 722
+		// The two LFOs are calculated once per frame and feed all voices (p. 728): what they add to the pitch and
+		// cutoff in semitones, to the volume in dB and to the pan, from the destination parameters (pp. 721-722).
+		const double bpm = context.transport.tempo > 0.0 ? context.transport.tempo : 120.0;
+		const auto lfoSource = [this](uint32_t parameter)
+		{
+			const double value = m_values[parameter];
+			return value < 0.5 ? -1 : static_cast<int>(std::lround(value)) - 1;
+		};
+		const int pitchLfo = lfoSource(PitchLfo);
+		const int filterLfo = lfoSource(FilterLfo);
+		const int volumeLfo = lfoSource(VolumeLfo);
+		const int panLfo = lfoSource(PanLfo);
+		for (uint32_t i = begin; i < end; ++i)
+		{
+			double wave[2] = {0.0, 0.0};
+			for (int lfo = 0; lfo < 2; ++lfo)
+			{
+				m_lfo[lfo].phase += lfoFrequency(lfo, bpm) / m_sampleRate;
+				m_lfo[lfo].phase -= std::floor(m_lfo[lfo].phase);
+				wave[lfo] = lfoWave(lfo, m_lfo[lfo].phase);
+			}
+			std::array<float, 4>& mod = m_frameMod[i];
+			mod[0] = pitchLfo >= 0 ? static_cast<float>(wave[pitchLfo] * m_values[PitchLfoDepth]) : 0.0f;
+			mod[1] = filterLfo >= 0 ? static_cast<float>(wave[filterLfo] * m_values[FilterLfoDepth]) : 0.0f;
+			mod[2] = volumeLfo >= 0 ? static_cast<float>(wave[volumeLfo] * m_values[VolumeLfoDepth]) : 0.0f;
+			mod[3] = panLfo >= 0 ? static_cast<float>(wave[panLfo] * m_values[PanLfoDepth]) : 0.0f;
+		}
 		float* left = context.audio[0];
 		float* right = context.channels > 1 ? context.audio[1] : nullptr;
 		for (Voice& voice : m_voices)
 		{
 			if (!voice.active)
 				continue;
-			double step = increment(voice, sample);
-			if (filter)
-				voice.filter = filterFor(voice);
+			// The pitch and filter envelopes (pp. 722-725) and the LFOs (pp. 721-722, 728) move the pitch and
+			// cutoff, but their increment() and filterFor() are a pow and a biquad design per voice, so with no
+			// modulation they run once per block, as before, and while one is active only every few frames,
+			// counted per voice so that any block size updates on the same frames. The key still moves per
+			// frame while it glides.
+			const bool pitchLive = m_values[PitchEnvAmount] != 0.0 || (pitchLfo >= 0 && m_values[PitchLfoDepth] != 0.0);
+			const bool filterLive =
+				m_values[FilterEnvAmount] != 0.0 || (filterLfo >= 0 && m_values[FilterLfoDepth] != 0.0);
+			if (!pitchLive)
+				voice.step = increment(voice, sample, 0.0);
+			if (filter && !filterLive)
+				voice.filter = filterFor(voice, 0.0);
 			for (uint32_t i = begin; i < end && voice.active; ++i)
 			{
+				const std::array<float, 4>& mod = m_frameMod[i];
 				if (voice.glide > 0.0)
 				{
 					const double distance = static_cast<double>(voice.note) - voice.key;
 					const bool there = std::abs(distance) <= voice.glide;
 					voice.key = there ? voice.note : voice.key + std::copysign(voice.glide, distance);
 					voice.glide = there ? 0.0 : voice.glide;
-					step = increment(voice, sample);
 				}
+				// The pitch and filter envelopes (pp. 722-725) and the LFOs (pp. 721-722, 728) move the pitch and
+				// cutoff.
+				const double pitchEnvelope = envelope(voice, PitchEnvelope, pitchShape.nodes.data(),
+												 pitchShape.nodes.size(), pitchShape.sustain) *
+					m_values[PitchEnvAmount] * velocityScale(PitchEnvelope, voice);
+				const double filterEnvelope = envelope(voice, FilterEnvelope, filterShape.nodes.data(),
+												  filterShape.nodes.size(), filterShape.sustain) *
+					m_values[FilterEnvAmount] * velocityScale(FilterEnvelope, voice);
+				++voice.modTick;
+				const bool modDue = voice.modTick >= g_samplerModFrames;
+				if (modDue)
+					voice.modTick = 0;
+				if (voice.glide > 0.0 || (pitchLive && modDue))
+					voice.step = increment(voice, sample, pitchEnvelope + mod[0]);
+				if (filter && filterLive && modDue)
+					voice.filter = filterFor(voice, filterEnvelope + mod[1]);
 				// A loop that wraps blends its last frames into those between Start and its start, which it goes on
 				// with.
 				const LoopRange loop = loopOf(voice, length);
@@ -553,7 +903,31 @@ namespace gnubase::engine::processors
 					fade = std::min(fade, (voice.position - voice.from) / fadeIn);
 				if (!voice.slice && fadeOut > 0.0)
 					fade = std::min(fade, (voice.to - voice.position) / fadeOut);
-				const double scale = voice.amplitude * gain * envelope(voice) * std::max(fade, 0.0);
+				// The amp envelope (pp. 722-725), or the few ms a note it takes over fades out.
+				EnvRun& ampRun = voice.env[AmpEnvelope];
+				double amp;
+				if (voice.fading)
+				{
+					ampRun.level -= voice.releaseStep;
+					if (ampRun.level <= 0.0)
+					{
+						ampRun.level = 0.0;
+						voice.active = false;
+					}
+					amp = ampRun.level;
+				}
+				else
+				{
+					amp = envelope(voice, AmpEnvelope, m_ampNodes.data(), ampCount, ampSustain) *
+						velocityScale(AmpEnvelope, voice);
+					if (ampRun.done && ampRun.level <= 0.0)
+						voice.active = false;
+				}
+				const double volumeLfoGain = std::pow(10.0, mod[2] / 20.0);
+				const double panned = std::clamp(pan + mod[3], -1.0, 1.0);
+				const double leftPan = std::min(1.0, 1.0 - panned);
+				const double rightPan = std::min(1.0, 1.0 + panned);
+				const double scale = voice.amplitude * gain * volumeLfoGain * amp * std::max(fade, 0.0);
 				l *= scale;
 				r *= scale;
 				if (drive > 0.0)
@@ -575,7 +949,7 @@ namespace gnubase::engine::processors
 				{
 					left[i] += static_cast<float>(0.5 * (l + r));
 				}
-				if (!advance(voice, step, static_cast<double>(frames)))
+				if (!advance(voice, voice.step, static_cast<double>(frames)))
 					voice.active = false;
 			}
 			for (dsp::BiquadState& state : voice.state)
@@ -608,7 +982,8 @@ namespace gnubase::engine::processors
 				case graph::ProcessEvent::Type::Controller:
 					// All Sound Off silences the channel's voices at once, Reset All Controllers resets the bend:
 					// MIDI Reset sends both (reference manual p. 716). All Sound Off also forgets the held keys, so
-					// monophonic mode doesn't bring a stuck key back when another key is released.
+					// monophonic mode doesn't bring a stuck key back when another key is released. The modulation
+					// wheel scales the LFOs' output (p. 729).
 					if (event.key == 120)
 					{
 						for (Voice& voice : m_voices)
@@ -618,6 +993,10 @@ namespace gnubase::engine::processors
 					else if (event.key == 121)
 					{
 						m_bend = 0.0;
+					}
+					else if (event.key == 1)
+					{
+						m_wheel = event.value / 4294967295.0;
 					}
 					break;
 				case graph::ProcessEvent::Type::ChannelPressure:

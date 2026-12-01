@@ -301,6 +301,7 @@
 			{id = "editing-audio", parent = "Editing", name = "Audio", items = {
 				{key = "editing.treatMutedAudioLikeDeleted", label = "Treat Muted Audio Events like Deleted"},
 				{key = "editing.wheelEventVolumeAndFades", label = "Use Mouse Wheel for Event Volume and Fades"},
+				{key = "editing.automaticHitpointDetection", label = "Enable Automatic Hitpoint Detection"},
 				{key = "editing.onImportAudio", label = "On Import Audio Files", choices = {
 					{"openOptionsDialog", "Open Options Dialog"}, {"useSettings", "Use Settings"}}},
 				-- What Use Settings imports with, and the Import Options dialog starts from (pp. 358-359).
@@ -312,7 +313,11 @@
 					{"dash", "Name-L"}, {"underscore", "Name_L"}, {"dot", "Name.L"}, {"space", "Name L"}}}}},
 			{id = "editing-midi", parent = "Editing", name = "MIDI", items = {
 				{key = "editing.legatoOverlap", label = "Legato Overlap", unit = "Ticks"},
-				{key = "editing.legatoBetweenSelected", label = "Legato Mode: Between Selected Notes Only"}}},
+				{key = "editing.legatoBetweenSelected", label = "Legato Mode: Between Selected Notes Only"},
+				{key = "editing.strumSpacing", label = "Strum Spacing", unit = "Ticks"},
+				{key = "editing.strumDirection", label = "Strum Direction", choices = {
+					{"up", "Up"}, {"down", "Down"}, {"alternating", "Alternating"}}},
+				{key = "editing.strumRandom", label = "Strum Random Variation"}}},
 			{id = "editing-tool-modifiers", parent = "Editing", name = "Tool Modifiers", custom = "toolModifiers",
 				keys = {"ui.toolModifiers"}},
 			{id = "editing-tools", parent = "Editing", name = "Tools", items = {

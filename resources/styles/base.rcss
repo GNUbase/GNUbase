@@ -1557,6 +1557,44 @@ meter .meter-peak
 	width: 1px;
 }
 
+/* The selected audio event's hitpoints (docs/features/hitpoints.md, reference manual p. 636): code puts a .hitpoint at
+   each that counts, over the event's lane, while the zoom is high enough: a line across the lane with a handle at the
+   top, as in the sample editor. */
+.event-display .hitpoints
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+.event-display .hitpoint
+{
+	position: absolute;
+	width: 7dp;
+	margin-left: -3dp;
+}
+
+.event-display .hitpoint-line
+{
+	position: absolute;
+	left: 3dp;
+	top: 0;
+	bottom: 0;
+	width: 1dp;
+}
+
+.event-display .hitpoint-handle
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 7dp;
+	height: 7dp;
+}
+
 .event-display .part-marks-of
 {
 	position: absolute;

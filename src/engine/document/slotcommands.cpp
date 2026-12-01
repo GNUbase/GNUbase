@@ -157,6 +157,35 @@ namespace gnubase::engine
 			Slot& slot = findSlot(project, parameters);
 			slot.bypass = parameters.value("bypass", slot.bypass);
 			slot.active = parameters.value("active", slot.active);
+			// The inserts link at the slot level (reference manual p. 460): the switches the parameters give go on
+			// to the same slot of the linked channels, whatever plugin is in it; other slots are unaffected.
+			if (parameters.value("linked", true))
+			{
+				const std::vector<ObjectId>& slots = project.channels.at(slot.channel).slots;
+				const auto at = std::find(slots.begin(), slots.end(), slot.id);
+				if (at != slots.end())
+				{
+					const auto index = static_cast<size_t>(std::distance(slots.begin(), at));
+					for (const ObjectId other : linkedTo(project, slot.channel, "inserts", true))
+					{
+						Channel& otherChannel = project.channels.at(other);
+						if (otherChannel.format == ChannelFormat::None || index >= otherChannel.slots.size())
+							continue;
+						Slot& otherSlot = project.slots.at(otherChannel.slots[index]);
+						if (otherSlot.id == slot.id)
+							continue;
+						const bool bypass = otherSlot.bypass;
+						const bool active = otherSlot.active;
+						if (parameters.contains("bypass"))
+							otherSlot.bypass = slot.bypass;
+						if (parameters.contains("active"))
+							otherSlot.active = slot.active;
+						if (otherSlot.bypass == bypass && otherSlot.active == active)
+							continue;
+						context.emit("plugin.changed", {{"slot", describe(project, otherSlot, status)}});
+					}
+				}
+			}
 			Json described = describe(project, slot, status);
 			context.emit("plugin.changed", {{"slot", described}});
 			return {{"slot", std::move(described)}};
@@ -235,8 +264,13 @@ namespace gnubase::engine
 				"Changes a slot: bypass lets the audio pass the plugin unchanged while the plugin keeps processing, so "
 				"switching it doesn't click; the audio is delayed by the plugin's latency, so bypassing never shifts "
 				"timing. active false deactivates the plugin, which stays in its slot, and the audio passes it "
-				"unchanged. Emits plugin.changed with the slot. Returns the slot.",
-				objectSchema({{"slot", idSchema}, {"bypass", {{"type", "boolean"}}}, {"active", {{"type", "boolean"}}}},
+				"unchanged. On a channel in a link group that links the inserts (linkGroup.add), the switches given go "
+				"on to the same slot of the other channels, whatever plugin is in it, unless linked is false "
+				"(reference manual p. 460). Emits plugin.changed with the slot, and for every slot it passed the "
+				"change "
+				"on to. Returns the slot.",
+				objectSchema({{"slot", idSchema}, {"bypass", {{"type", "boolean"}}}, {"active", {{"type", "boolean"}}},
+								 {"linked", {{"type", "boolean"}}}},
 					{"slot"}),
 				slotResult, false},
 			with(setPlugin));

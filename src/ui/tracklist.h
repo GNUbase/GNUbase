@@ -58,6 +58,13 @@ namespace gnubase::ui
 		// selects it, Ctrl or Shift adds or removes it, a click on a track's own row deselects them. Unadded lanes
 		// (#1918) only with unadded, for the paste, which adds them: they have no automation to copy.
 		std::vector<uint64_t> selectedLanes(bool unadded = false) const;
+		// The element in a track's row that hosts its in-place editor's keyboard (#1766, reference manual p. 1259):
+		// the .track-keyboard at the row's right edge, while the track's in-place editor is open, else null. The
+		// in-place editor fills it with the keyboard (ui/inplaceeditor.h, ui/keyeditor.h).
+		Rml::Element* inPlaceKeyboard(uint64_t track) const;
+		// The element in a track's row that hosts its in-place editor's controller lane headers, under the keyboard:
+		// the .track-lane-headers at the row's right edge, while the track's in-place editor is open, else null.
+		Rml::Element* inPlaceLaneHeaders(uint64_t track) const;
 		// Whether automation.copy copied automation (its event automation.copied) since the project started: when the
 		// Paste Automation commands have something to paste.
 		bool automationCopied() const { return m_automationCopied; }
@@ -127,6 +134,11 @@ namespace gnubase::ui
 		{
 			m_chooseFolder = std::move(chooser);
 		}
+		// Freeze Channel in the inspector and the mixer (reference manual pp. 220, 991-993), for one track: opens
+		// the document's freeze-options.rml for an audio or instrument track that isn't frozen, else
+		// unfreeze-options.rml for a frozen one. The dialog loads into the window of from, or the track list's own
+		// window for a null from, as the inspector's button asks.
+		void freezeChannelSettings(Rml::Element* from, uint64_t track);
 
 	private:
 		// A track as the list shows it, from the event display's project.
@@ -247,9 +259,21 @@ namespace gnubase::ui
 		// (render-settings.rml) for target, track.renderInPlace's tracks and selection, or Freeze Channel Options
 		// (freeze-options.rml) for target's tracks, filled from options, render.options or track.freeze's tail and
 		// includeInserts (render.freezeTail, render.freezeInserts), or Unfreeze Channel Options (unfreeze-options.rml)
-		// with track.unfreeze's deleteFiles (render.deleteFreezeFiles).
-		void openRenderDialog(const char* file, engine::Json target, const engine::Json& options);
+		// with track.unfreeze's deleteFiles (render.deleteFreezeFiles). The dialog loads into the window of from,
+		// the element that asked for it, or the track list's own window without one.
+		void openRenderDialog(const char* file, engine::Json target, const engine::Json& options,
+			const Rml::ObserverPtr<Rml::Element>& from = {});
 		void closedRenderDialog(Rml::Event& event);
+		// A user setting read with settings.get, then called back with its value.
+		void readSetting(const char* key, std::function<void(const engine::Json&)> then);
+		// track.freeze's tail and includeInserts from the user settings render.freezeTail and render.freezeInserts.
+		void withFreezeOptions(std::function<void(const engine::Json&)> then);
+		// track.unfreeze's deleteFiles from the user setting render.deleteFreezeFiles; ask opens unfreeze-options.rml.
+		void unfreezeTracks(std::vector<uint64_t> tracks, bool ask, Rml::ObserverPtr<Rml::Element> from = {});
+		// Freezes the tracks that aren't frozen, or unfreezes them when every one is; ask opens the freeze and unfreeze
+		// dialogs, else the commands run with the saved settings. from is the element whose window the dialogs open
+		// in, empty for the track list's own window.
+		void freezeTracks(const std::vector<uint64_t>& tracks, bool ask, Rml::ObserverPtr<Rml::Element> from = {});
 		// Runs the commands as one undo step; done, if any, gets its result.
 		void transaction(const std::string& description, engine::Json commands,
 			std::function<void(const engine::Result&)> done = {});

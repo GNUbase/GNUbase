@@ -67,15 +67,22 @@ events. The UI is one more client of the engine API, next to MCP and Lua, so it 
   change made through MCP, Lua or another window reaches the UI the same way as the UI's own. The returned
   `Subscription` ends the handler when it goes, so a view that closes stops listening; subscriptions must not outlive
   the binding. A handler may end its own subscription or others.
+- **Shared project reads** (#625, #378). `ui::ProjectReads` sends the `project.get` of the views that read the whole
+  project after a change (the MIDI editors, the event display, the marker lines, the markers window): those that ask
+  while the binding hands on the same answer or event share one read, and one asked later, while that read is out,
+  gets the next one, sent once it is answered, as what it asked for may have changed after the read went out. The app
+  owns one (`app::AppUi`), so a change costs one whole-project read however many of those views are open.
 - **Changes the views take without a read** (#1881). The views read the whole project after every `history.changed`,
   which made each step of a drag cost a `project.get` per view: about ten of them in the project window with a mixer,
   and with them the layout of every view, so a fader drag in a project of 64 tracks fell behind the mouse by 150 ms a
   move in a Release build. `history.changed` names the events of a command's step ([edit-history.md](edit-history.md)),
   and `changedOnly(event, names)` tells whether they are all of those names. After a step that changed only channels,
-  `changedOnly(event, {"channel.changed"})`, no view reads: the mixer and the event display take each channel that
-  `channel.changed` brings into the project they read (`takeChannel`, in place, as `project.get` shows channels the same
-  way), and the mixer updates only that channel's strip. They keep a step's `channel.changed` until its
-  `history.changed` (`ChannelSteps`) and drop them for a step that changed more, which they read: a `track.add` that
+  `changedOnly(event, {"channel.changed"})`, or only a bus's volume, `changedOnly(event, {"bus.volume.changed"})`, no
+  view reads: the mixer and the event display take each channel that `channel.changed` brings into the project they
+  read (`takeChannel`, in place, as `project.get` shows channels the same way), and each bus that a `bus.changed` or
+  `bus.volume.changed` brings (`takeBus`), and the mixer updates only that channel's or bus's strip. They keep a
+  step's events until their `history.changed` (`ChannelSteps`) and drop them for a step that changed more, which they
+  read: a `track.add` that
   routes the selected tracks into its new group channel changes their channels too, and taken before the read brought
   the group, they named a channel the project didn't have, which the inspector's output list showed as none and sent
   back. The event display lights the toolbar's mute, solo and listen buttons again and asks again for the targets of
@@ -89,16 +96,18 @@ events. The UI is one more client of the engine API, next to MCP and Lua, so it 
   (volume, pan, MIDI volume and pan, sends), which the track list doesn't show. The edit history panel reads
   `history.get` after each step quietly (`sendQuietly`) and draws only its own window, so the answer doesn't draw every
   window again. The other views that read the project after each step (markers, tempo and signature tracks, transport,
-  track visibility, the MIDI and sample editors) show no channel and skip it; so does the inspector's read of the
-  in-place editors. Two views show what comes from channels: the pool counts the clips that sampler tracks and drum
-  pads play, and a drum editor's Show Drum Sounds in Use by Instrument lists the pitches that the drum pads play
-  (`editor.get`'s `soundsInUse`). They skip only steps that changed nothing but channels' levels and sends
-  (`LevelSteps`, which keeps each channel as its last `channel.changed` or the editor's last project read brought it;
-  one it hasn't seen counts as changed, so the pool reads once at the first step of a channel that changed before it
-  opened), and after any other channel-only step, such as Reset Pad, the pool reads the pool again and the editor its
+  track visibility, the MIDI and sample editors) show no channel and skip it, and a step that changed only a bus's
+  volume (`bus.volume.changed`) too; so does the inspector's read of the in-place editors. Anything else about a bus —
+  its name or its ports — is a `bus.changed`, which those views read for. Two views show what comes from channels: the
+  pool counts the clips that sampler tracks and drum pads play, and a drum editor's Show Drum Sounds in Use by
+  Instrument lists the pitches that the drum pads play (`editor.get`'s `soundsInUse`). They skip only steps that
+  changed nothing but channels' levels and sends or a bus's volume (`LevelSteps`, which keeps each channel as its last
+  `channel.changed` or the editor's last project read brought it; one it hasn't seen counts as changed, so the pool
+  reads once at the first step of a channel that changed before it opened), and after any other channel-only step,
+  such as Reset Pad, the pool reads the pool again and the editor its
   view. A view whose step was answered shows the engine's value then, since no read follows. The records
   of the controls' steps still go only after a project read, so they stay until the next change that isn't only
-  channels'.
+  channels' or a bus's volume.
 - **Waking the UI.** The UI thread sleeps until something happens (docs/architecture.md, "UI shell"). When the
   binding's client queues a result or an event, the engine's thread calls `Shell::wake`, which pushes a wake-up event
   into SDL's event queue; more messages before the next update don't wake it again, so a burst of events can't fill

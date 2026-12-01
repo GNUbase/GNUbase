@@ -374,6 +374,9 @@ namespace gnubase::app
 		void addMidiFunctions();
 		// File > Import > Tracks, File > Export > Selected Tracks and the track preset commands (#164).
 		void addTrackFileCommands();
+		// gnubase.ui.openProject{path = file}, which opens a project file through the File menu's open path, for
+		// documents' Lua such as the arranger editor's Open New Projects.
+		void addOpenProjectFunction();
 		// Lock Record's dialog for the stops that the engine refused (docs/features/recording.md).
 		void watchLockRecord();
 		// The OS's file dialog for objects of the project: chosen gets the file unless a project.reset came while it
@@ -443,7 +446,9 @@ namespace gnubase::app
 		ui::Shell m_shell;
 		ui::UiSettings m_settings;
 		ui::EngineBinding m_binding;
-		ui::ProjectReads m_editorReads{m_binding}; // the MIDI editors', which go before it
+		// The views that read the whole project after a change share one project.get (ui::ProjectReads, #625, #378):
+		// the MIDI editors, the event display, the marker lines and the markers window, which go before it.
+		ui::ProjectReads m_projectReads{m_binding};
 		ui::KeyCommands m_keys;
 		ui::MeterReader m_meters; // before the docking system, whose panels show meters, and the mixers
 		ui::Window& m_main;

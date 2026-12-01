@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -365,6 +366,8 @@ namespace gnubase::engine
 		Json startParameters = parameters;
 		startParameters["properties"]["end"] = {{"type", "integer"}};
 		startParameters["properties"]["level"] = {{"type", "number"}, {"minimum", 0}, {"maximum", 1}};
+		startParameters["properties"]["events"] = Json::parse(R"({"type":"array","minItems":1,"maxItems":4096,
+			"items":{"type":"integer","minimum":1}})");
 		startParameters["properties"]["sections"] = Json::parse(R"({"type":"array", "maxItems":65536,
 			"items":{"type":"object", "additionalProperties":false, "required":["start","end"],
 			"properties":{"start":{"type":"integer","minimum":0},"end":{"type":"integer","minimum":0}}}})");
@@ -413,12 +416,36 @@ namespace gnubase::engine
 				const auto found = m_auditionTracks.find(result.subject.track);
 				require(found != m_auditionTracks.end(), "no audio track " + std::to_string(result.subject.track));
 				result.playback = found->second;
+				// Optional events (ids of the track's audio events) play only those, with their fades and crossfade
+				// curves, as the crossfade editor's Play buttons audition one side of a crossfade.
+				if (const auto events = given.find("events"); events != given.end())
+				{
+					require(!events->empty(), "events must not be empty");
+					const auto channel = std::find_if(snapshot.channels.begin(), snapshot.channels.end(),
+						[&result](const RenderChannel& each)
+						{ return each.type == TrackType::Audio && each.track == result.subject.track; });
+					require(
+						channel != snapshot.channels.end(), "no audio track " + std::to_string(result.subject.track));
+					std::set<ObjectId> only;
+					for (const Json& id : *events)
+					{
+						const ObjectId event = id.get<ObjectId>();
+						require(std::any_of(channel->audioEvents.begin(), channel->audioEvents.end(),
+									[&event](const RenderAudioEvent& each) { return each.id == event; }),
+							"no audio event " + std::to_string(event) + " on track " +
+								std::to_string(result.subject.track));
+						only.insert(event);
+					}
+					result.playback.playlist =
+						std::make_shared<const Playlist>(onlyEvents(*found->second.playlist, only));
+				}
 				result.position = position;
 				if (end != given.end())
 					result.end = end->get<time::Samples>();
 			}
 			else
 			{
+				require(!given.contains("events"), "events require a track");
 				const RenderClip* clip = nullptr;
 				if (given.contains("clip"))
 				{
@@ -497,7 +524,11 @@ namespace gnubase::engine
 				"file on its own: position and end are then its sample frames, from 0 to its length, without the "
 				"events that play it. Or, instead of either, a clip: its media file so, with the clip's fades, as the "
 				"sample editor plays its clip; the result's clip is then the clip, and media its media file. Ends what "
-				"was auditioned before. Optional level (0 to 1, default 1) sets the preview gain. For a clip or media "
+				"was auditioned before. Optional level (0 to 1, default 1) sets the preview gain. Optional events (ids "
+				"of "
+				"the track's audio events, at least one) plays only those events of the track, with their fades and "
+				"crossfade curves, as the crossfade editor's Play Fade Out, Play Crossfade and Play Fade In buttons "
+				"audition a crossfade's parts (reference manual p. 392). For a clip or media "
 				"file, optional sections (ordered, nonoverlapping start/end ranges in source frames) mute everything "
 				"outside them without skipping time; an empty array mutes all audio. Announces audition.changed.",
 				startParameters, status, false},

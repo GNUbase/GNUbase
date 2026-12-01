@@ -303,6 +303,20 @@ namespace
 		return true;
 	}
 
+	// Renders `input` until the remote graph answers in time with the reference's output, for up to five seconds.
+	// A remote plugin's first blocks carry one-time costs, such as its host's start, its activation and the first
+	// touches of shared memory, which a loaded machine can make miss a tight deadline: tests of deadlines settle the
+	// plugin with this before their first real check.
+	bool inTime(SlotGraph& remote, SlotGraph& reference, const std::vector<float>& input)
+	{
+		return eventually(
+			[&]
+			{
+				std::this_thread::sleep_for(5ms);
+				return remote.render(input) == reference.render(input);
+			});
+	}
+
 	// A raw block to a plugin instance's audio connection, as the proxy sends it, and the status of its answer.
 	struct RawBlock
 	{
@@ -1156,7 +1170,8 @@ TEST_CASE("a late block is silence for that plugin and that block only", "[integ
 	inputs.reserve(20);
 	for (int i = 0; i < 20; ++i)
 		inputs.push_back(noise.block(128));
-	REQUIRE(stalling.render(inputs[0]) == reference.render(inputs[0]));
+	REQUIRE(inTime(stalling, reference, inputs[0]));
+	REQUIRE(inTime(other, otherReference, inputs[0]));
 
 	// The block in which the plugin takes 300 ms misses its 200 ms deadline: it is silent.
 	CHECK(silent(stalling.render(inputs[1], {parameter(0, 1, 300.0)})));
@@ -1200,19 +1215,14 @@ TEST_CASE("a block its host can't take yet passes its parameter changes on, and 
 	SlotGraph reference(localPlugin("test:stall", host), plugin::ProcessMode::Realtime);
 	Noise noise;
 	const std::vector<float> input = noise.block(128);
-	REQUIRE(stalling.render(input) == reference.render(input));
+	REQUIRE(inTime(stalling, reference, input));
 	const double resets = savedValue(plugin, "test:stall", g_resets);
 
 	// The plugin takes 300 ms: that block and the next are late, and the one after doesn't fit.
 	CHECK(silent(stalling.render(input, {parameter(0, g_stall, 300.0)})));
 	CHECK(silent(stalling.render(input)));
 	CHECK(silent(stalling.render(input, {parameter(0, g_value, 0.75)})));
-	CHECK(eventually(
-		[&]
-		{
-			std::this_thread::sleep_for(5ms);
-			return stalling.render(input) == reference.render(input);
-		}));
+	CHECK(inTime(stalling, reference, input));
 
 	// The change reached the plugin, which was reset since.
 	CHECK(plugin.failure() == plugin::remote::Failure::None);
@@ -1237,7 +1247,9 @@ TEST_CASE("a values rescan keeps the parameter changes of a block its host can't
 	SlotGraph reference(localPlugin("test:stall", host), plugin::ProcessMode::Realtime);
 	Noise noise;
 	const std::vector<float> input = noise.block(128);
-	REQUIRE(stalling.render(input, {parameter(0, g_rescan, 1.0)}) == reference.render(input));
+	// The change reaches the plugin whether its block is in time or not.
+	stalling.render(input, {parameter(0, g_rescan, 1.0)});
+	REQUIRE(inTime(stalling, reference, input));
 
 	// The plugin takes 300 ms, then asks for a values rescan: that block and the next are late, and the one after,
 	// with the new value, doesn't fit. The rescan comes while that value waits for the next block, and the plugin
@@ -1249,12 +1261,7 @@ TEST_CASE("a values rescan keeps the parameter changes of a block its host can't
 	CHECK(valueOf(plugin, g_value) == 0.75);
 
 	// The next block takes it to the plugin.
-	CHECK(eventually(
-		[&]
-		{
-			std::this_thread::sleep_for(5ms);
-			return stalling.render(input) == reference.render(input);
-		}));
+	CHECK(inTime(stalling, reference, input));
 	CHECK(plugin.failure() == plugin::remote::Failure::None);
 	CHECK(valueOf(plugin, g_value) == 0.75);
 	CHECK(savedValue(plugin, "test:stall", g_value) == 0.75);
@@ -1275,7 +1282,7 @@ TEST_CASE("the first block after a start its host can't take yet keeps its param
 	SlotGraph reference(localPlugin("test:stall", host), plugin::ProcessMode::Realtime);
 	Noise noise;
 	const std::vector<float> input = noise.block(128);
-	REQUIRE(stalling.render(input) == reference.render(input));
+	REQUIRE(inTime(stalling, reference, input));
 	const double resets = savedValue(plugin, "test:stall", g_resets);
 
 	// The plugin takes 300 ms, and processing stops and starts again meanwhile: the Start doesn't fit, and neither
@@ -1284,12 +1291,7 @@ TEST_CASE("the first block after a start its host can't take yet keeps its param
 	plugin.stopProcessing();
 	CHECK(plugin.startProcessing());
 	CHECK(silent(stalling.render(input, {parameter(0, g_value, 0.75)})));
-	CHECK(eventually(
-		[&]
-		{
-			std::this_thread::sleep_for(5ms);
-			return stalling.render(input) == reference.render(input);
-		}));
+	CHECK(inTime(stalling, reference, input));
 
 	// The change reached the plugin, which was reset since.
 	CHECK(plugin.failure() == plugin::remote::Failure::None);
@@ -1322,19 +1324,14 @@ TEST_CASE(
 	SlotGraph reference(localPlugin("test:stall", host), plugin::ProcessMode::Realtime);
 	Noise noise;
 	const std::vector<float> input = noise.block(128);
-	const auto inTime = [&]
-	{
-		std::this_thread::sleep_for(5ms);
-		return stalling.render(input) == reference.render(input);
-	};
-	REQUIRE(eventually(inTime));
+	REQUIRE(inTime(stalling, reference, input));
 
 	// A flush before the first block keeps its change for that block.
 	CHECK(silent(stalling.render(input, {parameter(0, g_stall, 1000.0)})));
 	plugin.stopProcessing();
 	CHECK(plugin.startProcessing());
 	flush(plugin, {paramEvent(g_value, 0.75)});
-	CHECK(eventually(inTime));
+	CHECK(inTime(stalling, reference, input));
 	CHECK(plugin.failure() == plugin::remote::Failure::None);
 	CHECK(savedValue(plugin, "test:stall", g_value) == 0.75);
 }
@@ -1353,12 +1350,7 @@ TEST_CASE("a parameter flush after a late stop reaches the plugin once its host 
 	SlotGraph reference(localPlugin("test:stall", host), plugin::ProcessMode::Realtime);
 	Noise noise;
 	const std::vector<float> input = noise.block(128);
-	REQUIRE(eventually(
-		[&]
-		{
-			std::this_thread::sleep_for(5ms);
-			return stalling.render(input) == reference.render(input);
-		}));
+	REQUIRE(inTime(stalling, reference, input));
 
 	// The plugin takes 300 ms, so the Stop is late and the host still processes when the flush comes.
 	CHECK(silent(stalling.render(input, {parameter(0, g_stall, 300.0)})));
@@ -1382,9 +1374,11 @@ TEST_CASE("late blocks before a pause or a new start don't count towards the han
 	SlotGraph other(createRemote(manager), plugin::ProcessMode::Realtime);
 	LocalHost host;
 	SlotGraph reference(localPlugin("test:stall", host), plugin::ProcessMode::Realtime);
+	SlotGraph otherReference(localPlugin("test:gain", host), plugin::ProcessMode::Realtime);
 	Noise noise;
 	const std::vector<float> input = noise.block(128);
-	REQUIRE(stalling.render(input) == reference.render(input));
+	REQUIRE(inTime(stalling, reference, input));
+	REQUIRE(inTime(other, otherReference, input));
 
 	// A late block, then processing stops and starts again while the host is still busy with it: Stop and Start
 	// are late too, or don't fit.
@@ -1397,12 +1391,7 @@ TEST_CASE("late blocks before a pause or a new start don't count towards the han
 	std::this_thread::sleep_for(600ms);
 	CHECK(silent(stalling.render(input, {parameter(0, g_stall, 300.0)})));
 	CHECK(plugin.failure() == plugin::remote::Failure::None);
-	CHECK(eventually(
-		[&]
-		{
-			std::this_thread::sleep_for(5ms);
-			return stalling.render(input) == reference.render(input);
-		}));
+	CHECK(inTime(stalling, reference, input));
 	CHECK(plugin.failure() == plugin::remote::Failure::None);
 
 	// The same without stopping: a late block, a pause longer than the hang timeout, another late block.
@@ -1410,12 +1399,7 @@ TEST_CASE("late blocks before a pause or a new start don't count towards the han
 	std::this_thread::sleep_for(600ms);
 	CHECK(silent(stalling.render(input, {parameter(0, g_stall, 300.0)})));
 	CHECK(plugin.failure() == plugin::remote::Failure::None);
-	CHECK(eventually(
-		[&]
-		{
-			std::this_thread::sleep_for(5ms);
-			return stalling.render(input) == reference.render(input);
-		}));
+	CHECK(inTime(stalling, reference, input));
 	CHECK(plugin.failure() == plugin::remote::Failure::None);
 	CHECK(!silent(other.render(input)));
 	CHECK(manager.hosts().at(0).state == "running");
