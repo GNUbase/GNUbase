@@ -620,11 +620,12 @@ namespace gnubase::engine
 
 		addAnalysis(
 			{"clip.estimatePitch", 1,
-				"Estimates a monophonic fundamental per channel in Hz, from 40 to 2000 Hz, including sounds whose "
-				"overtones are louder. " +
+				"Estimates a fundamental per channel in Hz, from 40 to 2000 Hz: the strongest one by harmonic "
+				"salience over the spectrum of the loudest analysis window (about 0.17 s), so that polyphonic audio "
+				"gives its strongest root, and sounds whose overtones are louder keep their fundamental. " +
 					rangeText +
-					" Uses periodicity in the loudest analysis window (about 0.17 s); null for silence, nonperiodic "
-					"or too short audio. This is an estimate for single notes, not polyphonic transcription.",
+					" Null for silence, nonperiodic audio like noise or drums, windows shorter than 50 ms and pitches "
+					"out of range. One value per channel, not a list of notes.",
 				rangeSchema(Json::object()),
 				objectSchema(
 					{{"clip", integer}, {"frames", integer},
@@ -684,8 +685,8 @@ namespace gnubase::engine
 					" Per channel: minSample and maxSample, the lowest and highest sample; peak, the largest absolute "
 					"sample; truePeak, the largest absolute level between the samples too, 4 times oversampled; "
 					"dcOffset, the mean of the samples, also in percent of full scale; bitDepth, the bits the samples "
-					"need (32 for floating point beyond 24 bits, 0 for silence); pitch, the monophonic fundamental "
-					"in Hz as clip.estimatePitch measures it; "
+					"need (32 for floating point beyond 24 bits, 0 for silence); pitch, the estimated fundamental "
+					"in Hz as clip.estimatePitch measures it, the strongest one on polyphonic audio; "
 					"averageRms, the RMS of every sample, and maxRms, the highest RMS of 50 ms windows 10 ms apart, "
 					"both in dB as AES17 has it, where a full-scale sine reads 0 dB. The levels are linear and in "
 					"dBFS (Db; minSampleDb and maxSampleDb of the samples' absolute values); null for silence. "
