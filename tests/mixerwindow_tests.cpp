@@ -2211,6 +2211,9 @@ TEST_CASE("Find Track/Channel selects the channel it finds, and a bus's strip ha
 	const std::string fader = strip(output) + " fader";
 	const int64_t position = historyPosition(app);
 	const Drag dragged = drag(app, window, fader, 20);
+	// Each step of the drag is a bus.volume.changed, which the views that show no bus name or ports take without a
+	// project read, as a channel's levels (#1881).
+	CHECK(dragged.reads <= 1);
 	CHECK(dragged.value < 0.0);
 	const auto busVolume = [&]
 	{
@@ -2235,6 +2238,7 @@ TEST_CASE("Find Track/Channel selects the channel it finds, and a bus's strip ha
 	CHECK(elements(app, window, strip(midi.channel) + " fader").empty());
 	const std::string inFader = strip(input) + " fader";
 	const Drag inDragged = drag(app, window, inFader, 20);
+	CHECK(inDragged.reads <= 1);
 	CHECK(inDragged.value < 0.0);
 	const Json project = app.call("project.get");
 	for (const Json& entry : project.at("busses"))

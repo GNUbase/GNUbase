@@ -393,6 +393,52 @@ TEST_CASE("a bus's fader scales what goes through it, as an undo step saved with
 	CHECK(run(client, "project.get").at("busses") == before);
 }
 
+TEST_CASE(
+	"a bus step that changes only the fader names a bus.volume.changed, so that views need no read for it", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	openDevice(client, 2, 8);
+	const ObjectId stereoOut = busIds(client, "output")[0];
+	while (client.poll())
+	{
+	} // what came before goes
+
+	// Only the volume — the fader (reference manual p. 440) — changed: a bus.volume.changed, which the views that
+	// show no bus name or ports take as a step that needs no project read, as a channel's levels do (#1881).
+	run(client, "bus.set", {{"bus", stereoOut}, {"volume", -6.0}});
+	std::vector<std::string> names;
+	std::vector<std::string> step;
+	while (const auto message = client.poll())
+		if (const auto* event = std::get_if<Event>(&*message))
+		{
+			names.push_back(event->name);
+			if (event->name == "history.changed")
+				for (const Json& name : event->data.at("events"))
+					step.push_back(name.get<std::string>());
+		}
+	CHECK(names == std::vector<std::string>{"bus.volume.changed", "history.changed"});
+	CHECK(step == std::vector<std::string>{"bus.volume.changed"});
+
+	// Anything else about the bus — its name or its ports — stays a bus.changed, which they read for.
+	while (client.poll())
+	{
+	}
+	run(client, "bus.set", {{"bus", stereoOut}, {"name", "Main"}});
+	names.clear();
+	step.clear();
+	while (const auto message = client.poll())
+		if (const auto* event = std::get_if<Event>(&*message))
+		{
+			names.push_back(event->name);
+			if (event->name == "history.changed")
+				for (const Json& name : event->data.at("events"))
+					step.push_back(name.get<std::string>());
+		}
+	CHECK(names == std::vector<std::string>{"bus.changed", "history.changed"});
+	CHECK(step == std::vector<std::string>{"bus.changed"});
+}
+
 TEST_CASE("input busses take their ports, input child busses their parent's channels", "[integration]")
 {
 	Engine engine;

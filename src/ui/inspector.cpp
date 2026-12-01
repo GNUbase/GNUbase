@@ -558,11 +558,11 @@ namespace gnubase::ui
 				  m_stale = true;
 			  })),
 		  // An undo or redo brings back or removes tracks with their open in-place editors, without an editor.changed;
-		  // a step that changed only channels changes none (#1881).
+		  // a step that changed only channels or a bus's volume changes none (#1881).
 		  m_historyChanged(binding.on("history.changed",
 			  [this](const engine::Event& changed)
 			  {
-				  if (!changedOnly(changed, {"channel.changed"}))
+				  if (!changedOnly(changed, {"channel.changed", "bus.volume.changed"}))
 					  readInPlace();
 			  })),
 		  // The Arranger Track section follows arranger.changed, as arranger.setMode brings no project read; turning

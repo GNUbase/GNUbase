@@ -2478,7 +2478,14 @@ namespace gnubase::engine
 				if (match == previous.end())
 					context.emit("bus.added", {{"bus", toJson(bus)}});
 				else if (!(*match == bus))
-					context.emit("bus.changed", {{"bus", toJson(bus)}});
+				{
+					// Only the bus's volume — its fader — changed: a bus.volume.changed, so that a view that shows no
+					// bus name or ports needs no project read for it, as for a channel's levels (#1881). Anything
+					// else about the bus stays a bus.changed, which they read for.
+					Bus exceptVolume = *match;
+					exceptVolume.volume = bus.volume;
+					context.emit(exceptVolume == bus ? "bus.volume.changed" : "bus.changed", {{"bus", toJson(bus)}});
+				}
 			}
 			for (const Bus& bus : previous)
 				if (find(current, bus.id) == current.end())

@@ -345,24 +345,6 @@ namespace gnubase::ui
 			return to;
 		}
 
-		// A bus.changed event taken into the project in place, or null: as takeChannel is for channels, so that the
-		// busses' faders follow their steps without a read (#1881).
-		Json* takeBus(Json& project, const engine::Event& busChanged)
-		{
-			const auto bus = busChanged.data.find("bus");
-			const auto busses = project.find("busses");
-			if (bus == busChanged.data.end() || !bus->is_object() || busses == project.end() || !busses->is_array())
-				return nullptr;
-			const Json id = bus->value("id", Json());
-			for (Json& each : *busses)
-				if (each.is_object() && each.value("id", Json()) == id)
-				{
-					each = *bus; // in place, so pointers into the project stay valid
-					return &each;
-				}
-			return nullptr;
-		}
-
 		// Where a channel's sends can go: no destination, or the group and effect channels other than its own whose
 		// audio doesn't come back to it; and with add, Add Effect Track to Send (reference manual p. 554).
 		widgets::Options sendDestinations(
@@ -675,8 +657,8 @@ namespace gnubase::ui
 				[this, reset = std::string(event) == "project.reset"](const engine::Event& changed)
 				{
 					const std::vector<engine::Event> steps =
-						m_channelSteps.settle(changed, {"channel.changed", "bus.changed"});
-					if (changedOnly(changed, {"channel.changed", "bus.changed"}))
+						m_channelSteps.settle(changed, {"channel.changed", "bus.changed", "bus.volume.changed"});
+					if (changedOnly(changed, {"channel.changed", "bus.changed", "bus.volume.changed"}))
 					{
 						// New routing changes which destinations the other strips' sends can take, and a new routing
 						// or format which strips routed into a channel have a panner.
@@ -721,6 +703,8 @@ namespace gnubase::ui
 			m_binding.on("channel.changed", [this](const engine::Event& event) { m_channelSteps.keep(event); }));
 		m_subscriptions.push_back(
 			m_binding.on("bus.changed", [this](const engine::Event& event) { m_channelSteps.keep(event); }));
+		m_subscriptions.push_back(
+			m_binding.on("bus.volume.changed", [this](const engine::Event& event) { m_channelSteps.keep(event); }));
 		m_subscriptions.push_back(m_binding.on("mixer.changed",
 			[this](const engine::Event& event)
 			{

@@ -38,9 +38,10 @@ and panners' engine side is in [mixer.md](mixer.md).
 `ui::Mixer` (`src/ui/mixer.h`) fills an element with the toolbar and the fader section. It reads the project with
 `project.get` after every undo step or new project and the view with `mixer.get`, follows `mixer.changed`, and sends
 engine commands, so whichever client changes the project or the view, the mixer shows it at once. A step that changed
-only channels, such as each step of a fader, panner or knob drag, it reads none for: it takes the channels that
-`channel.changed` brings into the project it read and updates only their strips, the Deactivate All buttons and the
-channel settings window's Go to Output, so that a drag follows the mouse however many tracks the project has (#1881). A
+only channels or busses, such as each step of a fader, panner or knob drag, it reads none for: it takes the channels
+and busses that `channel.changed` and `bus.changed` or `bus.volume.changed` bring into the project it read and updates
+only their strips, the Deactivate All buttons and the channel settings window's Go to Output, so that a drag follows
+the mouse however many tracks the project has (#1881). A
 control's last step answered, its strip shows the engine's value; a refused one reads the project again.
 
 ```
@@ -201,8 +202,9 @@ windows' places are kept in `ui.layout` and workspaces ([workspaces.md](workspac
   selection and are disabled while nothing is selected; a strip's context menu's Move Selected Channels moves the
   selected channels as one block (To New Folder, Previous, Next, First, Last Available Position); and dragging several
   selected channels shows the drop line and moves them all there. An input or output bus's strip has a fader, which
-  sends `bus.set` `volume` as one undo step that comes back with `bus.changed` without a project read, and the MIDI
-  channel's strip still has none. The Routing section lists the input busses, and the output busses and the group and effect channels a
+  sends `bus.set` `volume` as one undo step that comes back with `bus.volume.changed`, so that each step of a bus
+  fader drag costs the views that show no bus name or ports no project read either, and the
+  MIDI channel's strip still has none. The Routing section lists the input busses, and the output busses and the group and effect channels a
   channel can play into, an instrument for a MIDI track, sends `channel.set` and follows the engine. A strip's name shows its track's color as `track.set` changes it, marked bright or not, and the theme's once the color is gone. A fader and a send's level
   dragged and the panner turned while the engine answers late follow the mouse, never back, end where the engine is, and
   are one undo step; values set through MCP show at once, and during a drag when it ends. A fader step the engine
