@@ -33,20 +33,27 @@ namespace gnubase::plugin
 	// them on as they are, so a new namespace never changes the layout of Event.
 	inline constexpr uint16_t g_coreEventSpace = 0;
 
-	// Per-note expressions, the common set of the formats that have them (#176). Their ids are the expression ids of
-	// NoteExpression events; VST3 uses the same numbers for the first six.
+	// Per-note expression kinds (#176, #2207). The first seven are the common set of the plugin formats that have
+	// them: their ids are those of NoteExpression events; VST3 uses the same numbers for the first six.
 	enum class NoteExpression : uint8_t
 	{
-		Volume,     // linear gain, 0-4
-		Pan,        // 0 left, 0.5 center, 1 right
-		Tuning,     // semitones, -120 to 120
-		Vibrato,    // 0-1
-		Expression, // 0-1
-		Brightness, // 0-1
-		Pressure,   // 0-1
+		Volume = 0,     // linear gain, 0-4
+		Pan = 1,        // 0 left, 0.5 center, 1 right
+		Tuning = 2,     // semitones, -120 to 120
+		Vibrato = 3,    // 0-1
+		Expression = 4, // 0-1
+		Brightness = 5, // 0-1
+		Pressure = 6,   // 0-1
+		// MIDI expression kinds stored with engine notes (#2207). The engine plays these as MIDI messages, never
+		// as plugin NoteExpression events. The first seven ids above keep their common-expression meaning.
+		MidiPitchBend = 7,    // 0-1, 0.5 centered
+		MidiAftertouch = 8,   // 0-1
+		MidiPolyPressure = 9, // 0-1, on the note's played key
+		MidiControlFirst = 10,
+		MidiControlLast = MidiControlFirst + 127,
 	};
 
-	// The expression id of a common expression.
+	// The numeric id of an expression kind.
 	constexpr uint32_t expressionId(NoteExpression expression)
 	{
 		return static_cast<uint32_t>(expression);

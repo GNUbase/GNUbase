@@ -4015,7 +4015,8 @@ namespace gnubase::engine
 				const ResetRender resetRender{m_applyingRender, applying};
 				Project before = m_project;
 				const bool followsEvents = m_automationFollowsEvents; // automation.set in a transaction changes it
-				const std::shared_ptr<const RangeClipboard> clipboard = m_clipboard; // and range.cut this
+				const std::shared_ptr<const RangeClipboard> clipboard = m_clipboard;        // and range.cut this
+				const std::shared_ptr<const LaneClipboard> laneClipboard = m_laneClipboard; // and controller.cut this
 				Json result;
 				std::optional<ProjectChange> change; // computed here only for the render locks, else by record (#1850)
 				try
@@ -4037,6 +4038,7 @@ namespace gnubase::engine
 					m_project = std::move(before);
 					m_automationFollowsEvents = followsEvents;
 					m_clipboard = clipboard;
+					m_laneClipboard = laneClipboard;
 					tieUnfrozenFiles(0);
 					throw;
 				}
@@ -5365,7 +5367,8 @@ namespace gnubase::engine
 				"per-note expression: points {type, position, value}, position in ticks from the note's start (at most "
 				"the longest project's end, also past the note's end), type "
 				"volume (a linear gain 0-4), pan (0-1, 0.5 the center), tuning (semitones, -120 to 120), vibrato, "
-				"expression, brightness or pressure (0-1).",
+				"expression, brightness or pressure (0-1). MIDI kinds cc0-cc127, pitchBend, aftertouch and "
+				"polyPressure take values 0-1, with pitchBend centered at 0.5, and play as MIDI on the note's channel.",
 				objectSchema({{"part", idSchema}, {"notes", arraySchema(note)}}, {"part", "notes"}),
 				{{"type", "object"}, {"properties", {{"notes", {{"type", "array"}}}}}, {"required", {"notes"}}}, false},
 			addNotes);

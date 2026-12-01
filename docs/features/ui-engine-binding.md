@@ -67,6 +67,11 @@ events. The UI is one more client of the engine API, next to MCP and Lua, so it 
   change made through MCP, Lua or another window reaches the UI the same way as the UI's own. The returned
   `Subscription` ends the handler when it goes, so a view that closes stops listening; subscriptions must not outlive
   the binding. A handler may end its own subscription or others.
+- **Shared project reads** (#625, #378). `ui::ProjectReads` sends the `project.get` of the views that read the whole
+  project after a change (the MIDI editors, the event display, the marker lines, the markers window): those that ask
+  while the binding hands on the same answer or event share one read, and one asked later, while that read is out,
+  gets the next one, sent once it is answered, as what it asked for may have changed after the read went out. The app
+  owns one (`app::AppUi`), so a change costs one whole-project read however many of those views are open.
 - **Changes the views take without a read** (#1881). The views read the whole project after every `history.changed`,
   which made each step of a drag cost a `project.get` per view: about ten of them in the project window with a mixer,
   and with them the layout of every view, so a fader drag in a project of 64 tracks fell behind the mouse by 150 ms a
