@@ -21,13 +21,14 @@ reference manual p. 1294), each in its unit:
 | `pitchBend` | 0-1, 0.5 centered |
 
 MIDI expression points play as ordinary MIDI messages on the note's played channel while it sounds, after its note-on at
-the same sample; poly pressure uses its played pitch too, including transposition. Like the common expressions, points
-at or after the note's end stay saved but do not play, and a track's expression bypass silences them. They use the
-engine's full controller resolution and the usual MIDI 1.0 min-center-max scaling at MIDI destinations. They do not send
-the common expressions' MPE initial values or reset controllers when a note starts or ends: channel-wide messages affect
-all notes sounding on that channel, as MIDI does. The common expressions keep their plugin and MPE playback. The engine
-converts MIDI expression kinds before sending to plugins, so a plugin receives MIDI messages rather than plugin note
-expression events for them.
+the same sample; poly pressure uses its played pitch too, including transposition. The points follow a drum note's sound
+output too, even when another sound shares its played key and channel. Like the common expressions, points at or after
+the note's end stay saved but do not play, and a track's expression bypass silences them. They use the engine's full
+controller resolution and the usual MIDI 1.0 min-center-max scaling at MIDI destinations. They do not send the common
+expressions' MPE initial values or reset controllers when a note starts or ends: channel-wide messages affect all notes
+sounding on that channel, as MIDI does. The common expressions keep their plugin and MPE playback. The engine converts
+MIDI expression kinds before sending to plugins, so a plugin receives MIDI messages rather than plugin note expression
+events for them.
 
 `note.add` and `note.set` take them (`note.set` replaces a note's points), `project.get` lists them with each note
 that has any, and they are saved in the project's GNUbase entry. `note.replaceExpression` replaces only the points of
@@ -283,6 +284,8 @@ loading cutting them there.
 `note.add`, `note.set`, `note.replaceExpression`, undo and a saved project; atomic rejection of invalid points and
 clamping on load; playback's message bytes, timing, transposed poly pressure and track channel, the expression bypass
 and points at or after the note's end; and held values preserved when a note is split, glued or its start resized.
+`tests/midioutput_tests.cpp` checks that CC, pitch bend, aftertouch and poly pressure follow a drum note to its sound's
+port after transposition, with another sound on the same played key and channel at the track's output.
 
 ## Not yet
 
