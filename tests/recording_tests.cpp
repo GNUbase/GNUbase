@@ -169,7 +169,8 @@ namespace
 			run(client, "project.save", {{"path", (dir.path() / "take.dawproject").u8string()}});
 			const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
 			track = idOf(added, "track");
-			run(client, "channel.set", {{"channel", added.at("channel").at("id")}, {"recordEnable", true}});
+			channel = idOf(added, "channel");
+			run(client, "channel.set", {{"channel", channel}, {"recordEnable", true}});
 		}
 
 		// Stops, and renders on until the input that was still on its way has arrived: the recording ends.
@@ -184,6 +185,7 @@ namespace
 		Engine engine;
 		Client client{engine};
 		ObjectId track = 0;
+		ObjectId channel = 0;
 	};
 
 	Json sineInput()
@@ -273,6 +275,60 @@ TEST_CASE("recording through the dummy device matches its input sample-exactly",
 	CHECK(run(client, "history.get").at("steps").back().at("action") == "Record");
 	run(client, "history.undo");
 	CHECK(eventsOn(client, setup.track).empty());
+}
+
+TEST_CASE("a track that records a group channel or an output bus records what it plays", "[integration]")
+{
+	// A downmix: the track's input is a group channel or an output bus, and it records what reaches its input from the
+	// graph, where the tracks routed there played it (reference manual pp. 472-473), not the device's inputs.
+	const auto record = [](bool bus)
+	{
+		Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"inputLatency", 100}, {"outputLatency", 157}});
+		Client& client = setup.client;
+		const Json source =
+			bus ? run(client, "bus.add", {{"direction", "output"}}) : run(client, "track.add", {{"type", "group"}});
+		const ObjectId id = bus ? idOf(source, "bus") : idOf(source, "channel");
+		// A track that plays a ramp into it, and the record-enabled track of the setup, which records it.
+		const Json player = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
+		run(client, "channel.set", {{"channel", idOf(player, "channel")}, {"output", id}});
+		run(client, "channel.set", {{"channel", setup.channel}, {"input", id}});
+		const ObjectId media = idOf(run(client, "media.add", {{"path", writeRamp(setup.dir, 500)}}), "media");
+		const ObjectId clip = idOf(run(client, "clip.add", {{"media", media}}), "clip");
+		run(client, "audioEvent.add", {{"track", idOf(player, "track")}, {"clip", clip}, {"position", 1000}});
+
+		CHECK(run(client, "transport.record").at("recording") == true);
+		run(client, "audio.render", {{"frames", 4800}});
+		const Json added = setup.stop();
+		REQUIRE(added.is_object());
+
+		// One event that plays the take where it was played, holding the ramp where the source played it.
+		const std::vector<Json> events = eventsOn(client, setup.track);
+		REQUIRE(events.size() == 1);
+		CHECK(events[0].at("position") == 0);
+		CHECK(events[0].at("length") == 4800);
+		const std::string path = pathOf(client, events[0]);
+		const auto reader = AudioFileReader::open(path);
+		REQUIRE(reader->info().channels == 2);
+		for (int c = 0; c < 2; ++c)
+		{
+			const std::vector<float> samples = channelOf(path, c);
+			REQUIRE(samples.size() == 4800);
+			for (int64_t f = 0; f < 4800; ++f)
+			{
+				const float expected = f >= 1000 && f < 1500 ? ramp(f - 1000, c) : 0.0f;
+				if (samples[static_cast<size_t>(f)] != expected)
+					FAIL("channel " << c << " frame " << f << ": " << samples[static_cast<size_t>(f)]);
+			}
+		}
+	};
+	SECTION("a group channel as input")
+	{
+		record(false);
+	}
+	SECTION("an output bus as input")
+	{
+		record(true);
+	}
 }
 
 TEST_CASE(

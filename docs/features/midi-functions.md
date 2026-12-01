@@ -1,8 +1,18 @@
 # MIDI functions
-
 Functions that edit MIDI parts as a whole (#133, #838).
-
-- **MIDI functions** (`src/engine/midi/functions.h`, #133) edit parts as a whole: `midi.transpose` (semitones, scale correction from one scale to another, keeping notes in a range), `midi.legato`, `midi.fixLengths`, `midi.fixVelocities`, `midi.velocity` (add, compress or expand, limit, fixed, variance; reference manual pp. 1126-1127), `midi.pedalToNoteLength`, `midi.deleteOverlaps` (mono and poly), `midi.deleteDoubles`, `midi.deleteControllers`, `midi.deleteContinuousControllers`, `midi.deleteNotes`, `midi.restrictPolyphony`, `midi.thinOut`, `midi.reverse` and `midi.invert`. Each takes `parts` and, where notes matter, the selected `notes` (all of them if left out), since the selection is not in the document. Notes on different MIDI channels are separate voices: they never shorten, delete or limit each other. Variance lowers each note by a random part that comes from the ids of its part and itself, so it is the same every time. The functions are plain functions on the document; `functioncommands.cpp` registers them through `ProjectModel::addEdit`, so each is one undo step and can be part of a transaction.
+- **MIDI functions** (`src/engine/midi/functions.h`, #133) edit parts as a whole: `midi.transpose` (semitones, scale
+  correction from one scale to another, keeping notes in a range), `midi.legato`, `midi.fixLengths`,
+  `midi.fixVelocities`, `midi.velocity` (add, compress or expand, limit, fixed, variance; reference manual pp.
+  1126-1127), `midi.pedalToNoteLength`, `midi.deleteOverlaps` (mono and poly), `midi.deleteDoubles`,
+  `midi.deleteControllers`, `midi.deleteContinuousControllers`, `midi.deleteNotes`, `midi.restrictPolyphony`,
+  `midi.thinOut`, `midi.reverse`, `midi.invert` and `midi.strum` (#1856: spreads the notes of each chord of the
+  selection in time, so that a block chord sounds strummed — the notes' starts move by their rank in the chord times a
+  spacing and their ends stay, so the chord still ends together). Each takes `parts` and, where notes matter, the
+  selected `notes` (all of them if left out), since the selection is not in the document. Notes on different MIDI
+  channels are separate voices: they never shorten, delete or limit each other. Variance lowers each note by a random
+  part that comes from the ids of its part and itself, so it is the same every time. The functions are plain functions
+  on the document; `functioncommands.cpp` registers them through `ProjectModel::addEdit`, so each is one undo step and
+  can be part of a transaction.
 - **Functions that make parts.** `midi.merge` copies what starts between two positions (in samples, like the locators)
   on some tracks into a new part, leaving out muted parts (p. 1119). Without `tracks` it takes the MIDI and instrument
   tracks that play, which `playingTracks` finds by playback's rules: it compiles a render snapshot, and a track plays if
@@ -102,68 +112,93 @@ Functions that edit MIDI parts as a whole (#133, #838).
   the controllers in the range into the inserts with the notes, as the sequencer sends them, poly pressure on the key
   playback presses, and writes what the inserts play of them (#2186); SysEx and directions stay as stored.
 - **Extract MIDI Automation** (`midi.extractAutomation`, p. 1129) moves the continuous controllers of parts into controller automation lanes of their tracks (`automationLane.*`, [automation.md](automation.md)), one per controller and channel: a step point where each event plays, its value scaled to 0-1. An existing lane loses its points in the part's range first, except those an earlier part of the same call added, so overlapping parts keep each other's, and reads from then on, so that what was moved plays. The points play at the part's place only, so a shared copy leaves its copies, which keep their controllers; all its events get new ids, so the play probability, velocity variance and random MIDI modifier values of its notes, drawn from part and note ids, draw anew. Pitch bend, pressure, switches such as the sustain pedal, events past a part's end and muted parts stay, as on p. 1129.
-- **The MIDI menu** (`resources/ui/project.rml`, `src/app/appmidifunctions.cpp`, reference manual pp. 1118-1131) runs them in the app. As in the reference, they work on what the Edit menu's quantize commands take ([quantize.md](quantize.md)): in an editor, its selected notes, or every note it edits without a selection (the MIDI menu, like the Edit menu, runs them in the zone that had the focus, [main-menu.md](main-menu.md)); from no zone (Lua, MCP, the menu while the focus is in no zone), an open editor's selected notes first, else the project window's selected MIDI parts. MIDI > Functions: Legato (`midi.functionsLegato`) extends by the user setting `editing.legatoOverlap` (Legato Overlap, in ticks of 480 to a quarter note, negative for a gap) and, with `editing.legatoBetweenSelected` (Legato Mode: Between Selected Notes Only, p. 1599), only to the next selected note; Fixed Lengths sets the editor's length quantize, or the quantize grid's step with its tuplet when that is linked to it, as in the project window and as Edit > Quantize Lengths takes it (swing and grooves, which change from step to step, don't count); Fixed Velocity the editor's insert velocity (100 in the project window); Pedals to Note Length, Delete Overlaps (mono) and (poly), Delete Doubles, Delete Controllers, Delete Continuous Controllers, Thin Out Data, Extract MIDI Automation, Reverse and Mirror (`midi.invert`) run with no settings; Velocity... (Type with Amount, Ratio in percent, Lower and Upper, or Variance in percent; velocities in MIDI 1.0 values, which it converts as playback does (`velocityFromMidi1`), so 64 less 1 is 63; out-of-range values are refused in the dialog's units), Delete Notes... (Minimum Length in ticks of 480 to a quarter note, Minimum Velocity, Remove when under with both; p. 1140) and Restrict Polyphony... ask first. Transpose Setup... asks for the semitones, Scale Correction from a current to a new scale and Keep Notes in Range with the highest and lowest note. Merge MIDI in Loop... (MIDI Merge Options: Include Inserts and Include Sends, on by default, Erase Destination, Include Chase) merges between the locators the tracks that play onto the first selected MIDI or instrument track, or a new one. Dissolve Part... separates the project window's selected parts by channel or by pitch, onto tracks with Optimized Display or onto lanes; Bounce MIDI bounces the selected parts of each track, one undo step for several tracks. The dialogs are one document, `resources/ui/midi-function.rml`, whose Lua runs the engine's command and shows its error if it refuses, and it enables the fields the chosen settings use.
+- **The MIDI menu** (`resources/ui/project.rml`, `src/app/appmidifunctions.cpp`, reference manual pp. 1118-1131) runs
+  them in the app. As in the reference, they work on what the Edit menu's quantize commands take
+  ([quantize.md](quantize.md)): in an editor, its selected notes, or every note it edits without a selection (the MIDI
+  menu, like the Edit menu, runs them in the zone that had the focus, [main-menu.md](main-menu.md)); from no zone (Lua,
+  MCP, the menu while the focus is in no zone), an open editor's selected notes first, else the project window's
+  selected MIDI parts. MIDI > Functions: Legato (`midi.functionsLegato`) extends by the user setting
+  `editing.legatoOverlap` (Legato Overlap, in ticks of 480 to a quarter note, negative for a gap) and, with
+  `editing.legatoBetweenSelected` (Legato Mode: Between Selected Notes Only, p. 1599), only to the next selected note;
+  Fixed Lengths sets the editor's length quantize, or the quantize grid's step with its tuplet when that is linked to
+  it, as in the project window and as Edit > Quantize Lengths takes it (swing and grooves, which change from step to
+  step, don't count); Fixed Velocity the editor's insert velocity (100 in the project window); Pedals to Note Length,
+  Delete Overlaps (mono) and (poly), Delete Doubles, Delete Controllers, Delete Continuous Controllers, Thin Out Data,
+  Extract MIDI Automation, Reverse and Mirror (`midi.invert`) run with no settings; Strum (`midi.functionsStrum`)
+  spreads each chord of the notes by the user settings `editing.strumSpacing` (the spacing between successive notes, in
+  ticks of 480 to a quarter note), `editing.strumDirection` (up from the lowest note of each chord, down from the
+  highest, or alternating per chord) and `editing.strumRandom` (up to this part of the spacing added to each note's
+  offset at random); Velocity... (Type with Amount, Ratio in percent, Lower and Upper, or Variance in percent;
+  velocities in MIDI 1.0 values, which it converts as playback does (`velocityFromMidi1`), so 64 less 1 is 63;
+  out-of-range values are refused in the dialog's units), Delete Notes... (Minimum Length in ticks of 480 to a quarter
+  note, Minimum Velocity, Remove when under with both; p. 1140) and Restrict Polyphony... ask first. Transpose Setup...
+  asks for the semitones, Scale Correction from a current to a new scale and Keep Notes in Range with the highest and
+  lowest note. Merge MIDI in Loop... (MIDI Merge Options: Include Inserts and Include Sends, on by default, Erase
+  Destination, Include Chase) merges between the locators the tracks that play onto the first selected MIDI or
+  instrument track, or a new one. Dissolve Part... separates the project window's selected parts by channel or by pitch,
+  onto tracks with Optimized Display or onto lanes; Bounce MIDI bounces the selected parts of each track, one undo step
+  for several tracks. The dialogs are one document, `resources/ui/midi-function.rml`, whose Lua runs the engine's
+  command and shows its error if it refuses, and it enables the fields the chosen settings use.
 - **One dialog at a time.** Dialogs whose Lua keeps its state in a global table open with `AppUi::openOnce`, which takes the document's attributes: while one is open, opening it again, from another window or through MCP, brings it to the front as it is. The MIDI menu's dialogs, Add Track and Auto Fades work this way; the fade and crossfade editors already open one at a time through `EventDisplay::openFadeDialog`.
 - **Not done yet:** an articulation map's transpose, velocity, channel and output events in merged and bounced notes; the MIDI effects' automation in merged notes (they play with their slots' values), and the dialog's Convert VST3. The notes that the arpeggiator and the chord generator play get no attributes in merged notes, except a chord's root: those effects don't pass the event that tells which note played them on with their own notes, while playback applies the sound slot before them; this lasts until they move the notes' expression (#1516). Chase options beyond controllers; note names in Transpose Setup's range fields.
-
 ## Checks
-
-`tests/midifunctions_tests.cpp` has a test for each function, including `playingTracks` with solo, mute, a muted group
-channel and a disabled track, merge with and without `includeInserts`, merge with the MIDI insert effects (an
-arpeggio in time, a second insert on what the first played, after the modifiers; slots above the divider, off, bypassed
-or unknown left out; the same every time), merge through a transformer insert and a send keeping the per-note
-expression and attributes of the notes they play, which then play as before, merge through inserts playing a
-transposed part's controllers and poly pressure as before, also a transformer that moves the pressure of its notes
-(`tests/midieffects_tests.cpp`), and with `includeSends` (with and without the inserts, Pre before the
-modifiers and the inserts, each send on its own, a bypassed section; a track with only a send keeping its notes'
-expression, attributes and release velocity), only what the effects play before the right locator, the notes of a
-track with effects with its parts' setting or on an Independent part, merge writing the channels a MIDI track set to a
-channel plays on (a drum sound's own one winning) and keeping the events' own channels on a destination set to a MIDI
-channel, dissolve's new tracks with the track's MIDI modifiers and set to their channel or the track's, Extract MIDI
-Automation on a shared copy, Bounce MIDI of shared copies, Merge with Erase Destination on a shared copy, and the
-pitches that play before and after a bounce or a merge on tracks with a drum map or following the chord track: bounce
-across a chord change, a pitch the transpose takes beyond 0-127 whose sound plays, notes that play nowhere, a merge onto
-another track that follows the chord track through the nearest pitch it maps to what played or, for a pitch it maps
-nothing to, the pitch itself. Bounce is also compared before and after with the track's MIDI modifiers' transpose, their
-velocity compression and shift, parts that keep different transposes on overlapping lanes and past a part that stays,
-parts whose root key alone stays on the part, and, with merge, the root key and Global Transpose setting the new part
-keeps or plays into the notes, of parts whose root key differs from the project's, that are Independent under a
-transpose event or that differ from one another, including the part for each root key a bounce makes where a drum map or
-the chord track keeps them out of the notes; bounce a pitch the global transpose brings back or takes out of 0-127,
-merge with Include Inserts' Note Filter and Note Limit on the pitch that plays, a note the new part's global transpose
-can't hold, notes above 127 and below 0 with the global transpose that the track's modifiers bring back, merged without
-Include Inserts onto the track itself, a transpose event within a part, and, with dissolve, a part's own transpose that
-Keep Transpose in Octave Range folds with the transpose event; merge keeping on a part of its own a pitch that plays and
-that the new part's global transpose or the part's transpose takes beyond 0-127, with and without Include Inserts, the
-part's velocity with a note's velocity variance, and without Include Inserts onto the track itself a pitch the part's
-transpose takes beyond 127 that the track's modifiers bring back and the part's velocity under their compression; merge
-with Include Inserts putting the part's velocity into the notes where a Velocity Filter lets a velocity a note's
-variance gives it through only with the part's velocity, and where a velocity range of the track (Velocity Filter or
-Velocity Limit) that the part's velocity changes puts it in the notes, and keeping it on the part under a velocity shift
-and a random velocity; a part of its own that no note goes into left out, also with Include Inserts where a Note Filter
-leaves all of its notes out, and where it would have come first, which leaves the first lane and the controllers to the
-next (#1521); without Include Inserts onto a new track, a pitch that only the source track's modifiers bring back left
-out; parts of their own on a destination with a drum map or following the chord track; the first new part being the
-earliest part's where none goes into the one with the shared setting, and the one with the shared setting first, before
-a part of its own whose source part starts earlier, with two parts of their own after it in the order of their starts,
-not their settings; undo and redo of a merge into several parts, and Erase Destination with a part that stays on a
-higher lane; merge and bounce taking the global transpose at each note's position (an Independent part, then one that
-follows the transpose track across an event, with a Note Filter in merge), and merge with Include Inserts taking the new
-part's where a random position moves a note across a transpose event; the new part's setting coming only from parts with
-notes (in merge's range); bounce with a Velocity Limit, a Velocity Filter and a Note Filter that leaves out pitch 60
-under a compression, a note that plays nowhere with its part's transpose in it and one that keeps it on the part under a
-drum map, the one new part moving past a part that stays, and undo and redo of a bounce into parts with different root
-keys; dissolve to lanes and to tracks of a part in another root key and an Independent part under a transpose event,
-playing as before; with random pitch and velocity and with velocity variance, which draw anew, it checks what stays on
-the part.
+`tests/midifunctions_tests.cpp` has a test for each function — strum's spreads a C major chord up, down and alternating
+with the expected starts and unchanged ends, leaves single notes, notes on another channel and notes outside the chord
+window alone, keeps the minimum length, and gives the same random variation for a fixed seed — including `playingTracks`
+with solo, mute, a muted group channel and a disabled track, merge with and without `includeInserts`, merge with the
+MIDI insert effects (an arpeggio in time, a second insert on what the first played, after the modifiers; slots above the
+divider, off, bypassed or unknown left out; the same every time), merge through a transformer insert and a send keeping
+the per-note expression and attributes of the notes they play, which then play as before, merge through inserts playing
+a transposed part's controllers and poly pressure as before, also a transformer that moves the pressure of its notes
+(`tests/midieffects_tests.cpp`), and with `includeSends` (with and without the inserts, Pre before the modifiers and the
+inserts, each send on its own, a bypassed section; a track with only a send keeping its notes' expression, attributes
+and release velocity), only what the effects play before the right locator, the notes of a track with effects with its
+parts' setting or on an Independent part, merge writing the channels a MIDI track set to a channel plays on (a drum
+sound's own one winning) and keeping the events' own channels on a destination set to a MIDI channel, dissolve's new
+tracks with the track's MIDI modifiers and set to their channel or the track's, Extract MIDI Automation on a shared
+copy, Bounce MIDI of shared copies, Merge with Erase Destination on a shared copy, and the pitches that play before and
+after a bounce or a merge on tracks with a drum map or following the chord track: bounce across a chord change, a pitch
+the transpose takes beyond 0-127 whose sound plays, notes that play nowhere, a merge onto another track that follows the
+chord track through the nearest pitch it maps to what played or, for a pitch it maps nothing to, the pitch itself.
+Bounce is also compared before and after with the track's MIDI modifiers' transpose, their velocity compression and
+shift, parts that keep different transposes on overlapping lanes and past a part that stays, parts whose root key alone
+stays on the part, and, with merge, the root key and Global Transpose setting the new part keeps or plays into the
+notes, of parts whose root key differs from the project's, that are Independent under a transpose event or that differ
+from one another, including the part for each root key a bounce makes where a drum map or the chord track keeps them out
+of the notes; bounce a pitch the global transpose brings back or takes out of 0-127, merge with Include Inserts' Note
+Filter and Note Limit on the pitch that plays, a note the new part's global transpose can't hold, notes above 127 and
+below 0 with the global transpose that the track's modifiers bring back, merged without Include Inserts onto the track
+itself, a transpose event within a part, and, with dissolve, a part's own transpose that Keep Transpose in Octave Range
+folds with the transpose event; merge keeping on a part of its own a pitch that plays and that the new part's global
+transpose or the part's transpose takes beyond 0-127, with and without Include Inserts, the part's velocity with a
+note's velocity variance, and without Include Inserts onto the track itself a pitch the part's transpose takes beyond
+127 that the track's modifiers bring back and the part's velocity under their compression; merge with Include Inserts
+putting the part's velocity into the notes where a Velocity Filter lets a velocity a note's variance gives it through
+only with the part's velocity, and where a velocity range of the track (Velocity Filter or Velocity Limit) that the
+part's velocity changes puts it in the notes, and keeping it on the part under a velocity shift and a random velocity; a
+part of its own that no note goes into left out, also with Include Inserts where a Note Filter leaves all of its notes
+out, and where it would have come first, which leaves the first lane and the controllers to the next (#1521); without
+Include Inserts onto a new track, a pitch that only the source track's modifiers bring back left out; parts of their own
+on a destination with a drum map or following the chord track; the first new part being the earliest part's where none
+goes into the one with the shared setting, and the one with the shared setting first, before a part of its own whose
+source part starts earlier, with two parts of their own after it in the order of their starts, not their settings; undo
+and redo of a merge into several parts, and Erase Destination with a part that stays on a higher lane; merge and bounce
+taking the global transpose at each note's position (an Independent part, then one that follows the transpose track
+across an event, with a Note Filter in merge), and merge with Include Inserts taking the new part's where a random
+position moves a note across a transpose event; the new part's setting coming only from parts with notes (in merge's
+range); bounce with a Velocity Limit, a Velocity Filter and a Note Filter that leaves out pitch 60 under a compression,
+a note that plays nowhere with its part's transpose in it and one that keeps it on the part under a drum map, the one
+new part moving past a part that stays, and undo and redo of a bounce into parts with different root keys; dissolve to
+lanes and to tracks of a part in another root key and an Independent part under a transpose event, playing as before;
+with random pitch and velocity and with velocity variance, which draw anew, it checks what stays on the part.
 `tests/midifunctions_ui_tests.cpp` drives the menu with `ui::Automation`: every item of MIDI > Functions without a
 dialog, once each, run on a part through the menu and the engine's command with the expected settings on a copy of it on
 another track, comparing notes, controllers and automation, so that a wrong command or mode fails; the item list is
 checked against the submenu, and no two items may give the same result. It also runs Legato with and without an overlap
 and between selected notes, Fixed Lengths with a tuplet grid, Fixed Velocity, Reverse and Mirror on the project window's
-selected parts and on an editor's selected notes, and the dialogs: Transpose Setup by semitones, with scale correction,
-keeping notes in range and with a value the engine refuses, Velocity (Add/Subtract by 1 from 64, values out of range,
-Compress/Expand, Variance, Fixed To and Limit), Delete Notes (by length, and by velocity, keeping a note exactly at
-Minimum Velocity), Restrict Polyphony, Dissolve Part by channel, by pitch and to lanes, Merge MIDI in Loop onto a new
-track, refused with no track playing and onto the selected one with Erase Destination and Include Inserts, Bounce MIDI,
-and that a second dialog brings the open one to the front.
+selected parts and on an editor's selected notes, Strum up and down on a chord (undoing between them), and the dialogs:
+Transpose Setup by semitones, with scale correction, keeping notes in range and with a value the engine refuses,
+Velocity (Add/Subtract by 1 from 64, values out of range, Compress/Expand, Variance, Fixed To and Limit), Delete Notes
+(by length, and by velocity, keeping a note exactly at Minimum Velocity), Restrict Polyphony, Dissolve Part by channel,
+by pitch and to lanes, Merge MIDI in Loop onto a new track, refused with no track playing and onto the selected one with
+Erase Destination and Include Inserts, Bounce MIDI, and that a second dialog brings the open one to the front.

@@ -233,6 +233,7 @@ namespace gnubase::engine
 		m_autoSaveSeries.clear();
 		m_history.clear();
 		m_clipboard.reset();           // it holds the old project's track and clip ids
+		m_laneClipboard.reset();       // so does this one
 		m_automationClipboard.reset(); // so does this one
 		context.emit("project.reset");
 		if (m_chordPadsOpened)

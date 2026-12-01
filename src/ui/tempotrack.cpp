@@ -539,12 +539,12 @@ namespace gnubase::ui
 				if (!alive.expired())
 					place();
 			});
-		// Not after a step that changed only channels, which it doesn't show (#1881).
+		// Not after a step that changed only channels or a bus's volume, which it doesn't show (#1881).
 		for (const char* event : {"history.changed", "project.reset"})
 			m_subscriptions.push_back(m_binding.on(event,
 				[this](const engine::Event& changed)
 				{
-					if (!changedOnly(changed, {"channel.changed"}))
+					if (!changedOnly(changed, {"channel.changed", "bus.volume.changed"}))
 						requestProject();
 				}));
 		requestProject();
@@ -635,12 +635,12 @@ namespace gnubase::ui
 		for (const Rml::EventId id :
 			{Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Keydown, Rml::EventId::Resize})
 			document.AddEventListener(id, this);
-		// Not after a step that changed only channels, which it doesn't show (#1881).
+		// Not after a step that changed only channels or a bus's volume, which it doesn't show (#1881).
 		for (const char* event : {"history.changed", "project.reset"})
 			m_subscriptions.push_back(m_binding.on(event,
 				[this](const engine::Event& changed)
 				{
-					if (!changedOnly(changed, {"channel.changed"}))
+					if (!changedOnly(changed, {"channel.changed", "bus.volume.changed"}))
 						requestProject();
 				}));
 		m_subscriptions.push_back(

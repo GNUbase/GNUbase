@@ -38,6 +38,8 @@ namespace gnubase::ui
 		const engine::Json* channel = nullptr; // the channel's JSON in the project, null for busses
 		std::string picture;                   // the track's
 		std::string color;                     // the track's, "#rrggbb", or empty for the theme's
+		double volume = 0.0;                   // a bus's fader, in dB
+		bool frozen = false;                   // the track's, while it plays its freeze file
 	};
 
 	// The channel.set parameters of a click on a channel's solo button (reference manual p. 466), from the channel's
@@ -49,16 +51,17 @@ namespace gnubase::ui
 	// All buttons show (reference manual pp. 58, 447).
 	bool anyChannelHas(const engine::Json& project, const std::string& state);
 
-	// Whether the audio of channel from reaches channel to through outputs and sends, as the engine checks for loops
+	// Whether the audio of channel from reaches channel to through outputs, sends and the tracks that record a channel
 	// (engine::routingLoops): a channel can't play into one whose audio comes back to it. The mixer's send destination
-	// lists and the inspector's output list leave such channels out.
+	// and input lists and the inspector's output and input lists leave such channels out.
 	bool routesTo(const engine::Json& project, uint64_t from, uint64_t to);
 
 	// Where the channel of a track of the type can play: output busses, group and effect channels whose audio doesn't
 	// come back to it (routesTo), or for MIDI tracks the instrument channels, as in the add track dialog; and where an
-	// audio track records from. The inspector's and the mixer's routing lists (reference manual pp. 471-473).
+	// audio track records from: the input busses, and the output busses and group and effect channels whose audio
+	// doesn't come back to it. The inspector's and the mixer's routing lists (reference manual pp. 471-473).
 	widgets::Options outputChoices(const engine::Json& project, const std::string& type, uint64_t channel);
-	widgets::Options inputChoices(const engine::Json& project);
+	widgets::Options inputChoices(const engine::Json& project, uint64_t channel);
 
 	// Click and hold on a solo button switches solo defeat, as Alt-click does (p. 466): a view tells it where the mouse
 	// went down, and asks at the click on a solo button (control="solo") whether the press there was that long.
@@ -98,6 +101,9 @@ namespace gnubase::ui
 		// Add Effect Track to Send (p. 554): the add track dialog for an effect track that the send goes to, in the
 		// window of the element.
 		std::function<void(Rml::Element& from, uint64_t track, int send)> addEffectTrack;
+		// Freeze Channel on a strip (reference manual pp. 220, 991-993): opens the freeze or unfreeze options for the
+		// strip's track, in the window of the element.
+		std::function<void(Rml::Element& from, uint64_t track)> freezeChannel;
 		// The channel settings window went to another track's channel by itself (previous, next, Go to Output).
 		std::function<void(uint64_t track)> wentTo;
 	};
@@ -106,15 +112,22 @@ namespace gnubase::ui
 	// follows the project whichever client changes it. view is the mixer's name in mixer.get and mixer.set (lower,
 	// window1 to window4), which keep what it hides: the toolbar's channel type filter (#mixer-filter-menu) and
 	// visibility agents (#mixer-agents-menu) change it, and in a window the Visibility tab of the left zone, which
-	// showVisibility fills. Find Track/Channel (#mixer-find, its selector #mixer-find-menu) shows a channel. Each strip
-	// (.mixer-channel, with the channel's id in channel and its type in type) is a container of the docking system's
+	// showVisibility fills. Find Track/Channel (#mixer-find, its selector #mixer-find-menu) shows and selects a
+	// channel. A strip (.mixer-channel, with the channel's id in channel and its type in type) is selected with a
+	// click, Ctrl/Cmd-click or Shift-click (.selected), and its context menu (#mixer-channel-menu) moves the selected
+	// channels; dragging a selected channel's name drags them all, with the drop line (.mixer-drop-line) at the
+	// position they go. Each strip is a container of the docking system's
 	// set of sections "channel": the picture, the notepad and the fader, which the Set up Window Layout pane
 	// (#mixer-layout-pane) shows, hides and reorders. A channel name dragged onto another channel moves its track there
 	// with track.move; busses keep their places. Each strip of a track's channel has Edit Channel Settings
-	// (button.mixer-edit), and its sends' destination lists Add Effect Track to Send. An audio channel's strip has its
+	// (button.mixer-edit), and its sends' destination lists Add Effect Track to Send. A strip of an audio or
+	// instrument track has Freeze Channel (button.toggle.freeze, .checked while the track is frozen, reference manual
+	// pp. 220, 991-993), which runs the mixer actions' freezeChannel with its track. An audio channel's strip has its
 	// meter next to the fader (.mixer-meter, a <meter> per audio channel with the peak since the last frame and its
 	// peak mark, read once a frame through the meter reader) and its peak level under it
-	// (.mixer-peak, reference manual p. 468), which a click resets, every channel's (meter.reset channels).
+	// (.mixer-peak, reference manual p. 468), which a click resets, every channel's (meter.reset channels). A bus's
+	// strip has a fader too (reference manual p. 440), which sends bus.set, and its bus's meter with a clipping
+	// indicator over it (.mixer-clip, p. 468).
 	//
 	// As the channel settings window's (MixerKind::ChannelSettings, view unused) it shows one track's channel, with the
 	// pre section, the equalizer, the strip, the sends and the fader shown by default, and a toolbar of its own: Go to
@@ -166,10 +179,28 @@ namespace gnubase::ui
 		void setHidden(uint64_t id, bool hidden);
 		void setTypeHidden(const std::string& type, bool hidden);
 		void sendView(engine::Json parameters);
+		// The channel selection (reference manual pp. 449, 496): a click selects a channel, Ctrl/Cmd-click toggles
+		// it, Shift-click selects the range from the anchor; a right click on one that isn't selected selects it
+		// alone, for the context menu. Find Track/Channel selects the channel it finds.
+		void select(uint64_t id, bool additive, bool range);
+		void showSelection();
+		// The selected channels' tracks, in mixer order, without those inside other selected folders.
+		std::vector<uint64_t> selectedTracks() const;
+		// The visibility agents that work on the selection (reference manual p. 456).
+		void agent(const std::string& agent);
+		// Move Selected Channels (reference manual p. 496): newFolder, previous, next, first or last.
+		void moveSelected(const std::string& command);
 		// Leaves the notepad being typed in, whose blur sends its text: before its strip or the mixer goes, and on
 		// project.reset, which drops it.
 		void leaveNotes();
-		void drop(uint64_t onto);
+		// Dragging channels (reference manual pp. 496-497): the dragged channels take the place of the one dropped
+		// on, after it when they came from the left, before it otherwise; busses keep their places.
+		bool dropAfter(uint64_t onto) const;
+		// Moves the selected tracks into onto's folder at that side of it, in one undo step.
+		void dropTracks(uint64_t onto, bool after);
+		void showDropLine(uint64_t onto, bool after);
+		void hideDropLine();
+		void showAgentsMenu();
 		void showSettingsToolbar();
 		void goTo(uint64_t track);
 		const MixerChannel* channelOf(Rml::Element* element) const;
@@ -184,7 +215,7 @@ namespace gnubase::ui
 		void showLinkMenu(uint64_t channel, bool vca = false);
 		// Find Track/Channel (reference manual pp. 449-450): fills its selector with a search field and the channels
 		// that the type filter doesn't hide; find narrows it to the names with the text, reveal shows the channel
-		// picked, again if it was hidden, and scrolls its strip into view once it is there.
+		// picked, again if it was hidden, selects it and scrolls its strip into view once it is there.
 		void showFindMenu();
 		void find(const std::string& text);
 		void reveal(uint64_t channel);
@@ -224,11 +255,20 @@ namespace gnubase::ui
 		std::shared_ptr<std::vector<uint64_t>> m_metered; // the channels whose strips have meters
 		bool m_loading = false;
 		bool m_stale = false;
-		uint64_t m_dragged = 0;     // the channel whose name a mouse button went down on
-		int m_viewSends = 0;        // its mixer.set commands not answered yet
-		uint64_t m_linkChannel = 0; // the channel whose display line's or VCA fader's menu opened last
-		bool m_linkVca = false;     // the VCA fader's menu, for the group the channel controls
-		uint64_t m_revealing = 0;   // the channel Find Track/Channel picked, until its strip is in view
+		uint64_t m_dragged = 0;         // the channel whose name a mouse button went down on
+		uint64_t m_pressed = 0;         // the channel a left button went down on, until it goes up
+		bool m_pressedPlain = false;    // that press had no modifier key
+		bool m_pressedSelected = false; // the pressed channel was selected already
+		bool m_dragMoved = false;       // the drag showed its drop line, so the press was a drag, not a click
+		uint64_t m_dropTarget = 0;      // the channel the drag would drop on, until the mouse leaves the fader section
+		bool m_dropAfter = false;       // the side of m_dropTarget the drop line shows
+		Rml::ObserverPtr<Rml::Element> m_dropLine; // the green line at the drop position (reference manual p. 496)
+		std::set<uint64_t> m_selected;             // the selected channels
+		uint64_t m_anchor = 0;                     // the last channel a click selected, for Shift ranges
+		int m_viewSends = 0;                       // its mixer.set commands not answered yet
+		uint64_t m_linkChannel = 0;                // the channel whose display line's or VCA fader's menu opened last
+		bool m_linkVca = false;                    // the VCA fader's menu, for the group the channel controls
+		uint64_t m_revealing = 0;                  // the channel Find Track/Channel picked, until its strip is in view
 		Rml::ObserverPtr<Rml::Element> m_linkDialog; // link-group-settings.rml while open
 		uint64_t m_linkDialogGroup = 0;              // the group it is for
 		bool m_updating = false;                     // while the strips show the project's values

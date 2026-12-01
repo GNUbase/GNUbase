@@ -56,6 +56,7 @@ namespace gnubase::engine
 		ObjectId parent = 0;             // child busses: a top-level bus of the same direction
 		std::vector<int> parentChannels; // child busses: the parent's channel each of its channels is
 		bool mainMix = false;            // the default output; exactly one top-level output bus has it
+		double volume = 0.0;             // the fader, in dB from g_minChannelVolume to the project's maximum volume
 	};
 
 	enum class TrackType : uint8_t
@@ -289,7 +290,7 @@ namespace gnubase::engine
 		ObjectId id = 0;
 		ObjectId track = 0;
 		ChannelFormat format = ChannelFormat::Stereo; // the speaker arrangement; None for MIDI
-		ObjectId input = 0;                           // audio tracks: an input bus, or 0
+		ObjectId input = 0;     // audio tracks: an input bus, an output bus, a group or an effect channel, or 0
 		ObjectId output = 0;    // an output bus or a group channel; MIDI: an instrument channel; or 0
 		std::string instrument; // instrument tracks: the built-in instrument that plays, or empty (plugins: M05)
 		double volume = 0.0;    // the fader, in dB from g_minChannelVolume to g_maxChannelVolume
@@ -753,6 +754,7 @@ namespace gnubase::engine
 	// A point of a note's per-note expression (#176): the value of one of the plugin API's common expressions from its
 	// position on, in ticks from the note's start, so that it moves with the note. Values are in the expression's
 	// unit: volume a linear gain 0-4, pan 0-1 (0.5 the center), tuning semitones from -120 to 120, the others 0-1.
+	// MIDI kinds also use this storage: controller, bend and pressure values are normalized to 0-1.
 	struct ExpressionPoint
 	{
 		plugin::NoteExpression type = plugin::NoteExpression::Volume;
@@ -788,6 +790,22 @@ namespace gnubase::engine
 	// The expressions' names, by plugin::NoteExpression.
 	inline constexpr std::array<const char*, 7> g_expressionNames = {
 		"volume", "pan", "tuning", "vibrato", "expression", "brightness", "pressure"};
+
+	// Every kind a note can carry, including MIDI messages in their normalized 0-1 range (#2207). The common
+	// expressions above remain the input setup and editor list until their MIDI expression support lands.
+	inline constexpr std::array<const char*, 138> g_pointExpressionNames = {g_expressionNames.at(0),
+		g_expressionNames.at(1), g_expressionNames.at(2), g_expressionNames.at(3), g_expressionNames.at(4),
+		g_expressionNames.at(5), g_expressionNames.at(6), "pitchBend", "aftertouch", "polyPressure", "cc0", "cc1",
+		"cc2", "cc3", "cc4", "cc5", "cc6", "cc7", "cc8", "cc9", "cc10", "cc11", "cc12", "cc13", "cc14", "cc15", "cc16",
+		"cc17", "cc18", "cc19", "cc20", "cc21", "cc22", "cc23", "cc24", "cc25", "cc26", "cc27", "cc28", "cc29", "cc30",
+		"cc31", "cc32", "cc33", "cc34", "cc35", "cc36", "cc37", "cc38", "cc39", "cc40", "cc41", "cc42", "cc43", "cc44",
+		"cc45", "cc46", "cc47", "cc48", "cc49", "cc50", "cc51", "cc52", "cc53", "cc54", "cc55", "cc56", "cc57", "cc58",
+		"cc59", "cc60", "cc61", "cc62", "cc63", "cc64", "cc65", "cc66", "cc67", "cc68", "cc69", "cc70", "cc71", "cc72",
+		"cc73", "cc74", "cc75", "cc76", "cc77", "cc78", "cc79", "cc80", "cc81", "cc82", "cc83", "cc84", "cc85", "cc86",
+		"cc87", "cc88", "cc89", "cc90", "cc91", "cc92", "cc93", "cc94", "cc95", "cc96", "cc97", "cc98", "cc99", "cc100",
+		"cc101", "cc102", "cc103", "cc104", "cc105", "cc106", "cc107", "cc108", "cc109", "cc110", "cc111", "cc112",
+		"cc113", "cc114", "cc115", "cc116", "cc117", "cc118", "cc119", "cc120", "cc121", "cc122", "cc123", "cc124",
+		"cc125", "cc126", "cc127"};
 
 	// Note and controller values have the resolution of MIDI 2.0 (#19): MIDI 1.0 values fit without loss.
 	struct Note
@@ -1350,14 +1368,19 @@ namespace gnubase::engine
 		bool eq = false;                     // the equalizer's changes (channel.set eq)
 		bool dynamics = false;               // the strip's changes: gate, compressor, limiter (channel.set strip)
 		bool sends = true;                   // the sends' changes (channel.set sends)
+		bool inserts = false;                // the inserts' settings, at the slot level (p. 460)
+		bool automation = false;             // the automation lanes' read/write states
+		bool routing = true;                 // the routing, on by default (p. 458)
+		bool selection = true;               // the selection, on by default (p. 458)
 		ObjectId vca = 0;                    // the channel of the VCA track that controls the group, or 0
 	};
 
 	inline bool operator==(const LinkGroup& a, const LinkGroup& b)
 	{
-		return std::tie(
-				   a.id, a.name, a.channels, a.volume, a.pan, a.mute, a.record, a.eq, a.dynamics, a.sends, a.vca) ==
-			std::tie(b.id, b.name, b.channels, b.volume, b.pan, b.mute, b.record, b.eq, b.dynamics, b.sends, b.vca);
+		return std::tie(a.id, a.name, a.channels, a.volume, a.pan, a.mute, a.record, a.eq, a.dynamics, a.sends,
+				   a.inserts, a.automation, a.routing, a.selection, a.vca) ==
+			std::tie(b.id, b.name, b.channels, b.volume, b.pan, b.mute, b.record, b.eq, b.dynamics, b.sends, b.inserts,
+				b.automation, b.routing, b.selection, b.vca);
 	}
 
 	// A drum sound of a drum map (#129, reference manual pp. 1235-1240, docs/features/drum-editor.md): the sound of
@@ -1870,6 +1893,11 @@ namespace gnubase::engine
 	// Whether a channel can be a send's destination: a group or effect channel, or a folder's group channel.
 	bool isSendDestination(const Project& project, ObjectId channel);
 
+	// Whether audio from a source can be an audio track's input (reference manual pp. 472-473): an input bus, an
+	// output bus, or a group, effect or folder channel, so that the track records what it plays. Whether that audio
+	// would come back to the track is routingLoops's.
+	bool isInputSource(const Project& project, ObjectId source);
+
 	// The MIDI insert (number 0 to 3) or send (4 to 7) slot of a channel, as AutomationTarget::number counts them.
 	inline const midi::EffectSlot& midiEffectSlot(const Channel& channel, uint8_t number)
 	{
@@ -1881,10 +1909,12 @@ namespace gnubase::engine
 	// channel is to or is reached from it through the outputs of MIDI sends.
 	bool midiSendLoops(const Project& project, ObjectId channel, ObjectId to);
 
-	// Whether audio from a channel to another one, through an output or a send, would come back to it: whether
-	// channel is to or is reached from it through outputs and the destinations of sends, on or off. Routing never
-	// closes a loop, so the processing graph has no feedback.
-	bool routingLoops(const Project& project, ObjectId channel, ObjectId to);
+	// Whether audio from a channel to another one, through an output, a send or an input, would come back to it:
+	// whether channel is to or is reached from it through outputs, the destinations of sends, on or off, and the
+	// inputs of the audio tracks that record a channel or a bus. Routing never closes a loop, so the processing graph
+	// has no feedback. changed: a channel as a command would leave it, which counts in place of the one in the project,
+	// so that an input and an output the same command changes are checked together.
+	bool routingLoops(const Project& project, ObjectId channel, ObjectId to, const Channel* changed = nullptr);
 
 	// Equality compares every member; the undo history uses it to find what a command changed.
 	inline bool operator==(const ProjectSetup& a, const ProjectSetup& b)
@@ -1896,8 +1926,9 @@ namespace gnubase::engine
 
 	inline bool operator==(const Bus& a, const Bus& b)
 	{
-		return std::tie(a.id, a.name, a.direction, a.format, a.ports, a.parent, a.parentChannels, a.mainMix) ==
-			std::tie(b.id, b.name, b.direction, b.format, b.ports, b.parent, b.parentChannels, b.mainMix);
+		return std::tie(
+				   a.id, a.name, a.direction, a.format, a.ports, a.parent, a.parentChannels, a.mainMix, a.volume) ==
+			std::tie(b.id, b.name, b.direction, b.format, b.ports, b.parent, b.parentChannels, b.mainMix, b.volume);
 	}
 
 	inline bool operator==(const Channel& a, const Channel& b)

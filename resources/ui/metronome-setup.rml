@@ -1,0 +1,168 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- General metronome setup (#101, reference manual pp. 325-326). Only changed fields are sent, through the engine
+     API. Click sounds and patterns are edited separately. -->
+<rml>
+<head>
+	<title>Metronome Setup</title>
+	<link type="text/rcss" href="../styles/metronome-setup.rcss"/>
+	<script>
+		MetronomeSetup = {}
+		local setup = MetronomeSetup
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function field(label, control)
+			return '<div class="field"><span class="label">' .. escape(label) .. '</span>' .. control .. '</div>'
+		end
+
+		local function check(id, on)
+			return '<input type="checkbox" id="' .. id .. '"' .. (on and ' checked' or '') .. '/>'
+		end
+
+		local function radio(mode, label, selected)
+			return '<label class="field"><input type="radio" name="count-in-signature" id="count-in-' .. mode ..
+				'"' .. (selected == mode and ' checked' or '') .. '/>' .. escape(label) .. '</label>'
+		end
+
+		local function text(id, value)
+			return '<input type="text" id="' .. id .. '" value="' .. escape(value) .. '"/>'
+		end
+
+		local function checked(document, id)
+			return document:GetElementById(id):HasAttribute("checked")
+		end
+
+		local function value(document, id)
+			return tostring(document:GetElementById(id):GetAttribute("value") or "")
+		end
+
+		function setup.reset()
+			if setup.document then
+				setup.document:Close()
+			end
+		end
+
+		function setup.close()
+			setup.document = nil
+			gnubase.off("project.reset", setup.reset)
+		end
+
+		function setup.load(document)
+			setup.document = document
+			setup.settings = gnubase.metronome.get()
+			setup.active = gnubase.transport.get().metronome
+			local s = setup.settings
+			document:GetElementById("metronome-general").inner_rml =
+				field("Activate Metronome Click", check("click-active", setup.active)) ..
+				'<div class="section">Click Destinations</div>' ..
+				field("Use Audio Click", check("click-audio", s.audio.enabled)) ..
+				field("Use MIDI Click", check("click-midi", s.midi.enabled)) ..
+				'<div class="section">Audio Click Outputs</div><div id="click-outputs"/>' ..
+				'<div class="section">Click Options</div>' ..
+				field("Click while Playing", check("click-playing", s.whilePlaying)) ..
+				field("Click while Recording", check("click-recording", s.whileRecording)) ..
+				field("Click during Count-In", check("click-count-in", s.countIn.enabled))
+			local selected = {}
+			for _, id in ipairs(s.audio.outputs) do selected[id] = true end
+			setup.outputs = {}
+			local outputs = {}
+			for _, bus in ipairs(gnubase.project.get().busses) do
+				if bus.direction == "output" then
+					setup.outputs[#setup.outputs + 1] = bus.id
+					outputs[#outputs + 1] = field(bus.name, check("click-output-" .. bus.id, selected[bus.id]))
+				end
+			end
+			document:GetElementById("click-outputs").inner_rml = table.concat(outputs) ..
+				'<div>With no selection, use Main Mix.</div>'
+			document:GetElementById("metronome-count-in").inner_rml =
+				'<div class="section">Count-In</div>' ..
+				field("Number of Bars in Count-In", text("count-in-bars", s.countIn.bars)) ..
+				radio("start", "Time Signature at Record Start Position", s.countIn.signature) ..
+				radio("project", "Time Signature at Project Position", s.countIn.signature) ..
+				radio("custom", "Use Custom Time Signature", s.countIn.signature) ..
+				field("Numerator", text("count-in-numerator", s.countIn.customSignature.numerator)) ..
+				field("Denominator", text("count-in-denominator", s.countIn.customSignature.denominator))
+			gnubase.on("project.reset", setup.reset)
+		end
+
+		-- Build a patch of the fields edited since opening. Untouched fields keep changes from other clients.
+		local function changes(document)
+			local s = setup.settings
+			local patch = {audio = {}, midi = {}, countIn = {}}
+			local function change(target, key, current, previous)
+				if current ~= previous then target[key] = current end
+			end
+			change(patch, "whilePlaying", checked(document, "click-playing"), s.whilePlaying)
+			change(patch, "whileRecording", checked(document, "click-recording"), s.whileRecording)
+			change(patch.audio, "enabled", checked(document, "click-audio"), s.audio.enabled)
+			change(patch.midi, "enabled", checked(document, "click-midi"), s.midi.enabled)
+			change(patch.countIn, "enabled", checked(document, "click-count-in"), s.countIn.enabled)
+			local bars = math.tointeger(tonumber(value(document, "count-in-bars")))
+			if not bars or bars < 1 or bars > 16 then
+				error("Number of Bars in Count-In must be a whole number from 1 to 16")
+			end
+			change(patch.countIn, "bars", bars, s.countIn.bars)
+			for _, mode in ipairs{"start", "project", "custom"} do
+				if checked(document, "count-in-" .. mode) then
+					change(patch.countIn, "signature", mode, s.countIn.signature)
+				end
+			end
+			local numerator = math.tointeger(tonumber(value(document, "count-in-numerator")))
+			local denominator = math.tointeger(tonumber(value(document, "count-in-denominator")))
+			if not numerator or numerator < 1 or numerator > 64 or
+				(denominator ~= 1 and denominator ~= 2 and denominator ~= 4 and
+				denominator ~= 8 and denominator ~= 16) then
+				error("Custom signature needs a numerator from 1 to 64 and a denominator of 1, 2, 4, 8 or 16")
+			end
+			if numerator ~= s.countIn.customSignature.numerator or
+				denominator ~= s.countIn.customSignature.denominator then
+				patch.countIn.customSignature = {numerator = numerator, denominator = denominator}
+			end
+			local outputs = {}
+			local wasSelected = {}
+			for _, id in ipairs(s.audio.outputs) do wasSelected[id] = true end
+			local outputChanged = false
+			for _, id in ipairs(setup.outputs) do
+				local selected = checked(document, "click-output-" .. id)
+				outputChanged = outputChanged or selected ~= (wasSelected[id] == true)
+				if selected then outputs[#outputs + 1] = id end
+			end
+			if outputChanged then patch.audio.outputs = outputs end
+			for _, key in ipairs{"audio", "midi", "countIn"} do
+				if next(patch[key]) == nil then patch[key] = nil end
+			end
+			return patch
+		end
+
+		function setup.ok(document)
+			local ok, failure = pcall(function()
+				local patch = changes(document)
+				if next(patch) ~= nil then gnubase.metronome.set(patch) end
+				local active = checked(document, "click-active")
+				if active ~= setup.active then gnubase.transport.set{metronome = active} end
+			end)
+			if ok then
+				document:Close()
+			else
+				document:GetElementById("metronome-message").inner_rml = escape(failure)
+			end
+		end
+	</script>
+</head>
+<body onload="MetronomeSetup.load(document)" onunload="MetronomeSetup.close()">
+	<dialog id="metronome-setup">
+		<div class="dialog-titlebar">Metronome Setup — General</div>
+		<div class="content">
+			<div class="column" id="metronome-general"/>
+			<div class="column" id="metronome-count-in"/>
+		</div>
+		<div class="row">
+			<div id="metronome-message"/>
+			<button id="metronome-cancel" result="cancel">Cancel</button>
+			<button id="metronome-ok" class="primary" onclick="MetronomeSetup.ok(document)">OK</button>
+		</div>
+	</dialog>
+</body>
+</rml>

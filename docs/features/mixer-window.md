@@ -38,9 +38,10 @@ and panners' engine side is in [mixer.md](mixer.md).
 `ui::Mixer` (`src/ui/mixer.h`) fills an element with the toolbar and the fader section. It reads the project with
 `project.get` after every undo step or new project and the view with `mixer.get`, follows `mixer.changed`, and sends
 engine commands, so whichever client changes the project or the view, the mixer shows it at once. A step that changed
-only channels, such as each step of a fader, panner or knob drag, it reads none for: it takes the channels that
-`channel.changed` brings into the project it read and updates only their strips, the Deactivate All buttons and the
-channel settings window's Go to Output, so that a drag follows the mouse however many tracks the project has (#1881). A
+only channels or busses, such as each step of a fader, panner or knob drag, it reads none for: it takes the channels
+and busses that `channel.changed` and `bus.changed` or `bus.volume.changed` bring into the project it read and updates
+only their strips, the Deactivate All buttons and the channel settings window's Go to Output, so that a drag follows
+the mouse however many tracks the project has (#1881). A
 control's last step answered, its strip shows the engine's value; a refused one reads the project again.
 
 ```
@@ -53,7 +54,9 @@ control's last step answered, its strip shows the engine's value; a refused one 
     #mixer-layout            Set up Window Layout, the setup pane #mixer-layout-pane
   .mixer-channels            the fader section, scrolled sideways
     .mixer-channel[sections=channel][channel=<id>][type=<type>]   a strip per channel it shows
-      .mixer-channel-name[color]        the track's color, .colored while it has one, .bright on a bright color
+      .mixer-top                     the top row: .mixer-channel-name[color] (the track's color, .colored while it has
+                                   one, .bright on a bright color) and on an audio or instrument track
+                                   button[control=freeze] (Freeze Channel, .checked while the track is frozen)
       .mixer-picture[section=picture]   Pictures, hidden by default
       .mixer-routing[section=routing]   Routing (mixers only): select[param=input] (audio tracks), select[param=output], hidden by default
       .mixer-pre, .mixer-eq, .mixer-strip   Pre, Equalizer and Strip (audio channels), hidden by default (channel-strip.md)
@@ -65,9 +68,16 @@ control's last step answered, its strip shows the engine's value; a refused one 
 
 - **Channels** (p. 438): the input busses first, then the channels of the tracks from top to bottom (audio,
   instrument, MIDI, group and effect tracks, and folders with a group channel), then the output busses, as in the
-  reference, where input and output channels have fixed places. MIDI channels have mute and solo but no fader;
-  busses have neither yet. The fader goes from -60 dB to the project's maximum volume, linear in dB until the channel
-  strip's dB law (#107); its value and dB text show the channel's volume.
+  reference, where input and output channels have fixed places. MIDI channels have mute and solo but no fader; busses
+  have a fader but no mute or solo (p. 440). The fader goes from -60 dB to the project's maximum volume, linear in dB
+  until the channel strip's dB law (#107); its value and dB text show the channel's volume, and a bus's its bus volume
+  (`bus.set` `volume`, which the engine applies to the bus in the graph and saves with the project,
+  [busses.md](busses.md)).
+- **Freeze Channel** (pp. 220, 991–993): the strip of an audio or instrument track has F beside its name
+  (`.mixer-top button[control=freeze]`), lit (`.checked`) while the track plays its freeze file. A click opens the
+  Freeze Channel Options dialog for the strip's track in the mixer's own window, or the Unfreeze Channel Options
+  dialog while it is frozen, as the inspector's button does in the project window
+  ([render-in-place.md](render-in-place.md)).
 - **Following the project.** Strips are made again only when the channels shown or their order change; otherwise the
   names, pictures, notes, buttons and faders are set where they are, so a fader being dragged stays under the mouse.
   A drag, wheel turns or a held arrow key on the fader, a knob or a value field is one undo step, sent with
@@ -77,9 +87,14 @@ control's last step answered, its strip shows the engine's value; a refused one 
   engine's right away, also while a step is on its way; a step the engine refuses reads the project again, so the
   control shows the engine's value. The dB text follows the fader as it moves.
   New strips go through `Docking::arrangeSections`, so they get the user's order and hidden sections.
+- **Selection** (pp. 219, 496). A click on a strip selects its channel (`.selected`), Ctrl/Cmd-click toggles it,
+  Shift-click selects the range from the last one clicked, and a click in the fader section outside the strips clears
+  the selection. A plain press on a selected channel keeps the selection, so a drag moves them all; a plain click on
+  one selects it alone. A right click on a channel that isn't selected selects it alone, for its context menu.
 - **Visibility and filter** (pp. 442, 454–456). The channel type filter's menu has a check item per type; the agents'
-  menu has Show All Channels, which shows every hidden channel again, and Undo and Redo Visibility Change. In a
-  window, the left zone's Visibility tab (`Mixer::showVisibility`) has a toggle button per channel
+  menu has Show All Channels, Show Only Selected Channels and Hide Selected Channels (disabled while nothing is
+  selected), which send `mixer.set` for the hidden set, and Undo and Redo Visibility Change. In a window, the left
+  zone's Visibility tab (`Mixer::showVisibility`) has a toggle button per channel
   (`button.mixer-visibility-item[visibility=<id>]`), checked while the mixer shows it. Each sends `mixer.set` for its
   own mixer, and the mixer keeps the change at once, so that changes made before the engine answers all count; it
   reads its view again once the last is answered, and ignores that answer while a newer change is still out. The lower
@@ -87,23 +102,26 @@ control's last step answered, its strip shows the engine's value; a refused one 
   Mixer ([track-visibility.md](track-visibility.md)).
 - **Find Track/Channel** (pp. 449-450) opens a selector with a search field (`input.mixer-find-search`) over the
   channels, hidden ones too, but not those of the types the filter hides; typing narrows it to the names with the
-  text, in any case. The channel picked shows again if it was hidden, and its strip scrolls into view. The mixer has no
-  channel selection yet, so it isn't selected.
+  text, in any case. The channel picked shows again if it was hidden, is selected, and its strip scrolls into view.
 - **Set up Window Layout** (p. 439): the setup pane ([docking.md](docking.md)) shows and hides the left zone (in a
   window) and the strips' sections Pictures, Routing, Pre, Equalizer, Strip, Sends, Notepad and Fader, and reorders
   them, with Show All, Reset All and presets ([docking.md](docking.md)). In a window it also shows and hides the menu
   bar, GNUbase's own addition for platforms whose title bar has no Show Menu Bar item (p. 55; the reduced menus are in
   [main-menu.md](main-menu.md)). The layout is the user setting `ui.layout`, per window (`mixer1` to `mixer4`, and
   `project` for the lower zone's).
-- **Routing** (pp. 471-473): Input Routing picks an audio track's input bus, Output Routing where a channel plays: an
-  output bus, or a group or effect channel whose audio doesn't come back to it (`routesTo`), for a MIDI track an
-  instrument; No Bus or Not Connected disconnects. Each sends `channel.set` with `input` or `output`; the lists are the
-  inspector's (`inputChoices`, `outputChoices`). The channel settings window has no Routing section, as in the
-  reference.
-- **Order** (p. 496). A channel's name dragged onto another channel takes its place: its track moves into that
-  track's folder with `track.move`, after it when it came from the left, before it otherwise, so the track list
-  follows. Busses keep their places, and a folder doesn't move into itself. Any mouse button release in the window
-  ends the drag, also one outside the mixer.
+- **Routing** (pp. 471-473): Input Routing picks what an audio track records: an input bus, or an output bus, group or
+  effect channel whose audio doesn't come back to it (`routesTo`). Output Routing picks where a channel plays: an output
+  bus, or a group or effect channel whose audio doesn't come back to it, for a MIDI track an instrument; No Bus or Not
+  Connected disconnects. Each sends `channel.set` with `input` or `output`; the lists are the inspector's
+  (`inputChoices`, `outputChoices`). The channel settings window has no Routing section, as in the reference.
+- **Order** (pp. 496-497). Dragging a channel's name drags the selected channels: the green drop line
+  (`.mixer-drop-line`) shows where they go, between the strips, and dropping them there moves their tracks into that
+  track's folder, after it when they came from the left, before it otherwise, in one undo step
+  (`history.transaction` of `track.move`s), so the track list follows. Busses keep their places, and a folder doesn't
+  move into itself. A right click on a strip opens its context menu (`#mixer-channel-menu`) with Move Selected Channels:
+  To New Folder (`track.add` `folder` with the selected `tracks`), and To Previous, Next, First or Last Available
+  Position, which move the selected channels as one block among the tracks that have a channel, in the mixer's order.
+  Any mouse button release in the window ends the drag, also one outside the mixer.
 - **Track colors** (p. 1621). A strip's name shows its track's color, which is user data: code sets it as the name's
   `background-color` (and the `color` attribute), and marks the name `.colored`, and `.bright` where dark text has
   more contrast over the color than light text (WCAG 2's relative luminance). Every theme gives the text over it
@@ -160,10 +178,9 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 
 ## Not yet
 
-Channel selection and the agents and Move Selected Channels commands that work on it, dragging several channels at
-once and the green drop line; the Zones tab (locking channels to the left and right), the History and Snapshots tabs and
+The Zones tab (locking channels to the left and right), the History and Snapshots tabs and
 the right zone; the channel overview, the meter bridge, Channel Latency, the inserts section (#113), routing several selected channels at once (p. 471) and the
-channel meters' colors (the +3 dB digital scale's color handles, pp. 467-468, [metering.md](metering.md)); selecting the channel that Find Track/Channel finds, channel visibility configurations, linking mixers ([link-groups.md](link-groups.md) links channels), the zoom palette and the transport buttons of the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and faders of busses. The
+channel meters' colors (the +3 dB digital scale's color handles, pp. 467-468, [metering.md](metering.md)); channel visibility configurations, linking mixers ([link-groups.md](link-groups.md) links channels), the zoom palette and the transport buttons of the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and the Functions menu of the mixer windows (pp. 461-462). The
 windows' places are kept in `ui.layout` and workspaces ([workspaces.md](workspaces.md)).
 
 ## Checks
@@ -187,7 +204,14 @@ windows' places are kept in `ui.layout` and workspaces ([workspaces.md](workspac
   file dialog, two visibility changes within one step, a name drag ended outside the mixer moving nothing, the
   Visibility tab in a window of its own opening and closing with its mixer window, and channel names dragged onto others
   reordering the tracks, while
-  busses stay. The Routing section lists the input busses, and the output busses and the group and effect channels a
+  busses stay. Strips are selected with a click, Ctrl-click and Shift-click, and cleared by a click outside them; Find
+  Track/Channel selects the channel it finds; the agents' Show Only Selected and Hide Selected Channels work on the
+  selection and are disabled while nothing is selected; a strip's context menu's Move Selected Channels moves the
+  selected channels as one block (To New Folder, Previous, Next, First, Last Available Position); and dragging several
+  selected channels shows the drop line and moves them all there. An input or output bus's strip has a fader, which
+  sends `bus.set` `volume` as one undo step that comes back with `bus.volume.changed`, so that each step of a bus
+  fader drag costs the views that show no bus name or ports no project read either, and the
+  MIDI channel's strip still has none. The Routing section lists the input busses, and the output busses and the group and effect channels a
   channel can play into, an instrument for a MIDI track, sends `channel.set` and follows the engine. A strip's name shows its track's color as `track.set` changes it, marked bright or not, and the theme's once the color is gone. A fader and a send's level
   dragged and the panner turned while the engine answers late follow the mouse, never back, end where the engine is, and
   are one undo step; values set through MCP show at once, and during a drag when it ends. A fader step the engine

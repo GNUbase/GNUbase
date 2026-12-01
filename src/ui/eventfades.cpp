@@ -136,6 +136,51 @@ namespace gnubase::ui
 		return true;
 	}
 
+	uint64_t EventDisplay::crossfadeAt(const Shown& shown, double x) const
+	{
+		if (m_fades.count(shown.id) == 0)
+			return 0;
+		const double seconds = m_view.start + (x * m_view.scale);
+		for (const auto& [to, fades] : m_fades)
+		{
+			if (fades.crossfade.from == 0 || (to != shown.id && fades.crossfade.from != shown.id))
+				continue;
+			const auto from = std::find_if(m_events.begin(), m_events.end(),
+				[from = fades.crossfade.from](const Shown& event) { return event.id == from; });
+			const auto into = std::find_if(
+				m_events.begin(), m_events.end(), [to = to](const Shown& event) { return event.id == to; });
+			// The crossfade plays where the two events overlap (as showFades has it), and the press is there.
+			if (from != m_events.end() && into != m_events.end() && from->lane == into->lane &&
+				from->start < into->start && into->start < from->end && from->end <= into->end && !from->mute &&
+				!into->mute && seconds >= into->start && seconds < from->end)
+				return to;
+		}
+		return 0;
+	}
+
+	bool EventDisplay::crossfadeDown(const Shown& shown, double x)
+	{
+		const uint64_t to = crossfadeAt(shown, x);
+		if (to == 0)
+			return false;
+		m_dragEvent = to;
+		m_drag = Drag::Crossfade;
+		return true;
+	}
+
+	void EventDisplay::crossfadeUp(double y)
+	{
+		// Released outside the event's lane, the crossfade is removed (reference manual p. 396); inside, the drag
+		// does nothing.
+		const auto shown = std::find_if(
+			m_events.begin(), m_events.end(), [this](const Shown& event) { return event.id == m_dragEvent; });
+		if (shown == m_events.end() || shown->lane + 1 >= m_laneTops.size())
+			return;
+		if (y >= m_laneTops[shown->lane] - m_view.top && y < m_laneTops[shown->lane + 1] - m_view.top)
+			return;
+		edit("crossfade.remove", {{"event", m_dragEvent}});
+	}
+
 	void EventDisplay::fadeUp()
 	{
 		const bool in = m_drag == Drag::FadeIn;

@@ -237,9 +237,10 @@
 
 /* While a gesture goes on, the grid and the keyboard's left part are RmlUi drag elements: their drag events come
    wherever the mouse is, also outside the window, and their dragend comes when the button goes up, also out there,
-   where the document gets no mouseup. Only then: RmlUi doesn't scroll on a touch move during a drag. */
+   where the document gets no mouseup. Only then: RmlUi doesn't scroll on a touch move during a drag. The keyboard's
+   left part is one wherever the keyboard sits: beside the grid, or in the track list's row (below). */
 .key-editor.in-gesture .key-editor-grid,
-.key-editor.in-gesture .key-editor-keys-zoom
+.key-editor-keys.in-gesture .key-editor-keys-zoom
 {
 	drag: drag;
 }
@@ -519,9 +520,11 @@
 }
 
 /* The parts' row as wide as the grid, which the note display's scroll bar (base.rcss) narrows: the parts lie on the
-   timeline too. */
+   timeline too. The keyboard is in the track list's row now, so the parts' row starts at the editor's left edge,
+   where the grid does. */
 .in-place-editor .editor-parts
 {
+	margin-left: 0;
 	margin-right: 10dp;
 }
 
@@ -535,4 +538,57 @@
 .in-place-editor .controller-lanes
 {
 	flex-shrink: 0;
+}
+
+/* The in-place editor's keyboard sits in the track list's column, in its track's row at the right edge of the track
+   list, beside the editor (reference manual p. 1259, #1766): the event display's start is the grid's own now. Code
+   places the host in the row, as high as the editor's note display and where it is in the lane, and the keys inside
+   it, as high as the note display's rows and scrolled with it; the keys themselves are the key editor's. */
+.track-list listitem .track-keyboard
+{
+	position: absolute;
+	right: 0;
+	top: 0;
+	width: 48dp;
+	overflow: hidden;
+	clip: always;
+}
+
+.track-keyboard .key-editor-keys
+{
+	position: absolute;
+	left: 0;
+	width: 48dp;
+}
+
+/* The controller lane headers under the keyboard, in the same strip of the row (#1766, reference manual p. 1259):
+   the .track-lane-headers, as high as the editor's lane list, with a header per lane at its lane's height, which
+   code places and scrolls with the list. */
+.track-list listitem .track-lane-headers
+{
+	position: absolute;
+	right: 0;
+	top: 0;
+	width: 48dp;
+	overflow: hidden;
+	clip: always;
+}
+
+.track-lane-headers .controller-lane-header
+{
+	position: absolute;
+	left: 0;
+	width: 48dp;
+}
+
+/* The row's name and controls stay clear of the keyboard at its right edge, and the toolbar triangle sits at their
+   upper right, left of the keyboard. */
+.track-list listitem.in-place
+{
+	padding-right: 52dp;
+}
+
+.track-list listitem.in-place .in-place-toolbar-toggle
+{
+	right: 48dp;
 }
