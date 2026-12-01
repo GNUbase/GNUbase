@@ -1,9 +1,11 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The Detect Silence dialog (#147, docs/features/audio-functions.md, reference manual pp. 603-606) for the audio
-     events in the document's attribute events (ids), one after the other: ui::EventDisplay opens it
-     (audio.detectSilence). Analyze, or every change with Auto, shows the sections that aren't silent
-     (clip.detectSilence) along the event in #ds-display and their number; Process sends event.stripSilence for the
-     event, or with Process All Selected Events for all that are left, and shows the next event or closes. -->
+     events in the document's attribute events (ids), or the pool's selected clips in its attribute clips, one after
+     the other: the Audio menu opens it (audio.detectSilence). Analyze, or every change with Auto, shows the sections
+     that aren't silent (clip.detectSilence) along the event or the whole clip in #ds-display and their number;
+     Process sends event.stripSilence for the event, or clip.addSilenceRegions for a clip (Strip Silence and fades
+     need events, so they stay disabled there), or with Process All Selected for all that are left, and shows the next
+     one or closes. -->
 <rml>
 <head>
 	<title>Detect Silence</title>
@@ -129,29 +131,9 @@
 		end
 
 		function dialog.load(document)
-			local wanted = {}
-			for id in tostring(document:GetAttribute("events") or ""):gmatch("%d+") do
-				wanted[tonumber(id)] = true
-			end
-			local project = gnubase.project.get()
-			local names, media = {}, {}
-			for _, clip in ipairs(project.clips) do
-				names[clip.id] = clip.name
-				media[clip.id] = clip.media
-			end
-			dialog.events = {}
-			for _, event in ipairs(project.audioEvents) do
-				if wanted[event.id] then
-					local start = tonumber(document:GetAttribute("start"))
-					local finish = tonumber(document:GetAttribute("end"))
-					dialog.events[#dialog.events + 1] = {id = event.id, clip = event.clip, offset = event.offset,
-						length = event.length, media = media[event.clip], name = names[event.clip] or "Region"}
-					if start and finish then
-						local captured = dialog.events[#dialog.events]
-						captured.offset, captured.length = start, finish - start
-					end
-				end
-			end
+			-- The pool's selected clips as whole-clip sources, or the selected events with the sample editor's range.
+			dialog.events = analysisSources(document)
+			dialog.pool = tostring(document:GetAttribute("clips") or "") ~= ""
 			if #dialog.events == 0 then
 				document:Close()
 				return
@@ -165,6 +147,17 @@
 			local all = document:GetElementById("ds-process-all")
 			if #dialog.events < 2 then
 				all:SetAttribute("disabled", "")
+			end
+			if dialog.pool then
+				-- A clip has no events to split or to fade: Strip Silence and Apply Fades stay unavailable, and
+				-- Process adds the regions of the non-silent sections.
+				local unavailable = {["ds-strip"] = "Strip Silence splits events; a pool clip has none",
+					["ds-apply-fades"] = "Apply Fades gives events fades; a pool clip has none"}
+				for id, why in pairs(unavailable) do
+					document:GetElementById(id):SetAttribute("disabled", "")
+					document:GetElementById(id .. "-label"):SetAttribute("title", why)
+				end
+				document:GetElementById("ds-process-all-label").inner_rml = "Process All Selected Clips"
 			end
 			show(document)
 		end
@@ -218,12 +211,37 @@
 			end
 		end
 
-		-- Process: this event, or all that are left, then the next one or close.
+		-- Process: this one, or all that are left, then the next one or close. A pool clip only gets regions.
 		function dialog.process(document)
 			local parameters = settings(document)
+			local all = checked(document, "ds-process-all") and #dialog.events > 1
+			if dialog.pool then
+				if not checked(document, "ds-add-regions") then
+					message(document, "Add as Regions is the only result for a pool clip")
+					return
+				end
+				parameters.clips = {}
+				for i = dialog.index, all and #dialog.events or dialog.index do
+					parameters.clips[#parameters.clips + 1] = dialog.events[i].clip
+				end
+				parameters.regionName = tostring(document:GetElementById("ds-region-name"):GetAttribute("value") or "")
+				parameters.autoNumberStart = math.floor(numberOf(document, "ds-auto-number"))
+				dialog.job.start(gnubase.clip.addSilenceRegions, parameters, function(ok, failure)
+					if not ok then
+						message(document, tostring(failure))
+						return
+					end
+					if all or dialog.index == #dialog.events then
+						document:Close()
+						return
+					end
+					dialog.index = dialog.index + 1
+					show(document)
+				end)
+				return
+			end
 			parameters.start = tonumber(document:GetAttribute("start"))
 			parameters["end"] = tonumber(document:GetAttribute("end"))
-			local all = checked(document, "ds-process-all") and #dialog.events > 1
 			parameters.events = {}
 			for i = dialog.index, all and #dialog.events or dialog.index do
 				parameters.events[#parameters.events + 1] = dialog.events[i].id
@@ -299,11 +317,11 @@
 					<input type="text" class="text" id="ds-region-name"/></div>
 				<div class="field"><span class="label">Auto Number Start</span>
 					<valuefield id="ds-auto-number" value="1" min="0" max="100000" step="1" decimals="0"/></div>
-				<div class="field"><span class="label">Strip Silence</span>
+				<div class="field"><span class="label" id="ds-strip-label">Strip Silence</span>
 					<input type="checkbox" id="ds-strip" checked=""/></div>
-				<div class="field"><span class="label">Process All Selected Events</span>
+				<div class="field"><span class="label" id="ds-process-all-label">Process All Selected Events</span>
 					<input type="checkbox" id="ds-process-all"/></div>
-				<div class="field"><span class="label">Apply Fades (ms)</span>
+				<div class="field"><span class="label" id="ds-apply-fades-label">Apply Fades (ms)</span>
 					<input type="checkbox" id="ds-apply-fades"/>
 					<valuefield id="ds-fade-length" value="10" min="0" max="10000" step="1" decimals="0"/></div>
 			</div>

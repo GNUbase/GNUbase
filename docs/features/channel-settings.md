@@ -20,11 +20,14 @@ themselves are in [channel-strip.md](channel-strip.md) and [routing.md](routing.
   otherwise it keeps its other settings without a destination. It refuses MIDI and VCA channels, and pastes nothing
   before something was copied.
 - **Linking** (p. 458). A link group's `eq`, `dynamics` and `sends` (`linkGroup.add`, `linkGroup.set`) pass
-  `channel.set`'s `eq`, `strip` and `sends` on to the group's other channels as they were given, in the same undo
-  step: only what changed, so a band or a send that wasn't touched stays each channel's own. A channel that can't take
-  a change keeps its own: a MIDI channel, or a send that would go to itself or close a loop. As in the reference,
-  `sends` is on by default, also with a VCA fader; `eq` and `dynamics` are off. `linked` false changes only the
-  channel. Files from before get `sends` on.
+  `channel.set`'s `eq`, `strip` and `sends` on to the group's other channels by as much as they moved, stopping at the
+  parameters' ends, a switch as it is now (p. 460, without Abs), in the same undo step: only what changed, so a band or
+  a send that wasn't touched stays each channel's own. A channel that can't take a change keeps its own: a MIDI
+  channel, or a send that would go to itself or close a loop (`routingLoops`). As in the reference, `sends`,
+  `routing` and `selection` are on by default — with a VCA fader, the sends and the routing; `eq` and `dynamics` are
+  off. `linked` false changes only the channel. Files from before get `sends`, `routing` and `selection` on. The
+  group's `routing` passes the `input` and `output` on as they are given, and its `inserts` the slots' settings at the
+  slot level; see [link-groups.md](link-groups.md).
 
 ## In the app
 
@@ -75,8 +78,7 @@ and Next Edited Channel, Search Channels, Go to Input, Edit Instrument, track pr
 the equalizer's curve display, its settings panel and channel comparison (pp. 509-511); the details views of the strip's
 modules (pp. 505-508); the places of the channel settings windows after the first in workspaces; the track list's own
 Edit Channel Settings button; the channels of input and output busses; copying the first selected channel's settings
-from the mixer's Functions menu, which needs channel selection in the mixer; linking the inserts, the automation read
-and write states, the routing and the selection (p. 458).
+from the mixer's Functions menu, which needs channel selection in the mixer.
 
 ## Checks
 
@@ -85,8 +87,8 @@ and write states, the routing and the selection (p. 458).
   remove the replaced plugins' automation lanes (`automationLane.removed` before `plugin.removed`), drop a send's
   destination that would go to the channel itself, close a loop through another channel or was copied in another
   project, bring a send's level down to the project's `maxVolume`, and refuse MIDI channels, unknown channels and
-  pasting before a copy; link groups pass the equalizer's, the dynamics' and the sends' changes on, not by default but
-  for the sends, skip a send to the channel itself or one that would close a loop through another channel, take one undo
+  pasting before a copy; link groups pass the equalizer's, the dynamics' and the sends' changes on by as much as they moved, not by default
+  but for the sends, skip a send to the channel itself or one that would close a loop through another channel, take one undo
   step, and respect `linked` false. In the app: the mixer's `e` opens the window for its channel and selects the track;
   the sections it shows; a control sending `channel.set`; previous, next and Go to Output; following the track selection
   and not following it; with Follow off, the UI command and the mixer's `e` opening a second window, which follows, and
