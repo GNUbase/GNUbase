@@ -88,7 +88,7 @@ namespace gnubase::plugin
 		uint32_t param = 0;
 		double value = 0.0;
 		uint32_t expression = 0; // NoteExpression events: an expression id, see expressionId()
-		uint32_t reserved1 = 0;
+		uint32_t output = 0;     // internal MIDI effect routing; built-in effects preserve the note's output index
 		uint32_t data[4] = {};
 	};
 
