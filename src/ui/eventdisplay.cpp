@@ -1927,6 +1927,7 @@ namespace gnubase::ui
 		case Drag::Click:
 		case Drag::FadeIn:
 		case Drag::FadeOut:
+		case Drag::Crossfade:
 		case Drag::Automation:
 		case Drag::Volume:
 		case Drag::VolumePoint:
