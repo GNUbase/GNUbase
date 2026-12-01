@@ -1117,6 +1117,8 @@ namespace gnubase::engine
 				instrument.samples = channel.samples;
 				if (auto* drums = dynamic_cast<processors::DrumMachine*>(instrument.player.get()))
 					drums->setPadValues(channel.instrumentParameters, automatedInstrumentParameters(channel));
+				else if (auto* sampler = dynamic_cast<processors::Sampler*>(instrument.player.get()))
+					sampler->setModulationValues(channel.instrumentParameters);
 				instrument.sources = from;
 				processor = instrument.channel;
 				instruments[channel.id] = instrument;

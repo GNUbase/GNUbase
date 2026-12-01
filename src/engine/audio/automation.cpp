@@ -478,13 +478,17 @@ namespace gnubase::engine
 					static_cast<double>(midi::controllerFromMidi1(static_cast<uint8_t>(*value))) / 4294967295.0, 0.0,
 					1.0, {}});
 		// A drum machine's pads have more parameters than a block's events can hold: those without automation reach it
-		// with its samples (#182).
+		// with its samples (#182). The sampler's envelope nodes too: they reach it with the channel's values
+		// (Sampler::setModulationValues), and aren't automatable.
 		const bool drums = channel.instrument == "drumMachine";
+		const bool sampler = channel.instrument == "sampler";
 		const std::set<uint32_t> automated = drums ? automatedInstrumentParameters(channel) : std::set<uint32_t>();
 		if (const processors::BuiltinInfo* info = processors::findBuiltin(channel.instrument))
 			for (const processors::ParameterInfo& parameter : info->parameters)
 			{
 				if (drums && parameter.id < processors::DrumMachine::MasterLevel && automated.count(parameter.id) == 0)
+					continue;
+				if (sampler && parameter.id >= processors::g_samplerNodeBase)
 					continue;
 				const auto set = channel.instrumentParameters.find(parameter.id);
 				const double value = set != channel.instrumentParameters.end() ? set->second : parameter.defaultValue;
