@@ -1795,9 +1795,11 @@ namespace gnubase::ui
 				name += " (**)";
 			else if (source.value("lowLatency", false))
 				name += " (*)";
-			const std::string type = source.at("type") == "insert" ? "Insert effect"
-				: source.at("type") == "strip"                     ? "Channel strip module"
-																   : "Panner";
+			std::string type = "Panner";
+			if (source.at("type") == "insert")
+				type = "Insert effect";
+			else if (source.at("type") == "strip")
+				type = "Channel strip module";
 			rml += "<tr>";
 			cell(rml, name, "name");
 			cell(rml, type, "type");

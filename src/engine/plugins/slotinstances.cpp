@@ -193,7 +193,7 @@ namespace gnubase::engine::plugins
 					break;
 				case Action::LowLatency:
 					current->deactivate();
-					if (plugin::LowLatency* low = plugin::extension<plugin::LowLatency>(current->plugin()))
+					if (auto* low = plugin::extension<plugin::LowLatency>(current->plugin()))
 						low->setLowLatency(lowLatency);
 					set({current, sampleRate > 0.0 && current->activate(sampleRate, maxFrames) ? "active" : "failed"});
 					break;

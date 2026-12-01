@@ -35,19 +35,19 @@ namespace gnubase::engine
 			if (channel.sections.limiter.on)
 				return true;
 			const AutomationTarget target{AutomationTargetType::Strip, StripParameter::LimiterOn, 0, 0, 0};
-			for (const auto& [id, lane] : project.automation)
-				if (lane.track == channel.track && lane.target == target)
-					return true;
-			return false;
+			return std::any_of(project.automation.begin(), project.automation.end(),
+				[&channel, &target](const auto& idAndLane)
+				{ return idAndLane.second.track == channel.track && idAndLane.second.target == target; });
 		}
 
 		// One row of the overview: what adds latency, of which type, by how many samples and milliseconds, and what
 		// latency constraining does with it.
 		Json source(const std::string& name, const char* type, uint64_t latency, double sampleRate, Json extra = {})
 		{
-			Json row = {{"name", name}, {"type", type}, {"latency", latency}, {"ms", 1000.0 * latency / sampleRate}};
-			for (auto& [key, value] : extra.items())
-				row[key] = std::move(value);
+			Json row = {{"name", name}, {"type", type}, {"latency", latency},
+				{"ms", 1000.0 * static_cast<double>(latency) / sampleRate}};
+			for (const auto& [key, value] : extra.items())
+				row[key] = value;
 			return row;
 		}
 
@@ -73,15 +73,14 @@ namespace gnubase::engine
 			if (audio && limiterCounts(project, channel))
 			{
 				// The strip's limiter: its 1 ms look-ahead, the only strip module that adds latency.
-				const uint64_t latency =
-					static_cast<uint64_t>(std::lround(dsp::Limiter::g_lookaheadSeconds * sampleRate));
+				const auto latency = static_cast<uint64_t>(std::lround(dsp::Limiter::g_lookaheadSeconds * sampleRate));
 				total += latency;
 				sources.push_back(source("Limiter", "strip", latency, sampleRate));
 			}
 			if (audio) // GNUbase's panners add no latency yet
 				sources.push_back(source("Panner", "panner", 0, sampleRate));
 			return {{"channel", channel.id}, {"sources", std::move(sources)}, {"total", total},
-				{"totalMs", 1000.0 * total / sampleRate}};
+				{"totalMs", 1000.0 * static_cast<double>(total) / sampleRate}};
 		}
 	}
 
@@ -135,8 +134,10 @@ namespace gnubase::engine
 						require(project.channels.count(id) != 0, "no channel " + std::to_string(id));
 				}
 				else
+				{
 					for (const auto& [id, channel] : project.channels)
 						wanted.push_back(id);
+				}
 				Json channels = Json::array();
 				for (const ObjectId id : wanted)
 					channels.push_back(
