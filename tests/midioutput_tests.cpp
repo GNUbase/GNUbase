@@ -666,6 +666,38 @@ TEST_CASE("a drum note transposed after its map keeps its sound's MIDI output", 
 	}
 }
 
+TEST_CASE("a drum note's MIDI expression points keep its sound's output after transposition", "[integration]")
+{
+	Setup setup;
+	Messages messages;
+	const auto input = setup.backend.openInput("Drums",
+		[&](const gnubase::audio::MidiMessage& message, gnubase::HostTime)
+		{
+			const std::scoped_lock lock(setup.mutex);
+			messages.emplace_back(message.bytes.begin(), message.bytes.begin() + message.size);
+		});
+	const ObjectId channel = setup.midiTrack({}, toSynth());
+	drumMap(setup, channel,
+		{{{"pitch", 36}, {"oNote", 60}, {"channel", 5}},
+			{{"pitch", 38}, {"oNote", 60}, {"channel", 5}, {"output", "dummy/out/Drums"}}});
+	run(setup.client, "channel.set", {{"channel", channel}, {"modifiers", {{"transpose", 12}}}});
+	const Json part = run(setup.client, "project.get").at("midiParts").at(0).at("id");
+	run(setup.client, "note.add",
+		{{"part", part},
+			{"notes",
+				{{{"position", 0}, {"length", g_quarter / 16}, {"pitch", 36}, {"velocity", 0.5}},
+					{{"position", 0}, {"length", g_quarter / 16}, {"pitch", 38}, {"velocity", 0.5},
+						{"expressions",
+							{{{"type", "cc74"}, {"position", g_quarter / 128}, {"value", 0.5}},
+								{{"type", "pitchBend"}, {"position", g_quarter / 64}, {"value", 0.5}},
+								{{"type", "aftertouch"}, {"position", g_quarter / 32}, {"value", 0.5}},
+								{{"type", "polyPressure"}, {"position", 3 * g_quarter / 64}, {"value", 0.5}}}}}}}});
+	CHECK(bytesOf(setup.play(2)) == Messages{{0x95, 72}, {0x85, 72}});
+	CHECK(setup.waitFor(messages, 6) ==
+		Messages{{0x95, 72, 64}, {0xB5, 74, 64}, {0xE5, 0, 64}, {0xD5, 64}, {0xA5, 72, 64}, {0x85, 72, 0}});
+	CHECK(setup.waitForControls(0).empty());
+}
+
 TEST_CASE("a drum sound moved while sounding ends its note at the original output", "[integration]")
 {
 	for (const bool instrument : {false, true})

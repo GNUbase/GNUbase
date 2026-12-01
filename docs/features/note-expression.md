@@ -6,9 +6,10 @@ instrument with the note.
 
 ## In the engine
 
-**Expression points.** A note's `expressions` are points `{type, position, value}`, sorted by position: `position` is
-in ticks from the note's start, so the points move, quantize, copy and delete with the note. `type` is one of the
-plugin API's common expressions (`plugin::NoteExpression`, [plugin-api.md](../plugin-api.md)), each in its unit:
+**Expression points.** A note's `expressions` are points `{type, position, value}`, sorted by position: `position` is in
+ticks from the note's start, so the points move, quantize, copy and delete with the note. `type` is one of the plugin
+API's common expressions (`plugin::NoteExpression`, [plugin-api.md](../plugin-api.md)) or a MIDI message (#2207,
+reference manual p. 1294), each in its unit:
 
 | Type | Value |
 |---|---|
@@ -16,6 +17,18 @@ plugin API's common expressions (`plugin::NoteExpression`, [plugin-api.md](../pl
 | `pan` | 0 left, 0.5 center, 1 right |
 | `tuning` | Semitones, -120 to 120 |
 | `vibrato`, `expression`, `brightness`, `pressure` | 0-1 |
+| `cc0` to `cc127`, `aftertouch`, `polyPressure` | 0-1 |
+| `pitchBend` | 0-1, 0.5 centered |
+
+MIDI expression points play as ordinary MIDI messages on the note's played channel while it sounds, after its note-on at
+the same sample; poly pressure uses its played pitch too, including transposition. The points follow a drum note's sound
+output too, even when another sound shares its played key and channel. Like the common expressions, points at or after
+the note's end stay saved but do not play, and a track's expression bypass silences them. They use the engine's full
+controller resolution and the usual MIDI 1.0 min-center-max scaling at MIDI destinations. They do not send the common
+expressions' MPE initial values or reset controllers when a note starts or ends: channel-wide messages affect all notes
+sounding on that channel, as MIDI does. The common expressions keep their plugin and MPE playback. The engine converts
+MIDI expression kinds before sending to plugins, so a plugin receives MIDI messages rather than plugin note expression
+events for them.
 
 `note.add` and `note.set` take them (`note.set` replaces a note's points), `project.get` lists them with each note
 that has any, and they are saved in the project's GNUbase entry. `note.replaceExpression` replaces only the points of
@@ -48,6 +61,16 @@ expression editor shows no point that changes nothing: glued again after a split
 before, without a point at the cut (within the rest's first sample) that only repeated the value before it (a point
 elsewhere that repeats the value before it stays one). The reference manual's glue keeps the first note's properties
 (p. 1215), and expression is no property but what the note plays over time.
+
+**Merge MIDI in Loop.** With Include Inserts or Include Sends, MIDI expression points enter the effects as ordinary MIDI
+messages through the same conversion as playback. Their in-range results are saved as controller events in the merged
+part, with poly pressure on the key the effects play; common expressions stay on the notes. Post sends receive the
+inserts' MIDI results, and pre sends receive the original points. As in playback, sends to the track's own instrument
+receive poly pressure and common expression with their notes, while channel-wide messages reach that instrument once.
+`tests/midieffects_tests.cpp` compares the original and merged messages' sample times and bytes for an insert, a send, a
+post send after an insert and a pre send before one, including controllers 0, 74 and 127, pitch bend, aftertouch,
+transposed poly pressure and a point at the note's end that must not play. A controller-only part also checks that
+filtering channel-wide messages out of an own-output send leaves them playing once without notes.
 
 **MPE input** (pp. 1295-1298, #1514). Each MIDI input port has its own MPE setup, `mpe` in `midi.setPort` and
 `midi.ports`, kept in its entry of the user setting `midi.portSettings`, which the studio setup's Note Expression Input
@@ -257,8 +280,17 @@ twice, one undo step, a change of nothing leaving the project unmodified, its re
 copies following it; and the bound of point positions in `note.add`, `note.set` and `note.replaceExpression`, and
 loading cutting them there.
 
+`tests/noteexpression_tests.cpp` also checks every MIDI controller and the three other MIDI expression kinds through
+`note.add`, `note.set`, `note.replaceExpression`, undo and a saved project; atomic rejection of invalid points and
+clamping on load; playback's message bytes, timing, transposed poly pressure and track channel, the expression bypass
+and points at or after the note's end; and held values preserved when a note is split, glued or its start resized.
+`tests/midioutput_tests.cpp` checks that CC, pitch bend, aftertouch and poly pressure follow a drum note to its sound's
+port after transposition, with another sound on the same played key and channel at the track's output.
+
 ## Not yet
 
+- MIDI expressions in the expression editor, recording and conversion, and their inspector rows with visibility,
+  Parameter Color, In and `ui.hiddenControllers` (#2207). Their engine commands and saved points are available.
 - In the expression editor (pp. 1309-1313, #1655 until they get tickets of their own): One-Shot Mode, the Horizontal
   Snap button, Change Editor Size, the value at the mouse (Parameter Range), the smart controls on its borders (tilt,
   compress, scale, move, stretch), the Line tool, selecting points with a rectangle, deleting, moving, copying, pasting
