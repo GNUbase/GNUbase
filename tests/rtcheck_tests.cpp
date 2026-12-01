@@ -504,7 +504,7 @@ TEST_CASE("the sampler plays notes, loops, slices, glides, fades and its filter 
 			for (int node = 0; node < 8; ++node)
 			{
 				nodes[envelopeNodeTime(envelope, node)] = 0.1 * node;
-				nodes[envelopeNodeLevel(envelope, node)] = (node % 2) ? 1.0 : 0.0;
+				nodes[envelopeNodeLevel(envelope, node)] = (node % 2 != 0) ? 1.0 : 0.0;
 			}
 		}
 		sampler.setModulationValues(nodes);

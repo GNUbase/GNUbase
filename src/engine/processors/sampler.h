@@ -38,7 +38,7 @@ namespace gnubase::engine::processors
 	// release nodes, which the Attack, Decay, Sustain and Release parameters set.
 	inline constexpr uint32_t g_samplerNodeBase = 1024;
 	inline constexpr int g_samplerEnvelopeNodes = 512; // nodes per envelope, as the reference allows (p. 723)
-	inline constexpr uint32_t g_samplerEnvelopeStride = 2 + 2 * g_samplerEnvelopeNodes;
+	inline constexpr uint32_t g_samplerEnvelopeStride = 2 + (2 * g_samplerEnvelopeNodes);
 
 	// The three envelopes (pp. 722-727): pitch, filter and amp.
 	enum Envelope : uint8_t
@@ -109,7 +109,7 @@ namespace gnubase::engine::processors
 	class Sampler : public SamplePlayer
 	{
 	public:
-		enum Parameter : uint16_t
+		enum Parameter : uint8_t
 		{
 			RootKey,
 			KeyLow,
@@ -317,7 +317,7 @@ namespace gnubase::engine::processors
 		std::array<Lfo, 2> m_lfo{};
 		// The LFOs' output and the modulations they give, per frame of the block: the LFOs are calculated once and
 		// feed all voices (p. 728).
-		std::vector<std::array<float, 4>> m_frameMod{};
+		std::vector<std::array<float, 4>> m_frameMod;
 		// The amp envelope's nodes of the block that runs: its first four are the attack, sustain and release nodes
 		// that the Attack, Decay, Sustain and Release parameters set, so that automating them works; the rest come
 		// with the channel's values.

@@ -1357,9 +1357,9 @@ TEST_CASE("processor.list has the sampler, an instrument", "[unit]")
 	CHECK(info->instrument);
 	// The scalar parameters first (the LFOs' ids have room between them), then the three envelopes' node
 	// parameters, in strides from g_samplerNodeBase.
-	const size_t scalars = static_cast<size_t>(std::count_if(info->parameters.begin(), info->parameters.end(),
+	const auto scalars = static_cast<size_t>(std::count_if(info->parameters.begin(), info->parameters.end(),
 		[](const processors::ParameterInfo& parameter) { return parameter.id < processors::g_samplerNodeBase; }));
-	REQUIRE(info->parameters.size() == scalars + (3 * processors::g_samplerEnvelopeStride));
+	REQUIRE(info->parameters.size() == scalars + (static_cast<size_t>(3) * processors::g_samplerEnvelopeStride));
 	bool sorted = true;
 	for (size_t i = 1; i < info->parameters.size(); ++i)
 		sorted = sorted && info->parameters[i].id > info->parameters[i - 1].id;

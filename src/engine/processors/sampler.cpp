@@ -553,18 +553,22 @@ namespace gnubase::engine::processors
 
 	Sampler::EnvMode Sampler::envelopeMode(int envelope) const noexcept
 	{
-		const uint32_t id = envelope == PitchEnvelope ? PitchEnvMode
-			: envelope == FilterEnvelope              ? FilterEnvMode
-													  : AmpEnvMode;
+		uint32_t id = AmpEnvMode;
+		if (envelope == PitchEnvelope)
+			id = PitchEnvMode;
+		else if (envelope == FilterEnvelope)
+			id = FilterEnvMode;
 		return static_cast<EnvMode>(std::clamp(static_cast<int>(std::lround(m_values[id])), 0, 3));
 	}
 
 	// How much the key's velocity scales an envelope's level (p. 724): 0 % none, 100 % the key's velocity.
 	double Sampler::velocityScale(int envelope, const Voice& voice) const noexcept
 	{
-		const uint32_t id = envelope == PitchEnvelope ? PitchEnvVelocity
-			: envelope == FilterEnvelope              ? FilterEnvVelocity
-													  : AmpEnvVelocity;
+		uint32_t id = AmpEnvVelocity;
+		if (envelope == PitchEnvelope)
+			id = PitchEnvVelocity;
+		else if (envelope == FilterEnvelope)
+			id = FilterEnvVelocity;
 		const double velocity = std::clamp(m_values[id] / 100.0, 0.0, 1.0);
 		return (1.0 - velocity) + (velocity * voice.amplitude);
 	}
@@ -676,8 +680,8 @@ namespace gnubase::engine::processors
 			const double down = (2.0 * p) - 1.0;
 			const double up = 1.0 - (2.0 * p);
 			const double triangle = p < 0.5 ? (4.0 * p) - 1.0 : 3.0 - (4.0 * p);
-			value = shape < 0.5 ? (down * (1.0 - (2.0 * shape))) + (triangle * 2.0 * shape)
-								: (triangle * (2.0 - (2.0 * shape))) + (up * (2.0 * shape - 1.0));
+			value = shape < 0.5 ? (down * (1.0 - (2.0 * shape))) + (triangle * (2.0 * shape))
+								: (triangle * (2.0 - (2.0 * shape))) + (up * ((2.0 * shape) - 1.0));
 			break;
 		}
 		case 3: // Pulse, the shape is the high state's share
