@@ -169,7 +169,8 @@ namespace
 		ui::Window& window = ui.shell.open(spec());
 		ui::EngineBinding binding{engine, [this] { ui.shell.wake(); }};
 		Rml::ElementDocument& document = load();
-		ui::EventDisplay display{engine, binding, *document.GetElementById("display")};
+		ui::ProjectReads reads{binding};
+		ui::EventDisplay display{engine, binding, reads, *document.GetElementById("display")};
 		ui::Automation automation{ui.shell};
 		uint64_t event = 0;
 		uint64_t part = 0;
@@ -2342,7 +2343,8 @@ TEST_CASE("an event display that goes away while the play tool auditions ends th
 		// A display of its own, in front of the fixture's, in the same place.
 		Rml::ElementDocument& document = f.load();
 		document.PullToFront();
-		auto display = std::make_unique<ui::EventDisplay>(f.engine, f.binding, *document.GetElementById("display"));
+		auto display =
+			std::make_unique<ui::EventDisplay>(f.engine, f.binding, f.reads, *document.GetElementById("display"));
 		REQUIRE(f.waitUntil(
 			[&document]
 			{
@@ -2634,7 +2636,7 @@ TEST_CASE("an action that waits for zero crossings does nothing once its event d
 	Fixture f;
 	// A second event display, whose action waits for an awaited query that the binding hasn't handed on yet.
 	Rml::Element* element = f.document.AppendChild(f.document.CreateElement("div"));
-	auto other = std::make_unique<ui::EventDisplay>(f.engine, f.binding, *element);
+	auto other = std::make_unique<ui::EventDisplay>(f.engine, f.binding, f.reads, *element);
 	// Its action toggles Snap, a command that would show in the command log.
 	bool answered = false;
 	const Json snap = f.call("snap.get").at("on");
@@ -3963,6 +3965,76 @@ TEST_CASE("the Fades menu's commands fade to the range, crossfade and remove fad
 	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[1].at("crossfade").is_object(); }));
 	f.run("audio.removeFades");
 	CHECK(f.waitUntil([&f] { return f.audioEvents()[1].at("crossfade").is_null(); }));
+}
+
+TEST_CASE("dragging a crossfade out of its event removes it", "[unit]")
+{
+	// Reference manual p. 396: a crossfade is also removed by clicking and dragging it outside the event. The
+	// second event from 2.25 to 2.75 seconds overlaps the first (2 to 2.5) from 2.25 to 2.5 seconds.
+	Fixture f;
+	f.call("snap.set", {{"on", false}});
+	const Json first = f.audioEvents()[0];
+	const auto second =
+		f.call("audioEvent.add",
+			 {{"track", first.at("track")}, {"clip", first.at("clip")}, {"position", 108000}, {"length", 24000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	REQUIRE(f.waitUntil([&f] { return f.lanes("events")[0].events.size() == 2; }));
+	f.call("event.crossfade", {{"events", {f.event, second}}});
+	// Wait until the display shows the crossfade, not just the engine has it: a press before the display's fades
+	// have it would not find the crossfade's zone and would move the event instead of removing the crossfade.
+	const auto shownEvent = [&f](uint64_t id)
+	{
+		for (const Json& each : f.display.project().at("audioEvents"))
+			if (each.at("id") == id)
+				return each;
+		return Json{};
+	};
+	REQUIRE(f.waitUntil([&shownEvent, second] { return shownEvent(second).at("crossfade").is_object(); }));
+	const auto crossfadeOf = [&f](uint64_t id)
+	{
+		for (const Json& each : f.audioEvents())
+			if (each.at("id") == id)
+				return each.at("crossfade");
+		return Json{};
+	};
+	f.display.select({f.event, second});
+
+	// Where the lanes show the crossfade's zone and the events' lanes: from the view and the lanes, not fixed
+	// coordinates, so the test holds whatever the window's layout is.
+	const auto view = f.display.view();
+	const double rate = f.call("project.get").at("sampleRate").get<double>();
+	const double zone = (((108000.0 + 120000.0) / 2.0 / rate) - view.start) / view.scale;  // the overlap's centre
+	const double inY = f.lanes("events")[0].height / 2.0;                                  // in the event's lane
+	const double outY = f.lanes("events")[0].height + (f.lanes("events")[1].height / 2.0); // the lane below
+
+	// A click in the crossfade's zone, where the events overlap, selects and removes nothing.
+	f.click(zone, inY);
+	CHECK(crossfadeOf(second).is_object());
+
+	// A drag that stays inside the event's lane does nothing either.
+	f.drag(zone, inY, zone + 8, inY + 10);
+	CHECK(crossfadeOf(second).is_object());
+
+	// Dragged out of the lane, the crossfade is removed, as one undo step.
+	f.drag(zone, inY, zone, outY);
+	REQUIRE(f.waitUntil([&crossfadeOf, second] { return crossfadeOf(second).is_null(); }));
+	CHECK(f.call("history.get").at("steps").back().at("action") == "Remove crossfades");
+	f.call("history.undo");
+	REQUIRE(f.waitUntil([&crossfadeOf, second] { return crossfadeOf(second).is_object(); }));
+
+	// A drag across the zone moves the event, as a press outside the zone does.
+	f.drag(zone, inY, zone + 23, inY);
+	REQUIRE(f.waitUntil(
+		[&f, second]
+		{
+			for (const Json& each : f.audioEvents())
+				if (each.at("id") == second)
+					return each.at("position") != 108000;
+			return false;
+		}));
+	CHECK(crossfadeOf(second).is_object());
 }
 
 TEST_CASE("fade lines move with the events a drag moves", "[unit]")

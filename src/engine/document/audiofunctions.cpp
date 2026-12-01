@@ -473,6 +473,108 @@ namespace gnubase::engine
 				return Json{{"events", kept}, {"regions", made}, {"sections", count}};
 			});
 
+		Json regionProperties = settingsProperties;
+		regionProperties.update({{"clips", ids}, {"regionName", string}, {"autoNumberStart", integer}});
+		engine.registerCommand(
+			{"clip.addSilenceRegions", 1,
+				"Detects silence in whole clips as a cancellable job with job.progress, then runs "
+				"clip.applySilenceRegions on the command thread, one undo step. Uses clip.detectSilence's settings "
+				"and clip.applySilenceRegions' regionName and autoNumberStart options. "
+				"Returns a job; its result is the edit's result. Fails if the project changed meanwhile. " +
+					std::string(g_settingsText),
+				objectSchema(regionProperties, {"clips"}), objectSchema({{"job", Jobs::schema()}}, {"job"}), false},
+			[&model, &jobs](CommandContext& context)
+			{
+				Json parameters = context.parameters();
+				const auto settings = silenceSettings(parameters);
+				const Project& project = model.project();
+				std::vector<std::pair<MediaFile, Range>> sources;
+				std::vector<ObjectId> clips;
+				for (const Json& item : parameters.at("clips"))
+				{
+					const auto id = item.get<ObjectId>();
+					const auto found = project.clips.find(id);
+					require(found != project.clips.end(), "no clip " + std::to_string(id));
+					require(std::find(clips.begin(), clips.end(), id) == clips.end(), "duplicate clip");
+					clips.push_back(id);
+					const MediaFile& media = project.media.at(found->second.media);
+					sources.emplace_back(media, Range{0, media.length});
+				}
+				require(!sources.empty(), "clips must not be empty");
+				parameters["revision"] = context.call("project.revision").at("revision");
+				for (const char* key :
+					{"openThreshold", "closeThreshold", "minimumOpen", "minimumClosed", "preRoll", "postRoll"})
+					parameters.erase(key);
+				return Json{{"job",
+					jobs.start("clip.addSilenceRegions",
+						[sources, settings, parameters](JobContext& job) mutable
+						{
+							job.progress(0.0, sources.front().first.path);
+							job.checkCancelled();
+							parameters["sections"] = Json::array();
+							const double share = 1.0 / static_cast<double>(sources.size());
+							for (size_t i = 0; i < sources.size(); ++i)
+								parameters["sections"].push_back(sectionsJson(detectSilence(sources[i].first,
+									sources[i].second, settings, job, static_cast<double>(i) * share, share)));
+							job.checkCancelled();
+							return job.command("clip.applySilenceRegions", parameters);
+						})}};
+			});
+		const Json applyRegionProperties = {{"clips", ids}, {"regionName", string}, {"autoNumberStart", integer},
+			{"revision", integer}, {"sections", {{"type", "array"}, {"items", sectionsSchema}}}};
+		model.addEdit(engine,
+			{"clip.applySilenceRegions", 1,
+				"Adds a region of each clip for every measured non-silent section (the Detect Silence dialog's "
+				"Process for clips selected in the pool, reference manual pp. 603-606), as clip.detectSilence "
+				"finds them in the whole clip. Takes sections already measured, one array per clip in the same "
+				"order, and revision from project.revision; fails if the project changed meanwhile. Does no file "
+				"I/O. Each region is named regionName (default Region) and a number from autoNumberStart (default "
+				"1) up, across the clips, like event.applySilenceSections names them across the events. Returns "
+				"the clips, the regions and the number of sections.",
+				objectSchema(applyRegionProperties, {"clips", "sections", "revision"}),
+				objectSchema(
+					{{"clips", ids}, {"regions", ids}, {"sections", integer}}, {"clips", "regions", "sections"}),
+				false},
+			"Detect silence",
+			[&model](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				require(context.call("project.revision").at("revision") == parameters.at("revision"),
+					"project changed meanwhile; analyze again");
+				require(parameters.at("sections").size() == parameters.at("clips").size(),
+					"sections must have one array per clip");
+				const std::string name = parameters.value("regionName", std::string("Region"));
+				int64_t number = parameters.value("autoNumberStart", int64_t{1});
+				const auto run = [&](const char* command, const Json& commandParameters)
+				{ return model.runEdit(command, project, commandParameters, context); };
+				Json made = Json::array();
+				int64_t count = 0;
+				size_t index = 0;
+				for (const Json& item : parameters.at("clips"))
+				{
+					const auto id = item.get<ObjectId>();
+					const auto found = project.clips.find(id);
+					require(found != project.clips.end(), "no clip " + std::to_string(id));
+					const time::Samples length = project.media.at(found->second.media).length;
+					time::Samples previous = 0;
+					for (const Json& given : parameters.at("sections").at(index++))
+					{
+						const analysis::Section section{
+							given.at("start").get<time::Samples>(), given.at("end").get<time::Samples>()};
+						require(section.start >= previous && section.start < section.end && section.end <= length,
+							"sections must be ordered within the clip");
+						previous = section.end;
+						made.push_back(run("clip.addRegion",
+							{{"clip", id}, {"start", section.start}, {"end", section.end},
+								{"name", name + " " + std::to_string(number++)}})
+								.at("region")
+								.at("id"));
+						++count;
+					}
+				}
+				return Json{{"clips", parameters.at("clips")}, {"regions", made}, {"sections", count}};
+			});
+
 		const Json spectrumChannel = objectSchema(
 			{{"channel", integer}, {"levels", {{"type", "array"}, {"items", nullable}}}}, {"channel", "levels"});
 		addAnalysis(
@@ -518,11 +620,12 @@ namespace gnubase::engine
 
 		addAnalysis(
 			{"clip.estimatePitch", 1,
-				"Estimates a monophonic fundamental per channel in Hz, from 40 to 2000 Hz, including sounds whose "
-				"overtones are louder. " +
+				"Estimates a fundamental per channel in Hz, from 40 to 2000 Hz: the strongest one by harmonic "
+				"salience over the spectrum of the loudest analysis window (about 0.17 s), so that polyphonic audio "
+				"gives its strongest root, and sounds whose overtones are louder keep their fundamental. " +
 					rangeText +
-					" Uses periodicity in the loudest analysis window (about 0.17 s); null for silence, nonperiodic "
-					"or too short audio. This is an estimate for single notes, not polyphonic transcription.",
+					" Null for silence, nonperiodic audio like noise or drums, windows shorter than 50 ms and pitches "
+					"out of range. One value per channel, not a list of notes.",
 				rangeSchema(Json::object()),
 				objectSchema(
 					{{"clip", integer}, {"frames", integer},
@@ -582,8 +685,8 @@ namespace gnubase::engine
 					" Per channel: minSample and maxSample, the lowest and highest sample; peak, the largest absolute "
 					"sample; truePeak, the largest absolute level between the samples too, 4 times oversampled; "
 					"dcOffset, the mean of the samples, also in percent of full scale; bitDepth, the bits the samples "
-					"need (32 for floating point beyond 24 bits, 0 for silence); pitch, the monophonic fundamental "
-					"in Hz as clip.estimatePitch measures it; "
+					"need (32 for floating point beyond 24 bits, 0 for silence); pitch, the estimated fundamental "
+					"in Hz as clip.estimatePitch measures it, the strongest one on polyphonic audio; "
 					"averageRms, the RMS of every sample, and maxRms, the highest RMS of 50 ms windows 10 ms apart, "
 					"both in dB as AES17 has it, where a full-scale sine reads 0 dB. The levels are linear and in "
 					"dBFS (Db; minSampleDb and maxSampleDb of the samples' absolute values); null for silence. "

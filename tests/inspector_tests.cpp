@@ -2642,6 +2642,56 @@ TEST_CASE("the inspector's output list leaves out the channels whose audio would
 	CHECK(lists(id(bus)));
 }
 
+TEST_CASE("the inspector's input list offers output busses and group and effect channels whose audio doesn't come back",
+	"[ui]")
+{
+	Window window;
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Guitar"}});
+	const uint64_t drums = window.addTrack({{"type", "group"}, {"name", "Drums"}});
+	const uint64_t reverb = window.addTrack({{"type", "effect"}, {"name", "Reverb"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 3; }));
+	const auto id = [&](uint64_t track) { return std::to_string(window.channel(track).at("id").get<uint64_t>()); };
+	// The project's busses: the input bus and the main mix.
+	const Json busses = window.call("project.get").at("busses");
+	REQUIRE(busses.size() == 2);
+	REQUIRE(busses[0].at("direction") == "input");
+	REQUIRE(busses[1].at("direction") == "output");
+	const std::string in = std::to_string(busses[0].at("id").get<uint64_t>());
+	const std::string out = std::to_string(busses[1].at("id").get<uint64_t>());
+	// The values of the input list's options.
+	const auto options = [&]
+	{
+		std::vector<std::string> values;
+		Rml::Context& context = window.app.main().context();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(
+					context.GetDocument(i)->QuerySelector(".inspector select[control=input]")))
+				for (int option = 0; option < select->GetNumOptions(); ++option)
+					values.push_back(select->GetOption(option)->GetAttribute<Rml::String>("value", ""));
+		return values;
+	};
+
+	// An audio track records from the input busses, and from the group and effect channels that don't play into it; the
+	// main mix is where it plays (reference manual pp. 472-473).
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Guitar"));
+	REQUIRE(
+		window.app.waitUntil([&] { return options() == std::vector<std::string>{"0", in, id(drums), id(reverb)}; }));
+	// Playing into Drums, it can record neither it nor the main mix its audio reaches through it.
+	window.call(
+		"channel.set", {{"channel", window.channel(audio).at("id")}, {"output", window.channel(drums).at("id")}});
+	REQUIRE(window.app.waitUntil([&] { return options() == std::vector<std::string>{"0", in, id(reverb)}; }));
+	// Disconnected, it can record the main mix and Drums. Sending to Reverb puts that one out, and the main mix its
+	// audio reaches through Reverb: Reverb's audio holds the track's own.
+	window.call("channel.set", {{"channel", window.channel(audio).at("id")}, {"output", 0}});
+	REQUIRE(window.app.waitUntil(
+		[&] { return options() == std::vector<std::string>{"0", in, out, id(drums), id(reverb)}; }));
+	window.call("channel.set",
+		{{"channel", window.channel(audio).at("id")},
+			{"sends", {{{"send", 1}, {"destination", window.channel(reverb).at("id")}}}}});
+	REQUIRE(window.app.waitUntil([&] { return options() == std::vector<std::string>{"0", in, id(drums)}; }));
+}
+
 TEST_CASE("the info line asks for the selection only while it shows", "[ui]")
 {
 	Window window;
@@ -3439,4 +3489,61 @@ TEST_CASE("the inspector's Note Expression section shows and changes the track's
 	REQUIRE(send(*padsOut, 24));
 	REQUIRE(window.app.waitUntil([&] { return setup().at("inputs").size() == 2; }));
 	CHECK(setup().at("inputs").at(1).at("input") == "cc24");
+}
+
+TEST_CASE("the inspector's Freeze Channel button freezes and unfreezes the shown track, lit while frozen", "[ui]")
+{
+	// Reference manual pp. 220, 991-993: Freeze Channel in the inspector freezes the active track only, whatever else
+	// is selected (p. 220), opens the Freeze Channel Options dialog, and on a frozen track the Unfreeze Channel Options
+	// dialog; the button lights up while the track is frozen.
+	Window window;
+	window.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const uint64_t synth = window.addTrack(
+		{{"type", "instrument"}, {"instrument", "testSynth"}, {"name", "Synth"}, {"timeBase", "linear"}});
+	const uint64_t part = window.addPart(synth, 0, 4800, "Part");
+	window.call("note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", 100000}, {"pitch", 60}, {"velocity", 0.8}}}}});
+	const uint64_t other = window.addTrack({{"type", "audio"}, {"name", "Other"}});
+	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 3; }));
+
+	const std::string freeze = ".inspector button[control=freeze]";
+	// Only audio and instrument tracks have the button.
+	window.list.select({midi});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	CHECK(hasClass(window.app, freeze, "unavailable"));
+	window.list.select({synth});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Synth"));
+	CHECK(!hasClass(window.app, freeze, "unavailable"));
+	CHECK(!hasClass(window.app, freeze, "checked"));
+
+	// The track is frozen, as project.get tells it.
+	const auto frozen = [&window](uint64_t track)
+	{
+		const Json project = window.call("project.get");
+		for (const Json& each : project.at("tracks"))
+			if (each.at("id") == track)
+				return !each.at("frozen").is_null();
+		return false;
+	};
+	const auto dialog = [&window](const char* id)
+	{ return window.app.waitUntil([&] { return elements(window.app, id).size() == 1; }); };
+	const std::chrono::seconds rendering(60);
+
+	// With another track selected too, only the shown one freezes (p. 220).
+	window.list.select({synth, other});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Synth"));
+	window.click(freeze);
+	REQUIRE(dialog("#freeze-options-dialog"));
+	window.click("#freeze-options-ok");
+	REQUIRE(window.app.waitUntil([&] { return frozen(synth); }, rendering));
+	CHECK(!frozen(other));
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, freeze, "checked"); }));
+
+	// On the frozen track, the Unfreeze Channel Options dialog opens; OK unfreezes it, and the button goes dark.
+	window.click(freeze);
+	REQUIRE(dialog("#unfreeze-options-dialog"));
+	window.click("#unfreeze-options-ok");
+	REQUIRE(window.app.waitUntil([&] { return !frozen(synth); }, rendering));
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, freeze, "checked"); }));
 }

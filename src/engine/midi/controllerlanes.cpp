@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The controller lanes' commands (#128, reference manual pp. 1157-1188): note.apply, the controller lane context
-// menu's Apply MIDI Play Probability and Apply MIDI Velocity Variance (pp. 1171, 1173), and controller.line, the line
-// tool's modes on a lane (p. 1186). Like every command that changes the project, each is one undo step and changes
-// nothing if it fails.
+// menu's Apply MIDI Play Probability and Apply MIDI Velocity Variance (pp. 1171, 1173), controller.line, the line
+// tool's modes on a lane (p. 1186), and controller.copy, controller.cut and controller.paste, the lane context menu's
+// Cut, Copy, Paste and Paste at Origin (p. 1160), which also pastes copied notes as modulation (p. 1180). Like every
+// command that changes the project, each is one undo step and changes nothing if it fails.
 #include "engine/midi/controllerlanes.h"
 
 #include "engine/document/projectmodel.h"
@@ -15,6 +16,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -269,6 +272,238 @@ namespace gnubase::engine::midi
 				"the line would add more than " + std::to_string(g_maxLineEvents) + " events: use a larger density");
 			return lineOnControllers(project, part, lane, shape, density, context);
 		}
+
+		// The controller events the parameters name, each of the part's.
+		std::vector<ObjectId> namedControllers(const MidiPart& part, const Json& parameters)
+		{
+			std::vector<ObjectId> ids;
+			for (const Json& id : parameters.at("controllers"))
+			{
+				require(part.controllers.count(id.get<ObjectId>()) != 0, "the part has no controller " + id.dump());
+				ids.push_back(id.get<ObjectId>());
+			}
+			require(!ids.empty(), "controllers must not be empty");
+			return ids;
+		}
+
+		// The controller events the copies name, each of its part's, on the lane clipboard as controller.copy and
+		// controller.cut do (p. 1160): with their positions in project ticks as they are now, so that a later paste
+		// doesn't depend on the source part still existing or staying where it was. cut also removes them, announcing
+		// what each part lost, and every id taken goes into taken. Everything is checked before anything changes.
+		LaneClipboard clipboardOfControllers(
+			Project& project, const Json& copies, bool cut, Json& taken, CommandContext* context)
+		{
+			std::vector<std::pair<MidiPart*, std::vector<ObjectId>>> named;
+			for (const Json& copy : copies)
+			{
+				MidiPart& part = findPart(project, copy);
+				named.emplace_back(&part, namedControllers(part, copy));
+			}
+			require(!named.empty(), "copies must not be empty");
+			LaneClipboard clipboard;
+			for (auto& [part, ids] : named)
+			{
+				const time::Ticks start = time::toTicks(part->position, project.tempo, project.sampleRate);
+				Json lost = Json::array();
+				for (const ObjectId id : ids)
+				{
+					Controller event = part->controllers.at(id);
+					event.position += start;
+					clipboard.controllers.push_back(event);
+					taken.push_back(id);
+					if (cut)
+					{
+						part->controllers.erase(id);
+						lost.push_back(id);
+					}
+				}
+				if (cut && !lost.empty() && context != nullptr)
+					context->emit("controller.removed", {{"part", part->id}, {"controllers", lost}});
+			}
+			return clipboard;
+		}
+
+		// An event's value from 0 to 1, or -1 for one that has none to convert: SysEx and articulation events.
+		double normalizedValue(const Controller& controller)
+		{
+			switch (controller.type)
+			{
+			case ControllerType::Control:
+			case ControllerType::PitchBend:
+			case ControllerType::ChannelPressure:
+			case ControllerType::PolyPressure:
+				return controller.value / g_maxControllerValue;
+			case ControllerType::Program:
+				return controller.number / 127.0;
+			default:
+				return -1.0;
+			}
+		}
+
+		// Whether the lane shows controller events of a type that controller.paste can put on it.
+		bool isControllerLane(const std::string& type)
+		{
+			return type == "controller" || type == "pitchBend" || type == "channelPressure" || type == "polyPressure" ||
+				type == "program";
+		}
+
+		// The part a paste without part goes into: the one at the project cursor that starts latest, not locked.
+		MidiPart* partAtCursor(Project& project, time::Ticks at)
+		{
+			MidiPart* found = nullptr;
+			time::Ticks foundStart = 0;
+			for (auto& [id, part] : project.midiParts)
+			{
+				if (part.lock)
+					continue;
+				const time::Ticks start = time::toTicks(part.position, project.tempo, project.sampleRate);
+				if (at >= start && at < start + lengthInTicks(project, part) &&
+					(found == nullptr || start >= foundStart))
+				{
+					found = &part;
+					foundStart = start;
+				}
+			}
+			return found;
+		}
+
+		// controller.paste: what lands on the lane, each source event or note as an event of the lane's type.
+		Json pasteOnLane(Project& project, ProjectModel& model, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			const Json& lane = parameters.at("lane");
+			const std::string type = lane.at("type").get<std::string>();
+			require(isControllerLane(type), "lane.type must be a controller lane type, not " + type);
+			const std::optional<ControllerType> laneTypeOption = controllerTypeFromName(type);
+			if (!laneTypeOption.has_value())
+				throw CommandError("lane.type must be a controller lane type, not " + type);
+			const ControllerType laneType = *laneTypeOption;
+			const int64_t number = lane.value("number", int64_t{0});
+			require(number >= 0 && number <= 127, "lane.number must be 0 to 127");
+			std::optional<int64_t> channel;
+			if (lane.contains("channel"))
+			{
+				channel = lane.at("channel").get<int64_t>();
+				require(*channel >= 0 && *channel <= 15, "lane.channel must be 0 to 15");
+			}
+			const bool origin = parameters.value("origin", false);
+			require(model.laneClipboard() != nullptr, "nothing on the lane clipboard to paste");
+			const LaneClipboard& clipboard = *model.laneClipboard();
+			// What pastes: the controller events cut or copied on a lane, else the notes an editor copied, which paste
+			// as modulation (p. 1180).
+			const bool asNotes = clipboard.controllers.empty();
+			require(!asNotes || !clipboard.midiParts.empty(), "nothing on the lane clipboard to paste");
+
+			// Where the first source event or note lands, in project ticks: position, default the project cursor.
+			time::Ticks at = parameters.value("position", int64_t{-1});
+			if (at < 0)
+				at = time::toTicks(
+					{time::TimeBase::Linear, context.call("transport.get").at("position").get<time::Samples>()},
+					project.tempo, project.sampleRate);
+			// The part it lands in: the given one, else the one at the cursor that starts latest.
+			MidiPart* found = parameters.contains("part") ? &findPart(project, parameters) : partAtCursor(project, at);
+			require(found != nullptr, "no MIDI part at the project cursor to paste into");
+			MidiPart& part = *found;
+			const time::Ticks partStart = time::toTicks(part.position, project.tempo, project.sampleRate);
+			const time::Ticks length = lengthInTicks(project, part);
+
+			// Each source's position in project ticks, its value from 0 to 1 and its channel.
+			struct Source
+			{
+				time::Ticks at = 0;
+				double value = 0.0;
+				int channel = 0;
+			};
+			std::vector<Source> sources;
+			if (!asNotes)
+			{
+				// The clipboard keeps the events' positions in project ticks as they were when copied.
+				for (const Controller& event : clipboard.controllers)
+				{
+					const double value = normalizedValue(event);
+					require(value >= 0.0, "a SysEx or articulation event can't be pasted onto a controller lane");
+					sources.push_back(
+						{event.position, value, channel.has_value() ? static_cast<int>(*channel) : event.channel});
+				}
+			}
+			else
+			{
+				for (const MidiPart& copied : clipboard.midiParts)
+				{
+					const time::Ticks copiedStart = time::toTicks(copied.position, project.tempo, project.sampleRate);
+					for (const auto& [id, note] : copied.notes)
+						sources.push_back({copiedStart + note.position, note.velocity / g_maxVelocity,
+							channel.has_value() ? static_cast<int>(*channel) : note.channel});
+				}
+			}
+			require(!sources.empty(), "nothing on the lane clipboard to paste");
+			const time::Ticks first = std::min_element(sources.begin(), sources.end(),
+				[](const Source& a, const Source& b)
+				{ return a.at < b.at; })->at;
+			// How far the sources move: to position, or not at all at origin, where they land where they were copied
+			// from.
+			const time::Ticks delta = origin ? 0 : at - first;
+
+			// Where each lands in the part, checked before anything changes.
+			const bool numbered = laneType == ControllerType::Control || laneType == ControllerType::PolyPressure;
+			std::vector<time::Ticks> positions;
+			positions.reserve(sources.size());
+			std::set<int> channels;
+			for (const Source& source : sources)
+			{
+				const time::Ticks position = source.at + delta - partStart;
+				require(position >= 0 && position < length,
+					"a pasted event would lie outside the part, at " + std::to_string(position) + " of " +
+						std::to_string(length) + " ticks");
+				positions.push_back(position);
+				channels.insert(source.channel);
+			}
+			const time::Ticks spanFrom = *std::min_element(positions.begin(), positions.end());
+			const time::Ticks spanTo = *std::max_element(positions.begin(), positions.end());
+
+			// The lane's events in the pasted span go, replaced as Paste at Origin does (p. 1160).
+			std::vector<ObjectId> removed;
+			for (auto it = part.controllers.begin(); it != part.controllers.end();)
+			{
+				const Controller& event = it->second;
+				if (event.type == laneType && (!numbered || event.number == number) &&
+					channels.count(event.channel) != 0 && event.position >= spanFrom && event.position <= spanTo)
+				{
+					removed.push_back(it->first);
+					it = part.controllers.erase(it);
+				}
+				else
+				{
+					++it;
+				}
+			}
+
+			Json added = Json::array();
+			for (size_t i = 0; i < sources.size(); ++i)
+			{
+				Controller event;
+				event.id = project.newId();
+				event.position = positions[i];
+				event.type = laneType;
+				event.channel = static_cast<uint8_t>(sources[i].channel);
+				if (laneType == ControllerType::Program)
+				{
+					event.number = static_cast<uint8_t>(std::lround(sources[i].value * 127.0));
+					event.value = g_noBank;
+				}
+				else
+				{
+					event.number = numbered ? static_cast<uint8_t>(number) : 0;
+					event.value = static_cast<uint32_t>(std::llround(sources[i].value * g_maxControllerValue));
+				}
+				part.controllers[event.id] = event;
+				added.push_back(toJson(event));
+			}
+			if (!removed.empty())
+				context.emit("controller.removed", {{"part", part.id}, {"controllers", removed}});
+			context.emit("controller.added", {{"part", part.id}, {"controllers", added}});
+			return {{"controllers", added}, {"removed", removed}};
+		}
 	}
 
 	bool isLaneType(const std::string& type)
@@ -388,5 +623,137 @@ namespace gnubase::engine::midi
 						{{"notes", {{"type", "array"}}}, {"controllers", {{"type", "array"}}}, {"removed", ids}}}},
 				false},
 			"Draw controller line", drawLine);
+
+		const Json controllerIds = {{"type", "array"}, {"items", integer}};
+		const Json laneSchema = {{"type", "object"}, {"additionalProperties", false}, {"required", {"type"}},
+			{"properties", {{"type", {{"type", "string"}}}, {"number", integer}, {"channel", integer}}}};
+		const Json pastedResult = {{"type", "object"}, {"required", {"controllers", "removed"}},
+			{"properties", {{"controllers", {{"type", "array"}}}, {"removed", controllerIds}}}};
+		// The schema of one entry of the copies lists of controller.copy, controller.cut and note.copy: {part, ids}.
+		const auto copyEntry = [&](const char* idsKey)
+		{
+			return Json{{"type", "object"}, {"additionalProperties", false},
+				{"required", Json::array({"part", idsKey})}, {"properties", Json{{"part", integer}, {idsKey, ids}}}};
+		};
+		const auto copiesSchema = [&](const char* idsKey)
+		{ return Json{{"type", "array"}, {"items", copyEntry(idsKey)}}; };
+		const auto copiesParameters = [&](const char* idsKey)
+		{
+			return Json{{"type", "object"}, {"additionalProperties", false}, {"required", Json::array({"copies"})},
+				{"properties", Json{{"copies", copiesSchema(idsKey)}}}};
+		};
+
+		ProjectModel::addControl(engine,
+			{"note.copy", 1,
+				"Copies notes of MIDI parts to the lane clipboard, so that controller.paste on a controller lane "
+				"pastes them as modulation, one event at each note's position with its velocity as the value "
+				"(reference "
+				"manual p. 1180). copies: {part, notes} each, the notes by id and default all of the part's. The "
+				"clipboard holds whatever was copied last: these notes, or the controller events controller.copy "
+				"copied. "
+				"Changes nothing in the project. Returns how many notes it copied, which laneClipboard.changed "
+				"announces.",
+				copiesParameters("notes"),
+				{{"type", "object"}, {"required", {"notes"}}, {"properties", {{"notes", integer}}}}, false},
+			[&model](CommandContext& context)
+			{
+				LaneClipboard clipboard;
+				int64_t count = 0;
+				for (const Json& copy : context.parameters().at("copies"))
+				{
+					const MidiPart& part = findPart(model.project(), copy);
+					MidiPart copied;
+					copied.id = part.id;
+					copied.track = part.track;
+					copied.position = part.position; // the notes keep their project positions as copied
+					copied.length = part.length;
+					for (const ObjectId id : namedNotes(part, copy))
+						copied.notes[id] = part.notes.at(id);
+					count += static_cast<int64_t>(copied.notes.size());
+					clipboard.midiParts.push_back(std::move(copied));
+				}
+				require(count > 0, "copies must not be empty");
+				model.setLaneClipboard(std::make_shared<const LaneClipboard>(std::move(clipboard)));
+				const Json result = {{"notes", count}};
+				context.emit("laneClipboard.changed", result);
+				return result;
+			});
+
+		ProjectModel::addControl(engine,
+			{"controller.copy", 1,
+				"Copies controller events of MIDI parts to the lane clipboard for controller.paste, as the controller "
+				"lane context menu's Copy does (reference manual p. 1160): copies: {part, controllers} each, the "
+				"events "
+				"by id. They go on the clipboard with their positions in project ticks as they are now. The clipboard "
+				"holds whatever was copied last: these events, or the notes range.copy copied, which paste as "
+				"modulation. "
+				"Changes nothing in the project. Returns how many events it copied, which laneClipboard.changed "
+				"announces.",
+				copiesParameters("controllers"),
+				{{"type", "object"}, {"required", {"controllers"}}, {"properties", {{"controllers", integer}}}}, false},
+			[&model](CommandContext& context)
+			{
+				Json taken = Json::array();
+				const LaneClipboard clipboard =
+					clipboardOfControllers(model.project(), context.parameters().at("copies"), false, taken, nullptr);
+				model.setLaneClipboard(std::make_shared<const LaneClipboard>(clipboard));
+				const Json result = {{"controllers", static_cast<int64_t>(taken.size())}};
+				context.emit("laneClipboard.changed", result);
+				return result;
+			});
+
+		model.addEdit(engine,
+			{"controller.cut", 1,
+				"Copies controller events of MIDI parts to the lane clipboard as controller.copy does, then removes "
+				"them, as the controller lane context menu's Cut does (reference manual p. 1160). One undo step, "
+				"however "
+				"many parts. Returns how many events it copied and the ids of those it removed, which "
+				"laneClipboard.changed and controller.removed announce.",
+				copiesParameters("controllers"),
+				{{"type", "object"}, {"required", {"controllers", "removed"}},
+					{"properties", {{"controllers", integer}, {"removed", controllerIds}}}},
+				false},
+			"Cut",
+			[&model](Project& project, CommandContext& context)
+			{
+				Json taken = Json::array();
+				const LaneClipboard clipboard =
+					clipboardOfControllers(project, context.parameters().at("copies"), true, taken, &context);
+				model.setLaneClipboard(std::make_shared<const LaneClipboard>(clipboard));
+				const Json result = {{"controllers", static_cast<int64_t>(taken.size())}, {"removed", taken}};
+				context.emit("laneClipboard.changed", {{"controllers", static_cast<int64_t>(taken.size())}});
+				return result;
+			});
+
+		model.addEdit(engine,
+			{"controller.paste", 1,
+				"Pastes the lane clipboard (controller.copy, controller.cut, or the notes range.copy copied) on a "
+				"controller "
+				"lane of a MIDI part, as the controller lane context menu's Paste and Paste at Origin do (reference "
+				"manual "
+				"pp. 1160, 1180). lane: type, one of controller, pitchBend, channelPressure, polyPressure and program, "
+				"number (the controller, or the pitch of poly pressure, default 0) and channel 0-15, which the pasted "
+				"events "
+				"take; without it they keep the channel they were copied with. The clipboard's controller events come "
+				"as "
+				"events of the lane's type, so data copies between different CC lanes (p. 1160) keeps its positions "
+				"and "
+				"values; the notes an editor copied come as events at their positions with their velocities as the "
+				"values, "
+				"as modulation (p. 1180). part: the MIDI part to paste into, default the one at the project cursor "
+				"that "
+				"starts latest. position: where the first copied event or note lands, in project ticks, default the "
+				"project "
+				"cursor; with origin (Paste at Origin) they land where they were copied from. The lane's events in the "
+				"pasted span go, replaced. One undo step. Refuses a lane of a note property or articulations, an empty "
+				"clipboard, SysEx and articulation events, and events that would land outside the part. Returns the "
+				"controller events added and the ids of those removed.",
+				{{"type", "object"}, {"additionalProperties", false}, {"required", {"lane"}},
+					{"properties",
+						{{"part", integer}, {"lane", laneSchema}, {"position", integer},
+							{"origin", {{"type", "boolean"}}}}}},
+				pastedResult, false},
+			"Paste",
+			[&model](Project& project, CommandContext& context) { return pasteOnLane(project, model, context); });
 	}
 }

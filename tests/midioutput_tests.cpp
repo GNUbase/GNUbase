@@ -62,6 +62,10 @@ namespace
 			: backend(*dummy), engine(gnubase::audio::makeBackends(), {}, backends(std::move(dummy)))
 		{
 			run(client, "audio.setDevice", {{"blockSize", 4096}, {"inputChannels", 0}});
+			// These loopbacks observe outputs only; feeding their scheduled messages back into MIDI thru would
+			// queue future input ahead of keyboard releases during offline rendering.
+			for (const char* port : {"Synth", "Drums"})
+				run(client, "midi.setPort", {{"backend", "dummy"}, {"id", port}, {"input", true}, {"visible", false}});
 			input = backend.openInput("Synth", receive(arrived, &controls));
 			drumsInput = backend.openInput("Drums", receive(drums, nullptr));
 		}
@@ -430,7 +434,7 @@ TEST_CASE("a drum sound's note ends at its MIDI output when the sound leaves it"
 }
 
 TEST_CASE(
-	"a drum sound's MIDI output takes its own MIDI channel, the first unmuted sound of an O-note", "[integration]")
+	"a drum sound's MIDI output takes its own MIDI channel and ignores other sounds of its O-note", "[integration]")
 {
 	Setup setup;
 	const ObjectId channel = setup.midiTrack(
@@ -438,13 +442,14 @@ TEST_CASE(
 		toSynth());
 	drumMap(setup, channel,
 		{{{"pitch", 38}, {"channel", 5}, {"output", "dummy/out/Drums"}}, // its own channel reaches its port
-			{{"pitch", 40}, {"oNote", 42}, {"output", ""}}, // the first by pitch on O-note 42 takes the output
+			{{"pitch", 40}, {"oNote", 42}, {"output", ""}}, // another sound on the same O-note has no say in its output
 			{{"pitch", 42}, {"output", "dummy/out/Drums"}},
-			{{"pitch", 44}, {"oNote", 46}, {"mute", true}, {"output", ""}}, // muted: doesn't count
+			{{"pitch", 44}, {"oNote", 46}, {"mute", true}, {"output", ""}}, // a muted sound has no say either
 			{{"pitch", 46}, {"output", "dummy/out/Drums"}}});
-	REQUIRE(setup.play(2).size() == 2);
-	CHECK(bytesOf(setup.wait(2)) == Messages{{0x90, 42}, {0x80, 42}});
-	CHECK(bytesOf(setup.waitForDrums(4)) == Messages{{0x95, 38}, {0x85, 38}, {0x90, 46}, {0x80, 46}});
+	setup.play(0);
+	CHECK(bytesOf(setup.waitForDrums(6)) ==
+		Messages{{0x95, 38}, {0x85, 38}, {0x90, 42}, {0x80, 42}, {0x90, 46}, {0x80, 46}});
+	CHECK(setup.wait(0).empty());
 }
 
 TEST_CASE("a MIDI output port plugged in after the routing plays at once, and one that comes back opens again",
@@ -599,4 +604,214 @@ TEST_CASE("a MIDI device's panel sends its controls to the device's output port"
 	CHECK(!run(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", Json::array()}})
 			.at("device")
 			.contains("panels"));
+}
+
+TEST_CASE("drum sounds sharing a played note keep independent MIDI outputs", "[integration]")
+{
+	for (const bool live : {false, true})
+	{
+		Setup setup;
+		const ObjectId channel = setup.midiTrack(live
+				? std::vector<std::vector<int64_t>>()
+				: std::vector<std::vector<int64_t>>{{0, g_quarter / 16, 36}, {g_quarter / 32, g_quarter / 16, 38}},
+			toSynth());
+		drumMap(setup, channel,
+			{{{"pitch", 36}, {"oNote", 60}}, {{"pitch", 38}, {"oNote", 60}, {"output", "dummy/out/Drums"}}});
+		if (live)
+		{
+			run(setup.client, "channel.set", {{"channel", channel}, {"monitor", true}});
+			run(setup.client, "audio.render", {{"frames", 64}});
+			run(setup.client, "midi.keyboard",
+				{{"messages",
+					{{{"bytes", {0x90, 36, 100}}}, {{"bytes", {0x90, 38, 100}}}, {{"bytes", {0x80, 36, 0}}},
+						{{"bytes", {0x80, 38, 0}}}}}});
+			setup.render();
+		}
+		else
+		{
+			setup.play(0);
+		}
+		CHECK(bytesOf(setup.wait(2)) == Messages{{0x90, 60}, {0x80, 60}});
+		CHECK(bytesOf(setup.waitForDrums(2)) == Messages{{0x90, 60}, {0x80, 60}});
+	}
+}
+
+TEST_CASE("a drum note transposed after its map keeps its sound's MIDI output", "[integration]")
+{
+	for (const std::string change : {"modifier", "global", "slot"})
+	{
+		Setup setup;
+		const ObjectId channel = setup.midiTrack({{0, g_quarter / 16, 38}}, toSynth());
+		drumMap(setup, channel, toDrums(38));
+		if (change == "modifier")
+		{
+			run(setup.client, "channel.set", {{"channel", channel}, {"modifiers", {{"transpose", 12}}}});
+		}
+		else if (change == "global")
+		{
+			run(setup.client, "transpose.add", {{"position", 0}, {"value", 12}});
+		}
+		else
+		{
+			const Json map = run(setup.client, "articulationMap.add",
+				{{"name", "Kit"}, {"slots", {{{"name", "Shift"}, {"transpose", 12}, {"channel", 5}}}}})
+								 .at("map")
+								 .at("id");
+			run(setup.client, "track.set", {{"track", setup.channel(channel).at("track")}, {"articulationMap", map}});
+		}
+		setup.play(0);
+		const int midiChannel = change == "slot" ? 5 : 0;
+		CHECK(bytesOf(setup.waitForDrums(2)) == Messages{{0x90 | midiChannel, 50}, {0x80 | midiChannel, 50}});
+		CHECK(setup.wait(0).empty());
+	}
+}
+
+TEST_CASE("a drum note's MIDI expression points keep its sound's output after transposition", "[integration]")
+{
+	Setup setup;
+	Messages messages;
+	const auto input = setup.backend.openInput("Drums",
+		[&](const gnubase::audio::MidiMessage& message, gnubase::HostTime)
+		{
+			const std::scoped_lock lock(setup.mutex);
+			messages.emplace_back(message.bytes.begin(), message.bytes.begin() + message.size);
+		});
+	const ObjectId channel = setup.midiTrack({}, toSynth());
+	drumMap(setup, channel,
+		{{{"pitch", 36}, {"oNote", 60}, {"channel", 5}},
+			{{"pitch", 38}, {"oNote", 60}, {"channel", 5}, {"output", "dummy/out/Drums"}}});
+	run(setup.client, "channel.set", {{"channel", channel}, {"modifiers", {{"transpose", 12}}}});
+	const Json part = run(setup.client, "project.get").at("midiParts").at(0).at("id");
+	run(setup.client, "note.add",
+		{{"part", part},
+			{"notes",
+				{{{"position", 0}, {"length", g_quarter / 16}, {"pitch", 36}, {"velocity", 0.5}},
+					{{"position", 0}, {"length", g_quarter / 16}, {"pitch", 38}, {"velocity", 0.5},
+						{"expressions",
+							{{{"type", "cc74"}, {"position", g_quarter / 128}, {"value", 0.5}},
+								{{"type", "pitchBend"}, {"position", g_quarter / 64}, {"value", 0.5}},
+								{{"type", "aftertouch"}, {"position", g_quarter / 32}, {"value", 0.5}},
+								{{"type", "polyPressure"}, {"position", 3 * g_quarter / 64}, {"value", 0.5}}}}}}}});
+	CHECK(bytesOf(setup.play(2)) == Messages{{0x95, 72}, {0x85, 72}});
+	CHECK(setup.waitFor(messages, 6) ==
+		Messages{{0x95, 72, 64}, {0xB5, 74, 64}, {0xE5, 0, 64}, {0xD5, 64}, {0xA5, 72, 64}, {0x85, 72, 0}});
+	CHECK(setup.waitForControls(0).empty());
+}
+
+TEST_CASE("a drum sound moved while sounding ends its note at the original output", "[integration]")
+{
+	for (const bool instrument : {false, true})
+	{
+		Setup setup;
+		const ObjectId channel =
+			setup.midiTrack({{0, g_quarter / 4, 38}, {g_quarter / 2, g_quarter / 16, 38}}, toSynth());
+		if (instrument)
+		{
+			const Json synth = run(setup.client, "track.add", {{"type", "instrument"}}).at("channel").at("id");
+			run(setup.client, "channel.set", {{"channel", synth}, {"instrument", "noteProbe"}});
+			run(setup.client, "channel.set", {{"channel", channel}, {"output", synth}});
+			run(setup.client, "midi.capture", {{"start", true}});
+		}
+		const ObjectId map = drumMap(setup, channel, Json::array());
+		setup.play(instrument ? 0 : 1);
+		run(setup.client, "drumMap.set", {{"map", map}, {"sounds", toDrums(38)}});
+		setup.render(); // the original note ends at frame 6000
+		setup.render(); // the next note starts at frame 12000
+		setup.render();
+		if (instrument)
+		{
+			Messages notes;
+			const Json captured = run(setup.client, "midi.capture");
+			for (const Json& event : captured.at("captured"))
+				notes.push_back({event.at("bytes")[0].get<int>(), event.at("bytes")[1].get<int>()});
+			CHECK(notes == Messages{{0x90, 38}, {0x80, 38}});
+		}
+		else
+		{
+			CHECK(bytesOf(setup.wait(2)) == Messages{{0x90, 38}, {0x80, 38}});
+		}
+		CHECK(bytesOf(setup.waitForDrums(2)) == Messages{{0x90, 38}, {0x80, 38}});
+	}
+}
+
+TEST_CASE("a drum sound leaving a shared port ends there while the other sound stays", "[integration]")
+{
+	Setup setup;
+	const ObjectId channel = setup.midiTrack(
+		{{0, g_quarter / 4, 38}, {g_quarter / 2, g_quarter / 16, 38}, {g_quarter / 2, g_quarter / 16, 42}}, toSynth());
+	Json sounds = toDrums(38);
+	sounds.push_back({{"pitch", 42}, {"output", "dummy/out/Drums"}});
+	const ObjectId map = drumMap(setup, channel, sounds);
+	setup.play(0);
+	REQUIRE(setup.waitForDrums(1).size() == 1);
+	run(setup.client, "drumMap.set", {{"map", map}, {"sounds", {{{"pitch", 38}, {"output", ""}}}}});
+	setup.render();
+	setup.render();
+	setup.render();
+	CHECK(bytesOf(setup.waitForDrums(4)) == Messages{{0x90, 38}, {0x80, 38}, {0x90, 42}, {0x80, 42}});
+	CHECK(bytesOf(setup.wait(2)) == Messages{{0x90, 38}, {0x80, 38}});
+}
+
+TEST_CASE("a live drum sound keeps its transposed output and ends there after a map edit", "[integration]")
+{
+	Setup setup;
+	const ObjectId channel = setup.midiTrack({}, toSynth());
+	run(setup.client, "channel.set", {{"channel", channel}, {"monitor", true}, {"modifiers", {{"transpose", 12}}}});
+	const ObjectId map = drumMap(setup, channel, toDrums(38));
+	run(setup.client, "audio.render", {{"frames", 64}});
+	run(setup.client, "midi.keyboard", {{"messages", {{{"bytes", {0x90, 38, 100}}}}}});
+	setup.render();
+	CHECK(bytesOf(setup.waitForDrums(1)) == Messages{{0x90, 50}});
+	// Another sound keeps the old port attached, so its note-off must retain the original slot.
+	run(setup.client, "drumMap.set",
+		{{"map", map}, {"sounds", {{{"pitch", 38}, {"output", ""}}, {{"pitch", 42}, {"output", "dummy/out/Drums"}}}}});
+	run(setup.client, "midi.keyboard", {{"messages", {{{"bytes", {0x80, 38, 0}}}}}});
+	setup.render();
+	CHECK(bytesOf(setup.waitForDrums(2)) == Messages{{0x90, 50}, {0x80, 50}});
+	CHECK(setup.wait(0).empty());
+}
+
+TEST_CASE("a MIDI track's mute ends each drum output's notes", "[integration]")
+{
+	Setup setup;
+	const ObjectId channel = setup.midiTrack({{0, 2 * g_quarter, 36}, {0, 2 * g_quarter, 38}}, toSynth());
+	drumMap(setup, channel,
+		{{{"pitch", 36}, {"oNote", 60}}, {{"pitch", 38}, {"oNote", 60}, {"output", "dummy/out/Drums"}}});
+	REQUIRE(setup.play(1).size() == 1);
+	REQUIRE(setup.waitForDrums(1).size() == 1);
+	run(setup.client, "channel.set", {{"channel", channel}, {"mute", true}});
+	setup.render();
+	CHECK(bytesOf(setup.wait(2)) == Messages{{0x90, 60}, {0x80, 60}});
+	CHECK(bytesOf(setup.waitForDrums(2)) == Messages{{0x90, 60}, {0x80, 60}});
+}
+
+TEST_CASE("a drum sound's output follows the notes a MIDI insert plays for it", "[integration]")
+{
+	Setup setup;
+	const ObjectId channel = setup.midiTrack({{0, g_quarter / 16, 38}}, toSynth());
+	drumMap(setup, channel, toDrums(38));
+	const Json effect = {{"effect", "chordGenerator"}, {"parameters", {{"chord", "Major"}}}};
+	run(setup.client, "channel.set", {{"channel", channel}, {"midiInserts", {{"slots", {effect}}}}});
+	setup.play(0);
+	CHECK(bytesOf(setup.waitForDrums(6)) ==
+		Messages{{0x90, 38}, {0x90, 42}, {0x90, 45}, {0x80, 38}, {0x80, 42}, {0x80, 45}});
+	CHECK(setup.wait(0).empty());
+}
+
+TEST_CASE("equal drum notes on two explicit ports are chased and stopped independently", "[integration]")
+{
+	Setup setup;
+	const ObjectId channel =
+		setup.midiTrack({{0, g_quarter, 36}, {0, g_quarter, 38}}, {{"midiPort", "dummy/out/Unused"}});
+	drumMap(setup, channel,
+		{{{"pitch", 36}, {"oNote", 60}, {"output", "dummy/out/Synth"}},
+			{{"pitch", 38}, {"oNote", 60}, {"output", "dummy/out/Drums"}}});
+	run(setup.client, "settings.set", {{"key", "midi.chaseNotes"}, {"value", true}});
+	run(setup.client, "transport.locate", {{"position", 3000}});
+	REQUIRE(setup.play(1).size() == 1);
+	REQUIRE(setup.waitForDrums(1).size() == 1);
+	run(setup.client, "transport.stop");
+	setup.render();
+	CHECK(bytesOf(setup.wait(2)) == Messages{{0x90, 60}, {0x80, 60}});
+	CHECK(bytesOf(setup.waitForDrums(2)) == Messages{{0x90, 60}, {0x80, 60}});
 }

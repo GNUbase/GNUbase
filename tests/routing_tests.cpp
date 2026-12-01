@@ -283,6 +283,118 @@ TEST_CASE("outputs and sends never close a loop, through nested groups and effec
 	CHECK(graph.at("order").size() == graph.at("nodes").size());
 }
 
+TEST_CASE("an audio track's input takes output busses, group and effect channels, but never in a loop", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json busses = run(client, "project.get").at("busses");
+	const ObjectId in = busses[0].at("id").get<ObjectId>();
+	const ObjectId out = busses[1].at("id").get<ObjectId>();
+	const ObjectId audio = channelOf(run(client, "track.add", {{"type", "audio"}}));
+	const ObjectId other = channelOf(run(client, "track.add", {{"type", "audio"}}));
+	const ObjectId group = channelOf(run(client, "track.add", {{"type", "group"}}));
+	const ObjectId effect = channelOf(run(client, "track.add", {{"type", "effect"}}));
+	const ObjectId folder = channelOf(run(client, "track.add", {{"type", "folder"}, {"groupChannel", true}}));
+
+	// An audio track records what an input bus brings in, and what an output bus, a group or an effect channel plays
+	// (reference manual pp. 472-473), a folder's group channel too.
+	for (const ObjectId source : {in, out, group, effect, folder})
+	{
+		run(client, "channel.set", {{"channel", audio}, {"output", 0}, {"input", source}});
+		CHECK(channel(client, audio).at("input") == source);
+	}
+	// Only audio tracks have an input, and only those sources can be one.
+	CHECK_THAT(reject(client, "channel.set", {{"channel", group}, {"input", out}}), ContainsSubstring("input"));
+	CHECK_THAT(reject(client, "channel.set", {{"channel", audio}, {"input", other}}), ContainsSubstring("input"));
+	run(client, "channel.set", {{"channel", audio}, {"input", 0}});
+	CHECK(channel(client, audio).at("input") == 0);
+
+	// A track that plays into the group can't record it: its audio would come back to it.
+	run(client, "channel.set", {{"channel", audio}, {"output", group}});
+	CHECK_THAT(reject(client, "channel.set", {{"channel", audio}, {"input", group}}), ContainsSubstring("loop"));
+	// So it can't record the main mix it plays into, either.
+	run(client, "channel.set", {{"channel", audio}, {"output", out}});
+	CHECK_THAT(reject(client, "channel.set", {{"channel", audio}, {"input", out}}), ContainsSubstring("loop"));
+	// And a track that records the group can't play into it, which the reverse of the same loop catches.
+	run(client, "channel.set", {{"channel", audio}, {"input", group}});
+	CHECK_THAT(reject(client, "channel.set", {{"channel", audio}, {"output", group}}), ContainsSubstring("loop"));
+	// Through another channel: the group plays into the effect channel, so the track can't record that.
+	run(client, "channel.set", {{"channel", audio}, {"input", 0}, {"output", group}});
+	run(client, "channel.set", sends(group, {{{"send", 1}, {"destination", effect}}}));
+	CHECK_THAT(reject(client, "channel.set", {{"channel", audio}, {"input", effect}}), ContainsSubstring("loop"));
+	// A track that plays into an output bus can't record it: the bus's audio holds the track's own.
+	const ObjectId spare = run(client, "bus.add", {{"direction", "output"}}).at("bus").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", audio}, {"output", spare}});
+	CHECK_THAT(reject(client, "channel.set", {{"channel", audio}, {"input", spare}}), ContainsSubstring("loop"));
+	// Nor can one that records it play into it.
+	run(client, "channel.set", {{"channel", audio}, {"output", out}});
+	run(client, "channel.set", {{"channel", audio}, {"input", spare}});
+	CHECK_THAT(reject(client, "channel.set", {{"channel", audio}, {"output", spare}}), ContainsSubstring("loop"));
+
+	// The group's audio reaches the track's channel, after the group's fader, and the order has the group first.
+	run(client, "channel.set", {{"channel", audio}, {"input", group}, {"output", out}});
+	const Json graph = run(client, "graph.get");
+	const size_t count = graph.at("nodes").size();
+	size_t groupNode = count;
+	size_t trackNode = count;
+	for (size_t index = 0; index < count; ++index)
+	{
+		const Json& node = graph.at("nodes")[index];
+		if (node.at("object") == group && node.at("kind") == "channel")
+			groupNode = index;
+		if (node.at("object") == audio && node.at("kind") == "channel")
+			trackNode = index;
+	}
+	REQUIRE(groupNode < count);
+	REQUIRE(trackNode < count);
+	const std::vector<int> inputs = graph.at("nodes")[trackNode].at("audioInputs").get<std::vector<int>>();
+	CHECK(std::find(inputs.begin(), inputs.end(), static_cast<int>(groupNode)) != inputs.end());
+	const std::vector<int> order = graph.at("order").get<std::vector<int>>();
+	CHECK(std::find(order.begin(), order.end(), static_cast<int>(groupNode)) <
+		std::find(order.begin(), order.end(), static_cast<int>(trackNode)));
+	CHECK(order.size() == count);
+}
+
+TEST_CASE("an audio track that monitors a group channel plays what the group plays", "[integration]")
+{
+	// The sine through a track that plays into a group channel, which goes to a spare output bus, and a track that
+	// records the group: the main mix holds what it plays. Reference manual pp. 472-473.
+	const auto render = [](bool monitor, int64_t frames)
+	{
+		Engine engine;
+		Client client(engine);
+		run(client, "audio.setDevice",
+			{{"blockSize", 64}, {"inputChannels", 2}, {"outputChannels", 2}, {"captureSeconds", 1},
+				{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 441.0}, {"Level", 0.5}}}}}});
+		const ObjectId spare = run(client, "bus.add", {{"direction", "output"}}).at("bus").at("id").get<ObjectId>();
+		const ObjectId source = channelOf(run(client, "track.add", {{"type", "audio"}}));
+		const ObjectId group = channelOf(run(client, "track.add", {{"type", "group"}}));
+		const ObjectId recorder = channelOf(run(client, "track.add", {{"type", "audio"}}));
+		run(client, "channel.set", {{"channel", source}, {"monitor", true}, {"output", group}});
+		run(client, "channel.set", {{"channel", group}, {"output", spare}});
+		run(client, "channel.set", {{"channel", recorder}, {"input", group}, {"monitor", monitor}});
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", frames}});
+		return run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", frames}})
+			.at("samples")
+			.get<std::vector<float>>();
+	};
+
+	// Both strips glide their input in over the first block; after that the track plays the group's audio as it is.
+	const std::vector<float> played = render(true, 1000);
+	const std::vector<float>& mono = sine();
+	size_t wrong = 0;
+	size_t first = 0;
+	for (size_t i = 2 * size_t{64}; i < played.size(); ++i)
+		if (std::abs(played[i] - mono[i]) > 1e-6 && wrong++ == 0)
+			first = i;
+	INFO(wrong << " wrong frames, the first at " << first << ": " << played[first] << " instead of " << mono[first]);
+	CHECK(wrong == 0);
+	// Not monitoring it, the track plays nothing of the group, as it plays nothing of an input bus.
+	const std::vector<float> unmonitored = render(false, 1000);
+	CHECK(std::none_of(unmonitored.begin(), unmonitored.end(), [](float sample) { return sample != 0.0f; }));
+}
+
 TEST_CASE("a send's destination track going clears it; duplicates send to the copies of their destinations", "[unit]")
 {
 	Engine engine;

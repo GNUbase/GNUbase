@@ -119,9 +119,10 @@ namespace gnubase::ui
 
 	// Fills an element of a document with the event display and follows the project through the engine binding: an
 	// overview line, the ruler, a lane of events per track, the project cursor and the cross-hair cursor, classed for
-	// the style sheets. While playing it reads the playback position once a frame. Use it on the UI thread; the
-	// engine and the binding must outlive it. If the element goes, e.g. when live reload loads its document again,
-	// the display shows nothing more.
+	// the style sheets. While playing it reads the playback position once a frame. It reads the whole project after a
+	// change through reads, shared with the other views that do (the marker lines, the markers window, the MIDI
+	// editors). Use it on the UI thread; the engine, the binding and reads must outlive it. If the element goes, e.g.
+	// when live reload loads its document again, the display shows nothing more.
 	//
 	// The document may have the display's menus and buttons, which the display then drives (eventdisplaymenus.cpp,
 	// resources/ui/project.rml): a ruler time format menu #ruler-format-menu, which a right click in the ruler opens
@@ -132,7 +133,7 @@ namespace gnubase::ui
 	class EventDisplay final : private Rml::EventListener
 	{
 	public:
-		EventDisplay(engine::Engine& engine, EngineBinding& binding, Rml::Element& root);
+		EventDisplay(engine::Engine& engine, EngineBinding& binding, ProjectReads& reads, Rml::Element& root);
 		~EventDisplay() override;
 		EventDisplay(const EventDisplay&) = delete;
 		EventDisplay& operator=(const EventDisplay&) = delete;
@@ -515,6 +516,7 @@ namespace gnubase::ui
 			Click,         // splits, glues or erases where it is released, unless it moved
 			FadeIn,        // the fade in handle of the pressed audio event
 			FadeOut,       // its fade out handle
+			Crossfade,     // a crossfade's zone, where its events overlap: dragged out of the event, it is removed
 			Volume,        // its event volume control
 			VolumePoint,   // a point of its volume curve, with the draw tool
 			Automation,    // on an automation track (automationtracks.cpp)
@@ -567,6 +569,9 @@ namespace gnubase::ui
 			// it is muted, m_mutedPieces has what shows.
 			bool onTrackLane = false;
 			bool audio = false; // audio events keep their length in samples when moved by ticks
+			// An audio event's hitpoints that count, inside it, where they play, in seconds (reference manual
+			// p. 636): the project window shows them for the selected event.
+			std::vector<double> hitpoints;
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -807,6 +812,13 @@ namespace gnubase::ui
 		// Starts dragging a fade handle when x and y dp in the event lanes are at one of the pressed event's.
 		bool fadeDown(const Shown& shown, double x, double y);
 		void fadeUp();
+		// The crossfade that plays at x dp in the event lanes in the pressed event, as showFades has it: the later
+		// of two overlapping events on a track, 0 for none.
+		uint64_t crossfadeAt(const Shown& shown, double x) const;
+		// Starts dragging a crossfade's zone when x dp is where the pressed event overlaps the one before it.
+		bool crossfadeDown(const Shown& shown, double x);
+		// The release of a Drag::Crossfade at y dp: dragged out of the event's lane, the crossfade is removed.
+		void crossfadeUp(double y);
 		// The fade length in seconds that a drag of a handle gives an event's fade in or fade out.
 		double draggedFade(uint64_t event, bool in) const;
 		void showFades(); // the fade lines and the selected audio events' handles
@@ -949,6 +961,9 @@ namespace gnubase::ui
 		// The grid lines (#412, reference manual p. 109): the grid in use near the view, whether snap is on or not.
 		void showGrid();
 		void placeCuttingPositions(); // setCuttingPositions' lines, after the view changed
+		// The selected audio events' hitpoints (reference manual p. 636): a line with a handle at the top of the
+		// event's lane at each that counts, while the zoom is high enough; after the view or the project changed.
+		void placeHitpoints();
 		// The automation lane of a display lane, or null for a track's own lane.
 		const AutomationView* automationAt(size_t lane) const;
 		double automationValue(size_t lane, double y) const; // y dp in the event lanes, as a display value
@@ -1001,6 +1016,7 @@ namespace gnubase::ui
 
 		engine::Engine& m_engine;
 		EngineBinding& m_binding;
+		ProjectReads& m_reads;
 		const std::string m_wheelSteps; // what the wheel's steps over events change, for EngineBinding::sendStep
 		const std::string m_curveSteps; // what Nudge and Delete of selected curve points change, as m_wheelSteps
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for the binding's answers after it went
@@ -1092,8 +1108,10 @@ namespace gnubase::ui
 		std::set<uint64_t> m_locked;
 		std::set<uint64_t> m_shared;
 		std::map<uint64_t, AudioEventSpan> m_audioSpans;
-		std::string m_partMarksRml;     // what m_partMarks holds
-		Rml::Element* m_cuts = nullptr; // the .cutting-position lines
+		std::string m_partMarksRml;          // what m_partMarks holds
+		Rml::Element* m_cuts = nullptr;      // the .cutting-position lines
+		Rml::Element* m_hitpoints = nullptr; // the selected audio events' .hitpoint markers
+		std::string m_hitpointRows;          // what m_hitpoints holds
 		Rml::Element* m_volumeReadout = nullptr;
 		std::vector<int64_t> m_cuttingPositions;
 		size_t m_cutsShown = 0;                 // lines in m_cuts
@@ -1116,7 +1134,7 @@ namespace gnubase::ui
 		uint64_t m_resizeGesture = 0;   // counts drags of edges, so that late answers are dropped
 		uint64_t m_dragEvent = 0;       // pressed on
 		bool m_dragMoved = false;
-		double m_dragDy = 0.0;             // dp, dragging the event volume or a curve point
+		double m_dragDy = 0.0;             // dp, dragging the event volume, a curve point or a crossfade
 		double m_volumeDy = 0.0;           // dp from the press to the mouse, dragging the event volume
 		std::optional<size_t> m_dragPoint; // the curve point dragged, none for a new one
 		std::optional<size_t> m_dragBend;  // the curve point whose bend to the next one a drag changes

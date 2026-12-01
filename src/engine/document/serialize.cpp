@@ -801,7 +801,7 @@ namespace gnubase::engine
 		{
 			Json& points = json["expressions"] = Json::array();
 			for (const ExpressionPoint& point : note.expressions)
-				points.push_back({{"type", g_expressionNames.at(static_cast<size_t>(point.type))},
+				points.push_back({{"type", g_pointExpressionNames.at(static_cast<size_t>(point.type))},
 					{"position", point.position}, {"value", point.value}});
 		}
 		return json;
@@ -939,7 +939,9 @@ namespace gnubase::engine
 	{
 		return {{"id", group.id}, {"name", group.name}, {"channels", group.channels}, {"volume", group.volume},
 			{"pan", group.pan}, {"mute", group.mute}, {"record", group.record}, {"eq", group.eq},
-			{"dynamics", group.dynamics}, {"sends", group.sends}, {"vca", group.vca}};
+			{"dynamics", group.dynamics}, {"sends", group.sends}, {"inserts", group.inserts},
+			{"automation", group.automation}, {"routing", group.routing}, {"selection", group.selection},
+			{"vca", group.vca}};
 	}
 
 	LinkGroup linkGroupFromJson(const Json& json, const LinkGroup& fallback)
@@ -955,6 +957,10 @@ namespace gnubase::engine
 		group.eq = json.value("eq", group.eq);
 		group.dynamics = json.value("dynamics", group.dynamics);
 		group.sends = json.value("sends", group.sends);
+		group.inserts = json.value("inserts", group.inserts);
+		group.automation = json.value("automation", group.automation);
+		group.routing = json.value("routing", group.routing);
+		group.selection = json.value("selection", group.selection);
 		group.vca = json.value("vca", group.vca);
 		return group;
 	}
@@ -1858,11 +1864,12 @@ namespace gnubase::engine
 			const std::string where = name + "[" + std::to_string(i) + "]";
 			const auto type = item.at("type").get<std::string>();
 			// An index, not an iterator: it is a pointer in some standard libraries.
-			const auto index = static_cast<size_t>(
-				std::find(g_expressionNames.begin(), g_expressionNames.end(), type) - g_expressionNames.begin());
-			if (index == g_expressionNames.size() && loading)
+			const auto index =
+				static_cast<size_t>(std::find(g_pointExpressionNames.begin(), g_pointExpressionNames.end(), type) -
+					g_pointExpressionNames.begin());
+			if (index == g_pointExpressionNames.size() && loading)
 				continue;
-			if (index == g_expressionNames.size())
+			if (index == g_pointExpressionNames.size())
 				throw std::invalid_argument(where + ".type: there is no expression " += type);
 			ExpressionPoint point;
 			point.type = static_cast<plugin::NoteExpression>(index);
@@ -1890,7 +1897,11 @@ namespace gnubase::engine
 			{"items",
 				{{"type", "object"}, {"additionalProperties", false}, {"required", {"type", "position", "value"}},
 					{"properties",
-						{{"type", {{"type", "string"}, {"enum", g_expressionNames}}},
+						{{"type",
+							 {{"type", "string"}, {"enum", g_pointExpressionNames},
+								 {"description",
+									 "A common expression or cc0-cc127, pitchBend, aftertouch or polyPressure. "
+									 "MIDI expression values are 0-1; pitchBend is centered at 0.5."}}},
 							{"position", {{"type", "integer"}}}, {"value", {{"type", "number"}}}}}}}};
 	}
 
@@ -2554,6 +2565,11 @@ namespace gnubase::engine
 				if (isSendDestination(project, destination) && !routingLoops(project, id, destination))
 					send.destination = destination;
 			}
+		// So does an audio track's input, which a hand-edited entry may point anywhere (reference manual pp. 472-473),
+		// once the sends are as they stay: an input whose audio would come back would close a loop in the graph.
+		for (auto& [id, channel] : project.channels)
+			if (!isInputSource(project, channel.input) || routingLoops(project, channel.input, id))
+				channel.input = 0;
 		for (const Json& item : json.at("media"))
 		{
 			const auto id = item.at("id").get<ObjectId>();

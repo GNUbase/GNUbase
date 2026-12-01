@@ -431,12 +431,21 @@ namespace gnubase::ui
 		return options;
 	}
 
-	widgets::Options inputChoices(const Json& project)
+	// Where an audio track records from: an input bus, or an output bus, a group or an effect channel whose audio
+	// doesn't come back to it, which it then plays as it monitors it (reference manual pp. 472-473).
+	widgets::Options inputChoices(const Json& project, uint64_t channel)
 	{
 		widgets::Options options{{"0", "No Bus"}};
 		for (const Json& bus : project.at("busses"))
 			if (bus.at("direction") == "input")
 				options.emplace_back(std::to_string(bus.at("id").get<uint64_t>()), bus.at("name"));
+		for (const Json& bus : project.at("busses"))
+			if (bus.at("direction") == "output" && !routesTo(project, channel, bus.at("id").get<uint64_t>()))
+				options.emplace_back(std::to_string(bus.at("id").get<uint64_t>()), bus.at("name"));
+		for (const Json& track : project.at("tracks"))
+			if ((track.at("type") == "group" || track.at("type") == "effect" || track.at("type") == "folder") &&
+				track.at("channel") != 0 && !routesTo(project, channel, track.at("channel").get<uint64_t>()))
+				options.emplace_back(std::to_string(track.at("channel").get<uint64_t>()), track.at("name"));
 		return options;
 	}
 
@@ -453,8 +462,12 @@ namespace gnubase::ui
 			pending.pop_back();
 			if (next == to)
 				return true;
-			if (!seen.insert(next).second)
+			if (next == 0 || !seen.insert(next).second) // a channel without a destination leads nowhere
 				continue;
+			// The channels that record next's audio play after it, as its output and sends do.
+			for (const Json& recording : *channels)
+				if (recording.at("input") == next)
+					pending.push_back(recording.at("id").get<uint64_t>());
 			const auto channel = std::find_if(
 				channels->begin(), channels->end(), [next](const Json& each) { return each.at("id") == next; });
 			if (channel != channels->end())
@@ -509,7 +522,8 @@ namespace gnubase::ui
 				trackType(track.at("type").get<std::string>()), track.at("name").get<std::string>(), channel->second,
 				track.value("picture", std::string()),
 				color.is_string() && relativeLuminance(color.get<std::string>()).has_value() ? color.get<std::string>()
-																							 : std::string()});
+																							 : std::string(),
+				!track.value("frozen", Json()).is_null()});
 		}
 		busses("output");
 		return result;
@@ -641,7 +655,9 @@ namespace gnubase::ui
 							Json before;
 							if (const Json* channel = takeChannel(m_project, each, &before))
 							{
+								// A new input changes the lists of the strips that record from a channel too.
 								rerouted = rerouted || routing(before) != routing(*channel) ||
+									before.value("input", Json()) != channel->value("input", Json()) ||
 									before.value("format", Json()) != channel->value("format", Json());
 								showChannel(channel->at("id").get<uint64_t>());
 							}
@@ -899,8 +915,14 @@ namespace gnubase::ui
 		{
 			const bool audio = channel->channel != nullptr && channel->channel->at("format") != "none";
 			const bool vca = channel->type == "vca"; // a fader and buttons (reference manual p. 515)
-			// The display line opens its menu, and a double click types its group's name (p. 459).
-			std::string rml = R"(<div class="mixer-channel-name"/><textdisplay class="mixer-link")" +
+			// The display line opens its menu, and a double click types its group's name (p. 459). The strip's top row
+			// has the name and, on an audio or instrument track, Freeze Channel (reference manual pp. 220, 991-993),
+			// lit while the track is frozen.
+			std::string rml = R"(<div class="mixer-top"><div class="mixer-channel-name"/>)" +
+				std::string(channel->channel != nullptr && (channel->type == "audio" || channel->type == "instrument")
+						? R"(<button class="toggle freeze" control="freeze" title="Freeze Channel">F</button>)"
+						: "") +
+				R"(</div><textdisplay class="mixer-link")" +
 				std::string(channel->channel != nullptr ? R"( menu="mixer-link-menu" title="Link Settings")" : "") +
 				R"(/><div class="mixer-picture" section="picture" label="Pictures" default="hidden"/>)";
 			// The Routing section, only in the mixers (reference manual p. 471): an audio track's input bus, and where
@@ -1181,6 +1203,9 @@ namespace gnubase::ui
 		for (const char* control : {"mute", "solo", "listen"})
 			if (Rml::Element* button = strip.QuerySelector(std::string("button[control=") + control + "]"))
 				button->SetClass("checked", json.at(control).get<bool>());
+		// Freeze Channel (reference manual pp. 220, 991-993) lights up while the track plays its freeze file.
+		if (Rml::Element* button = strip.QuerySelector("button[control=freeze]"))
+			button->SetClass("checked", channel.frozen);
 		if (Rml::Element* solo = strip.QuerySelector("button[control=solo]"))
 			solo->SetClass("defeated", json.at("soloDefeat").get<bool>());
 		strip.SetClass("combined", json.value("panner", std::string()) == "combined");
@@ -1211,7 +1236,8 @@ namespace gnubase::ui
 			{
 				if (value.is_number())
 					widgets::fill(*control,
-						param == "input" ? inputChoices(m_project) : outputChoices(m_project, channel.type, channel.id),
+						param == "input" ? inputChoices(m_project, channel.id)
+										 : outputChoices(m_project, channel.type, channel.id),
 						std::to_string(value.get<uint64_t>()));
 			}
 			else if (control->GetTagName() == "select" && param.rfind("sends.", 0) != 0)
@@ -1595,7 +1621,8 @@ namespace gnubase::ui
 			fader = faders.front().first;
 		if (Rml::Element* select = field("vcaFader"))
 			widgets::fill(*select, faders, fader);
-		for (const std::string link : {"vca", "volume", "pan", "eq", "dynamics", "sends", "mute", "record"})
+		for (const std::string link : {"vca", "volume", "pan", "eq", "dynamics", "sends", "inserts", "mute",
+				 "automation", "routing", "selection", "record"})
 			if (Rml::Element* box = field(link))
 			{
 				if (link == "vca" ? vca != 0 : group->value(link, false))
@@ -1628,15 +1655,22 @@ namespace gnubase::ui
 				element->SetAttribute("disabled", "");
 		};
 		enable(dialog->QuerySelector("[link=vcaFader]"), on);
-		Rml::Element* volume = dialog->QuerySelector("[link=volume]");
-		enable(volume, !on);
-		if (volume != nullptr && vcaChanged)
-		{
-			if (on)
-				volume->RemoveAttribute("checked");
-			else
-				volume->SetAttribute("checked", "");
-		}
+		// With a VCA fader, only the sends and the routing stay on (reference manual p. 458): the dialog turns the
+		// others off and disables them, and turning Use VCA Fader off again turns the volume back on (p. 517).
+		for (const std::string link : {"volume", "pan", "eq", "dynamics", "sends", "inserts", "mute", "automation",
+				 "routing", "selection", "record"})
+			if (Rml::Element* box = dialog->QuerySelector("[link=" + link + "]"))
+			{
+				const bool stays = link == "sends" || link == "routing";
+				enable(box, stays || !on);
+				if (vcaChanged && !stays)
+				{
+					if (on)
+						box->RemoveAttribute("checked");
+					else if (link == "volume")
+						box->SetAttribute("checked", "");
+				}
+			}
 	}
 
 	void Mixer::linkSettingsEvent(Rml::Event& event)
@@ -1667,7 +1701,8 @@ namespace gnubase::ui
 		const auto* fader = dynamic_cast<Rml::ElementFormControl*>(field("vcaFader"));
 		const bool vca = checked("vca") && fader != nullptr && !fader->GetValue().empty();
 		parameters["vca"] = vca ? std::stoull(fader->GetValue()) : 0;
-		for (const char* link : {"pan", "eq", "dynamics", "sends", "mute", "record"})
+		for (const char* link :
+			{"pan", "eq", "dynamics", "sends", "inserts", "mute", "automation", "routing", "selection", "record"})
 			parameters[link] = checked(link);
 		if (!vca)
 			parameters["volume"] = checked("volume");
@@ -1858,15 +1893,25 @@ namespace gnubase::ui
 			{
 				if (const MixerChannel* channel = channelOf(target); channel != nullptr && channel->channel != nullptr)
 				{
-					// Solo: Ctrl-click (Cmd on macOS) solos exclusively, Alt-click and click and hold switch solo
-					// defeat (p. 466).
 					const std::string control = attribute(*target, "control");
-					Json parameters = control == "solo"
-						? soloClick(*channel->channel, held(event, "ctrl_key") || held(event, "meta_key"),
-							  held(event, "alt_key") || m_soloHold.held(*target))
-						: Json{{control, !channel->channel->at(control).get<bool>()}};
-					parameters["channel"] = channel->id;
-					m_binding.send("channel.set", std::move(parameters));
+					// Freeze Channel (reference manual pp. 220, 991-993) goes to the strip's track, through the app's
+					// freeze or unfreeze options.
+					if (control == "freeze")
+					{
+						if (channel->track != 0 && m_actions.freezeChannel)
+							m_actions.freezeChannel(*target, channel->track);
+					}
+					else
+					{
+						// Solo: Ctrl-click (Cmd on macOS) solos exclusively, Alt-click and click and hold switch solo
+						// defeat (p. 466).
+						Json parameters = control == "solo"
+							? soloClick(*channel->channel, held(event, "ctrl_key") || held(event, "meta_key"),
+								  held(event, "alt_key") || m_soloHold.held(*target))
+							: Json{{control, !channel->channel->at(control).get<bool>()}};
+						parameters["channel"] = channel->id;
+						m_binding.send("channel.set", std::move(parameters));
+					}
 				}
 			}
 			break;

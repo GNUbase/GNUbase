@@ -68,6 +68,18 @@ namespace
 		return found[0].value("attributes", Json::object()).contains("checked");
 	}
 
+	// The copy jobs (audioFile.import's) among all jobs: importing also starts a clip.detectHitpoints job when
+	// editing.automaticHitpointDetection is on, which these tests don't count.
+	size_t copyJobs(test::UiApp& app)
+	{
+		const Json list = app.call("job.list");
+		size_t count = 0;
+		for (const Json& job : list.at("jobs"))
+			if (job.at("kind") == "audioFile.import")
+				++count;
+		return count;
+	}
+
 	// File > Import > Audio File: the file dialog answered with files as the user would, then OK in the Import
 	// Options dialog with Import Files on One Track and Split Channels as oneTrack and split say.
 	void importAudio(test::UiApp& app, const std::vector<std::string>& files, bool oneTrack = false, bool split = false)
@@ -513,13 +525,13 @@ TEST_CASE("Use Settings imports audio files without the Import Options dialog, w
 	set("editing.importAudioCopy", false);
 	set("editing.importAudioConvert", false);
 	const std::string slow = writeAudio(dir.path() / "slow.wav", 4410, 1, 44100);
-	const size_t jobs = app.call("job.list").at("jobs").size();
+	const size_t jobs = copyJobs(app);
 	display.importFiles({slow});
 	REQUIRE(app.waitUntil([&events] { return events().size() == 6; }));
 	Json media = app.call("project.get").at("media")[5];
 	CHECK(media.at("path") == slow);
 	CHECK(media.at("sampleRate") == 44100.0);
-	CHECK(app.call("job.list").at("jobs").size() == jobs);
+	CHECK(copyJobs(app) == jobs);
 
 	// Convert on, Copy still off: converted into the project's Audio folder at its sample rate.
 	set("editing.importAudioConvert", true);
@@ -528,7 +540,7 @@ TEST_CASE("Use Settings imports audio files without the Import Options dialog, w
 	media = app.call("project.get").at("media")[6];
 	CHECK(media.at("path") == (folder / "Audio" / "slow.wav").u8string());
 	CHECK(media.at("sampleRate") == 48000.0);
-	CHECK(app.call("job.list").at("jobs").size() == jobs);
+	CHECK(copyJobs(app) == jobs);
 
 	// The pool's Import Medium (clips only) and the selected track use the settings too. kick is 48 kHz and outside
 	// the project: with Copy off (Convert on, nothing to convert) it keeps its path and no copy job starts, which the
@@ -540,7 +552,7 @@ TEST_CASE("Use Settings imports audio files without the Import Options dialog, w
 	const Json pool = app.call("project.get").at("media");
 	REQUIRE(pool.size() == 8);
 	CHECK(pool[7].at("path") == kick);
-	CHECK(app.call("job.list").at("jobs").size() == jobs);
+	CHECK(copyJobs(app) == jobs);
 	const uint64_t selected = project.at("tracks")[0].at("id").get<uint64_t>();
 	display.importToSelection({kick, snare}, {selected});
 	REQUIRE(app.waitUntil([&events] { return events().size() == 9; }));
@@ -584,13 +596,13 @@ TEST_CASE(
 	set("editing.importAudioCopy", false);
 	set("editing.importAudioConvert", false);
 	const std::string slow = writeAudio(dir.path() / "slow.wav", 4410, 1, 44100);
-	const size_t jobs = app.call("job.list").at("jobs").size();
+	const size_t jobs = copyJobs(app);
 	drop(app, {slow}, x, 20.0);
 	REQUIRE(app.waitUntil([&events] { return events().size() == 1; }));
 	CHECK(!dialogShown(app));
 	CHECK(events()[0].at("track") == track.at("id"));
 	CHECK(media()[0].at("path") == slow);
-	CHECK(app.call("job.list").at("jobs").size() == jobs);
+	CHECK(copyJobs(app) == jobs);
 
 	// Split Channels on with a name format: the dropped stereo file splits into mono media named as the setting says,
 	// still with no dialog.
@@ -978,12 +990,12 @@ TEST_CASE("The preferences' Editing > Audio page sets On Import Audio Files and 
 	// isn't split: with Copy off it keeps its original path and no copy job starts (with Copy on it would be copied
 	// into Audio by a job).
 	const std::string mono = writeAudio(dir.path() / "mono.wav", 4800);
-	const size_t jobs = app.call("job.list").at("jobs").size();
+	const size_t jobs = copyJobs(app);
 	display.importFiles({mono});
 	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("audioEvents").size() == 3; }));
 	CHECK(!dialogShown(app));
 	CHECK(app.call("project.get").at("media")[2].at("path") == mono);
-	CHECK(app.call("job.list").at("jobs").size() == jobs);
+	CHECK(copyJobs(app) == jobs);
 
 	// Open Options Dialog resets Do not ask again: the dialog opens, starting from the same settings.
 	openPreferences();

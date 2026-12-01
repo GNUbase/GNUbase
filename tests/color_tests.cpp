@@ -1067,8 +1067,9 @@ TEST_CASE("the project colors setup dialog gives a color changed in the picker's
 TEST_CASE("the list editor colors its events through its event colors menu", "[ui]")
 {
 	// The list editor has the Event Colors menu too (reference manual pp. 1133-1134, 1249, 1255): the events in its
-	// event display in the scheme's colors. Velocity and pitch color notes, channel and part every event; selected
-	// events and those of parts that aren't editable keep the style sheets' look.
+	// event display in the scheme's colors. Velocity and pitch color the notes, channel every event with a channel,
+	// part every event, grid match every event by its grid position in the bar or off the grid; selected events and
+	// those of parts that aren't editable keep the style sheets' look.
 	ProjectWindow window;
 	test::UiApp& app = window.app;
 	const auto track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
@@ -1134,6 +1135,28 @@ TEST_CASE("the list editor colors its events through its event colors menu", "[u
 	REQUIRE(app.waitUntil([&] { return color("note", note) == colors.at("channel").at(2); }));
 	CHECK(color("controller", controller) == colors.at("channel").at(3));
 
+	// Grid Match (p. 1133): an event starting on a grid line in the color of its position in the bar, one off the grid
+	// in the palette's last color. The note at the project's start in the first position's, the controller 2 quarters
+	// on in the third's, a note one tick after the project's start off the grid.
+	app.call("midiPart.set", {{"part", part}, {"length", 4 * time::g_ticksPerQuarter}});
+	app.call("quantize.set", {{"settings", {{"grid", "1/4"}}}});
+	app.call("controller.set",
+		{{"part", part}, {"controllers", {{{"id", controller}, {"position", 2 * time::g_ticksPerQuarter}}}}});
+	const auto off =
+		app.call("note.add",
+			   {{"part", part}, {"notes", {{{"position", 1}, {"length", 480}, {"pitch", 64}, {"velocity", 0.5}}}}})
+			.at("notes")
+			.at(0)
+			.at("id")
+			.get<uint64_t>();
+	choose("[event-colors=gridMatch]");
+	REQUIRE(app.waitUntil([&] { return color("note", note) == colors.at("gridMatch").at(0); }));
+	CHECK(color("controller", controller) == colors.at("gridMatch").at(2));
+	REQUIRE(app.waitUntil([&] { return color("note", off) == colors.at("gridMatch").at(16); }));
+	CHECK(color("note", off) != color("note", note)); // one tick apart, different colors
+	CHECK(scheme() == "gridMatch");
+	CHECK(elements("#list-event-colors-menu menuitem[event-colors=gridMatch][checked]").size() == 1);
+
 	// Part: every event in its part's color, its own or else its track's, as background-color.
 	choose("[event-colors=part]");
 	REQUIRE(app.waitUntil([&] { return color("note", note) == "#2040e0"; }));
@@ -1156,6 +1179,9 @@ TEST_CASE("the list editor colors its events through its event colors menu", "[u
 
 	// Setup opens the scheme's setup dialog; the colors it sets go to the events at once.
 	choose("[event-colors=channel]");
+	// Setup is disabled under Part until the menu follows the new scheme; a click before that does nothing.
+	REQUIRE(app.waitUntil(
+		[&] { return elements("#list-event-colors-menu menuitem[event-colors-setup][disabled]").empty(); }));
 	choose("[event-colors-setup]");
 	REQUIRE(app.waitUntil([&] { return !elements("#event-colors-dialog").empty(); }));
 	CHECK(elements("#event-colors-dialog .dialog-titlebar").at(0).value("text", "") == "Channel Colors Setup");
