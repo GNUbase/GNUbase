@@ -565,6 +565,9 @@ namespace gnubase::ui
 			// it is muted, m_mutedPieces has what shows.
 			bool onTrackLane = false;
 			bool audio = false; // audio events keep their length in samples when moved by ticks
+			// An audio event's hitpoints that count, inside it, where they play, in seconds (reference manual
+			// p. 636): the project window shows them for the selected event.
+			std::vector<double> hitpoints;
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -947,6 +950,9 @@ namespace gnubase::ui
 		// The grid lines (#412, reference manual p. 109): the grid in use near the view, whether snap is on or not.
 		void showGrid();
 		void placeCuttingPositions(); // setCuttingPositions' lines, after the view changed
+		// The selected audio events' hitpoints (reference manual p. 636): a line with a handle at the top of the
+		// event's lane at each that counts, while the zoom is high enough; after the view or the project changed.
+		void placeHitpoints();
 		// The automation lane of a display lane, or null for a track's own lane.
 		const AutomationView* automationAt(size_t lane) const;
 		double automationValue(size_t lane, double y) const; // y dp in the event lanes, as a display value
@@ -1088,8 +1094,10 @@ namespace gnubase::ui
 		std::set<uint64_t> m_locked;
 		std::set<uint64_t> m_shared;
 		std::map<uint64_t, AudioEventSpan> m_audioSpans;
-		std::string m_partMarksRml;     // what m_partMarks holds
-		Rml::Element* m_cuts = nullptr; // the .cutting-position lines
+		std::string m_partMarksRml;          // what m_partMarks holds
+		Rml::Element* m_cuts = nullptr;      // the .cutting-position lines
+		Rml::Element* m_hitpoints = nullptr; // the selected audio events' .hitpoint markers
+		std::string m_hitpointRows;          // what m_hitpoints holds
 		Rml::Element* m_volumeReadout = nullptr;
 		std::vector<int64_t> m_cuttingPositions;
 		size_t m_cutsShown = 0;                 // lines in m_cuts
