@@ -568,7 +568,9 @@ namespace gnubase::engine
 				track.quickControls.at(slot) = assigned;
 			}
 			else
+			{
 				track.quickControls.at(slot) = std::nullopt;
+			}
 			context.emit("track.changed", {{"track", toJson(track)}});
 			return quickControlSlots(project, track);
 		}
@@ -579,10 +581,11 @@ namespace gnubase::engine
 			const Json& parameters = context.parameters();
 			Track& track = quickControlTrack(project, parameters);
 			const size_t slot = quickControlSlot(parameters);
-			require(track.quickControls.at(slot).has_value(),
-				"slot " + std::to_string(slot) + " has no parameter assigned");
+			const std::optional<AutomationTarget>& assigned = track.quickControls.at(slot);
+			if (!assigned.has_value())
+				throw CommandError("slot " + std::to_string(slot) + " has no parameter assigned");
 			Channel& channel = project.channels.at(track.channel);
-			const ChannelParameter parameter = findParameter(project, channel, track.quickControls.at(slot).value());
+			const ChannelParameter parameter = findParameter(project, channel, *assigned);
 			return applyParameterValue(project, context, model, channel, parameter, parameters);
 		}
 

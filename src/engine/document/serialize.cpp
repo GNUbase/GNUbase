@@ -1049,27 +1049,30 @@ namespace gnubase::engine
 		return map;
 	}
 
-	// A quick control's target from a file (Track::quickControls, #195): an entry that isn't an object, or whose type
-	// this build doesn't know, e.g. from a newer one, leaves the slot empty.
-	static std::optional<AutomationTarget> quickControlTargetFromJson(const Json& json)
+	namespace
 	{
-		if (!json.is_object())
-			return std::nullopt;
-		const std::optional<AutomationTargetType> type =
-			automationTargetTypeFromName(json.value("type", std::string()));
-		if (!type.has_value())
-			return std::nullopt;
-		AutomationTarget target;
-		target.type = *type;
-		if (json.contains("parameter") && json.at("parameter").is_number_unsigned())
-			target.parameter = json.at("parameter").get<uint32_t>();
-		if (json.contains("number") && json.at("number").is_number_integer())
-			target.number = static_cast<uint8_t>(std::clamp<int64_t>(json.at("number").get<int64_t>(), 0, 127));
-		if (json.contains("channel") && json.at("channel").is_number_integer())
-			target.channel = static_cast<uint8_t>(std::clamp<int64_t>(json.at("channel").get<int64_t>(), 0, 15));
-		if (json.contains("slot") && json.at("slot").is_number_unsigned())
-			target.slot = json.at("slot").get<ObjectId>();
-		return target;
+		// A quick control's target from a file (Track::quickControls, #195): an entry that isn't an object, or whose
+		// type this build doesn't know, e.g. from a newer one, leaves the slot empty.
+		std::optional<AutomationTarget> quickControlTargetFromJson(const Json& json)
+		{
+			if (!json.is_object())
+				return std::nullopt;
+			const std::optional<AutomationTargetType> type =
+				automationTargetTypeFromName(json.value("type", std::string()));
+			if (!type.has_value())
+				return std::nullopt;
+			AutomationTarget target;
+			target.type = *type;
+			if (json.contains("parameter") && json.at("parameter").is_number_unsigned())
+				target.parameter = json.at("parameter").get<uint32_t>();
+			if (json.contains("number") && json.at("number").is_number_integer())
+				target.number = static_cast<uint8_t>(std::clamp<int64_t>(json.at("number").get<int64_t>(), 0, 127));
+			if (json.contains("channel") && json.at("channel").is_number_integer())
+				target.channel = static_cast<uint8_t>(std::clamp<int64_t>(json.at("channel").get<int64_t>(), 0, 15));
+			if (json.contains("slot") && json.at("slot").is_number_unsigned())
+				target.slot = json.at("slot").get<ObjectId>();
+			return target;
+		}
 	}
 
 	Json toJson(const AutomationTarget& target)

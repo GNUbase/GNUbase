@@ -265,12 +265,10 @@ TEST_CASE("quick control assignments are saved with the project, and files from 
 	const Json saved = run(client, "project.get");
 	const Project loaded = projectFromJson(saved);
 	CHECK(loaded.trackById.at(audio.track).quickControls.at(0) == AutomationTarget{AutomationTargetType::Volume});
-	REQUIRE(loaded.trackById.at(audio.track).quickControls.at(2).has_value());
-	CHECK(loaded.trackById.at(audio.track).quickControls.at(2).value().type == AutomationTargetType::Strip);
-	CHECK(loaded.trackById.at(audio.track).quickControls.at(2).value().parameter == 3);
-	REQUIRE(loaded.trackById.at(synth.track).quickControls.at(1).has_value());
-	CHECK(loaded.trackById.at(synth.track).quickControls.at(1).value().type == AutomationTargetType::Instrument);
-	CHECK(loaded.trackById.at(synth.track).quickControls.at(1).value().parameter == processors::TestSynth::Level);
+	CHECK(loaded.trackById.at(audio.track).quickControls.at(2) ==
+		AutomationTarget{AutomationTargetType::Strip, 3, 0, 0, 0});
+	CHECK(loaded.trackById.at(synth.track).quickControls.at(1) ==
+		AutomationTarget{AutomationTargetType::Instrument, processors::TestSynth::Level, 0, 0, 0});
 	CHECK(!loaded.trackById.at(audio.track).quickControls.at(1).has_value());
 	CHECK(toJson(loaded) == saved);
 
