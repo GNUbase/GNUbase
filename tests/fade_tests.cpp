@@ -549,6 +549,7 @@ TEST_CASE(
 		run(session.client, "audio.render", {{"frames", 5000}});
 		run(session.client, "audition.stop");
 		std::vector<std::vector<float>> output;
+		output.reserve(2);
 		for (int channel = 0; channel < 2; ++channel)
 			output.push_back(
 				run(session.client, "audio.capture", {{"channel", channel}, {"start", rendered}, {"frames", 5000}})
