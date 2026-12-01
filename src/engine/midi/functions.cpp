@@ -1279,6 +1279,8 @@ namespace gnubase::engine::midi
 				event.velocity = 0;
 				in.push_back({note.end, event});
 			}
+			if (in.empty())
+				return {};
 			// Note-offs before note-ons at the same sample, as the sequencer sends them.
 			std::stable_sort(in.begin(), in.end(),
 				[](const Timed& a, const Timed& b)

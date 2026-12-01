@@ -520,6 +520,34 @@ TEST_CASE("Merge MIDI in Loop keeps MIDI note expressions through inserts and se
 		}
 }
 
+TEST_CASE("Merge MIDI in Loop keeps channel controllers once through an own-output send without notes", "[integration]")
+{
+	const auto setUp = [](EffectTrack& track)
+	{
+		run(track.client, "controller.add",
+			{{"part", track.part},
+				{"controllers",
+					{{{"position", g_beatTicks / 4}, {"type", "controller"}, {"number", 74}, {"value", 0.5}}}}});
+		track.set("midiInserts", {{"slots", {slot("transformer", {{"action", "Transpose"}, {"value", 12}})}}});
+		track.set("midiSends", {{"slots", {slot("transformer", {{"action", "Transpose"}, {"value", 24}})}}});
+	};
+	EffectTrack played;
+	setUp(played);
+	run(played.client, "transport.play");
+	played.render(g_beat);
+	const std::string expected = played.captured();
+	CHECK_THAT(expected, ContainsSubstring("6000 b0 4a 40"));
+
+	EffectTrack merged;
+	setUp(merged);
+	run(merged.client, "midi.merge",
+		{{"start", 0}, {"end", g_beat}, {"tracks", {merged.track}}, {"includeInserts", true}, {"includeSends", true}});
+	run(merged.client, "event.set", {{"events", {merged.part}}, {"mute", true}});
+	run(merged.client, "transport.play");
+	merged.render(g_beat);
+	CHECK(merged.captured() == expected);
+}
+
 TEST_CASE("merging with Include Inserts plays the controllers and poly pressure into the MIDI inserts with the notes",
 	"[integration]")
 {

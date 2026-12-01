@@ -68,7 +68,8 @@ inserts' MIDI results, and pre sends receive the original points. As in playback
 receive poly pressure and common expression with their notes, while channel-wide messages reach that instrument once.
 `tests/midieffects_tests.cpp` compares the original and merged messages' sample times and bytes for an insert, a send, a
 post send after an insert and a pre send before one, including controllers 0, 74 and 127, pitch bend, aftertouch,
-transposed poly pressure and a point at the note's end that must not play.
+transposed poly pressure and a point at the note's end that must not play. A controller-only part also checks that
+filtering channel-wide messages out of an own-output send leaves them playing once without notes.
 
 **MPE input** (pp. 1295-1298, #1514). Each MIDI input port has its own MPE setup, `mpe` in `midi.setPort` and
 `midi.ports`, kept in its entry of the user setting `midi.portSettings`, which the studio setup's Note Expression Input
