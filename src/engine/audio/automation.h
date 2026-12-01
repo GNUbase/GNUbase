@@ -12,6 +12,7 @@
 #include <array>
 #include <atomic>
 #include <bitset>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -343,6 +344,10 @@ namespace gnubase::engine
 		AutomationPlayer automation;
 		StripSections sections;
 		std::shared_ptr<ChannelFader> fader = std::make_shared<ChannelFader>();
+		// An input or output bus's fader, as a linear gain: the bus node's BusStrip glides along it, and it keeps
+		// across graph rebuilds, so a bus.set volume while playing ramps instead of jumping. It starts at unity gain
+		// (0 dB), so a bus's first graph doesn't fade in from silence.
+		ParameterRamp busVolume{1.0, 1.0, 1.0, 0, 0};
 		float monitorGain = -1.0f; // audio thread: the input's gain after the last block, -1 before the first
 		// and the output's, 0 while the channel is silent: soloed out or on a disabled track (RenderChannel::quiet;
 		// the mute button mutes through the fader)
@@ -649,6 +654,47 @@ namespace gnubase::engine
 	private:
 		std::shared_ptr<ChannelState> m_state;
 		double m_sampleRate = 48000.0;
+	};
+
+	// The processor of an input or output bus node (graph::NodeKind::InputBus, OutputBus): the bus's fader, which
+	// scales the bus's audio by its volume (bus.set), gliding along the ramp the channel state keeps across graph
+	// rebuilds — over 5 ms while the transport plays, like a channel's fader, at once while it stands — and then the
+	// bus's meter, which measures what goes through it after the fader (reference manual pp. 440, 468).
+	class BusStrip : public graph::Processor
+	{
+	public:
+		BusStrip(std::shared_ptr<ChannelState> state, double volume) : m_state(std::move(state)), m_volume(volume) {}
+
+		void process(const graph::ProcessContext& context) noexcept override
+		{
+			ParameterRamp& fader = m_state->busVolume;
+			if (!m_set) // the first block of this graph: take the volume over, ramping only while playing
+			{
+				fader.set(volumeGain(m_volume), context.transport.playing ? m_smoothing : 0);
+				m_set = true;
+			}
+			for (uint32_t frame = 0; frame < context.frames; ++frame)
+			{
+				const auto gain = static_cast<float>(fader.next());
+				for (int c = 0; c < context.channels; ++c)
+					context.audio[c][frame] *= gain;
+			}
+			m_state->meter.process(context.audio, context.channels, context.frames, m_sampleRate);
+		}
+
+	protected:
+		void prepare(double sampleRate, uint32_t /*maxFrames*/) override
+		{
+			m_sampleRate = sampleRate;
+			m_smoothing = static_cast<uint32_t>(std::llround(sampleRate * g_faderSmoothing));
+		}
+
+	private:
+		std::shared_ptr<ChannelState> m_state;
+		double m_volume = 0.0; // dB
+		double m_sampleRate = 48000.0;
+		uint32_t m_smoothing = 0;
+		bool m_set = false; // audio thread: the first block took the volume over
 	};
 
 	// The processor of a channel's listen node (graph::NodeKind::Listen): it glides the channel's output over a block

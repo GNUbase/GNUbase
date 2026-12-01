@@ -38,10 +38,28 @@ menu input.mixer-find-search
 
 .mixer-channels
 {
+	position: relative;
 	flex: 1 1 0;
 	display: flex;
 	overflow-x: auto;
 	overflow-y: hidden;
+}
+
+/* The line where a drag of channels drops them, between the strips (reference manual p. 496). Its color is the
+   theme's, in the theme's style sheet. */
+.mixer-drop-line
+{
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	width: 3dp;
+	display: none;
+	pointer-events: none;
+}
+
+.mixer-drop-line.shown
+{
+	display: block;
 }
 
 .mixer-channel

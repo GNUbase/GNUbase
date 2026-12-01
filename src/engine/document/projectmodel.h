@@ -254,6 +254,11 @@ namespace gnubase::engine
 		// changes much at once, such as track.import.
 		void announceChange(const Project& before, const Project& after, CommandContext& context) const;
 
+		// Called after every transport command ran (Engine wires the audio engine's hook to this), with the
+		// transport's status then: a write pass punches out when playback stops (reference manual p. 885). Only on
+		// the command thread, as part of that transport command.
+		void transportCommandRan(CommandContext& context, const Json& transport);
+
 	private:
 		// Registers a query, or a command that changes the project. Such a command runs on the project, and if it
 		// fails the project is restored from a copy, so a failed command changes nothing. If it succeeds, what it
@@ -379,6 +384,40 @@ namespace gnubase::engine
 		std::filesystem::path m_settingsDirectory; // the user settings' folder, empty without one
 		std::shared_ptr<settings::Store> m_recent; // the recent projects
 		bool m_automationFollowsEvents = false;    // a setting, not part of the project
+		// The write modes (#122): the global automation write mode and the fill options, settings like
+		// followsEvents, so not part of the project or of undo.
+		AutomationWriteMode m_automationWriteMode = AutomationWriteMode::Latch;
+		bool m_fillToPunch = false;
+		bool m_fillToStart = false;
+		bool m_fillToEnd = false;
+		bool m_fillLoop = false;
+		bool m_fillGaps = false;
+		// The write pass of a lane while playback runs, by lane id; command thread only, not part of the project.
+		struct AutomationPass
+		{
+			bool active = false;
+			std::map<ObjectId, AutomationPoint> before; // the lane's points when the pass started
+			int64_t punchIn = 0;                        // where the pass started, in the lane's track time base
+			int64_t lastAt = -1;                        // where the last value was written, -1 before the first
+			double lastValue = 0.0;                     // the last value written
+		};
+		std::map<ObjectId, AutomationPass> m_automationPasses;
+		// Writes the parameters channel.set changed as points of their lanes' write passes, if the lanes write.
+		void writeChangedChannelAutomation(Project& project, CommandContext& context, const Json& parameters);
+		// Writes one parameter change as a point of its lane's write pass at the project cursor, starting the pass if
+		// none runs; punches out if playback doesn't run. transport is the transport.get result to use.
+		void writeAutomationPoint(Project& project, CommandContext& context, ObjectId track,
+			const AutomationTarget& target, double value, const Json& transport);
+		// Ends a lane's write pass at the project cursor, per the write mode and the fill options. transport is the
+		// transport.get result to take the cursor and the locators from.
+		void punchOutLane(Project& project, CommandContext& context, AutomationLane& lane, AutomationPass& pass,
+			const Json& transport);
+		// Ends a lane's write pass at the project cursor, if one runs: write turned off, or the lane's writing
+		// suspended, punches a running pass out (reference manual pp. 885, 892).
+		void endPassOfLane(Project& project, CommandContext& context, ObjectId lane);
+		// Ends every running write pass at the project cursor, as part of the command that called this; whether one
+		// ran.
+		bool punchOutPasses(Project& project, CommandContext& context, const Json& transport);
 		// range.copy and range.cut; shared, so that an edit can keep the one before it cheaply and put it back if it
 		// fails, as range.cut in a failed history.transaction must leave it.
 		std::shared_ptr<const RangeClipboard> m_clipboard;

@@ -123,6 +123,7 @@ add_executable(gnubase-tests
 	meter_tests.cpp
 	meterpanel_tests.cpp
 	metronome_tests.cpp
+	metronome_ui_tests.cpp
 	midi_tests.cpp
 	mididevice_tests.cpp
 	mididevices_ui_tests.cpp

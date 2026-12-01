@@ -50,8 +50,9 @@ attributes show the view to MCP's `ui_dom`.
 - **Data.** On `history.changed` (every change to the project and every undo) and `project.reset` it asks for
   `project.get` again, through the app's shared project reads (`ui::ProjectReads`, #378), so that the views that read
   the whole project after a change (the marker lines, the markers window, the MIDI editors) share one read per
-  change, but not after a step that changed only channels, whose `channel.changed` it takes into the project it read
-  instead (#1881, [ui-engine-binding.md](ui-engine-binding.md)), and shows each track's audio events and MIDI parts in
+  change, but not after a step that changed only channels or a bus's volume, whose `channel.changed` and
+  `bus.volume.changed` it takes into the project it read instead (#1881, [ui-engine-binding.md](ui-engine-binding.md)),
+  and shows each track's audio events and MIDI parts in
   seconds: musical positions through the tempo map, linear ones by the sample rate, audio lengths by their media
   file's rate, and a warped event's by its `playedLength`, where its warp ends it, its waveform stretched evenly over
   it ([warp.md](warp.md)). The project cursor follows `transport.changed`, and while playing
