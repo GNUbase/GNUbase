@@ -2620,8 +2620,7 @@ namespace gnubase::ui
 				const Json target = {{"tracks", tracks}};
 				if (ask)
 				{
-					m_dialogFrom = from; // where the dialog opens, the window of the element that asked
-					openRenderDialog("unfreeze-options.rml", target, {{"deleteFiles", deleteFiles}});
+					openRenderDialog("unfreeze-options.rml", target, {{"deleteFiles", deleteFiles}}, from);
 				}
 				else
 				{
@@ -2649,8 +2648,7 @@ namespace gnubase::ui
 				{
 					if (ask)
 					{
-						m_dialogFrom = from; // where the dialog opens, the window of the element that asked
-						openRenderDialog("freeze-options.rml", {{"tracks", tracks}}, options);
+						openRenderDialog("freeze-options.rml", {{"tracks", tracks}}, options, from);
 					}
 					else
 					{
@@ -2675,13 +2673,13 @@ namespace gnubase::ui
 			freezeTracks({track}, true, from != nullptr ? from->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>());
 	}
 
-	void TrackList::openRenderDialog(const char* file, Json target, const Json& options)
+	void TrackList::openRenderDialog(
+		const char* file, Json target, const Json& options, const Rml::ObserverPtr<Rml::Element>& from)
 	{
 		if (m_renderDialog || !alive())
 			return;
 		// The dialog opens in the window of the element that asked for it, such as a mixer strip's, or this list's
 		// own window; an element that went, its window closed, falls back to this list's.
-		const Rml::ObserverPtr<Rml::Element> from = std::exchange(m_dialogFrom, {});
 		Rml::Context* into = from ? from->GetContext() : nullptr;
 		if (into == nullptr && m_root)
 			into = m_root->GetContext();

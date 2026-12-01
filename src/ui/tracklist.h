@@ -252,9 +252,10 @@ namespace gnubase::ui
 		// (render-settings.rml) for target, track.renderInPlace's tracks and selection, or Freeze Channel Options
 		// (freeze-options.rml) for target's tracks, filled from options, render.options or track.freeze's tail and
 		// includeInserts (render.freezeTail, render.freezeInserts), or Unfreeze Channel Options (unfreeze-options.rml)
-		// with track.unfreeze's deleteFiles (render.deleteFreezeFiles). The dialog loads into the window of
-		// m_dialogFrom, the element that asked for it, or the track list's own window without one.
-		void openRenderDialog(const char* file, engine::Json target, const engine::Json& options);
+		// with track.unfreeze's deleteFiles (render.deleteFreezeFiles). The dialog loads into the window of from,
+		// the element that asked for it, or the track list's own window without one.
+		void openRenderDialog(const char* file, engine::Json target, const engine::Json& options,
+			const Rml::ObserverPtr<Rml::Element>& from = {});
 		void closedRenderDialog(Rml::Event& event);
 		// A user setting read with settings.get, then called back with its value.
 		void readSetting(const char* key, std::function<void(const engine::Json&)> then);
@@ -329,7 +330,6 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_chordDialog;  // a chord track dialog while open
 		std::vector<uint64_t> m_chordParts;            // the MIDI parts it is for
 		Rml::ObserverPtr<Rml::Element> m_renderDialog; // a render or freeze dialog while open
-		Rml::ObserverPtr<Rml::Element> m_dialogFrom;   // the element whose window the next dialog opens in
 		engine::Json m_renderTarget;                   // what it renders, see openRenderDialog
 		engine::Json m_renderOptions;                  // the options it opened with
 		Rml::ObserverPtr<Rml::Element> m_renameDialog; // rename-version.rml while open
