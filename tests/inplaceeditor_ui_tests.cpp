@@ -557,22 +557,19 @@ TEST_CASE("the in-place editor's lane menu opens from the track's row and choose
 			{"lanes", {{{"type", "velocity"}}, {{"type", "controller"}, {"number", 1}}}}});
 	// The row hosts a header per lane, under the keyboard, each at its lane's height in the editor.
 	REQUIRE(f.app.waitUntil([&] { return f.elements(f.laneHeaders() + " .controller-lane-header").size() == 2; }));
+	const auto aligned = [](const Json& header, const Json& lane)
+	{
+		return std::abs(header.at("y").get<double>() - lane.at("y").get<double>()) <= 1 &&
+			std::abs(header.at("height").get<double>() - lane.at("height").get<double>()) <= 1;
+	};
 	REQUIRE(f.app.waitUntil(
 		[&]
 		{
 			const Json headers = f.elements(f.laneHeaders() + " .controller-lane-header");
 			const Json lanes = f.elements(f.editor() + " .controller-lane");
-			if (headers.size() != 2 || lanes.size() != 2)
-				return false;
-			for (size_t i = 0; i < 2; ++i)
-			{
-				const Json header = headers.at(i).at("box");
-				const Json lane = lanes.at(i).at("box");
-				if (std::abs(header.at("y").get<double>() - lane.at("y").get<double>()) > 1 ||
-					std::abs(header.at("height").get<double>() - lane.at("height").get<double>()) > 1)
-					return false;
-			}
-			return true;
+			return headers.size() == 2 && lanes.size() == 2 &&
+				aligned(headers.at(0).at("box"), lanes.at(0).at("box")) &&
+				aligned(headers.at(1).at("box"), lanes.at(1).at("box"));
 		}));
 	const Json keyboardHost = f.box(f.row() + " .track-keyboard");
 	const Json headersHost = f.box(f.laneHeaders());
