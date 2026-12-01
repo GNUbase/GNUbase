@@ -1,66 +1,66 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-dialog
+#metronome-setup
 {
 	width: 660dp;
 }
 
-.content
+#metronome-setup .content
 {
 	display: flex;
 	margin: 8dp 12dp;
 }
 
-.column
+#metronome-setup .column
 {
 	flex: 1;
 	min-width: 0dp;
 }
 
-.column + .column
+#metronome-setup .column + .column
 {
 	margin-left: 16dp;
 }
 
-.section
+#metronome-setup .section
 {
 	margin: 12dp 0 6dp 0;
 }
 
-.field
+#metronome-setup .field
 {
 	display: flex;
 	align-items: center;
 	min-height: 28dp;
 }
 
-.field .label
+#metronome-setup .field .label
 {
 	width: 220dp;
 }
 
-.field input.text
+#metronome-setup .field input.text
 {
 	width: 56dp;
 }
 
-#click-outputs
+#metronome-setup #click-outputs
 {
 	max-height: 140dp;
 	overflow-y: auto;
 }
 
-.row
+#metronome-setup .row
 {
 	display: flex;
 	margin: 8dp 12dp 0 12dp;
 }
 
-#metronome-message
+#metronome-setup #metronome-message
 {
 	flex: 1;
 }
 
-.row button
+#metronome-setup .row button
 {
 	margin-left: 6dp;
 }
