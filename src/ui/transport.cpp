@@ -129,12 +129,12 @@ namespace gnubase::ui
 		listen(true);
 		m_subscriptions.push_back(m_binding.on(
 			"transport.changed", [this](const engine::Event& event) { followTransport(event.data, event.request); }));
-		// Not after a step that changed only channels, which it doesn't show (#1881).
+		// Not after a step that changed only channels or a bus's volume, which it doesn't show (#1881).
 		for (const char* event : {"history.changed", "project.reset"})
 			m_subscriptions.push_back(m_binding.on(event,
 				[this](const engine::Event& changed)
 				{
-					if (!changedOnly(changed, {"channel.changed"}))
+					if (!changedOnly(changed, {"channel.changed", "bus.volume.changed"}))
 						requestProject();
 				}));
 		m_subscriptions.push_back(m_binding.on("quantize.changed",

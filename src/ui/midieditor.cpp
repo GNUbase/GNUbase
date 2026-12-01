@@ -162,12 +162,12 @@ namespace gnubase::ui
 				[this, reset = std::string(event) == "project.reset",
 					history = std::string(event) == "history.changed"](const engine::Event& changed)
 				{
-					// A step that changed only channels needs no project read, which the editor shows nothing of
-					// (#1881). But the drum pads' samples decide which pitches Show Drum Sounds in Use by Instrument
-					// lists (editor.get's soundsInUse): after a channel-only step that changed more than levels and
-					// sends, such as Reset Pad, it asks for its view again.
+					// A step that changed only channels or a bus's volume needs no project read, which the editor
+					// shows nothing of (#1881). But the drum pads' samples decide which pitches Show Drum Sounds in
+					// Use by Instrument lists (editor.get's soundsInUse): after a channel-only step that changed
+					// more than levels and sends, such as Reset Pad, it asks for its view again.
 					const bool levels = (history || reset) && m_levelSteps.levelsOnly(changed);
-					if (changedOnly(changed, {"channel.changed"}))
+					if (changedOnly(changed, {"channel.changed", "bus.volume.changed"}))
 					{
 						if (!levels)
 							requestView();

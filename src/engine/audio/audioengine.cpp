@@ -1508,7 +1508,8 @@ namespace gnubase::engine
 						next[number][slot];
 			state->sendsProject = snapshot.opened;
 		}
-		// The input and output busses' meters (reference manual p. 468), with the VCA faders' in the channel states.
+		// The input and output busses' faders and meters (reference manual pp. 440, 468), with the VCA faders'
+		// meters in the channel states.
 		for (graph::NodeDesc& node : desc.nodes)
 			if (node.kind == graph::NodeKind::VcaMeter || node.kind == graph::NodeKind::InputBus ||
 				node.kind == graph::NodeKind::OutputBus)
@@ -1517,7 +1518,14 @@ namespace gnubase::engine
 				const std::shared_ptr<ChannelState> state =
 					kept != m_channelStates.end() ? kept->second : std::make_shared<ChannelState>();
 				states[node.object] = state;
-				node.processor = std::make_shared<MeterStrip>(state);
+				if (node.kind == graph::NodeKind::VcaMeter)
+				{
+					node.processor = std::make_shared<MeterStrip>(state);
+					continue;
+				}
+				const auto bus = std::find_if(snapshot.busses.begin(), snapshot.busses.end(),
+					[&node](const RenderBus& candidate) { return candidate.id == node.object; });
+				node.processor = std::make_shared<BusStrip>(state, bus != snapshot.busses.end() ? bus->volume : 0.0);
 			}
 		for (graph::NodeDesc& node : desc.nodes)
 			if (node.kind == graph::NodeKind::Listen)
