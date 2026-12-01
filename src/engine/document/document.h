@@ -1346,10 +1346,20 @@ namespace gnubase::engine
 		bool terminator = false;
 	};
 
+	// How a write pass ends when the control is released or writing is punched out (reference manual pp. 885-887).
+	enum class AutomationWriteMode : uint8_t
+	{
+		Touch,     // writes while the control is touched; on punch out the parameter returns to the previous value
+		Latch,     // keeps writing; the last value is kept until the pass ends
+		Crossover, // like Latch, but the pass ends when a re-touched control crosses the previous curve
+	};
+
 	// The automation of one parameter on a track. Points at the same position make a jump; before the first point the
 	// curve has its value, after the last point the last one's, unless the project uses virgin territory
 	// (Project::virginTerritory). read: the curve plays; without it, or without points, the parameter keeps its static
-	// value (write modes come with #122).
+	// value. write: parameter changes while playback runs are written as points of a pass (write modes come with
+	// #122). suspendRead and suspendWrite suspend the reading and the writing of this lane (reference manual
+	// p. 892).
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 	struct AutomationLane
 	{
@@ -1357,8 +1367,17 @@ namespace gnubase::engine
 		ObjectId track = 0;
 		AutomationTarget target;
 		bool read = true;
+		bool write = false;
+		bool suspendRead = false;
+		bool suspendWrite = false;
 		std::map<ObjectId, AutomationPoint> points;
 	};
+
+	// Whether a lane's curve plays: read on and not suspended.
+	inline bool readsAutomation(const AutomationLane& lane)
+	{
+		return lane.read && !lane.suspendRead;
+	}
 
 	// Linked channels (reference manual pp. 457-461, docs/features/link-groups.md): a change to one of them goes to the
 	// others, for the settings the group links. A channel is in one link group at most. A VCA fader that controls the
@@ -2236,7 +2255,8 @@ namespace gnubase::engine
 	// An automation lane's own properties, without its points.
 	inline bool sameProperties(const AutomationLane& a, const AutomationLane& b)
 	{
-		return std::tie(a.id, a.track, a.target, a.read) == std::tie(b.id, b.track, b.target, b.read);
+		return std::tie(a.id, a.track, a.target, a.read, a.write, a.suspendRead, a.suspendWrite) ==
+			std::tie(b.id, b.track, b.target, b.read, b.write, b.suspendRead, b.suspendWrite);
 	}
 
 	inline bool operator==(const Track& a, const Track& b)

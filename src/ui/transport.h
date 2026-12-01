@@ -65,6 +65,7 @@ namespace gnubase::ui
 	//                                Track), checked in tempo track mode
 	//   field="autoQuantize"         a button that switches the project's auto quantize (quantize.set autoQuantize,
 	//                                reference manual p. 353), checked while it is on (quantize.get, quantize.changed)
+	//   field="countIn"              a button that switches metronome.set countIn.enabled, following metronome.changed
 	//   field="tap"                  Tap Tempo: clicks on it in time set the tempo (tempo.tap, by the user setting
 	//                                transport.tapTempoMode) once they stop for two seconds; meanwhile the tempo
 	//                                fields show the tapped tempo, it has the state class .tapping, and each tap shows
@@ -141,6 +142,7 @@ namespace gnubase::ui
 		std::vector<Rml::Element*> all(const std::string& selector) const; // in the root
 		void requestProject();
 		void requestQuantize();
+		void requestMetronome();
 		void followTransport(const engine::Json& status, engine::RequestId request = 0);
 		void followFormats(const engine::Json& formats);
 		void followTimeDisplay(const engine::Json& options, engine::RequestId request);
@@ -209,6 +211,7 @@ namespace gnubase::ui
 		std::optional<Subscription> m_wheelPause;
 		bool m_tempoTrackActive = false;
 		bool m_autoQuantize = false;    // quantize.get's autoQuantize
+		bool m_countIn = false;         // metronome.get's countIn.enabled
 		std::vector<double> m_taps;     // when Tap was clicked, by RmlUi's clock, in seconds
 		std::string m_tapMode = "auto"; // transport.tapTempoMode
 		std::optional<Subscription> m_tapPause;
