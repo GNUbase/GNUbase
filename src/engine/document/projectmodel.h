@@ -26,6 +26,25 @@ namespace gnubase::engine
 		class Store;
 	}
 
+	// The automation settings that are the user's, not the project's (automation.get and automation.set): they stay
+	// when a new project starts and are not saved with it. virginTerritory is the project's (Project::virginTerritory).
+	// The rest are the automation panel's Settings page (reference manual pp. 893-894).
+	struct AutomationUserSettings
+	{
+		bool followsEvents = false;         // automation follows moved events and parts
+		bool showDataOnTracks = true;       // events shown on automation tracks
+		bool continueOnTransportJump = false; // writing isn't blocked when locating
+		bool revealOnWrite = false;         // the automation track reveals on writing
+		std::string lastTouchedParameter = "off"; // off, atTop, nextAutomationTrack
+		double returnTime = 0.0;            // seconds, 0 to 10
+		double reductionLevel = 50.0;       // percent, 0 to 100
+		double spikeDetectionRange = 0.0;   // milliseconds, 0 to 200
+		std::string freezeTrim = "manually"; // manually, onPassEnd, onLeavingTrimMode
+	};
+
+	// How many parameters automation.touched lists at most.
+	inline constexpr size_t g_maxTouchedParameters = 16;
+
 	// A controller event from controller.add or controller.set, checked against its type: what the type uses must be
 	// there and valid, the rest is left zero (controllerFromJson). Its id is left to the caller. Throws CommandError
 	// with messages that start with name, e.g. "controllers[0]".
@@ -178,6 +197,12 @@ namespace gnubase::engine
 
 		// The project, for commands defined in other files that read it. Only on the command thread.
 		const Project& project() const { return m_project; }
+		// Records the parameter a parameter.set call set as the last touched one and emits automation.touched with
+		// the whole list (the automation panel's Last Touched Parameter, reference manual p. 894). Only on the
+		// command thread.
+		void touchParameter(const Project& project, CommandContext& context);
+		// {"touched": [...]}, the last touched parameters, most recent first, as automation.touched returns them.
+		Json touchedParametersJson() const { return {{"touched", m_touchedParameters}}; }
 		// Sets Project::quantizePreset, for the quantize preset commands, which change presets, not the project's
 		// content, so they aren't edits. The project file saves the name, though: a new one advances the revision, so
 		// that the project counts as modified and is auto saved. Only on the command thread.
@@ -352,7 +377,10 @@ namespace gnubase::engine
 		std::string m_autoSaveOf;
 		std::filesystem::path m_settingsDirectory; // the user settings' folder, empty without one
 		std::shared_ptr<settings::Store> m_recent; // the recent projects
-		bool m_automationFollowsEvents = false;    // a setting, not part of the project
+		AutomationUserSettings m_automationSettings; // the user's automation settings, not part of the project
+		// The parameters the last parameter.set calls set, most recent first, at most g_maxTouchedParameters, each
+		// {track, channel, target} as parameter.list names the target; cleared when another project opens.
+		std::vector<Json> m_touchedParameters;
 		// range.copy and range.cut; shared, so that an edit can keep the one before it cheaply and put it back if it
 		// fails, as range.cut in a failed history.transaction must leave it.
 		std::shared_ptr<const RangeClipboard> m_clipboard;

@@ -234,6 +234,7 @@ namespace gnubase::engine
 		m_history.clear();
 		m_clipboard.reset();           // it holds the old project's track and clip ids
 		m_automationClipboard.reset(); // so does this one
+		m_touchedParameters.clear();   // and the last touched parameters' ids
 		context.emit("project.reset");
 		if (m_chordPadsOpened)
 			m_chordPadsOpened(context);

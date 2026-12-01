@@ -3761,7 +3761,7 @@ namespace gnubase::engine
 				"which must be of their type. Locked events don't move. Returns the events.",
 				schema(moveParameters, {"events"}), eventsResult(), false},
 			"Move", [this](Project& project, CommandContext& context)
-			{ return moveEvents(project, context, m_automationFollowsEvents); });
+			{ return moveEvents(project, context, m_automationSettings.followsEvents); });
 
 		Json copyParameters = moveParameters;
 		copyParameters["shared"] = boolean();

@@ -1143,6 +1143,72 @@ namespace gnubase::engine
 			return Json::object();
 		}
 
+		// automation.delete (the automation panel's Automation Functions menu, reference manual p. 889): with a
+		// range, the points in it go and the lanes stay; without one, the lanes of the tracks go whole.
+		Json deleteAutomation(Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			std::vector<ObjectId> tracks = project.trackOrder();
+			if (parameters.contains("tracks"))
+			{
+				tracks = parameters.at("tracks").get<std::vector<ObjectId>>();
+				for (const ObjectId id : tracks)
+					require(project.trackById.count(id) != 0, "no track " + idText(id));
+			}
+			if (parameters.contains("start") || parameters.contains("end"))
+			{
+				// The range in project samples, by default the locators, in each lane's time base.
+				Json locators;
+				if (!parameters.contains("start") || !parameters.contains("end"))
+					locators = context.call("transport.get");
+				const int64_t start = parameters.contains("start") ? parameters.at("start").get<int64_t>()
+																	: locators.at("left").get<int64_t>();
+				const int64_t end = parameters.contains("end") ? parameters.at("end").get<int64_t>()
+																: locators.at("right").get<int64_t>();
+				require(start >= 0 && end >= start,
+					"the range must start at or after 0 and not end before its start");
+				for (const ObjectId track : tracks)
+				{
+					const time::TimeBase base = project.trackById.at(track).timeBase;
+					const auto inBase = [&project, base](int64_t samples)
+					{
+						return time::rebase(time::Position{time::TimeBase::Linear, samples}, base, project.tempo,
+								project.sampleRate)
+							.value;
+					};
+					const int64_t from = inBase(start);
+					const int64_t to = inBase(end);
+					for (auto& [id, lane] : project.automation)
+					{
+						if (lane.track != track)
+							continue;
+						Json removed = Json::array();
+						for (auto point = lane.points.begin(); point != lane.points.end();)
+							if (point->second.position.value >= from && point->second.position.value < to)
+							{
+								removed.push_back(point->first);
+								point = lane.points.erase(point);
+							}
+							else
+								++point;
+						if (!removed.empty())
+							context.emit("automationPoint.removed", {{"lane", id}, {"points", std::move(removed)}});
+					}
+				}
+				return Json::object();
+			}
+			for (const ObjectId track : tracks)
+				for (auto lane = project.automation.begin(); lane != project.automation.end();)
+					if (lane->second.track == track)
+					{
+						context.emit("automationLane.removed", {{"lane", lane->first}});
+						lane = project.automation.erase(lane);
+					}
+					else
+						++lane;
+			return Json::object();
+		}
+
 		// Automation follows events: when an event or part moves, the automation of its track in the range it covered
 		// moves with it and replaces the points where it lands. The points are in the track's time base, like the
 		// event's positions.
@@ -3665,6 +3731,7 @@ namespace gnubase::engine
 			{"automationPoint.add", "Add automation points"},
 			{"automationPoint.set", "Change automation points"},
 			{"automationPoint.remove", "Remove automation points"},
+			{"automation.delete", "Delete automation"},
 			{"midiFile.import", "Import MIDI file"},
 			{"audioFile.import", "Import audio files"},
 			{"recording.add", "Record"},
@@ -3888,7 +3955,8 @@ namespace gnubase::engine
 				};
 				const ResetRender resetRender{m_applyingRender, applying};
 				Project before = m_project;
-				const bool followsEvents = m_automationFollowsEvents; // automation.set in a transaction changes it
+				// automation.set in a transaction changes these: a failed one puts them back.
+				const AutomationUserSettings automationSettings = m_automationSettings;
 				const std::shared_ptr<const RangeClipboard> clipboard = m_clipboard; // and range.cut this
 				Json result;
 				std::optional<ProjectChange> change; // computed here only for the render locks, else by record (#1850)
@@ -3909,7 +3977,7 @@ namespace gnubase::engine
 				catch (...)
 				{
 					m_project = std::move(before);
-					m_automationFollowsEvents = followsEvents;
+					m_automationSettings = automationSettings;
 					m_clipboard = clipboard;
 					tieUnfrozenFiles(0);
 					throw;
@@ -5159,7 +5227,7 @@ namespace gnubase::engine
 					{"event"}),
 				resultSchema({"event"}), false},
 			[this](Project& project, CommandContext& context)
-			{ return setAudioEvent(project, context, m_automationFollowsEvents); });
+			{ return setAudioEvent(project, context, m_automationSettings.followsEvents); });
 		add(engine,
 			{"audioEvent.remove", 1, "Removes an audio event.", objectSchema({{"event", idSchema}}, {"event"}),
 				noResult, false},
@@ -5210,7 +5278,7 @@ namespace gnubase::engine
 					{"part"}),
 				resultSchema({"part"}), false},
 			[this](Project& project, CommandContext& context)
-			{ return setMidiPart(project, context, m_automationFollowsEvents); });
+			{ return setMidiPart(project, context, m_automationSettings.followsEvents); });
 		add(engine,
 			{"midiPart.remove", 1, "Removes a MIDI part with its notes and controllers.",
 				objectSchema({{"part", idSchema}}, {"part"}), noResult, false},
@@ -5410,10 +5478,35 @@ namespace gnubase::engine
 				false},
 			removeAutomationPoints);
 
-		const Json settings = objectSchema({{"followsEvents", booleanSchema}, {"virginTerritory", booleanSchema}},
-			{"followsEvents", "virginTerritory"});
+		// The automation panel's Settings page (reference manual pp. 893-894), with followsEvents and the project's
+		// virginTerritory: all the rest are the user's, like followsEvents, so they stay when a new project starts and
+		// are not saved with it.
+		const Json settings = objectSchema(
+			{{"followsEvents", booleanSchema},
+				{"virginTerritory", booleanSchema},
+				{"showDataOnTracks", booleanSchema},
+				{"continueOnTransportJump", booleanSchema},
+				{"revealOnWrite", booleanSchema},
+				{"lastTouchedParameter", enumSchema({"off", "atTop", "nextAutomationTrack"})},
+				{"returnTime", {{"type", "number"}, {"minimum", 0.0}, {"maximum", 10.0}}},
+				{"reductionLevel", {{"type", "number"}, {"minimum", 0.0}, {"maximum", 100.0}}},
+				{"spikeDetectionRange", {{"type", "number"}, {"minimum", 0.0}, {"maximum", 200.0}}},
+				{"freezeTrim", enumSchema({"manually", "onPassEnd", "onLeavingTrimMode"})}},
+			{"followsEvents", "virginTerritory", "showDataOnTracks", "continueOnTransportJump", "revealOnWrite",
+				"lastTouchedParameter", "returnTime", "reductionLevel", "spikeDetectionRange", "freezeTrim"});
 		const auto settingsJson = [this]()
-		{ return Json{{"followsEvents", m_automationFollowsEvents}, {"virginTerritory", m_project.virginTerritory}}; };
+		{
+			return Json{{"followsEvents", m_automationSettings.followsEvents},
+				{"virginTerritory", m_project.virginTerritory},
+				{"showDataOnTracks", m_automationSettings.showDataOnTracks},
+				{"continueOnTransportJump", m_automationSettings.continueOnTransportJump},
+				{"revealOnWrite", m_automationSettings.revealOnWrite},
+				{"lastTouchedParameter", m_automationSettings.lastTouchedParameter},
+				{"returnTime", m_automationSettings.returnTime},
+				{"reductionLevel", m_automationSettings.reductionLevel},
+				{"spikeDetectionRange", m_automationSettings.spikeDetectionRange},
+				{"freezeTrim", m_automationSettings.freezeTrim}};
+		};
 		addControl(engine,
 			{"automation.get", 1,
 				"The automation settings. followsEvents (default false): when an audio event or MIDI part moves, the "
@@ -5421,21 +5514,51 @@ namespace gnubase::engine
 				"virginTerritory (default false; reference manual p. 881): automation lanes have no curve before "
 				"their first and after their last point, where their parameters have their static values, as between "
 				"a terminator point and the next one; without it they have initial values, the first point's before "
-				"it and the last point's after it.",
+				"it and the last point's after it. The rest are the automation panel's Settings page (reference manual "
+				"pp. 893-894), the user's settings: showDataOnTracks (default true), whether audio waveforms or MIDI "
+				"events show on automation tracks; continueOnTransportJump (default false), whether writing automation "
+				"is blocked when locating; revealOnWrite (default false), whether the automation track of a parameter "
+				"written reveals itself; lastTouchedParameter (default off, also atTop or nextAutomationTrack), how "
+				"the last touched parameter shows, see automation.touched; returnTime (default 0, seconds, up to 10), "
+				"how fast an automated parameter returns to a previously automated value when the control is "
+				"released; reductionLevel (default 50, percent 0 to 100), how much punching out reduces the "
+				"automation points, 0 removing repeated points only; spikeDetectionRange (default 0, milliseconds 0 "
+				"to 200), the period in which sudden changes count as unwanted spikes; freezeTrim (default "
+				"manually, also onPassEnd or onLeavingTrimMode), when a trim curve freezes into the automation curve.",
 				objectSchema({}), settings, true},
 			[settingsJson](CommandContext&) { return settingsJson(); });
-		// Only a change of virginTerritory changes the project (project.revision): followsEvents is the user's. A
-		// transaction can run it, and if the transaction fails, addEdit puts both back.
+		// Only a change of virginTerritory changes the project (project.revision): the rest are the user's. A
+		// transaction can run it, and if the transaction fails, addEdit puts the settings back.
 		CommandInfo setInfo{"automation.set", 1,
-			"Changes the automation settings (see automation.get). followsEvents is a setting, so it stays when a new "
-			"project starts; virginTerritory is saved with the project. Neither is an undo step, and run on its own "
+			"Changes the automation settings (see automation.get). The user's settings stay when a new project "
+			"starts; virginTerritory is saved with the project. Neither is an undo step, and run on its own "
 			"only a change of virginTerritory changes the project (project.revision); in a transaction, the "
 			"transaction counts as a change.",
-			objectSchema({{"followsEvents", booleanSchema}, {"virginTerritory", booleanSchema}}), settings, false};
+			objectSchema({{"followsEvents", booleanSchema},
+				{"virginTerritory", booleanSchema},
+				{"showDataOnTracks", booleanSchema},
+				{"continueOnTransportJump", booleanSchema},
+				{"revealOnWrite", booleanSchema},
+				{"lastTouchedParameter", enumSchema({"off", "atTop", "nextAutomationTrack"})},
+				{"returnTime", {{"type", "number"}, {"minimum", 0.0}, {"maximum", 10.0}}},
+				{"reductionLevel", {{"type", "number"}, {"minimum", 0.0}, {"maximum", 100.0}}},
+				{"spikeDetectionRange", {{"type", "number"}, {"minimum", 0.0}, {"maximum", 200.0}}},
+				{"freezeTrim", enumSchema({"manually", "onPassEnd", "onLeavingTrimMode"})}}),
+			settings, false};
 		Handler set = [this, settingsJson](Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
-			m_automationFollowsEvents = parameters.value("followsEvents", m_automationFollowsEvents);
+			AutomationUserSettings& settings = m_automationSettings;
+			settings.followsEvents = parameters.value("followsEvents", settings.followsEvents);
+			settings.showDataOnTracks = parameters.value("showDataOnTracks", settings.showDataOnTracks);
+			settings.continueOnTransportJump =
+				parameters.value("continueOnTransportJump", settings.continueOnTransportJump);
+			settings.revealOnWrite = parameters.value("revealOnWrite", settings.revealOnWrite);
+			settings.lastTouchedParameter = parameters.value("lastTouchedParameter", settings.lastTouchedParameter);
+			settings.returnTime = parameters.value("returnTime", settings.returnTime);
+			settings.reductionLevel = parameters.value("reductionLevel", settings.reductionLevel);
+			settings.spikeDetectionRange = parameters.value("spikeDetectionRange", settings.spikeDetectionRange);
+			settings.freezeTrim = parameters.value("freezeTrim", settings.freezeTrim);
 			project.virginTerritory = parameters.value("virginTerritory", project.virginTerritory);
 			Json result = settingsJson();
 			context.emit("automation.changed", result);
@@ -5451,11 +5574,58 @@ namespace gnubase::engine
 					publish();
 				return result;
 			});
+
+		// The last touched parameters (the automation panel's Last Touched Parameter, reference manual p. 894).
+		const Json touchedItem = objectSchema({{"track", idSchema}, {"channel", idSchema}, {"target", target}},
+			{"track", "channel", "target"});
+		addControl(engine,
+			{"automation.touched", 1,
+				"The parameters the last parameter.set calls set, most recent first, at most 16: each with its track, "
+				"channel and target, as parameter.list names the target. The automation panel's Last Touched "
+				"Parameter setting (automation.set) says how the last one shows; the parameter selector lists them at "
+				"the top (reference manual p. 880). A new or loaded project starts with none. The event "
+				"automation.touched carries the same list whenever parameter.set touches one.",
+				objectSchema({}),
+				objectSchema({{"touched", arraySchema(touchedItem)}}, {"touched"}), true},
+			[this](CommandContext&) { return touchedParametersJson(); });
+
+		add(engine,
+			{"automation.delete", 1,
+				"Deletes automation (the automation panel's Automation Functions menu, reference manual p. 889), one "
+				"undo step. With start and end (project samples, default the locators), the points at start up to "
+				"end of the lanes of tracks (ids, default every track) go, the lanes stay; without them, the lanes "
+				"themselves of those tracks go with their points (Delete All Automation in Project, Delete "
+				"Automation of Selected Tracks, Delete Automation in Range). A range that deletes nothing changes "
+				"nothing and leaves no undo step.",
+				objectSchema({{"tracks", arraySchema(idSchema)}, {"start", idSchema}, {"end", idSchema}}), noResult,
+				false},
+			deleteAutomation);
 	}
 
 	std::string ProjectModel::backupName() const
 	{
 		return safeFileName(m_file.empty() ? m_project.name : projectFileStem(std::filesystem::u8path(m_file)));
+	}
+
+	void ProjectModel::touchParameter(const Project& project, CommandContext& context)
+	{
+		const Json& parameters = context.parameters();
+		const ObjectId channel = parameters.at("channel").get<ObjectId>();
+		Json entry = {{"channel", channel}, {"target", parameters.at("target")}, {"track", ObjectId{0}}};
+		const auto found = project.channels.find(channel);
+		if (found != project.channels.end())
+			entry["track"] = found->second.track;
+		m_touchedParameters.erase(std::remove_if(m_touchedParameters.begin(), m_touchedParameters.end(),
+								 [&entry](const Json& each)
+								 {
+									 return each.at("channel") == entry.at("channel") &&
+											each.at("target") == entry.at("target");
+								 }),
+			m_touchedParameters.end());
+		m_touchedParameters.insert(m_touchedParameters.begin(), std::move(entry));
+		if (m_touchedParameters.size() > g_maxTouchedParameters)
+			m_touchedParameters.pop_back();
+		context.emit("automation.touched", touchedParametersJson());
 	}
 
 	void ProjectModel::registerMediaFolderCommands(Engine& engine, Jobs& jobs)
