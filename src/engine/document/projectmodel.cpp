@@ -1191,18 +1191,17 @@ namespace gnubase::engine
 				if (!parameters.contains("start") || !parameters.contains("end"))
 					locators = context.call("transport.get");
 				const int64_t start = parameters.contains("start") ? parameters.at("start").get<int64_t>()
-																	: locators.at("left").get<int64_t>();
+																   : locators.at("left").get<int64_t>();
 				const int64_t end = parameters.contains("end") ? parameters.at("end").get<int64_t>()
-																: locators.at("right").get<int64_t>();
-				require(start >= 0 && end >= start,
-					"the range must start at or after 0 and not end before its start");
+															   : locators.at("right").get<int64_t>();
+				require(start >= 0 && end >= start, "the range must start at or after 0 and not end before its start");
 				for (const ObjectId track : tracks)
 				{
 					const time::TimeBase base = project.trackById.at(track).timeBase;
 					const auto inBase = [&project, base](int64_t samples)
 					{
-						return time::rebase(time::Position{time::TimeBase::Linear, samples}, base, project.tempo,
-								project.sampleRate)
+						return time::rebase(
+							time::Position{time::TimeBase::Linear, samples}, base, project.tempo, project.sampleRate)
 							.value;
 					};
 					const int64_t from = inBase(start);
@@ -5625,11 +5624,8 @@ namespace gnubase::engine
 		// virginTerritory: all the rest are the user's, like followsEvents, so they stay when a new project starts and
 		// are not saved with it.
 		const Json settings = objectSchema(
-			{{"followsEvents", booleanSchema},
-				{"virginTerritory", booleanSchema},
-				{"showDataOnTracks", booleanSchema},
-				{"continueOnTransportJump", booleanSchema},
-				{"revealOnWrite", booleanSchema},
+			{{"followsEvents", booleanSchema}, {"virginTerritory", booleanSchema}, {"showDataOnTracks", booleanSchema},
+				{"continueOnTransportJump", booleanSchema}, {"revealOnWrite", booleanSchema},
 				{"lastTouchedParameter", enumSchema({"off", "atTop", "nextAutomationTrack"})},
 				{"returnTime", {{"type", "number"}, {"minimum", 0.0}, {"maximum", 10.0}}},
 				{"reductionLevel", {{"type", "number"}, {"minimum", 0.0}, {"maximum", 100.0}}},
@@ -5677,10 +5673,8 @@ namespace gnubase::engine
 			"starts; virginTerritory is saved with the project. Neither is an undo step, and run on its own "
 			"only a change of virginTerritory changes the project (project.revision); in a transaction, the "
 			"transaction counts as a change.",
-			objectSchema({{"followsEvents", booleanSchema},
-				{"virginTerritory", booleanSchema},
-				{"showDataOnTracks", booleanSchema},
-				{"continueOnTransportJump", booleanSchema},
+			objectSchema({{"followsEvents", booleanSchema}, {"virginTerritory", booleanSchema},
+				{"showDataOnTracks", booleanSchema}, {"continueOnTransportJump", booleanSchema},
 				{"revealOnWrite", booleanSchema},
 				{"lastTouchedParameter", enumSchema({"off", "atTop", "nextAutomationTrack"})},
 				{"returnTime", {{"type", "number"}, {"minimum", 0.0}, {"maximum", 10.0}}},
@@ -5719,8 +5713,8 @@ namespace gnubase::engine
 			});
 
 		// The last touched parameters (the automation panel's Last Touched Parameter, reference manual p. 894).
-		const Json touchedItem = objectSchema({{"track", idSchema}, {"channel", idSchema}, {"target", target}},
-			{"track", "channel", "target"});
+		const Json touchedItem = objectSchema(
+			{{"track", idSchema}, {"channel", idSchema}, {"target", target}}, {"track", "channel", "target"});
 		addControl(engine,
 			{"automation.touched", 1,
 				"The parameters the last parameter.set calls set, most recent first, at most 16: each with its track, "
@@ -5728,8 +5722,7 @@ namespace gnubase::engine
 				"Parameter setting (automation.set) says how the last one shows; the parameter selector lists them at "
 				"the top (reference manual p. 880). A new or loaded project starts with none. The event "
 				"automation.touched carries the same list whenever parameter.set touches one.",
-				objectSchema({}),
-				objectSchema({{"touched", arraySchema(touchedItem)}}, {"touched"}), true},
+				objectSchema({}), objectSchema({{"touched", arraySchema(touchedItem)}}, {"touched"}), true},
 			[this](CommandContext&) { return touchedParametersJson(); });
 
 		add(engine,
@@ -5758,12 +5751,9 @@ namespace gnubase::engine
 		const auto found = project.channels.find(channel);
 		if (found != project.channels.end())
 			entry["track"] = found->second.track;
-		m_touchedParameters.erase(std::remove_if(m_touchedParameters.begin(), m_touchedParameters.end(),
-								 [&entry](const Json& each)
-								 {
-									 return each.at("channel") == entry.at("channel") &&
-											each.at("target") == entry.at("target");
-								 }),
+		m_touchedParameters.erase(
+			std::remove_if(m_touchedParameters.begin(), m_touchedParameters.end(), [&entry](const Json& each)
+				{ return each.at("channel") == entry.at("channel") && each.at("target") == entry.at("target"); }),
 			m_touchedParameters.end());
 		m_touchedParameters.insert(m_touchedParameters.begin(), std::move(entry));
 		if (m_touchedParameters.size() > g_maxTouchedParameters)

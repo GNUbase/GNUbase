@@ -4,8 +4,8 @@
 #include "app/uitools.h"
 #include "platform/files.h"
 #include "platform/log.h"
-#include "ui/chordpads.h"
 #include "ui/automationpanel.h"
+#include "ui/chordpads.h"
 #include "ui/displays.h"
 #include "ui/fonts.h"
 #include "ui/historypanel.h"
@@ -785,8 +785,7 @@ namespace gnubase::app
 			else if (added.id == "automation")
 				added.create = [this](Rml::Element& element)
 				{
-					return std::make_shared<ui::AutomationPanel>(m_binding, element,
-						[this](const std::string& command)
+					return std::make_shared<ui::AutomationPanel>(m_binding, element, [this](const std::string& command)
 						{ m_keys.run(command, engine::Json::object(), m_main, nullptr); });
 				};
 			m_docking.add(std::move(added));

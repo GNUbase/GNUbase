@@ -1951,8 +1951,7 @@ namespace gnubase::ui
 		std::vector<size_t> order;
 		for (const Json& touched : m_display.touchedTargets(track))
 			for (size_t i = 0; i < targets.size(); ++i)
-				if (targets.at(i).at("target") == touched &&
-					std::find(order.begin(), order.end(), i) == order.end())
+				if (targets.at(i).at("target") == touched && std::find(order.begin(), order.end(), i) == order.end())
 				{
 					order.push_back(i);
 					break;
@@ -1965,7 +1964,8 @@ namespace gnubase::ui
 			const Json& target = targets.at(index);
 			rml += R"(<menuitem class="automation-target)" +
 				std::string(target.at("target") == json->at("target") ? " checked" : "") + R"(" target-index=")" +
-				std::to_string(index) + R"(">)" + Rml::StringUtilities::EncodeRml(parameterName(target)) + "</menuitem>";
+				std::to_string(index) + R"(">)" + Rml::StringUtilities::EncodeRml(parameterName(target)) +
+				"</menuitem>";
 		}
 		m_parameterMenu->SetInnerRML(rml);
 	}

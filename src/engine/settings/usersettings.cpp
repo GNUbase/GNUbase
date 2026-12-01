@@ -1164,7 +1164,8 @@ namespace gnubase::engine::settings
 					"The project colors setup's Options tab sets it (Select Colors by Name, reference manual p. 118).",
 					Json{{"type", "boolean"}}, false},
 				{"ui.automationPanel",
-					"The automation panel's own state (reference manual pp. 882-883, docs/features/automation-panel.md): "
+					"The automation panel's own state (reference manual pp. 882-883, "
+					"docs/features/automation-panel.md): "
 					"view, horizontal (default) or the more compact vertical, and page, operations (default) or "
 					"settings. What it leaves out has its default.",
 					Json{{"type", "object"},

@@ -108,12 +108,10 @@ TEST_CASE("the automation panel opens in the right zone and switches between its
 
 	// The view switch goes to the compact vertical view, and the setting ui.automationPanel keeps it.
 	click(f.app, ".automation-panel .automation-view");
-	REQUIRE(f.app.waitUntil(
-		[&] { return hasClass(elements(f.app, ".automation-panel").at(0), "vertical"); }));
+	REQUIRE(f.app.waitUntil([&] { return hasClass(elements(f.app, ".automation-panel").at(0), "vertical"); }));
 	CHECK(f.app.call("settings.get", {{"key", "ui.automationPanel"}}).at("value").at("view") == "vertical");
 	click(f.app, ".automation-panel .automation-view");
-	REQUIRE(f.app.waitUntil(
-		[&] { return !hasClass(elements(f.app, ".automation-panel").at(0), "vertical"); }));
+	REQUIRE(f.app.waitUntil([&] { return !hasClass(elements(f.app, ".automation-panel").at(0), "vertical"); }));
 	CHECK(f.app.call("settings.get", {{"key", "ui.automationPanel"}}).at("value").at("view") == "horizontal");
 
 	// The Settings tab switches the page, kept as well.
@@ -157,7 +155,8 @@ TEST_CASE("the automation panel's Settings page shows and changes the automation
 
 	// A change through the engine (MCP, Lua) shows in the panel: the Freeze Trim list and the Last Touched one.
 	f.app.call("automation.set", {{"freezeTrim", "onPassEnd"}, {"lastTouchedParameter", "atTop"}});
-	REQUIRE(f.app.waitUntil([&]
+	REQUIRE(f.app.waitUntil(
+		[&]
 		{
 			return elements(f.app, "select[setting=\"freezeTrim\"]").at(0).at("value") == "onPassEnd" &&
 				elements(f.app, "select[setting=\"lastTouchedParameter\"]").at(0).at("value") == "atTop";
@@ -168,8 +167,7 @@ TEST_CASE("the automation panel's Settings page shows and changes the automation
 TEST_CASE("the automation panel's Automation Functions menu deletes automation in one undo step", "[ui]")
 {
 	Panel f;
-	const auto lane = f.app.call("automationLane.add",
-			{{"track", f.track}, {"target", {{"type", "volume"}}}})
+	const auto lane = f.app.call("automationLane.add", {{"track", f.track}, {"target", {{"type", "volume"}}}})
 						  .at("lane")
 						  .at("id")
 						  .get<uint64_t>();
@@ -179,14 +177,14 @@ TEST_CASE("the automation panel's Automation Functions menu deletes automation i
 
 	// The menu opens from the Operations page and Delete All Automation in Project (reference manual p. 889) runs.
 	click(f.app, ".automation-panel .automation-functions");
-	REQUIRE(f.app.waitUntil(
-		[&] { return hasClass(elements(f.app, "#automation-functions-menu").at(0), "open"); }));
+	REQUIRE(f.app.waitUntil([&] { return hasClass(elements(f.app, "#automation-functions-menu").at(0), "open"); }));
 	CHECK(elements(f.app, "#automation-functions-menu menuitem").size() == 9);
 	click(f.app, "#automation-functions-menu menuitem[function=\"deleteAll\"]");
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("automationLane.list").at("lanes").empty(); }));
 	// One undo step, and undo brings the lane back with its points.
 	f.app.call("history.undo");
-	REQUIRE(f.app.waitUntil([&]
+	REQUIRE(f.app.waitUntil(
+		[&]
 		{
 			const Json lanes = f.app.call("automationLane.list").at("lanes");
 			return lanes.size() == 1 && lanes.at(0).at("points").size() == 2;
@@ -195,7 +193,8 @@ TEST_CASE("the automation panel's Automation Functions menu deletes automation i
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("automationLane.list").at("lanes").empty(); }));
 }
 
-TEST_CASE("the last touched parameters come first in the parameter selector, and append shows the last touched one", "[ui]")
+TEST_CASE(
+	"the last touched parameters come first in the parameter selector, and append shows the last touched one", "[ui]")
 {
 	Panel f;
 	const uint64_t channel = f.channel();
@@ -209,14 +208,12 @@ TEST_CASE("the last touched parameters come first in the parameter selector, and
 	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-row .automation-parameter").size() == 1; }));
 	click(f.app, ".automation-row .automation-append");
 	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-row").size() == 2; }));
-	REQUIRE(f.app.waitUntil(
-		[&] { return elements(f.app, ".automation-parameter").at(1).value("text", "") == "Pan"; }));
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-parameter").at(1).value("text", "") == "Pan"; }));
 
 	// The parameter selector lists the recently touched parameters at the top (reference manual p. 880): volume,
 	// which the first track shows, then pan, then the rest.
 	click(f.app, ".automation-parameter", 0);
-	REQUIRE(f.app.waitUntil(
-		[&] { return hasClass(elements(f.app, "#automation-parameter-menu").at(0), "open"); }));
+	REQUIRE(f.app.waitUntil([&] { return hasClass(elements(f.app, "#automation-parameter-menu").at(0), "open"); }));
 	const Json items = elements(f.app, "#automation-parameter-menu menuitem.automation-target");
 	REQUIRE(items.size() > 2);
 	CHECK(items.at(0).value("text", "") == "Volume");
@@ -231,9 +228,12 @@ TEST_CASE("the last touched parameters come first in the parameter selector, and
 	f.app.call("parameter.set", {{"channel", channel}, {"target", {{"type", "mute"}}}, {"value", 1.0}});
 	// The app hands the setting and the touch over when the shell steps: the Settings page's select shows the
 	// setting once it has, and the touch went out before it.
-	REQUIRE(f.app.waitUntil([&]
-		{ return elements(f.app, "select[setting=\"lastTouchedParameter\"]").at(0).at("value") ==
-			"nextAutomationTrack"; }));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return elements(f.app, "select[setting=\"lastTouchedParameter\"]").at(0).at("value") ==
+				"nextAutomationTrack";
+		}));
 	click(f.app, ".automation-row .automation-append", 1);
 	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-row").size() == 3; }));
 	CHECK(elements(f.app, ".automation-parameter").at(2).value("text", "") == "Mute");
@@ -252,13 +252,13 @@ TEST_CASE("Show at Top moves the last touched parameter's automation track to th
 	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-row .automation-parameter").size() == 1; }));
 	click(f.app, ".automation-row .automation-append");
 	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-row").size() == 2; }));
-	REQUIRE(f.app.waitUntil(
-		[&] { return elements(f.app, ".automation-parameter").at(1).value("text", "") == "Pan"; }));
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-parameter").at(1).value("text", "") == "Pan"; }));
 
 	// With Show at Top (reference manual p. 894), touching pan moves its automation track to the top.
 	f.app.call("automation.set", {{"lastTouchedParameter", "atTop"}});
 	f.app.call("parameter.set", {{"channel", channel}, {"target", {{"type", "pan"}}}, {"value", -0.5}});
-	REQUIRE(f.app.waitUntil([&]
+	REQUIRE(f.app.waitUntil(
+		[&]
 		{
 			const Json shown = elements(f.app, ".automation-parameter");
 			return shown.size() == 2 && shown.at(0).value("text", "") == "Pan" &&

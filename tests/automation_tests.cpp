@@ -3497,16 +3497,9 @@ namespace
 {
 	// The automation panel's Settings page (reference manual pp. 893-894): the settings automation.get returns and
 	// automation.set changes, all of them the user's, not the project's, like followsEvents.
-	const Json g_panelDefaults = {{"followsEvents", false},
-		{"virginTerritory", false},
-		{"showDataOnTracks", true},
-		{"continueOnTransportJump", false},
-		{"revealOnWrite", false},
-		{"lastTouchedParameter", "off"},
-		{"returnTime", 0.0},
-		{"reductionLevel", 50.0},
-		{"spikeDetectionRange", 0.0},
-		{"freezeTrim", "manually"}};
+	const Json g_panelDefaults = {{"followsEvents", false}, {"virginTerritory", false}, {"showDataOnTracks", true},
+		{"continueOnTransportJump", false}, {"revealOnWrite", false}, {"lastTouchedParameter", "off"},
+		{"returnTime", 0.0}, {"reductionLevel", 50.0}, {"spikeDetectionRange", 0.0}, {"freezeTrim", "manually"}};
 
 	ObjectId linearAudioTrack(Client& client)
 	{
@@ -3535,14 +3528,9 @@ TEST_CASE("the automation panel's settings ride on automation.get and automation
 
 	// Every one of them changes, and comes back in automation.get and in automation.set's result.
 	const Json set = run(client, "automation.set",
-		{{"showDataOnTracks", false},
-			{"continueOnTransportJump", true},
-			{"revealOnWrite", true},
-			{"lastTouchedParameter", "atTop"},
-			{"returnTime", 0.5},
-			{"reductionLevel", 80.0},
-			{"spikeDetectionRange", 120.0},
-			{"freezeTrim", "onPassEnd"}});
+		{{"showDataOnTracks", false}, {"continueOnTransportJump", true}, {"revealOnWrite", true},
+			{"lastTouchedParameter", "atTop"}, {"returnTime", 0.5}, {"reductionLevel", 80.0},
+			{"spikeDetectionRange", 120.0}, {"freezeTrim", "onPassEnd"}});
 	CHECK(set.at("showDataOnTracks") == false);
 	CHECK(set.at("continueOnTransportJump") == true);
 	CHECK(set.at("revealOnWrite") == true);
@@ -3554,8 +3542,8 @@ TEST_CASE("the automation panel's settings ride on automation.get and automation
 	CHECK(run(client, "automation.get") == set);
 
 	// Each one on its own, leaving the others.
-	CHECK(run(client, "automation.set", {{"lastTouchedParameter", "nextAutomationTrack"}})
-			  .at("lastTouchedParameter") == "nextAutomationTrack");
+	CHECK(run(client, "automation.set", {{"lastTouchedParameter", "nextAutomationTrack"}}).at("lastTouchedParameter") ==
+		"nextAutomationTrack");
 	CHECK(run(client, "automation.get").at("reductionLevel") == 80.0);
 
 	// Out of range, of the enum or of the type: refused, and the settings stay as they were.
@@ -3563,8 +3551,8 @@ TEST_CASE("the automation panel's settings ride on automation.get and automation
 	CHECK_THAT(reject(client, "automation.set", {{"returnTime", 11.0}}), ContainsSubstring("returnTime"));
 	CHECK_THAT(reject(client, "automation.set", {{"reductionLevel", 101.0}}), ContainsSubstring("reductionLevel"));
 	CHECK_THAT(reject(client, "automation.set", {{"reductionLevel", -1.0}}), ContainsSubstring("reductionLevel"));
-	CHECK_THAT(reject(client, "automation.set", {{"spikeDetectionRange", 201.0}}),
-		ContainsSubstring("spikeDetectionRange"));
+	CHECK_THAT(
+		reject(client, "automation.set", {{"spikeDetectionRange", 201.0}}), ContainsSubstring("spikeDetectionRange"));
 	CHECK_THAT(reject(client, "automation.set", {{"lastTouchedParameter", "somewhere"}}),
 		ContainsSubstring("lastTouchedParameter"));
 	CHECK_THAT(reject(client, "automation.set", {{"freezeTrim", "auto"}}), ContainsSubstring("freezeTrim"));
@@ -3576,9 +3564,9 @@ TEST_CASE("the automation panel's settings ride on automation.get and automation
 	const Json revision = run(client, "project.revision");
 	const size_t steps = run(client, "history.get").at("steps").size();
 	run(client, "automation.set",
-		{{"returnTime", 1.0}, {"reductionLevel", 0.0}, {"freezeTrim", "onLeavingTrimMode"}, {"lastTouchedParameter", "off"},
-			{"showDataOnTracks", true}, {"continueOnTransportJump", false}, {"revealOnWrite", false},
-			{"spikeDetectionRange", 200.0}});
+		{{"returnTime", 1.0}, {"reductionLevel", 0.0}, {"freezeTrim", "onLeavingTrimMode"},
+			{"lastTouchedParameter", "off"}, {"showDataOnTracks", true}, {"continueOnTransportJump", false},
+			{"revealOnWrite", false}, {"spikeDetectionRange", 200.0}});
 	CHECK(run(client, "history.get").at("steps").size() == steps);
 	CHECK(run(client, "project.revision") == revision);
 

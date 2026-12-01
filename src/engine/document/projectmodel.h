@@ -31,15 +31,15 @@ namespace gnubase::engine
 	// The rest are the automation panel's Settings page (reference manual pp. 893-894).
 	struct AutomationUserSettings
 	{
-		bool followsEvents = false;         // automation follows moved events and parts
-		bool showDataOnTracks = true;       // events shown on automation tracks
-		bool continueOnTransportJump = false; // writing isn't blocked when locating
-		bool revealOnWrite = false;         // the automation track reveals on writing
+		bool followsEvents = false;               // automation follows moved events and parts
+		bool showDataOnTracks = true;             // events shown on automation tracks
+		bool continueOnTransportJump = false;     // writing isn't blocked when locating
+		bool revealOnWrite = false;               // the automation track reveals on writing
 		std::string lastTouchedParameter = "off"; // off, atTop, nextAutomationTrack
-		double returnTime = 0.0;            // seconds, 0 to 10
-		double reductionLevel = 50.0;       // percent, 0 to 100
-		double spikeDetectionRange = 0.0;   // milliseconds, 0 to 200
-		std::string freezeTrim = "manually"; // manually, onPassEnd, onLeavingTrimMode
+		double returnTime = 0.0;                  // seconds, 0 to 10
+		double reductionLevel = 50.0;             // percent, 0 to 100
+		double spikeDetectionRange = 0.0;         // milliseconds, 0 to 200
+		std::string freezeTrim = "manually";      // manually, onPassEnd, onLeavingTrimMode
 	};
 
 	// How many parameters automation.touched lists at most.
@@ -397,8 +397,8 @@ namespace gnubase::engine
 		std::string m_autoSaveSeriesName;
 		// For a project opened from the auto save of a project file, that file (project.location's autoSaveOf).
 		std::string m_autoSaveOf;
-		std::filesystem::path m_settingsDirectory; // the user settings' folder, empty without one
-		std::shared_ptr<settings::Store> m_recent; // the recent projects
+		std::filesystem::path m_settingsDirectory;   // the user settings' folder, empty without one
+		std::shared_ptr<settings::Store> m_recent;   // the recent projects
 		AutomationUserSettings m_automationSettings; // the user's automation settings, not part of the project
 		// The parameters the last parameter.set calls set, most recent first, at most g_maxTouchedParameters, each
 		// {track, channel, target} as parameter.list names the target; cleared when another project opens.

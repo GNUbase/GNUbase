@@ -1280,12 +1280,12 @@ namespace gnubase::ui
 		std::map<uint64_t, engine::Json> m_unadded;                 // the unadded lanes that show, by id
 		uint64_t m_nextUnadded = uint64_t{1} << 52;                 // above the project's ids, exact as a double
 		std::map<uint64_t, engine::Json> m_targets;                 // automationLane.targets, by track
-		std::map<uint64_t, std::string> m_targetsKeys; // by track, what its targets depended on when last asked
+		std::map<uint64_t, std::string> m_targetsKeys;  // by track, what its targets depended on when last asked
 		engine::Json m_touched = engine::Json::array(); // automation.touched: the last touched parameters, newest first
 		std::string m_lastTouchedParameter = "off"; // automation.set's lastTouchedParameter, from automation.changed
-		std::vector<uint64_t> m_laneAutomation;        // each display lane's automation lane, or 0
-		std::vector<int> m_laneTakes;                  // each display lane's track lane, or -1
-		std::set<uint64_t> m_lanesShown;               // the tracks whose lanes show
+		std::vector<uint64_t> m_laneAutomation;     // each display lane's automation lane, or 0
+		std::vector<int> m_laneTakes;               // each display lane's track lane, or -1
+		std::set<uint64_t> m_lanesShown;            // the tracks whose lanes show
 		std::map<uint64_t, std::set<uint64_t>> m_selectedPoints;
 		Rml::Element* m_automationArea = nullptr; // the curves, a .automation-lane each
 		Rml::Element* m_editor = nullptr;         // .automation-editor around the selected points

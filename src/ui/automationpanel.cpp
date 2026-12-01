@@ -103,8 +103,8 @@ namespace gnubase::ui
 		}
 	}
 
-	AutomationPanel::AutomationPanel(EngineBinding& binding, Rml::Element& element,
-		std::function<void(const std::string& command)> runCommand)
+	AutomationPanel::AutomationPanel(
+		EngineBinding& binding, Rml::Element& element, std::function<void(const std::string& command)> runCommand)
 		: m_binding(binding), m_runCommand(std::move(runCommand))
 	{
 		element.SetInnerRML(g_panelRml);
@@ -122,8 +122,8 @@ namespace gnubase::ui
 		}
 		// The Settings page follows the settings, whichever client changed them; the panel's own state follows
 		// ui.automationPanel, so MCP and Lua switch the view and the page too.
-		m_subscriptions.push_back(m_binding.on("automation.changed",
-			[this](const engine::Event& event) { showSettings(event.data); }));
+		m_subscriptions.push_back(
+			m_binding.on("automation.changed", [this](const engine::Event& event) { showSettings(event.data); }));
 		m_subscriptions.push_back(m_binding.on("settings.changed",
 			[this](const engine::Event& event)
 			{
@@ -162,7 +162,7 @@ namespace gnubase::ui
 				}
 			// The tabs and the view switch, also when the click lands on the icon inside the button.
 			for (const Rml::Element* up = target; up != nullptr && up != m_root->GetParentNode();
-				 up = up->GetParentNode())
+				up = up->GetParentNode())
 			{
 				if (const auto page = up->GetAttribute<Rml::String>("page", ""); !page.empty())
 				{

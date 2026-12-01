@@ -25,8 +25,8 @@ namespace gnubase::ui
 	public:
 		// runCommand runs a UI command, such as the Automation Functions menu's copy and paste ones, in the project
 		// window, wherever the panel shows.
-		AutomationPanel(EngineBinding& binding, Rml::Element& element,
-			std::function<void(const std::string& command)> runCommand);
+		AutomationPanel(
+			EngineBinding& binding, Rml::Element& element, std::function<void(const std::string& command)> runCommand);
 		~AutomationPanel() override;
 		AutomationPanel(const AutomationPanel&) = delete;
 		AutomationPanel& operator=(const AutomationPanel&) = delete;
