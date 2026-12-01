@@ -36,49 +36,32 @@ MIDI part moves the points in its range with it and replaces the points where it
 
 ## Writing
 
-- **Write passes** (#122, reference manual pp. 870-872, 885-894) record parameter changes while playback
-runs. A lane's
-  `write` flag (`automationLane.add` and `automationLane.set`, saved with the project) is its write
-enable: with it on,
-  a change of the lane's parameter through `channel.set` (volume, pan, panLeft, panRight or mute)
-while the transport
-  plays is written as a point of the lane's write pass at the project cursor, in the track's time
-base; the points join
-  that command's undo step. `automation.get`'s `writingLanes`
-  lists the lanes a write pass of which runs now, which with `write` is the write status a W button shows: off, enabled,
-  or writing. The pass starts where the control is first
-touched, replaces the
-  lane's points from there on as it writes them ("if you draw over existing events, a new curve
-is created", p. 872), and
-  brings back the points past its end. It ends at a punch out: `automation.punchOut` (the
-control released in touch mode,
-  or Write clicked while automation is written), write turned off or the lane's
-`suspendWrite` set (`automationLane.set`),
-  playback stopped (every transport command ends the running passes when it
-leaves the transport stopped), or in
-  cross-over mode when the value crosses the previous curve. `suspendRead`
-suspends the reading: the lane doesn't play
-  while it is set, whatever `read` says.
-- **Write modes**
-(`automation.set`'s `writeMode`, a setting like `followsEvents`, default latch; reference manual
-  pp. 885-887) say how
-a pass ends at a punch out: touch returns the parameter to the previously set value (a point at the
-  punch out with
-the previous curve's value there, or a terminator point where that is a gap, which is the static value);
-  latch and
-cross-over keep the last value (a step point at the punch out). With virgin territory, a pass that ends inside
-  a gap
-ends with a terminator point, so that automation data is found only where a pass wrote it (p. 881,
- 
-[virgin-territory.md](virgin-territory.md)).
-- **Fill options** (`automation.set`'s fillToPunch, fillToStart,
-fillToEnd, fillLoop and fillGaps, settings, default
-  false; pp. 890-891) write the last value the pass found across
-their sections at the punch out, overwriting what is
-  there: from the punch out back to where the pass punched in,
-from the punch out to the start of the project, to the
-  longest project's end, between the left and right locators, or
-into every gap between the lane's points.
+- **Write passes** (#122, reference manual pp. 870-872, 885-894) record parameter changes while playback runs. A lane's
+  `write` flag (`automationLane.add` and `automationLane.set`, saved with the project) is its write enable: with it on,
+  a change of the lane's parameter through `channel.set` (volume, pan, panLeft, panRight or mute) while the transport
+  plays is written as a point of the lane's write pass at the project cursor, in the track's time base; the points join
+  that command's undo step. `automation.get`'s `writingLanes` lists the lanes a write pass of which runs now, which with
+  `write` is the write status a W button shows: off, enabled, or writing. The pass starts where the control is first
+  touched, replaces the lane's points from there on as it writes them ("if you draw over existing events, a new curve is
+  created", p. 872), and brings back the points past its end. It ends at a punch out: `automation.punchOut` (the control
+  released in touch mode, or Write clicked while automation is written), write turned off or the lane's `suspendWrite`
+  set (`automationLane.set`), playback stopped (every transport command ends the running passes when it leaves the
+  transport stopped), or in cross-over mode when a written value crosses the previous curve, which the pass's first
+  write never does. `suspendRead` suspends the reading: the lane doesn't play while it is set, whatever `read` says.
+
+- **Write modes** (`automation.set`'s `writeMode`, a setting like `followsEvents`, default latch; reference manual pp.
+  885-887) say how a pass ends at a punch out: touch returns the parameter to the previously set value (a point at the
+  punch out with the previous curve's value there, or a terminator point where that is a gap, which is the static
+  value); latch and cross-over keep the last value (a step point at the punch out). On/off switches like the mute always
+  latch, whatever the write mode (p. 887). With virgin territory, a pass that ends inside a gap ends with a terminator
+  point, so that automation data is found only where a pass wrote it (p. 881,
+  [virgin-territory.md](virgin-territory.md)).
+
+- **Fill options** (`automation.set`'s fillToPunch, fillToStart, fillToEnd, fillLoop and fillGaps, settings, default
+  false; pp. 890-891) write the last value the pass found across their sections at the punch out, overwriting what is
+  there: from the punch out back to where the pass punched in, from the punch out to the start of the project, from the
+  punch out to the end of the longest project (so that no old point stands past the punch out), between the left and
+  right locators, or into every gap between the lane's points.
 
 ## Playback
 
@@ -90,16 +73,14 @@ into every gap between the lane's points.
 
 ## Checks
 - `tests/automation_tests.cpp`: write passes through the engine API with the dummy device running: gestures per write
- 
-mode (touch returns to the previously set value at the punch out, latch keeps the last value, cross-over punches out
- 
-where the value crosses the previous curve), a lane without write recording nothing, turning write off or suspending
- 
-the writing punching a running pass out, stopping playback punching it out, a pass that ends in a gap ending with a
- 
-terminator point with virgin territory, the fill options to punch, to start, to end, loop and gaps, a suspended lane
- 
-not reading, and the lane's flags round-tripping through the project file.
+  mode (touch returns to the previously set value at the punch out, latch keeps the last value, cross-over punches out
+  where a written value crosses the previous curve, though never at the pass's first write, and a mute lane always
+  latches whatever the mode), a lane without write recording nothing, turning write off or suspending the writing
+  punching a running pass out, stopping playback punching it out, a pass that ends in a gap ending with a terminator
+  point with virgin territory, the fill options to punch, to start, to end (overwriting the old curve from the punch out
+  to the project end), loop and gaps, a suspended lane not reading, and the lane's flags round-tripping through the
+  project file.
+
 - `tests/automation_tests.cpp`: mute lanes
 as step curves that override the button; switching between the button and mute automation lets no audio through at block
 sizes 64 and 512, and the channel is heard afterwards; a MIDI track's mute ends notes and releases pedals in a full

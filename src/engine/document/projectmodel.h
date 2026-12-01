@@ -394,7 +394,7 @@ namespace gnubase::engine
 			bool active = false;
 			std::map<ObjectId, AutomationPoint> before; // the lane's points when the pass started
 			int64_t punchIn = 0;                        // where the pass started, in the lane's track time base
-			int64_t lastAt = 0;                         // where the last value was written
+			int64_t lastAt = -1;                        // where the last value was written, -1 before the first
 			double lastValue = 0.0;                     // the last value written
 		};
 		std::map<ObjectId, AutomationPass> m_automationPasses;

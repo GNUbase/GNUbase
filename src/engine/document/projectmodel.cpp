@@ -1096,7 +1096,7 @@ namespace gnubase::engine
 
 		// Passes an automation lane's read/write state on to the channels linked to its track's channel, to their
 		// lanes for the same target (p. 458).
-		void passReadOn(Project& project, const AutomationLane& lane, bool linked, CommandContext& context)
+		void passReadWriteOn(Project& project, const AutomationLane& lane, bool linked, CommandContext& context)
 		{
 			if (!linked)
 				return;
@@ -1108,9 +1108,10 @@ namespace gnubase::engine
 				const ObjectId otherTrack = project.channels.at(other).track;
 				for (auto& [id, otherLane] : project.automation)
 					if (otherLane.track == otherTrack && otherLane.target == lane.target && id != lane.id &&
-						otherLane.read != lane.read)
+						(otherLane.read != lane.read || otherLane.write != lane.write))
 					{
 						otherLane.read = lane.read;
+						otherLane.write = lane.write;
 						context.emit("automationLane.changed", {{"lane", toJson(otherLane)}});
 					}
 			}
@@ -1136,8 +1137,8 @@ namespace gnubase::engine
 			project.automation[id] = std::move(lane);
 			context.emit("automationLane.added", result);
 			// The read/write states of linked channels' lanes go on with it (p. 458).
-			if (parameters.contains("read"))
-				passReadOn(project, project.automation.at(id), parameters.value("linked", true), context);
+			if (parameters.contains("read") || parameters.contains("write"))
+				passReadWriteOn(project, project.automation.at(id), parameters.value("linked", true), context);
 			return result;
 		}
 
@@ -1150,8 +1151,8 @@ namespace gnubase::engine
 			lane.suspendRead = parameters.value("suspendRead", lane.suspendRead);
 			lane.suspendWrite = parameters.value("suspendWrite", lane.suspendWrite);
 			Json result = {{"lane", toJson(lane)}};
-			if (parameters.contains("read"))
-				passReadOn(project, lane, parameters.value("linked", true), context);
+			if (parameters.contains("read") || parameters.contains("write"))
+				passReadWriteOn(project, lane, parameters.value("linked", true), context);
 			context.emit("automationLane.changed", result);
 			return result;
 		}
@@ -4096,6 +4097,9 @@ namespace gnubase::engine
 			pass.active = true;
 			pass.before = lane->points;
 			pass.punchIn = at;
+			pass.lastAt = -1; // nothing written yet: the cross-over check starts from the second write
+			if (const std::optional<double> atPunchIn = curveValueAt(project, pass.before, at))
+				pass.lastValue = *atPunchIn;
 			for (auto it = lane->points.begin(); it != lane->points.end();)
 			{
 				if (it->second.position.value >= at)
@@ -4124,11 +4128,15 @@ namespace gnubase::engine
 		point.value = written;
 		point.shape = stepped ? AutomationShape::Step : AutomationShape::Linear;
 		lane->points[point.id] = point;
-		// Cross-Over: the pass ends as soon as a re-touched control crosses the previous curve (p. 887).
+		// Cross-Over: the pass ends as soon as a re-touched control crosses the previous curve (p. 887). The first
+		// write of a pass never crosses it. On/off switches like the mute always latch, whatever the write mode.
+		const AutomationWriteMode mode =
+			lane->target.type == AutomationTargetType::Mute ? AutomationWriteMode::Latch : m_automationWriteMode;
 		bool crossed = false;
-		if (m_automationWriteMode == AutomationWriteMode::Crossover && pass.lastAt < at)
+		if (mode == AutomationWriteMode::Crossover && pass.lastAt >= 0 && pass.lastAt < at)
 			if (const std::optional<double> original = curveValueAt(project, pass.before, at))
-				crossed = written != pass.lastValue && (pass.lastValue - *original) * (written - *original) <= 0.0;
+				crossed = written != pass.lastValue &&
+					((pass.lastValue - *original) * (written - *original) < 0.0 || written == *original);
 		pass.lastAt = at;
 		pass.lastValue = written;
 		context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
@@ -4169,7 +4177,10 @@ namespace gnubase::engine
 			point.terminator = terminator;
 			lane.points[point.id] = point;
 		};
-		switch (m_automationWriteMode)
+		// On/off switches like the mute always latch, whatever the write mode (p. 887).
+		const AutomationWriteMode mode =
+			lane.target.type == AutomationTargetType::Mute ? AutomationWriteMode::Latch : m_automationWriteMode;
+		switch (mode)
 		{
 		case AutomationWriteMode::Touch:
 			// On punch out the control returns to the previously set value (p. 886).
@@ -4212,12 +4223,18 @@ namespace gnubase::engine
 		}
 		if (m_fillToEnd)
 		{
-			// From the punch out to the end of the project, so the value holds there even with virgin territory.
+			// From the punch out to the end of the project the old curve is overwritten (pp. 890-891), so the value
+			// holds there even with virgin territory.
 			for (auto it = lane.points.begin(); it != lane.points.end();)
 			{
-				if (it->second.position.value == at)
-					it->second.terminator = false;
-				++it;
+				if (it->second.position.value > at)
+					it = lane.points.erase(it);
+				else
+				{
+					if (it->second.position.value == at)
+						it->second.terminator = false;
+					++it;
+				}
 			}
 			pointAt(longestPosition(project, track.timeBase), pass.lastValue, AutomationShape::Step, false);
 		}

@@ -3655,6 +3655,49 @@ TEST_CASE("automation write passes record parameter gestures per write mode", "[
 		CHECK(!writing(pass.client, pass.lane));
 	}
 
+	SECTION("crossover does not punch out at the first write, only when a later write crosses the old curve")
+	{
+		WritePass pass;
+		pass.previousCurve(); // -6 from 0 on, -18 from 96000
+		run(pass.client, "automation.set", {{"writeMode", "crossover"}});
+		REQUIRE(waitPast(pass.client, 4800));
+		pass.write(-9.0); // below the previous curve: the first write of a pass never punches out
+		CHECK(writing(pass.client, pass.lane));
+		REQUIRE(waitPast(pass.client, 9600));
+		pass.write(-3.0); // crosses the previous curve: the pass ends here
+		const std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
+		REQUIRE(points.size() == 4);
+		CHECK(points[0].position == 0);
+		CHECK(points[0].value == -6.0);
+		CHECK(points[1].value == -9.0);
+		CHECK(points[2].value == -3.0);
+		CHECK(points[2].shape == "step"); // punched out: the last value is kept
+		CHECK(points[3].position == 96000);
+		CHECK(!writing(pass.client, pass.lane));
+	}
+
+	SECTION("a mute lane always latches, whatever the write mode (p. 887)")
+	{
+		WritePass pass;
+		const ObjectId mute = idOf(run(pass.client, "automationLane.add",
+									   {{"track", pass.track}, {"target", {{"type", "mute"}}}, {"write", true}}),
+			"lane");
+		run(pass.client, "automation.set", {{"writeMode", "touch"}});
+		REQUIRE(waitPast(pass.client, 4800));
+		run(pass.client, "channel.set", {{"channel", pass.channel}, {"mute", true}});
+		CHECK(writing(pass.client, mute));
+		REQUIRE(waitPast(pass.client, 9600));
+		run(pass.client, "automation.punchOut", {{"lane", mute}});
+		const std::vector<Written> points = writtenPoints(pass.client, pass.track, mute);
+		REQUIRE(points.size() == 2);
+		CHECK(points[0].value == 1.0); // the mute: a stepped lane
+		CHECK(points[0].shape == "step");
+		CHECK(points[1].value == 1.0); // latched: the value is kept, not returned
+		CHECK(points[1].shape == "step");
+		CHECK(!points[1].terminator); // touch would end in a terminator here, as there is no previous curve
+		CHECK(!writing(pass.client, mute));
+	}
+
 	SECTION("a lane without write enabled records nothing")
 	{
 		WritePass pass;
@@ -3838,15 +3881,17 @@ TEST_CASE("the fill options write the found value across their sections at the p
 		REQUIRE(waitPast(pass.client, 9600));
 		run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
 		const std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
-		REQUIRE(points.size() == 5);
+		REQUIRE(points.size() == 4);
 		CHECK(points[0].position == 0);
 		CHECK(points[1].value == -3.0);
 		CHECK(points[2].value == -3.0);
 		CHECK(!points[2].terminator);                   // the fill writes past the punch out, so no gap there
-		CHECK(points[3].position == 96000);             // the point past the punch out comes back
-		CHECK(points[4].position > points[3].position); // at the longest project's end
-		CHECK(points[4].value == -3.0);
-		CHECK(points[4].shape == "step");
+		CHECK(points[3].position > points[2].position); // at the end of the longest project
+		CHECK(points[3].value == -3.0);
+		CHECK(points[3].shape == "step");
+		// The fill to end overwrites the section from the punch out to the end: no old point stands past it.
+		for (const Written& point : points)
+			CHECK(point.position != 96000);
 	}
 
 	SECTION("loop fills between the locators")
