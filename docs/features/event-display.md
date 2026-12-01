@@ -29,6 +29,8 @@ changed. The app shows it in the main zone of the project window (`resources/ui/
       event-lanes.selected-events  selected events again, over those
       .waveforms                a waveform per audio event near the view (peaks.md)
       event-lanes.snap-points   a line at each audio event's snap point (snap.md)
+      .hitpoints                the selected audio event's hitpoints: a line with a handle at the top of its lane at
+                                each that counts, while the zoom is high enough (hitpoints.md)
       part-contents.part-contents  MIDI parts' notes and controllers
       event-names.event-names   the names of events and parts
       fade-lines.fades          fade and volume lines, the selected audio events' handles (fades.md, volume-curves.md)
@@ -60,6 +62,9 @@ attributes show the view to MCP's `ui_dom`.
   scrolls before the project start.
 - **Live reload** loads `project.rml` again without the display in it; reopen the app.
 - **Markers** draw into the event area, with lanes of their own, through `onViewChanged` ([markers.md](markers.md)).
+- **Hitpoints.** The selected audio event's hitpoints that count show as a line with a handle at the top of the
+  event's lane at each one that plays inside the event, at least 4 dp apart, while the zoom is high enough
+  ([hitpoints.md](hitpoints.md)).
 - **Colors.** Events and parts show their own color, or else their track's ([colors.md](colors.md)).
 - **Refused edits.** When the engine refuses an edit of events, such as a glue of MIDI parts that follow global
   transpose differently ([transpose.md](transpose.md)), the notification `#edit-refused` shows its reason for four

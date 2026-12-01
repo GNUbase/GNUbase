@@ -162,6 +162,17 @@ namespace gnubase::engine
 				m_unchanged = true;
 		}
 		bool unchanged() const { return m_unchanged; }
+		// For a command registered with ProjectModel::addEdit whose change history doesn't record, such as the
+		// automatic hitpoint detection's result (clip.setHitpoints with step false, from a job the engine started):
+		// the change announces and publishes as usual, but no undo step is recorded and the redo history stays.
+		// Only a command the engine posted itself can mark this (internal). Inside another command, the outer one
+		// decides.
+		void markUnrecorded()
+		{
+			if (m_outer == nullptr && m_internal)
+				m_unrecorded = true;
+		}
+		bool unrecorded() const { return m_unrecorded; }
 		// Engine-posted work can finish its own jobs; clients cannot invoke those completion handlers.
 		bool internal() const { return m_outer != nullptr ? m_outer->internal() : m_internal; }
 		bool nested() const { return m_outer != nullptr; }
@@ -195,6 +206,7 @@ namespace gnubase::engine
 		std::vector<std::function<void()>> m_failureCleanup;
 		bool m_internal = false;
 		bool m_unchanged = false;    // markUnchanged
+		bool m_unrecorded = false;   // markUnrecorded
 		bool m_unlogged = false;     // leaveOutOfLog
 		bool m_quietFailure = false; // failQuietly
 	};

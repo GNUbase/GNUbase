@@ -522,7 +522,8 @@ namespace gnubase::ui
 				trackType(track.at("type").get<std::string>()), track.at("name").get<std::string>(), channel->second,
 				track.value("picture", std::string()),
 				color.is_string() && relativeLuminance(color.get<std::string>()).has_value() ? color.get<std::string>()
-																							 : std::string()});
+																							 : std::string(),
+				!track.value("frozen", Json()).is_null()});
 		}
 		busses("output");
 		return result;
@@ -954,8 +955,14 @@ namespace gnubase::ui
 		{
 			const bool audio = channel->channel != nullptr && channel->channel->at("format") != "none";
 			const bool vca = channel->type == "vca"; // a fader and buttons (reference manual p. 515)
-			// The display line opens its menu, and a double click types its group's name (p. 459).
-			std::string rml = R"(<div class="mixer-channel-name"/><textdisplay class="mixer-link")" +
+			// The display line opens its menu, and a double click types its group's name (p. 459). The strip's top row
+			// has the name and, on an audio or instrument track, Freeze Channel (reference manual pp. 220, 991-993),
+			// lit while the track is frozen.
+			std::string rml = R"(<div class="mixer-top"><div class="mixer-channel-name"/>)" +
+				std::string(channel->channel != nullptr && (channel->type == "audio" || channel->type == "instrument")
+						? R"(<button class="toggle freeze" control="freeze" title="Freeze Channel">F</button>)"
+						: "") +
+				R"(</div><textdisplay class="mixer-link")" +
 				std::string(channel->channel != nullptr ? R"( menu="mixer-link-menu" title="Link Settings")" : "") +
 				R"(/><div class="mixer-picture" section="picture" label="Pictures" default="hidden"/>)";
 			// The Routing section, only in the mixers (reference manual p. 471): an audio track's input bus, and where
@@ -1253,6 +1260,9 @@ namespace gnubase::ui
 		for (const char* control : {"mute", "solo", "listen"})
 			if (Rml::Element* button = strip.QuerySelector(std::string("button[control=") + control + "]"))
 				button->SetClass("checked", json.at(control).get<bool>());
+		// Freeze Channel (reference manual pp. 220, 991-993) lights up while the track plays its freeze file.
+		if (Rml::Element* button = strip.QuerySelector("button[control=freeze]"))
+			button->SetClass("checked", channel.frozen);
 		if (Rml::Element* solo = strip.QuerySelector("button[control=solo]"))
 			solo->SetClass("defeated", json.at("soloDefeat").get<bool>());
 		strip.SetClass("combined", json.value("panner", std::string()) == "combined");
@@ -2129,15 +2139,25 @@ namespace gnubase::ui
 			{
 				if (const MixerChannel* channel = channelOf(target); channel != nullptr && channel->channel != nullptr)
 				{
-					// Solo: Ctrl-click (Cmd on macOS) solos exclusively, Alt-click and click and hold switch solo
-					// defeat (p. 466).
 					const std::string control = attribute(*target, "control");
-					Json parameters = control == "solo"
-						? soloClick(*channel->channel, held(event, "ctrl_key") || held(event, "meta_key"),
-							  held(event, "alt_key") || m_soloHold.held(*target))
-						: Json{{control, !channel->channel->at(control).get<bool>()}};
-					parameters["channel"] = channel->id;
-					m_binding.send("channel.set", std::move(parameters));
+					// Freeze Channel (reference manual pp. 220, 991-993) goes to the strip's track, through the app's
+					// freeze or unfreeze options.
+					if (control == "freeze")
+					{
+						if (channel->track != 0 && m_actions.freezeChannel)
+							m_actions.freezeChannel(*target, channel->track);
+					}
+					else
+					{
+						// Solo: Ctrl-click (Cmd on macOS) solos exclusively, Alt-click and click and hold switch solo
+						// defeat (p. 466).
+						Json parameters = control == "solo"
+							? soloClick(*channel->channel, held(event, "ctrl_key") || held(event, "meta_key"),
+								  held(event, "alt_key") || m_soloHold.held(*target))
+							: Json{{control, !channel->channel->at(control).get<bool>()}};
+						parameters["channel"] = channel->id;
+						m_binding.send("channel.set", std::move(parameters));
+					}
 				}
 			}
 			break;

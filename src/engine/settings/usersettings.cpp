@@ -591,6 +591,11 @@ namespace gnubase::engine::settings
 					"Folder tracks give their color to the tracks inside them: when the folder's color changes and "
 					"when tracks are added or moved into it.",
 					Json{{"type", "boolean"}}, false, true},
+				{"editing.automaticHitpointDetection",
+					"Enable Automatic Hitpoint Detection (reference manual pp. 636-637, 1598): when an audio file is "
+					"added to the project by importing (audioFile.import) or recording (recording.add), its clip's "
+					"hitpoints are detected automatically, as clip.detectHitpoints does, in a job of its own.",
+					Json{{"type", "boolean"}}, true, true},
 				{"editing.autoTrackColor",
 					"The color new tracks get when none is given (reference manual p. 1621): default (the default "
 					"color), previous (the color of the track above), previousPlusOne (the color after that one in "
