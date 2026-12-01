@@ -475,7 +475,7 @@ namespace gnubase::ui
 		++m_loads;
 		// A read that is out may come from before a step that came before this channel: the project isn't as new as
 		// this channel until it is in.
-		if (m_binding.waiting("project.get") == 0)
+		if (!m_loading)
 			m_read = m_binding.handed();
 		// The track lanes show nothing of a channel, the track list's controls may; the automation lanes' static values
 		// come from their targets (requestChangedTargets).
@@ -485,14 +485,22 @@ namespace gnubase::ui
 
 	// Reads the whole project after every change but the channels' (#1881), through the shared reads, so that the
 	// views that read it too (the marker lines, the markers window, the MIDI editors) share one project.get per
-	// change (#378); read only what the events name if large projects lag.
+	// change (#378); while one read is out, a newer change only marks a re-read, so each answer loads the project
+	// once. Read only what the events name if large projects lag.
 	void EventDisplay::requestProject()
 	{
+		if (m_loading)
+		{
+			m_stale = true; // asks again when this answer is in
+			return;
+		}
+		m_loading = true;
 		m_reads.read(
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired())
 					return;
+				m_loading = false;
 				if (result.ok())
 				{
 					m_project = result.value;
@@ -507,6 +515,8 @@ namespace gnubase::ui
 					showProject();
 					showToolColor(); // the color set's first may be another now
 				}
+				if (std::exchange(m_stale, false))
+					requestProject();
 			});
 	}
 

@@ -353,6 +353,28 @@ TEST_CASE("one undo step with the event display, the marker lines and the marker
 	CHECK(reads == 1);
 }
 
+TEST_CASE("changes that arrive while a project read is out load each view once per answer (#378)", "[unit]")
+{
+	Fixture f;
+	f.call("track.add", {{"type", "marker"}});
+	f.call("marker.add", {{"position", g_quarter}});
+	REQUIRE(f.waitUntil([&f] { return f.display.answers() != 0 && f.binding.waiting("project.get") == 0; }));
+
+	const uint64_t answers = f.display.answers();
+	size_t reads = 0;
+	const ui::Subscription counted = f.binding.onResult("project.get", [&reads](const engine::Result&) { ++reads; });
+	// Three changes before the binding hands anything on: the shell isn't stepped between the calls, so their
+	// history.changed events arrive while the first read is still out.
+	f.call("marker.add", {{"position", 2 * g_quarter}});
+	f.call("marker.add", {{"position", 3 * g_quarter}});
+	f.call("marker.add", {{"position", 4 * g_quarter}});
+	REQUIRE(
+		f.waitUntil([&f] { return f.display.project().is_object() && f.display.project().at("markers").size() == 4; }));
+	REQUIRE(f.waitUntil([&f] { return f.binding.waiting("project.get") == 0; }));
+	// The display loaded once per project.get answer, not once per change queued on the read.
+	CHECK(f.display.answers() - answers == reads);
+}
+
 namespace
 {
 	ui::Target at(const std::string& selector, int index = 0)

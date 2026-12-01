@@ -95,8 +95,6 @@ namespace gnubase::ui
 		// Calls done with project.get's result once a read answers that was sent while the binding handed on what it
 		// hands on now (EngineBinding::handed), or later.
 		void read(std::function<void(const engine::Result&)> done);
-		// Whether a read is out.
-		bool loading() const { return m_loading; }
 
 	private:
 		void send();

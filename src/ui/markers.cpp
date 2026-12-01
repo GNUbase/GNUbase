@@ -204,14 +204,22 @@ namespace gnubase::ui
 	}
 
 	// Reads the whole project after every change through the shared reads, so that the other views that read it too
-	// (the event display, the markers window, the MIDI editors) share one project.get per change (#378).
+	// (the event display, the markers window, the MIDI editors) share one project.get per change (#378); while one
+	// read is out, a newer change only marks a re-read, so each answer loads the markers once.
 	void MarkerLines::requestProject()
 	{
+		if (m_loading)
+		{
+			m_stale = true;
+			return;
+		}
+		m_loading = true;
 		m_reads.read(
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired())
 					return;
+				m_loading = false;
 				if (result.ok())
 				{
 					m_markers = readMarkers(result.value);
@@ -219,6 +227,8 @@ namespace gnubase::ui
 						m_preview.reset(); // a drag released shows where it went
 					show();
 				}
+				if (std::exchange(m_stale, false))
+					requestProject();
 			});
 	}
 

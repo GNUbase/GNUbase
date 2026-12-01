@@ -1137,6 +1137,8 @@ namespace gnubase::ui
 		double m_dragLaneY = 0.0; // where a drag of events started, in dp from the top of the first lane
 		double m_end = 0.0;       // of the last event
 		double m_length = g_defaultProjectLength; // the project setup's
+		bool m_loading = false;
+		bool m_stale = false;
 		int64_t m_cursorSample = 0;
 		engine::RequestId m_nudged = 0; // the newest Nudge Cursor's transport.locate
 		double m_cursor = 0.0;

@@ -202,7 +202,8 @@ every track and none as the setting changes, behind the events and on the displa
 on the marker tracks' lanes, following vertical zoom; Alt-click adding a marker only on a marker track and off cycle
 markers, a double click setting the locators and Alt zooming; and, with the event display, the marker lines and the
 markers window all open, one undo step reading the whole project once, the one `project.get` shared by the three
-views (#378). In the app's UI (`test::UiApp`): Mod+M opening and closing
+views, and three changes arriving while a read is out loading each view once per answer, not once per change
+(#378). In the app's UI (`test::UiApp`): Mod+M opening and closing
 the markers window, its rows, locating from the locate column and with Enter, the arrow at the cursor, editing
 descriptions and ids, the functions, adding and removing markers and picking the marker track; editing positions, ends
 and lengths in the primary time format and refusing what isn't valid; sorting by a column with the position second,

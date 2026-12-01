@@ -93,7 +93,7 @@ namespace gnubase::ui
 	// track; with the range tool a double click selects the range between the markers around it on every track, and a
 	// click and a drag select a range or drag its contents as on any lane (ui/eventdisplay.h). Moves and new markers
 	// snap. A drag whose mouseup never comes, released outside the window, ends without its effect at the next press.
-	// thread; the display, the engine, the binding and reads must outlive it.
+	// Use it on the UI thread; the display, the engine, the binding and reads must outlive it.
 	class MarkerLines final : private Rml::EventListener
 	{
 	public:
@@ -108,7 +108,7 @@ namespace gnubase::ui
 		MarkerLineMode mode() const { return m_mode; }
 		bool showsIds() const { return m_showIds; }
 		// Whether the project is being read again: each answer drops the selected markers it no longer has.
-		bool loading() const { return m_reads.loading(); }
+		bool loading() const { return m_loading; }
 
 		// The ids of the selected markers. setSelection selects others; onSelect is told of the user's clicks and of
 		// deselect, which AppUi calls when an event is selected: the project window selects events or markers.
@@ -202,7 +202,9 @@ namespace gnubase::ui
 		std::function<void(const std::vector<uint64_t>&)> m_onSelect;
 		std::vector<uint64_t> m_laneTracks;
 		std::vector<double> m_laneTops;
-		bool m_modeKnown = false;          // changed since it was asked for
+		bool m_modeKnown = false; // changed since it was asked for
+		bool m_loading = false;
+		bool m_stale = false;
 		std::optional<double> m_lastClick; // RmlUi's time of the last click, for double clicks
 		Rml::Vector2f m_lastMouse;
 		std::vector<Subscription> m_subscriptions;
@@ -319,6 +321,8 @@ namespace gnubase::ui
 		std::function<std::vector<uint64_t>()> m_syncFrom;
 		bool m_loaded = false;     // the project has been read once
 		bool m_rebuilding = false; // the rows are being replaced
+		bool m_loading = false;
+		bool m_stale = false;
 		std::vector<Subscription> m_subscriptions;
 		std::optional<Subscription> m_position; // while playing
 	};
