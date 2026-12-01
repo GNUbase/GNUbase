@@ -3968,7 +3968,7 @@ TEST_CASE("the Fades menu's commands fade to the range, crossfade and remove fad
 TEST_CASE("dragging a crossfade out of its event removes it", "[unit]")
 {
 	// Reference manual p. 396: a crossfade is also removed by clicking and dragging it outside the event. The
-	// second event from 2.25 to 2.75 seconds overlaps the first (2 to 2.5) from 2.25 to 2.5, x 225 to 250 dp.
+	// second event from 2.25 to 2.75 seconds overlaps the first (2 to 2.5) from 2.25 to 2.5 seconds.
 	Fixture f;
 	f.call("snap.set", {{"on", false}});
 	const Json first = f.audioEvents()[0];
@@ -3980,28 +3980,59 @@ TEST_CASE("dragging a crossfade out of its event removes it", "[unit]")
 			.get<uint64_t>();
 	REQUIRE(f.waitUntil([&f] { return f.lanes("events")[0].events.size() == 2; }));
 	f.call("event.crossfade", {{"events", {f.event, second}}});
-	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[1].at("crossfade").is_object(); }));
+	// Wait until the display shows the crossfade, not just the engine has it: a press before the display's fades
+	// have it would not find the crossfade's zone and would move the event instead of removing the crossfade.
+	const auto shownEvent = [&f](uint64_t id)
+	{
+		for (const Json& each : f.display.project().at("audioEvents"))
+			if (each.at("id") == id)
+				return each;
+		return Json{};
+	};
+	REQUIRE(f.waitUntil([&f, &shownEvent, second] { return shownEvent(second).at("crossfade").is_object(); }));
+	const auto crossfadeOf = [&f](uint64_t id)
+	{
+		for (const Json& each : f.audioEvents())
+			if (each.at("id") == id)
+				return each.at("crossfade");
+		return Json{};
+	};
 	f.display.select({f.event, second});
 
+	// Where the lanes show the crossfade's zone and the events' lanes: from the view and the lanes, not fixed
+	// coordinates, so the test holds whatever the window's layout is.
+	const auto view = f.display.view();
+	const double rate = f.call("project.get").at("sampleRate").get<double>();
+	const double zone = ((108000.0 + 120000.0) / 2.0 / rate - view.start) / view.scale;  // the overlap's centre
+	const double inY = f.lanes("events")[0].height / 2.0;                                // in the event's lane
+	const double outY = f.lanes("events")[0].height + f.lanes("events")[1].height / 2.0; // the lane below
+
 	// A click in the crossfade's zone, where the events overlap, selects and removes nothing.
-	f.click(237, 20);
-	CHECK(f.audioEvents()[1].at("crossfade").is_object());
+	f.click(zone, inY);
+	CHECK(crossfadeOf(second).is_object());
 
 	// A drag that stays inside the event's lane does nothing either.
-	f.drag(237, 20, 245, 30);
-	CHECK(f.audioEvents()[1].at("crossfade").is_object());
+	f.drag(zone, inY, zone + 8, inY + 10);
+	CHECK(crossfadeOf(second).is_object());
 
 	// Dragged out of the lane, the crossfade is removed, as one undo step.
-	f.drag(237, 20, 237, 60);
-	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[1].at("crossfade").is_null(); }));
+	f.drag(zone, inY, zone, outY);
+	REQUIRE(f.waitUntil([&f, &crossfadeOf, second] { return crossfadeOf(second).is_null(); }));
 	CHECK(f.call("history.get").at("steps").back().at("action") == "Remove crossfades");
 	f.call("history.undo");
-	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[1].at("crossfade").is_object(); }));
+	REQUIRE(f.waitUntil([&f, &crossfadeOf, second] { return crossfadeOf(second).is_object(); }));
 
 	// A drag across the zone moves the event, as a press outside the zone does.
-	f.drag(237, 20, 260, 20);
-	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[1].at("position") != 108000; }));
-	CHECK(f.audioEvents()[1].at("crossfade").is_object());
+	f.drag(zone, inY, zone + 23, inY);
+	REQUIRE(f.waitUntil(
+		[&f, second]
+		{
+			for (const Json& each : f.audioEvents())
+				if (each.at("id") == second)
+					return each.at("position") != 108000;
+			return false;
+		}));
+	CHECK(crossfadeOf(second).is_object());
 }
 
 TEST_CASE("fade lines move with the events a drag moves", "[unit]")
