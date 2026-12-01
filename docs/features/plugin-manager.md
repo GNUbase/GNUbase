@@ -34,9 +34,10 @@ of the Default collections, not in the list.
 
 ## What the selectors offer
 
-The plugin selectors read `processor.list` and insert with `plugin.insert`; both leave out a plugin that is hidden or
-outside its kind's active collection (`PluginManager::offered`). With the defaults — nothing hidden, every kind's
-Default active — they offer every known plugin.
+`plugin.insert` refuses a plugin that is hidden or outside its kind's active collection
+(`PluginManager::offered`). `processor.list` stays complete — the drum machine and sampler panels, the instruments'
+Programs and the control panels read parameters from it, also for plugins the selectors don't offer — but each
+processor has an `offered` flag saying whether the selectors offer it, and the pickers show only those.
 
 ## Collections
 
@@ -66,9 +67,9 @@ change the setting with `Engine::modifySetting`, so another GNUbase process's ch
 ## Tests
 
 - `tests/pluginmanager_tests.cpp`: `plugins.get` with the built-in plugins and a Default per kind, `plugins.info`,
-  hiding with the settings file read back after a restart and the selectors (`processor.list`, `plugin.insert`)
-  following it, blocklisting and reactivating, the collections' commands per kind with their errors and events —
-  activating an effect collection leaves the instruments' active one alone, and `all` takes only its kind —, the test
-  plugins (`test:gain`, `test:synth`) loaded through the tests' plugin host, and a plugin found after the Default's
-  entries were set joining it.
+  hiding with the settings file read back after a restart — the hidden built-in keeps its `processor.list` entry with
+  `offered` false while `plugin.insert` refuses it —, blocklisting and reactivating, the collections' commands per
+  kind with their errors and events — activating an effect collection leaves the instruments' active one alone, and
+  `all` takes only its kind —, the test plugins (`test:gain`, `test:synth`) loaded through the tests' plugin host, and
+  a plugin found after the Default's entries were set joining it.
 - `tests/coverage_tests.cpp` covers every command's MCP tool and Lua binding.

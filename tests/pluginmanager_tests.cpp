@@ -105,13 +105,24 @@ namespace
 		return std::find(ids.begin(), ids.end(), id) != ids.end();
 	}
 
-	// The ids processor.list offers.
+	// processor.list's entry for an id, or null.
+	Json processorEntry(Client& client, const std::string& id)
+	{
+		const Json list = run(client, "processor.list").at("processors");
+		for (const Json& processor : list)
+			if (processor.at("id") == id)
+				return processor;
+		return nullptr;
+	}
+
+	// The ids processor.list marks offered for the plugin selectors.
 	std::vector<std::string> offered(Client& client)
 	{
 		const Json list = run(client, "processor.list").at("processors");
 		std::vector<std::string> ids;
 		for (const Json& processor : list)
-			ids.push_back(processor.at("id").get<std::string>());
+			if (processor.at("offered") == true)
+				ids.push_back(processor.at("id").get<std::string>());
 		return ids;
 	}
 
@@ -185,9 +196,14 @@ TEST_CASE("plugins.setHidden hides a plugin, keeps it in the settings, and keeps
 		// Hidden stays in the collections, grayed out.
 		CHECK(findPlugin(run(client, "plugins.get"), "builtin:eq").at("collections") == Json::array({"Default"}));
 
-		// The selectors leave it out: processor.list and plugin.insert.
+		// The selectors leave it out: processor.list marks it not offered, and plugin.insert refuses it. The
+		// catalogue itself stays complete, for the panels that read parameters from it.
 		CHECK(!hasId(offered(client), "eq"));
 		CHECK(hasId(offered(client), "gate"));
+		const Json eqEntry = processorEntry(client, "eq");
+		REQUIRE(!eqEntry.is_null());
+		CHECK(eqEntry.at("offered") == false);
+		CHECK(!eqEntry.at("parameters").empty());
 		const ObjectId channel = addAudioTrack(client);
 		CHECK_THAT(reject(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:eq"}}),
 			ContainsSubstring("hidden"));
@@ -197,6 +213,7 @@ TEST_CASE("plugins.setHidden hides a plugin, keeps it in the settings, and keeps
 		CHECK(shown.at("plugin").at("hidden") == false);
 		CHECK(events(client).at("plugins.changed").at(0).at("plugins").at(0).at("hidden") == false);
 		CHECK(run(client, "settings.get", {{"key", "plugins.hidden"}}).at("value") == Json::array());
+		CHECK(processorEntry(client, "eq").at("offered") == true);
 		CHECK(hasId(offered(client), "eq"));
 		run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:eq"}});
 		CHECK_THAT(reject(client, "plugins.setHidden", {{"plugin", "builtin:nothing"}, {"hidden", true}}),
@@ -211,6 +228,7 @@ TEST_CASE("plugins.setHidden hides a plugin, keeps it in the settings, and keeps
 		Client other(restarted);
 		CHECK(findPlugin(run(other, "plugins.get"), "builtin:gate").at("hidden") == true);
 		CHECK(!hasId(offered(other), "gate"));
+		CHECK(processorEntry(other, "gate").at("offered") == false); // still in the catalogue, just not offered
 	}
 	CHECK(findPlugin(run(client, "plugins.get"), "builtin:gate").at("hidden") == true);
 }
@@ -326,6 +344,12 @@ TEST_CASE("the plugins.collection* commands manage one kind's collections at a t
 	CHECK(hasId(offeredNow, "gate"));
 	CHECK(!hasId(offeredNow, "gainPan"));
 	CHECK(hasId(offeredNow, "testSynth")); // the instruments' active collection is still the Default
+	// The catalogue stays complete: gainPan is still listed, just not offered, and so are the panels' entries.
+	const Json gainPan = processorEntry(client, "gainPan");
+	REQUIRE(!gainPan.is_null());
+	CHECK(gainPan.at("offered") == false);
+	CHECK(!processorEntry(client, "drumMachine").is_null());
+	CHECK(processorEntry(client, "drumMachine").at("offered") == true);
 	const ObjectId channel = addAudioTrack(client);
 	run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:eq"}});
 	CHECK_THAT(reject(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:gainPan"}}),
