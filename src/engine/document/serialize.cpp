@@ -1051,7 +1051,7 @@ namespace gnubase::engine
 
 	// A quick control's target from a file (Track::quickControls, #195): an entry that isn't an object, or whose type
 	// this build doesn't know, e.g. from a newer one, leaves the slot empty.
-	std::optional<AutomationTarget> quickControlTargetFromJson(const Json& json)
+	static std::optional<AutomationTarget> quickControlTargetFromJson(const Json& json)
 	{
 		if (!json.is_object())
 			return std::nullopt;

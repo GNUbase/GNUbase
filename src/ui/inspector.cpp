@@ -1544,11 +1544,20 @@ namespace gnubase::ui
 				const std::string label = Rml::StringUtilities::EncodeRml(item.at("name").get<std::string>());
 				if (!item.at("options").empty())
 				{
-					rml = R"(<select control=")" + prefix + R"(-value" title=")" + label + R"(">)";
+					rml = R"(<select control=")";
+					rml += prefix;
+					rml += R"(-value" title=")";
+					rml += label;
+					rml += R"(">)";
 					for (const Json& option : item.at("options"))
-						rml += R"(<option value=")" + Rml::StringUtilities::EncodeRml(option.get<std::string>()) +
-							(item.at("text") == option ? R"(" selected="">)" : R"(">)") +
-							Rml::StringUtilities::EncodeRml(option.get<std::string>()) + "</option>";
+					{
+						const std::string name = Rml::StringUtilities::EncodeRml(option.get<std::string>());
+						rml += R"(<option value=")";
+						rml += name;
+						rml += item.at("text") == option ? R"(" selected="">)" : R"(">)";
+						rml += name;
+						rml += "</option>";
+					}
 					rml += "</select>";
 				}
 				else
@@ -1556,15 +1565,24 @@ namespace gnubase::ui
 					const double minimum = item.at("minimum").get<double>();
 					const double maximum = item.at("maximum").get<double>();
 					const bool stepped = item.at("stepped") == true;
-					rml = R"(<valuefield control=")" + prefix + R"(-value" min=")" +
-						widgets::format(static_cast<float>(minimum)) + R"(" max=")" +
-						widgets::format(static_cast<float>(maximum)) + R"(" default=")" +
-						widgets::format(static_cast<float>(item.at("default").get<double>())) + R"(" step=")" +
-						widgets::format(
-							static_cast<float>(stepped ? 1.0 : std::max((maximum - minimum) / 100.0, 0.01))) +
-						R"(" decimals=")" + (stepped ? "0" : "2") + R"(" unit=")" +
-						Rml::StringUtilities::EncodeRml(item.at("unit").get<std::string>()) + R"(" title=")" + label +
-						R"("/>)";
+					rml = R"(<valuefield control=")";
+					rml += prefix;
+					rml += R"(-value" min=")";
+					rml += widgets::format(static_cast<float>(minimum));
+					rml += R"(" max=")";
+					rml += widgets::format(static_cast<float>(maximum));
+					rml += R"(" default=")";
+					rml += widgets::format(static_cast<float>(item.at("default").get<double>()));
+					rml += R"(" step=")";
+					rml += widgets::format(
+						static_cast<float>(stepped ? 1.0 : std::max((maximum - minimum) / 100.0, 0.01)));
+					rml += R"(" decimals=")";
+					rml += stepped ? "0" : "2";
+					rml += R"(" unit=")";
+					rml += Rml::StringUtilities::EncodeRml(item.at("unit").get<std::string>());
+					rml += R"(" title=")";
+					rml += label;
+					rml += R"("/>)";
 				}
 			}
 			if (Rml::Element* holder = element(".quick-control-value[slot=" + std::to_string(slot) + "]"))

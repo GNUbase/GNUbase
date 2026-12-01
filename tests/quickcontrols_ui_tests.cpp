@@ -123,8 +123,8 @@ namespace
 		{
 			Rml::Context& context = app.main().context();
 			for (int i = 0; i < context.GetNumDocuments(); ++i)
-				if (auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(
-						context.GetDocument(i)->QuerySelector(selector.c_str())))
+				if (auto* select =
+						dynamic_cast<Rml::ElementFormControlSelect*>(context.GetDocument(i)->QuerySelector(selector)))
 					return select->GetNumOptions();
 			return 0;
 		}
@@ -149,7 +149,11 @@ namespace
 		ui::TrackList& list;
 	};
 
-	const std::string g_section = ".inspector [section=quickControls] ";
+	// The Quick Controls section's selector prefix.
+	std::string section()
+	{
+		return ".inspector [section=quickControls] ";
+	}
 }
 
 TEST_CASE("the inspector's Quick Controls section assigns parameters to slots and changes their values", "[ui]")
@@ -158,14 +162,14 @@ TEST_CASE("the inspector's Quick Controls section assigns parameters to slots an
 	const uint64_t keys = window.addTrack({{"type", "audio"}, {"name", "Keys"}});
 	window.list.select({keys});
 	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
-	CHECK_FALSE(hasClass(window.app, g_section, "unavailable"));
-	const std::string slot0 = g_section + "select[control=quickControl-0]";
-	const std::string slot1 = g_section + "select[control=quickControl-1]";
+	CHECK_FALSE(hasClass(window.app, section(), "unavailable"));
+	const std::string slot0 = section() + "select[control=quickControl-0]";
+	const std::string slot1 = section() + "select[control=quickControl-1]";
 
 	// The slots start empty, with the track's parameters to assign in the list.
 	REQUIRE(window.app.waitUntil([&] { return window.optionCount(slot0) > 1; }));
 	CHECK(attribute(window.app, slot0, "value") == "");
-	CHECK(elements(window.app, g_section + "valuefield[control=quickControl-0-value]").empty());
+	CHECK(elements(window.app, section() + "valuefield[control=quickControl-0-value]").empty());
 
 	// Assign Volume to the first slot: the parameter's name shows, and its value field.
 	window.choose(slot0, 1);
@@ -173,13 +177,13 @@ TEST_CASE("the inspector's Quick Controls section assigns parameters to slots an
 	REQUIRE(window.app.waitUntil([&] { return window.find("tracks", keys).at("quickControls").at(0) == volume; }));
 	CHECK(window.shows(slot0, volume.dump()));
 	REQUIRE(window.app.waitUntil(
-		[&] { return elements(window.app, g_section + "valuefield[control=quickControl-0-value]").size() == 1; }));
+		[&] { return elements(window.app, section() + "valuefield[control=quickControl-0-value]").size() == 1; }));
 
 	// The value field changes the parameter, one undo step.
 	const int64_t history = window.call("history.get").at("position").get<int64_t>();
-	window.type(g_section + "valuefield[control=quickControl-0-value]", "-6");
+	window.type(section() + "valuefield[control=quickControl-0-value]", "-6");
 	REQUIRE(window.app.waitUntil([&] { return window.channel(keys).at("volume") == -6.0; }));
-	CHECK(window.shows(g_section + "valuefield[control=quickControl-0-value]", "-6"));
+	CHECK(window.shows(section() + "valuefield[control=quickControl-0-value]", "-6"));
 	CHECK(window.call("history.get").at("position").get<int64_t>() == history + 1);
 	window.call("history.undo");
 	REQUIRE(window.app.waitUntil([&] { return window.channel(keys).at("volume") == 0.0; }));
@@ -190,7 +194,7 @@ TEST_CASE("the inspector's Quick Controls section assigns parameters to slots an
 	window.choose(slot1, 5);
 	const Json mute = {{"type", "mute"}};
 	REQUIRE(window.app.waitUntil([&] { return window.find("tracks", keys).at("quickControls").at(1) == mute; }));
-	const std::string value1 = g_section + "select[control=quickControl-1-value]";
+	const std::string value1 = section() + "select[control=quickControl-1-value]";
 	REQUIRE(window.app.waitUntil([&] { return elements(window.app, value1).size() == 1; }));
 	CHECK(attribute(window.app, value1, "value") == "Off");
 	window.choose(value1, 1);
@@ -201,12 +205,12 @@ TEST_CASE("the inspector's Quick Controls section assigns parameters to slots an
 	window.choose(slot0, -1);
 	REQUIRE(window.app.waitUntil([&] { return window.find("tracks", keys).at("quickControls").at(0).is_null(); }));
 	REQUIRE(window.app.waitUntil(
-		[&] { return elements(window.app, g_section + "valuefield[control=quickControl-0-value]").empty(); }));
+		[&] { return elements(window.app, section() + "valuefield[control=quickControl-0-value]").empty(); }));
 
 	// Remove All QC Assignments, from the section header's context menu (p. 1010), clears every slot.
 	window.choose(slot0, 1); // volume again
 	REQUIRE(window.app.waitUntil([&] { return window.find("tracks", keys).at("quickControls").at(0) == volume; }));
-	window.click(g_section + ".section-header", ui::MouseButton::Right);
+	window.click(section() + ".section-header", ui::MouseButton::Right);
 	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, "#inspector-quickcontrols-menu", "open"); }));
 	window.click("#inspector-quickcontrols-menu .quickcontrols-remove-all");
 	REQUIRE(window.app.waitUntil(
@@ -225,19 +229,19 @@ TEST_CASE("the inspector's Quick Controls section is unavailable without a chann
 	window.list.select({marker});
 	REQUIRE(window.shows(
 		".inspector textdisplay.inspector-name", window.find("tracks", marker).at("name").get<std::string>()));
-	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, g_section, "unavailable"); }));
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, section(), "unavailable"); }));
 
 	// An audio track's slots and values, assigned and changed by another client, show.
 	window.list.select({audio});
-	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, g_section, "unavailable"); }));
-	const std::string slot0 = g_section + "select[control=quickControl-0]";
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, section(), "unavailable"); }));
+	const std::string slot0 = section() + "select[control=quickControl-0]";
 	REQUIRE(window.app.waitUntil([&] { return window.optionCount(slot0) > 1; }));
 	window.call("quickControl.assign", {{"track", audio}, {"slot", 0}, {"target", {{"type", "volume"}}}});
 	CHECK(window.shows(slot0, Json{{"type", "volume"}}.dump()));
 	REQUIRE(window.app.waitUntil(
-		[&] { return elements(window.app, g_section + "valuefield[control=quickControl-0-value]").size() == 1; }));
+		[&] { return elements(window.app, section() + "valuefield[control=quickControl-0-value]").size() == 1; }));
 	window.call("channel.set", {{"channel", window.channel(audio).at("id")}, {"volume", -12.0}});
-	CHECK(window.shows(g_section + "valuefield[control=quickControl-0-value]", "-12"));
+	CHECK(window.shows(section() + "valuefield[control=quickControl-0-value]", "-12"));
 	// Clearing from another client empties the slot in the list again.
 	window.call("quickControl.clear", {{"track", audio}});
 	CHECK(window.shows(slot0, ""));

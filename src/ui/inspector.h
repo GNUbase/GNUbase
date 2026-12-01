@@ -90,7 +90,7 @@ namespace gnubase::ui
 		// quickControl.list returns them) with the parameters to assign (m_quickParameters, as parameter.list returns
 		// them), and sends a slot's assignment (quickControl.assign) or value change (quickControl.set).
 		void showQuickControls();
-		void changeQuickControl(const std::string& control, Rml::Element& element, const Rml::Event& event);
+		void changeQuickControl(const std::string& name, Rml::Element& control, const Rml::Event& event);
 		// Input without the controllers of ui.hiddenControllers (#2120).
 		void hideControllers(const engine::Json& hidden);
 		void sendExpressionInput(engine::Json change);

@@ -525,15 +525,14 @@ namespace gnubase::engine
 		// channel, e.g. from a newer build's file, reports no parameter.
 		Json describeQuickControl(const Project& project, const Track& track, size_t slot)
 		{
-			Json item = {{"slot", slot},
-				{"target", track.quickControls.at(slot) ? toJson(*track.quickControls.at(slot)) : Json(nullptr)}};
-			if (!track.quickControls.at(slot).has_value())
+			const std::optional<AutomationTarget>& assigned = track.quickControls.at(slot);
+			Json item = {{"slot", slot}, {"target", assigned ? toJson(assigned.value()) : Json(nullptr)}};
+			if (!assigned.has_value())
 				return item;
 			const Channel& channel = project.channels.at(track.channel);
 			const std::vector<ChannelParameter> parameters = channelParameters(project, channel);
 			const auto found = std::find_if(parameters.begin(), parameters.end(),
-				[&target = *track.quickControls.at(slot)](const ChannelParameter& parameter)
-				{ return parameter.target == target; });
+				[&assigned](const ChannelParameter& parameter) { return parameter.target == assigned.value(); });
 			if (found == parameters.end())
 				return item;
 			Json description = describe(project, channel, *found);
@@ -583,7 +582,7 @@ namespace gnubase::engine
 			require(track.quickControls.at(slot).has_value(),
 				"slot " + std::to_string(slot) + " has no parameter assigned");
 			Channel& channel = project.channels.at(track.channel);
-			const ChannelParameter parameter = findParameter(project, channel, *track.quickControls.at(slot));
+			const ChannelParameter parameter = findParameter(project, channel, track.quickControls.at(slot).value());
 			return applyParameterValue(project, context, model, channel, parameter, parameters);
 		}
 
@@ -598,7 +597,9 @@ namespace gnubase::engine
 				slot = std::nullopt;
 			}
 			if (hadAny)
+			{
 				context.emit("track.changed", {{"track", toJson(track)}});
+			}
 			return quickControlSlots(project, track);
 		}
 	}

@@ -265,11 +265,13 @@ TEST_CASE("quick control assignments are saved with the project, and files from 
 	const Json saved = run(client, "project.get");
 	const Project loaded = projectFromJson(saved);
 	CHECK(loaded.trackById.at(audio.track).quickControls.at(0) == AutomationTarget{AutomationTargetType::Volume});
-	CHECK(loaded.trackById.at(audio.track).quickControls.at(2)->type == AutomationTargetType::Strip);
-	CHECK(loaded.trackById.at(audio.track).quickControls.at(2)->parameter == 3);
-	CHECK(loaded.trackById.at(synth.track).quickControls.at(1)->type == AutomationTargetType::Instrument);
-	CHECK(loaded.trackById.at(synth.track).quickControls.at(1)->parameter == processors::TestSynth::Level);
-	CHECK(loaded.trackById.at(audio.track).quickControls.at(1).has_value() == false);
+	REQUIRE(loaded.trackById.at(audio.track).quickControls.at(2).has_value());
+	CHECK(loaded.trackById.at(audio.track).quickControls.at(2).value().type == AutomationTargetType::Strip);
+	CHECK(loaded.trackById.at(audio.track).quickControls.at(2).value().parameter == 3);
+	REQUIRE(loaded.trackById.at(synth.track).quickControls.at(1).has_value());
+	CHECK(loaded.trackById.at(synth.track).quickControls.at(1).value().type == AutomationTargetType::Instrument);
+	CHECK(loaded.trackById.at(synth.track).quickControls.at(1).value().parameter == processors::TestSynth::Level);
+	CHECK(!loaded.trackById.at(audio.track).quickControls.at(1).has_value());
 	CHECK(toJson(loaded) == saved);
 
 	const gnubase::test::TempDir dir;
