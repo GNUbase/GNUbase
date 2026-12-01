@@ -165,6 +165,9 @@ namespace gnubase::engine
 		m_project->setSlotStatus([this](ObjectId slot) { return m_audio->slotStatus(slot); });
 		m_audio->setSlotDescriber(
 			[this](ObjectId slot) { return m_project->describeSlot(m_project->project(), slot); });
+		// A stopped playback punches running automation write passes out (reference manual p. 885).
+		m_audio->setTransportHook(
+			[this](CommandContext& context, const Json& status) { m_project->transportCommandRan(context, status); });
 		const auto recordSetup = [this, recordings = unsavedMediaFolder(settingsDirectory)]
 		{
 			// Into the project's media folder, or for an unsaved project a folder of the user's.
