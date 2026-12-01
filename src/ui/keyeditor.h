@@ -104,6 +104,12 @@ namespace gnubase::ui
 		// note display's, and the keys' height and scroll inside it, so that the keyboard follows the pitch zoom and
 		// the scrolling. Call it once a frame while a host is set.
 		void placeKeys();
+		// The in-place editor's controller lane headers sit in the track's row under the keyboard (the row's
+		// .track-lane-headers), as the keyboard does: host is that element, which the lanes fill with a header per
+		// lane, and whose presses and menus are the lanes' (ui/controllerlanes.h).
+		void setLaneHeaderHost(Rml::Element* host);
+		// Places the lane headers in their host as the lane list is now. Call it once a frame while a host is set.
+		void placeLaneHeaders();
 
 		// After the update of a window's context, if the editor is in it: builds the notes' expression lines again
 		// when a pixel has other ticks than they were built with, as after the editor's first layout and when its

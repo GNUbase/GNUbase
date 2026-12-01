@@ -528,13 +528,6 @@
 	margin-right: 10dp;
 }
 
-/* The lanes' areas start where the grid does too, under the note display: their header, which sits beside the
-   keyboard in the key editor's own, is not in the in-place editor. */
-.in-place-editor .controller-lane-header
-{
-	display: none;
-}
-
 /* As high as its track's lane, which the user sizes: the controller lanes keep their height there, and the note display
    takes what is left (#1775). */
 .in-place-editor .key-editor-body
@@ -562,6 +555,26 @@
 }
 
 .track-keyboard .key-editor-keys
+{
+	position: absolute;
+	left: 0;
+	width: 48dp;
+}
+
+/* The controller lane headers under the keyboard, in the same strip of the row (#1766, reference manual p. 1259):
+   the .track-lane-headers, as high as the editor's lane list, with a header per lane at its lane's height, which
+   code places and scrolls with the list. */
+.track-list listitem .track-lane-headers
+{
+	position: absolute;
+	right: 0;
+	top: 0;
+	width: 48dp;
+	overflow: hidden;
+	clip: always;
+}
+
+.track-lane-headers .controller-lane-header
 {
 	position: absolute;
 	left: 0;

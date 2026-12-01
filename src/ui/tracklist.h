@@ -62,6 +62,9 @@ namespace gnubase::ui
 		// the .track-keyboard at the row's right edge, while the track's in-place editor is open, else null. The
 		// in-place editor fills it with the keyboard (ui/inplaceeditor.h, ui/keyeditor.h).
 		Rml::Element* inPlaceKeyboard(uint64_t track) const;
+		// The element in a track's row that hosts its in-place editor's controller lane headers, under the keyboard:
+		// the .track-lane-headers at the row's right edge, while the track's in-place editor is open, else null.
+		Rml::Element* inPlaceLaneHeaders(uint64_t track) const;
 		// Whether automation.copy copied automation (its event automation.copied) since the project started: when the
 		// Paste Automation commands have something to paste.
 		bool automationCopied() const { return m_automationCopied; }

@@ -879,6 +879,18 @@ namespace gnubase::ui
 		placeKeys(); // the keys' height and place in the row as the note display is now
 	}
 
+	void KeyEditor::setLaneHeaderHost(Rml::Element* host)
+	{
+		if (m_lanes)
+			m_lanes->setHeaderHost(host);
+	}
+
+	void KeyEditor::placeLaneHeaders()
+	{
+		if (m_lanes)
+			m_lanes->placeHeaders();
+	}
+
 	void KeyEditor::placeKeys()
 	{
 		Rml::Element* host = m_keysHost.get();

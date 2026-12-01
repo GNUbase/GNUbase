@@ -1595,19 +1595,24 @@ namespace gnubase::ui
 			const uint64_t track = m_tracks[static_cast<size_t>(i)].id;
 			const bool open = m_inPlaceShown.count(track) != 0;
 			setClass(*element, "in-place", open);
-			// The row hosts the in-place editor's keyboard at its right edge (#1766, reference manual p. 1259), which
-			// the editor fills (ui::InPlaceEditors). The name and the controls keep clear of it (base.rcss).
-			if (Rml::Element* keyboard = element->QuerySelector(".track-keyboard"))
+			// The row hosts the in-place editor's keyboard and its controller lane headers at its right edge (#1766,
+			// reference manual p. 1259), which the editor fills (ui::InPlaceEditors). The name and the controls keep
+			// clear of them (keyeditor.rcss).
+			for (const char* hostClass : {"track-keyboard", "track-lane-headers"})
 			{
-				if (!open)
-					element->RemoveChild(keyboard);
-			}
-			else if (open)
-			{
-				const Rml::ElementPtr holder = element->GetOwnerDocument()->CreateElement("div");
-				// keepselection: a press on a key is the editor's, not the row's to select.
-				holder->SetInnerRML(R"(<div class="track-keyboard" keepselection=""/>)");
-				element->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+				const std::string selector = std::string(".") + hostClass;
+				if (Rml::Element* host = element->QuerySelector(selector))
+				{
+					if (!open)
+						element->RemoveChild(host);
+				}
+				else if (open)
+				{
+					const Rml::ElementPtr holder = element->GetOwnerDocument()->CreateElement("div");
+					// keepselection: a press on a key or a lane's header is the editor's, not the row's to select.
+					holder->SetInnerRML(std::string(R"(<div class=")") + hostClass + R"(" keepselection=""/>)");
+					element->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+				}
 			}
 			if (Rml::Element* button = element->QuerySelector("button[control=editInPlace]"))
 				setClass(*button, "checked", open);
@@ -1620,6 +1625,12 @@ namespace gnubase::ui
 	{
 		Rml::Element* row = rowElement(track);
 		return row != nullptr ? row->QuerySelector(".track-keyboard") : nullptr;
+	}
+
+	Rml::Element* TrackList::inPlaceLaneHeaders(uint64_t track) const
+	{
+		Rml::Element* row = rowElement(track);
+		return row != nullptr ? row->QuerySelector(".track-lane-headers") : nullptr;
 	}
 
 	const Json& TrackList::arranger() const
@@ -3071,11 +3082,11 @@ namespace gnubase::ui
 		const Row* row = rowOf(target);
 		if (row == nullptr)
 			return;
-		// The in-place editor's keyboard in the row (#1766): a press on it is the editor's, to play a pitch or zoom,
-		// not the row's to select, move or size.
+		// The in-place editor's keyboard and lane headers in the row (#1766): a press on them is the editor's, to
+		// play a pitch, zoom or open a lane's menu, not the row's to select, move or size.
 		for (const Rml::Element* part = target; part != nullptr && part->GetTagName() != "listitem";
 			part = part->GetParentNode())
-			if (part->IsClassSet("track-keyboard"))
+			if (part->IsClassSet("track-keyboard") || part->IsClassSet("track-lane-headers"))
 				return;
 		selectLane(event, laneAt(target));
 		// A right click on a track that isn't selected selects it, for the context menu.

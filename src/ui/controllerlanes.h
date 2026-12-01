@@ -71,6 +71,17 @@ namespace gnubase::ui
 			m_feedback = std::move(feedback);
 		}
 
+		// The in-place editor's lane headers sit in its track's row of the track list, under the keyboard (#1766,
+		// reference manual p. 1259), not in the editor: host is the row's .track-lane-headers, which this fills with a
+		// header per lane, at its lane's height, and hears their presses and menus from. The headers in the editor
+		// itself take no width then (headers-out), so that the lanes' areas span their lanes under the grid. null
+		// takes the headers back into the editor. The host must outlive the lanes or be reset with null.
+		void setHeaderHost(Rml::Element* host);
+		// Places the headers in their host as the lane list is now: the host's top and height in the row, as the
+		// list's, and each header at its lane's height, scrolled with the list. Call it once a frame while a host is
+		// set.
+		void placeHeaders();
+
 	private:
 		struct Part
 		{
@@ -190,6 +201,9 @@ namespace gnubase::ui
 
 		EngineBinding& m_binding;
 		Rml::ObserverPtr<Rml::Element> m_root;
+		Rml::ObserverPtr<Rml::Element> m_headerHost; // the .track-lane-headers in the track list's row, if any
+		std::string m_headersRml;                    // the headers as last set into the host
+		std::pair<double, double> m_headersPlace;    // the host's top and height as last set, dp
 		std::string m_name;
 		std::string m_menuSuffix; // menuIdSuffix's (ui/keyeditor.h)
 		std::string m_tool = "objectSelection";

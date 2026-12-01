@@ -101,6 +101,22 @@ namespace gnubase::ui
 			return {static_cast<float>(value), Rml::Unit::PERCENT};
 		}
 
+		Rml::Property dp(double value)
+		{
+			return {static_cast<float>(value), Rml::Unit::DP};
+		}
+
+		void setClass(Rml::Element* element, const char* name, bool set)
+		{
+			if (element != nullptr && element->IsClassSet(name) != set)
+				element->SetClass(name, set);
+		}
+
+		// The events the lanes' root hears, also on the header host in the track list's row (setHeaderHost), whose
+		// headers' presses and menus are the lanes' too.
+		constexpr std::array<Rml::EventId, 5> g_laneEvents = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
+			Rml::EventId::Click, Rml::EventId::Keydown, Rml::EventId::Blur};
+
 		int64_t ticksOf(const Json& track, int64_t value, const TimeContext& time)
 		{
 			if (track.value("timeBase", std::string("musical")) == "linear")
@@ -221,8 +237,7 @@ namespace gnubase::ui
 		}
 		// The mouseup that ends a gesture goes to the window's context (listen), so that it ends wherever in the window
 		// the mouse goes up.
-		for (const Rml::EventId event : {Rml::EventId::Mousedown, Rml::EventId::Mousemove, Rml::EventId::Click,
-				 Rml::EventId::Keydown, Rml::EventId::Blur})
+		for (const Rml::EventId event : g_laneEvents)
 			root.AddEventListener(event, this);
 
 		// The presets (p. 1166) and the controllers the MIDI Controller Setup hides (p. 1165) are user settings.
@@ -297,9 +312,13 @@ namespace gnubase::ui
 	{
 		listen(false);
 		if (Rml::Element* root = m_root.get())
-			for (const Rml::EventId event : {Rml::EventId::Mousedown, Rml::EventId::Mousemove, Rml::EventId::Click,
-					 Rml::EventId::Keydown, Rml::EventId::Blur})
+			for (const Rml::EventId event : g_laneEvents)
 				root->RemoveEventListener(event, this);
+		// The header host in the track list's row outlives the lanes: take the listeners off it, and leave the host
+		// to the track list, which drops it with the row.
+		if (Rml::Element* host = m_headerHost.get())
+			for (const Rml::EventId event : g_laneEvents)
+				host->RemoveEventListener(event, this);
 		for (const Rml::ObserverPtr<Rml::Element>& menu : m_menus)
 			if (Rml::Element* element = menu.get())
 			{
@@ -309,6 +328,64 @@ namespace gnubase::ui
 			}
 		if (Rml::Element* dialog = m_dialog.get())
 			dialog->RemoveEventListener(Rml::EventId::Click, this);
+	}
+
+	void ControllerLanes::setHeaderHost(Rml::Element* host)
+	{
+		if (m_headerHost.get() == host)
+			return;
+		if (Rml::Element* old = m_headerHost.get())
+		{
+			for (const Rml::EventId event : g_laneEvents)
+				old->RemoveEventListener(event, this);
+			old->SetInnerRML(""); // the headers of these lanes, if the row outlived them
+		}
+		m_headerHost = host != nullptr ? host->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>();
+		m_headersRml.clear();
+		m_headersPlace = {0.0, 0.0};
+		setClass(m_root.get(), "headers-out", host != nullptr);
+		if (host != nullptr)
+		{
+			for (const Rml::EventId event : g_laneEvents)
+				host->AddEventListener(event, this);
+			render(); // fills the host now
+		}
+	}
+
+	void ControllerLanes::placeHeaders()
+	{
+		Rml::Element* host = m_headerHost.get();
+		Rml::Element* root = m_root.get();
+		if (host == nullptr || root == nullptr)
+			return;
+		Rml::Element* row = host->GetParentNode();
+		Rml::Element* list = root->QuerySelector(".controller-lane-list");
+		if (row == nullptr || list == nullptr)
+			return;
+		const Rml::Context* context = root->GetContext();
+		const float ratio = context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0F;
+		// The host is as high as the lane list and starts where it does in the track's row; each header in it lies at
+		// its lane's height, scrolled with the list.
+		const float listY = list->GetAbsoluteOffset(Rml::BoxArea::Border).y;
+		const float rowY = row->GetAbsoluteOffset(Rml::BoxArea::Border).y;
+		const std::pair<double, double> place{(listY - rowY) / ratio, list->GetClientHeight() / ratio};
+		if (place != m_headersPlace)
+		{
+			host->SetProperty(Rml::PropertyId::Top, dp(place.first));
+			host->SetProperty(Rml::PropertyId::Height, dp(place.second));
+			m_headersPlace = place;
+		}
+		// GetAbsoluteOffset counts the list's own scroll, so the lane's offset in it is where the header lies.
+		const int children = std::min(host->GetNumChildren(), list->GetNumChildren());
+		for (int i = 0; i < children; ++i)
+		{
+			Rml::Element* header = host->GetChild(i);
+			Rml::Element* lane = list->GetChild(i);
+			const float laneY = lane->GetAbsoluteOffset(Rml::BoxArea::Border).y - listY;
+			const float height = lane->GetBox().GetSize(Rml::BoxArea::Border).y;
+			header->SetProperty(Rml::PropertyId::Top, dp(laneY / ratio));
+			header->SetProperty(Rml::PropertyId::Height, dp(height / ratio));
+		}
 	}
 
 	void ControllerLanes::setTool(std::string tool, std::string lineMode)
@@ -475,12 +552,28 @@ namespace gnubase::ui
 		if (root->IsClassSet("lanes-hidden") == shown)
 			root->SetClass("lanes-hidden", !shown);
 		std::string rml;
+		std::string headers; // the headers for the track list's row, when setHeaderHost gave one
 		m_items.clear();
 		for (size_t i = 0; i < m_lanes.size(); ++i)
 		{
 			const Lane& lane = m_lanes[i];
 			const std::string index = std::to_string(i);
 			const bool notes = isNoteLane(lane.type);
+			// The lane's header, with its lane in an attribute, so that a press in the row's copy of it finds the
+			// lane (withAttribute walks up past the editor's root, which the row's host is not under).
+			std::string header = R"(<div class="controller-lane-header" contextmenu="controller-lane-context-menu)";
+			header += m_menuSuffix;
+			header += R"(" lane=")";
+			header += index;
+			header += R"(" lane-kind=")";
+			header += lane.type;
+			header += R"("><button class="controller-lane-type" lane-menu=")";
+			header += index;
+			header += R"(" menu="controller-lane-menu)";
+			header += m_menuSuffix;
+			header += R"(">)";
+			header += Rml::StringUtilities::EncodeRml(laneName(lane.type, lane.number));
+			header += "</button>";
 			rml += R"(<div class="controller-lane" lane=")";
 			rml += index;
 			rml += R"(" lane-kind=")";
@@ -489,15 +582,6 @@ namespace gnubase::ui
 			// The Articulations lane's header and area in a row of their own, under the lane's frame (#1688)
 			if (lane.type == "articulations")
 				rml += R"(<div class="controller-lane-row">)";
-			rml += R"(<div class="controller-lane-header" contextmenu="controller-lane-context-menu)";
-			rml += m_menuSuffix;
-			rml += R"("><button class="controller-lane-type" lane-menu=")";
-			rml += index;
-			rml += R"(" menu="controller-lane-menu)";
-			rml += m_menuSuffix;
-			rml += R"(">)";
-			rml += Rml::StringUtilities::EncodeRml(laneName(lane.type, lane.number));
-			rml += "</button>";
 			if (lane.type == "articulations")
 			{
 				// The articulations' names beside their rows, under the lane's name beside the sound slots lane; a
@@ -511,11 +595,11 @@ namespace gnubase::ui
 						const int group = articulation.at("group").get<int>();
 						const std::string attributes = R"(" articulation-group=")" + std::to_string(group) + R"(">)";
 						if (collapsed.count(group) == 0)
-							rml += R"(<div class="articulation-name" articulation-type=")" +
+							header += R"(<div class="articulation-name" articulation-type=")" +
 								articulation.at("type").get<std::string>() + attributes +
 								Rml::StringUtilities::EncodeRml(articulation.at("name").get<std::string>()) + "</div>";
 						else if (done.insert(group).second)
-							rml += R"(<div class="articulation-name collapsed)" + attributes +
+							header += R"(<div class="articulation-name collapsed)" + attributes +
 								Rml::StringUtilities::EncodeRml(
 									map->at("groups").at(static_cast<size_t>(group)).get<std::string>()) +
 								"</div>";
@@ -523,18 +607,24 @@ namespace gnubase::ui
 				}
 				// Collapse All Groups, Expand All Groups and Show/Hide Sound Slots Lane (pp. 1287-1288), under the
 				// names.
-				rml += R"(<div class="articulation-controls">)";
+				header += R"(<div class="articulation-controls">)";
 				for (const auto& [action, title, icon] : g_articulationControls)
-					rml += std::string(R"(<button class="articulation-control" lane-action=")") + action +
+					header += std::string(R"(<button class="articulation-control" lane-action=")") + action +
 						R"(" title=")" + title + R"("><svg class="icon" src="../icons/)" + icon + R"("/></button>)";
-				rml += R"(</div></div><div class="controller-lane-area" lane=")" + index + R"(">)";
+				header += "</div></div>";
+				rml += header;
+				headers += header;
+				rml += R"(<div class="controller-lane-area" lane=")" + index + R"(">)";
 				m_items.emplace_back();
 				rml += articulationArea(m_items.back());
 				// The frame the themes draw while the lane has the keyboard focus, over the lane without taking room
 				rml += R"(</div></div><div class="controller-lane-frame"/></div>)";
 				continue;
 			}
-			rml += R"(</div><div class="controller-lane-area" lane=")";
+			header += "</div>";
+			rml += header;
+			headers += header;
+			rml += R"(<div class="controller-lane-area" lane=")";
 			rml += index;
 			rml += R"(">)";
 			m_items.push_back(items(lane));
@@ -551,6 +641,15 @@ namespace gnubase::ui
 			list->SetInnerRML(rml);
 			m_rml = rml;
 		}
+		// The headers in the track list's row, when setHeaderHost gave one: the ones in the editor take no width
+		// (headers-out), so that the lanes' areas span their lanes under the grid.
+		setClass(root, "headers-out", static_cast<bool>(m_headerHost));
+		if (Rml::Element* host = m_headerHost.get())
+			if (headers != m_headersRml)
+			{
+				host->SetInnerRML(headers);
+				m_headersRml = headers;
+			}
 		placeItems();
 		showKeyLane();
 
