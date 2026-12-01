@@ -8,6 +8,7 @@
 #include "engine/midi/chords.h"
 #include "engine/midi/controllerlanes.h"
 #include "engine/midi/drummaps.h"
+#include "engine/midi/expressionevent.h"
 #include "engine/midi/midivalues.h"
 #include "engine/midi/patterns.h"
 #include "engine/midi/trackchannel.h"
@@ -1220,10 +1221,11 @@ namespace gnubase::engine::midi
 		// sends it, and what they play of it goes to the notes it lands on, as do the attributes of the note whose
 		// note-on played them. A note-on of a channel and pitch that sounds already ends the note there. The controller
 		// events the effects play go to controllersOut. It stops once the notes that start before until have ended:
-		// what starts later isn't merged.
+		// what starts later isn't merged. With notesOnly, as for a send to the track's own instrument, only notes,
+		// common expression and poly pressure enter the effects: channel-wide messages already reach it once.
 		std::vector<PlayedNote> runEffects(const Project& project, const std::vector<const EffectSlot*>& chain,
-			std::vector<PlayedNote> notes, time::Samples until, const std::vector<Timed>& controllers = {},
-			std::vector<Timed>* controllersOut = nullptr)
+			std::vector<PlayedNote> notes, time::Samples until, const std::vector<Timed>& controllers,
+			std::vector<Timed>& controllersOut, bool notesOnly = false)
 		{
 			using Type = graph::ProcessEvent::Type;
 			constexpr uint32_t block = 256;
@@ -1252,7 +1254,8 @@ namespace gnubase::engine::midi
 			in.reserve((2 * notes.size()) + controllers.size());
 			// The controllers first, so that at one sample they stay after the note-offs and before the note-ons, as
 			// the sequencer sends them.
-			in.insert(in.end(), controllers.begin(), controllers.end());
+			std::copy_if(controllers.begin(), controllers.end(), std::back_inserter(in),
+				[notesOnly](const Timed& each) { return !notesOnly || each.event.type == Type::PolyPressure; });
 			for (const PlayedNote& note : notes)
 			{
 				graph::ProcessEvent event;
@@ -1267,9 +1270,10 @@ namespace gnubase::engine::midi
 				in.push_back({note.start, event});
 				for (const ExpressionPoint& point : note.expressions)
 				{
-					event.parameter = plugin::expressionId(point.type);
-					event.parameterValue = point.value;
-					in.push_back({project.tempo.toSamples(point.position, project.sampleRate), event});
+					const graph::ProcessEvent expression =
+						expressionEvent(point.type, point.value, note.channel, note.pitch);
+					if (!notesOnly || expression.type == Type::NoteExpression || expression.type == Type::PolyPressure)
+						in.push_back({project.tempo.toSamples(point.position, project.sampleRate), expression});
 				}
 				event.type = Type::NoteOff;
 				event.velocity = 0;
@@ -1354,9 +1358,9 @@ namespace gnubase::engine::midi
 						played[note - 1].expressions.push_back({static_cast<plugin::NoteExpression>(event.parameter),
 							project.tempo.toTicks(sample, project.sampleRate), event.parameterValue});
 					}
-					else if (controllersOut != nullptr && effectController(event.type).has_value())
+					else if (effectController(event.type).has_value())
 					{
-						controllersOut->push_back({sample, event});
+						controllersOut.push_back({sample, event});
 					}
 				}
 			}
@@ -1886,16 +1890,20 @@ namespace gnubase::engine::midi
 			std::vector<PlayedNote> out;
 			std::vector<Timed> controllersOut;
 			if (!playing.inserts.empty())
-				out = runEffects(project, playing.inserts, notes, settings.end, controllersIn, &controllersOut);
+				out = runEffects(project, playing.inserts, notes, settings.end, controllersIn, controllersOut);
 			// Each send on what the inserts played, not on another send's notes; without Include Inserts nothing
 			// changed the notes before the sends.
 			std::vector<PlayedNote> sent = playing.inserts.empty() ? notes : out;
 			if (playing.pre)
 				sent = settings.includeInserts ? before : notes;
+			const std::vector<Timed> sentControllers = playing.pre ? std::vector<Timed>{} : controllersOut;
 			for (const EffectSlot* slot : playing.sends)
 			{
-				const std::vector<PlayedNote> more = runEffects(project, {slot}, sent, settings.end);
+				std::vector<Timed> moreControllers;
+				const std::vector<PlayedNote> more = runEffects(
+					project, {slot}, sent, settings.end, sentControllers, moreControllers, slot->output == 0);
 				out.insert(out.end(), more.begin(), more.end());
+				controllersOut.insert(controllersOut.end(), moreControllers.begin(), moreControllers.end());
 			}
 			// What starts in the range, with the new part's global transpose taken off, else on an Independent part.
 			std::vector<Note> written;
@@ -1930,7 +1938,7 @@ namespace gnubase::engine::midi
 				note.pitch = static_cast<uint8_t>(destinationPitches.stored(pitch, note.channel, note.position, pitch));
 				note.channel = destinationPitches.storedChannel(note.channel, note.channel, note.pitch);
 			}
-			// The controllers the inserts played in the range, poly pressure in the part of the notes and stored as
+			// The controllers the effects played in the range, poly pressure in the part of the notes and stored as
 			// they are.
 			for (const Timed& each : controllersOut)
 			{

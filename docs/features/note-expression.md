@@ -61,6 +61,15 @@ before, without a point at the cut (within the rest's first sample) that only re
 elsewhere that repeats the value before it stays one). The reference manual's glue keeps the first note's properties
 (p. 1215), and expression is no property but what the note plays over time.
 
+**Merge MIDI in Loop.** With Include Inserts or Include Sends, MIDI expression points enter the effects as ordinary MIDI
+messages through the same conversion as playback. Their in-range results are saved as controller events in the merged
+part, with poly pressure on the key the effects play; common expressions stay on the notes. Post sends receive the
+inserts' MIDI results, and pre sends receive the original points. As in playback, sends to the track's own instrument
+receive poly pressure and common expression with their notes, while channel-wide messages reach that instrument once.
+`tests/midieffects_tests.cpp` compares the original and merged messages' sample times and bytes for an insert, a send, a
+post send after an insert and a pre send before one, including controllers 0, 74 and 127, pitch bend, aftertouch,
+transposed poly pressure and a point at the note's end that must not play.
+
 **MPE input** (pp. 1295-1298, #1514). Each MIDI input port has its own MPE setup, `mpe` in `midi.setPort` and
 `midi.ports`, kept in its entry of the user setting `midi.portSettings`, which the studio setup's Note Expression Input
 page edits ([studio-setup.md](studio-setup.md)). Its multi-channel input mode (`mode`) is off (the default), MPE's lower

@@ -4,6 +4,7 @@
 #include "engine/graph/graph.h"
 #include "engine/metronome/metronome.h"
 #include "engine/midi/articulationmaps.h"
+#include "engine/midi/expressionevent.h"
 #include "engine/midi/midivalues.h"
 #include "engine/plugins/pluginslot.h"
 #include "platform/log.h"
@@ -198,33 +199,6 @@ namespace gnubase::engine
 				event.value = 0;
 				break;
 			}
-			return event;
-		}
-
-		// MIDI expression points are ordinary channel messages, with poly pressure on the note's played pitch.
-		// Common expressions keep their plugin event path and MPE conversion.
-		graph::ProcessEvent expressionEvent(const RenderExpression& expression, uint32_t offset)
-		{
-			using Expression = plugin::NoteExpression;
-			const uint32_t type = plugin::expressionId(expression.type);
-			if (type >= plugin::expressionId(Expression::MidiPitchBend) &&
-				type <= plugin::expressionId(Expression::MidiControlLast))
-			{
-				const uint32_t value = midi::controllerFromUnit(expression.value);
-				if (expression.type == Expression::MidiPitchBend)
-					return controllerEvent(ControllerType::PitchBend, expression.channel, 0, value, offset);
-				if (expression.type == Expression::MidiAftertouch)
-					return controllerEvent(ControllerType::ChannelPressure, expression.channel, 0, value, offset);
-				if (expression.type == Expression::MidiPolyPressure)
-					return controllerEvent(
-						ControllerType::PolyPressure, expression.channel, expression.pitch, value, offset);
-				return controllerEvent(ControllerType::Control, expression.channel,
-					static_cast<uint8_t>(type - plugin::expressionId(Expression::MidiControlFirst)), value, offset);
-			}
-			const auto index = static_cast<uint16_t>(((expression.channel % 16) * 128) + (expression.pitch % 128));
-			graph::ProcessEvent event = noteEvent(graph::ProcessEvent::Type::NoteExpression, index, offset);
-			event.parameter = type;
-			event.parameterValue = expression.value;
 			return event;
 		}
 
@@ -1178,7 +1152,8 @@ namespace gnubase::engine
 					static_cast<uint16_t>(((expression->channel % 16) * 128) + (expression->pitch % 128));
 				if (sounds(index))
 				{
-					if (!out.add(expressionEvent(*expression, offset)))
+					if (!out.add(midi::expressionEvent(
+							expression->type, expression->value, expression->channel, expression->pitch, offset)))
 						return;
 				}
 				++expression;

@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -447,6 +448,76 @@ TEST_CASE("merging through the MIDI effects keeps the per-note expression and at
 	run(merged.client, "transport.play");
 	merged.render(2 * g_beat);
 	CHECK(merged.captured() == expected);
+}
+
+TEST_CASE("Merge MIDI in Loop keeps MIDI note expressions through inserts and sends", "[integration]")
+{
+	// A send's poly pressure becomes a controller event, while the original note can keep its own point. Their
+	// messages can arrive in either order at the same sample on different keys; their times and bytes must match.
+	const auto messages = [](const std::string& capture)
+	{
+		std::istringstream stream(capture);
+		std::vector<std::string> lines;
+		for (std::string line; std::getline(stream, line);)
+			lines.push_back(std::move(line));
+		std::sort(lines.begin(), lines.end());
+		return lines;
+	};
+	struct Case
+	{
+		const char* name;
+		bool inserts;
+		bool sends;
+		bool pre;
+	};
+	const std::vector<Case> cases = {{"insert", true, false, false}, {"send", false, true, false},
+		{"post send after an insert", true, true, false}, {"pre send before an insert", true, true, true}};
+	for (const Case& each : cases)
+		DYNAMIC_SECTION(each.name)
+		{
+			const auto setUp = [&each](EffectTrack& track)
+			{
+				const Json expressions = {{{"type", "cc0"}, {"position", g_beatTicks / 8}, {"value", 0.5}},
+					{{"type", "cc74"}, {"position", g_beatTicks / 4}, {"value", 0.5}},
+					{{"type", "pitchBend"}, {"position", 3 * g_beatTicks / 8}, {"value", 0.5}},
+					{{"type", "aftertouch"}, {"position", g_beatTicks / 2}, {"value", 0.5}},
+					{{"type", "polyPressure"}, {"position", 3 * g_beatTicks / 4}, {"value", 0.5}},
+					{{"type", "cc127"}, {"position", 7 * g_beatTicks / 8}, {"value", 0.5}},
+					{{"type", "cc1"}, {"position", g_beatTicks}, {"value", 1.0}}};
+				const Json note = {{"position", 0}, {"length", g_beatTicks}, {"pitch", 60}, {"velocity", 0.5},
+					{"channel", 2}, {"expressions", expressions}};
+				run(track.client, "note.add", {{"part", track.part}, {"notes", Json::array({note})}});
+				if (each.inserts)
+					track.set(
+						"midiInserts", {{"slots", {slot("transformer", {{"action", "Transpose"}, {"value", 12}})}}});
+				if (each.sends)
+					track.set("midiSends",
+						{{"pre", each.pre},
+							{"slots", {slot("transformer", {{"action", "Transpose"}, {"value", 24}})}}});
+			};
+			EffectTrack played;
+			setUp(played);
+			run(played.client, "transport.play");
+			played.render(2 * g_beat);
+			const std::string expected = played.captured();
+			CHECK_THAT(expected, ContainsSubstring("3000 b2 00 40"));
+			CHECK_THAT(expected, ContainsSubstring("6000 b2 4a 40"));
+			CHECK_THAT(expected, ContainsSubstring("9000 e2 00 40"));
+			CHECK_THAT(expected, ContainsSubstring("12000 d2 40"));
+			CHECK_THAT(expected, ContainsSubstring("18000 a2 "));
+			CHECK_THAT(expected, ContainsSubstring("21000 b2 7f 40"));
+			CHECK_THAT(expected, !ContainsSubstring(" b2 01 "));
+
+			EffectTrack merged;
+			setUp(merged);
+			run(merged.client, "midi.merge",
+				{{"start", 0}, {"end", 2 * g_beat}, {"tracks", {merged.track}}, {"includeInserts", each.inserts},
+					{"includeSends", each.sends}});
+			run(merged.client, "event.set", {{"events", {merged.part}}, {"mute", true}});
+			run(merged.client, "transport.play");
+			merged.render(2 * g_beat);
+			CHECK(messages(merged.captured()) == messages(expected));
+		}
 }
 
 TEST_CASE("merging with Include Inserts plays the controllers and poly pressure into the MIDI inserts with the notes",
