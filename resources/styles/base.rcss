@@ -2731,6 +2731,25 @@ splitter.column .splitter-grip-horizontal
 	width: auto;
 }
 
+/* The Quick Controls section's rows (docs/features/quick-controls.md): the parameter assigned to the slot and its
+   value share the row. */
+.inspector-row.quick-control > select
+{
+	margin-right: 2dp;
+}
+
+.quick-control-value
+{
+	flex: 1 1 0;
+	display: flex;
+}
+
+.quick-control-value select, .quick-control-value valuefield
+{
+	flex: 1 1 0;
+	width: auto;
+}
+
 .insert
 {
 	padding: 2dp 6dp;

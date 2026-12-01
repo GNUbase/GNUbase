@@ -95,6 +95,8 @@ namespace gnubase::ui
 			R"(<div class="inspector-section" section="midiInserts" label="MIDI Inserts"/>)"
 			R"(<div class="inspector-section" section="midiSends" label="MIDI Sends"/>)"
 			R"(<div class="inspector-section" section="noteExpression" label="Note Expression"/>)"
+			R"(<div class="inspector-section" section="quickControls" label="Quick Controls")"
+			R"( contextmenu="inspector-quickcontrols-menu"/>)"
 			R"(<div class="inspector-section" section="chords" label="Chords">)"
 			R"(<button class="section-header">Chords</button><div class="section-body">)"
 			R"(<div class="inspector-row" row="followChords"><span class="inspector-label">Follow</span>)"
@@ -325,6 +327,25 @@ namespace gnubase::ui
 			if (status == 0xE0)
 				return "pitchBend";
 			return status == 0xD0 ? "aftertouch" : "";
+		}
+
+		// The Quick Controls section (pp. 1007-1010, #195): a row per slot with the parameter assigned to it (a
+		// drop-down list of the track's parameters, No Parameter for an empty slot) and a place for its value, which
+		// showQuickControls fills: a drop-down list for a stepped parameter with options, a value field for the others.
+		std::string quickControlsRml()
+		{
+			std::string rml = R"(<button class="section-header">Quick Controls</button><div class="section-body">)";
+			for (size_t slot = 0; slot < engine::g_maxQuickControls; ++slot)
+			{
+				rml += R"(<div class="inspector-row quick-control" slot=")" + std::to_string(slot) +
+					R"(">)"
+					R"(<select control="quickControl-)" +
+					std::to_string(slot) + R"(" title="Quick Control )" + std::to_string(slot + 1) +
+					R"("/>)"
+					R"(<div class="quick-control-value" slot=")" +
+					std::to_string(slot) + R"("/></div>)";
+			}
+			return rml + "</div>";
 		}
 
 		// The MIDI Inserts and MIDI Sends sections (pp. 1104-1106): their controls are named after the channel's
@@ -614,6 +635,8 @@ namespace gnubase::ui
 				section->SetInnerRML(midiEffectsRml(sends));
 		if (Rml::Element* section = root.QuerySelector("[section=noteExpression]"))
 			section->SetInnerRML(noteExpressionRml());
+		if (Rml::Element* section = root.QuerySelector("[section=quickControls]"))
+			section->SetInnerRML(quickControlsRml());
 		Rml::ElementList controls;
 		root.QuerySelectorAll(controls, "[control], textarea, .inserts");
 		for (Rml::Element* control : controls)
@@ -639,8 +662,12 @@ namespace gnubase::ui
 				R"(<menuitem class="expression-save-inputs">Save Input Assignment...</menuitem>)"
 				R"(<menuitem class="expression-controller-setup")"
 				R"( onclick="gnubase.ui.command{command = 'midi.controllerSetup'}">MIDI Controller Setup</menuitem>)"
+				R"(</menu>)"
+				R"(<menu id="inspector-quickcontrols-menu">)"
+				R"(<menuitem class="quickcontrols-remove-all">Remove All QC Assignments</menuitem>)"
 				R"(</menu>)");
-			for (Rml::ObserverPtr<Rml::Element>* kept : {&m_stepMenu, &m_retrospectiveMenu, &m_expressionMenu})
+			for (Rml::ObserverPtr<Rml::Element>* kept :
+				{&m_stepMenu, &m_retrospectiveMenu, &m_expressionMenu, &m_quickMenu})
 			{
 				Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 				menu->AddEventListener(Rml::EventId::Click, this);
@@ -698,7 +725,8 @@ namespace gnubase::ui
 		{
 			logging::warning("The inspector cannot stop listening for MIDI input: {}", error.what());
 		}
-		for (Rml::Element* menu : {m_stepMenu.get(), m_retrospectiveMenu.get(), m_expressionMenu.get()})
+		for (Rml::Element* menu :
+			{m_stepMenu.get(), m_retrospectiveMenu.get(), m_expressionMenu.get(), m_quickMenu.get()})
 			if (menu != nullptr)
 			{
 				menu->RemoveEventListener(Rml::EventId::Click, this);
@@ -739,6 +767,48 @@ namespace gnubase::ui
 		m_track = track;
 		m_selected = tracks;
 		m_loads = loads;
+		// The Quick Controls section's slots (quickControl.list) and the parameters its slots can be assigned
+		// (parameter.list of the track's channel): asked when the track shown or the project read changes, so that
+		// another client's changes show too. The slots shown stay until the new answer arrives.
+		if (m_track != m_quickTrack)
+		{
+			m_quickTrack = m_track;
+			m_quickControls = Json::array();
+			m_quickParameters = Json::array();
+			m_quickLoads = 0;
+		}
+		if (loads != m_quickLoads)
+		{
+			m_quickLoads = loads;
+			if (const Json* shown = m_project != nullptr ? findIn(m_project, "tracks", m_track) : nullptr;
+				shown != nullptr && shown->value("channel", uint64_t{0}) != 0)
+			{
+				const uint64_t asked = m_track;
+				const Json channel = shown->at("channel");
+				m_binding.sendQuietly("quickControl.list", {{"track", asked}},
+					[this, alive = std::weak_ptr<bool>(m_alive), asked](const engine::Result& result)
+					{
+						if (alive.expired() || !result.ok() || m_quickTrack != asked)
+							return;
+						if (m_quickControls != result.value.at("quickControls"))
+						{
+							m_quickControls = result.value.at("quickControls");
+							m_stale = true;
+						}
+					});
+				m_binding.sendQuietly("parameter.list", {{"channel", channel}},
+					[this, alive = std::weak_ptr<bool>(m_alive), asked](const engine::Result& result)
+					{
+						if (alive.expired() || !result.ok() || m_quickTrack != asked)
+							return;
+						if (m_quickParameters != result.value.at("parameters"))
+						{
+							m_quickParameters = result.value.at("parameters");
+							m_stale = true;
+						}
+					});
+			}
+		}
 		show();
 	}
 
@@ -958,6 +1028,8 @@ namespace gnubase::ui
 		available("[section=midiInserts]", noteTrack);
 		available("[section=midiSends]", noteTrack);
 		available("[section=noteExpression]", noteTrack);
+		// Quick Controls (pp. 1007-1010, #195): the track types that have a channel.
+		available("[section=quickControls]", channel != nullptr);
 		// Edit In-Place (p. 1259), checked while the track's in-place editor is open.
 		available("button[control=editInPlace]", noteTrack);
 		if (Rml::Element* button = element("button[control=editInPlace]"))
@@ -1206,6 +1278,7 @@ namespace gnubase::ui
 								m_usedExpressions.insert(point.at("type").get<std::string>());
 				showNoteExpression(channel->at("noteExpression"));
 			}
+			showQuickControls();
 
 			// The inserts: an overview of the slots, bypassed and deactivated ones marked.
 			std::string slots;
@@ -1443,6 +1516,122 @@ namespace gnubase::ui
 		change["type"] = engine::g_expressionNames.at(m_expression);
 		m_binding.send(
 			"noteExpression.set", {{"track", m_track}, {"inputs", Json::array({std::move(change)})}}, whenRefused());
+	}
+
+	void Inspector::showQuickControls()
+	{
+		if (!m_root)
+			return;
+		Rml::Element& root = *m_root.get();
+		const auto element = [&root](const std::string& selector) { return root.QuerySelector(selector); };
+		// The parameters a slot can be assigned: No Parameter, then the track's channel's, by their targets as
+		// quickControl.assign takes them.
+		Options assignments = {{"", "No Parameter"}};
+		for (const Json& parameter : m_quickParameters)
+			assignments.emplace_back(parameter.at("target").dump(), parameter.at("name").get<std::string>());
+		for (size_t slot = 0; slot < engine::g_maxQuickControls; ++slot)
+		{
+			const std::string prefix = "quickControl-" + std::to_string(slot);
+			const Json item = slot < m_quickControls.size() ? m_quickControls.at(slot) : Json::object();
+			const Json target = item.value("target", Json());
+			if (Rml::Element* select = element("select[control=" + prefix + "]"))
+				widgets::fill(*select, assignments, target.is_null() ? "" : target.dump());
+			// The value control: a drop-down list for a stepped parameter with options, a value field for the others,
+			// none for an empty slot. Rebuilt only when its RML changes, so that a field being edited stays.
+			std::string rml;
+			if (!target.is_null() && item.contains("name"))
+			{
+				const std::string label = Rml::StringUtilities::EncodeRml(item.at("name").get<std::string>());
+				if (!item.at("options").empty())
+				{
+					rml = R"(<select control=")" + prefix + R"(-value" title=")" + label + R"(">)";
+					for (const Json& option : item.at("options"))
+						rml += R"(<option value=")" + Rml::StringUtilities::EncodeRml(option.get<std::string>()) +
+							(item.at("text") == option ? R"(" selected="">)" : R"(">)") +
+							Rml::StringUtilities::EncodeRml(option.get<std::string>()) + "</option>";
+					rml += "</select>";
+				}
+				else
+				{
+					const double minimum = item.at("minimum").get<double>();
+					const double maximum = item.at("maximum").get<double>();
+					const bool stepped = item.at("stepped") == true;
+					rml = R"(<valuefield control=")" + prefix + R"(-value" min=")" +
+						widgets::format(static_cast<float>(minimum)) + R"(" max=")" +
+						widgets::format(static_cast<float>(maximum)) + R"(" default=")" +
+						widgets::format(static_cast<float>(item.at("default").get<double>())) + R"(" step=")" +
+						widgets::format(
+							static_cast<float>(stepped ? 1.0 : std::max((maximum - minimum) / 100.0, 0.01))) +
+						R"(" decimals=")" + (stepped ? "0" : "2") + R"(" unit=")" +
+						Rml::StringUtilities::EncodeRml(item.at("unit").get<std::string>()) + R"(" title=")" + label +
+						R"("/>)";
+				}
+			}
+			if (Rml::Element* holder = element(".quick-control-value[slot=" + std::to_string(slot) + "]"))
+			{
+				if (holder->GetAttribute<Rml::String>("value-rml", "") != rml)
+				{
+					holder->SetAttribute("value-rml", rml);
+					holder->SetInnerRML(rml);
+				}
+				if (Rml::Element* value = element("[control=" + prefix + "-value]"))
+					if (value->GetTagName() == "valuefield")
+						setAttribute(*value, "value",
+							fieldValue(stepKey(m_stepOwner, m_channel.at("id"), prefix + "-value"),
+								widgets::format(static_cast<float>(item.value("value", 0.0)))));
+			}
+		}
+	}
+
+	void Inspector::changeQuickControl(const std::string& name, Rml::Element& control, const Rml::Event& event)
+	{
+		// "quickControl-N" assigns a parameter to the slot, "quickControl-N-value" changes its value.
+		const std::string prefix = "quickControl-";
+		if (name.rfind(prefix, 0) != 0)
+			return;
+		const std::string rest = name.substr(prefix.size()); // "N" or "N-value"
+		const size_t dash = rest.find('-');
+		const bool isValue = dash != std::string::npos && rest.substr(dash + 1) == "value";
+		const int slot = std::stoi(dash == std::string::npos ? rest : rest.substr(0, dash));
+		if (m_track == 0 || !m_channel.is_object())
+			return;
+		const Json& current =
+			static_cast<size_t>(slot) < m_quickControls.size() ? m_quickControls.at(slot) : Json::object();
+		if (!isValue)
+		{
+			// The assignment: the target as its option's value, or none for No Parameter.
+			const auto chosen = event.GetParameter<Rml::String>("value", "");
+			Json target = Json();
+			if (!chosen.empty())
+			{
+				try
+				{
+					target = Json::parse(chosen);
+				}
+				catch (const std::exception&)
+				{
+					return;
+				}
+				if (!target.is_object())
+					return;
+			}
+			if (current.value("target", Json()) == target)
+				return;
+			m_binding.send(
+				"quickControl.assign", {{"track", m_track}, {"slot", slot}, {"target", target}}, whenRefused());
+			return;
+		}
+		// The value: an option's name as text for a stepped parameter with options, a number for the others.
+		Json parameters = {{"track", m_track}, {"slot", slot}};
+		if (control.GetTagName() == "select")
+			parameters["text"] = event.GetParameter<Rml::String>("value", "");
+		else
+			parameters["value"] = event.GetParameter<float>("value", 0.0F);
+		// A drag, wheel turns or a held arrow key on the value: one undo step.
+		const int gesture = event.GetParameter<int>("gesture", 0);
+		const Json step = {{"command", "quickControl.set"}, {"parameters", parameters}};
+		sendFieldStep(gesture, stepKey(m_stepOwner, m_channel.at("id"), name), event.GetParameter<float>("value", 0.0F),
+			"Change Quick Control", Json::array({step}));
 	}
 
 	void Inspector::learn(bool on)
@@ -1880,6 +2069,9 @@ namespace gnubase::ui
 				learn(false);
 				showNoteExpression(m_channel.at("noteExpression"));
 			}
+			// Remove All QC Assignments (p. 1010), from the Quick Controls section header's context menu.
+			if (target->IsClassSet("quickcontrols-remove-all") && m_track != 0)
+				m_binding.send("quickControl.clear", {{"track", m_track}}, whenRefused());
 			// A MIDI effect's edit button opens and closes its control panel.
 			if (target->IsClassSet("midi-effect-edit") && target->GetParentNode() != nullptr &&
 				target->GetParentNode()->GetParentNode() != nullptr)
@@ -2175,6 +2367,11 @@ namespace gnubase::ui
 		}
 		if (!m_channel.is_object())
 			return;
+		if (name.rfind("quickControl-", 0) == 0)
+		{
+			changeQuickControl(name, control, event);
+			return;
+		}
 		if (name.rfind("modifiers-", 0) == 0)
 		{
 			changeModifier(name, event);
