@@ -273,9 +273,12 @@ namespace gnubase::ui
 					actionItem("velocityOnly", "Show Velocity Lane Only") +
 					actionItem("toggle", "Show/Hide Controller Lanes")},
 			{"controller-setup-menu", ""},
-			// What a right click below a lane's name opens (p. 1261): the lanes to add, and this one to remove.
+			// What a right click below a lane's name opens (pp. 1160, 1261): the lanes to add, this one to remove, and
+			// Cut, Copy, Paste and Paste at Origin for the selected controller events (p. 1160).
 			{"controller-lane-context-menu",
-				typeItems(m_hidden) + "<menuseparator/>" + actionItem("remove", "Remove This Lane")},
+				typeItems(m_hidden) + "<menuseparator/>" + actionItem("remove", "Remove This Lane") +
+					"<menuseparator/>" + actionItem("cut", "Cut") + actionItem("copy", "Copy") +
+					actionItem("paste", "Paste") + actionItem("pasteAtOrigin", "Paste at Origin")},
 			// The event pop-up menu of a direction on the Articulations lane (p. 1290), Reset checked on a reset.
 			{"controller-articulation-menu", R"(<menuitem type="toggle" lane-action="reset">Reset</menuitem>)"},
 		}};
@@ -972,6 +975,32 @@ namespace gnubase::ui
 			for (const Lane& each : lanes)
 				json.push_back(laneSpec(each));
 			setView({{"lanes", json}});
+		}
+		else if (action == "cut" || action == "copy")
+		{
+			// Cut and Copy of the context menu (p. 1160): the selected controller events of every part go on the
+			// lane clipboard in one command, so that a paste brings back all of them. Copy changes nothing in the
+			// project, so it goes on its own; cut is one undo step however many parts.
+			std::map<uint64_t, Json> perPart;
+			for (const auto& [part, controller] : m_controllerSelection)
+				perPart[part].push_back(controller);
+			Json copies = Json::array();
+			for (const auto& [part, controllers] : perPart)
+				copies.push_back({{"part", part}, {"controllers", controllers}});
+			if (copies.empty())
+				return;
+			const std::string command = std::string("controller.") + action;
+			const Json parameters = {{"copies", std::move(copies)}};
+			if (action == "copy")
+				m_binding.send(command, parameters);
+			else
+				edit("Cut", Json::array({{{"command", command}, {"parameters", parameters}}}));
+		}
+		else if (action == "paste" || action == "pasteAtOrigin")
+		{
+			// Paste and Paste at Origin on the lane the menu opened for (p. 1160): at the project cursor, in the
+			// part there, or where the clipboard's events were. The engine names the undo step Paste.
+			m_binding.send("controller.paste", {{"lane", laneSpec(lane)}, {"origin", action == "pasteAtOrigin"}});
 		}
 		else if (action == "selectAll")
 		{

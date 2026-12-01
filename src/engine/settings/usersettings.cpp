@@ -163,8 +163,18 @@ namespace gnubase::engine::settings
 					{"items", {{"type", "string"}, {"pattern", "^#[0-9A-Fa-f]{6}$"}, {"maxLength", 7}}}};
 			};
 			return {{"type", "object"},
-				{"properties", {{"velocity", colors(8)}, {"pitch", colors(12)}, {"channel", colors(16)}}},
-				{"required", {"velocity", "pitch", "channel"}}, {"additionalProperties", false}};
+				{"properties",
+					{{"velocity", colors(8)}, {"pitch", colors(12)}, {"channel", colors(16)},
+						{"gridMatch", colors(17)}}},
+				{"required", {"velocity", "pitch", "channel", "gridMatch"}}, {"additionalProperties", false}};
+		}
+
+		// The gridMatch palette's default: 16 colors for the grid positions in a bar, then one for notes off the
+		// grid (p. 1133). The migration from version 1 adds it to an older ui.eventColors (#553).
+		Json defaultGridMatch()
+		{
+			return {"#e63838", "#e67638", "#e6a038", "#d6d638", "#a8e638", "#6ee638", "#38e660", "#38e6a0", "#38e6d6",
+				"#38a8e6", "#3860e6", "#5a38e6", "#8c38e6", "#c038e6", "#e638a8", "#e63860", "#808080"};
 		}
 
 		Json markerColumnsSchema()
@@ -473,9 +483,10 @@ namespace gnubase::engine::settings
 					{{"shape", {{"type", "string"}, {"enum", fadeShapeNames()}}},
 						{"length", {{"type", "number"}, {"minimum", 0}}}}},
 				{"required", {"shape", "length"}}, {"additionalProperties", false}};
+			const Json gridMatchColors = defaultGridMatch();
 			Format result;
 			result.name = "settings";
-			result.version = 1;
+			result.version = 2;
 			result.definitions = {
 				{"audio.autoMonitoring",
 					"When record-enabled audio tracks monitor their input, besides the monitor button: manual never, "
@@ -657,6 +668,18 @@ namespace gnubase::engine::settings
 					"the start of the next note, in ticks of 480 per quarter note, -1920 to 1920; negative values "
 					"leave a gap.",
 					Json{{"type", "integer"}, {"minimum", -1920}, {"maximum", 1920}}, 0, true},
+				{"editing.strumSpacing",
+					"Strum (MIDI > Functions > Strum, #1856): the time between successive notes of a chord, in "
+					"ticks of 480 per quarter note, 1 to 1920.",
+					Json{{"type", "integer"}, {"minimum", 1}, {"maximum", 1920}}, 30, true},
+				{"editing.strumDirection",
+					"Strum's direction (MIDI > Functions > Strum, #1856): up from the lowest note of each chord, "
+					"down from the highest, or alternating one chord up and the next down.",
+					Json{{"type", "string"}, {"enum", {"up", "down", "alternating"}}}, "up", true},
+				{"editing.strumRandom",
+					"Strum's random variation (MIDI > Functions > Strum, #1856): up to this part of the spacing "
+					"added to each note's offset, 0 to 1.",
+					Json{{"type", "number"}, {"minimum", 0}, {"maximum", 1}}, 0.0, true},
 				{"editing.onImportAudio",
 					"What importing audio files in the project window does (reference manual p. 357): "
 					"openOptionsDialog opens the Import Options dialog, useSettings imports at once with the "
@@ -1004,7 +1027,9 @@ namespace gnubase::engine::settings
 					"The colors of the MIDI editors' Event Colors schemes, which their setup dialogs set (reference "
 					"manual pp. 1133-1136): velocity, 8 colors for the velocities 0-15 up to 112-127; pitch, 12 for "
 					"the "
-					"pitch classes from C; channel, 16 for the MIDI channels from 1. Colors are #rrggbb.",
+					"pitch classes from C; channel, 16 for the MIDI channels from 1; gridMatch, 17 for the quantize "
+					"grid's positions in a bar (16, around at the end) and, last, notes off the grid (p. 1133). "
+					"Colors are #rrggbb.",
 					eventColorsSchema(),
 					Json{{"velocity",
 							 {"#3050c0", "#3080d0", "#30b0b0", "#40c050", "#a0c830", "#e0c030", "#e08030", "#e03030"}},
@@ -1014,7 +1039,8 @@ namespace gnubase::engine::settings
 						{"channel",
 							{"#e64545", "#e68145", "#e6bd45", "#d1e645", "#95e645", "#59e645", "#45e66d", "#45e6a9",
 								"#45e6e6", "#45a9e6", "#456de6", "#5945e6", "#9545e6", "#d145e6", "#e645bd",
-								"#e64581"}}}},
+								"#e64581"}},
+						{"gridMatch", gridMatchColors}}},
 				{"ui.folderData",
 					"When folder tracks show the events and parts of the tracks inside them as data blocks in the "
 					"event display: always, never, or hideWhenExpanded (only while the folder is folded).",
@@ -1375,6 +1401,14 @@ namespace gnubase::engine::settings
 				if (definition.key == "meter.presets")
 					definition.schema["additionalProperties"] = {
 						{"type", "object"}, {"properties", thresholds}, {"additionalProperties", false}};
+			// From version 1 on, ui.eventColors has the gridMatch palette; an older file's value gets the default
+			// one, keeping the colors the user chose for the other schemes (#553).
+			result.migrations = {{1, [gridMatchColors](Json& values)
+				{
+					if (const auto colors = values.find("ui.eventColors");
+						colors != values.end() && colors->is_object() && !colors->contains("gridMatch"))
+						(*colors)["gridMatch"] = gridMatchColors;
+				}}};
 			return result;
 		}();
 		return format;

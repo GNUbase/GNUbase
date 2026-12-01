@@ -225,6 +225,7 @@ namespace gnubase::engine::plugins
 		using Type = graph::ProcessEvent::Type;
 		plugin::Event converted;
 		converted.offset = std::min(event.offset, frames - 1);
+		converted.output = event.output;
 		converted.port = 0;
 		converted.channel = event.channel;
 		converted.key = event.key;
@@ -400,6 +401,7 @@ namespace gnubase::engine::plugins
 			return false;
 		out = graph::ProcessEvent{};
 		out.offset = event.offset;
+		out.output = event.output;
 		out.channel = static_cast<uint8_t>(std::clamp<int>(event.channel, 0, 15));
 		out.key = static_cast<uint8_t>(std::clamp<int>(event.key, 0, 127));
 		switch (event.type)

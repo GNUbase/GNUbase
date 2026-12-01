@@ -46,6 +46,14 @@ namespace gnubase::engine
 				return group.dynamics;
 			if (key == "sends")
 				return group.sends;
+			if (key == "inserts")
+				return group.inserts;
+			if (key == "automation")
+				return group.automation;
+			if (key == "routing")
+				return group.routing;
+			if (key == "selection")
+				return group.selection;
 			return group.mute; // mute, solo, soloDefeat and listen
 		}
 	}
@@ -444,6 +452,14 @@ namespace gnubase::engine
 		return type == TrackType::Group || type == TrackType::Effect || type == TrackType::Folder;
 	}
 
+	bool isInputSource(const Project& project, ObjectId source)
+	{
+		if (std::any_of(
+				project.busses.begin(), project.busses.end(), [source](const Bus& bus) { return bus.id == source; }))
+			return true;
+		return isSendDestination(project, source);
+	}
+
 	bool midiSendLoops(const Project& project, ObjectId channel, ObjectId to)
 	{
 		std::vector<ObjectId> pending{to};
@@ -464,8 +480,22 @@ namespace gnubase::engine
 		return false;
 	}
 
-	bool routingLoops(const Project& project, ObjectId channel, ObjectId to)
+	bool routingLoops(const Project& project, ObjectId channel, ObjectId to, const Channel* changed)
 	{
+		// A channel as the command would leave it counts in place of the project's.
+		const auto routed = [&project, changed](ObjectId id) -> const Channel*
+		{
+			if (changed != nullptr && changed->id == id)
+				return changed;
+			const auto found = project.channels.find(id);
+			return found != project.channels.end() ? &found->second : nullptr;
+		};
+		// The audio tracks that record each channel or bus: what a channel's input plays flows into it (reference
+		// manual pp. 472-473), so it is downstream of what it records from.
+		std::map<ObjectId, std::vector<ObjectId>> recorded;
+		for (const auto& [id, each] : project.channels)
+			if (const Channel* recording = routed(id); recording->input != 0)
+				recorded[recording->input].push_back(id);
 		std::vector<ObjectId> pending{to};
 		std::set<ObjectId> seen;
 		while (!pending.empty())
@@ -474,11 +504,15 @@ namespace gnubase::engine
 			pending.pop_back();
 			if (next == channel)
 				return true;
-			const auto found = project.channels.find(next);
-			if (found == project.channels.end() || !seen.insert(next).second)
+			if (!seen.insert(next).second)
 				continue;
-			pending.push_back(found->second.output);
-			for (const Send& send : found->second.sends)
+			if (const auto recording = recorded.find(next); recording != recorded.end())
+				pending.insert(pending.end(), recording->second.begin(), recording->second.end());
+			const Channel* found = routed(next);
+			if (found == nullptr)
+				continue;
+			pending.push_back(found->output);
+			for (const Send& send : found->sends)
 				pending.push_back(send.destination);
 		}
 		return false;

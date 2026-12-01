@@ -2,8 +2,8 @@
 <!-- The Link Group Settings dialog (reference manual pp. 457-459, docs/features/link-groups.md): ui::Mixer opens it for
      a link group with the display line's Edit Link Group Settings and with a double click and a modifier key on the
      line, filled from the group. Each field's link attribute names what it sets in linkGroup.set, which OK sends; Use
-     VCA Fader (vca) enables Select VCA Fader (vcaFader) and turns the volume off, as a group with a VCA fader doesn't
-     link it (p. 517). Inserts, Automation Read/Write, Routing and Selection aren't linked yet. -->
+     VCA Fader (vca) enables Select VCA Fader (vcaFader) and turns the other links off, as with a VCA fader only the
+     sends and the routing are activated (p. 458). -->
 <rml>
 <head>
 	<title>Link Group Settings</title>
@@ -60,8 +60,16 @@
 			<input type="checkbox" id="link-group-dynamics" link="dynamics"/></div>
 		<div class="row"><label for="link-group-sends">Sends</label>
 			<input type="checkbox" id="link-group-sends" link="sends"/></div>
+		<div class="row"><label for="link-group-inserts">Inserts</label>
+			<input type="checkbox" id="link-group-inserts" link="inserts"/></div>
 		<div class="row"><label for="link-group-mute">Mute/Solo/Listen</label>
 			<input type="checkbox" id="link-group-mute" link="mute"/></div>
+		<div class="row"><label for="link-group-automation">Automation Read/Write</label>
+			<input type="checkbox" id="link-group-automation" link="automation"/></div>
+		<div class="row"><label for="link-group-routing">Routing</label>
+			<input type="checkbox" id="link-group-routing" link="routing"/></div>
+		<div class="row"><label for="link-group-selection">Selection</label>
+			<input type="checkbox" id="link-group-selection" link="selection"/></div>
 		<div class="row"><label for="link-group-record">Record Enable/Monitor</label>
 			<input type="checkbox" id="link-group-record" link="record"/></div>
 		<div class="row buttons">

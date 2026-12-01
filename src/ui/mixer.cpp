@@ -449,12 +449,21 @@ namespace gnubase::ui
 		return options;
 	}
 
-	widgets::Options inputChoices(const Json& project)
+	// Where an audio track records from: an input bus, or an output bus, a group or an effect channel whose audio
+	// doesn't come back to it, which it then plays as it monitors it (reference manual pp. 472-473).
+	widgets::Options inputChoices(const Json& project, uint64_t channel)
 	{
 		widgets::Options options{{"0", "No Bus"}};
 		for (const Json& bus : project.at("busses"))
 			if (bus.at("direction") == "input")
 				options.emplace_back(std::to_string(bus.at("id").get<uint64_t>()), bus.at("name"));
+		for (const Json& bus : project.at("busses"))
+			if (bus.at("direction") == "output" && !routesTo(project, channel, bus.at("id").get<uint64_t>()))
+				options.emplace_back(std::to_string(bus.at("id").get<uint64_t>()), bus.at("name"));
+		for (const Json& track : project.at("tracks"))
+			if ((track.at("type") == "group" || track.at("type") == "effect" || track.at("type") == "folder") &&
+				track.at("channel") != 0 && !routesTo(project, channel, track.at("channel").get<uint64_t>()))
+				options.emplace_back(std::to_string(track.at("channel").get<uint64_t>()), track.at("name"));
 		return options;
 	}
 
@@ -471,8 +480,12 @@ namespace gnubase::ui
 			pending.pop_back();
 			if (next == to)
 				return true;
-			if (!seen.insert(next).second)
+			if (next == 0 || !seen.insert(next).second) // a channel without a destination leads nowhere
 				continue;
+			// The channels that record next's audio play after it, as its output and sends do.
+			for (const Json& recording : *channels)
+				if (recording.at("input") == next)
+					pending.push_back(recording.at("id").get<uint64_t>());
 			const auto channel = std::find_if(
 				channels->begin(), channels->end(), [next](const Json& each) { return each.at("id") == next; });
 			if (channel != channels->end())
@@ -673,7 +686,9 @@ namespace gnubase::ui
 							Json before;
 							if (const Json* channel = takeChannel(m_project, each, &before))
 							{
+								// A new input changes the lists of the strips that record from a channel too.
 								rerouted = rerouted || routing(before) != routing(*channel) ||
+									before.value("input", Json()) != channel->value("input", Json()) ||
 									before.value("format", Json()) != channel->value("format", Json());
 								showChannel(channel->at("id").get<uint64_t>());
 							}
@@ -1284,7 +1299,8 @@ namespace gnubase::ui
 			{
 				if (value.is_number())
 					widgets::fill(*control,
-						param == "input" ? inputChoices(m_project) : outputChoices(m_project, channel.type, channel.id),
+						param == "input" ? inputChoices(m_project, channel.id)
+										 : outputChoices(m_project, channel.type, channel.id),
 						std::to_string(value.get<uint64_t>()));
 			}
 			else if (control->GetTagName() == "select" && param.rfind("sends.", 0) != 0)
@@ -1845,7 +1861,8 @@ namespace gnubase::ui
 			fader = faders.front().first;
 		if (Rml::Element* select = field("vcaFader"))
 			widgets::fill(*select, faders, fader);
-		for (const std::string link : {"vca", "volume", "pan", "eq", "dynamics", "sends", "mute", "record"})
+		for (const std::string link : {"vca", "volume", "pan", "eq", "dynamics", "sends", "inserts", "mute",
+				 "automation", "routing", "selection", "record"})
 			if (Rml::Element* box = field(link))
 			{
 				if (link == "vca" ? vca != 0 : group->value(link, false))
@@ -1878,15 +1895,22 @@ namespace gnubase::ui
 				element->SetAttribute("disabled", "");
 		};
 		enable(dialog->QuerySelector("[link=vcaFader]"), on);
-		Rml::Element* volume = dialog->QuerySelector("[link=volume]");
-		enable(volume, !on);
-		if (volume != nullptr && vcaChanged)
-		{
-			if (on)
-				volume->RemoveAttribute("checked");
-			else
-				volume->SetAttribute("checked", "");
-		}
+		// With a VCA fader, only the sends and the routing stay on (reference manual p. 458): the dialog turns the
+		// others off and disables them, and turning Use VCA Fader off again turns the volume back on (p. 517).
+		for (const std::string link : {"volume", "pan", "eq", "dynamics", "sends", "inserts", "mute", "automation",
+				 "routing", "selection", "record"})
+			if (Rml::Element* box = dialog->QuerySelector("[link=" + link + "]"))
+			{
+				const bool stays = link == "sends" || link == "routing";
+				enable(box, stays || !on);
+				if (vcaChanged && !stays)
+				{
+					if (on)
+						box->RemoveAttribute("checked");
+					else if (link == "volume")
+						box->SetAttribute("checked", "");
+				}
+			}
 	}
 
 	void Mixer::linkSettingsEvent(Rml::Event& event)
@@ -1917,7 +1941,8 @@ namespace gnubase::ui
 		const auto* fader = dynamic_cast<Rml::ElementFormControl*>(field("vcaFader"));
 		const bool vca = checked("vca") && fader != nullptr && !fader->GetValue().empty();
 		parameters["vca"] = vca ? std::stoull(fader->GetValue()) : 0;
-		for (const char* link : {"pan", "eq", "dynamics", "sends", "mute", "record"})
+		for (const char* link :
+			{"pan", "eq", "dynamics", "sends", "inserts", "mute", "automation", "routing", "selection", "record"})
 			parameters[link] = checked(link);
 		if (!vca)
 			parameters["volume"] = checked("volume");

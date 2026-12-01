@@ -217,6 +217,46 @@ namespace
 			ui::Point{static_cast<int>(std::lround(graph.at("x").get<double>() + ((index - 0.5) * width))),
 				static_cast<int>(std::lround(graph.at("y").get<double>() + (graph.at("height").get<double>() / 2.0)))}};
 	}
+
+	// The regions a clip has, from the project.
+	Json clipRegions(test::UiApp& app, uint64_t clip)
+	{
+		const Json project = app.call("project.get");
+		for (const Json& item : project.at("clips"))
+			if (item.at("id").get<uint64_t>() == clip)
+				return item.at("regions");
+		return Json::array();
+	}
+
+	// Types into a text input, selecting what is there first. Without Enter, which would press the dialog's primary
+	// button.
+	void typeText(test::UiApp& app, const std::string& selector, const std::string& value)
+	{
+		app.ui().click(audioWindow(app), {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		app.ui().key(audioWindow(app), "Mod+A");
+		app.ui().text(audioWindow(app), value);
+		step(app);
+	}
+
+	// Opens Detect Silence from the Audio menu's Advanced submenu of the main window while the pool's lower zone has
+	// the focus.
+	void runFromPoolMenu(test::UiApp& app)
+	{
+		app.ui().click(
+			std::nullopt, {"#menu-bar button[menu=audio-menu]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		app.ui().move(std::nullopt, {"#audio-advanced-submenu", 0, std::nullopt});
+		const std::string item = "menuitem[command='audio.detectSilence']";
+		REQUIRE(app.waitUntil(
+			[&]
+			{
+				const Json found = app.ui().dom(std::nullopt, item, 0).at("elements");
+				return !found.empty() && found[0].at("visible").get<bool>() &&
+					!found[0].at("attributes").contains("disabled");
+			}));
+		app.ui().click(std::nullopt, {item, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		REQUIRE(app.waitUntil([&app] { return open(app, "#detect-silence-dialog"); }));
+		step(app);
+	}
 }
 
 TEST_CASE("Audio menu analysis uses the pool selection in its zone and window", "[ui]")
@@ -280,6 +320,123 @@ TEST_CASE("Audio menu analysis uses the pool selection in its zone and window", 
 	CHECK(document->GetAttribute<Rml::String>("clips", "") == clip.dump() + " ");
 	CHECK(document->GetAttribute<Rml::String>("events", "").empty());
 	CHECK(app.call("project.get") == before);
+}
+
+TEST_CASE("Detect Silence from the pool analyzes whole clips and adds their regions as one undo step", "[ui]")
+{
+	const test::TempDir dir;
+	test::UiApp app({1000, 760});
+	// Two tones in three seconds (1 kHz at -6 dBFS from 0.5 to 1.5 s, at -12 dBFS from 2 to 2.5 s), as two unused
+	// clips.
+	test::Audio audio;
+	audio.sampleRate = 48000;
+	audio.channels = 1;
+	audio.samples.resize(size_t{3} * 48000);
+	for (size_t i = 0; i < audio.samples.size(); ++i)
+	{
+		const double t = static_cast<double>(i) / 48000.0;
+		double amplitude = 0.0;
+		if (t >= 0.5 && t < 1.5)
+			amplitude = 0.5;
+		else if (t >= 2.0 && t < 2.5)
+			amplitude = 0.25;
+		audio.samples[i] = static_cast<float>(amplitude * std::sin(2.0 * g_pi * 1000.0 * t));
+	}
+	const auto path = dir.path() / "pool.wav";
+	test::writeWav(path, audio);
+	const Json media =
+		app.call(
+			   "media.add", {{"path", path.u8string()}, {"sampleRate", 48000}, {"channels", 1}, {"length", 3 * 48000}})
+			.at("media");
+	const Json first = app.call("clip.add", {{"media", media.at("id")}, {"name", "First clip"}}).at("clip").at("id");
+	const Json second = app.call("clip.add", {{"media", media.at("id")}, {"name", "Second clip"}}).at("clip").at("id");
+	ui::EventDisplay& display = app.appUi().showProject();
+	REQUIRE(app.waitUntil([&display] { return display.project().at("clips").size() == 2; }));
+	app.keys().run("window.pool", Json::object(), app.main(), nullptr);
+	const std::string row1 = "#pool listitem[value=c" + first.dump() + "]";
+	const std::string row2 = "#pool listitem[value=c" + second.dump() + "]";
+	REQUIRE(app.waitUntil([&] { return !app.ui().dom(app.main().id(), row1, 0).at("elements").empty(); }));
+	REQUIRE(app.waitUntil([&] { return !app.ui().dom(app.main().id(), row2, 0).at("elements").empty(); }));
+	Rml::Element* zone = app.main().context().GetDocument(0)->GetElementById("lower-zone");
+	CHECK(!app.keys().canRun("audio.detectSilence", app.main(), zone));
+	app.ui().click(app.main().id(), {row1 + " span.used", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.ui().click(app.main().id(), {row2 + " span.used", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	REQUIRE(app.keys().canRun("audio.detectSilence", app.main(), zone));
+
+	// The Audio menu in the pool's zone opens the dialog for the selected clips, whole clips without events.
+	runFromPoolMenu(app);
+	const Rml::ElementDocument* document = app.shell().find(audioWindow(app))->context().GetDocument(0);
+	REQUIRE(document != nullptr);
+	const auto clips = document->GetAttribute<Rml::String>("clips", "");
+	CHECK(clips.find(first.dump()) != std::string::npos);
+	CHECK(clips.find(second.dump()) != std::string::npos);
+	CHECK(document->GetAttribute<Rml::String>("events", "").empty());
+	CHECK_THAT(text(app, "#ds-event"), ContainsSubstring("First clip (1 of 2)"));
+	// Strip Silence and Apply Fades need events: unavailable for a pool clip, with a tooltip on their labels.
+	CHECK(element(app, "#ds-strip").at("attributes").contains("disabled"));
+	CHECK(!element(app, "#ds-strip-label").at("attributes").at("title").get<std::string>().empty());
+	CHECK(element(app, "#ds-apply-fades").at("attributes").contains("disabled"));
+	CHECK(!element(app, "#ds-apply-fades-label").at("attributes").at("title").get<std::string>().empty());
+	CHECK(text(app, "#ds-process-all-label") == "Process All Selected Clips");
+	CHECK(!element(app, "#ds-process-all").at("attributes").contains("disabled"));
+
+	// Analyze the whole first clip: its two sounds are the sections, and analyzing edits nothing.
+	const Json before = app.call("project.get");
+	click(app, "#ds-analyze");
+	REQUIRE(app.waitUntil([&] { return text(app, "#ds-sections") == "2" && text(app, "#ds-message").empty(); }));
+	CHECK(elements(app, ".ds-section").size() == 2);
+	CHECK(app.call("project.get") == before);
+
+	// Process the first clip alone: regions of its non-silent sections, one undo step, then the second clip shows.
+	click(app, "#ds-add-regions");
+	typeText(app, "#ds-region-name", "Take");
+	click(app, "#ds-process");
+	REQUIRE(app.waitUntil([&] { return text(app, "#ds-event").find("(2 of 2)") != std::string::npos; }));
+	Json regions = clipRegions(app, first.get<uint64_t>());
+	REQUIRE(regions.size() == 2);
+	CHECK(regions.at(0).at("name") == "Take 1");
+	CHECK(regions.at(1).at("name") == "Take 2");
+	CHECK(std::abs(regions.at(0).at("start").get<int64_t>() - 24000) <= 48);
+	CHECK(std::abs(regions.at(1).at("end").get<int64_t>() - 120000) <= 48);
+	CHECK(app.call("history.get").at("steps").back().at("action") == "Detect silence");
+	CHECK(clipRegions(app, second.get<uint64_t>()).empty());
+
+	// The second clip on its own, with the same settings: the dialog closes after it.
+	click(app, "#ds-process");
+	closes(app, "#detect-silence-dialog");
+	regions = clipRegions(app, second.get<uint64_t>());
+	REQUIRE(regions.size() == 2);
+	CHECK(regions.at(0).at("name") == "Second clip 1");
+	CHECK(app.call("history.get").at("steps").back().at("action") == "Detect silence");
+	app.call("history.undo");
+	CHECK(clipRegions(app, second.get<uint64_t>()).empty());
+	CHECK(clipRegions(app, first.get<uint64_t>()).size() == 2);
+	app.call("history.undo");
+	CHECK(clipRegions(app, first.get<uint64_t>()).empty());
+
+	// Again with Process All Selected Clips: both clips in one undo step, the numbers running across them.
+	app.ui().click(app.main().id(), {row1 + " span.used", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.ui().click(app.main().id(), {row2 + " span.used", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	runFromPoolMenu(app);
+	click(app, "#ds-analyze");
+	REQUIRE(app.waitUntil([&] { return text(app, "#ds-sections") == "2"; }));
+	click(app, "#ds-add-regions");
+	typeText(app, "#ds-region-name", "All");
+	click(app, "#ds-process-all");
+	click(app, "#ds-process");
+	closes(app, "#detect-silence-dialog");
+	CHECK(app.call("history.get").at("steps").back().at("action") == "Detect silence");
+	regions = clipRegions(app, first.get<uint64_t>());
+	REQUIRE(regions.size() == 2);
+	CHECK(regions.at(0).at("name") == "All 1");
+	CHECK(regions.at(1).at("name") == "All 2");
+	const Json other = clipRegions(app, second.get<uint64_t>());
+	REQUIRE(other.size() == 2);
+	CHECK(other.at(0).at("name") == "All 3");
+	CHECK(other.at(1).at("name") == "All 4");
+	app.call("history.undo");
+	CHECK(clipRegions(app, first.get<uint64_t>()).empty());
+	CHECK(clipRegions(app, second.get<uint64_t>()).empty());
 }
 
 TEST_CASE("Detect Silence draws peaks and previews with threshold handles and Mute Gaps", "[ui]")

@@ -40,7 +40,9 @@ namespace gnubase::ui
 	// Controller Lane
 	// and Controller Lane Setup menus, with the lane presets of the user setting ui.controllerLanePresets. The key
 	// editor's tool edits the lanes: Object Selection selects controller events and drags values, Draw paints values
-	// and events, Erase removes events, Line draws in its mode with controller.line. Every edit goes to the engine.
+	// and events, Erase removes events, Line draws in its mode with controller.line. The context menu that a right
+	// click below a lane's name opens also cuts, copies and pastes the selected events, with controller.cut,
+	// controller.copy and controller.paste (reference manual p. 1160). Every edit goes to the engine.
 	// Use it on the UI thread; the binding must outlive it.
 	class ControllerLanes final : private Rml::EventListener
 	{

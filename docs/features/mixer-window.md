@@ -101,11 +101,11 @@ control's last step answered, its strip shows the engine's value; a refused one 
   bar, GNUbase's own addition for platforms whose title bar has no Show Menu Bar item (p. 55; the reduced menus are in
   [main-menu.md](main-menu.md)). The layout is the user setting `ui.layout`, per window (`mixer1` to `mixer4`, and
   `project` for the lower zone's).
-- **Routing** (pp. 471-473): Input Routing picks an audio track's input bus, Output Routing where a channel plays: an
-  output bus, or a group or effect channel whose audio doesn't come back to it (`routesTo`), for a MIDI track an
-  instrument; No Bus or Not Connected disconnects. Each sends `channel.set` with `input` or `output`; the lists are the
-  inspector's (`inputChoices`, `outputChoices`). The channel settings window has no Routing section, as in the
-  reference.
+- **Routing** (pp. 471-473): Input Routing picks what an audio track records: an input bus, or an output bus, group or
+  effect channel whose audio doesn't come back to it (`routesTo`). Output Routing picks where a channel plays: an output
+  bus, or a group or effect channel whose audio doesn't come back to it, for a MIDI track an instrument; No Bus or Not
+  Connected disconnects. Each sends `channel.set` with `input` or `output`; the lists are the inspector's
+  (`inputChoices`, `outputChoices`). The channel settings window has no Routing section, as in the reference.
 - **Order** (pp. 496-497). Dragging a channel's name drags the selected channels: the green drop line
   (`.mixer-drop-line`) shows where they go, between the strips, and dropping them there moves their tracks into that
   track's folder, after it when they came from the left, before it otherwise, in one undo step

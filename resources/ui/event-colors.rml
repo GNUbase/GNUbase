@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The event colors setup dialogs (#553, docs/features/colors.md, reference manual pp. 1134-1136): the colors of the
-     MIDI editors' Event Colors scheme in the document's attribute scheme, velocity, pitch or channel, which
+     MIDI editors' Event Colors scheme in the document's attribute scheme, velocity, pitch, channel or gridMatch, which
      ui::KeyEditor opens from the menu's Setup. Its Lua edits a copy of the user setting ui.eventColors: a row per
      color with its swatch and what it is for, the color picker for the selected one; OK sets the setting, Cancel
      drops the changes. The swatches show the colors, which are user data: background-color from Lua
@@ -47,7 +47,8 @@
 		EventColors = {}
 		local dialog = EventColors
 
-		local titles = {velocity = "Velocity Colors Setup", pitch = "Pitch Colors Setup", channel = "Channel Colors Setup"}
+		local titles = {velocity = "Velocity Colors Setup", pitch = "Pitch Colors Setup", channel = "Channel Colors Setup",
+			gridMatch = "Grid Colors Setup"}
 		local pitches = {"C", "C#/Db", "D", "D#/Eb", "E", "F", "F#/Gb", "G", "G#/Ab", "A", "A#/Bb", "B"}
 		local all = {} -- ui.eventColors as the dialog edits it
 		local scheme = "velocity"
@@ -59,6 +60,11 @@
 				return "Velocity " .. ((index - 1) * 16) .. "-" .. (index * 16 - 1)
 			elseif scheme == "pitch" then
 				return pitches[index]
+			elseif scheme == "gridMatch" then
+				if index == #all[scheme] then
+					return "Off the grid"
+				end
+				return "Grid position " .. index .. " of " .. (#all[scheme] - 1) .. " in the bar"
 			end
 			return "Channel " .. index
 		end
