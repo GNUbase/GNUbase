@@ -2017,3 +2017,123 @@ TEST_CASE("a fader drag in a project of 64 tracks reports its time per move", "[
 		<< " ms median, " << times[(times.size() * 9) / 10] << " ms at the 90th percentile; " << dragged.reads
 		<< " project reads");
 }
+
+TEST_CASE("a channel strip's Freeze Channel button freezes and unfreezes its track, lit while frozen", "[ui]")
+{
+	// Reference manual pp. 220, 991-993: Freeze Channel on the strip opens the Freeze Channel Options dialog, in the
+	// mixer's own window, and on a frozen track the Unfreeze Channel Options dialog; the button lights up while the
+	// track is frozen.
+	test::UiApp app({1200, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const Json synthAdded =
+		app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}, {"name", "Synth"}});
+	const Added synth{
+		synthAdded.at("track").at("id").get<uint64_t>(), synthAdded.at("channel").at("id").get<uint64_t>()};
+	const Json part = app.call("midiPart.add", {{"track", synth.track}, {"position", 0}, {"length", 4800}});
+	app.call("note.add",
+		{{"part", part.at("part").at("id")},
+			{"notes", {{{"position", 0}, {"length", 100000}, {"pitch", 60}, {"velocity", 0.8}}}}});
+	const Added keys = addTrack(app, "midi", "Keys");
+	// The track list reads the display's project before it can freeze a track.
+	REQUIRE(app.waitUntil([&] { return display.project().at("tracks").size() == 2; }));
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil(
+		[&] { return strips(app, window).size() == 4; }, std::chrono::seconds(30))); // input, synth, keys, output
+
+	// Only audio and instrument tracks' strips have the button.
+	const std::string freeze = strip(synth.channel) + " button[control=freeze]";
+	CHECK(elements(app, window, freeze).size() == 1);
+	CHECK(elements(app, window, strip(keys.channel) + " button[control=freeze]").empty());
+	CHECK(!has(element(app, window, freeze), "checked"));
+
+	const auto frozen = [&app, track = synth.track]
+	{
+		const Json project = app.call("project.get");
+		for (const Json& each : project.at("tracks"))
+			if (each.at("id") == track)
+				return !each.at("frozen").is_null();
+		return false;
+	};
+	// The dialogs open in the mixer's own window, not the project window's.
+	const auto dialog = [&app, window](const char* id)
+	{
+		return app.waitUntil(
+			[&] { return elements(app, window, id).size() == 1 && elements(app, std::nullopt, id).empty(); });
+	};
+	const std::chrono::seconds rendering(60);
+
+	// Click Freeze Channel: the Freeze Channel Options dialog opens in the mixer window; OK freezes the track, and
+	// the strip's button lights up.
+	click(app, window, freeze);
+	REQUIRE(dialog("#freeze-options-dialog"));
+	click(app, window, "#freeze-options-ok");
+	REQUIRE(app.waitUntil([&] { return frozen(); }, rendering));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, freeze), "checked"); }));
+
+	// On the frozen track, the Unfreeze Channel Options dialog opens in the mixer window too; OK unfreezes it, and
+	// the button goes dark.
+	click(app, window, freeze);
+	REQUIRE(dialog("#unfreeze-options-dialog"));
+	click(app, window, "#unfreeze-options-ok");
+	REQUIRE(app.waitUntil([&] { return !frozen(); }, rendering));
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, freeze), "checked"); }));
+}
+
+TEST_CASE("a strip's Freeze Channel while a render dialog is open leaves nothing behind for the next dialog", "[ui]")
+{
+	// A strip's Freeze Channel clicked while a render or freeze dialog is already open does nothing then, and must
+	// not leave its element behind: the next Render Settings dialog from the project window's menu (reference manual
+	// pp. 1471-1477) opens in the project window again, not in the mixer's.
+	test::UiApp app({1200, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const Json synthAdded =
+		app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}, {"name", "Synth"}});
+	const Added synth{
+		synthAdded.at("track").at("id").get<uint64_t>(), synthAdded.at("channel").at("id").get<uint64_t>()};
+	const Json part = app.call("midiPart.add", {{"track", synth.track}, {"position", 0}, {"length", 4800}});
+	app.call("note.add",
+		{{"part", part.at("part").at("id")},
+			{"notes", {{{"position", 0}, {"length", 100000}, {"pitch", 60}, {"velocity", 0.8}}}}});
+	// The track list reads the display's project before it can render or freeze a track.
+	REQUIRE(app.waitUntil([&] { return display.project().at("tracks").size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#track-list listitem").size() == 1; }));
+	// Render Settings renders the selected tracks (reference manual pp. 1474-1477).
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			app.appUi().trackList()->select({synth.track});
+			return app.appUi().trackList()->selection() == std::vector<uint64_t>{synth.track};
+		}));
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil(
+		[&] { return strips(app, window).size() == 3; }, std::chrono::seconds(30))); // input, synth, output
+	const std::string freeze = strip(synth.channel) + " button[control=freeze]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, freeze).size() == 1; }));
+
+	// Render Settings from the project window's menu opens its dialog in the project window, not the mixer's.
+	const auto renderSettings = [&app] { app.keys().run("track.renderSettings", Json::object(), app.main(), nullptr); };
+	const auto inProject = [&app, window](const char* id)
+	{
+		return app.waitUntil(
+			[&] { return elements(app, std::nullopt, id).size() == 1 && elements(app, window, id).empty(); });
+	};
+	renderSettings();
+	REQUIRE(inProject("#render-settings-dialog"));
+
+	// The strip's Freeze Channel while that dialog is open: no second dialog opens anywhere, the render dialog stays.
+	click(app, window, freeze);
+	// Until the freeze path's settings reads have all been answered, so that its openRenderDialog ran and returned.
+	REQUIRE(app.waitUntil([&] { return app.appUi().binding().waiting() == 0; }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(elements(app, window, "#freeze-options-dialog").empty());
+	CHECK(elements(app, std::nullopt, "#freeze-options-dialog").empty());
+	CHECK(elements(app, std::nullopt, "#render-settings-dialog").size() == 1);
+
+	// Cancel the render dialog, then Render Settings again: its dialog opens in the project window again.
+	click(app, std::nullopt, "#render-settings-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#render-settings-dialog").empty(); }));
+	renderSettings();
+	REQUIRE(inProject("#render-settings-dialog"));
+}
