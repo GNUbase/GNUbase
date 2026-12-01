@@ -11,6 +11,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <thread>
 #include <tuple>
@@ -551,6 +552,21 @@ namespace gnubase::engine
 			layer->push_back(entry);
 		}
 		return playlist;
+	}
+
+	Playlist onlyEvents(const Playlist& playlist, const std::set<ObjectId>& events)
+	{
+		Playlist result;
+		for (const PlaylistLayer& layer : playlist.layers)
+		{
+			PlaylistLayer kept;
+			for (const PlaylistEntry& entry : layer)
+				if (events.count(entry.event) != 0)
+					kept.push_back(entry);
+			if (!kept.empty())
+				result.layers.push_back(std::move(kept));
+		}
+		return result;
 	}
 
 	Playback::Playback(size_t voicesPerTrack, const DiskStreamSettings& streams)

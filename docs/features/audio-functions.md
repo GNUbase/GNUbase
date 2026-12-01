@@ -18,9 +18,11 @@ if the document changes meanwhile.
 | `clip.detectSilence` | Analyze: the sections of `clip` from `start` to `end` that aren't silent, by start | pp. 603-606 |
 | `event.stripSilence` | A job analyzes audio `events`, then applies Strip Silence, Add as Regions and Apply Fades in one edit | pp. 603-606 |
 | `event.applySilenceSections` | Applies measured `sections`, one array per event, only at the given project `revision`; no file I/O | |
+| `clip.addSilenceRegions` | A job analyzes whole `clips`, then adds a region of each for every non-silent section in one edit | pp. 603-606 |
+| `clip.applySilenceRegions` | Applies measured `sections`, one array per clip, only at the given project `revision`; no file I/O | |
 | `clip.spectrum` | The average spectrum from `start` to `end`, per channel | pp. 607-608 |
 | `clip.statistics` | The statistics from `start` to `end`, per channel, and its loudness | p. 609 |
-| `clip.estimatePitch` | A monophonic fundamental in Hz per channel, or null without a reliable period | p. 609 |
+| `clip.estimatePitch` | The strongest fundamental in Hz per channel, or null without a clear pitch | p. 609 |
 
 - **Detect Silence** (`analysis::SilenceDetector`). A section opens at the first frame where a sample of any channel
   reaches the open threshold and closes after the last frame that reaches the close threshold (at most the open one),
@@ -63,28 +65,41 @@ if the document changes meanwhile.
   statistics. Files without a usable layout use the default [channel format](channel-formats.md) for their count, or
   unit weights for the first eight channels when the count is unknown.
 - **Pitch** (`analysis::PitchEstimator`, also used by Statistics): scans each channel in fixed memory, averaging samples
-  down to about 12 kHz and keeping the loudest 2048-sample window by its energy without DC. Cumulative mean normalized
-  squared differences identify the first periodic minimum; interpolation estimates its frequency, from 40 to 2000 Hz.
-  Louder overtones can therefore retain their fundamental. Silence, DC, nonperiodic audio and windows shorter than 50 ms
-  return null. This estimates a single note, not polyphonic transcription. The job reports `clip`, `frames` and
-  `channels`, each with its zero-based `channel` and nullable `pitch`; it supports the usual clip range and
-  cancellation.
+  down to about 12 kHz and keeping the loudest 2048-sample window by its energy without DC. The window's spectrum
+  (Hann-windowed, zero-padded to 8192 points) gives every candidate fundamental from 40 to 2000 Hz a harmonic salience:
+  the magnitudes of its harmonics, weighted down with their number. The strongest salience is the estimate, except that
+  a subharmonic whose series carries nearly as much is the fundamental instead, so that louder overtones don't move a
+  note's pitch and polyphonic audio gives its strongest root, a chord's root when it is the loudest. A parabola through
+  the salience around the winner refines it between bins. The fundamental's own bin must carry a share of the loudest
+  harmonic, so that a tone above 2000 Hz doesn't return as its subharmonic, and the strongest salience must stand clear
+  over the average and median one, so that noise, drums and a flat salience give null, as do silence, DC and windows
+  shorter than 50 ms. The job reports `clip`, `frames` and `channels`, each with its zero-based `channel` and nullable
+  `pitch`; it supports the usual clip range and cancellation.
 
 ## In the UI
 
 The Audio menu has Advanced > Detect Silence..., Spectrum Analyzer and Statistics, the UI commands
 `audio.detectSilence`, `audio.spectrumAnalyzer` and `audio.statistics` of the event display. They open separate,
-nonmodal windows for the selected audio events; each function has one window, and reopening it raises the existing
-window with its captured selection. Their Lua works through the engine API. Closing the document also closes its native
-window; replacing the project closes all three. Each window follows its job's progress without waiting on the UI thread,
-shows failures, and cancels pending work when closed. A new Analyze or Auto request cancels the previous job and ignores
-its later results. Statistics analyzes selected events successively, showing each table as it finishes.
+nonmodal windows for the selected audio events, or for the pool's selected clips when the pool has focus; each function
+has one window, and reopening it raises the existing window with its captured selection. Their Lua works through the
+engine API. Closing the document also closes its native window; replacing the project closes all three. Each window
+follows its job's progress without waiting on the UI thread, shows failures, and cancels pending work when closed. A new
+Analyze or Auto request cancels the previous job and ignores its later results. Statistics analyzes selected events
+successively, showing each table as it finishes.
 
 Audio > Spectrum Analyzer and Audio > Statistics capture the pool's selected whole clips, including unused clips, when
 the pool has focus in the lower zone. The same commands, `audio.spectrumAnalyzer` and `audio.statistics`, target the
 pool selection in its own window. They are disabled there without selected clips. In the project zone they use selected
 events instead. Analysis creates no events or undo steps; Statistics shows one table per clip and Spectrum Analyzer
 shows the first clip. Existing analysis windows keep their captured sources when raised again.
+
+Audio > Advanced > Detect Silence also opens for the pool's selected clips, including unused ones: the same command,
+`audio.detectSilence`, captures them as whole-clip sources, and the dialog analyzes the whole clip with the same
+detection settings and the same analysis as for events. Add as Regions is the only result for a clip: Process sends
+`clip.addSilenceRegions`, which adds a region of the clip for every non-silent section, as one undo step, the same
+regions the event path would add. Strip Silence and Apply Fades need events to split or to give fades, so they stay
+disabled when the dialog opened for a pool clip, with a tooltip saying so; they create no events and don't cut the clip.
+Several selected clips are processed one by one, or all at once with Process All Selected Clips, with the same settings.
 
 ```
 #detect-silence-dialog          detect-silence.rml
@@ -94,7 +109,7 @@ shows the first clip. Existing analysis windows keep their captured sources when
   #ds-linked                    Linked: the thresholds stay the same
   #ds-sections                  Number of Sections
   #ds-add-regions, #ds-region-name (the clip's name), #ds-auto-number, #ds-strip, #ds-process-all (disabled for one
-  event), #ds-apply-fades with #ds-fade-length (ms)
+  event or clip), #ds-apply-fades with #ds-fade-length (ms)
   #ds-analyze, #ds-auto (Auto: every change analyzes), #ds-cancel, #ds-process, #ds-message (why it failed)
 #spectrum-analyzer-dialog       spectrum-analyzer.rml
   select#sa-channel             the channel shown, or All Channels (separate curves in theme palette colors)
@@ -142,14 +157,24 @@ preview can also use clip ranges outside the event.
 
 ## Not yet
 
-Detect Silence from the pool; polyphonic pitch estimation; AIFF layout tags beyond the common ones listed in
-`src/engine/audiofile/reader.cpp`. Formats without a usable layout retain the channel-count fallback.
+AIFF layout tags beyond the common ones listed in `src/engine/audiofile/reader.cpp`. Formats without a usable layout
+retain the channel-count fallback.
 
 ## Checks
 
 - `tests/audiofunctions_ui_tests.cpp`: the Audio menu in the pool's zone and the same commands in its floating window
   analyze a whole unused clip through Statistics and Spectrum Analyzer, independently of the selected project event,
   without changing the project.
+
+- `tests/audiofunctions_ui_tests.cpp`: Detect Silence from the pool's Audio menu opens for the selected clips, analyzes
+  the whole clip without editing anything, keeps Strip Silence and Apply Fades disabled with their tooltips, and
+  Process adds the regions of the non-silent sections on the clip, one clip after the other and all at once with
+  Process All Selected Clips, each as one undo step.
+
+- `tests/audiofunctions_tests.cpp`: `clip.addSilenceRegions` adds a region per non-silent section of whole clips as one
+  undo step, with the region numbers running across clips, and undo removes them; `clip.applySilenceRegions` validates
+  the measured sections without reading the file and refuses a stale revision; its jobs never apply sections to a
+  changed project.
 - `tests/audiofunctions_tests.cpp`: FLAC masks including LFE and back-center, case-insensitive names and values, invalid
   values, unassigned channels and the default seven-channel layout; the synthetic `tests/data/surround-lfe.ogg` verifies
   Vorbis LFE exclusion while its true peak remains measured in the source channel order.
@@ -182,7 +207,8 @@ Detect Silence from the pool; polyphonic pitch estimation; AIFF layout tags beyo
   all five jobs held at their first progress to check command responsiveness, cancellation, progress and completion;
   Strip Silence refusing results after an edit, undo, event removal or project replacement; missing files and invalid
   measured sections; surround speaker weights and LFE loudness exclusion with true peak retained; fundamental pitch
-  beneath louder harmonics, independent stereo pitches, range selection, silence, DC, noise and short audio.
+  beneath louder harmonics, a chord's strongest fundamental (its root when the root is the loudest), independent stereo
+  pitches, range selection, silence, DC, white noise and short audio.
 - `tests/audiofunctions_ui_tests.cpp` drives the dialogs with `ui::Automation`: Analyze and its sections along the
   event, Add as Regions and Process for the first event, Auto, Linked and the open threshold for the second; Cancel, and
   Process All Selected Events with Apply Fades; the Statistics window's values; the Spectrum Analyzer's bars, the values

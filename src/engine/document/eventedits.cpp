@@ -6,6 +6,7 @@
 // docs/features/parts-and-events.md and docs/features/range-editing.md describe them.
 #include "engine/audio/automation.h"
 #include "engine/audio/fades.h"
+#include "engine/dawproject/dawproject.h"
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/rendersnapshot.h"
@@ -13,6 +14,7 @@
 #include "engine/document/trackvisibility.h"
 #include "engine/document/warp.h"
 #include "engine/engine.h"
+#include "engine/media/backup.h"
 #include "engine/midi/controllerlanes.h"
 #include "engine/midi/midivalues.h"
 #include "engine/midi/patterns.h"
@@ -24,10 +26,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <limits>
 #include <map>
 #include <numeric>
 #include <optional>
+#include <regex>
 #include <set>
 #include <string>
 #include <tuple>
@@ -43,6 +47,8 @@ namespace gnubase::engine
 			if (!condition)
 				throw CommandError(message);
 		}
+
+		constexpr const char* g_projectExtension = ".dawproject";
 
 		// An audio event, an audio part or a MIDI part. Pointers into the project's maps stay valid while other objects
 		// are added.
@@ -3210,6 +3216,46 @@ namespace gnubase::engine
 			return {{"start", start}, {"end", at}};
 		}
 
+		// The file a flattened chain's new project goes to (Flatten Options' Destination New Project, reference manual
+		// pp. 408-409): folder/name.dawproject, and with addNumber, or with the plain name taken (as the project's own
+		// file is when it is saved next to itself), the first free "<name> <n>.dawproject" after the numbers in folder
+		// and in taken, the folded names of the files this run has made so far, n from 1.
+		std::filesystem::path flattenProjectFile(
+			const std::filesystem::path& folder, const std::string& name, bool addNumber, std::set<std::string>& taken)
+		{
+			namespace fs = std::filesystem;
+			static const std::regex numbered(R"((.*) (\d{1,9})$)");
+			std::error_code error;
+			fs::path plain = folder / fs::u8path(name + g_projectExtension);
+			if (!addNumber && taken.count(foldedName(plain.filename())) == 0 && !fs::exists(plain, error))
+				return plain;
+			int highest = 0;
+			std::smatch match;
+			const std::string key = foldedName(fs::u8path(name));
+			const auto numbers = [&](const std::string& stem, const std::string& extension)
+			{
+				if (foldedName(fs::u8path(extension)) != g_projectExtension)
+					return;
+				if (std::regex_match(stem, match, numbered) && foldedName(fs::u8path(match[1].str())) == key)
+					highest = std::max(highest, std::stoi(match[2].str()));
+			};
+			for (const fs::directory_entry& entry : fs::directory_iterator(folder, error))
+				numbers(foldedName(entry.path().stem()), foldedName(entry.path().extension()));
+			error.clear();
+			for (const std::string& file : taken)
+			{
+				const fs::path path = fs::u8path(file);
+				numbers(foldedName(path.stem()), foldedName(path.extension()));
+			}
+			for (int number = highest + 1;; ++number)
+			{
+				const fs::path candidate =
+					folder / fs::u8path(name + " " + std::to_string(number) + g_projectExtension);
+				if (taken.count(foldedName(candidate.filename())) == 0 && !fs::exists(candidate, error))
+					return candidate;
+			}
+		}
+
 		// Copying automation to other tracks (reference manual pp. 878-879).
 
 		// The lanes with points that automation.copy copies: those of the tracks, or the lanes, or else every lane.
@@ -3450,7 +3496,7 @@ namespace gnubase::engine
 			return {{"lanes", std::move(pasted)}};
 		}
 
-		// Schemas.
+		// The schemas of the commands below.
 
 		Json integer()
 		{
@@ -3460,6 +3506,16 @@ namespace gnubase::engine
 		Json boolean()
 		{
 			return {{"type", "boolean"}};
+		}
+
+		Json stringSchema()
+		{
+			return {{"type", "string"}};
+		}
+
+		Json enumSchema(const std::vector<std::string>& values)
+		{
+			return {{"type", "string"}, {"enum", values}};
 		}
 
 		Json schema(Json properties, const std::vector<std::string>& required)
@@ -4110,6 +4166,8 @@ namespace gnubase::engine
 				clipboard.cursor = cursorOf(context);
 				Json result = clipboardInfo(clipboard);
 				m_clipboard = std::make_shared<const RangeClipboard>(std::move(clipboard));
+				// The notes it copied are what a paste on a controller lane makes modulation of (#737, p. 1180).
+				m_laneClipboard = std::make_shared<const LaneClipboard>(LaneClipboard{{}, m_clipboard->midiParts});
 				context.emit("rangeClipboard.changed", result);
 				return result;
 			});
@@ -4137,6 +4195,8 @@ namespace gnubase::engine
 						removeItem(project, item, 0, context);
 					Json result = clipboardInfo(clipboard);
 					m_clipboard = std::make_shared<const RangeClipboard>(std::move(clipboard));
+					// The notes it cut are what a paste on a controller lane makes modulation of (#737, p. 1180).
+					m_laneClipboard = std::make_shared<const LaneClipboard>(LaneClipboard{{}, m_clipboard->midiParts});
 					context.emit("rangeClipboard.changed", result);
 					return result;
 				}
@@ -4150,6 +4210,8 @@ namespace gnubase::engine
 					cutMarkers(project, cut, context);
 				Json result = clipboardInfo(clipboard);
 				m_clipboard = std::make_shared<const RangeClipboard>(std::move(clipboard));
+				// The notes it cut are what a paste on a controller lane makes modulation of (#737, p. 1180).
+				m_laneClipboard = std::make_shared<const LaneClipboard>(LaneClipboard{{}, m_clipboard->midiParts});
 				context.emit("rangeClipboard.changed", result);
 				return result;
 			});
@@ -4241,21 +4303,161 @@ namespace gnubase::engine
 				"it has an event per section where it now is and one chain that plays them in order, and with "
 				"renameEvents (Rename Arranger Events) each of those events has a number after its name, how often "
 				"its event came so far (A 1, B 1, A 2). One undo step. Returns where the flattened chain starts and "
-				"ends, in samples.",
+				"ends, in samples. "
+				"The flatten options' Source and Destination (reference manual pp. 408-409) say which chains are "
+				"flattened and where the result goes: source current (the default; with chain, that chain) flattens "
+				"into this project, source checked (with chains, the ids of the checked chains) or all flattens each "
+				"of those chains, and with destination newProject each into a new project of its own instead: a copy "
+				"of the project, flattened, saved as a .dawproject file in folder (default: the project file's "
+				"folder, else the settings folder, and the project must have a file or folder be given), with "
+				"embedMedia as project.save has it. The new project is named after the project's file, or after the "
+				"project itself when it has none, with useChainName after its chain, with appendChainName with the "
+				"chain name appended, and with addNumber with the next "
+				"free number after its name (also when the plain name is taken, so that the project's own file is "
+				"never overwritten). The open project stays as it is: opening a new file goes through the UI's open "
+				"path, which asks about unsaved changes first. "
+				"destination current (Current Project) goes with source current only. Returns also projects, the new "
+				"files as {file, name, chain}, empty for destination current.",
 				schema({{"chain", integer()}, {"keepTrack", boolean()}, {"dontSplit", boolean()},
-						   {"renameEvents", boolean()}, {"realCopies", boolean()}},
+						   {"renameEvents", boolean()}, {"realCopies", boolean()},
+						   {"source", enumSchema({"current", "checked", "all"})}, {"chains", events()},
+						   {"destination", enumSchema({"current", "newProject"})}, {"appendChainName", boolean()},
+						   {"useChainName", boolean()}, {"addNumber", boolean()}, {"folder", stringSchema()},
+						   {"embedMedia", boolean()}},
 					{}),
-				schema({{"start", integer()}, {"end", integer()}}, {"start", "end"}), false},
+				schema(
+					{{"start", integer()}, {"end", integer()},
+						{"projects",
+							{{"type", "array"},
+								{"items",
+									schema({{"file", stringSchema()}, {"name", stringSchema()}, {"chain", integer()}},
+										{"file", "name", "chain"})}}}},
+					{"start", "end", "projects"}),
+				false},
 			"Flatten arranger chain",
 			[this](Project& project, CommandContext& context)
 			{
-				const bool keep = context.parameters().value("keepTrack", false);
-				Json result = flattenChain(project, context, keep);
-				const auto track = std::find_if(project.trackById.begin(), project.trackById.end(),
-					[](const auto& entry) { return entry.second.type == TrackType::Arranger; });
-				if (!keep && track != project.trackById.end())
-					runEdit("track.remove", project, {{"track", track->first}}, context);
-				return result;
+				const Json& parameters = context.parameters();
+				const std::string source = parameters.value("source", std::string("current"));
+				const std::string destination = parameters.value("destination", std::string("current"));
+				const bool newProject = destination == "newProject";
+				// The chains to flatten, in order.
+				std::vector<const ArrangerChain*> chains;
+				if (source == "current")
+				{
+					require(!parameters.contains("chains"), "chains goes with source checked");
+					const ArrangerChain* chain = activeArrangerChain(project);
+					if (parameters.contains("chain"))
+					{
+						const auto id = parameters.at("chain").get<ObjectId>();
+						const auto found = std::find_if(project.arranger.chains.begin(), project.arranger.chains.end(),
+							[id](const ArrangerChain& candidate) { return candidate.id == id; });
+						require(found != project.arranger.chains.end(), "no arranger chain " + std::to_string(id));
+						chain = &*found;
+					}
+					require(chain != nullptr && !chain->steps.empty(), "the arranger chain is empty");
+					chains.push_back(chain);
+				}
+				else
+				{
+					require(!parameters.contains("chain"), "chain goes with source current");
+					std::vector<ObjectId> ids;
+					if (source == "checked")
+					{
+						ids = parameters.value("chains", std::vector<ObjectId>());
+						require(!ids.empty(), "no chains checked");
+					}
+					else
+					{
+						for (const ArrangerChain& chain : project.arranger.chains)
+							ids.push_back(chain.id);
+					}
+					for (const ObjectId id : ids)
+					{
+						const auto found = std::find_if(project.arranger.chains.begin(), project.arranger.chains.end(),
+							[id](const ArrangerChain& candidate) { return candidate.id == id; });
+						require(found != project.arranger.chains.end(), "no arranger chain " + std::to_string(id));
+						require(!found->steps.empty(), "the arranger chain is empty");
+						chains.push_back(&*found);
+					}
+				}
+				if (!newProject)
+				{
+					require(source == "current",
+						"Current Project as the destination goes with Current Chain as the source");
+					for (const char* option : {"appendChainName", "useChainName", "addNumber", "folder", "embedMedia"})
+						require(!parameters.contains(option),
+							std::string("the new project options go with destination newProject: ") + option);
+				}
+
+				if (!newProject) // into this project, one undo step
+				{
+					const bool keep = parameters.value("keepTrack", false);
+					Json result = flattenChain(project, context, keep);
+					result["projects"] = Json::array();
+					const auto track = std::find_if(project.trackById.begin(), project.trackById.end(),
+						[](const auto& entry) { return entry.second.type == TrackType::Arranger; });
+					if (!keep && track != project.trackById.end())
+						runEdit("track.remove", project, {{"track", track->first}}, context);
+					return result;
+				}
+
+				// destination newProject: every chain into a new project of its own, this one stays as it is.
+				namespace fs = std::filesystem;
+				fs::path folder;
+				if (parameters.contains("folder"))
+					folder = fs::u8path(parameters.at("folder").get<std::string>());
+				else if (!m_file.empty())
+					folder = fs::u8path(m_file).parent_path();
+				else
+					folder = m_settingsDirectory;
+				require(!folder.empty(), "the project has no file yet: give folder for the new projects");
+				std::error_code error;
+				fs::create_directories(folder, error);
+				require(!error, "can't create " + folder.u8string() + ": " + error.message());
+				DawProjectSaveOptions options;
+				options.embedMedia = parameters.value("embedMedia", true);
+				// The new projects are named after the project's file, or after the project itself without one.
+				const std::string projectName = backupName();
+				const bool useChainName = parameters.value("useChainName", false);
+				const bool appendChainName = parameters.value("appendChainName", false);
+				const bool addNumber = parameters.value("addNumber", false);
+				std::set<std::string> taken; // the folded names of the files this run makes
+				Json projects = Json::array();
+				Json first;
+				for (const ArrangerChain* chain : chains)
+				{
+					Project copy = project;
+					const Json inner = {{"chain", chain->id}, {"keepTrack", parameters.value("keepTrack", false)},
+						{"dontSplit", parameters.value("dontSplit", false)},
+						{"renameEvents", parameters.value("renameEvents", false)},
+						{"realCopies", parameters.value("realCopies", false)}};
+					const Json range = runEdit("arranger.flatten", copy, inner, context);
+					std::string name = useChainName ? chain->name : projectName;
+					if (appendChainName && !useChainName)
+						name += " " + chain->name;
+					name = safeFileName(name);
+					const fs::path file = flattenProjectFile(folder, name, addNumber, taken);
+					taken.insert(foldedName(file.filename()));
+					copy.name = file.stem().u8string();
+					try
+					{
+						saveDawProject(copy, file.u8string(), options);
+					}
+					catch (const std::exception& problem)
+					{
+						throw CommandError(problem.what());
+					}
+					projects.push_back({{"file", file.u8string()}, {"name", copy.name}, {"chain", chain->id}});
+					if (first.empty())
+						first = range;
+				}
+				// The edits ran on copies: what they announced says nothing about this project.
+				for (const std::string& name : context.eventNames())
+					context.discardEvents(name);
+				Json flattened = {{"start", first.at("start")}, {"end", first.at("end")}};
+				flattened["projects"] = std::move(projects);
+				return flattened;
 			});
 
 		// Copying automation to other tracks (reference manual pp. 878-879).

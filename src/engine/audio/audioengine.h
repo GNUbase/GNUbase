@@ -180,6 +180,23 @@ namespace gnubase::engine
 			std::vector<int> ports; // the device channel each channel of the bus uses, or -1
 		};
 
+		// A channel of the audio the graph feeds a track's input, which the recorder records (Recorder::g_graphChannels
+		// of them, after the device's inputs).
+		struct GraphFeed
+		{
+			int node = 0;
+			int channel = 0;
+		};
+
+		// A track's input that the graph feeds (reference manual pp. 472-473): the channel or output bus it records.
+		struct RecordSource
+		{
+			ObjectId channel = 0; // the channel of the track that records it
+			int node = -1;        // the node of the channel or bus whose audio it records
+			int base = -1;        // the first of Recorder::g_graphChannels it takes, or -1 if there was no room
+			int channels = 0;     // how many of them it takes
+		};
+
 		// The notes of a MIDI track that left an instrument track, for the audio thread to end
 		// (InstrumentChannel::releaseNotesOf).
 		struct Release
@@ -211,9 +228,10 @@ namespace gnubase::engine
 			int node = -1; // the channel's or the MIDI click's graph node; -1 for a release
 			int slot = 0;
 			std::shared_ptr<MidiPorts::HeldNotes> held;
-			// For the port of some of a MIDI track's drum sounds: what its strip took out for them, and their notes.
+			// For the port of some of a MIDI track's drum sounds: what its strip took out for them, and their output
+			// index.
 			std::shared_ptr<const SoundPortEvents> sounds;
-			MidiPorts::HeldNotes keys;
+			uint32_t output = 0;
 		};
 
 		struct Program
@@ -252,6 +270,9 @@ namespace gnubase::engine
 			int listenNode = -1;        // the listen bus (graph::NodeKind::ListenBus), or -1
 			bool listening = false;     // a channel listens; the listen bus may also have channels gliding out
 			ListenGains listen;
+			// The audio the graph feeds the tracks that record a channel or an output bus, per slot of the recorder's
+			// graph channels (Recorder::g_graphChannels), which the audio thread hands it every block.
+			std::vector<GraphFeed> recordSources;
 		};
 
 		// A channel that left a port, waiting for the audio thread to start a program that releases its notes there.
@@ -450,6 +471,9 @@ namespace gnubase::engine
 		void captureInput(const audio::DeviceBlock& block) noexcept;
 		// Command thread: tells the recorder what the next recording records, if that changed.
 		void updateRecorder();
+		// Command thread: the tracks' inputs that the graph feeds, in the order the recorder's graph channels carry
+		// them (reference manual pp. 472-473).
+		static std::vector<RecordSource> recordSources(const RenderSnapshot& snapshot);
 
 		rt::SnapshotPublisher<RenderSnapshot>& m_snapshots;
 		uint64_t m_revision = 0;
@@ -533,6 +557,9 @@ namespace gnubase::engine
 		// Per input channel of the device, what it recorded at each project position from 0, for captureSeconds.
 		// Written by the audio thread, read while the device stands.
 		std::vector<std::vector<float>> m_capturedInput;
+		// Audio thread: the audio the graph feeds the tracks that record a channel or an output bus, per slot of the
+		// program's recordSources, which the recorder copies every block.
+		std::array<const float*, g_graphChannels> m_recordGraph{};
 		Recorder m_recorder;                              // records the record-enabled audio tracks
 		RecordSetup m_recordSetup;                        // what it was told last
 		std::function<RecordSetup()> m_describeRecording; // setRecordSetup

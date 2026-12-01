@@ -162,7 +162,7 @@ Further rules:
 | 20 | `param` | uint32 | parameter id |
 | 24 | `value` | double | velocity, plain parameter value, modulation amount or expression value |
 | 32 | `expression` | uint32 | expression id of a `NoteExpression` event |
-| 36 | `reserved1` | uint32 | 0 |
+| 36 | `output` | uint32 | internal MIDI effect routing; built-in effects keep the note's output index |
 | 40 | `data` | uint32[4] | MIDI bytes, a universal MIDI packet, or the sysex offset and size |
 
 - **Namespaces:** `space` makes the record extensible without changing its layout. Events of GNUbase's own extensions, such as articulations (#175), get a namespace of their own with its own types, a fixed id defined next to the extension. A receiver ignores events of namespaces it doesn't know, and the IPC passes every event on as it is, so a new namespace changes neither the record nor the protocol.

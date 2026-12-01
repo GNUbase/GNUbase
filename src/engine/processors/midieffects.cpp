@@ -37,7 +37,8 @@ namespace gnubase::engine::processors
 
 		// A note the effect plays for one played into it: drumSound as that one's, so that an auditioned drum sound's
 		// notes stay drum sounds' pitches (midi.inject drumSounds).
-		graph::ProcessEvent noteEvent(Type type, uint16_t index, uint16_t velocity, uint32_t offset, bool drumSound)
+		graph::ProcessEvent noteEvent(
+			Type type, uint16_t index, uint16_t velocity, uint32_t offset, bool drumSound, uint32_t output)
 		{
 			graph::ProcessEvent event;
 			event.offset = offset;
@@ -45,6 +46,7 @@ namespace gnubase::engine::processors
 			event.channel = static_cast<uint8_t>(index / 128);
 			event.key = static_cast<uint8_t>(index % 128);
 			event.drumSound = drumSound;
+			event.output = output;
 			event.velocity = velocity;
 			return event;
 		}
@@ -222,7 +224,7 @@ namespace gnubase::engine::processors
 			if (isHeld)
 				held->velocity = event.velocity;
 			else if (m_heldCount < m_held.size())
-				m_held[m_heldCount++] = {event.channel, event.key, event.velocity, event.drumSound};
+				m_held[m_heldCount++] = {event.channel, event.key, event.velocity, event.drumSound, event.output};
 			if (!m_running)
 			{
 				m_running = true;
@@ -305,7 +307,7 @@ namespace gnubase::engine::processors
 			for (size_t n = 0; n < m_heldCount; ++n)
 				if (notes[n].key + (12 * octave) <= 127)
 					pattern[count++] = {notes[n].channel, static_cast<uint8_t>(notes[n].key + (12 * octave)),
-						notes[n].velocity, notes[n].drumSound};
+						notes[n].velocity, notes[n].drumSound, notes[n].output};
 		if (m_mode == Down)
 			std::reverse(pattern.data(), pattern.data() + count);
 		const double start = m_next;
@@ -326,7 +328,7 @@ namespace gnubase::engine::processors
 		}
 		const Note& note = pattern[index];
 		if (!out.add(noteEvent(Type::NoteOn, static_cast<uint16_t>((note.channel * 128) + note.key), note.velocity,
-				offset, note.drumSound)))
+				offset, note.drumSound, note.output)))
 			return true; // the step is left out
 		m_sounding = true;
 		m_playing = note;
@@ -338,7 +340,7 @@ namespace gnubase::engine::processors
 	{
 		if (m_sounding &&
 			out.add(noteEvent(Type::NoteOff, static_cast<uint16_t>((m_playing.channel * 128) + m_playing.key), 0,
-				offset, m_playing.drumSound)))
+				offset, m_playing.drumSound, m_playing.output)))
 			m_sounding = false;
 		return !m_sounding;
 	}
@@ -387,7 +389,8 @@ namespace gnubase::engine::processors
 				continue;
 			const auto note = static_cast<uint16_t>(index + interval);
 			if (m_sounding[note]++ == 0)
-				context.eventsOut.add(noteEvent(Type::NoteOn, note, event.velocity, event.offset, event.drumSound));
+				context.eventsOut.add(
+					noteEvent(Type::NoteOn, note, event.velocity, event.offset, event.drumSound, event.output));
 		}
 	}
 
@@ -405,7 +408,7 @@ namespace gnubase::engine::processors
 			--m_sounding[note];
 			if (m_sounding[note] == 0)
 				out.addEnd(noteEvent(Type::NoteOff, note, event.type == Type::NoteOff ? event.velocity : 0,
-					event.offset, event.drumSound));
+					event.offset, event.drumSound, event.output));
 		}
 		m_chordOf[index] = g_none;
 	}
@@ -638,7 +641,7 @@ namespace gnubase::engine::processors
 			if (uses(held, index, note))
 				--m_sounding[note]; // counted again below
 			else if (release(note))
-				put(out, noteEvent(Type::NoteOff, note, 0, event.offset, event.drumSound));
+				put(out, noteEvent(Type::NoteOff, note, 0, event.offset, event.drumSound, event.output));
 		}
 		// A note another note already plays sounds once.
 		const auto start = [&](uint16_t note) { return m_sounding[note]++ == 0 || uses(previous, index, note); };

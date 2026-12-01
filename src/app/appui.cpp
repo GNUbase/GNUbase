@@ -223,7 +223,8 @@ namespace gnubase::app
 			{"audio.closeGapsCrossfade", "Closes gaps between selected audio events with crossfades.", nullptr},
 			{"audio.closeGapsTimeStretch", "Closes gaps between selected audio events with time stretch.", nullptr},
 			{"audio.deleteOverlaps", "Deletes overlaps between selected audio events.", nullptr},
-			{"audio.detectSilence", "Opens the Detect Silence dialog for the selected audio events.", nullptr},
+			{"audio.detectSilence", "Opens the Detect Silence dialog for the selected audio events or pool clips.",
+				nullptr},
 			{"audio.spectrumAnalyzer", "Opens the Spectrum Analyzer for selected audio events or pool clips.", nullptr},
 			{"audio.statistics", "Opens Statistics for selected audio events or pool clips.", nullptr},
 			// Sampler tracks (docs/features/sampler-track.md).
@@ -750,7 +751,7 @@ namespace gnubase::app
 				added.create = [this, editor = added.id == "editor"](Rml::Element& element)
 				{
 					Rml::Element& page = editor || !m_trackVisibility ? element : m_trackVisibility->showPanel(element);
-					auto shown = std::make_shared<ui::MidiEditor>(m_binding, m_editorReads, page, "lower",
+					auto shown = std::make_shared<ui::MidiEditor>(m_binding, m_projectReads, page, "lower",
 						editor ? ui::EditorPart::Editor : ui::EditorPart::Visibility);
 					shown->setDrumMapSetup([this] { m_shell.post([this] { openDrumMaps(m_main); }); });
 					shown->setPlaybackPosition([this] { return m_engine.playbackPosition(); });
@@ -764,7 +765,7 @@ namespace gnubase::app
 				added.create = [this](Rml::Element& element)
 				{
 					return std::make_shared<ui::MidiEditor>(
-						m_binding, m_editorReads, element, "lower", ui::EditorPart::EditorInspector);
+						m_binding, m_projectReads, element, "lower", ui::EditorPart::EditorInspector);
 				};
 			// The meter display (reference manual pp. 533-538, docs/features/metering.md).
 			else if (added.id == "meter")
@@ -1295,6 +1296,7 @@ namespace gnubase::app
 				openDialog(callingWindow(), "confirm.rml");
 				return engine::Json::object();
 			});
+		addOpenProjectFunction();
 		for (const ProjectCommand& command : g_projectCommands)
 		{
 			m_keys.add({command.id, command.description,
@@ -1324,7 +1326,8 @@ namespace gnubase::app
 			m_keys.enableWhen(command.id,
 				[this, id = std::string(command.id)](ui::Window& window, Rml::Element* zone)
 				{
-					if ((id == "audio.spectrumAnalyzer" || id == "audio.statistics") && poolAudioTarget(window, zone))
+					if ((id == "audio.detectSilence" || id == "audio.spectrumAnalyzer" || id == "audio.statistics") &&
+						poolAudioTarget(window, zone))
 					{
 						const auto pool = m_pool.lock();
 						return pool && !pool->analysisClips().empty();
@@ -2031,7 +2034,7 @@ namespace gnubase::app
 		m_trackList.reset();
 		m_infoLine.reset();
 		m_toolbarQuantize.reset();
-		m_eventDisplay = std::make_unique<ui::EventDisplay>(m_engine, m_binding, *root);
+		m_eventDisplay = std::make_unique<ui::EventDisplay>(m_engine, m_binding, m_projectReads, *root);
 		// Imports into the project window that the engine refuses say why, as the project file commands do (#1976).
 		m_eventDisplay->onImportFailed([this](const std::string& error) { m_files.showError(m_main.id(), error); });
 		// A double click on a part opens it where the preference says (p. 1603).
@@ -2093,7 +2096,7 @@ namespace gnubase::app
 		m_workspacesMenu.reset();
 		if (Rml::Element* workspaces = document->GetElementById("workspaces-menu"))
 			m_workspacesMenu = std::make_unique<ui::WorkspacesMenu>(m_binding, *workspaces);
-		m_markerLines = std::make_unique<ui::MarkerLines>(*m_eventDisplay, m_binding);
+		m_markerLines = std::make_unique<ui::MarkerLines>(*m_eventDisplay, m_binding, m_projectReads);
 		m_tempoLane = std::make_unique<ui::TempoLane>(*m_eventDisplay, m_binding);
 		m_signatureLane = std::make_unique<ui::SignatureLane>(*m_eventDisplay, m_binding);
 		m_transposeLane = std::make_unique<ui::GlobalEventLane>(*m_eventDisplay, m_binding);
@@ -2103,7 +2106,8 @@ namespace gnubase::app
 		m_arrangerLane->onDropElsewhere(
 			[this](const std::string& events, float x, float y) { return dropArrangerEvents(events, x, y); });
 		m_rulerLanes = std::make_unique<ui::RulerLanes>(*m_eventDisplay);
-		m_inPlace = std::make_unique<ui::InPlaceEditors>(*m_eventDisplay, m_binding);
+		m_inPlace =
+			std::make_unique<ui::InPlaceEditors>(*m_eventDisplay, m_binding, [this] { return m_trackList.get(); });
 		if (m_infoLine)
 		{
 			m_infoLine->followMarkers(
@@ -2225,7 +2229,7 @@ namespace gnubase::app
 			throw std::runtime_error("cannot load the markers window from " + file.u8string());
 		}
 		document->Show();
-		m_markers = std::make_unique<ui::MarkersWindow>(m_engine, m_binding, *document);
+		m_markers = std::make_unique<ui::MarkersWindow>(m_engine, m_binding, m_projectReads, *document);
 		// Sync Selection: the markers window's selection is the project window's.
 		m_markers->onSelect(
 			[this](const std::vector<uint64_t>& selection)
@@ -2488,6 +2492,17 @@ namespace gnubase::app
 			if (m_trackList)
 				m_trackList->select({track});
 		};
+		// Freeze Channel on a strip (reference manual pp. 220, 991-993): the track list opens the freeze or unfreeze
+		// options for the strip's track in the strip's window, later in the step, outside the click.
+		actions.freezeChannel = [this](Rml::Element& from, uint64_t track)
+		{
+			m_shell.post(
+				[this, from = from.GetObserverPtr(), track]
+				{
+					if (m_trackList && from)
+						m_trackList->freezeChannelSettings(from.get(), track);
+				});
+		};
 		return actions;
 	}
 
@@ -2603,12 +2618,12 @@ namespace gnubase::app
 		m_docking.add({"editorVisibility", "Visibility", "editorWindow", "left", [this](Rml::Element& element)
 			{
 				return std::make_shared<ui::MidiEditor>(
-					m_binding, m_editorReads, element, "window", ui::EditorPart::Visibility);
+					m_binding, m_projectReads, element, "window", ui::EditorPart::Visibility);
 			}});
 		m_docking.add({"editorInspector", "Inspector", "editorWindow", "left", [this](Rml::Element& element)
 			{
 				return std::make_shared<ui::MidiEditor>(
-					m_binding, m_editorReads, element, "window", ui::EditorPart::GlobalTracks);
+					m_binding, m_projectReads, element, "window", ui::EditorPart::GlobalTracks);
 			}});
 		m_editorSubscriptions.push_back(
 			m_binding.on("editor.changed", [this](const engine::Event& event) { followEditor(event.data); }));
@@ -2915,7 +2930,7 @@ namespace gnubase::app
 		document->Show();
 		// Open in Lower Zone opens the Editor tab in the lower zone (reference manual, p. 1198).
 		m_editor.editor = std::make_unique<ui::MidiEditor>(
-			m_binding, m_editorReads, *root, "window", ui::EditorPart::Editor, [this] { m_docking.open("editor"); });
+			m_binding, m_projectReads, *root, "window", ui::EditorPart::Editor, [this] { m_docking.open("editor"); });
 		m_editor.editor->setPlaybackPosition([this] { return m_engine.playbackPosition(); });
 		m_editor.editor->setDrumMapSetup(
 			[this]
@@ -3103,6 +3118,24 @@ namespace gnubase::app
 		}
 	}
 
+	void AppUi::addOpenProjectFunction()
+	{
+		// Opens a project file through the File menu's open path, which asks about unsaved changes first
+		// (ProjectFiles::unlessUnsaved): gnubase.ui.openProject{path = file}, which the arranger editor's Open New
+		// Projects calls after arranger.flatten wrote the new projects. It runs in the calling document's window.
+		m_lua.addFunction("ui.openProject",
+			[this](const engine::Json& parameters)
+			{
+				if (!parameters.is_object() || !parameters.contains("path") || !parameters.at("path").is_string())
+					throw std::invalid_argument("ui.openProject needs a table with the file's path");
+				for (const auto& item : parameters.items())
+					if (item.key() != "path")
+						throw std::invalid_argument("ui.openProject takes a path, not " + item.key());
+				m_files.openFile(callingWindow(), parameters.at("path").get<std::string>());
+				return engine::Json::object();
+			});
+	}
+
 	void AppUi::addTrackFileCommands()
 	{
 		const auto selection = [this]
@@ -3288,6 +3321,18 @@ namespace gnubase::app
 			[this] { m_shell.post([this] { openArranger(); }); });
 		m_inspector = inspector;
 		inspector->setInputAssignmentFile([this](uint64_t track, bool save) { chooseInputAssignment(track, save); });
+		// Freeze Channel in the inspector (reference manual pp. 220, 991-993): the track list opens the freeze or
+		// unfreeze options for the shown track in the project window, later in the step.
+		inspector->setFreezeChannel(
+			[this](uint64_t track)
+			{
+				m_shell.post(
+					[this, track]
+					{
+						if (m_trackList)
+							m_trackList->freezeChannelSettings(nullptr, track);
+					});
+			});
 		// In a window of its own, the Choose Track Color pane needs a menu in its document (#2026).
 		Rml::ElementDocument* document = element.GetOwnerDocument();
 		if (document == nullptr || !document->HasAttribute("panel"))
@@ -3453,7 +3498,7 @@ namespace gnubase::app
 			file = "statistics.rml";
 		if (file == nullptr)
 			return false;
-		if (command != "audio.detectSilence" && poolAudioTarget(window, zone))
+		if (poolAudioTarget(window, zone))
 		{
 			if (const auto pool = m_pool.lock(); pool && !pool->analysisClips().empty())
 				openAudioFunction(file, false, pool->analysisClips());

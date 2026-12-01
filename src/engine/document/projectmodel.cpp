@@ -454,7 +454,8 @@ namespace gnubase::engine
 				paint(project, id, folderColor(project, parent, context), true, context);
 		}
 
-		void checkOutput(const Project& project, const Channel& channel, ObjectId output)
+		void checkOutput(
+			const Project& project, const Channel& channel, ObjectId output, const Channel* changed = nullptr)
 		{
 			if (output == 0)
 				return;
@@ -472,7 +473,7 @@ namespace gnubase::engine
 				return;
 			}
 			require(isSendDestination(project, output), "output must be an output bus, a group or an effect channel");
-			require(!loops(project, channel.id, output),
+			require(!routingLoops(project, channel.id, output, changed),
 				"routing channel " + idText(channel.id) + " to " + idText(output) + " would make a loop");
 		}
 
@@ -1027,6 +1028,28 @@ namespace gnubase::engine
 			return list;
 		}
 
+		// Passes an automation lane's read/write state on to the channels linked to its track's channel, to their
+		// lanes for the same target (p. 458).
+		void passReadOn(Project& project, const AutomationLane& lane, bool linked, CommandContext& context)
+		{
+			if (!linked)
+				return;
+			const auto track = project.trackById.find(lane.track);
+			if (track == project.trackById.end() || track->second.channel == 0)
+				return;
+			for (const ObjectId other : linkedTo(project, track->second.channel, "automation", true))
+			{
+				const ObjectId otherTrack = project.channels.at(other).track;
+				for (auto& [id, otherLane] : project.automation)
+					if (otherLane.track == otherTrack && otherLane.target == lane.target && id != lane.id &&
+						otherLane.read != lane.read)
+					{
+						otherLane.read = lane.read;
+						context.emit("automationLane.changed", {{"lane", toJson(otherLane)}});
+					}
+			}
+		}
+
 		Json addAutomationLane(Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
@@ -1040,8 +1063,12 @@ namespace gnubase::engine
 					"track " + idText(lane.track) + " already has this automation lane: " + idText(id));
 			lane.id = project.newId();
 			Json result = {{"lane", toJson(lane)}};
-			project.automation[lane.id] = std::move(lane);
+			const ObjectId id = lane.id;
+			project.automation[id] = std::move(lane);
 			context.emit("automationLane.added", result);
+			// The read/write states of linked channels' lanes go on with it (p. 458).
+			if (parameters.contains("read"))
+				passReadOn(project, project.automation.at(id), parameters.value("linked", true), context);
 			return result;
 		}
 
@@ -1051,6 +1078,8 @@ namespace gnubase::engine
 			AutomationLane& lane = find(project.automation, parameters.at("lane").get<ObjectId>(), "automation lane");
 			lane.read = parameters.value("read", lane.read);
 			Json result = {{"lane", toJson(lane)}};
+			if (parameters.contains("read"))
+				passReadOn(project, lane, parameters.value("linked", true), context);
 			context.emit("automationLane.changed", result);
 			return result;
 		}
@@ -1200,14 +1229,16 @@ namespace gnubase::engine
 			{
 				changed.input = parameters.at("input").get<ObjectId>();
 				require(type == TrackType::Audio || changed.input == 0, "only audio tracks have an input");
-				const Bus* bus = busOrNull(project, changed.input);
-				require(changed.input == 0 || (bus != nullptr && bus->direction == BusDirection::Input),
-					"input must be an input bus");
+				// An audio track records what an input bus brings in, and what an output bus, a group or an effect
+				// channel plays, such as a downmix of the tracks routed to a group (reference manual pp. 472-473).
+				require(changed.input == 0 || isInputSource(project, changed.input),
+					"input must be an input bus, an output bus, a group or an effect channel");
 			}
 			if (parameters.contains("output"))
 			{
 				changed.output = parameters.at("output").get<ObjectId>();
-				checkOutput(project, changed, changed.output);
+				// With the input above, as the command leaves both: an output bus's audio can reach the input.
+				checkOutput(project, changed, changed.output, &changed);
 				if (changed.output != 0)
 					changed.midiPort.clear();
 			}
@@ -1241,6 +1272,12 @@ namespace gnubase::engine
 					changed.pads.clear(); // and only the drum machine has pads (#182)
 				}
 			}
+			// The audio a track records may not come back to it, as no output may, and the command's own changes count:
+			// this track may not play into what it records from, through an output or a send, on or off.
+			if (parameters.contains("input") || parameters.contains("output"))
+				require(changed.input == 0 || !routingLoops(project, changed.input, changed.id, &changed),
+					"recording channel " + idText(changed.input) + " into " + idText(changed.id) +
+						" would make a loop");
 		}
 
 		// A new track's time base without one given: the user setting editing.defaultTimeBase (reference manual
@@ -2033,9 +2070,60 @@ namespace gnubase::engine
 			}
 		}
 
+		// A linked channel's sections: the equalizer's or the strip's changes go on by as much as they moved on the
+		// channel (p. 460, without Abs), stopping at the parameters' ends; a switch goes on as it is now.
+		void moveSectionOn(const ChannelSections& before, const ChannelSections& after, ChannelSections& to, bool eq)
+		{
+			for (const processors::ParameterInfo& info : stripParameters())
+			{
+				if (isPreSection(info.id) || (info.id < StripParameter::GateOn) != eq)
+					continue;
+				const double moved = stripValue(after, info.id) - stripValue(before, info.id);
+				if (moved == 0.0)
+					continue;
+				if (info.stepped)
+					setStripValue(to, info.id, stripValue(after, info.id));
+				else
+					// By as much as it moved, stopping at the parameter's ends.
+					setStripValue(to, info.id, std::clamp(stripValue(to, info.id) + moved, info.minimum, info.maximum));
+			}
+		}
+
+		// A linked channel's sends: the same changes as the channel's, its levels by as much as the channel's moved,
+		// stopping at their ends.
+		void setLinkedSends(
+			const Project& project, const Channel& before, const Channel& after, const Json& sends, Channel& to)
+		{
+			require(to.format != ChannelFormat::None, "a MIDI channel has no sends");
+			for (const Json& item : sends)
+			{
+				const auto number = item.at("send").get<int64_t>();
+				requireRange(number, 1, static_cast<int64_t>(g_maxSends), "send");
+				Send& send = to.sends[static_cast<size_t>(number - 1)];
+				if (item.contains("destination"))
+				{
+					send.destination = item.at("destination").get<ObjectId>();
+					require(send.destination == 0 || isSendDestination(project, send.destination),
+						"a send's destination must be a group or effect channel");
+					require(send.destination == 0 || !routingLoops(project, to.id, send.destination),
+						"sending channel " + idText(to.id) + " to " + idText(send.destination) + " would make a loop");
+				}
+				send.on = item.value("on", send.on);
+				if (item.contains("level"))
+				{
+					const auto index = static_cast<size_t>(number - 1);
+					const double moved = after.sends[index].level - before.sends[index].level;
+					// Like the fader, the level stops at its ends.
+					send.level = std::clamp(send.level + moved, g_minChannelVolume, project.maxVolume);
+				}
+				send.preFader = item.value("preFader", send.preFader);
+			}
+		}
+
 		// Passes channel.set's fader, pan and buttons on to the channels linked to the channel: the fader and the pan
-		// by as much as they moved, stopping at their ends, the buttons as they are now; and its eq, strip and sends
-		// as they were given, to each channel that can take them. Returns the channels the solo went on to.
+		// by as much as they moved, stopping at their ends, the buttons as they are now; its eq, strip and sends by as
+		// much as they moved, the switches as they are now; and its input and output routing as given, to each channel
+		// that can take them. Returns the channels the solo went on to.
 		std::set<ObjectId> passOn(
 			Project& project, const Channel& before, ObjectId id, const Json& parameters, CommandContext& context)
 		{
@@ -2070,13 +2158,51 @@ namespace gnubase::engine
 					try
 					{
 						if (std::string(key) == "sends")
-							setSends(project, trial, parameters.at(key));
+							setLinkedSends(project, before, channel, parameters.at(key), trial);
 						else
-							trial.sections = sectionsFromJson(Json{{key, parameters.at(key)}}, trial.sections);
+							moveSectionOn(before.sections, channel.sections, trial.sections, key[0] == 'e');
 					}
 					catch (const std::exception&)
 					{
 						continue; // a send to itself or into a loop: it keeps its own
+					}
+					to = trial;
+				}
+			}
+			// The routing (p. 458): the input and output go on as they are given, to each channel that can take them.
+			for (const char* key : {"input", "output"})
+			{
+				if (!parameters.contains(key))
+					continue;
+				for (const ObjectId other : linkedTo(project, id, "routing", linked))
+				{
+					Channel& to = follower(other);
+					if (typeOf(to) == TrackType::Vca)
+						continue; // a VCA channel has no input or output
+					Channel trial = to;
+					try
+					{
+						if (std::string(key) == "input")
+						{
+							if (typeOf(to) != TrackType::Audio)
+								continue; // only audio tracks have an input
+							trial.input = parameters.at("input").get<ObjectId>();
+							const Bus* bus = busOrNull(project, trial.input);
+							require(trial.input == 0 || (bus != nullptr && bus->direction == BusDirection::Input),
+								"input must be an input bus");
+						}
+						else
+						{
+							trial.output = parameters.at("output").get<ObjectId>();
+							checkOutput(project, trial, trial.output);
+							if (trial.output != 0)
+								trial.midiPort.clear();
+						}
+					}
+					catch (const std::exception&)
+					{
+						continue; // a routing that would make a loop, or a MIDI channel's output that isn't an
+								  // instrument's: it keeps its own
 					}
 					to = trial;
 				}
@@ -3890,7 +4016,8 @@ namespace gnubase::engine
 				const ResetRender resetRender{m_applyingRender, applying};
 				Project before = m_project;
 				const bool followsEvents = m_automationFollowsEvents; // automation.set in a transaction changes it
-				const std::shared_ptr<const RangeClipboard> clipboard = m_clipboard; // and range.cut this
+				const std::shared_ptr<const RangeClipboard> clipboard = m_clipboard;        // and range.cut this
+				const std::shared_ptr<const LaneClipboard> laneClipboard = m_laneClipboard; // and controller.cut this
 				Json result;
 				std::optional<ProjectChange> change; // computed here only for the render locks, else by record (#1850)
 				try
@@ -3912,11 +4039,14 @@ namespace gnubase::engine
 					m_project = std::move(before);
 					m_automationFollowsEvents = followsEvents;
 					m_clipboard = clipboard;
+					m_laneClipboard = laneClipboard;
 					tieUnfrozenFiles(0);
 					throw;
 				}
 				announceWarpedEvents(before, m_project, context);
-				if (action.empty()) // a transaction
+				if (context.unrecorded())
+					announceHistory(context, false); // no undo step: the history stays as it was
+				else if (action.empty())             // a transaction
 					record(context.parameters().at("description").get<std::string>(), before, std::move(change),
 						context, context.parameters().value("merge", std::string()));
 				else
@@ -4896,8 +5026,11 @@ namespace gnubase::engine
 		const std::array<Json, 3> sections = sectionSchemas();
 		add(engine,
 			{"channel.set", 1,
-				"Changes a channel's format (or channels, as in bus.add), input (an input bus) or output (an output "
-				"bus or a group channel; for MIDI tracks an instrument channel). 0 disconnects. Audio converts "
+				"Changes a channel's format (or channels, as in bus.add), input (an input bus, an output bus or a "
+				"group or effect channel, which the audio track then records from: it plays what they play, such as a "
+				"downmix of the tracks routed to a group, as long as its own audio doesn't come back to it) or output "
+				"(an output bus or a group channel; for MIDI tracks an instrument channel). 0 disconnects. Audio "
+				"converts "
 				"between formats where a channel feeds a destination of another one: speakers both formats have "
 				"connect, the others are mixed down (5.1 to stereo: C and LFE into L and R at -3 dB, Ls into L and Rs "
 				"into R at -6 dB; 7.1 to 5.1: Sl and Sr into the front and surround sides at -3 dB) or up (mono to C, "
@@ -4993,8 +5126,9 @@ namespace gnubase::engine
 				"destination (a group or effect channel, 0 for none), on, level (dB, from -144 to the project's "
 				"maxVolume, stopping there, default 0) and preFader (before the fader and the mute button, after the "
 				"strip's sections; default after the fader). A send starts off and without a destination. Neither "
-				"an output nor a send may lead back to the channel through other outputs and sends, on or off, so "
-				"routing never makes a loop; removing a destination's track clears the destination. A send's level "
+				"an output, a send nor an input may lead back to the channel through other outputs, sends and "
+				"inputs, on or off, so routing never makes a loop; removing a destination's track clears the "
+				"destination and the inputs of the tracks that recorded from it. A send's level "
 				"and on glide over one audio block. A VCA track's channel has volume, mute, solo, soloDefeat, listen, "
 				"monitor and recordEnable only. On a channel in a link group (linkGroup.add) the changes the group "
 				"links go on to its other channels, the fader and the pan by as much as they moved, unless linked is "
@@ -5236,7 +5370,8 @@ namespace gnubase::engine
 				"per-note expression: points {type, position, value}, position in ticks from the note's start (at most "
 				"the longest project's end, also past the note's end), type "
 				"volume (a linear gain 0-4), pan (0-1, 0.5 the center), tuning (semitones, -120 to 120), vibrato, "
-				"expression, brightness or pressure (0-1).",
+				"expression, brightness or pressure (0-1). MIDI kinds cc0-cc127, pitchBend, aftertouch and "
+				"polyPressure take values 0-1, with pitchBend centered at 0.5, and play as MIDI on the note's channel.",
 				objectSchema({{"part", idSchema}, {"notes", arraySchema(note)}}, {"part", "notes"}),
 				{{"type", "object"}, {"properties", {{"notes", {{"type", "array"}}}}}, {"required", {"notes"}}}, false},
 			addNotes);
@@ -5298,7 +5433,7 @@ namespace gnubase::engine
 		midi::registerControllerLaneCommands(*this, engine);
 		registerMidiFileCommands(engine);
 		registerAudioFileCommands(engine, jobs);
-		registerRecordingCommands(engine);
+		registerRecordingCommands(engine, jobs);
 		registerRenderCommands(engine);
 		registerPoolCommands(engine, jobs);
 		registerFadeCommands(engine);
@@ -5358,13 +5493,21 @@ namespace gnubase::engine
 				"gets another effect); controller (target.number 0-127), pitchBend (0.5 is no bend) "
 				"and channelPressure, all 0 to 1, on MIDI and instrument tracks, with target.channel 0-15 (default 0). "
 				"A track has one lane per target. read (default true): the curve plays; without it, or without points, "
-				"the parameter keeps its static value.",
-				objectSchema({{"track", idSchema}, {"target", target}, {"read", booleanSchema}}, {"track", "target"}),
+				"the parameter keeps its static value. On a track whose channel is in a link group that links the "
+				"automation read/write (linkGroup.add), read also goes on to the linked channels' lanes for the same "
+				"target, unless linked is false.",
+				objectSchema(
+					{{"track", idSchema}, {"target", target}, {"read", booleanSchema}, {"linked", booleanSchema}},
+					{"track", "target"}),
 				resultSchema({"lane"}), false},
 			addAutomationLane);
 		add(engine,
-			{"automationLane.set", 1, "Turns reading an automation lane on or off.",
-				objectSchema({{"lane", idSchema}, {"read", booleanSchema}}, {"lane"}), resultSchema({"lane"}), false},
+			{"automationLane.set", 1,
+				"Turns reading an automation lane on or off. On a track whose channel is in a link group that links "
+				"the automation read/write (linkGroup.add), read also goes on to the linked channels' lanes for the "
+				"same target, unless linked is false.",
+				objectSchema({{"lane", idSchema}, {"read", booleanSchema}, {"linked", booleanSchema}}, {"lane"}),
+				resultSchema({"lane"}), false},
 			setAutomationLane);
 		add(engine,
 			{"automationLane.remove", 1, "Removes an automation lane with its points.",
