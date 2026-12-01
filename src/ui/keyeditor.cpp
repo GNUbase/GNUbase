@@ -369,6 +369,13 @@ namespace gnubase::ui
 			rows += R"(<div class="key-editor-row)" + shade + R"("/>)";
 		}
 		const std::string keys = whiteKeys + blackKeys;
+		// An in-place editor's keyboard sits in its track's row of the track list (#1766, reference manual p. 1259),
+		// not at the start of the event display: the body gets no keys, and setKeysHost builds them into the row's
+		// .track-keyboard instead, once the track list has made it.
+		const bool keysOutside = !drum && m_name.rfind("inPlace:", 0) == 0;
+		m_keysRml = keys + (drum ? std::string() : std::string(R"(<div class="key-editor-keys-zoom"/>)"));
+		const std::string keysBeside =
+			keysOutside ? std::string() : R"(<div class="key-editor-keys">)" + m_keysRml + R"(</div>)";
 		root.SetClass("drum-editor", drum);
 		// Up, Down, Delete and Backspace transpose and delete the selected notes as key commands of this zone, which
 		// a press in the note display gives the focus (p. 1214, app::AppUi::addMidiFunctions).
@@ -417,9 +424,8 @@ namespace gnubase::ui
 			R"(<div class="info-line key-editor-info empty" sections=")" +
 			kind + R"(InfoLine" contextmenu="key-info-setup)" + m_menuSuffix +
 			R"("><span class="info-empty">No Object Selected</span>)" + info +
-			R"(</div><div class="editor-parts"/><div class="key-editor-body"><div class="key-editor-keys">)" + keys +
-			(drum ? std::string() : std::string(R"(<div class="key-editor-keys-zoom"/>)")) +
-			R"(</div><div class="key-editor-grid"><div class="key-editor-rows">)" + rows +
+			R"(</div><div class="editor-parts"/><div class="key-editor-body">)" + keysBeside +
+			R"(<div class="key-editor-grid"><div class="key-editor-rows">)" + rows +
 			R"(</div><div class="key-editor-notes"/><div class="key-editor-step-cursor off"/>)"
 			R"(<div class="key-editor-velocity off"/>)" +
 			(drum ? std::string()
@@ -427,13 +433,10 @@ namespace gnubase::ui
 						m_menuSuffix + R"(" title="Parameter Selection"/><div class="key-expression-area"/></div>)") +
 			R"(</div></div>)"
 			R"(<div class="controller-lanes"/>)");
-		Rml::ElementList placed;
-		root.QuerySelectorAll(placed, ".key-editor-key");
-		for (Rml::Element* key : placed)
+		if (Rml::Element* keysElement = root.QuerySelector(".key-editor-keys"))
 		{
-			const auto [top, height] = keyRows(std::stoi(attribute(*key, "pitch")));
-			key->SetProperty(Rml::PropertyId::Top, percent(top * 100.0 / g_pitches));
-			key->SetProperty(Rml::PropertyId::Height, percent(height * 100.0 / g_pitches));
+			buildKeys(*keysElement);
+			m_keys = keysElement->GetObserverPtr();
 		}
 		m_lanes = std::make_unique<ControllerLanes>(binding, *root.QuerySelector(".controller-lanes"), m_name);
 		m_lanes->setFeedback([this](std::optional<int> pitch, int velocity) { sound(pitch, velocity); });
@@ -584,6 +587,11 @@ namespace gnubase::ui
 		if (Rml::Element* root = m_root.get())
 			for (const Rml::EventId event : g_rootEvents)
 				root->RemoveEventListener(event, this);
+		// The keyboard in the track list's row outlives the editor: take the listeners off it, and leave the host to
+		// the track list, which drops it with the row.
+		if (Rml::Element* keys = m_keys.get())
+			for (const Rml::EventId event : g_rootEvents)
+				keys->RemoveEventListener(event, this);
 		for (const Rml::ObserverPtr<Rml::Element>& menu : m_menus)
 			if (Rml::Element* element = menu.get())
 			{
@@ -826,8 +834,101 @@ namespace gnubase::ui
 		if (zoom != m_pitchZoom)
 			setPitchZoom(zoom);
 		body->SetScrollTop((m_scrollStart * m_pitchZoom / m_zoomStart) - dy);
+		// The keyboard in the track list's row scrolls with the note display.
+		if (m_keysHost && m_keys)
+			m_keys.get()->SetProperty(Rml::PropertyId::Top, dp(static_cast<float>(-body->GetScrollTop() / ratio)));
 		if (context != nullptr)
 			context->RequestNextUpdate(0);
+	}
+
+	void KeyEditor::buildKeys(Rml::Element& keysElement)
+	{
+		keysElement.SetInnerRML(m_keysRml);
+		Rml::ElementList placed;
+		keysElement.QuerySelectorAll(placed, ".key-editor-key");
+		for (Rml::Element* key : placed)
+		{
+			const auto [top, height] = keyRows(std::stoi(attribute(*key, "pitch")));
+			key->SetProperty(Rml::PropertyId::Top, percent(top * 100.0 / g_pitches));
+			key->SetProperty(Rml::PropertyId::Height, percent(height * 100.0 / g_pitches));
+		}
+	}
+
+	void KeyEditor::setKeysHost(Rml::Element* host)
+	{
+		if (m_keysHost.get() == host && m_keys)
+			return;
+		if (Rml::Element* keys = m_keys.get())
+			for (const Rml::EventId event : g_rootEvents)
+				keys->RemoveEventListener(event, this);
+		// The keys of this editor go out of the row it was in, if the row outlives the editor.
+		if (Rml::Element* old = m_keysHost.get())
+			old->SetInnerRML("");
+		m_keys = nullptr;
+		m_keysHost = host != nullptr ? host->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>();
+		m_keysPlace = {0.0, 0.0};
+		if (host == nullptr)
+			return;
+		host->SetInnerRML("");
+		const Rml::ElementPtr holder = host->GetOwnerDocument()->CreateElement("div");
+		holder->SetInnerRML(R"(<div class="key-editor-keys"/>)");
+		Rml::Element* keys = host->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+		buildKeys(*keys);
+		for (const Rml::EventId event : g_rootEvents)
+			keys->AddEventListener(event, this);
+		m_keys = keys->GetObserverPtr();
+		placeKeys(); // the keys' height and place in the row as the note display is now
+	}
+
+	void KeyEditor::setLaneHeaderHost(Rml::Element* host)
+	{
+		if (m_lanes)
+			m_lanes->setHeaderHost(host);
+	}
+
+	void KeyEditor::placeLaneHeaders()
+	{
+		if (m_lanes)
+			m_lanes->placeHeaders();
+	}
+
+	void KeyEditor::placeKeys()
+	{
+		Rml::Element* host = m_keysHost.get();
+		Rml::Element* keys = m_keys.get();
+		Rml::Element* root = m_root.get();
+		if (host == nullptr || keys == nullptr || root == nullptr)
+			return;
+		Rml::Element* row = host->GetParentNode();
+		Rml::Element* body = root->QuerySelector(".key-editor-body");
+		if (row == nullptr || body == nullptr)
+			return;
+		const Rml::Context* context = root->GetContext();
+		const float ratio = context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0F;
+		// The keyboard is as high as the note display and starts where it does in the track's row, and scrolls with
+		// it: the keys lie at the display's scroll top inside the host, which clips them to its own height.
+		const float bodyY = body->GetAbsoluteOffset(Rml::BoxArea::Border).y;
+		const float rowY = row->GetAbsoluteOffset(Rml::BoxArea::Border).y;
+		const std::pair<double, double> place{(bodyY - rowY) / ratio, body->GetClientHeight() / ratio};
+		if (place != m_keysPlace)
+		{
+			host->SetProperty(Rml::PropertyId::Top, dp(static_cast<float>(place.first)));
+			host->SetProperty(Rml::PropertyId::Height, dp(static_cast<float>(place.second)));
+			m_keysPlace = place;
+		}
+		// The keyboard in the track list's row has no flex line to stretch it to the rows: its height is the rows'
+		// total, from their height property as it is now, so that the pitch zoom scales it; the keys in it share it
+		// in percent. It scrolls with the note display, which clips the host to its own height.
+		Rml::ElementList pitchRows;
+		root->QuerySelectorAll(pitchRows, ".key-editor-row");
+		if (!pitchRows.empty())
+			if (const Rml::Property* height = pitchRows.front()->GetProperty(Rml::PropertyId::Height);
+				height != nullptr && Rml::Any(height->unit & Rml::Unit::LENGTH))
+			{
+				const float rowDp = pitchRows.front()->ResolveLength(height->GetNumericValue()) / ratio;
+				keys->SetProperty(Rml::PropertyId::Height, dp(rowDp * g_pitches));
+			}
+		keys->SetProperty(Rml::PropertyId::Top, dp(static_cast<float>(-body->GetScrollTop() / ratio)));
 	}
 
 	void KeyEditor::setPitchZoom(float zoom)
@@ -1863,6 +1964,21 @@ namespace gnubase::ui
 		edit("Remove notes", std::move(commands));
 	}
 
+	// Copy (Mod+C in the note display, p. 1180): the selected notes of every part go on the lane clipboard in one
+	// note.copy, so that the lane context menu's Paste makes modulation of all of them.
+	void KeyEditor::copySelected()
+	{
+		std::map<uint64_t, Json> notes;
+		for (const Note* note : selectedNotes())
+			notes[note->part].push_back(note->id);
+		if (notes.empty())
+			return;
+		Json copies = Json::array();
+		for (auto& [part, ids] : notes)
+			copies.push_back({{"part", part}, {"notes", std::move(ids)}});
+		m_binding.send("note.copy", {{"copies", std::move(copies)}});
+	}
+
 	// Relative to the pitches the engine has (note.move within each part), not to those shown: the OS's key repeats of
 	// Up and Down come faster than the project read that shows the last step, and each must transpose once more
 	// (#2109). The engine refuses a move past the pitches 0 to 127 for all of them, too.
@@ -2847,6 +2963,10 @@ namespace gnubase::ui
 	{
 		Rml::Element* root = m_root.get();
 		const bool on = m_gesture != Gesture::None;
+		// The keyboard's zoom strip is a drag element wherever the keyboard sits: beside the grid, or in the track
+		// list's row (setKeysHost).
+		if (Rml::Element* keys = m_keys.get())
+			setClass(keys, "in-gesture", on);
 		if (root == nullptr || root->IsClassSet("in-gesture") == on)
 			return;
 		root->SetClass("in-gesture", on);

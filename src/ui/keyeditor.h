@@ -56,7 +56,9 @@ namespace gnubase::ui
 	// activates one, as MidiEditor handles it), the note display, a piano keyboard beside a grid of 128 pitches
 	// with the notes as boxes and the step input cursor, and below it the controller lanes (ControllerLanes). The
 	// notes' time axis fits the parts' range into the width. A drag on the keyboard's left part zooms the pitches
-	// vertically and scrolls the note display (reference manual p. 1261). A right click in the note display opens
+	// vertically and scrolls the note display (reference manual p. 1261). For an in-place editor (a view named
+	// inPlace:<track>) the keyboard sits in its track's row of the track list instead, beside the editor, which
+	// setKeysHost gives it; the grid then takes the whole width. A right click in the note display opens
 	// the toolbox #key-editor-toolbox, the toolbar's tools at the mouse, as in the event display (p. 65): with
 	// the user setting ui.toolboxOnRightClick, else with a modifier key; the key editor has no context menu yet.
 	// show() gives it the project and the engine's editor view
@@ -92,6 +94,24 @@ namespace gnubase::ui
 		// outlive the editor or the next call. Without a range it fits the parts' range, linear in ticks.
 		void setTimeRange(std::optional<std::pair<int64_t, int64_t>> range, const time::TempoMap* tempo = nullptr);
 
+		// The in-place editor's keyboard sits in its track's row of the track list, beside the editor (reference
+		// manual p. 1259, #1766), not at the start of the event display: host is the .track-keyboard element in the
+		// row, which this fills with the piano keyboard and listens to, so that its presses play their pitches and a
+		// drag on its left part zooms and scrolls as the keyboard beside the grid does. The host must outlive the
+		// editor; null takes the keyboard back beside the grid, as the key editor's own. The same host again does
+		// nothing.
+		void setKeysHost(Rml::Element* host);
+		// Places the keyboard in its host as the note display is now: the host's top and height in the row, as the
+		// note display's, and the keys' height and scroll inside it, so that the keyboard follows the pitch zoom and
+		// the scrolling. Call it once a frame while a host is set.
+		void placeKeys();
+		// The in-place editor's controller lane headers sit in the track's row under the keyboard (the row's
+		// .track-lane-headers), as the keyboard does: host is that element, which the lanes fill with a header per
+		// lane, and whose presses and menus are the lanes' (ui/controllerlanes.h).
+		void setLaneHeaderHost(Rml::Element* host);
+		// Places the lane headers in their host as the lane list is now. Call it once a frame while a host is set.
+		void placeLaneHeaders();
+
 		// After the update of a window's context, if the editor is in it: builds the notes' expression lines again
 		// when a pixel has other ticks than they were built with, as after the editor's first layout and when its
 		// window or zone changes its width (#1671). Lines that an update laid out with their own ticks only for a
@@ -113,6 +133,11 @@ namespace gnubase::ui
 		void transpose(int semitones);
 		// Deletes the selected notes (keyEditor.delete).
 		void removeSelected();
+		// Copies the selected notes to the lane clipboard (keyEditor.copy, Mod+C in the note display), so that pasting
+		// on a controller lane makes modulation of them (reference manual p. 1180).
+		void copySelected();
+		// Whether any notes are selected, for key commands that need a selection (keyEditor.copy).
+		bool hasSelection() const { return !m_selection.empty(); }
 		// Right and Left Arrow in step input (keyEditor.stepRight and stepLeft, p. 1220): moves the step input cursor
 		// by steps of the quantize grid, or makes the chord whose keys are held that much longer or shorter
 		// (editor.step). False while step input is off.
@@ -171,7 +196,10 @@ namespace gnubase::ui
 		// Scales the pitch rows' height that the style sheet gives them by the zoom, and with them the keyboard; at 1
 		// the rows have the style sheet's height itself. Without a length to scale the zoom stays 1.
 		void setPitchZoom(float zoom);
-		// The button went up outside the editor (dragend): the draws, the drumstick's deletion and the keyboard's drag
+		// Fills the keyboard element with the keys and the zoom strip, and places each key's top and height in percent
+		// of it, wherever the element sits: beside the grid, or in the track list's row (setKeysHost).
+		void buildKeys(Rml::Element& keys); // The button went up outside the editor (dragend): the draws, the
+											// drumstick's deletion and the keyboard's drag
 		// end as in it, a move over another in-place editor's grid drops the notes there, the others end without their
 		// effect.
 		void releaseOutside(Rml::Event& event);
@@ -342,6 +370,12 @@ namespace gnubase::ui
 
 		EngineBinding& m_binding;
 		Rml::ObserverPtr<Rml::Element> m_root;
+		// The piano keyboard beside the grid, or in the track list's row for an in-place editor (setKeysHost), and
+		// its host there: the .track-keyboard element in the track's row.
+		Rml::ObserverPtr<Rml::Element> m_keys;
+		Rml::ObserverPtr<Rml::Element> m_keysHost;
+		std::string m_keysRml;                 // the keys and the zoom strip, for a host beside the grid
+		std::pair<double, double> m_keysPlace; // the host's top and height as last set, dp
 		std::string m_name;
 		std::string m_menuSuffix; // menuIdSuffix's
 		bool m_drum = false;

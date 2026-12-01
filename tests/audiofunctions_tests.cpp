@@ -784,6 +784,39 @@ TEST_CASE("clip.estimatePitch finds a fundamental beneath louder harmonics and m
 	CHECK_THAT(f.fails("clip.estimatePitch", {{"clip", -1}}), ContainsSubstring("no clip"));
 }
 
+TEST_CASE("clip.estimatePitch gives a chord's strongest fundamental and no pitch for noise", "[integration]")
+{
+	Fixture f;
+	// Two chords, each with its root clearly the loudest: C4 (with E4 and G4) and A3 (with C#4 and E4).
+	const auto clip =
+		f.add(make(1.0, 2,
+				  [](int channel, double t)
+				  {
+					  if (channel == 0)
+						  return sine(261.6256, 0.5, t) + sine(329.6276, 0.2, t) + sine(391.9954, 0.15, t);
+					  return sine(220.0, 0.4, t) + sine(277.1838, 0.25, t) + sine(329.6276, 0.2, t);
+				  }),
+			"chords");
+	const Json result = f.call("clip.estimatePitch", {{"clip", clip}});
+	REQUIRE(result.at("channels").size() == 2);
+	CHECK(number(result.at("channels").at(0).at("pitch")) == Approx(261.6256).epsilon(0.01));
+	CHECK(number(result.at("channels").at(1).at("pitch")) == Approx(220.0).epsilon(0.01));
+	const Json statistics = f.call("clip.statistics", {{"clip", clip}});
+	CHECK(number(statistics.at("channels").at(0).at("pitch")) == Approx(261.6256).epsilon(0.01));
+	CHECK(number(statistics.at("channels").at(1).at("pitch")) == Approx(220.0).epsilon(0.01));
+
+	// White noise has no pitch clear enough to estimate.
+	uint32_t noise = 1;
+	const auto noiseClip = f.add(make(0.4, 1,
+									 [&](int, double)
+									 {
+										 noise = (noise * 1664525U) + 1013904223U;
+										 return (static_cast<double>(noise >> 8U) / 16777216.0) - 0.5;
+									 }),
+		"noise");
+	CHECK(f.call("clip.estimatePitch", {{"clip", noiseClip}}).at("channels").at(0).at("pitch").is_null());
+}
+
 TEST_CASE("pitch estimation rejects unpitched or unsupported audio", "[integration]")
 {
 	Fixture f;

@@ -2105,7 +2105,8 @@ namespace gnubase::app
 		m_arrangerLane->onDropElsewhere(
 			[this](const std::string& events, float x, float y) { return dropArrangerEvents(events, x, y); });
 		m_rulerLanes = std::make_unique<ui::RulerLanes>(*m_eventDisplay);
-		m_inPlace = std::make_unique<ui::InPlaceEditors>(*m_eventDisplay, m_binding);
+		m_inPlace =
+			std::make_unique<ui::InPlaceEditors>(*m_eventDisplay, m_binding, [this] { return m_trackList.get(); });
 		if (m_infoLine)
 		{
 			m_infoLine->followMarkers(
