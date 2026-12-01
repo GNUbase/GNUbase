@@ -52,6 +52,19 @@ namespace gnubase::engine::settings
 				{"type", "object"}, {"additionalProperties", {{"type", "array"}, {"maxItems", 64}, {"items", handle}}}};
 		}
 
+		// plugins.collections' entries: a plug-in, a folder of plug-ins or a separator
+		// (docs/features/plugin-manager.md).
+		Json collectionEntrySchema()
+		{
+			const Json strings = {{"type", "array"}, {"items", {{"type", "string"}}}};
+			return {{"type", "object"},
+				{"properties",
+					{{"type", {{"type", "string"}, {"enum", Json::array({"plugin", "folder", "separator"})}}},
+						{"id", {{"type", "string"}, {"minLength", 1}}},
+						{"name", {{"type", "string"}, {"minLength", 1}}}, {"plugins", strings}}},
+				{"required", Json::array({"type"})}, {"additionalProperties", false}};
+		}
+
 		// The setting as text for command descriptions: "`ui.scale` (number, 0.5 to 4, default 1.0): The UI scale".
 		std::string summary(const Definition& definition)
 		{
@@ -945,6 +958,39 @@ namespace gnubase::engine::settings
 					"the user settings it sets, all of them or only some (preferences.savePreset). Applying one is "
 					"settings.set with its values.",
 					Json{{"type", "object"}, {"additionalProperties", {{"type", "object"}}}}, Json::object()},
+				// The plugin manager window's settings (docs/features/plugin-manager.md, #117).
+				{"plugins.blocklist",
+					"The blocklist (reference manual pp. 1000, 1005-1006): the plug-ins that are installed but not "
+					"loaded, because they can lead to stability problems or even crash GNUbase, each with its id, "
+					"the path of its file and why it is on the list (the plugin scan, #66, adds them; "
+					"plugins.reactivate takes them off).",
+					Json{{"type", "array"},
+						{"items",
+							{{"type", "object"},
+								{"properties",
+									{{"id", {{"type", "string"}, {"minLength", 1}}}, {"path", {{"type", "string"}}},
+										{"reason", {{"type", "string"}}}}},
+								{"required", Json::array({"id"})}, {"additionalProperties", false}}}},
+					Json::array()},
+				{"plugins.collections",
+					"The plug-in collections of the plugin manager window (reference manual pp. 999-1004), by name: "
+					"each an ordered list of entries, a plug-in ({\"type\": \"plugin\", \"id\": ...}), a folder of "
+					"plug-ins ({\"type\": \"folder\", \"name\": ..., \"plugins\": [...]}) or a separator "
+					"({\"type\": \"separator\"}). active is the collection whose plug-ins the selectors show; the "
+					"Default collection is always there, and until its entries are set they are all known plug-ins.",
+					Json{{"type", "object"},
+						{"properties",
+							{{"active", {{"type", "string"}, {"minLength", 1}}},
+								{"collections",
+									{{"type", "object"},
+										{"additionalProperties",
+											{{"type", "array"}, {"items", collectionEntrySchema()}}}}}}},
+						{"required", Json::array({"active", "collections"})}, {"additionalProperties", false}},
+					Json{{"active", "Default"}, {"collections", Json::object()}}},
+				{"plugins.hidden",
+					"The plug-ins the plugin manager window hides from all collections (reference manual p. 1005), "
+					"by id: they stay out of the selectors (plugins.setHidden).",
+					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},
 				{"project.autoSave",
 					"Saves a copy of a project with unsaved changes every project.autoSaveInterval minutes into the "
 					"folder Auto Saves of its project folder (see project.autoSave).",

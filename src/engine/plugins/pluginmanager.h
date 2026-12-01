@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "engine/schema.h"
+#include "plugin/plugin.h"
+
+#include <functional>
+#include <map>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace gnubase::engine
+{
+	class CommandContext;
+	class Engine;
+
+	namespace settings
+	{
+		class Store;
+	}
+}
+
+// The plugin manager window's data (#117, reference manual pp. 999-1006), behind the plugins.* commands.
+namespace gnubase::engine::plugins
+{
+	class HostManager;
+	struct PluginRef;
+
+	// What the engine knows of a plugin: its descriptor, and the file it is in, when it has one (a built-in plugin
+	// doesn't). The plugin scan (#66) fills the list; until then it holds the built-in plugins and every third-party
+	// plugin that a host process created (HostManager reports those, see noteLoaded).
+	class PluginManager
+	{
+	public:
+		PluginManager(Engine& engine, settings::Store& store, HostManager& hosts);
+
+		void registerCommands(Engine& engine);
+
+		// [job thread, from HostManager] A third-party plugin that was created and initialized: the engine knows it
+		// now. Returns true if it is new.
+		bool noteLoaded(const PluginRef& ref, const plugin::Descriptor& descriptor);
+
+		// A known plugin's entry as JSON, as plugins.get lists it, or null if the engine doesn't know it. Command
+		// thread.
+		Json entry(const std::string& id) const;
+
+	private:
+		struct Known
+		{
+			plugin::Descriptor descriptor;
+			std::string path;
+		};
+
+		Json get() const;
+		std::vector<std::pair<std::string, Json>> collectionList(const Json& collectionsValue) const;
+		Json collectionsState(const Json& value) const;
+		Json defaultEntries() const;
+		Json entryJson(const std::string& id, const Known& known, const Json& settingsValue) const;
+		Json collectionsEvent(const Json& value) const;
+		Json setCollections(CommandContext& context, const std::function<Json(Json&)>& change);
+		static void checkEntry(const Json& entry);
+		static std::string kindOf(const plugin::Descriptor& descriptor);
+
+		Engine& m_engine;
+		settings::Store& m_store;
+		HostManager& m_hosts;
+		mutable std::mutex m_mutex;           // guards m_known, which the job thread adds to
+		std::map<std::string, Known> m_known; // by plugin id
+	};
+}
