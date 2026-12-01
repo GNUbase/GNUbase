@@ -1242,6 +1242,10 @@ namespace gnubase::ui
 		m_clickToggles = add && !clickModifier;
 		if (!selected && !m_clickToggles)
 			select({shown->id});
+		// A crossfade's zone, where its events overlap (reference manual p. 389): dragged out of the event, it
+		// removes the crossfade (p. 396); dragged across, it moves the event as a press outside the zone does.
+		if (edge == 0 && !add && !toolModifier && crossfadeDown(*shown, x))
+			return;
 		if (atStart)
 			m_drag = Drag::ResizeStart;
 		else if (atEnd)
@@ -1336,6 +1340,16 @@ namespace gnubase::ui
 			m_dragDx = dx;
 			m_dragDy = dy;
 			showFades();
+			return;
+		}
+		// A crossfade dragged across its zone moves the event, as a press outside the zone does; dragged up or
+		// down, it can be dragged out of the event to remove it (reference manual p. 396).
+		if (m_drag == Drag::Crossfade && std::abs(dx) > std::abs(dy))
+			m_drag = Drag::Events;
+		if (m_drag == Drag::Crossfade)
+		{
+			m_dragDx = dx;
+			m_dragDy = dy;
 			return;
 		}
 		if (m_drag == Drag::ResizeStart || m_drag == Drag::ResizeEnd)
@@ -1460,6 +1474,14 @@ namespace gnubase::ui
 		{
 			toolUp(dpFrom(*m_lanes, event.GetParameter<float>("mouse_x", 0.0F)),
 				(event.GetParameter<float>("mouse_y", 0.0F) - m_lanes->GetAbsoluteTop()) / dpRatio());
+			m_dragMoved = false;
+			m_drag = Drag::None;
+			return;
+		}
+		if (drag == Drag::Crossfade)
+		{
+			if (m_dragMoved)
+				crossfadeUp((event.GetParameter<float>("mouse_y", 0.0F) - m_lanes->GetAbsoluteTop()) / dpRatio());
 			m_dragMoved = false;
 			m_drag = Drag::None;
 			return;
