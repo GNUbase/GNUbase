@@ -1086,7 +1086,10 @@ TEST_CASE(
 	double position = 0.0;
 	for (size_t i = 0; i < played.size(); ++i)
 	{
-		const double level = std::min((static_cast<double>(i) + 1.0) / g_sampleRate / 0.01, 1.0);
+		// While a modulation is active the pitch updates every 32 frames, counted per voice, so a frame
+		// takes the level of the last multiple of 32 before it.
+		const double at = 32.0 * std::floor(static_cast<double>(i) / 32.0);
+		const double level = std::min((at + 1.0) / g_sampleRate / 0.01, 1.0);
 		INFO("frame " << i);
 		CHECK_THAT(played[i], WithinAbs((position + 1.0) / 1024.0, 1e-6));
 		position += std::pow(2.0, level);
@@ -1191,6 +1194,112 @@ TEST_CASE("the sampler's amp envelope plays its nodes in every mode", "[unit]")
 	CHECK_THAT(withFifth[1439], WithinAbs(0.9 * (0.03 - 0.011) / 0.039, 0.01));
 	CHECK_THAT(withFifth[2399], WithinAbs(0.9, 0.01));
 }
+TEST_CASE("a key released before the sustain node continues after it from its level, over the release time", "[unit]")
+{
+	auto ones = std::make_unique<Sample>();
+	ones->left.assign(48000, 1.0f);
+	Sampler sampler;
+	sampler.setSample(std::move(ones));
+	Bench bench(sampler, 480);
+	bench.add(parameter(0, Sampler::Attack, 5.0));  // 240 frames
+	bench.add(parameter(0, Sampler::Release, 5.0)); // 240 frames
+	bench.add(note(0, true, 60));
+	bench.add(note(120, false, 60));
+	const std::vector<float> played = bench.left(2);
+	// The key goes up half way through the attack, at a level of 0.5; the envelope continues with the stages
+	// after the sustain node from that level (p. 724), so it fades over the release's 240 frames instead of
+	// swelling to 1 after the key went up.
+	CHECK_THAT(played[119], WithinAbs(0.5, 0.01));
+	CHECK_THAT(played[120], WithinAbs(0.5, 0.01));
+	CHECK_THAT(played[240], WithinAbs(0.25, 0.01));
+	CHECK_THAT(played[359], WithinAbs(0.5 / 240.0, 0.01));
+	CHECK(played[360] == 0.0f);
+	CHECK(played[479] == 0.0f);
+	CHECK(sampler.activeVoices() == 0);
+}
+
+TEST_CASE(
+	"in Shaper mode the pitch and filter envelopes keep looping after the release, the amp envelope stops at once",
+	"[unit]")
+{
+	SECTION("the pitch envelope keeps looping after the release")
+	{
+		Sampler sampler;
+		sampler.setSample(ramp(4800));
+		Bench bench(sampler, 480);
+		bench.add(parameter(0, Sampler::Release, 1000.0)); // the amp envelope fades slowly, the note sounds on
+		bench.add(parameter(0, Sampler::PitchEnvAmount, 12.0));
+		bench.add(parameter(0, Sampler::PitchEnvMode, 3.0)); // Shaper
+		setNodes(sampler, processors::PitchEnvelope, {{0.0, 0.0}, {0.005, 1.0}, {0.01, 0.0}});
+		bench.add(note(0, true, 60));
+		bench.left(1);
+		bench.add(note(0, false, 60));
+		const std::vector<float> released = bench.left(2); // frames 480 to 1439
+		// The loop of 10 ms between the root key and an octave up goes on after the key went up: the steps the
+		// frames take, from the ramp's positions, still range from 1 to 2.
+		double lowest = 2.0;
+		double highest = 0.0;
+		// Past frame 960, where an envelope that played through once after the release would have ended.
+		for (size_t i = 520; i + 1 < released.size(); ++i)
+		{
+			const double step = 1024.0 * (static_cast<double>(released[i + 1]) - released[i]);
+			lowest = std::min(lowest, step);
+			highest = std::max(highest, step);
+		}
+		CHECK(lowest < 1.5);
+		CHECK(highest > 1.5);
+	}
+	SECTION("the filter envelope keeps looping after the release")
+	{
+		auto sine = std::make_unique<Sample>();
+		for (int i = 0; i < 48000; ++i)
+			sine->left.push_back(static_cast<float>(0.5 * std::sin(2.0 * g_pi * 5000.0 * i / g_sampleRate)));
+		Sampler sampler;
+		sampler.setSample(std::move(sine));
+		Bench bench(sampler, 480);
+		bench.add(parameter(0, Sampler::Release, 1000.0));
+		bench.add(parameter(0, Sampler::FilterOn, 1.0));
+		bench.add(parameter(0, Sampler::Cutoff, 2000.0));
+		bench.add(parameter(0, Sampler::FilterEnvAmount, 24.0));
+		bench.add(parameter(0, Sampler::FilterEnvMode, 3.0)); // Shaper
+		setNodes(sampler, processors::FilterEnvelope, {{0.0, 0.0}, {0.0025, 1.0}, {0.005, 0.0}});
+		bench.add(note(0, true, 60));
+		bench.left(1);
+		bench.add(note(0, false, 60));
+		const std::vector<float> released = bench.left(2); // frames 480 to 1439
+		const auto peak = [&](size_t from, size_t to)
+		{
+			float level = 0.0f;
+			for (size_t i = from; i < std::min(to, released.size()); ++i)
+				level = std::max(level, std::abs(released[i]));
+			return level;
+		};
+		// The loop of 5 ms opens the cutoff to 8 kHz and closes it to 2 kHz, and goes on after the release: at
+		// frame 1088 the cutoff is open, at frame 1200 it is closed.
+		CHECK(peak(1088 - 480, 1120 - 480) > 0.3f);
+		CHECK(peak(1200 - 480, 1232 - 480) < 0.2f);
+	}
+	SECTION("the amp envelope stops playing at once on the release")
+	{
+		auto ones = std::make_unique<Sample>();
+		ones->left.assign(48000, 1.0f);
+		Sampler sampler;
+		sampler.setSample(std::move(ones));
+		Bench bench(sampler, 480);
+		bench.add(parameter(0, Sampler::Attack, 1.0));
+		bench.add(parameter(0, Sampler::Release, 10.0));
+		bench.add(parameter(0, Sampler::AmpEnvMode, 3.0)); // Shaper
+		setNodes(
+			sampler, processors::AmpEnvelope, {{0.0, 0.0}, {0.001, 1.0}, {0.001, 1.0}, {0.011, 0.0}, {0.05, 0.9}}, 2);
+		bench.add(note(0, true, 60));
+		CHECK(bench.left(2)[100] > 0.5f); // playing while the key is down
+		bench.add(note(0, false, 60));
+		const std::vector<float> released = bench.left(1);
+		CHECK(std::all_of(released.begin(), released.end(), [](float value) { return value == 0.0f; }));
+		CHECK(sampler.activeVoices() == 0);
+	}
+}
+
 TEST_CASE("the sampler's two LFOs modulate all voices at once, retriggered and scaled by the wheel", "[unit]")
 {
 	const auto ones = []
@@ -1230,10 +1339,30 @@ TEST_CASE("the sampler's two LFOs modulate all voices at once, retriggered and s
 	double position = 0.0;
 	for (size_t i = 0; i < wobble.size(); ++i)
 	{
-		const double phase = (static_cast<double>(i) + 1.0) / 480.0;
+		// The pitch updates every 32 frames while the LFO is active: the phase of the last multiple of 32.
+		const double phase = ((32.0 * std::floor(static_cast<double>(i) / 32.0)) + 1.0) / 480.0;
 		INFO("frame " << i);
 		CHECK_THAT(wobble[i], WithinAbs((position + 1.0) / 1024.0, 1e-5));
 		position += std::pow(2.0, std::sin(2.0 * g_pi * phase));
+	}
+
+	// The modulation updates on the same frames whatever the block size: the same note rendered in blocks of
+	// 64 and of 96 frames gives the same output.
+	SECTION("the modulation's update frames don't depend on the block size")
+	{
+		const auto renderAt = [](uint32_t frames)
+		{
+			Sampler sampler;
+			sampler.setSample(ramp(4800));
+			Bench bench(sampler, frames);
+			bench.add(parameter(0, Sampler::PitchLfo, 1.0)); // LFO 1
+			bench.add(parameter(0, Sampler::PitchLfoDepth, 12.0));
+			bench.add(parameter(0, Sampler::lfoParameter(0, Sampler::LfoWaveform), 0.0)); // Sine
+			bench.add(parameter(0, Sampler::lfoParameter(0, Sampler::LfoFrequency), 100.0));
+			bench.add(note(0, true, 60));
+			return bench.left(static_cast<int>(960 / frames));
+		};
+		CHECK(renderAt(64) == renderAt(96));
 	}
 
 	// Retrigger: each note restarts the LFO at its phase, here 0.5, the pulse's low half.

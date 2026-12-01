@@ -40,6 +40,11 @@ namespace gnubase::engine::processors
 	inline constexpr int g_samplerEnvelopeNodes = 512; // nodes per envelope, as the reference allows (p. 723)
 	inline constexpr uint32_t g_samplerEnvelopeStride = 2 + (2 * g_samplerEnvelopeNodes);
 
+	// While a pitch or cutoff modulation (an envelope or an LFO) is active, the sampler updates the
+	// voices' pitch and cutoff every this many frames, counted per voice, so that any block size
+	// updates on the same frames.
+	inline constexpr uint32_t g_samplerModFrames = 32;
+
 	// The three envelopes (pp. 722-727): pitch, filter and amp.
 	enum Envelope : uint8_t
 	{
@@ -243,6 +248,9 @@ namespace gnubase::engine::processors
 			double level = 0.0; // its level at the last frame
 			bool released = false;
 			bool done = false;
+			// A key released before the sustain node continues after it from the level it has then (p. 724):
+			bool jumped = false;    // the segment after the sustain node starts at fromLevel, not at its own level
+			double fromLevel = 0.0; // that level
 		};
 
 		struct Voice
@@ -264,6 +272,8 @@ namespace gnubase::engine::processors
 			Stage stage = Stage::Attack;
 			bool fading = false;      // taken over by a monophonic note: falls out in a few ms
 			double releaseStep = 0.0; // its level a frame while fading
+			double step = 1.0;    // the frames it advances a frame while it plays, updated as often as its modulation
+			uint32_t modTick = 0; // frames since the pitch and cutoff modulation was last updated
 			std::array<EnvRun, 3> env{};
 			dsp::Biquad filter;
 			std::array<dsp::BiquadState, 2> state{};

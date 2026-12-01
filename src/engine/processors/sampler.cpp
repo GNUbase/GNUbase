@@ -310,6 +310,7 @@ namespace gnubase::engine::processors
 		voice.amplitude = velocity / 65535.0;
 		voice.stage = Stage::Attack;
 		voice.filter = filterFor(voice, 0.0);
+		voice.modTick = g_samplerModFrames; // the first frame updates the pitch and cutoff modulation
 	}
 
 	void Sampler::release(Voice& voice) noexcept
@@ -576,7 +577,9 @@ namespace gnubase::engine::processors
 	// Advances one voice's run through one of its envelopes by a frame and returns its level (pp. 724-725). Sustain
 	// holds at the sustain node while the key is held and continues after it when released; Loop repeats from the
 	// sustain node to the last one while held; One shot plays to the last node whatever the key does; Shaper repeats
-	// the whole envelope, and the pitch and filter envelopes keep doing so after the key goes up (p. 724).
+	// the whole envelope, and the pitch and filter envelopes keep doing so after the key goes up while the amp
+	// envelope stops playing at once (p. 724). A key released before the sustain node continues with the stages
+	// after it, from the level it has then.
 	double Sampler::envelope(
 		Voice& voice, int envelope, const EnvelopeShape::Node* nodes, size_t count, int sustainNode) noexcept
 	{
@@ -590,7 +593,33 @@ namespace gnubase::engine::processors
 		run.time += 1.0 / m_sampleRate;
 		// A frame's time can land a rounding off a node's time, so nodes count as reached within this much.
 		const auto reached = [](double time, double nodeTime) { return time + 1e-9 >= nodeTime; };
-		if (!run.released)
+		if (mode == EnvMode::Shaper && amp && run.released)
+		{
+			// Shaper: the amp envelope stops playing at once when the note is released (p. 724).
+			run.level = 0.0;
+			run.done = true;
+			return run.level;
+		}
+		if (run.released && !run.jumped && mode != EnvMode::OneShot && mode != EnvMode::Shaper && run.node < sustain)
+		{
+			// Released before the sustain node: the envelope continues with the stages after it, from the level it
+			// has now (p. 724).
+			run.node = static_cast<uint16_t>(sustain);
+			run.time = nodes[sustain].time;
+			run.fromLevel = run.level;
+			run.jumped = true;
+		}
+		if (mode == EnvMode::Shaper)
+		{
+			// Shaper loops the whole envelope, and the pitch and filter envelopes keep looping after the release.
+			const double length = nodes[last].time;
+			if (length > 0.0 && reached(run.time, length))
+			{
+				run.time -= length;
+				run.node = 0;
+			}
+		}
+		else if (!run.released)
 		{
 			if (mode == EnvMode::Sustain && reached(run.time, nodes[sustain].time))
 			{
@@ -604,18 +633,12 @@ namespace gnubase::engine::processors
 				run.time = nodes[sustain].time;
 				run.node = static_cast<uint16_t>(sustain);
 			}
-			else if (mode == EnvMode::Shaper && (!amp || !run.released))
-			{
-				const double length = nodes[last].time;
-				if (length > 0.0 && reached(run.time, length))
-				{
-					run.time -= length;
-					run.node = 0;
-				}
-			}
 		}
 		while (run.node < last && reached(run.time, nodes[run.node + 1].time))
+		{
 			++run.node;
+			run.jumped = false;
+		}
 		if (run.node >= last)
 		{
 			run.level = nodes[last].level;
@@ -627,7 +650,8 @@ namespace gnubase::engine::processors
 			const double from = nodes[run.node].time;
 			const double span = nodes[run.node + 1].time - from;
 			const double share = span > 0.0 ? std::clamp((run.time - from) / span, 0.0, 1.0) : 1.0;
-			run.level = nodes[run.node].level + ((nodes[run.node + 1].level - nodes[run.node].level) * share);
+			const double fromLevel = run.jumped ? run.fromLevel : nodes[run.node].level;
+			run.level = fromLevel + ((nodes[run.node + 1].level - fromLevel) * share);
 		}
 		return run.level;
 	}
@@ -819,6 +843,18 @@ namespace gnubase::engine::processors
 		{
 			if (!voice.active)
 				continue;
+			// The pitch and filter envelopes (pp. 722-725) and the LFOs (pp. 721-722, 728) move the pitch and
+			// cutoff, but their increment() and filterFor() are a pow and a biquad design per voice, so with no
+			// modulation they run once per block, as before, and while one is active only every few frames,
+			// counted per voice so that any block size updates on the same frames. The key still moves per
+			// frame while it glides.
+			const bool pitchLive = m_values[PitchEnvAmount] != 0.0 || (pitchLfo >= 0 && m_values[PitchLfoDepth] != 0.0);
+			const bool filterLive =
+				m_values[FilterEnvAmount] != 0.0 || (filterLfo >= 0 && m_values[FilterLfoDepth] != 0.0);
+			if (!pitchLive)
+				voice.step = increment(voice, sample, 0.0);
+			if (filter && !filterLive)
+				voice.filter = filterFor(voice, 0.0);
 			for (uint32_t i = begin; i < end && voice.active; ++i)
 			{
 				const std::array<float, 4>& mod = m_frameMod[i];
@@ -837,8 +873,13 @@ namespace gnubase::engine::processors
 				const double filterEnvelope = envelope(voice, FilterEnvelope, filterShape.nodes.data(),
 												  filterShape.nodes.size(), filterShape.sustain) *
 					m_values[FilterEnvAmount] * velocityScale(FilterEnvelope, voice);
-				const double step = increment(voice, sample, pitchEnvelope + mod[0]);
-				if (filter)
+				++voice.modTick;
+				const bool modDue = voice.modTick >= g_samplerModFrames;
+				if (modDue)
+					voice.modTick = 0;
+				if (voice.glide > 0.0 || (pitchLive && modDue))
+					voice.step = increment(voice, sample, pitchEnvelope + mod[0]);
+				if (filter && filterLive && modDue)
 					voice.filter = filterFor(voice, filterEnvelope + mod[1]);
 				// A loop that wraps blends its last frames into those between Start and its start, which it goes on
 				// with.
@@ -908,7 +949,7 @@ namespace gnubase::engine::processors
 				{
 					left[i] += static_cast<float>(0.5 * (l + r));
 				}
-				if (!advance(voice, step, static_cast<double>(frames)))
+				if (!advance(voice, voice.step, static_cast<double>(frames)))
 					voice.active = false;
 			}
 			for (dsp::BiquadState& state : voice.state)

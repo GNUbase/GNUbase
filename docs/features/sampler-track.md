@@ -79,15 +79,18 @@ How it plays:
   monophonic note and takes over only the latest.
 - Each voice has its own filter, whose cutoff rises with the key by the key follow share (100 %: exactly with the
   pitch), after Drive's tanh saturation; Drive belongs to the filter section (p. 722) and is off with the filter.
-- The pitch, filter and amp envelopes (pp. 722-727) are multi-node: each has up to 512 nodes, a time in seconds from
-  the note's start and a level from 0 to 1, and a sustain node, and each voice plays its own run through them in one
-  of the modes of p. 724: Sustain holds at the sustain node while the key is held and continues after it on release;
-  Loop repeats from the sustain node to the last node while held; One shot plays to the last node whatever the key
-  does; Shaper repeats the whole envelope, and the pitch and filter envelopes keep looping after the key goes up.
-  The pitch envelope adds its amount in semitones to the pitch, the filter envelope moves the cutoff by its amount in
-  semitones, and the amp envelope is the voice's level; each is scaled by its velocity parameter and the key's
-  velocity. The amp envelope's first four nodes are its attack, sustain and release nodes, which the Attack, Decay,
-  Sustain and Release parameters set (p. 726), so automating those works.
+- The pitch, filter and amp envelopes (pp. 722-727) are multi-node: each has up to 512 nodes, a time in seconds from the
+  note's start and a level from 0 to 1, and a sustain node, and each voice plays its own run through them in one of the
+  modes of p. 724: Sustain holds at the sustain node while the key is held and continues after it on release; Loop
+  repeats from the sustain node to the last node while held; One shot plays to the last node whatever the key does;
+  Shaper repeats the whole envelope, and the pitch and filter envelopes keep looping after the key goes up while the amp
+  envelope stops playing at once. A key released before the sustain node continues with the stages after it, from the
+  level it has then. The pitch envelope adds its amount in semitones to the pitch, the filter envelope moves the cutoff
+  by its amount in semitones, and the amp envelope is the voice's level; each is scaled by its velocity parameter and
+  the key's velocity. The amp envelope's first four nodes are its attack, sustain and release nodes, which the Attack,
+  Decay, Sustain and Release parameters set (p. 726), so automating those works. While a pitch or cutoff modulation is
+  active, the pitch and the cutoff update every 32 frames, counted per voice, so any block size updates on the same
+  frames; with no modulation they are calculated once per block, as before the envelopes and LFOs.
 
   The nodes are parameters like the others, with ids from 1024 on in strides of one per envelope (node count, sustain
   node, then each node's time and level), so they save with the channel and take part in the A/B settings and track
@@ -272,9 +275,11 @@ and the Add Track dialog's Input Routing and the toolbar's Read Automation into 
 `tests/sampler_ui_tests.cpp`.
 
 #1122 added the pitch, filter and amp envelopes and the two LFOs (reference manual pp. 722-729): to
-`tests/sampler_tests.cpp` the pitch envelope's amount, ramp over time and velocity scaling, the filter envelope
-moving the cutoff, the amp envelope's modes and nodes beyond its attack, sustain and release nodes, the LFOs'
-volume, pitch, retrigger, modulation wheel and tempo sync, and their determinism with the random waveforms, plus the
-nodes and LFO settings as parameters that the A/B settings and the project keep and that reach the instrument in a
-render; `tests/rtcheck_tests.cpp` got the envelopes and LFOs at their extremes without allocating;
-`tests/sampler_ui_tests.cpp` got the new sections' controls.
+`tests/sampler_tests.cpp` the pitch envelope's amount, ramp over time and velocity scaling, the filter envelope moving
+the cutoff, the amp envelope's modes and nodes beyond its attack, sustain and release nodes, the LFOs' volume, pitch,
+retrigger, modulation wheel and tempo sync, and their determinism with the random waveforms, plus the nodes and LFO
+settings as parameters that the A/B settings and the project keep and that reach the instrument in a render;
+`tests/rtcheck_tests.cpp` got the envelopes and LFOs at their extremes without allocating; `tests/sampler_ui_tests.cpp`
+got the new sections' controls. The review of #2257 added a key released during the attack, which then fades from its
+level over the release time, the Shaper envelopes after the release (the pitch and filter ones looping on, the amp one
+stopping at once) and the modulation's update frames not depending on the block size, to `tests/sampler_tests.cpp`.
