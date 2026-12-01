@@ -87,6 +87,7 @@ namespace gnubase::engine::processors
 			uint8_t key = 0;
 			uint16_t velocity = 0;
 			bool drumSound = false; // graph::ProcessEvent::drumSound
+			uint32_t output = 0;    // graph::ProcessEvent::output
 		};
 
 		// Both return false when the output is full and they must be called again; a step whose note-on doesn't fit

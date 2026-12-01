@@ -117,7 +117,10 @@ the edits of several parts go in one `history.transaction`.
   .controller-lanes                   the controller lanes (controller-lanes.md)
 #key-editor-toolbox                   menu.toolbox with a menuitem[key-tool] per tool, [checked] for the current one
 .editor-chord-editing                 the inspector's Chord Editing section: .editor-chord-type (the chord's name),
-                                      button.editor-chord[chord] and button.editor-voicing[voicing]
+                                      button.editor-chord[chord] and button.editor-voicing[voicing]; in the
+                                      project window's left zone's Editor tab for the lower zone's editor, .empty
+                                      while the lower zone shows no key editor (pp. 77, 1200; the drum editor's
+                                      inspector has no Chord Editing, p. 1232)
 ```
 
 The note display fits the shown parts' range into its width; each pitch is a row of the height `keyeditor.rcss` gives
@@ -201,16 +204,19 @@ selected events.
   that the note has, names separated by commas ([articulation-maps.md](articulation-maps.md)). A value typed moves every
   selected note by as much as the first one's changes; a start before a note's part's start moves them only as far as
   that. The channel and the attributes are set for all.
-- **Chord Editing** (pp. 1215-1218) is in the editor window's inspector, under Global Tracks: the chord the selected
-  notes make ("No Chord" for none), and buttons that send `note.voicing` for each part's selected notes.
+- **Chord Editing** (pp. 1215-1218) is in the editor window's inspector, under Global Tracks, and, for the editor in
+  the lower zone, in the project window's left zone's Editor tab (pp. 77, 1200), where it is empty while the lower
+  zone shows no key editor (the drum editor's inspector has no Chord Editing, p. 1232): the chord the selected notes
+  make ("No Chord" for none), and buttons that send `note.voicing` for each part's selected notes.
 - **Toolbox** (p. 65). A right click in the note display opens `#key-editor-toolbox`, the toolbar's tools at the
   mouse, by the user setting `ui.toolboxOnRightClick` as in the event display ([tools.md](tools.md)): with it on, a
   right click without a modifier key; off, a right click with one. A click on a tool chooses it. The other right click
   opens nothing yet, as the key editor has no context menu: the grid's `contextmenu` or `modifiercontextmenu` is
   empty. A right click doesn't change the selection.
 - **Event Colors** (pp. 1133-1134, [colors.md](colors.md)): the toolbar's `#key-event-colors` opens
-  `#key-event-colors-menu`, which sets the view's `eventColors`: Velocity (at first), Pitch, Channel, Part or Sound
-  Slot, and Setup for the first three's colors. The drum editor and the in-place editor have it too.
+  `#key-event-colors-menu`, which sets the view's `eventColors`: Velocity (at first), Pitch, Channel, Part, Grid Match
+  or Sound Slot, and Setup for the schemes with colors of their own but Part and Sound Slot. The drum editor and the
+  in-place editor have it too.
 - **Setup panes** (p. 1575, [docking.md](docking.md)): the toolbar's sections are Tool Buttons, Transpose Palette,
   Step Input (with MIDI Input and the recording options), Auto Select Controllers, Acoustic Feedback, Length Quantize,
   Insert Velocity, Event Colors, then Note Expression and Indicate Transpositions in the key editor, and Drum Map,
@@ -274,8 +280,10 @@ key editor's context menu.
   (`tests/drumeditor_ui_tests.cpp`); the transpose palette, Up and Down (with Shift), Delete and Backspace, held Up
   and Down transposing once per key repeat (`tests/midifunctions_ui_tests.cpp`), and Transpose Up bound to another
   key, and typing a pitch and a start before the part's on the info line; step input with
-  its cursor, a click moving it, Right and Left moving it, and MIDI input selecting the next note; the Chord Editing section naming and changing a
-  chord; the toolbox with the setting on and off, with and without a modifier key, choosing tools; drags on the
+  its cursor, a click moving it, Right and Left moving it, and MIDI input selecting the next note; the Chord Editing
+  section naming and changing a chord in the editor window's inspector, and in the project window's left zone's Editor
+  tab for the lower zone's editor, empty while the lower zone shows no key editor (the drum editor's too, p. 1232) or
+  none is open; the toolbox with the setting on and off, with and without a modifier key, choosing tools; drags on the
   keyboard's left part zooming the rows in and out between the limits, from the height a style sheet gives them, also
   after a style change at a zoom and back at 1, the keyboard as high as the rows of any height, nothing zoomed or
   scrolled without a row height to scale and no height left on the rows for a later style, the zoom snapping to 1 near
@@ -285,8 +293,9 @@ key editor's context menu.
   whole in a lower zone of 400 dp; the editor
   window's lane keeping its 64 dp and the note display its 40%, and the in-place editor's lanes keeping their height
   with its toolbar shown; the Event Colors menu's Part, notes in their part's own color or else their track's, a
-  selected note without it, and Velocity; the menu in the drum editor and in the in-place editor, where with Active Part
-  the other parts' notes keep the style sheets' look; Indicate Transpositions from the toolbar showing a note after a
+  selected note without it, and Velocity, Pitch, Channel and Grid Match, notes in their velocity range's, pitch
+  class's, channel's or grid position's color, off the grid in the palette's last color; the menu in the drum editor and in the in-place editor, where with Active
+  Part the other parts' notes keep the style sheets' look; Indicate Transpositions from the toolbar showing a note after a
   transpose event on the row it plays at, a note drawn there getting the pitch that plays at that row, a move changing
   the pitch by the rows dragged, and every note on its own row again once it is off; a note dragged across a transpose
   event shown and played by Acoustic Feedback at the pitch it lands on, before and after the release; the drum editor,
