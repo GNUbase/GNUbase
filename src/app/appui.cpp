@@ -1295,20 +1295,7 @@ namespace gnubase::app
 				openDialog(callingWindow(), "confirm.rml");
 				return engine::Json::object();
 			});
-		// Opens a project file through the File menu's open path, which asks about unsaved changes first
-		// (ProjectFiles::unlessUnsaved): gnubase.ui.openProject{path = file}, which the arranger editor's Open New
-		// Projects calls after arranger.flatten wrote the new projects. It runs in the calling document's window.
-		m_lua.addFunction("ui.openProject",
-			[this](const engine::Json& parameters)
-			{
-				if (!parameters.is_object() || !parameters.contains("path") || !parameters.at("path").is_string())
-					throw std::invalid_argument("ui.openProject needs a table with the file's path");
-				for (const auto& item : parameters.items())
-					if (item.key() != "path")
-						throw std::invalid_argument("ui.openProject takes a path, not " + item.key());
-				m_files.openFile(callingWindow(), parameters.at("path").get<std::string>());
-				return engine::Json::object();
-			});
+		addOpenProjectFunction();
 		for (const ProjectCommand& command : g_projectCommands)
 		{
 			m_keys.add({command.id, command.description,
@@ -3115,6 +3102,24 @@ namespace gnubase::app
 						});
 				}));
 		}
+	}
+
+	void AppUi::addOpenProjectFunction()
+	{
+		// Opens a project file through the File menu's open path, which asks about unsaved changes first
+		// (ProjectFiles::unlessUnsaved): gnubase.ui.openProject{path = file}, which the arranger editor's Open New
+		// Projects calls after arranger.flatten wrote the new projects. It runs in the calling document's window.
+		m_lua.addFunction("ui.openProject",
+			[this](const engine::Json& parameters)
+			{
+				if (!parameters.is_object() || !parameters.contains("path") || !parameters.at("path").is_string())
+					throw std::invalid_argument("ui.openProject needs a table with the file's path");
+				for (const auto& item : parameters.items())
+					if (item.key() != "path")
+						throw std::invalid_argument("ui.openProject takes a path, not " + item.key());
+				m_files.openFile(callingWindow(), parameters.at("path").get<std::string>());
+				return engine::Json::object();
+			});
 	}
 
 	void AppUi::addTrackFileCommands()

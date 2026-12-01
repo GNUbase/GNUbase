@@ -374,6 +374,9 @@ namespace gnubase::app
 		void addMidiFunctions();
 		// File > Import > Tracks, File > Export > Selected Tracks and the track preset commands (#164).
 		void addTrackFileCommands();
+		// gnubase.ui.openProject{path = file}, which opens a project file through the File menu's open path, for
+		// documents' Lua such as the arranger editor's Open New Projects.
+		void addOpenProjectFunction();
 		// Lock Record's dialog for the stops that the engine refused (docs/features/recording.md).
 		void watchLockRecord();
 		// The OS's file dialog for objects of the project: chosen gets the file unless a project.reset came while it
