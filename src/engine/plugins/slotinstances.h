@@ -68,6 +68,16 @@ namespace gnubase::engine::plugins
 		// [command thread] The graph of this generation, now published, has none of the plugins update marked: they
 		// are deactivated, activated again or destroyed as soon as the audio thread runs it.
 		void retire(uint64_t generation);
+		// [command thread] Turns a slot's plugin's low-latency mode (plugin::LowLatency) on or off, for latency
+		// constraining (#119): the plugin leaves the graph, is deactivated, switched and activated again on the job
+		// thread, so that its latency is read anew, and the graph is built again after. Does nothing while the plugin
+		// is leaving or already has the mode, or for a plugin without the extension.
+		void setLowLatency(uint64_t slot, bool enabled);
+		// [command thread] Whether latency constraining switched the slot's plugin to its low-latency mode, and
+		// whether its plugin has the mode at all (plugin::LowLatency); both false for no slot or while its plugin
+		// isn't made.
+		bool lowLatency(uint64_t slot) const;
+		bool hasLowLatency(uint64_t slot) const;
 		// [any thread, real-time safe] The audio thread started another graph, or the device stopped: plugins waiting
 		// to leave a graph check retired again. Never blocks.
 		void wake() const noexcept;
