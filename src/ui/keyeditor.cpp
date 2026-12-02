@@ -27,6 +27,7 @@
 #include <filesystem>
 #include <limits>
 #include <map>
+#include <set>
 #include <tuple>
 #include <utility>
 
@@ -124,9 +125,16 @@ namespace gnubase::ui
 			{"acousticFeedback", "Acoustic Feedback", "Feedback"},
 		}};
 
-		// The expressions' names as the expression editor's parameter menu shows them, by engine::g_expressionNames.
-		constexpr std::array<const char*, 7> g_expressionLabels = {
-			"Volume", "Pan", "Tuning", "Vibrato", "Expression", "Brightness", "Pressure"};
+		// The expression editor's first ten labels, by engine::g_pointExpressionNames; the rest are MIDI controllers.
+		constexpr std::array<const char*, 10> g_expressionLabels = {"Volume", "Pan", "Tuning", "Vibrato", "Expression",
+			"Brightness", "Pressure", "Pitchbend", "Aftertouch", "Poly Pressure"};
+
+		std::string expressionLabel(size_t index)
+		{
+			if (index < g_expressionLabels.size())
+				return g_expressionLabels.at(index);
+			return "CC " + std::string(engine::g_pointExpressionNames.at(index)).substr(2);
+		}
 
 		// The values an expression shows, from the bottom to the top: its unit's (docs/features/note-expression.md),
 		// but for tuning MPE's pitch range of 48 semitones each way.
@@ -454,9 +462,9 @@ namespace gnubase::ui
 		const std::string toolbox = toolsRml("menuitem", "");
 		// The expression editor's Parameter Selection (p. 1309).
 		std::string expressions;
-		for (size_t i = 0; i < engine::g_expressionNames.size(); ++i)
-			expressions += std::string(R"(<menuitem type="toggle" expression-type=")") + engine::g_expressionNames[i] +
-				R"(">)" + g_expressionLabels[i] + "</menuitem>";
+		for (size_t i = 0; i < engine::g_pointExpressionNames.size(); ++i)
+			expressions += std::string(R"(<menuitem type="toggle" expression-type=")") +
+				engine::g_pointExpressionNames[i] + R"(">)" + expressionLabel(i) + "</menuitem>";
 		holder->SetInnerRML(R"(<menu id="key-length-menu)" + m_menuSuffix + R"(">)" + items +
 			R"(</menu><menu id="key-line-menu)" + m_menuSuffix + R"(">)" + modes +
 			R"(</menu><menu id="key-editor-toolbox)" + m_menuSuffix + R"(" class="toolbox">)" + toolbox + "</menu>" +
@@ -1106,10 +1114,17 @@ namespace gnubase::ui
 			rml += R"(<div class="key-note)" + std::string(diamonds() ? " drum-note" : "") +
 				(note.editable ? "" : " inactive") + R"(" part=")" + std::to_string(note.part) + R"(" note=")" +
 				std::to_string(note.id) + R"(">)";
-			for (const char* type : engine::g_expressionNames)
-				if (expression && !expressionHidden(note.part, type))
-					rml += stepsRml(
-						note.expressions, type, 0, note.length, note.length, pixel, expressionColor(note.part, type));
+			if (expression)
+			{
+				// Scan the points only for kinds this note uses, while keeping the expressions' drawing order.
+				std::set<std::string> used;
+				for (const Json& point : note.expressions)
+					used.insert(point.at("type").get<std::string>());
+				for (const char* type : engine::g_pointExpressionNames)
+					if (used.count(type) != 0 && !expressionHidden(note.part, type))
+						rml += stepsRml(note.expressions, type, 0, note.length, note.length, pixel,
+							expressionColor(note.part, type));
+			}
 			rml += "</div>";
 		}
 		// Compared with what was set last: the element's own RML has the classes set since.
@@ -1576,11 +1591,11 @@ namespace gnubase::ui
 		// Parameter Selection lists the expressions the selected notes have points of, those their tracks' setups
 		// don't hide (p. 1309, #2120) and the one the editor edits.
 		std::string items;
-		for (size_t i = 0; i < engine::g_expressionNames.size(); ++i)
+		for (size_t i = 0; i < engine::g_pointExpressionNames.size(); ++i)
 		{
-			const std::string name = engine::g_expressionNames[i];
+			const std::string name = engine::g_pointExpressionNames[i];
 			if (type == name)
-				setInner(editor->QuerySelector(".key-expression-type"), g_expressionLabels[i]);
+				setInner(editor->QuerySelector(".key-expression-type"), expressionLabel(i));
 			const bool listed = name == type ||
 				std::any_of(notes.begin(), notes.end(),
 					[&](const Note* note)
@@ -1590,7 +1605,7 @@ namespace gnubase::ui
 								[&](const Json& point) { return point.at("type") == name; });
 					});
 			if (listed)
-				items += R"(<menuitem type="toggle" expression-type=")" + name + R"(">)" + g_expressionLabels[i] +
+				items += R"(<menuitem type="toggle" expression-type=")" + name + R"(">)" + expressionLabel(i) +
 					"</menuitem>";
 		}
 		for (const Rml::ObserverPtr<Rml::Element>& menu : m_menus)

@@ -212,9 +212,9 @@ namespace gnubase::engine
 		if (event.type == EventType::NoteExpression)
 		{
 			Sounding& sounding = m_sounding[(size_t{channel} * 128) + (event.key % 128U)];
-			if (sounding.position >= 0 && event.parameter < g_expressionNames.size())
-				sounding.expressions.push_back({{"type", g_expressionNames.at(event.parameter)}, {"position", position},
-					{"value", event.parameterValue}});
+			if (sounding.position >= 0 && event.parameter < g_pointExpressionNames.size())
+				sounding.expressions.push_back({{"type", g_pointExpressionNames.at(event.parameter)},
+					{"position", position}, {"value", event.parameterValue}});
 			return;
 		}
 		Controller controller;

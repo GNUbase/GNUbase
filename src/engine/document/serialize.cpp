@@ -1915,9 +1915,14 @@ namespace gnubase::engine
 	{
 		Json inputs = Json::array();
 		for (const auto& [type, input] : setup.inputs)
-			inputs.push_back({{"type", g_expressionNames.at(static_cast<size_t>(type))},
-				{"input", input.message ? midi::messageName(*input.message) : "none"}, {"min", input.min},
-				{"max", input.max}});
+		{
+			std::string message = "none";
+			if (input.message)
+				message = *input.message == ExpressionInput::g_polyPressure ? "polyPressure"
+																			: midi::messageName(*input.message);
+			inputs.push_back({{"type", g_pointExpressionNames.at(static_cast<size_t>(type))}, {"input", message},
+				{"min", input.min}, {"max", input.max}});
+		}
 		Json hidden = Json::array();
 		for (const plugin::NoteExpression type : setup.hidden)
 			hidden.push_back(g_expressionNames.at(static_cast<size_t>(type)));
@@ -1935,12 +1940,14 @@ namespace gnubase::engine
 		NoteExpressionSetup setup = fallback;
 		read(json, "bypass", setup.bypass, "noteExpression");
 		// An expression by its name; unknown ones are refused, or left out when loading.
-		const auto expression = [loading](const Json& named, const char* where) -> std::optional<plugin::NoteExpression>
+		const auto expression = [loading](const Json& named, const char* where,
+									size_t count) -> std::optional<plugin::NoteExpression>
 		{
 			const auto name = named.get<std::string>();
-			const auto index = static_cast<size_t>(
-				std::find(g_expressionNames.begin(), g_expressionNames.end(), name) - g_expressionNames.begin());
-			if (index < g_expressionNames.size())
+			const auto index =
+				static_cast<size_t>(std::find(g_pointExpressionNames.begin(), g_pointExpressionNames.end(), name) -
+					g_pointExpressionNames.begin());
+			if (index < count)
 				return static_cast<plugin::NoteExpression>(index);
 			if (!loading)
 				throw std::invalid_argument(
@@ -1951,13 +1958,15 @@ namespace gnubase::engine
 		{
 			setup.hidden.clear();
 			for (const Json& named : json.at("hidden"))
-				if (const std::optional<plugin::NoteExpression> type = expression(named, "hidden"))
+				if (const std::optional<plugin::NoteExpression> type =
+						expression(named, "hidden", g_expressionNames.size()))
 					setup.hidden.insert(*type);
 		}
 		// Parameter Colors (#2120): "#rrggbb", or empty for the theme's; a project file's other values are dropped.
 		for (const Json& item : json.value("colors", Json::array()))
 		{
-			const std::optional<plugin::NoteExpression> type = expression(item.at("type"), "colors");
+			const std::optional<plugin::NoteExpression> type =
+				expression(item.at("type"), "colors", g_expressionNames.size());
 			const auto color = item.value("color", std::string());
 			if (!color.empty() && !isColor(color) && !loading)
 				throw std::invalid_argument("noteExpression.colors: a color must be #rrggbb or empty, not " + color);
@@ -1970,21 +1979,26 @@ namespace gnubase::engine
 		}
 		for (const Json& item : json.value("inputs", Json::array()))
 		{
-			const std::optional<plugin::NoteExpression> known = expression(item.at("type"), "inputs");
+			const std::optional<plugin::NoteExpression> known =
+				expression(item.at("type"), "inputs", g_pointExpressionNames.size());
 			if (!known)
 				continue;
 			const plugin::NoteExpression type = *known;
-			const std::string name = g_expressionNames.at(static_cast<size_t>(type));
+			const std::string name = g_pointExpressionNames.at(static_cast<size_t>(type));
 			const auto found = setup.inputs.find(type);
 			ExpressionInput input = found != setup.inputs.end() ? found->second : ExpressionInput::none(type);
 			const std::string where = "noteExpression.inputs." + name;
 			if (item.contains("input"))
 			{
 				const auto message = item.at("input").get<std::string>();
-				input.message = midi::messageNamed(message);
+				if (message == "polyPressure")
+					input.message = ExpressionInput::g_polyPressure;
+				else
+					input.message = midi::messageNamed(message);
 				if (!input.message && message != "none" && !loading)
 					throw std::invalid_argument(
-						(where + ".input must be none, pitchBend, aftertouch or cc0 to cc127, not ") += message);
+						(where + ".input must be none, pitchBend, aftertouch, polyPressure or cc0 to cc127, not ") +=
+						message);
 			}
 			const auto [minimum, maximum] = expressionRange(type);
 			for (const auto& [key, value] : {std::pair{"min", &input.min}, std::pair{"max", &input.max}})

@@ -675,6 +675,8 @@ namespace gnubase::engine
 				message = midi::MpeSetup::g_pitchBend;
 			else if (event.type == Type::ChannelPressure)
 				message = midi::MpeSetup::g_aftertouch;
+			else if (event.type == Type::PolyPressure)
+				message = ExpressionInput::g_polyPressure;
 			bool consumed = false;
 			for (size_t type = 0; message >= 0 && type < sequence.expressionInputs.size(); ++type)
 			{
@@ -689,7 +691,7 @@ namespace gnubase::engine
 					((input.max - input.min) *
 						(event.value / static_cast<double>(std::numeric_limits<uint32_t>::max())));
 				for (size_t key = 0; key < held.size(); ++key)
-					if (held.test(key))
+					if (held.test(key) && (event.type != Type::PolyPressure || key == event.key % 128U))
 					{
 						expression.key = static_cast<uint8_t>(key);
 						m_assigned.add(expression);
@@ -1108,6 +1110,15 @@ namespace gnubase::engine
 			{
 				endInput(static_cast<uint16_t>((event.channel * 128) + event.key), event.offset, out, event.output);
 				continue;
+			}
+			if (event.type == graph::ProcessEvent::Type::NoteExpression &&
+				event.parameter >= plugin::expressionId(plugin::NoteExpression::MidiPitchBend) &&
+				event.parameter <= plugin::expressionId(plugin::NoteExpression::MidiControlLast))
+			{
+				const uint32_t output = event.output;
+				event = midi::expressionEvent(static_cast<plugin::NoteExpression>(event.parameter),
+					event.parameterValue, event.channel, event.key, event.offset);
+				event.output = output;
 			}
 			out.add(event);
 			if (event.type != graph::ProcessEvent::Type::NoteOn && event.type != graph::ProcessEvent::Type::NoteOff)

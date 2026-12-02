@@ -481,6 +481,22 @@ TEST_CASE("the note expression settings of the key editor are view state", "[uni
 	CHECK(!f.fails("editor.set", {{"editor", "window"}, {"expressionType", "loudness"}}).empty());
 }
 
+TEST_CASE("the expression editor selects every MIDI expression kind as view state", "[unit]")
+{
+	Fixture f;
+	std::vector<std::string> types = {"pitchBend", "aftertouch", "polyPressure"};
+	for (int controller = 0; controller < 128; ++controller)
+		types.push_back("cc" + std::to_string(controller));
+	const Json revision = f.call("project.revision");
+	for (const std::string& type : types)
+	{
+		INFO(type);
+		CHECK(f.call("editor.set", {{"editor", "window"}, {"expressionType", type}}).at("expressionType") == type);
+		CHECK(f.view().at("expressionType") == type);
+	}
+	CHECK(f.call("project.revision") == revision);
+}
+
 TEST_CASE("the MIDI editors' event colors are view state", "[unit]")
 {
 	// The Event Colors menu (reference manual pp. 1133-1134): Velocity at first, Pitch, Channel, Part, Grid Match or

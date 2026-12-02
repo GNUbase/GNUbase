@@ -2,6 +2,7 @@
 // Per-note expression (#176, reference manual pp. 1293-1318): notes carry expression points that move with them, MPE
 // input records into them (tests/mpeinput_tests.cpp), and playback sends them to the instrument, to an MPE instrument
 // as MPE.
+#include "engine/audio/recorder.h"
 #include "engine/document/document.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
@@ -22,6 +23,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -141,6 +143,47 @@ namespace
 	{
 		return {{"type", type}, {"position", position}, {"value", value}};
 	}
+}
+
+TEST_CASE("MIDI recording keeps every MIDI expression kind on its sounding note", "[unit]")
+{
+	MidiTakeBuilder take;
+	graph::ProcessEvent event;
+	event.type = graph::ProcessEvent::Type::NoteOn;
+	event.channel = 2;
+	event.key = 60;
+	event.velocity = 0x8000;
+	take.add(100, event);
+	std::vector<std::string> types = {"pitchBend", "aftertouch", "polyPressure"};
+	for (int controller = 0; controller < 128; ++controller)
+		types.push_back("cc" + std::to_string(controller));
+	event.type = graph::ProcessEvent::Type::NoteExpression;
+	event.parameterValue = 0.75;
+	for (size_t i = 0; i < types.size(); ++i)
+	{
+		event.parameter =
+			gnubase::plugin::expressionId(gnubase::plugin::NoteExpression::MidiPitchBend) + static_cast<uint32_t>(i);
+		take.add(200 + static_cast<int64_t>(i), event);
+	}
+	// An unknown kind and expression for a key without a sounding note do not become points.
+	event.parameter += 1;
+	take.add(500, event);
+	event.parameter = gnubase::plugin::expressionId(gnubase::plugin::NoteExpression::MidiPolyPressure);
+	event.key = 61;
+	take.add(600, event);
+	event.type = graph::ProcessEvent::Type::NoteOff;
+	event.key = 60;
+	take.add(2000, event);
+	REQUIRE(take.notes().size() == 1);
+	const Json points = take.notes().at(0).value("expressions", Json::array());
+	REQUIRE(points.size() == types.size());
+	for (size_t i = 0; i < types.size(); ++i)
+	{
+		CHECK(points.at(i).at("type") == types.at(i));
+		CHECK(points.at(i).at("position") == 200 + static_cast<int64_t>(i));
+		CHECK(points.at(i).at("value") == 0.75);
+	}
+	CHECK(take.controllers().empty());
 }
 
 TEST_CASE("MIDI note expressions round trip every message kind through commands and project files", "[integration]")
@@ -1169,6 +1212,149 @@ namespace
 	{
 		return {{"type", type}, {"input", message}, {"min", min}, {"max", max}};
 	}
+}
+
+TEST_CASE("MIDI expression input assignments round trip every kind through projects and input files", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	std::vector<std::string> types = {"pitchBend", "aftertouch", "polyPressure"};
+	for (int controller = 0; controller < 128; ++controller)
+		types.push_back("cc" + std::to_string(controller));
+	Json inputs = Json::array();
+	for (const std::string& type : types)
+		inputs.push_back(input(type.c_str(), type.c_str(), 0.0, 1.0));
+	run(client, "noteExpression.set", {{"track", setup.track}, {"inputs", inputs}});
+	CHECK(setupOf(client, setup.channel).at("inputs") == inputs);
+	const gnubase::test::TempDir dir;
+	const std::string projectFile = (dir.path() / "midi-inputs.dawproject").u8string();
+	const std::string inputFile = (dir.path() / "midi-inputs.neinput").u8string();
+	run(client, "project.save", {{"path", projectFile}});
+	run(client, "noteExpression.saveInputs", {{"track", setup.track}, {"path", inputFile}});
+	run(client, "noteExpression.set", {{"track", setup.track}, {"inputs", {{{"type", "cc74"}, {"input", "none"}}}}});
+	CHECK(setupOf(client, setup.channel).at("inputs").size() == 130);
+	run(client, "history.undo");
+	CHECK(setupOf(client, setup.channel).at("inputs") == inputs);
+	run(client, "project.load", {{"path", projectFile}});
+	CHECK(setupOf(client, setup.channel).at("inputs") == inputs);
+	const Json other = run(client, "track.add", {{"type", "midi"}});
+	const Json loaded =
+		run(client, "noteExpression.loadInputs", {{"track", other.at("track").at("id")}, {"path", inputFile}});
+	CHECK(loaded.at("noteExpression").at("inputs") == inputs);
+	CHECK(!client.call("noteExpression.set", {{"track", setup.track}, {"inputs", {input("cc127", "cc1", 0.0, 2.0)}}})
+			.ok());
+	CHECK(setupOf(client, setup.channel).at("inputs") == inputs);
+}
+
+TEST_CASE("MIDI expression assignments play and record their messages on the notes they address", "[integration]")
+{
+	const auto& [type, high] = GENERATE(std::pair<std::string, std::vector<int>>{"cc0", {0xB1, 0, 127}},
+		std::pair<std::string, std::vector<int>>{"cc74", {0xB1, 74, 127}},
+		std::pair<std::string, std::vector<int>>{"cc127", {0xB1, 127, 127}},
+		std::pair<std::string, std::vector<int>>{"pitchBend", {0xE1, 127, 127}},
+		std::pair<std::string, std::vector<int>>{"aftertouch", {0xD1, 127}},
+		std::pair<std::string, std::vector<int>>{"polyPressure", {0xA1, 60, 127}});
+	const bool bypass = GENERATE(false, true);
+	INFO(type << ", bypass " << bypass);
+	std::vector<int> low = high;
+	low.back() = 0;
+	if (type == "pitchBend")
+		low.at(1) = 0;
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "noteExpression.set",
+		{{"track", setup.track}, {"bypass", bypass}, {"inputs", {input(type.c_str(), type.c_str(), 0.0, 1.0)}}});
+	run(client, "midi.capture", {{"start", true}});
+	run(client, "transport.record");
+	run(client, "midi.inject",
+		{{"channel", setup.channel},
+			{"messages",
+				{message(1000, {0x91, 60, 100}), message(1000, {0x91, 64, 100}), message(1000, {0x92, 60, 100}),
+					message(2000, high), message(2500, {0xB1, 2, 64}), message(3000, {0x81, 60, 0}), message(3500, low),
+					message(4000, {0x81, 64, 0}), message(4500, {0x82, 60, 0})}}});
+	run(client, "audio.render", {{"frames", 5000}});
+	std::vector<std::vector<int>> live;
+	const Json capture = run(client, "midi.capture");
+	for (const Json& played : capture.at("captured"))
+	{
+		const auto bytes = played.at("bytes").get<std::vector<int>>();
+		if (bytes.at(0) == high.at(0) && (type.rfind("cc", 0) != 0 || bytes.at(1) == high.at(1)))
+			live.push_back(bytes);
+	}
+	std::vector<std::vector<int>> expected;
+	if (!bypass)
+	{
+		expected.push_back(high);
+		if (type != "polyPressure")
+		{
+			expected.push_back(high);
+			expected.push_back(low);
+		}
+	}
+	CHECK(live == expected);
+	run(client, "transport.stop");
+	run(client, "audio.render", {{"frames", 640}});
+	REQUIRE(waitFor(client, "recording.added").is_object());
+	const Json part = run(client, "project.get").at("midiParts").at(0);
+	REQUIRE(part.at("controllers").size() == 1);
+	CHECK(part.at("controllers").at(0).at("number") == 2);
+	std::map<std::pair<int, int>, Points> points;
+	for (const Json& note : part.at("notes"))
+		points[{note.at("channel").get<int>(), note.at("pitch").get<int>()}] = pointsOf(note);
+	CHECK(points[{1, 60}] == Points{{type, ticksOf(1000), 1000}});
+	CHECK(points[{1, 64}] ==
+		(type == "polyPressure" ? Points{} : Points{{type, ticksOf(1000), 1000}, {type, ticksOf(2500), 0}}));
+	CHECK(points[{2, 60}].empty());
+}
+
+TEST_CASE("MIDI expression conversion keeps channels, poly pressure keys and unmatched controllers", "[integration]")
+{
+	const auto& [type, controllerType, number] =
+		GENERATE(std::tuple<std::string, std::string, int>{"cc0", "controller", 0},
+			std::tuple<std::string, std::string, int>{"cc74", "controller", 74},
+			std::tuple<std::string, std::string, int>{"cc127", "controller", 127},
+			std::tuple<std::string, std::string, int>{"pitchBend", "pitchBend", 0},
+			std::tuple<std::string, std::string, int>{"aftertouch", "channelPressure", 0},
+			std::tuple<std::string, std::string, int>{"polyPressure", "polyPressure", 60});
+	INFO(type);
+	Setup setup;
+	Client& client = setup.client;
+	const ObjectId part = addPart(client, setup.track);
+	run(client, "noteExpression.set",
+		{{"track", setup.track}, {"inputs", {input(type.c_str(), type.c_str(), 1.0, 0.0)}}});
+	run(client, "note.add",
+		{{"part", part},
+			{"notes",
+				{{{"position", 0}, {"length", g_beatTicks}, {"pitch", 60}, {"velocity", 0.5}, {"channel", 1}},
+					{{"position", 0}, {"length", 2 * g_beatTicks}, {"pitch", 64}, {"velocity", 0.5}, {"channel", 1}},
+					{{"position", 0}, {"length", 2 * g_beatTicks}, {"pitch", 60}, {"velocity", 0.5},
+						{"channel", 2}}}}});
+	Json controllers = Json::array();
+	for (const int64_t at : {g_beatTicks / 2, 3 * g_beatTicks / 2, 3 * g_beatTicks})
+	{
+		Json controller = {{"position", at}, {"type", controllerType}, {"value", 1.0}, {"channel", 1}};
+		if (controllerType == "controller" || controllerType == "polyPressure")
+			controller["number"] = number;
+		controllers.push_back(controller);
+	}
+	controllers.push_back({{"position", g_beatTicks / 2}, {"number", 2}, {"value", 0.5}, {"channel", 1}});
+	run(client, "controller.add", {{"part", part}, {"controllers", controllers}});
+	const Json before = run(client, "project.get").at("midiParts").at(0);
+	run(client, "noteExpression.convert", {{"part", part}});
+	const Json after = run(client, "project.get").at("midiParts").at(0);
+	std::map<std::pair<int, int>, Points> points;
+	for (const Json& note : after.at("notes"))
+		points[{note.at("channel").get<int>(), note.at("pitch").get<int>()}] = pointsOf(note);
+	CHECK(points[{1, 60}] == Points{{type, g_beatTicks / 2, 0}});
+	CHECK(points[{1, 64}] ==
+		(type == "polyPressure" ? Points{} : Points{{type, g_beatTicks / 2, 0}, {type, 3 * g_beatTicks / 2, 0}}));
+	CHECK(points[{2, 60}].empty());
+	CHECK(after.at("controllers").size() == (type == "polyPressure" ? 3 : 2));
+	const Json revision = run(client, "project.revision");
+	CHECK(run(client, "noteExpression.convert", {{"part", part}}).at("notes").empty());
+	CHECK(run(client, "project.revision") == revision);
+	run(client, "history.undo");
+	CHECK(run(client, "project.get").at("midiParts").at(0) == before);
 }
 
 TEST_CASE("noteExpression.set sets a track's bypass and input assignments, which the project keeps", "[integration]")
