@@ -2204,7 +2204,7 @@ TEST_CASE("the inspector's channel choices stay while an older project read answ
 			const auto selected = std::find_if(
 				options.begin(), options.end(), [](const Json& option) { return option.at("selected").get<bool>(); });
 			REQUIRE(selected != options.end());
-			const auto distance = std::distance(selected, picked);
+			const auto distance = std::distance(options.begin(), picked) - std::distance(options.begin(), selected);
 			const std::string down = choice.all ? "Shift+Alt+Down" : "Down";
 			const std::string keyName = distance < 0 ? "Up" : down;
 			for (std::ptrdiff_t moved = 0; moved < std::abs(distance); ++moved)
