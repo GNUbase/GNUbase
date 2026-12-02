@@ -514,6 +514,65 @@ TEST_CASE("equal gain and equal power crossfades keep the gain or the power cons
 	}
 }
 
+TEST_CASE(
+	"audition.start with events plays only those events of the track, with their crossfade curve", "[integration]")
+{
+	const int blockSize = GENERATE(64, 100);
+	INFO("block size " << blockSize);
+	const gnubase::test::TempDir dir;
+	Session session(blockSize);
+	const ObjectId track = session.addTrack();
+	// The outgoing event plays 1 on the left channel, the incoming one 1 on the right, so each is recognisable.
+	const ObjectId left =
+		session.addClip(writeClip(dir, "left", 2, 5000, [](int64_t, int c) { return c == 0 ? 1.0f : 0.0f; }));
+	const ObjectId right =
+		session.addClip(writeClip(dir, "right", 2, 5000, [](int64_t, int c) { return c == 1 ? 1.0f : 0.0f; }));
+	const ObjectId out = session.addEvent(track, left, 0, 3000);
+	const ObjectId in = session.addEvent(track, right, 2000, 3000);
+	run(session.client, "event.crossfade", {{"events", {out, in}}}); // the default crossfade over the overlap
+
+	// events need a track, must not be empty, and must be audio events of it.
+	const ObjectId media = idOf(run(session.client, "media.add", {{"path", writeClip(dir, "m", 1, 10, one)}}), "media");
+	CHECK_THAT(reject(session.client, "audition.start", {{"media", media}, {"position", 0}, {"events", {out}}}),
+		ContainsSubstring("events require a track"));
+	CHECK_THAT(reject(session.client, "audition.start", {{"track", track}, {"position", 0}, {"events", Json::array()}}),
+		ContainsSubstring("events"));
+	CHECK_THAT(
+		reject(session.client, "audition.start", {{"track", track}, {"position", 0}, {"events", {out, in + 100000}}}),
+		ContainsSubstring("no audio event"));
+
+	// Auditions the track from 0 to 5000 with only the given events, and returns what each output channel got.
+	int64_t rendered = 0;
+	const auto auditioned = [&](const Json& events)
+	{
+		run(session.client, "audition.start", {{"track", track}, {"position", 0}, {"end", 5000}, {"events", events}});
+		run(session.client, "audio.render", {{"frames", 5000}});
+		run(session.client, "audition.stop");
+		std::vector<std::vector<float>> output;
+		output.reserve(2);
+		for (int channel = 0; channel < 2; ++channel)
+			output.push_back(
+				run(session.client, "audio.capture", {{"channel", channel}, {"start", rendered}, {"frames", 5000}})
+					.at("samples")
+					.get<std::vector<float>>());
+		rendered += 5000;
+		return output;
+	};
+
+	// Only the outgoing event: the left channel plays it and fades out over the overlap, the right stays silent.
+	const auto onlyOut = auditioned(Json{out});
+	checkSamples(onlyOut[0], [](int64_t at) { return at < 2000 ? 1.0 : fadeOut("linear", at, 3000, 1000); });
+	checkSamples(onlyOut[1], [](int64_t) { return 0.0; });
+	// Only the incoming one: the right channel fades in over the overlap, the left stays silent.
+	const auto onlyIn = auditioned(Json{in});
+	checkSamples(onlyIn[0], [](int64_t) { return 0.0; });
+	checkSamples(onlyIn[1], [](int64_t at) { return at < 2000 ? 0.0 : fadeIn("linear", at, 2000, 1000); });
+	// Both: the crossfade itself, each event with its own curve.
+	const auto both = auditioned(Json{out, in});
+	checkSamples(both[0], [](int64_t at) { return at < 2000 ? 1.0 : fadeOut("linear", at, 3000, 1000); });
+	checkSamples(both[1], [](int64_t at) { return at < 2000 ? 0.0 : fadeIn("linear", at, 2000, 1000); });
+}
+
 TEST_CASE("a crossfade of a clip with itself plays it seamlessly, also from inside and in cycles", "[integration]")
 {
 	const int blockSize = GENERATE(1, 64, 100, 333);

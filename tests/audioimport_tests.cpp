@@ -582,6 +582,8 @@ TEST_CASE("audioFile.import names split files as nameFormat says", "[integration
 		GENERATE(Format{"dash", "-"}, Format{"underscore", "_"}, Format{"dot", "."}, Format{"space", " "});
 	INFO(format.format);
 	SavedProject song;
+	// No hitpoint jobs: one that ends between the last two project.get calls changes the project they compare.
+	run(song.client, "settings.set", {{"key", "editing.automaticHitpointDetection"}, {"value", false}});
 	writeFile(song.library / "room.wav", 1000, 2);
 	writeFile(song.library / "big.wav", 100, 10); // beyond 8 channels: numbered
 	const Json result = run(song.client, "audioFile.import",

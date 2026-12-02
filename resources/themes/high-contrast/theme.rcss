@@ -957,6 +957,15 @@
 		border-right-width: 1dp;
 		border-right-color: #ffffff;
 	}
+	.mixer-channel.selected
+	{
+		background-color: #34340b;
+		border-right-color: #ffff00;
+	}
+	.mixer-drop-line
+	{
+		background-color: #40ff80;
+	}
 	.mixer-channel-name.colored
 	{
 		color: #ffffff;
@@ -1604,6 +1613,18 @@
 	.inspector .insert.bypassed, .inspector .insert.inactive
 	{
 		color: #c8c8c8;
+	}
+	.inspector .insert.empty .insert-name
+	{
+		color: #c8c8c8;
+	}
+	menuitem svg.effect-favorite
+	{
+		color: #c8c8c8;
+	}
+	menuitem.favorite svg.effect-favorite
+	{
+		color: #ffff00;
 	}
 	.inspector .midi-effect-slot.off select
 	{

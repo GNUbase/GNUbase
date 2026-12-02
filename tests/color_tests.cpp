@@ -1179,6 +1179,9 @@ TEST_CASE("the list editor colors its events through its event colors menu", "[u
 
 	// Setup opens the scheme's setup dialog; the colors it sets go to the events at once.
 	choose("[event-colors=channel]");
+	// Setup is disabled under Part until the menu follows the new scheme; a click before that does nothing.
+	REQUIRE(app.waitUntil(
+		[&] { return elements("#list-event-colors-menu menuitem[event-colors-setup][disabled]").empty(); }));
 	choose("[event-colors-setup]");
 	REQUIRE(app.waitUntil([&] { return !elements("#event-colors-dialog").empty(); }));
 	CHECK(elements("#event-colors-dialog .dialog-titlebar").at(0).value("text", "") == "Channel Colors Setup");

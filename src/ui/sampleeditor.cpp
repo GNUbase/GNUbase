@@ -290,8 +290,8 @@ namespace gnubase::ui
 				[this, reset = std::string(event) == "project.reset"](const engine::Event& changed)
 				{
 					cancelQuestion();
-					if (changedOnly(changed, {"channel.changed"}))
-						return; // a step that changed only channels, which it doesn't show (#1881)
+					if (changedOnly(changed, {"channel.changed", "bus.volume.changed"}))
+						return; // a step that changed only channels or a bus's volume, which it doesn't show (#1881)
 					requestProject();
 					if (reset)
 						requestView(); // a new project closes the editor

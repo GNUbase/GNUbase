@@ -174,20 +174,32 @@ namespace gnubase::ui
 			};
 		setToolModifiers(Json::object());
 
-		// A step that changed only channels, such as each step of a fader drag, needs no read (#1881): the display
-		// takes their channel.changed into its project, for the views that show it (the track list, the inspector),
-		// shows the toolbar's state buttons again and asks again for the automation targets whose static values the
-		// channels may have changed.
+		// A step that changed only channels or a bus's volume, such as each step of a fader drag, needs no read
+		// (#1881): the display takes their channel.changed into its project, for the views that show it (the track
+		// list, the inspector), and their bus.volume.changed likewise, and shows the toolbar's state buttons again
+		// and asks again for the automation targets whose static values the channels may have changed.
 		for (const char* event : {"history.changed", "project.reset"})
 			m_subscriptions.push_back(m_binding.on(event,
 				[this](const engine::Event& changed)
 				{
-					const std::vector<engine::Event> channels = m_channelSteps.settle(changed);
-					if (changedOnly(changed, {"channel.changed"}))
+					const std::vector<engine::Event> steps =
+						m_channelSteps.settle(changed, {"channel.changed", "bus.volume.changed"});
+					if (changedOnly(changed, {"channel.changed", "bus.volume.changed"}))
 					{
-						for (const engine::Event& channel : channels)
-							takeChannel(channel);
-						if (!channels.empty())
+						bool channels = false;
+						for (const engine::Event& step : steps)
+						{
+							if (step.data.contains("channel"))
+							{
+								takeChannel(step);
+								channels = true;
+							}
+							else
+							{
+								takeBus(m_project, step); // a bus's fader; the project shows busses too
+							}
+						}
+						if (channels)
 						{
 							showStates(m_project); // the toolbar's mute, solo and listen buttons
 							requestChangedTargets();
@@ -199,6 +211,8 @@ namespace gnubase::ui
 				}));
 		m_subscriptions.push_back(
 			m_binding.on("channel.changed", [this](const engine::Event& event) { m_channelSteps.keep(event); }));
+		m_subscriptions.push_back(
+			m_binding.on("bus.volume.changed", [this](const engine::Event& event) { m_channelSteps.keep(event); }));
 		// A dialog for the old project's events or parts closes: OK would act on whatever has those ids in the new
 		// project (#1586).
 		m_subscriptions.push_back(m_binding.on("project.reset",
@@ -1927,6 +1941,7 @@ namespace gnubase::ui
 		case Drag::Click:
 		case Drag::FadeIn:
 		case Drag::FadeOut:
+		case Drag::Crossfade:
 		case Drag::Automation:
 		case Drag::Volume:
 		case Drag::VolumePoint:
