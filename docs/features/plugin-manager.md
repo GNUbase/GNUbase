@@ -37,7 +37,9 @@ of the Default collections, not in the list.
 `plugin.insert` refuses a plugin that is hidden or outside its kind's active collection
 (`PluginManager::offered`). `processor.list` stays complete — the drum machine and sampler panels, the instruments'
 Programs and the control panels read parameters from it, also for plugins the selectors don't offer — but each
-processor has an `offered` flag saying whether the selectors offer it, and the pickers show only those.
+processor has an `offered` flag saying whether the selectors offer it. The pickers that insert plugins list only the
+offered ones: the inspector's insert effect selector and the add track dialog's instrument choice. A slot or track
+that already holds a plugin the manager no longer offers still shows its name and control panel.
 
 ## Collections
 
@@ -72,4 +74,8 @@ change the setting with `Engine::modifySetting`, so another GNUbase process's ch
   kind with their errors and events — activating an effect collection leaves the instruments' active one alone, and
   `all` takes only its kind —, the test plugins (`test:gain`, `test:synth`) loaded through the tests' plugin host, and
   a plugin found after the Default's entries were set joining it.
+- `tests/inspector_tests.cpp`: the insert effect selector leaves out an effect hidden through `plugins.setHidden`
+  while it is open, while a loaded slot keeps its name and panel; shown again, the selector lists it again.
+- `tests/addtrack_tests.cpp`: the add track dialog's instrument choice leaves out an instrument hidden through
+  `plugins.setHidden`, and lists it again once it is shown.
 - `tests/coverage_tests.cpp` covers every command's MCP tool and Lua binding.

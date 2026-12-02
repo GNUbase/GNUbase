@@ -105,6 +105,9 @@ namespace gnubase::ui
 		void learn(bool on);
 		// Takes the MIDI inputs that aren't among all MIDI inputs, which MIDI Learn leaves out, from midi.ports.
 		void readPorts(const engine::Json& ports);
+		// Reads processor.list into m_processors; plugins.changed sends it again, as hidden and collection changes
+		// turn entries' offered off and on.
+		void readProcessors();
 		// The Arranger Track section (pp. 405, 410-411): a row per step of the active chain and per arranger event,
 		// each with its arrow, the one playing .current, and the jump mode. A step's name is a disabled textdisplay
 		// that Alt and a double click open (p. 405).
@@ -176,6 +179,7 @@ namespace gnubase::ui
 		engine::Json m_dividerChannel;        // and the id of the channel whose divider it is
 		Subscription m_reset;                 // project.reset
 		Subscription m_devicesChanged;        // settings.changed with midi.devices or ui.hiddenControllers
+		Subscription m_pluginsChanged;        // plugins.changed: processor.list's offered flags changed
 		bool m_devicesKnown = false;          // settings.changed came before settings.get's answer
 		std::bitset<128> m_hiddenControllers; // the user setting ui.hiddenControllers
 		bool m_hiddenKnown = false;
