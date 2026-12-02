@@ -155,6 +155,9 @@ namespace gnubase::engine
 
 		// Command thread: the status of a slot's plugin, as the plugin.* commands report it.
 		std::string slotStatus(ObjectId slot) const;
+		// Command thread: what the channel.latency command reports for a slot's plugin: its latency in samples and
+		// whether latency constraining turned it off (off) or switched it to its low-latency mode (lowLatency).
+		Json slotLatency(ObjectId slot) const;
 		// Command thread: describes a slot for the plugin.changed that audio.updatePlugins and the device commands emit
 		// when the status of its plugin changed (ProjectModel::describeSlot).
 		void setSlotDescriber(std::function<Json(ObjectId slot)> describe) { m_describeSlot = std::move(describe); }
@@ -487,8 +490,18 @@ namespace gnubase::engine
 		bool m_mutePreSends = false;                                   // the graph's audio.mutePreSends
 		MeterPosition m_meterPosition = MeterPosition::PostPanner;     // the graph's meter.position
 		bool m_treatMutedAudioLikeDeleted = true; // the playlists' editing.treatMutedAudioLikeDeleted
-		float m_dim = 1.0f;                       // audio thread: the main mix's gain at the end of the last block
-		float m_listenLevel = 1.0f;               // audio thread: the listen bus's gain at the end of the last block
+		// The graph's latency constraining (the user settings audio.constrainLatency and
+		// audio.constrainLatencyThreshold, reference manual p. 994): while on, the insert slots of channels on a live
+		// path whose plugins report more latency than the threshold are turned off or switched to their low-latency
+		// mode (#119). The slots the last graph build left out (off); the low-latency switches live in the slots'
+		// instances (SlotInstances::setLowLatency).
+		bool m_constrainLatency = false;
+		uint32_t m_constrainThreshold = 0; // in samples, at the device's rate
+		std::set<ObjectId> m_constrainedOff;
+		bool constrainLatency() const;       // the user setting audio.constrainLatency
+		uint32_t constrainThreshold() const; // the user setting audio.constrainLatencyThreshold, in samples
+		float m_dim = 1.0f;                  // audio thread: the main mix's gain at the end of the last block
+		float m_listenLevel = 1.0f;          // audio thread: the listen bus's gain at the end of the last block
 
 		Engine* m_engine = nullptr;
 		std::vector<std::unique_ptr<audio::Backend>> m_backends;

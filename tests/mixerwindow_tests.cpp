@@ -2227,6 +2227,63 @@ TEST_CASE("a fader drag in a project of 64 tracks reports its time per move", "[
 		<< " project reads");
 }
 
+TEST_CASE("the mixer's Channel Latency section and overview show a channel's latency (#119)", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 3; }));
+
+	// The section is hidden by default; the setup pane's Channel Latency shows it (reference manual p. 498).
+	CHECK(has(element(app, window, strip(guitar.channel) + " .mixer-latency"), "hidden"));
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=latency]");
+	REQUIRE(
+		app.waitUntil([&] { return !has(element(app, window, strip(guitar.channel) + " .mixer-latency"), "hidden"); }));
+	// No latency yet: the readout shows none and the overview button is disabled.
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, strip(guitar.channel) + " .mixer-latency-value").at("text") == "0.00 ms"; }));
+	CHECK(
+		element(app, window, strip(guitar.channel) + " .mixer-latency-overview").at("attributes").contains("disabled"));
+
+	// A limiter in a slot reports its 1 ms of look-ahead: the readout shows it, and the overview opens.
+	const Json slot =
+		app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "builtin:limiter"}}).at("slot");
+	REQUIRE(app.waitUntil(
+		[&] { return app.call("plugin.get", {{"slot", slot.at("id")}}).at("slot").at("status") == "active"; }));
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, strip(guitar.channel) + " .mixer-latency-value").at("text") == "1.00 ms"; }));
+	CHECK(!element(app, window, strip(guitar.channel) + " .mixer-latency-overview")
+			.at("attributes")
+			.contains("disabled"));
+
+	// The overview (reference manual p. 499): the insert and the panner, then the total in the foot, in ms and
+	// samples. The limiter builtin has no low-latency mode, so its latency is marked (**).
+	click(app, window, strip(guitar.channel) + " .mixer-latency-overview");
+	CHECK(element(app, window, "#channel-latency-dialog .dialog-titlebar").at("text") ==
+		"Channel Latency Overview - Guitar");
+	REQUIRE(
+		app.waitUntil([&] { return elements(app, window, "#channel-latency-dialog .latency-rows tr").size() == 2; }));
+	const Json rows = elements(app, window, "#channel-latency-dialog .latency-rows tr");
+	CHECK(rows.at(0).at("text").get<std::string>().find("Limiter") == 0);
+	CHECK(rows.at(0).at("text").get<std::string>().find("Insert effect") != std::string::npos);
+	CHECK(rows.at(0).at("text").get<std::string>().find("1.00 (**)") != std::string::npos);
+	CHECK(rows.at(0).at("text").get<std::string>().find("48") != std::string::npos);
+	CHECK(rows.at(1).at("text").get<std::string>().find("Panner") != std::string::npos);
+	const Json total = elements(app, window, "#channel-latency-dialog .latency-total tr");
+	REQUIRE(total.size() == 1);
+	CHECK(total.at(0).at("text").get<std::string>().find("Total Channel Latency") == 0);
+	CHECK(total.at(0).at("text").get<std::string>().find("1.00") != std::string::npos);
+	click(app, window, "#channel-latency-dialog .buttons button");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#channel-latency-dialog").empty(); }));
+
+	// The strip's limiter on adds its look-ahead to the readout too.
+	app.call("channel.set", {{"channel", guitar.channel}, {"strip", {{"limiter", {{"on", true}}}}}});
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, strip(guitar.channel) + " .mixer-latency-value").at("text") == "2.00 ms"; }));
+}
+
 TEST_CASE("the mixer selects channels, and the agents and Move Selected Channels work on the selection", "[ui]")
 {
 	test::UiApp app({1200, 700});

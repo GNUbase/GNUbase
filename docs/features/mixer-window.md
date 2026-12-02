@@ -64,6 +64,8 @@ control's last step answered, its strip shows the engine's value; a refused one 
       .mixer-notes[section=notes]       Notepad, hidden by default: textarea.mixer-notes-field
       .mixer-fader[section=fader]       Fader: the panner (.mixer-pan), M, S and L (button[control], solo-mute-listen.md), the fader and .mixer-volume
         button.mixer-edit               Edit Channel Settings on a track's channel (channel-settings.md)
+      .mixer-latency[section=latency]  Channel Latency (audio channels), hidden by default: .mixer-latency-value, the total in ms,
+        and button.mixer-latency-overview, Open Channel Latency Overview (#119, latency-and-monitoring.md)
 ```
 
 - **Channels** (p. 438): the input busses first, then the channels of the tracks from top to bottom (audio,
@@ -142,6 +144,16 @@ control's last step answered, its strip shows the engine's value; a refused one 
   changes, so a note still being typed counts as one. Another project that came in the meantime (`project.reset`) drops
   it, as the inspector does. The picture section shows the track's picture (an `<img>`, or an `<svg>` for SVG files); a
   double click opens the OS's file dialog for a picture, in the mixer's window, then `track.set`.
+- **Channel Latency** (pp. 498-499, #119, [latency-and-monitoring.md](latency-and-monitoring.md)): an audio channel's
+  strip has a Channel Latency section, hidden by default and shown from the Set up Window Layout pane. Its readout
+  (`.mixer-latency-value`) shows the channel's total latency in ms, with the samples in its tooltip, from the engine's
+  `channel.latency`, which the mixer reads when the project, a slot's plugin, latency constraining or the channel's
+  slots, strip limiter or record enable change; while the total is 0, the section's Open Channel Latency Overview button
+  (`.mixer-latency-overview`) is disabled, as the overview is available only if latencies are present (p. 498). The
+  button opens the Channel Latency Overview dialog (`resources/ui/channel-latency.rml`) for the channel: one row per
+  source of its `channel.latency` — its name (marked `(*)` in its low-latency mode, `(**)` turned off by latency
+  constraining), its type (insert effect, channel strip module or panner), its latency in ms and in samples — and a
+  Total Channel Latency row.
 
 ## Windows and the lower zone
 
@@ -188,12 +200,12 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 ## Not yet
 
 The Zones tab (locking channels to the left and right), the History and Snapshots tabs and the right zone; the channel
-overview, the meter bridge, Channel Latency, the inserts section (#113), routing selected channels to incrementing
-busses with Shift (p. 471) and the channel meters' colors (the +3 dB digital scale's color handles, pp. 467-468,
-[metering.md](metering.md)); channel visibility configurations, linking mixers ([link-groups.md](link-groups.md) links
-channels), the zoom palette and the transport buttons of the toolbar (the state buttons: solo-mute-listen.md); the track
-pictures browser and pictures in the track list; and the Functions menu of the mixer windows (pp. 461-462). The windows'
-places are kept in `ui.layout` and workspaces ([workspaces.md](workspaces.md)).
+overview, the meter bridge, the inserts section (#113), routing selected channels to incrementing busses with Shift (p.
+471) and the channel meters' colors (the +3 dB digital scale's color handles, pp. 467-468, [metering.md](metering.md));
+channel visibility configurations, linking mixers ([link-groups.md](link-groups.md) links channels), the zoom palette
+and the transport buttons of the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and
+pictures in the track list; and the Functions menu of the mixer windows (pp. 461-462). The windows' places are kept in
+`ui.layout` and workspaces ([workspaces.md](workspaces.md)).
 
 ## Checks
 
@@ -231,6 +243,11 @@ places are kept in `ui.layout` and workspaces ([workspaces.md](workspaces.md)).
   the strip made again shows the engine's volume; a strip made again while its fader's step is in flight shows the
   engine's volume at once, not the widget's default. The lower zone's mixer in the default theme, with colored and plain
   names, is compared with the golden image `lower-zone-mixer.png`.
+  The Channel Latency section, shown from the setup pane, reads the channel's total latency from `channel.latency`
+  as a limiter in a slot reports its 1 ms and the strip's limiter adds its look-ahead, the Open Channel Latency
+  Overview button opens the dialog with the insert and panner rows and the total in ms and samples and is disabled
+  while there is no latency (#119, [latency-and-monitoring.md](latency-and-monitoring.md),
+  `tests/channellatency_tests.cpp`).
 - `tests/mixerwindow_tests.cpp`: Shift+Alt routing with the mouse and the keyboard, including a bus already selected, No
   Bus, plain choices after modified ones, mixed channel selections, MIDI outputs, one-step undo and redo, and a refused
   routing choice that leaves every selected channel and the history as they were and restores the list.
