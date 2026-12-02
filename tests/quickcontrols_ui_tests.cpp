@@ -18,6 +18,7 @@
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/ElementUtilities.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -154,6 +155,16 @@ namespace
 	{
 		return ".inspector [section=quickControls] ";
 	}
+
+	// The one Rml element the selector matches, in any of the context's documents.
+	Rml::Element* findElement(test::UiApp& app, const std::string& selector)
+	{
+		Rml::Context& context = app.main().context();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (Rml::Element* found = context.GetDocument(i)->QuerySelector(selector))
+				return found;
+		return nullptr;
+	}
 }
 
 TEST_CASE("the inspector's Quick Controls section assigns parameters to slots and changes their values", "[ui]")
@@ -245,4 +256,33 @@ TEST_CASE("the inspector's Quick Controls section is unavailable without a chann
 	// Clearing from another client empties the slot in the list again.
 	window.call("quickControl.clear", {{"track", audio}});
 	CHECK(window.shows(slot0, ""));
+}
+
+TEST_CASE("the inspector's Quick Controls section's assignment lists are wide enough for their text", "[ui]")
+{
+	Window window;
+	const uint64_t keys = window.addTrack({{"type", "audio"}, {"name", "Keys"}});
+	window.list.select({keys});
+	const std::string slot0 = section() + "select[control=quickControl-0]";
+	REQUIRE(window.app.waitUntil([&] { return window.optionCount(slot0) > 1; }));
+
+	// Every slot's assignment list fits its selected text on one line. The window is at a dp ratio of 1, so the
+	// list's box must be at least the text's width plus the 24 dp the arrow takes, the value's 6 dp left padding and
+	// the 2 dp border.
+	for (size_t slot = 0; slot < engine::g_maxQuickControls; ++slot)
+	{
+		const std::string selector = section() + "select[control=quickControl-" + std::to_string(slot) + "]";
+		REQUIRE(window.app.waitUntil([&] { return window.optionCount(selector) > 1; }));
+		const Json found = element(window.app, selector);
+		const int width = found.at("box").at("width").get<int>();
+		std::string selected;
+		for (const Json& option : found.at("options"))
+			if (option.at("selected").get<bool>())
+				selected = option.at("text").get<std::string>();
+		REQUIRE(!selected.empty());
+		Rml::Element* list = findElement(window.app, selector);
+		REQUIRE(list != nullptr);
+		const int textWidth = Rml::ElementUtilities::GetStringWidth(list, selected);
+		CHECK(width >= textWidth + 32);
+	}
 }

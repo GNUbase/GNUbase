@@ -23,12 +23,12 @@ control. Assignments are saved with the project.
   Duplicating a track (`track.duplicate`) gives the copied plugins new slot ids and remaps the quick controls' plugin
   targets to them, as it does the automation lanes'.
 - **Inspector.** The Quick Controls section (`[section=quickControls]`, pp. 1007–1010) shows a row per slot: a
-  drop-down list of the track's parameters (No Parameter first) for the assignment, and the value — a drop-down list
-  of the options for a stepped parameter, a value field for the others. A drag, wheel turns or a held arrow key on the
-  value are one undo step. A right click on the section header opens its context menu with Remove All QC Assignments.
-  The section is unavailable on tracks without a channel. The slots and the parameter list are read with
-  `quickControl.list` and `parameter.list` whenever the track shown or the project read changes, so another client's
-  changes show.
+  drop-down list of the track's parameters (No Parameter first) for the assignment — the list has a width of its own,
+  so that its selected text shows on one line — and the value, a drop-down list of the options for a stepped parameter
+  or a value field for the others. A drag, wheel turns or a held arrow key on the value are one undo step. A right
+  click on the section header opens its context menu with Remove All QC Assignments. The section is unavailable on
+  tracks without a channel. The slots and the parameter list are read with `quickControl.list` and `parameter.list`
+  whenever the track shown or the project read changes, so another client's changes show.
 
 ## Not yet
 
@@ -55,4 +55,5 @@ the slots (pp. 1088–1090, saved globally, with pick-up mode), which needs the 
 - `tests/quickcontrols_ui_tests.cpp`: the inspector's section assigns Volume and Mute to slots from the drop-down
   lists, the value field and the options list change the parameters (one undo step, undo takes it back), No Parameter
   and Remove All QC Assignments from the section header's context menu clear the slots, the section is unavailable on
-  a marker track, and assignments and values from another client show.
+  a marker track, assignments and values from another client show, and every assignment list's box is at least as
+  wide as its selected text needs on one line.

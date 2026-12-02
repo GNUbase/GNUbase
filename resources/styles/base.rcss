@@ -2786,9 +2786,12 @@ splitter.column .splitter-grip-horizontal
 }
 
 /* The Quick Controls section's rows (docs/features/quick-controls.md): the parameter assigned to the slot and its
-   value share the row. */
+   value share the row. The assignment list gets a width of its own, so that its selected text, No Parameter for an
+   empty slot, shows on one line instead of wrapping and being cut off; the value takes the rest of the row. */
 .inspector-row.quick-control > select
 {
+	flex: 0 1 auto;
+	width: 128dp;
 	margin-right: 2dp;
 }
 
