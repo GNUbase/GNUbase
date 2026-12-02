@@ -54,6 +54,16 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
 - **Dither and normalizing.** `dither` adds TPDF dither (the built-in dither's core, `dsp::Dither`, without noise
   shaping) when writing 16 or 24 bits; its noise comes from a fixed seed, so the same export gives the same file.
   `normalize` scales each file so that its peak is that many dBFS (-60 to 0).
+- **Channel modes** (p. 1483). `channelMode` defaults to `interleaved`, keeping every speaker in one file as before.
+  `split` writes one mono file per speaker, with a suffix such as `-L`, `-R` or `-LFE`, using the exported channel's
+  speaker order, including formats with the same channel count but different speakers. Each result names its original
+  `channel` and its `speaker`. All files come from the same render pass. `mono` sums stereo at the project's stereo pan
+  law's center gain; surround is the sum of all speakers, including LFE, divided by their count; mono stays unchanged.
+  `leftRight` writes the left and right speakers alone into a stereo file, without folding in the other speakers. It
+  refuses a mono source before starting a job or creating a folder. Modes apply after the selected render point and
+  panner, before sample rate conversion, normalization and dither; split files are normalized individually. Naming
+  conflicts, overwrite staging and cancellation cleanup apply to every resulting file. Quick export, render in place and
+  freeze keep their interleaved defaults.
 - **Two passes per file.** As it renders, each file is written at 32-bit float, after the sample rate conversion, into a
   part file next to it (`<file>.part`), which measures its peak and where its last audible sample is. Then the part file
   is copied into the file's format, with the gain and the dither, and removed. A failed export removes its part files
@@ -90,8 +100,8 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
 - Real-time export (p. 1485), with the meters updating.
 - Cycle marker and arranger ranges (p. 1480), and the Effects choices for several channels: dry, and through groups,
   sends and the master (p. 1484).
-- Export as split channels, mono downmix and L/R from surround (p. 1483); marker and iXML chunks; the Broadcast Wave
-  chunk in the export dialog.
+- The export dialog's channel mode selector (p. 1483); marker and iXML chunks; the Broadcast Wave chunk in the export
+  dialog.
 - The export queue, saved with the project (pp. 1490–1494); file format presets (p. 1501); naming schemes
   (pp. 1486–1488); Always Ask for conflicts; After Export (create an audio track, insert into the pool, new project).
 - Keep Dialog Open; a folder chooser and recent paths; Show in Explorer/Finder; channel search and syncing the
@@ -115,6 +125,12 @@ MIDI played into the live engine with `midi.inject` stays out of an export. `tes
 that a second client can edit and remove an exported track while the job is held, without changing its audio, and that
 exports take no track locks. `tests/mixdown_ui_tests.cpp` drives the real export dialog, the render progress and Cancel
 through the automation API.
+
+The channel mode tests in `tests/mixdown_tests.cpp` compare split and L/R files with the corresponding interleaved
+samples, covering mono, stereo, LRS+LFE, 5.1 and 7.1, multiple channels in one pass, the stereo panner and every render
+point. Mono tests cover every stereo pan law and surround averaging including LFE. Other tests cover conversion and
+individual normalization in WAV, AIFF and FLAC, deterministic dither, unique names, cancellation cleanup and
+preservation of existing files during a cancelled overwrite, and rejection of L/R from mono before a folder is created.
 
 `tests/renderinplace_tests.cpp` checks that a group export instantiates its upstream plugin without unrelated slots,
 that a private plugin failure fails freeze and render in place without changing history or leaving tracks locked, that

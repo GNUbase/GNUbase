@@ -720,6 +720,31 @@ TEST_CASE("link groups link the routing, the inserts, the automation read/write 
 	run(client, "automationLane.set", {{"lane", laneA}, {"read", true}, {"linked", false}});
 	CHECK(readOf(laneA) == true);
 	CHECK(readOf(laneB) == false);
+	// The write flag goes on the same way as the read flag.
+	const auto writeOf = [&client](ObjectId lane)
+	{
+		const Json listed = run(client, "automationLane.list");
+		for (const Json& item : listed.at("lanes"))
+			if (item.at("id") == lane)
+				return item.at("write").get<bool>();
+		FAIL("no lane " << lane);
+	};
+	run(client, "automationLane.set", {{"lane", laneA}, {"write", true}});
+	CHECK(writeOf(laneA) == true);
+	CHECK(writeOf(laneB) == true);
+	run(client, "automationLane.set", {{"lane", laneA}, {"write", false}, {"linked", false}});
+	CHECK(writeOf(laneA) == false);
+	CHECK(writeOf(laneB) == true);
+	// Adding a lane with the write flag on passes it on too (a MIDI track's lanes are its mute and controllers).
+	const ObjectId muteA =
+		run(client, "automationLane.add", {{"track", trackOf(client, a)}, {"target", {{"type", "mute"}}}})
+			.at("lane")
+			.at("id")
+			.get<ObjectId>();
+	CHECK(writeOf(muteA) == false);
+	run(client, "automationLane.add",
+		{{"track", trackOf(client, midi)}, {"target", {{"type", "mute"}}}, {"write", true}});
+	CHECK(writeOf(muteA) == true);
 
 	// Selection is a flag the views read (p. 460): on by default, changed by linkGroup.set.
 	CHECK(groups(client).at(0).at("selection") == true);

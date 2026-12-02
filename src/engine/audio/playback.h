@@ -78,6 +78,10 @@ namespace gnubase::engine
 	// treatMutedLikeDeleted is the user setting editing.treatMutedAudioLikeDeleted (reference manual pp. 228, 1597).
 	Playlist makePlaylist(const RenderSnapshot& snapshot, const RenderChannel& channel, bool treatMutedLikeDeleted);
 
+	// A playlist of only the given events of a track's playlist: each layer keeps the entries of those events, with
+	// the fades and crossfade curves the whole track's playlist built for them. For auditioning chosen events.
+	Playlist onlyEvents(const Playlist& playlist, const std::set<ObjectId>& events);
+
 	// Plays the clips of audio tracks from disk streams. Each track has a few voices: disk streams of its clips that
 	// the command thread positions ahead of time ("cueing") wherever playback enters a playlist entry: the cursor
 	// when playback starts or locates, the start of each next entry, and the cycle's left locator. At such a point

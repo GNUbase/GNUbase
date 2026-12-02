@@ -30,6 +30,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -1851,113 +1852,133 @@ namespace
 			addTrack(app, "audio", "Track " + std::to_string(track + 1));
 		return guitar;
 	}
+
+	// Every view read the whole project after each step of a drag, which lagged behind the mouse in large projects
+	// (#1881): the views take channel.changed instead, and read only after other changes. The test cases below drag in
+	// a project of 18 tracks, with the project window, the inspector and the mixer open. Each gesture has a test case
+	// of its own, since each starts the app: all five in one took 170 to 300 s under tsan, and ctest stops a test at
+	// 300 s.
+	struct DragFixture
+	{
+		DragFixture() : app({1024, 600}), display(app.appUi().showProject())
+		{
+			app.appUi().docking().open("inspector");
+			guitar = addTracks(app, 16);
+			// A selected part, which the info line shows (event.get) after each project read.
+			const Added keys = addTrack(app, "midi", "Keys");
+			const Json part =
+				app.call("midiPart.add", {{"track", keys.track}, {"position", 0}, {"length", 1920}}).at("part");
+			REQUIRE(app.waitUntil([&] { return display.project().at("midiParts").size() == 1; }));
+			display.select({part.at("id").get<uint64_t>()});
+			app.appUi().trackList()->select({guitar.track});
+			window = openMixer(app, 1);
+			fader = strip(guitar.channel) + " fader";
+			REQUIRE(app.waitUntil(
+				[this] { return elements(app, window, fader).size() == 1 && valueOf(app, main, field) == 0.0; }));
+			position = historyPosition(app);
+		}
+
+		Json channel() { return channelJson(app, guitar.channel); }
+
+		test::UiApp app;
+		ui::EventDisplay& display;
+		Added guitar;
+		Window window;
+		const Window main = std::nullopt;
+		std::string fader;
+		const std::string field = ".inspector valuefield[control=volume]";
+		int64_t position = 0;
+	};
 }
 
-TEST_CASE("a fader, panner or send drag follows the mouse without reading the project, in one undo step", "[ui]")
+TEST_CASE("a fader drag follows the mouse without reading the project, in one undo step", "[ui]")
 {
-	// Every view read the whole project after each step of a drag, which lagged behind the mouse in large projects
-	// (#1881): the views take channel.changed instead, and read only after other changes.
-	test::UiApp app({1024, 600});
-	ui::EventDisplay& display = app.appUi().showProject();
-	app.appUi().docking().open("inspector");
-	const Added guitar = addTracks(app, 16);
-	// A selected part, which the info line shows (event.get) after each project read.
-	const Added keys = addTrack(app, "midi", "Keys");
-	const Json part = app.call("midiPart.add", {{"track", keys.track}, {"position", 0}, {"length", 1920}}).at("part");
-	REQUIRE(app.waitUntil([&] { return display.project().at("midiParts").size() == 1; }));
-	display.select({part.at("id").get<uint64_t>()});
-	app.appUi().trackList()->select({guitar.track});
-	const Window window = openMixer(app, 1);
-	const Window main = std::nullopt;
-	const std::string fader = strip(guitar.channel) + " fader";
-	const std::string field = ".inspector valuefield[control=volume]";
-	REQUIRE(
-		app.waitUntil([&] { return elements(app, window, fader).size() == 1 && valueOf(app, main, field) == 0.0; }));
-	const auto channel = [&] { return channelJson(app, guitar.channel); };
-	const int64_t position = historyPosition(app);
+	DragFixture f;
+	const Drag dragged = drag(f.app, f.window, f.fader, 100);
+	CHECK(dragged.reads <= 1);
+	CHECK(dragged.queries <= 2);
+	CHECK(dragged.value < 0.0);
+	// The fader, its dB text, the inspector and the engine end at the same value, in one undo step.
+	CHECK(f.channel().at("volume") == Catch::Approx(dragged.value).margin(0.001));
+	const auto text = [&f]
+	{ return element(f.app, f.window, strip(f.guitar.channel) + " .mixer-volume").at("text").get<std::string>(); };
+	CHECK(std::stod(text()) == Catch::Approx(dragged.value).margin(0.051));
+	CHECK(valueOf(f.app, f.main, f.field) == Catch::Approx(dragged.value).margin(0.051));
+	CHECK(historyPosition(f.app) == f.position + 1);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil(
+		[&f] { return valueOf(f.app, f.window, f.fader) == 0.0 && valueOf(f.app, f.main, f.field) == 0.0; }));
+	CHECK(text() == "0.0");
+	CHECK(f.channel().at("volume") == 0.0);
 
-	SECTION("the fader")
-	{
-		const Drag dragged = drag(app, window, fader, 100);
-		CHECK(dragged.reads <= 1);
-		CHECK(dragged.queries <= 2);
-		CHECK(dragged.value < 0.0);
-		// The fader, its dB text, the inspector and the engine end at the same value, in one undo step.
-		CHECK(channel().at("volume") == Catch::Approx(dragged.value).margin(0.001));
-		const auto text = [&]
-		{ return element(app, window, strip(guitar.channel) + " .mixer-volume").at("text").get<std::string>(); };
-		CHECK(std::stod(text()) == Catch::Approx(dragged.value).margin(0.051));
-		CHECK(valueOf(app, main, field) == Catch::Approx(dragged.value).margin(0.051));
-		CHECK(historyPosition(app) == position + 1);
-		app.call("history.undo");
-		REQUIRE(app.waitUntil([&] { return valueOf(app, window, fader) == 0.0 && valueOf(app, main, field) == 0.0; }));
-		CHECK(text() == "0.0");
-		CHECK(channel().at("volume") == 0.0);
+	// A step that changes more than a channel still has those views ask, so the counts above see them.
+	size_t asked = 0;
+	const ui::Subscription inPlace =
+		f.app.appUi().binding().onResult("editor.inPlace", [&asked](const engine::Result&) { ++asked; });
+	f.app.call("track.set", {{"track", f.guitar.track}, {"name", "Lead"}});
+	CHECK(f.app.waitUntil([&asked] { return asked != 0; }));
+}
 
-		// A step that changes more than a channel still has those views ask, so the counts above see them.
-		size_t asked = 0;
-		const ui::Subscription inPlace =
-			app.appUi().binding().onResult("editor.inPlace", [&asked](const engine::Result&) { ++asked; });
-		app.call("track.set", {{"track", guitar.track}, {"name", "Lead"}});
-		CHECK(app.waitUntil([&asked] { return asked != 0; }));
-	}
+TEST_CASE(
+	"a drag of the inspector's volume field follows the mouse without reading the project, in one undo step", "[ui]")
+{
+	DragFixture f;
+	const Drag dragged = drag(f.app, f.main, f.field, 100);
+	CHECK(dragged.reads <= 1);
+	CHECK(dragged.queries <= 2);
+	CHECK(dragged.value != 0.0);
+	CHECK(f.channel().at("volume") == Catch::Approx(dragged.value).margin(0.051));
+	REQUIRE(f.app.waitUntil(
+		[&] { return valueOf(f.app, f.window, f.fader) == Catch::Approx(dragged.value).margin(0.051); }));
+	CHECK(historyPosition(f.app) == f.position + 1);
+}
 
-	SECTION("the inspector's volume field")
-	{
-		const Drag dragged = drag(app, main, field, 100);
-		CHECK(dragged.reads <= 1);
-		CHECK(dragged.queries <= 2);
-		CHECK(dragged.value != 0.0);
-		CHECK(channel().at("volume") == Catch::Approx(dragged.value).margin(0.051));
-		REQUIRE(
-			app.waitUntil([&] { return valueOf(app, window, fader) == Catch::Approx(dragged.value).margin(0.051); }));
-		CHECK(historyPosition(app) == position + 1);
-	}
+TEST_CASE("a panner drag follows the mouse without reading the project, in one undo step", "[ui]")
+{
+	DragFixture f;
+	const std::string pan = strip(f.guitar.channel) + " [param=pan]";
+	const Drag dragged = drag(f.app, f.window, pan, 100);
+	CHECK(dragged.reads <= 1);
+	CHECK(dragged.queries <= 2);
+	CHECK(dragged.value != 0.0);
+	CHECK(f.channel().at("pan") == Catch::Approx(dragged.value).margin(1e-4));
+	CHECK(historyPosition(f.app) == f.position + 1);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return valueOf(f.app, f.window, pan) == 0.0; }));
+	CHECK(f.channel().at("pan") == 0.0);
+}
 
-	SECTION("the panner")
-	{
-		const std::string pan = strip(guitar.channel) + " [param=pan]";
-		const Drag dragged = drag(app, window, pan, 100);
-		CHECK(dragged.reads <= 1);
-		CHECK(dragged.queries <= 2);
-		CHECK(dragged.value != 0.0);
-		CHECK(channel().at("pan") == Catch::Approx(dragged.value).margin(1e-4));
-		CHECK(historyPosition(app) == position + 1);
-		app.call("history.undo");
-		REQUIRE(app.waitUntil([&] { return valueOf(app, window, pan) == 0.0; }));
-		CHECK(channel().at("pan") == 0.0);
-	}
+TEST_CASE("wheel turns on a panner follow the mouse without reading the project, in one undo step", "[ui]")
+{
+	// The ticket's other gestures, wheel turns and held arrow keys, send their steps as a drag does (sendStep).
+	DragFixture f;
+	const std::string pan = strip(f.guitar.channel) + " [param=pan]";
+	const Drag turned = drag(f.app, f.window, pan, 30, Gesture::Wheel);
+	CHECK(turned.reads <= 1);
+	CHECK(turned.queries <= 2);
+	CHECK(turned.value < 0.0);
+	CHECK(f.channel().at("pan") == Catch::Approx(turned.value).margin(1e-4));
+	CHECK(historyPosition(f.app) == f.position + 1);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return valueOf(f.app, f.window, pan) == 0.0; }));
+	CHECK(f.channel().at("pan") == 0.0);
+}
 
-	SECTION("wheel turns on the panner")
-	{
-		// The ticket's other gestures, wheel turns and held arrow keys, send their steps as a drag does (sendStep).
-		const std::string pan = strip(guitar.channel) + " [param=pan]";
-		const Drag turned = drag(app, window, pan, 30, Gesture::Wheel);
-		CHECK(turned.reads <= 1);
-		CHECK(turned.queries <= 2);
-		CHECK(turned.value < 0.0);
-		CHECK(channel().at("pan") == Catch::Approx(turned.value).margin(1e-4));
-		CHECK(historyPosition(app) == position + 1);
-		app.call("history.undo");
-		REQUIRE(app.waitUntil([&] { return valueOf(app, window, pan) == 0.0; }));
-		CHECK(channel().at("pan") == 0.0);
-	}
-
-	SECTION("a send's level")
-	{
-		showSends(app, window, guitar.channel);
-		const std::string knob = strip(guitar.channel) + " [param=\"sends.1.level\"]";
-		const double before = valueOf(app, window, knob);
-		const Drag dragged = drag(app, window, knob, 100);
-		CHECK(dragged.reads <= 1);
-		CHECK(dragged.queries <= 2);
-		CHECK(dragged.value < before);
-		CHECK(channel().at("sends")[0].at("level") == Catch::Approx(dragged.value).margin(0.001));
-		CHECK(historyPosition(app) == position + 1);
-		app.call("history.undo");
-		REQUIRE(app.waitUntil([&] { return valueOf(app, window, knob) == before; }));
-		CHECK(channel().at("sends")[0].at("level") == before);
-	}
+TEST_CASE("a send level drag follows the mouse without reading the project, in one undo step", "[ui]")
+{
+	DragFixture f;
+	showSends(f.app, f.window, f.guitar.channel);
+	const std::string knob = strip(f.guitar.channel) + " [param=\"sends.1.level\"]";
+	const double before = valueOf(f.app, f.window, knob);
+	const Drag dragged = drag(f.app, f.window, knob, 100);
+	CHECK(dragged.reads <= 1);
+	CHECK(dragged.queries <= 2);
+	CHECK(dragged.value < before);
+	CHECK(f.channel().at("sends")[0].at("level") == Catch::Approx(dragged.value).margin(0.001));
+	CHECK(historyPosition(f.app) == f.position + 1);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return valueOf(f.app, f.window, knob) == before; }));
+	CHECK(f.channel().at("sends")[0].at("level") == before);
 }
 
 TEST_CASE("an editor opened after a channel last changed asks for no view when a fader moves it", "[ui]")
@@ -2016,4 +2037,351 @@ TEST_CASE("a fader drag in a project of 64 tracks reports its time per move", "[
 		<< sum / static_cast<double>(times.size()) << " ms per move on average, " << times[times.size() / 2]
 		<< " ms median, " << times[(times.size() * 9) / 10] << " ms at the 90th percentile; " << dragged.reads
 		<< " project reads");
+}
+
+TEST_CASE("the mixer selects channels, and the agents and Move Selected Channels work on the selection", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "audio", "A");
+	const Added b = addTrack(app, "audio", "B");
+	const Added c = addTrack(app, "audio", "C");
+	const Added d = addTrack(app, "audio", "D");
+	const uint64_t input = bus(app, "input");
+	const uint64_t output = bus(app, "output");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 6; }));
+
+	const auto selected = [&]
+	{
+		std::vector<uint64_t> ids;
+		for (const Json& strip : elements(app, window, ".mixer-channel.selected"))
+			ids.push_back(std::stoull(strip.at("attributes").at("channel").get<std::string>()));
+		return ids;
+	};
+	const auto trackOrder = [&]
+	{
+		const Json project = app.call("project.get");
+		std::vector<uint64_t> ids;
+		for (const Json& track : project.at("tracks"))
+			ids.push_back(track.at("id").get<uint64_t>());
+		return ids;
+	};
+	const auto name = [](const Added& track) { return strip(track.channel) + " .mixer-channel-name"; };
+	// Opens the strip context menu's Move Selected Channels submenu.
+	const auto openMoveMenu = [&]
+	{
+		REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-channel-menu"), "open"); }));
+		app.ui().move(window, {"#mixer-channel-menu > menuitem", 0, std::nullopt});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// A click selects the channel, and one in the fader section outside the strips clears the selection.
+	click(app, window, name(a));
+	CHECK(selected() == std::vector<uint64_t>{a.channel});
+	click(app, window, name(b));
+	CHECK(selected() == std::vector<uint64_t>{b.channel});
+	app.ui().click(window, {".mixer-channels", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(selected().empty());
+
+	// Ctrl-click adds a channel to the selection, Shift-click selects the range from the anchor.
+	click(app, window, name(a));
+	app.ui().click(window, {name(c), 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(selected() == std::vector<uint64_t>{a.channel, c.channel});
+	app.ui().click(window, {name(d), 0, std::nullopt}, ui::MouseButton::Left, 1, {"shift"});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(selected() == std::vector<uint64_t>{c.channel, d.channel});
+	app.ui().click(window, {name(a), 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(selected() == std::vector<uint64_t>{a.channel, c.channel, d.channel});
+
+	// The agents that use the selection (reference manual p. 456) are disabled while nothing is selected.
+	app.ui().click(window, {".mixer-channels", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, window, "#mixer-agents");
+	CHECK(
+		element(app, window, "#mixer-agents-menu menuitem[agent=showSelected]").at("attributes").contains("disabled"));
+	CHECK(
+		element(app, window, "#mixer-agents-menu menuitem[agent=hideSelected]").at("attributes").contains("disabled"));
+	app.ui().key(window, "Escape");
+
+	// Show Only Selected Channels shows the selected ones alone, Hide Selected hides them.
+	click(app, window, name(a));
+	app.ui().click(window, {name(c), 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, window, "#mixer-agents");
+	click(app, window, "#mixer-agents-menu menuitem[agent=showSelected]");
+	REQUIRE(app.waitUntil([&] { return strips(app, window) == std::vector<uint64_t>{a.channel, c.channel}; }));
+	const Json hidden = app.call("mixer.get", {{"mixer", "window1"}}).at("hidden");
+	CHECK(std::set<uint64_t>(hidden.begin(), hidden.end()) == std::set<uint64_t>{input, b.channel, d.channel, output});
+	click(app, window, "#mixer-agents");
+	click(app, window, "#mixer-agents-menu menuitem[agent=showAll]");
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 6; }));
+	click(app, window, "#mixer-agents");
+	click(app, window, "#mixer-agents-menu menuitem[agent=hideSelected]");
+	REQUIRE(app.waitUntil(
+		[&] { return strips(app, window) == std::vector<uint64_t>{input, b.channel, d.channel, output}; }));
+	click(app, window, "#mixer-agents");
+	click(app, window, "#mixer-agents-menu menuitem[agent=showAll]");
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 6; }));
+
+	// A right click on a channel that isn't selected selects it alone, for the strip's context menu.
+	app.ui().click(window, {name(b), 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(selected() == std::vector<uint64_t>{b.channel});
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-channel-menu"), "open"); }));
+
+	// Move Selected Channels (reference manual p. 496): the selected channels move as one block.
+	click(app, window, name(a));
+	app.ui().click(window, {name(b), 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(selected() == std::vector<uint64_t>({a.channel, b.channel}));
+	app.ui().click(window, {name(b), 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	openMoveMenu();
+	click(app, window, "#mixer-channel-menu menuitem[move-selected=next]");
+	REQUIRE(app.waitUntil([&] { return trackOrder() == std::vector<uint64_t>{c.track, a.track, b.track, d.track}; }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return strips(app, window) ==
+				std::vector<uint64_t>{input, c.channel, a.channel, b.channel, d.channel, output};
+		}));
+	app.ui().click(window, {name(a), 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	openMoveMenu();
+	click(app, window, "#mixer-channel-menu menuitem[move-selected=first]");
+	REQUIRE(app.waitUntil([&] { return trackOrder() == std::vector<uint64_t>{a.track, b.track, c.track, d.track}; }));
+	app.ui().click(window, {name(b), 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	openMoveMenu();
+	click(app, window, "#mixer-channel-menu menuitem[move-selected=last]");
+	REQUIRE(app.waitUntil([&] { return trackOrder() == std::vector<uint64_t>{c.track, d.track, a.track, b.track}; }));
+
+	// Dragging several selected channels at once (pp. 496-497) shows the drop line where they go, and moves them all
+	// there: A and B are selected and dragged onto C, which they came from behind, so they go before it.
+	click(app, window, name(a));
+	app.ui().click(window, {name(b), 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(selected() == std::vector<uint64_t>({a.channel, b.channel}));
+	app.ui().press(window, {name(a), 0, std::nullopt}, ui::MouseButton::Left, {});
+	app.ui().move(window, {name(c), 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(has(element(app, window, ".mixer-drop-line"), "shown"));
+	app.ui().release(window, {name(c), 0, std::nullopt}, ui::MouseButton::Left, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!has(element(app, window, ".mixer-drop-line"), "shown"));
+	REQUIRE(app.waitUntil([&] { return trackOrder() == std::vector<uint64_t>{a.track, b.track, c.track, d.track}; }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return strips(app, window) ==
+				std::vector<uint64_t>{input, a.channel, b.channel, c.channel, d.channel, output};
+		}));
+
+	// To New Folder moves the selected tracks into a new folder.
+	app.ui().click(window, {name(a), 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	openMoveMenu();
+	click(app, window, "#mixer-channel-menu menuitem[move-selected=newFolder]");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json project = app.call("project.get");
+			uint64_t parent = 0;
+			for (const Json& track : project.at("tracks"))
+				if (track.at("id") == a.track)
+					parent = track.at("parent").get<uint64_t>();
+			REQUIRE(parent != 0);
+			for (const Json& track : project.at("tracks"))
+				if (track.at("id") == b.track)
+					CHECK(track.at("parent") == parent);
+			return true;
+		}));
+}
+
+TEST_CASE("Find Track/Channel selects the channel it finds, and a bus's strip has a fader that sends bus.set", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	addTrack(app, "audio", "Alpha");
+	const Added b = addTrack(app, "audio", "Beta");
+	const uint64_t input = bus(app, "input");
+	const uint64_t output = bus(app, "output");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 4; }));
+
+	const auto selected = [&]
+	{
+		std::vector<uint64_t> ids;
+		for (const Json& strip : elements(app, window, ".mixer-channel.selected"))
+			ids.push_back(std::stoull(strip.at("attributes").at("channel").get<std::string>()));
+		return ids;
+	};
+
+	// The channel Find Track/Channel picks is selected (reference manual pp. 449-450).
+	click(app, window, "#mixer-find");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-find-menu"), "open"); }));
+	click(app, window, "#mixer-find-menu menuitem[find=" + std::to_string(b.channel) + "]");
+	CHECK(selected() == std::vector<uint64_t>{b.channel});
+
+	// An input or output bus's strip has a fader and its dB text (reference manual p. 440), which sends bus.set as one
+	// undo step, and the engine's answer shows.
+	CHECK(elements(app, window, strip(input) + " fader").size() == 1);
+	CHECK(elements(app, window, strip(output) + " fader").size() == 1);
+	CHECK(element(app, window, strip(output) + " .mixer-volume").at("text") == "0.0");
+	const std::string fader = strip(output) + " fader";
+	const int64_t position = historyPosition(app);
+	const Drag dragged = drag(app, window, fader, 20);
+	// Each step of the drag is a bus.volume.changed, which the views that show no bus name or ports take without a
+	// project read, as a channel's levels (#1881).
+	CHECK(dragged.reads <= 1);
+	CHECK(dragged.value < 0.0);
+	const auto busVolume = [&]
+	{
+		const Json project = app.call("project.get");
+		for (const Json& entry : project.at("busses"))
+			if (entry.at("id") == output)
+				return entry.at("volume").get<double>();
+		return 0.0;
+	};
+	CHECK(busVolume() == Catch::Approx(dragged.value).margin(0.001));
+	CHECK(valueOf(app, window, fader) == Catch::Approx(dragged.value).margin(0.001));
+	CHECK(std::stod(element(app, window, strip(output) + " .mixer-volume").at("text").get<std::string>()) ==
+		Catch::Approx(dragged.value).margin(0.051));
+	CHECK(historyPosition(app) == position + 1);
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return busVolume() == 0.0 && valueOf(app, window, fader) == 0.0; }));
+	CHECK(element(app, window, strip(output) + " .mixer-volume").at("text") == "0.0");
+
+	// The input bus's fader works the same, and a MIDI channel's strip still has none.
+	const Added midi = addTrack(app, "midi", "Keys");
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 5; }));
+	CHECK(elements(app, window, strip(midi.channel) + " fader").empty());
+	const std::string inFader = strip(input) + " fader";
+	const Drag inDragged = drag(app, window, inFader, 20);
+	CHECK(inDragged.reads <= 1);
+	CHECK(inDragged.value < 0.0);
+	const Json project = app.call("project.get");
+	for (const Json& entry : project.at("busses"))
+		if (entry.at("id") == input)
+			CHECK(entry.at("volume") == Catch::Approx(inDragged.value).margin(0.001));
+}
+
+TEST_CASE("a channel strip's Freeze Channel button freezes and unfreezes its track, lit while frozen", "[ui]")
+{
+	// Reference manual pp. 220, 991-993: Freeze Channel on the strip opens the Freeze Channel Options dialog, in the
+	// mixer's own window, and on a frozen track the Unfreeze Channel Options dialog; the button lights up while the
+	// track is frozen.
+	test::UiApp app({1200, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const Json synthAdded =
+		app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}, {"name", "Synth"}});
+	const Added synth{
+		synthAdded.at("track").at("id").get<uint64_t>(), synthAdded.at("channel").at("id").get<uint64_t>()};
+	const Json part = app.call("midiPart.add", {{"track", synth.track}, {"position", 0}, {"length", 4800}});
+	app.call("note.add",
+		{{"part", part.at("part").at("id")},
+			{"notes", {{{"position", 0}, {"length", 100000}, {"pitch", 60}, {"velocity", 0.8}}}}});
+	const Added keys = addTrack(app, "midi", "Keys");
+	// The track list reads the display's project before it can freeze a track.
+	REQUIRE(app.waitUntil([&] { return display.project().at("tracks").size() == 2; }));
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil(
+		[&] { return strips(app, window).size() == 4; }, std::chrono::seconds(30))); // input, synth, keys, output
+
+	// Only audio and instrument tracks' strips have the button.
+	const std::string freeze = strip(synth.channel) + " button[control=freeze]";
+	CHECK(elements(app, window, freeze).size() == 1);
+	CHECK(elements(app, window, strip(keys.channel) + " button[control=freeze]").empty());
+	CHECK(!has(element(app, window, freeze), "checked"));
+
+	const auto frozen = [&app, track = synth.track]
+	{
+		const Json project = app.call("project.get");
+		for (const Json& each : project.at("tracks"))
+			if (each.at("id") == track)
+				return !each.at("frozen").is_null();
+		return false;
+	};
+	// The dialogs open in the mixer's own window, not the project window's.
+	const auto dialog = [&app, window](const char* id)
+	{
+		return app.waitUntil(
+			[&] { return elements(app, window, id).size() == 1 && elements(app, std::nullopt, id).empty(); });
+	};
+	const std::chrono::seconds rendering(60);
+
+	// Click Freeze Channel: the Freeze Channel Options dialog opens in the mixer window; OK freezes the track, and
+	// the strip's button lights up.
+	click(app, window, freeze);
+	REQUIRE(dialog("#freeze-options-dialog"));
+	click(app, window, "#freeze-options-ok");
+	REQUIRE(app.waitUntil([&] { return frozen(); }, rendering));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, freeze), "checked"); }));
+
+	// On the frozen track, the Unfreeze Channel Options dialog opens in the mixer window too; OK unfreezes it, and
+	// the button goes dark.
+	click(app, window, freeze);
+	REQUIRE(dialog("#unfreeze-options-dialog"));
+	click(app, window, "#unfreeze-options-ok");
+	REQUIRE(app.waitUntil([&] { return !frozen(); }, rendering));
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, freeze), "checked"); }));
+}
+
+TEST_CASE("a strip's Freeze Channel while a render dialog is open leaves nothing behind for the next dialog", "[ui]")
+{
+	// A strip's Freeze Channel clicked while a render or freeze dialog is already open does nothing then, and must
+	// not leave its element behind: the next Render Settings dialog from the project window's menu (reference manual
+	// pp. 1471-1477) opens in the project window again, not in the mixer's.
+	test::UiApp app({1200, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const Json synthAdded =
+		app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}, {"name", "Synth"}});
+	const Added synth{
+		synthAdded.at("track").at("id").get<uint64_t>(), synthAdded.at("channel").at("id").get<uint64_t>()};
+	const Json part = app.call("midiPart.add", {{"track", synth.track}, {"position", 0}, {"length", 4800}});
+	app.call("note.add",
+		{{"part", part.at("part").at("id")},
+			{"notes", {{{"position", 0}, {"length", 100000}, {"pitch", 60}, {"velocity", 0.8}}}}});
+	// The track list reads the display's project before it can render or freeze a track.
+	REQUIRE(app.waitUntil([&] { return display.project().at("tracks").size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#track-list listitem").size() == 1; }));
+	// Render Settings renders the selected tracks (reference manual pp. 1474-1477).
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			app.appUi().trackList()->select({synth.track});
+			return app.appUi().trackList()->selection() == std::vector<uint64_t>{synth.track};
+		}));
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil(
+		[&] { return strips(app, window).size() == 3; }, std::chrono::seconds(30))); // input, synth, output
+	const std::string freeze = strip(synth.channel) + " button[control=freeze]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, freeze).size() == 1; }));
+
+	// Render Settings from the project window's menu opens its dialog in the project window, not the mixer's.
+	const auto renderSettings = [&app] { app.keys().run("track.renderSettings", Json::object(), app.main(), nullptr); };
+	const auto inProject = [&app, window](const char* id)
+	{
+		return app.waitUntil(
+			[&] { return elements(app, std::nullopt, id).size() == 1 && elements(app, window, id).empty(); });
+	};
+	renderSettings();
+	REQUIRE(inProject("#render-settings-dialog"));
+
+	// The strip's Freeze Channel while that dialog is open: no second dialog opens anywhere, the render dialog stays.
+	click(app, window, freeze);
+	// Until the freeze path's settings reads have all been answered, so that its openRenderDialog ran and returned.
+	REQUIRE(app.waitUntil([&] { return app.appUi().binding().waiting() == 0; }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(elements(app, window, "#freeze-options-dialog").empty());
+	CHECK(elements(app, std::nullopt, "#freeze-options-dialog").empty());
+	CHECK(elements(app, std::nullopt, "#render-settings-dialog").size() == 1);
+
+	// Cancel the render dialog, then Render Settings again: its dialog opens in the project window again.
+	click(app, std::nullopt, "#render-settings-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#render-settings-dialog").empty(); }));
+	renderSettings();
+	REQUIRE(inProject("#render-settings-dialog"));
 }

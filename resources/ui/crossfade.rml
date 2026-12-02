@@ -6,7 +6,9 @@
      sends them with crossfade.set, a length left as shown as it was, not rounded to the 0.1 ms shown; Remove removes
      the crossfade (crossfade.remove), Cancel drops the changes. As Default (p. 391) makes the mode, shapes and length
      shown (the longer fade's) the default crossfade (the user setting editing.defaultCrossfade) that new crossfades
-     get, and Recall Default shows the default's; both leave the dialog open. -->
+     get, and Recall Default shows the default's; both leave the dialog open. The Play buttons (p. 392) audition the
+     crossfade's parts: Play Fade Out, Play Crossfade and Play Fade In play the track from a position to an end with
+     audition.start, and closing the dialog stops the audition. -->
 <rml>
 <head>
 	<title>Crossfade</title>
@@ -115,16 +117,23 @@
 					dialog.outRate = framesPerMs(project, event)
 				elseif event.id == dialog.to then
 					dialog.inRate = framesPerMs(project, event)
+					dialog.track = event.track
 					crossfade = event.crossfade
 				end
 			end
 			local where = gnubase.event.get{events = {dialog.from, dialog.to}}.events
-			dialog.overlap = (where[1]["end"] - where[2].start) / project.sampleRate * 1000
+			dialog.rate = project.sampleRate
+			-- The crossfade's area, the overlap of the two events, in project samples.
+			dialog.areaStart = where[2].start
+			dialog.areaEnd = where[1]["end"]
+			dialog.overlap = (dialog.areaEnd - dialog.areaStart) / project.sampleRate * 1000
 			local inLength = crossfade.length > 0 and crossfade.length / dialog.inRate or dialog.overlap
 			local outLength = crossfade.outLength > 0 and crossfade.outLength / dialog.outRate or dialog.overlap
 			-- What the length fields show, and the clip frames they stand for while they show it.
 			dialog.shown = {["crossfade-in-length"] = {milliseconds(inLength), crossfade.length},
 				["crossfade-out-length"] = {milliseconds(outLength), crossfade.outLength}}
+			-- Their exact lengths in milliseconds, for the Play buttons.
+			dialog.shownMs = {["crossfade-in-length"] = inLength, ["crossfade-out-length"] = outLength}
 			document:GetElementById("crossfade-fields").inner_rml =
 				field("Mode", dropDown("crossfade-mode", modes, crossfade.mode)) ..
 				field("Fade Out", dropDown("crossfade-out-shape", shapes, crossfade.outShape)) ..
@@ -205,14 +214,55 @@
 		function dialog.remove(document)
 			finish(document, pcall(gnubase.crossfade.remove, {event = dialog.to}))
 		end
+
+		-- The length a length field shows, in milliseconds: what was typed in it, or the exact one loaded.
+		local function shownMs(document, id)
+			return tonumber(valueOf(document, id)) or dialog.shownMs[id]
+		end
+
+		-- Auditions a stretch of the track the crossfade is on (reference manual p. 392): audition.start plays the
+		-- track from position up to to, in project samples, only the given events of it.
+		local function audition(document, position, to, events)
+			if to <= position then
+				document:GetElementById("crossfade-message").inner_rml = "Nothing to audition in that stretch"
+				return
+		end
+			local ok, failure = pcall(gnubase.audition.start,
+				{track = dialog.track, position = position, ["end"] = to, events = events})
+			document:GetElementById("crossfade-message").inner_rml = ok and "" or escape(tostring(failure))
+			dialog.playing = ok
+		end
+
+		function dialog.playCrossfade(document)
+			audition(document, dialog.areaStart, dialog.areaEnd, {dialog.from, dialog.to})
+		end
+
+		function dialog.playIn(document)
+			local ms = math.min(shownMs(document, "crossfade-in-length"), dialog.overlap)
+			audition(document, dialog.areaStart, dialog.areaStart + math.floor(ms * dialog.rate / 1000 + 0.5),
+				{dialog.to})
+		end
+
+		function dialog.playOut(document)
+			local ms = math.min(shownMs(document, "crossfade-out-length"), dialog.overlap)
+			audition(document, dialog.areaEnd - math.floor(ms * dialog.rate / 1000 + 0.5), dialog.areaEnd,
+				{dialog.from})
+		end
+
+		function dialog.close()
+			if dialog.playing then pcall(gnubase.audition.stop, {}); dialog.playing = false end
+		end
 	</script>
 </head>
-<body onshow="Crossfade.load(document)">
+<body onshow="Crossfade.load(document)" onunload="Crossfade.close()">
 	<dialog id="crossfade-editor">
 		<div class="dialog-titlebar">Crossfade</div>
 		<div id="crossfade-fields"/>
 		<div class="row">
 			<div id="crossfade-message"/>
+			<button id="crossfade-play-out" onclick="Crossfade.playOut(document)" title="Play Fade Out">Play Fade Out</button>
+			<button id="crossfade-play" onclick="Crossfade.playCrossfade(document)" title="Play Crossfade">Play Crossfade</button>
+			<button id="crossfade-play-in" onclick="Crossfade.playIn(document)" title="Play Fade In">Play Fade In</button>
 			<button id="crossfade-default" onclick="Crossfade.asDefault(document)">As Default</button>
 			<button id="crossfade-recall-default" onclick="Crossfade.recallDefault(document)">Recall Default</button>
 			<button id="crossfade-remove" onclick="Crossfade.remove(document)">Remove</button>

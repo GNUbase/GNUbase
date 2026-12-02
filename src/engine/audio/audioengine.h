@@ -133,6 +133,13 @@ namespace gnubase::engine
 		void setCueStartHook(std::function<void()> hook);
 		// Any thread: calls hook in transport.locate between its exact cue and sending it (Engine::setLocateCuedHook).
 		void setLocateCuedHook(std::function<void()> hook);
+		// Command thread: calls hook after every transport command ran, with that command's context and the
+		// transport's status then. The document uses it to punch running automation write passes out when playback
+		// stops (reference manual p. 885).
+		void setTransportHook(std::function<void(CommandContext& context, const Json& status)> hook)
+		{
+			m_transportHook = std::move(hook);
+		}
 
 		// Command thread, after a command changed the user settings audio.portSettings (audioPorts) or
 		// midi.portSettings (midiPorts): emits the audio ports as audio.portsChanged, and the MIDI ports follow their
@@ -225,9 +232,10 @@ namespace gnubase::engine
 			int node = -1; // the channel's or the MIDI click's graph node; -1 for a release
 			int slot = 0;
 			std::shared_ptr<MidiPorts::HeldNotes> held;
-			// For the port of some of a MIDI track's drum sounds: what its strip took out for them, and their notes.
+			// For the port of some of a MIDI track's drum sounds: what its strip took out for them, and their output
+			// index.
 			std::shared_ptr<const SoundPortEvents> sounds;
-			MidiPorts::HeldNotes keys;
+			uint32_t output = 0;
 		};
 
 		struct Program
@@ -717,6 +725,7 @@ namespace gnubase::engine
 		std::function<void()> m_cueStartHook;
 		std::mutex m_locateCuedHookMutex; // guards m_locateCuedHook
 		std::function<void()> m_locateCuedHook;
+		std::function<void(CommandContext& context, const Json& status)> m_transportHook; // setTransportHook
 
 		// The dummy device's input generator, if any; runs on the audio thread.
 		std::shared_ptr<graph::Processor> m_generator;

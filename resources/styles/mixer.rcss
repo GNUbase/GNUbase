@@ -38,10 +38,28 @@ menu input.mixer-find-search
 
 .mixer-channels
 {
+	position: relative;
 	flex: 1 1 0;
 	display: flex;
 	overflow-x: auto;
 	overflow-y: hidden;
+}
+
+/* The line where a drag of channels drops them, between the strips (reference manual p. 496). Its color is the
+   theme's, in the theme's style sheet. */
+.mixer-drop-line
+{
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	width: 3dp;
+	display: none;
+	pointer-events: none;
+}
+
+.mixer-drop-line.shown
+{
+	display: block;
 }
 
 .mixer-channel
@@ -54,14 +72,31 @@ menu input.mixer-find-search
 	box-sizing: border-box;
 }
 
+/* The strip's top row: the channel's name, and on an audio or instrument track Freeze Channel (pp. 220, 991-993), a
+   20dp toggle beside the name. */
+.mixer-top
+{
+	display: flex;
+	align-items: center;
+	flex-shrink: 0;
+	height: 20dp;
+}
+
 .mixer-channel-name
 {
-	flex-shrink: 0;
+	flex: 1 1 0;
+	min-width: 0;
 	height: 20dp;
 	overflow: hidden;
 	white-space: nowrap;
 	text-align: center;
 	cursor: pointer; /* a drag reorders the channels, under a hand (reference manual p. 496) */
+}
+
+.mixer-top button.freeze
+{
+	flex-shrink: 0;
+	margin-left: 2dp;
 }
 
 /* The display line, a textdisplay: the number and the name of the channel's link group, on every strip while the
