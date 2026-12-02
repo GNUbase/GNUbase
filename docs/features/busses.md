@@ -1,6 +1,8 @@
 # Input and output busses
 
-The connections between the project and the audio hardware (#43, reference manual pp. 35–53). Busses belong to the project: they are saved with it and their changes are undone like any other. The audio connections window comes with the mixer milestone; everything it does is a command here.
+The connections between the project and the audio hardware (#43, reference manual pp. 35–53). Busses belong to the
+project: they are saved with it and their changes are undone like any other. The Inputs and Outputs pages of Audio
+Connections use these commands ([routing.md](routing.md)).
 
 - **Busses.** An input bus brings audio from device inputs to audio tracks, an output bus takes the mix to device outputs. Each has a name and a format: mono, stereo or a surround format ([channel-formats.md](channel-formats.md)). `bus.add` adds one; without a name it is named after its format and direction ("Stereo In", "5.1 Out", then "Stereo In 2" and so on). `bus.set` renames one, changes its ports, its volume (the fader in the mixer, p. 440, in dB, clamped from -144 to the project's maximum volume) or makes it the main mix; `bus.remove` removes one together with its child busses, and disconnects the channels that used them.
 - **Ports.** Each channel of a bus uses a device port, given by name: the device's own channel names, as `audio.ports` lists them ("Input 1", "Analog Out 3" and so on; a channel without a name is "Input n" or "Output n", and repeated names get " #2", " #3"). `ports` in `bus.add` and `bus.set` has one name per channel, or an empty name for a channel that uses no port. A bus that never got ports takes consecutive device ports in bus order: as many as the busses of its direction before it have channels are skipped. A new project's busses work that way on any device, and so do projects saved before ports existed. `bus.set` with `ports: []` goes back to that.

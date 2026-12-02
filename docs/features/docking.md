@@ -18,7 +18,8 @@ strips above and below a row of zones, where the main zone takes what the others
 | `splitter for="left"` | The splitter that sizes that zone or resizable element; `resize="next"` for one after it. It hides with its zone. |
 | `maincontrol=".track-list listview"` | On a zone: the selector of the control in it (the track list's list view in the project zone) that Tab focuses when the zone has no control that had the focus last. |
 | `resizable="trackList"` | An element inside a zone that a splitter sizes, such as the track list; `size` is its default size in dp, its width, or its height in a flex column. |
-| `strip="infoLine"` | A strip; `default="hidden"` hides it by default, `default="title-bar"` only where the title bar's context menu has Show Menu Bar to show it again, on Windows (#2092). |
+| `strip="infoLine"` | A strip; `default="hidden"` hides it by default, `default="title-bar"` only where the title bar's context menu has Show Menu Bar to show it again, on Windows (#2092). A strip registered with `Docking::addStrip` is movable: it can dock at the window's top or bottom, or float in a window of its own (#1322) |
+| `strip-place="top|bottom|floating"` | A menu item, in a strip's context menu, that docks the strip at the window's top or bottom, or floats it in a window of its own; checked follows where the strip is (#1322) |
 | `toggle="left"` | A toggle button or menu item that shows or hides that zone or strip. |
 | `hide="lower"` | A button that hides that zone or strip, such as Close Lower Zone. |
 | `sections="channel"` | A container of the set of sections `channel`, such as each of the mixer's channels. Its children with `section="eq"` are the sections, with a `label` for the setup pane and `default="hidden"` to hide one by default. |
@@ -185,6 +186,29 @@ whose divider sits between it and the event display in the main zone ([track-lis
 into `sizes` in the layout, and a double click leaves it alone. Sizes from the layout are held at 100,000 dp, so that a
 hand-edited or foreign value can't reach the layout as infinity.
 
+## Moving strips (#1322)
+
+A strip registered with `Docking::addStrip` — the project window's transport bar is one — can dock at its window's top
+or bottom, or float in a window of its own. `Docking::setStripPlace` moves it and `stripPlace` says where it is; both go
+through `ui.layout`, so MCP and Lua move a strip and read where it is with `settings.set` and `settings.get`, as they do
+the zones. Where a strip is in the document is its default place when `ui.layout` says nothing: above the zones "top",
+below them "bottom".
+
+- **Docked.** While it is docked, the strip's element sits before the zones (top) or after them (bottom) in the
+document's flex column, in the document's order among the others there. Its context menu — the transport bar's is its
+setup pane — has Dock at Top, Dock at Bottom and Float in Window (menu items with `strip-place`), checked at where the
+strip is.
+- **Floating.** A floating strip is a top-level window of its own (`resources/ui/strip-window.rml`): the docking system
+  gives its document the strip's title, copies the strip element's attributes and classes onto the document's `#strip`
+  and fills it with the strip's `create`, as a panel's window does. The strip's element in the docking window hides
+  while it floats and keeps what it shows, so that docking it again needs no refill. The window opens where `ui.layout`
+  last kept it, on a connected monitor (moved onto one, as every window, architecture.md "UI shell"), renders at its
+  monitor's scale and keeps its width, position and monitor there, checked twice a second and when it closes. Closing
+  the window docks the strip where it was docked before. The strip keeps its own context menu when its content has one,
+  such as the transport bar's setup pane, with the same three dock items at its top; the window's `#strip-menu` docks it
+  otherwise. Sections that `ui.layout` changes later and sections dropped for lack of room reach the floating window
+  too, as they reach the docking one.
+
 ## The layout and the engine
 
 The whole layout is the user setting `ui.layout` ([settings.md](settings.md)), so it survives a restart and any client
@@ -197,7 +221,8 @@ their way to the engine it ignores the echoes, so a quick second change doesn't 
   "windows": {
     "project": {
       "zones": {"lower": {"visible": true, "size": 280, "tabs": ["mixer", "editor"], "hidden": [], "active": "mixer"}},
-      "strips": {"overviewLine": false, "infoLine": true},
+      "strips": {"overviewLine": false, "infoLine": true,
+      "transportBar": {"visible": true, "place": "floating", "bounds": {"x": 300, "y": 200, "width": 900, "height": 40}, "monitor": "DELL U2720Q"}},
       "sizes": {"trackList": 320}
     },
     "mixer1": {
@@ -209,14 +234,15 @@ their way to the engine it ignores the echoes, so a quick second change doesn't 
 ```
 
 The setting has only what the user changed; what it leaves out has its default from the document's attributes and the
-panels' order. A set's `order` has the sections it names in that order, and puts each one it doesn't name, such as a
-section new since the set was saved, after the section before it in the document. Once a set has `hidden`, it lists
-every hidden section the set knows, those its `order` or `hidden` names, so their defaults no longer count; a section
-it doesn't know has its default, so an older set or preset keeps the transport bar's new dividers hidden. Showing or
-hiding a section saves the `order` with `hidden`. Panels, zones and sections it names that don't exist are ignored, so
-a layout from a newer GNUbase still loads.
-The app's top-level windows are in it too, with whether they are open, their bounds and monitors, and workspaces
-keep copies of it by name ([workspaces.md](workspaces.md)).
+panels' order. A strip's entry is whether it is shown, or what it says and where a movable one is: `place` "top",
+"bottom" or "floating", with the floating window's `bounds` and `monitor`. A set's `order` has the sections it names in
+that order, and puts each one it doesn't name, such as a section new since the set was saved, after the section before
+it in the document. Once a set has `hidden`, it lists every hidden section the set knows, those its `order` or `hidden`
+names, so their defaults no longer count; a section it doesn't know has its default, so an older set or preset keeps the
+transport bar's new dividers hidden. Showing or hiding a section saves the `order` with `hidden`. Panels, zones and
+sections it names that don't exist are ignored, so a layout from a newer GNUbase still loads. The app's top-level
+windows are in it too, with whether they are open, their bounds and monitors, and workspaces keep copies of it by name
+([workspaces.md](workspaces.md)).
 
 ## Key commands
 
@@ -260,13 +286,15 @@ Double-click opens Editor in a Window the last two open the editor window instea
 ## Not yet
 
 Removing and renaming setup pane presets; the setup panes of the list and audio part editors' toolbars and info lines
-(p. 1575), which have no sections yet; the toolbar's Left and Right Divider (p. 65),
-sections with `divider` as the transport bar has. Sections in a panel that shows in a window of its own keep the
-document's order; the Channel zone's contents (p. 73) with the channel strip (#107), shown as its zone's one tab until
-then; a theme look for tabs at the bottom, whose active tab has its marker on the side away from the panels; dragging a
-tab out of its zone to open it in a window; and after live reload, what the app fills outside panels (the transport
-bar and its sections, the event display, the mixer, editor and transport panel windows) stays empty until GNUbase opens
-again.
+(p. 1575), which have no sections yet; the toolbar's Left and Right Divider (p. 65), sections with `divider` as the
+transport bar has. Sections in a panel that shows in a window of its own keep the document's order; the Channel zone's
+contents (p. 73) with the channel strip (#107), shown as its zone's one tab until then; a theme look for tabs at the
+bottom, whose active tab has its marker on the side away from the panels; dragging a tab out of its zone to open it in a
+window; and after live reload, what the app fills outside panels (the transport bar and its sections, the event display,
+the mixer, editor and transport panel windows) stays empty until GNUbase opens again. Of the movable strips (#1322):
+dragging a strip by a grip, with a drop indicator at the window's top and bottom edges; the toolbar, the info line and
+the status line as movable strips, which need their fill moved into an addStrip create like the transport bar's; docking
+a strip inside a zone (left, right, lower).
 
 ## Checks
 
@@ -302,6 +330,14 @@ refused in the wrong shape and resets to the defaults; and the order and visibil
 channel added or rebuilt after `attach` takes the user's order and hidden sections at once and follows later changes,
 and a window that starts without channels fills its setup pane from the first one that comes, with the user's layout,
 or from a channel in a docked panel's content; a setup pane added later gets its buttons in the user's order.
+`tests/docking_tests.cpp` also moves a strip of a test window on the fake window system with two monitors (#1322):
+docked at the top and at the bottom through `Docking::setStripPlace` and through `ui.layout` from the engine, floating
+in a window of its own with its content made there and its docked element hidden, the window's bounds and monitor kept
+in `ui.layout` and restored by a workspace, moved onto a connected monitor when its monitor is gone, docked back by
+closing its window, a strip that isn't registered not floating, and a place the schema refuses; and in the app's project
+window, the transport bar docked at the top, floated in a window of its own and docked back through its context menus,
+its sections centred in the strip, its Start, Stop and time display working wherever it is, and its floating window back
+where it was after a restart.
 `tests/transportbar_tests.cpp` saves a setup pane preset through the Save Preset dialog into `ui.setupPresets`, resets
 the pane with Reset All, also the order after a reorder, recalls the preset and follows another client's presets;
 `tests/inspector_tests.cpp` and `tests/mixerwindow_tests.cpp` do the same for the inspector's, the toolbar's, the info

@@ -666,10 +666,13 @@ namespace gnubase::app
 				{
 					// Also a button held, which the mouse button going up elsewhere doesn't end (#566).
 					m_winding.stopAll();
-					for (ui::TransportControls* controls :
-						{m_transportBar.get(), m_transportPanel.controls.get(), m_timeDisplay.controls.get()})
-						if (controls != nullptr)
-							controls->releaseHeld();
+					std::vector<ui::TransportControls*> controls{
+						m_transportBar.get(), m_transportPanel.controls.get(), m_timeDisplay.controls.get()};
+					if (const std::shared_ptr<ui::TransportControls> floating = m_floatingTransportBar.lock())
+						controls.push_back(floating.get());
+					for (ui::TransportControls* held : controls)
+						if (held != nullptr)
+							held->releaseHeld();
 				}
 			});
 		// What a script's click or key changed shows in the menu before the script reads the DOM, as after a step.
@@ -815,23 +818,10 @@ namespace gnubase::app
 		// The edit history (reference manual pp. 110-111), a dialog there, which Edit > History opens.
 		m_docking.add({"history", "History", "project", "right",
 			[this](Rml::Element& element) { return std::make_shared<ui::HistoryPanel>(m_binding, element); }});
+		addStrips();
 		addQuantize();
 		addMidiFunctions();
-		// The pool (reference manual pp. 739-760, docs/features/pool.md), a window of its own there. Its file dialogs
-		// belong to the window it shows in, and it reads the pool only while it shows.
-		m_docking.add({"pool", "Pool", "project", "lower", [this](Rml::Element& element)
-			{
-				auto pool = std::make_shared<ui::PoolPanel>(
-					m_binding, element,
-					[this](const std::string& command)
-					{
-						ui::Window* window = m_docking.windowOf("pool");
-						m_keys.run(command, engine::Json::object(), window != nullptr ? *window : m_main, nullptr);
-					},
-					[this] { return m_docking.showing("pool"); });
-				m_pool = pool;
-				return pool;
-			}});
+		addPool();
 		// The chord pads (reference manual pp. 1346-1391, docs/features/chord-pads.md) in the lower zone.
 		m_docking.add({"chordPads", "Chord Pads", "project", "lower", [this](Rml::Element& element)
 			{
@@ -980,6 +970,7 @@ namespace gnubase::app
 				if (const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock())
 					pool->cleanup();
 			}});
+		addAudioConnections();
 		m_keys.add({"window.studioSetup", "Opens the studio setup dialog for the audio and MIDI devices.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openStudioSetup(window); }});
 		m_keys.add({"window.midiDeviceManager",
@@ -1542,7 +1533,9 @@ namespace gnubase::app
 		m_keys.add({"time.exchangeFormats", "Switches the primary and the secondary time format of the transport bar.",
 			[this](ui::Window&, Rml::Element*)
 			{
-				if (m_transportBar)
+				if (const std::shared_ptr<ui::TransportControls> floating = m_floatingTransportBar.lock())
+					floating->exchangeFormats();
+				else if (m_transportBar)
 					m_transportBar->exchangeFormats();
 				else if (m_transportPanel.controls)
 					m_transportPanel.controls->exchangeFormats();
@@ -1653,6 +1646,42 @@ namespace gnubase::app
 			message->SetInnerRML(Rml::StringUtilities::EncodeRml(error));
 		else if (!error.empty())
 			m_files.showNotice(window, title, error);
+	}
+
+	// The movable strips (#1322): the transport bar can dock at the project window's top or bottom, or float in a
+	// window of its own, where create fills it as showProject fills the docked one.
+	void AppUi::addPool()
+	{
+		// The pool (reference manual pp. 739-760, docs/features/pool.md), a window of its own there. Its file dialogs
+		// belong to the window it shows in, and it reads the pool only while it shows.
+		m_docking.add({"pool", "Pool", "project", "lower", [this](Rml::Element& element)
+			{
+				auto pool = std::make_shared<ui::PoolPanel>(
+					m_binding, element,
+					[this](const std::string& command)
+					{
+						ui::Window* window = m_docking.windowOf("pool");
+						m_keys.run(command, engine::Json::object(), window != nullptr ? *window : m_main, nullptr);
+					},
+					[this] { return m_docking.showing("pool"); });
+				m_pool = pool;
+				return pool;
+			}});
+	}
+
+	void AppUi::addStrips()
+	{
+		m_docking.addStrip({"transportBar", "project", "Transport Bar", [this](Rml::Element& element)
+			{
+				ui::Window* window = nullptr;
+				for (ui::Window* each : m_shell.windows())
+					if (&each->context() == element.GetContext())
+						window = each;
+				std::shared_ptr<ui::TransportControls> controls =
+					transportControls(element, window != nullptr ? *window : m_main, true);
+				m_floatingTransportBar = controls;
+				return controls;
+			}});
 	}
 
 	void AppUi::addKeyCommandsDialog()
@@ -1827,6 +1856,24 @@ namespace gnubase::app
 			for (int i = root.GetNumChildren() - 1; i >= 0; --i)
 				if (root.GetChild(i)->HasAttribute("divider"))
 					root.RemoveChild(root.GetChild(i));
+		// The transport bar's context menu also docks the bar at the project window's top or bottom, or floats it in
+		// a window of its own (#1322); the panel's doesn't, the panel being a window of its own already.
+		if (fill && root.HasAttribute("fit"))
+			if (Rml::Element* pane = root.QuerySelector("menu#transport-setup"))
+				if (Rml::ElementDocument* document = root.GetOwnerDocument())
+				{
+					Rml::Element* at = pane->GetFirstChild();
+					for (const auto& [place, label] : {std::pair{"floating", "Float in Window"},
+							 {"bottom", "Dock at Bottom"}, {"top", "Dock at Top"}})
+					{
+						Rml::ElementPtr item = document->CreateElement("menuitem");
+						item->SetAttribute("type", "toggle");
+						item->SetAttribute("strip-place", place);
+						item->SetInnerRML(label);
+						pane->InsertBefore(std::move(item), at);
+					}
+					pane->InsertBefore(document->CreateElement("menuseparator"), at);
+				}
 		const ui::WindowId id = window.id();
 		auto controls = std::make_unique<ui::TransportControls>(
 			m_engine, m_binding, root,
@@ -2034,6 +2081,11 @@ namespace gnubase::app
 
 	void AppUi::enter(const std::string& field)
 	{
+		// While the transport bar floats in a window of its own (#1322), its docked element is hidden and the
+		// floating one is edited instead.
+		if (const std::shared_ptr<ui::TransportControls> floating = m_floatingTransportBar.lock())
+			if (floating->edit(field))
+				return;
 		if (m_transportBar && m_transportBar->edit(field))
 			return;
 		if (transportPanel() == nullptr)
@@ -3426,6 +3478,31 @@ namespace gnubase::app
 			m_docking.open("pool");
 		if (const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock())
 			pool->report(command, result);
+	}
+
+	void AppUi::addAudioConnections()
+	{
+		m_keys.add({"window.audioConnections", "Opens the input and output bus connections.",
+			[this](ui::Window& window, Rml::Element*)
+			{ openOnce(window, "audio-connections.rml", m_audioConnections); }});
+		m_keys.bind({"F4", "window.audioConnections"});
+		for (const bool input : {true, false})
+			m_keys.add({input ? "bus.addInput" : "bus.addOutput", "Opens the Add Bus dialog.",
+				[this, input](ui::Window& window, Rml::Element*)
+				{ openOnce(window, "add-bus.rml", m_addBus, {{"direction", input ? "input" : "output"}}); }});
+		// Lua commands dispatch engine events synchronously. Rebuilding the rows from one of those events would
+		// destroy a text field while it still handles Return, or a select while it handles its selection.
+		m_lua.addFunction("ui.refreshConnections",
+			[this](const engine::Json&)
+			{
+				m_shell.post(
+					[open = m_audioConnections]
+					{
+						if (open && open->GetParentNode() != nullptr)
+							open->DispatchEvent("connectionsrefresh", Rml::Dictionary());
+					});
+				return engine::Json::object();
+			});
 	}
 
 	Rml::ElementDocument& AppUi::openStudioSetup(ui::Window& window)

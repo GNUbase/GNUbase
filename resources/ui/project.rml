@@ -718,6 +718,7 @@
 		<menuitem command="window.metronomeSetup">Metronome Setup...</menuitem>
 	</menu>
 	<menu id="studio-menu">
+		<menuitem command="window.audioConnections">Audio Connections...</menuitem>
 		<menuitem command="window.instruments">Instruments</menuitem>
 		<menuitem command="window.mixer">Mixer</menuitem>
 		<menuitem command="window.lowerZoneMixer">Mixer in Project Window</menuitem>

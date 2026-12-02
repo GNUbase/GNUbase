@@ -206,6 +206,11 @@ through `note.replaceExpression` only. Its view has three settings, which `edito
 off by default and toggled by toolbar buttons, and `expressionType`, the expression the editor edits, `tuning` at
 first.
 
+Parameter Selection also offers the MIDI expression kinds (#2207): Pitchbend, Aftertouch, Poly Pressure and CC 0 to CC
+127. Their editor and overlay use 0-1, with pitch bend centered at 0.5. Drawing, erasing and editing several selected
+notes use the same commands and undo steps as the common expressions. The MIDI kinds are listed by default; their
+inspector visibility and Parameter Color rows are the remaining part of #2207.
+
 - **Overlay** (p. 1303). With Show Note Expression Data each point of a note is a line over the note box, from the point
   to the type's next one (or the note's end) at its value, as playback holds a value until the next point. The values go
   from the box's bottom to its top: tuning from -48 to 48 semitones, MPE's pitch range (values beyond show at the edge),
@@ -285,12 +290,16 @@ loading cutting them there.
 clamping on load; playback's message bytes, timing, transposed poly pressure and track channel, the expression bypass
 and points at or after the note's end; and held values preserved when a note is split, glued or its start resized.
 `tests/midioutput_tests.cpp` checks that CC, pitch bend, aftertouch and poly pressure follow a drum note to its sound's
-port after transposition, with another sound on the same played key and channel at the track's output.
+port after transposition, with another sound on the same played key and channel at the track's output. The MIDI take
+builder keeps all 131 MIDI kinds and ignores unknown kinds and points for keys without a sounding note.
+`tests/keyeditor_tests.cpp` selects every MIDI kind through editor.set without changing the project;
+`tests/noteexpression_ui_tests.cpp` selects the MIDI kinds, draws and erases their points on two notes and checks their
+0-1 values and overlays.
 
 ## Not yet
 
-- MIDI expressions in the expression editor, recording and conversion, and their inspector rows with visibility,
-  Parameter Color, In and `ui.hiddenControllers` (#2207). Their engine commands and saved points are available.
+- The MIDI expressions' inspector rows with visibility, Parameter Color, In and `ui.hiddenControllers` (#2207). Their
+  points can be saved, played, edited, recorded and converted through the existing input-assignment path.
 - In the expression editor (pp. 1309-1313, #1655 until they get tickets of their own): One-Shot Mode, the Horizontal
   Snap button, Change Editor Size, the value at the mouse (Parameter Range), the smart controls on its borders (tilt,
   compress, scale, move, stretch), the Line tool, selecting points with a rectangle, deleting, moving, copying, pasting

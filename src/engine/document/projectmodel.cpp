@@ -2261,14 +2261,20 @@ namespace gnubase::engine
 							if (typeOf(to) != TrackType::Audio)
 								continue; // only audio tracks have an input
 							trial.input = parameters.at("input").get<ObjectId>();
-							const Bus* bus = busOrNull(project, trial.input);
-							require(trial.input == 0 || (bus != nullptr && bus->direction == BusDirection::Input),
-								"input must be an input bus");
+							// As channel.set: an audio track records what an input bus brings in, and what an
+							// output bus, a group or an effect channel plays (reference manual pp. 472-473).
+							require(trial.input == 0 || isInputSource(project, trial.input),
+								"input must be an input bus, an output bus, a group or an effect channel");
+							// And channel.set's loop check, with the channel as this would leave it: one that would
+							// record what comes back to it keeps its own input.
+							require(trial.input == 0 || !routingLoops(project, trial.input, other, &trial),
+								"recording channel " + idText(trial.input) + " into " + idText(other) +
+									" would make a loop");
 						}
 						else
 						{
 							trial.output = parameters.at("output").get<ObjectId>();
-							checkOutput(project, trial, trial.output);
+							checkOutput(project, trial, trial.output, &trial);
 							if (trial.output != 0)
 								trial.midiPort.clear();
 						}

@@ -242,6 +242,8 @@ namespace gnubase::engine
 	// and the range of the expression's values, in its unit, that the message's values go over.
 	struct ExpressionInput
 	{
+		// In addition to MpeSetup's controller, pitch bend and aftertouch message numbers.
+		static constexpr uint8_t g_polyPressure = 130;
 		std::optional<uint8_t> message = std::nullopt;
 		double min = 0.0;
 		double max = 1.0;

@@ -1,0 +1,48 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Add Input/Output Bus (#108, reference manual pp. 42-43). The command schema supplies the formats. -->
+<rml>
+<head>
+	<title>Add Bus</title>
+	<link type="text/rcss" href="../styles/audio-connections.rcss"/>
+	<script>
+		AddBus = {}
+		local dialog = AddBus
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+		function dialog.load(document)
+			local options = {}
+			for _, command in ipairs(gnubase.engine.commands().commands) do
+				if command.name == "bus.add" then
+					for _, format in ipairs(command.parameters.properties.format.enum) do
+						options[#options + 1] = '<option value="' .. escape(format) .. '"' ..
+							(format == "stereo" and ' selected' or '') .. '>' .. escape(format) .. '</option>'
+					end
+				end
+			end
+			document:GetElementById("bus-format").inner_rml = table.concat(options)
+			local input = tostring(document:GetAttribute("direction")) == "input"
+			document:GetElementById("add-bus-title").inner_rml = input and "Add Input Bus" or "Add Output Bus"
+		end
+		function dialog.create(document)
+			local function value(id) return tostring(document:GetElementById(id):GetAttribute("value") or "") end
+			local parameters = {direction = tostring(document:GetAttribute("direction")), format = value("bus-format")}
+			if value("bus-name") ~= "" then parameters.name = value("bus-name") end
+			local ok, result = pcall(gnubase.bus.add, parameters)
+			if ok then document:Close() else document:GetElementById("add-bus-message").inner_rml = escape(result) end
+		end
+	</script>
+</head>
+<body onshow="AddBus.load(document)">
+	<dialog id="add-bus">
+		<div class="dialog-titlebar" id="add-bus-title">Add Bus</div>
+		<div class="connections-row"><span>Configuration</span><select id="bus-format"/></div>
+		<div class="connections-row"><span>Name</span><input type="text" id="bus-name"/></div>
+		<div class="connections-row">
+			<div id="add-bus-message" class="spacer"/>
+			<button result="cancel">Cancel</button>
+			<button id="bus-create" class="primary" onclick="AddBus.create(document)">Add Bus</button>
+		</div>
+	</dialog>
+</body>
+</rml>
