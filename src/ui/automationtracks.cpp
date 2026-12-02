@@ -194,11 +194,21 @@ namespace gnubase::ui
 				if (!alive.expired() && result.ok())
 					m_lastTouchedParameter = result.value.value("lastTouchedParameter", "off");
 			});
+		requestTouched();
+	}
+
+	void EventDisplay::requestTouched()
+	{
+		// channel.set records the last touched parameters without announcing (#123), so the list is read anew with
+		// every project read too.
 		m_binding.send("automation.touched", Json::object(),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
-				if (!alive.expired() && result.ok())
-					m_touched = result.value.at("touched");
+				if (alive.expired() || !result.ok())
+					return;
+				m_touched = result.value.at("touched");
+				if (m_lastTouchedParameter == "atTop")
+					moveTouchedToTop();
 			});
 	}
 
@@ -286,6 +296,7 @@ namespace gnubase::ui
 		for (auto lane = m_selectedPoints.begin(); lane != m_selectedPoints.end();)
 			lane = lane->second.empty() ? m_selectedPoints.erase(lane) : std::next(lane);
 		requestChangedTargets();
+		requestTouched(); // the last touched parameters, which channel.set records without announcing (#123)
 	}
 
 	void EventDisplay::requestChangedTargets()

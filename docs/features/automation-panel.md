@@ -36,7 +36,9 @@ The write modes, fill and suspend options of the top and main sections (pp. 884�
 
 The options of p. 893–894, which `automation.get` returns and `automation.set` changes, so MCP and Lua set them too;
 the panel follows `automation.changed`, whichever client changed a setting, and shows a refused value as the setting
-is again:
+is again. Of them, only Use Virgin Territory (`virginTerritory`, saved with the project) and Last Touched Parameter
+(`lastTouchedParameter`) have an effect so far — the rest are only stored, until the write modes they belong to come
+with #122:
 
 - Show Data on Tracks, Use Virgin Territory (`virginTerritory`, saved with the project), Continue Writing on Transport
   Jump, Reveal Parameter on Write: checkboxes.
@@ -50,10 +52,12 @@ The user's settings among them stay when a new project starts and are not saved 
 
 ## Last touched parameters
 
-`parameter.set` records the parameter it set as the last touched one (the panel's Last Touched Parameter, p. 894):
-**`automation.touched`** lists them, most recent first, at most 16, each with its `track`, `channel` and `target`, and
-the event `automation.touched` carries the same list whenever one is touched; a new or loaded project starts with
-none. In the project window:
+`parameter.set` and `channel.set` (the fader's volume, the pan, panLeft and panRight, the mute button — as the mixer,
+the inspector and the track list send them) record the parameter they set as the last touched one (the panel's Last
+Touched Parameter, p. 894): **`automation.touched`** lists them, most recent first, at most 16, each with its `track`,
+`channel` and `target`; a new or loaded project starts with none. `parameter.set` announces the list in the event
+`automation.touched`; `channel.set` records without announcing — it already announces `channel.changed` — and the
+project window reads the list anew with every project read. In the project window:
 
 - The parameter selector lists the track's recently touched parameters at the top (p. 880), above the rest in
   `automationLane.targets`' order.
@@ -64,18 +68,21 @@ none. In the project window:
 
 ## Not yet
 
-The Operations page's write modes, fill options, suspend read/write and show options (pp. 884–892, #122), the toolbar's
-Open Automation Panel button (p. 882), Fill Gaps and Freeze Trim in the Automation Functions menu (p. 889), and the
-settings being saved with the project instead of the session.
+The Operations page's write modes, fill options, suspend read/write and show options (pp. 884–892, #122), which also
+make the Settings page's stored options — Show Data on Tracks, Continue Writing on Transport Jump, Reveal Parameter on
+Write, Return Time, Reduction Level, Spike Detection Range and Freeze Trim — act; the toolbar's Open Automation Panel
+button (p. 882), Fill Gaps and Freeze Trim in the Automation Functions menu (p. 889), and the settings being saved
+with the project instead of the session.
 
 ## Checks
 
 - `tests/automation_tests.cpp`: the Settings page's options on `automation.get` and `automation.set`, with their
   ranges and enums refused, as settings not undo steps and not changing the project, and a failed transaction leaving
-  them as they were; `parameter.set` recording the last touched parameters, most recent first, deduplicated, capped at
-  sixteen and cleared by a new project, with `automation.touched` events; `automation.delete` removing whole lanes of
-  the given or every track, or the points in a range on all tracks, one undo step, with its events, and a range that
-  deletes nothing leaving no step.
+  them as they were; `parameter.set` and `channel.set` recording the last touched parameters, most recent first,
+  deduplicated, capped at sixteen and cleared by a new project, `parameter.set` with `automation.touched` events; `automation.delete`
+  removing whole lanes of the given or every track, or cutting the automation out of a range on all tracks as
+  `range.delete` cuts it — the curve's values held at the range's edges, a gap with virgin territory — one undo step,
+  with its events, and a range that deletes nothing leaving no step.
 - `tests/automationpanel_ui_tests.cpp`: F6 and the Project menu open the panel in the right zone; the horizontal and
   vertical views and the two pages, kept in `ui.automationPanel`; the Settings page showing and changing the settings,
   a refused value shown as the setting is again, and an engine change showing in the panel; the Automation Functions

@@ -28,6 +28,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -3641,7 +3642,7 @@ TEST_CASE("parameter.set records the last touched parameters, most recent first"
 	CHECK(run(client, "automation.touched").at("touched").empty());
 }
 
-TEST_CASE("automation.delete removes lanes of tracks or the points in a range, one undo step", "[unit]")
+TEST_CASE("automation.delete removes lanes of tracks or cuts the automation out of a range, one undo step", "[unit]")
 {
 	Engine engine;
 	Client client(engine);
@@ -3671,29 +3672,30 @@ TEST_CASE("automation.delete removes lanes of tracks or the points in a range, o
 	CHECK(pointsOf(second) == std::vector<int64_t>{500, 1500});
 	const size_t steps = run(client, "history.get").at("steps").size();
 
-	// In a range, on every track: the points at start up to end go, the lanes stay.
+	// In a range, on every track: the automation in it is cut out as range.delete cuts it, with points holding the
+	// curve's values at the range's edges; the lanes stay.
 	run(client, "automation.delete", {{"start", 600}, {"end", 2000}});
-	CHECK(pointsOf(first) == std::vector<int64_t>{0, 2000});
-	CHECK(pointsOf(second) == std::vector<int64_t>{500});
+	CHECK(pointsOf(first) == std::vector<int64_t>{0, 600, 2000});
+	CHECK(pointsOf(second) == std::vector<int64_t>{500, 600, 2000});
 	CHECK(run(client, "history.get").at("steps").size() == steps + 1); // one undo step
 	{
 		const std::scoped_lock lock(mutex);
-		size_t removed = 0;
+		size_t changed = 0;
 		for (const Event& event : heard)
-			if (event.name == "automationPoint.removed")
-				removed += event.data.at("points").size();
-		CHECK(removed == 2);
+			if (event.name == "automationLane.changed")
+				++changed;
+		CHECK(changed == 2);
 	}
 	run(client, "history.undo");
 	CHECK(pointsOf(first) == std::vector<int64_t>{0, 1000, 2000});
 	CHECK(pointsOf(second) == std::vector<int64_t>{500, 1500});
 	run(client, "history.redo");
-	CHECK(pointsOf(first) == std::vector<int64_t>{0, 2000});
+	CHECK(pointsOf(first) == std::vector<int64_t>{0, 600, 2000});
 
 	// Of the selected tracks only.
 	run(client, "automation.delete", {{"tracks", Json::array({first})}, {"start", 0}, {"end", 100000}});
-	CHECK(pointsOf(first).empty());
-	CHECK(pointsOf(second) == std::vector<int64_t>{500});
+	CHECK(pointsOf(first) == std::vector<int64_t>{0, 100000}); // the values at the range's edges
+	CHECK(pointsOf(second) == std::vector<int64_t>{500, 600, 2000});
 	CHECK(run(client, "automationLane.list", {{"track", first}}).at("lanes").size() == 1); // the lane stays
 	run(client, "history.undo");
 
@@ -3724,4 +3726,68 @@ TEST_CASE("automation.delete removes lanes of tracks or the points in a range, o
 	const size_t before = run(client, "history.get").at("steps").size();
 	run(client, "automation.delete", {{"start", 900000}, {"end", 900001}});
 	CHECK(run(client, "history.get").at("steps").size() == before);
+}
+
+TEST_CASE("automation.delete in a range holds the curve's values at the edges, and with virgin territory makes a gap",
+	"[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId track = linearAudioTrack(client);
+	const ObjectId lane =
+		idOf(run(client, "automationLane.add", {{"track", track}, {"target", {{"type", "pan"}}}}), "lane");
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -1.0}}, {{"position", 4000}, {"value", 1.0}}}}});
+	const auto pointsOf = [&]
+	{
+		std::vector<std::tuple<int64_t, double, bool>> points;
+		const Json listed = run(client, "automationLane.list", {{"track", track}});
+		for (const Json& each : listed.at("lanes"))
+			for (const Json& point : each.at("points"))
+				points.emplace_back(point.at("position").get<int64_t>(), point.at("value").get<double>(),
+					point.value("terminator", false));
+		return points;
+	};
+	CHECK(pointsOf() == std::vector<std::tuple<int64_t, double, bool>>{{0, -1.0, false}, {4000, 1.0, false}});
+
+	// A ramp across the range: the values at both edges stay what the curve had there, and outside the range the
+	// curve is as it was.
+	run(client, "automation.delete", {{"start", 1000}, {"end", 3000}});
+	CHECK(pointsOf() ==
+		std::vector<std::tuple<int64_t, double, bool>>{
+			{0, -1.0, false}, {1000, -0.5, false}, {3000, 0.5, false}, {4000, 1.0, false}});
+	run(client, "history.undo");
+	CHECK(pointsOf() == std::vector<std::tuple<int64_t, double, bool>>{{0, -1.0, false}, {4000, 1.0, false}});
+
+	// With virgin territory the range becomes a gap: the point at its start is a terminator.
+	run(client, "automation.set", {{"virginTerritory", true}});
+	run(client, "automation.delete", {{"start", 1000}, {"end", 3000}});
+	CHECK(pointsOf() ==
+		std::vector<std::tuple<int64_t, double, bool>>{
+			{0, -1.0, false}, {1000, -0.5, true}, {3000, 0.5, false}, {4000, 1.0, false}});
+}
+
+TEST_CASE("channel.set records the fader's, pan's and mute button's parameters as last touched", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId track = linearAudioTrack(client);
+	const ObjectId channel = channelOf(client, track);
+	CHECK(run(client, "automation.touched").at("touched").empty());
+
+	// As the mixer's fader, pan knob and mute button send them.
+	run(client, "channel.set", {{"channel", channel}, {"volume", -20.0}});
+	run(client, "channel.set", {{"channel", channel}, {"pan", 0.5}});
+	run(client, "channel.set", {{"channel", channel}, {"mute", true}});
+	const Json touched = run(client, "automation.touched").at("touched");
+	REQUIRE(touched.size() == 3);
+	CHECK(touched.at(0).at("target") == Json{{"type", "mute"}});
+	CHECK(touched.at(1).at("target") == Json{{"type", "pan"}});
+	CHECK(touched.at(2).at("target") == Json{{"type", "volume"}});
+	CHECK(touched.at(0).at("track") == track);
+	CHECK(touched.at(0).at("channel") == channel);
+
+	// A key that automates nothing touches nothing.
+	run(client, "channel.set", {{"channel", channel}, {"solo", true}});
+	CHECK(run(client, "automation.touched").at("touched").size() == 3);
 }

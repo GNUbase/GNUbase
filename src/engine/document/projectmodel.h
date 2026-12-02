@@ -214,10 +214,14 @@ namespace gnubase::engine
 
 		// The project, for commands defined in other files that read it. Only on the command thread.
 		const Project& project() const { return m_project; }
-		// Records the parameter a parameter.set call set as the last touched one and emits automation.touched with
-		// the whole list (the automation panel's Last Touched Parameter, reference manual p. 894). Only on the
-		// command thread.
+		// Records the parameter a parameter.set call set, or a channel.set key that automates one, as the last
+		// touched one and emits automation.touched with the whole list (the automation panel's Last Touched
+		// Parameter, reference manual p. 894). Only on the command thread.
 		void touchParameter(const Project& project, CommandContext& context);
+		void touchParameter(const Project& project, ObjectId channel, const Json& target, CommandContext& context);
+		// Records one without announcing: channel.set already announces channel.changed with its result, and the
+		// views read the list anew with the project. Only on the command thread.
+		void recordTouchedParameter(const Project& project, ObjectId channel, const Json& target);
 		// {"touched": [...]}, the last touched parameters, most recent first, as automation.touched returns them.
 		Json touchedParametersJson() const { return {{"touched", m_touchedParameters}}; }
 		// Sets Project::quantizePreset, for the quantize preset commands, which change presets, not the project's

@@ -2250,6 +2250,39 @@ namespace gnubase::engine
 				}
 		}
 
+		// automation.delete (the automation panel's Automation Functions menu, reference manual p. 889): with a
+		// range, the automation in it is cut out as range.delete cuts it, the curve outside keeping its values at
+		// the range's edges, and with virgin territory the range becoming a gap; without a range, the lanes of the
+		// tracks go whole.
+		Json deleteAutomation(Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			if (parameters.contains("start") || parameters.contains("end"))
+			{
+				cutAutomationIn(project, rangeFrom(project, context, false), std::nullopt, context);
+				return Json::object();
+			}
+			std::vector<ObjectId> tracks = project.trackOrder();
+			if (parameters.contains("tracks"))
+			{
+				tracks = parameters.at("tracks").get<std::vector<ObjectId>>();
+				for (const ObjectId id : tracks)
+					require(project.trackById.count(id) != 0, "no track " + std::to_string(id));
+			}
+			for (const ObjectId track : tracks)
+				for (auto lane = project.automation.begin(); lane != project.automation.end();)
+					if (lane->second.track == track)
+					{
+						context.emit("automationLane.removed", {{"lane", lane->first}});
+						lane = project.automation.erase(lane);
+					}
+					else
+					{
+						++lane;
+					}
+			return Json::object();
+		}
+
 		// The project's tracks in order without the hidden ones (trackVisibility.set), as the project window shows
 		// them, but with those of keep.
 		std::vector<ObjectId> shownTracks(const Project& project, const std::vector<ObjectId>& keep)
@@ -4137,6 +4170,23 @@ namespace gnubase::engine
 					cutMarkers(project, range, context);
 				return Json::object();
 			});
+
+		add(engine,
+			{"automation.delete", 1,
+				"Deletes automation (the automation panel's Automation Functions menu, reference manual p. 889), one "
+				"undo step. With start and end (project samples, default the locators), the automation in the range "
+				"of the lanes of tracks (ids, default every track) is cut out as range.delete cuts it: its points, "
+				"and the curve between two points that goes across it, the automation outside keeping its curve, "
+				"the value it arrives at the start with holding up to the end; with virgin territory (automation.set) "
+				"the range becomes a gap instead, the point at its start a terminator. Without start and end, the "
+				"lanes themselves of those tracks go with their points (Delete All Automation in Project, Delete "
+				"Automation of Selected Tracks, Delete Automation in Range). A range that deletes nothing changes "
+				"nothing and leaves no undo step.",
+				schema(
+					{{"tracks", {{"type", "array"}, {"items", integer()}}}, {"start", integer()}, {"end", integer()}},
+					{}),
+				Json::object(), false},
+			deleteAutomation);
 
 		addEdit(engine,
 			{"range.insertSilence", 1,

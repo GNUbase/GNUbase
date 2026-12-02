@@ -1172,75 +1172,6 @@ namespace gnubase::engine
 			return Json::object();
 		}
 
-		// automation.delete (the automation panel's Automation Functions menu, reference manual p. 889): with a
-		// range, the points in it go and the lanes stay; without one, the lanes of the tracks go whole.
-		Json deleteAutomation(Project& project, CommandContext& context)
-		{
-			const Json& parameters = context.parameters();
-			std::vector<ObjectId> tracks = project.trackOrder();
-			if (parameters.contains("tracks"))
-			{
-				tracks = parameters.at("tracks").get<std::vector<ObjectId>>();
-				for (const ObjectId id : tracks)
-					require(project.trackById.count(id) != 0, "no track " + idText(id));
-			}
-			if (parameters.contains("start") || parameters.contains("end"))
-			{
-				// The range in project samples, by default the locators, in each lane's time base.
-				Json locators;
-				if (!parameters.contains("start") || !parameters.contains("end"))
-					locators = context.call("transport.get");
-				const int64_t start = parameters.contains("start") ? parameters.at("start").get<int64_t>()
-																   : locators.at("left").get<int64_t>();
-				const int64_t end = parameters.contains("end") ? parameters.at("end").get<int64_t>()
-															   : locators.at("right").get<int64_t>();
-				require(start >= 0 && end >= start, "the range must start at or after 0 and not end before its start");
-				for (const ObjectId track : tracks)
-				{
-					const time::TimeBase base = project.trackById.at(track).timeBase;
-					const auto inBase = [&project, base](int64_t samples)
-					{
-						return time::rebase(
-							time::Position{time::TimeBase::Linear, samples}, base, project.tempo, project.sampleRate)
-							.value;
-					};
-					const int64_t from = inBase(start);
-					const int64_t to = inBase(end);
-					for (auto& [id, lane] : project.automation)
-					{
-						if (lane.track != track)
-							continue;
-						Json removed = Json::array();
-						for (auto point = lane.points.begin(); point != lane.points.end();)
-							if (point->second.position.value >= from && point->second.position.value < to)
-							{
-								removed.push_back(point->first);
-								point = lane.points.erase(point);
-							}
-							else
-							{
-								++point;
-							}
-						if (!removed.empty())
-							context.emit("automationPoint.removed", {{"lane", id}, {"points", std::move(removed)}});
-					}
-				}
-				return Json::object();
-			}
-			for (const ObjectId track : tracks)
-				for (auto lane = project.automation.begin(); lane != project.automation.end();)
-					if (lane->second.track == track)
-					{
-						context.emit("automationLane.removed", {{"lane", lane->first}});
-						lane = project.automation.erase(lane);
-					}
-					else
-					{
-						++lane;
-					}
-			return Json::object();
-		}
-
 		// Automation follows events: when an event or part moves, the automation of its track in the range it covered
 		// moves with it and replaces the points where it lands. The points are in the track's time base, like the
 		// event's positions.
@@ -5240,7 +5171,19 @@ namespace gnubase::engine
 									{"send"}))}},
 					{"channel"}),
 				resultSchema({"channel"}), false},
-			setChannel);
+			[this](Project& project, CommandContext& context)
+			{
+				Json result = setChannel(project, context);
+				// The last touched parameters (automation.touched): the keys channel.set automates, as the mixer's
+				// fader, pan knob and mute button send them. Recorded without announcing: channel.set already
+				// announces channel.changed with its result, and the views read the list anew with the project.
+				const Json& parameters = context.parameters();
+				const ObjectId channel = parameters.at("channel").get<ObjectId>();
+				for (const char* key : {"volume", "pan", "panLeft", "panRight", "mute"})
+					if (parameters.contains(key))
+						recordTouchedParameter(project, channel, Json{{"type", key}});
+				return result;
+			});
 
 		add(engine,
 			{"channel.deactivateAll", 1,
@@ -5681,7 +5624,9 @@ namespace gnubase::engine
 				"released; reductionLevel (default 50, percent 0 to 100), how much punching out reduces the "
 				"automation points, 0 removing repeated points only; spikeDetectionRange (default 0, milliseconds 0 "
 				"to 200), the period in which sudden changes count as unwanted spikes; freezeTrim (default "
-				"manually, also onPassEnd or onLeavingTrimMode), when a trim curve freezes into the automation curve.",
+				"manually, also onPassEnd or onLeavingTrimMode), when a trim curve freezes into the automation curve. "
+				"Of these, only virginTerritory and lastTouchedParameter have an effect so far: the rest are stored "
+				"until the write modes they belong to exist (#122).",
 				objectSchema({}), settings, true},
 			[settingsJson](CommandContext&) { return settingsJson(); });
 		// Only a change of virginTerritory changes the project (project.revision): the rest are the user's. A
@@ -5735,25 +5680,14 @@ namespace gnubase::engine
 			{{"track", idSchema}, {"channel", idSchema}, {"target", target}}, {"track", "channel", "target"});
 		addControl(engine,
 			{"automation.touched", 1,
-				"The parameters the last parameter.set calls set, most recent first, at most 16: each with its track, "
-				"channel and target, as parameter.list names the target. The automation panel's Last Touched "
-				"Parameter setting (automation.set) says how the last one shows; the parameter selector lists them at "
-				"the top (reference manual p. 880). A new or loaded project starts with none. The event "
-				"automation.touched carries the same list whenever parameter.set touches one.",
+				"The parameters the last parameter.set and channel.set calls set, most recent first, at most 16: "
+				"each with its track, channel and target, as parameter.list names the target. The automation panel's "
+				"Last Touched Parameter setting (automation.set) says how the last one shows; the parameter selector "
+				"lists them at the top (reference manual p. 880). A new or loaded project starts with none. "
+				"parameter.set announces the list in the event automation.touched; channel.set records without "
+				"announcing, as it already announces channel.changed.",
 				objectSchema({}), objectSchema({{"touched", arraySchema(touchedItem)}}, {"touched"}), true},
 			[this](CommandContext&) { return touchedParametersJson(); });
-
-		add(engine,
-			{"automation.delete", 1,
-				"Deletes automation (the automation panel's Automation Functions menu, reference manual p. 889), one "
-				"undo step. With start and end (project samples, default the locators), the points at start up to "
-				"end of the lanes of tracks (ids, default every track) go, the lanes stay; without them, the lanes "
-				"themselves of those tracks go with their points (Delete All Automation in Project, Delete "
-				"Automation of Selected Tracks, Delete Automation in Range). A range that deletes nothing changes "
-				"nothing and leaves no undo step.",
-				objectSchema({{"tracks", arraySchema(idSchema)}, {"start", idSchema}, {"end", idSchema}}), noResult,
-				false},
-			deleteAutomation);
 	}
 
 	std::string ProjectModel::backupName() const
@@ -5763,9 +5697,20 @@ namespace gnubase::engine
 
 	void ProjectModel::touchParameter(const Project& project, CommandContext& context)
 	{
-		const Json& parameters = context.parameters();
-		const ObjectId channel = parameters.at("channel").get<ObjectId>();
-		Json entry = {{"channel", channel}, {"target", parameters.at("target")}, {"track", ObjectId{0}}};
+		touchParameter(
+			project, context.parameters().at("channel").get<ObjectId>(), context.parameters().at("target"), context);
+	}
+
+	void ProjectModel::touchParameter(
+		const Project& project, ObjectId channel, const Json& target, CommandContext& context)
+	{
+		recordTouchedParameter(project, channel, target);
+		context.emit("automation.touched", touchedParametersJson());
+	}
+
+	void ProjectModel::recordTouchedParameter(const Project& project, ObjectId channel, const Json& target)
+	{
+		Json entry = {{"channel", channel}, {"target", target}, {"track", ObjectId{0}}};
 		const auto found = project.channels.find(channel);
 		if (found != project.channels.end())
 			entry["track"] = found->second.track;
@@ -5776,7 +5721,6 @@ namespace gnubase::engine
 		m_touchedParameters.insert(m_touchedParameters.begin(), std::move(entry));
 		if (m_touchedParameters.size() > g_maxTouchedParameters)
 			m_touchedParameters.pop_back();
-		context.emit("automation.touched", touchedParametersJson());
 	}
 
 	void ProjectModel::registerMediaFolderCommands(Engine& engine, Jobs& jobs)

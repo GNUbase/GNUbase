@@ -952,6 +952,8 @@ namespace gnubase::ui
 		void requestChangedTargets();
 		// Asks for the track's automationLane.targets again; then runs when they are in.
 		void requestTargets(uint64_t track, std::function<void()> then = {});
+		// Asks for automation.touched again; with Show at Top, moves the last touched parameter's track to the top.
+		void requestTouched();
 		// A lane for an automation track that shows the target on the track without a lane yet, its id.
 		uint64_t addUnaddedLane(uint64_t track, const engine::Json& target);
 		void reload();              // the lanes again, from the project as it was last read
