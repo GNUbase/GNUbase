@@ -235,6 +235,10 @@ namespace gnubase::engine
 
 		// What the plugin.* commands report as a slot's status: the audio engine's (AudioEngine::slotStatus).
 		void setSlotStatus(std::function<std::string(ObjectId slot)> status) { m_slotStatus = std::move(status); }
+		// What the channel.latency command reports for a slot's plugin: its latency in samples and what latency
+		// constraining does with it, the audio engine's (AudioEngine::slotLatency).
+		void setSlotLatency(std::function<Json(ObjectId slot)> latency) { m_slotLatency = std::move(latency); }
+		const std::function<Json(ObjectId slot)>& slotLatency() const { return m_slotLatency; }
 		// The project the commands run on, and the lane clipboard of the controller lanes (#128): controller.copy,
 		// controller.cut, note.copy and range.copy set it. Only on the command thread.
 		Project& project() { return m_project; }
@@ -421,6 +425,7 @@ namespace gnubase::engine
 		// copy. Shared like m_clipboard, so that an edit can keep the one before it and put it back if it fails.
 		std::shared_ptr<const LaneClipboard> m_laneClipboard;
 		std::function<std::string(ObjectId)> m_slotStatus;
+		std::function<Json(ObjectId slot)> m_slotLatency;
 		// What the chord pads' remote keys and chordPads.listen keep about the project, cleared when another one opens.
 		std::function<void(CommandContext& context)> m_chordPadsOpened;
 		// what automation.copy copied, for automation.paste

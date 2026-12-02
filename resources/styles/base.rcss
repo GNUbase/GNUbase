@@ -339,6 +339,7 @@ tabset tab
 	height: 28dp;
 	padding: 6dp 12dp 0 12dp;
 	box-sizing: border-box;
+	font-weight: bold;
 }
 
 .panel
@@ -2460,6 +2461,21 @@ td
 	white-space: nowrap;
 }
 
+th
+{
+	display: table-cell;
+	padding: 3dp 10dp;
+	white-space: nowrap;
+	font-weight: bold;
+	border-bottom: 1px solid;
+}
+
+tfoot td
+{
+	font-weight: bold;
+	border-top: 1px solid;
+}
+
 /* Splitters between the elements of a flex row or column; the grip shows which way they move, and so does the pointer:
    the OS's left-right double arrow, or its up-down one in a column. As RmlUi drags, the pointer stays while the drag
    goes on, also outside the splitter. */
@@ -2772,6 +2788,64 @@ splitter.column .splitter-grip-horizontal
 .insert
 {
 	padding: 2dp 6dp;
+}
+
+/* The Inserts section's slots (docs/features/inspector.md, #113): a row per slot with its bypass and activate
+   buttons, its name, which opens the effect selector when the slot is empty and else the effect control panel, and
+   its edit button; the panel shows while the slot is open. */
+.insert .insert-name
+{
+	flex: 1 1 0;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-align: left;
+}
+
+.insert .insert-bypass, .insert .insert-active, .insert .insert-edit
+{
+	flex-shrink: 0;
+	min-width: 0;
+	width: 22dp;
+	padding: 0;
+	text-align: center;
+}
+
+.insert .insert-edit
+{
+	margin-left: 2dp;
+}
+
+.insert.empty .insert-edit
+{
+	visibility: hidden;
+}
+
+.insert-panel
+{
+	display: none;
+	padding-left: 8dp;
+}
+
+.insert.open .insert-panel
+{
+	display: block;
+}
+
+/* The effect selector's search field (docs/features/inspector.md), and its favorite star on an item's right. */
+menu input.insert-search
+{
+	display: block;
+	width: 200dp;
+	margin: 2dp 4dp;
+}
+
+menuitem svg.effect-favorite
+{
+	float: right;
+	width: 12dp;
+	height: 12dp;
+	margin: 3dp 0 0 16dp;
 }
 
 /* The Track Versions section (docs/features/track-versions.md): the ID of the active version, the indicator that

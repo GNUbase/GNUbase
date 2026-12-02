@@ -13,6 +13,7 @@
 #include "engine/document/drumtrack.h"
 #include "engine/document/editors.h"
 #include "engine/document/hitpoints.h"
+#include "engine/document/latencycommands.h"
 #include "engine/document/linkgroups.h"
 #include "engine/document/mixerviews.h"
 #include "engine/document/projectrules.h"
@@ -5855,6 +5856,7 @@ namespace gnubase::engine
 		midi::registerArticulationMapCommands(*this, engine);
 		midi::registerPatternCommands(*this, engine);
 		registerChannelSettingsCommands(*this, engine);
+		registerLatencyCommands(*this, engine);
 		registerTrackPresetCommands(*this, engine);
 		registerEditorCommands(*this, engine);
 		registerSampleEditorCommands(*this, engine);
