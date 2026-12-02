@@ -304,6 +304,7 @@ namespace gnubase::app
 		// The lower zone's mixer panel, the mixer windows' Visibility tabs and their UI commands, and Edit Channel
 		// Settings.
 		void addMixers();
+		void addAudioConnections();
 		// Once a frame: lets go of the mixer windows the user closed, and the channel settings windows that follow show
 		// the first selected track (reference manual p. 499).
 		void updateMixerWindows();
@@ -507,6 +508,8 @@ namespace gnubase::app
 		std::unique_ptr<ui::MainMenu> m_menu; // the project window's
 		// The mixer and editor windows' reduced menus (#444).
 		std::map<ui::WindowId, std::unique_ptr<ui::MainMenu>> m_windowMenus;
+		Rml::ObserverPtr<Rml::Element> m_audioConnections;
+		Rml::ObserverPtr<Rml::Element> m_addBus;
 		Rml::ObserverPtr<Rml::Element> m_studioSetup;      // the open studio setup dialog's document
 		Rml::ObserverPtr<Rml::Element> m_midiDevices;      // the open MIDI device manager's document
 		Rml::ObserverPtr<Rml::Element> m_projectSetup;     // the open project setup dialog's document

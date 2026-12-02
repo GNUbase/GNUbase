@@ -1,0 +1,99 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#audio-connections
+{
+	width: 860dp;
+}
+
+.connections-row, .bus-heading, .bus-speaker
+{
+	display: flex;
+	align-items: center;
+}
+
+.connections-row
+{
+	margin: 8dp 12dp 0dp 12dp;
+}
+
+.connections-row > * + *, .bus-heading > * + *
+{
+	margin-left: 6dp;
+}
+
+.connections-row .spacer, .bus-device
+{
+	flex: 1;
+	min-width: 0dp;
+}
+
+#bus-preset
+{
+	width: 200dp;
+}
+
+#bus-preset-name
+{
+	width: 220dp;
+}
+
+#connection-busses
+{
+	height: 300dp;
+	overflow-y: auto;
+	margin: 8dp 12dp;
+}
+
+.connection-bus
+{
+	margin-bottom: 8dp;
+}
+
+.bus-name, .bus-columns > span:first-child
+{
+	width: 220dp;
+}
+
+.bus-format, .bus-columns > span:nth-child(2)
+{
+	width: 80dp;
+}
+
+.bus-speaker
+{
+	margin: 4dp 0dp 0dp 30dp;
+}
+
+.bus-speaker > span
+{
+	width: 190dp;
+}
+
+.bus-port
+{
+	width: 360dp;
+}
+
+.child-bus
+{
+	margin-left: 24dp;
+}
+
+.collapsed .bus-speaker + .bus-speaker
+{
+	display: none;
+}
+
+#add-bus
+{
+	width: 420dp;
+}
+
+#add-bus .connections-row > span
+{
+	width: 110dp;
+}
+
+#add-bus select, #add-bus input.text
+{
+	width: 230dp;
+}
