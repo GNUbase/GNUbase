@@ -752,7 +752,7 @@ TEST_CASE("link groups link the routing, the inserts, the automation read/write 
 	CHECK(groups(client).at(0).at("selection") == false);
 }
 
-TEST_CASE("linked channels follow every input source, and a loop for one refuses the whole change", "[unit]")
+TEST_CASE("linked channels follow every input source, and a loop leaves one channel's own", "[unit]")
 {
 	Engine engine;
 	Client client(engine);
@@ -782,21 +782,21 @@ TEST_CASE("linked channels follow every input source, and a loop for one refuses
 	run(client, "channel.set", {{"channel", a}, {"input", 0}});
 	CHECK(channelJson(client, b).at("input") == 0);
 
-	// b plays into the group, so a linked change that records the group would bring b's audio back to it: refused
-	// whole, with nothing changed.
+	// b plays into the group, so a linked change that records the group would bring b's audio back to it: b keeps
+	// its own input, a's changes, all in one undo step.
 	run(client, "channel.set", {{"channel", b}, {"output", group}, {"linked", false}});
-	CHECK_THAT(reject(client, "channel.set", {{"channel", a}, {"input", group}}), ContainsSubstring("loop"));
-	CHECK(channelJson(client, a).at("input") == 0);
+	run(client, "channel.set", {{"channel", a}, {"input", group}});
+	CHECK(channelJson(client, a).at("input") == group);
 	CHECK(channelJson(client, b).at("input") == 0);
 	CHECK(channelJson(client, b).at("output") == group);
-	// The refused command left no undo step: one undo takes back the last change that went through.
-	run(client, "history.undo");
-	CHECK(channelJson(client, b).at("output") == 0);
-
-	// The same through an output bus: b plays into it, so a can't record it through the link.
-	run(client, "channel.set", {{"channel", b}, {"output", other}, {"linked", false}});
-	CHECK_THAT(reject(client, "channel.set", {{"channel", a}, {"input", other}}), ContainsSubstring("loop"));
+	run(client, "history.undo"); // one undo step takes the whole pass-on back
 	CHECK(channelJson(client, a).at("input") == 0);
+	CHECK(channelJson(client, b).at("output") == group);
+
+	// The same through an output bus: b plays into it, so it keeps its own input while a records it.
+	run(client, "channel.set", {{"channel", b}, {"output", other}, {"linked", false}});
+	run(client, "channel.set", {{"channel", a}, {"input", other}});
+	CHECK(channelJson(client, a).at("input") == other);
 	CHECK(channelJson(client, b).at("input") == 0);
 	CHECK(channelJson(client, b).at("output") == other);
 }
