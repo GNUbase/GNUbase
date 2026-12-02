@@ -1179,7 +1179,7 @@ TEST_CASE("Shift-Alt routing changes selected audio inputs with the keyboard", "
 	CHECK(channelJson(app, b.channel).at("input") == input);
 }
 
-TEST_CASE("Shift-Alt routing refuses a feedback loop for any selected channel without changing the others", "[ui]")
+TEST_CASE("Shift-Alt routing to a selected group skips the group's own output", "[ui]")
 {
 	test::UiApp app({1200, 900});
 	app.appUi().showProject();
@@ -1193,17 +1193,50 @@ TEST_CASE("Shift-Alt routing refuses a feedback loop for any selected channel wi
 	app.ui().click(
 		window, {strip(group.channel) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
 	const int64_t before = app.call("history.get").at("position").get<int64_t>();
-	// Valid for A but not for Group itself: the engine validates the complete transaction and rolls it all back.
+	// Group is in A's list but not its own: A goes to Group, which keeps its output.
 	pickRoute(app, window, a.channel, "output", group.channel, {"shift", "alt"});
-	CHECK(channelJson(app, a.channel).at("output") == output);
+	CHECK(channelJson(app, a.channel).at("output") == group.channel);
 	CHECK(channelJson(app, group.channel).at("output") == output);
-	CHECK(app.call("history.get").at("position").get<int64_t>() == before);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == before + 1);
 	REQUIRE(app.waitUntil(
 		[&]
 		{
 			return element(app, window, strip(a.channel) + " select[param=output]").at("attributes").at("value") ==
-				std::to_string(output);
+				std::to_string(group.channel);
 		}));
+	app.call("history.undo");
+	CHECK(channelJson(app, a.channel).at("output") == output);
+	CHECK(channelJson(app, group.channel).at("output") == output);
+	app.call("history.redo");
+	CHECK(channelJson(app, a.channel).at("output") == group.channel);
+	CHECK(channelJson(app, group.channel).at("output") == output);
+}
+
+TEST_CASE("Shift-Alt routing skips a selected audio input whose list excludes the source", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "audio", "A");
+	const Added b = addTrack(app, "audio", "B");
+	const Added group = addTrack(app, "group", "Group");
+	const uint64_t input = bus(app, "input");
+	app.call("channel.set", {{"channel", b.channel}, {"output", group.channel}});
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 5; }));
+	showRouting(app, window, a.channel);
+	click(app, window, strip(a.channel) + " .mixer-channel-name");
+	app.ui().click(
+		window, {strip(b.channel) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	const int64_t before = app.call("history.get").at("position").get<int64_t>();
+	// A can record Group, but B already plays into it, so Group is absent from B's Input Routing list.
+	pickRoute(app, window, a.channel, "input", group.channel, {"shift", "alt"});
+	CHECK(channelJson(app, a.channel).at("input") == group.channel);
+	CHECK(channelJson(app, b.channel).at("input") == input);
+	CHECK(channelJson(app, b.channel).at("output") == group.channel);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == before + 1);
+	app.call("history.undo");
+	CHECK(channelJson(app, a.channel).at("input") == input);
+	CHECK(channelJson(app, b.channel).at("input") == input);
 }
 
 TEST_CASE("Shift-Alt routing shares a MIDI output only with the selected MIDI channels", "[ui]")

@@ -1565,12 +1565,20 @@ namespace gnubase::ui
 			return;
 		}
 		Json commands = Json::array();
+		const std::string destinationValue = std::to_string(destination);
 		for (const MixerChannel& channel : m_channels)
 		{
 			if (m_selected.count(channel.id) == 0 || channel.channel == nullptr || channel.type == "vca")
 				continue;
 			// Only audio tracks have Input Routing; MIDI outputs take instruments instead of audio destinations.
 			if (param == "input" ? channel.type != "audio" : (channel.type == "midi") != (source.type == "midi"))
+				continue;
+			// A selected group keeps its output when the other selected channels are routed into it, as its own
+			// list excludes itself. The input lists likewise exclude sources whose audio would come back.
+			const widgets::Options choices = param == "input" ? inputChoices(m_project, channel.id)
+															  : outputChoices(m_project, channel.type, channel.id);
+			if (std::none_of(choices.begin(), choices.end(),
+					[&destinationValue](const auto& choice) { return choice.first == destinationValue; }))
 				continue;
 			commands.push_back(
 				{{"command", "channel.set"}, {"parameters", {{"channel", channel.id}, {param, destination}}}});
