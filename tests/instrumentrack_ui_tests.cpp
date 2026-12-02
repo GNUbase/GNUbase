@@ -111,8 +111,12 @@ TEST_CASE("the instruments window shares the rack and opens Add Track on the ins
 	click(app, "#dock", window);
 	REQUIRE(app.waitUntil([&] { return app.appUi().docking().windowOf("instruments") == nullptr; }));
 	app.keys().run("window.instrumentRack", Json::object(), app.main(), nullptr);
-	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-rack")[0].at("visible") == true; }));
-	CHECK(elements(app, ".instrument-entry").size() == 1);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, "#instrument-rack")[0].at("visible") == true &&
+				elements(app, ".instrument-entry").size() == 1;
+		}));
 	click(app, "#instrument-add-track");
 	REQUIRE(
 		app.waitUntil([&] { return elements(app, "#track-types")[0].at("attributes").at("value") == "instrument"; }));
