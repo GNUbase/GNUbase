@@ -339,6 +339,7 @@ tabset tab
 	height: 28dp;
 	padding: 6dp 12dp 0 12dp;
 	box-sizing: border-box;
+	font-weight: bold;
 }
 
 .panel
@@ -2466,6 +2467,21 @@ td
 	display: table-cell;
 	padding: 3dp 10dp;
 	white-space: nowrap;
+}
+
+th
+{
+	display: table-cell;
+	padding: 3dp 10dp;
+	white-space: nowrap;
+	font-weight: bold;
+	border-bottom: 1px solid;
+}
+
+tfoot td
+{
+	font-weight: bold;
+	border-top: 1px solid;
 }
 
 /* Splitters between the elements of a flex row or column; the grip shows which way they move, and so does the pointer:

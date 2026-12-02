@@ -1066,6 +1066,8 @@ TEST_CASE("the inspector's Inserts section selects effects with search and favor
 	CHECK(listed()[1].at("plugin") == "builtin:eq"); // at the end, not in row 5
 	// The inspector shows both slots before the next menu acts on one of them.
 	REQUIRE(window.app.waitUntil([&] { return elements(window.app, ".inspector .insert:not(.empty)").size() == 2; }));
+	const std::string second = ".inspector [section=inserts] .insert[slot=1] .insert-name";
+	const std::string eqName = element(window.app, second).at("text").get<std::string>();
 
 	// A loaded slot's selector replaces its effect in one undo step, and offers No Effect to remove it (p. 548).
 	window.click(".inspector [section=inserts] .insert[slot=1] .insert-name", ui::MouseButton::Right);
@@ -1079,13 +1081,16 @@ TEST_CASE("the inspector's Inserts section selects effects with search and favor
 	window.click("#inspector-effect-menu menuitem[effect=\"builtin:gainPan\"]");
 	REQUIRE(window.app.waitUntil([&] { return listed()[1].at("plugin") == "builtin:gainPan"; }));
 	CHECK(slots().size() == 2); // replaced in its slot, not pushed down
+	// The inspector shows each change before its undo: a menu opened on the view from before the change would act on
+	// a slot that the view after it no longer has.
+	REQUIRE(window.app.waitUntil([&] { return element(window.app, second).at("text") != eqName; }));
 	window.call("history.undo");
 	REQUIRE(window.app.waitUntil([&] { return listed()[1].at("plugin") == "builtin:eq"; }));
 	CHECK(slots().size() == 2); // one undo step brought the replaced effect back
 
-	// No Effect in a loaded slot's selector removes its effect (p. 548); the inspector shows both slots again
-	// after the undo first, so its context menu sees the second one loaded.
-	REQUIRE(window.app.waitUntil([&] { return elements(window.app, ".inspector .insert:not(.empty)").size() == 2; }));
+	// No Effect in a loaded slot's selector removes its effect (p. 548); the inspector shows the effect back after
+	// the undo first, so its context menu sees the second slot loaded.
+	REQUIRE(window.app.waitUntil([&] { return element(window.app, second).at("text") == eqName; }));
 	window.click(".inspector [section=inserts] .insert[slot=1] .insert-name", ui::MouseButton::Right);
 	REQUIRE(hasClass(window.app, "#inspector-insert-menu", "open"));
 	window.click("#inspector-insert-menu .insert-menu-select");
@@ -1093,6 +1098,7 @@ TEST_CASE("the inspector's Inserts section selects effects with search and favor
 	window.click("#inspector-effect-menu menuitem.no-effect");
 	REQUIRE(window.app.waitUntil([&] { return slots().size() == 1; }));
 	CHECK(listed()[0].at("plugin") == "builtin:gainPan");
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, ".inspector .insert:not(.empty)").size() == 1; }));
 	window.call("history.undo");
 	REQUIRE(window.app.waitUntil([&] { return slots().size() == 2 && listed()[1].at("plugin") == "builtin:eq"; }));
 

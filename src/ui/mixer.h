@@ -227,6 +227,14 @@ namespace gnubase::ui
 		void openLinkSettings(uint64_t id);
 		void showLinkSettings(bool vcaChanged);
 		void linkSettingsEvent(Rml::Event& event);
+		// The Channel Latency section and overview (#119, reference manual pp. 498-499): requestLatencies reads
+		// channel.latency for the shown channels into m_latency, showLatencies writes each strip's readout from it,
+		// and openLatencyOverview opens the overview dialog (channel-latency.rml) for one channel, which
+		// fillLatencyOverview fills.
+		void requestLatencies();
+		void showLatencies();
+		void openLatencyOverview(uint64_t channel);
+		void fillLatencyOverview(const engine::Json& latency);
 
 		EngineBinding& m_binding;
 		const std::string m_stepOwner; // begins the whats of its steps (EngineBinding::stepOwner)
@@ -271,8 +279,12 @@ namespace gnubase::ui
 		uint64_t m_revealing = 0;                  // the channel Find Track/Channel picked, until its strip is in view
 		Rml::ObserverPtr<Rml::Element> m_linkDialog; // link-group-settings.rml while open
 		uint64_t m_linkDialogGroup = 0;              // the group it is for
-		bool m_updating = false;                     // while the strips show the project's values
-		bool m_dropping = false;                     // while another project drops the notes being typed
+		// The Channel Latency section's values (#119), by channel: each channel's channel.latency entry.
+		std::map<uint64_t, engine::Json> m_latency;
+		Rml::ObserverPtr<Rml::Element> m_latencyDialog; // channel-latency.rml while open
+		uint64_t m_latencyDialogChannel = 0;            // the channel it shows
+		bool m_updating = false;                        // while the strips show the project's values
+		bool m_dropping = false;                        // while another project drops the notes being typed
 		SoloHold m_soloHold;
 		double m_defaultSendLevel = 0.0; // the user setting audio.defaultSendLevel
 		// The Global Meter Settings (reference manual p. 467): meter.holdPeaks, meter.holdForever, meter.peakHoldTime;
