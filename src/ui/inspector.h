@@ -135,6 +135,9 @@ namespace gnubase::ui
 		// Sends a control's change as a step of its gesture (EngineBinding::sendStep) under key, with the value
 		// that the control shows (shown), which the binding keeps with the step's record. Once the last step is
 		// answered, refused or not, the next update shows the channel again.
+		void sendFieldStep(
+			int gesture, const std::string& key, float shown, std::string description, engine::Json commands);
+		// The same for a choice's structured shown record, also used by sendFieldStep after formatting its number.
 		void sendControlStep(int gesture, const std::string& key, const engine::Json& shown, std::string description,
 			engine::Json commands);
 		// What a value field shows for the project's value: while the project is older than the field's own steps for

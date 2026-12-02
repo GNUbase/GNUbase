@@ -1802,8 +1802,8 @@ namespace gnubase::ui
 				const Json channel = m_channel.at("id");
 				const Json step = {{"command", "channel.set"},
 					{"parameters", {{"channel", channel}, {section, {{"slots", std::move(slots)}}}}}};
-				sendControlStep(gesture, stepKey(m_stepOwner, channel, control),
-					widgets::format(static_cast<float>(value)), "Change MIDI Effect", Json::array({step}));
+				sendFieldStep(gesture, stepKey(m_stepOwner, channel, control), static_cast<float>(value),
+					"Change MIDI Effect", Json::array({step}));
 				return;
 			}
 			else
@@ -2757,9 +2757,8 @@ namespace gnubase::ui
 			const Json channel = m_channel.at("id");
 			const Json step = {{"command", "channel.set"},
 				{"parameters", {{"channel", channel}, {name, name == "volume" ? number : number / 100.0}}}};
-			sendControlStep(event.GetParameter<int>("gesture", 0), stepKey(m_stepOwner, channel, name),
-				widgets::format(static_cast<float>(number)), name == "volume" ? "Change Volume" : "Change Pan",
-				Json::array({step}));
+			sendFieldStep(event.GetParameter<int>("gesture", 0), stepKey(m_stepOwner, channel, name),
+				static_cast<float>(number), name == "volume" ? "Change Volume" : "Change Pan", Json::array({step}));
 			return;
 		}
 		std::string key = name;
@@ -2912,8 +2911,14 @@ namespace gnubase::ui
 		const Json channel = m_channel.at("id");
 		const Json step = {
 			{"command", "channel.set"}, {"parameters", {{"channel", channel}, {"modifiers", std::move(modifiers)}}}};
-		sendControlStep(gesture, stepKey(m_stepOwner, channel, control),
-			widgets::format(event.GetParameter<float>("value", 0.0F)), "Change MIDI Modifiers", Json::array({step}));
+		sendFieldStep(gesture, stepKey(m_stepOwner, channel, control), event.GetParameter<float>("value", 0.0F),
+			"Change MIDI Modifiers", Json::array({step}));
+	}
+
+	void Inspector::sendFieldStep(
+		int gesture, const std::string& key, float shown, std::string description, Json commands)
+	{
+		sendControlStep(gesture, key, widgets::format(shown), std::move(description), std::move(commands));
 	}
 
 	void Inspector::sendControlStep(
