@@ -779,15 +779,8 @@ namespace gnubase::app
 			else if (added.id == "meter")
 				added.create = [this](Rml::Element& element)
 				{ return std::make_shared<ui::MeterPanel>(m_meters, m_binding, element); };
-			// The automation panel (reference manual pp. 882-894, docs/features/automation-panel.md) in the right
-			// zone, or a window of its own; its Automation Functions menu runs its UI commands in the project
-			// window, wherever it shows.
 			else if (added.id == "automation")
-				added.create = [this](Rml::Element& element)
-				{
-					return std::make_shared<ui::AutomationPanel>(m_binding, element, [this](const std::string& command)
-						{ m_keys.run(command, engine::Json::object(), m_main, nullptr); });
-				};
+				added.create = [this](Rml::Element& element) { return createAutomationPanel(element); };
 			m_docking.add(std::move(added));
 		}
 		addMixers();
@@ -3324,6 +3317,12 @@ namespace gnubase::app
 					file += ".drm";
 				m_binding.send("drumMap.export", {{"map", map}, {"path", file.u8string()}});
 			});
+	}
+
+	std::shared_ptr<void> AppUi::createAutomationPanel(Rml::Element& element)
+	{
+		return std::make_shared<ui::AutomationPanel>(m_binding, element,
+			[this](const std::string& command) { m_keys.run(command, engine::Json::object(), m_main, nullptr); });
 	}
 
 	std::shared_ptr<void> AppUi::createInspector(Rml::Element& element)
