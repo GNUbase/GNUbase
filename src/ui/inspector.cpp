@@ -256,26 +256,38 @@ namespace gnubase::ui
 			return rml + "</div>";
 		}
 
+		std::string expressionLabel(size_t index)
+		{
+			const size_t firstController = plugin::expressionId(plugin::NoteExpression::MidiControlFirst);
+			if (index >= firstController)
+				return "CC " + std::to_string(index - firstController);
+			if (index == plugin::expressionId(plugin::NoteExpression::MidiPitchBend))
+				return "Pitchbend";
+			if (index == plugin::expressionId(plugin::NoteExpression::MidiPolyPressure))
+				return "Poly Pressure";
+			std::string name = engine::g_pointExpressionNames.at(index);
+			name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+			return name;
+		}
+
 		// The Note Expression section (pp. 1300-1302, #1513): its bypass, a row per expression with its visibility
 		// (#2120) and its input's short name (the In column), of which a click selects one, that one's Parameter
 		// Details: its Parameter Color (#2120), a color of the project's color set, its input (Input), MIDI Learn, and
 		// its range (Max. Value and Min. Value), and the Global section's Show Additional Functions.
 		std::string noteExpressionRml()
 		{
-			std::string rml =
-				R"(<button class="section-header">Note Expression</button><div class="section-body">)"
-				R"(<div class="inspector-buttons"><button type="toggle" class="toggle bypass")"
-				R"( control="noteExpression-bypass" title="Bypass Note Expression">Bypass</button></div>)";
-			for (size_t i = 0; i < engine::g_expressionNames.size(); ++i)
+			std::string rml = R"(<button class="section-header">Note Expression</button><div class="section-body">)"
+							  R"(<div class="inspector-buttons"><button type="toggle" class="toggle bypass")"
+							  R"( control="noteExpression-bypass" title="Bypass Note Expression">Bypass</button></div>)"
+							  R"(<div class="inspector-expression-list">)";
+			for (size_t i = 0; i < engine::g_pointExpressionNames.size(); ++i)
 			{
-				std::string name = engine::g_expressionNames.at(i);
-				name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
 				rml += R"(<div class="inspector-row list-item" expression=")" + std::to_string(i) +
 					R"("><button type="toggle" class="toggle" control="noteExpression-visible" title="Visibility"/>)"
 					R"(<span class="expression-in"/><span class="expression-name">)" +
-					name + "</span></div>";
+					expressionLabel(i) + "</span></div>";
 			}
-			rml += R"(<div class="inspector-list-title">Parameter Details</div>)";
+			rml += R"(</div><div class="inspector-list-title">Parameter Details</div>)";
 			rml += row("expressionColor", "Color",
 				R"(<span class="color-swatch"/><select control="noteExpression-color" title="Parameter Color"/>)");
 			rml += row("expressionInput", "Input", R"(<select control="noteExpression-input" title="Input"/>)");
@@ -298,13 +310,15 @@ namespace gnubase::ui
 				R"(Functions</button></div></div>)";
 		}
 
-		// An expression's input as the In column shows it: PB, AT or a controller's number (p. 1304).
+		// An expression's input as the In column shows it: PB, AT, PP or a controller's number (p. 1304).
 		std::string inputShort(const std::string& input)
 		{
 			if (input == "pitchBend")
 				return "PB";
 			if (input == "aftertouch")
 				return "AT";
+			if (input == "polyPressure")
+				return "PP";
 			return input.rfind("cc", 0) == 0 ? input.substr(2) : "";
 		}
 
@@ -312,14 +326,15 @@ namespace gnubase::ui
 		// input set.
 		Options expressionInputs(const std::bitset<128>& hidden, const std::string& input)
 		{
-			Options options = {{"none", "Off"}, {"pitchBend", "Pitchbend"}, {"aftertouch", "Aftertouch"}};
+			Options options = {{"none", "Off"}, {"pitchBend", "Pitchbend"}, {"aftertouch", "Aftertouch"},
+				{"polyPressure", "Poly Pressure"}};
 			for (size_t number = 0; number < hidden.size(); ++number)
 				if (const std::string value = "cc" + std::to_string(number); !hidden.test(number) || value == input)
 					options.emplace_back(value, "CC " + std::to_string(number));
 			return options;
 		}
 
-		// The input MIDI Learn takes from a message's bytes: a controller's, pitch bend or aftertouch; else none.
+		// The input MIDI Learn takes from a message's bytes: a controller's, pitch bend or either pressure; else none.
 		std::string learnedInput(const Json& bytes)
 		{
 			const int status = bytes.empty() ? 0 : bytes.at(0).get<int>() & 0xF0;
@@ -327,6 +342,8 @@ namespace gnubase::ui
 				return "cc" + std::to_string(bytes.at(1).get<int>());
 			if (status == 0xE0)
 				return "pitchBend";
+			if (status == 0xA0)
+				return "polyPressure";
 			return status == 0xD0 ? "aftertouch" : "";
 		}
 
@@ -1492,19 +1509,19 @@ namespace gnubase::ui
 		m_hiddenControllers.reset();
 		for (const Json& number : hidden)
 			m_hiddenControllers.set(number.get<size_t>() % m_hiddenControllers.size());
-		m_stale = true; // the next update shows Input's controllers
+		m_stale = true; // the next update shows the expression rows and Input's controllers
 	}
 
 	void Inspector::showNoteExpression(const Json& setup)
 	{
 		const auto [low, high] = engine::expressionRange(static_cast<plugin::NoteExpression>(m_expression));
 		Json selected = {{"input", "none"}, {"min", low}, {"max", high}};
-		std::array<std::string, engine::g_expressionNames.size()> shorts;
+		std::array<std::string, engine::g_pointExpressionNames.size()> shorts;
 		for (const Json& input : setup.at("inputs"))
 		{
 			const std::string type = input.at("type").get<std::string>();
 			size_t index = 0;
-			while (index < shorts.size() && type != engine::g_expressionNames.at(index))
+			while (index < shorts.size() && type != engine::g_pointExpressionNames.at(index))
 				++index;
 			if (index == shorts.size())
 				continue;
@@ -1517,13 +1534,15 @@ namespace gnubase::ui
 		m_root->QuerySelectorAll(rows, "[section=noteExpression] [expression]");
 		for (Rml::Element* row : rows)
 		{
-			const auto index = row->GetAttribute<size_t>("expression", 0);
+			const size_t index = std::min(row->GetAttribute<size_t>("expression", 0), shorts.size() - 1);
 			setClass(*row, "selected", index == m_expression);
 			// Visibility (#2120, p. 1301), and the used expressions marked with an asterisk, the others hidden with
 			// Show only used Expressions (p. 1302).
-			const std::string type = engine::g_expressionNames.at(std::min(index, shorts.size() - 1));
+			const std::string type = engine::g_pointExpressionNames.at(index);
 			const bool used = m_usedExpressions.count(type) != 0;
-			setClass(*row, "unavailable", m_onlyUsed && !used);
+			const size_t firstController = plugin::expressionId(plugin::NoteExpression::MidiControlFirst);
+			const bool controllerHidden = index >= firstController && m_hiddenControllers.test(index - firstController);
+			setClass(*row, "unavailable", controllerHidden || (m_onlyUsed && !used));
 			if (Rml::Element* visible = row->QuerySelector("[control=noteExpression-visible]"))
 			{
 				if (std::find(hidden.begin(), hidden.end(), type) == hidden.end())
@@ -1531,8 +1550,7 @@ namespace gnubase::ui
 				else
 					visible->RemoveAttribute("checked");
 			}
-			std::string name = (used ? "*" : "") + type;
-			name[used ? 1 : 0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[used ? 1 : 0])));
+			const std::string name = (used ? "*" : "") + expressionLabel(index);
 			if (Rml::Element* label = row->QuerySelector(".expression-name");
 				label != nullptr && label->GetInnerRML() != name)
 				label->SetInnerRML(name);
@@ -1565,7 +1583,7 @@ namespace gnubase::ui
 		// shows; a color no longer in the set is listed as it is.
 		std::string color;
 		for (const Json& each : setup.value("colors", Json::array()))
-			if (each.at("type") == engine::g_expressionNames.at(m_expression))
+			if (each.at("type") == engine::g_pointExpressionNames.at(m_expression))
 				color = each.at("color").get<std::string>();
 		Options colors = {{"", "Default"}};
 		for (const Json& each : m_project->value("colors", Json::array()))
@@ -1595,7 +1613,7 @@ namespace gnubase::ui
 	{
 		if (m_track == 0)
 			return;
-		change["type"] = engine::g_expressionNames.at(m_expression);
+		change["type"] = engine::g_pointExpressionNames.at(m_expression);
 		m_binding.send(
 			"noteExpression.set", {{"track", m_track}, {"inputs", Json::array({std::move(change)})}}, whenRefused());
 	}
@@ -2321,9 +2339,9 @@ namespace gnubase::ui
 				(target->IsClassSet("expression-all-visible") || target->IsClassSet("expression-only-edited")))
 			{
 				Json hidden = Json::array();
-				for (size_t i = 0; i < engine::g_expressionNames.size(); ++i)
+				for (size_t i = 0; i < engine::g_pointExpressionNames.size(); ++i)
 					if (target->IsClassSet("expression-only-edited") && i != m_expression)
-						hidden.push_back(engine::g_expressionNames.at(i));
+						hidden.push_back(engine::g_pointExpressionNames.at(i));
 				m_binding.send("noteExpression.set", {{"track", m_track}, {"hidden", hidden}}, whenRefused());
 			}
 			// A click on an expression's row selects it for Parameter Details.
@@ -2331,7 +2349,7 @@ namespace gnubase::ui
 				row != nullptr && m_channel.is_object())
 			{
 				m_expression =
-					std::min(row->GetAttribute<size_t>("expression", 0), engine::g_expressionNames.size() - 1);
+					std::min(row->GetAttribute<size_t>("expression", 0), engine::g_pointExpressionNames.size() - 1);
 				learn(false);
 				showNoteExpression(m_channel.at("noteExpression"));
 			}
@@ -2715,7 +2733,7 @@ namespace gnubase::ui
 			const Rml::Element* row = control.Closest("[expression]");
 			const size_t index = row != nullptr ? row->GetAttribute<size_t>("expression", 0) : 0;
 			const std::string type =
-				engine::g_expressionNames.at(std::min(index, engine::g_expressionNames.size() - 1));
+				engine::g_pointExpressionNames.at(std::min(index, engine::g_pointExpressionNames.size() - 1));
 			Json hidden = Json::array();
 			for (const Json& each : m_channel.at("noteExpression").value("hidden", Json::array()))
 				if (each != type)
@@ -2730,7 +2748,7 @@ namespace gnubase::ui
 			m_binding.send("noteExpression.set",
 				{{"track", m_track},
 					{"colors",
-						{{{"type", engine::g_expressionNames.at(m_expression)},
+						{{{"type", engine::g_pointExpressionNames.at(m_expression)},
 							{"color", event.GetParameter<Rml::String>("value", "")}}}}},
 				whenRefused());
 			return;

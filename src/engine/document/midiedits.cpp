@@ -733,7 +733,7 @@ namespace gnubase::engine
 		const Json expressionColor = {{"type", "object"}, {"additionalProperties", false},
 			{"required", {"type", "color"}},
 			{"properties",
-				{{"type", {{"type", "string"}, {"enum", g_expressionNames}}},
+				{{"type", {{"type", "string"}, {"enum", g_pointExpressionNames}}},
 					{"color", {{"type", "string"}, {"description", "#rrggbb, or empty for the theme's color"}}}}}};
 		const Json setupResult = {{"type", "object"}, {"required", {"track", "noteExpression"}},
 			{"properties", {{"track", integer}, {"noteExpression", {{"type", "object"}}}}}};
@@ -746,9 +746,9 @@ namespace gnubase::engine
 				"the range of the expression's values that it goes over, min and max in the expression's unit and "
 				"range (see note.add), min above max for a reversed one. Inputs support the common expressions and "
 				"MIDI expression kinds cc0-cc127, pitchBend, aftertouch and polyPressure, whose values are 0-1. "
-				"Poly pressure input addresses only its key's held note. hidden lists the common expressions the "
+				"Poly pressure input addresses only its key's held note. hidden lists the expressions the "
 				"inspector's visibility hides from the key editor's note expression editor and its notes (all of "
-				"them visible by default). colors gives common expressions their Parameter Colors (p. 1301), #rrggbb, "
+				"them visible by default). colors gives expressions their Parameter Colors (p. 1301), #rrggbb, "
 				"which "
 				"the key editor draws their points in, or an empty color for the theme's. What a call leaves out "
 				"stays as it was. "
@@ -763,7 +763,7 @@ namespace gnubase::engine
 						{{"track", integer}, {"bypass", {{"type", "boolean"}}},
 							{"inputs", {{"type", "array"}, {"items", expressionInput}}},
 							{"hidden",
-								{{"type", "array"}, {"items", {{"type", "string"}, {"enum", g_expressionNames}}}}},
+								{{"type", "array"}, {"items", {{"type", "string"}, {"enum", g_pointExpressionNames}}}}},
 							{"colors", {{"type", "array"}, {"items", expressionColor}}}}}},
 				setupResult, false},
 			"Change note expression setup", setNoteExpression);
