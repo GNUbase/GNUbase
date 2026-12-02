@@ -2180,7 +2180,7 @@ namespace gnubase::ui
 		{
 			// RmlUi sends no change when the chosen option already has the list's value, but a shared routing
 			// choice still changes the other selected channels. Capture it before the drop-down consumes the click.
-			Rml::Element* option = target->GetTagName() == "option" ? target : target->Closest("option");
+			const Rml::Element* option = target->GetTagName() == "option" ? target : target->Closest("option");
 			Rml::Element* control = option != nullptr ? option->Closest("select") : nullptr;
 			if (m_routeAll && control != nullptr && !option->HasAttribute("disabled"))
 			{
