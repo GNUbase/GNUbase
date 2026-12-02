@@ -65,6 +65,8 @@ add_library(gnubase-ui STATIC
 	inplaceeditor.h
 	inspector.cpp
 	inspector.h
+	instrumentrack.cpp
+	instrumentrack.h
 	keycommands.cpp
 	keycommands.h
 	keyeditor.cpp

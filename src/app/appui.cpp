@@ -9,6 +9,7 @@
 #include "ui/fonts.h"
 #include "ui/historypanel.h"
 #include "ui/inspector.h"
+#include "ui/instrumentrack.h"
 #include "ui/keyeditor.h"
 #include "ui/meterpanel.h"
 #include "ui/poolpanel.h"
@@ -146,7 +147,7 @@ namespace gnubase::app
 			const char* zone;
 		};
 
-		constexpr std::array<ProjectPanel, 7> g_projectPanels{{
+		constexpr std::array<ProjectPanel, 8> g_projectPanels{{
 			{"channel", "Channel", "channel"},
 			{"inspector", "Inspector", "left"},
 			{"visibility", "Visibility", "left"},
@@ -154,6 +155,7 @@ namespace gnubase::app
 			{"editor", "Editor", "lower"},
 			{"media", "Media", "right"},
 			{"meter", "Meter", "right"},
+			{"instruments", "Instruments", "right"},
 		}};
 
 		// The event display's commands (ui::EventDisplay::actions) and the reference's keys for them in the project
@@ -771,6 +773,17 @@ namespace gnubase::app
 			else if (added.id == "meter")
 				added.create = [this](Rml::Element& element)
 				{ return std::make_shared<ui::MeterPanel>(m_meters, m_binding, element); };
+			else if (added.id == "instruments")
+				added.create = [this](Rml::Element& element)
+				{
+					return std::make_shared<ui::InstrumentRack>(m_binding, m_projectReads, element,
+						[this]
+						{
+							ui::Window* window = m_docking.windowOf("instruments");
+							m_keys.run("project.addInstrumentTrack", engine::Json::object(),
+								window != nullptr ? *window : m_main, nullptr);
+						});
+				};
 			m_docking.add(std::move(added));
 		}
 		addMixers();
@@ -915,6 +928,19 @@ namespace gnubase::app
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("drumMachine"); }});
 		m_keys.add({"window.history", "Shows the edit history, where steps are undone and redone.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("history"); }});
+		// Moving a panel destroys its old view, so do it after the key or menu event has finished.
+		for (const bool floating : {false, true})
+			m_keys.add({floating ? "window.instruments" : "window.instrumentRack",
+				floating ? "Opens the instruments window." : "Shows the instrument rack in the right zone.",
+				[this, floating](ui::Window& /*window*/, Rml::Element* /*zone*/)
+				{
+					m_shell.post(
+						[this, floating]
+						{
+							m_docking.setFloating("instruments", floating);
+							m_docking.open("instruments");
+						});
+				}});
 		m_keys.add({"window.pool", "Shows the pool, the project's clips and media files.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("pool"); }});
 		m_keys.bind({"Mod+P", "window.pool"});
@@ -1195,6 +1221,13 @@ namespace gnubase::app
 		m_keys.add({"project.addTrack", "Opens the add track dialog.",
 			[this, below](ui::Window& window, Rml::Element* /*zone*/)
 			{ openOnce(window, "add-track.rml", m_addTrack, below()); }});
+		m_keys.add({"project.addInstrumentTrack", "Opens the add track dialog on its Instrument page.",
+			[this, below](ui::Window& window, Rml::Element* /*zone*/)
+			{
+				std::vector<std::pair<std::string, std::string>> attributes = below();
+				attributes.emplace_back("type", "instrument");
+				openOnce(window, "add-track.rml", m_addTrack, attributes);
+			}});
 		// Add Sampler Track (reference manual pp. 143-144): the add track dialog's Sampler page.
 		m_keys.add({"project.addSamplerTrack", "Opens the add track dialog on its Sampler page.",
 			[this, below](ui::Window& window, Rml::Element* /*zone*/)
