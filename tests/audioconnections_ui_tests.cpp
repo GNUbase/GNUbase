@@ -71,7 +71,9 @@ namespace
 TEST_CASE("Audio Connections adds, renames and removes busses and sets the Main Mix", "[ui]")
 {
 	test::UiApp app({1000, 700});
+	const Json before = busses(app);
 	open(app);
+	CHECK(busses(app) == before); // laying out the port lists must not make automatic ports explicit
 	CHECK(elements(app, ".connection-bus").size() == 1); // inputs first
 	click(app, "#connections-outputs");
 	click(app, "#connections-add");
@@ -121,10 +123,12 @@ TEST_CASE("Audio Connections maps speaker ports and follows missing, hidden and 
 	choose(app, left, "Input 3");
 	REQUIRE(app.waitUntil([&app] { return busses(app)[0].at("ports") == Json({"Input 3", "Input 2"}); }));
 	CHECK(test::selectedOption(app, left) == "Microphone [Stereo In]");
+	choose(app, right, "Input 1");
+	REQUIRE(app.waitUntil([&app] { return busses(app)[0].at("ports") == Json({"Input 3", "Input 1"}); }));
 	choose(app, right, "");
 	REQUIRE(app.waitUntil([&app] { return busses(app)[0].at("ports") == Json({"Input 3", ""}); }));
 	app.call("history.undo");
-	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, right) == "Input 2 [Stereo In]"; }));
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, right) == "Input 1 [Stereo In]"; }));
 	app.call("bus.set", {{"bus", busses(app)[0].at("id")}, {"ports", {"Absent & port", "Input 4"}}});
 	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, left) == "Absent & port (Missing)"; }));
 	CHECK(test::selectedOption(app, right) == "Input 4 (Hidden)");
@@ -153,7 +157,6 @@ TEST_CASE("Audio Connections saves, applies and removes bus presets for each dir
 	click(app, "#connections-add");
 	click(app, "#bus-create");
 	REQUIRE(app.waitUntil([&app] { return elements(app, ".connection-bus").size() == 2; }));
-	choose(app, "#bus-preset", "My inputs");
 	click(app, "#bus-preset-apply");
 	REQUIRE(app.waitUntil([&app] { return elements(app, ".connection-bus").size() == 1; }));
 	app.call("history.undo");
@@ -163,7 +166,13 @@ TEST_CASE("Audio Connections saves, applies and removes bus presets for each dir
 	CHECK(app.call("bus.presets", {{"direction", "input"}}).at("presets").size() == 6);
 	click(app, "#connections-outputs");
 	choose(app, "#bus-preset", "Mono");
-	REQUIRE(app.waitUntil([&app] { return busses(app).back().at("format") == "mono"; }));
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json all = busses(app);
+			return std::any_of(all.begin(), all.end(),
+				[](const Json& bus) { return bus.at("direction") == "output" && bus.at("format") == "mono"; });
+		}));
 	CHECK(elements(app, "#bus-preset-remove")[0].at("attributes").contains("disabled"));
 	CHECK(busses(app).size() == 3); // input busses are unchanged
 }

@@ -184,13 +184,17 @@
 				if #bus.ports == 0 then name = (dialog.resolved[id] or {})[index] end
 				ports[index] = type(name) == "string" and name or ""
 			end
-			ports[speaker] = tostring(element:GetAttribute("value") or "")
-			call(gnubase.bus.set, {bus = id, ports = ports})
+			local name = tostring(element:GetAttribute("value") or "")
+			-- A new select announces its initial selection during layout, after refresh's updating guard ends.
+			if name == ports[speaker] then return end
+			ports[speaker] = name
+			if call(gnubase.bus.set, {bus = id, ports = ports}) then bus.ports = ports end
 		end
 
-		function dialog.applyPreset()
+		function dialog.applyPreset(force)
 			if dialog.updating then return end
 			local name = value("bus-preset")
+			if not force and name == dialog.preset then return end
 			if name ~= "" and call(gnubase.bus.applyPreset, {direction = dialog.direction, name = name}) then
 				dialog.preset = name
 			end
@@ -238,7 +242,7 @@
 		<div class="connections-row">
 			<button id="connections-add" onclick="AudioConnections.add()">Add Bus...</button>
 			<select id="bus-preset" onchange="AudioConnections.applyPreset()"/>
-			<button id="bus-preset-apply" onclick="AudioConnections.applyPreset()">Apply Preset</button>
+			<button id="bus-preset-apply" onclick="AudioConnections.applyPreset(true)">Apply Preset</button>
 			<button id="bus-preset-remove" onclick="AudioConnections.removePreset()">Remove Preset</button>
 			<button id="connections-expand" onclick="AudioConnections.expand(true)">Expand All</button>
 			<button id="connections-collapse" onclick="AudioConnections.expand(false)">Collapse All</button>
