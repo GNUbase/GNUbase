@@ -2142,19 +2142,22 @@ TEST_CASE("the inspector's channel choices stay while an older project read answ
 		Json before;
 		Json after;
 		std::string shown;
-		bool all = false;
-		std::string device = {};
+		bool all;
+		std::string device;
 	};
-	const std::vector<Choice> choices = {{audio, "input", "input", 0, groupChannel, groupChannel.dump()},
-		{audio, "output", "output", 0, groupChannel, groupChannel.dump()},
-		{midi, "input", "midiInput", "all", "chordPads", "chordPads"},
-		{midi, "midiChannel", "midiChannel", nullptr, 2, "2"}, {midi, "midiChannel", "midiChannel", 2, nullptr, "any"},
-		{midi, "device", "device", "", "Keys", "Keys"}, {midi, "bank", "bank", nullptr, 3, "4"},
-		{midi, "bank", "bank", 3, nullptr, "Off"}, {midi, "program", "program", nullptr, 2, "2:"},
-		{midi, "program", "program", 2, nullptr, "off"}, {midi, "program", "program", nullptr, 2, "2:7", false, "Keys"},
-		{audio, "mute", "mute", false, true, ""}, {audio, "record", "recordEnable", false, true, ""},
-		{audio, "monitor", "monitor", false, true, ""},
-		{midi, "input", "midiInput", "all", "chordPads", "chordPads", true}};
+	const std::vector<Choice> choices = {{audio, "input", "input", 0, groupChannel, groupChannel.dump(), false, ""},
+		{audio, "output", "output", 0, groupChannel, groupChannel.dump(), false, ""},
+		{midi, "input", "midiInput", "all", "chordPads", "chordPads", false, ""},
+		{midi, "midiChannel", "midiChannel", nullptr, 2, "2", false, ""},
+		{midi, "midiChannel", "midiChannel", 2, nullptr, "any", false, ""},
+		{midi, "device", "device", "", "Keys", "Keys", false, ""}, {midi, "bank", "bank", nullptr, 3, "4", false, ""},
+		{midi, "bank", "bank", 3, nullptr, "Off", false, ""}, {midi, "program", "program", nullptr, 2, "2:", false, ""},
+		{midi, "program", "program", 2, nullptr, "off", false, ""},
+		{midi, "program", "program", nullptr, 2, "2:7", false, "Keys"},
+		{audio, "mute", "mute", false, true, "", false, ""},
+		{audio, "record", "recordEnable", false, true, "", false, ""},
+		{audio, "monitor", "monitor", false, true, "", false, ""},
+		{midi, "input", "midiInput", "all", "chordPads", "chordPads", true, ""}};
 	size_t held = 0;
 	for (const Choice& choice : choices)
 	{
@@ -2169,11 +2172,10 @@ TEST_CASE("the inspector's channel choices stay while an older project read answ
 		window.list.select(
 			choice.all ? std::vector<uint64_t>{choice.track, other} : std::vector<uint64_t>{choice.track});
 		const bool button = choice.after.is_boolean();
-		const std::string selector = ".inspector " +
-			std::string(button                 ? "button"
-					: choice.control == "bank" ? "textdisplay"
-											   : "select") +
-			"[control=" + choice.control + "]";
+		std::string tag = button ? "button" : "select";
+		if (choice.control == "bank")
+			tag = "textdisplay";
+		const std::string selector = ".inspector " + tag + "[control=" + choice.control + "]";
 		REQUIRE(window.app.waitUntil([&] { return binding.waiting() == 0; }));
 		const int64_t position = window.historyPosition();
 		const uint64_t answers = window.display.answers();
@@ -2185,9 +2187,13 @@ TEST_CASE("the inspector's channel choices stay while an older project read answ
 		REQUIRE(window.app.waitUntil([&] { return binding.waiting("project.get") != 0; }));
 		holder.send("test.hold");
 		if (button)
+		{
 			window.click(selector);
+		}
 		else if (choice.control == "bank")
+		{
 			window.type(selector, choice.shown);
+		}
 		else
 		{
 			window.click(selector);
@@ -2199,8 +2205,10 @@ TEST_CASE("the inspector's channel choices stay while an older project read answ
 				options.begin(), options.end(), [](const Json& option) { return option.at("selected").get<bool>(); });
 			REQUIRE(selected != options.end());
 			const auto distance = std::distance(selected, picked);
+			const std::string down = choice.all ? "Shift+Alt+Down" : "Down";
+			const std::string keyName = distance < 0 ? "Up" : down;
 			for (std::ptrdiff_t moved = 0; moved < std::abs(distance); ++moved)
-				window.app.ui().key(std::nullopt, distance < 0 ? "Up" : choice.all ? "Shift+Alt+Down" : "Down");
+				window.app.ui().key(std::nullopt, keyName);
 			window.click(selector);
 		}
 		const auto stays = [&]
