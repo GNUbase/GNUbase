@@ -175,6 +175,13 @@ no editor is displayed in the lower zone.
   volume or the pan are one undo step ([edit-history.md](edit-history.md), gestures), sent step by step so that they
   are heard, one at a time; while they are on their way the fields keep their own values rather than the engine's
   older ones (#716, [ui-engine-binding.md](ui-engine-binding.md)).
+- **Choices ahead of the engine** (#2230). Input and Output Routing, MIDI channel, device, bank and program, and the
+  mute, record and monitor buttons send individual steps through `EngineBinding::sendStep`, keeping their chosen values
+  in its `shown` record as volume and pan do. An older project read that answers after a choice cannot put the control
+  back while its step is outstanding. The record names each channel, including every selected MIDI or instrument track
+  changed by Shift+Alt Input Routing: another track shows its own values, and returning to a changed track shows its
+  choices. Once the engine answers, the inspector follows its state again, including refused changes and changes from
+  other clients. The `Any` MIDI channel and `Off` bank or program choices are kept too.
 - **Refused changes.** When the engine refuses a change, such as an output that would make a routing loop, the
   inspector shows the channel as it is again.
 - **Routing** (p. 168): what an audio track records from, an input bus or an output bus, group or effect channel whose
@@ -299,3 +306,11 @@ controller from a MIDI input, not from one outside all MIDI inputs, and ending w
   end before the start changing nothing; Top Track and Bottom Track taking tracks in and out, not past the other edge;
   and another tool giving the info line back to the selected part with its own labels.
 - `tests/mixerwindow_tests.cpp`: a drag of a mixer fader is one undo step.
+
+The channel-choice regression test in `tests/inspector_tests.cpp` holds the engine before an older project read and
+again before the choice, then lets the read answer. Each listed control keeps its choice, also after another track shows
+in the same control; Shift+Alt Input Routing keeps the choice for every changed track. A device patch changes bank and
+program together, and MIDI channel, bank and program also return to Any or Off while the read answers. Once the step is
+answered, the engine and control agree, and a change from another client shows again. The holds and condition waits make
+the ordering independent of timing. A second test chooses a stale routing option that would now close a loop: the
+refused step restores the engine's output and leaves no undo step.

@@ -934,6 +934,23 @@ namespace gnubase::ui
 		setClass(root, "empty", track == nullptr);
 		const Json* channel = track == nullptr ? nullptr : findIn(m_project, "channels", track->at("channel"));
 		m_channel = channel != nullptr ? *channel : Json();
+		if (channel != nullptr)
+		{
+			// Choices belong to channels, including every channel a Shift+Alt input choice changed. The array
+			// preserves null choices (Any or Off) through the binding's JSON merge patch.
+			const std::string id = channel->at("id").dump();
+			for (const char* name :
+				{"input", "midiInput", "output", "midiChannel", "device", "patch", "mute", "recordEnable", "monitor"})
+			{
+				const std::string key = std::string(name) == "midiInput"
+					? m_stepOwner + "choice midiInput"
+					: stepKey(m_stepOwner, channel->at("id"), "choice " + std::string(name));
+				if (const Json* shown = m_binding.shown(key, m_read); shown != nullptr && shown->at(0).contains(id))
+					for (const auto& [field, value] : shown->at(0).at(id).items())
+						m_channel[field] = value;
+			}
+			channel = &m_channel;
+		}
 		// A divider drag ends without moving it when the inspector shows another channel.
 		if (m_dividerTo >= 0 && (channel == nullptr || channel->at("id") != m_dividerChannel))
 			m_dividerTo = -1;
@@ -1656,8 +1673,8 @@ namespace gnubase::ui
 				const Json channel = m_channel.at("id");
 				const Json step = {{"command", "channel.set"},
 					{"parameters", {{"channel", channel}, {section, {{"slots", std::move(slots)}}}}}};
-				sendFieldStep(gesture, stepKey(m_stepOwner, channel, control), static_cast<float>(value),
-					"Change MIDI Effect", Json::array({step}));
+				sendControlStep(gesture, stepKey(m_stepOwner, channel, control),
+					widgets::format(static_cast<float>(value)), "Change MIDI Effect", Json::array({step}));
 				return;
 			}
 			else
@@ -2257,8 +2274,9 @@ namespace gnubase::ui
 			const Json channel = m_channel.at("id");
 			const Json step = {{"command", "channel.set"},
 				{"parameters", {{"channel", channel}, {name, name == "volume" ? number : number / 100.0}}}};
-			sendFieldStep(event.GetParameter<int>("gesture", 0), stepKey(m_stepOwner, channel, name),
-				static_cast<float>(number), name == "volume" ? "Change Volume" : "Change Pan", Json::array({step}));
+			sendControlStep(event.GetParameter<int>("gesture", 0), stepKey(m_stepOwner, channel, name),
+				widgets::format(static_cast<float>(number)), name == "volume" ? "Change Volume" : "Change Pan",
+				Json::array({step}));
 			return;
 		}
 		std::string key = name;
@@ -2281,8 +2299,7 @@ namespace gnubase::ui
 						track != nullptr && (track->at("type") == "midi" || track->at("type") == "instrument"))
 						commands.push_back({{"command", "channel.set"},
 							{"parameters", {{"channel", track->at("channel")}, {key, value}}}});
-				m_binding.send("history.transaction", {{"description", "Change MIDI Input"}, {"commands", commands}},
-					whenRefused());
+				sendChannelChoice({{key, value}}, std::move(commands));
 				return;
 			}
 		}
@@ -2299,7 +2316,7 @@ namespace gnubase::ui
 			const auto chosen = event.GetParameter<Rml::String>("value", "any");
 			const Json midiChannel = chosen == "any" ? Json(nullptr) : Json(std::stoi(chosen));
 			if (m_channel.value("midiChannel", Json()) != midiChannel)
-				sendChannel({{"midiChannel", midiChannel}});
+				sendChannelChoice({{"midiChannel", midiChannel}});
 			return;
 		}
 		else if (name == "bank")
@@ -2312,20 +2329,20 @@ namespace gnubase::ui
 			const Json bank = valid ? Json(number - 1) : Json(nullptr);
 			m_stale = true; // shows the bank as it is, such as "Off" for text that isn't one
 			if (m_channel.value("bank", Json()) != bank)
-				sendChannel({{"bank", bank}});
+				sendChannelChoice({{"bank", bank}});
 			return;
 		}
 		else if (name == "program")
 		{
 			if (Json patch = midipatches::choose(m_channel, event.GetParameter<Rml::String>("value", "off"));
 				!patch.is_null())
-				sendChannel(std::move(patch));
+				sendChannelChoice(std::move(patch));
 			return;
 		}
 		// Not what it is already, such as a drop-down list that show filled.
 		if (value.is_null() || m_channel.value(key, Json()) == value)
 			return;
-		sendChannel({{key, std::move(value)}});
+		sendChannelChoice({{key, std::move(value)}});
 	}
 
 	void Inspector::changeModifier(const std::string& control, const Rml::Event& event)
@@ -2412,12 +2429,12 @@ namespace gnubase::ui
 		const Json channel = m_channel.at("id");
 		const Json step = {
 			{"command", "channel.set"}, {"parameters", {{"channel", channel}, {"modifiers", std::move(modifiers)}}}};
-		sendFieldStep(gesture, stepKey(m_stepOwner, channel, control), event.GetParameter<float>("value", 0.0F),
-			"Change MIDI Modifiers", Json::array({step}));
+		sendControlStep(gesture, stepKey(m_stepOwner, channel, control),
+			widgets::format(event.GetParameter<float>("value", 0.0F)), "Change MIDI Modifiers", Json::array({step}));
 	}
 
-	void Inspector::sendFieldStep(
-		int gesture, const std::string& key, float shown, std::string description, Json commands)
+	void Inspector::sendControlStep(
+		int gesture, const std::string& key, const Json& shown, std::string description, Json commands)
 	{
 		// Once the last step is answered, the field shows the engine's value: no project read follows a step that
 		// changed only the channel, whose channel.changed the event display's project took meanwhile (#1881).
@@ -2429,7 +2446,7 @@ namespace gnubase::ui
 				if (!alive.expired() && !m_binding.sending(key))
 					m_stale = true;
 			},
-			widgets::format(shown));
+			shown);
 	}
 
 	std::string Inspector::fieldValue(const std::string& key, std::string value) const
@@ -2438,6 +2455,41 @@ namespace gnubase::ui
 		if (shown != nullptr)
 			return shown->get<std::string>();
 		return value;
+	}
+
+	void Inspector::sendChannelChoice(Json parameters, Json commands)
+	{
+		// Bank and program share a record: a device patch may set both, while a bank typed changes only the bank.
+		const std::string name =
+			parameters.contains("bank") || parameters.contains("program") ? "patch" : parameters.begin().key();
+		if (commands.empty())
+		{
+			parameters["channel"] = m_channel.at("id");
+			commands.push_back({{"command", "channel.set"}, {"parameters", std::move(parameters)}});
+		}
+		const std::string key = name == "midiInput" ? m_stepOwner + "choice midiInput"
+													: stepKey(m_stepOwner, m_channel.at("id"), "choice " + name);
+		// Keep earlier choices only while their record is ahead of the displayed channel. A later choice must
+		// not revive values from before a change by another client, even without a whole-project read (#1881).
+		const Json* previous = m_binding.shown(key, m_read);
+		Json shown = previous != nullptr ? previous->at(0) : Json::object();
+		for (const Json& command : commands)
+		{
+			const Json& change = command.at("parameters");
+			const std::string id = change.at("channel").dump();
+			for (const auto& [field, value] : change.items())
+				if (field != "channel")
+				{
+					shown[id][field] = value;
+					// Further choices before the next update compare with the last one sent, so a quick return to
+					// the original value still sends it, and patch choices use the latest bank and program.
+					if (change.at("channel") == m_channel.at("id"))
+						m_channel[field] = value;
+				}
+		}
+		sendControlStep(0, key, Json::array({shown}), name == "midiInput" ? "Change MIDI Input" : "Change channel",
+			std::move(commands));
+		m_stale = true;
 	}
 
 	void Inspector::sendChannel(Json parameters)
