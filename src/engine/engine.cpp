@@ -154,6 +154,7 @@ namespace gnubase::engine
 		m_audio->registerCommands(*this);
 		midi::registerDeviceCommands(*this);
 		m_project->setSlotStatus([this](ObjectId slot) { return m_audio->slotStatus(slot); });
+		m_project->setSlotLatency([this](ObjectId slot) { return m_audio->slotLatency(slot); });
 		m_audio->setSlotDescriber(
 			[this](ObjectId slot) { return m_project->describeSlot(m_project->project(), slot); });
 		// A stopped playback punches running automation write passes out (reference manual p. 885).
