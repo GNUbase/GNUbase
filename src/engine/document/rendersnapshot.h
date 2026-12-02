@@ -27,6 +27,7 @@ namespace gnubase::engine
 		int parent = -1;                // child busses: an index into RenderSnapshot::busses
 		std::vector<int> parentChannels;
 		bool mainMix = false; // the default output
+		double volume = 0.0;  // the fader, in dB
 	};
 
 	struct RenderMedia

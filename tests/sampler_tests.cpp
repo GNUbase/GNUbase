@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -134,6 +135,21 @@ namespace
 	std::vector<float> first(const std::vector<float>& values, size_t count)
 	{
 		return {values.begin(), values.begin() + static_cast<std::ptrdiff_t>(std::min(count, values.size()))};
+	}
+
+	// Sets a sampler's envelope nodes directly, as the engine hands them over with the channel's values.
+	void setNodes(Sampler& sampler, int envelope, const std::vector<std::pair<double, double>>& nodes, int sustain = -1)
+	{
+		std::map<uint32_t, double> values;
+		values[processors::envelopeNodeCount(envelope)] = static_cast<double>(nodes.size());
+		if (sustain >= 0)
+			values[processors::envelopeSustainNode(envelope)] = static_cast<double>(sustain);
+		for (size_t i = 0; i < nodes.size(); ++i)
+		{
+			values[processors::envelopeNodeTime(envelope, static_cast<int>(i))] = nodes[i].first;
+			values[processors::envelopeNodeLevel(envelope, static_cast<int>(i))] = nodes[i].second;
+		}
+		sampler.setModulationValues(values);
 	}
 }
 
@@ -1047,6 +1063,378 @@ TEST_CASE("the sampler's amp section: volume, pan, sample gain, velocity and env
 	}
 }
 
+TEST_CASE(
+	"the sampler's pitch envelope bends the pitch over time, scaled by its amount and the key's velocity", "[unit]")
+{
+	// At full level with an amount of an octave, a note at the root key plays an octave up.
+	Sampler full;
+	full.setSample(ramp(4800));
+	Bench bench(full);
+	bench.add(parameter(0, Sampler::PitchEnvAmount, 12.0));
+	setNodes(full, processors::PitchEnvelope, {{0.0, 0.0}, {0.0, 1.0}});
+	bench.add(note(0, true, 60));
+	CHECK(first(bench.left(2), 4) == expected({0, 2, 4, 6}));
+
+	// Rising over 10 ms, the pitch glides up as the envelope goes: each frame's step is 2^(level).
+	Sampler rising;
+	rising.setSample(ramp(4800));
+	Bench gliding(rising);
+	gliding.add(parameter(0, Sampler::PitchEnvAmount, 12.0));
+	setNodes(rising, processors::PitchEnvelope, {{0.0, 0.0}, {0.01, 1.0}});
+	gliding.add(note(0, true, 60));
+	const std::vector<float> played = gliding.left(2);
+	double position = 0.0;
+	for (size_t i = 0; i < played.size(); ++i)
+	{
+		// While a modulation is active the pitch updates every 32 frames, counted per voice, so a frame
+		// takes the level of the last multiple of 32 before it.
+		const double at = 32.0 * std::floor(static_cast<double>(i) / 32.0);
+		const double level = std::min((at + 1.0) / g_sampleRate / 0.01, 1.0);
+		INFO("frame " << i);
+		CHECK_THAT(played[i], WithinAbs((position + 1.0) / 1024.0, 1e-6));
+		position += std::pow(2.0, level);
+	}
+
+	// The velocity scales the envelope's level: half the velocity, half the amount.
+	Sampler soft;
+	soft.setSample(ramp(4800));
+	Bench quiet(soft);
+	quiet.add(parameter(0, Sampler::PitchEnvAmount, 12.0));
+	quiet.add(parameter(0, Sampler::PitchEnvVelocity, 100.0));
+	setNodes(soft, processors::PitchEnvelope, {{0.0, 0.0}, {0.0, 1.0}});
+	quiet.add(note(0, true, 60, 0x8000));
+	const std::vector<float> hushed = quiet.left(1);
+	// The key's velocity halves both the voice's amplitude and the envelope's level.
+	CHECK_THAT(hushed[0], WithinAbs(0.5 * rampAt(0.0), 1e-6));
+	CHECK_THAT(hushed[1], WithinAbs(0.5 * rampAt(std::sqrt(2.0)), 1e-6));
+}
+
+TEST_CASE("the sampler's filter envelope moves the cutoff over time", "[unit]")
+{
+	// A 5 kHz sine through a low pass at 2 kHz; the envelope opens the cutoff to 8 kHz at full level (24 st up).
+	const auto peak = [](double amount, size_t from, size_t to)
+	{
+		auto sine = std::make_unique<Sample>();
+		for (int i = 0; i < 48000; ++i)
+			sine->left.push_back(static_cast<float>(0.5 * std::sin(2.0 * g_pi * 5000.0 * i / g_sampleRate)));
+		Sampler sampler;
+		sampler.setSample(std::move(sine));
+		Bench bench(sampler, 4800);
+		bench.add(parameter(0, Sampler::FilterOn, 1.0));
+		bench.add(parameter(0, Sampler::Cutoff, 2000.0));
+		bench.add(parameter(0, Sampler::FilterEnvAmount, amount));
+		setNodes(sampler, processors::FilterEnvelope, {{0.0, 0.0}, {0.01, 1.0}});
+		bench.add(note(0, true, 60));
+		const std::vector<float> played = bench.left(2);
+		float level = 0.0f;
+		for (size_t i = from; i < std::min(to, played.size()); ++i)
+			level = std::max(level, std::abs(played[i]));
+		return level;
+	};
+	// Early in the envelope the cutoff is still low, late it is open.
+	CHECK(peak(24.0, 50, 150) < 0.2f);
+	CHECK(peak(24.0, 4400, 4700) > 0.4f);
+	// Without an amount the envelope does nothing.
+	CHECK(peak(0.0, 4400, 4700) < 0.2f);
+}
+
+TEST_CASE("the sampler's amp envelope plays its nodes in every mode", "[unit]")
+{
+	const auto ones = []
+	{
+		auto sample = std::make_unique<Sample>();
+		sample->left.assign(48000, 1.0f);
+		return sample;
+	};
+
+	// One shot: the attack, decay, sustain and release nodes play through even while the key is held.
+	Sampler oneShot;
+	oneShot.setSample(ones());
+	Bench shot(oneShot, 480);
+	shot.add(parameter(0, Sampler::AmpEnvMode, 2.0)); // One shot
+	shot.add(parameter(0, Sampler::Attack, 5.0));
+	shot.add(parameter(0, Sampler::Decay, 5.0));
+	shot.add(parameter(0, Sampler::Sustain, 50.0));
+	shot.add(parameter(0, Sampler::Release, 5.0));
+	shot.add(note(0, true, 60));
+	const std::vector<float> played = shot.left(2);
+	CHECK_THAT(played[119], WithinAbs(0.5, 0.01));
+	CHECK_THAT(played[359], WithinAbs(0.75, 0.01));
+	CHECK_THAT(played[479], WithinAbs(0.5, 0.01));
+	CHECK(played[719] == 0.0f); // the release node, while the key is still down
+	CHECK(oneShot.activeVoices() == 0);
+
+	// Sustain: holds at the sustain node while the key is down, then follows the nodes after it on release.
+	Sampler held;
+	held.setSample(ones());
+	Bench sustain(held, 480);
+	sustain.add(parameter(0, Sampler::Attack, 1.0));
+	sustain.add(parameter(0, Sampler::Release, 1.0));
+	setNodes(held, processors::AmpEnvelope,
+		{{0.0, 0.0}, {0.001, 1.0}, {0.001, 1.0}, {0.002, 0.0}, {0.01, 0.6}, {0.02, 0.0}}, 4);
+	sustain.add(note(0, true, 60));
+	const std::vector<float> sounding = sustain.left(1);
+	CHECK_THAT(sounding[479], WithinAbs(0.6, 0.01)); // held at the sustain node
+	sustain.add(note(0, false, 60));
+	const std::vector<float> released = sustain.left(1);
+	CHECK_THAT(released[239], WithinAbs(0.3, 0.01));
+	CHECK(released[479] == 0.0f);
+	CHECK(held.activeVoices() == 0);
+
+	// Nodes beyond the attack, sustain and release ones play too: with Attack 1 ms and a fifth node at 50 ms.
+	Sampler extra;
+	extra.setSample(ones());
+	Bench fifth(extra, 480);
+	fifth.add(parameter(0, Sampler::Attack, 1.0));
+	fifth.add(parameter(0, Sampler::Release, 10.0));
+	fifth.add(parameter(0, Sampler::AmpEnvMode, 2.0));
+	setNodes(extra, processors::AmpEnvelope, {{0.0, 0.0}, {0.001, 1.0}, {0.001, 1.0}, {0.011, 0.0}, {0.05, 0.9}}, 2);
+	fifth.add(note(0, true, 60));
+	const std::vector<float> withFifth = fifth.left(6);
+	CHECK_THAT(withFifth[1439], WithinAbs(0.9 * (0.03 - 0.011) / 0.039, 0.01));
+	CHECK_THAT(withFifth[2399], WithinAbs(0.9, 0.01));
+}
+TEST_CASE("a key released before the sustain node continues after it from its level, over the release time", "[unit]")
+{
+	auto ones = std::make_unique<Sample>();
+	ones->left.assign(48000, 1.0f);
+	Sampler sampler;
+	sampler.setSample(std::move(ones));
+	Bench bench(sampler, 480);
+	bench.add(parameter(0, Sampler::Attack, 5.0));  // 240 frames
+	bench.add(parameter(0, Sampler::Release, 5.0)); // 240 frames
+	bench.add(note(0, true, 60));
+	bench.add(note(120, false, 60));
+	const std::vector<float> played = bench.left(2);
+	// The key goes up half way through the attack, at a level of 0.5; the envelope continues with the stages
+	// after the sustain node from that level (p. 724), so it fades over the release's 240 frames instead of
+	// swelling to 1 after the key went up.
+	CHECK_THAT(played[119], WithinAbs(0.5, 0.01));
+	CHECK_THAT(played[120], WithinAbs(0.5, 0.01));
+	CHECK_THAT(played[240], WithinAbs(0.25, 0.01));
+	CHECK_THAT(played[359], WithinAbs(0.5 / 240.0, 0.01));
+	CHECK(played[360] == 0.0f);
+	CHECK(played[479] == 0.0f);
+	CHECK(sampler.activeVoices() == 0);
+}
+
+TEST_CASE(
+	"in Shaper mode the pitch and filter envelopes keep looping after the release, the amp envelope stops at once",
+	"[unit]")
+{
+	SECTION("the pitch envelope keeps looping after the release")
+	{
+		Sampler sampler;
+		sampler.setSample(ramp(4800));
+		Bench bench(sampler, 480);
+		bench.add(parameter(0, Sampler::Release, 1000.0)); // the amp envelope fades slowly, the note sounds on
+		bench.add(parameter(0, Sampler::PitchEnvAmount, 12.0));
+		bench.add(parameter(0, Sampler::PitchEnvMode, 3.0)); // Shaper
+		setNodes(sampler, processors::PitchEnvelope, {{0.0, 0.0}, {0.005, 1.0}, {0.01, 0.0}});
+		bench.add(note(0, true, 60));
+		bench.left(1);
+		bench.add(note(0, false, 60));
+		const std::vector<float> released = bench.left(2); // frames 480 to 1439
+		// The loop of 10 ms between the root key and an octave up goes on after the key went up: the steps the
+		// frames take, from the ramp's positions, still range from 1 to 2.
+		double lowest = 2.0;
+		double highest = 0.0;
+		// Past frame 960, where an envelope that played through once after the release would have ended.
+		for (size_t i = 520; i + 1 < released.size(); ++i)
+		{
+			const double step = 1024.0 * (static_cast<double>(released[i + 1]) - released[i]);
+			lowest = std::min(lowest, step);
+			highest = std::max(highest, step);
+		}
+		CHECK(lowest < 1.5);
+		CHECK(highest > 1.5);
+	}
+	SECTION("the filter envelope keeps looping after the release")
+	{
+		auto sine = std::make_unique<Sample>();
+		for (int i = 0; i < 48000; ++i)
+			sine->left.push_back(static_cast<float>(0.5 * std::sin(2.0 * g_pi * 5000.0 * i / g_sampleRate)));
+		Sampler sampler;
+		sampler.setSample(std::move(sine));
+		Bench bench(sampler, 480);
+		bench.add(parameter(0, Sampler::Release, 1000.0));
+		bench.add(parameter(0, Sampler::FilterOn, 1.0));
+		bench.add(parameter(0, Sampler::Cutoff, 2000.0));
+		bench.add(parameter(0, Sampler::FilterEnvAmount, 24.0));
+		bench.add(parameter(0, Sampler::FilterEnvMode, 3.0)); // Shaper
+		setNodes(sampler, processors::FilterEnvelope, {{0.0, 0.0}, {0.0025, 1.0}, {0.005, 0.0}});
+		bench.add(note(0, true, 60));
+		bench.left(1);
+		bench.add(note(0, false, 60));
+		const std::vector<float> released = bench.left(2); // frames 480 to 1439
+		const auto peak = [&](size_t from, size_t to)
+		{
+			float level = 0.0f;
+			for (size_t i = from; i < std::min(to, released.size()); ++i)
+				level = std::max(level, std::abs(released[i]));
+			return level;
+		};
+		// The loop of 5 ms opens the cutoff to 8 kHz and closes it to 2 kHz, and goes on after the release: at
+		// frame 1088 the cutoff is open, at frame 1200 it is closed.
+		CHECK(peak(1088 - 480, 1120 - 480) > 0.3f);
+		CHECK(peak(1200 - 480, 1232 - 480) < 0.2f);
+	}
+	SECTION("the amp envelope stops playing at once on the release")
+	{
+		auto ones = std::make_unique<Sample>();
+		ones->left.assign(48000, 1.0f);
+		Sampler sampler;
+		sampler.setSample(std::move(ones));
+		Bench bench(sampler, 480);
+		bench.add(parameter(0, Sampler::Attack, 1.0));
+		bench.add(parameter(0, Sampler::Release, 10.0));
+		bench.add(parameter(0, Sampler::AmpEnvMode, 3.0)); // Shaper
+		setNodes(
+			sampler, processors::AmpEnvelope, {{0.0, 0.0}, {0.001, 1.0}, {0.001, 1.0}, {0.011, 0.0}, {0.05, 0.9}}, 2);
+		bench.add(note(0, true, 60));
+		CHECK(bench.left(2)[100] > 0.5f); // playing while the key is down
+		bench.add(note(0, false, 60));
+		const std::vector<float> released = bench.left(1);
+		CHECK(std::all_of(released.begin(), released.end(), [](float value) { return value == 0.0f; }));
+		CHECK(sampler.activeVoices() == 0);
+	}
+}
+
+TEST_CASE("the sampler's two LFOs modulate all voices at once, retriggered and scaled by the wheel", "[unit]")
+{
+	const auto ones = []
+	{
+		auto sample = std::make_unique<Sample>();
+		sample->left.assign(48000, 1.0f);
+		return sample;
+	};
+	const auto lfo = [](Bench& bench, int which, double waveform, double shape, double frequency)
+	{
+		bench.add(parameter(0, Sampler::lfoParameter(which, Sampler::LfoWaveform), waveform));
+		bench.add(parameter(0, Sampler::lfoParameter(which, Sampler::LfoShape), shape));
+		bench.add(parameter(0, Sampler::lfoParameter(which, Sampler::LfoFrequency), frequency));
+	};
+
+	// Volume LFO: a pulse at 100 Hz (a period of 480 frames) with a depth of -6 dB alternates the gain.
+	Sampler tremolo;
+	tremolo.setSample(ones());
+	Bench bench(tremolo, 480);
+	bench.add(parameter(0, Sampler::VolumeLfo, 1.0)); // LFO 1
+	bench.add(parameter(0, Sampler::VolumeLfoDepth, -6.0));
+	lfo(bench, 0, 3.0, 0.5, 100.0); // Pulse, even
+	bench.add(note(0, true, 60));
+	const std::vector<float> played = bench.left(2);
+	CHECK_THAT(played[0], WithinAbs(std::pow(10.0, -6.0 / 20.0), 0.01));
+	CHECK_THAT(played[300], WithinAbs(std::pow(10.0, 6.0 / 20.0), 0.01));
+
+	// Pitch LFO: a sine at 100 Hz with a depth of an octave moves each frame's step.
+	Sampler vibrato;
+	vibrato.setSample(ramp(4800));
+	Bench bent(vibrato);
+	bent.add(parameter(0, Sampler::PitchLfo, 2.0)); // LFO 2
+	bent.add(parameter(0, Sampler::PitchLfoDepth, 12.0));
+	lfo(bent, 1, 0.0, 0.0, 100.0); // Sine
+	bent.add(note(0, true, 60));
+	const std::vector<float> wobble = bent.left(2);
+	double position = 0.0;
+	for (size_t i = 0; i < wobble.size(); ++i)
+	{
+		// The pitch updates every 32 frames while the LFO is active: the phase of the last multiple of 32.
+		const double phase = ((32.0 * std::floor(static_cast<double>(i) / 32.0)) + 1.0) / 480.0;
+		INFO("frame " << i);
+		CHECK_THAT(wobble[i], WithinAbs((position + 1.0) / 1024.0, 1e-5));
+		position += std::pow(2.0, std::sin(2.0 * g_pi * phase));
+	}
+
+	// The modulation updates on the same frames whatever the block size: the same note rendered in blocks of
+	// 64 and of 96 frames gives the same output.
+	SECTION("the modulation's update frames don't depend on the block size")
+	{
+		const auto renderAt = [](uint32_t frames)
+		{
+			Sampler sampler;
+			sampler.setSample(ramp(4800));
+			Bench bench(sampler, frames);
+			bench.add(parameter(0, Sampler::PitchLfo, 1.0)); // LFO 1
+			bench.add(parameter(0, Sampler::PitchLfoDepth, 12.0));
+			bench.add(parameter(0, Sampler::lfoParameter(0, Sampler::LfoWaveform), 0.0)); // Sine
+			bench.add(parameter(0, Sampler::lfoParameter(0, Sampler::LfoFrequency), 100.0));
+			bench.add(note(0, true, 60));
+			return bench.left(static_cast<int>(960 / frames));
+		};
+		CHECK(renderAt(64) == renderAt(96));
+	}
+
+	// Retrigger: each note restarts the LFO at its phase, here 0.5, the pulse's low half.
+	Sampler retriggered;
+	retriggered.setSample(ones());
+	Bench again(retriggered, 480);
+	again.add(parameter(0, Sampler::VolumeLfo, 1.0));
+	again.add(parameter(0, Sampler::VolumeLfoDepth, -6.0));
+	lfo(again, 0, 3.0, 0.5, 100.0);
+	again.add(parameter(0, Sampler::lfoParameter(0, Sampler::LfoRetrigger), 2.0)); // Each note
+	again.add(parameter(0, Sampler::lfoParameter(0, Sampler::LfoPhase), 0.5));
+	again.add(note(0, true, 60));
+	CHECK_THAT(again.left(2)[0], WithinAbs(std::pow(10.0, 6.0 / 20.0), 0.01));
+	again.add(note(0, false, 60));
+	again.add(note(0, true, 60)); // at frame 960: the LFO starts at 0.5 again, not where it went
+	CHECK_THAT(again.left(1)[0], WithinAbs(std::pow(10.0, 6.0 / 20.0), 0.01));
+
+	// The modulation wheel scales the LFO's output: all the way down, no modulation.
+	Sampler wheel;
+	wheel.setSample(ones());
+	Bench modulated(wheel, 480);
+	modulated.add(parameter(0, Sampler::VolumeLfo, 1.0));
+	modulated.add(parameter(0, Sampler::VolumeLfoDepth, -6.0));
+	lfo(modulated, 0, 3.0, 0.5, 100.0);
+	modulated.add(parameter(0, Sampler::lfoParameter(0, Sampler::LfoModWheel), 100.0));
+	ProcessEvent wheelDown;
+	wheelDown.type = ProcessEvent::Type::Controller;
+	wheelDown.key = 1;
+	wheelDown.value = 0;
+	modulated.add(wheelDown);
+	modulated.add(note(0, true, 60));
+	const std::vector<float> hushed = modulated.left(1);
+	CHECK_THAT(hushed[300], WithinAbs(1.0, 1e-6));
+
+	// Tempo sync: a quarter note at 120 BPM is 2 Hz, so half a second in, the pulse's other half.
+	Sampler synced;
+	synced.setSample(ones());
+	Bench inTime(synced, 4800);
+	inTime.add(parameter(0, Sampler::VolumeLfo, 1.0));
+	inTime.add(parameter(0, Sampler::VolumeLfoDepth, -6.0));
+	lfo(inTime, 0, 3.0, 0.5, 1.0);
+	inTime.add(parameter(0, Sampler::lfoParameter(0, Sampler::LfoSync), 1.0));
+	inTime.add(parameter(0, Sampler::lfoParameter(0, Sampler::LfoNote), 10.0)); // 1/4
+	inTime.add(note(0, true, 60));
+	const std::vector<float> onBeat = inTime.left(3);
+	CHECK_THAT(onBeat[100], WithinAbs(std::pow(10.0, -6.0 / 20.0), 0.01));
+	CHECK_THAT(onBeat[12100], WithinAbs(std::pow(10.0, 6.0 / 20.0), 0.01));
+}
+
+TEST_CASE("the sampler's LFOs are deterministic: the same settings and notes give the same output", "[unit]")
+{
+	const auto run = [](int waveform)
+	{
+		auto sample = std::make_unique<Sample>();
+		sample->left.assign(48000, 1.0f);
+		Sampler sampler;
+		sampler.setSample(std::move(sample));
+		Bench bench(sampler, 64);
+		bench.add(parameter(0, Sampler::VolumeLfo, 1.0));
+		bench.add(parameter(0, Sampler::VolumeLfoDepth, -12.0));
+		bench.add(parameter(0, Sampler::lfoParameter(0, Sampler::LfoWaveform), static_cast<double>(waveform)));
+		bench.add(parameter(0, Sampler::lfoParameter(0, Sampler::LfoShape), 0.5));
+		bench.add(parameter(0, Sampler::lfoParameter(0, Sampler::LfoFrequency), 100.0));
+		bench.add(parameter(0, Sampler::lfoParameter(0, Sampler::LfoRandomPhase), 1.0));
+		bench.add(parameter(0, Sampler::lfoParameter(0, Sampler::LfoRetrigger), 2.0));
+		bench.add(note(0, true, 60));
+		return bench.left(8);
+	};
+	CHECK(run(6) == run(6)); // S&H 1
+	CHECK(run(7) == run(7)); // S&H 2
+	CHECK(run(6) != run(7));
+}
 TEST_CASE("the sampler's filter: low pass with key follow, high pass and band pass", "[unit]")
 {
 	// A 5 kHz sine through each filter at 500 Hz: the low pass and band pass take it down, the high pass doesn't.
@@ -1096,10 +1484,22 @@ TEST_CASE("processor.list has the sampler, an instrument", "[unit]")
 	const processors::BuiltinInfo* info = processors::findBuiltin("sampler");
 	REQUIRE(info != nullptr);
 	CHECK(info->instrument);
-	CHECK(info->parameters.size() == Sampler::LoopCrossfade + 1);
-	for (size_t i = 0; i < info->parameters.size(); ++i)
-		CHECK(info->parameters[i].id == i);
+	// The scalar parameters first (the LFOs' ids have room between them), then the three envelopes' node
+	// parameters, in strides from g_samplerNodeBase.
+	const auto scalars = static_cast<size_t>(std::count_if(info->parameters.begin(), info->parameters.end(),
+		[](const processors::ParameterInfo& parameter) { return parameter.id < processors::g_samplerNodeBase; }));
+	REQUIRE(info->parameters.size() == scalars + (static_cast<size_t>(3) * processors::g_samplerEnvelopeStride));
+	bool sorted = true;
+	for (size_t i = 1; i < info->parameters.size(); ++i)
+		sorted = sorted && info->parameters[i].id > info->parameters[i - 1].id;
+	CHECK(sorted);
+	CHECK(info->parameters[scalars].id == processors::g_samplerNodeBase);
 	CHECK(info->parameters[Sampler::LoopMode].options.size() == 6);
+	CHECK(info->parameters[scalars].name == "Pitch envelope node count");
+	CHECK(info->parameters[scalars + 2].name == "Pitch envelope node 0 time");
+	CHECK(info->parameters[scalars + 3].name == "Pitch envelope node 0 level");
+	CHECK(info->parameters.back().id ==
+		processors::envelopeNodeLevel(processors::AmpEnvelope, processors::g_samplerEnvelopeNodes - 1));
 }
 
 namespace
@@ -1537,6 +1937,70 @@ TEST_CASE("sampler.switchSettings switches between the A and B settings, which t
 	CHECK_THAT(reject(client, "sampler.switchSettings", {{"track", track}}), ContainsSubstring("no sampler track"));
 }
 
+TEST_CASE("a sampler's envelope nodes and LFO settings are parameters, kept with its settings and the project",
+	"[integration]")
+{
+	Session session;
+	Client& client = session.client;
+	const Json created = run(client, "sampler.create", {{"clip", session.clip}});
+	const auto track = created.at("track").at("id");
+	const auto channel = created.at("channel").at("id");
+	const auto setParameter = [&](uint32_t id, double value)
+	{
+		run(client, "parameter.set",
+			{{"channel", channel}, {"target", {{"type", "instrument"}, {"parameter", id}}}, {"value", value}});
+	};
+	const auto channelOf = [&](const Json& project)
+	{
+		for (const Json& item : project.at("channels"))
+			if (item.at("id") == channel)
+				return item;
+		return Json();
+	};
+
+	// The nodes and the LFO settings are parameters like the others, set with parameter.set.
+	setParameter(processors::envelopeNodeCount(processors::PitchEnvelope), 3.0);
+	setParameter(processors::envelopeNodeTime(processors::PitchEnvelope, 2), 0.5);
+	setParameter(processors::envelopeNodeLevel(processors::PitchEnvelope, 2), 0.7);
+	setParameter(Sampler::lfoParameter(0, Sampler::LfoWaveform), 3.0);
+	setParameter(Sampler::PitchLfoDepth, 6.0);
+	Json now = channelOf(run(client, "project.get"));
+	CHECK(instrumentParameter(now, processors::envelopeNodeCount(processors::PitchEnvelope)) == 3.0);
+	CHECK(instrumentParameter(now, processors::envelopeNodeTime(processors::PitchEnvelope, 2)) == 0.5);
+	CHECK(instrumentParameter(now, processors::envelopeNodeLevel(processors::PitchEnvelope, 2)) == 0.7);
+	CHECK(instrumentParameter(now, Sampler::lfoParameter(0, Sampler::LfoWaveform)) == 3.0);
+
+	// Switch between A/B Settings keeps them on both sides.
+	run(client, "sampler.switchSettings", {{"track", track}});
+	now = channelOf(run(client, "project.get"));
+	CHECK(now.at("settingsB") == true);
+	CHECK(instrumentParameter(now, processors::envelopeNodeTime(processors::PitchEnvelope, 2)) == 0.5);
+
+	// The project keeps them.
+	const std::string path = (session.folder.path() / "nodes.dawproject").u8string();
+	run(client, "project.save", {{"path", path}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", path}});
+	now = channelOf(run(client, "project.get"));
+	CHECK(instrumentParameter(now, processors::envelopeNodeCount(processors::PitchEnvelope)) == 3.0);
+	CHECK(instrumentParameter(now, processors::envelopeNodeTime(processors::PitchEnvelope, 2)) == 0.5);
+	CHECK(instrumentParameter(now, Sampler::lfoParameter(0, Sampler::LfoWaveform)) == 3.0);
+
+	// They reach the instrument that plays: with the pitch envelope at full level and an amount of an octave,
+	// a note at the root key plays the sample an octave up.
+	setParameter(Sampler::PitchEnvAmount, 12.0);
+	setParameter(processors::envelopeNodeCount(processors::PitchEnvelope), 2.0);
+	setParameter(processors::envelopeNodeTime(processors::PitchEnvelope, 1), 0.0);
+	setParameter(processors::envelopeNodeLevel(processors::PitchEnvelope, 1), 1.0);
+	addNotes(client, track.get<ObjectId>(), {{60, 0, 1}});
+	const gnubase::test::Audio bent = render(client, 9600);
+	const gnubase::test::Audio sample = gnubase::test::readWav(session.file);
+	for (size_t frame = 0; frame < 4800; frame += 97)
+	{
+		INFO("frame " << frame);
+		CHECK_THAT(bent.samples[2 * frame], WithinAbs(sample.samples[2 * frame], 1e-6));
+	}
+}
 TEST_CASE("a track preset saved while the sampler plays B gives B's settings as A", "[integration]")
 {
 	// A preset's settings are A, whichever preset command takes them (#1122).

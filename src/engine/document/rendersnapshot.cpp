@@ -589,7 +589,7 @@ namespace gnubase::engine
 			// Mute automation that plays overrides the mute button (ChannelFader::Mute).
 			std::set<ObjectId> automated;
 			for (const auto& [id, lane] : project.automation)
-				if (lane.target.type == AutomationTargetType::Mute && lane.read && !lane.points.empty())
+				if (lane.target.type == AutomationTargetType::Mute && readsAutomation(lane) && !lane.points.empty())
 					automated.insert(lane.track);
 			for (size_t i = 0; i < count; ++i)
 			{
@@ -799,7 +799,7 @@ namespace gnubase::engine
 		{
 			busIndex[bus.id] = static_cast<int>(snapshot->busses.size());
 			snapshot->busses.push_back(
-				{bus.id, bus.direction, bus.format, bus.ports, -1, bus.parentChannels, bus.mainMix});
+				{bus.id, bus.direction, bus.format, bus.ports, -1, bus.parentChannels, bus.mainMix, bus.volume});
 		}
 		for (size_t i = 0; i < project.busses.size(); ++i)
 			if (project.busses[i].parent != 0)
@@ -1092,7 +1092,7 @@ namespace gnubase::engine
 			const auto channel = trackChannel.find(lane.track);
 			const Track& track = project.trackById.at(lane.track);
 			const bool vca = track.type == TrackType::Vca && lane.target.type == AutomationTargetType::Volume;
-			if (!lane.read || lane.points.empty() || (channel == trackChannel.end() && !vca) ||
+			if (!readsAutomation(lane) || lane.points.empty() || (channel == trackChannel.end() && !vca) ||
 				(track.frozen && !afterFreeze(lane.target, *track.frozen)))
 				continue;
 			std::vector<const AutomationPoint*> sorted;
