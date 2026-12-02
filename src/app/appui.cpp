@@ -784,21 +784,7 @@ namespace gnubase::app
 		addStrips();
 		addQuantize();
 		addMidiFunctions();
-		// The pool (reference manual pp. 739-760, docs/features/pool.md), a window of its own there. Its file dialogs
-		// belong to the window it shows in, and it reads the pool only while it shows.
-		m_docking.add({"pool", "Pool", "project", "lower", [this](Rml::Element& element)
-			{
-				auto pool = std::make_shared<ui::PoolPanel>(
-					m_binding, element,
-					[this](const std::string& command)
-					{
-						ui::Window* window = m_docking.windowOf("pool");
-						m_keys.run(command, engine::Json::object(), window != nullptr ? *window : m_main, nullptr);
-					},
-					[this] { return m_docking.showing("pool"); });
-				m_pool = pool;
-				return pool;
-			}});
+		addPool();
 		// The chord pads (reference manual pp. 1346-1391, docs/features/chord-pads.md) in the lower zone.
 		m_docking.add({"chordPads", "Chord Pads", "project", "lower", [this](Rml::Element& element)
 			{
@@ -1626,6 +1612,25 @@ namespace gnubase::app
 
 	// The movable strips (#1322): the transport bar can dock at the project window's top or bottom, or float in a
 	// window of its own, where create fills it as showProject fills the docked one.
+	void AppUi::addPool()
+	{
+		// The pool (reference manual pp. 739-760, docs/features/pool.md), a window of its own there. Its file dialogs
+		// belong to the window it shows in, and it reads the pool only while it shows.
+		m_docking.add({"pool", "Pool", "project", "lower", [this](Rml::Element& element)
+			{
+				auto pool = std::make_shared<ui::PoolPanel>(
+					m_binding, element,
+					[this](const std::string& command)
+					{
+						ui::Window* window = m_docking.windowOf("pool");
+						m_keys.run(command, engine::Json::object(), window != nullptr ? *window : m_main, nullptr);
+					},
+					[this] { return m_docking.showing("pool"); });
+				m_pool = pool;
+				return pool;
+			}});
+	}
+
 	void AppUi::addStrips()
 	{
 		m_docking.addStrip({"transportBar", "project", "Transport Bar", [this](Rml::Element& element)

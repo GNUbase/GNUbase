@@ -1364,12 +1364,18 @@ namespace
 	// strip above its zones (toolbar) and one below them (statusBar), the latter registered as movable.
 	struct FakeStrips
 	{
-		explicit FakeStrips(const Json& layout = Json::object())
+		explicit FakeStrips(const Json& layout = Json::object(), bool ownMenu = false)
 			: laidOut(layout.empty() || client.call("settings.set", {{"key", "ui.layout"}, {"value", layout}}).ok())
 		{
-			docking.addStrip({"statusBar", "test", "Status", [this](Rml::Element& element)
+			// ownMenu: the strip's content makes a context menu of its own, as the transport bar's does.
+			docking.addStrip({"statusBar", "test", "Status", [this, ownMenu](Rml::Element& element)
 				{
-					element.SetInnerRML("<div id='status-content'>Status</div>");
+					element.SetInnerRML(ownMenu
+							? "<div id='status-content'>Status</div><menu id='status-menu'>"
+							  "<menuitem type='toggle' strip-place='top'>Dock at Top</menuitem>"
+							  "<menuitem type='toggle' strip-place='bottom'>Dock at Bottom</menuitem>"
+							  "<menuitem type='toggle' strip-place='floating'>Float in Window</menuitem></menu>"
+							: "<div id='status-content'>Status</div>");
 					++*alive;
 					return std::shared_ptr<void>(nullptr, [count = alive](void*) { --*count; });
 				}});
@@ -1540,6 +1546,41 @@ TEST_CASE("a strip docks at the top or bottom of its window, floats in a window 
 	CHECK(*f.alive == 0);
 }
 
+TEST_CASE("a floating strip whose content makes a context menu of its own keeps it in its window", "[unit]")
+{
+	FakeStrips f(Json::object(), true); // the strip's create makes menu#status-menu, as the transport bar's does
+	REQUIRE(f.laidOut);
+	f.docking.setStripPlace("test", "statusBar", "floating");
+	REQUIRE(f.waitUntil([&f] { return f.docking.stripWindow("statusBar") != nullptr; }));
+	Rml::ElementDocument* floating = f.stripDocument();
+	REQUIRE(floating != nullptr);
+	const Rml::Element* content = floating->GetElementById("strip");
+	REQUIRE(content != nullptr);
+	// Its own menu, not the window's #strip-menu, which stays for strips whose content has none.
+	CHECK(content->GetAttribute<Rml::String>("contextmenu", "") == "status-menu");
+	CHECK(floating->GetElementById("strip-menu") != nullptr);
+	// The menu's dock items check where the strip is.
+	const Rml::Element* floatItem = floating->QuerySelector("menu#status-menu menuitem[strip-place=floating]");
+	const Rml::Element* topItem = floating->QuerySelector("menu#status-menu menuitem[strip-place=top]");
+	REQUIRE(floatItem != nullptr);
+	REQUIRE(topItem != nullptr);
+	CHECK(floatItem->HasAttribute("checked"));
+	CHECK(!topItem->HasAttribute("checked"));
+}
+
+TEST_CASE("a floating strip whose content makes no context menu gets the window's #strip-menu", "[unit]")
+{
+	FakeStrips f;
+	REQUIRE(f.laidOut);
+	f.docking.setStripPlace("test", "statusBar", "floating");
+	REQUIRE(f.waitUntil([&f] { return f.docking.stripWindow("statusBar") != nullptr; }));
+	Rml::ElementDocument* floating = f.stripDocument();
+	REQUIRE(floating != nullptr);
+	const Rml::Element* content = floating->GetElementById("strip");
+	REQUIRE(content != nullptr);
+	CHECK(content->GetAttribute<Rml::String>("contextmenu", "") == "strip-menu");
+}
+
 TEST_CASE(
 	"the transport bar docks at the top of the project window, floats in a window of its own and docks back, and its "
 	"controls work wherever it is",
@@ -1629,6 +1670,56 @@ TEST_CASE(
 			return found.size() == 1 && found[0].at("text").get<std::string>() == "1.3.1.0";
 		}));
 
+	// The floating bar keeps its own context menu: a right click on it opens its setup pane, with the dock items at
+	// the top and a toggle button per section.
+	CHECK(element(app, "#strip", stripWindow).at("attributes").at("contextmenu") == "transport-setup");
+	app.ui().click(stripWindow, at("#strip [section=click]"), ui::MouseButton::Right, 1, {});
+	REQUIRE(app.waitUntil(
+		[&app, stripWindow]
+		{
+			const Json menu = elements(app, "#transport-setup", stripWindow);
+			return menu.size() == 1 && menu[0].at("visible").get<bool>();
+		}));
+	CHECK(elements(app, "#transport-setup menuitem[strip-place]", stripWindow).size() == 3);
+	CHECK(element(app, "#transport-setup menuitem[strip-place=floating]", stripWindow)
+			.at("attributes")
+			.contains("checked"));
+	CHECK(elements(app, "#transport-setup [setup-section]", stripWindow).size() > 0);
+	app.ui().key(stripWindow, "Escape");
+
+	// A section change through ui.layout reaches the floating bar: the section hides there and its pane button
+	// unchecks.
+	layout = savedLayout(app);
+	Json hidden = layout["windows"]["project"]["sections"]["transport"].value("hidden", Json::array());
+	hidden.push_back("click");
+	layout["windows"]["project"]["sections"]["transport"]["hidden"] = hidden;
+	app.call("settings.set", {{"key", "ui.layout"}, {"value", layout}});
+	REQUIRE(app.waitUntil(
+		[&app, stripWindow]
+		{
+			const Json found = elements(app, "#strip [section=click]", stripWindow);
+			return found.size() == 1 && !found[0].at("visible").get<bool>();
+		}));
+	CHECK(!element(app, "#transport-setup [setup-section=click]", stripWindow).at("attributes").contains("checked"));
+
+	// Narrow the floating window: its centred sections that don't fit go (no-room), as in the docked bar, instead of
+	// being cut off at both ends; widened again, they come back.
+	app.shell().setBounds(stripWindow, {300, 200, 300, 40});
+	REQUIRE(app.waitUntil(
+		[&app, stripWindow]
+		{
+			const Json found = elements(app, "#strip [section]", stripWindow);
+			return std::any_of(found.begin(), found.end(), [](const Json& section) { return has(section, "no-room"); });
+		}));
+	app.shell().setBounds(stripWindow, {300, 200, 900, 40});
+	REQUIRE(app.waitUntil(
+		[&app, stripWindow]
+		{
+			const Json found = elements(app, "#strip [section]", stripWindow);
+			return std::all_of(
+				found.begin(), found.end(), [](const Json& section) { return !has(section, "no-room"); });
+		}));
+
 	// Its window keeps where the user puts it.
 	app.shell().setBounds(stripWindow, {300, 200, 900, 40});
 	const auto moved = [&docking]
@@ -1640,15 +1731,15 @@ TEST_CASE(
 	waitUntilSaved(app);
 	CHECK(moved());
 
-	// Dock it back at the bottom from the floating window's context menu.
+	// Dock it back at the bottom from the floating window's own context menu.
 	app.ui().click(stripWindow, at("#strip"), ui::MouseButton::Right, 1, {});
 	REQUIRE(app.waitUntil(
 		[&app, stripWindow]
 		{
-			const Json menu = elements(app, "#strip-menu", stripWindow);
+			const Json menu = elements(app, "#transport-setup", stripWindow);
 			return menu.size() == 1 && menu[0].at("visible").get<bool>();
 		}));
-	app.ui().click(stripWindow, at("#strip-menu menuitem[strip-place=bottom]"), ui::MouseButton::Left, 1, {});
+	app.ui().click(stripWindow, at("#transport-setup menuitem[strip-place=bottom]"), ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("transportBar") == nullptr; }));
 	CHECK(shown(app, "#transport-bar"));
 	CHECK(belowZones());

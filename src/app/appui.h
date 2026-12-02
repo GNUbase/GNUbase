@@ -338,6 +338,7 @@ namespace gnubase::app
 		void followSampleEditor(const engine::Json& view);
 		// Quantizing (#132, docs/features/quantize.md, appquantize.cpp): the quantize panel, the Edit menu's quantize
 		// commands and what they quantize.
+		void addPool();
 		void addStrips();
 		void addQuantize();
 		// The commands that quantize what a command run in the window and zone takes: the notes of an editor, by part,

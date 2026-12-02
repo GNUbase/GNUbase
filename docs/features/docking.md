@@ -199,12 +199,15 @@ document's flex column, in the document's order among the others there. Its cont
 setup pane — has Dock at Top, Dock at Bottom and Float in Window (menu items with `strip-place`), checked at where the
 strip is.
 - **Floating.** A floating strip is a top-level window of its own (`resources/ui/strip-window.rml`): the docking system
-gives its document the strip's title, copies the strip element's attributes and classes onto the document's `#strip` and
-fills it with the strip's `create`, as a panel's window does. The strip's element in the docking window hides while it
-floats and keeps what it shows, so that docking it again needs no refill. The window opens where `ui.layout` last kept
-it, on a connected monitor (moved onto one, as every window, architecture.md "UI shell"), renders at its monitor's scale
-and keeps its width, position and monitor there, checked twice a second and when it closes. Closing the window docks the
-strip where it was docked before. The floating window's own context menu has the same three items.
+  gives its document the strip's title, copies the strip element's attributes and classes onto the document's `#strip`
+  and fills it with the strip's `create`, as a panel's window does. The strip's element in the docking window hides
+  while it floats and keeps what it shows, so that docking it again needs no refill. The window opens where `ui.layout`
+  last kept it, on a connected monitor (moved onto one, as every window, architecture.md "UI shell"), renders at its
+  monitor's scale and keeps its width, position and monitor there, checked twice a second and when it closes. Closing
+  the window docks the strip where it was docked before. The strip keeps its own context menu when its content has one,
+  such as the transport bar's setup pane, with the same three dock items at its top; the window's `#strip-menu` docks it
+  otherwise. Sections that `ui.layout` changes later and sections dropped for lack of room reach the floating window
+  too, as they reach the docking one.
 
 ## The layout and the engine
 

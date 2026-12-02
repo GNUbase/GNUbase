@@ -452,11 +452,19 @@ namespace gnubase::ui
 					++at;
 				}
 		}
-		for (Rml::Element* pane : elements(*document, "[setup]"))
+		// The setup panes' buttons for the sections, in the docking window's document and, when root is in another
+		// one, such as a floating strip's window (#1322), in that one too.
+		std::vector<Rml::Element*> panes = elements(*document, "[setup]");
+		if (Rml::ElementDocument* rootDocument = root.GetOwnerDocument(); rootDocument != document)
+		{
+			std::vector<Rml::Element*> inRoot = elements(*rootDocument, "[setup]");
+			panes.insert(panes.end(), inRoot.begin(), inRoot.end());
+		}
+		for (Rml::Element* pane : panes)
 			for (const Section& known : attached.sections[attribute(*pane, "setup")])
 				if (pane->QuerySelector("[setup-section=" + known.id + "]") == nullptr)
 				{
-					Rml::Element* item = pane->AppendChild(document->CreateElement("button"));
+					Rml::Element* item = pane->AppendChild(pane->GetOwnerDocument()->CreateElement("button"));
 					item->SetAttribute("type", "toggle");
 					item->SetAttribute("setup-section", known.id);
 					item->SetInnerRML(known.label);
@@ -492,6 +500,16 @@ namespace gnubase::ui
 			if (document == nullptr || document->GetContext() != &context || !document->IsVisible())
 				continue;
 			for (const Rml::ObserverPtr<Rml::Element>& container : attached.fits)
+				if (Rml::Element* element = container.get())
+					changed = fit(*element) || changed;
+		}
+		// A floating strip's window fits its sections to its room too (#1322).
+		for (auto& [id, shown] : m_stripShown)
+		{
+			const Rml::Element* document = shown.document.get();
+			if (document == nullptr || document->GetContext() != &context || !document->IsVisible())
+				continue;
+			for (const Rml::ObserverPtr<Rml::Element>& container : shown.fits)
 				if (Rml::Element* element = container.get())
 					changed = fit(*element) || changed;
 		}
@@ -1492,22 +1510,27 @@ namespace gnubase::ui
 				for (Rml::Element* strip : bottoms)
 					after = move(strip, nullptr, after);
 			}
-		// The context menu items that dock a strip or float it check where the strip is.
-		for (Rml::Element* item : elements(*document, "menuitem[strip-place]"))
+		// The context menu items that dock a strip or float it check where the strip is, in the docking window's
+		// document and in a floating strip's window of its own (#1322).
+		const auto checkStripItems = [this, &window](Rml::ElementDocument& doc)
 		{
-			const Rml::Element* menu = item;
-			while (menu != nullptr && menu->GetTagName() != "menu")
-				menu = menu->GetParentNode();
-			if (menu == nullptr || menu->GetId().empty())
-				continue;
-			const Rml::Element* strip = document->QuerySelector("[strip][contextmenu=" + menu->GetId() + "]");
-			if (strip == nullptr)
-				continue;
-			if (stripPlace(window, attribute(*strip, "strip")) == attribute(*item, "strip-place"))
-				item->SetAttribute("checked", "");
-			else
-				item->RemoveAttribute("checked");
-		}
+			for (Rml::Element* item : elements(doc, "menuitem[strip-place]"))
+			{
+				const Rml::Element* menu = item;
+				while (menu != nullptr && menu->GetTagName() != "menu")
+					menu = menu->GetParentNode();
+				if (menu == nullptr || menu->GetId().empty())
+					continue;
+				const Rml::Element* stripElement = doc.QuerySelector("[strip][contextmenu=" + menu->GetId() + "]");
+				if (stripElement == nullptr)
+					continue;
+				if (stripPlace(window, attribute(*stripElement, "strip")) == attribute(*item, "strip-place"))
+					item->SetAttribute("checked", "");
+				else
+					item->RemoveAttribute("checked");
+			}
+		};
+		checkStripItems(*document);
 		// Show Menu Bar in the title bar's context menu of a window with a menu bar (Windows, reference manual p. 55).
 		if (document->QuerySelector("[strip=menuBar]") != nullptr)
 			for (const Window* shown : m_shell.windows())
@@ -1524,6 +1547,18 @@ namespace gnubase::ui
 		}
 		learnSections(attached, *document); // including from panels that showed for the first time
 		applySections(window, attached, *document);
+		// A floating strip's window of this window shows the same sections, with its dock items checked (#1322).
+		for (auto& [id, shown] : m_stripShown)
+		{
+			const Strip* info = strip(id);
+			auto* stripDocument = dynamic_cast<Rml::ElementDocument*>(shown.document.get());
+			if (info == nullptr || info->window != window || stripDocument == nullptr)
+				continue;
+			learnSections(attached, *stripDocument);
+			applySections(window, attached, *stripDocument);
+			checkStripItems(*stripDocument);
+			stripDocument->GetContext()->RequestNextUpdate(0);
+		}
 		for (Rml::Element* item : elements(*document, "menuitem[tab]"))
 		{
 			const Panel* tab = panel(attribute(*item, "tab"));
@@ -1815,28 +1850,43 @@ namespace gnubase::ui
 		Rml::Element* content = document.GetElementById("strip");
 		if (content == nullptr)
 			return false;
-		// The strip's own look and attributes, from its element in the docking window, but the window's own context
-		// menu, which docks the strip.
+		// The strip's own look and attributes, from its element in the docking window. Its context menu comes back
+		// below, once the content may have made it.
+		std::string ownMenu;
 		if (attached != m_windows.end())
 			if (const Rml::Element* docked = attached->second.document->QuerySelector("[strip=" + strip.id + "]"))
 			{
 				for (const auto& [name, value] : docked->GetAttributes())
-					if (name != "contextmenu" && name != "id") // the window's own menu and element
+				{
+					if (name == "id")
+						continue;
+					if (name == "contextmenu")
+						ownMenu = value.Get<Rml::String>();
+					else
 						content->SetAttribute(name, value);
+				}
 				content->SetClassNames(docked->GetClassNames());
 				content->SetClass("strip", true);
 				content->SetClass("hidden", false);
 			}
-		if (const Rml::Element* menu = document.GetElementById("strip-menu"))
-			content->SetAttribute("contextmenu", menu->GetId());
 		if (strip.create)
 			shown.content = strip.create(*content);
+		// The strip's own context menu when its content has it, such as the transport bar's setup pane with the dock
+		// items at its top; the window's #strip-menu, which docks the strip, otherwise.
+		if (!ownMenu.empty() && document.GetElementById(ownMenu) != nullptr)
+			content->SetAttribute("contextmenu", ownMenu);
+		else if (const Rml::Element* menu = document.GetElementById("strip-menu"))
+			content->SetAttribute("contextmenu", menu->GetId());
 		if (attached != m_windows.end())
 		{
 			// The sections the strip's create made there, in the user's order and hidden as ui.layout says.
 			learnSections(attached->second, document);
 			applySections(strip.window, attached->second, document);
 		}
+		// The containers that fit their sections to the window's room, as in a docking window (#1322).
+		shown.fits.clear();
+		for (Rml::Element* container : elements(document, "[fit=room]"))
+			shown.fits.push_back(container->GetObserverPtr());
 		for (Rml::Element* item : elements(document, "menuitem[strip-place]"))
 			if (attribute(*item, "strip-place") == stripPlace(strip.window, strip.id))
 				item->SetAttribute("checked", "");

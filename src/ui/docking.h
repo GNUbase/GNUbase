@@ -262,9 +262,10 @@ namespace gnubase::ui
 		// Where a strip shows while it floats: a window of its own.
 		struct StripShown
 		{
-			std::shared_ptr<void> content;           // what create returned
-			WindowId window = 0;                     // its window, if it has one
-			Rml::ObserverPtr<Rml::Element> document; // that window's document
+			std::shared_ptr<void> content;                    // what create returned
+			WindowId window = 0;                              // its window, if it has one
+			Rml::ObserverPtr<Rml::Element> document;          // that window's document
+			std::vector<Rml::ObserverPtr<Rml::Element>> fits; // its containers with fit="room"
 		};
 
 		void ProcessEvent(Rml::Event& event) override;

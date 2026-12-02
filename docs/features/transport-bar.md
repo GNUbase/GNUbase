@@ -200,11 +200,10 @@ transport pop-up window.
 
 ## Not yet
 
-The sections that come with their features: the record modes (#96, #97), retrospective record, the punch positions
-apart from the locators (p. 319) and the Transport menu's Pre-roll & Post-roll items that play around the selection
-(p. 303), the click behaviour itself (#101), external sync, count-in and the click pattern (#101), the markers section
-(#91), input and output activity and the audio performance meter. Also: Start from selection; the time display
-window's transparency (a studio setup page, p. 313).
+The sections that come with their features: the record modes (#96, #97), retrospective record, the punch positions apart
+from the locators (p. 319) and the Transport menu's Pre-roll & Post-roll items that play around the selection (p. 303),
+external sync and the click pattern editor (#101), the markers section (#91), input and output activity and the audio
+performance meter. Also: Start from selection; the time display window's transparency (a studio setup page, p. 313).
 
 ## Checks
 
