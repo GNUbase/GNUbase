@@ -180,14 +180,28 @@ TEST_CASE("Audio Connections saves, applies and removes bus presets for each dir
 TEST_CASE("Audio Connections expands busses, reports errors and follows external presets", "[ui]")
 {
 	test::UiApp app({1000, 700});
+	const Json commands = app.keys().commands();
+	CHECK(std::none_of(commands.begin(), commands.end(),
+		[](const Json& command)
+		{
+			return command.at("command") == "bus.refreshConnections" ||
+				command.at("command") == "ui.refreshConnections";
+		}));
 	app.appUi().showProject();
 	click(app, "#menu-bar button[menu=studio-menu]");
 	click(app, "menuitem[command='window.audioConnections']");
 	REQUIRE(app.waitUntil([&app] { return elements(app, "#audio-connections").size() == 1; }));
 	click(app, "#connections-collapse");
-	CHECK(elements(app, ".bus-port")[0].at("visible") == false);
+	CHECK(elements(app, ".bus-port[speaker='1']")[0].at("visible") == true);
+	CHECK(test::selectedOption(app, ".bus-port[speaker='1']") == "Input 1 [Stereo In]");
+	CHECK(elements(app, ".bus-port[speaker='2']")[0].at("visible") == false);
 	click(app, "#connections-expand");
-	CHECK(elements(app, ".bus-port")[0].at("visible") == true);
+	CHECK(elements(app, ".bus-port[speaker='1']")[0].at("visible") == true);
+	CHECK(elements(app, ".bus-port[speaker='2']")[0].at("visible") == true);
+	click(app, ".bus-heading > button:first-child");
+	CHECK(elements(app, ".bus-port[speaker='1']")[0].at("visible") == true);
+	CHECK(elements(app, ".bus-port[speaker='2']")[0].at("visible") == false);
+	click(app, "#connections-expand");
 	click(app, "#bus-preset-save"); // an empty name must report the engine's error
 	CHECK(!elements(app, "#connections-message")[0].at("text").get<std::string>().empty());
 	app.call("bus.savePreset", {{"direction", "input"}, {"name", "Other client"}});

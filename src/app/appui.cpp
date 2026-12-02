@@ -3404,8 +3404,8 @@ namespace gnubase::app
 				{ openOnce(window, "add-bus.rml", m_addBus, {{"direction", input ? "input" : "output"}}); }});
 		// Lua commands dispatch engine events synchronously. Rebuilding the rows from one of those events would
 		// destroy a text field while it still handles Return, or a select while it handles its selection.
-		m_keys.add({"bus.refreshConnections", "Refreshes Audio Connections after the current input event.",
-			[this](ui::Window&, Rml::Element*)
+		m_lua.addFunction("ui.refreshConnections",
+			[this](const engine::Json&)
 			{
 				m_shell.post(
 					[open = m_audioConnections]
@@ -3413,7 +3413,8 @@ namespace gnubase::app
 						if (open && open->GetParentNode() != nullptr)
 							open->DispatchEvent("connectionsrefresh", Rml::Dictionary());
 					});
-			}});
+				return engine::Json::object();
+			});
 	}
 
 	Rml::ElementDocument& AppUi::openStudioSetup(ui::Window& window)

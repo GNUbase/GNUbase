@@ -133,7 +133,8 @@ A port list shows visible device ports using their Show As names and up to three
 number of further assignments. Not Connected disconnects one channel. A current hidden or missing port remains visible
 as Hidden or Missing, and editing another channel keeps that assignment. Editing a bus on automatic ports first resolves
 its other channels to device names, so they keep their connections. Child busses show their inherited ports with
-disabled controls. Each bus expands or collapses, and Expand All and Collapse All change every bus.
+disabled controls. Each bus expands or collapses, and Expand All and Collapse All change every bus. A collapsed bus
+keeps its first port visible (p. 36).
 
 Presets lists the standard, hardware and user presets of the page's direction. Choosing one applies it in one undo step;
 Apply Preset reapplies the selected preset after later edits. Save Preset saves the current configuration under the
@@ -153,8 +154,9 @@ Effect Track to Send in a send slot's context menu, where the reference has it.
 - `tests/audioconnections_ui_tests.cpp`: opening with F4 and the Studio menu without changing the busses; adding and
   renaming an output bus, Main Mix, removing a bus, undo and reopening; editing speaker ports, resolving automatic
   ports, keeping hidden and missing assignments, following renamed ports and showing child ports as inherited; saving,
-  applying, undoing and removing presets, with input and output configurations kept separate; expanding and collapsing
-  busses, reporting command errors and following presets saved by another client.
+  applying, undoing and removing presets, with input and output configurations kept separate; keeping the refresh helper
+  out of the key-command list; expanding and collapsing busses while the first port stays visible, reporting command
+  errors and following presets saved by another client.
 - `tests/routing_tests.cpp`: `channel.set` sets, clamps, refuses and undoes sends; outputs and sends through nested
   groups and effect channels never close a loop; removing a destination and duplicating a folder; the send nodes of
   `graph.get`; rendered through the dummy device, post-fader sends follow the fader, pre-fader ones don't and play while

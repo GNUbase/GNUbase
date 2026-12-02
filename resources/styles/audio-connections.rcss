@@ -78,7 +78,7 @@
 	margin-left: 24dp;
 }
 
-.collapsed .bus-speakers
+.collapsed .bus-speaker + .bus-speaker
 {
 	display: none;
 }

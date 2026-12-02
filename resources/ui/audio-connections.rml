@@ -132,7 +132,7 @@
 		function dialog.queueRefresh()
 			if not dialog.pending then
 				dialog.pending = true
-				gnubase.ui.command{command = "bus.refreshConnections"}
+				gnubase.ui.refreshConnections()
 			end
 		end
 
