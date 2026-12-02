@@ -508,6 +508,19 @@ namespace gnubase::engine::settings
 					"The user's own bus presets, per direction (input, output) by name: each a list of busses with "
 					"their name, format, ports and child busses (bus.savePreset).",
 					Json{{"type", "object"}}, Json{{"input", Json::object()}, {"output", Json::object()}}},
+				{"audio.constrainLatency",
+					"Constrain Delay Compensation (reference manual p. 994): while on, the insert plugins of channels "
+					"on a live path (instrument channels, record-enabled audio tracks, group and output channels; "
+					"plugins on effect channels are disregarded) whose latency is above "
+					"audio.constrainLatencyThreshold are turned off, and those with a "
+					"low-latency mode get it turned on, so that they don't delay playing live or recording. "
+					"channel.latency reports which slots it applies to.",
+					Json{{"type", "boolean"}}, false, true},
+				{"audio.constrainLatencyThreshold",
+					"Delay Compensation Threshold (for Recording, reference manual p. 1622): the latency in "
+					"milliseconds above which Constrain Delay Compensation (audio.constrainLatency) affects a plug-in; "
+					"0 affects all of them.",
+					Json{{"type", "number"}, {"minimum", 0}, {"maximum", 1000}}, 0.0, true},
 				{"audio.defaultSendLevel",
 					"The level of the sends that track.add sends to a new effect channel, and the one Ctrl-click "
 					"gives a send in the mixer, in dB from -144 to 12 (reference manual p. 1623).",
