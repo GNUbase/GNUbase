@@ -625,6 +625,9 @@ namespace gnubase::ui
 			int64_t end = 0;
 		};
 		void findControls();
+		// Nulls every element pointer the display keeps, when live reload loads its document again and frees the
+		// old one: the display shows nothing more, and its binding answers stop (m_alive reset).
+		void clearElements();
 		void requestMarkers();
 		void readMarkerMagnets(const engine::Json& project); // m_markers, from a project.get answer
 		void click(Rml::Element* target, bool control);      // control: with Ctrl (Cmd on macOS) held

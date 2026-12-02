@@ -3,6 +3,7 @@
 
 #include "platform/log.h"
 #include "ui/cursors.h"
+#include "ui/livereload.h"
 #include "ui/rmlui.h"
 #include "ui/widgets.h"
 
@@ -145,6 +146,7 @@ namespace gnubase::ui
 		m_document->AddEventListener(g_fileDropEvent, this);
 		for (const Rml::EventId id : g_documentEvents)
 			m_document->AddEventListener(id, this);
+		m_document->AddEventListener(g_documentReloadEvent, this); // the document is loaded again, its elements freed
 		findControls();
 		showRuler();
 
@@ -568,6 +570,8 @@ namespace gnubase::ui
 
 	void EventDisplay::loadProject(const Json& project)
 	{
+		if (!alive()) // its document was loaded again, its elements freed
+			return;
 		if (!readTimeContext(project, m_time))
 			logging::warning("The event display can't read the project's tempo or signatures");
 		readMarkerMagnets(project);
@@ -1708,6 +1712,32 @@ namespace gnubase::ui
 		showPresets();
 	}
 
+	void EventDisplay::clearElements()
+	{
+		m_root.reset();
+		m_document = nullptr;
+		m_overview = m_overviewView = m_area = m_rangeElement = m_rectangle = nullptr;
+		m_overviewEvents = m_lanes = m_gridLines = m_snapPoints = nullptr;
+		m_ruler = nullptr;
+		m_waveforms.reset();
+		m_contents = nullptr;
+		m_names = nullptr;
+		m_mutedLanes = m_selectedLanes = m_folderLanes = nullptr;
+		m_fadeLines = nullptr;
+		m_partMarks = m_cuts = m_hitpoints = m_volumeReadout = nullptr;
+		m_automationArea = m_editor = nullptr;
+		m_crossVertical = m_crossHorizontal = m_cursorLine = m_stepCursor = nullptr;
+		m_formatMenu = m_presetsMenu = m_autoScrollButton = m_autoScrollMenu = nullptr;
+		m_combineButton = m_objectMenu = m_lineMenu = m_timeWarpMenu = m_timeWarpToolbarMenu = m_playMenu = nullptr;
+		m_toolbox = m_contextMenu = m_notification = m_refusal = nullptr;
+		m_snapButton = m_snapTypeButton = m_snapTypeMenu = m_gridTypeButton = m_gridTypeMenu = nullptr;
+		m_zeroCrossingButton = m_nudgeMenu = m_nudgeButtonsToggle = m_nudgeButtonsRow = nullptr;
+		m_rootKeyButton = m_rootKeyMenu = nullptr;
+		m_toolButtons.clear();
+		m_stateButtons.clear();
+		m_alive.reset(); // the binding's answers that arrive later find it expired
+	}
+
 	void EventDisplay::ProcessEvent(Rml::Event& event)
 	{
 		if (!alive())
@@ -1720,6 +1750,13 @@ namespace gnubase::ui
 		if (event.GetType() == g_fileDropEvent)
 		{
 			dropFiles(event);
+			return;
+		}
+		if (event.GetType() == g_documentReloadEvent)
+		{
+			// The document this display filled is loaded again and the old one closed: its elements are freed, so
+			// the display keeps no pointers to them, and its binding answers stop.
+			clearElements();
 			return;
 		}
 		Rml::Element* target = event.GetTargetElement();
