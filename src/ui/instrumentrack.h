@@ -39,9 +39,11 @@ namespace gnubase::ui
 		ProjectReads& m_reads;
 		std::function<void()> m_addTrack;
 		Rml::ObserverPtr<Rml::Element> m_view;
+		engine::Json m_project = engine::Json::object();
 		engine::Json m_entries = engine::Json::array();
 		std::map<std::string, std::string> m_names; // processor id to display name, from processor.list
 		std::string m_shown;
+		ChannelSteps m_channelSteps; // only an instrument replacement changes the rack on a channel-only step
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 		std::vector<Subscription> m_changed;
 	};

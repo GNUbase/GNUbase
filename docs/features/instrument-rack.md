@@ -13,6 +13,12 @@ Each entry shows its track's name and the loaded instrument's name from `process
 without a loaded instrument have no entry. The rack follows changes from every engine client, including renaming tracks,
 changing their instruments, removing tracks, undo, redo and replacing the project.
 
+Channel level, send, routing and other control changes and bus-volume steps do not change the rack, so they trigger no
+project read, even while the rack is hidden. `ChannelSteps` settles each step's `channel.changed` events at
+`history.changed`; `takeChannel` updates the cached channels and a read follows only if an instrument changed or a
+channel is not cached yet. Other steps still refresh the rack; `project.reset` clears the cached project before the next
+one is read, so reused channel ids cannot keep the previous project's instruments.
+
 ## Adding tracks
 
 Add Track Instrument opens the existing add-track dialog on its Instrument page, in the rack's window. Its choices,
@@ -34,4 +40,6 @@ here.
 `tests/instrumentrack_ui_tests.cpp` drives the real app through UI automation: track and instrument names (including
 markup characters), unloaded instruments and unrelated tracks, changes from another client, undo, redo and project
 replacement; a MIDI track routed to the chosen one of two instruments with undo and redo; and the floating rack's
-Instrument page, adding a track there, docking it and opening the same page in the right zone.
+Instrument page, adding a track there, docking it and opening the same page in the right zone. It also counts UI project
+reads for level, pan, send and bus-volume steps with the rack visible and hidden, for routing, mute and record-enable
+changes, and checks that an instrument replacement still refreshes the rack.

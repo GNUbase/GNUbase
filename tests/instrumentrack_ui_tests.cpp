@@ -90,6 +90,47 @@ TEST_CASE("the instrument rack adds MIDI tracks routed to the chosen instrument"
 	CHECK(app.call("project.get").at("tracks").size() == 3);
 }
 
+TEST_CASE("the instrument rack skips project reads for channel controls that leave its instruments unchanged", "[ui]")
+{
+	test::UiApp app({900, 640});
+	const Json synth = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const Json bus = app.call("project.get").at("busses")[0].at("id");
+	open(app);
+	ui::EngineBinding& binding = app.appUi().binding();
+	REQUIRE(app.waitUntil([&] { return binding.waiting() == 0; }));
+	size_t reads = 0;
+	size_t steps = 0;
+	const ui::Subscription counted = binding.onResult("project.get", [&](const engine::Result&) { ++reads; });
+	const ui::Subscription changed = binding.on("history.changed", [&](const engine::Event&) { ++steps; });
+	const auto step = [&](const std::string& command, const Json& parameters)
+	{
+		const size_t before = steps;
+		app.call(command, parameters);
+		REQUIRE(app.waitUntil([&] { return steps > before && binding.waiting() == 0; }));
+	};
+	// An already loaded channel must skip even its first level change. The hidden rack must skip them too.
+	for (const bool visible : {true, false})
+	{
+		app.appUi().docking().setVisible("project", "right", visible);
+		for (const double level : {-6.0, -12.0})
+		{
+			step("channel.set",
+				{{"channel", synth.at("channel").at("id")}, {"volume", level}, {"pan", level / 24.0},
+					{"sends", {{{"send", 1}, {"level", level}}}}});
+			step("bus.set", {{"bus", bus}, {"volume", level}});
+		}
+	}
+	step("channel.set", {{"channel", synth.at("channel").at("id")}, {"output", 0}});
+	step("channel.set", {{"channel", synth.at("channel").at("id")}, {"mute", true}, {"recordEnable", true}});
+	CHECK(reads == 0);
+
+	// An instrument replacement is a channel-only step too, and still needs the rack's new contents.
+	step("channel.set", {{"channel", synth.at("channel").at("id")}, {"instrument", "noteProbe"}});
+	REQUIRE(
+		app.waitUntil([&] { return elements(app, row(synth) + " .instrument-type")[0].at("text") == "Note probe"; }));
+	CHECK(reads > 0);
+}
+
 TEST_CASE("the instruments window shares the rack and opens Add Track on the instrument page", "[ui]")
 {
 	test::UiApp app({900, 640});

@@ -23,7 +23,30 @@ namespace gnubase::ui
 		m_view = element.GetFirstChild()->GetObserverPtr();
 		m_view->AddEventListener(Rml::EventId::Click, this);
 		for (const char* name : {"history.changed", "project.reset"})
-			m_changed.push_back(binding.on(name, [this](const engine::Event&) { request(); }));
+			m_changed.push_back(binding.on(name,
+				[this](const engine::Event& changed)
+				{
+					const std::vector<engine::Event> steps =
+						m_channelSteps.settle(changed, {"channel.changed", "bus.volume.changed"});
+					if (changedOnly(changed, {"channel.changed", "bus.volume.changed"}))
+					{
+						bool instruments = false;
+						for (const engine::Event& step : steps)
+						{
+							Json before;
+							const Json* channel = takeChannel(m_project, step, &before);
+							instruments = instruments || channel == nullptr ||
+								before.at("instrument") != channel->at("instrument");
+						}
+						if (!instruments)
+							return; // levels, routing and the other channel controls show nothing in this rack
+					}
+					if (changed.name == "project.reset")
+						m_project = Json::object(); // the next project may reuse the channels' ids
+					request();
+				}));
+		m_changed.push_back(
+			binding.on("channel.changed", [this](const engine::Event& changed) { m_channelSteps.keep(changed); }));
 		binding.send("processor.list", Json::object(),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
@@ -58,6 +81,7 @@ namespace gnubase::ui
 
 	void InstrumentRack::read(const Json& project)
 	{
+		m_project = project; // also seed channels whose last change preceded opening the rack
 		std::map<uint64_t, const Json*> channels;
 		for (const Json& channel : project.at("channels"))
 			channels.emplace(channel.at("id").get<uint64_t>(), &channel);
