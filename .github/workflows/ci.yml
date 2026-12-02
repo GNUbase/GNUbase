@@ -365,8 +365,24 @@ jobs:
           # tests: how many tests run at a time. At four, sanitized exports, freezes and analyses kept the engine busy
           # past its client's 10 s reply limit on slow runners. Three leaves one of the runner's four cores for the
           # tests' own threads; at two, the jobs took 50 to 80 min in Nov 2026.
-          - { name: asan-ubsan, sanitizers: "address,undefined", cache: 1600M, tests: 3 }
-          - { name: tsan, sanitizers: thread, cache: 1300M, tests: 3 }
+          # shard: asan-ubsan runs every other test in each of two jobs (ctest -I), since a slow runner took twice as
+          # long for every test and ran out of the 150 min at 3893 of 4313 tests (Dec 2026). The shards share one
+          # compiler cache, which the first saves; the asan-ubsan job below is the check that main requires.
+          - name: asan-ubsan (1/2)
+            key: asan-ubsan
+            sanitizers: "address,undefined"
+            cache: 1600M
+            tests: 3
+            shard: "-I 1,,2"
+            save: true
+          - name: asan-ubsan (2/2)
+            key: asan-ubsan
+            sanitizers: "address,undefined"
+            cache: 1600M
+            tests: 3
+            shard: "-I 2,,2"
+            save: false
+          - { name: tsan, key: tsan, sanitizers: thread, cache: 1300M, tests: 3, shard: "", save: true }
     env:
       CCACHE_MAXSIZE: ${{ matrix.cache }}
       ASAN_OPTIONS: detect_leaks=1
@@ -401,8 +417,8 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .ccache
-          key: ccache-${{ matrix.name }}-${{ github.sha }}
-          restore-keys: ccache-${{ matrix.name }}-
+          key: ccache-${{ matrix.key }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.key }}-
 
       - name: Configure
         run: cmake --preset linux-clang -DGNUBASE_SANITIZERS=${{ matrix.sanitizers }} $CCACHE_LAUNCHER
@@ -414,16 +430,16 @@ jobs:
           ccache --show-stats
 
       - name: Save the compiler cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: matrix.save && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: .ccache
-          key: ccache-${{ matrix.name }}-${{ github.sha }}
+          key: ccache-${{ matrix.key }}-${{ github.sha }}
 
       - name: Test
         env:
           GNUBASE_REQUIRE_GPU: 1
-        run: ctest --preset linux-clang --parallel ${{ matrix.tests }}
+        run: ctest --preset linux-clang --parallel ${{ matrix.tests }} ${{ matrix.shard }}
 
       # ctest shows a passing test's output only with -V, so a race test that the wall-clock budget cut short would pass
       # without a trace (tests/meter_tests.cpp, g_raceBudget). Its warning is in ctest's log; this lists them.
@@ -435,6 +451,24 @@ jobs:
           if [ -f "$log" ]; then
             { grep -h "race test cut short" "$log" || true; } | sort -u | sed 's/^ *//; s/^/::warning::/'
           fi
+
+  asan-ubsan:
+    # The check that main's ruleset requires: it passes when both asan-ubsan shards of the sanitizers job passed.
+    needs: sanitizers
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Both shards passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs
+        run: |
+          gh api --paginate "$JOBS" --jq '.jobs[] | select(.name | startswith("asan-ubsan (")) | "\(.name): \(.conclusion)"' |
+            tee shards.txt
+          [ "$(grep -c ': success$' shards.txt)" = 2 ]
 
   clang-tidy:
     # A change to a widely included header took 82 min on main (0cdb3d17, Nov 2026). A job cancelled at its limit saves
