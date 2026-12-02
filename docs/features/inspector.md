@@ -156,7 +156,14 @@ no editor is displayed in the lower zone.
                                    .inspector-version-id, .inspector-version-indicator (.multiple on the section),
                                    .inspector-version[version] per version (.selected on the active one), and
                                    button.inspector-version-add, -duplicate and -remove
-    [section=inserts]              .insert per plugin slot, .bypassed and .inactive
+    [section=inserts]              audio tracks: .insert[slot=0..15] (.empty, .bypassed, .inactive, .open with its
+                                   control panel) with button[control=inserts-0-bypass], button.insert-name,
+                                   button[control=inserts-0-active], button.insert-edit and .insert-panel with
+                                   [control=inserts-0-parameter-0] etc.; a slot's context menu
+                                   #inspector-insert-menu (.insert-menu-select, .insert-menu-remove), and the
+                                   effect selector #inspector-effect-menu with input.insert-search,
+                                   menuitem.no-effect (on a loaded slot) and menuitem[effect=builtin:eq]
+                                   (.favorite, with svg.effect-favorite)
     [section=notepad]              textarea.notepad
 ```
 
@@ -238,7 +245,20 @@ no editor is displayed in the lower zone.
   on those tracks (`trackVersion.activate`), and New, Duplicate and Delete (`trackVersion.add`, `.duplicate` and
   `.remove`), which work on them too; the engine refuses a command that names a track without versions, so the others
   in the selection are left out. Delete only while there is a version to delete.
-- **Inserts**: an overview of the channel's plugin slots by name, top to bottom (`plugin.*` changes them).
+- **Inserts** (pp. 541–548, 563–564, #113, [plugin-slots.md](plugin-slots.md)): audio tracks' plugin slots, one row
+  per slot, top to bottom. A click on an empty slot's name opens the effect selector `#inspector-effect-menu`: its
+  search field narrows the list to the effects whose name has the text, in any case, a star on an item marks the effect
+  as a favorite (the user setting `ui.effectFavorites`) or unmarks it, which the selector lists under Favorites above
+  all the others, and a click on an effect goes to the slot the selector opened for: an empty row past the last plugin
+  takes it at the end of the packed slot list (`plugin.insert` without an index, which the engine refuses past the last
+  slot), and a loaded slot's effect is replaced as one undo step (`plugin.remove` and `plugin.insert` in one
+  `history.transaction`); the selector of a loaded slot offers No Effect at its top, which removes the slot's effect
+  (`plugin.remove`). The new effect's control panel opens (p. 563). A loaded slot's name or its edit button opens and
+  closes its control panel below it: a drop-down list for each parameter with options, a value field for the others,
+  sent with `parameter.set` (a drag, wheel turns or a held arrow key on a value are one undo step). Bypass and
+  Activate per slot are `plugin.set` `bypass` and `active`; bypassed and deactivated slots are dimmed. A slot's
+  context menu selects an effect for the slot (the same selector, with No Effect when it is loaded) or removes it
+  (`plugin.remove`).
 - **Notepad** (p. 168): the channel's notes. What is typed goes to the engine when the field loses the focus, also
   with Escape (`channel.set` `notes`, one undo step). When another track shows while the notepad or the name is being
   edited, the edit is taken first, for the track it started on. When another client replaces the project
@@ -276,36 +296,39 @@ instrument and MIDI tracks (pp. 173–176) wait for #97. Set up Sections for the
   which an edit taken by leaving the field is relative again) and end edits with undo, name, mute and lock for every
   selected part, changes from another client, an audio event's volume, an untouched Ctrl+Enter on it giving three events
   the first one's in one undo step, a volume drag that holds one event at 6 dB and comes back, the parts' transpose and
-  velocity (relative, kept in range, with Ctrl+Enter, also on the first part's own value, undo, a drag that holds one
-  at its limit and comes back, hidden for audio events), and asking only while it shows; a marker selected on the
-  marker track with each field edited, two markers changed relatively and with Ctrl+Enter in one undo step, and an event selected after it, the setup
-  pane naming the fields as the info line does; a marker clicked again after a part, Ctrl+Enter on the first marker's
-  own position with a part shown before, a selection naming removed markers, and an untouched Ctrl+Enter on the position
-  of three markers giving them the first one's in one undo step; a note selected in an in-place editor with its fields
+  velocity (relative, kept in range, with Ctrl+Enter, also on the first part's own value, undo, a drag that holds one at
+  its limit and comes back, hidden for audio events), and asking only while it shows; a marker selected on the marker
+  track with each field edited, two markers changed relatively and with Ctrl+Enter in one undo step, and an event
+  selected after it, the setup pane naming the fields as the info line does; a marker clicked again after a part,
+  Ctrl+Enter on the first marker's own position with a part shown before, a selection naming removed markers, and an
+  untouched Ctrl+Enter on the position of three markers giving them the first one's in one undo step; the inserts'
+  effect selector with its search and its favorites (starred, under Favorites, kept in `ui.effectFavorites`), an effect
+  chosen into a slot with its control panel open, a parameter typed into it, bypass and deactivate per slot, a click on
+  the loaded slot's name closing and opening its panel, another effect selected above a loaded one and a slot removed
+  from its context menu, and no removal offered for an empty slot; a note selected in an in-place editor with its fields
   shown and edited, pitch relative and with Ctrl+Enter, velocity, channel and start, a part selected after it, its
   editor deselecting and closing; two automation points selected with their position, value and Terminator shown,
   position and value relative and value with Ctrl+Enter kept in range, Terminator set on one point in one undo step and
   cleared again, and an event and a marker selected after them showing their Name field; the inspector's buttons, volume
   and pan both ways, the output from another client and from the drop-down list, a refused output, an output list
-  without the channels that would close a loop, the inserts overview with a bypassed slot, the notepad, renaming, notes
-  and a name being typed when another track is selected and when another client loads a project, arrow keys in the
-  notepad and the name, closing a section, hiding one in Set up Sections and opening it only from an empty area, and
-  what a group and a marker track don't have; the info line's and the toolbar's setup panes, a hidden field staying
-  hidden when the selection shows again and Show All leaving an unavailable one out; the MIDI Modifiers section's
-  bypass, values, a fraction's denominator, a generator's target with positions in ticks, a range the engine refuses,
-  changes from another client with undo, and an audio track without it; the MIDI Inserts and MIDI Sends sections'
-  effect, a parameter from a drop-down list and from a value field, on, bypass, the divider from the list and dragged in
-  one step, a drag dropped when the inspector shows another instrument track or a marker track, the control panel opened
-  and closed, a send's output and Pre, changes from another client with undo, and an audio track without them; the Note
-Expression section's bypass, an expression's input chosen and its range typed, its In column, and MIDI Learn taking a
-controller from a MIDI input, not from one outside all MIDI inputs, and ending when another track shows, with undo. A drag of
-  the inspector's volume up to the project's maximum, wheel turns on the pan and a drag of the info line's volume are
-  one undo step each, and a MIDI modifier and a part's transpose dragged back to where they started while the engine
-  answers late end there. The info line's volume step that the engine refuses, one of the two selected events being
-  gone, shows in the command log, leaves no undo step and shows the engine's value again. While a dragged note's last
-  velocity step is out, another note selected in an in-place editor shows its own velocity and the dragged one the
-  drag's; wheel turns on the velocity of one note, then of the next with the mouse still over the field, are two undo
-  steps.
+  without the channels that would close a loop, the inserts' slots with a bypassed one, the notepad, renaming, notes and
+  a name being typed when another track is selected and when another client loads a project, arrow keys in the notepad
+  and the name, closing a section, hiding one in Set up Sections and opening it only from an empty area, and what a
+  group and a marker track don't have; the info line's and the toolbar's setup panes, a hidden field staying hidden when
+  the selection shows again and Show All leaving an unavailable one out; the MIDI Modifiers section's bypass, values, a
+  fraction's denominator, a generator's target with positions in ticks, a range the engine refuses, changes from another
+  client with undo, and an audio track without it; the MIDI Inserts and MIDI Sends sections' effect, a parameter from a
+  drop-down list and from a value field, on, bypass, the divider from the list and dragged in one step, a drag dropped
+  when the inspector shows another instrument track or a marker track, the control panel opened and closed, a send's
+  output and Pre, changes from another client with undo, and an audio track without them; the Note Expression section's
+  bypass, an expression's input chosen and its range typed, its In column, and MIDI Learn taking a controller from a
+  MIDI input, not from one outside all MIDI inputs, and ending when another track shows, with undo. A drag of the
+  inspector's volume up to the project's maximum, wheel turns on the pan and a drag of the info line's volume are one
+  undo step each, and a MIDI modifier and a part's transpose dragged back to where they started while the engine answers
+  late end there. The info line's volume step that the engine refuses, one of the two selected events being gone, shows
+  in the command log, leaves no undo step and shows the engine's value again. While a dragged note's last velocity step
+  is out, another note selected in an in-place editor shows its own velocity and the dragged one the drag's; wheel turns
+  on the velocity of one note, then of the next with the mouse still over the field, are two undo steps.
 - `tests/rangeinfoline_ui_tests.cpp`: the info line of a selection range, its labels and fields and the others
   unavailable; Range Start, Range Length and Range End setting the range with no undo step, a start past the end and an
   end before the start changing nothing; Top Track and Bottom Track taking tracks in and out, not past the other edge;

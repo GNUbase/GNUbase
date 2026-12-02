@@ -87,6 +87,16 @@ namespace gnubase::ui
 		// control panels, and send a control's change (channel.set midiInserts and midiSends).
 		void showMidiEffects(const std::string& section, const engine::Json& rack);
 		void changeMidiEffect(const std::string& control, const Rml::Event& event);
+		// The Inserts section (pp. 541-548, 563-564, #113): show the channel's plugin slots with their bypass and
+		// deactivate buttons and control panels (showInserts), send a slot's control's change (plugin.set and
+		// parameter.set, changeInsert), fill and open the effect selector for a slot (openEffectMenu, whose search,
+		// favorites and picks ProcessEvent handles), and the slot context menu's Select Effect and Remove.
+		void showInserts(const engine::Json& channel);
+		void changeInsert(const std::string& control, const Rml::Event& event);
+		void openEffectMenu(Rml::Element& name);
+		void fillEffectMenu();
+		void effectMenuClick(Rml::Event& event);
+		void insertMenuClick(Rml::Element& target);
 		// The Note Expression section (pp. 1300-1302): shows the channel's noteExpression with the expression selected
 		// (m_expression) in Parameter Details, and sends a change of that one's input (noteExpression.set).
 		void showNoteExpression(const engine::Json& setup);
@@ -157,10 +167,14 @@ namespace gnubase::ui
 		std::vector<uint64_t> m_selected; // the tracks the inspector shows, the first one's details
 		uint64_t m_loads = 0;
 		uint64_t m_read = 0;
-		const engine::Json* m_project = nullptr;            // update's
-		engine::Json m_devices = engine::Json::object();    // the user setting midi.devices
-		engine::Json m_channel;                             // the track's, null without one
-		engine::Json m_midiEffects = engine::Json::array(); // midiEffect.list's
+		const engine::Json* m_project = nullptr;                // update's
+		engine::Json m_devices = engine::Json::object();        // the user setting midi.devices
+		engine::Json m_channel;                                 // the track's, null without one
+		engine::Json m_midiEffects = engine::Json::array();     // midiEffect.list's
+		engine::Json m_processors = engine::Json::array();      // processor.list's
+		engine::Json m_effectFavorites = engine::Json::array(); // the user setting ui.effectFavorites
+		std::optional<engine::Json> m_effectFavoritesSent;      // the last one we set, until its answer
+		bool m_favoritesKnown = false;                          // settings.changed came before settings.get's answer
 		bool m_showing = false;  // while show sets the controls, whose changes aren't the user's
 		bool m_dropping = false; // while dropEdits ends edits, which then aren't taken
 		SoloHold m_soloHold;
@@ -185,6 +199,12 @@ namespace gnubase::ui
 		uint64_t m_retrospectiveOpened =
 			0; // how often it opened: midi.getRetrospective answers of earlier ones go unused
 		Rml::ObserverPtr<Rml::Element> m_expressionMenu; // Note Expression's Show Additional Functions
+		Rml::ObserverPtr<Rml::Element> m_effectMenu;     // the inserts' effect selector
+		Rml::ObserverPtr<Rml::Element> m_insertMenu;     // an insert slot's context menu
+		int m_effectMenuSlot = -1;                       // the slot the selector acts on: replaces, or fills at the end
+		int m_menuSlot = -1;                             // the slot the context menu's items act on
+		bool m_refillEffectMenu = false;                 // a favorite changed while the selector is open
+		std::set<uint64_t> m_openPanels;                 // the slots whose control panels are open
 		int m_touchedStep = -1;                          // the step right-clicked, for Remove Touched
 		std::vector<int> m_selectedSteps; // the steps selected, by index, for Remove Selected; a chain edit clears them
 		int m_stepAnchor = -1;            // the step clicked last, where Shift selects from
