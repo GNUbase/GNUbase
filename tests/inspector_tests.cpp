@@ -32,7 +32,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -2114,6 +2116,188 @@ TEST_CASE("a drag, wheel turns or a held arrow key on a volume or pan field is o
 	CHECK(window.historyPosition() == position + 1);
 	window.call("history.undo");
 	CHECK(window.app.waitUntil([&] { return window.find("audioEvents", event).at("volume") == 0.0; }));
+}
+
+TEST_CASE("the inspector's channel choices stay while an older project read answers", "[ui]")
+{
+	test::CommandHolds holds;
+	Window window;
+	const test::ReleaseHolds releaseHolds{holds};
+	window.app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	engine::Client holder(window.app.engine(), "holder");
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Audio"}});
+	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "MIDI"}});
+	const uint64_t other = window.addTrack({{"type", "midi"}, {"name", "Other"}});
+	const uint64_t group = window.addTrack({{"type", "group"}});
+	const Json groupChannel = window.channel(group).at("id");
+	window.call("settings.set",
+		{{"key", "midi.devices"},
+			{"value",
+				{{"Keys",
+					{{"banks",
+						{{{"name", "Patches"}, {"patches", {{{"name", "Piano"}, {"program", 2}, {"bank", 7}}}}}}}}}}}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 4; }));
+	ui::EngineBinding& binding = window.app.appUi().binding();
+	struct Choice
+	{
+		uint64_t track;
+		std::string control;
+		std::string key;
+		Json before;
+		Json after;
+		std::string shown;
+		bool all;
+		std::string device;
+	};
+	const std::vector<Choice> choices = {{audio, "input", "input", 0, groupChannel, groupChannel.dump(), false, ""},
+		{audio, "output", "output", 0, groupChannel, groupChannel.dump(), false, ""},
+		{midi, "input", "midiInput", "all", "chordPads", "chordPads", false, ""},
+		{midi, "midiChannel", "midiChannel", nullptr, 2, "2", false, ""},
+		{midi, "midiChannel", "midiChannel", 2, nullptr, "any", false, ""},
+		{midi, "device", "device", "", "Keys", "Keys", false, ""}, {midi, "bank", "bank", nullptr, 3, "4", false, ""},
+		{midi, "bank", "bank", 3, nullptr, "Off", false, ""}, {midi, "program", "program", nullptr, 2, "2:", false, ""},
+		{midi, "program", "program", 2, nullptr, "off", false, ""},
+		{midi, "program", "program", nullptr, 2, "2:7", false, "Keys"},
+		{audio, "mute", "mute", false, true, "", false, ""},
+		{audio, "record", "recordEnable", false, true, "", false, ""},
+		{audio, "monitor", "monitor", false, true, "", false, ""},
+		{midi, "input", "midiInput", "all", "chordPads", "chordPads", true, ""}};
+	size_t held = 0;
+	for (const Choice& choice : choices)
+	{
+		INFO(choice.control << " " << choice.after);
+		const Json channel = window.channel(choice.track).at("id");
+		Json before = choice.track == midi
+			? Json{{"device", choice.device}, {"bank", nullptr}, {"program", nullptr}, {"midiChannel", nullptr}}
+			: Json::object();
+		before["channel"] = channel;
+		before[choice.key] = choice.before;
+		window.call("channel.set", before);
+		window.list.select(
+			choice.all ? std::vector<uint64_t>{choice.track, other} : std::vector<uint64_t>{choice.track});
+		const bool button = choice.after.is_boolean();
+		std::string tag = button ? "button" : "select";
+		if (choice.control == "bank")
+			tag = "textdisplay";
+		const std::string selector = ".inspector " + tag + "[control=" + choice.control + "]";
+		REQUIRE(window.app.waitUntil([&] { return binding.waiting() == 0; }));
+		const int64_t position = window.historyPosition();
+		const uint64_t answers = window.display.answers();
+		// A track change asks the display for a whole-project read, held ahead of the user's choice. The second
+		// hold lets that read answer while the choice's command is still queued, without a timing assumption.
+		window.call("track.set", {{"track", choice.track}, {"name", "Reading " + std::to_string(held)}});
+		holder.send("test.hold");
+		REQUIRE(holds.waitEntered(++held));
+		REQUIRE(window.app.waitUntil([&] { return binding.waiting("project.get") != 0; }));
+		holder.send("test.hold");
+		if (button)
+		{
+			window.click(selector);
+		}
+		else if (choice.control == "bank")
+		{
+			window.type(selector, choice.shown);
+		}
+		else
+		{
+			window.click(selector);
+			const Json options = test::selectOptions(window.app, selector);
+			const auto picked = std::find_if(
+				options.begin(), options.end(), [&](const Json& option) { return option.at("value") == choice.shown; });
+			REQUIRE(picked != options.end());
+			const auto selected = std::find_if(
+				options.begin(), options.end(), [](const Json& option) { return option.at("selected").get<bool>(); });
+			REQUIRE(selected != options.end());
+			const auto distance = std::distance(options.begin(), picked) - std::distance(options.begin(), selected);
+			const std::string down = choice.all ? "Shift+Alt+Down" : "Down";
+			const std::string keyName = distance < 0 ? "Up" : down;
+			for (std::ptrdiff_t moved = 0; moved < std::abs(distance); ++moved)
+				window.app.ui().key(std::nullopt, keyName);
+			window.click(selector);
+		}
+		const auto stays = [&]
+		{
+			return button ? hasClass(window.app, selector, "checked")
+						  : attribute(window.app, selector, "value") == choice.shown;
+		};
+		CHECK(stays());
+		holds.release(held);
+		REQUIRE(holds.waitEntered(++held));
+		REQUIRE(window.app.waitUntil([&] { return window.display.answers() > answers; }));
+		CHECK(stays());
+		window.list.select({other});
+		REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Other"));
+		if (choice.all)
+			CHECK(attribute(window.app, selector, "value") == choice.shown);
+		window.list.select({choice.track});
+		REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Reading " + std::to_string(held - 2)));
+		CHECK(stays());
+		holds.release(held);
+		REQUIRE(window.app.waitUntil([&] { return binding.waiting() == 0; }));
+		CHECK(window.channel(choice.track).at(choice.key) == choice.after);
+		if (!choice.device.empty())
+			CHECK(window.channel(choice.track).at("bank") == 7);
+		if (choice.all)
+			CHECK(window.channel(other).at(choice.key) == choice.after);
+		CHECK(stays());
+		// Keyboard list steps each undo separately; a text edit or a button is one step.
+		CHECK(window.historyPosition() > position);
+		window.call("channel.set", {{"channel", channel}, {choice.key, choice.before}});
+		REQUIRE(window.app.waitUntil([&] { return !stays(); }));
+	}
+}
+
+TEST_CASE("the inspector's refused routing choice shows the engine's output again", "[ui]")
+{
+	test::CommandHolds holds;
+	Window window;
+	const test::ReleaseHolds releaseHolds{holds};
+	window.app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	engine::Client holder(window.app.engine(), "holder");
+	const uint64_t bus = window.addTrack({{"type", "group"}, {"name", "Bus"}});
+	const uint64_t group = window.addTrack({{"type", "group"}});
+	const Json channel = window.channel(bus).at("id");
+	const Json groupChannel = window.channel(group).at("id");
+	window.call("channel.set", {{"channel", channel}, {"output", 0}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 2; }));
+	window.list.select({bus});
+	const std::string selector = ".inspector select[control=output]";
+	REQUIRE(window.shows(selector, "0"));
+	const int64_t position = window.historyPosition();
+	window.click(selector);
+	window.app.screenshot("inspector-stale-output-list", {200, 200});
+	Rml::Element* option = nullptr;
+	Rml::Context& context = window.app.main().context();
+	for (int i = 0; i < context.GetNumDocuments(); ++i)
+		if (auto* select =
+				dynamic_cast<Rml::ElementFormControlSelect*>(context.GetDocument(i)->QuerySelector(selector)))
+			for (int index = 0; index < select->GetNumOptions(); ++index)
+				if (select->GetOption(index)->GetAttribute<Rml::String>("value", "") == groupChannel.dump())
+					option = select->GetOption(index);
+	REQUIRE(option != nullptr);
+	const Rml::Vector2f at =
+		option->GetAbsoluteOffset(Rml::BoxArea::Border) + (option->GetBox().GetSize(Rml::BoxArea::Border) / 2.0F);
+	// Another client's reroute goes before the choice, while the hold keeps the open list at its old options.
+	// The choice would then close a routing loop, so the engine must refuse it.
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	holder.send("channel.set", {{"channel", groupChannel}, {"output", channel}});
+	window.app.ui().click(std::nullopt,
+		{"", 0, ui::Point{static_cast<int>(std::lround(at.x)), static_cast<int>(std::lround(at.y))}},
+		ui::MouseButton::Left, 1, {});
+	CHECK(attribute(window.app, selector, "value") == groupChannel.dump());
+	holds.release(1);
+	REQUIRE(window.app.waitUntil([&] { return window.app.appUi().binding().waiting() == 0; }));
+	CHECK(window.shows(selector, "0"));
+	CHECK(window.channel(bus).at("output") == 0);
+	CHECK(window.historyPosition() == position + 1); // only the other client's reroute
+	const Json log = window.call("engine.commandLog").at("commands");
+	CHECK(std::any_of(log.begin(), log.end(),
+		[](const Json& entry) { return entry.at("command") == "history.transaction" && entry.contains("error"); }));
 }
 
 TEST_CASE("the inspector's volume and pan fields dragged while the engine answers late follow the mouse", "[ui]")
