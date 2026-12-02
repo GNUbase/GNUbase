@@ -54,8 +54,10 @@
 	<textdisplay id="signature" class="display" field="signature" title="Time Signature"/>
 </div>
 <div class="transport-section transport-divider" section="rightDivider" label="Right Divider" title="Right Divider" divider="right" default="hidden"/>
-<div class="transport-section" section="click" label="Click" title="Click">
+<div class="transport-section" section="click" label="Click &amp; Count-in" title="Click &amp; Count-in">
 	<button id="metronome" class="icon-only" command="transport.toggle" parameters='{"setting": "metronome"}' state="metronome" title="Activate Metronome Click"><svg class="icon" src="../icons/transport-metronome.svg"/></button>
+	<button id="count-in" class="icon-only" field="countIn" title="Activate Count-in">123</button>
+	<button id="metronome-setup-button" class="icon-only" command="window.metronomeSetup" title="Open Metronome Setup"><svg class="icon" src="../icons/general-settings.svg"/></button>
 </div>
 <menu id="transport-setup" class="setup-pane">
 	<div setup-presets="transport"/>

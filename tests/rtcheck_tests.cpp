@@ -36,6 +36,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -472,6 +473,41 @@ TEST_CASE("the sampler plays notes, loops, slices, glides, fades and its filter 
 		set(Sampler::FadeIn, 0.1);
 		set(Sampler::FadeOut, 0.1);
 		set(Sampler::LoopCrossfade, 0.05);
+		// The envelopes and LFOs, at their extremes: the scalar parameters here, the nodes with the channel's values.
+		set(Sampler::PitchEnvAmount, 24.0);
+		set(Sampler::PitchEnvMode, 3.0);
+		set(Sampler::PitchEnvVelocity, 100.0);
+		set(Sampler::FilterEnvAmount, -24.0);
+		set(Sampler::FilterEnvMode, 1.0);
+		set(Sampler::AmpEnvMode, 2.0);
+		set(Sampler::AmpEnvVelocity, 100.0);
+		set(Sampler::PitchLfo, 2.0);
+		set(Sampler::PitchLfoDepth, 24.0);
+		set(Sampler::FilterLfo, 1.0);
+		set(Sampler::FilterLfoDepth, -24.0);
+		set(Sampler::VolumeLfo, 1.0);
+		set(Sampler::VolumeLfoDepth, 24.0);
+		set(Sampler::PanLfo, 2.0);
+		set(Sampler::PanLfoDepth, 1.0);
+		for (int lfo = 0; lfo < 2; ++lfo)
+			for (int field = 0; field < 9; ++field)
+				set(Sampler::lfoParameter(lfo, static_cast<Sampler::LfoParameter>(field)), 1.0);
+		set(Sampler::lfoParameter(0, Sampler::LfoWaveform), 7.0);
+		set(Sampler::lfoParameter(1, Sampler::LfoWaveform), 6.0);
+		set(Sampler::lfoParameter(0, Sampler::LfoFrequency), 100.0);
+		set(Sampler::lfoParameter(1, Sampler::LfoFrequency), 100.0);
+		std::map<uint32_t, double> nodes;
+		for (int envelope = 0; envelope < 3; ++envelope)
+		{
+			nodes[envelopeNodeCount(envelope)] = 8.0;
+			nodes[envelopeSustainNode(envelope)] = 1.0;
+			for (int node = 0; node < 8; ++node)
+			{
+				nodes[envelopeNodeTime(envelope, node)] = 0.1 * node;
+				nodes[envelopeNodeLevel(envelope, node)] = (node % 2 != 0) ? 1.0 : 0.0;
+			}
+		}
+		sampler.setModulationValues(nodes);
 		for (uint8_t key = 60; key < 64; ++key)
 		{
 			ProcessEvent note;

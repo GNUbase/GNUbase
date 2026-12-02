@@ -86,6 +86,97 @@ namespace gnubase::engine::processors
 			return names;
 		}
 
+		// The sampler's: the scalar parameters, then the multi-node envelopes' node parameters (pp. 722-727),
+		// which have more ids than a block's events can hold, like the drum machine's pads'.
+		std::vector<ParameterInfo> samplerParameters()
+		{
+			std::vector<ParameterInfo> parameters = {whole(Sampler::RootKey, "Root key", 0.0, 127.0, 60.0),
+				whole(Sampler::KeyLow, "Key low", 0.0, 127.0, 0.0),
+				whole(Sampler::KeyHigh, "Key high", 0.0, 127.0, 127.0),
+				onOff(Sampler::FixedPitch, "Fixed pitch", false), whole(Sampler::Octave, "Octave", -5.0, 5.0, 0.0),
+				whole(Sampler::Coarse, "Coarse", -12.0, 12.0, 0.0, "st"),
+				number(Sampler::Fine, "Fine", -100.0, 100.0, 0.0, "ct"),
+				whole(Sampler::PitchBendRange, "Pitchbend", 0.0, 24.0, 2.0, "st"),
+				number(Sampler::Start, "Start", 0.0, 1.0, 0.0), number(Sampler::End, "End", 0.0, 1.0, 1.0),
+				choice(Sampler::LoopMode, "Loop mode",
+					{"No loop", "Continuous", "Alternate", "Once", "Until release", "Alternate until release"}, 0.0),
+				number(Sampler::LoopStart, "Loop start", 0.0, 1.0, 0.0),
+				number(Sampler::LoopEnd, "Loop end", 0.0, 1.0, 1.0), onOff(Sampler::Reverse, "Reverse", false),
+				onOff(Sampler::OneShot, "One shot", false),
+				choice(Sampler::PlaybackMode, "Playback mode", {"Normal", "Slice"}, 0.0),
+				whole(Sampler::Slices, "Slices", 1.0, 128.0, 16.0), onOff(Sampler::Monophonic, "Monophonic", false),
+				onOff(Sampler::Legato, "Legato", false), onOff(Sampler::FilterOn, "Filter", false),
+				choice(Sampler::FilterType, "Filter type", {"Low pass", "High pass", "Band pass"}, 0.0),
+				number(Sampler::Cutoff, "Cutoff", 20.0, 20000.0, 20000.0, "Hz"),
+				number(Sampler::Resonance, "Resonance", 0.0, 100.0, 0.0, "%"),
+				number(Sampler::Drive, "Drive", 0.0, 24.0, 0.0, "dB"),
+				number(Sampler::KeyFollow, "Cutoff key follow", 0.0, 100.0, 0.0, "%"),
+				number(Sampler::Volume, "Volume", -96.0, 12.0, 0.0, "dB"), number(Sampler::Pan, "Pan", -1.0, 1.0, 0.0),
+				number(Sampler::Attack, "Attack", 0.0, 10000.0, 0.0, "ms"),
+				number(Sampler::Decay, "Decay", 0.0, 10000.0, 0.0, "ms"),
+				number(Sampler::Sustain, "Sustain", 0.0, 100.0, 100.0, "%"),
+				number(Sampler::Release, "Release", 0.0, 10000.0, 10.0, "ms"),
+				number(Sampler::Gain, "Sample gain", -48.0, 48.0, 0.0, "dB"),
+				number(Sampler::Glide, "Glide", 0.0, 5000.0, 0.0, "ms"), onOff(Sampler::Fingered, "Fingered", false),
+				number(Sampler::FadeIn, "Fade in", 0.0, 1.0, 0.0), number(Sampler::FadeOut, "Fade out", 0.0, 1.0, 0.0),
+				number(Sampler::LoopCrossfade, "Loop crossfade", 0.0, 1.0, 0.0),
+				number(Sampler::PitchEnvAmount, "Pitch envelope amount", -24.0, 24.0, 0.0, "st"),
+				choice(Sampler::PitchEnvMode, "Pitch envelope mode", {"Sustain", "Loop", "One shot", "Shaper"}, 0.0),
+				number(Sampler::PitchEnvVelocity, "Pitch envelope velocity", 0.0, 100.0, 100.0, "%"),
+				number(Sampler::FilterEnvAmount, "Filter envelope amount", -24.0, 24.0, 0.0, "st"),
+				choice(Sampler::FilterEnvMode, "Filter envelope mode", {"Sustain", "Loop", "One shot", "Shaper"}, 0.0),
+				number(Sampler::FilterEnvVelocity, "Filter envelope velocity", 0.0, 100.0, 100.0, "%"),
+				choice(Sampler::AmpEnvMode, "Amp envelope mode", {"Sustain", "Loop", "One shot", "Shaper"}, 0.0),
+				number(Sampler::AmpEnvVelocity, "Amp envelope velocity", 0.0, 100.0, 0.0, "%"),
+				choice(Sampler::PitchLfo, "Pitch LFO", {"None", "LFO 1", "LFO 2"}, 0.0),
+				number(Sampler::PitchLfoDepth, "Pitch LFO depth", -24.0, 24.0, 0.0, "st"),
+				choice(Sampler::FilterLfo, "Filter LFO", {"None", "LFO 1", "LFO 2"}, 0.0),
+				number(Sampler::FilterLfoDepth, "Filter LFO depth", -24.0, 24.0, 0.0, "st"),
+				choice(Sampler::VolumeLfo, "Volume LFO", {"None", "LFO 1", "LFO 2"}, 0.0),
+				number(Sampler::VolumeLfoDepth, "Volume LFO depth", -24.0, 24.0, 0.0, "dB"),
+				choice(Sampler::PanLfo, "Pan LFO", {"None", "LFO 1", "LFO 2"}, 0.0),
+				number(Sampler::PanLfoDepth, "Pan LFO depth", -1.0, 1.0, 0.0)};
+			for (int lfo = 0; lfo < 2; ++lfo)
+			{
+				const std::string prefix = "LFO " + std::to_string(lfo + 1) + " ";
+				const auto id = [lfo](Sampler::LfoParameter parameter)
+				{ return Sampler::lfoParameter(lfo, parameter); };
+				parameters.push_back(choice(id(Sampler::LfoWaveform), prefix + "waveform",
+					{"Sine", "Triangle", "Saw", "Pulse", "Ramp", "Log", "S&H 1", "S&H 2"}, 0.0));
+				parameters.push_back(number(id(Sampler::LfoShape), prefix + "shape", 0.0, 1.0, 0.0));
+				parameters.push_back(number(id(Sampler::LfoFrequency), prefix + "frequency", 0.01, 100.0, 1.0, "Hz"));
+				parameters.push_back(choice(id(Sampler::LfoSync), prefix + "sync", {"Off", "Tempo + retrigger"}, 0.0));
+				parameters.push_back(
+					choice(id(Sampler::LfoNote), prefix + "note", noteNames(), dsp::Delay::g_defaultNote));
+				parameters.push_back(number(id(Sampler::LfoPhase), prefix + "phase", 0.0, 1.0, 0.0));
+				parameters.push_back(onOff(id(Sampler::LfoRandomPhase), prefix + "random phase", false));
+				parameters.push_back(
+					choice(id(Sampler::LfoRetrigger), prefix + "retrigger", {"Off", "First note", "Each note"}, 0.0));
+				parameters.push_back(
+					number(id(Sampler::LfoModWheel), prefix + "modulation wheel", 0.0, 100.0, 0.0, "%"));
+			}
+			const std::array<const char*, 3> envelopeNames = {"Pitch envelope", "Filter envelope", "Amp envelope"};
+			for (int envelope = 0; envelope < 3; ++envelope)
+			{
+				const std::string prefix = std::string(envelopeNames[envelope]) + " ";
+				const double defaultCount = envelope == AmpEnvelope ? 4.0 : 2.0;
+				const double defaultSustain = envelope == AmpEnvelope ? 2.0 : 1.0;
+				parameters.push_back(whole(envelopeNodeCount(envelope), prefix + "node count", 1.0,
+					static_cast<double>(g_samplerEnvelopeNodes), defaultCount));
+				parameters.push_back(whole(envelopeSustainNode(envelope), prefix + "sustain node", 0.0,
+					static_cast<double>(g_samplerEnvelopeNodes - 1), defaultSustain));
+				for (int node = 0; node < g_samplerEnvelopeNodes; ++node)
+				{
+					const std::string nodePrefix = prefix + "node " + std::to_string(node) + " ";
+					parameters.push_back(
+						number(envelopeNodeTime(envelope, node), nodePrefix + "time", 0.0, 100.0, 0.0, "s"));
+					parameters.push_back(number(
+						envelopeNodeLevel(envelope, node), nodePrefix + "level", 0.0, 1.0, node == 0 ? 0.0 : 1.0));
+				}
+			}
+			return parameters;
+		}
+
 		// The drum machine's (#182): each pad's, then the global ones.
 		std::vector<ParameterInfo> drumMachineParameters()
 		{
@@ -225,45 +316,11 @@ namespace gnubase::engine::processors
 					make<Reverb>()},
 				{{"sampler", "Sampler",
 					 "The sampler track's instrument: plays a sample chromatically from its root key, or a slice per "
-					 "key, with loops and their crossfade, fades, reverse, glide, a filter and an amp envelope. Its "
-					 "sample comes from the track "
+					 "key, with loops and their crossfade, fades, reverse, glide, a filter, multi-node pitch, filter "
+					 "and "
+					 "amp envelopes and two LFOs. Its sample comes from the track "
 					 "(sampler.load); without one it plays nothing.",
-					 true,
-					 {whole(Sampler::RootKey, "Root key", 0.0, 127.0, 60.0),
-						 whole(Sampler::KeyLow, "Key low", 0.0, 127.0, 0.0),
-						 whole(Sampler::KeyHigh, "Key high", 0.0, 127.0, 127.0),
-						 onOff(Sampler::FixedPitch, "Fixed pitch", false),
-						 whole(Sampler::Octave, "Octave", -5.0, 5.0, 0.0),
-						 whole(Sampler::Coarse, "Coarse", -12.0, 12.0, 0.0, "st"),
-						 number(Sampler::Fine, "Fine", -100.0, 100.0, 0.0, "ct"),
-						 whole(Sampler::PitchBendRange, "Pitchbend", 0.0, 24.0, 2.0, "st"),
-						 number(Sampler::Start, "Start", 0.0, 1.0, 0.0), number(Sampler::End, "End", 0.0, 1.0, 1.0),
-						 choice(Sampler::LoopMode, "Loop mode",
-							 {"No loop", "Continuous", "Alternate", "Once", "Until release", "Alternate until release"},
-							 0.0),
-						 number(Sampler::LoopStart, "Loop start", 0.0, 1.0, 0.0),
-						 number(Sampler::LoopEnd, "Loop end", 0.0, 1.0, 1.0), onOff(Sampler::Reverse, "Reverse", false),
-						 onOff(Sampler::OneShot, "One shot", false),
-						 choice(Sampler::PlaybackMode, "Playback mode", {"Normal", "Slice"}, 0.0),
-						 whole(Sampler::Slices, "Slices", 1.0, 128.0, 16.0),
-						 onOff(Sampler::Monophonic, "Monophonic", false), onOff(Sampler::Legato, "Legato", false),
-						 onOff(Sampler::FilterOn, "Filter", false),
-						 choice(Sampler::FilterType, "Filter type", {"Low pass", "High pass", "Band pass"}, 0.0),
-						 number(Sampler::Cutoff, "Cutoff", 20.0, 20000.0, 20000.0, "Hz"),
-						 number(Sampler::Resonance, "Resonance", 0.0, 100.0, 0.0, "%"),
-						 number(Sampler::Drive, "Drive", 0.0, 24.0, 0.0, "dB"),
-						 number(Sampler::KeyFollow, "Cutoff key follow", 0.0, 100.0, 0.0, "%"),
-						 number(Sampler::Volume, "Volume", -96.0, 12.0, 0.0, "dB"),
-						 number(Sampler::Pan, "Pan", -1.0, 1.0, 0.0),
-						 number(Sampler::Attack, "Attack", 0.0, 10000.0, 0.0, "ms"),
-						 number(Sampler::Decay, "Decay", 0.0, 10000.0, 0.0, "ms"),
-						 number(Sampler::Sustain, "Sustain", 0.0, 100.0, 100.0, "%"),
-						 number(Sampler::Release, "Release", 0.0, 10000.0, 10.0, "ms"),
-						 number(Sampler::Gain, "Sample gain", -48.0, 48.0, 0.0, "dB"),
-						 number(Sampler::Glide, "Glide", 0.0, 5000.0, 0.0, "ms"),
-						 onOff(Sampler::Fingered, "Fingered", false), number(Sampler::FadeIn, "Fade in", 0.0, 1.0, 0.0),
-						 number(Sampler::FadeOut, "Fade out", 0.0, 1.0, 0.0),
-						 number(Sampler::LoopCrossfade, "Loop crossfade", 0.0, 1.0, 0.0)}},
+					 true, samplerParameters()},
 					make<Sampler>()},
 				{{"sine", "Sine generator", "A sine wave at the frequency and level.", false,
 					 {number(Sine::Frequency, "Frequency", 1.0, 20000.0, 440.0, "Hz"),

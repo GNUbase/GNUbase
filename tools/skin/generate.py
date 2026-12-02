@@ -990,6 +990,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # track's color, which code sets as user data and can be any color: white text over it, or black text over a
         # bright one, which gives every color at least WCAG's 4.5:1
         (".mixer-channel", {"border-right-width": f"{widths['hairline']}dp", "border-right-color": c["border"]}),
+        # A selected channel's strip lit (reference manual p. 496), and the green line where a drag of channels drops
+        (".mixer-channel.selected", {"background-color": mix(c["surfaceRaised"], c["accent"], .16),
+                                     "border-right-color": c["accent"]}),
+        (".mixer-drop-line", {"background-color": c["success"]}),
         (".mixer-channel-name.colored", {"color": "#ffffff", "border-radius": f"{theme['radii']['small']}dp"}),
         (".mixer-channel-name.colored.bright", {"color": "#000000"}),
         # An input or output channel's clipping indicator (reference manual p. 468): dark, red once it clipped. Unlit
@@ -1224,6 +1228,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".info-line.multiple .info-field", {"color": c["accent"]}),
         (".info-line .info-label, .inspector-label", {"color": c["textMuted"]}),
         (".inspector .insert.bypassed, .inspector .insert.inactive", {"color": c["textMuted"]}),
+        (".inspector .insert.empty .insert-name", {"color": c["textMuted"]}),
+        # The insert slots' effect selector (#113): a favorite's star in the accent color, the others' dimmed
+        ("menuitem svg.effect-favorite", {"color": c["textMuted"]}),
+        ("menuitem.favorite svg.effect-favorite", {"color": c["accent"]}),
         # The MIDI effect slots: switched-off ones dimmed, those above the divider, which are recorded, marked at their
         # side, and the divider where it is
         (".inspector .midi-effect-slot.off select", {"color": c["textMuted"]}),
