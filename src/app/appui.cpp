@@ -975,6 +975,9 @@ namespace gnubase::app
 			"Opens the project setup dialog for the project's sample rate, record format, frame rate, start time, "
 			"length, time display, pan law and maximum volume.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openProjectSetup(window); }});
+		m_keys.add({"window.metronomeSetup", "Opens the metronome setup dialog for click destinations and count-in.",
+			[this](ui::Window& window, Rml::Element* /*zone*/)
+			{ openOnce(window, "metronome-setup.rml", m_metronomeSetup); }});
 		// For the project setup dialog: a timecode at a project frame rate (see project.set), and the seconds of one
 		// typed (none for text that isn't one).
 		m_lua.addFunction("ui.formatTimecode",

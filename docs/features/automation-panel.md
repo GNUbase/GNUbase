@@ -37,8 +37,9 @@ The write modes, fill and suspend options of the top and main sections (pp. 884�
 The options of p. 893–894, which `automation.get` returns and `automation.set` changes, so MCP and Lua set them too;
 the panel follows `automation.changed`, whichever client changed a setting, and shows a refused value as the setting
 is again. Of them, only Use Virgin Territory (`virginTerritory`, saved with the project) and Last Touched Parameter
-(`lastTouchedParameter`) have an effect so far — the rest are only stored, until the write modes they belong to come
-with #122:
+(`lastTouchedParameter`) have an effect in the panel so far — the rest are only stored until the panel's Operations
+page shows them. (The write mode and fill options of pp. 884–891, which `automation.get` and `automation.set` carry
+too, act in the engine since #122.)
 
 - Show Data on Tracks, Use Virgin Territory (`virginTerritory`, saved with the project), Continue Writing on Transport
   Jump, Reveal Parameter on Write: checkboxes.
@@ -68,11 +69,11 @@ project window reads the list anew with every project read. In the project windo
 
 ## Not yet
 
-The Operations page's write modes, fill options, suspend read/write and show options (pp. 884–892, #122), which also
-make the Settings page's stored options — Show Data on Tracks, Continue Writing on Transport Jump, Reveal Parameter on
-Write, Return Time, Reduction Level, Spike Detection Range and Freeze Trim — act; the toolbar's Open Automation Panel
-button (p. 882), Fill Gaps and Freeze Trim in the Automation Functions menu (p. 889), and the settings being saved
-with the project instead of the session.
+The Operations page's write mode, fill options, suspend read/write and show options as its own controls (pp. 884–892;
+the engine's write passes are #122), which also make the Settings page's stored options — Show Data on Tracks,
+Continue Writing on Transport Jump, Reveal Parameter on Write, Return Time, Reduction Level, Spike Detection Range
+and Freeze Trim — act in the panel; the toolbar's Open Automation Panel button (p. 882), Fill Gaps and Freeze Trim
+in the Automation Functions menu (p. 889), and the settings being saved with the project instead of the session.
 
 ## Checks
 

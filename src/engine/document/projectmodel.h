@@ -28,10 +28,17 @@ namespace gnubase::engine
 
 	// The automation settings that are the user's, not the project's (automation.get and automation.set): they stay
 	// when a new project starts and are not saved with it. virginTerritory is the project's (Project::virginTerritory).
-	// The rest are the automation panel's Settings page (reference manual pp. 893-894).
+	// The write mode and fill options are the Operations page's (#122, reference manual pp. 884-891); the rest are
+	// the automation panel's Settings page (reference manual pp. 893-894).
 	struct AutomationUserSettings
 	{
 		bool followsEvents = false;               // automation follows moved events and parts
+		AutomationWriteMode writeMode = AutomationWriteMode::Latch; // the global write mode (#122)
+		bool fillToPunch = false;                  // the fill options (#122)
+		bool fillToStart = false;
+		bool fillToEnd = false;
+		bool fillLoop = false;
+		bool fillGaps = false;
 		bool showDataOnTracks = true;             // events shown on automation tracks
 		bool continueOnTransportJump = false;     // writing isn't blocked when locating
 		bool revealOnWrite = false;               // the automation track reveals on writing
@@ -41,6 +48,29 @@ namespace gnubase::engine
 		double spikeDetectionRange = 0.0;         // milliseconds, 0 to 200
 		std::string freezeTrim = "manually";      // manually, onPassEnd, onLeavingTrimMode
 	};
+
+	inline const char* automationWriteModeName(AutomationWriteMode mode)
+	{
+		switch (mode)
+		{
+		case AutomationWriteMode::Touch:
+			return "touch";
+		case AutomationWriteMode::Crossover:
+			return "crossover";
+		case AutomationWriteMode::Latch:
+			return "latch";
+		}
+		return "latch";
+	}
+
+	inline AutomationWriteMode automationWriteModeFromName(const std::string& name)
+	{
+		if (name == "touch")
+			return AutomationWriteMode::Touch;
+		if (name == "crossover")
+			return AutomationWriteMode::Crossover;
+		return AutomationWriteMode::Latch;
+	}
 
 	// How many parameters automation.touched lists at most.
 	inline constexpr size_t g_maxTouchedParameters = 16;
@@ -264,6 +294,10 @@ namespace gnubase::engine
 
 		// What the plugin.* commands report as a slot's status: the audio engine's (AudioEngine::slotStatus).
 		void setSlotStatus(std::function<std::string(ObjectId slot)> status) { m_slotStatus = std::move(status); }
+		// What the channel.latency command reports for a slot's plugin: its latency in samples and what latency
+		// constraining does with it, the audio engine's (AudioEngine::slotLatency).
+		void setSlotLatency(std::function<Json(ObjectId slot)> latency) { m_slotLatency = std::move(latency); }
+		const std::function<Json(ObjectId slot)>& slotLatency() const { return m_slotLatency; }
 		// The project the commands run on, and the lane clipboard of the controller lanes (#128): controller.copy,
 		// controller.cut, note.copy and range.copy set it. Only on the command thread.
 		Project& project() { return m_project; }
@@ -278,6 +312,11 @@ namespace gnubase::engine
 		// Announces what changed from before to after with the events that redoing it would send, for an edit that
 		// changes much at once, such as track.import.
 		void announceChange(const Project& before, const Project& after, CommandContext& context) const;
+
+		// Called after every transport command ran (Engine wires the audio engine's hook to this), with the
+		// transport's status then: a write pass punches out when playback stops (reference manual p. 885). Only on
+		// the command thread, as part of that transport command.
+		void transportCommandRan(CommandContext& context, const Json& transport);
 
 	private:
 		// Registers a query, or a command that changes the project. Such a command runs on the project, and if it
@@ -404,16 +443,42 @@ namespace gnubase::engine
 		std::filesystem::path m_settingsDirectory;   // the user settings' folder, empty without one
 		std::shared_ptr<settings::Store> m_recent;   // the recent projects
 		AutomationUserSettings m_automationSettings; // the user's automation settings, not part of the project
-		// The parameters the last parameter.set calls set, most recent first, at most g_maxTouchedParameters, each
-		// {track, channel, target} as parameter.list names the target; cleared when another project opens.
+		// The parameters the last parameter.set and channel.set calls set, most recent first, at most
+		// g_maxTouchedParameters, each {track, channel, target} as parameter.list names the target; cleared when
+		// another project opens.
 		std::vector<Json> m_touchedParameters;
-		// range.copy and range.cut; shared, so that an edit can keep the one before it cheaply and put it back if it
-		// fails, as range.cut in a failed history.transaction must leave it.
+		// The write pass of a lane while playback runs, by lane id; command thread only, not part of the project.
+		struct AutomationPass
+		{
+			bool active = false;
+			std::map<ObjectId, AutomationPoint> before; // the lane's points when the pass started
+			int64_t punchIn = 0;                        // where the pass started, in the lane's track time base
+			int64_t lastAt = -1;                        // where the last value was written, -1 before the first
+			double lastValue = 0.0;                     // the last value written
+		};
+		std::map<ObjectId, AutomationPass> m_automationPasses;
+		// Writes the parameters channel.set changed as points of their lanes' write passes, if the lanes write.
+		void writeChangedChannelAutomation(Project& project, CommandContext& context, const Json& parameters);
+		// Writes one parameter change as a point of its lane's write pass at the project cursor, starting the pass if
+		// none runs; punches out if playback doesn't run. transport is the transport.get result to use.
+		void writeAutomationPoint(Project& project, CommandContext& context, ObjectId track,
+			const AutomationTarget& target, double value, const Json& transport);
+		// Ends a lane's write pass at the project cursor, per the write mode and the fill options. transport is the
+		// transport.get result to take the cursor and the locators from.
+		void punchOutLane(Project& project, CommandContext& context, AutomationLane& lane, AutomationPass& pass,
+			const Json& transport);
+		// Ends a lane's write pass at the project cursor, if one runs: write turned off, or the lane's writing
+		// suspended, punches a running pass out (reference manual pp. 885, 892).
+		void endPassOfLane(Project& project, CommandContext& context, ObjectId lane);
+		// Ends every running write pass at the project cursor, as part of the command that called this; whether one
+		// ran.
+		bool punchOutPasses(Project& project, CommandContext& context, const Json& transport);
 		std::shared_ptr<const RangeClipboard> m_clipboard;
 		// The controller lanes' clipboard: controller.copy and controller.cut, and the notes range.copy and range.cut
 		// copy. Shared like m_clipboard, so that an edit can keep the one before it and put it back if it fails.
 		std::shared_ptr<const LaneClipboard> m_laneClipboard;
 		std::function<std::string(ObjectId)> m_slotStatus;
+		std::function<Json(ObjectId slot)> m_slotLatency;
 		// What the chord pads' remote keys and chordPads.listen keep about the project, cleared when another one opens.
 		std::function<void(CommandContext& context)> m_chordPadsOpened;
 		// what automation.copy copied, for automation.paste

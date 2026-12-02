@@ -1228,6 +1228,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".info-line.multiple .info-field", {"color": c["accent"]}),
         (".info-line .info-label, .inspector-label", {"color": c["textMuted"]}),
         (".inspector .insert.bypassed, .inspector .insert.inactive", {"color": c["textMuted"]}),
+        (".inspector .insert.empty .insert-name", {"color": c["textMuted"]}),
+        # The insert slots' effect selector (#113): a favorite's star in the accent color, the others' dimmed
+        ("menuitem svg.effect-favorite", {"color": c["textMuted"]}),
+        ("menuitem.favorite svg.effect-favorite", {"color": c["accent"]}),
         # The MIDI effect slots: switched-off ones dimmed, those above the divider, which are recorded, marked at their
         # side, and the divider where it is
         (".inspector .midi-effect-slot.off select", {"color": c["textMuted"]}),

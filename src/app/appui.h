@@ -510,6 +510,7 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_studioSetup;      // the open studio setup dialog's document
 		Rml::ObserverPtr<Rml::Element> m_midiDevices;      // the open MIDI device manager's document
 		Rml::ObserverPtr<Rml::Element> m_projectSetup;     // the open project setup dialog's document
+		Rml::ObserverPtr<Rml::Element> m_metronomeSetup;   // the open metronome setup dialog's document
 		Rml::ObserverPtr<Rml::Element> m_preferences;      // the open preferences dialog's document
 		std::weak_ptr<ui::PoolPanel> m_pool;               // the docking system owns it while it is there
 		std::weak_ptr<ui::Inspector> m_inspector;          // so too

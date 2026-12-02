@@ -236,6 +236,7 @@ namespace gnubase::engine
 		m_laneClipboard.reset();       // so does this one
 		m_automationClipboard.reset(); // so does this one
 		m_touchedParameters.clear();   // and the last touched parameters' ids
+		m_automationPasses.clear();    // and its write passes
 		context.emit("project.reset");
 		if (m_chordPadsOpened)
 			m_chordPadsOpened(context);

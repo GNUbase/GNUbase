@@ -57,6 +57,7 @@ add_executable(gnubase-tests
 	bus_tests.cpp
 	canvas_tests.cpp
 	channelformat_tests.cpp
+	channellatency_tests.cpp
 	channelsettings_tests.cpp
 	channelstrip_tests.cpp
 	chordpads_tests.cpp
@@ -123,6 +124,7 @@ add_executable(gnubase-tests
 	meter_tests.cpp
 	meterpanel_tests.cpp
 	metronome_tests.cpp
+	metronome_ui_tests.cpp
 	midi_tests.cpp
 	mididevice_tests.cpp
 	mididevices_ui_tests.cpp

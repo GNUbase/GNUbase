@@ -133,6 +133,13 @@ namespace gnubase::engine
 		void setCueStartHook(std::function<void()> hook);
 		// Any thread: calls hook in transport.locate between its exact cue and sending it (Engine::setLocateCuedHook).
 		void setLocateCuedHook(std::function<void()> hook);
+		// Command thread: calls hook after every transport command ran, with that command's context and the
+		// transport's status then. The document uses it to punch running automation write passes out when playback
+		// stops (reference manual p. 885).
+		void setTransportHook(std::function<void(CommandContext& context, const Json& status)> hook)
+		{
+			m_transportHook = std::move(hook);
+		}
 
 		// Command thread, after a command changed the user settings audio.portSettings (audioPorts) or
 		// midi.portSettings (midiPorts): emits the audio ports as audio.portsChanged, and the MIDI ports follow their
@@ -148,6 +155,9 @@ namespace gnubase::engine
 
 		// Command thread: the status of a slot's plugin, as the plugin.* commands report it.
 		std::string slotStatus(ObjectId slot) const;
+		// Command thread: what the channel.latency command reports for a slot's plugin: its latency in samples and
+		// whether latency constraining turned it off (off) or switched it to its low-latency mode (lowLatency).
+		Json slotLatency(ObjectId slot) const;
 		// Command thread: describes a slot for the plugin.changed that audio.updatePlugins and the device commands emit
 		// when the status of its plugin changed (ProjectModel::describeSlot).
 		void setSlotDescriber(std::function<Json(ObjectId slot)> describe) { m_describeSlot = std::move(describe); }
@@ -480,8 +490,18 @@ namespace gnubase::engine
 		bool m_mutePreSends = false;                                   // the graph's audio.mutePreSends
 		MeterPosition m_meterPosition = MeterPosition::PostPanner;     // the graph's meter.position
 		bool m_treatMutedAudioLikeDeleted = true; // the playlists' editing.treatMutedAudioLikeDeleted
-		float m_dim = 1.0f;                       // audio thread: the main mix's gain at the end of the last block
-		float m_listenLevel = 1.0f;               // audio thread: the listen bus's gain at the end of the last block
+		// The graph's latency constraining (the user settings audio.constrainLatency and
+		// audio.constrainLatencyThreshold, reference manual p. 994): while on, the insert slots of channels on a live
+		// path whose plugins report more latency than the threshold are turned off or switched to their low-latency
+		// mode (#119). The slots the last graph build left out (off); the low-latency switches live in the slots'
+		// instances (SlotInstances::setLowLatency).
+		bool m_constrainLatency = false;
+		uint32_t m_constrainThreshold = 0; // in samples, at the device's rate
+		std::set<ObjectId> m_constrainedOff;
+		bool constrainLatency() const;       // the user setting audio.constrainLatency
+		uint32_t constrainThreshold() const; // the user setting audio.constrainLatencyThreshold, in samples
+		float m_dim = 1.0f;                  // audio thread: the main mix's gain at the end of the last block
+		float m_listenLevel = 1.0f;          // audio thread: the listen bus's gain at the end of the last block
 
 		Engine* m_engine = nullptr;
 		std::vector<std::unique_ptr<audio::Backend>> m_backends;
@@ -718,6 +738,7 @@ namespace gnubase::engine
 		std::function<void()> m_cueStartHook;
 		std::mutex m_locateCuedHookMutex; // guards m_locateCuedHook
 		std::function<void()> m_locateCuedHook;
+		std::function<void(CommandContext& context, const Json& status)> m_transportHook; // setTransportHook
 
 		// The dummy device's input generator, if any; runs on the audio thread.
 		std::shared_ptr<graph::Processor> m_generator;
