@@ -119,15 +119,40 @@ The track list's context menu has Group Track to Selected Tracks and Effect Trac
 and its Add Track passes the selected tracks as `tracks`. The group and effect pages have Add to Project 'Group' or
 'FX' Folder (`projectFolder`).
 
+## Audio Connections
+
+Studio > Audio Connections and F4 open the Audio Connections dialog (`resources/ui/audio-connections.rml`,
+`window.audioConnections`). Its Inputs and Outputs pages show the busses of that direction, their names, formats,
+audio device and per-channel device ports (pp. 35–44, 52–53). Add Bus opens the Add Input Bus or Add Output Bus dialog:
+its Configuration list comes from `bus.add`'s schema, and an empty Name uses the engine's default name. A bus name is
+committed with Return; Remove removes that bus and its children; Main Mix chooses the default output bus. Each edit
+uses the corresponding `bus.*` command and takes its usual undo step. There is one connections dialog and one Add Bus
+dialog, including across windows; opening either again brings it to the front.
+
+A port list shows visible device ports using their Show As names and up to three bus assignments in brackets, then
+the number of further assignments. Not Connected disconnects one channel. A current hidden or missing port remains
+visible as Hidden or Missing, and editing another channel keeps that assignment. Editing a bus on automatic ports
+first resolves its other channels to device names, so they keep their connections. Child busses show their inherited
+ports with disabled controls. Each bus expands or collapses, and Expand All and Collapse All change every bus.
+
+Presets lists the standard, hardware and user presets of the page's direction. Choosing one applies it in one undo
+step; Save Preset saves the current configuration under the typed name, and Remove Preset is enabled only for a user
+preset. Audio Settings opens Studio Setup. The dialog follows bus, project, device and port events from any client,
+including undo and redo, and changes of the saved presets. Closing it unregisters its event handlers.
+
 ## Not yet
 
-The audio connections window (pp. 35–53), whose commands are the `bus.*` ones ([busses.md](busses.md)); direct
-routing, an output with several destinations of which one or a sum plays (pp. 492–494); send panners and Link
-Panners (p. 556); automation of the sends; the sends in the inspector, and Add Effect Track to Send in a send slot's
-context menu, where the reference has it.
+The Audio Connections Group/Effect page, adding child busses, selecting and editing several busses at once, external
+devices and Control Room (pp. 35–53); direct routing, an output with several destinations of which one or a sum plays
+(pp. 492–494); send panners and Link Panners (p. 556); automation of the sends; the sends in the inspector, and Add
+Effect Track to Send in a send slot's context menu, where the reference has it.
 
 ## Checks
 
+- `tests/audioconnections_ui_tests.cpp`: opening with F4, adding and renaming an output bus, Main Mix, removing a bus,
+  undo and reopening; editing speaker ports, resolving automatic ports, keeping hidden and missing assignments,
+  following renamed ports and showing child ports as inherited; saving, applying, undoing and removing presets, with
+  input and output configurations kept separate.
 - `tests/routing_tests.cpp`: `channel.set` sets, clamps, refuses and undoes sends; outputs and sends through nested
   groups and effect channels never close a loop; removing a destination and duplicating a folder; the send nodes of
   `graph.get`; rendered through the dummy device, post-fader sends follow the fader, pre-fader ones don't and play while

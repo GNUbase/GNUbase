@@ -943,6 +943,14 @@ namespace gnubase::app
 				if (const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock())
 					pool->cleanup();
 			}});
+		m_keys.add({"window.audioConnections", "Opens the input and output bus connections.",
+			[this](ui::Window& window, Rml::Element*)
+			{ openOnce(window, "audio-connections.rml", m_audioConnections); }});
+		m_keys.bind({"F4", "window.audioConnections"});
+		for (const std::string direction : {"input", "output"})
+			m_keys.add({direction == "input" ? "bus.addInput" : "bus.addOutput", "Opens the Add Bus dialog.",
+				[this, direction](ui::Window& window, Rml::Element*)
+				{ openOnce(window, "add-bus.rml", m_addBus, {{"direction", direction}}); }});
 		m_keys.add({"window.studioSetup", "Opens the studio setup dialog for the audio and MIDI devices.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openStudioSetup(window); }});
 		m_keys.add({"window.midiDeviceManager",
