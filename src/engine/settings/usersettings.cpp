@@ -87,10 +87,17 @@ namespace gnubase::engine::settings
 				{"properties", {{"x", integer}, {"y", integer}, {"width", size}, {"height", size}}},
 				{"required", Json::array({"x", "y", "width", "height"})}};
 			const Json text = {{"type", "string"}};
+			// A strip is whether it is shown, or what it says and where a movable one is: docked at the window's
+			// top or bottom, or floating in a window of its own, with that window's bounds and monitor.
+			const Json strip = {{"type", Json::array({"boolean", "object"})},
+				{"properties",
+					{{"visible", {{"type", "boolean"}}},
+						{"place", {{"type", "string"}, {"enum", Json::array({"top", "bottom", "floating"})}}},
+						{"bounds", bounds}, {"monitor", text}}}};
 			const Json window = {{"type", "object"},
 				{"properties",
 					{{"zones", {{"type", "object"}, {"additionalProperties", zone}}},
-						{"strips", {{"type", "object"}, {"additionalProperties", {{"type", "boolean"}}}}},
+						{"strips", {{"type", "object"}, {"additionalProperties", strip}}},
 						{"sections", {{"type", "object"}, {"additionalProperties", sections}}},
 						{"sizes", {{"type", "object"}, {"additionalProperties", {{"type", "number"}, {"minimum", 0}}}}},
 						{"open", {{"type", "boolean"}}}, {"maximized", {{"type", "boolean"}}}, {"bounds", bounds},
@@ -1118,9 +1125,11 @@ namespace gnubase::engine::settings
 					"The layout of the windows with zones: under windows, by window (project, editorWindow), its zones "
 					"(left, right, lower) with whether each is visible, its size in dp, the order of its tabs, the "
 					"tabs hidden and the active one, and its strips (menuBar, toolbar, infoLine, overviewLine, "
-					"statusLine, transportBar) with whether each is shown, and its sets of sections (such as a mixer "
-					"channel's) with the order of their sections, those hidden and as default those the window "
-					"doesn't know yet, which keep their default visibility, and the sizes in dp of other elements "
+					"statusLine, transportBar) with whether each is shown, and where a movable one is: docked at the "
+					"window's top or bottom, or floating in a window of its own with that window's bounds and monitor, "
+					"and its sets of sections (such as a mixer channel's) with the order of their sections, those "
+					"hidden and as default those the window doesn't know yet, which keep their default visibility, "
+					"and the sizes in dp of other elements "
 					"that splitters size (trackList: the track list's width), and for the app's windows (project, "
 					"mixer1 to mixer4, markers, onScreenKeyboard, tempoTrack, arranger, transportPanel, "
 					"timeDisplay, scriptConsole) whether "

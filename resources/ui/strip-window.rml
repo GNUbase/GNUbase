@@ -1,0 +1,29 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- A strip of a docking window in a window of its own (docs/features/docking.md, #1322), such as the project
+     window's transport bar floated: ui::Docking gives the document the strip's title, copies the strip's attributes
+     and classes onto #strip and fills #strip with the strip's create. #strip keeps the strip's own context menu when its
+     content has one; #strip-menu docks the strip at the top or the bottom of its window otherwise, and closing
+     the window docks it too. -->
+<rml>
+<head>
+	<title>Strip</title>
+	<style>
+		body
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+		}
+	</style>
+</head>
+<body class="docking">
+	<div id="strip" class="strip"/>
+	<menu id="strip-menu">
+		<menuitem type="toggle" strip-place="top">Dock at Top</menuitem>
+		<menuitem type="toggle" strip-place="bottom">Dock at Bottom</menuitem>
+		<menuitem type="toggle" strip-place="floating">Float in Window</menuitem>
+	</menu>
+</body>
+</rml>

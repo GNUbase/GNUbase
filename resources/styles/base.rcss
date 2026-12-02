@@ -603,10 +603,18 @@ valuefield.editing .valuefield-text
 	overflow: hidden;
 }
 
+/* The transport bar's sections are centred in the strip, not packed to its left (#1322); the last one gives up
+   its trailing margin, so that they are centred as they lie. */
 .docking .strip.transport
 {
 	height: 32dp;
 	padding: 0 6dp;
+	justify-content: center;
+}
+
+.docking .strip.transport > .transport-section:last-of-type
+{
+	margin-right: 0;
 }
 
 .transport-section

@@ -752,6 +752,55 @@ TEST_CASE("link groups link the routing, the inserts, the automation read/write 
 	CHECK(groups(client).at(0).at("selection") == false);
 }
 
+TEST_CASE("linked channels follow every input source, and a loop leaves one channel's own", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json busses = run(client, "project.get").at("busses");
+	const ObjectId in = busses[0].at("id").get<ObjectId>();  // an input bus
+	const ObjectId out = busses[1].at("id").get<ObjectId>(); // an output bus
+	const ObjectId a = add(client, "audio");
+	const ObjectId b = add(client, "audio");
+	const ObjectId group = add(client, "group");
+	const ObjectId effect = add(client, "effect");
+	const ObjectId other =
+		run(client, "bus.add", {{"direction", "output"}, {"name", "Other"}}).at("bus").at("id").get<ObjectId>();
+	groupOf(run(client, "linkGroup.add", {{"channels", {a, b}}})); // routing on by default
+
+	// Both tracks play nowhere, so no audio of theirs can come back to them.
+	run(client, "channel.set", {{"channel", a}, {"output", 0}});
+	CHECK(channelJson(client, b).at("output") == 0);
+
+	// The input goes on as it is given, to every source an audio track can record (reference manual pp. 472-473):
+	// an input bus, an output bus, a group or an effect channel.
+	for (const ObjectId source : {in, out, group, effect, other})
+	{
+		run(client, "channel.set", {{"channel", a}, {"input", source}});
+		CHECK(channelJson(client, a).at("input") == source);
+		CHECK(channelJson(client, b).at("input") == source);
+	}
+	run(client, "channel.set", {{"channel", a}, {"input", 0}});
+	CHECK(channelJson(client, b).at("input") == 0);
+
+	// b plays into the group, so a linked change that records the group would bring b's audio back to it: b keeps
+	// its own input, a's changes, all in one undo step.
+	run(client, "channel.set", {{"channel", b}, {"output", group}, {"linked", false}});
+	run(client, "channel.set", {{"channel", a}, {"input", group}});
+	CHECK(channelJson(client, a).at("input") == group);
+	CHECK(channelJson(client, b).at("input") == 0);
+	CHECK(channelJson(client, b).at("output") == group);
+	run(client, "history.undo"); // one undo step takes the whole pass-on back
+	CHECK(channelJson(client, a).at("input") == 0);
+	CHECK(channelJson(client, b).at("output") == group);
+
+	// The same through an output bus: b plays into it, so it keeps its own input while a records it.
+	run(client, "channel.set", {{"channel", b}, {"output", other}, {"linked", false}});
+	run(client, "channel.set", {{"channel", a}, {"input", other}});
+	CHECK(channelJson(client, a).at("input") == other);
+	CHECK(channelJson(client, b).at("input") == 0);
+	CHECK(channelJson(client, b).at("output") == other);
+}
+
 TEST_CASE("linked equalizer, dynamics and send changes go on by as much as they moved, stopping at their ends (p. 460)",
 	"[unit]")
 {

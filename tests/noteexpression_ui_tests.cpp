@@ -19,6 +19,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -134,6 +135,44 @@ namespace
 		std::array<uint64_t, 2> parts{};
 		std::array<uint64_t, 2> notes{};
 	};
+}
+
+TEST_CASE("MIDI expressions can be selected, drawn and erased in the expression editor", "[ui]")
+{
+	Fixture f;
+	f.app.call("editor.set", {{"editor", "window"}, {"showExpression", true}});
+	const std::vector<std::pair<std::string, std::string>> types = {{"pitchBend", "Pitchbend"},
+		{"aftertouch", "Aftertouch"}, {"polyPressure", "Poly Pressure"}, {"cc0", "CC 0"}, {"cc74", "CC 74"},
+		{"cc127", "CC 127"}};
+	for (const auto& each : types)
+	{
+		const std::string& type = each.first;
+		const std::string& label = each.second;
+		INFO(type);
+		const std::string selector = "menuitem[expression-type=" + type + "]";
+		REQUIRE(f.elements(selector).size() == 1);
+		f.app.ui().click(f.window, {".key-expression-type", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		f.app.ui().click(f.window, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		REQUIRE(f.app.waitUntil([&] { return f.elements(".key-expression-type").at(0).at("text") == label; }));
+		CHECK(f.app.call("editor.get", {{"editor", "window"}}).at("expressionType") == type);
+		REQUIRE(f.app.waitUntil([&] { return f.lines() == 0; }));
+		f.keys().setTool(ui::KeyTool::Draw);
+		f.click(0.5, 0.25);
+		REQUIRE(f.app.waitUntil([&] { return f.lines() == 2; }));
+		for (size_t note = 0; note < 2; ++note)
+		{
+			const Json points = f.points(note);
+			const auto found =
+				std::find_if(points.begin(), points.end(), [&](const Json& point) { return point.at("type") == type; });
+			REQUIRE(found != points.end());
+			CHECK(std::abs(found->at("value").get<double>() - 0.75) < 0.05);
+		}
+		REQUIRE(f.app.waitUntil([&] { return f.elements(".key-editor-notes .key-expression-step").size() == 3; }));
+		f.keys().setTool(ui::KeyTool::Erase);
+		f.click(0.5, 0.5);
+		REQUIRE(f.app.waitUntil([&] { return f.lines() == 0; }));
+		REQUIRE(f.app.waitUntil([&] { return f.elements(".key-editor-notes .key-expression-step").size() == 1; }));
+	}
 }
 
 TEST_CASE("expression edits made before the project read of the last one arrived all stay", "[ui]")
@@ -282,6 +321,8 @@ TEST_CASE("an expression edit of one note that changed nothing leaves the editor
 TEST_CASE("MIDI > Note Expression > Convert to Note Expression converts the editor's parts in one undo step", "[ui]")
 {
 	// #1515, reference manual p. 1316: each part's controllers that its track's setup assigns go into its notes.
+	const std::string type = GENERATE("brightness", "cc74", "pitchBend", "aftertouch", "polyPressure");
+	INFO(type);
 	Fixture f;
 	f.app.appUi().showProject();
 	for (const char* item :
@@ -292,7 +333,7 @@ TEST_CASE("MIDI > Note Expression > Convert to Note Expression converts the edit
 	{
 		f.app.call("noteExpression.set",
 			{{"track", part.at("track")},
-				{"inputs", {{{"type", "brightness"}, {"input", "cc1"}, {"min", 0.0}, {"max", 1.0}}}}});
+				{"inputs", {{{"type", type}, {"input", "cc1"}, {"min", 0.0}, {"max", 1.0}}}}});
 		f.app.call("controller.add",
 			{{"part", part.at("id")},
 				{"controllers", {{{"position", g_quarter}, {"number", 1}, {"value", 1.0}, {"channel", 0}}}}});
@@ -304,9 +345,9 @@ TEST_CASE("MIDI > Note Expression > Convert to Note Expression converts the edit
 	REQUIRE(zone != nullptr);
 	f.app.keys().run("midi.convertToNoteExpression", Json::object(), *window, zone);
 	f.app.call("engine.version");
-	const Json brightness = {{"type", "brightness"}, {"position", g_quarter}, {"value", 1.0}};
-	CHECK(f.points(0) == Json::array({f.tuning, brightness}));
-	CHECK(f.points(1) == Json::array({brightness}));
+	const Json expression = {{"type", type}, {"position", g_quarter}, {"value", 1.0}};
+	CHECK(f.points(0) == Json::array({f.tuning, expression}));
+	CHECK(f.points(1) == Json::array({expression}));
 	const Json after = f.app.call("project.get");
 	for (const Json& part : after.at("midiParts"))
 		CHECK(part.at("controllers").empty());
@@ -322,24 +363,24 @@ TEST_CASE("the key editor shows the expressions the tracks' setups hide only whe
 	Fixture f;
 	f.app.call("editor.set", {{"editor", "window"}, {"showExpression", true}});
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-editor-notes .key-expression-step").size() == 1; }));
-	CHECK(f.elements("menuitem[expression-type]").size() == 7);
+	CHECK(f.elements("menuitem[expression-type]").size() == 138);
 	const Json all = {"volume", "pan", "tuning", "vibrato", "expression", "brightness", "pressure"};
 	const Json project = f.app.call("project.get");
 	for (const Json& part : project.at("midiParts"))
 		f.app.call("noteExpression.set", {{"track", part.at("track")}, {"hidden", all}});
-	// Only tuning, which the first note uses, and nothing over the notes.
-	REQUIRE(f.app.waitUntil([&] { return f.elements("menuitem[expression-type]").size() == 1; }));
+	// Of the common kinds, only tuning, which the first note uses; the MIDI kinds remain visible.
+	REQUIRE(f.app.waitUntil([&] { return f.elements("menuitem[expression-type]").size() == 132; }));
 	CHECK(f.elements("menuitem[expression-type]").at(0).at("attributes").at("expression-type") == "tuning");
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-editor-notes .key-expression-step").empty(); }));
 	// The expression the editor edits stays listed, and checked, though hidden and without points.
 	f.app.call("editor.set", {{"editor", "window"}, {"expressionType", "pan"}});
-	REQUIRE(f.app.waitUntil([&] { return f.elements("menuitem[expression-type]").size() == 2; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("menuitem[expression-type]").size() == 133; }));
 	REQUIRE(f.elements("menuitem[expression-type=pan]").size() == 1);
 	CHECK(f.elements("menuitem[expression-type=pan]").at(0).at("attributes").contains("checked"));
 	// The second track shows pan.
 	f.app.call("noteExpression.set",
 		{{"track", project.at("midiParts").at(1).at("track")}, {"hidden", Json::array({"volume", "tuning"})}});
-	REQUIRE(f.app.waitUntil([&] { return f.elements("menuitem[expression-type]").size() == 6; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("menuitem[expression-type]").size() == 137; }));
 	CHECK(f.elements("menuitem[expression-type=volume]").empty());
 	CHECK(f.elements("menuitem[expression-type=tuning]").size() == 1);
 }

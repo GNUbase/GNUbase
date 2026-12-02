@@ -48,6 +48,19 @@ namespace gnubase::ui
 		std::function<std::shared_ptr<void>(Rml::Element& element)> create;
 	};
 
+	// A strip of a docking window that can dock at the window's top or bottom, or float in a window of its own (#1322),
+	// such as the project window's transport bar. create fills the strip's element in that window; the strip's element
+	// in the docking window keeps what it shows while the strip floats.
+	struct Strip
+	{
+		std::string id;     // the strip attribute's value, e.g. "transportBar"
+		std::string window; // the docking window it belongs to, e.g. "project"
+		std::string title;  // the floating window's title
+		// Fills the strip's element in its window of its own; what it returns lives as long as the strip floats there.
+		// Optional: without it the strip can dock but not float.
+		std::function<std::shared_ptr<void>(Rml::Element& element)> create;
+	};
+
 	// The layout of every docking window and panel, kept in the user setting ui.layout: the UI changes it with
 	// settings.set through the binding and follows settings.changed, so MCP and Lua change the layout the same way.
 	// A document becomes a docking window with attach; its elements say what they are by attributes:
@@ -61,7 +74,12 @@ namespace gnubase::ui
 	//                                 gives its default size in dp, its width, or its height in a flex column
 	//   strip="infoLine"              a strip, such as the info line; hidden gives its default. The body has the
 	//                                 class no-<strip> while it is hidden, for strips that are part of other elements
-	//                                 such as the event display's overview line
+	//                                 such as the event display's overview line. A strip registered with addStrip can
+	//                                 also dock at the window's top or bottom or float in a window of its own (#1322):
+	//                                 ui.layout keeps that as its entry's place, and the strip's element moves above or
+	//                                 below the zones as it says
+	//   strip-place="top|bottom|floating"  a menu item, in a strip's context menu, that docks the strip there or floats
+	//                                 it; checked follows where the strip is
 	//   toggle="left|infoLine"        a button or menu item that shows or hides the zone or strip; checked follows it
 	//   hide="lower"                  a button that hides the zone or strip, such as Close Lower Zone
 	//   sections="channel"            a container of sections of that set, such as each of the mixer's channels; its
@@ -114,6 +132,10 @@ namespace gnubase::ui
 		// its id.
 		void add(Panel panel);
 
+		// Adds a movable strip of a docking window, such as the project window's transport bar. Throws
+		// std::invalid_argument if a strip has its id.
+		void addStrip(Strip strip);
+
 		// Makes the document the docking window of that name and lays it out.
 		void attach(const std::string& name, Rml::ElementDocument& document);
 
@@ -131,6 +153,12 @@ namespace gnubase::ui
 		// name is a zone, or a strip.
 		void setVisible(const std::string& window, const std::string& name, bool visible);
 		bool visible(const std::string& window, const std::string& name) const;
+		// Where a strip is: "top" or "bottom" of its window, or "floating" in a window of its own; its place in the
+		// document when ui.layout says nothing. A strip that isn't registered with addStrip docks but never floats.
+		std::string stripPlace(const std::string& window, const std::string& name) const;
+		// Docks the strip at the window's top or bottom, or floats it in a window of its own: "top", "bottom" or
+		// "floating"; anything else does nothing.
+		void setStripPlace(const std::string& window, const std::string& name, const std::string& place);
 		// name is a zone, or a resizable element.
 		void setSize(const std::string& window, const std::string& name, double dp);
 		void showTab(const std::string& id);
@@ -168,6 +196,9 @@ namespace gnubase::ui
 
 		// The window a panel shows in on its own, or null while it is docked.
 		Window* windowOf(const std::string& panel);
+
+		// The window a floating strip shows in on its own, or null while it is docked.
+		Window* stripWindow(const std::string& id);
 
 		// A top-level window of the app that ui.layout keeps under windows, by name (#163): whether it is open (open,
 		// closed by default), its bounds and its monitor's name. current gives its window, 0 or one that is gone while
@@ -224,7 +255,17 @@ namespace gnubase::ui
 			Rml::ObserverPtr<Rml::Element> document;
 			std::map<std::string, std::vector<std::string>> tabs; // the tabs each zone's tab group shows, in order
 			std::map<std::string, std::vector<Section>> sections; // each set's, in the document's order
-			std::vector<Rml::ObserverPtr<Rml::Element>> fits;     // its containers with fit="room"
+			std::map<std::string, std::string> stripDefaults; // each strip's place in the document, "top" or "bottom"
+			std::vector<Rml::ObserverPtr<Rml::Element>> fits; // its containers with fit="room"
+		};
+
+		// Where a strip shows while it floats: a window of its own.
+		struct StripShown
+		{
+			std::shared_ptr<void> content;                    // what create returned
+			WindowId window = 0;                              // its window, if it has one
+			Rml::ObserverPtr<Rml::Element> document;          // that window's document
+			std::vector<Rml::ObserverPtr<Rml::Element>> fits; // its containers with fit="room"
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -241,6 +282,9 @@ namespace gnubase::ui
 		static std::vector<Rml::Element*> elements(Rml::Element& root, const std::string& selector);
 
 		const Panel* panel(const std::string& id) const;
+		const Strip* strip(const std::string& id) const;
+		// The strip's entry in ui.layout as an object, keeping what a boolean there said about its visibility.
+		engine::Json& stripEntry(const std::string& window, const std::string& name);
 		engine::Json& zone(const std::string& window, const std::string& zone);
 		// Where ui.layout has the size of a zone or a resizable element.
 		engine::Json& size(const std::string& window, const std::string& name);
@@ -274,6 +318,13 @@ namespace gnubase::ui
 		// Runs change in the shell's next step, unless the docking system is gone by then.
 		void later(std::function<void()> change);
 		void applyFloating(bool open);
+		// Closes the windows of strips that dock again, or opens those of strips that float.
+		void applyStrips(bool open);
+		// Makes the document the strip's window of its own: its title, its listeners, the strip's attributes on
+		// #strip and the strip's content in it. False if it has no #strip, and then shows nothing.
+		bool fillStripWindow(const Strip& strip, StripShown& shown, Rml::ElementDocument& document);
+		// The strip's place in the document of its window, "top" or "bottom".
+		std::string defaultStripPlace(const std::string& window, const std::string& name) const;
 		// Makes the document the panel's window of its own: its title, its listeners and the panel's content in its
 		// #panel-content. False if it has none, and then shows nothing.
 		bool fillPanelWindow(const Panel& panel, Shown& shown, Rml::ElementDocument& document);
@@ -307,8 +358,14 @@ namespace gnubase::ui
 		std::string m_presetWindow;                      // and the window and set it saves
 		std::string m_presetSet;
 		std::vector<Panel> m_panels;
+		std::vector<Strip> m_strips; // the movable strips, by addStrip
 		std::map<std::string, Attached> m_windows;
-		std::map<std::string, Shown> m_shown; // by panel
+		std::map<std::string, Shown> m_shown;           // by panel
+		std::map<std::string, StripShown> m_stripShown; // by strip
+		// The place each floating strip was docked at before, by window/strip, for closing its window.
+		std::map<std::string, std::string> m_stripDocked;
+		// The height each docked strip last had, in px, by window/strip, for a floating one's default window size.
+		std::map<std::string, float> m_stripHeights;
 		// The app's windows that ui.layout keeps, with whether each was open and where, as saveWindows last saw it.
 		struct AppWindow
 		{
