@@ -134,13 +134,19 @@ namespace gnubase::ui
 		void saveNotes();
 		// Sends a change of the channel (channel.set).
 		void sendChannel(engine::Json parameters);
+		// Sends one channel choice as a step, keeping its values by channel in the binding's shown record. commands
+		// may instead name every selected channel for Shift+Alt MIDI input, still one undo step.
+		void sendChannelChoice(engine::Json parameters, engine::Json commands = engine::Json::array());
 		// What a command does when it is done: if it was refused, the next update shows the channel again.
 		std::function<void(const engine::Result&)> whenRefused();
-		// Sends a value field's change as a step of its gesture (EngineBinding::sendStep) under key, with the value
-		// that the field shows (shown), which the binding keeps with the step's record. Once the last step is answered,
-		// refused or not, the next update shows the channel again.
+		// Sends a control's change as a step of its gesture (EngineBinding::sendStep) under key, with the value
+		// that the control shows (shown), which the binding keeps with the step's record. Once the last step is
+		// answered, refused or not, the next update shows the channel again.
 		void sendFieldStep(
 			int gesture, const std::string& key, float shown, std::string description, engine::Json commands);
+		// The same for a choice's structured shown record, also used by sendFieldStep after formatting its number.
+		void sendControlStep(int gesture, const std::string& key, const engine::Json& shown, std::string description,
+			engine::Json commands);
 		// What a value field shows for the project's value: while the project is older than the field's own steps for
 		// that channel (#716), the value that the field sent last for it instead, also after another track showed in
 		// the same field meanwhile (#1421).

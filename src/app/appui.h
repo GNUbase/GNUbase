@@ -304,6 +304,7 @@ namespace gnubase::app
 		// The lower zone's mixer panel, the mixer windows' Visibility tabs and their UI commands, and Edit Channel
 		// Settings.
 		void addMixers();
+		void addAudioConnections();
 		// Once a frame: lets go of the mixer windows the user closed, and the channel settings windows that follow show
 		// the first selected track (reference manual p. 499).
 		void updateMixerWindows();
@@ -338,6 +339,8 @@ namespace gnubase::app
 		void followSampleEditor(const engine::Json& view);
 		// Quantizing (#132, docs/features/quantize.md, appquantize.cpp): the quantize panel, the Edit menu's quantize
 		// commands and what they quantize.
+		void addPool();
+		void addStrips();
 		void addQuantize();
 		// The commands that quantize what a command run in the window and zone takes: the notes of an editor, by part,
 		// or all notes of each part (none), and the editor's length quantize (empty for the project window).
@@ -480,6 +483,8 @@ namespace gnubase::app
 		ui::WindowId m_maxRecordTimeWindow = 0;
 		std::unique_ptr<ui::StatusLine> m_maxRecordTime; // the Max. Record Time window's
 		std::unique_ptr<ui::TransportControls> m_transportBar;
+		// The transport bar floated in a window of its own (#1322), while it floats there; the docking system owns it.
+		std::weak_ptr<ui::TransportControls> m_floatingTransportBar;
 		TransportWindow m_transportPanel;
 		TransportWindow m_timeDisplay;
 		ui::TransportPanelFit m_panelFit{m_shell, m_docking};   // the transport panel's width
@@ -507,6 +512,8 @@ namespace gnubase::app
 		std::unique_ptr<ui::MainMenu> m_menu; // the project window's
 		// The mixer and editor windows' reduced menus (#444).
 		std::map<ui::WindowId, std::unique_ptr<ui::MainMenu>> m_windowMenus;
+		Rml::ObserverPtr<Rml::Element> m_audioConnections;
+		Rml::ObserverPtr<Rml::Element> m_addBus;
 		Rml::ObserverPtr<Rml::Element> m_studioSetup;      // the open studio setup dialog's document
 		Rml::ObserverPtr<Rml::Element> m_midiDevices;      // the open MIDI device manager's document
 		Rml::ObserverPtr<Rml::Element> m_projectSetup;     // the open project setup dialog's document
