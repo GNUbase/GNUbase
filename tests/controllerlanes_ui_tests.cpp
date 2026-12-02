@@ -189,7 +189,14 @@ namespace
 			}
 			app.call("editor.open", {{"editor", "window"}, {"parts", parts}});
 			app.call("editor.set", {{"editor", "window"}, {"selection", selection}});
-			REQUIRE(app.waitUntil([&] { return elements(".controller-bar.selected").size() == selection.size(); }));
+			const bool shown =
+				app.waitUntil([&] { return elements(".controller-bar.selected").size() == selection.size(); });
+			// This timed out once on Windows CI without a local repro: say which side was behind, the engine's view,
+			// its notes or the bars.
+			INFO("view selection: " << view().value("selection", Json::array()).dump());
+			INFO("notes: " << app.call("project.get").at("midiParts").dump());
+			INFO("bars: " << elements(".controller-bar").dump());
+			REQUIRE(shown);
 			return selection;
 		}
 
