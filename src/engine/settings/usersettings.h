@@ -43,6 +43,8 @@ namespace gnubase::engine::settings
 	inline constexpr Key<bool> g_meterRmsAes17{"meter.rmsAes17"};
 	inline constexpr Key<int64_t> g_meterRmsResolution{"meter.rmsResolution"};
 	inline constexpr Key<int64_t> g_audioBlockSize{"audio.blockSize"};
+	inline constexpr Key<bool> g_audioConstrainLatency{"audio.constrainLatency"};
+	inline constexpr Key<double> g_audioConstrainLatencyThreshold{"audio.constrainLatencyThreshold"};
 	inline constexpr Key<bool> g_midiChaseNotes{"midi.chaseNotes"};
 	inline constexpr Key<bool> g_midiChaseControllers{"midi.chaseControllers"};
 	inline constexpr Key<bool> g_midiChasePrograms{"midi.chasePrograms"};
