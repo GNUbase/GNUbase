@@ -115,7 +115,7 @@ namespace gnubase::ui
 
 	void InstrumentRack::ProcessEvent(Rml::Event& event)
 	{
-		Rml::Element* button = event.GetTargetElement();
+		const Rml::Element* button = event.GetTargetElement();
 		while (button != nullptr && button != m_view.get() && button->GetTagName() != "button")
 			button = button->GetParentNode();
 		if (button == nullptr)
@@ -127,7 +127,7 @@ namespace gnubase::ui
 		}
 		if (!button->IsClassSet("instrument-add-midi"))
 			return;
-		const uint64_t channel = button->GetAttribute<uint64_t>("channel", 0);
+		const auto channel = button->GetAttribute<uint64_t>("channel", 0);
 		const auto entry = std::find_if(
 			m_entries.begin(), m_entries.end(), [channel](const Json& each) { return each.at("channel") == channel; });
 		if (entry == m_entries.end())
