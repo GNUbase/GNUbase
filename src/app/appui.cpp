@@ -51,6 +51,20 @@ namespace gnubase::app
 			return ui::Themes(resources);
 		}
 
+		// The Lua state the documents run in: GNUbase's print, instead of the plugin's, which writes into RmlUi's
+		// log (kept in the registry: the plugin changes the stack), then the UI's functions.
+		void initLua(scripting::Runtime& lua, ui::Shell& shell)
+		{
+			lua_State* state = lua.state();
+			lua_getglobal(state, "print");
+			const int print = luaL_ref(state, LUA_REGISTRYINDEX);
+			Rml::Lua::Initialise(state); // until Rml::Shutdown
+			lua_rawgeti(state, LUA_REGISTRYINDEX, print);
+			luaL_unref(state, LUA_REGISTRYINDEX, print);
+			lua_setglobal(state, "print");
+			addUiFunctions(lua, shell);
+		}
+
 		// A point in one window's pixels, also outside it as captured mouse input is, in another window's pixels.
 		std::optional<Rml::Vector2f> inWindow(const ui::Rect& from, const ui::Size& fromPixels, const ui::Rect& to,
 			const ui::Size& toPixels, float x, float y)
@@ -509,16 +523,7 @@ namespace gnubase::app
 	{
 		ui::registerWidgets(m_rmlui);
 		m_rmlui.loadCursors(resources / "cursors");
-		lua_State* state = m_lua.state();
-		// GNUbase's print, instead of the plugin's, which writes into RmlUi's log. Kept in the registry: the plugin
-		// changes the stack.
-		lua_getglobal(state, "print");
-		const int print = luaL_ref(state, LUA_REGISTRYINDEX);
-		Rml::Lua::Initialise(state); // until Rml::Shutdown
-		lua_rawgeti(state, LUA_REGISTRYINDEX, print);
-		luaL_unref(state, LUA_REGISTRYINDEX, print);
-		lua_setglobal(state, "print");
-		addUiFunctions(m_lua, m_shell);
+		initLua(m_lua, m_shell);
 		m_shell.eachStep(
 			[this]
 			{
