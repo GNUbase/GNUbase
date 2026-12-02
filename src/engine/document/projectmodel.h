@@ -32,9 +32,9 @@ namespace gnubase::engine
 	// the automation panel's Settings page (reference manual pp. 893-894).
 	struct AutomationUserSettings
 	{
-		bool followsEvents = false;               // automation follows moved events and parts
+		bool followsEvents = false;                                 // automation follows moved events and parts
 		AutomationWriteMode writeMode = AutomationWriteMode::Latch; // the global write mode (#122)
-		bool fillToPunch = false;                  // the fill options (#122)
+		bool fillToPunch = false;                                   // the fill options (#122)
 		bool fillToStart = false;
 		bool fillToEnd = false;
 		bool fillLoop = false;

@@ -4145,8 +4145,9 @@ namespace gnubase::engine
 		lane->points[point.id] = point;
 		// Cross-Over: the pass ends as soon as a re-touched control crosses the previous curve (p. 887). The first
 		// write of a pass never crosses it. On/off switches like the mute always latch, whatever the write mode.
-		const AutomationWriteMode mode =
-			lane->target.type == AutomationTargetType::Mute ? AutomationWriteMode::Latch : m_automationSettings.writeMode;
+		const AutomationWriteMode mode = lane->target.type == AutomationTargetType::Mute
+			? AutomationWriteMode::Latch
+			: m_automationSettings.writeMode;
 		bool crossed = false;
 		if (mode == AutomationWriteMode::Crossover && pass.lastAt >= 0 && pass.lastAt < at)
 			if (const std::optional<double> original = curveValueAt(project, pass.before, at))
@@ -4193,8 +4194,9 @@ namespace gnubase::engine
 			lane.points[point.id] = point;
 		};
 		// On/off switches like the mute always latch, whatever the write mode (p. 887).
-		const AutomationWriteMode mode =
-			lane.target.type == AutomationTargetType::Mute ? AutomationWriteMode::Latch : m_automationSettings.writeMode;
+		const AutomationWriteMode mode = lane.target.type == AutomationTargetType::Mute
+			? AutomationWriteMode::Latch
+			: m_automationSettings.writeMode;
 		switch (mode)
 		{
 		case AutomationWriteMode::Touch:
@@ -6023,22 +6025,15 @@ namespace gnubase::engine
 		const auto settingsJson = [this]()
 		{
 			const AutomationUserSettings& settings = m_automationSettings;
-			Json result = {{"followsEvents", settings.followsEvents},
-				{"virginTerritory", m_project.virginTerritory},
-				{"writeMode", automationWriteModeName(settings.writeMode)},
-				{"fillToPunch", settings.fillToPunch},
-				{"fillToStart", settings.fillToStart},
-				{"fillToEnd", settings.fillToEnd},
-				{"fillLoop", settings.fillLoop},
-				{"fillGaps", settings.fillGaps},
+			Json result = {{"followsEvents", settings.followsEvents}, {"virginTerritory", m_project.virginTerritory},
+				{"writeMode", automationWriteModeName(settings.writeMode)}, {"fillToPunch", settings.fillToPunch},
+				{"fillToStart", settings.fillToStart}, {"fillToEnd", settings.fillToEnd},
+				{"fillLoop", settings.fillLoop}, {"fillGaps", settings.fillGaps},
 				{"showDataOnTracks", settings.showDataOnTracks},
 				{"continueOnTransportJump", settings.continueOnTransportJump},
-				{"revealOnWrite", settings.revealOnWrite},
-				{"lastTouchedParameter", settings.lastTouchedParameter},
-				{"returnTime", settings.returnTime},
-				{"reductionLevel", settings.reductionLevel},
-				{"spikeDetectionRange", settings.spikeDetectionRange},
-				{"freezeTrim", settings.freezeTrim}};
+				{"revealOnWrite", settings.revealOnWrite}, {"lastTouchedParameter", settings.lastTouchedParameter},
+				{"returnTime", settings.returnTime}, {"reductionLevel", settings.reductionLevel},
+				{"spikeDetectionRange", settings.spikeDetectionRange}, {"freezeTrim", settings.freezeTrim}};
 			Json writing = Json::array();
 			for (const auto& [id, pass] : m_automationPasses)
 				if (pass.active)
@@ -6099,8 +6094,7 @@ namespace gnubase::engine
 			settings.freezeTrim = parameters.value("freezeTrim", settings.freezeTrim);
 			project.virginTerritory = parameters.value("virginTerritory", project.virginTerritory);
 			if (parameters.contains("writeMode"))
-				settings.writeMode =
-					automationWriteModeFromName(parameters.at("writeMode").get<std::string>());
+				settings.writeMode = automationWriteModeFromName(parameters.at("writeMode").get<std::string>());
 			settings.fillToPunch = parameters.value("fillToPunch", settings.fillToPunch);
 			settings.fillToStart = parameters.value("fillToStart", settings.fillToStart);
 			settings.fillToEnd = parameters.value("fillToEnd", settings.fillToEnd);

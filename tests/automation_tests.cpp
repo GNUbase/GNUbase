@@ -29,8 +29,8 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
-#include <tuple>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -3513,8 +3513,8 @@ namespace
 		return {{"followsEvents", false}, {"virginTerritory", false}, {"writeMode", "latch"}, {"fillToPunch", false},
 			{"fillToStart", false}, {"fillToEnd", false}, {"fillLoop", false}, {"fillGaps", false},
 			{"showDataOnTracks", true}, {"continueOnTransportJump", false}, {"revealOnWrite", false},
-			{"lastTouchedParameter", "off"}, {"returnTime", 0.0}, {"reductionLevel", 50.0}, {"spikeDetectionRange", 0.0},
-			{"freezeTrim", "manually"}, {"writingLanes", Json::array()}};
+			{"lastTouchedParameter", "off"}, {"returnTime", 0.0}, {"reductionLevel", 50.0},
+			{"spikeDetectionRange", 0.0}, {"freezeTrim", "manually"}, {"writingLanes", Json::array()}};
 	}
 
 	ObjectId linearAudioTrack(Client& client)
@@ -3802,6 +3802,10 @@ TEST_CASE("channel.set records the fader's, pan's and mute button's parameters a
 	// A key that automates nothing touches nothing.
 	run(client, "channel.set", {{"channel", channel}, {"solo", true}});
 	CHECK(run(client, "automation.touched").at("touched").size() == 3);
+}
+
+namespace
+{
 	// Waits until the transport has played past a position; false after five seconds.
 	bool waitPast(Client& client, int64_t past)
 	{
