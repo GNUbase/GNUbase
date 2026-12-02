@@ -943,14 +943,7 @@ namespace gnubase::app
 				if (const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock())
 					pool->cleanup();
 			}});
-		m_keys.add({"window.audioConnections", "Opens the input and output bus connections.",
-			[this](ui::Window& window, Rml::Element*)
-			{ openOnce(window, "audio-connections.rml", m_audioConnections); }});
-		m_keys.bind({"F4", "window.audioConnections"});
-		for (const std::string direction : {"input", "output"})
-			m_keys.add({direction == "input" ? "bus.addInput" : "bus.addOutput", "Opens the Add Bus dialog.",
-				[this, direction](ui::Window& window, Rml::Element*)
-				{ openOnce(window, "add-bus.rml", m_addBus, {{"direction", direction}}); }});
+		addAudioConnections();
 		m_keys.add({"window.studioSetup", "Opens the studio setup dialog for the audio and MIDI devices.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openStudioSetup(window); }});
 		m_keys.add({"window.midiDeviceManager",
@@ -3397,6 +3390,30 @@ namespace gnubase::app
 			m_docking.open("pool");
 		if (const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock())
 			pool->report(command, result);
+	}
+
+	void AppUi::addAudioConnections()
+	{
+		m_keys.add({"window.audioConnections", "Opens the input and output bus connections.",
+			[this](ui::Window& window, Rml::Element*)
+			{ openOnce(window, "audio-connections.rml", m_audioConnections); }});
+		m_keys.bind({"F4", "window.audioConnections"});
+		for (const bool input : {true, false})
+			m_keys.add({input ? "bus.addInput" : "bus.addOutput", "Opens the Add Bus dialog.",
+				[this, input](ui::Window& window, Rml::Element*)
+				{ openOnce(window, "add-bus.rml", m_addBus, {{"direction", input ? "input" : "output"}}); }});
+		// Lua commands dispatch engine events synchronously. Rebuilding the rows from one of those events would
+		// destroy a text field while it still handles Return, or a select while it handles its selection.
+		m_keys.add({"bus.refreshConnections", "Refreshes Audio Connections after the current input event.",
+			[this](ui::Window&, Rml::Element*)
+			{
+				m_shell.post(
+					[open = m_audioConnections]
+					{
+						if (open && open->GetParentNode() != nullptr)
+							open->DispatchEvent("connectionsrefresh", Rml::Dictionary());
+					});
+			}});
 	}
 
 	Rml::ElementDocument& AppUi::openStudioSetup(ui::Window& window)

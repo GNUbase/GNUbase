@@ -127,20 +127,34 @@
 			return ok
 		end
 
+		-- Refresh after the input handler returns, keeping its text field or select alive until then. Several
+		-- events from one command need only one refresh, and the app's posted work keeps it with this document.
+		function dialog.queueRefresh()
+			if not dialog.pending then
+				dialog.pending = true
+				gnubase.ui.command{command = "bus.refreshConnections"}
+			end
+		end
+
+		function dialog.flush()
+			dialog.pending = false
+			dialog.refresh()
+		end
+
 		function dialog.show(direction)
 			dialog.direction = direction
 			dialog.preset = ""
-			dialog.refresh()
+			dialog.queueRefresh()
 		end
 
 		function dialog.toggle(id)
 			dialog.collapsed[id] = not dialog.collapsed[id]
-			dialog.refresh()
+			dialog.queueRefresh()
 		end
 
 		function dialog.expand(expand)
 			for id in pairs(dialog.busses) do dialog.collapsed[id] = not expand end
-			dialog.refresh()
+			dialog.queueRefresh()
 		end
 
 		function dialog.add()
@@ -153,7 +167,7 @@
 
 		function dialog.main(id)
 			call(gnubase.bus.set, {bus = id, mainMix = true})
-			dialog.refresh()
+			dialog.queueRefresh()
 		end
 
 		function dialog.remove(id)
@@ -185,24 +199,25 @@
 		function dialog.savePreset()
 			local name = value("bus-preset-name")
 			if call(gnubase.bus.savePreset, {direction = dialog.direction, name = name}) then dialog.preset = name end
-			dialog.refresh()
+			dialog.queueRefresh()
 		end
 
 		function dialog.removePreset()
 			call(gnubase.bus.removePreset, {direction = dialog.direction, name = dialog.preset})
 			dialog.preset = ""
-			dialog.refresh()
+			dialog.queueRefresh()
 		end
 
 		function dialog.load(document)
 			dialog.document = document
+			document:AddEventListener("connectionsrefresh", dialog.flush)
+			dialog.refresh()
 			dialog.follow = function(event)
 				if event.name ~= "settings.changed" or (event.data.values or {})["audio.busPresets"] ~= nil then
-					dialog.refresh()
+					dialog.queueRefresh()
 				end
 			end
 			for _, name in ipairs(events) do gnubase.on(name, dialog.follow) end
-			dialog.refresh()
 		end
 
 		function dialog.close()
@@ -223,6 +238,7 @@
 		<div class="connections-row">
 			<button id="connections-add" onclick="AudioConnections.add()">Add Bus...</button>
 			<select id="bus-preset" onchange="AudioConnections.applyPreset()"/>
+			<button id="bus-preset-apply" onclick="AudioConnections.applyPreset()">Apply Preset</button>
 			<button id="bus-preset-remove" onclick="AudioConnections.removePreset()">Remove Preset</button>
 			<button id="connections-expand" onclick="AudioConnections.expand(true)">Expand All</button>
 			<button id="connections-collapse" onclick="AudioConnections.expand(false)">Collapse All</button>

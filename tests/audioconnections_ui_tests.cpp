@@ -40,10 +40,12 @@ namespace
 		const auto found = std::find_if(
 			options.begin(), options.end(), [&value](const Json& option) { return option.at("value") == value; });
 		REQUIRE(found != options.end());
+		const auto selected = std::find_if(
+			options.begin(), options.end(), [](const Json& option) { return option.at("selected").get<bool>(); });
+		REQUIRE(selected != options.end());
 		click(app, selector);
-		app.ui().key(std::nullopt, "Home");
-		for (auto it = options.begin(); it != found; ++it)
-			app.ui().key(std::nullopt, "Down");
+		for (auto it = selected; it != found; it += found > selected ? 1 : -1)
+			app.ui().key(std::nullopt, found > selected ? "Down" : "Up");
 		click(app, selector);
 	}
 
@@ -152,6 +154,7 @@ TEST_CASE("Audio Connections saves, applies and removes bus presets for each dir
 	click(app, "#bus-create");
 	REQUIRE(app.waitUntil([&app] { return elements(app, ".connection-bus").size() == 2; }));
 	choose(app, "#bus-preset", "My inputs");
+	click(app, "#bus-preset-apply");
 	REQUIRE(app.waitUntil([&app] { return elements(app, ".connection-bus").size() == 1; }));
 	app.call("history.undo");
 	REQUIRE(app.waitUntil([&app] { return elements(app, ".connection-bus").size() == 2; }));

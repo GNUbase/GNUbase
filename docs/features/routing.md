@@ -122,23 +122,23 @@ and its Add Track passes the selected tracks as `tracks`. The group and effect p
 ## Audio Connections
 
 Studio > Audio Connections and F4 open the Audio Connections dialog (`resources/ui/audio-connections.rml`,
-`window.audioConnections`). Its Inputs and Outputs pages show the busses of that direction, their names, formats,
-audio device and per-channel device ports (pp. 35–44, 52–53). Add Bus opens the Add Input Bus or Add Output Bus dialog:
-its Configuration list comes from `bus.add`'s schema, and an empty Name uses the engine's default name. A bus name is
-committed with Return; Remove removes that bus and its children; Main Mix chooses the default output bus. Each edit
-uses the corresponding `bus.*` command and takes its usual undo step. There is one connections dialog and one Add Bus
-dialog, including across windows; opening either again brings it to the front.
+`window.audioConnections`). Its Inputs and Outputs pages show the busses of that direction, their names, formats, audio
+device and per-channel device ports (pp. 35–44, 52–53). Add Bus opens the Add Input Bus or Add Output Bus dialog: its
+Configuration list comes from `bus.add`'s schema, and an empty Name uses the engine's default name. A bus name is
+committed with Return; Remove removes that bus and its children; Main Mix chooses the default output bus. Each edit uses
+the corresponding `bus.*` command and takes its usual undo step. There is one connections dialog and one Add Bus dialog,
+including across windows; opening either again brings it to the front.
 
-A port list shows visible device ports using their Show As names and up to three bus assignments in brackets, then
-the number of further assignments. Not Connected disconnects one channel. A current hidden or missing port remains
-visible as Hidden or Missing, and editing another channel keeps that assignment. Editing a bus on automatic ports
-first resolves its other channels to device names, so they keep their connections. Child busses show their inherited
-ports with disabled controls. Each bus expands or collapses, and Expand All and Collapse All change every bus.
+A port list shows visible device ports using their Show As names and up to three bus assignments in brackets, then the
+number of further assignments. Not Connected disconnects one channel. A current hidden or missing port remains visible
+as Hidden or Missing, and editing another channel keeps that assignment. Editing a bus on automatic ports first resolves
+its other channels to device names, so they keep their connections. Child busses show their inherited ports with
+disabled controls. Each bus expands or collapses, and Expand All and Collapse All change every bus.
 
-Presets lists the standard, hardware and user presets of the page's direction. Choosing one applies it in one undo
-step; Save Preset saves the current configuration under the typed name, and Remove Preset is enabled only for a user
-preset. Audio Settings opens Studio Setup. The dialog follows bus, project, device and port events from any client,
-including undo and redo, and changes of the saved presets. Closing it unregisters its event handlers.
+Presets lists the standard, hardware and user presets of the page's direction. Choosing one applies it in one undo step;
+Save Preset saves the current configuration under the typed name, and Remove Preset is enabled only for a user preset.
+Audio Settings opens Studio Setup. The dialog follows bus, project, device and port events from any client, including
+undo and redo, and changes of the saved presets. Closing it unregisters its event handlers.
 
 ## Not yet
 
