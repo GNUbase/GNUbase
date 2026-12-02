@@ -365,9 +365,10 @@ jobs:
           # tests: how many tests run at a time. At four, sanitized exports, freezes and analyses kept the engine busy
           # past its client's 10 s reply limit on slow runners. Three leaves one of the runner's four cores for the
           # tests' own threads; at two, the jobs took 50 to 80 min in Nov 2026.
-          # shard: asan-ubsan runs every other test in each of two jobs (ctest -I), since a slow runner took twice as
-          # long for every test and ran out of the 150 min at 3893 of 4313 tests (Dec 2026). The shards share one
-          # compiler cache, which the first saves; the asan-ubsan job below is the check that main requires.
+          # shard: each sanitizer runs every other test in each of two jobs (ctest -I), since slow runners took twice as
+          # long for every test and ran out of the 150 min, asan-ubsan at 3893 of 4313 tests and tsan at 3940 of 4287
+          # (Dec 2026). A sanitizer's shards share one compiler cache, which the first saves; the sanitizer-checks job
+          # below gives the checks that main requires.
           - name: asan-ubsan (1/2)
             key: asan-ubsan
             sanitizers: "address,undefined"
@@ -382,7 +383,20 @@ jobs:
             tests: 3
             shard: "-I 2,,2"
             save: false
-          - { name: tsan, key: tsan, sanitizers: thread, cache: 1300M, tests: 3, shard: "", save: true }
+          - name: tsan (1/2)
+            key: tsan
+            sanitizers: thread
+            cache: 1300M
+            tests: 3
+            shard: "-I 1,,2"
+            save: true
+          - name: tsan (2/2)
+            key: tsan
+            sanitizers: thread
+            cache: 1300M
+            tests: 3
+            shard: "-I 2,,2"
+            save: false
     env:
       CCACHE_MAXSIZE: ${{ matrix.cache }}
       ASAN_OPTIONS: detect_leaks=1
@@ -452,21 +466,28 @@ jobs:
             { grep -h "race test cut short" "$log" || true; } | sort -u | sed 's/^ *//; s/^/::warning::/'
           fi
 
-  asan-ubsan:
-    # The check that main's ruleset requires: it passes when both asan-ubsan shards of the sanitizers job passed.
+  sanitizer-checks:
+    # The checks that main's ruleset requires, asan-ubsan and tsan: each passes when both shards of its sanitizer in
+    # the sanitizers job passed.
+    name: ${{ matrix.sanitizer }}
     needs: sanitizers
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [asan-ubsan, tsan]
     steps:
       - name: Both shards passed
         env:
           GH_TOKEN: ${{ github.token }}
           JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs
+          PREFIX: ${{ matrix.sanitizer }} (
         run: |
-          gh api --paginate "$JOBS" --jq '.jobs[] | select(.name | startswith("asan-ubsan (")) | "\(.name): \(.conclusion)"' |
+          gh api --paginate "$JOBS" --jq '.jobs[] | select(.name | startswith($ENV.PREFIX)) | "\(.name): \(.conclusion)"' |
             tee shards.txt
           [ "$(grep -c ': success$' shards.txt)" = 2 ]
 
