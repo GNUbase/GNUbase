@@ -2077,7 +2077,7 @@
 	{
 		font-weight: 500;
 	}
-	.track-list listitem[type=folder] .track-color[color]
+	.track-list listitem[type=folder]:not(.colorized) .track-color[color]
 	{
 		width: auto;
 		right: 0;

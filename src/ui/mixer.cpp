@@ -28,6 +28,7 @@
 #include <locale>
 #include <optional>
 #include <sstream>
+#include <string_view>
 #include <utility>
 
 namespace gnubase::ui
@@ -757,7 +758,8 @@ namespace gnubase::ui
 				}
 			}));
 		for (const char* key : {"audio.defaultSendLevel", "meter.colorHandles", "meter.holdPeaks", "meter.holdForever",
-				 "meter.peakHoldTime", "meter.position", "meter.fallback"})
+				 "meter.peakHoldTime", "meter.position", "meter.fallback", "ui.colorizeMixerChannels",
+				 "ui.colorStrength", "ui.showSelectedChannelColor", "ui.selectionBrightness"})
 			m_binding.send("settings.get", {{"key", key}},
 				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 				{
@@ -1205,6 +1207,21 @@ namespace gnubase::ui
 			}
 			return;
 		}
+		if (key == "ui.colorizeMixerChannels" || key == "ui.colorStrength" || key == "ui.showSelectedChannelColor" ||
+			key == "ui.selectionBrightness")
+		{
+			if (key == "ui.colorizeMixerChannels")
+				m_colorize = value.get<bool>();
+			else if (key == "ui.colorStrength")
+				m_colorStrength = value.get<int64_t>();
+			else if (key == "ui.showSelectedChannelColor")
+				m_showSelectedColor = value.get<bool>();
+			else
+				m_selectionBrightness = value.get<int64_t>();
+			for (const auto& [id, strip] : m_stripOf)
+				tintStrip(*strip);
+			return;
+		}
 		if (key == "meter.holdPeaks")
 			m_holdPeaks = value.get<bool>();
 		else if (key == "meter.holdForever")
@@ -1242,6 +1259,7 @@ namespace gnubase::ui
 				}
 				name->SetClass("colored", !channel.color.empty());
 				name->SetClass("bright", bright(channel.color));
+				tintStrip(strip);
 			}
 		}
 		if (Rml::Element* picture = strip.QuerySelector(".mixer-picture");
@@ -1554,7 +1572,29 @@ namespace gnubase::ui
 	void Mixer::showSelection()
 	{
 		for (const auto& [id, strip] : m_stripOf)
+		{
 			strip->SetClass("selected", m_selected.count(id) != 0);
+			tintStrip(*strip);
+		}
+	}
+
+	void Mixer::tintStrip(Rml::Element& strip) const
+	{
+		const Rml::Element* name = strip.QuerySelector(".mixer-channel-name");
+		const std::string color = name != nullptr ? name->GetAttribute<Rml::String>("color", "") : std::string();
+		const bool selected = strip.IsClassSet("selected");
+		if (!m_colorize || color.empty() || (selected && !m_showSelectedColor))
+		{
+			strip.RemoveProperty("background-color");
+			return;
+		}
+		// The strength as the alpha; a selected strip's goes the selection brightness of the way on to opaque.
+		double alpha = static_cast<double>(m_colorStrength) / 100.0;
+		if (selected)
+			alpha += (1.0 - alpha) * static_cast<double>(m_selectionBrightness) / 100.0;
+		const auto byte = static_cast<size_t>(std::lround(alpha * 255.0));
+		const std::string_view digits = "0123456789abcdef";
+		strip.SetProperty("background-color", color + digits.at(byte / 16) + digits.at(byte % 16));
 	}
 
 	void Mixer::setRouting(const MixerChannel& source, const std::string& param, uint64_t destination)

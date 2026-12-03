@@ -26,6 +26,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -456,6 +458,124 @@ TEST_CASE("the track list and the event display show track and event colors", "[
 	REQUIRE(window.app.waitUntil(
 		[&] { return !window.elements(strip).at(0).value("attributes", Json::object()).contains("color"); }));
 	CHECK(window.find(strip)->GetLocalProperty("background-color") == nullptr);
+}
+
+TEST_CASE("Tracks and Folder Tracks tint the track list's rows in their tracks' colors", "[ui]")
+{
+	ProjectWindow window;
+	const auto folder = window.app.call("track.add", {{"type", "folder"}, {"color", "#204060"}}).at("track").at("id");
+	const auto audio = window.app.call("track.add", {{"type", "audio"}, {"color", "#ff8000"}}).at("track").at("id");
+	const auto plain = window.app.call("track.add", {{"type", "audio"}}).at("track").at("id");
+	const auto row = [](const Json& track) { return "#track-list listitem[value=\"" + track.dump() + "\"]"; };
+	REQUIRE(window.app.waitUntil([&] { return window.elements(row(plain)).size() == 1; }));
+	// The background-color code gives the row, the track's color with the strength as its alpha, or none: the
+	// theme's.
+	const auto tint = [&](const Json& track) -> std::optional<Rml::Colourb>
+	{
+		Rml::Element* found = window.find(row(track));
+		if (found == nullptr)
+			return std::nullopt;
+		const Rml::PropertyMap& own = found->GetLocalStyleProperties();
+		const auto color = own.find(Rml::PropertyId::BackgroundColor);
+		return color != own.end() ? std::optional(color->second.Get<Rml::Colourb>()) : std::nullopt;
+	};
+
+	// Off at first (reference manual pp. 1621-1622).
+	for (const Json& track : {folder, audio, plain})
+		CHECK(!tint(track).has_value());
+	// Tracks tints the rows of tracks with a color, at the color strength, 50 % at first; not folders.
+	window.app.call("settings.set", {{"key", "ui.colorizeTracks"}, {"value", true}});
+	REQUIRE(window.app.waitUntil([&] { return tint(audio) == Rml::Colourb(0xff, 0x80, 0x00, 128); }));
+	CHECK(!tint(folder).has_value());
+	CHECK(!tint(plain).has_value());
+	// Folder Tracks the folders' rows.
+	window.app.call("settings.set", {{"key", "ui.colorizeFolderTracks"}, {"value", true}});
+	REQUIRE(window.app.waitUntil([&] { return tint(folder) == Rml::Colourb(0x20, 0x40, 0x60, 128); }));
+	window.app.call("settings.set", {{"key", "ui.colorStrength"}, {"value", 20}});
+	REQUIRE(window.app.waitUntil([&] { return tint(folder) == Rml::Colourb(0x20, 0x40, 0x60, 51); }));
+	CHECK(tint(audio) == Rml::Colourb(0xff, 0x80, 0x00, 51));
+	// The tint follows the track's color.
+	window.app.call("track.set", {{"track", audio}, {"color", "#00ff00"}});
+	REQUIRE(window.app.waitUntil([&] { return tint(audio) == Rml::Colourb(0x00, 0xff, 0x00, 51); }));
+	window.app.call("track.set", {{"track", audio}, {"color", nullptr}});
+	REQUIRE(window.app.waitUntil([&] { return !tint(audio).has_value(); }));
+	window.app.call("settings.set", {{"key", "ui.colorizeFolderTracks"}, {"value", false}});
+	REQUIRE(window.app.waitUntil([&] { return !tint(folder).has_value(); }));
+	// Tinted rows have the class colorized, which the themes select.
+	CHECK(window.find(row(folder))->IsClassSet("colorized") == false);
+	window.app.call("track.set", {{"track", audio}, {"color", "#00ff00"}});
+	REQUIRE(window.app.waitUntil([&] { return window.find(row(audio))->IsClassSet("colorized"); }));
+}
+
+TEST_CASE("a colorized folder row in the default theme keeps its color strip a bar, its tint showing", "[ui]")
+{
+	ProjectWindow window;
+	const auto folder = window.app.call("track.add", {{"type", "folder"}, {"color", "#204060"}}).at("track").at("id");
+	const std::string row = "#track-list listitem[value=\"" + folder.dump() + "\"]";
+	REQUIRE(window.app.waitUntil([&] { return window.elements(row).size() == 1; }));
+	const auto widths = [&]
+	{
+		window.app.shell().step(std::chrono::milliseconds(0));
+		Rml::Element* item = window.find(row);
+		Rml::Element* strip = window.find(row + " .track-color");
+		return std::pair{
+			item != nullptr ? item->GetBox().GetSize().x : 0.0F, strip != nullptr ? strip->GetBox().GetSize().x : 0.0F};
+	};
+	// The theme stretches a colored folder's strip across its row (#1314), which would cover the row's tint.
+	REQUIRE(window.app.waitUntil([&] { return widths().second > widths().first / 2; }));
+	// Colorized, the strip is a bar again: the tint behind it shows.
+	window.app.call("settings.set", {{"key", "ui.colorizeFolderTracks"}, {"value", true}});
+	REQUIRE(window.app.waitUntil([&] { return widths().second < 10.0F; }));
+	CHECK(widths().second > 0.0F);
+}
+
+TEST_CASE("a track color that isn't #rrggbb tints no track list row", "[ui]")
+{
+	ProjectWindow window;
+	const test::TempDir dir;
+	// A project file's GNUbase entry is loaded without checking its colors; track.add takes #rrggbb only.
+	std::vector<Json> ids;
+	for (const char* color : {"#000001", "#000002", "#000003"})
+		ids.push_back(window.app.call("track.add", {{"type", "audio"}, {"color", color}}).at("track").at("id"));
+	const std::string file = (dir.path() / "colors.dawproject").u8string();
+	window.app.call("project.save", {{"path", file}});
+	std::map<std::string, std::string> entries = test::readZip(file);
+	Json extension = Json::parse(entries.at("gnubase.json"));
+	size_t replaced = 0;
+	const std::function<void(Json&)> replace = [&](Json& value)
+	{
+		if (value.is_string() && (value == "#000001" || value == "#000002"))
+		{
+			value = value == "#000001" ? "red" : "#abcd";
+			++replaced;
+		}
+		else if (value.is_structured())
+		{
+			for (Json& child : value)
+				replace(child);
+		}
+	};
+	replace(extension);
+	REQUIRE(replaced == 2);
+	entries["gnubase.json"] = extension.dump();
+	test::writeZip(file, entries);
+	window.app.call("project.load", {{"path", file}});
+	window.app.call("settings.set", {{"key", "ui.colorizeTracks"}, {"value", true}});
+
+	const auto row = [&](const Json& track)
+	{ return window.find("#track-list listitem[value=\"" + track.dump() + "\"]"); };
+	REQUIRE(window.app.waitUntil([&] { return row(ids.at(2)) != nullptr && row(ids.at(2))->IsClassSet("colorized"); }));
+	// The background-color code gives the row, not the style sheets'.
+	const auto tinted = [&](const Json& track)
+	{ return row(track)->GetLocalStyleProperties().contains(Rml::PropertyId::BackgroundColor); };
+	CHECK(tinted(ids.at(2)));
+	for (size_t i = 0; i < 2; ++i)
+	{
+		INFO(i);
+		REQUIRE(row(ids.at(i)) != nullptr);
+		CHECK(!row(ids.at(i))->IsClassSet("colorized"));
+		CHECK(!tinted(ids.at(i)));
+	}
 }
 
 TEST_CASE("the color menu colors the selected events, or else the selected tracks", "[ui]")

@@ -112,14 +112,24 @@ its track's.
   grid, Sound Slot the notes.
   Selected events and those of parts that aren't editable keep the style sheets' look; a colored one has the color
   as `background-color` and in its attribute `color`.
+- **Colorize Tracks and Channels** (pp. 1621-1622): user settings on the preferences' Track & Channel Colors page.
+  Tracks (`ui.colorizeTracks`) tints the track list's rows of tracks that aren't folders in their tracks' colors, and
+  Folder Tracks (`ui.colorizeFolderTracks`) the folders' rows; Mixer Channels (`ui.colorizeMixerChannels`) tints the
+  mixer's channel strips (`.mixer-channel`), also in the channel settings window. The tint is the color as the row's
+  or strip's `background-color` with Color Strength (`ui.colorStrength`, 50 % at first) as its alpha, over what is
+  behind it; rows and strips without a `#rrggbb` color, and busses, keep the theme's look. A tinted row has the class
+  `colorized`, which keeps the themes' full-row folder look off it, so its color strip stays a bar. A selected strip
+  shows the theme's selected look unless Show Color for Selected Channel (`ui.showSelectedChannelColor`) is on: then
+  it keeps its color, stronger by Selection Brightness (`ui.selectionBrightness`, 50 % at first), the part of the way
+  from the strength to opaque. All are off at first, so the look is the theme's. The channel name shows its track's
+  color either way.
 - **Styling.** The swatches and the color strip get `background-color` from code because the color is user data
   (CLAUDE.md, UI conventions); `tests/stylerules_tests.cpp` lists those files, and checks the documents' Lua too.
 
 ## Not yet
 
-Colorizing track controls and mixer channels with their track's color (pp. 1621-1622, with the mixer, #106, and the
-inspector, #89), and the Event Colors menu's Voice and Scale/Chords with their Setup dialogs (pp. 1134-1136; Voice
-needs notes with voices, and Scale/Chords the key editor's Scale Assistant).
+The inspector's track controls in their track's color (#89), and the Event Colors menu's Voice and Scale/Chords with
+their Setup dialogs (pp. 1134-1136; Voice needs notes with voices, and Scale/Chords the key editor's Scale Assistant).
 
 ## Checks
 
@@ -140,7 +150,11 @@ needs notes with voices, and Scale/Chords the key editor's Scale Assistant).
   and Apply setting it; its presets: 8 basic colors with unique names, tints in both sort orders, 128 colors, 16 in one
   tint as the factory set and 24 applied; the missing project colors of 8 basic colors, the mouse over one
   highlighting its replacement, and Apply replacing them in tracks and parts but not other colors, undone in one step;
-  a color recolored in the picker listed as missing and replaced in its track by its new color.
+  a color recolored in the picker listed as missing and replaced in its track by its new color; Tracks and Folder
+  Tracks tinting the track list's rows at the color strength, following the track's color.
+- `tests/mixerwindow_tests.cpp`: Mixer Channels tinting strips at the color strength, not those without a color or
+  busses, a selected strip in the theme's look or, with Show Color for Selected Channel, stronger by the Selection
+  Brightness, and the tint following the track's color.
 - `tests/keyeditor_tests.cpp`: `eventColors` as view state, Velocity at first, Grid Match and the others, refused
   values; `ui.eventColors`, its sizes and refused colors; `tests/keyeditor_ui_tests.cpp`: the Event Colors menu's
   Velocity, Pitch, Channel, Grid Match and Part, no Default, a selected note keeping its look, the drum and in-place

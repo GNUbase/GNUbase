@@ -406,7 +406,15 @@
 				{key = "editing.autoTrackColor", label = "Auto Track/Channel Color Mode", choices = {
 					{"default", "Use Track's Default Color"}, {"previous", "Use Previous Track Color"},
 					{"previousPlusOne", "Use Previous Track Color +1"}, {"lastApplied", "Use Last Applied Color"},
-					{"random", "Use Random Track Color"}}}}},
+					{"random", "Use Random Track Color"}}},
+				-- Colorize Tracks and Channels (pp. 1621-1622, docs/features/colors.md).
+				{section = "Colorize Tracks and Channels"},
+				{key = "ui.selectionBrightness", label = "Selection Brightness", unit = "%"},
+				{key = "ui.colorizeTracks", label = "Tracks"},
+				{key = "ui.colorizeFolderTracks", label = "Folder Tracks"},
+				{key = "ui.colorizeMixerChannels", label = "Mixer Channels"},
+				{key = "ui.colorStrength", label = "Color Strength", unit = "%"},
+				{key = "ui.showSelectedChannelColor", label = "Show Color for Selected Channel"}}},
 			-- The VST page (reference manual p. 1622): latency constraining (#119, p. 994).
 			{id = "vst", name = "VST", items = {
 				{key = "audio.constrainLatency", label = "Constrain Delay Compensation"},

@@ -332,6 +332,9 @@ namespace gnubase::ui
 		bool m_warnBeforeRemoving = true;              // ui.removeTracksWarning
 		bool m_upDownTracksOnly = false;               // ui.upDownSelectsTracksOnly
 		bool m_showVersionName = true;                 // ui.showVersionName
+		bool m_colorizeTracks = false;                 // ui.colorizeTracks
+		bool m_colorizeFolders = false;                // ui.colorizeFolderTracks
+		int64_t m_colorStrength = 50;                  // ui.colorStrength
 		Rml::ObserverPtr<Rml::Element> m_removeDialog; // remove-tracks.rml while open
 		std::vector<uint64_t> m_removing;              // the tracks it asks about
 		Rml::ObserverPtr<Rml::Element> m_chordDialog;  // a chord track dialog while open

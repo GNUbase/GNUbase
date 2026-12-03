@@ -1174,6 +1174,27 @@ namespace gnubase::engine::settings
 					"The brightness of the notes MIDI parts show in the event display, in percent: 50 as the theme "
 					"draws them, less dims them, more lightens them.",
 					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 100}}, 50, true},
+				// Colorize Tracks and Channels (reference manual pp. 1621-1622, docs/features/colors.md).
+				{"ui.colorizeTracks",
+					"Whether the track list's rows of tracks that aren't folders are tinted in their tracks' colors.",
+					Json{{"type", "boolean"}}, false, true},
+				{"ui.colorizeFolderTracks",
+					"Whether the track list's rows of folder tracks are tinted in their folders' colors.",
+					Json{{"type", "boolean"}}, false, true},
+				{"ui.colorizeMixerChannels", "Whether the mixer's channel strips are tinted in their tracks' colors.",
+					Json{{"type", "boolean"}}, false, true},
+				{"ui.colorStrength",
+					"How strong the tint of colorized track rows and channel strips is, in percent: 0 shows none, 100 "
+					"the color itself.",
+					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 100}}, 50, true},
+				{"ui.showSelectedChannelColor",
+					"Whether a selected, colorized channel strip shows its color, stronger by "
+					"ui.selectionBrightness; otherwise it shows the theme's selected look.",
+					Json{{"type", "boolean"}}, false, true},
+				{"ui.selectionBrightness",
+					"How much stronger a selected channel strip's color is with ui.showSelectedChannelColor, in "
+					"percent of the way from the color strength to the color itself.",
+					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 100}}, 50, true},
 				{"ui.keyCommandPresets",
 					"The key commands presets (reference manual p. 1559), by name: each the key commands and macros "
 					"as ui.keyCommands and ui.macros take them (keyCommands.savePreset). Loading one is settings.set "
