@@ -1688,7 +1688,13 @@ namespace gnubase::ui
 			if (Rml::Element* on = box->QuerySelector("button[control=" + name + "-on]"))
 				checked(*on, slot.at("on").get<bool>());
 			if (Rml::Element* output = box->QuerySelector("select[control=" + name + "-output]"))
-				widgets::fill(*output, outputs, std::to_string(slot.value("output", uint64_t{0})));
+			{
+				const Json value = slot.value("output", Json(0));
+				Options choices = outputs;
+				if (value.is_string())
+					choices.emplace_back(value.get<std::string>(), value.get<std::string>());
+				widgets::fill(*output, choices, value.is_string() ? value.get<std::string>() : value.dump());
+			}
 			if (Rml::Element* row = box->QuerySelector("[row=output]"))
 				setClass(*row, "unavailable", id.empty());
 			// The control panel of the slot's effect, made again when the effect changes.
@@ -1785,9 +1791,11 @@ namespace gnubase::ui
 			}
 			else if (field == "output")
 			{
-				const uint64_t output =
-					std::strtoull(event.GetParameter<Rml::String>("value", "0").c_str(), nullptr, 10);
-				if (slot.value("output", uint64_t{0}) == output)
+				const auto value = event.GetParameter<Rml::String>("value", "0");
+				const Json output = value.find("/out/") != std::string::npos
+					? Json(value)
+					: Json(std::strtoull(value.c_str(), nullptr, 10));
+				if (slot.value("output", Json(0)) == output)
 					return;
 				changed["output"] = output;
 			}
