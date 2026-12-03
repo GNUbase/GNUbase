@@ -2769,7 +2769,7 @@ TEST_CASE("the track list keeps quick MIDI output choices while the engine is he
 	std::vector<std::unique_ptr<midi::Backend>> backends;
 	backends.push_back(std::move(backend));
 	Tracks tracks(std::move(backends));
-	test::ReleaseHolds release{holds};
+	const test::ReleaseHolds release{holds};
 	auto& app = tracks.app;
 	app.engine().registerCommand({"test.hold", 1, "Holds the command thread for the test to release it.",
 									 engine::CommandInfo{}.parameters, Json::object(), false},
