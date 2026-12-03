@@ -578,10 +578,6 @@ namespace gnubase::ui
 			{
 				commit(*target);
 			}
-			else if (target != nullptr && target->GetTagName() == "input" && inside(target, m_rows) && !m_rebuilding)
-			{
-				target->SetAttribute("edited", ""); // text was typed
-			}
 			break;
 		case Rml::EventId::Blur:
 			if (target != nullptr && target->GetTagName() == "input" && inside(target, m_rows))
@@ -820,15 +816,13 @@ namespace gnubase::ui
 	}
 
 	// A text field of a row: the id number, the description, the position, the end or the length, which marker.set
-	// changes. A description or length typed into a row of a selection of several changes all of them (the length the
-	// cycle markers'), in one undo step. If what is typed isn't valid or the engine refuses it, the fields show the
-	// markers as they are again.
+	// changes. It changes the marker of its row only, also if several are selected: the reference changes several
+	// markers together only through an attribute's checkbox (p. 430), which markers here don't have. If what is typed
+	// isn't valid or the engine refuses it, the fields show the markers as they are again.
 	void MarkersWindow::commit(Rml::Element& field)
 	{
 		if (m_rebuilding)
 			return; // the rows are replaced: the field loses the focus without an edit
-		const bool edited = field.HasAttribute("edited");
-		field.RemoveAttribute("edited"); // whatever happens now, the next time starts without an edit
 		const uint64_t id = rowMarker(&field);
 		const auto marker =
 			std::find_if(m_listed.begin(), m_listed.end(), [id](const MarkerItem& each) { return each.id == id; });
@@ -843,34 +837,13 @@ namespace gnubase::ui
 		if (track == m_markers.tracks.end())
 			return;
 
-		// The markers it changes: the row's, or the selected ones if the row is one of several selected.
-		std::vector<const MarkerItem*> markers = {&*marker};
-		const std::vector<uint64_t> selected = selection();
-		const bool many = cell->IsClassSet("description") || cell->IsClassSet("length");
-		if (many && selected.size() > 1 && std::find(selected.begin(), selected.end(), id) != selected.end())
-		{
-			markers.clear();
-			for (const MarkerItem& each : m_listed)
-				if (std::find(selected.begin(), selected.end(), each.id) != selected.end())
-					markers.push_back(&each);
-		}
-
-		Json changes = Json::array();
-		const auto change = [&changes](const MarkerItem& item, Json parameters)
-		{
-			parameters["marker"] = item.id;
-			changes.push_back(std::move(parameters));
-		};
-		// A field that was typed in, also to its own value, gives that to the other selected markers; one left without
-		// an edit changes nothing.
-		const bool typed = edited && markers.size() > 1;
+		Json changes = Json::object();
+		changes["marker"] = id;
 		if (cell->IsClassSet("description"))
 		{
-			if (value == marker->name && !typed)
+			if (value == marker->name)
 				return;
-			for (const MarkerItem* each : markers)
-				if (each->name != value)
-					change(*each, {{"name", value}});
+			changes["name"] = value;
 		}
 		else if (cell->IsClassSet("number"))
 		{
@@ -883,7 +856,7 @@ namespace gnubase::ui
 			}
 			if (number != marker->number)
 			{
-				change(*marker, {{"number", number}});
+				changes["number"] = number;
 			}
 			else if (value != std::to_string(number))
 			{
@@ -909,48 +882,36 @@ namespace gnubase::ui
 				show(); // the field shows the time as it is written
 				return;
 			}
-			change(*marker, {{end ? "end" : "position", to}});
+			changes[end ? "end" : "position"] = to;
 		}
 		else if (cell->IsClassSet("length"))
 		{
-			if (value == formatLength(m_format, marker->start, marker->end, context) && !typed)
+			if (value == formatLength(m_format, marker->start, marker->end, context))
 				return;
-			for (const MarkerItem* each : markers)
+			const std::optional<double> length = parseLength(m_format, value, marker->start, context);
+			if (!length || *length <= 0.0)
 			{
-				const std::optional<double> length = parseLength(m_format, value, each->start, context);
-				if (!length || *length <= 0.0)
-				{
-					show();
-					return;
-				}
-				if (const Json to = m_markers.position(*track, each->start + *length);
-					each->cycle && to != m_markers.position(*track, each->end))
-					change(*each, {{"end", to}});
+				show();
+				return;
 			}
-			if (changes.empty() && value != formatLength(m_format, marker->start, marker->end, context))
+			if (const Json to = m_markers.position(*track, marker->start + *length);
+				marker->cycle && to != m_markers.position(*track, marker->end))
 			{
-				show(); // the same length written another way
+				changes["end"] = to;
+			}
+			else
+			{
+				show(); // the same length written another way, or a position marker's, which has none
 				return;
 			}
 		}
-		if (changes.empty())
-			return;
+		if (changes.size() == 1)
+			return; // only the marker: nothing to change
 		const auto refused = [this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 		{
 			if (!alive.expired() && !result.ok())
 				show();
 		};
-		if (changes.size() == 1)
-		{
-			m_binding.send("marker.set", changes.front(), refused);
-			return;
-		}
-		Json commands = Json::array();
-		for (Json& parameters : changes)
-			commands.push_back({{"command", "marker.set"}, {"parameters", std::move(parameters)}});
-		m_binding.send("history.transaction",
-			{{"description", cell->IsClassSet("length") ? "Change Marker Lengths" : "Rename Markers"},
-				{"commands", commands}},
-			refused);
+		m_binding.send("marker.set", changes, refused);
 	}
 }

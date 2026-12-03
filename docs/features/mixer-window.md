@@ -136,6 +136,15 @@ control's last step answered, its strip shows the engine's value; a refused one 
   clicked channel already uses also routes the other eligible selected channels. One `history.transaction` of
   `channel.set` calls makes the eligible changes one undo step; the engine still validates the transaction, and a
   refused choice restores the lists' previous values.
+- **Incrementing routing** (p. 471, #636): holding Shift without Alt when picking an Input or Output Routing entry
+  assigns consecutive entries of the opened list to selected channels of the same kind, in mixer order, starting at the
+  chosen destination. The first selected channel gets that destination even when another selected channel's list was
+  clicked. Busses, VCA channels and channels of another kind take no position in the sequence. A channel whose own
+  routing list excludes its assigned destination keeps its route; later channels still get their original positions in
+  the sequence. No Bus disconnects all eligible selected channels. As with Shift+Alt, the whole choice is one undo step,
+  works from the mouse and keyboard, and can start with the destination already shown. When destinations run out, the
+  remaining channels keep their routes: this is GNUbase's own choice, since the reference manual does not specify
+  exhaustion on p. 471 or in the device-port variant on p. 52.
 - **Order** (pp. 496-497). Dragging a channel's name drags the selected channels: the green drop line
   (`.mixer-drop-line`) shows where they go, between the strips, and dropping them there moves their tracks into that
   track's folder, after it when they came from the left, before it otherwise, in one undo step
@@ -211,12 +220,12 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 ## Not yet
 
 The Zones tab (locking channels to the left and right), the History and Snapshots tabs and the right zone; the channel
-overview, the meter bridge, the inserts section (#113), routing selected channels to incrementing busses with Shift (p.
-471) and the channel meters' colors (the +3 dB digital scale's color handles, pp. 467-468, [metering.md](metering.md));
-channel visibility configurations, linking mixers ([link-groups.md](link-groups.md) links channels), the zoom palette
-and the transport buttons of the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and
-pictures in the track list; and the Functions menu of the mixer windows (pp. 461-462). The windows' places are kept in
-`ui.layout` and workspaces ([workspaces.md](workspaces.md)).
+overview, the meter bridge, the inserts section (#113) and the channel meters' colors (the +3 dB digital scale's color
+handles, pp. 467-468, [metering.md](metering.md)); channel visibility configurations, linking mixers
+([link-groups.md](link-groups.md) links channels), the zoom palette and the transport buttons of the toolbar (the state
+buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and the Functions menu of the
+mixer windows (pp. 461-462). The windows' places are kept in `ui.layout` and workspaces
+([workspaces.md](workspaces.md)).
 
 ## Checks
 
@@ -264,6 +273,9 @@ pictures in the track list; and the Functions menu of the mixer windows (pp. 461
 - `tests/mixerwindow_tests.cpp`: Shift+Alt routing with the mouse and the keyboard, including a bus already selected, No
   Bus, plain choices after modified ones, mixed channel selections, MIDI outputs, one-step undo and redo, routing to a
   selected group while it keeps its output, and skipping a selected audio input whose own list excludes the source.
+  Shift-only routing increments audio outputs, audio inputs and MIDI outputs in mixer order, including a choice already
+  shown, skips incompatible channels and unavailable assignments, and leaves routes beyond the last destination
+  unchanged; undo and redo cover the whole change as one step.
 - `tests/meterpanel_tests.cpp`: an audio channel's strip meter shows no bars and `-inf` before it played, then a bar
   per side at the sine's level with its peak mark, in the frame that the master meter shows the same peak;
   a MIDI channel's has no bars until a note played and then one bar at the note's velocity, and a click on the peak

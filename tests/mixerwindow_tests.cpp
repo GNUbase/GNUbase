@@ -1321,6 +1321,181 @@ TEST_CASE("Shift-Alt routing shares a MIDI output only with the selected MIDI ch
 	CHECK(channelJson(app, synth.channel).at("output") == output);
 }
 
+TEST_CASE("Shift routing increments selected audio outputs in mixer order as one undo step", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "audio", "A");
+	const Added b = addTrack(app, "audio", "B");
+	const Added other = addTrack(app, "audio", "Other");
+	const Added group = addTrack(app, "group", "Group");
+	const Added midi = addTrack(app, "midi", "MIDI");
+	const uint64_t output = bus(app, "output");
+	std::vector<uint64_t> destinations;
+	destinations.reserve(3);
+	for (int i = 0; i < 3; ++i)
+		destinations.push_back(
+			app.call("bus.add", {{"direction", "output"}, {"format", "stereo"}}).at("bus").at("id").get<uint64_t>());
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 10; }));
+	showRouting(app, window, a.channel);
+	// Select in reverse order, with a MIDI channel and a bus mixed in. Only the audio routing advances.
+	click(app, window, strip(group.channel) + " .mixer-channel-name");
+	for (const uint64_t id : {b.channel, a.channel, midi.channel, output})
+		app.ui().click(
+			window, {strip(id) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	const std::vector<uint64_t> selected{a.channel, b.channel, group.channel, midi.channel, output};
+	REQUIRE(selectedChannels(app, window) == selected);
+	const int64_t before = app.call("history.get").at("position").get<int64_t>();
+	// The chosen bus goes to the first selected channel, even when the middle channel's list was clicked.
+	pickRoute(app, window, b.channel, "output", destinations[0], {"shift"});
+	CHECK(channelJson(app, a.channel).at("output") == destinations[0]);
+	CHECK(channelJson(app, b.channel).at("output") == destinations[1]);
+	CHECK(channelJson(app, group.channel).at("output") == destinations[2]);
+	CHECK(channelJson(app, other.channel).at("output") == output);
+	CHECK(channelJson(app, midi.channel).at("output") == 0);
+	CHECK(selectedChannels(app, window) == selected);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == before + 1);
+	app.call("history.undo");
+	for (const uint64_t id : {a.channel, b.channel, group.channel})
+		CHECK(channelJson(app, id).at("output") == output);
+	app.call("history.redo");
+	CHECK(channelJson(app, a.channel).at("output") == destinations[0]);
+	CHECK(channelJson(app, b.channel).at("output") == destinations[1]);
+	CHECK(channelJson(app, group.channel).at("output") == destinations[2]);
+	// No Bus disconnects the selected audio channels; it is not the first entry of an incrementing sequence.
+	pickRoute(app, window, b.channel, "output", 0, {"shift"});
+	for (const uint64_t id : {a.channel, b.channel, group.channel})
+		CHECK(channelJson(app, id).at("output") == 0);
+	CHECK(channelJson(app, other.channel).at("output") == output);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == before + 2);
+}
+
+TEST_CASE("Shift routing increments audio inputs from the keyboard and leaves plain choices local", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "audio", "A");
+	const Added b = addTrack(app, "audio", "B");
+	const Added group = addTrack(app, "group", "Group");
+	const uint64_t input = bus(app, "input");
+	const uint64_t second =
+		app.call("bus.add", {{"direction", "input"}, {"format", "stereo"}}).at("bus").at("id").get<uint64_t>();
+	const uint64_t third =
+		app.call("bus.add", {{"direction", "input"}, {"format", "stereo"}}).at("bus").at("id").get<uint64_t>();
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 7; }));
+	showRouting(app, window, a.channel);
+	click(app, window, strip(a.channel) + " .mixer-channel-name");
+	for (const uint64_t id : {b.channel, group.channel})
+		app.ui().click(
+			window, {strip(id) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	const std::string select = strip(a.channel) + " select[param=input]";
+	click(app, window, select);
+	app.ui().key(window, "Shift+Down");
+	REQUIRE(app.waitUntil([&] { return app.appUi().binding().waiting() == 0; }));
+	CHECK(channelJson(app, a.channel).at("input") == second);
+	CHECK(channelJson(app, b.channel).at("input") == third);
+	CHECK(selectedChannels(app, window) == std::vector<uint64_t>{a.channel, b.channel, group.channel});
+	app.call("history.undo");
+	CHECK(channelJson(app, a.channel).at("input") == input);
+	CHECK(channelJson(app, b.channel).at("input") == input);
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, select).at("attributes").at("value") == std::to_string(input); }));
+	app.ui().key(window, "Down");
+	REQUIRE(app.waitUntil([&] { return app.appUi().binding().waiting() == 0; }));
+	CHECK(channelJson(app, a.channel).at("input") == second);
+	CHECK(channelJson(app, b.channel).at("input") == input);
+}
+
+TEST_CASE("Shift routing increments MIDI outputs even when the chosen instrument is already shown", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "midi", "A");
+	const Added b = addTrack(app, "midi", "B");
+	const Added first = addTrack(app, "instrument", "First");
+	const Added second = addTrack(app, "instrument", "Second");
+	app.call("channel.set", {{"channel", a.channel}, {"output", first.channel}});
+	const uint64_t output = bus(app, "output");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 6; }));
+	showRouting(app, window, a.channel);
+	click(app, window, strip(a.channel) + " .mixer-channel-name");
+	for (const uint64_t id : {b.channel, first.channel})
+		app.ui().click(
+			window, {strip(id) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	pickRoute(app, window, a.channel, "output", first.channel, {"shift"});
+	CHECK(channelJson(app, a.channel).at("output") == first.channel);
+	CHECK(channelJson(app, b.channel).at("output") == second.channel);
+	CHECK(channelJson(app, first.channel).at("output") == output);
+}
+
+TEST_CASE("Shift routing keeps channels past the last destination unchanged in one undo step", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "audio", "A");
+	const Added b = addTrack(app, "audio", "B");
+	const Added c = addTrack(app, "audio", "C");
+	const Added d = addTrack(app, "audio", "D");
+	const Added first = addTrack(app, "group", "First");
+	const Added last = addTrack(app, "group", "Last");
+	const uint64_t output = bus(app, "output");
+	app.call("channel.set", {{"channel", c.channel}, {"output", first.channel}});
+	app.call("channel.set", {{"channel", d.channel}, {"output", 0}});
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 8; }));
+	showRouting(app, window, a.channel);
+	click(app, window, strip(a.channel) + " .mixer-channel-name");
+	for (const uint64_t id : {b.channel, c.channel, d.channel})
+		app.ui().click(
+			window, {strip(id) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	const int64_t before = app.call("history.get").at("position").get<int64_t>();
+	pickRoute(app, window, a.channel, "output", first.channel, {"shift"});
+	CHECK(channelJson(app, a.channel).at("output") == first.channel);
+	CHECK(channelJson(app, b.channel).at("output") == last.channel);
+	CHECK(channelJson(app, c.channel).at("output") == first.channel);
+	CHECK(channelJson(app, d.channel).at("output") == 0);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == before + 1);
+	app.call("history.undo");
+	CHECK(channelJson(app, a.channel).at("output") == output);
+	CHECK(channelJson(app, b.channel).at("output") == output);
+	CHECK(channelJson(app, c.channel).at("output") == first.channel);
+	CHECK(channelJson(app, d.channel).at("output") == 0);
+	app.call("history.redo");
+	CHECK(channelJson(app, a.channel).at("output") == first.channel);
+	CHECK(channelJson(app, b.channel).at("output") == last.channel);
+	CHECK(channelJson(app, c.channel).at("output") == first.channel);
+	CHECK(channelJson(app, d.channel).at("output") == 0);
+}
+
+TEST_CASE("Shift routing skips an unavailable assignment without shifting later destinations", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "audio", "A");
+	const Added first = addTrack(app, "group", "First");
+	const Added second = addTrack(app, "group", "Second");
+	const Added third = addTrack(app, "group", "Third");
+	const Added c = addTrack(app, "audio", "C");
+	const uint64_t output = bus(app, "output");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 7; }));
+	showRouting(app, window, a.channel);
+	click(app, window, strip(a.channel) + " .mixer-channel-name");
+	for (const uint64_t id : {second.channel, c.channel})
+		app.ui().click(
+			window, {strip(id) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	const int64_t before = app.call("history.get").at("position").get<int64_t>();
+	// Second cannot route into itself, but C is still the third selected audio channel and gets Third.
+	pickRoute(app, window, a.channel, "output", first.channel, {"shift"});
+	CHECK(channelJson(app, a.channel).at("output") == first.channel);
+	CHECK(channelJson(app, second.channel).at("output") == output);
+	CHECK(channelJson(app, c.channel).at("output") == third.channel);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == before + 1);
+}
+
 TEST_CASE(
 	"solo, mute and listen in the mixer: exclusive solo, solo defeat, listen and the Deactivate All buttons", "[ui]")
 {

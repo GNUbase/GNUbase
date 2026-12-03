@@ -52,15 +52,18 @@ namespace gnubase::ui
 	// window system delivers the user's. Coordinates and boxes are in the window's pixels, as in its screenshots. A
 	// window that isn't given is the main window. After each input, the shell's input handler runs
 	// (Shell::onInputHandled). Call every function on the UI thread (onUiThread runs them from
-	// others); they throw std::invalid_argument or std::runtime_error, saying why, for what they can't do.
+	// others); they throw std::invalid_argument or std::runtime_error, saying why, for what they can't do. There is one
+	// mouse: a button that press holds in one window can't be pressed, released, clicked or dragged in another, which
+	// throws before any input.
 	class Automation
 	{
 	public:
 		explicit Automation(Shell& shell) : m_shell(shell) {}
 
 		// {"windows": [...]}: each window's id, whether it's the main window, its pixel size, its dp ratio and its
-		// documents (title, source, visible, modal); and "cursor", the mouse pointer the style sheets name for the
-		// element under the mouse (ui/cursors.h), empty for the OS's arrow.
+		// documents (title, source, visible, modal) and heldButtons, the names of the buttons that press holds there
+		// ("left", "right", "middle"); and "cursor", the mouse pointer the style sheets name for the element under the
+		// mouse (ui/cursors.h), empty for the OS's arrow.
 		engine::Json windows();
 
 		// {"elements": [...]}: the window's documents, or the elements the CSS selector matches in them, as trees of
@@ -94,12 +97,13 @@ namespace gnubase::ui
 		// Presses the button at the target, or where the mouse is, holding the modifiers, and keeps it down until
 		// release lets it go: moves in between move the mouse with the button held, each holding modifiers of its own,
 		// and other calls, such as a settings change, run while it is, e.g. halfway through a drag. Time passes as it
-		// does between the calls. Returns the element under the mouse, as move does.
+		// does between the calls. The window remembers the button as held (Window::heldButtons) until it goes up there,
+		// also by a click, a drag or the user's own mouse. Returns the element under the mouse, as move does.
 		engine::Json press(std::optional<WindowId> window, const Target& at, MouseButton button,
 			const std::vector<std::string>& modifiers = {});
 
-		// Lets go of the button that press held, at the target or where the mouse is, holding the modifiers. Returns
-		// the element under the mouse, as move does.
+		// Lets go of the button that press held in the window, at the target or where the mouse is, holding the
+		// modifiers. Returns the element under the mouse, as move does.
 		engine::Json release(std::optional<WindowId> window, const Target& at, MouseButton button,
 			const std::vector<std::string>& modifiers = {});
 

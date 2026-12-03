@@ -133,6 +133,45 @@ TEST_CASE("the inspector chooses a MIDI track's patch by bank and program, or fr
 	CHECK(selected(app, ".inspector select[control=device]") == "Sound Module (not installed)");
 }
 
+TEST_CASE("the MIDI device manager chooses and follows output ports", "[ui]")
+{
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("Synth");
+	midi::DummyBackend& dummy = *backend;
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	test::UiApp app{{900, 640}, std::move(backends)};
+	app.call("midi.setPort", {{"id", "Synth"}, {"input", false}, {"showAs", "Stage <Synth>"}});
+	app.keys().run("window.midiDeviceManager", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#device-output").empty(); }));
+	CHECK(attribute(app, "#device-output", "disabled").empty());
+	CHECK(elements(app, "#device-output")[0].at("attributes").contains("disabled"));
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, "#installed-devices listitem").size() == 1; }));
+	choose(app, "#device-output", 1);
+	REQUIRE(app.waitUntil([&] { return devices(app).at("Rack").value("output", "") == "dummy/out/Synth"; }));
+	CHECK(selected(app, "#device-output") == "Stage <Synth>");
+	app.call("midiDevice.install", {{"name", "Second"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, "#installed-devices listitem").size() == 2; }));
+	click(app, "#installed-devices listitem[value=2]");
+	CHECK(selected(app, "#device-output") == "Not Connected");
+	choose(app, "#device-output", 1);
+	REQUIRE(app.waitUntil([&] { return devices(app).at("Second").value("output", "") == "dummy/out/Synth"; }));
+	click(app, "#installed-devices listitem[value=1]");
+	CHECK(selected(app, "#device-output") == "Stage <Synth>");
+	dummy.removeLoopback("Synth");
+	app.call("midi.refresh");
+	REQUIRE(app.waitUntil([&] { return selected(app, "#device-output").find("unavailable") != std::string::npos; }));
+	dummy.addLoopback("Synth");
+	app.call("midi.refresh");
+	REQUIRE(app.waitUntil([&] { return selected(app, "#device-output") == "Stage <Synth>"; }));
+	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"output", ""}});
+	REQUIRE(app.waitUntil([&] { return selected(app, "#device-output") == "Not Connected"; }));
+	app.call("midiDevice.remove", {{"name", "Rack"}});
+	app.call("midiDevice.remove", {{"name", "Second"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-output")[0].at("attributes").contains("disabled"); }));
+}
+
 TEST_CASE("the MIDI device manager installs, shows and removes MIDI devices", "[ui]")
 {
 	test::UiApp app{{900, 640}};

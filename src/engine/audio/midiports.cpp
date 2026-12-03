@@ -881,7 +881,8 @@ namespace gnubase::engine
 	{
 		listOnce();
 		Json changes = context.parameters();
-		const Port& port = m_ports[find(changes)];
+		const size_t index = find(changes);
+		const Port& port = m_ports[index]; // not across modifySetting, where a port added would move it
 		if (changes.contains("inAllInputs") && !port.info.input)
 			throw CommandError("only inputs belong to all MIDI inputs");
 		if (changes.contains("mpe") && !port.info.input)
@@ -914,7 +915,7 @@ namespace gnubase::engine
 				return settings::changeEntry(value, entry, changes,
 					{{"showAs", ""}, {"visible", true}, {"inAllInputs", true}, {"mpe", defaults}});
 			});
-		return toJson(port);
+		return toJson(m_ports[index]);
 	}
 
 	void MidiPorts::registerCommands(Engine& engine)

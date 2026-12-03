@@ -172,6 +172,20 @@ namespace
 	}
 }
 
+TEST_CASE("Audio project rules do not match or delete standalone instrument returns", "[unit]")
+{
+	Fixture fixture;
+	const ObjectId rack = fixture.add({{"type", "rackInstrument"}, {"instrument", "testSynth"}});
+	const Json audio = {{"rules", rules({filter("mediaType", "equal", "audio")}, "delete")}};
+	CHECK(fixture.find(audio).at("tracks") == Json{fixture.vocals});
+	run(fixture.client, "project.applyRules", audio);
+	CHECK(fixture.object("tracks", fixture.vocals).is_null());
+	CHECK(!fixture.object("tracks", rack).is_null());
+	run(fixture.client, "history.undo");
+	CHECK(!fixture.object("tracks", fixture.vocals).is_null());
+	CHECK(!fixture.object("tracks", rack).is_null());
+}
+
 TEST_CASE("project rules as JSON: factory presets round-trip, and wrong rules are refused", "[unit]")
 {
 	for (const ProjectRulePreset& preset : factoryProjectRulePresets())
