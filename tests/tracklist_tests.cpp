@@ -2758,11 +2758,33 @@ TEST_CASE("the track list chooses MIDI output ports and devices with Shift+Alt r
 	CHECK(tracks.channel(first).at("device").get<std::string>().empty());
 	CHECK(tracks.channel(first).at("midiPort").get<std::string>().empty());
 	CHECK(tracks.channel(first).at("output") == 0);
-	// With no selected MIDI track, Shift+Alt changes no route and keeps the clicked row's actual choice.
-	tracks.list.select({instrument, audio});
+	// As in the mixer, using an unselected row's routing list changes only that row, even with Shift+Alt.
+	std::vector<uint64_t> selected;
+	SECTION("Shift+Alt in an unselected row with no MIDI track selected")
+	{
+		selected = {instrument, audio};
+	}
+	SECTION("Shift+Alt in an unselected row with another MIDI track selected")
+	{
+		selected = {second, instrument, audio};
+	}
+	tracks.list.select(selected);
+	const Json firstBefore = tracks.channel(first);
+	const Json secondBefore = tracks.channel(second);
+	const auto position = app.call("history.get").at("position").get<int64_t>();
 	tracks.chooseOutput(output, "dummy/out/Synth", {"shift", "alt"});
-	CHECK(test::selectedOption(app, output) == "Not Connected");
-	CHECK(tracks.channel(first).at("midiPort").get<std::string>().empty());
+	REQUIRE(app.waitUntil([&] { return tracks.channel(first).at("midiPort") == "dummy/out/Synth"; }));
+	REQUIRE(app.waitUntil([&] { return shows("dummy/out/Synth"); }));
+	CHECK(test::selectedOption(app, output) == "Stage <Synth>");
+	CHECK(tracks.channel(second) == secondBefore);
+	CHECK(tracks.channel(instrument) == instrumentBefore);
+	CHECK(tracks.channel(audio) == audioBefore);
+	CHECK(tracks.list.selection() == selected);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == position + 1);
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return shows("0"); }));
+	CHECK(tracks.channel(first) == firstBefore);
+	CHECK(tracks.channel(second) == secondBefore);
 }
 
 TEST_CASE("the track list keeps quick MIDI output choices while the engine is held", "[ui]")

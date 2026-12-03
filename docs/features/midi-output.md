@@ -13,11 +13,12 @@ directly or through a MIDI device, and so can the metronome's MIDI click.
   display names, and installed MIDI devices. Choosing a device clears the track's direct output and port so it plays
   through that device; choosing Not Connected clears all three. Shift+Alt applies the choice to every selected MIDI
   track in one undo step, including when the shown track already has that output. Audio and instrument tracks are left
-  alone. An unavailable selected port or missing device stays listed. MIDI port and device setting events update the
-  lists; level changes use the existing project state and cached ports, without new project reads. MIDI send slots offer
-  the same visible output ports alongside Track Output and instrument tracks, on MIDI and instrument tracks. The track
-  list's MIDI-only `output` control is available in Track Controls Settings; its choices also update the device patch
-  list.
+  alone. In the track list, using an unselected row's chooser with Shift+Alt changes only that row, as in the mixer, and
+  keeps the selection. An unavailable selected port or missing device stays listed. MIDI port and device setting events
+  update the lists; level changes use the existing project state and cached ports, without new project reads. MIDI send
+  slots offer the same visible output ports alongside Track Output and instrument tracks, on MIDI and instrument tracks.
+  The track list's MIDI-only `output` control is available in Track Controls Settings; its choices also update the
+  device patch list.
 - **Device manager Output** (p. 1113). The selected device's Output chooser assigns its port through `midiDevice.set`.
   It follows port display names, connection changes and external device edits, retains an unavailable assigned port, and
   is disabled without a device. Selecting another device shows that device's output. Closing the manager removes its
@@ -116,8 +117,9 @@ reconnecting an assigned port, and send-port choices on MIDI and instrument trac
 covers the manager's Output chooser, changing devices, external edits, unavailable ports and the empty-device state.
 `tests/tracklist_tests.cpp` covers the MIDI-only Output Routing control in settings, port display names and visibility,
 installed and missing devices, device patches, instrument destinations, Not Connected, hot-plugging, Shift+Alt changes
-limited to selected MIDI tracks, undo as one step, reselecting the current port, keyboard modifiers, quick choices while
-the engine is held, and level-only changes without whole-project reads.
+limited to selected MIDI tracks when the row is selected, using an unselected row with no MIDI track selected or with
+another MIDI track selected, undo as one step, reselecting the current port, keyboard modifiers, quick choices while the
+engine is held, and level-only changes without whole-project reads.
 
 Reset tests in `tests/midioutput_tests.cpp` cover explicit note-offs for held port notes alongside all 32 controller
 resets, both with Reset on Stop and manual reset during playback; held instrument notes on different channels; reset

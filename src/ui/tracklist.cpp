@@ -2622,7 +2622,10 @@ namespace gnubase::ui
 			if (parameters.at("output") == 0)
 				parameters["device"] = "";
 		}
-		const std::vector<uint64_t> selected = m_shiftAlt ? selection() : std::vector<uint64_t>{row->id};
+		std::vector<uint64_t> selected = selection();
+		// As in the mixer, modifiers apply to the selection only when the row whose list was used is selected.
+		if (!m_shiftAlt || std::find(selected.begin(), selected.end(), row->id) == selected.end())
+			selected = {row->id};
 		const Json* previous = m_binding.shown(m_outputStep, m_display.read());
 		Json shown = previous != nullptr ? previous->at(0) : Json::object();
 		Json commands = Json::array();
@@ -2644,7 +2647,7 @@ namespace gnubase::ui
 				}
 		if (commands.empty())
 		{
-			showState(); // Shift+Alt may have no selected MIDI track to route.
+			showState(); // Keep the list at the actual route when every target already has it.
 			return;
 		}
 		m_binding.sendStep(

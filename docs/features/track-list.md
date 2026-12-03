@@ -294,10 +294,11 @@ Tracks to New Folder are in [folder-tracks.md](folder-tracks.md).
 
 The optional MIDI Output Routing control uses cached port names and the shared project state. An unavailable selected
 port or missing device remains listed. A device choice updates Programs to its patches; Not Connected clears the direct
-port, instrument and device. Shift+Alt applies a choice to every selected MIDI track in one undo step, including when
-reselecting the current port; other track types keep their routing. MIDI port and device events refresh the choices,
-without adding project reads on level changes. The control is `select.midi-output[control=output]` inside
-`.track-controls`, with its dimensions scoped in RCSS.
+port, instrument and device. With the row selected, Shift+Alt applies a choice to every selected MIDI track in one undo
+step, including when reselecting the current port; other track types keep their routing. If the row whose chooser is
+used is unselected, Shift+Alt changes only that row, as in the mixer, and keeps the selection. MIDI port and device
+events refresh the choices, without adding project reads on level changes. The control is
+`select.midi-output[control=output]` inside `.track-controls`, with its dimensions scoped in RCSS.
 
 ## Checks
 
@@ -350,19 +351,20 @@ without adding project reads on level changes. The control is `select.midi-outpu
   shown in the rows, and MIDI Channel and Output Routing offered for MIDI tracks alone; Output Routing choosing ports by
   display name, excluding hidden ports, hot-plugging, devices and their patches, unavailable devices, instrument
   destinations and Not Connected, Shift+Alt routing only the selected MIDI tracks as one undo step and reselecting the
-  current port; the divider dragged both ways and to both limits, with the rows, the event display and its lanes
-  following, its double click, the width in `ui.layout`, from another client and `Docking::setSize`, a size too large
-  for the window, a narrow window, a side zone squeezing the main zone, a larger UI scale and the dragged width after a
-  restart; and the track name and each type's controls area width from the dialog, its limits, Ctrl-click to the default
-  and Reset, from another client and with defaults for what the setting leaves out, the setting's unknown keys kept, the
-  controls on more lines in a narrow controls area at any track list width, and the name giving way deep in folders and
-  in a narrow track list; heights, folded folders and the selection not taken into a new project's tracks with the same
-  ids, and heights and folded folders back after saving and loading the project; sending only the changes; Ctrl setting
-  every track's height, also inside folded folders; a drag that ends where it started, also after another client gave
-  the track another height meanwhile, and one that stays at the limit sending nothing; a drag whose release never came
-  ending with the next press; a failed set (a track removed meanwhile, a folded folder removed meanwhile) showing the
-  project's heights and folded folders again; a folded folder that undo brings back being folded in the list, also when
-  the list took the engine's layout meanwhile; and the default theme's rows in their tracks' colors (the golden image
-  `track-list-rows`), at dp ratios 1 and 2, a row's MIDI Channel list open over the rows below it for the mouse, the
-  strip back to a bar when the selected track's color is removed, and the 4 dp strip in the other themes and the default
-  theme's look again after switching back.
+  current port, an unselected row routed alone with no MIDI track selected or another MIDI track selected; the divider
+  dragged both ways and to both limits, with the rows, the event display and its lanes following, its double click, the
+  width in `ui.layout`, from another client and `Docking::setSize`, a size too large for the window, a narrow window, a
+  side zone squeezing the main zone, a larger UI scale and the dragged width after a restart; and the track name and
+  each type's controls area width from the dialog, its limits, Ctrl-click to the default and Reset, from another client
+  and with defaults for what the setting leaves out, the setting's unknown keys kept, the controls on more lines in a
+  narrow controls area at any track list width, and the name giving way deep in folders and in a narrow track list;
+  heights, folded folders and the selection not taken into a new project's tracks with the same ids, and heights and
+  folded folders back after saving and loading the project; sending only the changes; Ctrl setting every track's height,
+  also inside folded folders; a drag that ends where it started, also after another client gave the track another height
+  meanwhile, and one that stays at the limit sending nothing; a drag whose release never came ending with the next
+  press; a failed set (a track removed meanwhile, a folded folder removed meanwhile) showing the project's heights and
+  folded folders again; a folded folder that undo brings back being folded in the list, also when the list took the
+  engine's layout meanwhile; and the default theme's rows in their tracks' colors (the golden image `track-list-rows`),
+  at dp ratios 1 and 2, a row's MIDI Channel list open over the rows below it for the mouse, the strip back to a bar
+  when the selected track's color is removed, and the 4 dp strip in the other themes and the default theme's look again
+  after switching back.

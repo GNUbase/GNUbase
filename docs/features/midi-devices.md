@@ -97,8 +97,9 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
 
 The track list's MIDI-only `output` control offers installed devices in Output Routing (p. 1113), alongside ports and
 instruments. A device choice uses its configured output and patch names; Shift+Alt routes the selected MIDI tracks in
-one undo step ([midi-output.md](midi-output.md)). `tests/tracklist_tests.cpp` covers these choices, their patch list,
-missing devices and undo.
+one undo step when the row whose chooser is used is selected; an unselected row is routed alone, as in the mixer
+([midi-output.md](midi-output.md)). `tests/tracklist_tests.cpp` covers these choices, their patch list, missing devices
+and undo.
 
 ## Not yet
 
