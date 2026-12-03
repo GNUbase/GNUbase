@@ -1,0 +1,37 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+.instrument-rack
+{
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+}
+
+.instrument-rack .toolbar
+{
+	flex-shrink: 0;
+}
+
+#instrument-rack-list
+{
+	flex: 1 1 0;
+	overflow: auto;
+	padding: 6dp;
+}
+
+.instrument-entry
+{
+	margin-bottom: 12dp;
+}
+
+.instrument-name, .instrument-type
+{
+	margin-bottom: 4dp;
+	word-break: break-all;
+}
+
+#instrument-rack-message
+{
+	flex-shrink: 0;
+	padding: 0 6dp;
+	word-break: break-all;
+}
