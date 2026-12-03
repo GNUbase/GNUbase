@@ -1803,6 +1803,11 @@ namespace gnubase::engine
 				channels[copy.channel] = channel.id;
 				copy.channel = channel.id;
 				project.channels[channel.id] = std::move(channel);
+				// The quick controls' plugin targets go to the copied slots, as the lanes' do below.
+				for (std::optional<AutomationTarget>& control : copy.quickControls)
+					if (control.has_value() && control->type == AutomationTargetType::Plugin)
+						if (const auto copied = slots.find(control->slot); copied != slots.end())
+							control->slot = copied->second;
 			}
 			added.emplace_back("track.added", Json{{"track", nullptr}, {"channel", nullptr}});
 			const size_t trackEvent = added.size() - 1;
@@ -3793,6 +3798,9 @@ namespace gnubase::engine
 			{"channel.set", "Change channel"},
 			{"channel.deactivateAll", "Deactivate all states"},
 			{"parameter.set", "Change parameter"},
+			{"quickControl.assign", "Assign quick control"},
+			{"quickControl.set", "Change quick control"},
+			{"quickControl.clear", "Remove all quick control assignments"},
 			{"instrument.loadProgram", "Load program"},
 			{"plugin.insert", "Insert plugin"},
 			{"plugin.remove", "Remove plugin"},
@@ -5856,6 +5864,7 @@ namespace gnubase::engine
 		registerSignatureCommands(engine);
 		registerAutomationCommands(engine);
 		registerParameterCommands(engine);
+		registerQuickControlCommands(engine);
 		registerSlotCommands(engine);
 		midi::registerQuantizeCommands(*this, engine);
 		registerAudioQuantizeCommands(*this, engine);

@@ -350,9 +350,10 @@ namespace gnubase::engine
 		void registerFadeCommands(Engine& engine);             // fadeedits.cpp: fades, crossfades and auto fades
 		void registerWarpCommands(Engine& engine);      // warp.cpp: musical mode, definition grid, warp markers (#144)
 		void registerParameterCommands(Engine& engine); // parameters.cpp: parameter.list, parameter.get, parameter.set
-		void registerSlotCommands(Engine& engine);      // slotcommands.cpp: plugin.*
-		void registerEventEditCommands(Engine& engine); // eventedits.cpp: event.*, parts and events (#85)
-		void registerRangeEditCommands(Engine& engine); // eventedits.cpp: range.*, range editing (#88)
+		void registerQuickControlCommands(Engine& engine); // parameters.cpp: quickControl.* (#195)
+		void registerSlotCommands(Engine& engine);         // slotcommands.cpp: plugin.*
+		void registerEventEditCommands(Engine& engine);    // eventedits.cpp: event.*, parts and events (#85)
+		void registerRangeEditCommands(Engine& engine);    // eventedits.cpp: range.*, range editing (#88)
 		// projectfiles.cpp (#77): save new version, revert, auto save, recent projects and templates.
 		void registerProjectFileCommands(Engine& engine);
 		// chordpads.cpp, the rest of chordPads.* by topic (#1585): the pads' chords, patterns and presets; step input
