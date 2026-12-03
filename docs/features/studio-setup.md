@@ -109,6 +109,6 @@ MCP and Lua scripts can do all it does.
   an entry stay, and an entry that doesn't fit stays in the file while the others count; that an `audio.setPort`,
   `midi.setPort`, `settings.set` or `settings.reset` that changes nothing sends no `settings.changed`,
   `audio.portsChanged` or `midi.changed`; that `settings.set` and `settings.reset` on the port settings send
-  `audio.portsChanged` and `midi.changed`, while no settings change lists the MIDI ports again, counted with a dummy MIDI backend; that port settings changed before the ports are listed send no
-  `midi.changed`; and that a port plugged in before a settings change reaches the clients with the `midi.refresh` after
-  it.
+  `audio.portsChanged` and `midi.changed`, while no settings change lists the MIDI ports again, counted with a dummy
+  MIDI backend; that port settings changed before the ports are listed send no `midi.changed`; and that a port plugged
+  in before a settings change reaches the clients with the `midi.refresh` after it.
