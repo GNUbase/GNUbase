@@ -207,10 +207,11 @@ views, and three changes arriving while a read is out loading each view once per
 the markers window, its rows, locating from the locate column and with Enter, the arrow at the cursor, editing
 descriptions and ids, the functions, adding and removing markers and picking the marker track; editing positions, ends
 and lengths in the primary time format and refusing what isn't valid; sorting by a column with the position second,
-moving and resizing columns and the setting's changes from MCP; Auto-Scroll on and off, Page Up and Page Down; a description or
-length typed into one of several selected rows changing only that row; the marker settings: marker ids on the marker
-track, cycle follows and sync selection both ways, paused while recording; and the marker key commands locating, setting
-and recalling markers. `tests/marker_tests.cpp` covers `transport.cycleFollowsMarkers` for the three locate commands.
+moving and resizing columns and the setting's changes from MCP; Auto-Scroll on and off, Page Up and Page Down; a
+description or length typed into one of several selected rows changing only that row; the marker settings: marker ids on
+the marker track, cycle follows and sync selection both ways, paused while recording; and the marker key commands
+locating, setting and recalling markers. `tests/marker_tests.cpp` covers `transport.cycleFollowsMarkers` for the three
+locate commands.
 `tests/markertrack_ui_tests.cpp`: on the fake window system, dragging a position marker, moving a cycle marker by its
 upper border, resizing it by its handles, a press inside it only selecting it, several selected markers moving in one
 undo step, snapping to bars and dropping on another marker track, also straight down; Ctrl-drag adding a cycle marker,
