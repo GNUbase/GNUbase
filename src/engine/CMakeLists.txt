@@ -245,8 +245,3 @@ target_include_directories(gnubase-engine PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(gnubase-engine PRIVATE GNUBASE_VERSION="${PROJECT_VERSION}")
 target_link_libraries(gnubase-engine PUBLIC gnubase-platform gnubase-plugin gnubase-plugin-remote nlohmann_json::nlohmann_json PRIVATE gnubase-decoders gnubase-r8brain gnubase-rubberband FLAC::FLAC pugixml::pugixml miniz)
 gnubase_target_defaults(gnubase-engine)
-
-if(MSVC)
-	# The command registry exceeds the standard COFF section limit in Debug builds.
-	set_property(SOURCE document/projectmodel.cpp APPEND PROPERTY COMPILE_OPTIONS /bigobj)
-endif()
