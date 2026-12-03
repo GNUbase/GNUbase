@@ -178,7 +178,8 @@ are one transaction and one undo step. The connection and Add Bus styles are sco
 Creating and displaying group/effect children in Audio Connections and listing them in routing menus; external devices
 and Control Room (pp. 35–53); direct routing, an output with several destinations of which one or a sum plays (pp.
 492–494); send panners and Link Panners (p. 556); automation of the sends; the sends in the inspector, and Add Effect
-Track to Send in a send slot's context menu, where the reference has it.
+Track to Send in a send slot's context menu, where the reference has it. Channel-parent edges also need integration with
+track preset/archive transfer, related-channel lists and complete-signal-path render in place.
 
 ## Checks
 
