@@ -32,6 +32,7 @@
 #include <iterator>
 #include <optional>
 #include <sstream>
+#include <string_view>
 #include <tuple>
 #include <utility>
 
@@ -813,8 +814,34 @@ namespace gnubase::ui
 					renderState(lock.at("tracks"), true, lock.at("job").get<uint64_t>());
 			});
 
+		// Colorize Tracks and Folder Tracks (reference manual pp. 1621-1622): whether values changed them.
+		const auto colorSettings = [this](const Json& values)
+		{
+			bool changed = false;
+			for (const auto& [key, flag] : {std::pair{"ui.colorizeTracks", &m_colorizeTracks},
+					 std::pair{"ui.colorizeFolderTracks", &m_colorizeFolders}})
+				if (const auto value = values.find(key); value != values.end() && value->is_boolean())
+				{
+					*flag = value->get<bool>();
+					changed = true;
+				}
+			if (const auto value = values.find("ui.colorStrength"); value != values.end() && value->is_number_integer())
+			{
+				m_colorStrength = value->get<int64_t>();
+				changed = true;
+			}
+			return changed;
+		};
+		for (const char* key : {"ui.colorizeTracks", "ui.colorizeFolderTracks", "ui.colorStrength"})
+			m_binding.send("settings.get", {{"key", key}},
+				[this, colorSettings, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (!alive.expired() && result.ok() &&
+						colorSettings(Json{{result.value.at("key").get<std::string>(), result.value.at("value")}}))
+						showState();
+				});
 		m_subscriptions.push_back(m_binding.on("settings.changed",
-			[this](const engine::Event& event)
+			[this, colorSettings](const engine::Event& event)
 			{
 				const Json& values = event.data.at("values");
 				if (const auto controls = values.find("ui.trackControls"); controls != values.end())
@@ -842,6 +869,8 @@ namespace gnubase::ui
 					m_showVersionName = name->get<bool>();
 					showState();
 				}
+				if (colorSettings(values))
+					showState();
 			}));
 		for (const std::pair<const char*, bool*>& setting :
 			{std::make_pair("ui.removeTracksWarning", &m_warnBeforeRemoving),
@@ -1342,6 +1371,18 @@ namespace gnubase::ui
 						strip->SetAttribute("color", value);
 						strip->SetProperty("background-color", value);
 					}
+				}
+				// Colorize Tracks and Folder Tracks (pp. 1621-1622): the row in the color, the strength as its alpha.
+				if (!value.empty() && (row.type == "folder" ? m_colorizeFolders : m_colorizeTracks))
+				{
+					const auto alpha =
+						static_cast<size_t>(std::lround(static_cast<double>(m_colorStrength) * 255.0 / 100.0));
+					const std::string_view digits = "0123456789abcdef";
+					element->SetProperty("background-color", value + digits.at(alpha / 16) + digits.at(alpha % 16));
+				}
+				else
+				{
+					element->RemoveProperty("background-color");
 				}
 			}
 			// The name, unless it's being typed.

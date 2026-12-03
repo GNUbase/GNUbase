@@ -75,7 +75,9 @@ presets to preferences and clients can tell them from the settings that have a p
     `midi.recordCatchRange`, `midi.retrospectiveEvents`).
   - User Interface: Application Scaling (`ui.scale`) and the theme (`ui.theme`), which lists the themes there are with
     the names they carry ([themes.md](themes.md)). Track & Channel Colors: Auto Track/Channel Color Mode
-    (`editing.autoTrackColor`).
+    (`editing.autoTrackColor`), and Colorize Tracks and Channels: Selection Brightness, Tracks, Folder Tracks, Mixer
+    Channels, Color Strength and Show Color for Selected Channel (`ui.selectionBrightness`, `ui.colorize*`,
+    `ui.colorStrength`, `ui.showSelectedChannelColor`, [colors.md](colors.md)).
   - Audio, the reference's page of the audio system's preferences (p. 1622): Mute Pre-Send when Mute
     (`audio.mutePreSends`), Default Send Level (`audio.defaultSendLevel`), Auto Monitoring (`audio.autoMonitoring`).
 - **Not preferences.** User settings that have a place of their own stay there, and their definitions say so by leaving

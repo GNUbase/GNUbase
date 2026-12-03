@@ -458,6 +458,49 @@ TEST_CASE("the track list and the event display show track and event colors", "[
 	CHECK(window.find(strip)->GetLocalProperty("background-color") == nullptr);
 }
 
+TEST_CASE("Tracks and Folder Tracks tint the track list's rows in their tracks' colors", "[ui]")
+{
+	ProjectWindow window;
+	const auto folder = window.app.call("track.add", {{"type", "folder"}, {"color", "#204060"}}).at("track").at("id");
+	const auto audio = window.app.call("track.add", {{"type", "audio"}, {"color", "#ff8000"}}).at("track").at("id");
+	const auto plain = window.app.call("track.add", {{"type", "audio"}}).at("track").at("id");
+	const auto row = [](const Json& track) { return "#track-list listitem[value=\"" + track.dump() + "\"]"; };
+	REQUIRE(window.app.waitUntil([&] { return window.elements(row(plain)).size() == 1; }));
+	// The background-color code gives the row, the track's color with the strength as its alpha, or none: the
+	// theme's.
+	const auto tint = [&](const Json& track) -> std::optional<Rml::Colourb>
+	{
+		Rml::Element* found = window.find(row(track));
+		if (found == nullptr)
+			return std::nullopt;
+		const Rml::PropertyMap& own = found->GetLocalStyleProperties();
+		const auto color = own.find(Rml::PropertyId::BackgroundColor);
+		return color != own.end() ? std::optional(color->second.Get<Rml::Colourb>()) : std::nullopt;
+	};
+
+	// Off at first (reference manual pp. 1621-1622).
+	for (const Json& track : {folder, audio, plain})
+		CHECK(!tint(track).has_value());
+	// Tracks tints the rows of tracks with a color, at the color strength, 50 % at first; not folders.
+	window.app.call("settings.set", {{"key", "ui.colorizeTracks"}, {"value", true}});
+	REQUIRE(window.app.waitUntil([&] { return tint(audio) == Rml::Colourb(0xff, 0x80, 0x00, 128); }));
+	CHECK(!tint(folder).has_value());
+	CHECK(!tint(plain).has_value());
+	// Folder Tracks the folders' rows.
+	window.app.call("settings.set", {{"key", "ui.colorizeFolderTracks"}, {"value", true}});
+	REQUIRE(window.app.waitUntil([&] { return tint(folder) == Rml::Colourb(0x20, 0x40, 0x60, 128); }));
+	window.app.call("settings.set", {{"key", "ui.colorStrength"}, {"value", 20}});
+	REQUIRE(window.app.waitUntil([&] { return tint(folder) == Rml::Colourb(0x20, 0x40, 0x60, 51); }));
+	CHECK(tint(audio) == Rml::Colourb(0xff, 0x80, 0x00, 51));
+	// The tint follows the track's color.
+	window.app.call("track.set", {{"track", audio}, {"color", "#00ff00"}});
+	REQUIRE(window.app.waitUntil([&] { return tint(audio) == Rml::Colourb(0x00, 0xff, 0x00, 51); }));
+	window.app.call("track.set", {{"track", audio}, {"color", nullptr}});
+	REQUIRE(window.app.waitUntil([&] { return !tint(audio).has_value(); }));
+	window.app.call("settings.set", {{"key", "ui.colorizeFolderTracks"}, {"value", false}});
+	REQUIRE(window.app.waitUntil([&] { return !tint(folder).has_value(); }));
+}
+
 TEST_CASE("the color menu colors the selected events, or else the selected tracks", "[ui]")
 {
 	ProjectWindow window;
