@@ -1123,6 +1123,50 @@ TEST_CASE("the inspector's Inserts section selects effects with search and favor
 	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, "#inspector-insert-menu", "open"); }));
 }
 
+TEST_CASE("the inspector's insert effect selector leaves out the effects the plugin manager doesn't offer, while a "
+		  "loaded slot keeps its name and panel",
+	"[ui]")
+{
+	Window window;
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Vox"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 1; }));
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Vox"));
+	REQUIRE(window.app.waitUntil(
+		[&] { return elements(window.app, ".inspector [section=inserts] .insert").size() == 16; }));
+	const auto slots = [&] { return window.channel(audio).at("slots"); };
+	const std::string first = ".inspector [section=inserts] .insert[slot=0]";
+	const std::string second = ".inspector [section=inserts] .insert[slot=1]";
+
+	// The EQ goes into the first slot: its name and control panel show.
+	window.click(first + " .insert-name");
+	REQUIRE(hasClass(window.app, "#inspector-effect-menu", "open"));
+	window.click("#inspector-effect-menu menuitem[effect=\"builtin:eq\"]");
+	REQUIRE(window.app.waitUntil([&] { return slots().size() == 1; }));
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, first, "empty"); }));
+	CHECK(element(window.app, first + " .insert-name").at("text") == "Parametric EQ");
+	REQUIRE(window.app.waitUntil([&] { return !elements(window.app, first + " .insert-panel [control]").empty(); }));
+
+	// Hidden through the plugin manager, the EQ leaves an empty slot's open selector (processor.list marks it
+	// unoffered), while the loaded slot keeps its name and panel.
+	window.click(second + " .insert-name");
+	REQUIRE(hasClass(window.app, "#inspector-effect-menu", "open"));
+	CHECK(!elements(window.app, "#inspector-effect-menu menuitem[effect=\"builtin:eq\"]").empty());
+	window.call("plugins.setHidden", {{"plugin", "builtin:eq"}, {"hidden", true}});
+	REQUIRE(window.app.waitUntil(
+		[&] { return elements(window.app, "#inspector-effect-menu menuitem[effect=\"builtin:eq\"]").empty(); }));
+	CHECK(!elements(window.app, "#inspector-effect-menu menuitem[effect=\"builtin:gainPan\"]").empty());
+	CHECK(element(window.app, first + " .insert-name").at("text") == "Parametric EQ");
+	CHECK(!elements(window.app, first + " .insert-panel [control]").empty());
+
+	// Shown again, the open selector lists it again.
+	window.call("plugins.setHidden", {{"plugin", "builtin:eq"}, {"hidden", false}});
+	REQUIRE(window.app.waitUntil(
+		[&] { return !elements(window.app, "#inspector-effect-menu menuitem[effect=\"builtin:eq\"]").empty(); }));
+	window.app.ui().key(std::nullopt, "Escape");
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, "#inspector-effect-menu", "open"); }));
+}
+
 TEST_CASE("the inspector's setup pane saves and recalls presets, and Reset All brings the default order back", "[ui]")
 {
 	Window window;

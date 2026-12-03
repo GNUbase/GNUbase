@@ -417,7 +417,15 @@ namespace gnubase::engine::plugins
 					std::unique_ptr<RemotePlugin> remote = make(*ref, engineHost);
 					if (!remote->init())
 						throw std::runtime_error("cannot create the plugin " + ref->id);
+					const plugin::Descriptor descriptor = remote->descriptor();
 					promise->set_value(std::move(remote));
+					std::function<void(const PluginRef&, const plugin::Descriptor&)> notify;
+					{
+						const std::scoped_lock lock(m_monitorMutex);
+						notify = m_onPluginLoaded;
+					}
+					if (notify)
+						notify(*ref, descriptor);
 				}
 				catch (...)
 				{
@@ -631,6 +639,12 @@ namespace gnubase::engine::plugins
 	{
 		const std::scoped_lock lock(m_monitorMutex);
 		m_onReport = std::move(callback);
+	}
+
+	void HostManager::onPluginLoaded(std::function<void(const PluginRef&, const plugin::Descriptor&)> callback)
+	{
+		const std::scoped_lock lock(m_monitorMutex);
+		m_onPluginLoaded = std::move(callback);
 	}
 
 	void HostManager::report()

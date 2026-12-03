@@ -539,3 +539,45 @@ TEST_CASE("gnubase.ui.command runs in the window of the document that called it"
 	REQUIRE(app.waitUntil([&app] { return !open(app); }));
 	app.shell().close(second);
 }
+
+TEST_CASE(
+	"the add track dialog's instrument choice leaves out the instruments the plugin manager doesn't offer", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const auto options = [&app]
+	{
+		std::vector<std::string> values;
+		for (const Json& option : test::selectOptions(app, "#track-instrument"))
+			values.push_back(option.at("value").get<std::string>());
+		return values;
+	};
+
+	// Hidden through the plugin manager, the test synth is no longer offered (processor.list marks it unoffered),
+	// so the dialog that opens after doesn't list it; the other instruments stay.
+	app.call("plugins.setHidden", {{"plugin", "builtin:testSynth"}, {"hidden", true}});
+	click(app, "#add-track");
+	REQUIRE(app.waitUntil([&app] { return open(app); }));
+	page(app, "instrument");
+	REQUIRE(app.waitUntil([&] { return !options().empty(); }));
+	const std::vector<std::string> listed = options();
+	CHECK(listed.front() == ""); // No Instrument
+	CHECK(std::find(listed.begin(), listed.end(), "testSynth") == listed.end());
+	CHECK(std::find(listed.begin(), listed.end(), "sampler") != listed.end());
+	click(app, "#add-track-cancel");
+	REQUIRE(app.waitUntil([&app] { return !open(app); }));
+
+	// Shown again, a newly opened dialog lists it again.
+	app.call("plugins.setHidden", {{"plugin", "builtin:testSynth"}, {"hidden", false}});
+	click(app, "#add-track");
+	REQUIRE(app.waitUntil([&app] { return open(app); }));
+	page(app, "instrument");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const std::vector<std::string> shown = options();
+			return std::find(shown.begin(), shown.end(), "testSynth") != shown.end();
+		}));
+	click(app, "#add-track-cancel");
+	REQUIRE(app.waitUntil([&app] { return !open(app); }));
+}

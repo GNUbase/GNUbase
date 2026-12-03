@@ -166,6 +166,10 @@ namespace gnubase::engine::plugins
 		// Called on the monitor or the job thread when there are failures or moves to take. Must not wait for jobs.
 		void onReport(std::function<void()> callback);
 
+		// Called on the job thread after a remote plugin was created and initialized, with what the engine knows of
+		// it and its descriptor, e.g. for the plugin manager's list of known plugins (#117).
+		void onPluginLoaded(std::function<void(const PluginRef&, const plugin::Descriptor&)> callback);
+
 		// [not the job thread] Ends a host process at once, as a crash would. For tests.
 		bool kill(uint32_t process);
 
@@ -226,9 +230,10 @@ namespace gnubase::engine::plugins
 		std::thread::id m_jobThreadId;
 		std::thread m_jobThread;
 
-		std::mutex m_monitorMutex; // guards the callback and the monitor's stop
+		std::mutex m_monitorMutex; // guards the callbacks and the monitor's stop
 		std::condition_variable m_monitorWake;
 		std::function<void()> m_onReport;
+		std::function<void(const PluginRef&, const plugin::Descriptor&)> m_onPluginLoaded;
 		bool m_stopping = false;
 		std::thread m_monitor;
 	};
