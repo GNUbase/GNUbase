@@ -60,6 +60,10 @@ audio path. `track.remove` removes the return and disconnects MIDI tracks routed
 restores the return, its settings and the routing together. The return's channel is classified as an instrument in mixer
 views.
 
+Instrument-parameter automation can be copied to another range on the same return or to another return with the same
+instrument. Returns have no media type in project rules, like folders and ruler tracks, so Audio filters leave them
+unchanged.
+
 The native project entry preserves the return type, instrument, static parameters, automation and MIDI routing. The
 DAWproject XML describes an instrument channel with note content for interoperability; the distinct return type and
 built-in instrument remain native data, as built-in instruments already do. This slice adds engine support; creation,
@@ -94,3 +98,7 @@ hook counts project reads from all clients while a panel is open and channel lev
 parameters and programs, undoable removal, native JSON and project-file round trips, unloading and reloading an
 instrument, and audio output matching an instrument track fed by the same MIDI tracks. A render with instrument-level
 automation at zero verifies that the return reads its parameter automation.
+
+`tests/automation_tests.cpp` checks copying instrument automation onto the same return and a second one, including
+copies from a regular instrument track and undo/redo. `tests/projectrules_tests.cpp` checks that an Audio filter finds
+and deletes an audio track while leaving a standalone return intact.

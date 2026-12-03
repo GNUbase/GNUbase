@@ -317,7 +317,6 @@ namespace gnubase::engine
 			switch (type)
 			{
 			case TrackType::Audio:
-			case TrackType::RackInstrument:
 				return "audio";
 			case TrackType::Instrument:
 			case TrackType::Midi:
@@ -342,6 +341,7 @@ namespace gnubase::engine
 				return "vca";
 			case TrackType::Folder:
 			case TrackType::Ruler:
+			case TrackType::RackInstrument:
 				break;
 			}
 			return {};
