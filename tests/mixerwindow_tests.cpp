@@ -2237,6 +2237,10 @@ TEST_CASE("an editor opened after a channel last changed asks for no view when a
 
 TEST_CASE("a fader drag in a project of 64 tracks reports its time per move", "[ui][slow]")
 {
+#ifdef GNUBASE_SANITIZED
+	// Under tsan it took 190-220 s of its 300 s and timed out on a slower runner; the drag tests above check the reads.
+	SKIP("sanitizer builds are too slow to measure this");
+#endif
 	// A benchmark: the time from a move of the mouse to the UI having drawn the engine's answer, so that a regression
 	// shows in the test output (#1881). The engine answers each move before the next.
 	test::UiApp app({1024, 600});
