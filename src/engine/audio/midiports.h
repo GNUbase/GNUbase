@@ -51,10 +51,11 @@ namespace gnubase::engine
 	// The ports of every MIDI backend, with their settings: the name they are shown as, whether they are visible,
 	// whether an input belongs to "all MIDI inputs", and an input's MPE setup (midi::MpeSetup). The settings are the
 	// user setting midi.portSettings, so they last across restarts and wait for ports that aren't connected. The first
-	// midi command lists the ports and opens the visible inputs, so an engine that never uses MIDI leaves the hardware
-	// alone. Their messages reach the audio thread, which places them in its blocks. A port that disappears is listed
-	// as not present and opens again when it comes back. Only the command thread changes ports; outputs open once
-	// something plays to them (outputSlot), and a thread of their own sends them what the audio thread queued (send).
+	// MIDI command that needs the ports, or the first channel that plays to an output port, lists them and opens the
+	// visible inputs, so an engine that never uses MIDI leaves the hardware alone. Their messages reach the audio
+	// thread, which places them in its blocks. A port that disappears is listed as not present and opens again when it
+	// comes back. Only the command thread changes ports; outputs open once something plays to them (outputSlot), and a
+	// thread of their own sends them what the audio thread queued (send).
 	class MidiPorts
 	{
 	public:
@@ -75,8 +76,7 @@ namespace gnubase::engine
 
 		// After a command changed midi.portSettings: the listed ports follow their settings, opening or closing inputs,
 		// without listing the hardware again, and the command emits them as midi.changed. A port that appeared
-		// meanwhile waits for the midi.refresh its backend posted, which reports it; this never adds ports, so
-		// midi.setPort keeps its port across the change. Nothing while unlisted.
+		// meanwhile waits for the midi.refresh its backend posted, which reports it. Nothing while unlisted.
 		void applySettings(CommandContext& context);
 
 		// Audio thread, once per block: the messages that arrived for this block go into allInputs if their port

@@ -77,12 +77,12 @@ MCP and Lua scripts can do all it does.
   (`Engine::settingsChanged`) sends the ports afterwards: `audio.portsChanged` with `audio.ports` for
   `audio.portSettings`, `midi.changed` with `midi.ports` for `midi.portSettings` (#436). The listed MIDI ports follow
   their settings: hidden inputs close, shown ones open, and the audio thread's "all MIDI inputs" flags update. That
-  doesn't list the MIDI hardware again (`MidiPorts::applySettings`, only `midi.refresh` does), and neither does a
-  change of any other user setting: a port plugged in meanwhile waits for the `midi.refresh` its backend posts, which
-  sends `midi.changed` with it. Before the first MIDI command has listed the ports, there is no `midi.changed`. The settings
-  schema validator checks
-  `additionalProperties` given as a schema, so a broken value in the file falls back to the default (no port settings)
-  instead of reaching the ports.
+  doesn't list the MIDI hardware again (`MidiPorts::applySettings`), and neither does a change of any other user
+  setting. Only two things list it: the first use of the ports (`MidiPorts::listOnce`), by a MIDI command or a channel
+  that plays to a MIDI output, and `midi.refresh`. A port plugged in meanwhile waits for the `midi.refresh` its backend
+  posts, which sends `midi.changed` with it. Until the ports are first listed, changed port settings send no
+  `midi.changed`. The settings schema validator checks `additionalProperties` given as a schema, so a broken value in
+  the file falls back to the default (no port settings) instead of reaching the ports.
 - **Not yet:** the reference's other devices (remote control, time display, MIDI remote control), the Audio Settings
   dialog that repeats the audio pages, releasing the driver while GNUbase is in the background, processing precision,
   the extra processing buffer and power scheme options, disk preload and the MIDI input and output monitors.
@@ -106,6 +106,9 @@ MCP and Lua scripts can do all it does.
   `tests/audio_tests.cpp` checks `audio.set` and `audio.setPort`, and that port settings survive an engine restart with
   the same settings folder, wait for an unplugged MIDI port and a device that is not open, and follow `settings.reset`;
   that two engines on one settings folder each change a port and the file keeps both; that a later GNUbase's members of
-  an entry stay, and an entry that doesn't fit stays in the file while the others count; that repeating the same
-  `audio.setPort` or `midi.setPort` sends no second `settings.changed`; and that `settings.set` and `settings.reset` on the port settings send `audio.portsChanged` and
-  `midi.changed`, while no settings change lists the MIDI ports again, counted with a dummy MIDI backend.
+  an entry stay, and an entry that doesn't fit stays in the file while the others count; that an `audio.setPort`,
+  `midi.setPort`, `settings.set` or `settings.reset` that changes nothing sends no `settings.changed`,
+  `audio.portsChanged` or `midi.changed`; that `settings.set` and `settings.reset` on the port settings send
+  `audio.portsChanged` and `midi.changed`, while no settings change lists the MIDI ports again, counted with a dummy MIDI backend; that port settings changed before the ports are listed send no
+  `midi.changed`; and that a port plugged in before a settings change reaches the clients with the `midi.refresh` after
+  it.
