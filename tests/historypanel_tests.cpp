@@ -348,14 +348,13 @@ TEST_CASE(
 	REQUIRE(app.waitUntil([&app] { return showsPosition(app, 3); }));
 	engine::Client listener(app.engine());
 
-	// Through the window's context, to look before the button is released.
-	Rml::Context& context = app.main().context();
+	// Held, to look before the button is released.
 	const ui::Point from = separator(app).point.value_or(ui::Point{});
 	const int to = under(app, 1, separator(app)).point.value_or(ui::Point{}).y;
-	context.ProcessMouseMove(from.x, from.y, 0);
-	context.ProcessMouseButtonDown(0, 0);
+	app.ui().move(std::nullopt, point(from.x, from.y));
+	app.ui().press(std::nullopt, {}, ui::MouseButton::Left);
 	for (const int y : {from.y - 2, (from.y + to) / 2, to})
-		context.ProcessMouseMove(from.x, y, 0);
+		app.ui().move(std::nullopt, point(from.x, y));
 	REQUIRE(app.waitUntil([&app] { return undoneAfter(app, 1); }));
 	CHECK(cell(app, 2, "state") == "Undone");
 	CHECK(has(row(app, 3), "selected"));
@@ -366,7 +365,7 @@ TEST_CASE(
 	app.call("project.set", {{"name", "Changed"}});
 	REQUIRE(app.waitUntil([&app] { return showsPosition(app, 4, 5); }));
 	CHECK(historyChanges(listener) == 1);
-	context.ProcessMouseButtonUp(0, 0);
+	app.ui().release(std::nullopt, {}, ui::MouseButton::Left);
 	size_t changes = 0;
 	CHECK(!app.waitUntil(
 		[&]
@@ -541,20 +540,19 @@ TEST_CASE("dragging the edit history's separator follows the wheel and scrolls t
 	const int bottom = top + boxOf(list(app), "height");
 	REQUIRE(boxOf(row(app, steps), "y") > bottom); // longer than the panel
 	engine::Client listener(app.engine());
-	Rml::Context& context = app.main().context();
 
 	// The wheel during a drag scrolls the rows under the mouse, and the separator follows them.
 	const ui::Point from = separator(app).point.value_or(ui::Point{});
 	const int y = under(app, 2, separator(app)).point.value_or(ui::Point{}).y;
-	context.ProcessMouseMove(from.x, from.y, 0);
-	context.ProcessMouseButtonDown(0, 0);
+	app.ui().move(std::nullopt, point(from.x, from.y));
+	app.ui().press(std::nullopt, {}, ui::MouseButton::Left);
 	for (const int at : {from.y + 2, y})
-		context.ProcessMouseMove(from.x, at, 0);
+		app.ui().move(std::nullopt, point(from.x, at));
 	REQUIRE(app.waitUntil([&app] { return undoneAfter(app, 2); }));
-	context.ProcessMouseWheel(Rml::Vector2f(0.0F, 3.0F), 0);
+	app.ui().wheel(std::nullopt, {}, 0.0F, 3.0F);
 	REQUIRE(app.waitUntil([&] { return previewed(app) > 4 && between(app, previewed(app), y); }));
 	const size_t wheeled = previewed(app);
-	context.ProcessMouseButtonUp(0, 0);
+	app.ui().release(std::nullopt, {}, ui::MouseButton::Left);
 	REQUIRE(app.waitUntil([&] { return position(app) == wheeled; }));
 	CHECK(historyChanges(listener) == 1);
 
@@ -568,21 +566,21 @@ TEST_CASE("dragging the edit history's separator follows the wheel and scrolls t
 	const auto drag = [&](int to)
 	{
 		const ui::Point start = separator(app).point.value_or(ui::Point{});
-		context.ProcessMouseMove(start.x, start.y, 0);
-		context.ProcessMouseButtonDown(0, 0);
-		context.ProcessMouseMove(start.x, start.y + 2, 0);
-		context.ProcessMouseMove(start.x, to, 0);
+		app.ui().move(std::nullopt, point(start.x, start.y));
+		app.ui().press(std::nullopt, {}, ui::MouseButton::Left);
+		app.ui().move(std::nullopt, point(start.x, start.y + 2));
+		app.ui().move(std::nullopt, point(start.x, to));
 	};
 	drag(bottom + 80);
 	REQUIRE(app.waitUntil([&app] { return undoneAfter(app, steps); }));
 	REQUIRE(app.waitUntil(inView));
-	context.ProcessMouseButtonUp(0, 0);
+	app.ui().release(std::nullopt, {}, ui::MouseButton::Left);
 	REQUIRE(app.waitUntil([&app] { return position(app) == steps; }));
 
 	// Above its top edge, back to the initial state.
 	drag(top - 80);
 	REQUIRE(app.waitUntil([&app] { return undoneAfter(app, 0); }));
-	context.ProcessMouseButtonUp(0, 0);
+	app.ui().release(std::nullopt, {}, ui::MouseButton::Left);
 	REQUIRE(app.waitUntil([&app] { return position(app) == 0; }));
 	CHECK(changesSoon(app, listener, 2) == 2);
 }
@@ -592,13 +590,12 @@ TEST_CASE("a drag of the edit history's separator that the docking drops puts th
 	test::UiApp app({1200, 700});
 	threeSteps(app);
 	engine::Client listener(app.engine());
-	Rml::Context& context = app.main().context();
 	const ui::Point from = separator(app).point.value_or(ui::Point{});
 	const int to = under(app, 1, separator(app)).point.value_or(ui::Point{}).y;
-	context.ProcessMouseMove(from.x, from.y, 0);
-	context.ProcessMouseButtonDown(0, 0);
+	app.ui().move(std::nullopt, point(from.x, from.y));
+	app.ui().press(std::nullopt, {}, ui::MouseButton::Left);
 	for (const int y : {from.y - 2, to})
-		context.ProcessMouseMove(from.x, y, 0);
+		app.ui().move(std::nullopt, point(from.x, y));
 	REQUIRE(app.waitUntil([&app] { return undoneAfter(app, 1); }));
 	CHECK(focused(list(app)));
 
@@ -613,8 +610,8 @@ TEST_CASE("a drag of the edit history's separator that the docking drops puts th
 	CHECK(!focused(list(app)));
 	CHECK(!focused(elements(app, "#history .history-grip").at(0)));
 	CHECK(!focused(elements(app, "#history .history-separator").at(0)));
-	context.ProcessMouseMove(from.x, to + 2, 0);
-	context.ProcessMouseButtonUp(0, 0);
+	app.ui().move(std::nullopt, point(from.x, to + 2));
+	app.ui().release(std::nullopt, {}, ui::MouseButton::Left);
 	CHECK(changesSoon(app, listener, 0) == 0);
 	CHECK(position(app) == 3);
 	CHECK(showsPosition(app, 3));
@@ -732,13 +729,12 @@ TEST_CASE("the edit history's separator drag ends when another client's step dro
 	REQUIRE(app.waitUntil([&app] { return showsPosition(app, 3); }));
 	engine::Client listener(app.engine());
 
-	Rml::Context& context = app.main().context();
 	const ui::Point from = separator(app).point.value_or(ui::Point{});
 	const int to = under(app, 1, separator(app)).point.value_or(ui::Point{}).y;
-	context.ProcessMouseMove(from.x, from.y, 0);
-	context.ProcessMouseButtonDown(0, 0);
+	app.ui().move(std::nullopt, point(from.x, from.y));
+	app.ui().press(std::nullopt, {}, ui::MouseButton::Left);
 	for (const int y : {from.y - 2, (from.y + to) / 2, to})
-		context.ProcessMouseMove(from.x, y, 0);
+		app.ui().move(std::nullopt, point(from.x, y));
 	REQUIRE(app.waitUntil([&app] { return undoneAfter(app, 1); }));
 	historyChanges(listener); // the maximum's
 
@@ -749,8 +745,8 @@ TEST_CASE("the edit history's separator drag ends when another client's step dro
 	CHECK(cell(app, 2, "action") == "Change project");
 	CHECK(cell(app, 1, "action") == "Add track");
 	CHECK(historyChanges(listener) == 1);
-	context.ProcessMouseMove(from.x, to, 0);
-	context.ProcessMouseButtonUp(0, 0);
+	app.ui().move(std::nullopt, point(from.x, to));
+	app.ui().release(std::nullopt, {}, ui::MouseButton::Left);
 	size_t changes = 0;
 	CHECK(!app.waitUntil(
 		[&]

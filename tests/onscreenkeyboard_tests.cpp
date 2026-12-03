@@ -220,16 +220,18 @@ TEST_CASE("notes played on the on-screen keyboard with the computer keyboard and
 	CHECK(document.GetElementById("octave-value")->GetInnerRML() == "4");
 	Rml::Context& context = *document.GetContext();
 	context.Update();
-	context.ProcessMouseMove(static_cast<int>(w.GetAbsoluteLeft() + (w.GetOffsetWidth() / 2.0F)),
-		static_cast<int>(w.GetAbsoluteTop() + (w.GetOffsetHeight() * 0.8F)), 0); // below the black keys
-	context.ProcessMouseButtonDown(0, 0);
+	const ui::WindowId window = app.appUi().keyboardWindow();
+	const ui::Point onW{static_cast<int>(w.GetAbsoluteLeft() + (w.GetOffsetWidth() / 2.0F)),
+		static_cast<int>(w.GetAbsoluteTop() + (w.GetOffsetHeight() * 0.8F))}; // below the black keys
+	app.ui().press(window, {"", 0, onW}, ui::MouseButton::Left);
 	CHECK(w.IsClassSet("pressed"));
 	render(app);
-	context.ProcessMouseButtonUp(0, 0);
+	app.ui().release(window, {}, ui::MouseButton::Left);
 	CHECK(!w.IsClassSet("pressed"));
 	render(app);
 
-	// The mouse button going up out of the window, where no mouseup arrives, ends the note too: E's (key 16).
+	// The mouse button going up out of the window, where no mouseup arrives, ends the note too: E's (key 16). Through
+	// the window's context, as the automation has no mouse leave.
 	Rml::Element& e = keyElement(app, 16);
 	context.ProcessMouseMove(static_cast<int>(e.GetAbsoluteLeft() + (e.GetOffsetWidth() / 2.0F)),
 		static_cast<int>(e.GetAbsoluteTop() + (e.GetOffsetHeight() * 0.8F)), 0);

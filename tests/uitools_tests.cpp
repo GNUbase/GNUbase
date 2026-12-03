@@ -498,9 +498,113 @@ TEST_CASE("ui_click with action down holds the button across other tool calls un
 	recorder.events = Json::object();
 	CHECK_THAT(fixture.fail("ui_click", {{"selector", "#handle"}, {"action", "down"}, {"count", 2}}),
 		ContainsSubstring("count"));
-	CHECK_THAT(fixture.fail("ui_click", {{"x", 300}, {"action", "down"}}), ContainsSubstring("x and y"));
-	CHECK_THAT(fixture.fail("ui_move", {{"y", 130}}), ContainsSubstring("x and y"));
+	CHECK_THAT(fixture.fail("ui_click", {{"x", 300}, {"action", "down"}}), ContainsSubstring("x and y go together"));
+	CHECK_THAT(fixture.fail("ui_move", {{"y", 130}}), ContainsSubstring("x and y go together"));
 	CHECK(!recorder.events.contains("mousedown"));
+	// Half a point turns no wheel where the mouse is instead.
+	fixture.main->AddEventListener(Rml::EventId::Mousescroll, &recorder);
+	fixture.call("ui_move", {{"selector", "#items"}});
+	CHECK_THAT(fixture.fail("ui_wheel", {{"x", 300}, {"dy", 1}}), ContainsSubstring("x and y go together"));
+	CHECK(!recorder.events.contains("mousescroll"));
+	fixture.call("ui_wheel", {{"dy", 1}}); // with no point at all, it does
+	CHECK(recorder.events.contains("mousescroll"));
+}
+
+TEST_CASE("a button that ui_click holds in one window is listed and can't be used in another until it's let go there",
+	"[unit]")
+{
+	Fixture fixture;
+	const ui::Window* other = fixture.open({2000, 100, 400, 300}, "automation.rml");
+	Rml::ElementDocument* otherDocument = other->context().GetDocument(0);
+	Recorder recorder;
+	Recorder otherRecorder;
+	for (const Rml::EventId id :
+		{Rml::EventId::Mousemove, Rml::EventId::Mousedown, Rml::EventId::Mouseup, Rml::EventId::Dragdrop})
+	{
+		fixture.main->AddEventListener(id, &recorder);
+		otherDocument->AddEventListener(id, &otherRecorder);
+	}
+	const auto held = [&fixture](size_t window)
+	{ return fixture.call("ui_windows").at("windows").at(window).at("heldButtons"); };
+	CHECK(held(0) == Json::array());
+	CHECK(held(1) == Json::array());
+
+	// Pressed in the main window, the left button can be neither released, pressed, clicked nor dragged in the other
+	// one, as the OS sends the release to the window that got the press. Nothing reaches the other window.
+	fixture.call("ui_click", {{"selector", "#handle"}, {"action", "down"}});
+	CHECK(held(0) == Json::array({"left"}));
+	CHECK(held(1) == Json::array());
+	const Json elsewhere = {{"window", other->id()}, {"selector", "#target"}};
+	for (const char* action : {"up", "down", "click"})
+	{
+		Json arguments = elsewhere;
+		arguments["action"] = action;
+		CHECK_THAT(fixture.fail("ui_click", arguments),
+			ContainsSubstring("left button is held in window " + std::to_string(fixture.window->id())));
+	}
+	CHECK_THAT(fixture.fail("ui_drag",
+				   {{"window", other->id()}, {"from", {{"selector", "#handle"}}}, {"to", {{"selector", "#target"}}}}),
+		ContainsSubstring("left button is held in window"));
+	CHECK(otherRecorder.events.empty());
+
+	// Other buttons are free there, and held on their own.
+	fixture.call(
+		"ui_click", {{"window", other->id()}, {"selector", "#target"}, {"button", "right"}, {"action", "down"}});
+	CHECK(otherRecorder.events.at("mousedown").at("button") == "1");
+	CHECK(held(0) == Json::array({"left"}));
+	CHECK(held(1) == Json::array({"right"}));
+	// An up without a window is for the main window.
+	CHECK_THAT(fixture.fail("ui_click", {{"button", "right"}, {"action", "up"}}),
+		ContainsSubstring("right button is held in window " + std::to_string(other->id())));
+	fixture.call("ui_click", {{"window", other->id()}, {"button", "right"}, {"action", "up"}});
+	CHECK(held(1) == Json::array());
+
+	// Released where it was pressed, the drag ends there, and the button is free again in the other window.
+	fixture.call("ui_move", {{"selector", "#target"}});
+	fixture.call("ui_click", {{"action", "up"}});
+	CHECK(recorder.events.at("dragdrop").at("target") == "target");
+	CHECK(held(0) == Json::array());
+	CHECK(fixture.call("ui_click", elsewhere).at("element").at("id") == "target");
+	CHECK(otherRecorder.events.at("mouseup").at("button") == "0");
+}
+
+TEST_CASE("a button that ui_click holds is let go by a click there, a release outside the elements or its window's end",
+	"[unit]")
+{
+	Fixture fixture;
+	const ui::WindowId other = fixture.open({2000, 100, 400, 300}, "automation.rml")->id();
+	const auto held = [&fixture](size_t window)
+	{ return fixture.call("ui_windows").at("windows").at(window).at("heldButtons"); };
+	const auto press = [&fixture](const char* button)
+	{ fixture.call("ui_click", {{"selector", "#handle"}, {"button", button}, {"action", "down"}}); };
+
+	// The user's own button going up in the window lets a forgotten one go too, as it ends the drag; another button's
+	// doesn't.
+	press("left");
+	press("middle");
+	CHECK(held(0) == Json::array({"left", "middle"}));
+	fixture.window->context().ProcessMouseButtonDown(0, 0);
+	fixture.window->context().ProcessMouseButtonUp(0, 0);
+	CHECK(held(0) == Json::array({"middle"}));
+	fixture.call("ui_click", {{"button", "middle"}, {"action", "up"}});
+	CHECK(held(0) == Json::array());
+
+	// A click's and a drag's own release in the window, and a release over no element, where RmlUi sends no mouseup.
+	press("left");
+	fixture.call("ui_click", {{"x", -20}, {"y", -20}});
+	CHECK(held(0) == Json::array());
+	press("left");
+	fixture.call("ui_drag", {{"from", {{"selector", "#handle"}}}, {"to", {{"x", -20}, {"y", -20}}}});
+	CHECK(held(0) == Json::array());
+	press("left");
+	fixture.call("ui_click", {{"x", -20}, {"y", -20}, {"action", "up"}});
+	CHECK(held(0) == Json::array());
+
+	// A window that closes holds no button.
+	fixture.call("ui_click", {{"window", other}, {"selector", "#handle"}, {"action", "down"}});
+	CHECK(held(1) == Json::array({"left"}));
+	fixture.ui.shell.close(other);
+	fixture.call("ui_click", {{"selector", "#target"}});
 }
 
 TEST_CASE("ui_click with a count of 2 is a double click however long the frames between the presses take", "[unit]")
