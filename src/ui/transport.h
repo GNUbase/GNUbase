@@ -85,6 +85,10 @@ namespace gnubase::ui
 	// BPM. None for fewer than two taps.
 	std::optional<double> tappedTempo(const std::vector<double>& taps);
 
+	// How long a pause between a time display's wheel turns forgets the fractions of a step they added up, 1 s. Tests
+	// lengthen it so that slow sanitizer runs keep turns together that the test sends together.
+	std::chrono::milliseconds& wheelFractionPause();
+
 	// The message that taps on Tap Tempo show (reference manual p. 1455): where the tempo they beat goes by the Tap
 	// Tempo Mode (transport.tapTempoMode), in the tempo mode, with or without a selection, playing or stopped, as
 	// tempo.tap applies it.
