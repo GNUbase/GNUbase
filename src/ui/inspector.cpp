@@ -638,6 +638,8 @@ namespace gnubase::ui
 					  m_stale = true; // a favorite shows in the selector when it next opens
 				  }
 			  })),
+		  // Hidden and collection changes turn processor.list's offered flags off and on: the selector follows.
+		  m_pluginsChanged(binding.on("plugins.changed", [this](const engine::Event&) { readProcessors(); })),
 		  m_inPlaceChanged(binding.on("editor.changed",
 			  [this](const engine::Event& event)
 			  {
@@ -796,14 +798,7 @@ namespace gnubase::ui
 			});
 		// The effects the insert slots' selector offers, with their parameters (processor.list), and the favorites
 		// the user setting ui.effectFavorites marks.
-		m_binding.send("processor.list", Json::object(),
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
-			{
-				if (alive.expired() || !result.ok())
-					return;
-				m_processors = result.value.at("processors");
-				m_stale = true;
-			});
+		readProcessors();
 		m_binding.send("settings.get", {{"key", "ui.effectFavorites"}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
@@ -1635,6 +1630,19 @@ namespace gnubase::ui
 		m_stale = true;
 	}
 
+	void Inspector::readProcessors()
+	{
+		m_binding.send("processor.list", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				m_processors = result.value.at("processors");
+				m_stale = true;
+				m_refillEffectMenu = true; // an open selector lists the entries again
+			});
+	}
+
 	void Inspector::showMidiEffects(const std::string& section, const Json& rack)
 	{
 		Rml::Element* root = m_root->QuerySelector("[section=" + section + "]");
@@ -1968,7 +1976,8 @@ namespace gnubase::ui
 		std::vector<const Json*> favorites;
 		for (const Json& plugin : m_effectFavorites)
 			if (const Json* effect = builtinEffect(m_processors, plugin.get<std::string>()))
-				favorites.push_back(effect);
+				if (effect->value("offered", true)) // the selector offers only what the plugin manager offers
+					favorites.push_back(effect);
 		if (!favorites.empty())
 		{
 			rml += R"(<menuitem class="effect-header" disabled>Favorites</menuitem>)";
@@ -1981,8 +1990,8 @@ namespace gnubase::ui
 		}
 		for (const Json& effect : m_processors)
 		{
-			if (effect.at("instrument") == true)
-				continue;
+			if (effect.at("instrument") == true || !effect.value("offered", true))
+				continue; // not an effect, or the plugin manager doesn't offer it
 			const bool favorite = std::any_of(favorites.begin(), favorites.end(),
 				[&effect](const Json* each) { return each->at("id") == effect.at("id"); });
 			if (favorite) // listed under Favorites above
