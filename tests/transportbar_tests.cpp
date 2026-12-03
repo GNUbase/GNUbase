@@ -1824,6 +1824,15 @@ TEST_CASE("small wheel turns on a display add up to whole steps (#566, #569)", "
 {
 	test::UiApp app({1024, 700});
 	showBar(app);
+	// Turns sent together stay together however slow the run: a sanitizer run took more than the 1 s pause between
+	// them. The last part, which checks the pause, has it back.
+	const std::chrono::milliseconds pause = ui::wheelFractionPause();
+	const struct Restore
+	{
+		std::chrono::milliseconds pause;
+		~Restore() { ui::wheelFractionPause() = pause; }
+	} restore{pause};
+	ui::wheelFractionPause() = std::chrono::minutes(1);
 
 	// A touchpad's smooth scrolling sends small deltas: four quarters of a notch make one beat, not four.
 	for (int turn = 0; turn < 3; ++turn)
@@ -1855,6 +1864,7 @@ TEST_CASE("small wheel turns on a display add up to whole steps (#566, #569)", "
 	CHECK(transport(app).at("left") == 0);
 
 	// A pause forgets the fractions: two halves a second apart make no step.
+	ui::wheelFractionPause() = pause;
 	settle(app, std::chrono::milliseconds(1100));
 	app.ui().wheel(std::nullopt, at("#primary-time"), 0, -0.5F);
 	settle(app, std::chrono::milliseconds(1100));
