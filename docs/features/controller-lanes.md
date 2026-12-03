@@ -57,10 +57,11 @@ Presets (#737) renames and deletes them in the dialog the zoom presets have, `zo
 
 **The MIDI Controller Setup** (#737, p. 1165) hides controllers: the user setting `ui.hiddenControllers` lists the
 controllers, 0 to 127, that the lane menus (named and in Continuous Controllers, a group of sixteen with none left is
-left out) and the inspector's Note Expression Input ([note-expression-setup.md](note-expression-setup.md)) don't list;
-none by default. Its dialog, `midi-controller-setup.rml`, which the UI command `midi.controllerSetup` opens, lists the
-Hidden and the Visible Controllers by name, Search shows those whose name has the text typed, Add >> shows the selected
-hidden one, << Remove hides the selected visible one, and OK saves the setting.
+left out) and the inspector's Note Expression controller rows and Input
+([note-expression-setup.md](note-expression-setup.md)) don't list; none by default. Its dialog,
+`midi-controller-setup.rml`, which the UI command `midi.controllerSetup` opens, lists the Hidden and the Visible
+Controllers by name, Search shows those whose name has the text typed, Add >> shows the selected hidden one, << Remove
+hides the selected visible one, and OK saves the setting.
 
 ## In the UI
 

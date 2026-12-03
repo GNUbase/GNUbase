@@ -209,7 +209,8 @@ first.
 Parameter Selection also offers the MIDI expression kinds (#2207): Pitchbend, Aftertouch, Poly Pressure and CC 0 to CC
 127. Their editor and overlay use 0-1, with pitch bend centered at 0.5. Drawing, erasing and editing several selected
 notes use the same commands and undo steps as the common expressions. The MIDI kinds are listed by default; their
-inspector visibility and Parameter Color rows are the remaining part of #2207.
+track's inspector visibility and Parameter Color settings apply as for the common expressions
+([note-expression-setup.md](note-expression-setup.md)).
 
 - **Overlay** (p. 1303). With Show Note Expression Data each point of a note is a line over the note box, from the point
   to the type's next one (or the note's end) at its value, as playback holds a value until the next point. The values go
@@ -232,30 +233,30 @@ inspector visibility and Parameter Color rows are the remaining part of #2207.
   the row of the note double-clicked and kept inside the note display at the top and bottom rows, never narrower than
   its button, and it stays there as the pitches zoom; it shows their points of the chosen expression the same way. On
   notes narrower than its button it spreads their time over its whole width, so that its lines no longer lie over the
-  notes' time behind it and join their steps by the note display's coarser pixels, and only where it would end past
-  the note display's right edge it moves left to stay inside (#1713), so that an in-place editor's keeps still as the
-  project window scrolls (#1746); a window or zone that changes its width places it again. Its button at the top left
-  is Parameter Selection, a menu of the expressions that the selected notes have points of or their tracks' note
-  expression setups show (p. 1309, [note-expression-setup.md](note-expression-setup.md)), all seven by default. In it
-  the draw tool draws a point where it clicks, and a drag draws points along the way where the value changes (not one
-  per mouse position), replacing those of the expression in the range it went over; at the right edge it draws at the
-  last note's last tick. With Shift, tuning goes in semitone steps (Vertical Snap). The erase tool deletes the points
-  of the expression it is dragged over, a click those within a few dp: it is GNUbase's own, standing in until points can
-  be selected and deleted with Edit > Delete as the reference manual does (pp. 1310-1311). An edit reaches every
-  selected note at the time where it happens, each note's points from its own start, and is one undo step, named "Change
-  note expression" as the engine names a lone `note.replaceExpression`, also when it changes notes of several parts
-  (#1831). It sends each note the gesture reached only the range it swept and the points it drew there, not the note's
-  whole list: the editor reads the whole project after every change and shows the reads in order, so an edit made before
-  the read of the one before it arrived starts from the project as it was before that one, and the whole list would send
+  notes' time behind it and join their steps by the note display's coarser pixels, and only where it would end past the
+  note display's right edge it moves left to stay inside (#1713), so that an in-place editor's keeps still as the
+  project window scrolls (#1746); a window or zone that changes its width places it again. Its button at the top left is
+  Parameter Selection, a menu of the expressions that the selected notes have points of or their tracks' note expression
+  setups show (p. 1309, [note-expression-setup.md](note-expression-setup.md)), all 138 kinds by default. In it the draw
+  tool draws a point where it clicks, and a drag draws points along the way where the value changes (not one per mouse
+  position), replacing those of the expression in the range it went over; at the right edge it draws at the last note's
+  last tick. With Shift, tuning goes in semitone steps (Vertical Snap). The erase tool deletes the points of the
+  expression it is dragged over, a click those within a few dp: it is GNUbase's own, standing in until points can be
+  selected and deleted with Edit > Delete as the reference manual does (pp. 1310-1311). An edit reaches every selected
+  note at the time where it happens, each note's points from its own start, and is one undo step, named "Change note
+  expression" as the engine names a lone `note.replaceExpression`, also when it changes notes of several parts (#1831).
+  It sends each note the gesture reached only the range it swept and the points it drew there, not the note's whole
+  list: the editor reads the whole project after every change and shows the reads in order, so an edit made before the
+  read of the one before it arrived starts from the project as it was before that one, and the whole list would send
   that one's points back (#1795). While the project shown may lack an edit of the editor's (one is out, or the last one
   that changed points was answered after the read of the project shown), a note that the gesture reached goes also when
   the editor's copy has no change there, as the edit before may have drawn a point there. Otherwise an edit that changes
   nothing stays in the editor, so that it doesn't count as a change of the project, as a `history.transaction` of
   several parts would. An edit that changed nothing brings no read, and the project shown lacks nothing of it, so it
-  doesn't keep the editor behind (#1831). A gesture follows the mouse outside the window and ends where the button
-  goes up, with what it drew. A press elsewhere in the note display closes the editor, and so does a selection without
-  notes. The `.key-expression-step` lines, in the editor and over the notes, take no
-  mouse events: a client of the UI tools that clicks one reaches its note or `.key-expression-area`.
+  doesn't keep the editor behind (#1831). A gesture follows the mouse outside the window and ends where the button goes
+  up, with what it drew. A press elsewhere in the note display closes the editor, and so does a selection without notes.
+  The `.key-expression-step` lines, in the editor and over the notes, take no mouse events: a client of the UI tools
+  that clicks one reaches its note or `.key-expression-area`.
 
 The UI tests (`tests/keyeditor_ui_tests.cpp`) check the overlay's lines at their positions and values, volume's range
 and tuning beyond 48 semitones at the edge, the steps narrower than a pixel joined, opening the editor with a double
@@ -298,8 +299,6 @@ builder keeps all 131 MIDI kinds and ignores unknown kinds and points for keys w
 
 ## Not yet
 
-- The MIDI expressions' inspector rows with visibility, Parameter Color, In and `ui.hiddenControllers` (#2207). Their
-  points can be saved, played, edited, recorded and converted through the existing input-assignment path.
 - In the expression editor (pp. 1309-1313, #1655 until they get tickets of their own): One-Shot Mode, the Horizontal
   Snap button, Change Editor Size, the value at the mouse (Parameter Range), the smart controls on its borders (tilt,
   compress, scale, move, stretch), the Line tool, selecting points with a rectangle, deleting, moving, copying, pasting
