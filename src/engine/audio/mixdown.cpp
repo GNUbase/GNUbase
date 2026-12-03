@@ -151,9 +151,18 @@ namespace gnubase::engine
 							channel.midiSends.slots[i].on = false; // never reroute an omitted send to the main output
 					}
 				for (auto& send : channel.sends)
-					send.destination = channels.at(static_cast<size_t>(send.destination));
+				{
+					if (send.destination >= 0)
+						send.destination = channels.at(static_cast<size_t>(send.destination));
+					if (send.bus >= 0)
+					{
+						send.bus = busses.at(static_cast<size_t>(send.bus));
+						if (send.bus < 0)
+							send.destination = -1;
+					}
+				}
 				channel.sends.erase(std::remove_if(channel.sends.begin(), channel.sends.end(),
-										[](const RenderSend& send) { return send.destination < 0; }),
+										[](const RenderSend& send) { return send.destination < 0 && send.bus < 0; }),
 					channel.sends.end());
 				for (auto& event : channel.audioEvents)
 				{

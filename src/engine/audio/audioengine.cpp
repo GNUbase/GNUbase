@@ -161,6 +161,11 @@ namespace gnubase::engine
 			for (size_t b = 0; b < busses.size(); ++b)
 			{
 				const RenderBus& bus = busses[b];
+				if (bus.parentChannel != 0)
+				{
+					result[b].assign(static_cast<size_t>(channelCount(bus.format)), -1);
+					continue;
+				}
 				if (bus.parent >= 0)
 					continue;
 				const bool input = bus.direction == BusDirection::Input;
@@ -926,7 +931,7 @@ namespace gnubase::engine
 				program->mainPorts = ports[b];
 		for (size_t b = 0; b < snapshot.busses.size(); ++b)
 		{
-			if (snapshot.busses[b].parent >= 0)
+			if (snapshot.busses[b].parent >= 0 || snapshot.busses[b].parentChannel != 0)
 				continue;
 			if (snapshot.busses[b].mainMix)
 				program->mainOutput = static_cast<int>(program->outputs.size());
@@ -1443,9 +1448,12 @@ namespace gnubase::engine
 
 	std::vector<AudioEngine::GoingSend> AudioEngine::goingSends(const RenderSnapshot& snapshot) const
 	{
-		std::map<ObjectId, int> indices;
+		std::map<ObjectId, std::pair<int, int>> indices; // destination's parent channel and optional child bus
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
-			indices[snapshot.channels[i].id] = static_cast<int>(i);
+			indices[snapshot.channels[i].id] = {static_cast<int>(i), -1};
+		for (size_t i = 0; i < snapshot.busses.size(); ++i)
+			if (const auto parent = indices.find(snapshot.busses[i].parentChannel); parent != indices.end())
+				indices[snapshot.busses[i].id] = {parent->second.first, static_cast<int>(i)};
 		std::vector<GoingSend> going;
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
 		{
@@ -1458,7 +1466,8 @@ namespace gnubase::engine
 				ObjectId destination = 0; // where the send goes now
 				for (const RenderSend& send : channel.sends)
 					if (static_cast<size_t>(send.number) == number)
-						destination = snapshot.channels[static_cast<size_t>(send.destination)].id;
+						destination = send.bus >= 0 ? snapshot.busses[static_cast<size_t>(send.bus)].id
+													: snapshot.channels[static_cast<size_t>(send.destination)].id;
 				const auto& gains = state->second->sends[number];
 				std::vector<GoingSend> sends;
 				for (size_t slot = 0; slot < gains.size(); ++slot)
@@ -1466,7 +1475,9 @@ namespace gnubase::engine
 					const auto to = indices.find(gains[slot].destination);
 					if (to != indices.end() && gains[slot].destination != destination &&
 						gains[slot].gain.load(std::memory_order_relaxed) > 0.0f)
-						sends.push_back({{static_cast<int>(i), to->second, gains[slot].preFader}, number, slot});
+						sends.push_back(
+							{{static_cast<int>(i), to->second.first, gains[slot].preFader, to->second.second}, number,
+								slot});
 				}
 				if (sends.size() == gains.size() && destination != 0)
 				{
@@ -1618,7 +1629,9 @@ namespace gnubase::engine
 			for (const RenderSend& send : channel.sends)
 			{
 				const auto number = static_cast<size_t>(send.number);
-				const ObjectId destination = snapshot.channels[static_cast<size_t>(send.destination)].id;
+				const ObjectId destination = send.bus >= 0
+					? snapshot.busses[static_cast<size_t>(send.bus)].id
+					: snapshot.channels[static_cast<size_t>(send.destination)].id;
 				size_t slot = next[number][0].first != 0 ? 1 : 0;
 				bool fromSilence = state->played.load(std::memory_order_relaxed);
 				for (size_t candidate = 0; candidate < 2; ++candidate)
@@ -2615,7 +2628,7 @@ namespace gnubase::engine
 			for (const int port : used[b])
 				ports.push_back(port >= 0 ? Json(names[static_cast<size_t>(port)]) : Json(nullptr));
 			busses.push_back({{"bus", bus.id}, {"ports", std::move(ports)}});
-			if (bus.parent >= 0)
+			if (bus.parent >= 0 || bus.parentChannel != 0)
 				continue; // child busses use their parent's
 			for (const int port : used[b])
 			{

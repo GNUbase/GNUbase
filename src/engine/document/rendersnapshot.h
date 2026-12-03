@@ -26,8 +26,9 @@ namespace gnubase::engine
 		std::vector<std::string> ports; // as in Bus
 		int parent = -1;                // child busses: an index into RenderSnapshot::busses
 		std::vector<int> parentChannels;
-		bool mainMix = false; // the default output
-		double volume = 0.0;  // the fader, in dB
+		bool mainMix = false;       // the default output
+		double volume = 0.0;        // the fader, in dB
+		ObjectId parentChannel = 0; // a group/effect parent's id; stays an id when a mixdown drops downstream channels
 	};
 
 	struct RenderMedia
@@ -188,6 +189,7 @@ namespace gnubase::engine
 		int destination = 0; // an index into RenderSnapshot::channels
 		float gain = 0.0f;   // linear; 0 while it is off or silenced
 		bool preFader = false;
+		int bus = -1; // a group/effect child in RenderSnapshot::busses; destination is its parent channel's index
 	};
 
 	// A chord or scale of the chord track from start (samples) on, until the next: its pitch classes, bit n for

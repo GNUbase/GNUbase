@@ -471,9 +471,12 @@ namespace gnubase::engine
 			if (const Bus* bus = busOrNull(project, output))
 			{
 				require(bus->direction == BusDirection::Output, "bus " + idText(output) + " is an input bus");
-				return;
 			}
-			require(isSendDestination(project, output), "output must be an output bus, a group or an effect channel");
+			else
+			{
+				require(
+					isSendDestination(project, output), "output must be an output bus, a group or an effect channel");
+			}
 			require(!routingLoops(project, channel.id, output, changed),
 				"routing channel " + idText(channel.id) + " to " + idText(output) + " would make a loop");
 		}
@@ -1617,9 +1620,19 @@ namespace gnubase::engine
 		}
 
 		// Disconnects every channel whose input, output or send destination is one of the given objects.
-		void disconnect(Project& project, const std::vector<ObjectId>& gone, CommandContext& context)
+		void disconnect(Project& project, std::vector<ObjectId> gone, CommandContext& context)
 		{
+			// Removing a group/effect channel also removes its child destinations in the same undo step.
+			for (const Bus& bus : project.busses)
+				if (bus.parent != 0 && std::find(gone.begin(), gone.end(), bus.parent) != gone.end())
+				{
+					gone.push_back(bus.id);
+					context.emit("bus.removed", {{"bus", bus.id}});
+				}
 			const auto isGone = [&gone](ObjectId id) { return std::find(gone.begin(), gone.end(), id) != gone.end(); };
+			project.busses.erase(std::remove_if(project.busses.begin(), project.busses.end(),
+									 [&isGone](const Bus& bus) { return isGone(bus.id); }),
+				project.busses.end());
 			for (auto& [id, channel] : project.channels)
 			{
 				const bool input = channel.input != 0 && isGone(channel.input);
@@ -1932,14 +1945,26 @@ namespace gnubase::engine
 			std::map<ObjectId, ObjectId> channels;
 			std::vector<std::pair<std::string, Json>> added;
 			const ObjectId copy = copyTrack(project, id, parent, channels, added);
+			std::map<ObjectId, ObjectId> targets = channels;
+			const std::vector<Bus> previous = project.busses;
+			for (const Bus& bus : previous)
+				if (const auto target = channels.find(bus.parent); target != channels.end())
+				{
+					Bus child = bus;
+					child.id = project.newId();
+					child.parent = target->second;
+					targets[bus.id] = child.id;
+					project.busses.push_back(child);
+					added.emplace_back("bus.added", Json{{"bus", toJson(child)}});
+				}
 			// Channels that played or sent to a copied channel play or send to its copy.
 			for (const auto& [original, duplicate] : channels)
 			{
 				Channel& channel = project.channels.at(duplicate);
-				if (const auto output = channels.find(channel.output); output != channels.end())
+				if (const auto output = targets.find(channel.output); output != targets.end())
 					channel.output = output->second;
 				for (Send& send : channel.sends)
-					if (const auto destination = channels.find(send.destination); destination != channels.end())
+					if (const auto destination = targets.find(send.destination); destination != targets.end())
 						send.destination = destination->second;
 				for (midi::EffectSlot& slot : channel.midiSends.slots)
 					if (const auto output = channels.find(slot.output); output != channels.end())
@@ -2340,6 +2365,16 @@ namespace gnubase::engine
 				require(type != TrackType::Midi, "a MIDI channel has no audio channels");
 				require(type != TrackType::Vca, "a VCA channel has no audio channels");
 				changed.format = channelFormat(parameters, channel.format);
+				if (changed.format != channel.format)
+					for (const Bus& bus : project.busses)
+						if (bus.parent == channel.id)
+						{
+							const int channels = channelCount(changed.format);
+							require(channelCount(bus.format) < channels &&
+									std::all_of(bus.parentChannels.begin(), bus.parentChannels.end(),
+										[channels](int index) { return index >= 0 && index < channels; }),
+								"format would invalidate child bus " + idText(bus.id));
+						}
 			}
 			require(type != TrackType::Vca ||
 					(!parameters.contains("input") && !parameters.contains("output") &&
@@ -2615,23 +2650,32 @@ namespace gnubase::engine
 			const Json& parameters = context.parameters();
 			Bus bus;
 			bus.parent = parameters.value("parent", ObjectId{0});
-			const Bus* parent = bus.parent != 0 ? &findBus(project, bus.parent) : nullptr;
-			require(parameters.contains("direction") || parent != nullptr, "a bus needs a direction: input or output");
-			bus.direction = parent != nullptr && !parameters.contains("direction")
-				? parent->direction
-				: busDirection(parameters.at("direction"));
+			const Bus* parent = busOrNull(project, bus.parent);
+			const bool channelParent =
+				project.channels.count(bus.parent) != 0 && isSendDestination(project, bus.parent);
+			require(bus.parent == 0 || parent != nullptr || channelParent,
+				"a child bus's parent must be a top-level bus or a group or effect channel");
+			require(parameters.contains("direction") || bus.parent != 0, "a bus needs a direction: input or output");
+			bus.direction = parent != nullptr ? parent->direction : BusDirection::Output;
+			if (parameters.contains("direction"))
+				bus.direction = busDirection(parameters.at("direction"));
+			ChannelFormat parentFormat = ChannelFormat::None;
+			if (parent != nullptr)
+				parentFormat = parent->format;
+			else if (channelParent)
+				parentFormat = project.channels.at(bus.parent).format;
 			bus.format = channelFormat(parameters, ChannelFormat::Stereo);
 			bus.ports = parameters.value("ports", std::vector<std::string>());
 			if (parameters.contains("parentChannels")) // without a parent, checkBus refuses them
 				bus.parentChannels = parentChannelsFromJson(parameters.at("parentChannels"));
-			if (parent != nullptr)
+			if (bus.parent != 0)
 			{
-				require(parent->parent == 0, "a child bus's parent must be a top-level bus");
+				require(parent == nullptr || parent->parent == 0, "a child bus's parent must be a top-level bus");
 				if (!parameters.contains("parentChannels"))
 					// The speakers both formats have.
 					for (const Speaker speaker : speakers(bus.format))
 					{
-						const std::vector<Speaker>& available = speakers(parent->format);
+						const std::vector<Speaker>& available = speakers(parentFormat);
 						const auto found = std::find(available.begin(), available.end(), speaker);
 						require(found != available.end(),
 							std::string("the parent doesn't have the speakers of a ") + formatName(bus.format) +
@@ -2644,12 +2688,12 @@ namespace gnubase::engine
 			{
 				bus.name = parameters.at("name").get<std::string>();
 			}
-			else if (parent != nullptr)
+			else if (bus.parent != 0)
 			{
 				std::string names;
 				for (const int channel : bus.parentChannels)
 					names.append(names.empty() ? "" : " ")
-						.append(speakerName(speakers(parent->format)[static_cast<size_t>(channel)]));
+						.append(speakerName(speakers(parentFormat)[static_cast<size_t>(channel)]));
 				bus.name = uniqueBusName(project, formatLabel(bus.format) + " (" + names + ")");
 			}
 			else
@@ -2899,16 +2943,17 @@ namespace gnubase::engine
 				throw CommandError(std::string("the preset is invalid: ") + error.what());
 			}
 
-			std::vector<ObjectId> old; // the busses of the direction, in order
+			// Group/effect children belong to their track, not to the hardware configuration.
+			const auto hardware = [&project, direction](const Bus& bus)
+			{ return bus.direction == direction && project.channels.count(bus.parent) == 0; };
+			std::vector<ObjectId> old; // the hardware busses of the direction, in order
 			for (const Bus& bus : project.busses)
-				if (bus.direction == direction)
+				if (hardware(bus))
 					old.push_back(bus.id);
-			const auto first = std::find_if(project.busses.begin(), project.busses.end(),
-				[direction](const Bus& bus) { return bus.direction == direction; });
+			const auto first = std::find_if(project.busses.begin(), project.busses.end(), hardware);
 			const auto at = first - project.busses.begin();
-			project.busses.erase(std::remove_if(project.busses.begin(), project.busses.end(),
-									 [direction](const Bus& bus) { return bus.direction == direction; }),
-				project.busses.end());
+			project.busses.erase(
+				std::remove_if(project.busses.begin(), project.busses.end(), hardware), project.busses.end());
 			project.busses.insert(project.busses.begin() + at, created.begin(), created.end());
 			for (const Bus& bus : created)
 			{
@@ -5182,9 +5227,11 @@ namespace gnubase::engine
 				"and direction, e.g. \"Stereo In 2\". ports: the device port of each channel by name (see "
 				"audio.ports), an empty name for none; without ports the bus takes consecutive device ports in bus "
 				"order. A port can serve several busses. The first output bus becomes the main mix. A child bus "
-				"routes to some channels of its parent, a top-level bus of the same direction with more channels "
-				"(direction may be left out): parentChannels are the parent's channel indices, one per channel of the "
-				"child, by default the speakers both formats have; it uses its parent's ports.",
+				"routes to some channels of its parent: a top-level bus of the same direction, or a group/effect "
+				"channel (output direction), with more channels. direction may be left out. parentChannels are the "
+				"parent's channel indices, one per child channel, by default the speakers both formats have. "
+				"A child has no ports of its own; a group/effect child enters before its parent's processing. "
+				"Group/effect children are destinations for outputs and sends.",
 				objectSchema({{"direction", directions}, {"name", stringSchema}, {"format", formats},
 					{"channels", integerSchema}, {"ports", portNames}, {"parent", idSchema},
 					{"parentChannels", arraySchema(integerSchema)}}),
@@ -5443,7 +5490,8 @@ namespace gnubase::engine
 		const std::array<Json, 3> sections = sectionSchemas();
 		add(engine,
 			{"channel.set", 1,
-				"Changes a channel's format (or channels, as in bus.add), input (an input bus, an output bus or a "
+				"Changes a channel's format (or channels, as in bus.add; refused if it invalidates a child bus), "
+				"input (an input bus, an output bus or a "
 				"group or effect channel, which the audio track then records from: it plays what they play, such as a "
 				"downmix of the tracks routed to a group, as long as its own audio doesn't come back to it) or output "
 				"(an output bus or a group channel; for MIDI tracks an instrument channel). 0 disconnects. Audio "
@@ -5543,7 +5591,8 @@ namespace gnubase::engine
 				"crossfade with their input over 5 ms when they switch on or off, and turning the limiter on "
 				"changes the channel's latency and starts it with 1 ms of silence. sends (audio channels only) "
 				"changes the channel's eight sends, each by its send number (1 to 8) and only in what it has: "
-				"destination (a group or effect channel, 0 for none), on, level (dB, from -144 to the project's "
+				"destination (a group/effect channel or its child bus, 0 for none), on, level (dB, from -144 to the "
+				"project's "
 				"maxVolume, stopping there, default 0) and preFader (before the fader and the mute button, after the "
 				"strip's sections; default after the fader). A send starts off and without a destination. Neither "
 				"an output, a send nor an input may lead back to the channel through other outputs, sends and "

@@ -106,6 +106,20 @@ namespace gnubase::engine::graph
 			}
 			graph.audio.push_back({previous, firstChannel + static_cast<int>(i)});
 		}
+		// Group/effect children enter before the parent's inserts, strip and fader. A mixdown of the child alone
+		// can omit its downstream parent, in which case there is no connection to make.
+		for (size_t i = 0; i < snapshot.busses.size(); ++i)
+			if (const RenderBus& bus = snapshot.busses[i]; bus.parentChannel != 0)
+			{
+				const auto parent = std::find_if(snapshot.channels.begin(), snapshot.channels.end(),
+					[&bus](const RenderChannel& channel) { return channel.id == bus.parentChannel; });
+				if (parent == snapshot.channels.end())
+					continue;
+				const int child = static_cast<int>(i);
+				const int target = entry[static_cast<size_t>(parent - snapshot.channels.begin())];
+				graph.audio.push_back({child, target});
+				graph.channelMaps.push_back({child, target, bus.parentChannels});
+			}
 
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
 		{
@@ -145,19 +159,19 @@ namespace gnubase::engine::graph
 			const RenderChannel& channel = snapshot.channels[i];
 			const int from = firstChannel + static_cast<int>(i);
 			const ChannelFormat output = pannerOutput(channel.panner);
-			const auto addSend = [&](int destination, bool preFader)
+			const auto addSend = [&](int destination, bool preFader, int bus)
 			{
 				const int node = static_cast<int>(graph.nodes.size());
 				graph.nodes.push_back({NodeKind::Send, channel.id,
 					preFader || output == ChannelFormat::None ? channel.format : output, nullptr});
 				(preFader ? graph.events : graph.audio).push_back({from, node});
-				graph.audio.push_back({node, entry[static_cast<size_t>(destination)]});
+				graph.audio.push_back({node, bus >= 0 ? bus : entry[static_cast<size_t>(destination)]});
 			};
 			for (const RenderSend& send : channel.sends)
-				addSend(send.destination, send.preFader);
+				addSend(send.destination, send.preFader, send.bus);
 			for (const FadingSend& send : fadingSends)
 				if (send.channel == static_cast<int>(i))
-					addSend(send.destination, send.preFader);
+					addSend(send.destination, send.preFader, send.bus);
 		}
 
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)

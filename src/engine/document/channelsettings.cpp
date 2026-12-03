@@ -69,8 +69,8 @@ namespace gnubase::engine
 			{
 				send.level = std::clamp(send.level, g_minChannelVolume, project.maxVolume);
 				if (send.destination != 0 &&
-					(clipboard.project != model.openedRevision() || project.channels.count(send.destination) == 0 ||
-						!isSendDestination(project, send.destination) || routingLoops(project, id, send.destination)))
+					(clipboard.project != model.openedRevision() || !isSendDestination(project, send.destination) ||
+						routingLoops(project, id, send.destination)))
 					send.destination = 0;
 			}
 			replaceSlots(project, context, id, clipboard.slots);

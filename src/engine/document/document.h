@@ -53,7 +53,7 @@ namespace gnubase::engine
 		// The device port each channel uses, by name; empty for none. No ports at all: the bus takes consecutive
 		// device ports in bus order. Child busses have none: they use their parent's.
 		std::vector<std::string> ports;
-		ObjectId parent = 0;             // child busses: a top-level bus of the same direction
+		ObjectId parent = 0;             // child busses: a top-level bus, or a group/effect channel (output direction)
 		std::vector<int> parentChannels; // child busses: the parent's channel each of its channels is
 		bool mainMix = false;            // the default output; exactly one top-level output bus has it
 		double volume = 0.0;             // the fader, in dB from g_minChannelVolume to the project's maximum volume
@@ -1925,7 +1925,7 @@ namespace gnubase::engine
 	// excluded: false for a folder that isn't there, one in a loop, and excluded or a folder inside it.
 	bool poolFolderOutside(const Project& project, ObjectId folder, ObjectId excluded);
 
-	// Whether a channel can be a send's destination: a group or effect channel, or a folder's group channel.
+	// Whether an object can take sends: a group/effect channel (including a folder's), or one of its child busses.
 	bool isSendDestination(const Project& project, ObjectId channel);
 
 	// Whether audio from a source can be an audio track's input (reference manual pp. 472-473): an input bus, an
