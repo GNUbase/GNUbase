@@ -51,9 +51,8 @@ before the first point and after the last one ([automation-tracks.md](automation
 info line shows the selected automation points with their Terminator field (p. 881, [inspector.md](inspector.md)):
 Yes sets `terminator` on every selected point, one undo step, and makes the gap up to the next point.
 
-## Not yet
-
-- The automation panel's settings page.
+The automation panel's Settings page, which sets this among its options, is in
+[automation-panel.md](automation-panel.md).
 
 ## Checks
 

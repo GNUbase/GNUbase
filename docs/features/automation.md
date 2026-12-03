@@ -1,7 +1,9 @@
 # Automation
 
 Automation lanes, their points and how they play (#120). The project window shows and edits them on automation
-tracks ([automation-tracks.md](automation-tracks.md)).
+tracks ([automation-tracks.md](automation-tracks.md)), and the automation panel
+([automation-panel.md](automation-panel.md)) opens from Project > Automation or F6 in the right zone or a window of
+its own.
 
 - **Automation** (#120) lives in lanes (`AutomationLane`): one per track and target, with a read flag and points. A
 target is the channel's `volume`, `pan` or the combined panner's `panLeft` and `panRight` ([mixer.md](mixer.md)), its

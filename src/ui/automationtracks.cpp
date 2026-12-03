@@ -171,9 +171,45 @@ namespace gnubase::ui
 			m_binding.send("history.transaction",
 				{{"description", "Delete Automation Points"}, {"commands", std::move(commands)}});
 		};
-		// Virgin territory isn't an undo step: the curves show their gaps anew when the settings change.
-		m_subscriptions.push_back(
-			m_binding.on("automation.changed", [this](const engine::Event&) { requestProject(); }));
+		// Virgin territory isn't an undo step: the curves show their gaps anew when the settings change. The Last
+		// Touched Parameter setting comes with the same event (reference manual pp. 880, 894, #123).
+		m_subscriptions.push_back(m_binding.on("automation.changed",
+			[this](const engine::Event& event)
+			{
+				m_lastTouchedParameter = event.data.value("lastTouchedParameter", m_lastTouchedParameter);
+				requestProject();
+			}));
+		// The last touched parameters: the parameter selector lists them at the top (p. 880), and Show at Top moves
+		// the touched parameter's automation track to the top of the track's.
+		m_subscriptions.push_back(m_binding.on("automation.touched",
+			[this](const engine::Event& event)
+			{
+				m_touched = event.data.at("touched");
+				if (m_lastTouchedParameter == "atTop")
+					moveTouchedToTop();
+			}));
+		m_binding.send("automation.get", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+					m_lastTouchedParameter = result.value.value("lastTouchedParameter", "off");
+			});
+		requestTouched();
+	}
+
+	void EventDisplay::requestTouched()
+	{
+		// channel.set records the last touched parameters without announcing (#123), so the list is read anew with
+		// every project read too.
+		m_binding.send("automation.touched", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				m_touched = result.value.at("touched");
+				if (m_lastTouchedParameter == "atTop")
+					moveTouchedToTop();
+			});
 	}
 
 	void EventDisplay::readAutomation(const Json& project)
@@ -260,6 +296,7 @@ namespace gnubase::ui
 		for (auto lane = m_selectedPoints.begin(); lane != m_selectedPoints.end();)
 			lane = lane->second.empty() ? m_selectedPoints.erase(lane) : std::next(lane);
 		requestChangedTargets();
+		requestTouched(); // the last touched parameters, which channel.set records without announcing (#123)
 	}
 
 	void EventDisplay::requestChangedTargets()
@@ -304,8 +341,13 @@ namespace gnubase::ui
 		if (open == m_openAutomation.end())
 			return lanes;
 		for (const uint64_t lane : open->second)
-			if (const auto found = m_automation.find(lane); found != m_automation.end() && found->second.track == track)
+		{
+			const auto known = m_automation.find(lane);
+			const auto unadded = m_unadded.find(lane);
+			if ((known != m_automation.end() && known->second.track == track) ||
+				(unadded != m_unadded.end() && unadded->second.at("track").get<uint64_t>() == track))
 				lanes.push_back(lane);
+		}
 		return lanes;
 	}
 
@@ -401,27 +443,85 @@ namespace gnubase::ui
 			return;
 		}
 		const std::vector<uint64_t> shown = openLanes(track);
-		for (const Json& target : *targets)
+		// Shows the target's automation track, with its lane or unadded. False if it shows already.
+		const auto open = [&](const Json& target)
 		{
+			// By its target, not its lane's id: the targets may be newer than the project read that shows the
+			// lanes, an unadded lane's id being one the project doesn't have yet.
+			for (const uint64_t shownLane : shown)
+			{
+				uint64_t shownTrack = 0;
+				Json shownTarget;
+				if (const auto found = m_automation.find(shownLane); found != m_automation.end())
+				{
+					shownTrack = found->second.track;
+					shownTarget = found->second.target;
+				}
+				else if (const Json* unadded = unaddedLane(shownLane); unadded != nullptr)
+				{
+					shownTrack = unadded->at("track").get<uint64_t>();
+					shownTarget = unadded->at("target");
+				}
+				if (shownTrack == track && shownTarget == target.at("target"))
+					return false;
+			}
 			auto lane = target.at("lane").get<uint64_t>();
 			// Targets read before a lane was added still say it has none: the project's lanes know better.
 			for (const auto& [id, known] : m_automation)
 				if (lane == 0 && known.track == track && known.target == target.at("target"))
 					lane = id;
-			if (lane != 0 && std::find(shown.begin(), shown.end(), lane) != shown.end())
-				continue;
 			if (lane != 0 && m_automation.count(lane) != 0)
-			{
 				m_openAutomation[track].push_back(lane);
-				reload();
-			}
 			else
-			{
 				m_openAutomation[track].push_back(addUnaddedLane(track, target.at("target")));
-				reload();
-			}
+			reload();
+			return true;
+		};
+		// Show on Next Automation Track (reference manual p. 894): the last touched parameter that no automation
+		// track shows, instead of the next in automationLane.targets' order.
+		if (m_lastTouchedParameter == "nextAutomationTrack")
+			for (const Json& touched : touchedTargets(track))
+				for (const Json& target : *targets)
+					if (target.at("target") == touched && open(target))
+						return;
+		for (const Json& target : *targets)
+			if (open(target))
+				return;
+	}
+
+	std::vector<Json> EventDisplay::touchedTargets(uint64_t track) const
+	{
+		std::vector<Json> result;
+		for (const Json& entry : m_touched)
+			if (entry.value("track", uint64_t{0}) == track)
+				result.push_back(entry.at("target"));
+		return result;
+	}
+
+	void EventDisplay::moveTouchedToTop()
+	{
+		// Show at Top (reference manual p. 894): the last touched parameter's automation track goes to the top of
+		// its track's.
+		if (m_touched.empty())
 			return;
-		}
+		const Json& entry = m_touched.at(0);
+		const auto track = entry.value("track", uint64_t{0});
+		const auto open = m_openAutomation.find(track);
+		if (open == m_openAutomation.end())
+			return;
+		for (const auto& [id, lane] : m_automation)
+			if (lane.track == track && lane.target == entry.at("target"))
+			{
+				auto& lanes = open->second;
+				const auto found = std::find(lanes.begin(), lanes.end(), id);
+				if (found != lanes.end() && found != lanes.begin())
+				{
+					lanes.erase(found);
+					lanes.insert(lanes.begin(), id);
+					reload();
+				}
+				return;
+			}
 	}
 
 	void EventDisplay::showOnlyPlugin(uint64_t lane)

@@ -32,5 +32,20 @@
 		<button id="dock" title="Dock the panel in its zone">Dock</button>
 	</div>
 	<div id="panel-content" class="panel-content"/>
+	<!-- The automation panel's Automation Functions menu, for when it shows in this window (reference manual p. 889,
+	     docs/features/automation-panel.md), which ui::AutomationPanel runs -->
+	<menu id="automation-functions-menu">
+		<menuitem function="deleteAll">Delete All Automation in Project</menuitem>
+		<menuitem function="deleteSelectedTracks">Delete Automation of Selected Tracks</menuitem>
+		<menuitem function="deleteInRange">Delete Automation in Range</menuitem>
+		<menuseparator/>
+		<menuitem function="copyAll">Copy Automation of All Tracks</menuitem>
+		<menuitem function="copySelected">Copy Automation of Selected Tracks</menuitem>
+		<menuitem function="copySelectedParameters">Copy Automation of Selected Parameters</menuitem>
+		<menuseparator/>
+		<menuitem function="pasteAll">Paste Automation of All Tracks</menuitem>
+		<menuitem function="pasteSelected">Paste Automation of Selected Tracks</menuitem>
+		<menuitem function="pasteSelectedParameters">Paste Automation of Selected Parameters</menuitem>
+	</menu>
 </body>
 </rml>

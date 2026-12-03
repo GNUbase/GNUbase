@@ -478,6 +478,9 @@ namespace gnubase::ui
 		const engine::Json* unaddedLane(uint64_t lane) const;
 		// automationLane.targets for a track whose automation shows, or null until it is in.
 		const engine::Json* automationTargets(uint64_t track) const;
+		// The track's last touched parameters' targets, most recent first (automation.touched): the parameter
+		// selector lists them at the top (reference manual p. 880, #123).
+		std::vector<engine::Json> touchedTargets(uint64_t track) const;
 		// The selected automation points, by lane, also in the root's attribute automation-selection ("lane:point"
 		// pairs). Selecting events deselects them, and the other way round.
 		const std::map<uint64_t, std::set<uint64_t>>& selectedPoints() const { return m_selectedPoints; }
@@ -622,6 +625,12 @@ namespace gnubase::ui
 			int64_t end = 0;
 		};
 		void findControls();
+		// Every listener the display has on its root and document off them; the destructor calls it, and
+		// clearElements too, while the old root and document still exist.
+		void removeListeners();
+		// Nulls every element pointer the display keeps, when live reload loads its document again and frees the
+		// old one: the display shows nothing more, and its binding answers stop (m_alive reset).
+		void clearElements();
 		void requestMarkers();
 		void readMarkerMagnets(const engine::Json& project); // m_markers, from a project.get answer
 		void click(Rml::Element* target, bool control);      // control: with Ctrl (Cmd on macOS) held
@@ -949,6 +958,8 @@ namespace gnubase::ui
 		void requestChangedTargets();
 		// Asks for the track's automationLane.targets again; then runs when they are in.
 		void requestTargets(uint64_t track, std::function<void()> then = {});
+		// Asks for automation.touched again; with Show at Top, moves the last touched parameter's track to the top.
+		void requestTouched();
 		// A lane for an automation track that shows the target on the track without a lane yet, its id.
 		uint64_t addUnaddedLane(uint64_t track, const engine::Json& target);
 		void reload();              // the lanes again, from the project as it was last read
@@ -1007,6 +1018,9 @@ namespace gnubase::ui
 		void replacePoints(const AutomationView& lane, double start, double end, const std::vector<CurvePoint>& points);
 		void showPointSelection();
 		std::vector<uint64_t> openLanes(uint64_t track) const; // the lanes a track shows, that still exist
+		// Show at Top (reference manual p. 894): the last touched parameter's automation track goes to the top of
+		// its track's (#123).
+		void moveTouchedToTop();
 
 		engine::Engine& m_engine;
 		EngineBinding& m_binding;
@@ -1016,6 +1030,8 @@ namespace gnubase::ui
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for the binding's answers after it went
 		Rml::ObserverPtr<Rml::Element> m_root;
 		Rml::Element* m_document = nullptr;
+		Rml::String
+			m_reloadEvent; // g_documentReloadEvent, made once: the destructor removes the listener without allocating
 		Rml::Element* m_overview = nullptr;
 		EventLanes* m_overviewEvents = nullptr;
 		Rml::Element* m_overviewView = nullptr;
@@ -1274,10 +1290,12 @@ namespace gnubase::ui
 		std::map<uint64_t, engine::Json> m_unadded;                 // the unadded lanes that show, by id
 		uint64_t m_nextUnadded = uint64_t{1} << 52;                 // above the project's ids, exact as a double
 		std::map<uint64_t, engine::Json> m_targets;                 // automationLane.targets, by track
-		std::map<uint64_t, std::string> m_targetsKeys; // by track, what its targets depended on when last asked
-		std::vector<uint64_t> m_laneAutomation;        // each display lane's automation lane, or 0
-		std::vector<int> m_laneTakes;                  // each display lane's track lane, or -1
-		std::set<uint64_t> m_lanesShown;               // the tracks whose lanes show
+		std::map<uint64_t, std::string> m_targetsKeys;  // by track, what its targets depended on when last asked
+		engine::Json m_touched = engine::Json::array(); // automation.touched: the last touched parameters, newest first
+		std::string m_lastTouchedParameter = "off"; // automation.set's lastTouchedParameter, from automation.changed
+		std::vector<uint64_t> m_laneAutomation;     // each display lane's automation lane, or 0
+		std::vector<int> m_laneTakes;               // each display lane's track lane, or -1
+		std::set<uint64_t> m_lanesShown;            // the tracks whose lanes show
 		std::map<uint64_t, std::set<uint64_t>> m_selectedPoints;
 		Rml::Element* m_automationArea = nullptr; // the curves, a .automation-lane each
 		Rml::Element* m_editor = nullptr;         // .automation-editor around the selected points
