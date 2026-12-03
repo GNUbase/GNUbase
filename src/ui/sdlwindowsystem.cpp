@@ -757,13 +757,16 @@ namespace gnubase::ui
 			// SDL doesn't release the mouse buttons with the focus, and the button may go up over another application,
 			// e.g. after Alt+Tab: the context's drag ends here instead of following the mouse without a button
 			// (#1191). The mouse leaves first, so that the button going up clicks nothing.
+			WindowEvent input{WindowEventKind::Input, id};
 			if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && m_leftHeld.erase(id) != 0)
 			{
 				target->second->ProcessMouseLeave();
 				target->second->ProcessMouseButtonUp(0, RmlSDL::GetKeyModifierState());
+				input.buttonUp = 0;
 			}
+			if (event.type == SDL_EVENT_MOUSE_BUTTON_UP)
+				input.buttonUp = RmlSDL::ConvertMouseButton(event.button.button);
 			const bool unused = RmlSDL::InputEventHandler(target->second, window, event);
-			WindowEvent input{WindowEventKind::Input, id};
 			// One key command per press, and again on the OS's key repeats for those that ask for them.
 			if (event.type == SDL_EVENT_KEY_DOWN && unused)
 				input.key = KeyPress{RmlSDL::ConvertKey(static_cast<int>(event.key.key)), RmlSDL::GetKeyModifierState(),

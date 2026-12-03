@@ -45,6 +45,11 @@ namespace
 		return {selector, 0, std::nullopt};
 	}
 
+	ui::Target point(int x, int y)
+	{
+		return {"", 0, ui::Point{x, y}};
+	}
+
 	// The one element that the selector matches, as MCP's ui_dom shows it.
 	Json element(test::UiApp& app, const std::string& selector)
 	{
@@ -275,13 +280,12 @@ TEST_CASE(
 	test::UiApp app;
 	const ValuesPage page(app);
 	Rml::Element& pan = *page.document->GetElementById("pan");
-	Rml::Context& context = app.main().context();
 	const Json box = page.box("#pan");
 	const int x = box.at("x").get<int>() + (box.at("width").get<int>() / 2);
 	const int y = box.at("y").get<int>() + (box.at("height").get<int>() / 2);
-	context.ProcessMouseMove(x, y, 0);
-	context.ProcessMouseButtonDown(0, 0);
-	context.ProcessMouseMove(x, y - 10, 0);
+	app.ui().move(std::nullopt, point(x, y));
+	app.ui().press(std::nullopt, {}, ui::MouseButton::Left);
+	app.ui().move(std::nullopt, point(x, y - 10));
 	const float dragged = page.value("#pan");
 	CHECK(dragged > 0.0F);
 
@@ -289,20 +293,20 @@ TEST_CASE(
 	// and the drag goes on from where the mouse put it.
 	pan.SetAttribute("value", "-30");
 	CHECK(page.value("#pan") == dragged);
-	context.ProcessMouseMove(x, y - 20, 0);
+	app.ui().move(std::nullopt, point(x, y - 20));
 	CHECK(page.value("#pan") == Catch::Approx(dragged + 10.0F));
 	// The drag changed the value after it: the end of the drag keeps the drag's.
-	context.ProcessMouseButtonUp(0, 0);
+	app.ui().release(std::nullopt, {}, ui::MouseButton::Left);
 	CHECK(page.value("#pan") == Catch::Approx(dragged + 10.0F));
 
 	// A value set after the last change of the drag shows when it ends.
-	context.ProcessMouseButtonDown(0, 0);
-	context.ProcessMouseMove(x, y - 30, 0);
+	app.ui().press(std::nullopt, {}, ui::MouseButton::Left);
+	app.ui().move(std::nullopt, point(x, y - 30));
 	const float again = page.value("#pan");
 	CHECK(again > dragged + 10.0F);
 	pan.SetAttribute("value", "-40");
 	CHECK(page.value("#pan") == again);
-	context.ProcessMouseButtonUp(0, 0);
+	app.ui().release(std::nullopt, {}, ui::MouseButton::Left);
 	CHECK(page.value("#pan") == -40.0F);
 
 	// Without a drag, it shows at once.
@@ -317,11 +321,11 @@ TEST_CASE(
 			event.GetTargetElement()->SetAttribute("value", ui::widgets::format(tens * 10.0F));
 		});
 	pan.AddEventListener(Rml::EventId::Change, &rounding);
-	context.ProcessMouseMove(x, y, 0);
-	context.ProcessMouseButtonDown(0, 0);
-	context.ProcessMouseMove(x, y - 13, 0);
+	app.ui().move(std::nullopt, point(x, y));
+	app.ui().press(std::nullopt, {}, ui::MouseButton::Left);
+	app.ui().move(std::nullopt, point(x, y - 13));
 	CHECK(page.value("#pan") == 20.0F);
-	context.ProcessMouseButtonUp(0, 0);
+	app.ui().release(std::nullopt, {}, ui::MouseButton::Left);
 	CHECK(page.value("#pan") == 20.0F);
 	pan.RemoveEventListener(Rml::EventId::Change, &rounding);
 }
@@ -572,11 +576,6 @@ namespace
 	bool visible(test::UiApp& app, const std::string& selector)
 	{
 		return element(app, selector).at("visible").get<bool>();
-	}
-
-	ui::Target point(int x, int y)
-	{
-		return {"", 0, ui::Point{x, y}};
 	}
 
 	// The main window's size in pixels.
@@ -1262,9 +1261,9 @@ TEST_CASE("Alt opens the menu bar's first menu on Windows and Linux, and closes 
 	CHECK_FALSE(visible(app, "#file"));
 
 	// Nor when a mouse button goes up or the wheel turns while it's held: Alt during a drag copies events.
-	context.ProcessMouseButtonDown(0, 0);
+	app.ui().press(std::nullopt, {}, ui::MouseButton::Left);
 	context.ProcessKeyDown(Rml::Input::KI_LMENU, Rml::Input::KM_ALT);
-	context.ProcessMouseButtonUp(0, Rml::Input::KM_ALT);
+	app.ui().release(std::nullopt, {}, ui::MouseButton::Left, {"alt"});
 	context.ProcessKeyUp(Rml::Input::KI_LMENU, 0);
 	CHECK_FALSE(visible(app, "#file"));
 	context.ProcessKeyDown(Rml::Input::KI_LMENU, Rml::Input::KM_ALT);
@@ -2219,20 +2218,19 @@ TEST_CASE("list views with dragscroll scroll while a drag in them is held past t
 	const int y = handle.at("y").get<int>() + 5;
 	const int top = box.at("y").get<int>();
 	const int bottom = top + box.at("height").get<int>();
-	Rml::Context& context = app.main().context();
 	const auto end = [view] { return view->GetScrollHeight() - view->GetClientHeight(); };
 	REQUIRE(end() > 0.0F);
 
 	// The mouse held still below the view scrolls it down to its end, above it back up.
-	context.ProcessMouseMove(x, y, 0);
-	context.ProcessMouseButtonDown(0, 0);
-	context.ProcessMouseMove(x, y + 2, 0);
-	context.ProcessMouseMove(x, bottom + 60, 0);
+	app.ui().move(std::nullopt, point(x, y));
+	app.ui().press(std::nullopt, {}, ui::MouseButton::Left);
+	app.ui().move(std::nullopt, point(x, y + 2));
+	app.ui().move(std::nullopt, point(x, bottom + 60));
 	CHECK(app.waitUntil([&] { return view->GetScrollTop() >= end(); }));
-	context.ProcessMouseMove(x, top - 60, 0);
+	app.ui().move(std::nullopt, point(x, top - 60));
 	CHECK(app.waitUntil([view] { return view->GetScrollTop() <= 0.0F; }));
-	context.ProcessMouseMove(x, bottom + 60, 0);
-	context.ProcessMouseButtonUp(0, 0);
+	app.ui().move(std::nullopt, point(x, bottom + 60));
+	app.ui().release(std::nullopt, {}, ui::MouseButton::Left);
 	app.waitUntil([] { return false; }, std::chrono::milliseconds(200));
 	const float released = view->GetScrollTop();
 	CHECK(released < end()); // the drag ended before it got there
@@ -2242,13 +2240,13 @@ TEST_CASE("list views with dragscroll scroll while a drag in them is held past t
 	// Without dragscroll, the view stays where it is.
 	view->RemoveAttribute("dragscroll");
 	view->SetScrollTop(0.0F);
-	context.ProcessMouseMove(x, y, 0);
-	context.ProcessMouseButtonDown(0, 0);
-	context.ProcessMouseMove(x, y + 2, 0);
-	context.ProcessMouseMove(x, bottom + 60, 0);
+	app.ui().move(std::nullopt, point(x, y));
+	app.ui().press(std::nullopt, {}, ui::MouseButton::Left);
+	app.ui().move(std::nullopt, point(x, y + 2));
+	app.ui().move(std::nullopt, point(x, bottom + 60));
 	app.waitUntil([] { return false; }, std::chrono::milliseconds(300));
 	CHECK(view->GetScrollTop() == 0.0F);
-	context.ProcessMouseButtonUp(0, 0);
+	app.ui().release(std::nullopt, {}, ui::MouseButton::Left);
 }
 
 namespace
@@ -2258,7 +2256,7 @@ namespace
 	struct DragScrollView
 	{
 		DragScrollView(test::UiApp& app, const ViewsPage& page, const std::string& handle)
-			: view(page.document->GetElementById("table")), context(app.main().context())
+			: view(page.document->GetElementById("table"))
 		{
 			REQUIRE(view != nullptr);
 			std::string rml = handle + "<table><tbody>";
@@ -2276,10 +2274,10 @@ namespace
 		// The button goes down on the handle and the mouse goes below the view, which scrolls it.
 		void dragBelow(test::UiApp& app)
 		{
-			context.ProcessMouseMove(x, y, 0);
-			context.ProcessMouseButtonDown(0, 0);
-			context.ProcessMouseMove(x, y + 2, 0);
-			context.ProcessMouseMove(x, below, 0);
+			app.ui().move(std::nullopt, point(x, y));
+			app.ui().press(std::nullopt, {}, ui::MouseButton::Left);
+			app.ui().move(std::nullopt, point(x, y + 2));
+			app.ui().move(std::nullopt, point(x, below));
 			REQUIRE(app.waitUntil([this] { return view->GetScrollTop() > 0.0F; }));
 		}
 
@@ -2291,7 +2289,6 @@ namespace
 		}
 
 		Rml::Element* view;
-		Rml::Context& context;
 		int x = 0;
 		int y = 0;
 		int below = 0;
@@ -2312,7 +2309,7 @@ TEST_CASE("list views stop scrolling for a drag when they lose the focus", "[ui]
 	other->Focus();
 	REQUIRE(!drag.view->IsPseudoClassSet("focus"));
 	CHECK(drag.staysAtTop(app));
-	drag.context.ProcessMouseButtonUp(0, 0);
+	app.ui().release(std::nullopt, {}, ui::MouseButton::Left);
 }
 
 TEST_CASE("list views stop scrolling for a drag whose element is gone, also with the focus still in the view", "[ui]")
@@ -2328,7 +2325,7 @@ TEST_CASE("list views stop scrolling for a drag whose element is gone, also with
 	// Kept alive, so that the view can't tell by a pointer that went null: the handle is no longer in the view.
 	const Rml::ElementPtr removed = drag.view->RemoveChild(handle);
 	CHECK(drag.staysAtTop(app));
-	drag.context.ProcessMouseButtonUp(0, 0);
+	app.ui().release(std::nullopt, {}, ui::MouseButton::Left);
 }
 
 TEST_CASE("list views stop scrolling for a drag whose element is no longer held, without a dragend", "[ui]")
@@ -2342,7 +2339,7 @@ TEST_CASE("list views stop scrolling for a drag whose element is no longer held,
 	REQUIRE(handle->IsPseudoClassSet("active"));
 	handle->SetPseudoClass("active", false);
 	CHECK(drag.staysAtTop(app));
-	drag.context.ProcessMouseButtonUp(0, 0);
+	app.ui().release(std::nullopt, {}, ui::MouseButton::Left);
 }
 
 TEST_CASE("table views keep the selection of rows rebuilt twice between two updates", "[ui]")

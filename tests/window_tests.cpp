@@ -725,6 +725,37 @@ TEST_CASE("UI automation takes screenshots of single elements and hovers over th
 	CHECK(near(green.pixel(green.width / 2, green.height / 2), g_green));
 }
 
+TEST_CASE("a button that UI automation holds is let go when the user's goes up in the window, also outside it", "[ui]")
+{
+	Gpu gpu;
+	const ui::Window& window = gpu.open("boxes.rml");
+	gpu.shell->step(milliseconds(0));
+	ui::Automation automation(*gpu.shell);
+	const auto held = [&automation] { return automation.windows().at("windows").at(0).at("heldButtons"); };
+	const auto mouse = [&window](Uint32 type, Uint8 button)
+	{
+		SDL_Event event{};
+		event.type = type;
+		event.button.windowID = window.id();
+		event.button.button = button;
+		event.button.x = -20.0F; // outside the window, where RmlUi sends no mouseup
+		event.button.y = -20.0F;
+		push(event);
+	};
+	for (const ui::MouseButton button : {ui::MouseButton::Left, ui::MouseButton::Right})
+		automation.press(std::nullopt, {"#box", 0, std::nullopt}, button);
+	CHECK(held() == engine::Json::array({"left", "right"}));
+
+	mouse(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_RIGHT);
+	gpu.shell->step(milliseconds(0));
+	CHECK(held() == engine::Json::array({"left"}));
+	// Held by the user too, the left button goes up when the window loses the keyboard focus (#1191).
+	mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT);
+	push(windowEvent(SDL_EVENT_WINDOW_FOCUS_LOST, window));
+	gpu.shell->step(milliseconds(0));
+	CHECK(held() == engine::Json::array());
+}
+
 TEST_CASE("closing the main window or a quit request ends the shell", "[ui]")
 {
 	Gpu gpu;
