@@ -30,12 +30,14 @@ directly or through a MIDI device, and so can the metronome's MIDI click.
 - **MIDI > Reset** (p. 351), the panic button: `midi.reset` sends All Notes Off (CC 123) and Reset All Controllers (CC
   121) on all 16 MIDI channels to every open output, at once, from the command thread. At the next audio block it ends
   the notes every instrument holds and sends the same controllers directly to it, past track modifiers, effects and
-  mute. Built-in instruments also reset their voices and controller state. MIDI sequencers, inserts and sends forget
-  their held notes, so an arpeggiator cannot restart a note after reset. Tracks discard deferred controllers kept while
-  muted, and MIDI sends forget their note ownership. Reset leaves the project, playback position and effect parameters
-  alone. In a stopped block, reset suppresses controller chase, so Return to Start cannot immediately restore the
-  controllers just reset; a later locate or playback start chases normally. The project window's MIDI menu runs the same
-  command as MCP `midi_reset` and Lua `gnubase.midi.reset()`.
+  mute. Notes held on output ports also receive their own note-offs through the sender at that block, besides the
+  controller resets, so a device that ignores All Notes Off still ends them. Built-in instruments also reset their
+  voices and controller state. MIDI sequencers, inserts and sends forget their held notes, so an arpeggiator cannot
+  restart a note after reset. Tracks discard deferred controllers kept while muted, and MIDI sends forget their note
+  ownership. Reset leaves the project, playback position and effect parameters alone. In a stopped block, reset
+  suppresses controller chase, so Return to Start cannot immediately restore the controllers just reset; a later locate
+  or playback start chases normally. The project window's MIDI menu runs the same command as MCP `midi_reset` and Lua
+  `gnubase.midi.reset()`.
 - **Reset on Stop** (pp. 352, 1610), the MIDI preference `midi.resetOnStop`, is off by default. Activate it on the
   Preferences MIDI page to request that reset when playback or a count-in stops. Both Stop and Start/Stop use it,
   including a stop followed by a restart before another audio block. Automatic stops, such as Stop after Automatic Punch
@@ -95,10 +97,11 @@ files. `tests/rtcheck_tests.cpp` covers port sends and rerouting without allocat
 `tests/mcptools_tests.cpp` and `tests/lua/midi.lua` cover the generated bindings; `tests/inspector_tests.cpp` checks
 displaying an output port set through the engine API.
 
-Reset tests in `tests/midioutput_tests.cpp` cover held instrument notes on different channels, reset controllers on all
-16 channels, bypassing MIDI effects, clearing arpeggiators in inserts and pre sends, new input after reset, deferred
-sustain on muted tracks, and Reset on Stop enabled and disabled through Stop and Start/Stop, including an immediate
-restart, automatic punch out, a cancelled count-in and Return to Start with a held sustain controller.
+Reset tests in `tests/midioutput_tests.cpp` cover explicit note-offs for held port notes alongside all 32 controller
+resets, both with Reset on Stop and manual reset during playback; held instrument notes on different channels; reset
+controllers on all 16 channels, bypassing MIDI effects, clearing arpeggiators in inserts and pre sends, new input after
+reset, deferred sustain on muted tracks, and Reset on Stop enabled and disabled through Stop and Start/Stop, including
+an immediate restart, automatic punch out, a cancelled count-in and Return to Start with a held sustain controller.
 `tests/preferences_tests.cpp` covers the preference's display and editing on the MIDI page. `tests/mainmenu_tests.cpp`
 clicks MIDI > Reset in the real app. `tests/mcptools_tests.cpp` and `tests/lua/midi.lua` check instrument resets through
 the generated bindings. The MIDI effects case in `tests/rtcheck_tests.cpp` also covers manual reset and Reset on Stop

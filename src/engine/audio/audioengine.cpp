@@ -1936,7 +1936,7 @@ namespace gnubase::engine
 				state->midiVelocities.fill(0);
 			}
 			for (const PortOutput& port : program.midiOutputs)
-				(*port.held).reset();
+				m_midi.release(port.slot, *port.held, {}, portTime);
 		}
 		m_played.add(block.position, block.frames, transport);
 		captureInput(block);

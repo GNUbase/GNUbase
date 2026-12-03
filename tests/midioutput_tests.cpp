@@ -757,6 +757,34 @@ TEST_CASE("midi.reset sends All Notes Off and Reset All Controllers to the MIDI 
 	CHECK(controls == expected);
 }
 
+TEST_CASE("MIDI resets release held port notes as well as resetting controllers", "[integration]")
+{
+	const bool manual = GENERATE(false, true);
+	CAPTURE(manual);
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "settings.set", {{"key", "midi.resetOnStop"}, {"value", !manual}});
+	Json routing = toSynth();
+	routing["midiChannel"] = 2;
+	setup.midiTrack({{0, g_quarter, 60}}, routing);
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 64}});
+	const std::vector<Arrived> started = setup.wait(1);
+	REQUIRE(started.size() == 1);
+	CHECK(started[0].bytes == std::vector<int>{0x92, 60});
+	run(client, manual ? "midi.reset" : "transport.stop");
+	run(client, "audio.render", {{"frames", 64}});
+	const auto controls = setup.waitForControls(32);
+	std::vector<std::vector<int>> expected;
+	for (int channel = 0; channel < 16; ++channel)
+		for (const int controller : {123, 121})
+			expected.push_back({0xB0 | channel, controller, 0});
+	CHECK(controls == expected);
+	const std::vector<Arrived> notes = setup.wait(2);
+	REQUIRE(notes.size() == 2);
+	CHECK(notes[1].bytes == std::vector<int>{0x82, 60});
+}
+
 TEST_CASE("midi.reset releases instrument notes and resets every MIDI channel", "[integration]")
 {
 	Setup setup;
