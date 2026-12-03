@@ -1,0 +1,13 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Room for the full channel mode names in the Export as selector. */
+#export-mixdown-dialog
+{
+	width: 760dp;
+}
+
+#export-mixdown-dialog .field select,
+#export-mixdown-dialog .field input.text,
+#export-mixdown-dialog .field valuefield
+{
+	width: 240dp;
+}

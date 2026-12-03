@@ -5,9 +5,11 @@
 
 #include "engine/audiofile/audiofile.h"
 #include "engine/engine.h"
+#include "platform/log.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
+#include "ui/renderer.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -80,6 +82,64 @@ namespace
 		app.call("audioEvent.add",
 			{{"track", track.at("track").at("id")}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 4800}});
 		return track.at("channel").at("id").get<uint64_t>();
+	}
+
+	uint64_t mainMixId(test::UiApp& app)
+	{
+		const Json project = app.call("project.get");
+		for (const Json& bus : project.at("busses"))
+			if (bus.at("mainMix") == true)
+				return bus.at("id").get<uint64_t>();
+		FAIL("the project has no main mix");
+		return 0;
+	}
+
+	// Distinct audio for every speaker, with a matching output bus and channel, without format conversion.
+	Json addSpeakers(test::UiApp& app, const test::TempDir& dir, const std::string& format)
+	{
+		const Json bus =
+			app.call("bus.add", {{"direction", "output"}, {"format", format}, {"name", "Speakers"}}).at("bus");
+		const auto channels = bus.at("channels").get<size_t>();
+		test::Audio audio;
+		audio.channels = static_cast<int>(channels);
+		audio.samples.reserve(4800 * channels);
+		for (size_t frame = 0; frame < 4800; ++frame)
+			for (size_t c = 0; c < channels; ++c)
+				audio.samples.push_back(static_cast<float>(c + 1) / 32.0F + static_cast<float>(frame % 127) / 4096.0F);
+		const auto wav = dir.path() / "speakers.wav";
+		test::writeWav(wav, audio);
+		const Json media = app.call("media.add", {{"path", wav.u8string()}}).at("media").at("id");
+		const Json clip = app.call("clip.add", {{"media", media}}).at("clip").at("id");
+		const Json track =
+			app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"format", format}, {"name", "Source"}});
+		const Json channel = track.at("channel").at("id");
+		app.call("channel.set", {{"channel", channel}, {"output", bus.at("id")}});
+		app.call("audioEvent.add",
+			{{"track", track.at("track").at("id")}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 4800}});
+		return {{"bus", bus.at("id")}, {"channel", channel}, {"channels", channels}};
+	}
+
+	Json exported(test::UiApp& app, const Json& id)
+	{
+		Json job;
+		REQUIRE(app.waitUntil(
+			[&]
+			{
+				job = app.call("job.get", {{"job", id}}).at("job");
+				return job.at("state") != "running";
+			},
+			std::chrono::seconds(60)));
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "done");
+		return job.at("result").at("files");
+	}
+
+	std::vector<float> samples(engine::AudioFileReader& reader)
+	{
+		std::vector<float> result(static_cast<size_t>(reader.info().frames * reader.info().channels));
+		REQUIRE(reader.read(result.data(), static_cast<size_t>(reader.info().frames)) ==
+			static_cast<size_t>(reader.info().frames));
+		return result;
 	}
 }
 
@@ -235,4 +295,135 @@ TEST_CASE("background render progress can cancel and track rows show their rende
 		[&] { return app.call("job.get", {{"job", job.at("id")}}).at("job").at("state") == "cancelled"; }));
 	REQUIRE(app.waitUntil([&] { return elements(app, locked).empty(); }));
 	app.call("track.remove", {{"track", track}});
+}
+
+TEST_CASE("the mixdown Export as selector offers four modes and cancels without exporting", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	const auto show = [&]
+	{
+		app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+		REQUIRE(app.waitUntil([&] { return open(app); }));
+	};
+	show();
+	REQUIRE(element(app, "#mixdown-channel-mode").at("value") == "interleaved");
+	const Json options = test::selectOptions(app, "#mixdown-channel-mode");
+	REQUIRE(options.size() == 4);
+	CHECK(options[0].at("text") == "Interleaved");
+	CHECK(options[1].at("text") == "Split Channels");
+	CHECK(options[2].at("text") == "Mono Downmix");
+	CHECK(options[3].at("text") == "L/R Channels from Surround");
+	choose(app, "#mixdown-channel-mode", 2);
+	CHECK(element(app, "#mixdown-channel-mode").at("value") == "mono");
+	choose(app, "#mixdown-channel-mode", 1);
+	CHECK(test::selectedOption(app, "#mixdown-channel-mode") == "L/R Channels from Surround");
+	type(app, "#mixdown-folder", "Mixdown");
+	const auto image = app.ui().screenshot(std::nullopt, {"#export-mixdown-dialog", 0, std::nullopt});
+	const auto output = test::outputDirectory() / "ui";
+	std::filesystem::create_directories(output);
+	CHECK(ui::writePng(image, output / "export-mixdown-channel-mode.png"));
+	click(app, "#mixdown-cancel");
+	REQUIRE(app.waitUntil([&] { return !open(app); }));
+	CHECK(app.call("job.list").at("jobs").empty());
+	show();
+	CHECK(element(app, "#mixdown-channel-mode").at("value") == "interleaved");
+	click(app, "#mixdown-cancel");
+}
+
+TEST_CASE("the mixdown Export as selector writes the same audio as its engine mode", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	const test::TempDir dir;
+	const std::string format = GENERATE("mono", "stereo", "5.1");
+	const int modeIndex = GENERATE(0, 1, 2, 3);
+	const std::vector<std::string> modes = {"interleaved", "split", "mono", "leftRight"};
+	const std::string mode = modes.at(static_cast<size_t>(modeIndex));
+	CAPTURE(format, mode);
+	const Json source = addSpeakers(app, dir, format);
+	app.call("transport.set", {{"left", 1000}, {"right", 3001}});
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	REQUIRE(element(app, "#mixdown-channel-mode").at("value") == "interleaved");
+	click(app, "#mixdown-channel-" + std::to_string(mainMixId(app)));
+	const auto select = [&](const Json& channel)
+	{ click(app, "#mixdown-channel-" + std::to_string(channel.get<uint64_t>())); };
+	select(source.at("bus"));
+	Json channels = Json::array({source.at("bus")});
+	if (mode == "split")
+	{
+		select(source.at("channel"));
+		channels.push_back(source.at("channel"));
+		click(app, "#mixdown-dither");
+		click(app, "#mixdown-normalize");
+	}
+	choose(app, "#mixdown-channel-mode", modeIndex);
+	type(app, "#mixdown-name", "Take");
+	type(app, "#mixdown-folder", (dir.path() / "actual").u8string());
+	// The selector applies to every file type the dialog offers, including rate conversion.
+	int fileIndex = 0;
+	if (format == "stereo")
+		fileIndex = 1;
+	else if (format == "5.1")
+		fileIndex = 2;
+	choose(app, "#mixdown-format", fileIndex);
+	choose(app, "#mixdown-sample-rate", -1); // 44.1 kHz
+	click(app, "#mixdown-export");
+	if (format == "mono" && mode == "leftRight")
+	{
+		CHECK(open(app));
+		CHECK_THAT(element(app, "#mixdown-message").value("text", std::string()), ContainsSubstring("left and right"));
+		CHECK(app.call("job.list").at("jobs").empty());
+		CHECK(!std::filesystem::exists(dir.path() / "actual"));
+		// Correcting the mode can export without losing the other settings.
+		choose(app, "#mixdown-channel-mode", -1);
+		click(app, "#mixdown-export");
+	}
+	REQUIRE(app.waitUntil([&] { return !open(app); }));
+	const Json jobs = app.call("job.list").at("jobs");
+	REQUIRE(jobs.size() == 1);
+	const Json actual = exported(app, jobs[0].at("id"));
+	const std::vector<std::string> fileTypes = {"wav", "aiff", "flac"};
+	Json parameters = {{"folder", (dir.path() / "expected").u8string()}, {"name", "Take"}, {"channels", channels},
+		{"start", 1000}, {"end", 3001}, {"sampleRate", 44100}, {"sampleFormat", "int24"},
+		{"format", fileTypes.at(static_cast<size_t>(fileIndex))},
+		{"channelMode", format == "mono" && mode == "leftRight" ? "mono" : mode}, {"dither", mode == "split"}};
+	if (mode == "split")
+		parameters["normalize"] = -0.3;
+	const Json reference = exported(app, app.call("mixdown.export", parameters).at("job").at("id"));
+	REQUIRE(actual.size() == reference.size());
+	CHECK(actual.size() == (mode == "split" ? 2 * source.at("channels").get<size_t>() : 1));
+	for (size_t i = 0; i < actual.size(); ++i)
+	{
+		const Json& file = actual.at(i);
+		const Json& expected = reference.at(i);
+		CHECK(file.at("channel") == expected.at("channel"));
+		CHECK(file.at("frames") == expected.at("frames"));
+		if (mode == "split")
+			CHECK(file.at("speaker") == expected.at("speaker"));
+		const auto path = std::filesystem::u8path(file.at("path").get<std::string>());
+		const auto expectedPath = std::filesystem::u8path(expected.at("path").get<std::string>());
+		CHECK(path.filename() == expectedPath.filename());
+		const auto reader = engine::AudioFileReader::open(path.u8string());
+		const auto expectedReader = engine::AudioFileReader::open(expectedPath.u8string());
+		CHECK(reader->info().channels == expectedReader->info().channels);
+		CHECK(reader->info().sampleRate == 44100);
+		const auto audio = samples(*reader);
+		CHECK(std::any_of(audio.begin(), audio.end(), [](float value) { return value != 0.0F; }));
+		CHECK(audio == samples(*expectedReader));
+	}
+}
+
+TEST_CASE("the mixdown dialog initializes its bit depth handler without a Lua warning", "[ui]")
+{
+	const test::TempDir dir;
+	const auto file = dir.path() / "dialog.log";
+	const logging::Session log(file);
+	test::UiApp app({1000, 700});
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	CHECK(test::readText(file).find("bitDepthChanged") == std::string::npos);
+	CHECK(!element(app, "#mixdown-dither").at("attributes").contains("disabled"));
+	choose(app, "#mixdown-bit-depth", 1);
+	CHECK(element(app, "#mixdown-dither").at("attributes").contains("disabled"));
+	click(app, "#mixdown-cancel");
 }

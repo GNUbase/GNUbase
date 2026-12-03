@@ -2,8 +2,9 @@
 <!-- The Export Audio Mixdown dialog (#115, docs/features/mixdown.md, reference manual pp. 1479-1485): app::AppUi opens
      it with File > Export > Audio Mixdown (the UI command file.exportMixdown). Its Lua lists the output busses and the
      audio, instrument, group and effect channels, the main mix checked, and on Export sends mixdown.export for the
-     checked ones over the locator range, with the name, folder and file format chosen; the dialog closes unless the
-     export failed, whose reason it shows. The background job shows progress with Cancel while editing remains available. -->
+     checked ones over the locator range, with the name, folder, file format and channel mode chosen. The dialog closes
+     unless the export failed, whose reason it shows. The background job shows progress with Cancel while editing
+     remains available. -->
 <rml>
 <head>
 	<title>Export Audio Mixdown</title>
@@ -78,6 +79,7 @@
 			margin-left: 6dp;
 		}
 	</style>
+	<link type="text/rcss" href="../styles/export-mixdown.rcss"/>
 	<script>
 		-- The dialog's state, in the UI's Lua: the channels it lists, in their order.
 		ExportMixdown = {}
@@ -88,6 +90,8 @@
 		local sampleRates = {22050, 32000, 44100, 48000, 88200, 96000, 176400, 192000}
 		local bitDepths = {{"int16", "16 Bit"}, {"int24", "24 Bit"}, {"int32", "32 Bit"}, {"float32", "32 Bit Float"},
 			{"float64", "64 Bit Float"}}
+		local channelModes = {{"interleaved", "Interleaved"}, {"split", "Split Channels"}, {"mono", "Mono Downmix"},
+			{"leftRight", "L/R Channels from Surround"}}
 		local channelTypes = {audio = true, instrument = true, group = true, effect = true}
 
 		local function escape(text)
@@ -156,12 +160,15 @@
 				'<div class="section"/>' ..
 				field("File Type", dropDown("mixdown-format", fileTypes, "wav")) ..
 				field("Sample Rate", dropDown("mixdown-sample-rate", rates, numberText(project.sampleRate))) ..
-				field("Bit Depth", dropDown("mixdown-bit-depth", bitDepths, "int24",
-					' onchange="ExportMixdown.bitDepthChanged(document)"')) ..
+				field("Bit Depth", dropDown("mixdown-bit-depth", bitDepths, "int24")) ..
+				field("Export as", dropDown("mixdown-channel-mode", channelModes, "interleaved")) ..
 				field("Dither", '<input type="checkbox" id="mixdown-dither"/>') ..
 				field("Normalize", '<input type="checkbox" id="mixdown-normalize"/>') ..
 				field("Peak (dB)", '<valuefield id="mixdown-peak" value="-0.3" min="-60" max="0" step="0.1" ' ..
 					'decimals="1"/>')
+			-- Listen only after all the controls exist: populating a select can dispatch change during parsing.
+			document:GetElementById("mixdown-bit-depth"):SetAttribute("onchange", "ExportMixdown.bitDepthChanged(document)")
+			mixdown.bitDepthChanged(document)
 		end
 
 		-- mixdown.export dithers only 16 and 24 bits, so Dither is off for the others.
@@ -185,6 +192,7 @@
 			end
 			local parameters = {name = valueOf(document, "mixdown-name"), folder = valueOf(document, "mixdown-folder"),
 				channels = channels, format = valueOf(document, "mixdown-format"),
+				channelMode = valueOf(document, "mixdown-channel-mode"),
 				sampleRate = tonumber(valueOf(document, "mixdown-sample-rate")),
 				sampleFormat = valueOf(document, "mixdown-bit-depth"), dither = checked(document, "mixdown-dither")}
 			if checked(document, "mixdown-normalize") then
