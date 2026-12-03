@@ -11,6 +11,7 @@
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
+#include "engine/document/warp.h"
 #include "engine/engine.h"
 #include "engine/media/backup.h"
 #include "engine/time/tempomap.h"
@@ -97,7 +98,8 @@ namespace gnubase::engine
 				model.runEdit("track.remove", project, {{"track", track}}, context);
 		}
 
-		// A copy of a track right below it, with its channel settings and events, as the given format.
+		// A copy of a track right below it, with its channel settings and events, as the given format, panned to pan.
+		// Its audio parts are its own, not shared copies of the track's, as their events change on their own.
 		ObjectId copyAs(ProjectModel& model, Project& project, ObjectId track, const std::string& name,
 			ChannelFormat format, double pan, CommandContext& context)
 		{
@@ -105,22 +107,19 @@ namespace gnubase::engine
 								  .at("track")
 								  .at("id")
 								  .get<ObjectId>();
+			for (auto& [id, part] : project.audioParts)
+				if (part.track == copy && part.shared != 0)
+				{
+					part.shared = 0; // the source's last copy leaves its group when the next edit syncs it
+					context.emit("audioPart.changed", {{"part", toJson(part)}});
+				}
 			model.runEdit("track.set", project, {{"track", copy}, {"name", name}}, context);
-			Json parameters = {{"channel", project.trackById.at(copy).channel}, {"format", formatName(format)}};
+			Json parameters = {
+				{"channel", project.trackById.at(copy).channel}, {"format", formatName(format)}, {"pan", pan}};
 			if (format != ChannelFormat::Stereo)
 				parameters["panner"] = "balance"; // the combined panner is a stereo channel's
-			if (format == ChannelFormat::Mono)
-				parameters["pan"] = pan;
 			model.runEdit("channel.set", project, parameters, context);
 			return copy;
-		}
-
-		// What the file of a channel of a split file is called: the speaker, or its number beyond 8 channels.
-		std::string channelName(int channels, int channel)
-		{
-			if (channels > g_maxFormatChannels)
-				return std::to_string(channel + 1);
-			return speakerName(speakers(defaultFormat(channels)).at(static_cast<size_t>(channel)));
 		}
 
 		// Writes a mono file of each channel of a media file into folder and adds them to the project.
@@ -134,7 +133,7 @@ namespace gnubase::engine
 			{
 				for (int c = 0; c < media.channels; ++c)
 				{
-					const auto name = fs::u8path(stem + "-" + channelName(media.channels, c) + ".wav");
+					const auto name = fs::u8path(stem + "-" + splitChannelName(media.channels, c) + ".wav");
 					outputs.push_back(createFreeFile(folder, name, taken).u8string());
 					written.push_back(outputs.back());
 				}
@@ -203,7 +202,7 @@ namespace gnubase::engine
 								Clip copied = clip;
 								copied.id = project.newId();
 								copied.media = mono.at(static_cast<size_t>(c));
-								copied.name = clip.name + " " + channelName(media.channels, c);
+								copied.name = clip.name + " " + splitChannelName(media.channels, c);
 								project.clips[copied.id] = copied;
 								context.emit("clip.added", {{"clip", toJson(copied)}});
 								split = copied.id;
@@ -316,8 +315,8 @@ namespace gnubase::engine
 					const std::vector<ObjectId> group(tracks.begin() + static_cast<std::ptrdiff_t>(first),
 						tracks.begin() + static_cast<std::ptrdiff_t>(first + count));
 					const Track top = project.trackById.at(group.front());
-					// Events by their position in samples, one per channel.
-					std::map<time::Samples, std::vector<AudioEvent>> positions;
+					// Events by their lane and position in samples, one per channel.
+					std::map<std::pair<int, time::Samples>, std::vector<AudioEvent>> positions;
 					for (size_t c = 0; c < count; ++c)
 					{
 						require(project.trackById.at(group[c]).parent == top.parent,
@@ -327,10 +326,10 @@ namespace gnubase::engine
 							if (event.track != group[c])
 								continue;
 							require(event.part == 0, "the tracks' events must not be in audio parts");
-							require(!project.clips.at(event.clip).warp.musical,
-								"the tracks' events must not be in musical mode");
-							auto& events =
-								positions[time::toSamples(event.position, project.tempo, project.sampleRate)];
+							require(!warped(project.clips.at(event.clip)),
+								"the tracks' events must not be warped: in musical mode or with warp markers");
+							auto& events = positions[{
+								event.lane, time::toSamples(event.position, project.tempo, project.sampleRate)}];
 							events.resize(count);
 							events[c] = event;
 						}
@@ -347,23 +346,29 @@ namespace gnubase::engine
 					model.runEdit(
 						"track.move", project, {{"track", copy}, {"parent", top.parent}, {"index", below}}, context);
 					std::set<std::string> taken = takenNames(folder);
-					for (const auto& [position, events] : positions)
+					const fs::path fileName = fs::u8path(safeFileName(name) + ".wav");
+					for (const auto& [place, events] : positions)
 					{
 						const AudioEvent& lead = *std::find_if(
 							events.begin(), events.end(), [](const AudioEvent& event) { return event.id != 0; });
 						const double sampleRate = project.media.at(project.clips.at(lead.clip).media).sampleRate;
-						const fs::path path = createFreeFile(folder, fs::u8path(name + ".wav"), taken);
+						const fs::path path = createFreeFile(folder, fileName, taken);
 						written.push_back(path.u8string());
 						mergeFile(project, events, path, sampleRate);
 						const Json media = model.runEdit("media.add", project, {{"path", path.u8string()}}, context);
 						const Json clip = model.runEdit(
 							"clip.add", project, {{"media", media.at("media").at("id")}, {"name", name}}, context);
-						const time::Position at = time::rebase({time::TimeBase::Linear, position},
+						const time::Position at = time::rebase({time::TimeBase::Linear, place.second},
 							project.trackById.at(copy).timeBase, project.tempo, project.sampleRate);
-						model.runEdit("audioEvent.add", project,
+						const Json event = model.runEdit("audioEvent.add", project,
 							{{"track", copy}, {"clip", clip.at("clip").at("id")}, {"position", at.value},
-								{"volume", lead.volume}, {"mute", lead.mute}},
+								{"volume", lead.volume}, {"mute", lead.mute}, {"lane", place.first}},
 							context);
+						if (lead.fadeIn.length > 0 || lead.fadeOut.length > 0)
+							model.runEdit("audioEvent.setFades", project,
+								{{"event", event.at("event").at("id")}, {"fadeIn", toJson(lead.fadeIn)},
+									{"fadeOut", toJson(lead.fadeOut)}},
+								context);
 					}
 					added.push_back(copy);
 					for (const ObjectId id : group)
@@ -452,11 +457,13 @@ namespace gnubase::engine
 				"(default stereo), each made of as many tracks as it has channels, in the order of the track list, "
 				"below them. tracks are the tracks to merge; without them, every mono audio track that isn't frozen. "
 				"They must fill the format evenly, each group on one level of the track list, with events outside "
-				"audio parts and not in musical mode. A new track is a copy of the topmost track of its group with its "
-				"channel settings and automation, named after it without the first channel's suffix (\"Vox_L\" or "
+				"audio parts and not warped (musical mode or warp markers). A new track is a copy of the topmost "
+				"track of its group with its channel settings and automation, its pan centered, named after it without "
+				"the first channel's suffix (\"Vox_L\" or "
 				"\"Vox (L)\" becomes \"Vox\"), or with the format added (\"Vox (stereo)\"). Events of the group at "
-				"the same position become one event of a WAV file in Merge with a channel each, as long as the "
-				"longest; its volume and mute are the topmost event's. Their files must have one sample rate." +
+				"the same position on the same lane become one event of a WAV file in Merge with a channel each, as "
+				"long as the longest, on that lane; its volume, mute and fades are the topmost event's. Their files "
+				"must have one sample rate." +
 					options,
 				schema({{"tracks", tracks}, {"format", formats}, {"source", source}}, {}), result, false},
 			"Merge Mono to Multi-Channel", [&model](Project& project, CommandContext& context)
