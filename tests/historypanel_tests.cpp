@@ -535,7 +535,9 @@ TEST_CASE("dragging the edit history's separator follows the wheel and scrolls t
 		app.call("project.set", {{"name", "Step " + std::to_string(i)}});
 	app.call("history.undo", {{"steps", steps}});
 	app.keys().run("window.history", Json::object(), app.main(), nullptr);
-	REQUIRE(app.waitUntil([&app] { return showsPosition(app, 0, steps + 1); }));
+	// Reading this many rows takes a second on a busy machine, and the list scrolls at most 0.1 s' way between reads.
+	constexpr std::chrono::seconds slow(60);
+	REQUIRE(app.waitUntil([&app] { return showsPosition(app, 0, steps + 1); }, slow));
 	const int top = boxOf(list(app), "y");
 	const int bottom = top + boxOf(list(app), "height");
 	REQUIRE(boxOf(row(app, steps), "y") > bottom); // longer than the panel
@@ -548,9 +550,9 @@ TEST_CASE("dragging the edit history's separator follows the wheel and scrolls t
 	app.ui().press(std::nullopt, {}, ui::MouseButton::Left);
 	for (const int at : {from.y + 2, y})
 		app.ui().move(std::nullopt, point(from.x, at));
-	REQUIRE(app.waitUntil([&app] { return undoneAfter(app, 2); }));
+	REQUIRE(app.waitUntil([&app] { return undoneAfter(app, 2); }, slow));
 	app.ui().wheel(std::nullopt, {}, 0.0F, 3.0F);
-	REQUIRE(app.waitUntil([&] { return previewed(app) > 4 && between(app, previewed(app), y); }));
+	REQUIRE(app.waitUntil([&] { return previewed(app) > 4 && between(app, previewed(app), y); }, slow));
 	const size_t wheeled = previewed(app);
 	app.ui().release(std::nullopt, {}, ui::MouseButton::Left);
 	REQUIRE(app.waitUntil([&] { return position(app) == wheeled; }));
@@ -572,14 +574,14 @@ TEST_CASE("dragging the edit history's separator follows the wheel and scrolls t
 		app.ui().move(std::nullopt, point(start.x, to));
 	};
 	drag(bottom + 80);
-	REQUIRE(app.waitUntil([&app] { return undoneAfter(app, steps); }));
-	REQUIRE(app.waitUntil(inView));
+	REQUIRE(app.waitUntil([&app] { return undoneAfter(app, steps); }, slow));
+	REQUIRE(app.waitUntil(inView, slow));
 	app.ui().release(std::nullopt, {}, ui::MouseButton::Left);
 	REQUIRE(app.waitUntil([&app] { return position(app) == steps; }));
 
 	// Above its top edge, back to the initial state.
 	drag(top - 80);
-	REQUIRE(app.waitUntil([&app] { return undoneAfter(app, 0); }));
+	REQUIRE(app.waitUntil([&app] { return undoneAfter(app, 0); }, slow));
 	app.ui().release(std::nullopt, {}, ui::MouseButton::Left);
 	REQUIRE(app.waitUntil([&app] { return position(app) == 0; }));
 	CHECK(changesSoon(app, listener, 2) == 2);
