@@ -764,7 +764,7 @@ namespace
 
 		static int16_t sampleAt(int64_t frame, int channel)
 		{
-			return static_cast<int16_t>((((frame * 7) + (channel * 1000)) % 65536) - 32768);
+			return static_cast<int16_t>((((frame * 7) + (int64_t{channel} * 1000)) % 65536) - 32768);
 		}
 
 		std::string id() const override { return "fake"; }

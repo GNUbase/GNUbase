@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-#if defined(_WIN32)
+#ifdef _WIN32
 #include "platform/winutf8.h"
 
 #include <ntddcdrm.h>
@@ -30,7 +30,7 @@ namespace gnubase::cd
 {
 	namespace
 	{
-#if defined(_WIN32)
+#ifdef _WIN32
 		constexpr size_t g_sectorBytes = static_cast<size_t>(g_framesPerSector) * 4;
 
 		// A drive letter's device, opened for each call, so that a disc changed in between is read anew.
@@ -168,7 +168,7 @@ namespace gnubase::cd
 	std::vector<std::shared_ptr<Drive>> drives()
 	{
 		std::vector<std::shared_ptr<Drive>> result;
-#if defined(_WIN32)
+#ifdef _WIN32
 		const DWORD letters = GetLogicalDrives();
 		for (char letter = 'A'; letter <= 'Z'; ++letter)
 		{
@@ -185,6 +185,7 @@ namespace gnubase::cd
 				name.compare(0, 2, "sr") == 0 && name.find_first_not_of("0123456789", 2) == std::string::npos)
 				paths.push_back(entry.path().string());
 		std::sort(paths.begin(), paths.end());
+		result.reserve(paths.size());
 		for (std::string& path : paths)
 			result.push_back(std::make_shared<LinuxDrive>(std::move(path)));
 #endif
