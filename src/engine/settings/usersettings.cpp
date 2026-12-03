@@ -1575,6 +1575,10 @@ namespace gnubase::engine::settings
 			list += (list.empty() ? "" : "; ") + summary(definition);
 		}
 		const Json key = {{"type", "string"}, {"enum", keys}, {"description", "The setting."}};
+		// The engine emits these events (Engine::settingsChanged).
+		const std::string portEvents =
+			"A change of audio.portSettings also sends audio.ports as the event audio.portsChanged, one of "
+			"midi.portSettings midi.ports as midi.changed, once the MIDI ports are listed.";
 		const Json keyAndValue = {{"type", "object"},
 			{"properties", {{"key", {{"type", "string"}}}, {"value", {{"description", "The setting's value."}}}}},
 			{"required", Json::array({"key", "value"})}};
@@ -1594,8 +1598,8 @@ namespace gnubase::engine::settings
 				"Changes a user setting, key to value, or several at once, values by key: all of them or, if one "
 				"doesn't fit, none. Saves the settings file, unless settings.list reports it read-only. User "
 				"settings belong to the user, not to a project. Emits settings.changed with the changed values, "
-				"unless they had them already. The settings: " +
-					list + ".",
+				"unless they had them already. " +
+					portEvents + " The settings: " + list + ".",
 				{{"type", "object"},
 					{"properties",
 						{{"key", key}, {"value", {{"description", "The new value; it must fit the setting's schema."}}},
@@ -1641,7 +1645,8 @@ namespace gnubase::engine::settings
 			{"settings.reset", 1,
 				"Puts a user setting back to its default, or every one without key, and saves the settings file. "
 				"Returns the settings that were reset with their values; emits settings.changed with those that "
-				"changed.",
+				"changed. " +
+					portEvents,
 				{{"type", "object"}, {"properties", {{"key", key}}}, {"additionalProperties", false}},
 				{{"type", "object"}, {"properties", {{"values", {{"type", "object"}}}}},
 					{"required", Json::array({"values"})}},

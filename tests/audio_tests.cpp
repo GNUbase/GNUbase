@@ -33,6 +33,7 @@ using namespace gnubase::audio;
 using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinAbs;
 using gnubase::engine::Client;
+using gnubase::engine::CommandInfo;
 using gnubase::engine::Engine;
 using gnubase::engine::Event;
 using gnubase::engine::Json;
@@ -1873,7 +1874,27 @@ TEST_CASE("port settings keep the members of a later GNUbase's entries", "[integ
 	CHECK(settingsFile(dir.path()).at("midi.portSettings") == Json{{"dummy/in/Keys", {{"channel", 3}}}});
 }
 
-TEST_CASE("audio.setPort and midi.setPort send settings.changed only when the port's entry changes", "[integration]")
+namespace
+{
+	// How often the client received each event that a change of the port settings sends, since the last call; without
+	// those it didn't receive. A command's events come before its result.
+	std::map<std::string, int> portSettingsEvents(Client& client)
+	{
+		std::map<std::string, int> counts;
+		while (const std::optional<Message> message = client.wait(std::chrono::milliseconds(0)))
+		{
+			const auto* event = std::get_if<Event>(&*message);
+			if (event != nullptr &&
+				(event->name == "settings.changed" || event->name == "audio.portsChanged" ||
+					event->name == "midi.changed"))
+				++counts[event->name];
+		}
+		return counts;
+	}
+}
+
+TEST_CASE("audio.setPort and midi.setPort send settings.changed and the ports only when the port's entry changes",
+	"[integration]")
 {
 	// The settings file has an entry that doesn't fit, which the changes keep.
 	const gnubase::test::TempDir dir;
@@ -1885,46 +1906,70 @@ TEST_CASE("audio.setPort and midi.setPort send settings.changed only when the po
 	Engine engine(fakeBackends(std::make_shared<FakeDriver>()), dir.path(), midiBackends(std::move(dummy)));
 	Client client(engine);
 	run(client, "audio.setDevice");
-	// The settings.changed events since the last call: a command's events come before its result.
-	const auto changes = [&client]
-	{
-		int count = 0;
-		while (const std::optional<Message> message = client.wait(std::chrono::milliseconds(0)))
-		{
-			const auto* event = std::get_if<Event>(&*message);
-			count += event != nullptr && event->name == "settings.changed" ? 1 : 0;
-		}
-		return count;
-	};
+	using Counts = std::map<std::string, int>;
+	const Counts audioChange{{"settings.changed", 1}, {"audio.portsChanged", 1}};
+	const Counts midiChange{{"settings.changed", 1}, {"midi.changed", 1}};
+	const auto changes = [&client] { return portSettingsEvents(client); };
+	run(client, "midi.ports");
 	changes();
 	run(client, "audio.setPort", {{"input", true}, {"name", "Input 1"}, {"showAs", "Mic"}});
-	CHECK(changes() == 1);
+	CHECK(changes() == audioChange);
 	CHECK(settingsFile(dir.path()).at("audio.portSettings") ==
 		Json{{"dummy/dummy/in/Input 1", {{"showAs", "Mic"}}}, {"dummy/dummy/in/Input 3", {{"visible", "no"}}}});
 	run(client, "audio.setPort", {{"input", true}, {"name", "Input 1"}, {"showAs", "Mic"}});
-	CHECK(changes() == 0);
+	CHECK(changes().empty());
 	run(client, "midi.setPort", {{"id", "Keys"}, {"input", true}, {"showAs", "My keys"}});
-	CHECK(changes() == 1);
+	CHECK(changes() == midiChange);
 	run(client, "midi.setPort", {{"id", "Keys"}, {"input", true}, {"showAs", "My keys"}});
-	CHECK(changes() == 0);
+	CHECK(changes().empty());
+
+	// The settings commands neither: the values the settings have, and no values to reset.
+	for (const char* key : {"audio.portSettings", "midi.portSettings"})
+	{
+		CAPTURE(key);
+		const Json value = run(client, "settings.get", {{"key", key}}).at("value");
+		run(client, "settings.set", {{"key", key}, {"value", value}});
+		CHECK(changes().empty());
+		run(client, "settings.reset", {{"key", key}});
+		CHECK(changes() == (key == std::string("audio.portSettings") ? audioChange : midiChange));
+		run(client, "settings.reset", {{"key", key}});
+		CHECK(changes().empty());
+	}
 }
 
 namespace
 {
-	// A dummy MIDI backend that counts how often its ports are listed.
+	// A dummy MIDI backend that counts how often its ports are listed, and can plug a port in without reporting it.
 	class CountingBackend : public gnubase::midi::DummyBackend
 	{
 	public:
 		std::vector<gnubase::midi::PortInfo> ports() override
 		{
 			m_listings.fetch_add(1, std::memory_order_relaxed);
-			return DummyBackend::ports();
+			std::vector<gnubase::midi::PortInfo> ports = DummyBackend::ports();
+			if (m_holding.load(std::memory_order_acquire))
+				ports.erase(std::remove_if(ports.begin(), ports.end(),
+								[this](const gnubase::midi::PortInfo& port) { return port.id == m_held; }),
+					ports.end());
+			return ports;
 		}
 
 		int listings() const { return m_listings.load(std::memory_order_relaxed); }
 
+		// Before the engine has the backend: adds a loopback that it doesn't list until plugIn, which posts nothing,
+		// as a driver that reports a new port late.
+		void hold(const std::string& name)
+		{
+			m_held = name;
+			m_holding.store(true, std::memory_order_release);
+			addLoopback(name);
+		}
+		void plugIn() { m_holding.store(false, std::memory_order_release); }
+
 	private:
 		std::atomic<int> m_listings{0};
+		std::string m_held;
+		std::atomic<bool> m_holding{false};
 	};
 }
 
@@ -1967,14 +2012,58 @@ TEST_CASE("settings.set and settings.reset on the port settings send the ports w
 	CHECK(waitForEvent(
 		client, "midi.changed", [](const Json& data) { return data.at("ports")[0].at("showAs") == "Keys"; }));
 	CHECK(backend.listings() == listings);
-
-	// A port plugged in around a settings change still reaches the clients, with the midi.refresh its backend posts.
-	backend.addLoopback("Pads");
-	run(client, "settings.set", {{"key", "ui.scale"}, {"value", 2.0}});
-	CHECK(waitForEvent(client, "midi.changed", [](const Json& data) { return data.at("ports").size() == 4; }));
 }
 
-TEST_CASE("port settings changed before the MIDI ports are listed don't list them", "[unit]")
+TEST_CASE("a MIDI port plugged in before a settings change reaches the clients with the midi.refresh after it",
+	"[integration]")
+{
+	auto counting = std::make_unique<CountingBackend>();
+	CountingBackend& backend = *counting;
+	backend.addLoopback("Keys");
+	backend.hold("Pads");
+	Engine engine(makeBackends(), {}, midiBackends(std::move(counting)));
+	Client client(engine);
+	CHECK(run(client, "midi.ports").at("ports").size() == 2);
+
+	// The port is there, but its backend hasn't posted midi.refresh yet: no settings change takes it in, not even one
+	// of the MIDI port settings (#436).
+	backend.plugIn();
+	portSettingsEvents(client);
+	run(client, "settings.set", {{"key", "ui.scale"}, {"value", 2.0}});
+	CHECK(portSettingsEvents(client).count("midi.changed") == 0);
+	run(client, "midi.setPort", {{"id", "Keys"}, {"input", true}, {"showAs", "My keys"}});
+	const std::optional<Json> renamed = waitForEvent(client, "midi.changed");
+	REQUIRE(renamed.has_value());
+	CHECK(renamed.value_or(Json()).at("ports").size() == 2);
+	CHECK(run(client, "midi.ports").at("ports").size() == 2);
+
+	// So the refresh finds it new and sends it.
+	run(client, "midi.refresh");
+	const std::optional<Json> refreshed = waitForEvent(client, "midi.changed");
+	REQUIRE(refreshed.has_value());
+	const Json ports = refreshed.value_or(Json()).at("ports");
+	REQUIRE(ports.size() == 4);
+	CHECK(ports[0].at("showAs") == "My keys");
+	CHECK(ports[2].at("id") == "Pads");
+	CHECK(ports[2].at("open") == true);
+}
+
+TEST_CASE("settings.set and settings.reset describe the events of the port settings", "[unit]")
+{
+	const Engine engine;
+	const std::vector<CommandInfo> commands = engine.commands();
+	for (const char* name : {"settings.set", "settings.reset"})
+	{
+		CAPTURE(name);
+		const auto found = std::find_if(
+			commands.begin(), commands.end(), [name](const CommandInfo& info) { return info.name == name; });
+		REQUIRE(found != commands.end());
+		CHECK_THAT(found->description, ContainsSubstring("audio.portsChanged"));
+		CHECK_THAT(found->description, ContainsSubstring("midi.changed"));
+	}
+}
+
+TEST_CASE("port settings changed before the MIDI ports are listed neither list them nor send midi.changed", "[unit]")
 {
 	auto counting = std::make_unique<CountingBackend>();
 	CountingBackend& backend = *counting;
@@ -1984,7 +2073,10 @@ TEST_CASE("port settings changed before the MIDI ports are listed don't list the
 	Engine engine(makeBackends(), {}, std::move(backends));
 	Client client(engine);
 	run(client, "settings.set", {{"key", "midi.portSettings"}, {"value", {{"dummy/in/Keys", {{"visible", false}}}}}});
+	const std::map<std::string, int> onlySettings{{"settings.changed", 1}};
+	CHECK(portSettingsEvents(client) == onlySettings);
 	run(client, "settings.reset");
+	CHECK(portSettingsEvents(client) == onlySettings);
 	CHECK(backend.listings() == 0);
 	CHECK(run(client, "midi.ports").at("ports")[0].at("open") == true);
 }
