@@ -16,7 +16,8 @@
 
 // A library of named rules (#178, #179): the factory presets, and the user's, which are user settings in a file of the
 // settings folder of their own. The rule editor's MIDI rules (midi/logicalcommands.cpp) and the project rules
-// (document/projectrules.cpp) keep their presets in one each.
+// (document/projectrules.cpp) keep their presets in one each, and so do the fade dialogs' fades and crossfades
+// (document/fadeedits.cpp), whose rules are their settings.
 namespace gnubase::engine
 {
 	// Preset has a name and rules. What a library needs to know of its presets.
@@ -31,6 +32,7 @@ namespace gnubase::engine
 		const std::vector<Preset>* factory = nullptr;
 		std::function<Json(const Rules&)> toJson;
 		std::function<Rules(const Json&)> fromJson; // throws std::invalid_argument for rules it can't read
+		std::string field;                          // the rules' key in a preset's JSON, e.g. "rules"
 	};
 
 	// The user's presets after the factory ones, names unique among both. Every change starts from the presets in the
@@ -76,7 +78,7 @@ namespace gnubase::engine
 				throw CommandError("name must not be empty");
 			if (isFactory(preset.name))
 				throw CommandError(preset.name + " is a factory preset");
-			const Json item = {{"name", preset.name}, {"rules", m_kind.toJson(preset.rules)}};
+			const Json item = {{"name", preset.name}, {m_kind.field, m_kind.toJson(preset.rules)}};
 			change(
 				[&preset, &item](Json& list)
 				{
@@ -104,7 +106,7 @@ namespace gnubase::engine
 
 		Json presetJson(const Preset& preset, bool factory) const
 		{
-			return {{"name", preset.name}, {"factory", factory}, {"rules", m_kind.toJson(preset.rules)}};
+			return {{"name", preset.name}, {"factory", factory}, {m_kind.field, m_kind.toJson(preset.rules)}};
 		}
 
 		Json toJson() const
@@ -145,9 +147,10 @@ namespace gnubase::engine
 		// A preset of the file, or nothing and why this GNUbase can't read it.
 		std::optional<Preset> readPreset(const Json& item, std::string& problem) const
 		{
-			if (!item.is_object() || !item.contains("name") || !item.at("name").is_string() || !item.contains("rules"))
+			if (!item.is_object() || !item.contains("name") || !item.at("name").is_string() ||
+				!item.contains(m_kind.field))
 			{
-				problem = "it isn't an object with a name and rules";
+				problem = "it isn't an object with a name and " + m_kind.field;
 				return std::nullopt;
 			}
 			Preset preset{item.at("name").get<std::string>(), {}};
@@ -159,7 +162,7 @@ namespace gnubase::engine
 				return std::nullopt;
 			try
 			{
-				preset.rules = m_kind.fromJson(item.at("rules"));
+				preset.rules = m_kind.fromJson(item.at(m_kind.field));
 			}
 			catch (const std::invalid_argument& error)
 			{

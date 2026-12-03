@@ -9,11 +9,14 @@
 #include "engine/document/serialize.h"
 #include "engine/document/warp.h"
 #include "engine/engine.h"
+#include "engine/rulepresets.h"
+#include "engine/settings/store.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -607,6 +610,87 @@ namespace gnubase::engine
 		return a.start < b.start && b.start < a.end && a.end <= b.end;
 	}
 
+	namespace
+	{
+		// A preset of the fade dialog (its fades) or of the crossfade editor (its settings), reference manual pp. 386
+		// and 391. RulePresets keeps them in a settings file of their own; their rules are the settings as JSON.
+		struct FadePreset
+		{
+			std::string name;
+			Json rules;
+		};
+
+		// <area>.presets, <area>.savePreset and <area>.removePreset for one library of presets, the user's only, kept
+		// in the file of format, whose one setting is <area>.presets: what is "fade preset", field the settings' key in
+		// a preset, schema theirs.
+		void registerPresets(Engine& engine, const settings::Format& format, const std::string& area,
+			const std::string& what, const std::string& field, const Json& schema, const std::string& settingsText)
+		{
+			static const std::vector<FadePreset> none;
+			const std::string key = area + ".presets";
+			const auto presets = std::make_shared<RulePresets<FadePreset>>(
+				RulePresetKind<FadePreset>{key, &format, what, area + ".presetsChanged", &none,
+					[](const Json& rules) { return rules; },
+					[schema, field](const Json& rules)
+					{
+						const std::string problem = validate(rules, schema, field);
+						if (!problem.empty())
+							throw std::invalid_argument(problem);
+						return rules;
+					},
+					field},
+				engine.settingsDirectory());
+			const Json name = {{"type", "string"}};
+			const auto object = [](Json properties, std::vector<std::string> required)
+			{
+				return Json{{"type", "object"}, {"properties", std::move(properties)},
+					{"required", std::move(required)}, {"additionalProperties", false}};
+			};
+			engine.registerCommand(
+				{key, 1,
+					"The " + what + "s, each with its name, factory (false: they are all the user's) and " + field +
+						": " + settingsText +
+						" They are kept in the settings folder, so they come back when GNUbase starts again: file is "
+						"where (null if they are kept in memory only), readOnly whether changes are saved, and "
+						"problems what was wrong with it, such as presets that this GNUbase can't read and skips; "
+						"they stay in the file.",
+					object(Json::object(), {}),
+					{{"type", "object"},
+						{"properties",
+							{{"presets", {{"type", "array"}}}, {"file", {{"type", {"string", "null"}}}},
+								{"readOnly", {{"type", "boolean"}}}, {"problems", {{"type", "array"}}}}},
+						{"required", {"presets", "file", "readOnly", "problems"}}},
+					true},
+				[presets](CommandContext&) { return presets->toJson(); });
+			engine.registerCommand(
+				{area + ".savePreset", 1,
+					"Saves " + field + " as the " + what + " named name, replacing the one of that name. " + area +
+						".presetsChanged announces the presets' names.",
+					object({{"name", name}, {field, schema}}, {"name", field}),
+					{{"type", "object"}, {"properties", {{"preset", {{"type", "object"}}}}}, {"required", {"preset"}}},
+					false},
+				[presets, field](CommandContext& context)
+				{
+					const Json& parameters = context.parameters();
+					const FadePreset preset{parameters.at("name").get<std::string>(), parameters.at(field)};
+					presets->save(preset);
+					presets->announce(context);
+					return Json{{"preset", presets->presetJson(preset, false)}};
+				});
+			engine.registerCommand(
+				{area + ".removePreset", 1,
+					"Removes the " + what + " named name, and those of that name that this GNUbase can't read (see " +
+						key + ").",
+					object({{"name", name}}, {"name"}), Json::object(), false},
+				[presets](CommandContext& context)
+				{
+					presets->remove(context.parameters().at("name").get<std::string>());
+					presets->announce(context);
+					return Json::object();
+				});
+		}
+	}
+
 	void ProjectModel::registerFadeCommands(Engine& engine)
 	{
 		const Json id = {{"type", "integer"}};
@@ -718,5 +802,23 @@ namespace gnubase::engine
 				"with the crossfades at those ends. Returns the events.",
 				object({{"events", ids}, {"fadeIn", boolean}, {"fadeOut", boolean}}, {"events"}), eventsResult, false},
 			"Remove Fades", removeEventFades);
+
+		const Json seconds = {{"type", "number"}, {"minimum", 0}};
+		const Json presetFade = object({{"shape", shapes}, {"length", seconds}}, {"shape", "length"});
+		const auto presetFormat = [](const char* name, const char* key, const char* description)
+		{ return settings::Format{name, 1, {{key, description, Json{{"type", "array"}}, Json::array()}}, {}}; };
+		static const settings::Format fadePresets =
+			presetFormat("fade-presets", "fade.presets", "The user's fade presets.");
+		static const settings::Format crossfadePresets =
+			presetFormat("crossfade-presets", "crossfade.presets", "The user's crossfade presets.");
+		registerPresets(engine, fadePresets, "fade", "fade preset", "fades",
+			object({{"fadeIn", presetFade}, {"fadeOut", presetFade}}, {"fadeIn", "fadeOut"}),
+			"the fade dialog's fade in and fade out, each a shape and a length in seconds, as the user settings "
+			"editing.defaultFadeIn and editing.defaultFadeOut have them.");
+		registerPresets(engine, crossfadePresets, "crossfade", "crossfade preset", "crossfade",
+			object({{"mode", modes}, {"shape", shapes}, {"outShape", shapes}, {"length", seconds}},
+				{"mode", "shape", "outShape", "length"}),
+			"the crossfade editor's mode, the shapes of its fade in and fade out, and its length in seconds, as the "
+			"user setting editing.defaultCrossfade has them.");
 	}
 }
