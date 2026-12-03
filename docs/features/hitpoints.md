@@ -224,7 +224,8 @@ hand-annotated onsets (room sound, bleed, flams) are yet to come.
   44.1 kHz): every hit found within 5 ms and nothing else, and none in silence or steady tones; measuring at each onset
   gives what the detection found; detecting as a job, cancelled also after its last read, with another project opened,
   the clip removed, its media relinked or its hitpoints edited by hand meanwhile, and a second detection of the clip
-  meanwhile, while `test::whileHeld` holds the job at its first `job.progress`, and without its file; filtering,
+  meanwhile, which is the same job unless the first one is being cancelled or can't set what it finds anymore, while
+  `test::whileHeld` holds the job at its first `job.progress`, and without its file; filtering,
   locking, disabling, resetting, inserting and moving hitpoints with their errors, undo and the project file, inserted
   and moved ones measured where they go, through the last frame the detection measures and relative to the detected
   ones; `clip.setHitpoints` and its errors; slices, events, regions, markers, the
@@ -250,7 +251,9 @@ hand-annotated onsets (room sound, bleed, flams) are yet to come.
   events, and `clipsOnly` into the pool) and `recording.add` each start a `clip.detectHitpoints` job whose result
   sets the new clip's hitpoints to the loop's hits within 5 ms, which the project then has; the detection records no
   undo step of its own, so the import or recording stays one step and one Undo after the job ended removes it, and
-  the redo history survives the job's result; with the setting off, no job starts and the clip keeps none.
+  the redo history survives the job's result; `clip.detectHitpoints` while the detection runs returns that job and
+  records no undo step, and a hitpoint inserted meanwhile stays and fails the job; with the setting off, no job starts
+  and the clip keeps none.
 
 - `tests/hitpoints_ui_tests.cpp`: the project window shows the selected audio event's hitpoints at where they play
   while the zoom is high enough, none without a selection or while the filter leaves them all out, and only the first

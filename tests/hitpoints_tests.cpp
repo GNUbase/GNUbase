@@ -1197,10 +1197,23 @@ TEST_CASE("detecting hitpoints runs as a job, which can be cancelled and fails w
 	}
 	SECTION("media relinked meanwhile fails the job")
 	{
+		// Silence, so that a detection of it finds no hitpoints.
+		test::Audio silence = rockLoop().audio;
+		std::fill(silence.samples.begin(), silence.samples.end(), 0.0F);
 		const std::string other = (f.dir.path() / "other.wav").u8string();
-		test::writeWav(other, rockLoop().audio);
-		const Json finished = whileHeld([&](uint64_t /*job*/)
-			{ f.call("media.relink", {{"files", Json::array({{{"media", media.at("id")}, {"path", other}}})}}); });
+		test::writeWav(other, silence);
+		const Json finished = whileHeld(
+			[&](uint64_t job)
+			{
+				f.call("media.relink", {{"files", Json::array({{{"media", media.at("id")}, {"path", other}}})}});
+				// The job can't set what it finds anymore: a second one detects in the new file.
+				const auto second = f.call("clip.detectHitpoints", {{"clip", clip}}).at("job").at("id").get<uint64_t>();
+				REQUIRE(second != job);
+				const Json detected = test::waitForJob(f.client, second);
+				INFO(detected.dump());
+				REQUIRE(detected.at("state") == "done");
+				CHECK(detected.at("result").at("hitpoints").empty());
+			});
 		CHECK(finished.at("state") == "failed");
 		CHECK_THAT(finished.at("error").get<std::string>(), ContainsSubstring("relinked meanwhile"));
 		f.clip = clip;
