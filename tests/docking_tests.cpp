@@ -932,13 +932,25 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 	CHECK(*floating.alive == 1);
 	CHECK(*docked.alive == 1);
 
-	// The event display destroyed after the reload, with its old document closed and its listener off it, ends
+	// The event display destroyed after the reload, with its old document closed and its listeners off it, ends
 	// cleanly: the app restarts and shows a project window again.
 	app.restart();
 	app.appUi().showProject();
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK(elements(app, "#event-display").size() == 1);
 	CHECK(app.call("project.get").at("tracks").size() == 0);
+
+	// A reload and the app's end in the same frame, before the context's next update frees the old document:
+	// every listener came off the old root and document in clearElements, so their going calls OnDetach on
+	// nothing freed.
+	const std::filesystem::path projectFile = resources.path() / "ui" / "project.rml";
+	std::filesystem::last_write_time(
+		projectFile, std::filesystem::last_write_time(projectFile) + std::chrono::seconds(3));
+	CHECK(ui::reloadChangedDocuments(app.appUi().rmlui().files(), app.shell()) >= 1);
+	app.restart(); // no step between the reload and this
+	app.appUi().showProject();
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(elements(app, "#event-display").size() == 1);
 }
 
 TEST_CASE("the layout comes back exactly after a restart", "[ui]")

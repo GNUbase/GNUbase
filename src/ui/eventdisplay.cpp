@@ -442,12 +442,7 @@ namespace gnubase::ui
 		}
 		if (!alive())
 			return;
-		for (const Rml::EventId id : g_rootEvents)
-			m_root->RemoveEventListener(id, this);
-		m_document->RemoveEventListener(g_fileDropEvent, this);
-		for (const Rml::EventId id : g_documentEvents)
-			m_document->RemoveEventListener(id, this);
-		m_document->RemoveEventListener(m_reloadEvent, this);
+		removeListeners();
 	}
 
 	float EventDisplay::dpRatio() const
@@ -1713,12 +1708,29 @@ namespace gnubase::ui
 		showPresets();
 	}
 
+	// Every listener the display has on its root and document: off them in the destructor, and off the old
+	// ones in clearElements, while they still exist — an element calls OnDetach on its listeners when it goes,
+	// and the display may go before the old document does (AppUi destroys it before the shell's contexts).
+	void EventDisplay::removeListeners()
+	{
+		if (m_root)
+			for (const Rml::EventId id : g_rootEvents)
+				m_root->RemoveEventListener(id, this);
+		if (m_document != nullptr)
+		{
+			m_document->RemoveEventListener(g_fileDropEvent, this);
+			for (const Rml::EventId id : g_documentEvents)
+				m_document->RemoveEventListener(id, this);
+			m_document->RemoveEventListener(m_reloadEvent, this);
+		}
+	}
+
 	void EventDisplay::clearElements()
 	{
-		// The old document is still there while its reload event is handled: its listener comes off now, so that
-		// it never calls into the display after this, and the destructor's early return through !alive() is safe.
-		if (m_document != nullptr)
-			m_document->RemoveEventListener(m_reloadEvent, this);
+		// The old root and document are still there while the reload event is handled: every listener comes off
+		// them now, so that neither calls into the display after this, and the destructor's early return through
+		// !alive() is safe.
+		removeListeners();
 		m_root.reset();
 		m_document = nullptr;
 		m_overview = m_overviewView = m_area = m_rangeElement = m_rectangle = nullptr;

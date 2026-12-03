@@ -625,9 +625,11 @@ namespace gnubase::ui
 			int64_t end = 0;
 		};
 		void findControls();
+		// Every listener the display has on its root and document off them; the destructor calls it, and
+		// clearElements too, while the old root and document still exist.
+		void removeListeners();
 		// Nulls every element pointer the display keeps, when live reload loads its document again and frees the
-		// old one: the display shows nothing more, and its binding answers stop (m_alive reset). The old document
-		// is still there while its reload event is handled, so its reload listener comes off it here.
+		// old one: the display shows nothing more, and its binding answers stop (m_alive reset).
 		void clearElements();
 		void requestMarkers();
 		void readMarkerMagnets(const engine::Json& project); // m_markers, from a project.get answer
