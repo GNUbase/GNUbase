@@ -266,12 +266,19 @@
 				choices[#choices + 1] = {preset.name, preset.name}
 				dialog.presets[preset.name] = preset.crossfade
 			end
+			-- The select sends change for the option selected here once it has its options; that is no choice.
+			dialog.shownPreset = chosen
 			document:GetElementById("crossfade-preset-field").inner_rml =
 				dropDown("crossfade-preset", choices, chosen, "Crossfade.choosePreset(document)")
 		end
 
 		function dialog.choosePreset(document)
-			local settings = dialog.presets[valueOf(document, "crossfade-preset")]
+			local name = valueOf(document, "crossfade-preset")
+			if name == dialog.shownPreset then
+				return
+			end
+			dialog.shownPreset = name
+			local settings = dialog.presets[name]
 			if settings ~= nil then
 				showSettings(document, settings)
 			end

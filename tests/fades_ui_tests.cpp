@@ -596,6 +596,10 @@ TEST_CASE("the crossfade editor saves what it shows as a preset, which it then s
 	CHECK(app.call("crossfade.presets").at("presets") ==
 		Json::array({{{"name", "Custom"}, {"factory", false},
 			{"crossfade", {{"mode", "custom"}, {"shape", "linear"}, {"outShape", "sCurve"}, {"length", 0.25}}}}}));
+	// Saving leaves the lengths shown as they are: the menu shows the saved preset without choosing it.
+	CHECK(element(app, "#crossfade-preset").at("value") == "Custom");
+	CHECK(element(app, "#crossfade-in-length").at("value") == "100");
+	CHECK(element(app, "#crossfade-out-length").at("value") == "250.0");
 	click(app, "#crossfade-cancel");
 	closes(app, "#crossfade-editor");
 	CHECK(eventOf(app, events.second).at("crossfade").at("mode") == "equalGain");

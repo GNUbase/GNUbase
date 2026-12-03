@@ -621,8 +621,9 @@ namespace gnubase::engine
 		};
 
 		// <area>.presets, <area>.savePreset and <area>.removePreset for one library of presets, the user's only, kept
-		// in the file of format, whose one setting is <area>.presets: what is "fade preset", field the settings' key in
-		// a preset, schema theirs.
+		// in the file of format, whose one setting is <area>.presets. what is the presets' name in messages ("fade
+		// preset"), field the key of a preset's settings ("fades"), schema the settings' schema and settingsText their
+		// description in <area>.presets.
 		void registerPresets(Engine& engine, const settings::Format& format, const std::string& area,
 			const std::string& what, const std::string& field, const Json& schema, const std::string& settingsText)
 		{
