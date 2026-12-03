@@ -267,8 +267,10 @@ namespace gnubase::engine
 		m_clock.start(g_autoSaveCheck, [this] { post("project.autoSave", {{"due", true}}); });
 	}
 
-	Jobs::Work Engine::prepareMixdown(const Json& parameters)
+	Jobs::Work Engine::prepareMixdown(const Json& parameters, const std::optional<Json>& project)
 	{
+		if (project)
+			return m_audio->mixdownWork(parameters, *project, true);
 		return m_audio->mixdownWork(parameters, toJson(m_project->project()));
 	}
 

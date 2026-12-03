@@ -1794,6 +1794,77 @@ namespace
 	}
 }
 
+TEST_CASE("the complete signal path renders the groups and effect returns, + Master FX the main bus too (#760)",
+	"[integration]")
+{
+	// Reference manual pp. 1472-1473, 1475-1476: the complete signal path holds the track's group and effect channels,
+	// as the main bus hears them from the track alone; + Master FX also the main bus's settings, its fader.
+	Session project;
+	const Session::Track mono = project.addTrack("Mono", 1);
+	const Session::Track other = project.addTrack("Other");
+	const auto channelOf = [](const Json& added) { return added.at("channel").at("id").get<ObjectId>(); };
+	const ObjectId group = channelOf(run(project.client, "track.add", {{"type", "group"}}));
+	project.insertGain(group, -6.0);
+	const ObjectId effect = channelOf(run(project.client, "track.add", {{"type", "effect"}}));
+	run(project.client, "channel.set", {{"channel", effect}, {"volume", -3.0}});
+	run(project.client, "channel.set",
+		{{"channel", mono.channel}, {"pan", -0.5}, {"output", group},
+			{"sends", {{{"send", 1}, {"destination", effect}, {"on", true}, {"level", -2.0}}}}});
+	run(project.client, "channel.set", {{"channel", other.channel}, {"output", group}});
+	project.insertGain(other.channel, -1.0);
+	ObjectId bus = 0;
+	const Json busses = run(project.client, "project.get").at("busses");
+	for (const Json& each : busses)
+		if (each.at("mainMix") == true)
+			bus = each.at("id").get<ObjectId>();
+	REQUIRE(bus != 0);
+	run(project.client, "bus.set", {{"bus", bus}, {"volume", -4.0}});
+
+	// What the main bus plays of Mono alone, after its fader and before it.
+	run(project.client, "channel.set", {{"channel", other.channel}, {"mute", true}});
+	run(project.client, "audio.render", {{"frames", 4096}}); // the mute glides there
+	const std::vector<float> master = project.mainMix();
+	run(project.client, "bus.set", {{"bus", bus}, {"volume", 0.0}});
+	const std::vector<float> unity = project.mainMix();
+	run(project.client, "bus.set", {{"bus", bus}, {"volume", -4.0}});
+	run(project.client, "channel.set", {{"channel", other.channel}, {"mute", false}});
+	REQUIRE(firstDifference(master, unity) >= 0);
+	// The render solos Mono: Other, which the solo silences, is left out of it, and its plugin isn't made.
+	const auto made = std::make_shared<std::atomic<int>>(0);
+	project.engine.setRenderPluginFactory(
+		[made](const std::string& plugin, uint32_t channels, gnubase::plugin::Host& host)
+		{
+			++*made;
+			return processors::BuiltinFactory(channels).create(plugin, host);
+		});
+
+	for (const auto& [processing, expected] :
+		{std::pair{"completeSignalPath", &unity}, std::pair{"completeSignalPathMasterFx", &master}})
+	{
+		INFO(processing);
+		*made = 0;
+		const Json result = run(project.client, "track.renderInPlace",
+			{{"tracks", {mono.track}}, {"processing", processing}, {"start", 0}, {"end", 40000}});
+		CHECK(firstDifference(samplesOf(mediaPath(project, result.at("media").at(0))), *expected) == -1);
+		CHECK(made->load() == 1); // the group's
+		// The new track plays into the main bus, past the group and the effect channel it holds already, without
+		// settings of its own.
+		const Json channels = run(project.client, "project.get").at("channels");
+		for (const Json& channel : channels)
+			if (channel.at("track") == result.at("tracks").at(0))
+			{
+				CHECK(channel.at("output") == bus);
+				CHECK(channel.at("format") == "stereo");
+				CHECK(channel.at("volume") == 0.0);
+				CHECK(channel.at("pan") == 0.0);
+				CHECK(channel.at("slots").empty());
+				CHECK(std::none_of(channel.at("sends").begin(), channel.at("sends").end(),
+					[](const Json& send) { return send.at("on").get<bool>(); }));
+			}
+		run(project.client, "history.undo");
+	}
+}
+
 TEST_CASE("render in place takes its tail in bars and renders into a folder of its own (#760)", "[integration]")
 {
 	Session project;
@@ -1954,23 +2025,28 @@ TEST_CASE(
 		[](const Json& send) { return send.at("on").get<bool>(); }));
 	run(project.client, "history.undo");
 
-	// The same as the complete signal paths with the faders at 0 dB and nothing muted.
+	// The same as the complete signal paths with the faders at 0 dB, nothing muted and without the send, whose effect
+	// channel the complete signal path holds.
 	run(project.client, "channel.set", {{"channel", one.channel}, {"volume", 0.0}, {"mute", false}});
-	run(project.client, "channel.set", {{"channel", two.channel}, {"volume", 0.0}});
+	run(project.client, "channel.set",
+		{{"channel", two.channel}, {"volume", 0.0}, {"sends", {{{"send", 1}, {"on", false}}}}});
 	run(project.client, "audio.render", {{"frames", 4096}});
 	const Json complete = run(project.client, "track.renderInPlace",
 		{{"tracks", {one.track, two.track}}, {"processing", "completeSignalPath"}, {"mixdown", true}});
 	CHECK(nullTest(panned, samplesOf(mediaPath(project, complete.at("media").at(0)))) < 1e-6f);
 
-	// On a mono output a stereo track's balance keeps two channels, a mono track has one: they can't be summed.
+	// On a mono output a stereo track's balance keeps two channels, a mono track has one: they can't be summed. Their
+	// complete signal paths can, which end in the main bus.
 	const Session::Track mono = project.addTrack("Mono", 1);
 	const Json group = run(project.client, "track.add", {{"type", "group"}, {"format", "mono"}});
 	for (const ObjectId routed : {one.channel, mono.channel})
 		run(project.client, "channel.set", {{"channel", routed}, {"output", group.at("channel").at("id")}});
-	for (const char* processing : {"channelSettings", "completeSignalPath"})
-		CHECK_THAT(reject(project.client, "track.renderInPlace",
-					   {{"tracks", {one.track, mono.track}}, {"processing", processing}, {"mixdown", true}}),
-			ContainsSubstring("one format"));
+	CHECK_THAT(reject(project.client, "track.renderInPlace", {{"tracks", {one.track, mono.track}}, {"mixdown", true}}),
+		ContainsSubstring("one format"));
+	CHECK(run(project.client, "track.renderInPlace",
+			  {{"tracks", {one.track, mono.track}}, {"processing", "completeSignalPath"}, {"mixdown", true}})
+			  .at("tracks")
+			  .size() == 1);
 }
 
 TEST_CASE("a frozen instrument track's MIDI send to another instrument track stays out of the graph", "[integration]")

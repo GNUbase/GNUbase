@@ -189,6 +189,45 @@ namespace gnubase::engine
 			return span;
 		}
 
+		bool completePath(const Json& parameters)
+		{
+			const std::string processing = parameters.value("processing", std::string());
+			return processing == "completeSignalPath" || processing == "completeSignalPathMasterFx";
+		}
+
+		// The complete signal path of a channel (reference manual pp. 1472-1473): the group and effect channels it
+		// plays or sends into, and those that they play or send into, and the output bus its output ends in, or 0.
+		struct SignalPath
+		{
+			std::set<ObjectId> channels;
+			ObjectId bus = 0;
+		};
+
+		SignalPath signalPath(const Project& project, ObjectId channel)
+		{
+			SignalPath path;
+			std::vector<ObjectId> pending{channel};
+			while (!pending.empty())
+			{
+				const auto found = project.channels.find(pending.back());
+				pending.pop_back();
+				if (found == project.channels.end() || !path.channels.insert(found->first).second)
+					continue;
+				pending.push_back(found->second.output);
+				for (const Send& send : found->second.sends)
+					if (send.on)
+						pending.push_back(send.destination);
+			}
+			path.channels.erase(channel);
+			ObjectId output = project.channels.at(channel).output;
+			for (size_t hop = 0; hop < project.channels.size() && project.channels.count(output) != 0; ++hop)
+				output = project.channels.at(output).output;
+			if (std::any_of(project.busses.begin(), project.busses.end(),
+					[output](const Bus& bus) { return bus.id == output && bus.direction == BusDirection::Output; }))
+				path.bus = output;
+			return path;
+		}
+
 		const Track& renderable(const Project& project, ObjectId id)
 		{
 			const auto track = project.trackById.find(id);
@@ -319,13 +358,15 @@ namespace gnubase::engine
 		const auto snapshot = compile(project, 0);
 		const Json whole = toJson(project);
 		Json input = Json::object();
-		const bool preFader = render.freeze ||
-			render.parameters.value("processing", std::string("channelSettings")) != "completeSignalPath";
+		const bool complete = !render.freeze && completePath(render.parameters);
+		const bool preFader = !complete;
 		// A mixdown with Channel Settings renders after the panners (track.renderInPlace).
 		const bool panned = preFader && !render.freeze && render.parameters.value("mixdown", false);
 		for (const char* key : {"sampleRate", "tempo", "panLaw", "rootKey", "transpose", "autoFades"})
 			if (whole.contains(key))
 				input[key] = whole.at(key);
+		if (complete) // the output bus the complete signal path ends in, its fader with + Master FX
+			input["busses"] = whole.at("busses");
 		std::set<ObjectId> tracks;
 		std::map<ObjectId, std::set<size_t>> ranges;
 		for (size_t i = 0; i < render.tracks.size(); ++i)
@@ -335,6 +376,9 @@ namespace gnubase::engine
 				return nullptr;
 			tracks.insert(track->first);
 			ranges[track->first].insert(i);
+			if (complete)
+				for (const ObjectId channel : signalPath(project, track->second.channel).channels)
+					tracks.insert(project.channels.at(channel).track);
 			// MIDI outputs and MIDI sends can feed a rendered instrument from another track.
 			for (const auto& channel : snapshot->channels)
 			{
@@ -467,8 +511,9 @@ namespace gnubase::engine
 			const auto& before = *change.settingsBefore;
 			const auto& after = *change.settingsAfter;
 			if (std::tie(before.sampleRate, before.tempo, before.panLaw, before.rootKey, before.transpose,
-					before.autoFades) !=
-				std::tie(after.sampleRate, after.tempo, after.panLaw, after.rootKey, after.transpose, after.autoFades))
+					before.autoFades, before.busses) !=
+				std::tie(after.sampleRate, after.tempo, after.panLaw, after.rootKey, after.transpose, after.autoFades,
+					after.busses))
 				return true;
 		}
 		const auto known = [&render](const auto& changes)
@@ -843,7 +888,8 @@ namespace gnubase::engine
 				return Json{{"relinked", std::move(relinked)}, {"skipped", std::move(skipped)}};
 			});
 
-		const Json processing = {{"type", "string"}, {"enum", {"dry", "channelSettings", "completeSignalPath"}}};
+		const Json processing = {{"type", "string"},
+			{"enum", {"dry", "channelSettings", "completeSignalPath", "completeSignalPathMasterFx"}}};
 		engine.registerCommand(
 			{"track.renderInPlace", 2,
 				"Renders audio and instrument tracks in place (reference manual pp. 1471-1477): what each plays from "
@@ -857,8 +903,11 @@ namespace gnubase::engine
 				"output. processing: dry renders what plays on the channel, before its pre section and plugin slots, "
 				"and the new track gets the channel's slots, strip, fader, pan and sends; channelSettings (the "
 				"default) renders after the slots and the strip, before the fader, and the new track gets the fader, "
-				"pan and sends; completeSignalPath renders after the fader and panner, in the output's format, and "
-				"the new track gets no settings. sourceTracks: keep (the default), mute, disable or remove the "
+				"pan and sends; completeSignalPath renders the output bus that the track's output ends in, through "
+				"groups, as it plays the track alone (soloed), with its groups and effect channels, before the bus's "
+				"fader, in the bus's format, and the new track plays into that bus without settings; "
+				"completeSignalPathMasterFx renders it after the bus's fader too. sourceTracks: keep (the default), "
+				"mute, disable or remove the "
 				"tracks rendered; hideSourceTracks true hides them in the project window unless they are removed, as "
 				"trackVisibility.set does, which undo leaves; sourceEvents mute (default keep) mutes the events and "
 				"parts in events, or without events those the range from start to end reaches into on the tracks: "
@@ -866,7 +915,8 @@ namespace gnubase::engine
 				"in it (range.set), else whole (p. 1476). Renders as mixdown.export does, and is refused when it is, "
 				"for a disabled track, "
 				"with dry for a frozen track (its freeze file is already through the slots that dry copies), and "
-				"with completeSignalPath for a silent track: muted, or silenced by another track's solo. One undo "
+				"with completeSignalPath for a silent track (muted, or silenced by another track's solo) or one "
+				"whose output ends in no output bus. One undo "
 				"step when the background job finishes. Returns a cancellable job whose result holds the new tracks, "
 				"media files and events, in order. mode: oneEvent (default), separateEvents (one file per event or "
 				"part), or blockEvents (combine adjacent or overlapping events and parts). Each source gets one "
@@ -933,7 +983,8 @@ namespace gnubase::engine
 						require(
 							output(id) == output(tracks.front()), "mixdown needs tracks that play through one output");
 					// After the panners each file has the format its panner puts out, which the files must share to
-					// sum: a stereo track keeps two channels on a mono output, where a mono track has one.
+					// sum: a stereo track keeps two channels on a mono output, where a mono track has one. Complete
+					// signal paths end in one bus.
 					const std::vector<RenderChannel>& channels = m_snapshots.latest().channels;
 					const auto format = [&channels](ObjectId id)
 					{
@@ -945,7 +996,7 @@ namespace gnubase::engine
 						return panned == ChannelFormat::None ? channel->format : panned;
 					};
 					for (const ObjectId id : tracks)
-						require(format(id) == format(tracks.front()),
+						require(completePath(parameters) || format(id) == format(tracks.front()),
 							"mixdown needs tracks whose panners put out one format");
 				}
 				if (parameters.contains("events"))
@@ -974,6 +1025,7 @@ namespace gnubase::engine
 				const bool split =
 					parameters.contains("events") || parameters.value("mode", std::string("oneEvent")) != "oneEvent";
 				const std::string mode = parameters.value("processing", std::string("channelSettings"));
+				const bool complete = completePath(parameters);
 				const char* point = "output";
 				if (mode == "dry")
 					point = "source";
@@ -992,8 +1044,10 @@ namespace gnubase::engine
 					// The complete signal path ends after the mute, through which solo silences the other tracks.
 					const auto render = std::find_if(snapshot.channels.begin(), snapshot.channels.end(),
 						[&track](const RenderChannel& channel) { return channel.id == track.channel; });
-					require(mode != "completeSignalPath" || render == snapshot.channels.end() || !render->silent,
+					require(!complete || render == snapshot.channels.end() || !render->silent,
 						track.name + " is silent: unmute it, or solo it too, to render its complete signal path");
+					require(!complete || signalPath(project, track.channel).bus != 0,
+						track.name + " plays into no output bus: route it to one to render its complete signal path");
 					if (split)
 					{
 						groups.push_back(eventRenders(project, snapshot, track, parameters));
@@ -1040,9 +1094,30 @@ namespace gnubase::engine
 					render->sampleFormat = parameters.value("sampleFormat", std::string("float32"));
 					render->sampleRate = project.sampleRate;
 				}
+				// The complete signal path renders the output bus with the track soloed alone, so that its groups and
+				// effect channels play only what it plays into them; without + Master FX at 0 dB, before the bus's
+				// settings (pp. 1472-1473).
+				Json whole;
+				if (complete)
+				{
+					whole = toJson(project);
+					if (mode != "completeSignalPathMasterFx")
+						for (Json& bus : whole.at("busses"))
+							bus["volume"] = 0.0;
+				}
 				for (size_t i = 0; i < tracks.size(); ++i)
 				{
 					const Track& track = project.trackById.at(tracks[i]);
+					std::optional<Json> alone;
+					if (complete)
+					{
+						alone = whole;
+						for (Json& channel : alone->at("channels"))
+						{
+							channel["solo"] = channel.at("id") == track.channel;
+							channel["soloDefeat"] = false;
+						}
+					}
 					for (const auto& group : groups[i])
 					{
 						render->tracks.push_back(track.id);
@@ -1050,14 +1125,15 @@ namespace gnubase::engine
 						render->ends.push_back(group.end);
 						Json request = {{"folder", folder.u8string()},
 							{"name", mixdown ? fileNameOf(track) : parameters.value("name", fileNameOf(track))},
-							{"channels", {track.channel}}, {"start", group.start}, {"end", group.end}, {"point", point},
+							{"channels", {complete ? signalPath(project, track.channel).bus : track.channel}},
+							{"start", group.start}, {"end", group.end}, {"point", point},
 							{"tail", tailAfter(project, parameters, group.end)},
 							{"sampleFormat",
 								mixdown ? std::string("float32")
 										: parameters.value("sampleFormat", std::string("float32"))}};
 						if (split)
 							request["renderEvents"] = group.events;
-						render->work.push_back(engine.prepareMixdown(request));
+						render->work.push_back(engine.prepareMixdown(request, alone));
 					}
 				}
 				return startTrackRender(engine, render, context);
@@ -1132,6 +1208,7 @@ namespace gnubase::engine
 					return Json{{"tracks", std::move(result)}};
 				}
 				const std::string mode = parameters.value("processing", std::string("channelSettings"));
+				const bool complete = completePath(parameters);
 				std::vector<Span> spans;
 				std::vector<std::string> written;
 				for (size_t i = 0; i < files.size(); ++i)
@@ -1163,12 +1240,14 @@ namespace gnubase::engine
 						{"index",
 							std::distance(siblings.begin(), std::find(siblings.begin(), siblings.end(), source.id)) +
 								1}};
-					if (mode == "completeSignalPath" || !render->mixdown.empty())
+					if (complete || !render->mixdown.empty())
 						trackParameters["channels"] = mediaFile.at("channels");
 					else
 						trackParameters["format"] = formatName(from.format);
-					if (from.output != 0)
-						trackParameters["output"] = from.output;
+					// A complete signal path holds the groups and effect channels: it plays into the bus after them.
+					const ObjectId output = complete ? signalPath(project, from.id).bus : from.output;
+					if (output != 0)
+						trackParameters["output"] = output;
 					const bool first = destinations.count(source.id) == 0;
 					if (first)
 					{
@@ -1198,7 +1277,7 @@ namespace gnubase::engine
 
 					// The settings that weren't rendered; a mixdown's new track stays centred at 0 dB.
 					Channel& channel = project.channels.at(project.trackById.at(track).channel);
-					if (mode != "completeSignalPath" && render->mixdown.empty())
+					if (!complete && render->mixdown.empty())
 					{
 						channel.sends = from.sends;
 						channel.volume = from.volume;

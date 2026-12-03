@@ -101,7 +101,9 @@ namespace gnubase::engine
 		// audio.analyze, audio.compare and audio.record are in analysiscommands.cpp, midi.inject and midi.capture in
 		// miditap.cpp.
 		void registerCommands(Engine& engine);
-		Jobs::Work mixdownWork(const Json& parameters, const Json& project);
+		// compileProject renders project, which the live snapshot needn't be (track.renderInPlace's complete signal
+		// path).
+		Jobs::Work mixdownWork(const Json& parameters, const Json& project, bool compileProject = false);
 
 		// Command thread: the user setting audio.stopAfterPunchOut, for the transport.
 		void setStopAfterPunchOut(bool stop);
