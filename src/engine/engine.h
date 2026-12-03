@@ -36,6 +36,7 @@ namespace gnubase::engine
 	namespace plugins
 	{
 		class HostManager;
+		class PluginManager;
 	}
 	struct RenderSnapshot;
 
@@ -264,6 +265,8 @@ namespace gnubase::engine
 
 		// The plugin host processes and the plugins that run in them.
 		plugins::HostManager& pluginHosts();
+		// The plugin manager window's data: the known plugins, the blocklist, hidden plugins and the collections.
+		plugins::PluginManager& pluginManager();
 		// Command thread: prepare a render from the current snapshot, or start background work.
 		Jobs::Work prepareMixdown(const Json& parameters);
 		Json startJob(std::string kind, Jobs::Work work);
@@ -383,10 +386,11 @@ namespace gnubase::engine
 		Clock m_clock;                                   // ticks to ask for due auto saves (project.autoSave)
 		std::unique_ptr<Jobs> m_jobs;                    // background work such as backups
 		std::unique_ptr<plugins::HostManager> m_plugins; // outlives the audio engine, whose graphs may hold plugins
-		std::unique_ptr<settings::Store> m_settings;     // the user settings; only the command thread uses them
-		std::unique_ptr<ProjectModel> m_project;         // only the command thread touches the document
-		std::unique_ptr<AudioEngine> m_audio;            // plays the project; only the command thread changes it
-		std::unique_ptr<peaks::PeakCache> m_peaks;       // waveform overviews of the project's media files
+		std::unique_ptr<plugins::PluginManager> m_pluginManager; // the plugin manager window's data (#117)
+		std::unique_ptr<settings::Store> m_settings;             // the user settings; only the command thread uses them
+		std::unique_ptr<ProjectModel> m_project;                 // only the command thread touches the document
+		std::unique_ptr<AudioEngine> m_audio;      // plays the project; only the command thread changes it
+		std::unique_ptr<peaks::PeakCache> m_peaks; // waveform overviews of the project's media files
 		std::thread m_thread;
 	};
 

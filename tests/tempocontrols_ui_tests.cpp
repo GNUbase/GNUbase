@@ -652,7 +652,9 @@ TEST_CASE(
 	app.call("track.remove", {{"track", before}});
 	app.call("track.remove", {{"track", after}});
 	REQUIRE(app.waitUntil([&] { return elements(app, rowOf(before)).empty() && elements(app, rowOf(after)).empty(); }));
-	CHECK(app.call("transport.get").at("position").get<int64_t>() < 4 * g_second); // before the tempo event
+	// The playback goes on from before the tempo event, however long the rows took: the cursor plays on in real
+	// time, and a slow sanitizer run had passed the event before the rows were back.
+	app.call("transport.locate", {{"position", 4 * g_second}});
 	REQUIRE(app.waitUntil([&value] { return value() == "90.000"; }, std::chrono::seconds(10)));
 	app.call("transport.stop");
 }

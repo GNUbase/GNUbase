@@ -644,6 +644,7 @@ namespace gnubase::ui
 			root.AddEventListener(id, this);
 		root.AddEventListener(Rml::EventId::Blur, this, true);    // the notepad's, which doesn't bubble
 		root.AddEventListener(Rml::EventId::Keydown, this, true); // before the notepad takes Escape
+		root.AddEventListener(Rml::EventId::Click, this, true);   // a routing option already selected emits no change
 		// Every mouseup ends a channel name's drag, also one outside the mixer.
 		if (Rml::Context* context = root.GetContext())
 		{
@@ -804,6 +805,7 @@ namespace gnubase::ui
 				root->RemoveEventListener(id, this);
 			root->RemoveEventListener(Rml::EventId::Blur, this, true);
 			root->RemoveEventListener(Rml::EventId::Keydown, this, true);
+			root->RemoveEventListener(Rml::EventId::Click, this, true);
 		}
 		if (Rml::Element* visibility = m_visibility.get())
 		{
@@ -1550,6 +1552,44 @@ namespace gnubase::ui
 			strip->SetClass("selected", m_selected.count(id) != 0);
 	}
 
+	void Mixer::setRouting(const MixerChannel& source, const std::string& param, uint64_t destination)
+	{
+		const auto answered = [this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+		{
+			if (!alive.expired() && !result.ok())
+				requestProject(); // a refused route restores the list's previous value too
+		};
+		if (!m_routeAll || m_selected.count(source.id) == 0)
+		{
+			m_binding.send("channel.set", {{"channel", source.id}, {param, destination}}, answered);
+			return;
+		}
+		Json commands = Json::array();
+		const std::string destinationValue = std::to_string(destination);
+		for (const MixerChannel& channel : m_channels)
+		{
+			if (m_selected.count(channel.id) == 0 || channel.channel == nullptr || channel.type == "vca")
+				continue;
+			// Only audio tracks have Input Routing; MIDI outputs take instruments instead of audio destinations.
+			if (param == "input" ? channel.type != "audio" : (channel.type == "midi") != (source.type == "midi"))
+				continue;
+			// A selected group keeps its output when the other selected channels are routed into it, as its own
+			// list excludes itself. The input lists likewise exclude sources whose audio would come back.
+			const widgets::Options choices = param == "input" ? inputChoices(m_project, channel.id)
+															  : outputChoices(m_project, channel.type, channel.id);
+			if (std::none_of(choices.begin(), choices.end(),
+					[&destinationValue](const auto& choice) { return choice.first == destinationValue; }))
+				continue;
+			commands.push_back(
+				{{"command", "channel.set"}, {"parameters", {{"channel", channel.id}, {param, destination}}}});
+		}
+		if (!commands.empty())
+			m_binding.send("history.transaction",
+				{{"description", param == "input" ? "Change Input Routing" : "Change Output Routing"},
+					{"commands", std::move(commands)}},
+				answered);
+	}
+
 	std::vector<uint64_t> Mixer::selectedTracks() const
 	{
 		std::map<uint64_t, uint64_t> parents;
@@ -2142,6 +2182,24 @@ namespace gnubase::ui
 		Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr)
 			return;
+		if (event.GetId() == Rml::EventId::Mousedown || event.GetId() == Rml::EventId::Keydown)
+			m_routeAll = held(event, "shift_key") && held(event, "alt_key");
+		if (event.GetId() == Rml::EventId::Click && event.GetPhase() == Rml::EventPhase::Capture)
+		{
+			// RmlUi sends no change when the chosen option already has the list's value, but a shared routing
+			// choice still changes the other selected channels. Capture it before the drop-down consumes the click.
+			const Rml::Element* option = target->GetTagName() == "option" ? target : target->Closest("option");
+			Rml::Element* control = option != nullptr ? option->Closest("select") : nullptr;
+			if (m_routeAll && control != nullptr && !option->HasAttribute("disabled"))
+			{
+				const std::string param = attribute(*control, "param");
+				if ((param == "input" || param == "output") &&
+					attribute(*option, "value") == attribute(*control, "value"))
+					if (const MixerChannel* channel = channelOf(control))
+						setRouting(*channel, param, idAttribute(*option, "value"));
+			}
+			return;
+		}
 		switch (event.GetId())
 		{
 		case Rml::EventId::Change:
@@ -2218,6 +2276,11 @@ namespace gnubase::ui
 					if (given == nullptr)
 						break;
 					const std::string param = attribute(*target, "param");
+					if (param == "input" || param == "output")
+					{
+						setRouting(*channel, param, std::stoull(given->Get<Rml::String>("0")));
+						break;
+					}
 					if (target->GetTagName() == "select" && given->Get<Rml::String>() == g_addEffect)
 					{
 						// Add Effect Track to Send; the list shows the send's destination again once the project
@@ -2379,6 +2442,19 @@ namespace gnubase::ui
 		case Rml::EventId::Mousedown:
 		{
 			const int button = event.GetParameter<int>("button", 0);
+			if (Rml::Element* control = target->GetTagName() == "select" ? target : target->Closest("select");
+				button == 0 && control != nullptr &&
+				(attribute(*control, "param") == "input" || attribute(*control, "param") == "output"))
+			{
+				// Using a selected channel's routing controls keeps the selection, including on the option press:
+				// Shift here is a routing modifier, rather than a new range selection.
+				m_pressed = 0;
+				m_dragged = 0;
+				if (const MixerChannel* channel = channelOf(control);
+					channel != nullptr && m_selected.count(channel->id) == 0)
+					select(channel->id, false, false);
+				break;
+			}
 			if (const Rml::Element* strip = closest(target, "mixer-channel", m_root.get()))
 			{
 				// A click selects the channel, Ctrl/Cmd-click toggles it, Shift-click the range from the anchor; a

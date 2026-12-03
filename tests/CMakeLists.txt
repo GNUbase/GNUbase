@@ -158,6 +158,7 @@ add_executable(gnubase-tests
 	patterneditor_ui_tests.cpp
 	patterns_tests.cpp
 	plugincommands_tests.cpp
+	pluginmanager_tests.cpp
 	pluginslots_tests.cpp
 	peaks_tests.cpp
 	performance_tests.cpp
@@ -177,6 +178,8 @@ add_executable(gnubase-tests
 	projectsetup_tests.cpp
 	quantize_tests.cpp
 	quantize_ui_tests.cpp
+	quickcontrols_tests.cpp
+	quickcontrols_ui_tests.cpp
 	rangeinfoline_ui_tests.cpp
 	recording_tests.cpp
 	renderinplace_tests.cpp

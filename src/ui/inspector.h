@@ -33,7 +33,9 @@ namespace gnubase::ui
 	// Project, Track and, while it is on, Open Panel...), MIDI modifiers (MIDI and instrument tracks: bypass, value
 	// fields and the random generators' and ranges' targets), MIDI inserts and sends (MIDI and instrument tracks: their
 	// slots' effects and control panels), note expression (MIDI and instrument tracks: bypass, input assignments, MIDI
-	// Learn and ranges), Arranger Track (the arranger track: its chain and events lists and jump mode, see
+	// Learn and ranges), quick controls (#195: a row per slot with the parameter assigned to it and its value, and
+	// Remove All QC Assignments on the section header's context menu), Arranger Track (the arranger track: its chain
+	// and events lists and jump mode, see
 	// showArranger), inserts (the channel's plugin slots) and notepad (the channel's
 	// notes in a <textarea>). A click on a section's header closes or opens it (.collapsed); what a track doesn't have
 	// gets the class unavailable. The controls send engine commands. The element has the class empty without a track.
@@ -98,6 +100,11 @@ namespace gnubase::ui
 		// The Note Expression section (pp. 1300-1302): shows the channel's noteExpression with the expression selected
 		// (m_expression) in Parameter Details, and sends a change of that one's input (noteExpression.set).
 		void showNoteExpression(const engine::Json& setup);
+		// The Quick Controls section (pp. 1007-1010, #195): shows the track's quick control slots (m_quickControls, as
+		// quickControl.list returns them) with the parameters to assign (m_quickParameters, as parameter.list returns
+		// them), and sends a slot's assignment (quickControl.assign) or value change (quickControl.set).
+		void showQuickControls();
+		void changeQuickControl(const std::string& name, Rml::Element& control, const Rml::Event& event);
 		// Input without the controllers of ui.hiddenControllers (#2120).
 		void hideControllers(const engine::Json& hidden);
 		void sendExpressionInput(engine::Json change);
@@ -105,6 +112,9 @@ namespace gnubase::ui
 		void learn(bool on);
 		// Takes the MIDI inputs that aren't among all MIDI inputs, which MIDI Learn leaves out, from midi.ports.
 		void readPorts(const engine::Json& ports);
+		// Reads processor.list into m_processors; plugins.changed sends it again, as hidden and collection changes
+		// turn entries' offered off and on.
+		void readProcessors();
 		// The Arranger Track section (pp. 405, 410-411): a row per step of the active chain and per arranger event,
 		// each with its arrow, the one playing .current, and the jump mode. A step's name is a disabled textdisplay
 		// that Alt and a double click open (p. 405).
@@ -182,6 +192,7 @@ namespace gnubase::ui
 		engine::Json m_dividerChannel;        // and the id of the channel whose divider it is
 		Subscription m_reset;                 // project.reset
 		Subscription m_devicesChanged;        // settings.changed with midi.devices or ui.hiddenControllers
+		Subscription m_pluginsChanged;        // plugins.changed: processor.list's offered flags changed
 		bool m_devicesKnown = false;          // settings.changed came before settings.get's answer
 		std::bitset<128> m_hiddenControllers; // the user setting ui.hiddenControllers
 		bool m_hiddenKnown = false;
@@ -213,10 +224,15 @@ namespace gnubase::ui
 		Subscription m_transportChanged;
 		size_t m_expression = 0; // the Note Expression section's expression selected, by plugin::NoteExpression
 		bool m_learning = false; // its MIDI Learn is on
-		bool m_onlyUsed = false; // its Show only used Expressions is on (#2120)
-		std::set<std::string> m_usedExpressions; // the expressions the track's notes have points of
-		Subscription m_activity;                 // midi.activity, for MIDI Learn
-		std::set<std::string> m_notInAllInputs;  // "backend id" of the MIDI inputs that aren't among all MIDI inputs
+		engine::Json m_quickControls = engine::Json::array();   // quickControl.list's slots of the track shown
+		engine::Json m_quickParameters = engine::Json::array(); // parameter.list's parameters of its channel
+		uint64_t m_quickTrack = 0;                  // the track m_quickControls and m_quickParameters were asked for
+		uint64_t m_quickLoads = 0;                  // the project read they were asked at
+		Rml::ObserverPtr<Rml::Element> m_quickMenu; // the Quick Controls section header's context menu
+		bool m_onlyUsed = false;                    // its Show only used Expressions is on (#2120)
+		std::set<std::string> m_usedExpressions;    // the expressions the track's notes have points of
+		Subscription m_activity;                    // midi.activity, for MIDI Learn
+		std::set<std::string> m_notInAllInputs;     // "backend id" of the MIDI inputs that aren't among all MIDI inputs
 		// The visible MIDI inputs, by midi.portSettings key, with the names they show as, for a track's MIDI input
 		// (#641); asked for once a MIDI or instrument track shows.
 		std::vector<std::pair<std::string, std::string>> m_inputPorts;

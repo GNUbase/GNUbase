@@ -562,6 +562,10 @@ namespace gnubase::engine
 			{"enabled", track.enabled}, {"picture", track.picture}, {"frozen", nullptr}, {"drumMap", track.drumMap},
 			{"articulationMap", track.articulationMap}, {"nameList", track.nameList},
 			{"groupEditing", track.groupEditing}, {"lock", track.lock}};
+		Json quickControls = Json::array();
+		for (const std::optional<AutomationTarget>& slot : track.quickControls)
+			quickControls.push_back(slot ? toJson(*slot) : Json(nullptr));
+		json["quickControls"] = std::move(quickControls);
 		if (track.frozen)
 			json["frozen"] = {{"path", track.frozen->path}, {"sampleRate", track.frozen->sampleRate},
 				{"channels", track.frozen->channels}, {"length", track.frozen->length},
@@ -1050,6 +1054,32 @@ namespace gnubase::engine
 				throw std::invalid_argument("order must have each pitch 0 to 127 once");
 		}
 		return map;
+	}
+
+	namespace
+	{
+		// A quick control's target from a file (Track::quickControls, #195): an entry that isn't an object, or whose
+		// type this build doesn't know, e.g. from a newer one, leaves the slot empty.
+		std::optional<AutomationTarget> quickControlTargetFromJson(const Json& json)
+		{
+			if (!json.is_object())
+				return std::nullopt;
+			const std::optional<AutomationTargetType> type =
+				automationTargetTypeFromName(json.value("type", std::string()));
+			if (!type.has_value())
+				return std::nullopt;
+			AutomationTarget target;
+			target.type = *type;
+			if (json.contains("parameter") && json.at("parameter").is_number_unsigned())
+				target.parameter = json.at("parameter").get<uint32_t>();
+			if (json.contains("number") && json.at("number").is_number_integer())
+				target.number = static_cast<uint8_t>(std::clamp<int64_t>(json.at("number").get<int64_t>(), 0, 127));
+			if (json.contains("channel") && json.at("channel").is_number_integer())
+				target.channel = static_cast<uint8_t>(std::clamp<int64_t>(json.at("channel").get<int64_t>(), 0, 15));
+			if (json.contains("slot") && json.at("slot").is_number_unsigned())
+				target.slot = json.at("slot").get<ObjectId>();
+			return target;
+		}
 	}
 
 	Json toJson(const AutomationTarget& target)
@@ -2136,7 +2166,7 @@ namespace gnubase::engine
 				}
 			slots.push_back({{"effect", slot.effect}, {"on", slot.on}, {"parameters", std::move(parameters)}});
 			if (sends)
-				slots.back()["output"] = slot.output;
+				slots.back()["output"] = slot.port.empty() ? Json(slot.output) : Json(slot.port);
 		}
 		Json json = {{"bypass", rack.bypass}, {"slots", std::move(slots)}};
 		if (sends)
@@ -2192,9 +2222,11 @@ namespace gnubase::engine
 				const Json& output = given.at("output");
 				if (!sends)
 					throw std::invalid_argument(name + ".output: only the MIDI sends play to another output");
-				if (!output.is_number_integer() || output.get<int64_t>() < 0)
-					throw std::invalid_argument(name + ".output must be a channel id, or 0 for the track's output");
-				slot.output = output.get<uint64_t>();
+				if (!output.is_string() && (!output.is_number_integer() || output.get<int64_t>() < 0))
+					throw std::invalid_argument(
+						name + ".output must be a channel id, a MIDI output port key, or 0 for the track's output");
+				slot.port = output.is_string() ? output.get<std::string>() : std::string();
+				slot.output = output.is_string() ? 0 : output.get<uint64_t>();
 			}
 			if (given.contains("effect"))
 			{
@@ -2209,7 +2241,10 @@ namespace gnubase::engine
 					// A send whose effect is removed plays nowhere: an output the inspector doesn't show any more
 					// mustn't count as a loop (#1149).
 					if (id.empty() && !given.contains("output"))
+					{
 						slot.output = 0;
+						slot.port.clear();
+					}
 					slot.effect = id;
 					slot.parameters.clear();
 					if (info != nullptr)
@@ -2362,6 +2397,10 @@ namespace gnubase::engine
 				throw std::invalid_argument("unknown name list " + track.nameList);
 			track.groupEditing = track.type == TrackType::Folder && item.value("groupEditing", false); // #1579
 			track.lock = track.type == TrackType::Signature && item.value("lock", false);              // and #729
+			// Files from before #195 have no quick controls.
+			if (const Json quickControls = item.value("quickControls", Json::array()); quickControls.is_array())
+				for (size_t slot = 0; slot < track.quickControls.size() && slot < quickControls.size(); ++slot)
+					track.quickControls[slot] = quickControlTargetFromJson(quickControls.at(slot));
 			if (const Json frozen = item.value("frozen", Json()); !frozen.is_null()) // and before #116 none
 			{
 				track.frozen = Freeze{frozen.at("path").get<std::string>(), frozen.at("sampleRate").get<double>(),
@@ -2526,7 +2565,10 @@ namespace gnubase::engine
 				// Files from before #1350 can give a send without an effect an output, which channel.set refuses.
 				for (midi::EffectSlot& slot : channel.midiSends.slots)
 					if (slot.effect.empty())
+					{
 						slot.output = 0;
+						slot.port.clear();
+					}
 			}
 			// Files from before #178 have no input transformers.
 			if (midi && item.contains("inputTransformer"))

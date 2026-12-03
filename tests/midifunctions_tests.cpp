@@ -1547,7 +1547,7 @@ TEST_CASE("merge with Include Inserts plays the track's MIDI insert effects into
 			.part);
 	Channel& channel = project.channels.at(project.trackById.at(piano).channel);
 	// Up in eighths, each for half a step: C, then E, while both are held (p. 1120).
-	channel.midiInserts.slots[0] = {"arpeggiator", true, {0, 1, 50, 1}, 0};
+	channel.midiInserts.slots[0] = {"arpeggiator", true, {0, 1, 50, 1}, 0, ""};
 	MergeSettings settings;
 	settings.end = project.tempo.toSamples(4 * g_quarter, project.sampleRate);
 	settings.tracks = {piano};
@@ -1580,7 +1580,7 @@ TEST_CASE("merge with Include Inserts plays the track's MIDI insert effects into
 	{
 		settings.includeInserts = true;
 		channel.modifiers.transpose = 2;
-		channel.midiInserts.slots[1] = {"chordGenerator", true, {9}, 0}; // a power chord: the fifth above
+		channel.midiInserts.slots[1] = {"chordGenerator", true, {9}, 0, ""}; // a power chord: the fifth above
 		CHECK(mergedNotes() ==
 			std::vector<std::vector<int64_t>>{{0, 62, g_quarter / 4, 0}, {0, 69, g_quarter / 4, 0},
 				{g_quarter / 2, 66, g_quarter / 4, 0}, {g_quarter / 2, 73, g_quarter / 4, 0}});
@@ -1622,8 +1622,8 @@ TEST_CASE(
 	addPart(project, piano, 0, 4 * g_quarter, PartBuilder().note(1, 0, g_quarter, 60).part);
 	Channel& channel = project.channels.at(project.trackById.at(piano).channel);
 	channel.modifiers.transpose = 2;
-	channel.midiInserts.slots[0] = {"transformer", true, {0, 0, 127, 0, 5}, 0}; // transposes by 5
-	channel.midiSends.slots[0] = {"transformer", true, {0, 0, 127, 0, 12}, 0};  // by 12
+	channel.midiInserts.slots[0] = {"transformer", true, {0, 0, 127, 0, 5}, 0, ""}; // transposes by 5
+	channel.midiSends.slots[0] = {"transformer", true, {0, 0, 127, 0, 12}, 0, ""};  // by 12
 	MergeSettings settings;
 	settings.end = project.tempo.toSamples(4 * g_quarter, project.sampleRate);
 	settings.tracks = {piano};
@@ -1667,7 +1667,7 @@ TEST_CASE(
 	SECTION("each send on its own, and a bypassed section none")
 	{
 		settings.includeSends = true;
-		channel.midiSends.slots[1] = {"transformer", true, {0, 0, 127, 0, 24}, 0};
+		channel.midiSends.slots[1] = {"transformer", true, {0, 0, 127, 0, 24}, 0, ""};
 		CHECK(mergedPitches() == std::vector<int64_t>{60, 72, 84});
 		channel.midiSends.bypass = true;
 		CHECK(mergedPitches() == std::vector<int64_t>{60});
@@ -1708,7 +1708,7 @@ TEST_CASE("merge with Include Sends keeps everything of the notes of a track who
 	note.expressions = {{gnubase::plugin::NoteExpression::Tuning, g_quarter / 2, 0.75}};
 	Channel& channel = project.channels.at(project.trackById.at(piano).channel);
 	channel.modifiers.transpose = 2;
-	channel.midiSends.slots[0] = {"transformer", true, {0, 0, 127, 0, 12}, 0}; // transposes by 12
+	channel.midiSends.slots[0] = {"transformer", true, {0, 0, 127, 0, 12}, 0, ""}; // transposes by 12
 	MergeSettings settings;
 	settings.end = project.tempo.toSamples(4 * g_quarter, project.sampleRate);
 	settings.tracks = {piano};
@@ -1754,7 +1754,7 @@ TEST_CASE("merge with Include Inserts writes only what the effects play before t
 	// Held past the right locator, at a quarter, and the part's end.
 	addPart(project, piano, 0, 64 * g_quarter, PartBuilder().note(1, 0, 64 * g_quarter, 60).part);
 	Channel& channel = project.channels.at(project.trackById.at(piano).channel);
-	channel.midiInserts.slots[0] = {"arpeggiator", true, {0, 1, 50, 1}, 0}; // in eighths, each for half a step
+	channel.midiInserts.slots[0] = {"arpeggiator", true, {0, 1, 50, 1}, 0, ""}; // in eighths, each for half a step
 	MergeSettings settings;
 	settings.end = project.tempo.toSamples(g_quarter, project.sampleRate);
 	settings.tracks = {piano};
@@ -1773,7 +1773,7 @@ TEST_CASE("merge writes the notes of a track with effects as they played, or on 
 	const ObjectId part = addPart(project, piano, 0, 4 * g_quarter, PartBuilder().note(1, 0, g_quarter, 60).part);
 	project.midiParts.at(part).rootKey = 2; // in D: plays 2 lower
 	Channel& channel = project.channels.at(project.trackById.at(piano).channel);
-	channel.midiInserts.slots[0] = {"chordGenerator", true, {0}, 0}; // major
+	channel.midiInserts.slots[0] = {"chordGenerator", true, {0}, 0, ""}; // major
 	MergeSettings settings;
 	settings.end = project.tempo.toSamples(4 * g_quarter, project.sampleRate);
 	settings.tracks = {piano};

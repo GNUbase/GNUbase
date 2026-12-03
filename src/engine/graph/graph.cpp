@@ -163,12 +163,13 @@ namespace gnubase::engine::graph
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
 			for (const int output : snapshot.channels[i].midiSendOutputs)
 			{
-				if (output < 0)
+				if (output == -1)
 					continue;
 				const int node = static_cast<int>(graph.nodes.size());
 				graph.nodes.push_back({NodeKind::MidiSend, snapshot.channels[i].id, ChannelFormat::None, nullptr});
 				graph.events.push_back({entry[i], node});
-				graph.events.push_back({node, entry[static_cast<size_t>(output)]});
+				if (output >= 0)
+					graph.events.push_back({node, entry[static_cast<size_t>(output)]});
 			}
 
 		const auto mainMix = std::find_if(

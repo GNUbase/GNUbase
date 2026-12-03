@@ -960,11 +960,18 @@ namespace gnubase::engine
 				own = channelIndex.at(render.id);
 			const bool notes = render.type == TrackType::Midi || render.type == TrackType::Instrument; // not frozen
 			for (size_t s = 0; s < render.midiSends.slots.size() && notes; ++s)
+			{
+				if (!render.midiSends.slots[s].port.empty())
+				{
+					render.midiSendOutputs[s] = -2;
+					continue;
+				}
 				if (const auto target = channelIndex.find(render.midiSends.slots[s].output);
 					target != channelIndex.end() && target->second != own &&
 					snapshot->channels[static_cast<size_t>(target->second)].type == TrackType::Instrument &&
 					!midiSendLoops(project, render.id, target->first))
 					render.midiSendOutputs[s] = target->second;
+			}
 			const std::array<Send, g_maxSends>& sends = project.channels.at(render.id).sends;
 			for (size_t s = 0; s < sends.size() && render.format != ChannelFormat::None; ++s)
 			{
