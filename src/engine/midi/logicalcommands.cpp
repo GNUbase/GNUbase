@@ -305,7 +305,7 @@ namespace gnubase::engine::midi
 		const auto presets = std::make_shared<PresetLibrary>(
 			RulePresetKind<LogicalPreset>{std::string(g_presetsKey), &logicalPresetsFormat(), "MIDI rule preset",
 				"midiRules.presetsChanged", &factoryLogicalPresets(),
-				[](const LogicalRules& rules) { return toJson(rules); }, logicalRulesFromJson},
+				[](const LogicalRules& rules) { return toJson(rules); }, logicalRulesFromJson, "rules"},
 			engine.settingsDirectory());
 		const Json idSchema = {{"type", "integer"}};
 		const Json stringSchema = {{"type", "string"}};

@@ -529,3 +529,129 @@ TEST_CASE("the crossfade editor's Play buttons audition the crossfade's parts", 
 	closes(app, "#crossfade-editor");
 	REQUIRE(app.waitUntil([&app, &stops] { return commands(app, "audition.stop").size() > stops; }));
 }
+
+TEST_CASE("the fade dialog saves what it shows as a preset, which it then shows again or removes", "[ui]")
+{
+	// Reference manual p. 386: the Presets pop-up menu of the fade dialog.
+	test::UiApp app({900, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const Events events(app);
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
+	display.select({events.first});
+	run(app, "audio.fadeEditor", "#fade-editor");
+	choose(app, "#fade-in-shape", 3); // S-Curve
+	type(app, "#fade-in-length", "100");
+	type(app, "#fade-out-length", "250");
+	type(app, "#fade-preset-name", "Soft");
+	click(app, "#fade-preset-save");
+	const Json fades = {
+		{"fadeIn", {{"shape", "sCurve"}, {"length", 0.1}}}, {"fadeOut", {{"shape", "linear"}, {"length", 0.25}}}};
+	CHECK(app.call("fade.presets").at("presets") ==
+		Json::array({{{"name", "Soft"}, {"factory", false}, {"fades", fades}}}));
+	CHECK(element(app, "#fade-preset").at("value") == "Soft");
+	click(app, "#fade-editor-cancel");
+	closes(app, "#fade-editor");
+	CHECK(eventOf(app, events.first).at("fadeIn").at("length") == 0);
+
+	// Choosing it shows its fades, which OK gives the events, the lengths with Apply Length.
+	run(app, "audio.fadeEditor", "#fade-editor");
+	CHECK(element(app, "#fade-in-shape").at("value") == "linear");
+	choose(app, "#fade-preset", 1);
+	CHECK(element(app, "#fade-in-shape").at("value") == "sCurve");
+	CHECK(element(app, "#fade-in-length").at("value") == "100.0");
+	CHECK(element(app, "#fade-out-length").at("value") == "250.0");
+	click(app, "#fade-apply-length");
+	click(app, "#fade-editor-ok");
+	closes(app, "#fade-editor");
+	CHECK(eventOf(app, events.first).at("fadeIn") == Json{{"length", 4800}, {"shape", "sCurve"}});
+	CHECK(eventOf(app, events.first).at("fadeOut") == Json{{"length", 12000}, {"shape", "linear"}});
+
+	// Remove Preset removes the one chosen.
+	run(app, "audio.fadeEditor", "#fade-editor");
+	choose(app, "#fade-preset", 1);
+	click(app, "#fade-preset-remove");
+	CHECK(app.call("fade.presets").at("presets").empty());
+	CHECK(element(app, "#fade-preset").at("value") == "");
+	click(app, "#fade-editor-cancel");
+	closes(app, "#fade-editor");
+}
+
+TEST_CASE("the crossfade editor saves what it shows as a preset, which it then shows again or removes", "[ui]")
+{
+	// Reference manual p. 391: Save Preset and Remove Preset of the crossfade editor's Presets pop-up menu keep the
+	// settings as As Default does, to apply them to other crossfades.
+	test::UiApp app({900, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const Events events(app);
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
+	app.call("event.crossfade", {{"events", {events.first, events.second}}});
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	display.select({events.first, events.second});
+	run(app, "audio.crossfade", "#crossfade-editor");
+	choose(app, "#crossfade-mode", 2);      // custom
+	choose(app, "#crossfade-out-shape", 3); // S-curve
+	type(app, "#crossfade-in-length", "100");
+	type(app, "#crossfade-preset-name", "Custom");
+	click(app, "#crossfade-preset-save");
+	CHECK(app.call("crossfade.presets").at("presets") ==
+		Json::array({{{"name", "Custom"}, {"factory", false},
+			{"crossfade", {{"mode", "custom"}, {"shape", "linear"}, {"outShape", "sCurve"}, {"length", 0.25}}}}}));
+	// Saving leaves the lengths shown as they are: the menu shows the saved preset without choosing it.
+	CHECK(element(app, "#crossfade-preset").at("value") == "Custom");
+	CHECK(element(app, "#crossfade-in-length").at("value") == "100");
+	CHECK(element(app, "#crossfade-out-length").at("value") == "250.0");
+	click(app, "#crossfade-cancel");
+	closes(app, "#crossfade-editor");
+	CHECK(eventOf(app, events.second).at("crossfade").at("mode") == "equalGain");
+
+	// Choosing it shows its settings, its length up to the overlap, which OK gives the crossfade.
+	run(app, "audio.crossfade", "#crossfade-editor");
+	choose(app, "#crossfade-preset", 1);
+	CHECK(element(app, "#crossfade-mode").at("value") == "custom");
+	CHECK(element(app, "#crossfade-out-shape").at("value") == "sCurve");
+	CHECK(element(app, "#crossfade-in-length").at("value") == "250.0");
+	click(app, "#crossfade-ok");
+	closes(app, "#crossfade-editor");
+	CHECK(eventOf(app, events.second).at("crossfade").at("mode") == "custom");
+	CHECK(eventOf(app, events.second).at("crossfade").at("outShape") == "sCurve");
+
+	// Remove Preset removes the one chosen.
+	run(app, "audio.crossfade", "#crossfade-editor");
+	choose(app, "#crossfade-preset", 1);
+	click(app, "#crossfade-preset-remove");
+	CHECK(app.call("crossfade.presets").at("presets").empty());
+	click(app, "#crossfade-cancel");
+	closes(app, "#crossfade-editor");
+}
+
+TEST_CASE("Symmetric Fades in the crossfade editor links the fade out's and the fade in's controls", "[ui]")
+{
+	// Reference manual p. 391: with Symmetric Fades on, the fade out's or the fade in's controls move both curves.
+	test::UiApp app({900, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const Events events(app);
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
+	app.call("event.crossfade", {{"events", {events.first, events.second}}});
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	display.select({events.first, events.second});
+	run(app, "audio.crossfade", "#crossfade-editor");
+	choose(app, "#crossfade-mode", 2); // custom
+
+	// Off at first: each fade has controls of its own.
+	CHECK_FALSE(checked(app, "#crossfade-symmetric"));
+	type(app, "#crossfade-in-length", "100");
+	CHECK(element(app, "#crossfade-out-length").at("value") == "250.0");
+
+	click(app, "#crossfade-symmetric");
+	type(app, "#crossfade-out-length", "150");
+	CHECK(element(app, "#crossfade-in-length").at("value") == "150");
+	choose(app, "#crossfade-in-shape", 3); // S-curve
+	CHECK(element(app, "#crossfade-out-shape").at("value") == "sCurve");
+	click(app, "#crossfade-ok");
+	closes(app, "#crossfade-editor");
+	const Json crossfade = eventOf(app, events.second).at("crossfade");
+	CHECK(crossfade.at("shape") == "sCurve");
+	CHECK(crossfade.at("outShape") == "sCurve");
+	CHECK(crossfade.at("length") == 7200);
+	CHECK(crossfade.at("outLength") == 7200);
+}
