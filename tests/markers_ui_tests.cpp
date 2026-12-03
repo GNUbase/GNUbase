@@ -1078,68 +1078,20 @@ TEST_CASE("the markers window scrolls to the locate arrow, and Page Up and Page 
 	REQUIRE(app.waitUntil([&selected, page] { return selected() == 59 - page; }));
 }
 
-TEST_CASE("the markers window changes the description or length of all selected markers at once", "[ui]")
+TEST_CASE(
+	"a change from elsewhere rebuilds the rows under a focused field, which doesn't write its old text back", "[ui]")
 {
 	test::UiApp app;
 	app.call("track.add", {{"type", "marker"}});
-	app.call("marker.add", {{"type", "cycle"}, {"position", 0}, {"end", 2 * g_quarter}, {"name", "One"}});
+	app.call("marker.add", {{"position", 0}, {"name", "One"}});
 	app.call("marker.add", {{"position", 4 * g_quarter}, {"name", "Two"}});
-	app.call("marker.add", {{"type", "cycle"}, {"position", 8 * g_quarter}, {"end", 9 * g_quarter}, {"name", "Three"}});
-	app.call("marker.add", {{"position", 12 * g_quarter}, {"name", "Four"}});
-	ui::MarkersWindow& markers = openMarkers(app, 4);
+	ui::MarkersWindow& markers = openMarkers(app, 2);
 	const ui::WindowId window = app.appUi().markersWindow();
-	const size_t steps = app.call("history.get").at("steps").size();
-
-	app.ui().click(window, at("#marker-rows .type", 0), ui::MouseButton::Left, 1, {});
-	app.ui().click(window, at("#marker-rows .type", 2), ui::MouseButton::Left, 1, {"shift"});
-	REQUIRE(app.waitUntil([&markers] { return markers.selection().size() == 3; }));
-
-	// A field that loses the focus without an edit changes nothing.
-	app.ui().click(window, at("#marker-rows .description input", 0), ui::MouseButton::Left, 1, {});
-	app.ui().click(window, at("#marker-rows .type", 2), ui::MouseButton::Left, 1, {"shift"});
+	app.ui().click(window, at("#marker-rows .description input", 1), ui::MouseButton::Left, 1, {});
+	app.call("marker.set", {{"marker", markerList(app)[1].at("id")}, {"name", "Outro"}});
+	REQUIRE(app.waitUntil([&markers] { return markers.markers()[1].name == "Outro"; }));
 	settle(app);
-	CHECK(markerList(app)[1].at("name") == "Two");
-	CHECK(markerList(app)[2].at("name") == "Three");
-	CHECK(app.call("history.get").at("steps").size() == steps);
-	REQUIRE(markers.selection().size() == 3);
-
-	// A description typed into a selected row names them all, in one undo step; the row not selected keeps its own.
-	edit(app, 1, "description", "Verse");
-	REQUIRE(app.waitUntil(
-		[&app]
-		{
-			const Json list = markerList(app);
-			return list[0].at("name") == "Verse" && list[1].at("name") == "Verse" && list[2].at("name") == "Verse";
-		}));
-	CHECK(markerList(app)[3].at("name") == "Four");
-	CHECK(app.call("history.get").at("steps").size() == steps + 1);
-	REQUIRE(markers.selection().size() == 3);
-
-	// A length gives every selected cycle marker that length; position markers have none.
-	edit(app, 0, "length", "1.0.0.0");
-	REQUIRE(app.waitUntil([&app] { return markerField(app, 2, "end") == 12 * g_quarter; }));
-	CHECK(markerField(app, 0, "end") == 4 * g_quarter);
-	CHECK(markerList(app)[1].at("type") == "position");
-
-	// Undo takes back the step as a whole.
-	app.call("history.undo");
-	REQUIRE(app.waitUntil([&app] { return markerField(app, 2, "end") == 9 * g_quarter; }));
-	CHECK(markerField(app, 0, "end") == 2 * g_quarter);
-	CHECK(markerList(app)[1].at("name") == "Verse");
-
-	// With one row selected, only its marker changes.
-	app.ui().click(window, at("#marker-rows .type", 3), ui::MouseButton::Left, 1, {});
-	REQUIRE(app.waitUntil([&markers] { return markers.selection().size() == 1; }));
-	edit(app, 1, "description", "Coda");
-	REQUIRE(app.waitUntil([&app] { return markerList(app)[1].at("name") == "Coda"; }));
-	CHECK(markerList(app)[0].at("name") == "Verse");
-
-	// A change from elsewhere rebuilds the rows under a focused field, which doesn't write its old text back.
-	app.ui().click(window, at("#marker-rows .description input", 3), ui::MouseButton::Left, 1, {});
-	app.call("marker.set", {{"marker", markerList(app)[3].at("id")}, {"name", "Outro"}});
-	REQUIRE(app.waitUntil([&markers] { return markers.markers()[3].name == "Outro"; }));
-	settle(app);
-	CHECK(markerList(app)[3].at("name") == "Outro");
+	CHECK(markerList(app)[1].at("name") == "Outro");
 }
 
 TEST_CASE("the marker settings: marker ids on the marker track, cycle follows and sync selection", "[ui]")
@@ -1397,9 +1349,7 @@ TEST_CASE("the markers window hides and shows its columns, all but Locate and Po
 	CHECK(headerOrder(reopened).size() == 5);
 }
 
-TEST_CASE("a description or length typed into one of several selected rows goes to the others even if it is the "
-		  "row's own (#564)",
-	"[ui]")
+TEST_CASE("a description or length typed into one of several selected rows changes only that row (#564)", "[ui]")
 {
 	test::UiApp app;
 	app.call("track.add", {{"type", "marker"}});
@@ -1411,17 +1361,25 @@ TEST_CASE("a description or length typed into one of several selected rows goes 
 	app.ui().click(window, at("#marker-rows .type", 0), ui::MouseButton::Left, 1, {});
 	app.ui().click(window, at("#marker-rows .type", 2), ui::MouseButton::Left, 1, {"shift"});
 	REQUIRE(app.waitUntil([&markers] { return markers.selection().size() == 3; }));
+	const size_t steps = app.call("history.get").at("steps").size();
 
-	edit(app, 0, "description", "One");
-	REQUIRE(app.waitUntil(
-		[&app] { return markerList(app)[1].at("name") == "One" && markerList(app)[2].at("name") == "One"; }));
-	REQUIRE(markers.selection().size() == 3);
+	// Only text fields, no attribute checkbox (p. 429): the others stay as they are, also with the row's own text.
+	edit(app, 0, "description", "Renamed");
+	REQUIRE(app.waitUntil([&app] { return markerList(app)[0].at("name") == "Renamed"; }));
+	edit(app, 2, "description", "Three");
 	edit(app, 0, "length", "0.2.0.0");
-	REQUIRE(app.waitUntil([&app] { return markerField(app, 2, "end") == 10 * g_quarter; }));
-	CHECK(markerField(app, 0, "end") == 2 * g_quarter);
+	REQUIRE(app.waitUntil([&app] { return markerField(app, 0, "end") == 2 * g_quarter; }));
+	edit(app, 0, "length", "0.3.0.0");
+	REQUIRE(app.waitUntil([&app] { return markerField(app, 0, "end") == 3 * g_quarter; }));
+	settle(app);
+	CHECK(markerList(app)[1].at("name") == "Two");
+	CHECK(markerList(app)[2].at("name") == "Three");
+	CHECK(markerField(app, 2, "end") == 9 * g_quarter);
+	CHECK(markers.selection().size() == 3);
+	CHECK(app.call("history.get").at("steps").size() == steps + 2); // two single changes, no transaction of several
 }
 
-TEST_CASE("a field left without an edit changes nothing, after the row's own text was typed into it (#564)", "[ui]")
+TEST_CASE("a field left without an edit changes nothing, also with several rows selected (#564)", "[ui]")
 {
 	test::UiApp app;
 	app.call("track.add", {{"type", "marker"}});
@@ -1432,17 +1390,13 @@ TEST_CASE("a field left without an edit changes nothing, after the row's own tex
 	const ui::WindowId window = app.appUi().markersWindow();
 	const size_t steps = app.call("history.get").at("steps").size();
 
-	// With only the row selected, its own text typed into it changes nothing, and the field leaves with no edit.
+	// Its own text typed into a field changes nothing.
 	app.ui().click(window, at("#marker-rows .type", 1), ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&markers] { return markers.selection().size() == 1; }));
 	app.ui().click(window, at("#marker-rows .description input", 1), ui::MouseButton::Left, 1, {});
 	app.ui().key(window, "Mod+A");
 	app.ui().text(window, "Two");
-	const Rml::Element* input = markersDocument(app).QuerySelector("#marker-rows tr:nth-child(2) .description input");
-	REQUIRE(input != nullptr);
-	CHECK(input->HasAttribute("edited"));
 	app.ui().key(window, "Enter");
-	CHECK(!input->HasAttribute("edited")); // the commit took what was typed, whether it sent a change or not
 	settle(app);
 	CHECK(app.call("history.get").at("steps").size() == steps);
 
