@@ -809,3 +809,35 @@ TEST_CASE("mixdown channel mode split preserves conflicts and deterministic dith
 		CHECK(readFile(first.at(i).at("path").get<std::string>()).samples ==
 			readFile(second.at(i).at("path").get<std::string>()).samples);
 }
+
+TEST_CASE("mixdowns keep group child destinations when their downstream parent is omitted", "[integration]")
+{
+	const bool send = GENERATE(false, true);
+	Session project;
+	const ObjectId source = project.addTrack("Source", 0);
+	const Json group = run(project.client, "track.add", {{"type", "group"}, {"format", "5.1"}, {"output", 0}});
+	const Json parent = group.at("channel").at("id");
+	const Json child =
+		run(project.client, "bus.add", {{"parent", parent}, {"parentChannels", {4, 5}}}).at("bus").at("id");
+	if (send)
+		run(project.client, "channel.set",
+			{{"channel", source}, {"output", 0}, {"sends", {{{"send", 1}, {"destination", child}, {"on", true}}}}});
+	else
+		run(project.client, "channel.set", {{"channel", source}, {"output", child}});
+	const auto exported = [&](const Json& channel)
+	{
+		return readFile(
+			project.exportedFile({{"channels", {channel}}, {"start", 0}, {"end", 1001}, {"sampleFormat", "float32"}}));
+	};
+	const Read pair = exported(child);
+	const Read surround = exported(parent);
+	REQUIRE(pair.info.channels == 2);
+	REQUIRE(surround.info.channels == 6);
+	REQUIRE(pair.samples.size() == 2002);
+	REQUIRE(surround.samples.size() == 6006);
+	CHECK(peakOf(pair.samples) > 0.1f);
+	for (size_t frame = 0; frame < 1001; ++frame)
+		for (size_t channel = 0; channel < 6; ++channel)
+			CHECK(
+				surround.samples[frame * 6 + channel] == (channel < 4 ? 0.0f : pair.samples[frame * 2 + channel - 4]));
+}

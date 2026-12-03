@@ -273,15 +273,17 @@ namespace gnubase::engine
 		}
 		const auto parent = std::find_if(project.busses.begin(), project.busses.end(),
 			[&bus](const Bus& candidate) { return candidate.id == bus.parent; });
-		if (parent == project.busses.end() || parent->parent != 0)
-			return "a child bus's parent must be a top-level bus";
-		if (parent->direction != bus.direction)
+		const bool channelParent = project.channels.count(bus.parent) != 0 && isSendDestination(project, bus.parent);
+		if ((parent == project.busses.end() || parent->parent != 0) && !channelParent)
+			return "a child bus's parent must be a top-level bus or a group or effect channel";
+		if ((channelParent ? BusDirection::Output : parent->direction) != bus.direction)
 			return "a child bus has its parent's direction";
 		if (!bus.ports.empty())
 			return "a child bus uses its parent's ports";
 		if (bus.mainMix)
 			return "a child bus can't be the main mix";
-		const int parentChannels = channelCount(parent->format);
+		const int parentChannels =
+			channelCount(channelParent ? project.channels.at(bus.parent).format : parent->format);
 		if (channels >= parentChannels)
 			return "a child bus has fewer channels than its parent";
 		std::vector<int> used = bus.parentChannels;
@@ -445,6 +447,10 @@ namespace gnubase::engine
 
 	bool isSendDestination(const Project& project, ObjectId channel)
 	{
+		const auto child = std::find_if(
+			project.busses.begin(), project.busses.end(), [channel](const Bus& bus) { return bus.id == channel; });
+		if (child != project.busses.end())
+			channel = child->parent; // only a group/effect child, not an input/output bus, can take sends
 		const auto found = project.channels.find(channel);
 		if (found == project.channels.end())
 			return false;
@@ -496,6 +502,10 @@ namespace gnubase::engine
 		for (const auto& [id, each] : project.channels)
 			if (const Channel* recording = routed(id); recording->input != 0)
 				recorded[recording->input].push_back(id);
+		// An output child feeds its parent, including a group/effect channel before that channel's processing.
+		for (const Bus& bus : project.busses)
+			if (bus.direction == BusDirection::Output && bus.parent != 0)
+				recorded[bus.id].push_back(bus.parent);
 		std::vector<ObjectId> pending{to};
 		std::set<ObjectId> seen;
 		while (!pending.empty())

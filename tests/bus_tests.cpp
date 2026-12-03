@@ -5,6 +5,7 @@
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -927,4 +928,213 @@ TEST_CASE("a Default bus preset that doesn't work leaves new projects their stan
 	REQUIRE(busses.size() == 2);
 	CHECK(busses[0].at("name") == "Stereo In");
 	CHECK(busses[1].at("name") == "Stereo Out");
+}
+
+TEST_CASE("group and effect child destinations validate mappings and prevent feedback", "[unit]")
+{
+	const std::string type = GENERATE("group", "effect");
+	Engine engine;
+	Client client(engine);
+	const Json parent = run(client, "track.add", {{"type", type}, {"format", "5.1"}});
+	const ObjectId destination = parent.at("channel").at("id").get<ObjectId>();
+	const ObjectId front = addBus(client, {{"parent", destination}});
+	CHECK(bus(client, front).at("parentChannels") == Json({0, 1}));
+	CHECK(bus(client, front).at("direction") == "output");
+	const ObjectId rear = addBus(client, {{"parent", destination}, {"parentChannels", {4, 5}}});
+	CHECK(bus(client, rear).at("name") == "Stereo (Ls Rs)");
+	CHECK_THAT(
+		reject(client, "bus.add", {{"parent", destination}, {"direction", "input"}}), ContainsSubstring("direction"));
+	CHECK_THAT(reject(client, "bus.add", {{"parent", destination}, {"format", "5.1"}}), ContainsSubstring("fewer"));
+	CHECK_THAT(reject(client, "bus.add", {{"parent", destination}, {"parentChannels", {4, 4}}}),
+		ContainsSubstring("parentChannels"));
+	CHECK_THAT(
+		reject(client, "bus.set", {{"bus", rear}, {"ports", {"Output 1", "Output 2"}}}), ContainsSubstring("parent"));
+	CHECK_THAT(reject(client, "bus.set", {{"bus", rear}, {"mainMix", true}}), ContainsSubstring("child"));
+	const Json audio = run(client, "track.add", {{"type", "audio"}, {"format", "5.1"}});
+	CHECK_THAT(reject(client, "bus.add", {{"parent", audio.at("channel").at("id")}}), ContainsSubstring("parent"));
+	const Json source = run(client, "track.add", {{"type", "group"}});
+	const Json channel = source.at("channel").at("id");
+	run(client, "channel.set", {{"channel", channel}, {"output", rear}});
+	const Json before = run(client, "project.get");
+	CHECK_THAT(reject(client, "channel.set", {{"channel", destination}, {"output", rear}}), ContainsSubstring("loop"));
+	CHECK_THAT(
+		reject(client, "channel.set", {{"channel", destination}, {"output", channel}}), ContainsSubstring("loop"));
+	CHECK_THAT(
+		reject(client, "channel.set", {{"channel", destination}, {"sends", {{{"send", 1}, {"destination", channel}}}}}),
+		ContainsSubstring("loop"));
+	CHECK(run(client, "project.get") == before);
+	Json looped = before;
+	for (Json& item : looped.at("channels"))
+		if (item.at("id") == destination)
+			item["output"] = rear;
+	CHECK(projectFromJson(looped).channels.at(destination).output == 0);
+	// An off send participates too: source -> parent -> send -> source would feed back.
+	run(client, "channel.set", {{"channel", channel}, {"output", 0}});
+	run(client, "channel.set", {{"channel", destination}, {"sends", {{{"send", 1}, {"destination", channel}}}}});
+	CHECK_THAT(reject(client, "channel.set", {{"channel", channel}, {"output", front}}), ContainsSubstring("loop"));
+	// The mapped edge enters the channel source before the parent's inserts, rather than its final fader node.
+	run(client, "plugin.insert", {{"channel", destination}, {"plugin", "builtin:gainPan"}});
+	const Json nodes = run(client, "graph.get").at("nodes");
+	const auto entry = std::find_if(nodes.begin(), nodes.end(),
+		[&](const Json& node) { return node.at("object") == destination && node.at("kind") == "channelSource"; });
+	REQUIRE(entry != nodes.end());
+	const auto child =
+		std::find_if(nodes.begin(), nodes.end(), [rear](const Json& node) { return node.at("object") == rear; });
+	REQUIRE(child != nodes.end());
+	const Json& inputs = entry->at("audioInputs");
+	CHECK(std::find(inputs.begin(), inputs.end(), child - nodes.begin()) != inputs.end());
+}
+
+TEST_CASE("group child destinations follow parent removal and duplication with undo", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json folder = run(client, "track.add", {{"type", "folder"}}).at("track").at("id");
+	const Json parent = run(client, "track.add", {{"type", "group"}, {"parent", folder}, {"format", "5.1"}});
+	const ObjectId destination = parent.at("channel").at("id").get<ObjectId>();
+	const ObjectId rear = addBus(client, {{"parent", destination}, {"parentChannels", {4, 5}}});
+	const Json source = run(client, "track.add", {{"type", "audio"}, {"parent", folder}, {"output", rear}});
+	run(client, "channel.set",
+		{{"channel", source.at("channel").at("id")}, {"sends", {{{"send", 1}, {"destination", rear}, {"on", true}}}}});
+	const Json before = run(client, "project.get");
+	run(client, "track.duplicate", {{"track", folder}});
+	const Json copied = run(client, "project.get");
+	const Json child = copied.at("busses").back();
+	CHECK(child.at("id") != rear);
+	CHECK(child.at("parent") != destination);
+	CHECK(child.at("parentChannels") == Json({4, 5}));
+	CHECK(copied.at("channels").back().at("output") == child.at("id"));
+	CHECK(copied.at("channels").back().at("sends")[0].at("destination") == child.at("id"));
+	run(client, "history.undo");
+	CHECK(run(client, "project.get") == before);
+	run(client, "track.remove", {{"track", parent.at("track").at("id")}});
+	CHECK(projectList(client, "busses").size() == 2);
+	CHECK(projectList(client, "channels").back().at("output") == 0);
+	run(client, "history.undo");
+	CHECK(run(client, "project.get") == before);
+	run(client, "bus.remove", {{"bus", rear}});
+	CHECK(projectList(client, "channels").back().at("output") == 0);
+	run(client, "history.undo");
+	CHECK(run(client, "project.get") == before);
+	const Json target = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id");
+	run(client, "channel.copySettings", {{"channel", source.at("channel").at("id")}});
+	run(client, "channel.pasteSettings", {{"channels", {target}}});
+	CHECK(projectList(client, "channels").back().at("sends")[0].at("destination") == rear);
+	run(client, "channel.pasteSettings", {{"channels", {destination}}});
+	const Json pasted = run(client, "project.get");
+	for (const Json& item : pasted.at("channels"))
+		if (item.at("id") == destination)
+			CHECK(item.at("sends")[0].at("destination") == 0); // would feed back through its own child
+}
+
+TEST_CASE("group child destinations preserve mapped playback through parent processing and solo", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	openDevice(client, 2, 8);
+	const ObjectId hardware = addBus(client,
+		{{"direction", "output"}, {"format", "5.1"},
+			{"ports", {"Output 1", "Output 2", "Output 3", "Output 4", "Output 5", "Output 6"}}});
+	const Json group = run(client, "track.add", {{"type", "group"}, {"format", "5.1"}, {"output", hardware}});
+	const Json groupChannel = group.at("channel").at("id");
+	const ObjectId groupRear = addBus(client, {{"parent", groupChannel}, {"parentChannels", {4, 5}}});
+	const Json effect = run(client, "track.add", {{"type", "effect"}, {"format", "5.1"}, {"output", groupRear}});
+	const Json effectChannel = effect.at("channel").at("id");
+	const ObjectId effectFront = addBus(client, {{"parent", effectChannel}});
+	const ObjectId source = addTrack(client, effectFront);
+	const auto checkRear = [&](float gain)
+	{
+		const auto peaks = outputPeaks(client, 8);
+		for (size_t i = 0; i < peaks.size(); ++i)
+			if (i == 4 || i == 5)
+				CHECK(sounds(peaks[i], gain));
+			else
+				CHECK(peaks[i] == 0.0f);
+	};
+	checkRear(1.0f);
+	run(client, "channel.set", {{"channel", groupChannel}, {"volume", -6.0}});
+	run(client, "channel.set", {{"channel", effectChannel}, {"volume", -6.0}});
+	// Consume the faders' glide before measuring the settled block.
+	run(client, "audio.render", {{"frames", 512}});
+	checkRear(static_cast<float>(std::pow(10.0, -12.0 / 20.0)));
+	run(client, "channel.set", {{"channel", source}, {"solo", true}});
+	checkRear(static_cast<float>(std::pow(10.0, -12.0 / 20.0)));
+	run(client, "channel.set", {{"channel", source}, {"solo", false}});
+	run(client, "channel.set", {{"channel", groupChannel}, {"solo", true}});
+	checkRear(static_cast<float>(std::pow(10.0, -12.0 / 20.0)));
+	const Json ports = run(client, "audio.ports").at("busses");
+	CHECK(ports.back().at("ports") == Json({nullptr, nullptr}));
+}
+
+TEST_CASE("group child destinations survive project files and hardware preset replacement", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "group-children.dawproject").u8string();
+	Engine engine;
+	Client client(engine);
+	const Json parent = run(client, "track.add", {{"type", "effect"}, {"format", "5.1"}});
+	const ObjectId destination = parent.at("channel").at("id").get<ObjectId>();
+	const ObjectId rear = addBus(client, {{"parent", destination}, {"parentChannels", {4, 5}}});
+	const ObjectId source = addTrack(client, rear);
+	run(client, "channel.set", {{"channel", source}, {"sends", {{{"send", 1}, {"destination", rear}}}}});
+	const Json before = run(client, "project.get");
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	CHECK(run(client, "project.get").at("busses") == before.at("busses"));
+	CHECK(run(client, "project.get").at("channels") == before.at("channels"));
+	const std::string xml = test::readZip(file).at("project.xml");
+	CHECK(xml.find("destination=\"c" + std::to_string(destination) + "\"") != std::string::npos);
+	CHECK(xml.find("id=\"o" + std::to_string(rear) + "\"") == std::string::npos);
+	run(client, "bus.applyPreset", {{"direction", "output"}, {"name", "Stereo"}});
+	CHECK(bus(client, rear).at("parent") == destination);
+	CHECK(projectList(client, "channels").back().at("output") == rear);
+	Json invalid = before;
+	invalid.at("busses").back()["parentChannels"] = {4, 6};
+	CHECK_THROWS_AS(projectFromJson(invalid), std::invalid_argument);
+	invalid = before;
+	invalid.at("busses").back()["parent"] = 999999;
+	CHECK_THROWS_AS(projectFromJson(invalid), std::invalid_argument);
+}
+
+TEST_CASE("sends to group child destinations keep pre post gains and fade between mappings", "[integration]")
+{
+	const bool pre = GENERATE(false, true);
+	Engine engine;
+	Client client(engine);
+	openDevice(client, 2, 6);
+	const ObjectId hardware = addBus(client,
+		{{"direction", "output"}, {"format", "5.1"},
+			{"ports", {"Output 1", "Output 2", "Output 3", "Output 4", "Output 5", "Output 6"}}});
+	const Json parent = run(client, "track.add", {{"type", "effect"}, {"format", "5.1"}, {"output", hardware}});
+	const Json destination = parent.at("channel").at("id");
+	const ObjectId front = addBus(client, {{"parent", destination}});
+	const ObjectId rear = addBus(client, {{"parent", destination}, {"parentChannels", {4, 5}}});
+	const ObjectId source = addTrack(client, 0);
+	run(client, "channel.set",
+		{{"channel", source}, {"volume", -6.0},
+			{"sends", {{{"send", 1}, {"destination", rear}, {"on", true}, {"level", -6.0}, {"preFader", pre}}}}});
+	const float gain = static_cast<float>(std::pow(10.0, (pre ? -6.0 : -12.0) / 20.0));
+	const auto first = outputPeaks(client, 6);
+	CHECK(sounds(first[4], gain));
+	CHECK(sounds(first[5], gain));
+	CHECK(first[0] == 0.0f);
+	run(client, "channel.set", {{"channel", source}, {"solo", true}});
+	CHECK(sounds(outputPeaks(client, 6)[4], gain));
+	CHECK_THAT(
+		reject(client, "channel.set", {{"channel", destination}, {"sends", {{{"send", 1}, {"destination", rear}}}}}),
+		ContainsSubstring("loop"));
+	run(client, "channel.set", {{"channel", source}, {"sends", {{{"send", 1}, {"destination", front}}}}});
+	const auto fading = outputPeaks(client, 6, 64);
+	CHECK(fading[0] > 0.0f);
+	CHECK(fading[4] > 0.0f);
+	const auto settled = outputPeaks(client, 6);
+	CHECK(sounds(settled[0], gain));
+	CHECK(settled[4] == 0.0f);
+	run(client, "bus.remove", {{"bus", front}});
+	CHECK(projectList(client, "channels").back().at("sends")[0].at("destination") == 0);
+	for (const float level : outputPeaks(client, 6))
+		CHECK(level == 0.0f);
+	run(client, "history.undo");
+	CHECK(sounds(outputPeaks(client, 6)[0], gain));
 }

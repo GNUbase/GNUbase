@@ -805,7 +805,13 @@ namespace gnubase::engine
 		}
 		for (size_t i = 0; i < project.busses.size(); ++i)
 			if (project.busses[i].parent != 0)
-				snapshot->busses[i].parent = busIndex.at(project.busses[i].parent);
+			{
+				const ObjectId parent = project.busses[i].parent;
+				if (const auto found = busIndex.find(parent); found != busIndex.end())
+					snapshot->busses[i].parent = found->second;
+				else
+					snapshot->busses[i].parentChannel = parent;
+			}
 		std::map<ObjectId, int> mediaIndex;
 		for (const auto& [id, media] : project.media)
 		{
@@ -949,6 +955,10 @@ namespace gnubase::engine
 			{
 				render.output = {RenderTarget::Kind::Bus, bus->second};
 				render.panner = pannerFor(render.format, snapshot->busses[static_cast<size_t>(bus->second)].format);
+				if (const ObjectId parent = snapshot->busses[static_cast<size_t>(bus->second)].parentChannel;
+					parent != 0)
+					feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(
+						static_cast<size_t>(channelIndex.at(parent)));
 			}
 			else if (const auto target = channelIndex.find(output); target != channelIndex.end())
 			{
@@ -985,11 +995,15 @@ namespace gnubase::engine
 			const std::array<Send, g_maxSends>& sends = project.channels.at(render.id).sends;
 			for (size_t s = 0; s < sends.size() && render.format != ChannelFormat::None; ++s)
 			{
-				const auto destination = channelIndex.find(sends[s].destination);
+				const auto bus = busIndex.find(sends[s].destination);
+				const int child = bus != busIndex.end() ? bus->second : -1;
+				const ObjectId target =
+					child >= 0 ? snapshot->busses[static_cast<size_t>(child)].parentChannel : sends[s].destination;
+				const auto destination = channelIndex.find(target);
 				if (destination == channelIndex.end())
 					continue;
 				render.sends.push_back({static_cast<int>(s), destination->second,
-					sends[s].on ? static_cast<float>(volumeGain(sends[s].level)) : 0.0f, sends[s].preFader});
+					sends[s].on ? static_cast<float>(volumeGain(sends[s].level)) : 0.0f, sends[s].preFader, child});
 				feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(
 					static_cast<size_t>(destination->second));
 			}

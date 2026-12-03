@@ -2367,9 +2367,6 @@ namespace gnubase::engine
 				item.value("ports", std::vector<std::string>()), item.value("parent", ObjectId{0}),
 				parentChannelsFromJson(item.value("parentChannels", Json::array())), item.value("mainMix", false),
 				item.value("volume", 0.0)});
-		for (const Bus& bus : project.busses)
-			if (const std::string problem = busProblem(project, bus); !problem.empty())
-				throw std::invalid_argument("bus " + std::to_string(bus.id) + ": " + problem);
 		if (std::count_if(project.busses.begin(), project.busses.end(), [](const Bus& bus) { return bus.mainMix; }) > 1)
 			throw std::invalid_argument("more than one bus is the main mix");
 		keepMainMix(project);
@@ -2587,6 +2584,10 @@ namespace gnubase::engine
 			}
 			project.channels[id] = std::move(channel);
 		}
+		// Group/effect parents are known only after the channels have been read.
+		for (const Bus& bus : project.busses)
+			if (const std::string problem = busProblem(project, bus); !problem.empty())
+				throw std::invalid_argument("bus " + std::to_string(bus.id) + ": " + problem);
 		// Every slot is in the list of its channel, which has audio, once, and no channel lists more than it may. A
 		// VCA channel's go with its list.
 		for (const Json& item : json.value("slots", Json::array()))
@@ -2620,6 +2621,16 @@ namespace gnubase::engine
 		}
 		if (listed != project.slots.size())
 			throw std::invalid_argument("a slot is in no channel's list");
+		// A hand-edited output to a group/effect child may feed back through its parent. Disconnect it before
+		// checking the sends and recording inputs, so a file cannot introduce a cycle through the mapped edge.
+		for (auto& [id, channel] : project.channels)
+		{
+			const auto child = std::find_if(project.busses.begin(), project.busses.end(),
+				[&channel](const Bus& bus) { return bus.id == channel.output; });
+			if (child != project.busses.end() && project.channels.count(child->parent) != 0 &&
+				routingLoops(project, id, child->id))
+				channel.output = 0;
+		}
 		// Sends to channels that aren't there or can't take them, and those that would close a loop, lose their
 		// destination.
 		for (auto& [id, channel] : project.channels)

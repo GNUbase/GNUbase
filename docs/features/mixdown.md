@@ -32,6 +32,10 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   exporting without that plugin; so must one still loading live, which is about to play. The private plugins are made
   in offline mode, so that their own `setProcessMode` is offline before they are activated, and the live plugins never
   leave real-time mode for an export.
+- **Group/effect children** ([routing.md](routing.md)). A private render keeps mapped child destinations and sends when
+  exporting their parent, and can export a child alone with its downstream parent omitted. Child sends retain their bus
+  destination while their channel indices are remapped. `tests/mixdown_tests.cpp` compares both exports, through outputs
+  and through sends, sample by sample.
 - **Render points.** `point` renders channels from inside their strip (before the slots, after them, before the
   fader, or after the panner without the fader) instead of after the fader and panner, and `tail` adds up to 60 s that end where the audio does, for render
   in place and freeze ([render-in-place.md](render-in-place.md)).

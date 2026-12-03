@@ -726,6 +726,8 @@ namespace gnubase::engine
 					[output](const Bus& candidate) { return candidate.id == output; });
 				if (bus == m_project.busses.end())
 					return xmlId("c", output);
+				if (m_project.channels.count(bus->parent) != 0)
+					return xmlId("c", bus->parent);
 				return xmlId("o", bus->parent != 0 ? bus->parent : bus->id);
 			}
 
@@ -810,7 +812,7 @@ namespace gnubase::engine
 					const std::string id = xmlId("cs", channel.id) + "_" + std::to_string(s + 1);
 					pugi::xml_node node = sends.append_child("Send");
 					node.append_attribute("id") = id.c_str();
-					node.append_attribute("destination") = xmlId("c", send.destination).c_str();
+					node.append_attribute("destination") = destination(send.destination).c_str();
 					node.append_attribute("type") = send.preFader ? "pre" : "post";
 					pugi::xml_node volume = node.append_child("Volume");
 					volume.append_attribute("id") = (id + "v").c_str();

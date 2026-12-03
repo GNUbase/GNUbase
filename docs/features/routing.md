@@ -18,6 +18,13 @@ in [busses.md](busses.md) and [folder-tracks.md](folder-tracks.md), the fader in
 - **Outputs to effect channels.** A channel's output can be an output bus, a group channel or an effect channel
   (`channel.set` `output`), so an effect channel can play into another one, as in the reference (p. 553); DAWproject
   files keep such outputs.
+- **Group/effect child destinations** (p. 43). `bus.add` accepts a group/effect channel id as `parent` and an optional
+  `parentChannels` mapping, as for input/output children. Outputs and sends route to the child's id. The graph maps the
+  child into the parent's first processing node, preserving its inserts and fader. Solo follows the parent through this
+  mapped edge. A send stores its child's id as its destination, so changing between children of the same parent fades
+  out the old mapping and into the new one. Project files keep the exact children and routes; their standard XML falls
+  back to the parent channel. Invalid mapped parents or indices are refused on load, and an output that feeds back
+  through its child's parent is disconnected. See [busses.md](busses.md).
 - **Recording a downmix** (pp. 472–473). An audio track's `input` can also be an output bus, a group channel or an
   effect channel, a folder's group channel included, so that the track records what they play: a downmix of the tracks
   routed to a group, say, which then plays through the track's own strip. Recording an input bus is as before. A track
@@ -168,10 +175,10 @@ are one transaction and one undo step. The connection and Add Bus styles are sco
 
 ## Not yet
 
-Child destinations for group and effect channels, external devices and Control Room (pp. 35–53); direct routing, an
-output with several destinations of which one or a sum plays (pp. 492–494); send panners and Link Panners (p. 556);
-automation of the sends; the sends in the inspector, and Add Effect Track to Send in a send slot's context menu, where
-the reference has it.
+Creating and displaying group/effect children in Audio Connections and listing them in routing menus; external devices
+and Control Room (pp. 35–53); direct routing, an output with several destinations of which one or a sum plays (pp.
+492–494); send panners and Link Panners (p. 556); automation of the sends; the sends in the inspector, and Add Effect
+Track to Send in a send slot's context menu, where the reference has it.
 
 ## Checks
 
@@ -185,6 +192,10 @@ the reference has it.
   bus levels; mapped child creation, invalid mappings, project reset and removing selected parents with their children;
   range and toggle selection, numbered and lettered bulk names, context-menu and Backspace removal, and consecutive or
   repeated port assignment, each with undo.
+- `tests/bus_tests.cpp`: group/effect child mappings and invalid parents, graph entry before inserts, nested mapped
+  playback and solo, cycle prevention through outputs and off sends, parent removal and subtree duplication with undo,
+  project persistence and XML fallback, preserving children when hardware presets change, pasting child sends without
+  feedback, and pre/post-fader send gains and fades between mappings.
 - `tests/routing_tests.cpp`: `channel.set` sets, clamps, refuses and undoes sends; outputs and sends through nested
   groups and effect channels never close a loop; removing a destination and duplicating a folder; the send nodes of
   `graph.get`; rendered through the dummy device, post-fader sends follow the fader, pre-fader ones don't and play while

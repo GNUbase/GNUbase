@@ -19,6 +19,10 @@ themselves are in [channel-strip.md](channel-strip.md) and [routing.md](routing.
   only in the project it was copied in, since ids start again in every project (`ProjectModel::openedRevision`);
   otherwise it keeps its other settings without a destination. It refuses MIDI and VCA channels, and pastes nothing
   before something was copied.
+Pasted sends can keep group/effect child destinations in the same project ([routing.md](routing.md)); a child that feeds
+back through its parent is dropped. `tests/bus_tests.cpp` covers preserving a child send and refusing it when pasted
+onto its own parent.
+
 - **Linking** (p. 458). A link group's `eq`, `dynamics` and `sends` (`linkGroup.add`, `linkGroup.set`) pass
   `channel.set`'s `eq`, `strip` and `sends` on to the group's other channels by as much as they moved, stopping at the
   parameters' ends, a switch as it is now (p. 460, without Abs), in the same undo step: only what changed, so a band or

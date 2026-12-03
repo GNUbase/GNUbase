@@ -79,6 +79,7 @@ namespace gnubase::engine::graph
 		int channel = 0;
 		int destination = 0;
 		bool preFader = false;
+		int bus = -1; // a child bus destination instead of the channel
 	};
 
 	struct GraphDesc
