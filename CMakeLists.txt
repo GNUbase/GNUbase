@@ -182,7 +182,8 @@ endif()
 # Settings for every GNUbase target; third-party code is not affected.
 function(gnubase_target_defaults target)
 	if(MSVC)
-		target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8 $<$<BOOL:${GNUBASE_WARNINGS_AS_ERRORS}>:/WX>)
+		# /bigobj: Debug builds of large files such as projectmodel.cpp pass the default 2^16 sections (C1128).
+		target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8 /bigobj $<$<BOOL:${GNUBASE_WARNINGS_AS_ERRORS}>:/WX>)
 	else()
 		target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic $<$<BOOL:${GNUBASE_WARNINGS_AS_ERRORS}>:-Werror>)
 		# No fused multiply-adds where the source has none: they round differently, and rendering must give the same

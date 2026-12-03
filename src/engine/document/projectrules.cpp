@@ -341,6 +341,7 @@ namespace gnubase::engine
 				return "vca";
 			case TrackType::Folder:
 			case TrackType::Ruler:
+			case TrackType::RackInstrument:
 				break;
 			}
 			return {};

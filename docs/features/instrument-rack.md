@@ -44,15 +44,40 @@ project is replaced. Each panel reads the project once when opened, then follows
 Channel level changes update its cached channel without reading the full project. Closing a panel removes its event
 subscriptions, and different instruments have independent windows and controls.
 
+## Standalone instruments in the engine
+
+`track.add` with `type: "rackInstrument"` creates a standalone built-in instrument return (reference manual p. 981). Its
+channel owns the instrument, parameters, audio routing and automation; separate MIDI tracks send notes to that channel
+with `output`. The return is an automation owner in the track tree, rather than a MIDI recording track: it has no MIDI
+parts, monitor or record-enable control. Creating it adds no MIDI track automatically. `instrument` selects a built-in
+instrument from `processor.list`, or is empty for an unloaded return. The usual name, folder, format and output
+arguments apply. The result and events are the existing `track.add` result and `track.added` event, with the distinct
+`rackInstrument` type; MCP and Lua use the same commands and schemas.
+
+Several MIDI tracks can share a return. Its channel accepts `parameter.*`, `instrument.loadProgram`, channel controls
+and instrument automation lanes as an instrument track's does. Read-enabled parameter automation plays through the same
+audio path. `track.remove` removes the return and disconnects MIDI tracks routed to it, keeping their parts; undo
+restores the return, its settings and the routing together. The return's channel is classified as an instrument in mixer
+views.
+
+Instrument-parameter automation can be copied to another range on the same return or to another return with the same
+instrument. Returns have no media type in project rules, like folders and ruler tracks, so Audio filters leave them
+unchanged.
+
+The native project entry preserves the return type, instrument, static parameters, automation and MIDI routing. The
+DAWproject XML describes an instrument channel with note content for interoperability; the distinct return type and
+built-in instrument remain native data, as built-in instruments already do. This slice adds engine support; creation,
+listing and editing standalone instruments in the rack UI follow separately.
+
 ## Remaining work
 
 Instrument automation Write needs engine support for recording points from parameter edits and creating lanes when a
 parameter is first written. The panel leaves Write out until that support is available; parameter edits currently change
 static values only.
 
-Standalone rack instruments need engine and project-format support and follow in another slice. Third-party instrument
-selection and native editors, quick controls, activation, A/B settings and the remaining per-instrument controls also
-remain. The rack and generic panels reuse existing instrument-track creation, parameter and automation commands.
+Standalone rack instrument UI and folder organization follow in another slice. Third-party instrument selection and
+native editors, quick controls, activation, A/B settings and the remaining per-instrument controls also remain. The rack
+and generic panels reuse existing instrument-track creation, parameter and automation commands.
 
 ## Checks
 
@@ -68,3 +93,12 @@ changes, independent programs and automation controls, instrument replacement, t
 closing and reopening a panel. They verify that Write is absent, that the panel creates no automation lanes and that
 Read leaves other automation targets and write flags unchanged, with undo restoring the Read state. An engine command
 hook counts project reads from all clients while a panel is open and channel levels change, checking that none occur.
+
+`tests/rackinstrument_tests.cpp` covers the standalone return's creation and restrictions, shared MIDI routing,
+parameters and programs, undoable removal, native JSON and project-file round trips, unloading and reloading an
+instrument, and audio output matching an instrument track fed by the same MIDI tracks. A render with instrument-level
+automation at zero verifies that the return reads its parameter automation.
+
+`tests/automation_tests.cpp` checks copying instrument automation onto the same return and a second one, including
+copies from a regular instrument track and undo/redo. `tests/projectrules_tests.cpp` checks that an Audio filter finds
+and deletes an audio track while leaving a standalone return intact.

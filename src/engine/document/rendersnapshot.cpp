@@ -829,7 +829,8 @@ namespace gnubase::engine
 			RenderChannel render;
 			render.id = channel.id;
 			render.track = trackId;
-			render.type = track.type;
+			// A standalone return uses the same instrument processor path, without the track's own MIDI source.
+			render.type = track.type == TrackType::RackInstrument ? TrackType::Instrument : track.type;
 			render.format = channel.format;
 			render.instrument = channel.instrument;
 			render.instrumentParameters = channel.instrumentParameters;

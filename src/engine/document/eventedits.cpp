@@ -3381,7 +3381,7 @@ namespace gnubase::engine
 				has = channel.format != ChannelFormat::None;
 				break;
 			case AutomationTargetType::Instrument:
-				has = track.type == TrackType::Instrument && channel.instrument == copied.processor;
+				has = hostsInstrument(track.type) && channel.instrument == copied.processor;
 				break;
 			case AutomationTargetType::Plugin:
 				has = copied.slot < channel.slots.size() &&
