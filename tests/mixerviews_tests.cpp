@@ -293,7 +293,7 @@ TEST_CASE("a mixer that follows the track list undoes and redoes its changes one
 TEST_CASE("the agents show the channels of tracks with data, at the cursor or between the locators", "[unit]")
 {
 	Fixture f;
-	constexpr int64_t bar = 4 * 1720320; // ticks
+	constexpr int64_t bar = 4 * int64_t{1720320}; // ticks
 	const auto [early, earlyChannel] = f.track("midi");
 	const auto [late, lateChannel] = f.track("midi");
 	const auto [empty, emptyChannel] = f.track("audio");

@@ -23,6 +23,12 @@ and panners' engine side is in [mixer.md](mixer.md).
   also counts each change the track list makes to its channels as one, so undo takes back exactly the last; channels
   the track list hides again right after a `mixer.set` (a folder's tracks) are part of that set's change. Not kept in
   the file, and a loaded project has none; with nothing to undo or redo, the view stays.
+- **The agents that pick channels** (p. 456): `mixer.showTracksWithData` shows only the channels of the tracks with
+  events or parts, with `range` `all`, `cursor` (those at the project cursor) or `locators` (those between the left and
+  right locators, in either order), and hides the others and the busses. `mixer.showConnected` shows only a channel or
+  bus and those connected to it: what its audio or MIDI goes to through outputs, sends and the tracks that record it,
+  and on from there, and what comes to it the same ways, so a group shows the tracks that play into it and its output
+  bus, but not the effect channels those tracks also send to. Each is a visibility change as `mixer.set` makes one.
 - **Notes** (p. 497): the channel's notes (`channel.set` `notes`), which the inspector's notepad edits too
   ([inspector.md](inspector.md)). **Pictures** (p. 497): `track.set` `picture`, an image file (PNG, JPEG or SVG) that
   the mixer shows on the track's channel, or empty; a relative path is taken from the working folder and kept
@@ -95,7 +101,10 @@ control's last step answered, its strip shows the engine's value; a refused one 
   one selects it alone. A right click on a channel that isn't selected selects it alone, for its context menu.
 - **Visibility and filter** (pp. 442, 454–456). The channel type filter's menu has a check item per type; the agents'
   menu has Show All Channels, Show Only Selected Channels and Hide Selected Channels (disabled while nothing is
-  selected), which send `mixer.set` for the hidden set, and Undo and Redo Visibility Change. In a window, the left
+  selected), which send `mixer.set` for the hidden set; Show Channels for Tracks with Data, at the Cursor Position and
+  between the Locators, which send `mixer.showTracksWithData`; Show Channels that are Connected to the First Selected
+  Channel, the leftmost selected one (disabled while nothing is selected), which sends `mixer.showConnected`; and Undo
+  and Redo Visibility Change. In a window, the left
   zone's Visibility tab (`Mixer::showVisibility`) has a toggle button per channel
   (`button.mixer-visibility-item[visibility=<id>]`), checked while the mixer shows it. Each sends `mixer.set` for its
   own mixer, and the mixer keeps the change at once, so that changes made before the engine answers all count; it
@@ -214,7 +223,8 @@ pictures in the track list; and the Functions menu of the mixer windows (pp. 461
 - `tests/mixerviews_tests.cpp`: each mixer's hidden channels and types, sorted and in the filter's order, kept per
   mixer, refused for unknown ids, types and mixers, not undo steps, without channels that are gone, and saved and
   loaded; each mixer's last ten visibility changes undone and redone, without the sets that change nothing, and the track
-  list's changes to the lower mixer undone one at a time; notes
+  list's changes to the lower mixer undone one at a time; the agents showing the channels of the tracks with parts
+  anywhere, at the cursor and between the locators, and those connected to a channel; notes
   and pictures as undo steps, copied with a track, saved and loaded; a picture embedded in the file and extracted next
   to it once the original is gone, kept by `media.cleanup`, and referred to relative to the file when not embedded, so
   it loads from a folder that moved.
@@ -232,7 +242,8 @@ pictures in the track list; and the Functions menu of the mixer windows (pp. 461
   reordering the tracks, while
   busses stay. Strips are selected with a click, Ctrl-click and Shift-click, and cleared by a click outside them; Find
   Track/Channel selects the channel it finds; the agents' Show Only Selected and Hide Selected Channels work on the
-  selection and are disabled while nothing is selected; a strip's context menu's Move Selected Channels moves the
+  selection and are disabled while nothing is selected; the data agents show the channel of the track with a part,
+  and Connected the first selected channel and its output bus; a strip's context menu's Move Selected Channels moves the
   selected channels as one block (To New Folder, Previous, Next, First, Last Available Position); and dragging several
   selected channels shows the drop line and moves them all there. An input or output bus's strip has a fader, which
   sends `bus.set` `volume` as one undo step that comes back with `bus.volume.changed`, so that each step of a bus

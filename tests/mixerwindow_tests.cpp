@@ -2476,6 +2476,49 @@ TEST_CASE("the mixer selects channels, and the agents and Move Selected Channels
 		}));
 }
 
+// #542: the agents that show channels by their tracks' data or their connections (reference manual p. 456).
+TEST_CASE("the agents show the channels of tracks with data and those connected to the first selected one", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "midi", "A");
+	const Added b = addTrack(app, "audio", "B");
+	const Added c = addTrack(app, "audio", "C");
+	const uint64_t output = bus(app, "output");
+	app.call("midiPart.add", {{"track", a.track}, {"position", 0}, {"length", 4 * int64_t{1720320}}});
+	app.call("channel.set", {{"channel", b.channel}, {"input", 0}, {"output", output}});
+	app.call("channel.set", {{"channel", c.channel}, {"input", 0}, {"output", 0}});
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 5; }));
+	const auto agent = [&](const std::string& name)
+	{
+		click(app, window, "#mixer-agents");
+		click(app, window, "#mixer-agents-menu menuitem[agent=" + name + "]");
+	};
+
+	// Data anywhere, at the cursor and between the locators: the MIDI track's part, at the project's start.
+	app.call("transport.locate", {{"position", 0}});
+	app.call("transport.set", {{"left", 0}, {"right", 1000}});
+	for (const char* name : {"data-all", "data-cursor", "data-locators"})
+	{
+		agent(name);
+		REQUIRE(app.waitUntil([&] { return strips(app, window) == std::vector<uint64_t>{a.channel}; }));
+		agent("showAll");
+		REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 5; }));
+	}
+
+	// Connected to the first selected channel: disabled while nothing is selected, then b and its output bus.
+	click(app, window, "#mixer-agents");
+	CHECK(element(app, window, "#mixer-agents-menu menuitem[agent=connected]").at("attributes").contains("disabled"));
+	app.ui().key(window, "Escape");
+	click(app, window, strip(b.channel) + " .mixer-channel-name");
+	app.ui().click(
+		window, {strip(c.channel) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	app.shell().step(std::chrono::milliseconds(0));
+	agent("connected");
+	REQUIRE(app.waitUntil([&] { return strips(app, window) == std::vector<uint64_t>{b.channel, output}; }));
+}
+
 TEST_CASE("Find Track/Channel selects the channel it finds, and a bus's strip has a fader that sends bus.set", "[ui]")
 {
 	test::UiApp app({1200, 700});
