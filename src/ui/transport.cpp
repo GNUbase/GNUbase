@@ -35,8 +35,6 @@ namespace gnubase::ui
 		constexpr int g_largestSize = 4;
 		// Wheel turns on the tempo field that follow each other within this are one gesture.
 		constexpr std::chrono::milliseconds g_wheelPause{400};
-		// Fractions of a wheel step on a time display that stay together: a pause this long forgets them.
-		constexpr std::chrono::milliseconds g_fractionPause{1000};
 		// Taps on Tap Tempo that follow each other within this are one run; the run's tempo is set when it ends.
 		constexpr double g_tapPause = 2.0;
 		// Rewind and Forward held: how long they wait before they wind, and how many steps a second they wind.
@@ -207,6 +205,12 @@ namespace gnubase::ui
 					followTapMode(result.value.at("value"));
 			});
 		show();
+	}
+
+	std::chrono::milliseconds& wheelFractionPause()
+	{
+		static std::chrono::milliseconds pause{1000};
+		return pause;
 	}
 
 	std::optional<double> tappedTempo(const std::vector<double>& taps)
@@ -664,7 +668,7 @@ namespace gnubase::ui
 			return;
 		const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
 		const double turned = std::clamp(-delta, -1e9F, 1e9F);
-		if (m_wheelOn != &element || now - m_wheelAt >= g_fractionPause || (m_wheelRest * turned) < 0.0)
+		if (m_wheelOn != &element || now - m_wheelAt >= wheelFractionPause() || (m_wheelRest * turned) < 0.0)
 			m_wheelRest = 0.0;
 		m_wheelOn = &element;
 		m_wheelAt = now;

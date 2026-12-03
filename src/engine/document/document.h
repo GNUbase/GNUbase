@@ -939,6 +939,36 @@ namespace gnubase::engine
 
 	bool operator==(const TrackVersion& a, const TrackVersion& b);
 
+	// What an automation lane changes.
+	enum class AutomationTargetType : uint8_t
+	{
+		Volume,          // the channel's fader, in dB
+		Pan,             // the channel's pan, -1 to 1
+		PanLeft,         // the combined panner's position of the left channel, -1 to 1
+		PanRight,        // and of the right channel
+		Mute,            // the channel's mute button: 0 off, 1 on; a step curve
+		Instrument,      // a parameter of the channel's built-in instrument, in its range
+		Plugin,          // a parameter of the plugin in one of the channel's slots, in its range: slot and parameter
+		Strip,           // a parameter of the channel strip's sections (StripParameter), in its range
+		Controller,      // a MIDI control change: number and channel; 0 to 1
+		PitchBend,       // channel; 0 to 1, 0.5 is no bend
+		ChannelPressure, // channel; 0 to 1
+		MidiEffect,      // a parameter of the MIDI effect in one of the channel's MIDI slots, in its range: number and
+						 // parameter
+	};
+
+	struct AutomationTarget
+	{
+		AutomationTargetType type = AutomationTargetType::Volume;
+		uint32_t parameter = 0; // Instrument, Plugin, Strip and MidiEffect: the parameter's id
+		uint8_t number = 0;     // Controller: 0-127; MidiEffect: the slot, 0-3 the MIDI inserts, 4-7 the MIDI sends
+		uint8_t channel = 0;    // the MIDI types: 0-15
+		ObjectId slot = 0;      // Plugin: the slot
+	};
+
+	// A track has at most this many quick controls (reference manual p. 1007).
+	inline constexpr size_t g_maxQuickControls = 8;
+
 	struct Track
 	{
 		ObjectId id = 0;
@@ -978,6 +1008,11 @@ namespace gnubase::engine
 		bool groupEditing = false;
 		// The signature track: Lock (reference manual p. 163), while the signature.* commands don't change the events.
 		bool lock = false;
+		// The track's quick controls (#195, reference manual pp. 1007-1013): the automatable parameter of the track's
+		// channel that each slot is assigned, by its automation target, or none for an empty slot. Saved with the
+		// project. Initialized like picture, so that Track{...} can leave it out.
+		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
+		std::array<std::optional<AutomationTarget>, g_maxQuickControls> quickControls = {};
 	};
 
 	// Whether tracks of a type have versions: audio, instrument and MIDI tracks.
@@ -1291,33 +1326,6 @@ namespace gnubase::engine
 		// aftertouch (channel pressure), pitchBend or controller, with its number.
 		std::array<std::string, 3> controlSources = {"none", "none", "none"};
 		std::array<int, 3> controlNumbers = {1, 1, 1};
-	};
-
-	// What an automation lane changes.
-	enum class AutomationTargetType : uint8_t
-	{
-		Volume,          // the channel's fader, in dB
-		Pan,             // the channel's pan, -1 to 1
-		PanLeft,         // the combined panner's position of the left channel, -1 to 1
-		PanRight,        // and of the right channel
-		Mute,            // the channel's mute button: 0 off, 1 on; a step curve
-		Instrument,      // a parameter of the channel's built-in instrument, in its range
-		Plugin,          // a parameter of the plugin in one of the channel's slots, in its range: slot and parameter
-		Strip,           // a parameter of the channel strip's sections (StripParameter), in its range
-		Controller,      // a MIDI control change: number and channel; 0 to 1
-		PitchBend,       // channel; 0 to 1, 0.5 is no bend
-		ChannelPressure, // channel; 0 to 1
-		MidiEffect,      // a parameter of the MIDI effect in one of the channel's MIDI slots, in its range: number and
-						 // parameter
-	};
-
-	struct AutomationTarget
-	{
-		AutomationTargetType type = AutomationTargetType::Volume;
-		uint32_t parameter = 0; // Instrument, Plugin, Strip and MidiEffect: the parameter's id
-		uint8_t number = 0;     // Controller: 0-127; MidiEffect: the slot, 0-3 the MIDI inserts, 4-7 the MIDI sends
-		uint8_t channel = 0;    // the MIDI types: 0-15
-		ObjectId slot = 0;      // Plugin: the slot
 	};
 
 	// The shape of the curve from an automation point to the next one.
@@ -2257,10 +2265,10 @@ namespace gnubase::engine
 	{
 		return std::tie(a.id, a.type, a.name, a.color, a.timeBase, a.parent, a.channel, a.children, a.groupEditing,
 				   a.autoFades, a.timeFormat, a.enabled, a.picture, a.timeOffset, a.timeOffsetOn, a.frozen, a.drumMap,
-				   a.articulationMap, a.nameList, a.versions, a.activeVersion, a.lock) ==
+				   a.articulationMap, a.nameList, a.versions, a.activeVersion, a.lock, a.quickControls) ==
 			std::tie(b.id, b.type, b.name, b.color, b.timeBase, b.parent, b.channel, b.children, b.groupEditing,
 				b.autoFades, b.timeFormat, b.enabled, b.picture, b.timeOffset, b.timeOffsetOn, b.frozen, b.drumMap,
-				b.articulationMap, b.nameList, b.versions, b.activeVersion, b.lock);
+				b.articulationMap, b.nameList, b.versions, b.activeVersion, b.lock, b.quickControls);
 	}
 	// Where an audio event plays, in the project's samples (fadeedits.cpp).
 	struct EventSpan
