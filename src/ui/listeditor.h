@@ -142,6 +142,10 @@ namespace gnubase::ui
 		void eventColors(const engine::Json& part, const engine::Json& track, const engine::Json* map, size_t first);
 		// The menu's Setup: the scheme's setup dialog, event-colors.rml.
 		void openColorsSetup();
+		// The MIDI SysEx Editor (sysex-editor.rml, p. 1258) of a SysEx event, from a click on its Attributes column.
+		void openSysexEditor(const Row& row);
+		// A modal dialog of resources/ui, with its attributes, over the list editor's document.
+		void openDialog(const std::string& name, const std::vector<std::pair<std::string, std::string>>& attributes);
 		void chooseArticulation(const std::string& name);
 		bool selected(const Row& row) const;
 		std::vector<const Row*> selectedRows() const;

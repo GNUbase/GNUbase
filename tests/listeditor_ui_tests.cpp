@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The list editor in the app (#130, docs/features/list-editor.md), driven with ui::Automation as MCP's UI tools drive
-// it: Open List Editor, the event list with every event type, editing values of several events and SysEx, the filters
+// it: Open List Editor, the event list with every event type, editing values of several events, the MIDI SysEx Editor,
+// the filters
 // bar and the Focus menu, the draw and erase tools, moving events and the value display, and gestures released outside
 // the editor or never released. tests/listeditor_tests.cpp checks the engine's side.
 #include "engine/midi/midivalues.h"
 #include "engine/time/tempomap.h"
 #include "testutils/commandholds.h"
+#include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
 #include "ui/timeformat.h"
@@ -18,7 +20,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -436,12 +441,120 @@ TEST_CASE("values typed into the event list change the selected events, by as mu
 	CHECK(f.event("notes", f.low).at("position") == 0);
 	f.type(row("controller", f.events[2]) + " textdisplay[field=subtype]", "-8192");
 	REQUIRE(f.app.waitUntil([&] { return f.event("controllers", f.events[2]).at("value") == 0.0; }));
+}
 
-	// SysEx: its bytes in hexadecimal (pp. 1255, 1258).
-	f.type(row("controller", f.events[5]) + " textdisplay[field=attributes]", "F0 43 12 00 F7");
+TEST_CASE("the MIDI SysEx Editor edits a SysEx message, imports and exports it", "[ui]")
+{
+	Fixture f;
+	const std::string sysEx = row("controller", f.events[5]);
+	const auto open = [&f] { return !f.elements("#sysex-editor-dialog").empty(); };
+	const auto bytes = [&f]
+	{
+		std::vector<std::string> shown;
+		for (const Json& each : f.elements("#sysex-editor-bytes .sysex-byte"))
+			shown.push_back(each.value("text", ""));
+		return shown;
+	};
+	const auto field = [&f](const std::string& name)
+	{ return f.elements("#sysex-editor-" + name).at(0).at("attributes").value("value", ""); };
+	const auto byte = [](int index)
+	{ return "#sysex-editor-bytes .sysex-byte[index=\"" + std::to_string(index) + "\"]"; };
+	const auto typeInto = [&f](const std::string& name, const std::string& text)
+	{
+		f.click(of("#sysex-editor-" + name));
+		f.app.ui().key(f.window, "Mod+A");
+		f.app.ui().text(f.window, text);
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	using Bytes = std::vector<std::string>;
+
+	// A click on the Attributes column opens it with the message and the byte after the F0 selected, in hexadecimal,
+	// ASCII, decimal and binary (reference manual p. 1258). In the list, the column takes no typing (p. 1255).
+	f.click(of(sysEx + " textdisplay[field=attributes]"));
+	REQUIRE(f.app.waitUntil(open));
+	CHECK(bytes() == Bytes{"F0", "41", "10", "F7"});
+	CHECK(f.has(byte(2), "selected"));
+	CHECK(f.elements("#sysex-editor-bytes .sysex-address").at(0).value("text", "") == "0000");
+	CHECK(field("hex") == "41");
+	CHECK(field("ascii") == "A");
+	CHECK(field("decimal") == "65");
+	CHECK(field("binary") == "1000001");
+
+	// A value typed into a field changes the byte and the other fields; one that isn't a byte of 0-127 changes
+	// nothing.
+	typeInto("decimal", "66");
+	CHECK(bytes() == Bytes{"F0", "42", "10", "F7"});
+	CHECK(field("hex") == "42");
+	CHECK(field("ascii") == "B");
+	typeInto("ascii", "C");
+	CHECK(field("binary") == "1000011");
+	typeInto("binary", "1111111");
+	CHECK(field("hex") == "7F");
+	typeInto("hex", "G");
+	CHECK(bytes() == Bytes{"F0", "7F", "10", "F7"});
+
+	// Insert adds a byte before the selected one, also before the F7, Delete removes the selected byte; the F0 can't be
+	// selected, the F7 not deleted, and a ninth byte starts the next line.
+	f.click(of(byte(3)));
+	CHECK(field("hex") == "10");
+	f.click(of("#sysex-editor-insert"));
+	CHECK(bytes() == Bytes{"F0", "7F", "00", "10", "F7"});
+	f.click(of(byte(5)));
+	f.click(of("#sysex-editor-insert"));
+	f.click(of("#sysex-editor-insert"));
+	f.click(of("#sysex-editor-insert"));
+	f.click(of("#sysex-editor-insert"));
+	CHECK(bytes() == Bytes{"F0", "7F", "00", "10", "00", "00", "00", "00", "F7"});
+	CHECK(f.elements("#sysex-editor-bytes .sysex-address").at(1).value("text", "") == "0008");
+	f.click(of(byte(9)));
+	f.click(of("#sysex-editor-delete"));
+	CHECK(bytes().size() == 9);
+	f.click(of(byte(1)));
+	CHECK(f.has(byte(9), "selected"));
+	f.click(of(byte(3)));
+	for (int i = 0; i < 7; ++i)
+		f.click(of("#sysex-editor-delete"));
+	CHECK(bytes() == Bytes{"F0", "7F", "F7"});
+
+	// Export writes the editor's message into a .syx file, Import reads the first message of one.
+	const test::TempDir folder;
+	const auto answer = [&f](const std::filesystem::path& file)
+	{
+		REQUIRE(f.app.waitUntil([&f] { return f.app.shell().fileDialogs().size() == 1; }));
+		f.app.shell().answerFileDialog(f.app.shell().fileDialogs().begin()->first, {file});
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	f.click(of("#sysex-editor-export"));
+	answer(folder.path() / "dump");
+	std::ifstream in(folder.path() / "dump.syx", std::ios::binary);
+	CHECK(std::vector<unsigned char>{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()} ==
+		std::vector<unsigned char>{0xF0, 0x7F, 0xF7});
+	{
+		std::ofstream out(folder.path() / "import.syx", std::ios::binary);
+		out << "\xF0\x43\x10\x4C\xF7\xF0\x41\xF7";
+	}
+	f.click(of("#sysex-editor-import"));
+	answer(folder.path() / "import.syx");
+	CHECK(bytes() == Bytes{"F0", "43", "10", "4C", "F7"});
+
+	// OK sets the message, in one undo step.
+	const size_t before = f.steps();
+	f.click(of("#sysex-editor-ok"));
+	REQUIRE(f.app.waitUntil([&] { return !open(); }));
 	REQUIRE(f.app.waitUntil(
-		[&] { return f.event("controllers", f.events[5]).at("data") == Json::array({0xF0, 0x43, 0x12, 0x00, 0xF7}); }));
-	REQUIRE(f.app.waitUntil([&] { return f.cell(row("controller", f.events[5]), "attributes") == "F0 43 12 00 F7"; }));
+		[&] { return f.event("controllers", f.events[5]).at("data") == Json::array({0xF0, 0x43, 0x10, 0x4C, 0xF7}); }));
+	CHECK(f.steps() == before + 1);
+	REQUIRE(f.app.waitUntil([&] { return f.cell(sysEx, "attributes") == "F0 43 10 4C F7"; }));
+
+	// Cancel drops the changes.
+	f.click(of(sysEx + " textdisplay[field=attributes]"));
+	REQUIRE(f.app.waitUntil(open));
+	f.click(of("#sysex-editor-delete"));
+	CHECK(bytes() == Bytes{"F0", "10", "4C", "F7"});
+	f.click(of("#sysex-editor-cancel"));
+	REQUIRE(f.app.waitUntil([&] { return !open(); }));
+	CHECK(f.event("controllers", f.events[5]).at("data") == Json::array({0xF0, 0x43, 0x10, 0x4C, 0xF7}));
+	CHECK(f.steps() == before + 1);
 }
 
 TEST_CASE("the filters bar hides event types and the Focus menu shows the selected event's kind", "[ui]")

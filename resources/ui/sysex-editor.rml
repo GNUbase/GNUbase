@@ -1,0 +1,296 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The MIDI SysEx Editor (docs/features/list-editor.md, reference manual p. 1258): ui::ListEditor opens it with a click
+     on a SysEx event's Attributes column, with the event's part and id in the document's attributes part and
+     controller and its bytes in hexadecimal in data. Its Lua edits a copy of the message: #sysex-editor-bytes shows it
+     eight bytes a line, each line after its address, the selected byte .selected; the hexadecimal, ASCII, decimal and
+     binary fields show the selected byte and take a value typed for it. The F0 and the F7 stay: the F0 can't be
+     selected, the F7 only to insert before it. Insert adds a 00 before the selected byte, Delete removes it. Import and
+     Export choose a .syx file (ui.chooseSysexFile), which app::AppUi puts into the attribute file before it sends
+     sysexopen or sysexsave: the first message of the file replaces the copy (midiFile.readSysex), or the copy goes
+     into the file (midiFile.writeSysex). OK sets the event's data (controller.set), Cancel drops the changes. -->
+<rml>
+<head>
+	<title>MIDI SysEx Editor</title>
+	<style>
+		dialog
+		{
+			width: 420dp;
+		}
+
+		.content
+		{
+			display: flex;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		#sysex-editor-bytes
+		{
+			flex: 1;
+			height: 160dp;
+			overflow-y: auto;
+		}
+
+		.sysex-line
+		{
+			display: flex;
+		}
+
+		.sysex-address
+		{
+			width: 48dp;
+			padding-top: 3dp;
+		}
+
+		.sysex-byte, .sysex-column
+		{
+			width: 26dp;
+			padding: 3dp 0 0 0;
+			text-align: center;
+		}
+
+		.fields
+		{
+			width: 110dp;
+			margin-left: 12dp;
+		}
+
+		.fields label
+		{
+			display: block;
+			margin-top: 4dp;
+		}
+
+		.fields input
+		{
+			width: 100%;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row button
+		{
+			margin-right: 6dp;
+		}
+
+		#sysex-editor-message
+		{
+			flex: 1;
+		}
+
+		.buttons button
+		{
+			margin: 0 0 0 6dp;
+		}
+	</style>
+	<script>
+		SysexEditor = {}
+		local dialog = SysexEditor
+
+		local perLine = 8
+		local bytes = {} -- the message as the dialog edits it, F0 first and F7 last
+		local selected = 2 -- the selected byte's index: never the F0's
+		local part, controller
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function message(document, text)
+			document:GetElementById("sysex-editor-message").inner_rml = escape(text)
+		end
+
+		local function binary(value)
+			local digits = {}
+			for bit = 6, 0, -1 do
+				digits[#digits + 1] = (value >> bit) & 1
+			end
+			return table.concat(digits)
+		end
+
+		-- What each field shows of a byte, and the byte a text typed into it is: nil for none of 0-127.
+		local fields = {
+			hex = {show = function(value) return string.format("%02X", value) end,
+				parse = function(text) return text:match("^%x%x?$") and tonumber(text, 16) end},
+			ascii = {show = function(value) return (value >= 32 and value < 127) and string.char(value) or "" end,
+				parse = function(text) return #text == 1 and text:byte() or nil end},
+			decimal = {show = tostring, parse = function(text) return text:match("^%d+$") and tonumber(text) end},
+			binary = {show = binary, parse = function(text) return text:match("^[01]+$") and tonumber(text, 2) end},
+		}
+
+		-- The selected byte in the fields, but the one typed in: only the bytes between F0 and F7 are editable.
+		local function showValue(document, typedIn)
+			local editable = selected < #bytes
+			for name, field in pairs(fields) do
+				local element = document:GetElementById("sysex-editor-" .. name)
+				if name ~= typedIn then
+					element:SetAttribute("value", field.show(bytes[selected]))
+				end
+				if editable then
+					element:RemoveAttribute("disabled")
+				else
+					element:SetAttribute("disabled", "")
+				end
+			end
+			local delete = document:GetElementById("sysex-editor-delete")
+			if editable then
+				delete:RemoveAttribute("disabled")
+			else
+				delete:SetAttribute("disabled", "")
+			end
+		end
+
+		function dialog.show(document)
+			local rml = {}
+			for first = 1, #bytes, perLine do
+				rml[#rml + 1] = string.format('<div class="sysex-line"><span class="sysex-address">%04X</span>', first - 1)
+				for index = first, math.min(first + perLine - 1, #bytes) do
+					rml[#rml + 1] = string.format('<span class="list-item sysex-byte%s" index="%d">%02X</span>',
+						index == selected and " selected" or "", index, bytes[index])
+				end
+				rml[#rml + 1] = "</div>"
+			end
+			document:GetElementById("sysex-editor-bytes").inner_rml = table.concat(rml)
+			showValue(document)
+		end
+
+		local function use(document, data)
+			bytes = data
+			selected = math.min(2, #bytes)
+			dialog.show(document)
+		end
+
+		function dialog.load(document)
+			part = math.tointeger(tonumber(tostring(document:GetAttribute("part") or "")))
+			controller = math.tointeger(tonumber(tostring(document:GetAttribute("controller") or "")))
+			local data = {}
+			for byte in tostring(document:GetAttribute("data") or ""):gmatch("%x%x") do
+				data[#data + 1] = tonumber(byte, 16)
+			end
+			if #data < 2 then
+				data = {0xF0, 0xF7}
+			end
+			use(document, data)
+		end
+
+		function dialog.select(document, event)
+			local index = math.tointeger(tonumber(tostring(event.target_element:GetAttribute("index") or "")))
+			if index ~= nil and index > 1 and index <= #bytes then
+				selected = index
+				dialog.show(document)
+			end
+		end
+
+		function dialog.typed(document, event, name)
+			local text = tostring(event.parameters.value or ""):match("^%s*(.-)%s*$")
+			local value = fields[name].parse(text)
+			if selected >= #bytes or value == nil or value > 127 then
+				return
+			end
+			bytes[selected] = value
+			local byte = document:GetElementById("sysex-editor-bytes"):QuerySelector('.sysex-byte[index="' .. selected .. '"]')
+			if byte ~= nil then
+				byte.inner_rml = string.format("%02X", value)
+			end
+			showValue(document, name)
+		end
+
+		function dialog.left(document)
+			showValue(document)
+		end
+
+		function dialog.insert(document)
+			table.insert(bytes, selected, 0)
+			dialog.show(document)
+		end
+
+		function dialog.delete(document)
+			if selected > 1 and selected < #bytes then
+				table.remove(bytes, selected)
+				dialog.show(document)
+			end
+		end
+
+		function dialog.choose(document, save)
+			gnubase.ui.chooseSysexFile{save = save} -- from the document's window
+		end
+
+		function dialog.import(document)
+			local ok, result = pcall(gnubase.midiFile.readSysex, {path = tostring(document:GetAttribute("file") or "")})
+			if ok then
+				message(document, "")
+				use(document, result.data)
+			else
+				message(document, result)
+			end
+		end
+
+		function dialog.export(document)
+			local ok, failure = pcall(gnubase.midiFile.writeSysex,
+				{path = tostring(document:GetAttribute("file") or ""), data = bytes})
+			message(document, ok and "" or failure)
+		end
+
+		function dialog.ok(document)
+			local ok, failure = pcall(gnubase.controller.set,
+				{part = part, controllers = {{id = controller, data = bytes}}})
+			if ok then
+				document:Close()
+			else
+				message(document, failure)
+			end
+		end
+	</script>
+</head>
+<body id="sysex-editor" onshow="SysexEditor.load(document)" onsysexopen="SysexEditor.import(document)"
+	onsysexsave="SysexEditor.export(document)">
+	<dialog id="sysex-editor-dialog">
+		<div class="dialog-titlebar">MIDI SysEx Editor</div>
+		<div class="content">
+			<div>
+				<div class="sysex-line">
+					<span class="sysex-address">Address</span>
+					<span class="sysex-column">0</span>
+					<span class="sysex-column">1</span>
+					<span class="sysex-column">2</span>
+					<span class="sysex-column">3</span>
+					<span class="sysex-column">4</span>
+					<span class="sysex-column">5</span>
+					<span class="sysex-column">6</span>
+					<span class="sysex-column">7</span>
+				</div>
+				<div id="sysex-editor-bytes" onclick="SysexEditor.select(document, event)"/>
+			</div>
+			<div class="fields">
+				<label for="sysex-editor-hex">Hexadecimal</label>
+				<input type="text" id="sysex-editor-hex" onchange="SysexEditor.typed(document, event, 'hex')"
+					onblur="SysexEditor.left(document)"/>
+				<label for="sysex-editor-ascii">ASCII</label>
+				<input type="text" id="sysex-editor-ascii" onchange="SysexEditor.typed(document, event, 'ascii')"
+					onblur="SysexEditor.left(document)"/>
+				<label for="sysex-editor-decimal">Decimal</label>
+				<input type="text" id="sysex-editor-decimal" onchange="SysexEditor.typed(document, event, 'decimal')"
+					onblur="SysexEditor.left(document)"/>
+				<label for="sysex-editor-binary">Binary</label>
+				<input type="text" id="sysex-editor-binary" onchange="SysexEditor.typed(document, event, 'binary')"
+					onblur="SysexEditor.left(document)"/>
+			</div>
+		</div>
+		<div class="row">
+			<button id="sysex-editor-insert" onclick="SysexEditor.insert(document)">Insert</button>
+			<button id="sysex-editor-delete" onclick="SysexEditor.delete(document)">Delete</button>
+			<button id="sysex-editor-import" onclick="SysexEditor.choose(document, false)">Import</button>
+			<button id="sysex-editor-export" onclick="SysexEditor.choose(document, true)">Export</button>
+		</div>
+		<div class="row buttons">
+			<div id="sysex-editor-message"/>
+			<button id="sysex-editor-cancel" result="cancel">Cancel</button>
+			<button id="sysex-editor-ok" class="primary" onclick="SysexEditor.ok(document)">OK</button>
+		</div>
+	</dialog>
+</body>
+</rml>
