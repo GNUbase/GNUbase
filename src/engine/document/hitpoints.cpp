@@ -657,7 +657,7 @@ namespace gnubase::engine
 			return std::move(*running);
 		return jobs.start(
 			kind,
-			[subject, step, media = media](JobContext& job)
+			[subject = subject, step, media = media](JobContext& job)
 			{
 				Json parameters = subject;
 				parameters["hitpoints"] = settableJson(detectHitpoints(media, &job));
