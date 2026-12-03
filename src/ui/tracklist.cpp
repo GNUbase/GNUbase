@@ -1534,6 +1534,15 @@ namespace gnubase::ui
 						value = "device:" + device;
 					m_showingOutput = true;
 					widgets::fill(*button, choices, value);
+					// Restoring the route inside the list's own Change needs SetSelection: SetValue alone
+					// leaves the clicked option selected (as with Programs' No Program).
+					if (auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(button))
+						for (int option = 0; option < select->GetNumOptions(); ++option)
+							if (select->GetOption(option)->GetAttribute<Rml::String>("value", "") == value)
+							{
+								select->SetSelection(option);
+								break;
+							}
 					m_showingOutput = false;
 					continue;
 				}
@@ -2634,7 +2643,10 @@ namespace gnubase::ui
 					shown[std::to_string(each.channel)].update(parameters);
 				}
 		if (commands.empty())
+		{
+			showState(); // Shift+Alt may have no selected MIDI track to route.
 			return;
+		}
 		m_binding.sendStep(
 			0, m_outputStep, "Change MIDI Output", std::move(commands),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result&)

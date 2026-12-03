@@ -2758,6 +2758,11 @@ TEST_CASE("the track list chooses MIDI output ports and devices with Shift+Alt r
 	CHECK(tracks.channel(first).at("device").get<std::string>().empty());
 	CHECK(tracks.channel(first).at("midiPort").get<std::string>().empty());
 	CHECK(tracks.channel(first).at("output") == 0);
+	// With no selected MIDI track, Shift+Alt changes no route and keeps the clicked row's actual choice.
+	tracks.list.select({instrument, audio});
+	tracks.chooseOutput(output, "dummy/out/Synth", {"shift", "alt"});
+	CHECK(test::selectedOption(app, output) == "Not Connected");
+	CHECK(tracks.channel(first).at("midiPort").get<std::string>().empty());
 }
 
 TEST_CASE("the track list keeps quick MIDI output choices while the engine is held", "[ui]")
