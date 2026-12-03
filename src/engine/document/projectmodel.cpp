@@ -84,6 +84,7 @@ namespace gnubase::engine
 		constexpr TrackTypeName g_trackTypes[] = {
 			{TrackType::Audio, "audio", "Audio"},
 			{TrackType::Instrument, "instrument", "Instrument"},
+			{TrackType::RackInstrument, "rackInstrument", "Rack Instrument"},
 			{TrackType::Midi, "midi", "MIDI"},
 			{TrackType::Folder, "folder", "Folder"},
 			{TrackType::Group, "group", "Group"},
@@ -463,7 +464,7 @@ namespace gnubase::engine
 			{
 				const auto target = project.channels.find(output);
 				require(target != project.channels.end() &&
-						project.trackById.at(target->second.track).type == TrackType::Instrument,
+						hostsInstrument(project.trackById.at(target->second.track).type),
 					"a MIDI channel's output must be an instrument channel");
 				return;
 			}
@@ -828,7 +829,7 @@ namespace gnubase::engine
 			case AutomationTargetType::Instrument:
 			{
 				only({"parameter"});
-				require(track.type == TrackType::Instrument, "only instrument tracks have an instrument");
+				require(hostsInstrument(track.type), "only instrument tracks and rack returns have an instrument");
 				require(!channel.instrument.empty(), "track " + idText(track.id) + " plays no instrument");
 				require(json.contains("parameter"), "target.parameter is required");
 				const auto parameter = json.at("parameter").get<int64_t>();
@@ -1328,8 +1329,8 @@ namespace gnubase::engine
 			if (parameters.contains("instrument"))
 			{
 				changed.instrument = parameters.at("instrument").get<std::string>();
-				require(type == TrackType::Instrument || changed.instrument.empty(),
-					"only an instrument track's channel plays an instrument");
+				require(hostsInstrument(type) || changed.instrument.empty(),
+					"only an instrument track's or rack return's channel plays an instrument");
 				if (!changed.instrument.empty())
 				{
 					const processors::BuiltinInfo* info = processors::findBuiltin(changed.instrument);
@@ -2499,7 +2500,7 @@ namespace gnubase::engine
 					const auto target = project.channels.find(slot.output);
 					require(slot.output == 0 ||
 							(target != project.channels.end() &&
-								project.trackById.at(target->second.track).type == TrackType::Instrument),
+								hostsInstrument(project.trackById.at(target->second.track).type)),
 						"a MIDI send's output must be an instrument track's channel, or 0 for the track's output");
 					require(slot.output == 0 || !midiSendLoops(project, changed.id, slot.output),
 						"sending channel " + idText(changed.id) + "'s MIDI to " + idText(slot.output) +
@@ -4897,8 +4898,8 @@ namespace gnubase::engine
 		const Json booleanSchema = {{"type", "boolean"}};
 		const Json positionSchema = {{"type", {"integer", "string"}}}; // ticks or samples, or "cursor"
 		const Json noResult = Json::object();
-		const Json trackTypes = enumSchema({"audio", "instrument", "midi", "folder", "group", "effect", "marker",
-			"ruler", "tempo", "signature", "vca", "arranger", "transpose", "chord"});
+		const Json trackTypes = enumSchema({"audio", "instrument", "rackInstrument", "midi", "folder", "group",
+			"effect", "marker", "ruler", "tempo", "signature", "vca", "arranger", "transpose", "chord"});
 		const Json timeBases = enumSchema({"musical", "linear"});
 		const Json timeFormats =
 			enumSchema(std::vector<std::string>(g_rulerTimeFormats.begin(), g_rulerTimeFormats.end()));
@@ -5297,7 +5298,10 @@ namespace gnubase::engine
 		add(engine,
 			{"track.add", 1,
 				"Adds a track and its channel. Tracks go into a folder with parent, at index among its tracks "
-				"(default: last). Audio channels default to stereo; format or channels set another format, as in "
+				"(default: last). rackInstrument creates a standalone built-in instrument return: its channel and "
+				"automation belong to this track, but it has no MIDI parts, monitoring or recording. Separate MIDI "
+				"tracks play to its channel with output; none is created automatically. Audio channels default to "
+				"stereo; format or channels set another format, as in "
 				"bus.add. timeBase is musical (positions in ticks, 1,720,320 to the quarter note, which follow tempo "
 				"changes) or linear (in samples, which keep their time); without it the user setting "
 				"editing.defaultTimeBase decides. "
@@ -5444,7 +5448,8 @@ namespace gnubase::engine
 				"connect, the others are mixed down (5.1 to stereo: C and LFE into L and R at -3 dB, Ls into L and Rs "
 				"into R at -6 dB; 7.1 to 5.1: Sl and Sr into the front and surround sides at -3 dB) or up (mono to C, "
 				"or to L and R at the pan law's center). instrument is the built-in "
-				"instrument an instrument track plays (see processor.list), or empty for none. volume is the fader in "
+				"instrument an instrument track or rack return plays (see processor.list), or empty for none. volume "
+				"is the fader in "
 				"dB, from -144 (silence) to the project's maxVolume (default 0); values beyond them stop there. The "
 				"panner depends on the routing: a mono channel on a stereo destination has its position pan, -1 "
 				"(left) to 1 (right), placed with the project's pan law; a stereo channel on a stereo or mono "

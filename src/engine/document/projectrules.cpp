@@ -317,6 +317,7 @@ namespace gnubase::engine
 			switch (type)
 			{
 			case TrackType::Audio:
+			case TrackType::RackInstrument:
 				return "audio";
 			case TrackType::Instrument:
 			case TrackType::Midi:
