@@ -553,5 +553,51 @@ namespace gnubase::engine
 				}
 				return Json{{"file", file.u8string()}};
 			});
+
+		// The file of the template name, which must be there. A template saved before device names were refused is
+		// found, as project.new finds it.
+		const auto templateFile = [this](const std::string& name)
+		{
+			const std::string problem = pathNameProblem(name);
+			require(problem.empty(), problem);
+			const fs::path file = m_settingsDirectory / g_templates / fs::u8path(name + g_extension);
+			std::error_code error;
+			require(!m_settingsDirectory.empty() && fs::is_regular_file(file, error), "there is no template " + name);
+			return file;
+		};
+		addControl(engine,
+			{"project.renameTemplate", 1,
+				"Renames the project template name (see project.templates) to newName, which must be a file name "
+				"that no other template has. Returns the template's new file.",
+				objectSchema({{"name", stringSchema}, {"newName", stringSchema}}, {"name", "newName"}), fileResult,
+				false},
+			[templateFile](CommandContext& context)
+			{
+				const fs::path file = templateFile(context.parameters().at("name").get<std::string>());
+				const std::string newName = context.parameters().at("newName").get<std::string>();
+				const std::string problem = fileNameProblem(newName);
+				require(problem.empty(), problem);
+				const fs::path renamed = file.parent_path() / fs::u8path(newName + g_extension);
+				std::error_code error;
+				// A name that differs only in case is the same file where the file system folds case.
+				require(!fs::exists(renamed, error) || fs::equivalent(file, renamed, error),
+					"there is a template " + newName + " already");
+				fs::rename(file, renamed, error);
+				require(!error, "cannot rename the template: " + error.message());
+				return Json{{"file", renamed.u8string()}};
+			});
+		addControl(engine,
+			{"project.deleteTemplate", 1,
+				"Deletes the project template name (see project.templates): its file goes, and new projects can't "
+				"start from it any more. The media it refers to stay. Returns the file deleted.",
+				objectSchema({{"name", stringSchema}}, {"name"}), fileResult, false},
+			[templateFile](CommandContext& context)
+			{
+				const fs::path file = templateFile(context.parameters().at("name").get<std::string>());
+				std::error_code error;
+				fs::remove(file, error);
+				require(!error, "cannot delete the template: " + error.message());
+				return Json{{"file", file.u8string()}};
+			});
 	}
 }
