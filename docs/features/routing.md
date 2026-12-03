@@ -142,12 +142,36 @@ typed name, and Remove Preset is enabled only for a user preset. Audio Settings 
 bus, project, device and port events from any client, including undo and redo, and changes of the saved presets. Closing
 it unregisters its event handlers.
 
+The Group/Effect page (pp. 36–37, 44) lists group and effect tracks with their names, formats and Output Routing. Add
+Group and Add Effect open the existing Add Track dialog on their respective pages. Return commits a name with
+`track.set`; Remove uses `track.remove`. The output lists reuse the mixer's routing helpers, offering output busses,
+group, effect and folder channels, and leaving out every destination that would close a loop, including through sends
+that are off or an audio track recording an output bus. Track and routing events update the page. A cached routing
+signature ignores changes confined to levels, pan, switches and processing, so channel faders, send levels and bus
+faders cause no whole-project reads here.
+
+Add Child Bus on a top-level surround input or output bus opens Add Bus with that parent (p. 43). Configuration offers
+smaller formats; each child channel chooses a parent channel, starting with the parent's first channels. `bus.add`
+receives the explicit `parentChannels` mapping. The child appears beneath its parent with inherited device ports;
+duplicate parent channels are refused without changing the project. A project reset closes Add Bus.
+
+The input and output lists support Ctrl/Cmd-click to toggle a bus and Shift-click to select a range (p. 52). Editing a
+selected name with Return uses `bus.rename` for several selected busses: numbers or capital letters increment from the
+edited bus down the list, then wrap to the top. Remove Selected Busses, also in the context menu, and Backspace with the
+list focused remove the selection through one `history.transaction`. A selected child whose parent is also selected is
+removed with that parent. Backspace in a text field edits the text.
+
+Changing the first port of the first selected bus with Shift assigns consecutive visible device ports across the
+selected top-level busses, channel by channel. Shift+Alt/Opt starts each bus at the same chosen port, repeating the
+mapping. Channels beyond the available ports become Not Connected; children keep their inherited mappings. The changes
+are one transaction and one undo step. The connection and Add Bus styles are scoped to their dialog ids.
+
 ## Not yet
 
-The Audio Connections Group/Effect page, adding child busses, selecting and editing several busses at once, external
-devices and Control Room (pp. 35–53); direct routing, an output with several destinations of which one or a sum plays
-(pp. 492–494); send panners and Link Panners (p. 556); automation of the sends; the sends in the inspector, and Add
-Effect Track to Send in a send slot's context menu, where the reference has it.
+Child destinations for group and effect channels, external devices and Control Room (pp. 35–53); direct routing, an
+output with several destinations of which one or a sum plays (pp. 492–494); send panners and Link Panners (p. 556);
+automation of the sends; the sends in the inspector, and Add Effect Track to Send in a send slot's context menu, where
+the reference has it.
 
 ## Checks
 
@@ -156,7 +180,11 @@ Effect Track to Send in a send slot's context menu, where the reference has it.
   ports, keeping hidden and missing assignments, following renamed ports and showing child ports as inherited; saving,
   applying, undoing and removing presets, with input and output configurations kept separate; keeping the refresh helper
   out of the key-command list; expanding and collapsing busses while the first port stays visible, reporting command
-  errors and following presets saved by another client.
+  errors and following presets saved by another client. The Group/Effect page's Add Track dialogs, names, removal and
+  loop-safe output lists, including off sends and recording from output busses; no project reads for channel, send or
+  bus levels; mapped child creation, invalid mappings, project reset and removing selected parents with their children;
+  range and toggle selection, numbered and lettered bulk names, context-menu and Backspace removal, and consecutive or
+  repeated port assignment, each with undo.
 - `tests/routing_tests.cpp`: `channel.set` sets, clamps, refuses and undoes sends; outputs and sends through nested
   groups and effect channels never close a loop; removing a destination and duplicating a folder; the send nodes of
   `graph.get`; rendered through the dummy device, post-fader sends follow the fader, pre-fader ones don't and play while

@@ -7,37 +7,87 @@
 	<script>
 		AddBus = {}
 		local dialog = AddBus
+		local counts = {mono = 1, stereo = 2, LRC = 3, LRS = 3, ["LRC+LFE"] = 4, ["LRS+LFE"] = 4,
+			LRCS = 4, ["LRCS+LFE"] = 5, quadro = 4, ["quadro+LFE"] = 5, ["5.0"] = 5, ["5.1"] = 6,
+			["6.0 cine"] = 6, ["6.0 music"] = 6, ["7.0"] = 7, ["7.1"] = 8}
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
 		end
 		function dialog.load(document)
+			dialog.reset = function() document:Close() end
+			gnubase.on("project.reset", dialog.reset)
+			local parent = tonumber(document:GetAttribute("parent"))
+			if parent then
+				for _, bus in ipairs(gnubase.project.get().busses) do
+					if bus.id == parent then dialog.parent = bus end
+				end
+				if not dialog.parent then
+					document:GetElementById("add-bus-message").inner_rml = "The parent bus is no longer available."
+					document:GetElementById("bus-create"):SetAttribute("disabled", "")
+					return
+				end
+			end
 			local options = {}
 			for _, command in ipairs(gnubase.engine.commands().commands) do
 				if command.name == "bus.add" then
 					for _, format in ipairs(command.parameters.properties.format.enum) do
-						options[#options + 1] = '<option value="' .. escape(format) .. '"' ..
-							(format == "stereo" and ' selected' or '') .. '>' .. escape(format) .. '</option>'
+						if not parent or (counts[format] and counts[format] < dialog.parent.channels) then
+							options[#options + 1] = '<option value="' .. escape(format) .. '"' ..
+								(format == "stereo" and ' selected' or '') .. '>' .. escape(format) .. '</option>'
+						end
 					end
 				end
 			end
 			document:GetElementById("bus-format").inner_rml = table.concat(options)
 			local input = tostring(document:GetAttribute("direction")) == "input"
 			document:GetElementById("add-bus-title").inner_rml = input and "Add Input Bus" or "Add Output Bus"
+			if parent then document:GetElementById("add-bus-title").inner_rml = "Add Child Bus" end
+			dialog.mapping(document)
+		end
+		function dialog.mapping(document)
+			local fields = {}
+			if dialog.parent then
+				local format = tostring(document:GetElementById("bus-format"):GetAttribute("value") or "stereo")
+				for index = 1, counts[format] or 2 do
+					local options = {}
+					for channel = 0, dialog.parent.channels - 1 do
+						options[#options + 1] = '<option value="' .. channel .. '"' ..
+							(channel == index - 1 and ' selected' or '') .. '>Channel ' .. (channel + 1) .. '</option>'
+					end
+					fields[#fields + 1] = '<div class="connections-row"><span>Channel ' .. index ..
+						'</span><select class="child-channel" index="' .. index .. '">' ..
+						table.concat(options) .. '</select></div>'
+				end
+			end
+			document:GetElementById("child-mapping").inner_rml = table.concat(fields)
+		end
+		function dialog.close()
+			gnubase.off("project.reset", dialog.reset)
 		end
 		function dialog.create(document)
 			local function value(id) return tostring(document:GetElementById(id):GetAttribute("value") or "") end
 			local parameters = {direction = tostring(document:GetAttribute("direction")), format = value("bus-format")}
+			if dialog.parent then
+				parameters.direction = nil
+				parameters.parent = dialog.parent.id
+				parameters.parentChannels = {}
+				for _, field in ipairs(document:QuerySelectorAll(".child-channel")) do
+					parameters.parentChannels[#parameters.parentChannels + 1] = tonumber(field:GetAttribute("value"))
+				end
+			end
 			if value("bus-name") ~= "" then parameters.name = value("bus-name") end
 			local ok, result = pcall(gnubase.bus.add, parameters)
 			if ok then document:Close() else document:GetElementById("add-bus-message").inner_rml = escape(result) end
 		end
 	</script>
 </head>
-<body onshow="AddBus.load(document)">
+<body onshow="AddBus.load(document)" onunload="AddBus.close()">
 	<dialog id="add-bus">
 		<div class="dialog-titlebar" id="add-bus-title">Add Bus</div>
-		<div class="connections-row"><span>Configuration</span><select id="bus-format"/></div>
+		<div class="connections-row"><span>Configuration</span>
+			<select id="bus-format" onchange="AddBus.mapping(document)"/></div>
 		<div class="connections-row"><span>Name</span><input type="text" id="bus-name"/></div>
+		<div id="child-mapping"/>
 		<div class="connections-row">
 			<div id="add-bus-message" class="spacer"/>
 			<button result="cancel">Cancel</button>
