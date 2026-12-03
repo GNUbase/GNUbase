@@ -185,6 +185,7 @@ add_library(gnubase-engine STATIC
 	graph/graph.cpp graph/graph.h
 	graph/processor.h
 	jobs/jobs.cpp jobs/jobs.h
+	media/audiocd.cpp media/audiocd.h
 	media/backup.cpp media/backup.h
 	media/diskspace.cpp media/diskspace.h
 	metronome/clicks.h
