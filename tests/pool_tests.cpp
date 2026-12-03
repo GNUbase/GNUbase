@@ -272,12 +272,11 @@ TEST_CASE("pool.get lists the clips with their use, status and info, and the poo
 
 	// A missing file's media file is listed also once no clip uses it.
 	CHECK(pool.at("missingMedia") == Json::array({song.mediaOf(gone)}));
-	const uint64_t unused =
-		run(song.client, "media.add",
-			{{"path", utf8(song.library / "never.wav")}, {"sampleRate", 48000}, {"channels", 1}, {"length", 480}})
-			.at("media")
-			.at("id")
-			.get<uint64_t>();
+	const uint64_t unused = run(song.client, "media.add",
+		{{"path", utf8(song.library / "never.wav")}, {"sampleRate", 48000}, {"channels", 1}, {"length", 480}})
+								.at("media")
+								.at("id")
+								.get<uint64_t>();
 	CHECK(run(song.client, "pool.get").at("missingMedia") == Json::array({song.mediaOf(gone), unused}));
 }
 

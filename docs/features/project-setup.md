@@ -81,7 +81,7 @@ so MCP and Lua scripts can do all it does.
   audio files must be converted to a new sample rate to play back properly) without holding up other commands. The
   pool opens and shows how the job goes, with Stop. The job's undo step joins the dialog's, so undo takes back both,
   unless something else was done before it ended. Conforming needs a saved project: without a project file and with
-  a media file at another rate that isn't missing (`pool.get`), the dialog says so and nothing changes. Once the
+  a media file at another rate that isn't missing (`pool.get`'s `missingMedia`), the dialog says so and nothing changes. Once the
   dialog closed, the new sample rate stays whatever the job does: if it fails or is stopped, the files keep their
   rate and can be conformed later with the pool's Conform Files; if the dialog's step is undone while it runs, the
   project is no longer at the rate the files were converted to, so the job changes nothing and removes its files,
@@ -106,9 +106,9 @@ defaults and OK sends a changed bit depth, frame rate, start, length, bar offset
 step; Cancel drops a change and an unreadable length keeps it open with the message; a new sample rate keeps the dialog
 open on an unsaved project with media, and conforms a saved project's audio file with the pool's job, which the pool
 shows, undone in one step, and doesn't with Conform Audio Files off; an unsaved project whose only file at another rate
-is missing, the others at the new rate, takes the new rate without asking for a save; the status line shows a new record
-bit depth, follows undo and opens the dialog with a click; Project > Project Setup... opens it, and Escape closes it
-without a change.
+is missing, whether a clip uses it or not, the others at the new rate, takes the new rate without asking for a save; the
+status line shows a new record bit depth, follows undo and opens the dialog with a click; Project > Project Setup...
+opens it, and Escape closes it without a change.
 `tests/dawproject_tests.cpp`: `project.load` clamps rates below and above the bounds, reports each repair and preserves
 the GNUbase-only data through another save and load; a linear marker at one second keeps its time at both bounds,
 non-positive rates keep sample counts, and tiny rates saturate linear positions and ruler offsets safely while zero

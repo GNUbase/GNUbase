@@ -12,7 +12,8 @@ the pool and conforming files to the project's sample rate. The engine commands 
   `external` (outside the project folder; every file of a project that has no file yet), `rootKey`, `rootKeysDiffer`
   and `audioEvents` (see the Key column below), plus the info line's totals: `audioFiles`, `usedFiles` (media files
   an event plays), `missingFiles`, `externalFiles` and `totalSize` in bytes, plus `missingExternalFiles`, the
-  external files that are missing, which Prepare Archive can't copy.
+  external files that are missing, which Prepare Archive can't copy, and `missingMedia`, the ids of the missing media
+  files, also those no clip uses.
   It looks at each media file on disk once (a `std::filesystem::directory_entry` for whether it is there and its
   size), not once per clip and again per file, since the panel asks after every edit.
 - **Folders.** `poolFolder.add` (name, default New Folder; parent), `poolFolder.set` (rename, or move into another
