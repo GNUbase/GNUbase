@@ -269,6 +269,65 @@ TEST_CASE("a channel strip's name shows its track's color, which the style sheet
 	CHECK(name->GetLocalProperty("background-color") == nullptr);
 }
 
+TEST_CASE("Mixer Channels tints channel strips in their tracks' colors at the Color Strength", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Json added = app.call("track.add", {{"type", "audio"}, {"name", "Guitar"}, {"color", "#204060"}});
+	const auto channel = added.at("channel").at("id").get<uint64_t>();
+	const Added keys = addTrack(app, "midi", "Keys");
+	const uint64_t output = bus(app, "output");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, strip(channel)).size() == 1; }));
+	// The background-color code gives the strip, the track's color with the strength as its alpha, or none: the
+	// theme's.
+	const auto tint = [&](uint64_t id) -> std::optional<Rml::Colourb>
+	{
+		Rml::Element* found = findElement(app, window, strip(id));
+		if (found == nullptr)
+			return std::nullopt;
+		const Rml::PropertyMap& own = found->GetLocalStyleProperties();
+		const auto color = own.find(Rml::PropertyId::BackgroundColor);
+		return color != own.end() ? std::optional(color->second.Get<Rml::Colourb>()) : std::nullopt;
+	};
+	const auto tinted = [&](uint64_t id, int alpha)
+	{
+		return app.waitUntil([&] { return tint(id) == Rml::Colourb(0x20, 0x40, 0x60, static_cast<Rml::byte>(alpha)); });
+	};
+
+	// Off at first (reference manual pp. 1621-1622): the theme's look.
+	CHECK(!tint(channel).has_value());
+	app.call("settings.set", {{"key", "ui.colorizeMixerChannels"}, {"value", true}});
+	REQUIRE(tinted(channel, 128)); // the default strength, 50 %
+	// Tracks without a color and busses keep the theme's.
+	CHECK(!tint(keys.channel).has_value());
+	CHECK(!tint(output).has_value());
+	app.call("settings.set", {{"key", "ui.colorStrength"}, {"value", 100}});
+	REQUIRE(tinted(channel, 255));
+
+	// A selected channel shows the theme's gray, unless Show Color for Selected Channel is on: then its color is
+	// stronger by the Selection Brightness, halfway to opaque at 50 % from a strength of 50 %.
+	app.call("settings.set", {{"key", "ui.colorStrength"}, {"value", 50}});
+	REQUIRE(tinted(channel, 128));
+	click(app, window, strip(channel) + " .mixer-channel-name");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, strip(channel)), "selected"); }));
+	REQUIRE(app.waitUntil([&] { return !tint(channel).has_value(); }));
+	app.call("settings.set", {{"key", "ui.showSelectedChannelColor"}, {"value", true}});
+	REQUIRE(tinted(channel, 191));
+	app.call("settings.set", {{"key", "ui.selectionBrightness"}, {"value", 100}});
+	REQUIRE(tinted(channel, 255));
+	click(app, window, strip(keys.channel) + " .mixer-channel-name");
+	REQUIRE(tinted(channel, 128));
+
+	// The tint follows the track's color, and goes with it.
+	app.call("track.set", {{"track", added.at("track").at("id")}, {"color", nullptr}});
+	REQUIRE(app.waitUntil([&] { return !tint(channel).has_value(); }));
+	app.call("track.set", {{"track", added.at("track").at("id")}, {"color", "#204060"}});
+	REQUIRE(tinted(channel, 128));
+	app.call("settings.set", {{"key", "ui.colorizeMixerChannels"}, {"value", false}});
+	REQUIRE(app.waitUntil([&] { return !tint(channel).has_value(); }));
+}
+
 TEST_CASE("a track color that isn't #rrggbb counts as no color on the track's mixer strip", "[unit]")
 {
 	// A project file's GNUbase entry is loaded without checking its colors; track.set and track.add take #rrggbb only.
