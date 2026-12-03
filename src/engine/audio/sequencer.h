@@ -171,7 +171,7 @@ namespace gnubase::engine
 		int8_t inputChannel = -1; // the MIDI channel the events played into the track go out on, or -1 for theirs
 		// The track's note expression setup (#1513): the input assignment of each expression, by
 		// plugin::NoteExpression, and whether the events played into the track play without their expression.
-		std::array<ExpressionInput, g_expressionNames.size()> expressionInputs;
+		std::array<ExpressionInput, g_pointExpressionNames.size()> expressionInputs;
 		bool expressionBypass = false;
 		bool assignsExpression = false; // filled in by setSequence: an expression has a message
 		// The track's articulation map (#175): its remote triggers select the sound slot of the notes played into the
@@ -551,6 +551,7 @@ namespace gnubase::engine
 			std::shared_ptr<MidiEffectInstance> effect;
 			uint64_t serial = 0;
 			uint64_t output = 0; // sends: MidiSequence::sendOutputs
+			std::string port;    // sends: the port it plays to instead
 			bool input = false;  // inserts: above the divider
 			uint8_t source = 0;  // sends: where their events come from (setSequence)
 		};

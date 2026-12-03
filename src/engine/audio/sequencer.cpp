@@ -446,10 +446,11 @@ namespace gnubase::engine
 				continue;
 			}
 			const uint64_t output = sends ? sequence->sendOutputs[number] : 0;
+			const std::string port = sends ? slot.port : std::string();
 			const bool input = !sends && number < rack.divider;
 			const uint8_t source = sends ? sendSource : 0;
-			if (!kept.effect || kept.id != slot.effect || kept.output != output || kept.input != input ||
-				kept.source != source || before)
+			if (!kept.effect || kept.id != slot.effect || kept.output != output || kept.port != port ||
+				kept.input != input || kept.source != source || before)
 			{
 				// The slot's values, not on the audio thread yet. Later the lanes of its automation carry them, which
 				// they send again only when they change (#992); the audio thread gives it the last ones they sent.
@@ -462,6 +463,7 @@ namespace gnubase::engine
 				kept.id = slot.effect;
 				kept.serial = ++m_effectSerial;
 				kept.output = output;
+				kept.port = port;
 				kept.input = input;
 				kept.source = source;
 				if (m_sampleRate > 0.0)
@@ -469,7 +471,7 @@ namespace gnubase::engine
 				insertsNew = insertsNew || !sends;
 				inputNew = inputNew || input || wasInput;
 			}
-			sequence->effects.push_back({kept.effect, info, kept.serial, number, output != 0, sends});
+			sequence->effects.push_back({kept.effect, info, kept.serial, number, output != 0 || !port.empty(), sends});
 			sequence->insertCount += sends ? 0 : 1;
 			sequence->inputCount += input ? 1 : 0;
 		}
@@ -489,8 +491,10 @@ namespace gnubase::engine
 		}
 		// The buffers stay once they are there: the audio thread may use them as long as it has a sequence that
 		// says so. A MidiSendTap reads them for every send with an output, also one that doesn't play.
-		const bool elsewhere = std::any_of(
-			sequence->sendOutputs.begin(), sequence->sendOutputs.end(), [](uint64_t output) { return output != 0; });
+		const bool elsewhere = std::any_of(sequence->sendOutputs.begin(), sequence->sendOutputs.end(),
+								   [](uint64_t output) { return output != 0; }) ||
+			std::any_of(sequence->sends.slots.begin(), sequence->sends.slots.end(),
+				[](const midi::EffectSlot& slot) { return !slot.port.empty(); });
 		if (elsewhere && m_sendOut[0].capacity() == 0)
 			for (graph::EventBuffer& buffer : m_sendOut)
 				buffer = graph::EventBuffer(graph::g_maxEventsPerBlock);
@@ -675,6 +679,8 @@ namespace gnubase::engine
 				message = midi::MpeSetup::g_pitchBend;
 			else if (event.type == Type::ChannelPressure)
 				message = midi::MpeSetup::g_aftertouch;
+			else if (event.type == Type::PolyPressure)
+				message = ExpressionInput::g_polyPressure;
 			bool consumed = false;
 			for (size_t type = 0; message >= 0 && type < sequence.expressionInputs.size(); ++type)
 			{
@@ -689,7 +695,7 @@ namespace gnubase::engine
 					((input.max - input.min) *
 						(event.value / static_cast<double>(std::numeric_limits<uint32_t>::max())));
 				for (size_t key = 0; key < held.size(); ++key)
-					if (held.test(key))
+					if (held.test(key) && (event.type != Type::PolyPressure || key == event.key % 128U))
 					{
 						expression.key = static_cast<uint8_t>(key);
 						m_assigned.add(expression);
@@ -1108,6 +1114,15 @@ namespace gnubase::engine
 			{
 				endInput(static_cast<uint16_t>((event.channel * 128) + event.key), event.offset, out, event.output);
 				continue;
+			}
+			if (event.type == graph::ProcessEvent::Type::NoteExpression &&
+				event.parameter >= plugin::expressionId(plugin::NoteExpression::MidiPitchBend) &&
+				event.parameter <= plugin::expressionId(plugin::NoteExpression::MidiControlLast))
+			{
+				const uint32_t output = event.output;
+				event = midi::expressionEvent(static_cast<plugin::NoteExpression>(event.parameter),
+					event.parameterValue, event.channel, event.key, event.offset);
+				event.output = output;
 			}
 			out.add(event);
 			if (event.type != graph::ProcessEvent::Type::NoteOn && event.type != graph::ProcessEvent::Type::NoteOff)

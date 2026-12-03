@@ -2266,14 +2266,20 @@ namespace gnubase::engine
 							if (typeOf(to) != TrackType::Audio)
 								continue; // only audio tracks have an input
 							trial.input = parameters.at("input").get<ObjectId>();
-							const Bus* bus = busOrNull(project, trial.input);
-							require(trial.input == 0 || (bus != nullptr && bus->direction == BusDirection::Input),
-								"input must be an input bus");
+							// As channel.set: an audio track records what an input bus brings in, and what an
+							// output bus, a group or an effect channel plays (reference manual pp. 472-473).
+							require(trial.input == 0 || isInputSource(project, trial.input),
+								"input must be an input bus, an output bus, a group or an effect channel");
+							// And channel.set's loop check, with the channel as this would leave it: one that would
+							// record what comes back to it keeps its own input.
+							require(trial.input == 0 || !routingLoops(project, trial.input, other, &trial),
+								"recording channel " + idText(trial.input) + " into " + idText(other) +
+									" would make a loop");
 						}
 						else
 						{
 							trial.output = parameters.at("output").get<ObjectId>();
-							checkOutput(project, trial, trial.output);
+							checkOutput(project, trial, trial.output, &trial);
 							if (trial.output != 0)
 								trial.midiPort.clear();
 						}
@@ -2488,7 +2494,8 @@ namespace gnubase::engine
 				for (const midi::EffectSlot& slot : rack.slots)
 				{
 					// A send without an effect plays nowhere, so it makes no send and counts for no loop (#1149).
-					require(slot.output == 0 || !slot.effect.empty(), "a MIDI send without an effect has no output");
+					require((slot.output == 0 && slot.port.empty()) || !slot.effect.empty(),
+						"a MIDI send without an effect has no output");
 					const auto target = project.channels.find(slot.output);
 					require(slot.output == 0 ||
 							(target != project.channels.end() &&
@@ -5507,8 +5514,10 @@ namespace gnubase::engine
 				"modifiers and the inserts), divider (inserts only, 0 to 4: the slots above it play what comes into "
 				"the track live, before it records, and not its parts), slots: [{effect (an id, or empty for none; "
 				"another effect starts from its defaults), on, parameters {key: value, a number or an option's "
-				"name}, output (sends only: an instrument track's channel the effect plays to, 0 for the track's own "
-				"output; a slot without an effect has none: 0, which removing its effect sets)}]}. The inserts play in "
+				"name}, output (sends only: an instrument track's channel or a MIDI output port key, backend/out/id, "
+				"0 for the track's own output; a slot without an effect has none: 0, which removing its effect "
+				"sets)}]}. "
+				"The inserts play in "
 				"order, each on what the one before it played; each send plays its effect's events beside them. "
 				"Changing which effects play ends the notes the track sounds. The channel "
 				"strip's sections (audio channels only; "
@@ -5550,7 +5559,18 @@ namespace gnubase::engine
 						{"soloDefeat", booleanSchema}, {"listen", booleanSchema}, {"notes", stringSchema},
 						{"linked", booleanSchema}, {"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]},
 						{"modifiers", {{"type", "object"}}}, {"midiInserts", {{"type", "object"}}},
-						{"midiSends", {{"type", "object"}}}, {"inputTransformer", {{"type", "object"}}},
+						{"midiSends",
+							{{"type", "object"},
+								{"properties",
+									{{"slots",
+										arraySchema({{"type", "object"},
+											{"properties",
+												{{"output",
+													{{"type", Json::array({"integer", "string"})},
+														{"description",
+															"An instrument channel id, a MIDI output port key, or 0 "
+															"for Track Output."}}}}}})}}}}},
+						{"inputTransformer", {{"type", "object"}}},
 						{"sends",
 							arraySchema(
 								objectSchema({{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},

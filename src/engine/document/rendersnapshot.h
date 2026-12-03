@@ -242,11 +242,11 @@ namespace gnubase::engine
 		midi::Modifiers modifiers; // MIDI and instrument channels: notes has them applied, live notes get them
 		bool expressionBypass = false; // MIDI and instrument channels: the notes play without their expression (#1513)
 		// MIDI and instrument channels: the input assignment of each expression, by plugin::NoteExpression (#1513).
-		std::array<ExpressionInput, g_expressionNames.size()> expressionInputs;
+		std::array<ExpressionInput, g_pointExpressionNames.size()> expressionInputs;
 		midi::EffectRack midiInserts; // MIDI and instrument channels: the effects their sequencer runs
 		midi::EffectRack midiSends;
 		// MIDI and instrument channels: where each MIDI send's effect plays, an instrument channel's index, or -1 for
-		// the track's own output.
+		// the track's own output, or -2 for a MIDI output port (EffectSlot::port).
 		std::array<int, midi::g_effectSlots> midiSendOutputs{-1, -1, -1, -1};
 		// MIDI and instrument channels whose MIDI sends play before modifiers that change notes: the notes of their
 		// parts without the track's MIDI modifiers, sorted as notes, and their expression points, sorted as

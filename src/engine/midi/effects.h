@@ -25,6 +25,7 @@ namespace gnubase::engine::midi
 		bool on = true;
 		std::vector<double> parameters; // the effect's parameter values, by parameter id
 		uint64_t output = 0; // sends only: the instrument track's channel its effect plays to; 0: the track's output
+		std::string port;    // sends only: a MIDI output port instead of output, or empty
 	};
 
 	// The MIDI inserts or the MIDI sends of a track.
@@ -38,7 +39,8 @@ namespace gnubase::engine::midi
 
 	inline bool operator==(const EffectSlot& a, const EffectSlot& b)
 	{
-		return std::tie(a.effect, a.on, a.parameters, a.output) == std::tie(b.effect, b.on, b.parameters, b.output);
+		return std::tie(a.effect, a.on, a.parameters, a.output, a.port) ==
+			std::tie(b.effect, b.on, b.parameters, b.output, b.port);
 	}
 
 	inline bool operator==(const EffectRack& a, const EffectRack& b)

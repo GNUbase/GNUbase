@@ -771,8 +771,7 @@ namespace gnubase::engine
 		const Json eventColorsSchema = {
 			{"type", "string"}, {"enum", {"velocity", "pitch", "channel", "part", "gridMatch", "soundSlot"}}};
 		const Json visibleSoundsSchema = {{"type", "string"}, {"enum", {"all", "withEvents", "inUse"}}};
-		const Json expressionTypeSchema = {
-			{"type", "string"}, {"enum", std::vector<std::string>(g_expressionNames.begin(), g_expressionNames.end())}};
+		const Json expressionTypeSchema = {{"type", "string"}, {"enum", g_pointExpressionNames}};
 		const Json selectionSchema = {{"type", "array"},
 			{"items",
 				{{"type", "object"}, {"additionalProperties", false}, {"required", {"part", "note"}},
@@ -886,7 +885,8 @@ namespace gnubase::engine
 			"whether selecting notes selects the controller events from their start to their end. Per-note "
 			"expression (pp. 1303-1313): showExpression shows the notes' expression over them, expressionDoubleClick "
 			"makes a double click on a note open the expression editor instead of deleting it, and expressionType is "
-			"the expression it edits: volume, pan, tuning, vibrato, expression, brightness or pressure. "
+			"the expression it edits: volume, pan, tuning, vibrato, expression, brightness, pressure, pitchBend, "
+			"aftertouch, polyPressure or a MIDI controller, cc0 to cc127. "
 			"acousticFeedback: the editor plays a note while it is moved or drawn, and a note whose velocity the "
 			"velocity lane edits (pp. 1192, 1259). eventColors, the events' colors (pp. 1133-1134): velocity (the "
 			"default), pitch or channel, the color the user setting ui.eventColors gives each note's velocity range, "

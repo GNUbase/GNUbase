@@ -256,7 +256,9 @@ no editor is displayed in the lower zone.
   per slot, top to bottom. A click on an empty slot's name opens the effect selector `#inspector-effect-menu`: its
   search field narrows the list to the effects whose name has the text, in any case, a star on an item marks the effect
   as a favorite (the user setting `ui.effectFavorites`) or unmarks it, which the selector lists under Favorites above
-  all the others, and a click on an effect goes to the slot the selector opened for: an empty row past the last plugin
+  all the others. Only the effects `processor.list` marks `offered` show: not hidden ones, nor ones outside their kind's
+  active collection ([plugin-manager.md](plugin-manager.md)), and `plugins.changed` takes them out of the open selector
+  and brings them back. A click on an effect goes to the slot the selector opened for: an empty row past the last plugin
   takes it at the end of the packed slot list (`plugin.insert` without an index, which the engine refuses past the last
   slot), and a loaded slot's effect is replaced as one undo step (`plugin.remove` and `plugin.insert` in one
   `history.transaction`); the selector of a loaded slot offers No Effect at its top, which removes the slot's effect

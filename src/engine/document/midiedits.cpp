@@ -218,6 +218,8 @@ namespace gnubase::engine
 					message = midi::MpeSetup::g_pitchBend;
 				else if (event.type == ControllerType::ChannelPressure)
 					message = midi::MpeSetup::g_aftertouch;
+				else if (event.type == ControllerType::PolyPressure)
+					message = ExpressionInput::g_polyPressure;
 				bool taken = false;
 				for (const auto& [type, input] : setup.inputs)
 				{
@@ -225,8 +227,9 @@ namespace gnubase::engine
 						continue;
 					const double value = input.min + ((input.max - input.min) * (event.value / g_maxControllerValue));
 					for (const auto& [id, note] : part.notes)
-						if (note.channel == event.channel && event.position >= note.position &&
-							event.position < note.position + note.length)
+						if (note.channel == event.channel &&
+							(event.type != ControllerType::PolyPressure || note.pitch == event.number) &&
+							event.position >= note.position && event.position < note.position + note.length)
 						{
 							taken = true;
 							notes.try_emplace(id, note).first->second.expressions.push_back(
@@ -721,10 +724,11 @@ namespace gnubase::engine
 			replaceExpression);
 		const Json expressionInput = {{"type", "object"}, {"additionalProperties", false}, {"required", {"type"}},
 			{"properties",
-				{{"type", {{"type", "string"}, {"enum", g_expressionNames}}},
+				{{"type", {{"type", "string"}, {"enum", g_pointExpressionNames}}},
 					{"input",
 						{{"type", "string"},
-							{"description", "none, pitchBend, aftertouch or a controller, cc0 to cc127"}}},
+							{"description",
+								"none, pitchBend, aftertouch, polyPressure or a controller, cc0 to cc127"}}},
 					{"min", number}, {"max", number}}}};
 		const Json expressionColor = {{"type", "object"}, {"additionalProperties", false},
 			{"required", {"type", "color"}},
@@ -738,11 +742,14 @@ namespace gnubase::engine
 				"Changes a MIDI or instrument track's note expression setup, as the inspector's Note Expression "
 				"section does (reference manual pp. 1300-1302): bypass plays the track's notes without their "
 				"expression points, and each of inputs sets an expression's input assignment, the MIDI message "
-				"mapped to it (input: none, pitchBend, aftertouch or cc0 to cc127, as midi.setPort names them) and "
+				"mapped to it (input: none, pitchBend, aftertouch, polyPressure or cc0 to cc127) and "
 				"the range of the expression's values that it goes over, min and max in the expression's unit and "
-				"range (see note.add), min above max for a reversed one. hidden lists the expressions the "
+				"range (see note.add), min above max for a reversed one. Inputs support the common expressions and "
+				"MIDI expression kinds cc0-cc127, pitchBend, aftertouch and polyPressure, whose values are 0-1. "
+				"Poly pressure input addresses only its key's held note. hidden lists the common expressions the "
 				"inspector's visibility hides from the key editor's note expression editor and its notes (all of "
-				"them visible by default). colors gives expressions their Parameter Colors (p. 1301), #rrggbb, which "
+				"them visible by default). colors gives common expressions their Parameter Colors (p. 1301), #rrggbb, "
+				"which "
 				"the key editor draws their points in, or an empty color for the theme's. What a call leaves out "
 				"stays as it was. "
 				"The setup belongs to the track and is saved with the project; project.get lists it as the "
@@ -783,9 +790,12 @@ namespace gnubase::engine
 			{"noteExpression.convert", 1,
 				"Convert to Note Expression (reference manual p. 1316): the controller events of a MIDI part whose "
 				"message its track's note expression setup assigns to an expression (noteExpression.set inputs: a "
-				"controller, pitch bend or aftertouch) become points of that expression in the notes that sound at "
+				"controller, pitch bend, aftertouch or poly pressure) become points of that expression in the notes "
+				"that sound at "
 				"their position on their MIDI channel, every such note getting the same one, the event's value over "
-				"the expression's range, and are removed from the part. Events that no note sounds at stay. Refuses a "
+				"the expression's range, and are removed from the part. Poly pressure addresses only its key's notes. "
+				"MIDI expression kinds use the same assignments as common expressions (see noteExpression.set). "
+				"Events that no note sounds at stay. Refuses a "
 				"part that doesn't exist. Emits note.changed and controller.removed; with nothing to convert it "
 				"changes nothing. Returns the notes that got points.",
 				{{"type", "object"}, {"additionalProperties", false}, {"required", {"part"}},

@@ -157,6 +157,7 @@ add_executable(gnubase-tests
 	patterneditor_ui_tests.cpp
 	patterns_tests.cpp
 	plugincommands_tests.cpp
+	pluginmanager_tests.cpp
 	pluginslots_tests.cpp
 	peaks_tests.cpp
 	performance_tests.cpp
