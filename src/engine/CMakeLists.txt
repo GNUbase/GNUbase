@@ -147,6 +147,7 @@ add_library(gnubase-engine STATIC
 	document/mixerviews.cpp document/mixerviews.h
 	document/multichannel.cpp document/multichannel.h
 	document/nudge.cpp document/nudge.h
+	document/omfcommands.cpp document/omfcommands.h
 	document/parameters.cpp
 	document/pool.cpp
 	document/projectfiles.cpp
@@ -215,6 +216,7 @@ add_library(gnubase-engine STATIC
 	midi/trackchannel.h
 	midifile/midiconvert.cpp midifile/midiconvert.h
 	midifile/smf.cpp midifile/smf.h
+	omf/omf.cpp omf/omf.h
 	peaks/peakcache.cpp peaks/peakcache.h
 	peaks/peaks.cpp peaks/peaks.h
 	plugins/hostmanager.cpp plugins/hostmanager.h

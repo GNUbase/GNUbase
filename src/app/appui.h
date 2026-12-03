@@ -305,6 +305,7 @@ namespace gnubase::app
 		// Settings.
 		void addMixers();
 		void addInstruments(); // the instrument rack, its window and track creation commands (#118)
+		void openInstrumentPanel(uint64_t channel);
 		void addAudioConnections();
 		// Metronome Setup and the file picker that edits its custom click sound fields.
 		void addMetronomeSetup();

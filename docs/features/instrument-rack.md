@@ -28,12 +28,31 @@ Add MIDI Track on an entry adds a MIDI track with that instrument track's name a
 one `track.add`. Undo removes that MIDI track in one step. The rack shows the engine's error if the track cannot be
 added, for example if another client removed the instrument while the rack was still showing it.
 
+## Instrument control panels
+
+Edit Instrument opens a separate generic control panel for a built-in track instrument (reference manual pp. 982–988).
+Opening it again raises the same window. Each panel shows the track and instrument names, editable parameter values and
+the instrument's factory programs. Parameter edits share the engine's undo history; successive wheel or drag changes in
+one gesture form one undo step. Programs and changes from other clients update the displayed controls.
+
+Read toggles reading the instrument's existing automation lanes in one undo step, leaves other automation targets and
+write flags unchanged and follows lane changes from other clients. The button shows its enabled state when all
+instrument lanes have Read enabled; with no lanes it is off. The panel does not create automation lanes.
+
+Panels follow track renames and instrument replacements, and close when their track or instrument is removed or the
+project is replaced. Each panel reads the project once when opened, then follows channel, track and automation events.
+Channel level changes update its cached channel without reading the full project. Closing a panel removes its event
+subscriptions, and different instruments have independent windows and controls.
+
 ## Remaining work
 
-This first slice covers the track instruments already supported by the engine. Standalone rack instruments, third-party
-instrument selection, instrument control panels, quick controls and the remaining per-instrument controls follow in
-later slices. Existing instrument-track creation, parameter commands and plugin hosting are reused rather than changed
-here.
+Instrument automation Write needs engine support for recording points from parameter edits and creating lanes when a
+parameter is first written. The panel leaves Write out until that support is available; parameter edits currently change
+static values only.
+
+Standalone rack instruments need engine and project-format support and follow in another slice. Third-party instrument
+selection and native editors, quick controls, activation, A/B settings and the remaining per-instrument controls also
+remain. The rack and generic panels reuse existing instrument-track creation, parameter and automation commands.
 
 ## Checks
 
@@ -43,3 +62,9 @@ replacement; a MIDI track routed to the chosen one of two instruments with undo 
 Instrument page, adding a track there, docking it and opening the same page in the right zone. It also counts UI project
 reads for level, pan, send and bus-volume steps with the rack visible and hidden, for routing, mute and record-enable
 changes, and checks that an instrument replacement still refreshes the rack.
+
+The panel tests cover opening an existing window again, grouped parameter edits and undo, external value and name
+changes, independent programs and automation controls, instrument replacement, track removal, project replacement and
+closing and reopening a panel. They verify that Write is absent, that the panel creates no automation lanes and that
+Read leaves other automation targets and write flags unchanged, with undo restoring the Read state. An engine command
+hook counts project reads from all clients while a panel is open and channel levels change, checking that none occur.
