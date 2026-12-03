@@ -16,6 +16,7 @@
 #include "platform/hosttime.h"
 #include "platform/log.h"
 #include "platform/midi/dummyport.h"
+#include "platform/rt/allocationcheck.h"
 #include "platform/rt/realtime.h"
 #include "platform/rt/snapshotpublisher.h"
 #include "platform/rt/workerpool.h"
@@ -27,6 +28,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+
+#ifdef GNUBASE_RTCHECK_MALLOC
+#include <cstring>
+#include <malloc.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -181,6 +187,58 @@ TEST_CASE("the RT checker reports aligned C allocations in real-time code", "[un
 		std::free(memory);
 	}
 	CHECK(g_violations == 2);
+}
+
+namespace
+{
+	char* (*volatile g_strdup)(const char*) = strdup;
+	void* (*volatile g_memalign)(std::size_t, std::size_t) = memalign;
+	void* (*volatile g_valloc)(std::size_t) = valloc;
+	void* (*volatile g_pvalloc)(std::size_t) = pvalloc;
+	void* (*volatile g_reallocarray)(void*, std::size_t, std::size_t) = reallocarray;
+}
+
+TEST_CASE("the RT checker reports allocations from inside the C library in real-time code", "[unit]")
+{
+	const RecordViolations record;
+	char* copy = nullptr;
+	{
+		const ScopedRealtimeContext realtime;
+		copy = g_strdup("allocated by the C library"); // its malloc call binds to the checker's
+		g_keepAlive = copy;
+	}
+	REQUIRE(copy != nullptr);
+	CHECK(g_violations == 1);
+	std::free(copy);
+	CHECK(g_violations == 1);
+}
+
+TEST_CASE("the RT checker reports the older C allocation functions in real-time code", "[unit]")
+{
+	const RecordViolations record;
+	std::array<void*, 4> blocks{};
+	{
+		const ScopedRealtimeContext realtime;
+		blocks[0] = g_memalign(64, 256);
+		blocks[1] = g_valloc(256);
+		blocks[2] = g_pvalloc(256);
+		blocks[3] = g_reallocarray(nullptr, 4, 64);
+		g_keepAlive = blocks[3];
+	}
+	CHECK(g_violations == 4);
+	CHECK(reinterpret_cast<std::uintptr_t>(blocks[0]) % 64 == 0);
+	for (void* block : blocks)
+	{
+		CHECK(block != nullptr);
+		std::free(block);
+	}
+	CHECK(g_violations == 4);
+	// reallocarray refuses a size that overflows, without allocating.
+	{
+		const ScopedRealtimeContext realtime;
+		g_keepAlive = g_reallocarray(nullptr, SIZE_MAX, 2);
+	}
+	CHECK(g_keepAlive == nullptr);
 }
 #endif
 
