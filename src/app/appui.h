@@ -398,6 +398,9 @@ namespace gnubase::app
 		// The project window's inspector panel in the element, with a Choose Track Color pane of its own in a window of
 		// its own (#2026).
 		std::shared_ptr<void> createInspector(Rml::Element& element);
+		// The automation panel (docs/features/automation-panel.md): in the right zone, or a window of its own; its
+		// Automation Functions menu runs its UI commands in the project window, wherever it shows.
+		std::shared_ptr<void> createAutomationPanel(Rml::Element& element);
 		// The inspector's Load (save false) and Save Input Assignment (reference manual p. 1304): asks for the file in
 		// the inspector's window, then runs noteExpression.loadInputs or noteExpression.saveInputs for the track.
 		void chooseInputAssignment(uint64_t track, bool save);

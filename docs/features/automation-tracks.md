@@ -65,9 +65,14 @@ the project or its undo history.
 - **Parameter selector** (p. 880): the parameter's name opens a menu with a search field, which narrows the track's
   parameters to those whose name (not its RML, where `&`, `<` and `>` are entities) has the text in any case; Remove
   Parameter (`automationLane.remove`, p. 878), Remove Unused Parameters (the track's lanes without points, p. 880), and
-  on a plugin's lane Show Only Automation Tracks of the plugin. Picking a parameter shows its lane in that automation
-  track, or the parameter unadded if the track has none; it is no undo step, and a lane the track showed stays in the
-  project. Remove Parameter and Remove Unused Parameters close the automation tracks they take, unadded ones too.
+  on a plugin's lane Show Only Automation Tracks of the plugin. The most recently touched parameters, as
+  `automation.touched` lists them, come at the top of the list, above the rest in `automationLane.targets`' order
+  ([automation-panel.md](automation-panel.md)). Picking a parameter shows its lane in that automation track, or the
+  parameter unadded if the track has none; it is no undo step, and a lane the track showed stays in the project. Remove
+  Parameter and Remove Unused Parameters close the automation tracks they take, unadded ones too. With the Last Touched
+  Parameter setting `nextAutomationTrack`, Append Automation Track shows the last touched parameter that no automation
+  track shows, and with `atTop` a touched parameter's automation track moves to the top of its track's
+  ([automation-panel.md](automation-panel.md)).
 - **Curves** (p. 870): ramps for continuous parameters, steps for on/off and stepped ones, as the engine plays them.
   A lane's values fill its height from its parameter's minimum to its maximum; volume from -60 dB to the project's
   maximum, like the mixer's fader, with silence at the bottom. A lane that doesn't read is grayed out (`.off`).
@@ -106,16 +111,19 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
 
 ## Not yet
 
-Write automation (#122), automation track heights of their own, the automation panel and its settings (Reduction Level,
-Reveal Parameter on Write), bézier handles and quick vertical scaling of one segment (pp. 874, 877), the editor's
-compress, relative and absolute centre scaling, Range Selection on automation tracks with its added points, Alt with the
-object selection tool to draw, a selection with unselected points in it that can't move past other points (p. 878),
-Shift to set the line tool's period, the most recent parameters at the top of the selector, Open Plugin Editor, and
-automation of the channel strip's sections (#658).
+Write automation (#122), automation track heights of their own, the automation panel's write modes, fill and suspend
+options (#122, [automation-panel.md](automation-panel.md)), bézier handles and quick vertical scaling of one segment
+(pp. 874, 877), the editor's compress, relative and absolute centre scaling, Range Selection on automation tracks with
+its added points, Alt with the object selection tool to draw, a selection with unselected points in it that can't move
+past other points (p. 878), Shift to set the line tool's period, Open Plugin Editor, and automation of the channel
+strip's sections (#658).
 
 ## Checks
 
 - `tests/parameter_tests.cpp`: `automationLane.targets` on audio, MIDI, instrument and marker tracks, with lanes.
+- `tests/automationpanel_ui_tests.cpp`: the parameter selector's recently touched parameters at the top, Append
+  Automation Track showing the last touched one with `nextAutomationTrack`, and Show at Top moving the touched
+  parameter's automation track to the top ([automation-panel.md](automation-panel.md)).
 - `tests/automationtracks_tests.cpp` drives the app's project window with `ui::Automation`: showing a track's automation
   shows its first parameter unadded, level with its row, with the static value line; Show/Hide Automation inside its
   track's own part of the row at every track height; Append Automation Track; the parameter selector with its search,

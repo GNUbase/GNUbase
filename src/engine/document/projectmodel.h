@@ -26,6 +26,55 @@ namespace gnubase::engine
 		class Store;
 	}
 
+	// The automation settings that are the user's, not the project's (automation.get and automation.set): they stay
+	// when a new project starts and are not saved with it. virginTerritory is the project's (Project::virginTerritory).
+	// The write mode and fill options are the Operations page's (#122, reference manual pp. 884-891); the rest are
+	// the automation panel's Settings page (reference manual pp. 893-894).
+	struct AutomationUserSettings
+	{
+		bool followsEvents = false;                                 // automation follows moved events and parts
+		AutomationWriteMode writeMode = AutomationWriteMode::Latch; // the global write mode (#122)
+		bool fillToPunch = false;                                   // the fill options (#122)
+		bool fillToStart = false;
+		bool fillToEnd = false;
+		bool fillLoop = false;
+		bool fillGaps = false;
+		bool showDataOnTracks = true;             // events shown on automation tracks
+		bool continueOnTransportJump = false;     // writing isn't blocked when locating
+		bool revealOnWrite = false;               // the automation track reveals on writing
+		std::string lastTouchedParameter = "off"; // off, atTop, nextAutomationTrack
+		double returnTime = 0.0;                  // seconds, 0 to 10
+		double reductionLevel = 50.0;             // percent, 0 to 100
+		double spikeDetectionRange = 0.0;         // milliseconds, 0 to 200
+		std::string freezeTrim = "manually";      // manually, onPassEnd, onLeavingTrimMode
+	};
+
+	inline const char* automationWriteModeName(AutomationWriteMode mode)
+	{
+		switch (mode)
+		{
+		case AutomationWriteMode::Touch:
+			return "touch";
+		case AutomationWriteMode::Crossover:
+			return "crossover";
+		case AutomationWriteMode::Latch:
+			return "latch";
+		}
+		return "latch";
+	}
+
+	inline AutomationWriteMode automationWriteModeFromName(const std::string& name)
+	{
+		if (name == "touch")
+			return AutomationWriteMode::Touch;
+		if (name == "crossover")
+			return AutomationWriteMode::Crossover;
+		return AutomationWriteMode::Latch;
+	}
+
+	// How many parameters automation.touched lists at most.
+	inline constexpr size_t g_maxTouchedParameters = 16;
+
 	// A controller event from controller.add or controller.set, checked against its type: what the type uses must be
 	// there and valid, the rest is left zero (controllerFromJson). Its id is left to the caller. Throws CommandError
 	// with messages that start with name, e.g. "controllers[0]".
@@ -195,6 +244,16 @@ namespace gnubase::engine
 
 		// The project, for commands defined in other files that read it. Only on the command thread.
 		const Project& project() const { return m_project; }
+		// Records the parameter a parameter.set call set, or a channel.set key that automates one, as the last
+		// touched one and emits automation.touched with the whole list (the automation panel's Last Touched
+		// Parameter, reference manual p. 894). Only on the command thread.
+		void touchParameter(const Project& project, CommandContext& context);
+		void touchParameter(const Project& project, ObjectId channel, const Json& target, CommandContext& context);
+		// Records one without announcing: channel.set already announces channel.changed with its result, and the
+		// views read the list anew with the project. Only on the command thread.
+		void recordTouchedParameter(const Project& project, ObjectId channel, const Json& target);
+		// {"touched": [...]}, the last touched parameters, most recent first, as automation.touched returns them.
+		Json touchedParametersJson() const { return {{"touched", m_touchedParameters}}; }
 		// Sets Project::quantizePreset, for the quantize preset commands, which change presets, not the project's
 		// content, so they aren't edits. The project file saves the name, though: a new one advances the revision, so
 		// that the project counts as modified and is auto saved. Only on the command thread.
@@ -382,17 +441,13 @@ namespace gnubase::engine
 		std::string m_autoSaveSeriesName;
 		// For a project opened from the auto save of a project file, that file (project.location's autoSaveOf).
 		std::string m_autoSaveOf;
-		std::filesystem::path m_settingsDirectory; // the user settings' folder, empty without one
-		std::shared_ptr<settings::Store> m_recent; // the recent projects
-		bool m_automationFollowsEvents = false;    // a setting, not part of the project
-		// The write modes (#122): the global automation write mode and the fill options, settings like
-		// followsEvents, so not part of the project or of undo.
-		AutomationWriteMode m_automationWriteMode = AutomationWriteMode::Latch;
-		bool m_fillToPunch = false;
-		bool m_fillToStart = false;
-		bool m_fillToEnd = false;
-		bool m_fillLoop = false;
-		bool m_fillGaps = false;
+		std::filesystem::path m_settingsDirectory;   // the user settings' folder, empty without one
+		std::shared_ptr<settings::Store> m_recent;   // the recent projects
+		AutomationUserSettings m_automationSettings; // the user's automation settings, not part of the project
+		// The parameters the last parameter.set and channel.set calls set, most recent first, at most
+		// g_maxTouchedParameters, each {track, channel, target} as parameter.list names the target; cleared when
+		// another project opens.
+		std::vector<Json> m_touchedParameters;
 		// The write pass of a lane while playback runs, by lane id; command thread only, not part of the project.
 		struct AutomationPass
 		{
@@ -419,8 +474,6 @@ namespace gnubase::engine
 		// Ends every running write pass at the project cursor, as part of the command that called this; whether one
 		// ran.
 		bool punchOutPasses(Project& project, CommandContext& context, const Json& transport);
-		// range.copy and range.cut; shared, so that an edit can keep the one before it cheaply and put it back if it
-		// fails, as range.cut in a failed history.transaction must leave it.
 		std::shared_ptr<const RangeClipboard> m_clipboard;
 		// The controller lanes' clipboard: controller.copy and controller.cut, and the notes range.copy and range.cut
 		// copy. Shared like m_clipboard, so that an edit can keep the one before it and put it back if it fails.

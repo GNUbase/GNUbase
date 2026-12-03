@@ -752,6 +752,25 @@ namespace gnubase::ui
 				m_binding.send("automation.copy", {{"lanes", lanes}});
 		};
 		m_actions["track.pasteAutomationSelectedParameters"] = [this] { pasteSelectedParameters(); };
+		// Deleting automation, the automation panel's Automation Functions menu (reference manual p. 889,
+		// docs/features/automation-panel.md): automation.delete takes the range, default the locators.
+		m_actions["automation.deleteAll"] = [this] { m_binding.send("automation.delete", Json::object()); };
+		m_actions["automation.deleteSelectedTracks"] = [this]
+		{
+			if (const std::vector<uint64_t> tracks = selection(); !tracks.empty())
+				m_binding.send("automation.delete", {{"tracks", tracks}});
+		};
+		m_actions["automation.deleteInRange"] = [this]
+		{
+			m_binding.send("transport.get", Json::object(),
+				[this](const engine::Result& transport)
+				{
+					if (!transport.ok())
+						return;
+					m_binding.send("automation.delete",
+						{{"start", transport.value.at("left")}, {"end", transport.value.at("right")}});
+				});
+		};
 		m_parameterMenu = m_document->GetElementById("automation-parameter-menu");
 		if (m_parameterMenu != nullptr)
 			for (const Rml::EventId id : {Rml::EventId::Click, Rml::EventId::Change})
@@ -1974,12 +1993,26 @@ namespace gnubase::ui
 				rml += R"(<menuitem automation-function="onlyPlugin">Show Only Automation Tracks of )" +
 					Rml::StringUtilities::EncodeRml(target->at("group").get<std::string>()) + "</menuitem>";
 		rml += "<menuseparator/>";
+		// The most recently touched parameters come first (reference manual p. 880, #123).
+		const auto track = json->at("track").get<uint64_t>();
+		std::vector<size_t> order;
+		for (const Json& touched : m_display.touchedTargets(track))
+			for (size_t i = 0; i < targets.size(); ++i)
+				if (targets.at(i).at("target") == touched && std::find(order.begin(), order.end(), i) == order.end())
+				{
+					order.push_back(i);
+					break;
+				}
 		for (size_t i = 0; i < targets.size(); ++i)
+			if (std::find(order.begin(), order.end(), i) == order.end())
+				order.push_back(i);
+		for (const size_t index : order)
 		{
-			const Json& target = targets.at(i);
+			const Json& target = targets.at(index);
 			rml += R"(<menuitem class="automation-target)" +
 				std::string(target.at("target") == json->at("target") ? " checked" : "") + R"(" target-index=")" +
-				std::to_string(i) + R"(">)" + Rml::StringUtilities::EncodeRml(parameterName(target)) + "</menuitem>";
+				std::to_string(index) + R"(">)" + Rml::StringUtilities::EncodeRml(parameterName(target)) +
+				"</menuitem>";
 		}
 		m_parameterMenu->SetInnerRML(rml);
 	}

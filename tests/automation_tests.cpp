@@ -30,6 +30,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -45,7 +46,9 @@ namespace
 	{
 		return {{"followsEvents", followsEvents}, {"virginTerritory", virginTerritory}, {"writeMode", "latch"},
 			{"fillToPunch", false}, {"fillToStart", false}, {"fillToEnd", false}, {"fillLoop", false},
-			{"fillGaps", false}, {"writingLanes", Json::array()}};
+			{"fillGaps", false}, {"showDataOnTracks", true}, {"continueOnTransportJump", false},
+			{"revealOnWrite", false}, {"lastTouchedParameter", "off"}, {"returnTime", 0.0}, {"reductionLevel", 50.0},
+			{"spikeDetectionRange", 0.0}, {"freezeTrim", "manually"}, {"writingLanes", Json::array()}};
 	}
 
 	Json run(Client& client, const std::string& command, Json parameters = Json::object())
@@ -3499,6 +3502,306 @@ TEST_CASE("a MIDI track heard again after a move forgets what its mute kept of i
 	CHECK(midiValuesOf(strip.play({})) ==
 		MidiValues{{static_cast<uint32_t>(Type::PitchBend), 0, 2, 0, midiValueOf(0.5)},
 			{g_controller, 0, 4, 20, midiValueOf(0.25)}, {g_controller, 0, 4, 21, 3}});
+}
+
+namespace
+{
+	// The automation panel's Settings page (reference manual pp. 893-894): the settings automation.get returns and
+	// automation.set changes, all of them the user's, not the project's, like followsEvents.
+	Json panelDefaults()
+	{
+		return {{"followsEvents", false}, {"virginTerritory", false}, {"writeMode", "latch"}, {"fillToPunch", false},
+			{"fillToStart", false}, {"fillToEnd", false}, {"fillLoop", false}, {"fillGaps", false},
+			{"showDataOnTracks", true}, {"continueOnTransportJump", false}, {"revealOnWrite", false},
+			{"lastTouchedParameter", "off"}, {"returnTime", 0.0}, {"reductionLevel", 50.0},
+			{"spikeDetectionRange", 0.0}, {"freezeTrim", "manually"}, {"writingLanes", Json::array()}};
+	}
+
+	ObjectId linearAudioTrack(Client& client)
+	{
+		const ObjectId track = idOf(run(client, "track.add", {{"type", "audio"}}), "track");
+		run(client, "track.set", {{"track", track}, {"timeBase", "linear"}});
+		return track;
+	}
+
+	ObjectId volumeLane(Client& client, ObjectId track, std::initializer_list<std::pair<int64_t, double>> points)
+	{
+		const ObjectId lane =
+			idOf(run(client, "automationLane.add", {{"track", track}, {"target", {{"type", "volume"}}}}), "lane");
+		Json list = Json::array();
+		for (const auto& [position, value] : points)
+			list.push_back({{"position", position}, {"value", value}});
+		run(client, "automationPoint.add", {{"lane", lane}, {"points", std::move(list)}});
+		return lane;
+	}
+}
+
+TEST_CASE("the automation panel's settings ride on automation.get and automation.set", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	CHECK(run(client, "automation.get") == panelDefaults());
+
+	// Every one of them changes, and comes back in automation.get and in automation.set's result.
+	const Json set = run(client, "automation.set",
+		{{"showDataOnTracks", false}, {"continueOnTransportJump", true}, {"revealOnWrite", true},
+			{"lastTouchedParameter", "atTop"}, {"returnTime", 0.5}, {"reductionLevel", 80.0},
+			{"spikeDetectionRange", 120.0}, {"freezeTrim", "onPassEnd"}});
+	CHECK(set.at("showDataOnTracks") == false);
+	CHECK(set.at("continueOnTransportJump") == true);
+	CHECK(set.at("revealOnWrite") == true);
+	CHECK(set.at("lastTouchedParameter") == "atTop");
+	CHECK(set.at("returnTime") == 0.5);
+	CHECK(set.at("reductionLevel") == 80.0);
+	CHECK(set.at("spikeDetectionRange") == 120.0);
+	CHECK(set.at("freezeTrim") == "onPassEnd");
+	CHECK(run(client, "automation.get") == set);
+
+	// Each one on its own, leaving the others.
+	CHECK(run(client, "automation.set", {{"lastTouchedParameter", "nextAutomationTrack"}}).at("lastTouchedParameter") ==
+		"nextAutomationTrack");
+	CHECK(run(client, "automation.get").at("reductionLevel") == 80.0);
+
+	// Out of range, of the enum or of the type: refused, and the settings stay as they were.
+	CHECK_THAT(reject(client, "automation.set", {{"returnTime", -0.1}}), ContainsSubstring("returnTime"));
+	CHECK_THAT(reject(client, "automation.set", {{"returnTime", 11.0}}), ContainsSubstring("returnTime"));
+	CHECK_THAT(reject(client, "automation.set", {{"reductionLevel", 101.0}}), ContainsSubstring("reductionLevel"));
+	CHECK_THAT(reject(client, "automation.set", {{"reductionLevel", -1.0}}), ContainsSubstring("reductionLevel"));
+	CHECK_THAT(
+		reject(client, "automation.set", {{"spikeDetectionRange", 201.0}}), ContainsSubstring("spikeDetectionRange"));
+	CHECK_THAT(reject(client, "automation.set", {{"lastTouchedParameter", "somewhere"}}),
+		ContainsSubstring("lastTouchedParameter"));
+	CHECK_THAT(reject(client, "automation.set", {{"freezeTrim", "auto"}}), ContainsSubstring("freezeTrim"));
+	CHECK_THAT(reject(client, "automation.set", {{"showDataOnTracks", "yes"}}), ContainsSubstring("showDataOnTracks"));
+	CHECK(run(client, "automation.get").at("lastTouchedParameter") == "nextAutomationTrack");
+	CHECK(run(client, "automation.get").at("reductionLevel") == 80.0);
+
+	// They are settings, not undo steps, and only virginTerritory is the project's.
+	const Json revision = run(client, "project.revision");
+	const size_t steps = run(client, "history.get").at("steps").size();
+	run(client, "automation.set",
+		{{"returnTime", 1.0}, {"reductionLevel", 0.0}, {"freezeTrim", "onLeavingTrimMode"},
+			{"lastTouchedParameter", "off"}, {"showDataOnTracks", true}, {"continueOnTransportJump", false},
+			{"revealOnWrite", false}, {"spikeDetectionRange", 200.0}});
+	CHECK(run(client, "history.get").at("steps").size() == steps);
+	CHECK(run(client, "project.revision") == revision);
+
+	// A transaction that fails leaves them as they were.
+	const std::string error = reject(client, "history.transaction",
+		{{"description", "Settings"},
+			{"commands",
+				{{{"command", "automation.set"}, {"parameters", {{"returnTime", 2.0}}}},
+					{{"command", "track.remove"}, {"parameters", {{"track", 12345}}}}}}});
+	CHECK_THAT(error, ContainsSubstring("commands[1]"));
+	CHECK(run(client, "automation.get").at("returnTime") == 1.0);
+	run(client, "automation.set", {{"returnTime", 0.0}});
+}
+
+TEST_CASE("parameter.set records the last touched parameters, most recent first", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	std::vector<Event> heard;
+	std::mutex mutex;
+	const Listener listener(engine,
+		[&](const Event& event)
+		{
+			const std::scoped_lock lock(mutex);
+			heard.push_back(event);
+		});
+
+	const ObjectId track = linearAudioTrack(client);
+	const ObjectId channel = channelOf(client, track);
+	CHECK(run(client, "automation.touched").at("touched").empty());
+
+	run(client, "parameter.set", {{"channel", channel}, {"target", {{"type", "volume"}}}, {"value", -6.0}});
+	run(client, "parameter.set", {{"channel", channel}, {"target", {{"type", "pan"}}}, {"value", 0.5}});
+	// The same parameter again moves to the front, not a second entry.
+	run(client, "parameter.set", {{"channel", channel}, {"target", {{"type", "volume"}}}, {"value", -3.0}});
+
+	const Json touched = run(client, "automation.touched").at("touched");
+	REQUIRE(touched.size() == 2);
+	CHECK(touched.at(0).at("track") == track);
+	CHECK(touched.at(0).at("channel") == channel);
+	CHECK(touched.at(0).at("target") == Json{{"type", "volume"}});
+	CHECK(touched.at(1).at("target") == Json{{"type", "pan"}});
+
+	// Every parameter.set brought the list along in its automation.touched event.
+	{
+		const std::scoped_lock lock(mutex);
+		size_t events = 0;
+		for (const Event& event : heard)
+			if (event.name == "automation.touched")
+			{
+				++events;
+				CHECK(event.data.at("touched").size() >= 1);
+			}
+		CHECK(events == 3);
+	}
+
+	// At most sixteen, the last one set first: the channel strip's parameters give more than that.
+	const Json parameters = run(client, "parameter.list", {{"channel", channel}}).at("parameters");
+	REQUIRE(parameters.size() > 16);
+	for (const Json& parameter : parameters)
+		run(client, "parameter.set",
+			{{"channel", channel}, {"target", parameter.at("target")}, {"value", parameter.at("default")}});
+	const Json capped = run(client, "automation.touched").at("touched");
+	CHECK(capped.size() == 16);
+	CHECK(capped.at(0).at("target") == parameters.back().at("target"));
+
+	// A new project starts with none.
+	run(client, "project.new");
+	CHECK(run(client, "automation.touched").at("touched").empty());
+}
+
+TEST_CASE("automation.delete removes lanes of tracks or cuts the automation out of a range, one undo step", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	std::vector<Event> heard;
+	std::mutex mutex;
+	const Listener listener(engine,
+		[&](const Event& event)
+		{
+			const std::scoped_lock lock(mutex);
+			heard.push_back(event);
+		});
+
+	const ObjectId first = linearAudioTrack(client);
+	const ObjectId second = linearAudioTrack(client);
+	volumeLane(client, first, {{0, -6.0}, {1000, -12.0}, {2000, 0.0}});
+	volumeLane(client, second, {{500, -3.0}, {1500, -9.0}});
+	const auto pointsOf = [&](ObjectId track)
+	{
+		std::vector<int64_t> positions;
+		const Json listed = run(client, "automationLane.list", {{"track", track}});
+		for (const Json& lane : listed.at("lanes"))
+			for (const Json& point : lane.at("points"))
+				positions.push_back(point.at("position").get<int64_t>());
+		return positions;
+	};
+	CHECK(pointsOf(first) == std::vector<int64_t>{0, 1000, 2000});
+	CHECK(pointsOf(second) == std::vector<int64_t>{500, 1500});
+	const size_t steps = run(client, "history.get").at("steps").size();
+
+	// In a range, on every track: the automation in it is cut out as range.delete cuts it, with points holding the
+	// curve's values at the range's edges; the lanes stay.
+	run(client, "automation.delete", {{"start", 600}, {"end", 2000}});
+	CHECK(pointsOf(first) == std::vector<int64_t>{0, 600, 2000});
+	CHECK(pointsOf(second) == std::vector<int64_t>{500, 600, 2000});
+	CHECK(run(client, "history.get").at("steps").size() == steps + 1); // one undo step
+	{
+		const std::scoped_lock lock(mutex);
+		size_t changed = 0;
+		for (const Event& event : heard)
+			if (event.name == "automationLane.changed")
+				++changed;
+		CHECK(changed == 2);
+	}
+	run(client, "history.undo");
+	CHECK(pointsOf(first) == std::vector<int64_t>{0, 1000, 2000});
+	CHECK(pointsOf(second) == std::vector<int64_t>{500, 1500});
+	run(client, "history.redo");
+	CHECK(pointsOf(first) == std::vector<int64_t>{0, 600, 2000});
+
+	// Of the selected tracks only.
+	run(client, "automation.delete", {{"tracks", Json::array({first})}, {"start", 0}, {"end", 100000}});
+	CHECK(pointsOf(first) == std::vector<int64_t>{0, 100000}); // the values at the range's edges
+	CHECK(pointsOf(second) == std::vector<int64_t>{500, 600, 2000});
+	CHECK(run(client, "automationLane.list", {{"track", first}}).at("lanes").size() == 1); // the lane stays
+	run(client, "history.undo");
+
+	// Whole lanes: of the given tracks, or of every track without them.
+	run(client, "automation.delete", {{"tracks", Json::array({first})}});
+	CHECK(run(client, "automationLane.list", {{"track", first}}).at("lanes").empty());
+	CHECK(run(client, "automationLane.list", {{"track", second}}).at("lanes").size() == 1);
+	{
+		const std::scoped_lock lock(mutex);
+		bool laneRemoved = false;
+		for (const Event& event : heard)
+			if (event.name == "automationLane.removed")
+				laneRemoved = true;
+		CHECK(laneRemoved);
+	}
+	run(client, "history.undo");
+	CHECK(run(client, "automationLane.list", {{"track", first}}).at("lanes").size() == 1);
+	run(client, "automation.delete");
+	CHECK(run(client, "automationLane.list").at("lanes").empty());
+	run(client, "history.undo");
+	CHECK(run(client, "automationLane.list").at("lanes").size() == 2);
+
+	// Checks.
+	CHECK_THAT(reject(client, "automation.delete", {{"tracks", Json::array({12345})}}), ContainsSubstring("no track"));
+	CHECK_THAT(reject(client, "automation.delete", {{"start", -1}, {"end", 10}}), ContainsSubstring("range"));
+	CHECK_THAT(reject(client, "automation.delete", {{"start", 100}, {"end", 50}}), ContainsSubstring("range"));
+	// A range that deletes nothing changes nothing and leaves no undo step.
+	const size_t before = run(client, "history.get").at("steps").size();
+	run(client, "automation.delete", {{"start", 900000}, {"end", 900001}});
+	CHECK(run(client, "history.get").at("steps").size() == before);
+}
+
+TEST_CASE("automation.delete in a range holds the curve's values at the edges, and with virgin territory makes a gap",
+	"[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId track = linearAudioTrack(client);
+	const ObjectId lane =
+		idOf(run(client, "automationLane.add", {{"track", track}, {"target", {{"type", "pan"}}}}), "lane");
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -1.0}}, {{"position", 4000}, {"value", 1.0}}}}});
+	const auto pointsOf = [&]
+	{
+		std::vector<std::tuple<int64_t, double, bool>> points;
+		const Json listed = run(client, "automationLane.list", {{"track", track}});
+		for (const Json& each : listed.at("lanes"))
+			for (const Json& point : each.at("points"))
+				points.emplace_back(point.at("position").get<int64_t>(), point.at("value").get<double>(),
+					point.value("terminator", false));
+		return points;
+	};
+	CHECK(pointsOf() == std::vector<std::tuple<int64_t, double, bool>>{{0, -1.0, false}, {4000, 1.0, false}});
+
+	// A ramp across the range: the values at both edges stay what the curve had there, and outside the range the
+	// curve is as it was.
+	run(client, "automation.delete", {{"start", 1000}, {"end", 3000}});
+	CHECK(pointsOf() ==
+		std::vector<std::tuple<int64_t, double, bool>>{
+			{0, -1.0, false}, {1000, -0.5, false}, {3000, 0.5, false}, {4000, 1.0, false}});
+	run(client, "history.undo");
+	CHECK(pointsOf() == std::vector<std::tuple<int64_t, double, bool>>{{0, -1.0, false}, {4000, 1.0, false}});
+
+	// With virgin territory the range becomes a gap: the point at its start is a terminator.
+	run(client, "automation.set", {{"virginTerritory", true}});
+	run(client, "automation.delete", {{"start", 1000}, {"end", 3000}});
+	CHECK(pointsOf() ==
+		std::vector<std::tuple<int64_t, double, bool>>{
+			{0, -1.0, false}, {1000, -0.5, true}, {3000, 0.5, false}, {4000, 1.0, false}});
+}
+
+TEST_CASE("channel.set records the fader's, pan's and mute button's parameters as last touched", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId track = linearAudioTrack(client);
+	const ObjectId channel = channelOf(client, track);
+	CHECK(run(client, "automation.touched").at("touched").empty());
+
+	// As the mixer's fader, pan knob and mute button send them.
+	run(client, "channel.set", {{"channel", channel}, {"volume", -20.0}});
+	run(client, "channel.set", {{"channel", channel}, {"pan", 0.5}});
+	run(client, "channel.set", {{"channel", channel}, {"mute", true}});
+	const Json touched = run(client, "automation.touched").at("touched");
+	REQUIRE(touched.size() == 3);
+	CHECK(touched.at(0).at("target") == Json{{"type", "mute"}});
+	CHECK(touched.at(1).at("target") == Json{{"type", "pan"}});
+	CHECK(touched.at(2).at("target") == Json{{"type", "volume"}});
+	CHECK(touched.at(0).at("track") == track);
+	CHECK(touched.at(0).at("channel") == channel);
+
+	// A key that automates nothing touches nothing.
+	run(client, "channel.set", {{"channel", channel}, {"solo", true}});
+	CHECK(run(client, "automation.touched").at("touched").size() == 3);
 }
 
 namespace

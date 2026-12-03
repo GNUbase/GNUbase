@@ -19,6 +19,8 @@ add_library(gnubase-ui STATIC
 	audioparteditor.h
 	automation.cpp
 	automation.h
+	automationpanel.cpp
+	automationpanel.h
 	automationtracks.cpp
 	canvas.cpp
 	canvas.h
