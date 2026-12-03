@@ -56,8 +56,17 @@ namespace
 		REQUIRE(app.waitUntil([&] { return !elements(app, row(synth) + " .instrument-edit").empty(); }));
 		click(app, row(synth) + " .instrument-edit");
 		const Json channel = synth.at("channel").at("id");
-		REQUIRE(app.waitUntil([&] { return panel(app, channel).has_value(); }));
-		return *panel(app, channel);
+		ui::WindowId window{};
+		REQUIRE(app.waitUntil(
+			[&]
+			{
+				const auto found = panel(app, channel);
+				if (!found.has_value())
+					return false;
+				window = *found;
+				return true;
+			}));
+		return window;
 	}
 }
 
