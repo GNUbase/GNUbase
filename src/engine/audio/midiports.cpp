@@ -84,6 +84,7 @@ namespace gnubase::engine
 		const auto slot = static_cast<int>(m_outputs.size());
 		m_outputs.push_back(std::move(output));
 		m_outputSlots[key] = slot;
+		m_outputCount.store(slot + 1, std::memory_order_release);
 		if (!m_sender.joinable())
 			m_sender = std::thread([this] { sendQueued(); });
 		return slot;
@@ -141,6 +142,23 @@ namespace gnubase::engine
 					{
 						logging::warning("A MIDI output didn't take a message: {}", error.what());
 					}
+	}
+
+	void MidiPorts::queueReset(HostTime time) noexcept
+	{
+		bool queued = false;
+		const int outputs = m_outputCount.load(std::memory_order_acquire);
+		for (int slot = 0; slot < outputs; ++slot)
+			for (uint8_t channel = 0; channel < 16; ++channel)
+				for (const uint8_t controller : {uint8_t{123}, uint8_t{121}})
+				{
+					audio::MidiMessage message;
+					message.size = 3;
+					message.bytes = {static_cast<uint8_t>(0xB0 | channel), controller, 0};
+					queued = m_outgoing.tryPush(Outgoing{slot, message, time}) || queued;
+				}
+		if (queued)
+			m_sendWake.release();
 	}
 
 	bool MidiPorts::sendControl(const Json& parameters)
@@ -1004,19 +1022,6 @@ namespace gnubase::engine
 				}(),
 				Json::parse(R"({"type": "object"})"), false},
 			[this, &engine](CommandContext& context) { return setPort(engine, context); });
-		engine.registerCommand(
-			{"midi.reset", 1,
-				"MIDI > Reset (reference manual p. 351), the panic button: sends All Notes Off (CC 123) and Reset All "
-				"Controllers (CC 121) on all 16 MIDI channels to every open MIDI output: each port that a routing "
-				"named since the engine started (channel.set midiPort, a MIDI device's output, the metronome's MIDI "
-				"click) and that is present, now. Instruments inside "
-				"GNUbase aren't reset.",
-				CommandInfo{}.parameters, Json{{"type", "object"}}, false},
-			[this](CommandContext&)
-			{
-				reset();
-				return Json::object();
-			});
 		engine.registerCommand(
 			{"midiDevice.sendControl", 1,
 				"Moves a control of a MIDI device's panel (reference manual pp. 1115-1117, midiDevice.set panels): "

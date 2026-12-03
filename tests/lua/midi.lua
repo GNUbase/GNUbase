@@ -3,6 +3,20 @@
 -- MCP client.
 local test = gnubase.test
 
+test.case("MIDI Reset reaches instruments through Lua", function()
+	gnubase.project.new()
+	gnubase.audio.setDevice{blockSize = 64, inputChannels = 0}
+	local channel = gnubase.track.add{type = "instrument"}.channel.id
+	gnubase.channel.set{channel = channel, instrument = "testSynth"}
+	gnubase.midi.capture{start = true}
+	gnubase.midi.reset()
+	gnubase.audio.render{frames = 64}
+	local captured = gnubase.midi.capture().captured
+	test.equal(#captured, 32)
+	test.equal(captured[1].bytes, {0xB0, 123, 0})
+	test.equal(captured[32].bytes, {0xBF, 121, 0})
+end)
+
 test.case("MIDI sent into an instrument track comes back with its frame positions and plays the test synth", function()
 	gnubase.project.new()
 	gnubase.audio.setDevice{blockSize = 128, inputChannels = 0, captureSeconds = 1}

@@ -869,8 +869,16 @@ namespace gnubase::engine
 			for (int c = 0; c < source.channels; ++c)
 				program->recordSources.push_back({source.node, c});
 		program->sequencers.assign(m_sequencers.begin(), m_sequencers.end()); // ordered by channel id
+		for (const auto& entry : program->sequencers)
+			program->midiStates.push_back(m_channelStates.at(entry.first));
+		for (const auto& entry : m_portSends)
+			program->midiStates.push_back(entry.second.state);
 		for (const auto& [channel, instrument] : m_instruments)
+		{
 			program->instruments.emplace_back(channel, instrument.channel);
+			for (const auto& entry : instrument.sends)
+				program->midiSendTaps.push_back(entry.second);
+		}
 		attachPorts(snapshot, *program, generation);
 		for (const auto& [channel, sequencer] : program->sequencers)
 		{
@@ -1899,6 +1907,32 @@ namespace gnubase::engine
 		}
 		m_playback.beginBlock();
 		graph::TransportBlock transport = m_transport.advance(block.frames, program.arranger.get());
+		const bool midiPlaying = transport.playing || transport.countInFrames != 0;
+		const uint8_t reset = m_midiReset.exchange(0, std::memory_order_acq_rel);
+		const bool stopped = m_midiWasPlaying && !midiPlaying && m_midiResetOnStop.load(std::memory_order_relaxed);
+		m_midiWasPlaying = midiPlaying;
+		if (reset != 0 || stopped)
+		{
+			if ((reset & 2) != 0 || (stopped && (reset & 1) == 0))
+				m_midi.queueReset(portTime);
+			for (const auto& entry : program.sequencers)
+				entry.second->reset();
+			for (const auto& entry : program.instruments)
+				entry.second->reset();
+			for (const auto& tap : program.midiSendTaps)
+				tap->forget();
+			for (const auto& state : program.midiStates)
+			{
+				state->midiHeld.fill(false);
+				state->midiRoutedHeld.clear();
+				state->midiPedals = {};
+				state->midiDropped.clear();
+				state->midiVelocity.fill(0);
+				state->midiVelocities.fill(0);
+			}
+			for (const PortOutput& port : program.midiOutputs)
+				port.held->reset();
+		}
 		m_played.add(block.position, block.frames, transport);
 		captureInput(block);
 		m_tap.deliver(block.position, block.frames, program.sequencers);
@@ -4013,8 +4047,16 @@ namespace gnubase::engine
 				std::string("recording is locked: ") + (punchOut ? "punch out" : "stop it") +
 					" with confirmed, or unlock it with transport.set lockRecord false first");
 		};
+		const auto stop = [this]
+		{
+			const bool wasPlaying = m_transport.playing() || m_transport.countingIn();
+			sent(m_transport.stop());
+			if (wasPlaying && m_midiResetOnStop.load(std::memory_order_relaxed))
+				m_midiReset.fetch_or(3, std::memory_order_release);
+		};
 		command("transport.stop",
-			"Stops playback and recording. With returnToStart the cursor goes back to where playback started or was "
+			"Stops playback and recording. With midi.resetOnStop on, resets MIDI instruments and open output ports "
+			"at the next audio block. With returnToStart the cursor goes back to where playback started or was "
 			"last located to. While lockRecord is on (see transport.set), a recording stops only with confirmed: the "
 			"user confirmed it. A recording's takes come into the project later, not with this command: once the "
 			"input still on its way has come in and the files are closed, the engine runs recording.add, which "
@@ -4024,10 +4066,10 @@ namespace gnubase::engine
 			"project.revert before it drop them with recording.failed, and their files stay in the old project's "
 			"media folder.",
 			R"({"type": "object", "additionalProperties": false, "properties": {"confirmed": {"type": "boolean"}}})",
-			[this, unlocked](const Json& parameters)
+			[stop, unlocked](const Json& parameters)
 			{
 				unlocked(parameters, false);
-				sent(m_transport.stop());
+				stop();
 			});
 		command("transport.record",
 			"Starts recording (record true, the default): playback starts as with transport.play if it stood, and "
@@ -4049,7 +4091,8 @@ namespace gnubase::engine
 				record(on);
 			});
 		command("transport.toggle",
-			"Stops playback if it plays, otherwise starts it. With setting, switches that on or off instead: cycle, "
+			"Stops playback if it plays (including MIDI reset with midi.resetOnStop on), otherwise starts it. "
+			"With setting, switches that on or off instead: cycle, "
 			"punchIn, punchOut, preRoll, postRoll, metronome (see transport.set), or record (on as transport.record, "
 			"off punches out, or cancels a recording that waits for its own start; with punchIn on, playback still "
 			"punches in at the left locator). While lockRecord is on, it neither stops nor punches out a recording "
@@ -4057,7 +4100,7 @@ namespace gnubase::engine
 			R"({"type": "object", "additionalProperties": false, "properties": {"setting": {"type": "string",
 				"enum": ["cycle", "punchIn", "punchOut", "preRoll", "postRoll", "metronome", "record"]},
 				"confirmed": {"type": "boolean"}}})",
-			[this, unlocked](const Json& parameters)
+			[this, unlocked, stop](const Json& parameters)
 			{
 				const std::string setting = parameters.value("setting", "");
 				if (setting == "record")
@@ -4090,7 +4133,7 @@ namespace gnubase::engine
 				if (m_transport.playing())
 				{
 					unlocked(parameters, false);
-					sent(m_transport.stop());
+					stop();
 				}
 				else
 				{

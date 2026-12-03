@@ -59,10 +59,11 @@ presets to preferences and clients can tell them from the settings that have a p
     Automatically (`editing.applyFolderColor`). MIDI: Part Data Mode (`ui.partDataMode`), Show Controllers
     (`ui.showControllers`), Note Brightness (`ui.noteBrightness`). Markers: Show Marker Lines (`ui.markerLines`).
   - General: Auto Save, Auto Save Interval, Maximum Number of Auto Save Files (`project.autoSave*`).
-  - MIDI: Chase Events for notes, controllers, program changes and pitch bend, and Chase not limited to Part
-    Boundaries (`midi.chase*`). MIDI Filter: the Record section's message types, the channels and the controllers
-    (`midi.recordFilter`); the Thru section waits for MIDI thru filtering. MIDI File: the Import Options
-    (`midi.import*`, [file-import.md](file-import.md)); its Export Options wait for the export preferences.
+  - MIDI: Chase Events for notes, controllers, program changes and pitch bend, and Chase not limited to Part Boundaries
+    (`midi.chase*`); Reset on Stop (`midi.resetOnStop`, [midi-output.md](midi-output.md), p. 1610), which resets
+    instruments and open MIDI ports when playback stops. MIDI Filter: the Record section's message types, the channels
+    and the controllers (`midi.recordFilter`); the Thru section waits for MIDI thru filtering. MIDI File: the Import
+    Options (`midi.import*`, [file-import.md](file-import.md)); its Export Options wait for the export preferences.
   - Metering: Meters' Peak Hold Time (`meter.peakHoldTime`) and Meters' Fallback (`meter.fallback`),
     [mixer-window.md](mixer-window.md). Appearance, the scales' color handles (`meter.colorHandles`), which the page
     edits as the meters draw them: a Scale list, Add and Remove, and a handle's level and colors

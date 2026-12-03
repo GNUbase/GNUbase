@@ -1046,6 +1046,13 @@ TEST_CASE("MIDI inserts, sends and input transformers on tracks, and changing th
 
 	const RecordViolations record;
 	run("audio.render", {{"frames", 1200}});
+	run("midi.reset", Json::object());
+	run("audio.render", {{"frames", 64}});
+	run("settings.set", {{"key", "midi.resetOnStop"}, {"value", true}});
+	run("transport.play", Json::object());
+	run("audio.render", {{"frames", 64}});
+	run("transport.stop", Json::object());
+	run("audio.render", {{"frames", 64}});
 	// Other parameters, then other effects, swapped in between blocks.
 	run("channel.set", {{"channel", midi}, {"midiInserts", {{"slots", {{{"parameters", {{"chord", 3}}}}}}}}});
 	run("audio.render", {{"frames", 600}});

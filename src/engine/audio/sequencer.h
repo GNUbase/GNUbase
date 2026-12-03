@@ -296,6 +296,8 @@ namespace gnubase::engine
 		// Audio thread, after process: what the MIDI send in a slot played in the block, where it plays to another
 		// instrument track; empty otherwise.
 		const graph::EventBuffer& sendOutput(size_t slot) const noexcept { return m_sendOut[slot % m_sendOut.size()]; }
+		// Audio thread, before processing: forgets held notes and effect voices without moving the playback cursor.
+		void reset() noexcept override;
 
 		// Audio thread: whether the note, channel * 128 + pitch, sounds.
 		bool sounds(uint16_t index) const noexcept;
@@ -645,6 +647,8 @@ namespace gnubase::engine
 		void process(const graph::ProcessContext& context) noexcept override;
 
 		uint64_t serial() const noexcept { return m_serial; }
+		// Audio thread: the next block ends held notes and resets controllers before playing new events.
+		void reset() noexcept override { m_resetMidi = true; }
 
 		// The notes a staying MIDI track's strip let through to the instrument and that haven't ended, by
 		// channel * 128 + pitch (ChannelState::midiHeld): its mute drops notes that its sequencer holds.
@@ -690,5 +694,6 @@ namespace gnubase::engine
 		std::array<bool, MidiSequencer::g_notes> m_ending{}; // held notes to end as soon as the buffer has room
 		size_t m_endingCount = 0;                            // how many m_ending are set
 		bool m_playing = false;                              // in the last block
+		bool m_resetMidi = false;
 	};
 }

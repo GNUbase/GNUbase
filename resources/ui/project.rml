@@ -532,6 +532,8 @@
 	</menu>
 	<!-- MIDI functions (reference manual pp. 1118-1131, docs/features/midi-functions.md) -->
 	<menu id="midi-menu">
+		<menuitem command="midi.reset">Reset</menuitem>
+		<menuseparator/>
 		<!-- The MIDI editors in the editor window (docs/features/midi-editors.md) -->
 		<menuitem command="editor.openKey">Open Key Editor</menuitem>
 		<menuitem command="editor.openDrum">Open Drum Editor</menuitem>

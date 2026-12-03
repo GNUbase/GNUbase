@@ -27,8 +27,19 @@ directly or through a MIDI device, and so can the metronome's MIDI click.
   clears it. MCP `channel_set` and Lua `gnubase.channel.set` accept the same output.
 - **The MIDI click** (`metronome.set` `midi` `port`, [metronome.md](metronome.md)) plays to a port instead of an
   instrument: the two replace each other. It goes after the channels, with the same timing.
-- **MIDI > Reset** (p. 351), the panic button: `midi.reset` sends All Notes Off (CC 123) and Reset All Controllers
-  (CC 121) on all 16 MIDI channels to every open output, at once, from the command thread.
+- **MIDI > Reset** (p. 351), the panic button: `midi.reset` sends All Notes Off (CC 123) and Reset All Controllers (CC
+  121) on all 16 MIDI channels to every open output, at once, from the command thread. At the next audio block it ends
+  the notes every instrument holds and sends the same controllers directly to it, past track modifiers, effects and
+  mute. Built-in instruments also reset their voices and controller state. MIDI sequencers, inserts and sends forget
+  their held notes, so an arpeggiator cannot restart a note after reset. Tracks discard deferred controllers kept while
+  muted, and MIDI sends forget their note ownership. Reset leaves the project, playback position and effect parameters
+  alone. The project window's MIDI menu runs the same command as MCP `midi_reset` and Lua `gnubase.midi.reset()`.
+- **Reset on Stop** (pp. 352, 1610), the MIDI preference `midi.resetOnStop`, is off by default. Activate it on the
+  Preferences MIDI page to request that reset when playback or a count-in stops. Both Stop and Start/Stop use it,
+  including a stop followed by a restart before another audio block. Automatic stops, such as Stop after Automatic Punch
+  Out, reset on the first stopped block. With the preference off, stopping still ends notes as before and leaves
+  controller values in place. Automatic resets queue hardware messages through the same sender as playback; the audio
+  thread never opens ports, locks or sends to the hardware itself.
 - **The events** are the ones the track's channel sends to an instrument: its parts' and its input's, after its MIDI
   modifiers, inserts and mute, on the track's MIDI channel (`midiChannel`, [mixer.md](mixer.md)), with the note-offs it
   sends where playback stops or jumps, and its program, bank, MIDI volume and pan. They become MIDI 1.0 messages as
@@ -82,10 +93,17 @@ files. `tests/rtcheck_tests.cpp` covers port sends and rerouting without allocat
 `tests/mcptools_tests.cpp` and `tests/lua/midi.lua` cover the generated bindings; `tests/inspector_tests.cpp` checks
 displaying an output port set through the engine API.
 
+Reset tests in `tests/midioutput_tests.cpp` cover held instrument notes on different channels, reset controllers on all
+16 channels, bypassing MIDI effects, clearing arpeggiators in inserts and pre sends, new input after reset, deferred
+sustain on muted tracks, and Reset on Stop enabled and disabled through Stop and Start/Stop, including an immediate
+restart, automatic punch out and a cancelled count-in. `tests/preferences_tests.cpp` covers the preference's display and
+editing on the MIDI page. `tests/mainmenu_tests.cpp` clicks MIDI > Reset in the real app. `tests/mcptools_tests.cpp` and
+`tests/lua/midi.lua` check instrument resets through the generated bindings. The MIDI effects case in
+`tests/rtcheck_tests.cpp` also covers manual reset and Reset on Stop without allocating or locking.
+
 Not yet:
 - The inspector's and the track list's choice of a port or a device in the Output Routing, and the MIDI device
   manager's Output.
-- MIDI > Reset for the instruments inside GNUbase, its menu item, and Reset on Stop (p. 1610).
 - The Drum Map Setup's Output pop-up of the ports (it has a text field for the key) and auditioning in the setup.
 - MIDI effects keep their existing voice matching by channel and pitch. Equal notes on different sound outputs can
   merge inside an effect; separating those effect voices by output is separate work.

@@ -605,6 +605,39 @@ namespace gnubase::engine
 		return false;
 	}
 
+	void MidiSequencer::reset() noexcept
+	{
+		const MidiSequence& sequence = m_sequence.acquire();
+		m_soundingCount = 0;
+		m_routedLive.fill(false);
+		m_inputHeld.fill(false);
+		m_inputEnds.fill(false);
+		m_inputEnding = false;
+		m_inputDown.fill(false);
+		m_inputKeys.fill(0);
+		m_inputTo.fill(static_cast<uint16_t>(g_notes));
+		m_inputOutput.fill(0);
+		m_inputPlayed.fill(false);
+		m_thruDown.fill(false);
+		m_thruPedals.fill(false);
+		m_thruHolds = false;
+		m_injectedMpe.reset();
+		for (auto& held : m_assignedHeld)
+			held.reset();
+		m_inputGo = false;
+		m_chaseNotes = false;
+		m_chasedSent = m_chasedCount;
+		m_insertsHeld.fill(false);
+		for (auto& held : m_sendHeld)
+			held.fill(false);
+		for (graph::EventBuffer& held : m_routedEffectHeld)
+			held.clear();
+		for (const RunningEffect& effect : sequence.effects)
+			effect.effect->startAfresh();
+		if (sequence.pre)
+			sequence.pre->reset();
+	}
+
 	void MidiSequencer::process(const graph::ProcessContext& context) noexcept
 	{
 		// The sequence stays in use until the next block, so SysEx data lives as long as the events pointing at it.
@@ -2001,6 +2034,27 @@ namespace gnubase::engine
 	void InstrumentChannel::process(const graph::ProcessContext& context) noexcept
 	{
 		m_events.clear();
+		if (std::exchange(m_resetMidi, false))
+		{
+			for (uint16_t note = 0; note < m_held.size(); ++note)
+				if (m_held[note])
+					m_events.addEnd(noteEvent(graph::ProcessEvent::Type::NoteOff, note, 0));
+			m_held.fill(false);
+			m_ending.fill(false);
+			m_endingCount = 0;
+			if (m_instrument)
+				m_instrument->reset();
+			for (uint8_t channel = 0; channel < 16; ++channel)
+				for (const uint8_t controller : {uint8_t{123}, uint8_t{121}})
+				{
+					graph::ProcessEvent event;
+					event.type = graph::ProcessEvent::Type::Controller;
+					event.channel = channel;
+					event.key = controller;
+					m_events.add(event);
+				}
+			m_events.nextSource();
+		}
 		m_sequencer->process(
 			{context.audio, context.channels, context.frames, context.eventsIn, m_events, context.transport});
 
