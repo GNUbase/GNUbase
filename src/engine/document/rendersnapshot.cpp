@@ -765,6 +765,8 @@ namespace gnubase::engine
 		snapshot->sampleRate = project.sampleRate;
 		snapshot->tempo = project.tempo;
 		snapshot->signatures = project.signatures;
+		snapshot->frameRate = project.setup.frameRate;
+		snapshot->startTime = project.setup.startTime;
 		ArrangerPlan plan = arrangerPlan(project);
 		if (previous != nullptr && *previous->arranger == plan)
 		{
