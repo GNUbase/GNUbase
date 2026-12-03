@@ -435,7 +435,7 @@ namespace gnubase::ui
 			R"(</div><div class="editor-parts"/><div class="key-editor-body">)" + keysBeside +
 			R"(<div class="key-editor-grid"><div class="key-editor-rows">)" + rows +
 			R"(</div><div class="key-editor-notes"/><div class="key-editor-step-cursor off"/>)"
-			R"(<div class="key-editor-velocity off"/>)" +
+			R"(<div class="key-editor-velocity off"/><div class="tool-rectangle"/><div class="key-editor-trim-line"/>)" +
 			(drum ? std::string()
 				  : R"(<div class="key-expression-editor off"><button class="key-expression-type" menu="key-expression-menu)" +
 						m_menuSuffix + R"(" title="Parameter Selection"/><div class="key-expression-area"/></div>)") +
@@ -1385,7 +1385,7 @@ namespace gnubase::ui
 				Rml::Element& child = *notes->GetChild(i);
 				if (&child == drawn)
 				{
-					place(child, std::llround(m_pressedAt.first), m_drawnLength, m_pressedAt.second);
+					place(child, m_draw.start, m_draw.length, m_draw.pitch);
 				}
 				else
 				{
@@ -2252,7 +2252,8 @@ namespace gnubase::ui
 			// The draws, the expression editor's and the keyboard's drag follow the mouse wherever it is, also outside
 			// the window, where the platform captures it while the button is held but nothing is hovered; in the
 			// editor the root's mousemove computes the same absolute state, so both are harmless.
-			if (m_gesture == Gesture::ZoomScroll || m_gesture == Gesture::Draw || m_gesture == Gesture::Expression)
+			if (m_gesture == Gesture::ZoomScroll || m_gesture == Gesture::Draw || m_gesture == Gesture::Expression ||
+				m_gesture == Gesture::Select || m_gesture == Gesture::Trim)
 				drag(event);
 			break;
 		case Rml::EventId::Mouseup:
@@ -2387,11 +2388,12 @@ namespace gnubase::ui
 		}
 		const bool shift = event.GetParameter("shift_key", 0) != 0;
 		const bool ctrl = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
-		const bool alt = event.GetParameter("alt_key", 0) != 0;
 		m_pressedAt = at(event);
 		m_pressedX = event.GetParameter("mouse_x", 0.0F);
 		m_pressedY = event.GetParameter("mouse_y", 0.0F);
 		m_snapOff = ctrl;
+		m_pressShift = shift;
+		m_pressCtrl = ctrl;
 		m_gesture = Gesture::None;
 		const Note* pressed = noteOf(target);
 		if (pressed != nullptr && !pressed->editable)
@@ -2406,11 +2408,13 @@ namespace gnubase::ui
 		case KeyTool::ObjectSelection:
 			if (pressed == nullptr)
 			{
-				// A click in the empty grid deselects; with step input on it moves the step input cursor (p. 1220).
+				// A click in the empty grid deselects; with step input on it moves the step input cursor (p. 1220). A
+				// drag from there draws the selection rectangle.
 				if (!shift && !ctrl)
 					select({});
 				if (m_view.value("stepInput", false))
 					setView({{"stepPosition", std::max<int64_t>(snap(ticks, false), 0)}});
+				m_gesture = Gesture::Select;
 				return;
 			}
 			if (shift || ctrl)
@@ -2453,35 +2457,9 @@ namespace gnubase::ui
 					Json::array({{{"command", "note.remove"},
 						{"parameters", {{"part", pressed->part}, {"notes", Json::array({pressed->id})}}}}}));
 			return;
-		case KeyTool::Trim:
-		{
-			// Cuts off the end from the mouse on, with Alt the start up to it (p. 1215).
-			if (pressed == nullptr)
-				return;
-			const int64_t cut = std::llround(ticks);
-			if (cut <= pressed->start || cut >= pressed->start + pressed->length)
-				return;
-			Json change = noteChange(pressed->id);
-			if (alt)
-			{
-				change["position"] = pressed->start + (cut - pressed->start) - [&]
-				{
-					for (const Part& part : m_parts)
-						if (part.id == pressed->part)
-							return part.start;
-					return int64_t{0};
-				}();
-				change["length"] = pressed->start + pressed->length - cut;
-			}
-			else
-			{
-				change["length"] = cut - pressed->start;
-			}
-			edit("Change notes",
-				Json::array({{{"command", "note.set"},
-					{"parameters", {{"part", pressed->part}, {"notes", Json::array({change})}}}}}));
+		case KeyTool::Trim: // the release trims
+			m_gesture = Gesture::Trim;
 			return;
-		}
 		case KeyTool::Split:
 		{
 			// Splits the note at the snapped position; a selected one splits every selected note there (p. 1215).
@@ -2581,8 +2559,9 @@ namespace gnubase::ui
 		drawn->SetClass("drum-note", diamonds());
 		drawn->SetClass("drawing", true);
 		Rml::Element* added = notes->AppendChild(std::move(drawn));
-		m_drawnLength = lengthQuantize(m_pressedAt.second);
-		place(*added, start, m_drawnLength, m_pressedAt.second);
+		m_draw = {start, lengthQuantize(m_pressedAt.second), m_pressedAt.second,
+			m_view.value("insertVelocity", 100.0 / g_maxVelocity)};
+		place(*added, m_draw.start, m_draw.length, m_draw.pitch);
 		m_drawn = added->GetObserverPtr();
 		if (m_view.value("acousticFeedback", false))
 			sound(m_pressedAt.second); // until the release
@@ -2599,7 +2578,7 @@ namespace gnubase::ui
 		return snap(ticks - (m_snapOff ? 0.0 : static_cast<double>(grid(pitch)) / 2.0), m_snapOff, pitch);
 	}
 
-	KeyEditor::DrumDraw KeyEditor::drumDraw(const Rml::Event& event) const
+	KeyEditor::NoteDraw KeyEditor::noteDraw(const Rml::Event& event) const
 	{
 		const auto [ticks, pitch] = at(event);
 		const Rml::Context* context = m_root.get()->GetContext();
@@ -2607,9 +2586,9 @@ namespace gnubase::ui
 		// Up or down changes the velocity, a step of 127 per dp counted from the drag threshold once the mouse went up
 		// or down that far, so that a click that slips or a drag to the right that drifts keeps Insert Velocity and
 		// every value past it can be reached; with Alt the pitch instead, and the note takes the length and the grid
-		// of the sound under the mouse.
+		// of the sound under the mouse (pp. 1212, 1241).
 		const bool alt = event.GetParameter("alt_key", 0) != 0;
-		DrumDraw draw{std::llround(m_pressedAt.first), 0, alt ? pitch : m_pressedAt.second,
+		NoteDraw draw{std::llround(m_pressedAt.first), 0, alt ? pitch : m_pressedAt.second,
 			m_view.value("insertVelocity", 100.0 / g_maxVelocity)};
 		if (draw.pitch != m_pressedAt.second)
 			draw.start = drawStart(m_drawnFrom, draw.pitch);
@@ -2620,11 +2599,16 @@ namespace gnubase::ui
 									std::lround(up - std::copysign(g_dragThreshold, up)),
 								1, static_cast<int64_t>(g_maxVelocity))) /
 				g_maxVelocity;
-		// With Shift the note moves along; with Snap off and Show Note Length a drag changes its length; else it
-		// repeats at every step of the grid it was dragged over.
+		// With Shift the note moves along. The draw tool's note is as long as a multiple of the length quantize as it
+		// was dragged; the drumstick's, with Snap off and Show Note Length, as long as it was dragged, else it repeats
+		// at every step of the grid it was dragged over.
 		const double moved = ticks - m_drawnFrom;
 		if (event.GetParameter("shift_key", 0) != 0)
 			draw.start += snap(moved, m_snapOff, draw.pitch);
+		else if (!m_drum)
+			draw.length *= std::max<int64_t>(1,
+				static_cast<int64_t>(
+					std::ceil((ticks - static_cast<double>(draw.start)) / static_cast<double>(draw.length))));
 		else if (m_snapOff && !diamonds())
 			draw.length = std::max<int64_t>(draw.length + std::llround(moved), 1);
 		else
@@ -2662,27 +2646,28 @@ namespace gnubase::ui
 		}
 		if (m_gesture == Gesture::Draw)
 		{
-			if (Rml::Element* drawn = m_drawn.get(); drawn != nullptr && m_drum)
+			if (Rml::Element* drawn = m_drawn.get())
 			{
-				const DrumDraw draw = drumDraw(event);
-				place(*drawn, draw.start, draw.length, draw.pitch);
+				m_draw = noteDraw(event);
+				place(*drawn, m_draw.start, m_draw.length, m_draw.pitch);
 				// The new notes' velocity shows beside them while dragging.
 				if (Rml::Element* velocity = m_root.get()->QuerySelector(".key-editor-velocity"))
 				{
-					velocity->SetInnerRML(std::to_string(std::lround(draw.velocity * g_maxVelocity)));
-					place(*velocity, draw.start, draw.length, draw.pitch);
+					velocity->SetInnerRML(std::to_string(std::lround(m_draw.velocity * g_maxVelocity)));
+					place(*velocity, m_draw.start, m_draw.length, m_draw.pitch);
 					velocity->SetClass("off", false);
 				}
 			}
-			else if (drawn != nullptr)
-			{
-				const double ticks = at(event).first;
-				const int64_t step = lengthQuantize(m_pressedAt.second);
-				const auto steps = std::max<int64_t>(
-					1, static_cast<int64_t>(std::ceil((ticks - m_pressedAt.first) / static_cast<double>(step))));
-				m_drawnLength = steps * step;
-				place(*drawn, std::llround(m_pressedAt.first), m_drawnLength, m_pressedAt.second);
-			}
+			return;
+		}
+		if (m_gesture == Gesture::Select)
+		{
+			dragRectangle(event);
+			return;
+		}
+		if (m_gesture == Gesture::Trim)
+		{
+			placeTrimLine(event);
 			return;
 		}
 		if (m_gesture == Gesture::Erase)
@@ -2738,6 +2723,148 @@ namespace gnubase::ui
 		}
 	}
 
+	bool KeyEditor::dragged(const Rml::Event& event) const
+	{
+		const Rml::Context* context = m_root.get()->GetContext();
+		const float threshold =
+			g_dragThreshold * (context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0F);
+		return std::abs(event.GetParameter("mouse_x", 0.0F) - m_pressedX) >= threshold ||
+			std::abs(event.GetParameter("mouse_y", 0.0F) - m_pressedY) >= threshold;
+	}
+
+	void KeyEditor::dragRectangle(const Rml::Event& event)
+	{
+		Rml::Element* grid = m_root.get()->QuerySelector(".key-editor-grid");
+		Rml::Element* rectangle = grid != nullptr ? grid->QuerySelector(".tool-rectangle") : nullptr;
+		if (rectangle == nullptr)
+			return;
+		const Rml::Context* context = grid->GetContext();
+		const float ratio = context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0F;
+		const Rml::Vector2f origin = grid->GetAbsoluteOffset(Rml::BoxArea::Border);
+		const Rml::Vector2f size = grid->GetBox().GetSize(Rml::BoxArea::Border);
+		// In dp from the grid's corner, within the grid.
+		const auto x = [&](float mouse) { return std::clamp(mouse - origin.x, 0.0F, size.x) / ratio; };
+		const auto y = [&](float mouse) { return std::clamp(mouse - origin.y, 0.0F, size.y) / ratio; };
+		const float x0 = x(m_pressedX);
+		const float x1 = x(event.GetParameter("mouse_x", 0.0F));
+		const float y0 = y(m_pressedY);
+		const float y1 = y(event.GetParameter("mouse_y", 0.0F));
+		rectangle->SetClass("shown", true);
+		rectangle->SetProperty(Rml::PropertyId::Left, Rml::Property(std::min(x0, x1), Rml::Unit::DP));
+		rectangle->SetProperty(Rml::PropertyId::Top, Rml::Property(std::min(y0, y1), Rml::Unit::DP));
+		rectangle->SetProperty(Rml::PropertyId::Width, Rml::Property(std::abs(x1 - x0), Rml::Unit::DP));
+		rectangle->SetProperty(Rml::PropertyId::Height, Rml::Property(std::abs(y1 - y0), Rml::Unit::DP));
+	}
+
+	void KeyEditor::selectRectangle(const Rml::Event& event)
+	{
+		if (Rml::Element* rectangle = m_root.get()->QuerySelector(".key-editor-grid .tool-rectangle"))
+			rectangle->SetClass("shown", false);
+		const Rml::Element* notes = m_root.get()->QuerySelector(".key-editor-notes");
+		if (notes == nullptr || !dragged(event)) // a click: the press has deselected
+			return;
+		const float x0 = std::min(m_pressedX, event.GetParameter("mouse_x", 0.0F));
+		const float x1 = std::max(m_pressedX, event.GetParameter("mouse_x", 0.0F));
+		const float y0 = std::min(m_pressedY, event.GetParameter("mouse_y", 0.0F));
+		const float y1 = std::max(m_pressedY, event.GetParameter("mouse_y", 0.0F));
+		// Shift adds the notes in it to the selection, Ctrl (Cmd) toggles them within it.
+		const bool keep = m_pressShift || m_pressCtrl;
+		std::vector<std::pair<uint64_t, uint64_t>> selection = keep ? m_selection : decltype(m_selection){};
+		for (int i = 0; i < notes->GetNumChildren(); ++i)
+		{
+			Rml::Element* element = notes->GetChild(i);
+			const Note* note = noteOf(element);
+			if (note == nullptr || !note->editable)
+				continue;
+			const Rml::Vector2f corner = element->GetAbsoluteOffset(Rml::BoxArea::Border);
+			const Rml::Vector2f size = element->GetBox().GetSize(Rml::BoxArea::Border);
+			if (corner.x >= x1 || corner.x + size.x <= x0 || corner.y >= y1 || corner.y + size.y <= y0)
+				continue;
+			const auto found = std::find(selection.begin(), selection.end(), std::make_pair(note->part, note->id));
+			if (found == selection.end())
+				selection.emplace_back(note->part, note->id);
+			else if (m_pressCtrl)
+				selection.erase(found);
+		}
+		select(std::move(selection));
+	}
+
+	void KeyEditor::placeTrimLine(const Rml::Event& event)
+	{
+		Rml::Element* grid = m_root.get()->QuerySelector(".key-editor-grid");
+		Rml::Element* line = grid != nullptr ? grid->QuerySelector(".key-editor-trim-line") : nullptr;
+		if (line == nullptr)
+			return;
+		const Rml::Context* context = grid->GetContext();
+		const float ratio = context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0F;
+		const Rml::Vector2f origin = grid->GetAbsoluteOffset(Rml::BoxArea::Border);
+		const bool vertical = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+		const float dx = vertical ? 0.0F : (event.GetParameter("mouse_x", 0.0F) - m_pressedX) / ratio;
+		const float dy = (event.GetParameter("mouse_y", 0.0F) - m_pressedY) / ratio;
+		// A line from the press, as long as the drag, turned towards the mouse.
+		line->SetClass("shown", true);
+		line->SetProperty(Rml::PropertyId::Left, Rml::Property((m_pressedX - origin.x) / ratio, Rml::Unit::DP));
+		line->SetProperty(Rml::PropertyId::Top, Rml::Property((m_pressedY - origin.y) / ratio, Rml::Unit::DP));
+		line->SetProperty(Rml::PropertyId::Width, Rml::Property(std::hypot(dx, dy), Rml::Unit::DP));
+		line->SetProperty("transform", "rotate(" + std::to_string(std::atan2(dy, dx)) + "rad)");
+	}
+
+	void KeyEditor::trim(const Rml::Event& event)
+	{
+		Rml::Element* grid = m_root.get()->QuerySelector(".key-editor-grid");
+		if (Rml::Element* line = grid != nullptr ? grid->QuerySelector(".key-editor-trim-line") : nullptr)
+			line->SetClass("shown", false);
+		if (grid == nullptr)
+			return;
+		// Cuts off the end from the time on, with Alt the start up to it (p. 1215).
+		const bool alt = event.GetParameter("alt_key", 0) != 0;
+		std::map<uint64_t, Json> changes;
+		const auto cut = [&](const Note& note, int64_t at)
+		{
+			if (!note.editable || at <= note.start || at >= note.start + note.length)
+				return;
+			Json change = noteChange(note.id);
+			change["length"] = alt ? note.start + note.length - at : at - note.start;
+			for (const Part& part : m_parts)
+				if (alt && part.id == note.part)
+					change["position"] = at - part.start;
+			changes[note.part].push_back(change);
+		};
+		if (!dragged(event))
+		{
+			if (m_pressed)
+				cut(*m_pressed, std::llround(m_pressedAt.first));
+		}
+		else
+		{
+			// The line from the press to the release, with Ctrl (Cmd) straight up or down from the press, crosses each
+			// row it spans at the time where it passes the row's middle; within a single row, at the release.
+			const Rml::Vector2f origin = grid->GetAbsoluteOffset(Rml::BoxArea::Border);
+			const float high = std::max(grid->GetBox().GetSize(Rml::BoxArea::Border).y, 1.0F);
+			const auto rows = static_cast<float>(m_order.size());
+			const float from = (m_pressedY - origin.y) / high * rows;
+			const float to = (event.GetParameter("mouse_y", 0.0F) - origin.y) / high * rows;
+			const bool vertical = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+			const float endX = vertical ? m_pressedX : event.GetParameter("mouse_x", 0.0F);
+			const auto first = static_cast<int>(std::floor(std::min(from, to)));
+			const auto last = static_cast<int>(std::floor(std::max(from, to)));
+			for (const Note& note : m_notes)
+			{
+				const int row = m_rowOf.at(static_cast<size_t>(shownPitch(note)));
+				if (row < first || row > last)
+					continue;
+				const float along = first == last
+					? 1.0F
+					: std::clamp((static_cast<float>(row) + 0.5F - from) / (to - from), 0.0F, 1.0F);
+				cut(note, std::llround(at(m_pressedX + (along * (endX - m_pressedX)), m_pressedY).first));
+			}
+		}
+		Json commands = Json::array();
+		for (auto& [part, items] : changes)
+			commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", items}}}});
+		edit("Change notes", std::move(commands));
+	}
+
 	void KeyEditor::sound(std::optional<int> pitch, int velocity)
 	{
 		// Into the track's channel as if from its MIDI input (midi.inject), on MIDI channel 1 as chord.audition plays;
@@ -2764,7 +2891,7 @@ namespace gnubase::ui
 			}
 	}
 
-	void KeyEditor::endDrumDraw(const DrumDraw& draw)
+	void KeyEditor::endDraw(const NoteDraw& draw)
 	{
 		m_gesture = Gesture::None;
 		removeDrawn();
@@ -2867,18 +2994,17 @@ namespace gnubase::ui
 		}
 		if (gesture == Gesture::Draw)
 		{
-			if (m_drum)
-			{
-				endDrumDraw(drumDraw(event));
-				return;
-			}
-			removeDrawn();
-			const auto start = std::llround(m_pressedAt.first);
-			const int64_t length = lengthQuantize(m_pressedAt.second);
-			const auto steps = std::max<int64_t>(
-				1, static_cast<int64_t>(std::ceil((ticks - m_pressedAt.first) / static_cast<double>(length))));
-			if (const Part* part = partAt(start))
-				addNotes(*part, {start}, steps * length, m_pressedAt.second);
+			endDraw(noteDraw(event));
+			return;
+		}
+		if (gesture == Gesture::Select)
+		{
+			selectRectangle(event);
+			return;
+		}
+		if (gesture == Gesture::Trim)
+		{
+			trim(event);
 			return;
 		}
 		if (!m_pressed)
@@ -2969,6 +3095,9 @@ namespace gnubase::ui
 		removeDrawn();
 		if (Rml::Element* velocity = m_root.get()->QuerySelector(".key-editor-velocity"))
 			velocity->SetClass("off", true);
+		for (const char* shown : {".key-editor-grid .tool-rectangle", ".key-editor-trim-line"})
+			if (Rml::Element* element = m_root.get()->QuerySelector(shown))
+				element->SetClass("shown", false);
 		m_pressed.reset();
 		placeItems();
 		dragDuringGesture();
