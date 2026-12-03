@@ -7,18 +7,18 @@ holds named rules, as the MIDI rules have one ([midi-rules.md](midi-rules.md)).
 - **Rules** (`src/engine/document/projectrules.h`) are filter lines, a function, action lines and pre and post
   commands. They see the project's tracks from top to bottom, then its audio and MIDI parts, audio events and markers.
   Positions and lengths are in ticks of 480 to a quarter note from the project's start, as the MIDI rules have them.
-  - **Filter lines** test a target: the media type (audio, MIDI for MIDI and instrument tracks and parts, marker,
-    tempo, signature, arranger, transpose, chord, group, effect, VCA; folders and ruler tracks have none) and the
-    container type (folder, track, part, event) with equal, unequal or all types; the name (an audio event's is its
-    clip's) and the color name (the name the project's colors give the element's color, a part's or event's own or else
-    its track's) with equal, unequal, contains and contains not, case sensitive; the position and length with the
-    numeric conditions of the MIDI rules (tracks have neither, so they never match); and a property with is set or is
-    not set: is muted (a track's channel, a part, an event), is selected and parent is selected (by the ids the command
-    is given as `selected`: the project window's selection of tracks, parts, events and markers), is empty (tracks
-    without events, parts or markers, folders without tracks, parts without notes, controllers or events), is hidden
-    (track visibility), has track version (tracks with more than one version, pp. 1434-1435, which the track version
-    indicator marks, p. 232), follows chord track and is disabled. Brackets and and/or work as in the MIDI rules,
-    through the same reader (`midi::evaluateLines`).
+  - **Filter lines** test a target: the media type (audio, MIDI for MIDI and instrument tracks and parts, marker, tempo,
+    signature, arranger, transpose, chord, group, effect, VCA; folders, ruler tracks and standalone instrument returns
+    have none) and the container type (folder, track, part, event) with equal, unequal or all types; the name (an audio
+    event's is its clip's) and the color name (the name the project's colors give the element's color, a part's or
+    event's own or else its track's) with equal, unequal, contains and contains not, case sensitive; the position and
+    length with the numeric conditions of the MIDI rules (tracks have neither, so they never match); and a property with
+    is set or is not set: is muted (a track's channel, a part, an event), is selected and parent is selected (by the ids
+    the command is given as `selected`: the project window's selection of tracks, parts, events and markers), is empty
+    (tracks without events, parts or markers, folders without tracks, parts without notes, controllers or events), is
+    hidden (track visibility), has track version (tracks with more than one version, pp. 1434-1435, which the track
+    version indicator marks, p. 232), follows chord track and is disabled. Brackets and and/or work as in the MIDI
+    rules, through the same reader (`midi::evaluateLines`).
   - **Functions:** delete, transform, select and deselect. Select and deselect change nothing: the UI selects what was
     found, or deselects everything.
   - **Action lines** change, in order: position and length (add, subtract, multiply by, divide by, round by, random,

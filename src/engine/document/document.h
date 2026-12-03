@@ -75,7 +75,13 @@ namespace gnubase::engine
 		Arranger,  // holds the arranger events (#167); has no channel, stays at the top level, at most one
 		Transpose, // holds the transpose events (#168); has no channel, stays at the top level, at most one
 		Chord,     // holds the chord and scale events (#173); has no channel, stays at the top level, at most one
+		RackInstrument, // an instrument return with automation, played by separate MIDI tracks; holds no parts
 	};
+
+	inline bool hostsInstrument(TrackType type)
+	{
+		return type == TrackType::Instrument || type == TrackType::RackInstrument;
+	}
 
 	// The time formats of ruler tracks, as the event display's ruler names them.
 	inline constexpr std::array<const char*, 5> g_rulerTimeFormats = {
@@ -285,7 +291,7 @@ namespace gnubase::engine
 	};
 
 	// The mixer channel of a track. MIDI tracks have a MIDI channel: no audio channels, and their output is an
-	// instrument track's channel.
+	// instrument track's or standalone rack instrument's channel.
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 	struct Channel
 	{
@@ -294,7 +300,7 @@ namespace gnubase::engine
 		ChannelFormat format = ChannelFormat::Stereo; // the speaker arrangement; None for MIDI
 		ObjectId input = 0;     // audio tracks: an input bus, an output bus, a group or an effect channel, or 0
 		ObjectId output = 0;    // an output bus or a group channel; MIDI: an instrument channel; or 0
-		std::string instrument; // instrument tracks: the built-in instrument that plays, or empty (plugins: M05)
+		std::string instrument; // instrument tracks and rack returns: the built-in instrument, or empty (plugins: M05)
 		double volume = 0.0;    // the fader, in dB from g_minChannelVolume to g_maxChannelVolume
 		double pan = 0.0;       // mono channels' position, stereo channels' balance: -1 left, 0 center, 1 right
 		StereoPanner panner = StereoPanner::Balance; // stereo channels

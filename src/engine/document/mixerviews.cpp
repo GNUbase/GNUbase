@@ -195,6 +195,7 @@ namespace gnubase::engine
 		case TrackType::Audio:
 			return "audio";
 		case TrackType::Instrument:
+		case TrackType::RackInstrument:
 			return "instrument";
 		case TrackType::Midi:
 			return "midi";

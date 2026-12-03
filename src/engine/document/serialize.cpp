@@ -45,6 +45,7 @@ namespace gnubase::engine
 		} g_trackTypeNames[] = {
 			{TrackType::Audio, "audio"},
 			{TrackType::Instrument, "instrument"},
+			{TrackType::RackInstrument, "rackInstrument"},
 			{TrackType::Midi, "midi"},
 			{TrackType::Folder, "folder"},
 			{TrackType::Group, "group"},
@@ -1614,7 +1615,7 @@ namespace gnubase::engine
 			}
 			case AutomationTargetType::Instrument:
 				// The instrument's range applies when it plays; the instrument may have changed since.
-				fits = track.type == TrackType::Instrument;
+				fits = hostsInstrument(track.type);
 				minimum = std::numeric_limits<double>::lowest();
 				maximum = std::numeric_limits<double>::max();
 				break;
@@ -2488,7 +2489,7 @@ namespace gnubase::engine
 			// An instrument this build doesn't have, e.g. in a file from a newer one, or one on a track that doesn't
 			// play instruments: the channel plays none.
 			if (!processors::isInstrument(channel.instrument) || track == project.trackById.end() ||
-				track->second.type != TrackType::Instrument)
+				!hostsInstrument(track->second.type))
 				channel.instrument.clear();
 			// Files from before instrument parameters have none.
 			channel.instrumentParameters = instrumentParametersFromJson(

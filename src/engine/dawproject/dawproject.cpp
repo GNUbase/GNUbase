@@ -697,6 +697,7 @@ namespace gnubase::engine
 				switch (type)
 				{
 				case TrackType::Instrument:
+				case TrackType::RackInstrument:
 				case TrackType::Midi:
 					return "notes";
 				case TrackType::Folder:

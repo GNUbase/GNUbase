@@ -1591,6 +1591,43 @@ namespace
 	}
 }
 
+TEST_CASE("instrument automation pastes onto the same rack return and another return", "[unit]")
+{
+	const char* sourceType = GENERATE("rackInstrument", "instrument");
+	Engine engine;
+	Client client(engine);
+	const auto add = [&](const char* type)
+	{
+		return idOf(
+			run(client, "track.add", {{"type", type}, {"instrument", "testSynth"}, {"timeBase", "linear"}}), "track");
+	};
+	const ObjectId source = add(sourceType);
+	const ObjectId other = add("rackInstrument");
+	const ObjectId lane = idOf(
+		run(client, "automationLane.add", {{"track", source}, {"target", {{"type", "instrument"}, {"parameter", 0}}}}),
+		"lane");
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", 0.2}}, {{"position", 24000}, {"value", 0.8}}}}});
+	REQUIRE(run(client, "automation.copy", {{"lanes", {lane}}, {"start", 0}, {"end", 48000}}).at("lanes") == 1);
+	const Json before = run(client, "project.get");
+	CHECK(run(client, "automation.paste", {{"tracks", {source}}, {"start", 96000}, {"end", 144000}}).at("lanes") ==
+		Json{lane});
+	const LanePoints same = lanePoints(client, source, "instrument");
+	CHECK(std::count(same.points.begin(), same.points.end(), std::pair<int64_t, double>{96000, 0.2}) == 1);
+	CHECK(std::count(same.points.begin(), same.points.end(), std::pair<int64_t, double>{120000, 0.8}) == 1);
+	const Json pasted = run(client, "automation.paste", {{"tracks", {other}}, {"start", 96000}, {"end", 144000}});
+	const LanePoints second = lanePoints(client, other, "instrument");
+	CHECK(second.id != 0);
+	CHECK(pasted.at("lanes") == Json{second.id});
+	CHECK(std::count(second.points.begin(), second.points.end(), std::pair<int64_t, double>{96000, 0.2}) == 1);
+	CHECK(std::count(second.points.begin(), second.points.end(), std::pair<int64_t, double>{120000, 0.8}) == 1);
+	const Json after = run(client, "project.get");
+	run(client, "history.undo", {{"steps", 2}});
+	CHECK(run(client, "project.get") == before);
+	run(client, "history.redo", {{"steps", 2}});
+	CHECK(run(client, "project.get") == after);
+}
+
 TEST_CASE("automation.copy and automation.paste copy automation between tracks with other parameters", "[unit]")
 {
 	using Points = std::vector<std::pair<int64_t, double>>;
