@@ -145,6 +145,7 @@ namespace gnubase::engine
 				throw CommandError(problem.what());
 			}
 			std::vector<ObjectId> mono;
+			mono.reserve(outputs.size());
 			for (const std::string& path : outputs)
 				mono.push_back(model.runEdit("media.add", project, {{"path", path}}, context)
 						.at("media")
@@ -174,7 +175,9 @@ namespace gnubase::engine
 					{
 						const std::string speaker = speakerName(speakers(format).at(static_cast<size_t>(c)));
 						// A split stereo track's mono tracks are panned hard left and right (reference manual p. 210).
-						const double pan = format == ChannelFormat::Stereo ? (c == 0 ? -1.0 : 1.0) : 0.0;
+						double pan = 0.0;
+						if (format == ChannelFormat::Stereo)
+							pan = c == 0 ? -1.0 : 1.0;
 						const ObjectId copy =
 							copyAs(model, project, id, source.name + " " + speaker, ChannelFormat::Mono, pan, context);
 						copies[static_cast<size_t>(c)] = copy;
@@ -281,7 +284,8 @@ namespace gnubase::engine
 					if (events[c].id == 0 || at >= events[c].length)
 						continue;
 					const auto channels = static_cast<size_t>(readers[c]->info().channels);
-					const auto wanted = static_cast<size_t>(std::min<time::Samples>(count, events[c].length - at));
+					const auto wanted =
+						static_cast<size_t>(std::min(static_cast<time::Samples>(count), events[c].length - at));
 					input.resize(wanted * channels);
 					const size_t got = readers[c]->read(input.data(), wanted);
 					for (size_t i = 0; i < got; ++i) // the first channel of a file with more
