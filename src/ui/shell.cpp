@@ -67,9 +67,9 @@ namespace gnubase::ui
 			  [this](Rml::Event& event)
 			  {
 				  // A button that went up, the user's or the automation's, isn't held any more.
-				  const Rml::Context* context = event.GetCurrentElement()->GetContext();
+				  const Rml::Element* root = event.GetCurrentElement(); // of the window's context
 				  for (const auto& entry : m_open)
-					  if (entry.second->m_context == context)
+					  if (entry.second->m_context->GetRootElement() == root)
 						  entry.second->releaseButton(event.GetParameter("button", 0));
 			  }))
 	{

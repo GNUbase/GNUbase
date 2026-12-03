@@ -220,13 +220,13 @@ TEST_CASE("notes played on the on-screen keyboard with the computer keyboard and
 	CHECK(document.GetElementById("octave-value")->GetInnerRML() == "4");
 	Rml::Context& context = *document.GetContext();
 	context.Update();
-	const ui::WindowId window = app.appUi().keyboardWindow();
+	const ui::WindowId opened = app.appUi().keyboardWindow();
 	const ui::Point onW{static_cast<int>(w.GetAbsoluteLeft() + (w.GetOffsetWidth() / 2.0F)),
 		static_cast<int>(w.GetAbsoluteTop() + (w.GetOffsetHeight() * 0.8F))}; // below the black keys
-	app.ui().press(window, {"", 0, onW}, ui::MouseButton::Left);
+	app.ui().press(opened, {"", 0, onW}, ui::MouseButton::Left);
 	CHECK(w.IsClassSet("pressed"));
 	render(app);
-	app.ui().release(window, {}, ui::MouseButton::Left);
+	app.ui().release(opened, {}, ui::MouseButton::Left);
 	CHECK(!w.IsClassSet("pressed"));
 	render(app);
 
