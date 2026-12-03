@@ -28,6 +28,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -136,6 +137,29 @@ namespace
 		bool shows(const std::string& selector, const std::string& value)
 		{
 			return app.waitUntil([&] { return attribute(app, selector, "value") == value; });
+		}
+		void choose(
+			const std::string& selector, const std::string& value, const std::vector<std::string>& modifiers = {})
+		{
+			const Json options = test::selectOptions(app, selector);
+			const auto found = std::find_if(
+				options.begin(), options.end(), [&](const Json& option) { return option.at("value") == value; });
+			REQUIRE(found != options.end());
+			const int index = static_cast<int>(std::distance(options.begin(), found));
+			click(selector);
+			app.screenshot("midi-routing-choice", {200, 200});
+			Rml::Element* option = nullptr;
+			Rml::Context& context = app.main().context();
+			for (int i = 0; i < context.GetNumDocuments(); ++i)
+				if (auto* select =
+						dynamic_cast<Rml::ElementFormControlSelect*>(context.GetDocument(i)->QuerySelector(selector)))
+					option = select->GetOption(index);
+			REQUIRE(option != nullptr);
+			const Rml::Vector2f at = option->GetAbsoluteOffset(Rml::BoxArea::Border) +
+				(option->GetBox().GetSize(Rml::BoxArea::Border) / 2.0F);
+			app.ui().click(std::nullopt,
+				{"", 0, ui::Point{static_cast<int>(std::lround(at.x)), static_cast<int>(std::lround(at.y))}},
+				ui::MouseButton::Left, 1, modifiers);
 		}
 
 		int64_t historyPosition() { return call("history.get").at("position").get<int64_t>(); }
@@ -3548,6 +3572,93 @@ TEST_CASE("a MIDI modifier or a part's transpose dragged back to where it starte
 		[&] { return window.channel(keys).at("modifiers").at("transpose").get<int64_t>(); });
 	dragBack(
 		"#info-line valuefield[field=transpose]", [&] { return window.part(part).at("transpose").get<int64_t>(); });
+}
+
+TEST_CASE("the inspector chooses MIDI output ports and devices, including Shift+Alt routing", "[ui]")
+{
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("Synth");
+	backend->addLoopback("Hidden");
+	midi::DummyBackend& dummy = *backend;
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	Window window(1200, std::move(backends));
+	window.call("midi.setPort", {{"id", "Synth"}, {"input", false}, {"showAs", "Stage <Synth>"}});
+	window.call("midi.setPort", {{"id", "Hidden"}, {"input", false}, {"visible", false}});
+	const Json device = window.call("midiDevice.install", {{"name", "Rack"}, {"template", "gm"}}).at("device");
+	window.call("midiDevice.set", {{"name", "Rack"}, {"banks", device.at("banks")}, {"output", "dummy/out/Synth"}});
+	const uint64_t first = window.addTrack({{"type", "midi"}, {"name", "First"}});
+	const uint64_t second = window.addTrack({{"type", "midi"}});
+	const uint64_t instrument = window.addTrack({{"type", "instrument"}, {"name", "Instrument"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 3; }));
+	window.list.select({first, second, instrument});
+	const std::string output = ".inspector select[control=output]";
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "First"));
+	const auto offered = [&](const std::string& value)
+	{
+		for (const Json& option : test::selectOptions(window.app, output))
+			if (option.at("value") == value)
+				return true;
+		return false;
+	};
+	REQUIRE(window.app.waitUntil([&] { return offered("dummy/out/Synth") && offered("device:Rack"); }));
+	CHECK(!offered("dummy/out/Hidden"));
+	window.choose(output, "dummy/out/Synth");
+	REQUIRE(window.app.waitUntil([&] { return window.channel(first).at("midiPort") == "dummy/out/Synth"; }));
+	CHECK(window.channel(second).at("midiPort") == "");
+	REQUIRE(window.shows(output, "dummy/out/Synth"));
+	CHECK(test::selectedOption(window.app, output) == "Stage <Synth>");
+	const int64_t before = window.historyPosition();
+	window.choose(output, "device:Rack", {"shift", "alt"});
+	REQUIRE(window.app.waitUntil([&] { return window.channel(second).at("device") == "Rack"; }));
+	CHECK(window.channel(first).at("midiPort") == "");
+	CHECK(window.channel(first).at("output") == 0);
+	CHECK(window.channel(instrument).at("output") != 0);
+	CHECK(window.historyPosition() == before + 1);
+	REQUIRE(window.shows(output, "device:Rack"));
+	CHECK(test::selectOptions(window.app, ".inspector select[control=program]").size() > 128);
+	window.call("history.undo");
+	REQUIRE(window.shows(output, "dummy/out/Synth"));
+	CHECK(window.channel(second).at("device") == "");
+	window.choose(output, "dummy/out/Synth", {"shift", "alt"});
+	REQUIRE(window.app.waitUntil([&] { return window.channel(second).at("midiPort") == "dummy/out/Synth"; }));
+	window.call("history.undo");
+	REQUIRE(window.shows(output, "dummy/out/Synth"));
+	CHECK(window.channel(second).at("midiPort") == "");
+	dummy.removeLoopback("Synth");
+	window.call("midi.refresh");
+	REQUIRE(window.app.waitUntil(
+		[&] { return test::selectedOption(window.app, output).find("unavailable") != std::string::npos; }));
+	dummy.addLoopback("Synth");
+	window.call("midi.refresh");
+	REQUIRE(window.app.waitUntil([&] { return test::selectedOption(window.app, output) == "Stage <Synth>"; }));
+	window.choose(output, "0");
+	REQUIRE(window.app.waitUntil([&] { return window.channel(first).at("midiPort") == ""; }));
+}
+
+TEST_CASE("the inspector offers MIDI send ports by their display names", "[ui]")
+{
+	const bool instrument = GENERATE(false, true);
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("Synth");
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	Window window(1200, std::move(backends));
+	const uint64_t track = window.addTrack({{"type", instrument ? "instrument" : "midi"}, {"name", "Send"}});
+	window.call("channel.set",
+		{{"channel", window.channel(track).at("id")}, {"midiSends", {{"slots", {{{"effect", "arpeggiator"}}}}}}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 1; }));
+	window.list.select({track});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Send"));
+	for (const char* section : {"basics", "routing", "modifiers", "midiInserts"})
+		window.click(".inspector [section=" + std::string(section) + "] .section-header");
+	const std::string output = ".inspector select[control=midiSends-0-output]";
+	REQUIRE(window.app.waitUntil([&] { return test::selectOptions(window.app, output).size() == 2; }));
+	window.choose(output, "dummy/out/Synth");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.channel(track).at("midiSends").at("slots")[0].at("output") == "dummy/out/Synth"; }));
+	window.call("history.undo");
+	CHECK(window.shows(output, "0"));
 }
 
 TEST_CASE("the inspector routes a MIDI or instrument track's MIDI input from all MIDI inputs, the chord pads or a port",

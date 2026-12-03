@@ -1148,11 +1148,12 @@ namespace gnubase::ui
 			// Choices belong to channels, including every channel a Shift+Alt input choice changed. The array
 			// preserves null choices (Any or Off) through the binding's JSON merge patch.
 			const std::string id = channel->at("id").dump();
-			for (const char* name :
-				{"input", "midiInput", "output", "midiChannel", "device", "patch", "mute", "recordEnable", "monitor"})
+			for (const char* name : {"input", "midiInput", "midiOutput", "output", "midiChannel", "device", "patch",
+					 "mute", "recordEnable", "monitor"})
 			{
-				const std::string key = std::string(name) == "midiInput"
-					? m_stepOwner + "choice midiInput"
+				const bool midiRouting = std::string(name) == "midiInput" || std::string(name) == "midiOutput";
+				const std::string key = midiRouting
+					? m_stepOwner + "choice " + name
 					: stepKey(m_stepOwner, channel->at("id"), "choice " + std::string(name));
 				if (const Json* shown = m_binding.shown(key, m_read); shown != nullptr && shown->at(0).contains(id))
 					for (const auto& [field, value] : shown->at(0).at(id).items())
@@ -1364,8 +1365,25 @@ namespace gnubase::ui
 					*pan, "value", fieldValue(key("pan"), widgets::format(channel->at("pan").get<float>() * 100.0F)));
 			const auto id = channel->at("id").get<uint64_t>();
 			if (Rml::Element* output = element("select[control=output]"))
-				widgets::fill(*output, outputChoices(*m_project, type, id),
-					std::to_string(channel->at("output").get<uint64_t>()));
+			{
+				Options choices = outputChoices(*m_project, type, id);
+				std::string value = channel->at("output").dump();
+				if (type == "midi")
+				{
+					const std::string port = channel->value("midiPort", std::string());
+					const std::string named = channel->value("device", std::string());
+					addOutputPorts(choices, port);
+					for (const auto& entry : m_devices.items())
+						choices.emplace_back("device:" + entry.key(), entry.key() + " (Device)");
+					if (!named.empty() && !m_devices.contains(named))
+						choices.emplace_back("device:" + named, named + " (not installed)");
+					if (!port.empty())
+						value = port;
+					else if (channel->at("output") == 0 && !named.empty())
+						value = "device:" + named;
+				}
+				widgets::fill(*output, choices, value);
+			}
 			if (Rml::Element* input = element("select[control=input]"); input != nullptr && type == "audio")
 				widgets::fill(
 					*input, inputChoices(*m_project, id), std::to_string(channel->at("input").get<uint64_t>()));
@@ -1839,18 +1857,65 @@ namespace gnubase::ui
 	{
 		m_notInAllInputs.clear();
 		m_inputPorts.clear();
+		m_outputPorts.clear();
 		for (const Json& port : ports.value("ports", Json::array()))
 		{
 			const std::string backend = port.value("backend", std::string());
 			const std::string id = port.value("id", std::string());
 			if (!port.value("input", false))
+			{
+				if (port.value("visible", true) && port.value("present", true))
+					m_outputPorts.emplace_back(backend + "/out/" + id, port.value("showAs", id));
 				continue;
+			}
 			if (!port.value("inAllInputs", true))
 				m_notInAllInputs.insert(backend + " " += id);
 			if (port.value("visible", true))
 				m_inputPorts.emplace_back(backend + "/in/" += id, port.value("showAs", id));
 		}
 		m_stale = true;
+	}
+
+	void Inspector::addOutputPorts(Options& choices, const std::string& selected) const
+	{
+		choices.insert(choices.end(), m_outputPorts.begin(), m_outputPorts.end());
+		if (!selected.empty() &&
+			std::none_of(choices.begin(), choices.end(), [&](const auto& choice) { return choice.first == selected; }))
+			choices.emplace_back(selected, selected + " (unavailable)");
+	}
+
+	void Inspector::changeMidiOutput(const std::string& value)
+	{
+		Json parameters = {{"output", 0}, {"midiPort", ""}};
+		if (value.rfind("device:", 0) == 0)
+			parameters["device"] = value.substr(7);
+		else if (value.find("/out/") != std::string::npos)
+			parameters["midiPort"] = value;
+		else
+		{
+			parameters["output"] = std::strtoull(value.c_str(), nullptr, 10);
+			if (parameters.at("output") == 0)
+				parameters["device"] = ""; // Not Connected also leaves the device's output.
+		}
+		Json commands = Json::array();
+		if (m_shiftAlt)
+			for (const uint64_t id : m_selected)
+				if (const Json* track = findIn(m_project, "tracks", id);
+					track != nullptr && track->at("type") == "midi")
+				{
+					Json change = parameters;
+					change["channel"] = track->at("channel");
+					commands.push_back({{"command", "channel.set"}, {"parameters", std::move(change)}});
+				}
+		if (!m_shiftAlt)
+		{
+			bool same = true;
+			for (const auto& [key, field] : parameters.items())
+				same = same && m_channel.value(key, Json()) == field;
+			if (same)
+				return;
+		}
+		sendChannelChoice(std::move(parameters), std::move(commands));
 	}
 
 	void Inspector::readProcessors()
@@ -1914,8 +1979,7 @@ namespace gnubase::ui
 			{
 				const Json value = slot.value("output", Json(0));
 				Options choices = outputs;
-				if (value.is_string())
-					choices.emplace_back(value.get<std::string>(), value.get<std::string>());
+				addOutputPorts(choices, value.is_string() ? value.get<std::string>() : std::string());
 				widgets::fill(*output, choices, value.is_string() ? value.get<std::string>() : value.dump());
 			}
 			if (Rml::Element* row = box->QuerySelector("[row=output]"))
@@ -2376,6 +2440,14 @@ namespace gnubase::ui
 		switch (event.GetId())
 		{
 		case Rml::EventId::Mousedown:
+			// Reselecting the current port sends no Change event, but Shift+Alt must still route the other tracks.
+			if (m_shiftAlt && event.GetParameter<int>("button", 0) == 0)
+				if (const Rml::Element* option = target->GetTagName() == "option" ? target : target->Closest("option");
+					option != nullptr && option->HasAttribute("selected") &&
+					option->Closest("select[control=output]") != nullptr)
+					if (const Json* track = findIn(m_project, "tracks", m_track);
+						track != nullptr && track->at("type") == "midi")
+						changeMidiOutput(option->GetAttribute<Rml::String>("value", "0"));
 			m_soloHold.pressed(target);
 			// A press on a step or an arranger event, not on its buttons or repeat mode, may drag it into the chain
 			// list: the document tells of the release wherever it is.
@@ -3033,6 +3105,12 @@ namespace gnubase::ui
 				return;
 			}
 		}
+		else if (const Json* track = findIn(m_project, "tracks", m_track);
+			name == "output" && track != nullptr && track->at("type") == "midi")
+		{
+			changeMidiOutput(event.GetParameter<Rml::String>("value", "0"));
+			return;
+		}
 		else if (name == "input" || name == "output")
 		{
 			value = std::strtoull(event.GetParameter<Rml::String>("value", "0").c_str(), nullptr, 10);
@@ -3196,15 +3274,17 @@ namespace gnubase::ui
 	void Inspector::sendChannelChoice(Json parameters, Json commands)
 	{
 		// Bank and program share a record: a device patch may set both, while a bank typed changes only the bank.
-		const std::string name =
-			parameters.contains("bank") || parameters.contains("program") ? "patch" : parameters.begin().key();
+		const std::string name = parameters.contains("midiPort") || parameters.contains("device") ? "midiOutput"
+			: parameters.contains("bank") || parameters.contains("program")                       ? "patch"
+																			: parameters.begin().key();
 		if (commands.empty())
 		{
 			parameters["channel"] = m_channel.at("id");
 			commands.push_back({{"command", "channel.set"}, {"parameters", std::move(parameters)}});
 		}
-		const std::string key = name == "midiInput" ? m_stepOwner + "choice midiInput"
-													: stepKey(m_stepOwner, m_channel.at("id"), "choice " + name);
+		const std::string key = name == "midiInput" || name == "midiOutput"
+			? m_stepOwner + "choice " + name
+			: stepKey(m_stepOwner, m_channel.at("id"), "choice " + name);
 		// Keep earlier choices only while their record is ahead of the displayed channel. A later choice must
 		// not revive values from before a change by another client, even without a whole-project read (#1881).
 		const Json* previous = m_binding.shown(key, m_read);
