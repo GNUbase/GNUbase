@@ -187,8 +187,8 @@ namespace gnubase::ui
 		// alone, for the context menu. Find Track/Channel selects the channel it finds.
 		void select(uint64_t id, bool additive, bool range);
 		void showSelection();
-		// Input or Output Routing, with Shift+Alt for all selected channels with that kind of routing (p. 471),
-		// in one transaction so the engine can refuse any feedback loop without leaving a partial change.
+		// Input or Output Routing, with Shift+Alt for one destination on the selection and Shift for consecutive
+		// destinations (p. 471), in one transaction. Each channel must offer its assigned destination in its list.
 		void setRouting(const MixerChannel& source, const std::string& param, uint64_t destination);
 		// The selected channels' tracks, in mixer order, without those inside other selected folders.
 		std::vector<uint64_t> selectedTracks() const;
@@ -320,6 +320,7 @@ namespace gnubase::ui
 
 		std::vector<Subscription> m_subscriptions;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it went
-		bool m_routeAll = false; // Shift+Alt at the input event, before a routing drop-down emits its change
+		bool m_routeAll = false;       // Shift+Alt at the input event, before a routing drop-down emits its change
+		bool m_routeIncrement = false; // Shift without Alt at that input event
 	};
 }

@@ -1604,13 +1604,19 @@ namespace gnubase::ui
 			if (!alive.expired() && !result.ok())
 				requestProject(); // a refused route restores the list's previous value too
 		};
-		if (!m_routeAll || m_selected.count(source.id) == 0)
+		if ((!m_routeAll && !m_routeIncrement) || m_selected.count(source.id) == 0)
 		{
 			m_binding.send("channel.set", {{"channel", source.id}, {param, destination}}, answered);
 			return;
 		}
 		Json commands = Json::array();
 		const std::string destinationValue = std::to_string(destination);
+		// The opened list defines the sequence. No Bus disconnects the selection, without incrementing.
+		const bool increment = m_routeIncrement && destination != 0;
+		const widgets::Options destinations =
+			param == "input" ? inputChoices(m_project, source.id) : outputChoices(m_project, source.type, source.id);
+		auto next = std::find_if(destinations.begin(), destinations.end(),
+			[&destinationValue](const auto& choice) { return choice.first == destinationValue; });
 		for (const MixerChannel& channel : m_channels)
 		{
 			if (m_selected.count(channel.id) == 0 || channel.channel == nullptr || channel.type == "vca")
@@ -1618,15 +1624,24 @@ namespace gnubase::ui
 			// Only audio tracks have Input Routing; MIDI outputs take instruments instead of audio destinations.
 			if (param == "input" ? channel.type != "audio" : (channel.type == "midi") != (source.type == "midi"))
 				continue;
+			std::string value = destinationValue;
+			if (increment)
+			{
+				// Our end-of-list policy: leave later routes unchanged. The manual does not specify this case.
+				if (next == destinations.end())
+					break;
+				value = next->first;
+				++next;
+			}
 			// A selected group keeps its output when the other selected channels are routed into it, as its own
 			// list excludes itself. The input lists likewise exclude sources whose audio would come back.
 			const widgets::Options choices = param == "input" ? inputChoices(m_project, channel.id)
 															  : outputChoices(m_project, channel.type, channel.id);
-			if (std::none_of(choices.begin(), choices.end(),
-					[&destinationValue](const auto& choice) { return choice.first == destinationValue; }))
+			if (std::none_of(
+					choices.begin(), choices.end(), [&value](const auto& choice) { return choice.first == value; }))
 				continue;
 			commands.push_back(
-				{{"command", "channel.set"}, {"parameters", {{"channel", channel.id}, {param, destination}}}});
+				{{"command", "channel.set"}, {"parameters", {{"channel", channel.id}, {param, std::stoull(value)}}}});
 		}
 		if (!commands.empty())
 			m_binding.send("history.transaction",
@@ -2243,14 +2258,17 @@ namespace gnubase::ui
 		if (target == nullptr)
 			return;
 		if (event.GetId() == Rml::EventId::Mousedown || event.GetId() == Rml::EventId::Keydown)
+		{
 			m_routeAll = held(event, "shift_key") && held(event, "alt_key");
+			m_routeIncrement = held(event, "shift_key") && !held(event, "alt_key");
+		}
 		if (event.GetId() == Rml::EventId::Click && event.GetPhase() == Rml::EventPhase::Capture)
 		{
 			// RmlUi sends no change when the chosen option already has the list's value, but a shared routing
 			// choice still changes the other selected channels. Capture it before the drop-down consumes the click.
 			const Rml::Element* option = target->GetTagName() == "option" ? target : target->Closest("option");
 			Rml::Element* control = option != nullptr ? option->Closest("select") : nullptr;
-			if (m_routeAll && control != nullptr && !option->HasAttribute("disabled"))
+			if ((m_routeAll || m_routeIncrement) && control != nullptr && !option->HasAttribute("disabled"))
 			{
 				const std::string param = attribute(*control, "param");
 				if ((param == "input" || param == "output") &&
