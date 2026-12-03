@@ -7,6 +7,7 @@
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
 
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -20,8 +21,8 @@ namespace gnubase::ui
 	class InstrumentRack final : private Rml::EventListener
 	{
 	public:
-		InstrumentRack(
-			EngineBinding& binding, ProjectReads& reads, Rml::Element& element, std::function<void()> addTrack);
+		InstrumentRack(EngineBinding& binding, ProjectReads& reads, Rml::Element& element,
+			std::function<void()> addTrack, std::function<void(uint64_t)> editInstrument);
 		~InstrumentRack() override;
 		InstrumentRack(const InstrumentRack&) = delete;
 		InstrumentRack& operator=(const InstrumentRack&) = delete;
@@ -38,6 +39,7 @@ namespace gnubase::ui
 		EngineBinding& m_binding;
 		ProjectReads& m_reads;
 		std::function<void()> m_addTrack;
+		std::function<void(uint64_t)> m_editInstrument;
 		Rml::ObserverPtr<Rml::Element> m_view;
 		engine::Json m_project = engine::Json::object();
 		engine::Json m_entries = engine::Json::array();
