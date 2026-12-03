@@ -64,6 +64,10 @@ namespace gnubase::engine
 	// The most audio channels a channel format has.
 	inline constexpr int g_maxFormatChannels = 8;
 
+	// What a channel of a file with channels channels is called when the file is split into mono files: its speaker
+	// in defaultFormat(channels), or its number from 1 beyond g_maxFormatChannels.
+	std::string splitChannelName(int channels, int channel);
+
 	// The gain of each source channel in each destination channel, gains[to * channelCount(from) + from], for audio
 	// that a channel in the format from sends to a destination in the format to. Speakers that both formats have
 	// connect one to one. The others fold into the destination's speakers by the reference's downmix tables, chained

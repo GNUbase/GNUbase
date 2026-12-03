@@ -289,6 +289,26 @@
 	display: none;
 }
 
+/* The object selection tool's selection rectangle and the trim tool's line while they are dragged (p. 1215): code
+   sets where they are, the line's length and its turn about its start, and .shown; the themes draw them. */
+.key-editor-grid .tool-rectangle, .key-editor-trim-line
+{
+	display: none;
+	position: absolute;
+	box-sizing: border-box;
+	pointer-events: none;
+}
+
+.key-editor-trim-line
+{
+	transform-origin: 0 0;
+}
+
+.key-editor-grid .tool-rectangle.shown, .key-editor-trim-line.shown
+{
+	display: block;
+}
+
 /* Per-note expression (reference manual pp. 1303-1313, docs/features/note-expression.md). Code places each step of an
    expression, from one point to the next, in percent of its note or of the expression editor: a line at its value,
    which the theme draws as the step's background, in the expression's Parameter Color if it has one (#2120).

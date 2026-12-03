@@ -1078,6 +1078,17 @@
 	{
 		color: #f1f4ff;
 	}
+	.key-editor-grid .tool-rectangle
+	{
+		border-width: 1dp;
+		border-color: #10dff2;
+		background-color: #10dff21a;
+	}
+	.key-editor-trim-line
+	{
+		height: 1dp;
+		background-color: #10dff2;
+	}
 	.key-editor-step-cursor
 	{
 		background-color: #10dff2;

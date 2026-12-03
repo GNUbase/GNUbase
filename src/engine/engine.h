@@ -267,8 +267,9 @@ namespace gnubase::engine
 		plugins::HostManager& pluginHosts();
 		// The plugin manager window's data: the known plugins, the blocklist, hidden plugins and the collections.
 		plugins::PluginManager& pluginManager();
-		// Command thread: prepare a render from the current snapshot, or start background work.
-		Jobs::Work prepareMixdown(const Json& parameters);
+		// Command thread: prepare a render from the current snapshot, or of project (the project as JSON) if given, or
+		// start background work.
+		Jobs::Work prepareMixdown(const Json& parameters, const std::optional<Json>& project = std::nullopt);
 		Json startJob(std::string kind, Jobs::Work work);
 		bool jobCancelled(JobId job) const;
 

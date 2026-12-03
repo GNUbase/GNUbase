@@ -189,7 +189,8 @@ namespace gnubase::ui
 		void setRouting(const MixerChannel& source, const std::string& param, uint64_t destination);
 		// The selected channels' tracks, in mixer order, without those inside other selected folders.
 		std::vector<uint64_t> selectedTracks() const;
-		// The visibility agents that work on the selection (reference manual p. 456).
+		// The visibility agents that work on the selection, the tracks' data or a channel's connections (reference
+		// manual p. 456).
 		void agent(const std::string& agent);
 		// Move Selected Channels (reference manual p. 496): newFolder, previous, next, first or last.
 		void moveSelected(const std::string& command);

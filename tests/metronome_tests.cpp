@@ -6,6 +6,7 @@
 #include "engine/metronome/clicks.h"
 #include "engine/metronome/metronome.h"
 #include "engine/midifile/smf.h"
+#include "scripting/runtime.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -17,6 +18,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -261,6 +263,25 @@ TEST_CASE("metronome.set changes the given settings, checks them and is no undo 
 		reject(client, "metronome.setPattern", {{"numerator", 4}, {"denominator", 4}, {"accents", {1, 4294967297LL}}}),
 		ContainsSubstring("accents"));
 	CHECK(run(client, "metronome.get") == before);
+}
+
+TEST_CASE("the MIDI click accepts zero to clear its instrument destination from Lua", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const auto track = run(client, "track.add", {{"type", "instrument"}}).at("track").at("id").get<ObjectId>();
+	run(client, "metronome.set", {{"midi", {{"destination", channelOf(client, track)}}}});
+	const Json cleared = run(client, "metronome.set", {{"midi", {{"destination", 0}, {"port", ""}}}});
+	CHECK(cleared.at("midi").at("destination").is_null());
+	CHECK(cleared.at("midi").at("port").get<std::string>().empty());
+	run(client, "metronome.set", {{"midi", {{"destination", channelOf(client, track)}}}});
+	std::ostringstream output;
+	gnubase::scripting::Runtime lua(engine, gnubase::scripting::Trust::Untrusted, output);
+	const auto error = lua.run("gnubase.metronome.set{midi = {destination = 0, port = ''}}", "clear-click");
+	INFO(error.value_or(""));
+	REQUIRE(!error.has_value());
+	CHECK(run(client, "metronome.get").at("midi").at("destination").is_null());
+	CHECK_THAT(reject(client, "metronome.set", {{"midi", {{"destination", -1}}}}), ContainsSubstring("destination"));
 }
 
 TEST_CASE("the metronome settings are saved with the project, and files without them get the defaults", "[integration]")

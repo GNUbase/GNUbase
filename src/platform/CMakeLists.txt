@@ -98,9 +98,32 @@ gnubase_target_defaults(gnubase-rtcheck)
 # On Linux it checks the C heap too (malloc, free, posix_memalign and so on, which third-party code calls): the
 # executable defines those functions in allocationcheck.cpp and hands them on to glibc's allocator. That file is kept
 # out of link-time optimization and builtin handling, so the definitions stay plain functions the dynamic linker binds
-# every library's calls to. Not in sanitizer builds, which replace the C heap themselves. On Windows, debug builds hook
-# the C runtime's heap instead; macOS has no such hook.
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT GNUBASE_SANITIZERS)
+# every library's calls to. Not in sanitizer builds, which replace the C heap themselves: allocationcheck.h turns it off
+# when the compiler sanitizes, whether through GNUBASE_SANITIZERS or CMAKE_CXX_FLAGS. On Windows, debug builds hook the C
+# runtime's heap instead; macOS has no such hook. The C library has to export its allocator under glibc's names:
+# musl doesn't, so there the checker sees C++ allocations only.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+	include(CheckCSourceCompiles)
+	check_c_source_compiles([[
+		#include <stddef.h>
+		void* __libc_malloc(size_t);
+		void* __libc_calloc(size_t, size_t);
+		void* __libc_realloc(void*, size_t);
+		void __libc_free(void*);
+		void* __libc_memalign(size_t, size_t);
+		void* __libc_valloc(size_t);
+		void* __libc_pvalloc(size_t);
+		int main(void)
+		{
+			__libc_free(__libc_realloc(__libc_malloc(1), 2));
+			__libc_free(__libc_calloc(1, 1));
+			__libc_free(__libc_memalign(16, 16));
+			__libc_free(__libc_valloc(1));
+			__libc_free(__libc_pvalloc(1));
+			return 0;
+		}]] GNUBASE_HAVE_LIBC_ALLOCATOR)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND GNUBASE_HAVE_LIBC_ALLOCATOR)
 	target_compile_definitions(gnubase-rtcheck PUBLIC GNUBASE_RTCHECK_MALLOC)
 	target_compile_options(gnubase-rtcheck PRIVATE -fno-builtin)
 	set_target_properties(gnubase-rtcheck PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF

@@ -36,16 +36,16 @@ namespace gnubase::ui
 	// The File menu's project commands as UI commands with the reference's keys: file.new (the start screen),
 	// file.open, file.save, file.saveAs, file.saveNewVersion, file.saveTemplate, file.backup and file.revert, plus
 	// file.quit. They ask through the OS's file dialogs (Shell::showFileDialog) and GNUbase's own (the documents
-	// start-screen.rml, save-template.rml, backup-project.rml, backup-progress.rml, discard-changes.rml,
-	// replace-file.rml and project-error.rml in folder), and do everything with engine commands. Opening another
-	// project, reverting and quitting ask first if the project has unsaved changes, saving first leaves the text fields
-	// being typed in, so that what they send on blur is saved too, and a command that fails shows its error, as does an
-	// auto save that fails. A dialog that comes while another is open, such as the unsaved changes question or an
-	// error, waits for it instead of being dropped; an error, and the question before Save As replaces a file, whose
-	// window went while it waited shows in the main window. A backup shows its progress, which Cancel stops, and
-	// whether it couldn't read files or open the backup. Quitting asks however it is asked for: File > Quit, the main
-	// window's close button or the OS (Shell::onQuitRequest). Use it on the UI thread; the key commands, the binding
-	// and the shell must outlive it.
+	// start-screen.rml, save-template.rml, delete-template.rml, backup-project.rml, backup-progress.rml,
+	// discard-changes.rml, replace-file.rml and project-error.rml in folder), and do everything with engine commands.
+	// Opening another project, reverting and quitting ask first if the project has unsaved changes, saving first leaves
+	// the text fields being typed in, so that what they send on blur is saved too, and a command that fails shows its
+	// error, as does an auto save that fails. A dialog that comes while another is open, such as the unsaved changes
+	// question or an error, waits for it instead of being dropped; an error, and the question before Save As replaces a
+	// file, whose window went while it waited shows in the main window. A backup shows its progress, which Cancel
+	// stops, and whether it couldn't read files or open the backup. Quitting asks however it is asked for: File > Quit,
+	// the main window's close button or the OS (Shell::onQuitRequest). Use it on the UI thread; the key commands, the
+	// binding and the shell must outlive it.
 	class ProjectFiles final : private Rml::EventListener
 	{
 	public:
@@ -57,7 +57,7 @@ namespace gnubase::ui
 		ProjectFiles& operator=(ProjectFiles&&) = delete;
 
 		// Opens the start screen in the window, modal: Create Empty Project, the templates, the recent projects and
-		// Open Other. File > New Project opens it, and the app at its start.
+		// Open Other, and the lists' context menus. File > New Project opens it, and the app at its start.
 		void openStartScreen(Window& window);
 		// Starts a new empty project unless the user wants to keep unsaved changes, asking in the window, then runs
 		// then (File > Import > MIDI File into a new project, #478). A failure shows its error instead.
@@ -185,6 +185,15 @@ namespace gnubase::ui
 		// then shows nothing more. False if progress isn't a running backup's progress.
 		bool cancelBackupOf(Rml::Element* progress);
 		void showStartScreen(Rml::ElementDocument& dialog, const engine::Json& templates, const engine::Json& recent);
+		// The start screen's context menus (reference manual pp. 122-123) close it and act on the row it selected:
+		// renameTemplate asks for the template's new name (save-template.rml), deleteTemplate whether to delete it
+		// (delete-template.rml). Afterwards, also after Cancel or a failure, reopenStartScreen opens the start screen
+		// in the window again, unless quitting closed the dialog or the window went. thenStartScreen is a command's
+		// done that shows its error (reportFailure) and then reopens the start screen.
+		void renameTemplate(Window& window, const std::string& name);
+		void deleteTemplate(Window& window, const std::string& name);
+		void reopenStartScreen(WindowId id);
+		std::function<void(const engine::Result&)> thenStartScreen(Window& window);
 
 		EngineBinding& m_binding;
 		Shell& m_shell;

@@ -114,6 +114,7 @@ add_library(gnubase-engine STATIC
 	audio/sampleloader.cpp audio/sampleloader.h
 	audio/sequencer.cpp audio/sequencer.h
 	audio/stripsections.cpp audio/stripsections.h
+	audio/syncoutput.cpp audio/syncoutput.h
 	audio/transport.cpp audio/transport.h
 	audiofile/audiofile.h
 	audiofile/diskstream.cpp audiofile/diskstream.h
@@ -144,6 +145,7 @@ add_library(gnubase-engine STATIC
 	document/midiedits.cpp
 	document/midifilecommands.cpp
 	document/mixerviews.cpp document/mixerviews.h
+	document/multichannel.cpp document/multichannel.h
 	document/nudge.cpp document/nudge.h
 	document/omfcommands.cpp document/omfcommands.h
 	document/parameters.cpp
