@@ -7,6 +7,7 @@ add_library(gnubase-platform STATIC
 	audio/dummydevice.cpp audio/dummydevice.h
 	audio/inputfifo.h
 	audio/sampleformat.cpp audio/sampleformat.h
+	cd/drive.cpp cd/drive.h
 	crashdump.h
 	crashhandler.cpp crashhandler.h
 	files.cpp files.h
