@@ -13,9 +13,10 @@ namespace gnubase::ui
 {
 	using engine::Json;
 
-	InstrumentRack::InstrumentRack(
-		EngineBinding& binding, ProjectReads& reads, Rml::Element& element, std::function<void()> addTrack)
-		: m_binding(binding), m_reads(reads), m_addTrack(std::move(addTrack))
+	InstrumentRack::InstrumentRack(EngineBinding& binding, ProjectReads& reads, Rml::Element& element,
+		std::function<void()> addTrack, std::function<void(uint64_t)> editInstrument)
+		: m_binding(binding), m_reads(reads), m_addTrack(std::move(addTrack)),
+		  m_editInstrument(std::move(editInstrument))
 	{
 		element.SetInnerRML(R"(<div id="instrument-rack" class="instrument-rack"><div class="toolbar">)"
 							R"(<button id="instrument-add-track">Add Track Instrument</button></div>)"
@@ -117,7 +118,9 @@ namespace gnubase::ui
 				Rml::StringUtilities::EncodeRml(entry.at("name").get<std::string>()) +
 				R"(</div><div class="instrument-type">)" +
 				Rml::StringUtilities::EncodeRml(name == m_names.end() ? instrument : name->second) +
-				R"(</div><button class="instrument-add-midi" channel=")" +
+				R"(</div><button class="instrument-edit" channel=")" +
+				std::to_string(entry.at("channel").get<uint64_t>()) + R"(">Edit Instrument</button>)" +
+				R"(<button class="instrument-add-midi" channel=")" +
 				std::to_string(entry.at("channel").get<uint64_t>()) + R"(">Add MIDI Track</button></div>)";
 		}
 		// Keep the buttons (and their focus) while edits elsewhere leave the rack as it was.
@@ -147,6 +150,11 @@ namespace gnubase::ui
 		if (button->GetId() == "instrument-add-track")
 		{
 			m_addTrack();
+			return;
+		}
+		if (button->IsClassSet("instrument-edit"))
+		{
+			m_editInstrument(button->GetAttribute<uint64_t>("channel", 0));
 			return;
 		}
 		if (!button->IsClassSet("instrument-add-midi"))

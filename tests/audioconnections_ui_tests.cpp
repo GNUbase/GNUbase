@@ -3,6 +3,7 @@
 #include "uiapp.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -66,6 +67,28 @@ namespace
 	{
 		return ".connection-bus[bus='" + std::to_string(bus.at("id").get<uint64_t>()) + "']";
 	}
+
+	Json channel(test::UiApp& app, const Json& id)
+	{
+		const Json channels = app.call("project.get").at("channels");
+		const auto found =
+			std::find_if(channels.begin(), channels.end(), [&id](const Json& item) { return item.at("id") == id; });
+		REQUIRE(found != channels.end());
+		return *found;
+	}
+
+	std::string groupRow(const Json& id)
+	{
+		return ".connection-group[channel='" + std::to_string(id.get<uint64_t>()) + "']";
+	}
+
+	void settle(test::UiApp& app)
+	{
+		REQUIRE(!app.lua().run("gnubase.engine.version()", "connections event barrier").has_value());
+		REQUIRE(app.waitUntil(
+			[&] { return !app.lua().run("assert(not AudioConnections.pending)", "connections settled").has_value(); }));
+	}
+
 }
 
 TEST_CASE("Audio Connections adds, renames and removes busses and sets the Main Mix", "[ui]")
@@ -217,4 +240,189 @@ TEST_CASE("Audio Connections expands busses, reports errors and follows external
 	app.keys().run("window.audioConnections", Json::object(), app.main(), nullptr);
 	CHECK(elements(app, "#audio-connections").size() == 1);
 	CHECK(elements(app, "#bus-preset-name")[0].at("value") == "Unfinished");
+}
+
+TEST_CASE("Audio Connections Group Effect adds tracks and follows routing without offering loops", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	open(app);
+	click(app, "#connections-groups");
+	click(app, "#connections-add-group");
+	REQUIRE(elements(app, "#track-name").size() == 1);
+	type(app, "#track-name", "Submix & drums");
+	click(app, "#add-track-confirm");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-group").size() == 1; }));
+	const Json group = app.call("project.get").at("tracks").back();
+	CHECK(group.at("type") == "group");
+	click(app, "#connections-add-effect");
+	type(app, "#track-name", "Room");
+	click(app, "#add-track-confirm");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-group").size() == 2; }));
+	const Json effect = app.call("project.get").at("tracks").back();
+	CHECK(effect.at("type") == "effect");
+	const std::string source = groupRow(group.at("channel"));
+	const std::string destination = groupRow(effect.at("channel"));
+	choose(app, source + " .group-output", std::to_string(effect.at("channel").get<uint64_t>()));
+	REQUIRE(app.waitUntil([&] { return channel(app, group.at("channel")).at("output") == effect.at("channel"); }));
+	const Json options = test::selectOptions(app, destination + " .group-output");
+	CHECK(std::none_of(options.begin(), options.end(),
+		[&](const Json& option) { return option.at("value") == std::to_string(group.at("channel").get<uint64_t>()); }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, source + " .group-output") == "Stereo Out"; }));
+	// An off send closes a potential loop too, and changes from another client update the lists.
+	app.call("channel.set",
+		{{"channel", effect.at("channel")}, {"sends", {{{"send", 1}, {"destination", group.at("channel")}}}}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json choices = test::selectOptions(app, source + " .group-output");
+			return std::none_of(choices.begin(), choices.end(), [&](const Json& option)
+				{ return option.at("value") == std::to_string(effect.at("channel").get<uint64_t>()); });
+		}));
+	// An output bus feeding a recording track can also lead back to the group.
+	app.call("channel.set", {{"channel", group.at("channel")}, {"output", 0}});
+	const Json recording = app.call("track.add", {{"type", "audio"}}).at("channel").at("id");
+	const Json outputBus = busses(app)[1].at("id");
+	app.call("channel.set", {{"channel", recording}, {"input", outputBus}, {"output", group.at("channel")}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json choices = test::selectOptions(app, source + " .group-output");
+			return std::none_of(choices.begin(), choices.end(),
+				[&](const Json& option) { return option.at("value") == std::to_string(outputBus.get<uint64_t>()); });
+		}));
+	type(app, source + " .group-name", "Drums <mix>");
+	app.ui().key(std::nullopt, "Return");
+	REQUIRE(app.waitUntil([&] { return app.call("project.get").at("tracks")[0].at("name") == "Drums <mix>"; }));
+	settle(app);
+	const Json output = busses(app)[1].at("id");
+	REQUIRE(!app.lua()
+			.run(R"lua(
+		local get = gnubase.project.get
+		connectionProjectReads = 0
+		gnubase.project.get = function(...)
+			connectionProjectReads = connectionProjectReads + 1
+			return get(...)
+		end
+	)lua",
+				"count connections project reads")
+			.has_value());
+	app.call("channel.set", {{"channel", group.at("channel")}, {"volume", -6.0}});
+	app.call("channel.set", {{"channel", effect.at("channel")}, {"sends", {{{"send", 1}, {"level", -12.0}}}}});
+	app.call("bus.set", {{"bus", output}, {"volume", -3.0}});
+	settle(app);
+	CHECK(!app.lua().run("assert(connectionProjectReads == 0)", "no level-only project reads").has_value());
+	click(app, destination + " .group-remove");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-group").size() == 1; }));
+	CHECK(app.call("project.get").at("tracks").size() == 2);
+}
+
+TEST_CASE("Audio Connections creates mapped child busses and refuses duplicate parent channels", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.call("audio.setDevice", {{"outputChannels", 8}});
+	const Json parent = app.call("bus.add", {{"direction", "output"}, {"format", "5.1"}}).at("bus");
+	open(app);
+	click(app, "#connections-outputs");
+	click(app, row(parent) + " .bus-add-child");
+	choose(app, "#bus-format", "stereo");
+	type(app, "#bus-name", "Rear pair");
+	choose(app, ".child-channel[index='1']", "4");
+	choose(app, ".child-channel[index='2']", "5");
+	click(app, "#bus-create");
+	REQUIRE(app.waitUntil([&] { return busses(app).size() == 4; }));
+	const Json child = busses(app).back();
+	CHECK(child.at("parent") == parent.at("id"));
+	CHECK(child.at("parentChannels") == Json({4, 5}));
+	REQUIRE(app.waitUntil([&] { return elements(app, row(child)).size() == 1; }));
+	CHECK(elements(app, row(child) + " .bus-port")[0].at("attributes").contains("disabled"));
+	click(app, row(parent) + " .bus-format");
+	app.ui().click(std::nullopt, {row(child) + " .bus-format", 0, std::nullopt}, ui::MouseButton::Left, 1, {"Shift"});
+	click(app, "#connections-remove-selected");
+	REQUIRE(app.waitUntil([&] { return busses(app).size() == 2; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return elements(app, row(child)).size() == 1; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return elements(app, row(child)).empty(); }));
+	click(app, row(parent) + " .bus-add-child");
+	choose(app, ".child-channel[index='2']", "0");
+	click(app, "#bus-create");
+	CHECK(!elements(app, "#add-bus-message")[0].at("text").get<std::string>().empty());
+	CHECK(busses(app).size() == 3);
+	app.call("project.new");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#add-bus").empty(); }));
+}
+
+TEST_CASE("Audio Connections selects ranges and renames or removes selected busses in one undo step", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	const Json second = app.call("bus.add", {{"direction", "input"}}).at("bus");
+	const Json third = app.call("bus.add", {{"direction", "input"}}).at("bus");
+	open(app);
+	const Json first = busses(app)[0];
+	click(app, row(first) + " .bus-format");
+	app.ui().click(std::nullopt, {row(third) + " .bus-format", 0, std::nullopt}, ui::MouseButton::Left, 1, {"Shift"});
+	CHECK(elements(app, ".connection-bus.selected").size() == 3);
+	type(app, row(second) + " .bus-name", "Input 09");
+	app.ui().key(std::nullopt, "Return");
+	REQUIRE(app.waitUntil([&] { return busses(app).back().at("name") == "Input 10"; }));
+	CHECK(busses(app)[0].at("name") == "Input 11");
+	app.call("history.undo");
+	REQUIRE(
+		app.waitUntil([&] { return elements(app, row(second) + " .bus-name")[0].at("value") == second.at("name"); }));
+	settle(app);
+	app.ui().click(std::nullopt, {row(second) + " .bus-format", 0, std::nullopt}, ui::MouseButton::Left, 1, {"Mod"});
+	CHECK(elements(app, ".connection-bus.selected").size() == 2);
+	type(app, row(first) + " .bus-name", "Bus A");
+	app.ui().key(std::nullopt, "Backspace");
+	app.ui().text(std::nullopt, "A");
+	CHECK(busses(app).size() == 4); // Backspace in a text field must not remove busses
+	app.ui().key(std::nullopt, "Return");
+	REQUIRE(app.waitUntil([&] { return busses(app).back().at("name") == "Bus B"; }));
+	CHECK(busses(app)[0].at("name") == "Bus A");
+	app.call("history.undo");
+	settle(app);
+	app.ui().click(std::nullopt, {row(first) + " .bus-format", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	click(app, "#connections-remove-menu");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-bus").size() == 1; }));
+	CHECK(busses(app).back().at("id") == second.at("id"));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-bus").size() == 3; }));
+	settle(app);
+	click(app, row(first) + " .bus-format");
+	app.ui().key(std::nullopt, "Backspace");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-bus").size() == 2; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-bus").size() == 3; }));
+}
+
+TEST_CASE("Audio Connections assigns ports to selected busses consecutively or with the same mapping", "[ui]")
+{
+	const bool same = GENERATE(false, true);
+	INFO("same mapping: " << same);
+	test::UiApp app({1000, 700});
+	app.call("audio.setDevice", {{"inputChannels", 5}});
+	app.call("audio.setPort", {{"input", true}, {"name", "Input 3"}, {"visible", false}});
+	const Json second = app.call("bus.add", {{"direction", "input"}}).at("bus");
+	const Json before = busses(app);
+	open(app);
+	const std::string first = row(before[0]);
+	click(app, first + " .bus-format");
+	app.ui().click(std::nullopt, {row(second) + " .bus-format", 0, std::nullopt}, ui::MouseButton::Left, 1, {"Mod"});
+	const std::vector<std::string> held =
+		same ? std::vector<std::string>{"Shift", "Alt"} : std::vector<std::string>{"Shift"};
+	const ui::Target port{first + " .bus-port[speaker='1']", 0, std::nullopt};
+	app.ui().click(std::nullopt, port, ui::MouseButton::Left, 1, held);
+	app.shell().step(std::chrono::milliseconds(0));
+	app.ui().key(std::nullopt, same ? "Shift+Alt+Down" : "Shift+Down");
+	app.ui().key(std::nullopt, "Return");
+	app.shell().step(std::chrono::milliseconds(0));
+	const Json after = busses(app);
+	CHECK(after[0].at("ports") == Json({"Input 2", "Input 4"}));
+	CHECK(after.back().at("ports") == (same ? Json({"Input 2", "Input 4"}) : Json({"Input 5", ""})));
+	CHECK(after[1] == before[1]);
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return busses(app) == before; }));
+	settle(app);
+	CHECK(busses(app) == before);
 }

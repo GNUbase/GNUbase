@@ -11,7 +11,8 @@
 		dialog.collapsed = {}
 		dialog.preset = ""
 		local events = {"bus.added", "bus.changed", "bus.removed", "project.reset", "audio.changed",
-			"audio.portsChanged", "settings.changed"}
+			"audio.portsChanged", "settings.changed", "track.added", "track.changed", "track.removed",
+			"channel.changed"}
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -65,6 +66,10 @@
 					(bus.mainMix and ' checked' or '') ..
 					' onclick="AudioConnections.main(' .. bus.id .. ')"/>Main Mix</label>'
 			end
+			if not inherited and bus.channels > 2 then
+				title = title .. '<button class="bus-add-child" onclick="gnubase.ui.addChildBus{parent = ' ..
+					bus.id .. '}">Add Child Bus...</button>'
+			end
 			title = title .. '<button class="bus-remove" onclick="AudioConnections.remove(' .. bus.id ..
 				')">Remove</button></div>'
 			local speakers = {}
@@ -77,9 +82,31 @@
 					'"' .. (inherited and ' disabled' or '') .. ' onchange="AudioConnections.port(' .. bus.id .. ', ' ..
 					index .. ', element)">' .. portOptions(current) .. '</select></div>'
 			end
-			return '<div class="connection-bus' .. (inherited and ' child-bus' or '') ..
-				(collapsed and ' collapsed' or '') .. '" bus="' .. bus.id .. '">' .. title ..
-				'<div class="bus-speakers">' .. table.concat(speakers) .. '</div></div>'
+			return '<listitem class="connection-bus' .. (inherited and ' child-bus' or '') ..
+				(collapsed and ' collapsed' or '') .. '" bus="' .. bus.id .. '" value="' .. bus.id .. '">' .. title ..
+				'<div class="bus-speakers">' .. table.concat(speakers) .. '</div></listitem>'
+		end
+
+		local function routeKey(channel)
+			local links = {channel.input, channel.output, channel.format}
+			for _, send in ipairs(channel.sends) do links[#links + 1] = send.destination end
+			return table.concat(links, ",")
+		end
+
+		local function groupRow(track)
+			local channel = dialog.channels[track.channel]
+			local options = {}
+			for _, choice in ipairs(dialog.outputs[tostring(channel.id)] or {}) do
+				options[#options + 1] = option(choice.value, choice.text, tonumber(choice.value) == channel.output)
+			end
+			return '<listitem class="connection-group" channel="' .. channel.id .. '" value="' .. channel.id ..
+				'"><input type="text" class="group-name" value="' .. escape(track.name) ..
+				'" onchange="AudioConnections.renameGroup(' .. channel.id .. ', event)"/>' ..
+				'<span class="bus-format">' .. escape(channel.format) .. '</span>' ..
+				'<select class="group-output" onchange="AudioConnections.output(' .. channel.id .. ', element)">' ..
+				table.concat(options) .. '</select><button class="group-remove" ' ..
+				'onclick="AudioConnections.removeGroup(' ..
+				channel.id .. ')">Remove</button></listitem>'
 		end
 
 		function dialog.presets()
@@ -111,13 +138,37 @@
 			local status = gnubase.audio.get()
 			local device = status.device and status.device.name or "No Audio Device"
 			local rows = {}
-			for _, bus in ipairs(project.busses) do
-				if bus.direction == dialog.direction then rows[#rows + 1] = busRow(bus, device) end
+			dialog.channels = {}
+			dialog.routeKeys = {}
+			for _, channel in ipairs(project.channels) do
+				dialog.channels[channel.id] = channel
+				dialog.routeKeys[channel.id] = routeKey(channel)
 			end
-			dialog.document:GetElementById("connection-busses").inner_rml = table.concat(rows)
+			if dialog.direction == "groups" then
+				dialog.outputs = gnubase.ui.connectionOutputs{
+					tracks = project.tracks, channels = project.channels, busses = project.busses}
+				for _, track in ipairs(project.tracks) do
+					if track.type == "group" or track.type == "effect" then rows[#rows + 1] = groupRow(track) end
+				end
+			else
+				for _, bus in ipairs(project.busses) do
+					if bus.direction == dialog.direction and bus.parent == 0 then
+						rows[#rows + 1] = busRow(bus, device)
+						for _, child in ipairs(project.busses) do
+							if child.parent == bus.id then rows[#rows + 1] = busRow(child, device) end
+						end
+					end
+				end
+			end
+			dialog.document:GetElementById("audio-connections"):SetClass("groups", dialog.direction == "groups")
+			local view = dialog.document:GetElementById("connection-busses")
+			view.inner_rml = table.concat(rows)
+			if dialog.direction == "groups" then view:RemoveAttribute("contextmenu")
+			else view:SetAttribute("contextmenu", "connections-bus-menu") end
 			dialog.document:GetElementById("connections-inputs"):SetClass("selected", dialog.direction == "input")
 			dialog.document:GetElementById("connections-outputs"):SetClass("selected", dialog.direction == "output")
-			dialog.presets()
+			dialog.document:GetElementById("connections-groups"):SetClass("selected", dialog.direction == "groups")
+			if dialog.direction ~= "groups" then dialog.presets() end
 			dialog.updating = false
 		end
 
@@ -143,6 +194,7 @@
 
 		function dialog.show(direction)
 			dialog.direction = direction
+			dialog.document:GetElementById("connection-busses"):SetAttribute("value", "")
 			dialog.preset = ""
 			dialog.queueRefresh()
 		end
@@ -162,7 +214,76 @@
 		end
 
 		function dialog.rename(id, event)
-			if event.parameters.linebreak then call(gnubase.bus.set, {bus = id, name = event.parameters.value}) end
+			if not event.parameters.linebreak then return end
+			local ids = dialog.selected(id)
+			if #ids > 1 then
+				call(gnubase.bus.rename, {busses = ids, name = event.parameters.value})
+			else call(gnubase.bus.set, {bus = id, name = event.parameters.value}) end
+		end
+
+		function dialog.selected(first)
+			local ids, found = {}, false
+			for id in value("connection-busses"):gmatch("%d+") do
+				id = tonumber(id)
+				found = found or id == first
+				if id ~= first then ids[#ids + 1] = id end
+			end
+			if first then
+				if not found then return {first} end
+				table.insert(ids, 1, first)
+			end
+			return ids
+		end
+
+		function dialog.removeSelected()
+			local ids, selected, commands = dialog.selected(), {}, {}
+			for _, id in ipairs(ids) do selected[id] = true end
+			for _, id in ipairs(ids) do
+				local bus = dialog.busses[id]
+				-- A parent's removal takes its children with it.
+				if bus and not selected[bus.parent] then
+					commands[#commands + 1] = {command = "bus.remove", parameters = {bus = id}}
+				end
+			end
+			if #commands > 0 then
+				call(gnubase.history.transaction, {description = "Remove Selected Busses", commands = commands})
+			end
+		end
+
+		function dialog.key(event)
+			if dialog.direction == "groups" or event.parameters.key_identifier ~= rmlui.key_identifier.BACK then
+				return
+			end
+			local target = event.target_element
+			while target and target.id ~= "connection-busses" do
+				if target.tag_name == "input" or target.tag_name == "select" or target.tag_name == "textarea" then
+					return
+				end
+				target = target.parent_node
+			end
+			if target then
+				dialog.removeSelected()
+				event:StopPropagation()
+			end
+		end
+
+		function dialog.renameGroup(id, event)
+			if event.parameters.linebreak then
+				call(gnubase.track.set, {track = dialog.channels[id].track, name = event.parameters.value})
+			end
+		end
+
+		function dialog.output(id, element)
+			if dialog.updating then return end
+			local output = tonumber(element:GetAttribute("value"))
+			local channel = dialog.channels[id]
+			if output and output ~= channel.output then
+				if call(gnubase.channel.set, {channel = id, output = output}) then channel.output = output end
+			end
+		end
+
+		function dialog.removeGroup(id)
+			call(gnubase.track.remove, {track = dialog.channels[id].track})
 		end
 
 		function dialog.main(id)
@@ -187,8 +308,48 @@
 			local name = tostring(element:GetAttribute("value") or "")
 			-- A new select announces its initial selection during layout, after refresh's updating guard ends.
 			if name == ports[speaker] then return end
+			local ids = dialog.selected()
+			if speaker == 1 and dialog.portBatch and #ids > 1 and ids[1] == id then
+				dialog.assignPorts(ids, name)
+				return
+			end
 			ports[speaker] = name
 			if call(gnubase.bus.set, {bus = id, ports = ports}) then bus.ports = ports end
+		end
+
+		function dialog.portModifiers(event)
+			local parameters = event.parameters
+			dialog.portBatch = parameters.shift_key == true or parameters.shift_key == 1
+			dialog.portSame = parameters.alt_key == true or parameters.alt_key == 1
+		end
+
+		function dialog.assignPorts(ids, name)
+			local available, start = {}, 1
+			for _, port in ipairs(dialog.ports) do
+				if port.visible then
+					available[#available + 1] = port.name
+					if port.name == name then start = #available end
+				end
+			end
+			local commands, nextPort = {}, start
+			for _, id in ipairs(ids) do
+				local bus = dialog.busses[id]
+				if bus and bus.parent == 0 and bus.direction == dialog.direction then
+					local ports = {}
+					if dialog.portSame then nextPort = start end
+					for index = 1, bus.channels do
+						ports[index] = name ~= "" and (available[nextPort] or "") or ""
+						nextPort = nextPort + 1
+					end
+					commands[#commands + 1] = {command = "bus.set", parameters = {bus = id, ports = ports}}
+				end
+			end
+			if #commands > 0 and
+				call(gnubase.history.transaction, {description = "Assign Bus Ports", commands = commands}) then
+				for _, command in ipairs(commands) do
+					dialog.busses[command.parameters.bus].ports = command.parameters.ports
+				end
+			end
 		end
 
 		function dialog.applyPreset(force)
@@ -215,8 +376,19 @@
 		function dialog.load(document)
 			dialog.document = document
 			document:AddEventListener("connectionsrefresh", dialog.flush)
+			-- Capture before a drop-down consumes navigation keys; change events have no modifier fields.
+			document:AddEventListener("mousedown", dialog.portModifiers, true)
+			document:AddEventListener("keydown", dialog.portModifiers, true)
 			dialog.refresh()
 			dialog.follow = function(event)
+				if event.name == "project.reset" then
+					dialog.document:GetElementById("connection-busses"):SetAttribute("value", "")
+				elseif event.name == "channel.changed" then
+					local channel = event.data.channel
+					local key = routeKey(channel)
+					if dialog.routeKeys[channel.id] == key then return end
+					dialog.routeKeys[channel.id] = key
+				end
 				if event.name ~= "settings.changed" or (event.data.values or {})["audio.busPresets"] ~= nil then
 					dialog.queueRefresh()
 				end
@@ -236,29 +408,44 @@
 		<div class="connections-row">
 			<button id="connections-inputs" onclick="AudioConnections.show('input')">Inputs</button>
 			<button id="connections-outputs" onclick="AudioConnections.show('output')">Outputs</button>
+			<button id="connections-groups" onclick="AudioConnections.show('groups')">Group/Effect</button>
 			<div class="spacer"/>
 			<button onclick="gnubase.ui.command{command = 'window.studioSetup'}">Audio Settings...</button>
 		</div>
 		<div class="connections-row">
-			<button id="connections-add" onclick="AudioConnections.add()">Add Bus...</button>
-			<select id="bus-preset" onchange="AudioConnections.applyPreset()"/>
-			<button id="bus-preset-apply" onclick="AudioConnections.applyPreset(true)">Apply Preset</button>
-			<button id="bus-preset-remove" onclick="AudioConnections.removePreset()">Remove Preset</button>
-			<button id="connections-expand" onclick="AudioConnections.expand(true)">Expand All</button>
-			<button id="connections-collapse" onclick="AudioConnections.expand(false)">Collapse All</button>
+			<button class="io-only" id="connections-add" onclick="AudioConnections.add()">Add Bus...</button>
+			<button class="group-only" id="connections-add-group"
+				onclick="gnubase.ui.command{command = 'bus.addGroup'}">Add Group...</button>
+			<button class="group-only" id="connections-add-effect"
+				onclick="gnubase.ui.command{command = 'bus.addEffect'}">Add Effect...</button>
+			<select class="io-only" id="bus-preset" onchange="AudioConnections.applyPreset()"/>
+			<button class="io-only" id="bus-preset-apply"
+				onclick="AudioConnections.applyPreset(true)">Apply Preset</button>
+			<button class="io-only" id="bus-preset-remove"
+				onclick="AudioConnections.removePreset()">Remove Preset</button>
+			<button class="io-only" id="connections-expand" onclick="AudioConnections.expand(true)">Expand All</button>
+			<button class="io-only" id="connections-collapse"
+				onclick="AudioConnections.expand(false)">Collapse All</button>
 		</div>
-		<div class="connections-row">
+		<div class="connections-row io-only">
 			<input type="text" id="bus-preset-name" title="Preset Name"/>
 			<button id="bus-preset-save" onclick="AudioConnections.savePreset()">Save Preset</button>
+			<button id="connections-remove-selected"
+				onclick="AudioConnections.removeSelected()">Remove Selected Busses</button>
 		</div>
 		<div class="connections-row bus-columns">
-			<span>Bus Name</span><span>Speakers</span><span>Audio Device</span>
+			<span>Bus Name</span><span>Speakers</span><span class="io-only">Audio Device</span>
+			<span class="group-only">Output Routing</span>
 		</div>
-		<div id="connection-busses"/>
+		<listview id="connection-busses" multiple onkeydown="AudioConnections.key(event)"/>
 		<div class="connections-row">
 			<div id="connections-message" class="spacer"/>
 			<button id="connections-close" result="close">Close</button>
 		</div>
+		<menu id="connections-bus-menu">
+			<menuitem id="connections-remove-menu"
+				onclick="AudioConnections.removeSelected()">Remove Selected Busses</menuitem>
+		</menu>
 	</dialog>
 </body>
 </rml>
