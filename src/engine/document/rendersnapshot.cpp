@@ -970,7 +970,14 @@ namespace gnubase::engine
 					target != channelIndex.end() && target->second != own &&
 					snapshot->channels[static_cast<size_t>(target->second)].type == TrackType::Instrument &&
 					!midiSendLoops(project, render.id, target->first))
+				{
 					render.midiSendOutputs[s] = target->second;
+					// A MIDI track plays into the instrument it sends notes to, as into its output: solo keeps the
+					// two heard together. An instrument track's MIDI send plays while solo silences its audio.
+					if (render.type == TrackType::Midi)
+						feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(
+							static_cast<size_t>(target->second));
+				}
 			}
 			const std::array<Send, g_maxSends>& sends = project.channels.at(render.id).sends;
 			for (size_t s = 0; s < sends.size() && render.format != ChannelFormat::None; ++s)

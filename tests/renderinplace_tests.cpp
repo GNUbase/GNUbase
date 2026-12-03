@@ -1736,49 +1736,6 @@ TEST_CASE("a rendered event without transpose events gets the project root key a
 	CHECK(pitch() == Pitch{{0.0, 2.0}});
 }
 
-TEST_CASE("render in place refuses what it can't render", "[integration]")
-{
-	Session project;
-	const Session::Track audio = project.addTrack("Ramp");
-	CHECK_THAT(reject(project.client, "track.renderInPlace", {{"tracks", {audio.track}}, {"name", ""}}),
-		ContainsSubstring("parameters.name must be at least 1 character"));
-	const auto empty = run(project.client, "track.add", {{"type", "audio"}}).at("track").at("id").get<ObjectId>();
-	CHECK_THAT(reject(project.client, "track.renderInPlace", {{"tracks", {audio.track}}, {"start", 0}}),
-		ContainsSubstring("both"));
-	CHECK_THAT(reject(project.client, "track.renderInPlace", {{"tracks", {audio.track}}, {"start", 10}, {"end", 10}}),
-		ContainsSubstring("empty"));
-	CHECK_THAT(reject(project.client, "track.renderInPlace", {{"tracks", {empty}}}), ContainsSubstring("nothing"));
-
-	// The complete signal path ends after the mute: a muted track, or one that another track's solo silences, would
-	// render silence. Before the fader, mute and solo don't matter.
-	const Json complete = {{"tracks", {audio.track}}, {"processing", "completeSignalPath"}};
-	const auto tracks = [&project] { return run(project.client, "project.get").at("tracks").size(); };
-	run(project.client, "channel.set", {{"channel", audio.channel}, {"mute", true}});
-	CHECK_THAT(reject(project.client, "track.renderInPlace", complete), ContainsSubstring("silent"));
-	run(project.client, "track.renderInPlace", {{"tracks", {audio.track}}});
-	run(project.client, "history.undo");
-	run(project.client, "channel.set", {{"channel", audio.channel}, {"mute", false}});
-	const Session::Track soloed = project.addTrack("Soloed");
-	run(project.client, "channel.set", {{"channel", soloed.channel}, {"solo", true}});
-	CHECK_THAT(reject(project.client, "track.renderInPlace", complete), ContainsSubstring("silent"));
-	run(project.client, "channel.set", {{"channel", audio.channel}, {"solo", true}});
-	run(project.client, "track.renderInPlace", complete);
-	run(project.client, "history.undo");
-	run(project.client, "channel.set", {{"channel", audio.channel}, {"solo", false}});
-	run(project.client, "channel.set", {{"channel", soloed.channel}, {"solo", false}});
-	// A disabled track plays nothing, also in a range.
-	run(project.client, "track.set", {{"track", audio.track}, {"enabled", false}});
-	CHECK_THAT(reject(project.client, "track.renderInPlace", {{"tracks", {audio.track}}, {"start", 0}, {"end", 100}}),
-		ContainsSubstring("disabled"));
-	run(project.client, "track.set", {{"track", audio.track}, {"enabled", true}});
-	CHECK(tracks() == 3);
-
-	run(project.client, "track.freeze", {{"tracks", {audio.track}}, {"tail", 0}});
-	CHECK_THAT(reject(project.client, "track.renderInPlace", {{"tracks", {audio.track}}, {"processing", "dry"}}),
-		ContainsSubstring("frozen"));
-	CHECK(tracks() == 3);
-}
-
 namespace
 {
 	// The path of a media file of the project.
@@ -1792,6 +1749,69 @@ namespace
 		REQUIRE(!path.empty());
 		return path;
 	}
+
+	// The main mix's output bus.
+	ObjectId mainBus(Session& project)
+	{
+		const Json busses = run(project.client, "project.get").at("busses");
+		for (const Json& bus : busses)
+			if (bus.at("mainMix") == true)
+				return bus.at("id").get<ObjectId>();
+		FAIL("no main mix bus");
+		return 0;
+	}
+}
+
+TEST_CASE("render in place refuses what it can't render", "[integration]")
+{
+	Session project;
+	const Session::Track audio = project.addTrack("Ramp");
+	CHECK_THAT(reject(project.client, "track.renderInPlace", {{"tracks", {audio.track}}, {"name", ""}}),
+		ContainsSubstring("parameters.name must be at least 1 character"));
+	const auto empty = run(project.client, "track.add", {{"type", "audio"}}).at("track").at("id").get<ObjectId>();
+	CHECK_THAT(reject(project.client, "track.renderInPlace", {{"tracks", {audio.track}}, {"start", 0}}),
+		ContainsSubstring("both"));
+	CHECK_THAT(reject(project.client, "track.renderInPlace", {{"tracks", {audio.track}}, {"start", 10}, {"end", 10}}),
+		ContainsSubstring("empty"));
+	CHECK_THAT(reject(project.client, "track.renderInPlace", {{"tracks", {empty}}}), ContainsSubstring("nothing"));
+
+	// The complete signal paths go through the mute: a muted track would render silence. The render solos the track
+	// alone, so another track's solo doesn't matter. Before the fader, mute and solo don't matter.
+	const auto tracks = [&project] { return run(project.client, "project.get").at("tracks").size(); };
+	run(project.client, "channel.set", {{"channel", audio.channel}, {"mute", true}});
+	for (const char* processing : {"completeSignalPath", "completeSignalPathMasterFx"})
+		CHECK_THAT(
+			reject(project.client, "track.renderInPlace", {{"tracks", {audio.track}}, {"processing", processing}}),
+			ContainsSubstring("muted"));
+	run(project.client, "track.renderInPlace", {{"tracks", {audio.track}}});
+	run(project.client, "history.undo");
+	run(project.client, "channel.set", {{"channel", audio.channel}, {"mute", false}});
+	const Session::Track soloed = project.addTrack("Soloed");
+	run(project.client, "channel.set", {{"channel", soloed.channel}, {"solo", true}});
+	const Json complete = {{"tracks", {audio.track}}, {"processing", "completeSignalPath"}};
+	const Json rendered = run(project.client, "track.renderInPlace", complete);
+	CHECK(peakOf(samplesOf(mediaPath(project, rendered.at("media").at(0)))) > 0.01f);
+	run(project.client, "history.undo");
+	run(project.client, "channel.set", {{"channel", soloed.channel}, {"solo", false}});
+	// A track whose output ends, through its groups, in no output bus has no complete signal path.
+	const Json group = run(project.client, "track.add", {{"type", "group"}});
+	run(project.client, "channel.set", {{"channel", group.at("channel").at("id")}, {"output", 0}});
+	run(project.client, "channel.set", {{"channel", audio.channel}, {"output", group.at("channel").at("id")}});
+	CHECK_THAT(reject(project.client, "track.renderInPlace", complete), ContainsSubstring("no output bus"));
+	run(project.client, "history.undo");
+	run(project.client, "history.undo");
+	run(project.client, "history.undo");
+	// A disabled track plays nothing, also in a range.
+	run(project.client, "track.set", {{"track", audio.track}, {"enabled", false}});
+	CHECK_THAT(reject(project.client, "track.renderInPlace", {{"tracks", {audio.track}}, {"start", 0}, {"end", 100}}),
+		ContainsSubstring("disabled"));
+	run(project.client, "track.set", {{"track", audio.track}, {"enabled", true}});
+	CHECK(tracks() == 3);
+
+	run(project.client, "track.freeze", {{"tracks", {audio.track}}, {"tail", 0}});
+	CHECK_THAT(reject(project.client, "track.renderInPlace", {{"tracks", {audio.track}}, {"processing", "dry"}}),
+		ContainsSubstring("frozen"));
+	CHECK(tracks() == 3);
 }
 
 TEST_CASE("the complete signal path renders the groups and effect returns, + Master FX the main bus too (#760)",
@@ -1863,6 +1883,96 @@ TEST_CASE("the complete signal path renders the groups and effect returns, + Mas
 			}
 		run(project.client, "history.undo");
 	}
+}
+
+TEST_CASE(
+	"a complete signal path render locks the groups, effect channels and busses on its path (#760)", "[integration]")
+{
+	Session session;
+	const Session::Track source = session.addTrack("Source");
+	const Session::Track other = session.addTrack("Other");
+	const auto channelOf = [](const Json& added) { return added.at("channel").at("id").get<ObjectId>(); };
+	const ObjectId group = channelOf(run(session.client, "track.add", {{"type", "group"}}));
+	const ObjectId effect = channelOf(run(session.client, "track.add", {{"type", "effect"}}));
+	run(session.client, "channel.set",
+		{{"channel", source.channel}, {"output", group},
+			{"sends", {{{"send", 1}, {"destination", effect}, {"on", true}}}}});
+	const ObjectId bus = mainBus(session);
+	Client remote(session.engine, "remote");
+	const Json finished = gnubase::test::whileHeld(session.engine, session.client, "track.renderInPlace",
+		{{"tracks", {source.track}}, {"processing", "completeSignalPath"}, {"tail", 0}},
+		[&](uint64_t)
+		{
+			for (const ObjectId channel : {group, effect})
+				CHECK_THAT(reject(remote, "channel.set", {{"channel", channel}, {"volume", -6}}),
+					ContainsSubstring("being rendered"));
+			CHECK_THAT(reject(remote, "bus.set", {{"bus", bus}, {"volume", -6}}), ContainsSubstring("being rendered"));
+			run(remote, "channel.set", {{"channel", other.channel}, {"volume", -9}});
+		});
+	INFO(finished.dump());
+	CHECK(finished.at("state") == "done");
+}
+
+TEST_CASE("the complete signal path and a freeze of a soloed instrument keep the notes MIDI sends play into it",
+	"[integration]")
+{
+	// A MIDI track and an instrument track send notes into Synth: the complete signal path solos Synth alone, which
+	// mustn't silence those notes, only the sending instrument's own audio.
+	Session project;
+	const Session::Track synth = project.addSynth();
+	const Session::Track sender = project.addSynth();
+	const Json midi = run(project.client, "track.add", {{"type", "midi"}, {"timeBase", "linear"}});
+	const ObjectId midiChannel = midi.at("channel").at("id").get<ObjectId>();
+	const Json part =
+		run(project.client, "midiPart.add", {{"track", midi.at("track").at("id")}, {"position", 0}, {"length", 48000}});
+	run(project.client, "note.add",
+		{{"part", part.at("part").at("id")},
+			{"notes", {{{"position", 215040}, {"length", 430080}, {"pitch", 48}, {"velocity", 0.9}}}}});
+	const auto sendTo = [&](ObjectId channel, int semitones)
+	{
+		run(project.client, "channel.set",
+			{{"channel", channel},
+				{"midiSends",
+					{{"slots",
+						{{{"effect", "transformer"}, {"parameters", {{"value", semitones}}},
+							{"output", synth.channel}}}}}}});
+	};
+	sendTo(midiChannel, 0);
+	run(project.client, "channel.set", {{"channel", midiChannel}, {"output", 0}});
+	sendTo(sender.channel, 1);
+	const ObjectId bus = mainBus(project);
+
+	// The main mix without the sender's own audio, which the solo silences.
+	run(project.client, "channel.set", {{"channel", sender.channel}, {"output", 0}});
+	const std::vector<float> expected = project.mainMix();
+	const auto enable = [&](bool enabled)
+	{
+		for (const Json& track : {midi.at("track").at("id"), Json(sender.track)})
+			run(project.client, "track.set", {{"track", track}, {"enabled", enabled}});
+	};
+	enable(false);
+	REQUIRE(firstDifference(project.mainMix(), expected) >= 0); // the senders play notes
+	enable(true);
+	run(project.client, "channel.set", {{"channel", sender.channel}, {"output", bus}});
+
+	const Json result = run(project.client, "track.renderInPlace",
+		{{"tracks", {synth.track}}, {"processing", "completeSignalPath"}, {"start", 0}, {"end", 40000}});
+	CHECK(firstDifference(samplesOf(mediaPath(project, result.at("media").at(0))), expected) == -1);
+	run(project.client, "history.undo");
+
+	// A freeze of Synth while it is soloed holds the same notes as without the solo.
+	const auto freeze = [&project, &synth]
+	{
+		const Json frozen = run(project.client, "track.freeze", {{"tracks", {synth.track}}, {"tail", 0}});
+		const std::vector<float> samples =
+			samplesOf(frozen.at("tracks").at(0).at("frozen").at("path").get<std::string>());
+		run(project.client, "track.unfreeze", {{"tracks", {synth.track}}});
+		return samples;
+	};
+	const std::vector<float> unsoloed = freeze();
+	REQUIRE(peakOf(unsoloed) > 0.01f);
+	run(project.client, "channel.set", {{"channel", synth.channel}, {"solo", true}});
+	CHECK(firstDifference(freeze(), unsoloed) == -1);
 }
 
 TEST_CASE("render in place takes its tail in bars and renders into a folder of its own (#760)", "[integration]")

@@ -161,8 +161,10 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   them, and for `completeSignalPath` with the busses at 0 dB; the channels that solo silences are left out of it
   ([mixdown.md](mixdown.md)). The new track has no settings of its own and plays into the bus, past the groups and
   effect channels its file holds already (tested: the files are bit-identical to the main mix with the other tracks
-  muted, at 0 dB and at the bus's fader). While it renders, the groups and effect channels on the path and the
-  busses are locked too.
+  muted, at 0 dB and at the bus's fader). The notes that other tracks send into a rendered instrument through MIDI
+  sends stay in it: a MIDI track that sends into a soloed one is heard, and an instrument track's MIDI send plays
+  while solo silences its audio (tested, also for a freeze while soloed). While it renders, the groups and effect
+  channels on the path and the busses are locked too (tested).
 - `sourceTracks` (p. 1473): `keep` (the default), `mute`, `disable` or `remove` the tracks it rendered.
   `hideSourceTracks` (p. 1473) hides them in the project window, unless they are removed, with `trackVisibility.set`,
   whose changes are settings, not undo steps: undoing the render leaves them hidden. `sourceEvents: mute` (p. 1476,
@@ -176,10 +178,10 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   key, if it has one, and Follow, so that changing the project root key afterwards shifts it by the step from the old
   key; with transpose events no root key and Independent, since following them it would be transposed again (tested).
 - Refused for a disabled track; `dry` for a frozen track, whose freeze file is already through the slots that `dry`
-  copies onto the new track (unfreeze it first); and `completeSignalPath` for a silent track, muted or silenced by
-  another track's solo, since the complete signal path goes through the mute (unmute it, or solo it too), or for a
-  track whose output, through its groups, ends in no output bus. Before the
-  fader, mute and solo don't matter. If a step fails after rendering, the rendered files are removed.
+  copies onto the new track (unfreeze it first); and the complete signal paths for a muted track, since they go
+  through the mute (unmute it; another track's solo doesn't matter, as the render solos the track alone), or for a
+  track whose output, through its groups, ends in no output bus (tested). Before the fader, mute and solo don't
+  matter. If a step fails after rendering, the rendered files are removed.
 
 ## In the UI
 

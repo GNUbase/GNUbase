@@ -73,7 +73,7 @@ namespace gnubase::engine
 		// Keep the upstream closure of the selected outputs, including sends, MIDI routes and child busses.
 		// Formats and panners are already compiled, so removing a downstream destination cannot change them. A
 		// channel that isn't heard (another one's solo, a disabled track) plays silence into it: it is left out, and
-		// its plugins aren't made.
+		// its plugins aren't made, unless it sends notes into it (a MIDI send, which plays while it is quiet).
 		RenderSnapshot renderSnapshot(const RenderSnapshot& snapshot, const std::vector<ObjectId>& targets)
 		{
 			std::set<ObjectId> quiet;
@@ -81,26 +81,26 @@ namespace gnubase::engine
 				if (channel.quiet && std::find(targets.begin(), targets.end(), channel.id) == targets.end())
 					quiet.insert(channel.id);
 			const graph::GraphDesc graph = graph::describe(snapshot);
-			std::vector<std::vector<int>> inputs(graph.nodes.size());
+			std::vector<std::vector<std::pair<int, bool>>> inputs(graph.nodes.size()); // node, through events
 			for (const auto* edges : {&graph.audio, &graph.events})
 				for (const auto& edge : *edges)
-					inputs.at(static_cast<size_t>(edge.to)).push_back(edge.from);
+					inputs.at(static_cast<size_t>(edge.to)).emplace_back(edge.from, edges == &graph.events);
 			std::vector<bool> needed(graph.nodes.size(), false);
-			std::vector<size_t> pending;
+			std::vector<std::pair<size_t, bool>> pending;
 			for (size_t i = 0; i < snapshot.busses.size() + snapshot.channels.size(); ++i)
 				if (std::find(targets.begin(), targets.end(), graph.nodes[i].object) != targets.end())
-					pending.push_back(i);
+					pending.emplace_back(i, false);
 			std::set<ObjectId> objects;
 			while (!pending.empty())
 			{
-				const size_t node = pending.back();
+				const auto [node, events] = pending.back();
 				pending.pop_back();
-				if (needed[node] || quiet.count(graph.nodes[node].object) != 0)
+				if (needed[node] || (!events && quiet.count(graph.nodes[node].object) != 0))
 					continue;
 				needed[node] = true;
 				objects.insert(graph.nodes[node].object);
-				for (const int input : inputs[node])
-					pending.push_back(static_cast<size_t>(input));
+				for (const auto& [input, through] : inputs[node])
+					pending.emplace_back(static_cast<size_t>(input), through);
 			}
 			// Every field as it is, so that one added later isn't left at its default (#1850), but the three lists.
 			RenderSnapshot result = snapshot;

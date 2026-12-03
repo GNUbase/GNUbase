@@ -915,8 +915,7 @@ namespace gnubase::engine
 				"in it (range.set), else whole (p. 1476). Renders as mixdown.export does, and is refused when it is, "
 				"for a disabled track, "
 				"with dry for a frozen track (its freeze file is already through the slots that dry copies), and "
-				"with completeSignalPath for a silent track (muted, or silenced by another track's solo) or one "
-				"whose output ends in no output bus. One undo "
+				"with the complete signal paths for a muted track or one whose output ends in no output bus. One undo "
 				"step when the background job finishes. Returns a cancellable job whose result holds the new tracks, "
 				"media files and events, in order. mode: oneEvent (default), separateEvents (one file per event or "
 				"part), or blockEvents (combine adjacent or overlapping events and parts). Each source gets one "
@@ -1041,11 +1040,12 @@ namespace gnubase::engine
 					// track.
 					require(mode != "dry" || !track.frozen, track.name + " is frozen: unfreeze it to render it dry");
 					require(!split || !track.frozen, track.name + " is frozen: unfreeze it to render events or parts");
-					// The complete signal path ends after the mute, through which solo silences the other tracks.
+					// The complete signal path goes through the mute; the render solos the track alone, so another
+					// track's solo doesn't silence it there.
 					const auto render = std::find_if(snapshot.channels.begin(), snapshot.channels.end(),
 						[&track](const RenderChannel& channel) { return channel.id == track.channel; });
-					require(!complete || render == snapshot.channels.end() || !render->silent,
-						track.name + " is silent: unmute it, or solo it too, to render its complete signal path");
+					require(!complete || render == snapshot.channels.end() || !render->muted,
+						track.name + " is muted: unmute it to render its complete signal path");
 					require(!complete || signalPath(project, track.channel).bus != 0,
 						track.name + " plays into no output bus: route it to one to render its complete signal path");
 					if (split)
