@@ -1114,7 +1114,7 @@ TEST_CASE("sends to group child destinations keep pre post gains and fade betwee
 	run(client, "channel.set",
 		{{"channel", source}, {"volume", -6.0},
 			{"sends", {{{"send", 1}, {"destination", rear}, {"on", true}, {"level", -6.0}, {"preFader", pre}}}}});
-	const float gain = static_cast<float>(std::pow(10.0, (pre ? -6.0 : -12.0) / 20.0));
+	const auto gain = static_cast<float>(std::pow(10.0, (pre ? -6.0 : -12.0) / 20.0));
 	const auto first = outputPeaks(client, 6);
 	CHECK(sounds(first[4], gain));
 	CHECK(sounds(first[5], gain));

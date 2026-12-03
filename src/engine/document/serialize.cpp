@@ -2320,6 +2320,23 @@ namespace gnubase::engine
 		return rack;
 	}
 
+	namespace
+	{
+		void disconnectChildLoops(Project& project)
+		{
+			// A hand-edited output to a group/effect child may feed back through its parent. Disconnect it before
+			// checking the sends and recording inputs, so a file cannot introduce a cycle through the mapped edge.
+			for (auto& [id, channel] : project.channels)
+			{
+				const auto child = std::find_if(project.busses.begin(), project.busses.end(),
+					[output = channel.output](const Bus& bus) { return bus.id == output; });
+				if (child != project.busses.end() && project.channels.count(child->parent) != 0 &&
+					routingLoops(project, id, child->id))
+					channel.output = 0;
+			}
+		}
+	}
+
 	Project projectFromJson(const Json& json)
 	{
 		Project project;
@@ -2621,16 +2638,7 @@ namespace gnubase::engine
 		}
 		if (listed != project.slots.size())
 			throw std::invalid_argument("a slot is in no channel's list");
-		// A hand-edited output to a group/effect child may feed back through its parent. Disconnect it before
-		// checking the sends and recording inputs, so a file cannot introduce a cycle through the mapped edge.
-		for (auto& [id, channel] : project.channels)
-		{
-			const auto child = std::find_if(project.busses.begin(), project.busses.end(),
-				[&channel](const Bus& bus) { return bus.id == channel.output; });
-			if (child != project.busses.end() && project.channels.count(child->parent) != 0 &&
-				routingLoops(project, id, child->id))
-				channel.output = 0;
-		}
+		disconnectChildLoops(project);
 		// Sends to channels that aren't there or can't take them, and those that would close a loop, lose their
 		// destination.
 		for (auto& [id, channel] : project.channels)

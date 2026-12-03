@@ -838,6 +838,6 @@ TEST_CASE("mixdowns keep group child destinations when their downstream parent i
 	CHECK(peakOf(pair.samples) > 0.1f);
 	for (size_t frame = 0; frame < 1001; ++frame)
 		for (size_t channel = 0; channel < 6; ++channel)
-			CHECK(
-				surround.samples[frame * 6 + channel] == (channel < 4 ? 0.0f : pair.samples[frame * 2 + channel - 4]));
+			CHECK(surround.samples[(frame * 6) + channel] ==
+				(channel < 4 ? 0.0f : pair.samples[(frame * 2) + channel - 4]));
 }

@@ -473,8 +473,10 @@ namespace gnubase::engine
 				require(bus->direction == BusDirection::Output, "bus " + idText(output) + " is an input bus");
 			}
 			else
+			{
 				require(
 					isSendDestination(project, output), "output must be an output bus, a group or an effect channel");
+			}
 			require(!routingLoops(project, channel.id, output, changed),
 				"routing channel " + idText(channel.id) + " to " + idText(output) + " would make a loop");
 		}
@@ -2644,12 +2646,14 @@ namespace gnubase::engine
 			require(bus.parent == 0 || parent != nullptr || channelParent,
 				"a child bus's parent must be a top-level bus or a group or effect channel");
 			require(parameters.contains("direction") || bus.parent != 0, "a bus needs a direction: input or output");
-			bus.direction = parameters.contains("direction")
-				? busDirection(parameters.at("direction"))
-				: (parent != nullptr ? parent->direction : BusDirection::Output);
-			const ChannelFormat parentFormat = parent != nullptr
-				? parent->format
-				: (channelParent ? project.channels.at(bus.parent).format : ChannelFormat::None);
+			bus.direction = parent != nullptr ? parent->direction : BusDirection::Output;
+			if (parameters.contains("direction"))
+				bus.direction = busDirection(parameters.at("direction"));
+			ChannelFormat parentFormat = ChannelFormat::None;
+			if (parent != nullptr)
+				parentFormat = parent->format;
+			else if (channelParent)
+				parentFormat = project.channels.at(bus.parent).format;
 			bus.format = channelFormat(parameters, ChannelFormat::Stereo);
 			bus.ports = parameters.value("ports", std::vector<std::string>());
 			if (parameters.contains("parentChannels")) // without a parent, checkBus refuses them
