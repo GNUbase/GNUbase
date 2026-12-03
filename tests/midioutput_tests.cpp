@@ -882,11 +882,43 @@ TEST_CASE("Reset on Stop resets instruments when a count-in is cancelled", "[int
 	REQUIRE(run(client, "transport.record").at("countingIn") == true);
 	run(client, "audio.render", {{"frames", 64}});
 	run(client, "midi.capture", {{"start", true}});
-	run(client, "transport.stop");
+	SECTION("Stop")
+	{
+		run(client, "transport.stop");
+	}
+	SECTION("Cancel recording and start playback before another block")
+	{
+		run(client, "transport.record", {{"record", false}});
+		run(client, "transport.play");
+	}
 	run(client, "audio.render", {{"frames", 64}});
 	const Json captured = run(client, "midi.capture").at("captured");
 	REQUIRE(captured.size() == 32);
 	CHECK(captured[0].at("bytes") == Json::array({0xB0, 123, 0}));
+	CHECK(captured[31].at("bytes") == Json::array({0xBF, 121, 0}));
+}
+
+TEST_CASE("Reset on Stop keeps controllers reset when returning to the start", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "settings.set", {{"key", "midi.resetOnStop"}, {"value", true}});
+	const Json added = run(client, "track.add", {{"type", "instrument"}});
+	run(client, "channel.set", {{"channel", added.at("channel").at("id")}, {"instrument", "testSynth"}});
+	const Json part =
+		run(client, "midiPart.add", {{"track", added.at("track").at("id")}, {"position", 0}, {"length", g_quarter}})
+			.at("part")
+			.at("id");
+	run(client, "controller.add",
+		{{"part", part}, {"controllers", {{{"position", 0}, {"number", 64}, {"value", 1.0}}}}});
+	run(client, "transport.set", {{"returnToStart", true}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 64}});
+	run(client, "midi.capture", {{"start", true}});
+	run(client, "transport.stop");
+	run(client, "audio.render", {{"frames", 64}});
+	const Json captured = run(client, "midi.capture").at("captured");
+	REQUIRE(captured.size() == 32);
 	CHECK(captured[31].at("bytes") == Json::array({0xBF, 121, 0}));
 }
 

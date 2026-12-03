@@ -493,6 +493,7 @@ namespace gnubase::engine
 		int64_t m_next = -1;       // where playback goes on without a jump; -1 while stopped
 		int64_t m_cursor = -1;     // while stopped, the position whose controller events were sent last; -1 if unknown
 		bool m_chaseNotes = false; // whether the last jump has yet to chase the notes
+		bool m_resetChase = false; // a reset: do not chase controllers back into the first stopped block
 		// The controller events to chase: while finding, by kind; then the first m_chasedCount in time order, of
 		// which the first m_chasedSent were sent.
 		std::array<Chased, g_chased> m_chased{};

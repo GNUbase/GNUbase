@@ -704,9 +704,9 @@ namespace gnubase::engine
 		std::atomic<bool> m_meterHoldOnStop{true};
 		rt::TripleBuffer<PerformanceData> m_performance;
 		std::atomic<bool> m_resetPerformance{false};
-		// MIDI reset requests: bit 0 resets instruments, bit 1 also queues hardware reset messages.
-		std::atomic<uint8_t> m_midiReset{0};
+		std::atomic<bool> m_midiReset{false}; // manual reset requested by the command thread
 		std::atomic<bool> m_midiResetOnStop{false};
+		uint64_t m_midiStopRequests = 0;      // audio thread: the transport's stops seen last
 		bool m_midiWasPlaying = false;        // audio thread: playing or counting in in the preceding block
 		uint64_t m_deviceOverloadsBefore = 0; // the device's overloads when the measurement started
 		uint64_t m_deviceOverloadsKept = 0;   // the dropouts of the devices before an audio.reset

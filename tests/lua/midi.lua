@@ -17,6 +17,24 @@ test.case("MIDI Reset reaches instruments through Lua", function()
 	test.equal(captured[32].bytes, {0xBF, 121, 0})
 end)
 
+test.case("Reset on Stop wins over controller chase when returning to the start", function()
+	gnubase.project.new()
+	gnubase.audio.setDevice{blockSize = 64, inputChannels = 0}
+	gnubase.settings.set{key = "midi.resetOnStop", value = true}
+	local added = gnubase.track.add{type = "instrument"}
+	gnubase.channel.set{channel = added.channel.id, instrument = "testSynth"}
+	local part = gnubase.midiPart.add{track = added.track.id, position = 0, length = 960}.part.id
+	gnubase.controller.add{part = part, controllers = {{position = 0, number = 64, value = 1}}}
+	gnubase.transport.set{returnToStart = true}
+	gnubase.transport.play()
+	gnubase.audio.render{frames = 64}
+	gnubase.midi.capture{start = true}
+	gnubase.transport.stop()
+	gnubase.audio.render{frames = 64}
+	test.equal(#gnubase.midi.capture().captured, 32)
+	gnubase.settings.reset{key = "midi.resetOnStop"}
+end)
+
 test.case("MIDI sent into an instrument track comes back with its frame positions and plays the test synth", function()
 	gnubase.project.new()
 	gnubase.audio.setDevice{blockSize = 128, inputChannels = 0, captureSeconds = 1}

@@ -327,7 +327,7 @@ namespace gnubase::engine
 			[this](CommandContext&)
 			{
 				m_midi.reset();
-				m_midiReset.fetch_or(1, std::memory_order_release);
+				m_midiReset.store(true, std::memory_order_release);
 				return Json::object();
 			});
 		engine.registerCommand(

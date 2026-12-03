@@ -385,7 +385,7 @@ TEST_CASE("the preferences dialog shows each preference and changes it through t
 
 	// The dialog shows the values the engine has now.
 	openDialog(app);
-	CHECK_FALSE(checked(app, "#pref-ui-removeTracksWarning"));
+	CHECK(!checked(app, "#pref-ui-removeTracksWarning"));
 	CHECK(element(app, "#pref-project-autoSaveInterval").at("value") == "1");
 	CHECK(element(app, "#pref-audio-broadcastDescription").at("value") == "Changed <&\">"); // #580
 }

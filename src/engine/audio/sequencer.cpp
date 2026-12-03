@@ -627,6 +627,7 @@ namespace gnubase::engine
 		m_inputGo = false;
 		m_chaseNotes = false;
 		m_chasedSent = m_chasedCount;
+		m_resetChase = true;
 		m_insertsHeld.fill(false);
 		for (auto& held : m_sendHeld)
 			held.fill(false);
@@ -635,7 +636,7 @@ namespace gnubase::engine
 		for (const RunningEffect& effect : sequence.effects)
 			effect.effect->startAfresh();
 		if (sequence.pre)
-			sequence.pre->reset();
+			(*sequence.pre).reset();
 	}
 
 	void MidiSequencer::process(const graph::ProcessContext& context) noexcept
@@ -1076,6 +1077,7 @@ namespace gnubase::engine
 		const MidiSequence& sequence, const graph::ProcessContext& context, graph::EventBuffer& out) noexcept
 	{
 		const graph::TransportBlock& transport = context.transport;
+		const bool resetChase = std::exchange(m_resetChase, false);
 		if (!transport.playing && m_next >= 0) // a stop: the instrument ends what the input held
 		{
 			m_inputHeld.fill(false);
@@ -1177,10 +1179,14 @@ namespace gnubase::engine
 			if (m_next >= 0)
 				m_cursor = m_next; // where playback stopped
 			m_next = -1;
-			if (m_cursor >= 0 && transport.position != m_cursor) // a locate while stopped
-				findChased(sequence, transport.position, chase, true);
-			else
-				chaseHeardAgain(sequence, transport.position, chase, true);
+			// Return to Start may move the cursor on stop: a chase here must not undo MIDI > Reset.
+			if (!resetChase)
+			{
+				if (m_cursor >= 0 && transport.position != m_cursor) // a locate while stopped
+					findChased(sequence, transport.position, chase, true);
+				else
+					chaseHeardAgain(sequence, transport.position, chase, true);
+			}
 			m_cursor = transport.position;
 			sendChased(0, intoStrip ? *m_stripChase : out);
 			return;
@@ -2036,14 +2042,14 @@ namespace gnubase::engine
 		m_events.clear();
 		if (std::exchange(m_resetMidi, false))
 		{
-			for (uint16_t note = 0; note < m_held.size(); ++note)
+			for (size_t note = 0; note < m_held.size(); ++note)
 				if (m_held[note])
-					m_events.addEnd(noteEvent(graph::ProcessEvent::Type::NoteOff, note, 0));
+					m_events.addEnd(noteEvent(graph::ProcessEvent::Type::NoteOff, static_cast<uint16_t>(note), 0));
 			m_held.fill(false);
 			m_ending.fill(false);
 			m_endingCount = 0;
 			if (m_instrument)
-				m_instrument->reset();
+				(*m_instrument).reset();
 			for (uint8_t channel = 0; channel < 16; ++channel)
 				for (const uint8_t controller : {uint8_t{123}, uint8_t{121}})
 				{
