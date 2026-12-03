@@ -475,13 +475,15 @@ namespace gnubase::app
 	{
 		m_docking.add({"instruments", "Instruments", "project", "right", [this](Rml::Element& element)
 			{
-				return std::make_shared<ui::InstrumentRack>(m_binding, m_projectReads, element,
+				return std::make_shared<ui::InstrumentRack>(
+					m_binding, m_projectReads, element,
 					[this]
 					{
 						ui::Window* window = m_docking.windowOf("instruments");
 						m_keys.run("project.addInstrumentTrack", engine::Json::object(),
 							window != nullptr ? *window : m_main, nullptr);
-					});
+					},
+					[this](uint64_t channel) { m_shell.post([this, channel] { openInstrumentPanel(channel); }); });
 			}});
 		// Moving a panel destroys its old view, so do it after the key or menu event has finished.
 		for (const bool floating : {false, true})
@@ -504,6 +506,36 @@ namespace gnubase::app
 					attributes.emplace_back("below", std::to_string(m_trackList->selection().back()));
 				openOnce(window, "add-track.rml", m_addTrack, attributes);
 			}});
+	}
+
+	void AppUi::openInstrumentPanel(uint64_t channel)
+	{
+		for (const ui::Window* window : m_shell.windows())
+			for (int index = 0; index < window->context().GetNumDocuments(); ++index)
+			{
+				const Rml::ElementDocument* document = window->context().GetDocument(index);
+				if (document->GetId() == "instrument-panel" &&
+					document->GetAttribute<uint64_t>("channel", 0) == channel)
+				{
+					m_shell.raise(window->id());
+					return;
+				}
+			}
+		ui::WindowSpec spec;
+		spec.title = "Instrument";
+		spec.size = {440, 360};
+		spec.hidden = m_hidden;
+		const ui::Window& window = m_shell.open(spec);
+		Rml::ElementDocument* document =
+			window.context().LoadDocument((m_resources / "ui" / "instrument-panel.rml").generic_u8string());
+		if (document == nullptr)
+		{
+			m_shell.close(window.id());
+			throw std::runtime_error("cannot load the instrument control panel");
+		}
+		document->SetAttribute("channel", std::to_string(channel));
+		document->SetAttribute("window", std::to_string(window.id()));
+		document->Show();
 	}
 
 	AppUi::AppUi(engine::Engine& engine, const std::filesystem::path& resources, const ui::WindowSpec& main,
@@ -3488,6 +3520,33 @@ namespace gnubase::app
 			m_keys.add({input ? "bus.addInput" : "bus.addOutput", "Opens the Add Bus dialog.",
 				[this, input](ui::Window& window, Rml::Element*)
 				{ openOnce(window, "add-bus.rml", m_addBus, {{"direction", input ? "input" : "output"}}); }});
+		for (const bool group : {true, false})
+			m_keys.add({group ? "bus.addGroup" : "bus.addEffect", "Opens Add Track for a group or effect channel.",
+				[this, group](ui::Window& window, Rml::Element*)
+				{ openOnce(window, "add-track.rml", m_addTrack, {{"type", group ? "group" : "effect"}}); }});
+		m_lua.addFunction("ui.addChildBus",
+			[this](const engine::Json& parameters)
+			{
+				openOnce(callingWindow(), "add-bus.rml", m_addBus,
+					{{"parent", std::to_string(parameters.at("parent").get<uint64_t>())}});
+				return engine::Json::object();
+			});
+		m_lua.addFunction("ui.connectionOutputs",
+			[](const engine::Json& project)
+			{
+				engine::Json choices = engine::Json::object();
+				for (const auto& track : project.at("tracks"))
+					if (track.at("type") == "group" || track.at("type") == "effect")
+					{
+						const uint64_t channel = track.at("channel").get<uint64_t>();
+						engine::Json options = engine::Json::array();
+						for (const auto& [value, text] : ui::outputChoices(project, "group", channel))
+							if (!ui::routesTo(project, std::stoull(value), channel))
+								options.push_back({{"value", value}, {"text", text}});
+						choices[std::to_string(channel)] = std::move(options);
+					}
+				return choices;
+			});
 		// Lua commands dispatch engine events synchronously. Rebuilding the rows from one of those events would
 		// destroy a text field while it still handles Return, or a select while it handles its selection.
 		m_lua.addFunction("ui.refreshConnections",
