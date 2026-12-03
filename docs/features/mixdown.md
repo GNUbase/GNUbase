@@ -25,7 +25,9 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   failure or cancellation. Cancellation and failure remove the files made by the job.
 - **What a private render keeps.** Its snapshot is a copy of the starting one with only the selected channels or
   busses and their upstream audio and MIDI dependencies, so a field added to `RenderSnapshot` later is kept as well.
-  Routing indices are remapped within that snapshot; unrelated plugins and sampler reads are left out. A slot that was
+  Routing indices are remapped within that snapshot; unrelated plugins and sampler reads are left out, and so are the
+  channels that another channel's solo silences or that are on disabled tracks, which play silence, unless they send
+  notes into the render through a MIDI send, which plays while they are silent. A slot that was
   active in the live engine must become active in the private renderer too, or the job fails rather than silently
   exporting without that plugin; so must one still loading live, which is about to play. The private plugins are made
   in offline mode, so that their own `setProcessMode` is offline before they are activated, and the live plugins never

@@ -70,6 +70,7 @@
 				<option value="dry">Dry</option>
 				<option value="channelSettings" selected="">Channel Settings</option>
 				<option value="completeSignalPath">Complete Signal Path</option>
+				<option value="completeSignalPathMasterFx">Complete Signal Path + Master FX</option>
 			</select>
 		</div>
 		<div class="row">
