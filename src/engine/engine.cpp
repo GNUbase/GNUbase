@@ -11,6 +11,7 @@
 #include "engine/midi/devices.h"
 #include "engine/peaks/peakcache.h"
 #include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginmanager.h"
 #include "engine/processors/builtin.h"
 #include "engine/settings/profiles.h"
 #include "engine/settings/usersettings.h"
@@ -143,6 +144,14 @@ namespace gnubase::engine
 		m_jobs = std::make_unique<Jobs>(*this);
 		m_jobs->registerCommands(*this);
 		m_settings = std::make_unique<settings::Store>(settings::userFormat(), m_profileDirectory);
+		m_pluginManager = std::make_unique<plugins::PluginManager>(*this, *m_settings, *m_plugins);
+		m_pluginManager->registerCommands(*this);
+		m_plugins->onPluginLoaded(
+			[this](const plugins::PluginRef& ref, const plugin::Descriptor& descriptor)
+			{
+				if (m_pluginManager->noteLoaded(ref, descriptor))
+					broadcast("plugins.changed", {{"added", Json::array({ref.id})}});
+			});
 		// The first project gets the last used bus configuration, as project.new gives it (#2218).
 		m_project = std::make_unique<ProjectModel>(m_settings->value("audio.lastBusConfiguration"));
 		m_project->registerCommands(*this, *m_jobs);
@@ -397,6 +406,11 @@ namespace gnubase::engine
 	plugins::HostManager& Engine::pluginHosts()
 	{
 		return *m_plugins;
+	}
+
+	plugins::PluginManager& Engine::pluginManager()
+	{
+		return *m_pluginManager;
 	}
 
 	int64_t Engine::playbackPosition() const

@@ -244,7 +244,8 @@
 			dialog.timeFormats = parameters.timeFormat.enum
 			dialog.instruments = {}
 			for _, processor in ipairs(gnubase.processor.list().processors) do
-				if processor.instrument then
+				-- Only the instruments the plugin manager offers: processor.list marks the others unoffered.
+				if processor.instrument and processor.offered then
 					dialog.instruments[#dialog.instruments + 1] = processor
 				end
 			end

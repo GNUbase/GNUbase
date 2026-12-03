@@ -1803,6 +1803,11 @@ namespace gnubase::engine
 				channels[copy.channel] = channel.id;
 				copy.channel = channel.id;
 				project.channels[channel.id] = std::move(channel);
+				// The quick controls' plugin targets go to the copied slots, as the lanes' do below.
+				for (std::optional<AutomationTarget>& control : copy.quickControls)
+					if (control.has_value() && control->type == AutomationTargetType::Plugin)
+						if (const auto copied = slots.find(control->slot); copied != slots.end())
+							control->slot = copied->second;
 			}
 			added.emplace_back("track.added", Json{{"track", nullptr}, {"channel", nullptr}});
 			const size_t trackEvent = added.size() - 1;
@@ -2489,7 +2494,8 @@ namespace gnubase::engine
 				for (const midi::EffectSlot& slot : rack.slots)
 				{
 					// A send without an effect plays nowhere, so it makes no send and counts for no loop (#1149).
-					require(slot.output == 0 || !slot.effect.empty(), "a MIDI send without an effect has no output");
+					require((slot.output == 0 && slot.port.empty()) || !slot.effect.empty(),
+						"a MIDI send without an effect has no output");
 					const auto target = project.channels.find(slot.output);
 					require(slot.output == 0 ||
 							(target != project.channels.end() &&
@@ -3792,6 +3798,9 @@ namespace gnubase::engine
 			{"channel.set", "Change channel"},
 			{"channel.deactivateAll", "Deactivate all states"},
 			{"parameter.set", "Change parameter"},
+			{"quickControl.assign", "Assign quick control"},
+			{"quickControl.set", "Change quick control"},
+			{"quickControl.clear", "Remove all quick control assignments"},
 			{"instrument.loadProgram", "Load program"},
 			{"plugin.insert", "Insert plugin"},
 			{"plugin.remove", "Remove plugin"},
@@ -5505,8 +5514,10 @@ namespace gnubase::engine
 				"modifiers and the inserts), divider (inserts only, 0 to 4: the slots above it play what comes into "
 				"the track live, before it records, and not its parts), slots: [{effect (an id, or empty for none; "
 				"another effect starts from its defaults), on, parameters {key: value, a number or an option's "
-				"name}, output (sends only: an instrument track's channel the effect plays to, 0 for the track's own "
-				"output; a slot without an effect has none: 0, which removing its effect sets)}]}. The inserts play in "
+				"name}, output (sends only: an instrument track's channel or a MIDI output port key, backend/out/id, "
+				"0 for the track's own output; a slot without an effect has none: 0, which removing its effect "
+				"sets)}]}. "
+				"The inserts play in "
 				"order, each on what the one before it played; each send plays its effect's events beside them. "
 				"Changing which effects play ends the notes the track sounds. The channel "
 				"strip's sections (audio channels only; "
@@ -5548,7 +5559,18 @@ namespace gnubase::engine
 						{"soloDefeat", booleanSchema}, {"listen", booleanSchema}, {"notes", stringSchema},
 						{"linked", booleanSchema}, {"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]},
 						{"modifiers", {{"type", "object"}}}, {"midiInserts", {{"type", "object"}}},
-						{"midiSends", {{"type", "object"}}}, {"inputTransformer", {{"type", "object"}}},
+						{"midiSends",
+							{{"type", "object"},
+								{"properties",
+									{{"slots",
+										arraySchema({{"type", "object"},
+											{"properties",
+												{{"output",
+													{{"type", Json::array({"integer", "string"})},
+														{"description",
+															"An instrument channel id, a MIDI output port key, or 0 "
+															"for Track Output."}}}}}})}}}}},
+						{"inputTransformer", {{"type", "object"}}},
 						{"sends",
 							arraySchema(
 								objectSchema({{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},
@@ -5830,6 +5852,7 @@ namespace gnubase::engine
 		registerSignatureCommands(engine);
 		registerAutomationCommands(engine);
 		registerParameterCommands(engine);
+		registerQuickControlCommands(engine);
 		registerSlotCommands(engine);
 		midi::registerQuantizeCommands(*this, engine);
 		registerAudioQuantizeCommands(*this, engine);

@@ -201,6 +201,216 @@ TEST_CASE("a MIDI track routed to a MIDI output port plays its notes there at th
 	CHECK(arrived == expected);
 }
 
+TEST_CASE("a MIDI send plays to a MIDI output port beside the track's output", "[integration]")
+{
+	Setup setup;
+	const ObjectId channel = setup.midiTrack({{0, g_quarter / 16, 60}}, {{"midiPort", "dummy/out/Drums"}});
+	run(setup.client, "channel.set",
+		{{"channel", channel}, {"midiChannel", 2},
+			{"midiSends", {{"slots", {{{"effect", "chordGenerator"}, {"output", "dummy/out/Synth"}}}}}}});
+	const std::vector<Arrived> sent = setup.play(6);
+	const std::vector<Arrived> expected = {{{0x92, 60}, 0}, {{0x92, 64}, 0}, {{0x92, 67}, 0}, {{0x82, 60}, 31250000},
+		{{0x82, 64}, 31250000}, {{0x82, 67}, 31250000}};
+	CHECK(sent == expected);
+	const std::vector<Arrived> own = setup.waitForDrums(2);
+	REQUIRE(own.size() == 2);
+	CHECK(own[0].bytes == std::vector<int>{0x92, 60});
+	CHECK(own[1].bytes == std::vector<int>{0x82, 60});
+}
+
+TEST_CASE("a MIDI send's port output survives undo and project files and clears with its effect", "[integration]")
+{
+	Setup setup;
+	const ObjectId channel = setup.midiTrack({}, {});
+	const Json send = {{"slots", {{{"effect", "chordGenerator"}, {"output", "dummy/out/Synth"}}}}};
+	run(setup.client, "channel.set", {{"channel", channel}, {"midiSends", send}});
+	const Json before = run(setup.client, "project.get");
+	CHECK(setup.channel(channel).at("midiSends").at("slots")[0].at("output") == "dummy/out/Synth");
+	run(setup.client, "history.undo");
+	CHECK(setup.channel(channel).at("midiSends").at("slots")[0].at("output") == 0);
+	run(setup.client, "history.redo");
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "sends.dawproject").u8string();
+	run(setup.client, "project.save", {{"path", file}});
+	run(setup.client, "project.new");
+	run(setup.client, "project.load", {{"path", file}});
+	CHECK(run(setup.client, "project.get").at("channels") == before.at("channels"));
+	run(setup.client, "channel.set", {{"channel", channel}, {"midiSends", {{"slots", {{{"effect", ""}}}}}}});
+	CHECK(setup.channel(channel).at("midiSends").at("slots")[0].at("output") == 0);
+	CHECK_THAT(reject(setup.client, "channel.set",
+				   {{"channel", channel}, {"midiSends", {{"slots", {{{"output", "dummy/out/Synth"}}}}}}}),
+		ContainsSubstring("without an effect"));
+}
+
+TEST_CASE("a MIDI send leaving a port ends its notes there and keeps another source's notes", "[integration]")
+{
+	Setup setup;
+	const ObjectId channel = setup.midiTrack({{0, 2 * g_quarter, 60}}, {});
+	const Json send = {{"effect", "chordGenerator"}, {"output", "dummy/out/Synth"}};
+	run(setup.client, "channel.set", {{"channel", channel}, {"midiSends", {{"slots", {send}}}}});
+	SECTION("switched off")
+	{
+		REQUIRE(setup.play(3).size() == 3);
+		run(setup.client, "channel.set", {{"channel", channel}, {"midiSends", {{"slots", {{{"on", false}}}}}}});
+	}
+	SECTION("rerouted")
+	{
+		REQUIRE(setup.play(3).size() == 3);
+		run(setup.client, "channel.set",
+			{{"channel", channel}, {"midiSends", {{"slots", {{{"output", "dummy/out/Drums"}}}}}}});
+	}
+	SECTION("bypassed while another track holds the root")
+	{
+		setup.midiTrack({{0, 2 * g_quarter, 60}}, toSynth());
+		REQUIRE(setup.play(4).size() == 4);
+		run(setup.client, "channel.set", {{"channel", channel}, {"midiSends", {{"bypass", true}}}});
+		setup.render();
+		const std::vector<Arrived> arrived = setup.wait(6);
+		REQUIRE(arrived.size() == 6);
+		CHECK(arrived[4].bytes == std::vector<int>{0x80, 64});
+		CHECK(arrived[5].bytes == std::vector<int>{0x80, 67});
+		return;
+	}
+	setup.render();
+	const std::vector<Arrived> arrived = setup.wait(6);
+	REQUIRE(arrived.size() == 6);
+	CHECK(arrived[3].bytes == std::vector<int>{0x80, 60});
+	CHECK(arrived[4].bytes == std::vector<int>{0x80, 64});
+	CHECK(arrived[5].bytes == std::vector<int>{0x80, 67});
+}
+
+TEST_CASE("MIDI sends to a port follow Pre and mute and carry controllers", "[integration]")
+{
+	Setup setup;
+	const ObjectId channel = setup.midiTrack({}, {});
+	bool pre = false;
+	SECTION("after the modifiers")
+	{
+	}
+	SECTION("before the modifiers")
+	{
+		pre = true;
+	}
+	run(setup.client, "channel.set",
+		{{"channel", channel}, {"modifiers", {{"transpose", 12}}},
+			{"midiSends", {{"pre", pre}, {"slots", {{{"effect", "chordGenerator"}, {"output", "dummy/out/Synth"}}}}}}});
+	run(setup.client, "midi.inject",
+		{{"channel", channel},
+			{"messages",
+				{{{"position", 0}, {"bytes", {0x90, 60, 100}}}, {{"position", 0}, {"bytes", {0xB0, 1, 80}}}}}});
+	setup.render();
+	const std::vector<Arrived> arrived = setup.wait(3);
+	REQUIRE(arrived.size() == 3);
+	CHECK(arrived[0].bytes == std::vector<int>{0x90, pre ? 60 : 72});
+	const auto controls = setup.waitForControls(1);
+	CHECK(controls == std::vector<std::vector<int>>{{0xB0, 1, 80}});
+	run(setup.client, "channel.set", {{"channel", channel}, {"mute", true}});
+	setup.render();
+	const std::vector<Arrived> muted = setup.wait(6);
+	REQUIRE(muted.size() == 6);
+	CHECK(muted[3].bytes == std::vector<int>{0x80, pre ? 60 : 72});
+}
+
+TEST_CASE("a rerouted MIDI send cannot end another source's notes on its new port", "[integration]")
+{
+	Setup setup;
+	const ObjectId channel = setup.midiTrack({{0, 2 * g_quarter, 60}}, {});
+	setup.midiTrack({{0, 2 * g_quarter, 60}, {g_quarter / 4, g_quarter, 99}}, {{"midiPort", "dummy/out/Drums"}});
+	run(setup.client, "channel.set",
+		{{"channel", channel},
+			{"midiSends", {{"slots", {{{"effect", "chordGenerator"}, {"output", "dummy/out/Synth"}}}}}}});
+	REQUIRE(setup.play(3).size() == 3);
+	REQUIRE(setup.waitForDrums(1).size() == 1);
+	run(setup.client, "channel.set",
+		{{"channel", channel}, {"midiSends", {{"slots", {{{"output", "dummy/out/Drums"}}}}}}});
+	setup.render();
+	// This note starts after the reroute and after any old note-offs in the sender's queue.
+	const std::vector<Arrived> arrived = setup.waitForDrums(2);
+	REQUIRE(arrived.size() == 2);
+	CHECK(arrived[0].bytes == std::vector<int>{0x90, 60});
+	CHECK(arrived[1].bytes == std::vector<int>{0x90, 99});
+}
+
+TEST_CASE("mute automation ends a MIDI port send's notes at its sample", "[integration]")
+{
+	Setup setup;
+	const ObjectId channel = setup.midiTrack({{0, g_quarter, 60}}, {});
+	run(setup.client, "channel.set",
+		{{"channel", channel},
+			{"midiSends", {{"slots", {{{"effect", "chordGenerator"}, {"output", "dummy/out/Synth"}}}}}}});
+	const Json lane = run(setup.client, "automationLane.add",
+		{{"track", setup.channel(channel).at("track")}, {"target", {{"type", "mute"}}}})
+						  .at("lane")
+						  .at("id");
+	run(setup.client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", 0}}, {{"position", g_quarter / 16}, {"value", 1}}}}});
+	run(setup.client, "automationLane.set", {{"lane", lane}, {"read", true}});
+	const std::vector<Arrived> arrived = setup.play(6);
+	REQUIRE(arrived.size() == 6);
+	for (size_t i = 3; i < arrived.size(); ++i)
+	{
+		CHECK(arrived[i].bytes[0] == 0x80);
+		CHECK(arrived[i].time == 31250000);
+	}
+}
+
+TEST_CASE("MIDI sends to the track's own MIDI output port send controllers once", "[integration]")
+{
+	Setup setup;
+	const ObjectId channel = setup.midiTrack({}, toSynth());
+	run(setup.client, "channel.set",
+		{{"channel", channel},
+			{"midiSends", {{"slots", {{{"effect", "chordGenerator"}, {"output", "dummy/out/Synth"}}}}}}});
+	run(setup.client, "midi.inject",
+		{{"channel", channel},
+			{"messages",
+				{{{"position", 0}, {"bytes", {0x90, 60, 100}}}, {{"position", 0}, {"bytes", {0xB0, 1, 80}}},
+					{{"position", 2000}, {"bytes", {0x80, 60, 0}}}}}});
+	setup.render();
+	REQUIRE(setup.wait(8).size() == 8); // the original note and the send's three-note chord
+	CHECK(setup.waitForControls(1) == std::vector<std::vector<int>>{{0xB0, 1, 80}});
+}
+
+TEST_CASE("an instrument track sends to a MIDI output port without playing the send on its instrument", "[integration]")
+{
+	Setup setup;
+	const Json added = run(setup.client, "track.add", {{"type", "instrument"}});
+	const Json channel = added.at("channel").at("id");
+	run(setup.client, "channel.set",
+		{{"channel", channel}, {"instrument", "testSynth"},
+			{"midiSends", {{"slots", {{{"effect", "chordGenerator"}, {"output", "dummy/out/Synth"}}}}}}});
+	run(setup.client, "midi.inject",
+		{{"channel", channel},
+			{"messages",
+				{{{"position", 0}, {"bytes", {0x90, 60, 100}}}, {{"position", 2000}, {"bytes", {0x80, 60, 0}}}}}});
+	setup.render();
+	REQUIRE(setup.wait(6).size() == 6);
+	const Json captured = run(setup.client, "midi.capture").at("captured");
+	REQUIRE(captured.size() == 2);
+	CHECK(captured[0].at("bytes")[1] == 60);
+	CHECK(captured[1].at("bytes")[1] == 60);
+}
+
+TEST_CASE("MIDI port sends are deterministic across processing thread counts", "[integration]")
+{
+	const auto played = [](int threads)
+	{
+		Setup setup;
+		run(setup.client, "audio.setProcessing", {{"multiProcessing", threads > 1}, {"threads", threads}});
+		for (const int pitch : {60, 72})
+		{
+			const ObjectId channel = setup.midiTrack({{0, g_quarter / 16, pitch}}, {});
+			run(setup.client, "channel.set",
+				{{"channel", channel},
+					{"midiSends", {{"slots", {{{"effect", "chordGenerator"}, {"output", "dummy/out/Synth"}}}}}}});
+		}
+		return setup.play(12);
+	};
+	const std::vector<Arrived> alone = played(1);
+	REQUIRE(alone.size() == 12);
+	CHECK(played(4) == alone);
+}
+
 TEST_CASE("MIDI output reaches the port at the same times for any number of processing threads", "[integration]")
 {
 	const auto played = [](int threads)

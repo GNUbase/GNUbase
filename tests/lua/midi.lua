@@ -28,3 +28,14 @@ test.case("MIDI sent into an instrument track comes back with its frame position
 	local after = gnubase.audio.analyze{channels = {0}, start = 16000, frames = 8000}
 	test.ok(after.channels[1].peak < 1e-4, "silent after the note")
 end)
+
+test.case("a MIDI send's port output is reachable through Lua", function()
+	gnubase.project.new()
+	local channel = gnubase.track.add{type = "midi"}.channel.id
+	local changed = gnubase.channel.set{channel = channel, midiSends = {slots = {
+		{effect = "chordGenerator", output = "dummy/out/Synth"},
+	}}}
+	test.equal(changed.channel.midiSends.slots[1].output, "dummy/out/Synth")
+	gnubase.history.undo()
+	test.equal(gnubase.project.get().channels[1].midiSends.slots[1].output, 0)
+end)
