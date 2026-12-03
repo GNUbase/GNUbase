@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -1039,6 +1040,226 @@ TEST_CASE("the mixer's Routing section picks a channel's input and output bus", 
 	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("input") == 0; }));
 	app.call("channel.set", {{"channel", guitar.channel}, {"output", bus(app, "output")}});
 	REQUIRE(app.waitUntil([&] { return select(guitar.channel, "output")->GetValue() == out; }));
+}
+
+namespace
+{
+	// The Routing section and its real drop-downs, with the same input injection as the UI tools.
+	void showRouting(test::UiApp& app, Window window, uint64_t channel)
+	{
+		click(app, window, "#mixer-layout");
+		click(app, window, "#mixer-layout-pane [setup-section=routing]");
+		REQUIRE(
+			app.waitUntil([&] { return !has(element(app, window, strip(channel) + " [section=routing]"), "hidden"); }));
+		app.ui().key(window, "Escape");
+	}
+
+	std::vector<uint64_t> selectedChannels(test::UiApp& app, Window window)
+	{
+		std::vector<uint64_t> result;
+		for (const Json& channel : elements(app, window, ".mixer-channel.selected"))
+			result.push_back(std::stoull(channel.at("attributes").at("channel").get<std::string>()));
+		return result;
+	}
+
+	void pickRoute(test::UiApp& app, Window window, uint64_t channel, const char* param, uint64_t destination,
+		const std::vector<std::string>& modifiers)
+	{
+		const std::string select = strip(channel) + " select[param=" + param + "]";
+		click(app, window, select);
+		// An open drop-down lays its options out when drawn, also in a hidden test window.
+		app.ui().screenshot(window, {});
+		auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(findElement(app, window, select));
+		REQUIRE(list != nullptr);
+		Rml::Element* option = nullptr;
+		for (int i = 0; i < list->GetNumOptions(); ++i)
+			if (list->GetOption(i)->GetAttribute<Rml::String>("value", "") == std::to_string(destination))
+				option = list->GetOption(i);
+		REQUIRE(option != nullptr);
+		const Rml::Vector2f at =
+			option->GetAbsoluteOffset(Rml::BoxArea::Border) + (option->GetBox().GetSize(Rml::BoxArea::Border) / 2.0F);
+		app.ui().click(window,
+			{"", 0, ui::Point{static_cast<int>(std::lround(at.x)), static_cast<int>(std::lround(at.y))}},
+			ui::MouseButton::Left, 1, modifiers);
+		REQUIRE(app.waitUntil([&] { return app.appUi().binding().waiting() == 0; }));
+	}
+}
+
+TEST_CASE("Shift-Alt routing sends selected audio channels to one bus as one undo step", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "audio", "A");
+	const Added b = addTrack(app, "audio", "B");
+	const Added other = addTrack(app, "audio", "Other");
+	const Added group = addTrack(app, "group", "Group");
+	const Added midi = addTrack(app, "midi", "MIDI");
+	const uint64_t output = bus(app, "output");
+	const uint64_t destination =
+		app.call("bus.add", {{"direction", "output"}, {"format", "stereo"}}).at("bus").at("id").get<uint64_t>();
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 8; }));
+	showRouting(app, window, a.channel);
+	click(app, window, strip(a.channel) + " .mixer-channel-name");
+	for (const uint64_t id : {b.channel, group.channel, midi.channel, output})
+		app.ui().click(
+			window, {strip(id) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	const std::vector<uint64_t> selected{a.channel, b.channel, group.channel, midi.channel, output};
+	REQUIRE(selectedChannels(app, window) == selected);
+	const int64_t before = app.call("history.get").at("position").get<int64_t>();
+
+	// The modifiers belong to the option picked, not the press that opened its list (reference manual p. 471).
+	pickRoute(app, window, a.channel, "output", destination, {"shift", "alt"});
+	for (const uint64_t id : {a.channel, b.channel, group.channel})
+		CHECK(channelJson(app, id).at("output") == destination);
+	CHECK(channelJson(app, other.channel).at("output") == output);
+	CHECK(channelJson(app, midi.channel).at("output") == 0); // its routing takes instruments, not audio busses
+	CHECK(selectedChannels(app, window) == selected);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == before + 1);
+	app.call("history.undo");
+	for (const uint64_t id : {a.channel, b.channel, group.channel})
+		CHECK(channelJson(app, id).at("output") == output);
+	app.call("history.redo");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, b.channel).at("output") == destination; }));
+
+	// A plain choice changes only its own channel and keeps the selection for the next shared routing choice.
+	pickRoute(app, window, a.channel, "output", 0, {});
+	CHECK(channelJson(app, a.channel).at("output") == 0);
+	CHECK(channelJson(app, b.channel).at("output") == destination);
+	CHECK(selectedChannels(app, window) == selected);
+	// Picking the bus the clicked channel already uses must still route the other selected channels.
+	pickRoute(app, window, b.channel, "output", destination, {"shift", "alt"});
+	CHECK(channelJson(app, a.channel).at("output") == destination);
+	pickRoute(app, window, b.channel, "output", 0, {"shift", "alt"});
+	for (const uint64_t id : {a.channel, b.channel, group.channel})
+		CHECK(channelJson(app, id).at("output") == 0);
+	CHECK(channelJson(app, other.channel).at("output") == output);
+
+	// Opening the routing of a channel outside the selection selects that channel alone.
+	pickRoute(app, window, other.channel, "output", destination, {"shift", "alt"});
+	CHECK(selectedChannels(app, window) == std::vector<uint64_t>{other.channel});
+	CHECK(channelJson(app, other.channel).at("output") == destination);
+	CHECK(channelJson(app, b.channel).at("output") == 0);
+}
+
+TEST_CASE("Shift-Alt routing changes selected audio inputs with the keyboard", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "audio", "A");
+	const Added b = addTrack(app, "audio", "B");
+	const Added group = addTrack(app, "group", "Group");
+	const uint64_t input = bus(app, "input");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 5; }));
+	showRouting(app, window, a.channel);
+	click(app, window, strip(a.channel) + " .mixer-channel-name");
+	for (const uint64_t id : {b.channel, group.channel})
+		app.ui().click(
+			window, {strip(id) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	const std::vector<uint64_t> selected{a.channel, b.channel, group.channel};
+	REQUIRE(selectedChannels(app, window) == selected);
+	const std::string select = strip(a.channel) + " select[param=input]";
+	click(app, window, select);
+	app.ui().key(window, "Shift+Alt+Up"); // from the default input to No Bus
+	REQUIRE(app.waitUntil([&] { return app.appUi().binding().waiting() == 0; }));
+	CHECK(channelJson(app, a.channel).at("input") == 0);
+	CHECK(channelJson(app, b.channel).at("input") == 0);
+	CHECK(selectedChannels(app, window) == selected);
+	app.call("history.undo");
+	CHECK(channelJson(app, a.channel).at("input") == input);
+	CHECK(channelJson(app, b.channel).at("input") == input);
+
+	// Releasing the modifiers before the next key prevents them carrying over to a plain routing change.
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, select).at("attributes").at("value") == std::to_string(input); }));
+	app.ui().key(window, "Up");
+	REQUIRE(app.waitUntil([&] { return app.appUi().binding().waiting() == 0; }));
+	CHECK(channelJson(app, a.channel).at("input") == 0);
+	CHECK(channelJson(app, b.channel).at("input") == input);
+}
+
+TEST_CASE("Shift-Alt routing to a selected group skips the group's own output", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "audio", "A");
+	const Added group = addTrack(app, "group", "Group");
+	const uint64_t output = bus(app, "output");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 4; }));
+	showRouting(app, window, a.channel);
+	click(app, window, strip(a.channel) + " .mixer-channel-name");
+	app.ui().click(
+		window, {strip(group.channel) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	const int64_t before = app.call("history.get").at("position").get<int64_t>();
+	// Group is in A's list but not its own: A goes to Group, which keeps its output.
+	pickRoute(app, window, a.channel, "output", group.channel, {"shift", "alt"});
+	CHECK(channelJson(app, a.channel).at("output") == group.channel);
+	CHECK(channelJson(app, group.channel).at("output") == output);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == before + 1);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return element(app, window, strip(a.channel) + " select[param=output]").at("attributes").at("value") ==
+				std::to_string(group.channel);
+		}));
+	app.call("history.undo");
+	CHECK(channelJson(app, a.channel).at("output") == output);
+	CHECK(channelJson(app, group.channel).at("output") == output);
+	app.call("history.redo");
+	CHECK(channelJson(app, a.channel).at("output") == group.channel);
+	CHECK(channelJson(app, group.channel).at("output") == output);
+}
+
+TEST_CASE("Shift-Alt routing skips a selected audio input whose list excludes the source", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "audio", "A");
+	const Added b = addTrack(app, "audio", "B");
+	const Added group = addTrack(app, "group", "Group");
+	const uint64_t input = bus(app, "input");
+	app.call("channel.set", {{"channel", b.channel}, {"output", group.channel}});
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 5; }));
+	showRouting(app, window, a.channel);
+	click(app, window, strip(a.channel) + " .mixer-channel-name");
+	app.ui().click(
+		window, {strip(b.channel) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	const int64_t before = app.call("history.get").at("position").get<int64_t>();
+	// A can record Group, but B already plays into it, so Group is absent from B's Input Routing list.
+	pickRoute(app, window, a.channel, "input", group.channel, {"shift", "alt"});
+	CHECK(channelJson(app, a.channel).at("input") == group.channel);
+	CHECK(channelJson(app, b.channel).at("input") == input);
+	CHECK(channelJson(app, b.channel).at("output") == group.channel);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == before + 1);
+	app.call("history.undo");
+	CHECK(channelJson(app, a.channel).at("input") == input);
+	CHECK(channelJson(app, b.channel).at("input") == input);
+}
+
+TEST_CASE("Shift-Alt routing shares a MIDI output only with the selected MIDI channels", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "midi", "A");
+	const Added b = addTrack(app, "midi", "B");
+	const Added other = addTrack(app, "midi", "Other");
+	const Added synth = addTrack(app, "instrument", "Synth");
+	const uint64_t output = bus(app, "output");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 6; }));
+	showRouting(app, window, a.channel);
+	click(app, window, strip(a.channel) + " .mixer-channel-name");
+	for (const uint64_t id : {b.channel, synth.channel})
+		app.ui().click(
+			window, {strip(id) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	pickRoute(app, window, a.channel, "output", synth.channel, {"shift", "alt"});
+	CHECK(channelJson(app, a.channel).at("output") == synth.channel);
+	CHECK(channelJson(app, b.channel).at("output") == synth.channel);
+	CHECK(channelJson(app, other.channel).at("output") == 0);
+	CHECK(channelJson(app, synth.channel).at("output") == output);
 }
 
 TEST_CASE(
