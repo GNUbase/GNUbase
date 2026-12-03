@@ -243,6 +243,8 @@ namespace gnubase::ui
 		void endDraw(const NoteDraw& draw);
 		// Whether the mouse went past the drag threshold from the press.
 		bool dragged(const Rml::Event& event) const;
+		// The part of the grid the note display shows, its corners in absolute pixels.
+		std::pair<Rml::Vector2f, Rml::Vector2f> shownArea() const;
 		// The selection rectangle from the press to the mouse while it is dragged, and its release: the notes with any
 		// part of their box in it are selected, with Shift at the press added, with Ctrl (Cmd) toggled.
 		void dragRectangle(const Rml::Event& event);

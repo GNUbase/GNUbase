@@ -929,6 +929,41 @@ TEST_CASE(
 	REQUIRE(f.app.waitUntil([&] { return f.selection().empty(); }));
 }
 
+TEST_CASE("the selection rectangle selects only the notes the note display shows", "[ui]")
+{
+	// The grid holds all rows inside the scrolled note display: a rectangle dragged past its top ends there, and a note
+	// on a row scrolled out of view stays unselected (review of #679).
+	Fixture f;
+	const uint64_t shown = f.add({{g_quarter, 64, g_quarter}}).at(0);
+	const Json grid = f.box(".key-editor-grid");
+	const double top = f.box(".key-editor-body").at("y").get<double>();
+	const double row = grid.at("height").get<double>() / 128.0;
+	// The pitch whose row lies two rows above the note display, below the window's top.
+	const auto pitch = static_cast<int>(std::lround(127.5 - ((top - (2.0 * row) - grid.at("y").get<double>()) / row)));
+	REQUIRE(pitch > 64);
+	REQUIRE(pitch < 128);
+	f.app.call("note.add",
+		{{"part", f.part},
+			{"notes", {{{"position", g_quarter}, {"length", g_quarter}, {"pitch", pitch}, {"velocity", 0.5}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 2; }));
+	f.scroll(64);
+	uint64_t hidden = 0;
+	for (const Json& note : f.partNotes())
+		if (note.at("pitch") == pitch)
+			hidden = note.at("id").get<uint64_t>();
+	const Json box = f.box(noteSelector(hidden));
+	REQUIRE(box.at("y").get<double>() > 0.0);
+	REQUIRE(box.at("y").get<double>() + box.at("height").get<double>() <= top);
+
+	// Released on the hidden note's row, the rectangle ends at the display's top: only the shown note is in it.
+	ui::Target above = f.at(6, 64);
+	above.point = ui::Point{above.point.value_or(ui::Point{}).x,
+		static_cast<int>(std::lround(box.at("y").get<double>() + (box.at("height").get<double>() / 2.0)))};
+	f.drag(f.at(2, 62), above);
+	REQUIRE(f.app.waitUntil([&] { return !f.selection().empty(); }));
+	CHECK(f.selection() == std::vector<uint64_t>{shown});
+}
+
 TEST_CASE("a view older than a click that deselects leaves the notes and the controller lanes deselected", "[ui]")
 {
 	// On a loaded machine the engine's answers to an earlier selection, such as its editor.changed, can come in after a
@@ -1406,13 +1441,60 @@ TEST_CASE("the trim tool dragged across several notes trims them along its line,
 {
 	Fixture f;
 	const std::vector<uint64_t> ids = f.add({{0, 64, g_quarter}, {0, 62, g_quarter}, {0, 60, g_quarter}});
+	// A note of a second part on the line: the trims of both parts go as one undo step.
+	const uint64_t track = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t second = f.app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", g_bar}})
+								.at("part")
+								.at("id")
+								.get<uint64_t>();
+	const uint64_t otherId =
+		f.app
+			.call("note.add",
+				{{"part", second},
+					{"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 63}, {"velocity", 0.5}}}}})
+			.at("notes")
+			.at(0)
+			.at("id")
+			.get<uint64_t>();
+	f.app.call("editor.open", {{"editor", "window"}, {"parts", {f.part, second}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 4; }));
+	f.scroll(62);
+	const auto other = [&]
+	{
+		const Json project = f.app.call("project.get");
+		for (const Json& part : project.at("midiParts"))
+			if (part.at("id") == second)
+				return part.at("notes").at(0);
+		return Json();
+	};
+	// Waits until the display shows both parts' notes at their engine lengths, as settle() does for one part.
+	const auto settle = [&]
+	{
+		REQUIRE(f.app.waitUntil(
+			[&]
+			{
+				const auto width = f.box(".key-editor-grid").at("width").get<double>();
+				std::vector<std::pair<uint64_t, Json>> notes;
+				notes.emplace_back(otherId, other());
+				for (const uint64_t id : ids)
+					notes.emplace_back(id, f.note(id));
+				return std::all_of(notes.begin(), notes.end(),
+					[&](const auto& each)
+					{
+						const Json found = f.elements(noteSelector(each.first));
+						return !found.empty() &&
+							std::abs(found.at(0).at("box").at("width").get<double>() -
+								(each.second.at("length").template get<double>() / g_bar * width)) <= 1.5;
+					});
+			}));
+	};
 	f.tool("trim");
 	const auto near = [](const Json& value, double sixteenths)
 	{ return std::abs(value.get<double>() - (sixteenths * g_sixteenth)) < g_sixteenth / 4.0; };
 
 	// A drag across the chord, from above its top note to below its bottom one, shows a line while it goes on and cuts
 	// off each note's end where the line crosses its row (p. 1215): from the row of 65 at the first sixteenth to the
-	// row of 59 at the third, the row of 64 is a sixth of the way down, 62 half and 60 five sixths.
+	// row of 59 at the third, the row of 64 is a sixth of the way down, 63 a third, 62 half and 60 five sixths.
 	f.app.ui().press(f.window, f.at(1, 65), ui::MouseButton::Left);
 	f.app.shell().step(std::chrono::milliseconds(0));
 	f.app.ui().move(f.window, f.at(2, 62));
@@ -1424,24 +1506,28 @@ TEST_CASE("the trim tool dragged across several notes trims them along its line,
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK_FALSE(f.has(".key-editor-trim-line", "shown"));
 	REQUIRE(f.app.waitUntil([&] { return f.note(ids[2]).at("length").get<int64_t>() < g_quarter; }));
-	f.settle();
+	settle();
 	CHECK(near(f.note(ids[0]).at("length"), 4.0 / 3.0));
 	CHECK(near(f.note(ids[1]).at("length"), 2.0));
 	CHECK(near(f.note(ids[2]).at("length"), 8.0 / 3.0));
+	CHECK(near(other().at("length"), 5.0 / 3.0));
 
 	// With Alt it cuts off their starts, and with Ctrl (Cmd) along a vertical line at the press, all at one time; one
-	// undo step takes it back.
+	// undo step takes back both parts' trims.
 	f.app.ui().drag(f.window, f.at(1, 65), f.at(3, 59), {"alt", "ctrl"});
 	f.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(f.app.waitUntil([&] { return f.note(ids[2]).at("position").get<int64_t>() > 0; }));
-	f.settle();
+	settle();
 	for (const uint64_t id : ids)
 		CHECK(near(f.note(id).at("position"), 1.0));
+	CHECK(near(other().at("position"), 1.0));
 	CHECK(near(f.note(ids[1]).at("length"), 1.0));
 	f.app.call("history.undo");
 	REQUIRE(f.app.waitUntil([&] { return f.note(ids[2]).at("position") == 0; }));
 	CHECK(f.note(ids[0]).at("position") == 0);
 	CHECK(near(f.note(ids[1]).at("length"), 2.0));
+	CHECK(other().at("position") == 0);
+	CHECK(near(other().at("length"), 5.0 / 3.0));
 }
 
 TEST_CASE("the split tool splits the selected notes of every part at one position, undone in one step", "[ui]")

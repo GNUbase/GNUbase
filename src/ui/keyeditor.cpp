@@ -2249,9 +2249,10 @@ namespace gnubase::ui
 			break;
 		case Rml::EventId::Drag:
 			m_dragged = true;
-			// The draws, the expression editor's and the keyboard's drag follow the mouse wherever it is, also outside
-			// the window, where the platform captures it while the button is held but nothing is hovered; in the
-			// editor the root's mousemove computes the same absolute state, so both are harmless.
+			// The draws, the expression editor's and the keyboard's drag, the selection rectangle and the trim line
+			// follow the mouse wherever it is, also outside the window, where the platform captures it while the button
+			// is held but nothing is hovered; in the editor the root's mousemove computes the same absolute state, so
+			// both are harmless.
 			if (m_gesture == Gesture::ZoomScroll || m_gesture == Gesture::Draw || m_gesture == Gesture::Expression ||
 				m_gesture == Gesture::Select || m_gesture == Gesture::Trim)
 				drag(event);
@@ -2732,6 +2733,24 @@ namespace gnubase::ui
 			std::abs(event.GetParameter("mouse_y", 0.0F) - m_pressedY) >= threshold;
 	}
 
+	std::pair<Rml::Vector2f, Rml::Vector2f> KeyEditor::shownArea() const
+	{
+		// The grid holds all rows inside the vertically scrolled body, and an in-place editor's notes outside the
+		// project window's range lie left or right of the grid: what is shown is the grid within the body's client
+		// area.
+		Rml::Element* grid = m_root.get()->QuerySelector(".key-editor-grid");
+		Rml::Element* body = m_root.get()->QuerySelector(".key-editor-body");
+		if (grid == nullptr || body == nullptr)
+			return {};
+		const Rml::Vector2f corner = grid->GetAbsoluteOffset(Rml::BoxArea::Border);
+		const Rml::Vector2f end = corner + grid->GetBox().GetSize(Rml::BoxArea::Border);
+		const Rml::Vector2f client = body->GetAbsoluteOffset(Rml::BoxArea::Padding);
+		const Rml::Vector2f from(std::max(corner.x, client.x), std::max(corner.y, client.y));
+		const Rml::Vector2f to(std::max(from.x, std::min(end.x, client.x + body->GetClientWidth())),
+			std::max(from.y, std::min(end.y, client.y + body->GetClientHeight())));
+		return {from, to};
+	}
+
 	void KeyEditor::dragRectangle(const Rml::Event& event)
 	{
 		Rml::Element* grid = m_root.get()->QuerySelector(".key-editor-grid");
@@ -2741,10 +2760,10 @@ namespace gnubase::ui
 		const Rml::Context* context = grid->GetContext();
 		const float ratio = context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0F;
 		const Rml::Vector2f origin = grid->GetAbsoluteOffset(Rml::BoxArea::Border);
-		const Rml::Vector2f size = grid->GetBox().GetSize(Rml::BoxArea::Border);
-		// In dp from the grid's corner, within the grid.
-		const auto x = [&](float mouse) { return std::clamp(mouse - origin.x, 0.0F, size.x) / ratio; };
-		const auto y = [&](float mouse) { return std::clamp(mouse - origin.y, 0.0F, size.y) / ratio; };
+		const std::pair<Rml::Vector2f, Rml::Vector2f> area = shownArea();
+		// In dp from the grid's corner, within the part of it the note display shows.
+		const auto x = [&](float mouse) { return (std::clamp(mouse, area.first.x, area.second.x) - origin.x) / ratio; };
+		const auto y = [&](float mouse) { return (std::clamp(mouse, area.first.y, area.second.y) - origin.y) / ratio; };
 		const float x0 = x(m_pressedX);
 		const float x1 = x(event.GetParameter("mouse_x", 0.0F));
 		const float y0 = y(m_pressedY);
@@ -2763,10 +2782,16 @@ namespace gnubase::ui
 		const Rml::Element* notes = m_root.get()->QuerySelector(".key-editor-notes");
 		if (notes == nullptr || !dragged(event)) // a click: the press has deselected
 			return;
-		const float x0 = std::min(m_pressedX, event.GetParameter("mouse_x", 0.0F));
-		const float x1 = std::max(m_pressedX, event.GetParameter("mouse_x", 0.0F));
-		const float y0 = std::min(m_pressedY, event.GetParameter("mouse_y", 0.0F));
-		const float y1 = std::max(m_pressedY, event.GetParameter("mouse_y", 0.0F));
+		// The rectangle as dragRectangle shows it: it selects no note the note display doesn't show.
+		const auto [from, to] = shownArea();
+		const float pressedX = std::clamp(m_pressedX, from.x, to.x);
+		const float pressedY = std::clamp(m_pressedY, from.y, to.y);
+		const float mouseX = std::clamp(event.GetParameter("mouse_x", 0.0F), from.x, to.x);
+		const float mouseY = std::clamp(event.GetParameter("mouse_y", 0.0F), from.y, to.y);
+		const float x0 = std::min(pressedX, mouseX);
+		const float x1 = std::max(pressedX, mouseX);
+		const float y0 = std::min(pressedY, mouseY);
+		const float y1 = std::max(pressedY, mouseY);
 		// Shift adds the notes in it to the selection, Ctrl (Cmd) toggles them within it.
 		const bool keep = m_pressShift || m_pressCtrl;
 		std::vector<std::pair<uint64_t, uint64_t>> selection = keep ? m_selection : decltype(m_selection){};
