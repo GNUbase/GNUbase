@@ -668,6 +668,20 @@ TEST_CASE(
 	const ui::MarkerLines& lines = *window.app.appUi().markerLines();
 	const auto select = [&window, &lines](const std::vector<uint64_t>& ids, const char* first)
 	{
+		// The marker lines have the markers and no read is out: an answer read before marker.add drops a selection
+		// of markers it doesn't have, which an asan run once did.
+		REQUIRE(window.app.waitUntil(
+			[&]
+			{
+				const std::vector<ui::MarkerItem>& known = lines.markers().markers;
+				return !lines.loading() &&
+					std::all_of(ids.begin(), ids.end(),
+						[&](uint64_t id)
+						{
+							return std::any_of(
+								known.begin(), known.end(), [id](const ui::MarkerItem& item) { return item.id == id; });
+						});
+			}));
 		window.app.appUi().markerLines()->setSelection(ids);
 		window.app.shell().step(std::chrono::milliseconds(0));
 		REQUIRE(window.shows("#info-line textdisplay[field=name]", first));
