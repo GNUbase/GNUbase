@@ -88,16 +88,14 @@
 		end
 		local function automation(st)
 			st.lanes = {}
-			local reading, writing = true, true
+			local reading = true
 			for _, lane in ipairs(gnubase.automationLane.list{track = st.track}.lanes) do
 				if lane.target.type == "instrument" then
 					st.lanes[#st.lanes + 1] = lane
 					reading = reading and lane.read
-					writing = writing and lane.write
 				end
 			end
 			checked(st.document:GetElementById("instrument-read"), #st.lanes > 0 and reading)
-			checked(st.document:GetElementById("instrument-write"), #st.lanes > 0 and writing)
 		end
 		function panels.change(document, element, event)
 			local st = state(document)
@@ -115,22 +113,12 @@
 			local program = element:GetAttribute("value")
 			if program ~= "" then call(st, gnubase.instrument.loadProgram, {channel = st.channel.id, program = program}) end
 		end
-		function panels.automation(document, key)
+		function panels.read(document)
 			local st = state(document)
-			local on = document:GetElementById("instrument-" .. key):HasAttribute("checked")
-			local commands, existing = {}, {}
+			local on = document:GetElementById("instrument-read"):HasAttribute("checked")
+			local commands = {}
 			for _, lane in ipairs(st.lanes) do
-				existing[lane.target.parameter] = true
-				commands[#commands + 1] = {command = "automationLane.set", parameters = {lane = lane.id, [key] = not on}}
-			end
-			-- Write enables lanes for the instrument's parameters, without changing the channel's other automation.
-			if key == "write" and not on then
-				for _, parameter in ipairs(st.parameters) do
-					if not existing[parameter.target.parameter] then
-						commands[#commands + 1] = {command = "automationLane.add", parameters =
-							{track = st.track, target = parameter.target, write = true}}
-					end
-				end
+				commands[#commands + 1] = {command = "automationLane.set", parameters = {lane = lane.id, read = not on}}
 			end
 			if #commands > 0 then
 				call(st, gnubase.history.transaction, {description = "Instrument Automation", commands = commands})
@@ -179,8 +167,7 @@
 <body id="instrument-panel" onshow="InstrumentPanels.open(document)" onunload="InstrumentPanels.close(document)">
 	<h3 id="instrument-title"/>
 	<div class="toolbar">
-		<button id="instrument-read" onclick="InstrumentPanels.automation(document, 'read')">Read</button>
-		<button id="instrument-write" onclick="InstrumentPanels.automation(document, 'write')">Write</button>
+		<button id="instrument-read" onclick="InstrumentPanels.read(document)">Read</button>
 		<select id="instrument-program" onchange="InstrumentPanels.program(document, element)"/>
 	</div>
 	<div id="instrument-parameters"/>

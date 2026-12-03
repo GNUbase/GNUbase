@@ -206,6 +206,7 @@ TEST_CASE("instrument control panels edit parameters as one undoable gesture and
 	CHECK(app.call("parameter.get", {{"channel", channel}, {"target", target}}).at("parameter").at("value") ==
 		Catch::Approx(0.23));
 	CHECK(app.call("history.get").at("position").get<int>() == position.get<int>() + 1);
+	CHECK(app.call("automationLane.list").at("lanes").empty());
 	app.call("history.undo");
 	REQUIRE(app.waitUntil(
 		[&]
@@ -249,17 +250,21 @@ TEST_CASE("instrument control panels have independent programs and automation co
 	CHECK(app.call("parameter.get", {{"channel", b.at("channel").at("id")}, {"target", attack}})
 			  .at("parameter")
 			  .at("value") == Catch::Approx(0.005));
+	CHECK(elements(app, "#instrument-write", first).empty());
+	CHECK(elements(app, "#instrument-write", second).empty());
+	CHECK(app.call("automationLane.list").at("lanes").empty());
+	// Read without lanes must not create any, even after program edits.
+	click(app, "#instrument-read", first);
+	CHECK(app.call("automationLane.list").at("lanes").empty());
 	app.call("automationLane.add", {{"track", a.at("track").at("id")}, {"target", {{"type", "volume"}}}});
-	click(app, "#instrument-write", first);
-	REQUIRE(app.waitUntil(
-		[&] { return elements(app, "#instrument-write", first)[0].at("attributes").contains("checked"); }));
-	CHECK(elements(app, "#instrument-write.checked", first).size() == 1);
-	CHECK(!elements(app, "#instrument-write", second)[0].at("attributes").contains("checked"));
+	app.call("automationLane.add", {{"track", a.at("track").at("id")}, {"target", attack}, {"write", true}});
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-read.checked", first).size() == 1; }));
+	CHECK(elements(app, "#instrument-read.checked", second).empty());
 	click(app, "#instrument-read", first);
 	REQUIRE(app.waitUntil(
 		[&] { return !elements(app, "#instrument-read", first)[0].at("attributes").contains("checked"); }));
 	const Json lanes = app.call("automationLane.list", {{"track", a.at("track").at("id")}}).at("lanes");
-	REQUIRE(lanes.size() == 4);
+	REQUIRE(lanes.size() == 2);
 	for (const Json& lane : lanes)
 	{
 		const bool instrument = lane.at("target").at("type") == "instrument";

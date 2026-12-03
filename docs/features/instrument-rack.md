@@ -35,10 +35,9 @@ Opening it again raises the same window. Each panel shows the track and instrume
 the instrument's factory programs. Parameter edits share the engine's undo history; successive wheel or drag changes in
 one gesture form one undo step. Programs and changes from other clients update the displayed controls.
 
-Read toggles reading the instrument's existing automation lanes. Write toggles writing those lanes and creates missing
-lanes for the instrument's parameters when enabled. Each toggle is one undo step, leaves other automation targets
-unchanged and follows lane changes from other clients. The buttons show their enabled state when all instrument lanes
-have that state; with no lanes both are off.
+Read toggles reading the instrument's existing automation lanes in one undo step, leaves other automation targets and
+write flags unchanged and follows lane changes from other clients. The button shows its enabled state when all
+instrument lanes have Read enabled; with no lanes it is off. The panel does not create automation lanes.
 
 Panels follow track renames and instrument replacements, and close when their track or instrument is removed or the
 project is replaced. Each panel reads the project once when opened, then follows channel, track and automation events.
@@ -46,6 +45,10 @@ Channel level changes update its cached channel without reading the full project
 subscriptions, and different instruments have independent windows and controls.
 
 ## Remaining work
+
+Instrument automation Write needs engine support for recording points from parameter edits and creating lanes when a
+parameter is first written. The panel leaves Write out until that support is available; parameter edits currently change
+static values only.
 
 Standalone rack instruments need engine and project-format support and follow in another slice. Third-party instrument
 selection and native editors, quick controls, activation, A/B settings and the remaining per-instrument controls also
@@ -62,6 +65,6 @@ changes, and checks that an instrument replacement still refreshes the rack.
 
 The panel tests cover opening an existing window again, grouped parameter edits and undo, external value and name
 changes, independent programs and automation controls, instrument replacement, track removal, project replacement and
-closing and reopening a panel. They verify that Read/Write leave other automation targets unchanged and that undo
-restores the Read state. An engine command hook counts project reads from all clients while a panel is open and channel
-levels change, checking that none occur.
+closing and reopening a panel. They verify that Write is absent, that the panel creates no automation lanes and that
+Read leaves other automation targets and write flags unchanged, with undo restoring the Read state. An engine command
+hook counts project reads from all clients while a panel is open and channel levels change, checking that none occur.
