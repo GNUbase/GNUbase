@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -285,4 +286,96 @@ TEST_CASE("a mixer that follows the track list undoes and redoes its changes one
 	CHECK(f.call("mixer.set", {{"mixer", "lower"}, {"hidden", {aChannel, group}}}).at("hidden") == hidden);
 	CHECK(step("mixer.undoVisibility").at("hidden") == Json{aChannel});
 	CHECK(tracks() == Json{a});
+}
+
+// #542: the visibility agents that show the channels of tracks with data, and those connected to a channel
+// (reference manual p. 456).
+TEST_CASE("the agents show the channels of tracks with data, at the cursor or between the locators", "[unit]")
+{
+	Fixture f;
+	constexpr int64_t bar = 4 * 1720320; // ticks
+	const auto [early, earlyChannel] = f.track("midi");
+	const auto [late, lateChannel] = f.track("midi");
+	const auto [empty, emptyChannel] = f.track("audio");
+	f.call("midiPart.add", {{"track", early}, {"position", 0}, {"length", bar}});
+	f.call("midiPart.add", {{"track", late}, {"position", 100 * bar}, {"length", bar}});
+	const auto agent = [&f](const std::string& range)
+	{
+		const Json hidden = f.call("mixer.showTracksWithData", {{"mixer", "window1"}, {"range", range}}).at("hidden");
+		REQUIRE(f.view("window1").at("hidden") == hidden); // kept, as mixer.set keeps it
+		return hidden;
+	};
+	const auto hides = [](const Json& hidden, uint64_t channel)
+	{ return std::find(hidden.begin(), hidden.end(), Json(channel)) != hidden.end(); };
+
+	// With data anywhere: both MIDI tracks; the empty track and the busses are hidden.
+	Json hidden = agent("all");
+	CHECK(!hides(hidden, earlyChannel));
+	CHECK(!hides(hidden, lateChannel));
+	CHECK(hides(hidden, emptyChannel));
+	const Json project = f.call("project.get");
+	for (const Json& bus : project.at("busses"))
+		CHECK(hides(hidden, bus.at("id").get<uint64_t>()));
+
+	// At the cursor, at the project's start: the early part only.
+	f.call("transport.locate", {{"position", 0}});
+	hidden = agent("cursor");
+	CHECK(!hides(hidden, earlyChannel));
+	CHECK(hides(hidden, lateChannel));
+
+	// Between the locators, well after the first bar and around bar 101 at any common tempo: the late part only.
+	const auto rate = project.at("sampleRate").get<double>();
+	f.call("transport.set", {{"left", static_cast<int64_t>(rate * 50)}, {"right", static_cast<int64_t>(rate * 1000)}});
+	hidden = agent("locators");
+	CHECK(hides(hidden, earlyChannel));
+	CHECK(!hides(hidden, lateChannel));
+
+	// Each is a visibility change: undo goes back through them.
+	hidden = f.call("mixer.undoVisibility", {{"mixer", "window1"}}).at("hidden");
+	CHECK(hides(hidden, lateChannel));
+	CHECK(!hides(hidden, earlyChannel));
+	hidden = f.call("mixer.undoVisibility", {{"mixer", "window1"}}).at("hidden");
+	CHECK(hides(hidden, emptyChannel));
+	CHECK(!hides(hidden, lateChannel));
+	CHECK(f.call("mixer.undoVisibility", {{"mixer", "window1"}}).at("hidden").empty());
+}
+
+TEST_CASE("the agent shows the channels connected to a channel through outputs, sends and inputs", "[unit]")
+{
+	Fixture f;
+	const uint64_t a = f.track("audio").second;
+	const uint64_t b = f.track("audio").second;
+	const uint64_t group = f.track("group").second;
+	const uint64_t effect = f.track("effect").second;
+	uint64_t input = 0;
+	uint64_t output = 0;
+	const Json project = f.call("project.get");
+	for (const Json& bus : project.at("busses"))
+		(bus.at("direction") == "input" ? input : output) = bus.at("id").get<uint64_t>();
+	// a records the input bus and plays into the group, with a send to the effect; b plays into the output bus.
+	f.call("channel.set",
+		{{"channel", a}, {"input", input}, {"output", group}, {"sends", {{{"send", 1}, {"destination", effect}}}}});
+	f.call("channel.set", {{"channel", b}, {"input", 0}, {"output", output}});
+	f.call("channel.set", {{"channel", group}, {"output", output}});
+	f.call("channel.set", {{"channel", effect}, {"output", output}});
+	const auto shown = [&f](uint64_t channel)
+	{
+		const Json hidden = f.call("mixer.showConnected", {{"mixer", "window2"}, {"channel", channel}}).at("hidden");
+		const Json now = f.call("project.get");
+		std::set<uint64_t> ids;
+		for (const Json& bus : now.at("busses"))
+			ids.insert(bus.at("id").get<uint64_t>());
+		for (const Json& each : now.at("channels"))
+			ids.insert(each.at("id").get<uint64_t>());
+		for (const Json& id : hidden)
+			ids.erase(id.get<uint64_t>());
+		return ids;
+	};
+
+	// From a: where it records from and everything its audio reaches; not b, which only shares the output bus.
+	CHECK(shown(a) == std::set<uint64_t>{a, input, group, effect, output});
+	// From the group: what plays into it and where it plays, not the effect a also sends to.
+	CHECK(shown(group) == std::set<uint64_t>{a, input, group, output});
+	CHECK_THAT(
+		f.fails("mixer.showConnected", {{"mixer", "window2"}, {"channel", 999999}}), ContainsSubstring("no channel"));
 }
