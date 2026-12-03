@@ -7,8 +7,17 @@ Where sounds start in a clip (#143, reference manual pp. 636-647): detecting the
 
 `clip.detectHitpoints` runs as a job (`job.progress`, `job.cancel`, [architecture](../architecture.md), "Jobs"),
 since a long recording takes seconds: `analysis::OnsetDetector` (`src/engine/analysis/onsets.h`) reads the clip's
-file in blocks on the job's thread, and the job then sets the hitpoints with `clip.setHitpoints`, one undo step. A
-clip removed meanwhile, another project opened or the clip's file relinked fails the job.
+file in blocks on the job's thread, and the job then sets the hitpoints with `clip.setHitpoints`, in a transaction that
+is the undo step Detect hitpoints. A clip removed meanwhile, another project opened or the clip's file relinked fails
+the job. So do hitpoints inserted, moved, locked, disabled, reset or removed by hand meanwhile, which stay as they are:
+the job gives `clip.setHitpoints` the hitpoints it `replaces`, those the clip had when it started. An edit that was
+undone again by then doesn't count, nor does the filter, which the detection leaves alone. A `job.cancel` before the
+job sends that command, also after its last read of the file, leaves them as they were.
+
+A clip has one detection at a time (#833): while one runs that started from the clip as it is now (the same project,
+file and hitpoints) and isn't being cancelled, `clip.detectHitpoints` returns its job and starts no other one. So Edit
+Hitpoints turned off and on again meanwhile starts one job. `Jobs::running` finds it by the `subject` it was started
+with. If the job is the automatic one below, it still records no undo step.
 
 When an audio file is added to the project by importing (`audioFile.import`, also into the pool with `clipsOnly`) or by
 recording (`recording.add`), its clip's hitpoints are detected automatically with the same job, if the user setting
@@ -44,7 +53,7 @@ DAWproject has no place for. Each command is one undo step and emits `clip.chang
 | Command | What it does | Reference |
 |---|---|---|
 | `clip.detectHitpoints` | Detects the clip's hitpoints, in place of those it has then, as a job | p. 637 |
-| `clip.setHitpoints` | Sets a clip's hitpoints as given: what the detection found, or hitpoints from elsewhere; `step: false` (engine-posted commands only, the automatic detection's job) records no undo step | |
+| `clip.setHitpoints` | Sets a clip's hitpoints as given: what the detection found, or hitpoints from elsewhere; with `replaces`, only if the clip's are those; `step: false` (engine-posted commands only, the automatic detection's job) records no undo step | |
 | `clip.setHitpointFilter` | Threshold, Intensity and Minimum Length | p. 638 |
 | `clip.addHitpoint` | Inserts one, locked, measured where it is | p. 640 |
 | `clip.setHitpoint` | Moves (and so locks and measures) one, locks, disables or resets it | p. 640 |
@@ -213,10 +222,12 @@ hand-annotated onsets (room sound, bleed, flams) are yet to come.
 - `tests/hitpoints_tests.cpp`: detection accuracy on two synthesized drum loops whose hits are known (straight eighths
   with a ghost note and an open hi-hat at 48 kHz; swung sixteenths with soft attacks under a noise floor, in stereo at
   44.1 kHz): every hit found within 5 ms and nothing else, and none in silence or steady tones; measuring at each onset
-  gives what the detection found; detecting as a job, cancelled, with another project opened or the clip removed
+  gives what the detection found; detecting as a job, cancelled also after its last read, with another project opened,
+  the clip removed, its media relinked or its hitpoints edited by hand meanwhile, and a second detection of the clip
   meanwhile, while `test::whileHeld` holds the job at its first `job.progress`, and without its file; filtering,
   locking, disabling, resetting, inserting and moving hitpoints with their errors, undo and the project file, inserted
-  and moved ones measured where they go; `clip.setHitpoints` and its errors; slices, events, regions, markers, the
+  and moved ones measured where they go, through the last frame the detection measures and relative to the detected
+  ones; `clip.setHitpoints` and its errors; slices, events, regions, markers, the
   groove and MIDI notes; Delete Overlaps within a part, unchanged offsets, equal starts, part boundaries, selection
   validation, locked events and undo/redo.
 - `tests/hitpoints_tests.cpp`: Close Gaps (Crossfade) preserving starts and offsets, musical warping, selection part and
@@ -231,7 +242,7 @@ hand-annotated onsets (room sound, bleed, flams) are yet to come.
   selected track; Tab after a click plays each next slice up to the event's end, then nothing, and with Edit Hitpoints
   off plays nothing.
 - `tests/hitpoints_ui_tests.cpp` drives the sample editor with `ui::Automation`: Edit Hitpoints showing the detected
-  hitpoints at their frames, the threshold slider's drag as one undo step, Remove All; the handle, Shift, Ctrl and
+  hitpoints at their frames, the threshold slider's drag as one undo step, Remove All; Edit Hitpoints off and on during a detection; the handle, Shift, Ctrl and
   Alt, Alt and the drag, playing a slice without stopping on release; MIDI Notes with its options and Slices.
 
 - `tests/hitpoints_tests.cpp`: with `editing.automaticHitpointDetection` on, its default, `audioFile.import` (with

@@ -115,6 +115,27 @@ namespace gnubase::engine
 			return {{"clip", clip.id}, {"hitpoints", std::move(hitpoints)}};
 		}
 
+		// Hitpoints as clip.setHitpoints takes them, without active, which the filter changes.
+		Json settableJson(const std::vector<Hitpoint>& hitpoints)
+		{
+			Json json = Json::array();
+			for (const Hitpoint& hitpoint : hitpoints)
+				json.push_back({{"position", hitpoint.position}, {"peak", hitpoint.peak},
+					{"intensity", hitpoint.intensity}, {"locked", hitpoint.locked}, {"disabled", hitpoint.disabled}});
+			return json;
+		}
+
+		// The hitpoints clip.setHitpoints is given, unchecked.
+		std::vector<Hitpoint> givenHitpoints(const Json& json)
+		{
+			std::vector<Hitpoint> hitpoints;
+			hitpoints.reserve(json.size());
+			for (const Json& given : json)
+				hitpoints.push_back({given.at("position").get<time::Samples>(), given.at("peak").get<double>(),
+					given.at("intensity").get<double>(), given.value("locked", false), given.value("disabled", false)});
+			return hitpoints;
+		}
+
 		// The sound at a frame of a media file, as the detection measures the onsets it finds.
 		analysis::Onset measure(const MediaFile& media, time::Samples position)
 		{
@@ -124,8 +145,9 @@ namespace gnubase::engine
 				const auto channels = static_cast<size_t>(std::max(reader->info().channels, 1));
 				const time::Samples from =
 					std::max<time::Samples>(0, position - analysis::OnsetDetector::lead(media.sampleRate));
+				// Through the frame after the window, as the detection measures an onset.
 				const auto count =
-					static_cast<size_t>(position - from + analysis::OnsetDetector::window(media.sampleRate));
+					static_cast<size_t>(position - from + analysis::OnsetDetector::window(media.sampleRate) + 1);
 				std::vector<float> buffer(count * channels);
 				reader->seek(from);
 				const size_t read = reader->read(buffer.data(), count);
@@ -625,18 +647,32 @@ namespace gnubase::engine
 		const Project& project = model.project();
 		const auto found = project.clips.find(clip);
 		require(found != project.clips.end(), "no clip " + std::to_string(clip));
-		return jobs.start("clip.detectHitpoints",
-			[clip, step, media = project.media.at(found->second.media), opened = model.openedRevision()](
-				JobContext& job)
+		const char* const kind = "clip.detectHitpoints";
+		const MediaFile& media = project.media.at(found->second.media);
+		// What the job reads and replaces, as clip.setHitpoints checks it: while one that still can set what it finds
+		// runs, it is the only one.
+		const Json subject = {{"clip", clip}, {"project", model.openedRevision()}, {"path", media.path},
+			{"replaces", settableJson(found->second.hitpoints)}};
+		if (std::optional<Json> running = jobs.running(kind, subject))
+			return std::move(*running);
+		return jobs.start(
+			kind,
+			[subject, step, media = media](JobContext& job)
 			{
-				Json hitpoints = Json::array();
-				for (const Hitpoint& hitpoint : detectHitpoints(media, &job))
-					hitpoints.push_back(
-						{{"position", hitpoint.position}, {"peak", hitpoint.peak}, {"intensity", hitpoint.intensity}});
-				return job.command("clip.setHitpoints",
-					{{"clip", clip}, {"hitpoints", std::move(hitpoints)}, {"project", opened}, {"path", media.path},
-						{"step", step}});
-			});
+				Json parameters = subject;
+				parameters["hitpoints"] = settableJson(detectHitpoints(media, &job));
+				job.checkCancelled(); // the last time
+				if (!step)
+				{
+					parameters["step"] = false;
+					return job.command("clip.setHitpoints", std::move(parameters));
+				}
+				const Json set = {{"command", "clip.setHitpoints"}, {"parameters", std::move(parameters)}};
+				const Json result = job.command(
+					"history.transaction", {{"description", "Detect hitpoints"}, {"commands", Json::array({set})}});
+				return result.at("results").at(0);
+			},
+			{}, subject);
 	}
 
 	void registerHitpointCommands(ProjectModel& model, Engine& engine, Jobs& jobs)
@@ -701,7 +737,11 @@ namespace gnubase::engine
 				"as a job and can't be part of a history.transaction: this returns at once, job.progress events say "
 				"how much of the file it read, job.cancel stops it, and once it is done it sets them with "
 				"clip.setHitpoints, one undo step, whose result is the job's result. A clip removed meanwhile, another "
-				"project opened or the clip's media file relinked fails the job.",
+				"project opened, the clip's media file relinked or its hitpoints edited fails the job, which leaves "
+				"them as they are; the filter isn't part of them. While a detection of the clip runs that none of "
+				"these happened to and that isn't cancelled, this returns its job and starts no other one; one that "
+				"importing or recording the clip started (editing.automaticHitpointDetection) still records no undo "
+				"step.",
 				objectSchema({{"clip", integer}}, {"clip"}), objectSchema({{"job", Jobs::schema()}}, {"job"}), false},
 			[&model, &jobs](CommandContext& context)
 			{
@@ -709,6 +749,11 @@ namespace gnubase::engine
 				return Json{{"job", startDetectHitpointsJob(model, jobs, id)}};
 			});
 
+		const Json givenSchema = {{"type", "array"},
+			{"items",
+				objectSchema({{"position", integer}, {"peak", number}, {"intensity", number}, {"locked", boolean},
+								 {"disabled", boolean}, {"active", boolean}},
+					{"position", "peak", "intensity"})}};
 		model.addEdit(engine,
 			{"clip.setHitpoints", 1,
 				"Makes hitpoints a clip's hitpoints, in place of those it had: what clip.detectHitpoints found, or "
@@ -716,20 +761,16 @@ namespace gnubase::engine
 				"intensity (0-1), and may say whether it is locked and disabled (default false); active is ignored, "
 				"so that a clip's hitpoints can be given as they come. With project (project.revision's), it fails if "
 				"another project was opened since; with path, if the clip's media file has another path now (it was "
-				"relinked), so that a job's hitpoints never go to another clip or file. With step false, only for a "
+				"relinked), so that a job's hitpoints never go to another clip or file; with replaces, if the clip's "
+				"hitpoints aren't these now (by position, whatever their active), so that a job's hitpoints never "
+				"replace ones edited while it ran. With step false, only for a "
 				"command the engine posted itself, such as the automatic hitpoint detection's job: the hitpoints are "
 				"set, announced and published as usual, but no undo step is recorded and the redo history stays — the "
 				"detected hitpoints are analysis of the clip, which goes with the clip when the step that added it is "
 				"undone. " +
 					hitpointsText,
-				objectSchema(
-					{{"clip", integer}, {"project", integer}, {"path", {{"type", "string"}}}, {"step", boolean},
-						{"hitpoints",
-							{{"type", "array"},
-								{"items",
-									objectSchema({{"position", integer}, {"peak", number}, {"intensity", number},
-													 {"locked", boolean}, {"disabled", boolean}, {"active", boolean}},
-										{"position", "peak", "intensity"})}}}},
+				objectSchema({{"clip", integer}, {"project", integer}, {"path", {{"type", "string"}}},
+								 {"replaces", givenSchema}, {"step", boolean}, {"hitpoints", givenSchema}},
 					{"clip", "hitpoints"}),
 				resultSchema, false},
 			"Set hitpoints",
@@ -747,22 +788,18 @@ namespace gnubase::engine
 				require(!parameters.contains("path") ||
 						parameters.at("path").get<std::string>() == project.media.at(clip.media).path,
 					"clip " + std::to_string(clip.id) + "'s media file was relinked meanwhile");
+				require(!parameters.contains("replaces") ||
+						settableJson(givenHitpoints(parameters.at("replaces"))) == settableJson(clip.hitpoints),
+					"clip " + std::to_string(clip.id) + "'s hitpoints were edited meanwhile");
 				const time::Samples length = clipLength(project, clip);
-				std::vector<Hitpoint> hitpoints;
-				for (const Json& given : parameters.at("hitpoints"))
+				std::vector<Hitpoint> hitpoints = givenHitpoints(parameters.at("hitpoints"));
+				for (const Hitpoint& hitpoint : hitpoints)
 				{
-					Hitpoint hitpoint;
-					hitpoint.position = given.at("position").get<time::Samples>();
-					hitpoint.peak = given.at("peak").get<double>();
-					hitpoint.intensity = given.at("intensity").get<double>();
-					hitpoint.locked = given.value("locked", false);
-					hitpoint.disabled = given.value("disabled", false);
 					require(hitpoint.position >= 0 && hitpoint.position < length,
 						"a hitpoint must be within the clip (0 to " + std::to_string(length - 1) + ")");
 					require(std::isfinite(hitpoint.peak), "a hitpoint's peak must be a number of dBFS");
 					require(hitpoint.intensity >= 0.0 && hitpoint.intensity <= 1.0,
 						"a hitpoint's intensity must be from 0 to 1");
-					hitpoints.push_back(hitpoint);
 				}
 				std::stable_sort(hitpoints.begin(), hitpoints.end(),
 					[](const Hitpoint& a, const Hitpoint& b) { return a.position < b.position; });
@@ -827,9 +864,8 @@ namespace gnubase::engine
 				"Edits the hitpoint of a clip at position (reference manual p. 640): moveTo moves it to that clip "
 				"frame, which locks it unless locked is given and measures its peak and intensity there as "
 				"clip.addHitpoint does (failing if the file can't be read); locked locks or unlocks it (Lock "
-				"Hitpoint), disabled "
-				"disables or enables it (Disable Hitpoint); both false reset it (Enable/Unlock Hitpoints). What isn't "
-				"given stays. " +
+				"Hitpoint), disabled disables or enables it (Disable Hitpoint); both false reset it (Enable/Unlock "
+				"Hitpoints). What isn't given stays. " +
 					hitpointsText,
 				objectSchema({{"clip", integer}, {"position", integer}, {"moveTo", integer}, {"locked", boolean},
 								 {"disabled", boolean}},

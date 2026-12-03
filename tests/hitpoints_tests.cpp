@@ -1079,8 +1079,8 @@ TEST_CASE("hitpoints inserted where the detection found them get its intensities
 	Json detected = f.detect().at("hitpoints");
 	f.call("clip.removeHitpoints", {{"clip", f.clip}});
 	// The sharpest one first, which the others' intensities are relative to.
-	std::stable_sort(detected.begin(), detected.end(), [](const Json& a, const Json& b)
-		{ return a.at("intensity").get<double>() > b.at("intensity").get<double>(); });
+	std::stable_sort(detected.begin(), detected.end(),
+		[](const Json& a, const Json& b) { return a.at("intensity").get<double>() > b.at("intensity").get<double>(); });
 	REQUIRE(detected.size() > 1);
 	REQUIRE(detected.at(0).at("intensity") == 1.0);
 	for (const Json& hitpoint : detected)
@@ -1138,14 +1138,13 @@ TEST_CASE("clip.setHitpoints sets a clip's hitpoints as given and checks them", 
 	replaces.at(1).at("active") = false;
 	CHECK(f.call("clip.setHitpoints",
 			  {{"clip", f.clip}, {"hitpoints", result.at("hitpoints")}, {"replaces", replaces}}) == result);
-	for (const auto& [key, value] : std::vector<std::pair<std::string, Json>>{{"position", 1001}, {"peak", -6.5},
-			 {"intensity", 0.9}, {"locked", true}, {"disabled", false}})
+	for (const auto& [key, value] : std::vector<std::pair<std::string, Json>>{
+			 {"position", 1001}, {"peak", -6.5}, {"intensity", 0.9}, {"locked", true}, {"disabled", false}})
 	{
 		Json other = replaces;
 		other.at(0)[key] = value;
 		INFO("another " << key);
-		CHECK_THAT(
-			f.fails("clip.setHitpoints", {{"clip", f.clip}, {"hitpoints", Json::array()}, {"replaces", other}}),
+		CHECK_THAT(f.fails("clip.setHitpoints", {{"clip", f.clip}, {"hitpoints", Json::array()}, {"replaces", other}}),
 			ContainsSubstring("edited meanwhile"));
 	}
 	CHECK(f.clipJson().at("hitpoints") == result.at("hitpoints")); // nothing changed
@@ -1200,12 +1199,8 @@ TEST_CASE("detecting hitpoints runs as a job, which can be cancelled and fails w
 	{
 		const std::string other = (f.dir.path() / "other.wav").u8string();
 		test::writeWav(other, rockLoop().audio);
-		const Json finished = whileHeld(
-			[&](uint64_t /*job*/)
-			{
-				f.call("media.relink",
-					{{"files", Json::array({{{"media", media.at("id")}, {"path", other}}})}});
-			});
+		const Json finished = whileHeld([&](uint64_t /*job*/)
+			{ f.call("media.relink", {{"files", Json::array({{{"media", media.at("id")}, {"path", other}}})}}); });
 		CHECK(finished.at("state") == "failed");
 		CHECK_THAT(finished.at("error").get<std::string>(), ContainsSubstring("relinked meanwhile"));
 		f.clip = clip;
