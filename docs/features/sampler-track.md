@@ -62,10 +62,10 @@ How it plays:
   the remainder of the loop's length.
 - The fades (p. 717) belong to the range from Start to End: Fade in rises from 0 at Start over its length, Fade out
   falls to 0 at End, both straight lines and counted in the sample's positions, so a loop inside a fade plays faded.
-  Slices don't fade. Loop crossfade blends a loop's last frames into those just before its start while the loop
-  wraps (Continuous, Once before its round, Until release while the key is held), so the wrap goes on with what it
-  faded into; it is no longer than the loop and than what lies between Start and the loop's start. Alternating loops
-  don't crossfade.
+  They don't fade slices, which have fades of their own (below). Loop crossfade blends a loop's last frames into those
+  just before its start while the loop wraps (Continuous, Once before its round, Until release while the key is held),
+  so the wrap goes on with what it faded into; it is no longer than the loop and than what lies between Start and the
+  loop's start. Alternating loops don't crossfade.
 - Glide (p. 721) bends a new note's pitch from the note before to its own in the glide time, linearly in semitones:
   from the key of the note played last, also while that still glides, or from the one started last once nothing
   sounds. With Fingered only a note played while another is held glides, from the latest held; going back to a held
@@ -73,10 +73,11 @@ How it plays:
 - Quality (p. 718, #1122) is how a voice reads between the sample's frames. Standard is the Catmull-Rom above. High,
   Best and Extreme read through a windowed sinc (Blackman) of 8, 16 and 32 frames, low-passed at the sample's Nyquist
   frequency divided by how much faster than its rate the voice plays, so that playing it higher doesn't alias; a frame
-  read at its own rate comes out unchanged in every quality. Vintage plays the sample as an early sampler held it: 12
-  bits at 26 040 Hz, without interpolation, so its artifacts move with the pitch. Turntable (Vintage only) is the speed
-  a 33 1/3 rpm record was sampled at to fit the sampler's memory: 45 and 78 rpm leave 1.35 and 2.34 times fewer frames
-  of the sound. All of them are a function of the position alone, so rendering stays deterministic.
+  read at its own rate comes out unchanged in Standard, High, Best and Extreme. Vintage plays the sample as an early
+  sampler held it: 12 bits at 26 040 Hz, without interpolation, so its artifacts move with the pitch. Turntable
+  (Vintage only) is the speed a 33 1/3 rpm record was sampled at to fit the sampler's memory: 45 and 78 rpm leave 1.35
+  and 2.34 times fewer frames of the sound. All of them are a function of the position alone, so rendering stays
+  deterministic.
 - Slice mode cuts the range between Start and End into Slices equal slices, mapped to the keys from the root key up,
   each at the sample's pitch without loops (p. 735). Slice fade in and Slice fade out (p. 720, #1122) fade every slice
   in from its start and out to its end over that many ms; the sample's Fade in and Fade out don't fade slices.
