@@ -1865,7 +1865,7 @@ namespace gnubase::ui
 			if (!port.value("input", false))
 			{
 				if (port.value("visible", true) && port.value("present", true))
-					m_outputPorts.emplace_back(backend + "/out/" + id, port.value("showAs", id));
+					m_outputPorts.emplace_back(backend + "/out/" += id, port.value("showAs", id));
 				continue;
 			}
 			if (!port.value("inAllInputs", true))
@@ -1888,9 +1888,13 @@ namespace gnubase::ui
 	{
 		Json parameters = {{"output", 0}, {"midiPort", ""}};
 		if (value.rfind("device:", 0) == 0)
+		{
 			parameters["device"] = value.substr(7);
+		}
 		else if (value.find("/out/") != std::string::npos)
+		{
 			parameters["midiPort"] = value;
+		}
 		else
 		{
 			parameters["output"] = std::strtoull(value.c_str(), nullptr, 10);
@@ -3274,9 +3278,11 @@ namespace gnubase::ui
 	void Inspector::sendChannelChoice(Json parameters, Json commands)
 	{
 		// Bank and program share a record: a device patch may set both, while a bank typed changes only the bank.
-		const std::string name = parameters.contains("midiPort") || parameters.contains("device") ? "midiOutput"
-			: parameters.contains("bank") || parameters.contains("program")                       ? "patch"
-																			: parameters.begin().key();
+		std::string name = parameters.begin().key();
+		if (parameters.contains("bank") || parameters.contains("program"))
+			name = "patch";
+		if (parameters.contains("midiPort") || parameters.contains("device"))
+			name = "midiOutput";
 		if (commands.empty())
 		{
 			parameters["channel"] = m_channel.at("id");

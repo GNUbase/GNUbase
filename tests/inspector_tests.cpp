@@ -3596,22 +3596,21 @@ TEST_CASE("the inspector chooses MIDI output ports and devices, including Shift+
 	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "First"));
 	const auto offered = [&](const std::string& value)
 	{
-		for (const Json& option : test::selectOptions(window.app, output))
-			if (option.at("value") == value)
-				return true;
-		return false;
+		const Json options = test::selectOptions(window.app, output);
+		return std::any_of(
+			options.begin(), options.end(), [&](const Json& option) { return option.at("value") == value; });
 	};
 	REQUIRE(window.app.waitUntil([&] { return offered("dummy/out/Synth") && offered("device:Rack"); }));
 	CHECK(!offered("dummy/out/Hidden"));
 	window.choose(output, "dummy/out/Synth");
 	REQUIRE(window.app.waitUntil([&] { return window.channel(first).at("midiPort") == "dummy/out/Synth"; }));
-	CHECK(window.channel(second).at("midiPort") == "");
+	CHECK(window.channel(second).at("midiPort").get<std::string>().empty());
 	REQUIRE(window.shows(output, "dummy/out/Synth"));
 	CHECK(test::selectedOption(window.app, output) == "Stage <Synth>");
 	const int64_t before = window.historyPosition();
 	window.choose(output, "device:Rack", {"shift", "alt"});
 	REQUIRE(window.app.waitUntil([&] { return window.channel(second).at("device") == "Rack"; }));
-	CHECK(window.channel(first).at("midiPort") == "");
+	CHECK(window.channel(first).at("midiPort").get<std::string>().empty());
 	CHECK(window.channel(first).at("output") == 0);
 	CHECK(window.channel(instrument).at("output") != 0);
 	CHECK(window.historyPosition() == before + 1);
@@ -3619,12 +3618,12 @@ TEST_CASE("the inspector chooses MIDI output ports and devices, including Shift+
 	CHECK(test::selectOptions(window.app, ".inspector select[control=program]").size() > 128);
 	window.call("history.undo");
 	REQUIRE(window.shows(output, "dummy/out/Synth"));
-	CHECK(window.channel(second).at("device") == "");
+	CHECK(window.channel(second).at("device").get<std::string>().empty());
 	window.choose(output, "dummy/out/Synth", {"shift", "alt"});
 	REQUIRE(window.app.waitUntil([&] { return window.channel(second).at("midiPort") == "dummy/out/Synth"; }));
 	window.call("history.undo");
 	REQUIRE(window.shows(output, "dummy/out/Synth"));
-	CHECK(window.channel(second).at("midiPort") == "");
+	CHECK(window.channel(second).at("midiPort").get<std::string>().empty());
 	dummy.removeLoopback("Synth");
 	window.call("midi.refresh");
 	REQUIRE(window.app.waitUntil(
@@ -3633,7 +3632,7 @@ TEST_CASE("the inspector chooses MIDI output ports and devices, including Shift+
 	window.call("midi.refresh");
 	REQUIRE(window.app.waitUntil([&] { return test::selectedOption(window.app, output) == "Stage <Synth>"; }));
 	window.choose(output, "0");
-	REQUIRE(window.app.waitUntil([&] { return window.channel(first).at("midiPort") == ""; }));
+	REQUIRE(window.app.waitUntil([&] { return window.channel(first).at("midiPort").get<std::string>().empty(); }));
 }
 
 TEST_CASE("the inspector offers MIDI send ports by their display names", "[ui]")
