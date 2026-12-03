@@ -208,6 +208,10 @@ namespace gnubase::ui
 		void signatureOption(Rml::Element& control, const std::string& value);
 		// A ruler track's time format chosen or time offset typed (reference manual p. 159).
 		void rulerChange(Rml::Element& control, const std::string& value);
+		// MIDI output choices follow port events and keep pending choices over older project reads.
+		void readOutputPorts(const engine::Json& ports);
+		engine::Json outputChannel(const engine::Json& channel) const;
+		void outputChange(Rml::Element& control, const std::string& value);
 		// The MIDI channel a MIDI track's row chose (channel.set midiChannel).
 		void midiChannelChange(Rml::Element& control, const std::string& value);
 		// The patch a MIDI track's Programs chose (channel.set program and bank), or the program an instrument track's
@@ -294,6 +298,11 @@ namespace gnubase::ui
 
 		EventDisplay& m_display;
 		EngineBinding& m_binding;
+		std::string m_outputStep;
+		widgets::Options m_outputPorts;
+		bool m_portsKnown = false;
+		bool m_shiftAlt = false;
+		bool m_showingOutput = false;
 		std::set<uint64_t> m_rendering;
 		std::map<uint64_t, std::set<uint64_t>> m_renderJobs;
 		Rml::ObserverPtr<Rml::Element> m_root;

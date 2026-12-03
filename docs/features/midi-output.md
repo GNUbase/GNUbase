@@ -9,13 +9,15 @@ directly or through a MIDI device, and so can the metronome's MIDI click.
   clears the other, and giving both in one call is refused. Only MIDI channels have it. `project.get` shows it with the
   channel, the project file keeps it in GNUbase's entry, and undo takes it back. A port that isn't connected keeps the
   routing and plays nothing.
-- **Inspector choices.** Output Routing lists instrument tracks, visible connected output ports by their display names,
-  and installed MIDI devices. Choosing a device clears the track's direct output and port so it plays through that
-  device; choosing Not Connected clears all three. Shift+Alt applies the choice to every selected MIDI track in one undo
-  step, including when the shown track already has that output. Audio and instrument tracks are left alone. An
-  unavailable selected port or missing device stays listed. MIDI port and device setting events update the lists; level
-  changes use the existing project state and cached ports, without new project reads. MIDI send slots offer the same
-  visible output ports alongside Track Output and instrument tracks, on MIDI and instrument tracks.
+- **Inspector and track-list choices.** Output Routing lists instrument tracks, visible connected output ports by their
+  display names, and installed MIDI devices. Choosing a device clears the track's direct output and port so it plays
+  through that device; choosing Not Connected clears all three. Shift+Alt applies the choice to every selected MIDI
+  track in one undo step, including when the shown track already has that output. Audio and instrument tracks are left
+  alone. An unavailable selected port or missing device stays listed. MIDI port and device setting events update the
+  lists; level changes use the existing project state and cached ports, without new project reads. MIDI send slots offer
+  the same visible output ports alongside Track Output and instrument tracks, on MIDI and instrument tracks. The track
+  list's MIDI-only `output` control is available in Track Controls Settings; its choices also update the device patch
+  list.
 - **Device manager Output** (p. 1113). The selected device's Output chooser assigns its port through `midiDevice.set`.
   It follows port display names, connection changes and external device edits, retains an unavailable assigned port, and
   is disabled without a device. Selecting another device shows that device's output. Closing the manager removes its
@@ -112,6 +114,10 @@ Chooser tests in `tests/inspector_tests.cpp` cover named ports, hidden ports, in
 Shift+Alt routing with one undo step, reselecting the current port for all selected MIDI tracks, unplugging and
 reconnecting an assigned port, and send-port choices on MIDI and instrument tracks. `tests/mididevices_ui_tests.cpp`
 covers the manager's Output chooser, changing devices, external edits, unavailable ports and the empty-device state.
+`tests/tracklist_tests.cpp` covers the MIDI-only Output Routing control in settings, port display names and visibility,
+installed and missing devices, device patches, instrument destinations, Not Connected, hot-plugging, Shift+Alt changes
+limited to selected MIDI tracks, undo as one step, reselecting the current port, keyboard modifiers, quick choices while
+the engine is held, and level-only changes without whole-project reads.
 
 Reset tests in `tests/midioutput_tests.cpp` cover explicit note-offs for held port notes alongside all 32 controller
 resets, both with Reset on Stop and manual reset during playback; held instrument notes on different channels; reset
@@ -124,7 +130,6 @@ the generated bindings. The MIDI effects case in `tests/rtcheck_tests.cpp` also 
 without allocating or locking.
 
 Not yet:
-- The track list's choice of a port or a device in the Output Routing, with Shift+Alt for the selected MIDI tracks.
 - The Drum Map Setup's Output pop-up of the ports (it has a text field for the key) and auditioning in the setup.
 - MIDI effects keep their existing voice matching by channel and pitch. Equal notes on different sound outputs can
   merge inside an effect; separating those effect voices by output is separate work.

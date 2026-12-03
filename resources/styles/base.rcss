@@ -2023,6 +2023,15 @@ meter .meter-peak
 	padding: 0 2dp;
 }
 
+/* MIDI Output Routing (docs/features/midi-output.md). */
+.track-list .track-controls select.midi-output
+{
+	width: 96dp;
+	height: 18dp;
+	margin-left: 2dp;
+	padding: 0 2dp;
+}
+
 /* A MIDI track's Programs (docs/features/midi-devices.md): Off, 1 to 128, or its device's patches by name. */
 .track-list .track-controls select.program
 {

@@ -9,6 +9,7 @@
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/time/tempomap.h"
+#include "platform/midi/dummyport.h"
 #include "ui/automation.h"
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
@@ -28,6 +29,8 @@
 #include <cmath>
 #include <cstddef>
 #include <filesystem>
+#include <iterator>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -68,7 +71,8 @@ namespace
 	// The project window with the track list, at a dp ratio of 1.
 	struct Tracks
 	{
-		Tracks() : display(app.appUi().showProject()), list(*app.appUi().trackList())
+		explicit Tracks(std::vector<std::unique_ptr<midi::Backend>> backends = midi::makeBackends())
+			: app({1000, 500}, std::move(backends)), display(app.appUi().showProject()), list(*app.appUi().trackList())
 		{
 			app.setDpRatio(1.0F);
 			app.shell().step(std::chrono::milliseconds(0));
@@ -114,6 +118,30 @@ namespace
 			app.shell().step(std::chrono::milliseconds(0));
 		}
 
+		void chooseOutput(
+			const std::string& selector, const std::string& value, const std::vector<std::string>& modifiers = {})
+		{
+			const Json options = test::selectOptions(app, selector);
+			const auto found = std::find_if(
+				options.begin(), options.end(), [&](const Json& option) { return option.at("value") == value; });
+			REQUIRE(found != options.end());
+			const int index = static_cast<int>(std::distance(options.begin(), found));
+			click(selector);
+			app.screenshot("track-output-choice", {200, 200});
+			Rml::Element* option = nullptr;
+			Rml::Context& context = app.main().context();
+			for (int i = 0; i < context.GetNumDocuments(); ++i)
+				if (auto* select =
+						dynamic_cast<Rml::ElementFormControlSelect*>(context.GetDocument(i)->QuerySelector(selector)))
+					option = select->GetOption(index);
+			REQUIRE(option != nullptr);
+			const Rml::Vector2f at = option->GetAbsoluteOffset(Rml::BoxArea::Border) +
+				(option->GetBox().GetSize(Rml::BoxArea::Border) / 2.0F);
+			app.ui().click(std::nullopt,
+				{"", 0, ui::Point{static_cast<int>(std::lround(at.x)), static_cast<int>(std::lround(at.y))}},
+				ui::MouseButton::Left, 1, modifiers);
+		}
+
 		void rightClick(uint64_t track)
 		{
 			app.ui().click(std::nullopt, {row(track) + " .track-name", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
@@ -145,7 +173,7 @@ namespace
 			return found[0].at("box");
 		}
 
-		test::UiApp app{{1000, 500}};
+		test::UiApp app;
 		ui::EventDisplay& display;
 		ui::TrackList& list;
 	};
@@ -2633,4 +2661,167 @@ TEST_CASE("the signature track's options in the track list open the Process Bars
 	REQUIRE(tracks.app.waitUntil([&] { return !elements(tracks.app, "#process-bars-dialog").empty(); }));
 	// The list's value is its name's again, so that choosing the option again opens the dialog again.
 	CHECK(elements(tracks.app, options).at(0).at("attributes").value("value", "x").empty());
+}
+
+TEST_CASE("the track list offers Output Routing for MIDI tracks only", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t midi = tracks.add({{"type", "midi"}});
+	tracks.rows(1);
+	tracks.click("#track-controls-settings");
+	REQUIRE(tracks.app.waitUntil([&] { return !elements(tracks.app, "#track-controls-dialog").empty(); }));
+	CHECK(elements(tracks.app, "#hidden-controls > [value=output]").empty());
+	tracks.click("#controls-types > [value=instrument]");
+	CHECK(elements(tracks.app, "#hidden-controls > [value=output]").empty());
+	tracks.click("#controls-types > [value=midi]");
+	REQUIRE(elements(tracks.app, "#hidden-controls > [value=output]").size() == 1);
+	tracks.click("#hidden-controls > [value=output]");
+	tracks.click("#controls-add");
+	tracks.click("#controls-ok");
+	REQUIRE(
+		tracks.app.waitUntil([&] { return elements(tracks.app, row(midi) + " select[control=output]").size() == 1; }));
+}
+
+TEST_CASE("the track list chooses MIDI output ports and devices with Shift+Alt routing", "[ui]")
+{
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("Synth");
+	backend->addLoopback("Hidden");
+	midi::DummyBackend& dummy = *backend;
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	Tracks tracks(std::move(backends));
+	auto& app = tracks.app;
+	app.call("midi.setPort", {{"id", "Synth"}, {"input", false}, {"showAs", "Stage <Synth>"}});
+	app.call("midi.setPort", {{"id", "Hidden"}, {"input", false}, {"visible", false}});
+	const Json device = app.call("midiDevice.install", {{"name", "Rack"}, {"template", "gm"}}).at("device");
+	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", device.at("banks")}, {"output", "dummy/out/Synth"}});
+	const uint64_t first = tracks.add({{"type", "midi"}});
+	const uint64_t second = tracks.add({{"type", "midi"}});
+	const uint64_t instrument = tracks.add({{"type", "instrument"}, {"name", "Keys"}});
+	const uint64_t audio = tracks.add({{"type", "audio"}});
+	tracks.rows(4);
+	Json controls = app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	controls["midi"] = {"output", "program"};
+	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
+	const std::string output = row(first) + " select[control=output]";
+	const auto shows = [&](const std::string& value)
+	{
+		const Json options = test::selectOptions(app, output);
+		return std::any_of(options.begin(), options.end(),
+			[&](const Json& option) { return option.at("value") == value && option.at("selected").get<bool>(); });
+	};
+	REQUIRE(app.waitUntil([&] { return shows("0"); }));
+	const Json options = test::selectOptions(app, output);
+	CHECK(std::none_of(
+		options.begin(), options.end(), [](const Json& option) { return option.at("value") == "dummy/out/Hidden"; }));
+	tracks.list.select({first, second, instrument, audio});
+	const Json instrumentBefore = tracks.channel(instrument);
+	const Json audioBefore = tracks.channel(audio);
+	tracks.chooseOutput(output, "dummy/out/Synth");
+	REQUIRE(app.waitUntil([&] { return tracks.channel(first).at("midiPort") == "dummy/out/Synth"; }));
+	CHECK(tracks.channel(second).at("midiPort").get<std::string>().empty());
+	REQUIRE(app.waitUntil([&] { return shows("dummy/out/Synth"); }));
+	CHECK(test::selectedOption(app, output) == "Stage <Synth>");
+	const Json before = app.call("history.get").at("position");
+	tracks.chooseOutput(output, "device:Rack", {"shift", "alt"});
+	REQUIRE(app.waitUntil([&] { return tracks.channel(second).at("device") == "Rack"; }));
+	CHECK(tracks.channel(first).at("midiPort").get<std::string>().empty());
+	CHECK(tracks.channel(first).at("output") == 0);
+	CHECK(tracks.channel(instrument) == instrumentBefore);
+	CHECK(tracks.channel(audio) == audioBefore);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == before.get<int64_t>() + 1);
+	REQUIRE(app.waitUntil([&] { return shows("device:Rack"); }));
+	CHECK(test::selectOptions(app, row(first) + " select[control=program]").size() > 128);
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return shows("dummy/out/Synth"); }));
+	CHECK(tracks.channel(second).at("device").get<std::string>().empty());
+	// Reselecting the current port still routes the other selected MIDI track, in one undo step.
+	tracks.chooseOutput(output, "dummy/out/Synth", {"shift", "alt"});
+	REQUIRE(app.waitUntil([&] { return tracks.channel(second).at("midiPort") == "dummy/out/Synth"; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return tracks.channel(second).at("midiPort").get<std::string>().empty(); }));
+	dummy.removeLoopback("Synth");
+	app.call("midi.refresh");
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, output).find("unavailable") != std::string::npos; }));
+	dummy.addLoopback("Synth");
+	app.call("midi.refresh");
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, output) == "Stage <Synth>"; }));
+	tracks.chooseOutput(output, tracks.channel(instrument).at("id").dump());
+	REQUIRE(app.waitUntil([&] { return tracks.channel(first).at("output") == tracks.channel(instrument).at("id"); }));
+	tracks.chooseOutput(output, "device:Rack");
+	REQUIRE(app.waitUntil([&] { return shows("device:Rack"); }));
+	app.call("midiDevice.remove", {{"name", "Rack"}});
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, output) == "Rack (not installed)"; }));
+	tracks.chooseOutput(output, "0");
+	REQUIRE(app.waitUntil([&] { return shows("0"); }));
+	CHECK(tracks.channel(first).at("device").get<std::string>().empty());
+	CHECK(tracks.channel(first).at("midiPort").get<std::string>().empty());
+	CHECK(tracks.channel(first).at("output") == 0);
+}
+
+TEST_CASE("the track list keeps quick MIDI output choices while the engine is held", "[ui]")
+{
+	test::CommandHolds holds;
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("A");
+	backend->addLoopback("B");
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	Tracks tracks(std::move(backends));
+	test::ReleaseHolds release{holds};
+	auto& app = tracks.app;
+	app.engine().registerCommand({"test.hold", 1, "Holds the command thread for the test to release it.",
+									 engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	engine::Client holder(app.engine(), "holder");
+	const uint64_t first = tracks.add({{"type", "midi"}});
+	const uint64_t second = tracks.add({{"type", "midi"}});
+	tracks.rows(2);
+	Json controls = app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	controls["midi"] = {"output"};
+	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
+	const std::string output = row(first) + " select[control=output]";
+	const std::string other = row(second) + " select[control=output]";
+	REQUIRE(app.waitUntil([&] { return test::selectOptions(app, output).size() == 3; }));
+	tracks.list.select({first, second});
+	ui::EngineBinding& binding = app.appUi().binding();
+	REQUIRE(app.waitUntil([&] { return binding.waiting("project.get") == 0; }));
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	tracks.chooseOutput(output, "dummy/out/A");
+	CHECK(test::selectedOption(app, output) == "A");
+	tracks.chooseOutput(output, "0");
+	CHECK(test::selectedOption(app, output) == "Not Connected");
+	// Keyboard routing uses the modifiers of the key, even though Change carries only the chosen value.
+	tracks.click(output);
+	app.ui().key(std::nullopt, "Shift+Alt+Down");
+	tracks.click(output);
+	CHECK(test::selectedOption(app, output) == "A");
+	CHECK(test::selectedOption(app, other) == "A");
+	holds.release(1);
+	REQUIRE(app.waitUntil([&] { return tracks.channel(second).at("midiPort") == "dummy/out/A"; }));
+	CHECK(tracks.channel(first).at("midiPort") == "dummy/out/A");
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, output) == "Not Connected"; }));
+	CHECK(test::selectedOption(app, other) == "Not Connected");
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, output) == "A"; }));
+	CHECK(test::selectedOption(app, other) == "Not Connected");
+	// A level-only step updates the shared channels without another whole-project read or port query.
+	REQUIRE(app.waitUntil([&] { return binding.waiting("project.get") == 0; }));
+	const uint64_t answers = tracks.display.answers();
+	const Json channel = tracks.channel(first).at("id");
+	app.call("channel.set", {{"channel", channel}, {"midiVolume", 90}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			for (const Json& current : tracks.display.project().at("channels"))
+				if (current.at("id") == channel)
+					return current.at("midiVolume") == 90;
+			return false;
+		}));
+	CHECK(tracks.display.answers() == answers);
+	CHECK(binding.waiting("project.get") == 0);
+	CHECK(binding.waiting("midi.ports") == 0);
 }

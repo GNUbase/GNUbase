@@ -95,10 +95,13 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   device has no output, and follows `settings.changed`. GNUbase's panels are a format of its own, as the reference's
   panel files have no published schema.
 
+The track list's MIDI-only `output` control offers installed devices in Output Routing (p. 1113), alongside ports and
+instruments. A device choice uses its configured output and patch names; Shift+Alt routes the selected MIDI tracks in
+one undo step ([midi-output.md](midi-output.md)). `tests/tracklist_tests.cpp` covers these choices, their patch list,
+missing devices and undo.
+
 ## Not yet
 
-- The track list's device choice in Output Routing (p. 1113); the inspector and device manager's Output chooser are
-  available ([midi-output.md](midi-output.md)).
 - Preset events other than bank select MSB and LSB and program change (p. 1112), and the reference's other device
   scripts (XG and the instruments').
 - More of device panels (pp. 1115–1117, MIDI Devices pp. 7–35): building them in the Edit Panel window (objects,
