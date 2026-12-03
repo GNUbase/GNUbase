@@ -255,7 +255,7 @@ namespace gnubase::engine::metronome
 					{"beeps", array(object({{"frequency", number}, {"level", number}}))},
 					{"samples", array(object({{"path", {{"type", {"string", "null"}}}}, {"level", number}}))}})},
 			{"midi",
-				object({{"enabled", boolean}, {"destination", {{"type", {"integer", "null"}}}},
+				object({{"enabled", boolean}, {"destination", {{"type", {"integer", "null"}}, {"minimum", 0}}},
 					{"port", {{"type", "string"}}}, {"channel", integer},
 					{"notes", array(object({{"note", integer}, {"velocity", number}}))}})},
 			{"countIn",
@@ -321,10 +321,10 @@ namespace gnubase::engine::metronome
 			{
 				if (destination->is_null())
 					result.destination = 0;
-				else if (destination->is_number_integer() && destination->get<int64_t>() > 0)
+				else if (destination->is_number_integer() && destination->get<int64_t>() >= 0)
 					result.destination = destination->get<ObjectId>();
 				else
-					read.fail("destination must be an instrument channel's id or null");
+					read.fail("destination must be an instrument channel's id, 0 or null");
 			}
 			// A port and an instrument replace each other.
 			if (const Json* port = Reader::find(*midi, "port"); port == nullptr)

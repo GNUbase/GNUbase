@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "uiapp.h"
 
+#include "platform/midi/dummyport.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <memory>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 using namespace gnubase;
 using engine::Json;
@@ -58,6 +62,38 @@ namespace
 	{
 		return app.waitUntil([&app] { return elements(app, "#metronome-setup").empty(); });
 	}
+
+	void sounds(test::UiApp& app)
+	{
+		open(app);
+		click(app, "#metronome-sounds-tab");
+		REQUIRE(app.waitUntil([&app] { return element(app, "#click-midi-channel").at("visible").get<bool>(); }));
+	}
+
+	void choose(test::UiApp& app, const std::string& selector, const std::string& picked)
+	{
+		const Json options = element(app, selector).at("options");
+		int current = -1;
+		int target = -1;
+		for (size_t i = 0; i < options.size(); ++i)
+		{
+			const std::string option = options[i].at("value").get<std::string>();
+			if (option == value(app, selector))
+				current = static_cast<int>(i);
+			if (option == picked)
+				target = static_cast<int>(i);
+		}
+		REQUIRE(current >= 0);
+		REQUIRE(target >= 0);
+		click(app, selector);
+		while (current != target)
+		{
+			app.ui().key(std::nullopt, current < target ? "Down" : "Up");
+			current += current < target ? 1 : -1;
+		}
+		click(app, selector);
+		CHECK(value(app, selector) == picked);
+	}
 }
 
 TEST_CASE("the count-in switches in the transport bar and panel follow the metronome settings", "[ui]")
@@ -83,6 +119,12 @@ TEST_CASE("the count-in switches in the transport bar and panel follow the metro
 	REQUIRE(app.waitUntil([&app, panel] { return !checked(app, "#count-in") && !checked(app, "#count-in", panel); }));
 	click(app, "#metronome-setup-button", panel);
 	REQUIRE(app.waitUntil([&app, panel] { return elements(app, "#metronome-setup", panel).size() == 1; }));
+	click(app, "#metronome-sounds-tab", panel);
+	click(app, "#click-custom-sounds", panel);
+	click(app, "#click-browse-1", panel);
+	REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
+	CHECK(app.shell().fileDialogs().begin()->second.parent == panel);
+	CHECK(app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {}));
 }
 
 TEST_CASE("metronome setup changes the general settings and keeps the click sounds and patterns", "[ui]")
@@ -192,4 +234,207 @@ TEST_CASE("metronome setup preserves untouched remote edits and closes when the 
 	open(app);
 	app.call("project.new");
 	REQUIRE(closed(app));
+}
+
+TEST_CASE("metronome click sounds edit every accent and keep the general settings", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.setDpRatio(0.85F);
+	app.appUi().showProject();
+	app.call("metronome.set", {{"countIn", {{"enabled", true}, {"bars", 3}}}});
+	const Json before = app.call("metronome.get");
+	const Json history = app.call("history.get");
+	sounds(app);
+	type(app, "#click-midi-channel", "10");
+	type(app, "#click-audio-level", "-9");
+	for (int accent = 1; accent <= 4; ++accent)
+	{
+		const std::string suffix = std::to_string(accent);
+		type(app, "#click-frequency-" + suffix, std::to_string(500 * accent));
+		type(app, "#click-beep-level-" + suffix, std::to_string(-3 * accent));
+		type(app, "#click-note-" + suffix, std::to_string(40 + accent));
+		type(app, "#click-velocity-" + suffix, std::to_string(120 - accent));
+	}
+	click(app, "#metronome-general-tab");
+	CHECK(value(app, "#count-in-bars") == "3");
+	click(app, "#metronome-sounds-tab");
+	CHECK(value(app, "#click-frequency-4") == "2000");
+	click(app, "#metronome-ok");
+	REQUIRE(closed(app));
+	const Json after = app.call("metronome.get");
+	CHECK(after.at("audio").at("level") == -9);
+	CHECK(after.at("midi").at("channel") == 10);
+	for (int accent = 1; accent <= 4; ++accent)
+	{
+		const auto index = static_cast<size_t>(accent - 1);
+		CHECK(after.at("audio").at("beeps")[index] == Json({{"frequency", 500 * accent}, {"level", -3 * accent}}));
+		CHECK(after.at("midi").at("notes")[index].at("note") == 40 + accent);
+		CHECK(after.at("midi").at("notes")[index].at("velocity") == (120.0 - accent) / 127.0);
+	}
+	CHECK(after.at("countIn") == before.at("countIn"));
+	CHECK(after.at("patterns") == before.at("patterns"));
+	CHECK(after.at("audio").at("samples") == before.at("audio").at("samples"));
+	CHECK(app.call("history.get") == history);
+}
+
+TEST_CASE("metronome click sounds choose custom files and discard late picker answers", "[ui]")
+{
+	const test::TempDir dir;
+	const auto file = dir.path() / "click & accent.wav";
+	test::Audio audio;
+	audio.samples.assign(100, 0.1F);
+	test::writeWav(file, audio);
+	test::UiApp app({1024, 700});
+	app.setDpRatio(0.85F);
+	app.appUi().showProject();
+	const Json before = app.call("metronome.get");
+	sounds(app);
+	click(app, "#click-custom-sounds");
+	const Json pathBox = element(app, "#click-sample-1").at("box");
+	const Json browseBox = element(app, "#click-browse-1").at("box");
+	const Json levelBox = element(app, "#click-sample-level-1").at("box");
+	CHECK(pathBox.at("x").get<int>() + pathBox.at("width").get<int>() <= browseBox.at("x").get<int>());
+	CHECK(browseBox.at("x").get<int>() + browseBox.at("width").get<int>() <= levelBox.at("x").get<int>());
+	click(app, "#click-browse-1");
+	REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
+	CHECK(app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {file}));
+	REQUIRE(app.waitUntil([&app, &file] { return value(app, "#click-sample-1") == file.u8string(); }));
+	type(app, "#click-sample-level-1", "-4.5");
+	click(app, "#click-default-sounds");
+	click(app, "#click-custom-sounds");
+	CHECK(value(app, "#click-sample-1") == file.u8string());
+	CHECK(app.call("metronome.get") == before);
+	click(app, "#metronome-ok");
+	REQUIRE(closed(app));
+	const Json saved = app.call("metronome.get");
+	CHECK(saved.at("audio").at("sounds") == "samples");
+	CHECK(saved.at("audio").at("samples")[0] == Json({{"path", file.u8string()}, {"level", -4.5}}));
+	sounds(app);
+	type(app, "#click-sample-1", "");
+	click(app, "#metronome-ok");
+	REQUIRE(closed(app));
+	CHECK(app.call("metronome.get").at("audio").at("samples")[0].at("path").is_null());
+	sounds(app);
+	click(app, "#click-browse-2");
+	REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
+	const uint64_t picker = app.shell().fileDialogs().begin()->first;
+	click(app, "#metronome-cancel");
+	REQUIRE(closed(app));
+	sounds(app);
+	CHECK(app.shell().answerFileDialog(picker, {file}));
+	REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().empty(); }));
+	CHECK(value(app, "#click-sample-2").empty());
+}
+
+TEST_CASE("metronome click sounds route to output ports or instruments and disconnect either", "[ui]")
+{
+	auto dummy = std::make_unique<midi::DummyBackend>();
+	dummy->addLoopback("Click");
+	dummy->addLoopback("Hidden");
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(dummy));
+	test::UiApp app({1024, 700}, std::move(backends));
+	app.setDpRatio(0.85F);
+	app.appUi().showProject();
+	app.call("midi.setPort", {{"backend", "dummy"}, {"id", "Click"}, {"input", false}, {"showAs", "Timing & Notes"}});
+	app.call("midi.setPort", {{"backend", "dummy"}, {"id", "Hidden"}, {"input", false}, {"visible", false}});
+	const Json track = app.call("track.add", {{"type", "instrument"}, {"name", "Click Instrument"}});
+	const std::string instrument = "instrument:" + track.at("channel").at("id").dump();
+	sounds(app);
+	const std::string options = element(app, "#click-midi-destination").at("options").dump();
+	CHECK(options.find("Timing & Notes") != std::string::npos);
+	CHECK(options.find("Hidden") == std::string::npos);
+	CHECK(options.find("/in/") == std::string::npos);
+	choose(app, "#click-midi-destination", "port:dummy/out/Click");
+	click(app, "#metronome-ok");
+	REQUIRE(closed(app));
+	CHECK(app.call("metronome.get").at("midi").at("port") == "dummy/out/Click");
+	sounds(app);
+	choose(app, "#click-midi-destination", instrument);
+	click(app, "#metronome-ok");
+	REQUIRE(closed(app));
+	CHECK(app.call("metronome.get").at("midi").at("destination") == track.at("channel").at("id"));
+	CHECK(app.call("metronome.get").at("midi").at("port") == "");
+	sounds(app);
+	choose(app, "#click-midi-destination", "");
+	click(app, "#metronome-ok");
+	REQUIRE(closed(app));
+	CHECK(app.call("metronome.get").at("midi").at("destination").is_null());
+	app.call("metronome.set", {{"midi", {{"port", "dummy/out/Unplugged"}}}});
+	sounds(app);
+	CHECK(value(app, "#click-midi-destination") == "port:dummy/out/Unplugged");
+	type(app, "#click-midi-channel", "16");
+	click(app, "#metronome-ok");
+	REQUIRE(closed(app));
+	CHECK(app.call("metronome.get").at("midi").at("port") == "dummy/out/Unplugged");
+	sounds(app);
+	choose(app, "#click-midi-destination", "");
+	click(app, "#metronome-ok");
+	REQUIRE(closed(app));
+	CHECK(app.call("metronome.get").at("midi").at("port") == "");
+	const Json before = app.call("metronome.get");
+	sounds(app);
+	choose(app, "#click-midi-destination", instrument);
+	app.call("track.remove", {{"track", track.at("track").at("id")}});
+	click(app, "#metronome-ok");
+	CHECK(!elements(app, "#metronome-setup").empty());
+	CHECK(app.call("metronome.get") == before);
+	click(app, "#metronome-cancel");
+	REQUIRE(closed(app));
+}
+
+TEST_CASE("metronome click sounds validate edits before applying either page", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.setDpRatio(0.85F);
+	app.appUi().showProject();
+	const Json before = app.call("metronome.get");
+	open(app);
+	click(app, "#click-active");
+	click(app, "#metronome-sounds-tab");
+	for (const auto& [field, invalid] : std::vector<std::pair<std::string, std::string>>{{"#click-frequency-1", "5"},
+			 {"#click-beep-level-2", "7"}, {"#click-audio-level", "bad"}, {"#click-midi-channel", "17"},
+			 {"#click-note-3", "128"}, {"#click-velocity-4", "-1"}})
+	{
+		const std::string original = value(app, field);
+		type(app, field, invalid);
+		click(app, "#metronome-ok");
+		CHECK(!elements(app, "#metronome-setup").empty());
+		CHECK(!element(app, "#metronome-message").value("text", "").empty());
+		CHECK(app.call("metronome.get") == before);
+		CHECK(app.call("transport.get").at("metronome") == false);
+		type(app, field, original);
+	}
+	click(app, "#click-custom-sounds");
+	type(app, "#click-sample-4", "no such click.wav");
+	click(app, "#metronome-ok");
+	CHECK(app.call("metronome.get") == before);
+	CHECK(app.call("transport.get").at("metronome") == false);
+	click(app, "#metronome-cancel");
+	REQUIRE(closed(app));
+}
+
+TEST_CASE("metronome click sounds preserve precision and untouched remote accent fields", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.setDpRatio(0.85F);
+	app.appUi().showProject();
+	app.call("metronome.set",
+		{{"audio", {{"beeps", {{{"frequency", 1234.56789}}}}}}, {"midi", {{"notes", {{{"velocity", 0.123456789}}}}}}});
+	sounds(app);
+	type(app, "#click-beep-level-1", "-9");
+	app.call("metronome.set",
+		{{"audio", {{"beeps", {{{"frequency", 1900.12345}}}}}},
+			{"midi", {{"notes", {Json::object(), {{"note", 49}}}}}}});
+	Json expected = app.call("metronome.get");
+	expected["audio"]["beeps"][0]["level"] = -9;
+	click(app, "#metronome-ok");
+	REQUIRE(closed(app));
+	CHECK(app.call("metronome.get") == expected);
+	sounds(app);
+	type(app, "#click-midi-channel", "5");
+	click(app, "#click-custom-sounds");
+	click(app, "#metronome-cancel");
+	REQUIRE(closed(app));
+	CHECK(app.call("metronome.get") == expected);
 }
