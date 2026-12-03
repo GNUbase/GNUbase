@@ -6,7 +6,11 @@ The click that follows the project's tempo and time signatures, pickup bars incl
 - The settings belong to the project: they are saved with it (the `metronome` object of GNUbase's extra DAWproject entry) but changing them is no undo step. `metronome.get` returns them, `metronome.set` changes the fields it is given and leaves the others, `metronome.setPattern` sets or removes the click pattern of one time signature. Each change emits `metronome.changed` with all settings.
 - **The metronome switch** is the transport bar's (`transport.set` `metronome`, key C): it turns the click on. `whilePlaying` and `whileRecording` say when the click sounds then, segment by segment, so it follows punching in and out at the exact sample. A mixdown leaves the switch off.
 - **Audio click** (`audio`): played through one or more output busses (`outputs`, the main mix if empty or if the chosen busses are gone) at `level` dB. The sounds are `beeps` (frequency and level per accent) or `samples` (an audio file and level per accent). A sample that can't be read plays its accent's beep instead; `metronome.set` rejects a new sample path that can't be read. Samples are decoded to mono, cut at 10 seconds and converted to the device's sample rate on the command thread, and decoded again at the next change to the project or the device after the file changed. Only the files and the rate the settings play stay decoded (`SoundLibrary::keepOnly`).
-- **MIDI click** (`midi`): a note per accent (`notes`, with velocity) on MIDI `channel` 1–16, sent to the instrument channel `destination` or to the MIDI output port `port` (its key, as `channel.set` `midiPort` takes it, [midi-output.md](midi-output.md)): the two replace each other, and a call that gives both is refused.
+- **MIDI click** (`midi`): a note per accent (`notes`, with velocity) on MIDI `channel` 1–16, sent to the instrument
+  channel `destination` or to the MIDI output port `port` (its key, as `channel.set` `midiPort` takes it,
+  [midi-output.md](midi-output.md)): the two replace each other, and a call that gives a nonzero instrument and a
+  nonempty port is refused. Destination 0 or null clears the instrument; combining it with an empty port disconnects the
+  MIDI click. Zero lets Lua clear it without an explicit JSON null.
 - **Accents and patterns**: there are four accents, 1 the strongest. A bar of a signature without its own pattern clicks once per beat of the signature, accent 1 on the first. A pattern (`patterns`, one per signature with a numerator up to 64) divides the bar into up to 64 equal clicks and gives each an accent 1–4 or 0 for silence, e.g. 6/8 as two clicks per bar or 7/8 as 2+2+3.
 - **Count-in** (`countIn`): with `enabled`, `transport.record` from stop counts in `bars` 1–16 first, whether the switch is on or not; playing, and recording while playing, don't count in. It ends where playback starts, the pre-roll's start if there is one. Its `signature` is `start` (the signature and tempo where recording starts), `project` (the bars before where playback starts, as the project has them, with their tempo changes; it begins `bars` bars before the bar playback starts in and runs up to the start, so from a start within a bar it also counts that bar's first beats) or `custom` (`customSignature` at the tempo where recording starts).
 
@@ -24,20 +28,42 @@ audio output uses the main mix, as the engine does. The output list contains the
 
 OK sends only fields edited since the dialog opened through `metronome.set` and `transport.set`. The engine validates
 the metronome settings before the click switch is changed; an error keeps the dialog open and shows its reason. Cancel
-discards edits. Click sounds and patterns stay as they were, including changes made by another client while the dialog
-is open. A new project closes the dialog.
+discards edits. Untouched settings keep changes made by another client while the dialog is open. A new project closes
+the dialog.
 
-The Click Sounds and Click Patterns pages, click audition, sound presets, the pattern library, the transport's pattern
-editor, patterns per signature event and grid line emphasis from patterns remain for later slices of #101.
+## Click Sounds
+
+The Click Sounds tab (reference manual pp. 326-328) edits all four accents: MIDI note 0-127 and velocity 0-127, default
+beep pitch in Hz and level in dB, and custom sample files with their levels. Use Default Sounds and Use Custom Sounds
+choose the audio source; Audio Click Level adds an overall level in dB. The Sound fields accept typed paths or the
+Choose Click Sound file picker. An empty field uses that accent's default beep. The file picker edits the draft only;
+Cancel, closing the dialog or a new project prevents a late answer from changing another dialog.
+
+MIDI Output Port / Instrument lists visible, connected output ports by their Studio Setup names and the project's
+instrument channels. MIDI Output Channel is 1-16. Selecting a port replaces the instrument destination, and selecting an
+instrument replaces the port. Not Connected clears both. A selected destination that is unavailable remains shown and is
+kept unless the user changes it. The engine rejects an instrument removed after the dialog opened.
+
+Both pages keep their edits when switching tabs. OK validates both before sending one metronome settings patch, then
+changes the transport's click switch if edited. Unchanged numeric text keeps the original precision, including a MIDI
+velocity more precise than its displayed integer; a typed velocity is divided by 127 for the engine. A changed accent
+sends only its edited properties, preserving remote changes to the other properties and accents.
+
+The Click Patterns page, click audition, sound presets, the pattern library, the transport's pattern editor, patterns
+per signature event and grid line emphasis from patterns remain for later slices of #101.
 
 ## Checks
 
 `tests/metronome_ui_tests.cpp` drives the real app through the automation API: the bar and panel's count-in switches
 following one another and a new project, opening setup from the panel, General settings and audio output routing, custom
 and project signatures, unchanged sounds and patterns, cancellation, invalid count-in settings, untouched remote edits,
-opening from the Transport menu, a single dialog keeping its edits and closing on a new project.
+opening from the Transport menu, a single dialog keeping its edits and closing on a new project. Click Sounds tests
+cover all four accents, switching pages and sources, file picking and clearing, cancelled and late picker answers,
+output aliases and hidden/input ports, port/instrument/disconnected destinations, unavailable routes, a removed
+instrument, validation across both pages, preserved precision, remote accent edits and Cancel.
 `tests/metronome_tests.cpp` covers the engine's settings, persistence, the signature-change audio golden, deterministic
-clicks, count-ins, MIDI destinations, audio outputs, sample sounds, pickup bars and playback/recording options.
+clicks, count-ins, MIDI destinations, audio outputs, sample sounds, pickup bars and playback/recording options. It also
+checks destination 0 through the command registry and Lua.
 
 ## Processing
 - The metronome is a built-in processor (`Metronome`), added to the graph as its last node, so that the switch turns the click on without a rebuild. Its mono output goes to the chosen output busses, its events to the destination instrument channel, so busses sum it in their fixed order like every other input.
