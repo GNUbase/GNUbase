@@ -1068,6 +1068,17 @@ namespace
 		std::vector<Sent> clock() const { return sentIn(generator.clock()); }
 		std::vector<Sent> mtc() const { return sentIn(generator.mtc()); }
 	};
+
+	// Keeps the system messages (clock, timecode) that arrive at a port in into, their status bytes only.
+	gnubase::midi::Receiver keepSystem(Setup& setup, std::vector<Arrived>& into)
+	{
+		return [&setup, &into](const gnubase::audio::MidiMessage& message, gnubase::HostTime time)
+		{
+			const std::scoped_lock lock(setup.mutex);
+			if (message.bytes[0] >= 0xF0)
+				into.push_back({{message.bytes[0]}, time});
+		};
+	}
 }
 
 TEST_CASE("MIDI clock starts with the song position and ticks 24 times per quarter note", "[unit]")
@@ -1112,6 +1123,24 @@ TEST_CASE("MIDI clock starts with the song position and ticks 24 times per quart
 		sync.play({}, 2500);
 		CHECK(sync.clock() == std::vector<Sent>{{500, {0xF8}}, {1500, {0xF8}}});
 	}
+	SECTION("a faster tempo while playing continues at the new song position, without a burst of clocks")
+	{
+		sync.play({{0, 48000, 0}}, 48000);
+		sync.tempo = gnubase::time::TempoMap{130.0}; // the next clock moves from 48000 to 44308
+		sync.play({{0, 4096, 48000}});
+		CHECK(sync.clock() ==
+			std::vector<Sent>{
+				{0, {0xFC}}, {0, {0xF2, 9, 0}}, {0, {0xFB}}, {1846, {0xF8}}, {2769, {0xF8}}, {3692, {0xF8}}});
+	}
+	SECTION("a slower tempo while playing continues at the new song position, without a pause")
+	{
+		sync.play({{0, 48000, 0}}, 48000);
+		sync.tempo = gnubase::time::TempoMap{110.0}; // the next clock moves from 48000 to 52364
+		sync.play({{0, 8192, 48000}}, 8192);
+		CHECK(sync.clock() ==
+			std::vector<Sent>{{0, {0xFC}}, {0, {0xF2, 8, 0}}, {0, {0xFB}}, {4364, {0xF8}}, {5455, {0xF8}},
+				{6545, {0xF8}}, {7636, {0xF8}}});
+	}
 }
 
 TEST_CASE("MIDI timecode sends quarter frames from a full timecode on", "[unit]")
@@ -1141,6 +1170,14 @@ TEST_CASE("MIDI timecode sends quarter frames from a full timecode on", "[unit]"
 		sync.play({});
 		CHECK(sync.mtc().empty());
 	}
+	SECTION("a start time change while playing goes on with the next full timecode")
+	{
+		sync.play({{0, 4096, 0}});
+		sync.startTime = 10.0;
+		sync.play({{0, 4096, 4096}});
+		// 00:00:10:04, the first full timecode after 10.085 s.
+		CHECK(sync.mtc() == std::vector<Sent>{{3584, {0xF1, 0x04}}, {4064, {0xF1, 0x10}}});
+	}
 }
 
 TEST_CASE("sync.set sends MIDI clock and timecode to MIDI output ports", "[integration]")
@@ -1148,25 +1185,20 @@ TEST_CASE("sync.set sends MIDI clock and timecode to MIDI output ports", "[integ
 	Setup setup;
 	std::vector<Arrived> clock;
 	std::vector<Arrived> mtc;
-	const auto keep = [&setup](std::vector<Arrived>& into)
-	{
-		return [&setup, &into](const gnubase::audio::MidiMessage& message, gnubase::HostTime time)
-		{
-			const std::scoped_lock lock(setup.mutex);
-			if (message.bytes[0] >= 0xF0)
-				into.push_back({{message.bytes[0]}, time});
-		};
-	};
-	const std::unique_ptr<gnubase::midi::Input> clockInput = setup.backend.openInput("Synth", keep(clock));
-	const std::unique_ptr<gnubase::midi::Input> mtcInput = setup.backend.openInput("Drums", keep(mtc));
+	const std::unique_ptr<gnubase::midi::Input> clockInput = setup.backend.openInput("Synth", keepSystem(setup, clock));
+	const std::unique_ptr<gnubase::midi::Input> mtcInput = setup.backend.openInput("Drums", keepSystem(setup, mtc));
 	const Json defaults = run(setup.client, "sync.get");
 	CHECK(defaults.at("midiClock").at("ports").empty());
 	const Json set = run(setup.client, "sync.set",
 		{{"midiClock", {{"ports", {"dummy/out/Synth"}}}}, {"mtc", {{"ports", {"dummy/out/Drums"}}}}});
+	CHECK(gnubase::test::waitForEvent(setup.client, "sync.changed") == set);
 	CHECK(set == run(setup.client, "sync.get"));
 	CHECK(set.at("midiClock").at("alwaysSendStart") == false);
 	CHECK_THAT(
 		reject(setup.client, "sync.set", {{"midiClock", {{"port", "dummy/out/Synth"}}}}), ContainsSubstring("port"));
+	CHECK_THAT(reject(setup.client, "sync.set", {{"mtc", {{"ports", {"dummy/out/Synth", "dummy/out/Synth"}}}}}),
+		ContainsSubstring("dummy/out/Synth is listed twice"));
+	CHECK(run(setup.client, "sync.get") == set);
 	setup.play(0);
 	const std::vector<Arrived> clocks = setup.waitFor(clock, 7);
 	REQUIRE(clocks.size() == 7);
@@ -1177,4 +1209,28 @@ TEST_CASE("sync.set sends MIDI clock and timecode to MIDI output ports", "[integ
 	const std::vector<Arrived> frames = setup.waitFor(mtc, 9);
 	REQUIRE(frames.size() == 9);
 	CHECK(frames[8].time - frames[0].time == 80000000); // 8 quarter frames at 25 fps
+}
+
+TEST_CASE("sync.set while playing stops the clock at the ports it leaves and starts it with the song position at new "
+		  "ones",
+	"[integration]")
+{
+	Setup setup;
+	std::vector<Arrived> synth;
+	std::vector<Arrived> drums;
+	const std::unique_ptr<gnubase::midi::Input> synthInput = setup.backend.openInput("Synth", keepSystem(setup, synth));
+	const std::unique_ptr<gnubase::midi::Input> drumsInput = setup.backend.openInput("Drums", keepSystem(setup, drums));
+	run(setup.client, "sync.set", {{"midiClock", {{"ports", {"dummy/out/Synth"}}}}});
+	setup.play(0);
+	REQUIRE(setup.waitFor(synth, 7).size() == 7); // the song position, Start and 5 clocks
+	run(setup.client, "sync.set", {{"midiClock", {{"ports", {"dummy/out/Drums"}}}}});
+	setup.render();
+	const std::vector<Arrived> stopped = setup.waitFor(synth, 8);
+	REQUIRE(stopped.size() == 8);
+	CHECK(stopped.back().bytes == std::vector<int>{0xFC});
+	const std::vector<Arrived> started = setup.waitFor(drums, 3);
+	REQUIRE(started.size() >= 3);
+	CHECK(started[0].bytes == std::vector<int>{0xF2});
+	CHECK(started[1].bytes == std::vector<int>{0xFB});
+	CHECK(started[2].bytes == std::vector<int>{0xF8});
 }

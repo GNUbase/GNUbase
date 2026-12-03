@@ -37,15 +37,17 @@ namespace gnubase::engine
 		// Playback that starts or jumps (a locate, a cycle) sends Stop if the clock ran, the Song Position Pointer of
 		// the next sixteenth and Continue, or Start from the project start or with alwaysSendStart, then a clock
 		// every 24th of a quarter note from that sixteenth on. MTC starts with the next quarter frame that begins a
-		// full timecode (8 quarter frames, 2 frames), so a receiver never mixes two positions.
+		// full timecode (8 quarter frames, 2 frames), so a receiver never mixes two positions. A tempo, frame rate or
+		// start time change that moves the next clock or quarter frame away from the playback position is a jump.
 		void process(const graph::TransportBlock& transport, uint32_t frames, const time::TempoMap& tempo,
 			double sampleRate, time::FrameRate rate, double startTime, const SyncOptions& options) noexcept;
 
 		const audio::MidiBuffer& clock() const { return m_clock; }
 		const audio::MidiBuffer& mtc() const { return m_mtc; }
 
-		// Forgets the playback: the next block that plays starts the clock and MTC afresh.
-		void reset() noexcept;
+		// Ends the playback: clock() has Stop if the clock ran, mtc() nothing, and the next block that plays starts
+		// the clock and MTC afresh.
+		void stop() noexcept;
 
 	private:
 		void playClock(const graph::TransportSegment& segment, const time::TempoMap& tempo, double sampleRate,
@@ -58,10 +60,15 @@ namespace gnubase::engine
 		bool m_clockRunning = false;
 		int64_t m_clockNext = 0;  // the position the clock's playback goes on from
 		int64_t m_clockTick = 0;  // the next clock, in 24ths of a quarter note
+		int64_t m_clockFirst = 0; // the clock that follows the song position
+		int64_t m_clockAt = 0;    // the samples m_clockTick fell on in the last block
 		double m_stopPhase = 0.0; // while stopped: samples to the next clock
 		bool m_mtcRunning = false;
 		int64_t m_mtcNext = 0;      // the position MTC goes on from
 		int64_t m_quarterFrame = 0; // the next quarter frame, counted from timecode zero
+		int64_t m_mtcFirst = 0;     // the quarter frame that begins MTC's first full timecode
+		int64_t m_mtcAt = 0;        // the samples m_quarterFrame fell on in the last block
+		time::FrameRate m_mtcRate;  // the frame rate MTC runs at
 	};
 
 	// The project synchronization setup's destinations (reference manual pp. 1507-1511): sync.get and sync.set, and

@@ -7,8 +7,8 @@ synchronization setup (#197, reference manual pp. 1503-1511). The code is in `sr
 
 `sync.get` returns the destinations, `sync.set` changes the fields it is given and emits `sync.changed` with all of
 them. Ports are keys as `channel.set` `midiPort` takes them (`backend/out/id`, [midi-output.md](midi-output.md)), up to
-16 per kind; they open as a track's port does and wait for a port that isn't connected. The settings last while the
-engine runs: the user settings file that would keep them is being changed by another open pull request.
+16 per kind, each port once in a list; they open as a track's port does and wait for a port that isn't connected. The
+settings last while the engine runs.
 
 - **MIDI Clock Destinations** (`midiClock.ports`). Where playback starts, or jumps while playing (a locate, a cycle,
   arranger mode), the ports get Stop (`FC`) if the clock ran, the Song Position Pointer (`F2`) of the next sixteenth
@@ -33,8 +33,11 @@ engine runs: the user settings file that would keep them is being changed by ano
 The audio thread makes the block's messages after the graph (`SyncGenerator`) and queues them for every port of its
 kind (`MidiPorts::send`), each at its frame plus the device's output latency, as the MIDI tracks' are. They come from
 the transport's segments and the tempo map alone, so they are the same however playback is cut into blocks and for any
-number of processing threads. While no port is set the generator rests, and a port that is set while playing starts
-with the song position.
+number of processing threads. While no port is set the generator rests. New settings while playing send Stop to the
+ports that had the clock and start afresh: the clock ports get the song position and Continue, the MTC ports a full
+timecode. A tempo change that moves the next clock away from the playback position (faster or slower tempo, a tempo
+track edit, switching the tempo track) is a jump, so the receiver gets the new song position instead of a burst of
+clocks or none for a while; so is a start time or frame rate change for MTC.
 
 ## Not yet
 
@@ -49,6 +52,7 @@ with the song position.
 ## Tests
 
 `tests/midioutput_tests.cpp`: the generator's clock from the project start across blocks, from within a sixteenth, with
-Always Send Start Message, at a cycle's jump, with Stop and in stop mode; MTC from one hour, from within a timecode
-across blocks and stopping; and `sync.set` playing both to dummy loopback ports through the dummy device, at the
-frames' times.
+Always Send Start Message, at a cycle's jump, with Stop, in stop mode and after a faster and a slower tempo; MTC from
+one hour, from within a timecode across blocks, stopping and after a start time change; `sync.set` playing both to
+dummy loopback ports through the dummy device, at the frames' times, emitting `sync.changed` and refusing a port listed
+twice; and a port change while playing, which stops the old port and starts the new one with the song position.

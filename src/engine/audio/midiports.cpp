@@ -1020,7 +1020,7 @@ namespace gnubase::engine
 				"MIDI > Reset (reference manual p. 351), the panic button: sends All Notes Off (CC 123) and Reset All "
 				"Controllers (CC 121) on all 16 MIDI channels to every open MIDI output: each port that a routing "
 				"named since the engine started (channel.set midiPort, a MIDI device's output, the metronome's MIDI "
-				"click) and that is present, now. Instruments inside "
+				"click, sync.set's ports) and that is present, now. Instruments inside "
 				"GNUbase aren't reset.",
 				CommandInfo{}.parameters, Json{{"type", "object"}}, false},
 			[this](CommandContext&)

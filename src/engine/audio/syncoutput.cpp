@@ -26,6 +26,13 @@ namespace gnubase::engine
 			buffer.add(message);
 		}
 
+		// The sixteenth whose Song Position Pointer a clock that starts at position sends.
+		int64_t sixteenthFrom(int64_t position, const time::TempoMap& tempo, double sampleRate) noexcept
+		{
+			const time::Ticks at = std::max<time::Ticks>(tempo.toTicks(position, sampleRate), 0);
+			return (at + g_sixteenth - 1) / g_sixteenth;
+		}
+
 		Json portsSchema()
 		{
 			return {{"type", "array"}, {"items", {{"type", "string"}}},
@@ -51,8 +58,12 @@ namespace gnubase::engine
 	{
 	}
 
-	void SyncGenerator::reset() noexcept
+	void SyncGenerator::stop() noexcept
 	{
+		m_clock.clear();
+		m_mtc.clear();
+		if (m_clockRunning)
+			add(m_clock, 0, 0xFC); // Stop
 		m_clockRunning = false;
 		m_mtcRunning = false;
 		m_stopPhase = 0.0;
@@ -61,25 +72,20 @@ namespace gnubase::engine
 	void SyncGenerator::process(const graph::TransportBlock& transport, uint32_t frames, const time::TempoMap& tempo,
 		double sampleRate, time::FrameRate rate, double startTime, const SyncOptions& options) noexcept
 	{
-		m_clock.clear();
-		m_mtc.clear();
 		if (!transport.playing)
 		{
-			if (m_clockRunning)
-				add(m_clock, 0, 0xFC); // Stop
-			m_clockRunning = false;
-			m_mtcRunning = false;
+			const double phase = m_stopPhase;
+			stop();
 			if (!options.clockInStop)
-			{
-				m_stopPhase = 0.0;
 				return;
-			}
 			const double interval = sampleRate * 60.0 / (std::max(transport.tempo, time::g_minBpm) * 24.0);
-			for (; m_stopPhase < frames; m_stopPhase += interval)
+			for (m_stopPhase = phase; m_stopPhase < frames; m_stopPhase += interval)
 				add(m_clock, static_cast<uint32_t>(m_stopPhase), 0xF8);
 			m_stopPhase -= frames;
 			return;
 		}
+		m_clock.clear();
+		m_mtc.clear();
 		m_stopPhase = 0.0;
 		for (size_t s = 0; s < transport.segmentCount; ++s)
 		{
@@ -93,24 +99,39 @@ namespace gnubase::engine
 	{
 		const int64_t begin = segment.position;
 		const int64_t end = begin + segment.frames;
-		if (!m_clockRunning || begin != m_clockNext)
+		bool jump = !m_clockRunning || begin != m_clockNext;
+		if (!jump)
+		{
+			// A tempo change moves the clocks under the playback position. Unless the next clock still is the
+			// first at or after it (or the song position's), the receiver would get a burst of clocks or none for a
+			// while: that is a jump.
+			const time::Samples at = tempo.toSamples(m_clockTick * g_clockTicks, sampleRate);
+			if (at != m_clockAt)
+				jump = m_clockTick == m_clockFirst
+					? sixteenthFrom(begin, tempo, sampleRate) * 6 != m_clockTick
+					: at < begin || tempo.toSamples((m_clockTick - 1) * g_clockTicks, sampleRate) >= begin;
+		}
+		if (jump)
 		{
 			if (m_clockRunning)
 				add(m_clock, segment.offset, 0xFC);
-			const time::Ticks at = std::max<time::Ticks>(tempo.toTicks(begin, sampleRate), 0);
-			const int64_t sixteenth = (at + g_sixteenth - 1) / g_sixteenth;
+			const int64_t sixteenth = sixteenthFrom(begin, tempo, sampleRate);
 			const int64_t pointer = std::min<int64_t>(sixteenth, 0x3FFF);
 			add(m_clock, segment.offset, 0xF2, 3, static_cast<uint8_t>(pointer & 0x7F),
 				static_cast<uint8_t>(pointer >> 7));
 			add(m_clock, segment.offset, sixteenth == 0 || options.alwaysSendStart ? 0xFA : 0xFB);
 			m_clockTick = sixteenth * 6;
+			m_clockFirst = m_clockTick;
 			m_clockRunning = true;
 		}
 		for (;; ++m_clockTick)
 		{
 			const time::Samples at = tempo.toSamples(m_clockTick * g_clockTicks, sampleRate);
 			if (at >= end)
+			{
+				m_clockAt = at;
 				break;
+			}
 			add(m_clock, segment.offset + static_cast<uint32_t>(std::max<int64_t>(at - begin, 0)), 0xF8);
 		}
 		m_clockNext = end;
@@ -132,20 +153,41 @@ namespace gnubase::engine
 		const double perSecond = fps * 4.0 * 1000.0 / (rate.pullDown ? 1001.0 : 1000.0); // quarter frames
 		const int64_t begin = segment.position;
 		const int64_t end = begin + segment.frames;
-		if (!m_mtcRunning || begin != m_mtcNext)
+		const auto sampleOf = [&](int64_t quarter)
+		{ return std::llround(((static_cast<double>(quarter) / perSecond) - startTime) * sampleRate); };
+		const auto firstFull = [&]
 		{
 			const double first =
 				std::ceil(((startTime + (static_cast<double>(begin) / sampleRate)) * perSecond) - 1e-6);
 			const auto quarter = std::max<int64_t>(static_cast<int64_t>(first), 0);
-			m_quarterFrame = (quarter + 7) / 8 * 8; // a full timecode begins
+			return (quarter + 7) / 8 * 8; // a full timecode begins
+		};
+		bool jump = !m_mtcRunning || begin != m_mtcNext || counted.framesPerSecond != m_mtcRate.framesPerSecond ||
+			counted.pullDown != m_mtcRate.pullDown || counted.dropFrame != m_mtcRate.dropFrame;
+		if (!jump)
+		{
+			// A changed start time or frame rate moves the quarter frames under the playback position: a jump
+			// unless the next one still is the first at or after it (or the full timecode's MTC waits for).
+			const int64_t at = sampleOf(m_quarterFrame);
+			if (at != m_mtcAt)
+				jump = m_quarterFrame == m_mtcFirst ? firstFull() != m_quarterFrame
+													: at < begin || sampleOf(m_quarterFrame - 1) >= begin;
+		}
+		if (jump)
+		{
+			m_quarterFrame = firstFull();
+			m_mtcFirst = m_quarterFrame;
+			m_mtcRate = counted;
 			m_mtcRunning = true;
 		}
 		for (;; ++m_quarterFrame)
 		{
-			const int64_t at =
-				std::llround(((static_cast<double>(m_quarterFrame) / perSecond) - startTime) * sampleRate);
+			const int64_t at = sampleOf(m_quarterFrame);
 			if (at >= end)
+			{
+				m_mtcAt = at;
 				break;
+			}
 			const int64_t piece = m_quarterFrame % 8;
 			const time::Timecode timecode = time::fromFrameNumber((m_quarterFrame - piece) / 4, counted);
 			const int hours = timecode.hours % 24;
@@ -178,11 +220,21 @@ namespace gnubase::engine
 				"the cursor's tempo while the transport stands. mtc: ports, the ports that get MIDI timecode as "
 				"quarter frames while playing, at the project's frame rate (50 and 60 fps as 25 and 30, 23.976 as "
 				"24, 29.97 as 30) from the project setup's start time on; after a start or jump they begin with a "
-				"full timecode. Up to 16 ports each. The settings last while the engine runs.",
+				"full timecode. Up to 16 ports each, each once; a change while playing sends Stop to the clock ports "
+				"and starts afresh. The settings last while the engine runs.",
 				settingsSchema(), result, false},
 			[this, &midi](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
+				for (const char* kind : {"midiClock", "mtc"})
+				{
+					if (!parameters.contains(kind) || !parameters.at(kind).contains("ports"))
+						continue;
+					const Json& ports = parameters.at(kind).at("ports");
+					for (auto port = ports.begin(); port != ports.end(); ++port)
+						if (std::find(ports.begin(), port, *port) != port)
+							throw CommandError(port->get<std::string>() + " is listed twice in " + kind + ".ports");
+				}
 				for (const char* kind : {"midiClock", "mtc"})
 					if (parameters.contains(kind))
 						for (const auto& [key, value] : parameters.at(kind).items())
@@ -205,13 +257,17 @@ namespace gnubase::engine
 		double sampleRate, time::FrameRate rate, double startTime, MidiPorts& midi, HostTime time,
 		double deviceRate) noexcept
 	{
-		m_config.update();
+		const Config previous = m_config.readBuffer();
+		if (m_config.update())
+		{
+			// New settings: Stop to the ports that had the clock, and the ports that have it now start afresh.
+			m_generator.stop();
+			for (size_t i = 0; i < previous.clockCount; ++i)
+				midi.send(previous.clockSlots.at(i), m_generator.clock(), time, deviceRate);
+		}
 		const Config& config = m_config.readBuffer();
 		if (config.clockCount == 0 && config.mtcCount == 0)
-		{
-			m_generator.reset(); // a port that comes starts afresh
 			return;
-		}
 		m_generator.process(transport, frames, tempo, sampleRate, rate, startTime, config.options);
 		for (size_t i = 0; i < config.clockCount; ++i)
 			midi.send(config.clockSlots.at(i), m_generator.clock(), time, deviceRate);
