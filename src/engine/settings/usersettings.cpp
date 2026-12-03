@@ -1352,7 +1352,8 @@ namespace gnubase::engine::settings
 					"(audio, instrument "
 					"and MIDI tracks), read (automation), timeBase, midiChannel (MIDI tracks: their channel.set "
 					"midiChannel, Any or "
-					"1 to 16), program (Programs: on MIDI tracks their channel.set program and bank, by their device's "
+					"1 to 16), output (MIDI tracks: Output Routing to an instrument, output port or installed device), "
+					"program (Programs: on MIDI tracks their channel.set program and bank, by their device's "
 					"patches with one; on instrument tracks their instrument's programs, instrument.loadProgram), "
 					"editInPlace (MIDI and instrument tracks: Edit In-Place, which opens and closes "
 					"the track's in-place editor), on the tempo track tempoTrack (Activate Tempo "
@@ -1379,10 +1380,10 @@ namespace gnubase::engine::settings
 									{{"type", "string"},
 										{"enum",
 											{"mute", "solo", "record", "monitor", "read", "timeBase", "midiChannel",
-												"tempoTrack", "currentTempo", "tempoType", "timeFormat", "timeOffsetOn",
-												"timeOffset", "setTimeOffset", "transposeMute", "keepInOctave",
-												"transposeLock", "chordRecord", "chordMute", "chordAudition",
-												"showScales", "addPositionMarker", "addCycleMarker",
+												"output", "tempoTrack", "currentTempo", "tempoType", "timeFormat",
+												"timeOffsetOn", "timeOffset", "setTimeOffset", "transposeMute",
+												"keepInOctave", "transposeLock", "chordRecord", "chordMute",
+												"chordAudition", "showScales", "addPositionMarker", "addCycleMarker",
 												"activateMarkerTrack", "markerLocate", "markerCycle", "markerZoom",
 												"groupEditing", "signatureLock", "signatureOptions", "arrangerChain",
 												"arrangerItem", "arrangerRepeat", "arrangerMode", "arrangerEditor",

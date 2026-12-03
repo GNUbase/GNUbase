@@ -303,7 +303,7 @@ namespace gnubase::ui
 			// track's Programs choose its instrument's programs (p. 194).
 			if (control == "program")
 				return type == "midi" || type == "instrument";
-			if (control == "midiChannel")
+			if (control == "midiChannel" || control == "output")
 				return type == "midi";
 			// Edit In-Place (reference manual pp. 194, 1261).
 			if (control == "editInPlace")
@@ -363,6 +363,8 @@ namespace gnubase::ui
 					std::string(control == "arrangerItem" ? "arranger-item" : "arranger-repeat") + R"(" control=")" +
 					control + R"(" title=")" + (control == "arrangerItem" ? "Current Item" : "Current Repeat") +
 					R"(" disabled/>)";
+			if (control == "output")
+				return R"(<select class="midi-output" control="output" title="Output Routing"/>)";
 			if (control == "midiChannel")
 				return R"(<select class="midi-channel" control="midiChannel" title="MIDI Channel"/>)";
 			if (control == "program")
@@ -447,7 +449,8 @@ namespace gnubase::ui
 	}
 
 	TrackList::TrackList(EventDisplay& display, EngineBinding& binding, Rml::Element& root)
-		: m_display(display), m_binding(binding), m_root(root.GetObserverPtr()), m_document(root.GetOwnerDocument())
+		: m_display(display), m_binding(binding), m_outputStep(binding.stepOwner("track list output")),
+		  m_root(root.GetObserverPtr()), m_document(root.GetOwnerDocument())
 	{
 		Rml::ElementPtr rows = root.GetOwnerDocument()->CreateElement("div");
 		rows->SetClass("track-rows", true);
@@ -943,6 +946,18 @@ namespace gnubase::ui
 					return;
 				m_devices = result.value.at("value");
 				showState();
+			});
+		m_subscriptions.push_back(m_binding.on("midi.changed",
+			[this](const engine::Event& event)
+			{
+				m_portsKnown = true;
+				readOutputPorts(event.data);
+			}));
+		m_binding.send("midi.ports", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && !m_portsKnown)
+					readOutputPorts(result.value);
 			});
 		// The instruments' programs, for an instrument track's Programs (reference manual p. 194).
 		m_binding.send("processor.list", Json::object(),
@@ -1442,6 +1457,13 @@ namespace gnubase::ui
 				controls->SetInnerRML(rml);
 			}
 			const Json* channel = channelOf(row);
+			Json pendingChannel;
+			if (channel != nullptr)
+			{
+				pendingChannel = outputChannel(*channel);
+				if (!pendingChannel.is_null())
+					channel = &pendingChannel;
+			}
 			const std::vector<bool>& lanes = reading[row.id];
 			for (int c = 0; c < controls->GetNumChildren(); ++c)
 			{
@@ -1489,6 +1511,39 @@ namespace gnubase::ui
 					const Json midiChannel = channel != nullptr ? channel->value("midiChannel", Json()) : Json();
 					widgets::fill(*button, channels,
 						midiChannel.is_number_integer() ? std::to_string(midiChannel.get<int>()) : "any");
+					continue;
+				}
+				if (name == "output" && channel != nullptr)
+				{
+					widgets::Options choices = outputChoices(project, row.type, row.channel);
+					choices.insert(choices.end(), m_outputPorts.begin(), m_outputPorts.end());
+					const std::string port = channel->value("midiPort", std::string());
+					const std::string device = channel->value("device", std::string());
+					if (!port.empty() &&
+						std::none_of(
+							choices.begin(), choices.end(), [&](const auto& choice) { return choice.first == port; }))
+						choices.emplace_back(port, port + " (unavailable)");
+					for (const auto& entry : m_devices.items())
+						choices.emplace_back("device:" + entry.key(), entry.key() + " (Device)");
+					if (!device.empty() && !m_devices.contains(device))
+						choices.emplace_back("device:" + device, device + " (not installed)");
+					std::string value = channel->at("output").dump();
+					if (!port.empty())
+						value = port;
+					else if (channel->at("output") == 0 && !device.empty())
+						value = "device:" + device;
+					m_showingOutput = true;
+					widgets::fill(*button, choices, value);
+					// Restoring the route inside the list's own Change needs SetSelection: SetValue alone
+					// leaves the clicked option selected (as with Programs' No Program).
+					if (auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(button))
+						for (int option = 0; option < select->GetNumOptions(); ++option)
+							if (select->GetOption(option)->GetAttribute<Rml::String>("value", "") == value)
+							{
+								select->SetSelection(option);
+								break;
+							}
+					m_showingOutput = false;
 					continue;
 				}
 				if (name == "program")
@@ -2119,6 +2174,15 @@ namespace gnubase::ui
 			return;
 		}
 		Rml::Element* target = event.GetTargetElement();
+		if (event.GetId() == Rml::EventId::Mousedown || event.GetId() == Rml::EventId::Keydown)
+			m_shiftAlt = held(event, "shift_key") && held(event, "alt_key");
+		// Reselecting the current option emits no Change, but must still route the other selected MIDI tracks.
+		if (event.GetId() == Rml::EventId::Mousedown && m_shiftAlt && event.GetParameter<int>("button", 0) == 0 &&
+			target != nullptr)
+			if (const Rml::Element* option = target->GetTagName() == "option" ? target : target->Closest("option");
+				option != nullptr && option->HasAttribute("selected"))
+				if (Rml::Element* select = option->Closest("select[control=output]"))
+					outputChange(*select, option->GetAttribute<Rml::String>("value", "0"));
 		// The automation tracks' rows and Show/Hide Automation (#121).
 		const auto automationLane = [this](Rml::Element* element) { return laneAt(element); };
 		const auto closest = [this](Rml::Element* element, const char* name)
@@ -2245,6 +2309,7 @@ namespace gnubase::ui
 					tempoChanged(*target, event);
 				rulerChange(*target, event.GetParameter<Rml::String>("value", ""));
 				midiChannelChange(*target, event.GetParameter<Rml::String>("value", ""));
+				outputChange(*target, event.GetParameter<Rml::String>("value", ""));
 				programChange(*target, event.GetParameter<Rml::String>("value", ""));
 				markerChange(*target, event.GetParameter<Rml::String>("value", ""));
 				signatureOption(*target, event.GetParameter<Rml::String>("value", ""));
@@ -2317,7 +2382,7 @@ namespace gnubase::ui
 		Rml::Element& button, const Row& row, const std::string& name, bool exclusive, bool defeat, bool shift)
 	{
 		if (name == "currentTempo" || name == "tempoType" || name == "midiChannel" || name == "program" ||
-			name == "signatureOptions" || markerMenu(name))
+			name == "output" || name == "signatureOptions" || markerMenu(name))
 			return; // fields and lists, which change
 		if (name == "addPositionMarker")
 		{
@@ -2508,6 +2573,92 @@ namespace gnubase::ui
 			list->SetValue(""); // so that the same option can be chosen again, as in the marker tracks' lists
 		if (value == "processBars")
 			m_display.actions().at("tempo.openProcessBars")();
+	}
+
+	void TrackList::readOutputPorts(const Json& ports)
+	{
+		m_outputPorts.clear();
+		for (const Json& port : ports.at("ports"))
+			if (!port.value("input", false) && port.value("present", true) && port.value("visible", true))
+			{
+				const std::string backend = port.at("backend").get<std::string>();
+				const std::string id = port.at("id").get<std::string>();
+				m_outputPorts.emplace_back(backend + "/out/" += id, port.value("showAs", id));
+			}
+		showState();
+	}
+
+	Json TrackList::outputChannel(const Json& channel) const
+	{
+		const Json* shown = m_binding.shown(m_outputStep, m_display.read());
+		if (shown != nullptr)
+			if (const auto change = shown->at(0).find(channel.at("id").dump()); change != shown->at(0).end())
+			{
+				Json current = channel;
+				current.update(*change);
+				return current;
+			}
+		return nullptr;
+	}
+
+	void TrackList::outputChange(Rml::Element& control, const std::string& value)
+	{
+		const Row* row = rowOf(&control);
+		if (m_showingOutput || row == nullptr || row->type != "midi" ||
+			control.GetAttribute<Rml::String>("control", "") != "output" || value.empty())
+			return;
+		Json parameters = {{"output", 0}, {"midiPort", ""}};
+		if (value.rfind("device:", 0) == 0)
+		{
+			parameters["device"] = value.substr(7);
+		}
+		else if (value.find("/out/") != std::string::npos)
+		{
+			parameters["midiPort"] = value;
+		}
+		else
+		{
+			parameters["output"] = std::strtoull(value.c_str(), nullptr, 10);
+			if (parameters.at("output") == 0)
+				parameters["device"] = "";
+		}
+		std::vector<uint64_t> selected = selection();
+		// As in the mixer, modifiers apply to the selection only when the row whose list was used is selected.
+		if (!m_shiftAlt || std::find(selected.begin(), selected.end(), row->id) == selected.end())
+			selected = {row->id};
+		const Json* previous = m_binding.shown(m_outputStep, m_display.read());
+		Json shown = previous != nullptr ? previous->at(0) : Json::object();
+		Json commands = Json::array();
+		for (const Row& each : m_tracks)
+			if (each.type == "midi" && std::find(selected.begin(), selected.end(), each.id) != selected.end())
+				if (const Json* channel = channelOf(each))
+				{
+					Json current = outputChannel(*channel);
+					if (current.is_null())
+						current = *channel;
+					const bool same = std::all_of(parameters.items().begin(), parameters.items().end(),
+						[&](const auto& field) { return current.value(field.key(), Json()) == field.value(); });
+					if (same)
+						continue;
+					Json change = parameters;
+					change["channel"] = each.channel;
+					commands.push_back({{"command", "channel.set"}, {"parameters", std::move(change)}});
+					shown[std::to_string(each.channel)].update(parameters);
+				}
+		if (commands.empty())
+		{
+			showState(); // Keep the list at the actual route when every target already has it.
+			return;
+		}
+		m_binding.sendStep(
+			0, m_outputStep, "Change MIDI Output", std::move(commands),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result&)
+			{
+				if (!alive.expired())
+					showState();
+			},
+			Json::array({shown}));
+		showState();
 	}
 
 	void TrackList::midiChannelChange(Rml::Element& control, const std::string& value)

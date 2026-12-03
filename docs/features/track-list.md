@@ -161,37 +161,36 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   line and the ruler, by style sheet, also without the overview line. The wheel over the list scrolls the display.
 - **Controls** (pp. 191–195). The user setting `ui.trackControls` chooses each track type's controls and their order:
   `mute` (M) and `solo` (S), which tracks with a channel always show, `record` and `monitor` (audio tracks), `read`
-  (every automation lane of the track reads, or with a click none does; disabled without lanes), `timeBase`
-  (musical or linear, `.checked` when linear) and on MIDI tracks `midiChannel` (MIDI Channel, p. 349), a drop-down list
-  of Any and 1 to 16 that sends `channel.set` `midiChannel` as the inspector's does ([mixer.md](mixer.md)), `program`
-  (Programs, p. 195), the inspector's program selector ([midi-devices.md](midi-devices.md)), on instrument tracks
-  `program` (Programs, p. 194) with No Program and the programs of the track's instrument by name, as
-  `processor.list` lists them, which `instrument.loadProgram` loads ([parameters.md](parameters.md)), and on MIDI
-  and instrument tracks `editInPlace` (Edit In-Place, p. 194), which opens and closes the track's in-place editor
-  with `editor.inPlace` and is `.checked` once it is open ([in-place-editor.md](in-place-editor.md)). A click
-  sends `channel.set`, `automationLane.set` in one transaction, or `track.set`. A switch's click, and that of an
-  automation lane's Read, goes from what its button shows and shows what it sends at once (`.checked`, solo's
-  `.defeated`), as the inspector's toggles do, and doesn't wait for the project read after the command (#1852): the
-  rows keep the button as clicked until a read handed on after the command's answer is in, so a read from before it
-  doesn't take the click back, and a second quick click switches back. That read shows what the engine made of it,
-  such as the other channels' solo after an exclusive solo; a refused command, which no read follows, shows the
-  engine's state again at once. Another project (`project.reset`) drops the clicks. A click on a row's buttons
-  (`keepselection`, [widgets.md](widgets.md)) leaves the track selection as it is, so that the frame that shows it
-  doesn't also lay out the inspector for another track: selecting the track on a click on Solo is a preference
-  (p. 1600, Select Channel/Track on Solo, not yet). Folders show Group Editing
-  (`groupEditing`, [folder-tracks.md](folder-tracks.md)), and those without a group channel nothing else; the
-  signature track shows Lock (`signatureLock`, `track.set` `lock`) and Signature Track Options (`signatureOptions`,
-  [signature-track.md](signature-track.md)), a fixed set (p. 189) that the track controls settings dialog doesn't
-  list and keeps as `ui.trackControls` has it. The
-  tempo track's controls are `tempoTrack`, Activate Tempo Track (`project.set` `tempoTrackActive`), `currentTempo`,
-  Current Tempo, a text field
-  with the tempo at the project cursor, following it during playback, that takes a tempo typed with Enter, and
-  `tempoType`, Type of New Tempo Points, a drop-down list for `editing.tempoType`
-  ([tempo-track.md](tempo-track.md)); ruler tracks have `timeFormat`, `timeOffsetOn`, `timeOffset` and `setTimeOffset`
-  ([ruler-tracks.md](ruler-tracks.md)), marker tracks `addPositionMarker`, `addCycleMarker`, `activateMarkerTrack`,
-  `markerLocate`, `markerCycle` and `markerZoom` ([markers.md](markers.md)). The defaults: mute, solo, record, monitor
-  and read on audio tracks; mute, solo and read on the others with a channel; all three on the tempo track; all four
-  on ruler tracks; all six on marker tracks.
+  (every automation lane of the track reads, or with a click none does; disabled without lanes), `timeBase` (musical or
+  linear, `.checked` when linear) and on MIDI tracks `midiChannel` (MIDI Channel, p. 349), a drop-down list of Any and 1
+  to 16 that sends `channel.set` `midiChannel` as the inspector's does ([mixer.md](mixer.md)), `output` (Output Routing,
+  pp. 349, 1113), a chooser of instruments, visible connected MIDI output ports and installed devices
+  ([midi-output.md](midi-output.md)), `program` (Programs, p. 195), the inspector's program selector
+  ([midi-devices.md](midi-devices.md)), on instrument tracks `program` (Programs, p. 194) with No Program and the
+  programs of the track's instrument by name, as `processor.list` lists them, which `instrument.loadProgram` loads
+  ([parameters.md](parameters.md)), and on MIDI and instrument tracks `editInPlace` (Edit In-Place, p. 194), which opens
+  and closes the track's in-place editor with `editor.inPlace` and is `.checked` once it is open
+  ([in-place-editor.md](in-place-editor.md)). A click sends `channel.set`, `automationLane.set` in one transaction, or
+  `track.set`. A switch's click, and that of an automation lane's Read, goes from what its button shows and shows what
+  it sends at once (`.checked`, solo's `.defeated`), as the inspector's toggles do, and doesn't wait for the project
+  read after the command (#1852): the rows keep the button as clicked until a read handed on after the command's answer
+  is in, so a read from before it doesn't take the click back, and a second quick click switches back. That read shows
+  what the engine made of it, such as the other channels' solo after an exclusive solo; a refused command, which no read
+  follows, shows the engine's state again at once. Another project (`project.reset`) drops the clicks. A click on a
+  row's buttons (`keepselection`, [widgets.md](widgets.md)) leaves the track selection as it is, so that the frame that
+  shows it doesn't also lay out the inspector for another track: selecting the track on a click on Solo is a preference
+  (p. 1600, Select Channel/Track on Solo, not yet). Folders show Group Editing (`groupEditing`,
+  [folder-tracks.md](folder-tracks.md)), and those without a group channel nothing else; the signature track shows Lock
+  (`signatureLock`, `track.set` `lock`) and Signature Track Options (`signatureOptions`,
+  [signature-track.md](signature-track.md)), a fixed set (p. 189) that the track controls settings dialog doesn't list
+  and keeps as `ui.trackControls` has it. The tempo track's controls are `tempoTrack`, Activate Tempo Track
+  (`project.set` `tempoTrackActive`), `currentTempo`, Current Tempo, a text field with the tempo at the project cursor,
+  following it during playback, that takes a tempo typed with Enter, and `tempoType`, Type of New Tempo Points, a
+  drop-down list for `editing.tempoType` ([tempo-track.md](tempo-track.md)); ruler tracks have `timeFormat`,
+  `timeOffsetOn`, `timeOffset` and `setTimeOffset` ([ruler-tracks.md](ruler-tracks.md)), marker tracks
+  `addPositionMarker`, `addCycleMarker`, `activateMarkerTrack`, `markerLocate`, `markerCycle` and `markerZoom`
+  ([markers.md](markers.md)). The defaults: mute, solo, record, monitor and read on audio tracks; mute, solo and read on
+  the others with a channel; all three on the tempo track; all four on ruler tracks; all six on marker tracks.
 - **Selection** (pp. 218–219) is the list view's: a click selects a track, Ctrl-click adds or removes one,
   Shift-click selects a range, and Shift-click on a selected track deselects it (the list view's `shiftdeselects`,
   [widgets.md](widgets.md)). Up and Down step through the shown tracks, in the list and wherever the project window
@@ -293,6 +292,14 @@ the MIDI tracks' Output Group and Channel Width (p. 191), the programs and prese
 `ui.removeTracksWarning` and `ui.upDownSelectsTracksOnly` (#162). Folders' group channels, data blocks and Move Selected
 Tracks to New Folder are in [folder-tracks.md](folder-tracks.md).
 
+The optional MIDI Output Routing control uses cached port names and the shared project state. An unavailable selected
+port or missing device remains listed. A device choice updates Programs to its patches; Not Connected clears the direct
+port, instrument and device. With the row selected, Shift+Alt applies a choice to every selected MIDI track in one undo
+step, including when reselecting the current port; other track types keep their routing. If the row whose chooser is
+used is unselected, Shift+Alt changes only that row, as in the mixer, and keeps the selection. MIDI port and device
+events refresh the choices, without adding project reads on level changes. The control is
+`select.midi-output[control=output]` inside `.track-controls`, with its dimensions scoped in RCSS.
+
 ## Checks
 
 - `tests/document_tests.cpp`: which channels mute and solo silence, also through groups and from MIDI tracks to
@@ -328,35 +335,36 @@ Tracks to New Folder are in [folder-tracks.md](folder-tracks.md).
   the layout when a removed folder with a fold state comes back or goes; a set that changes nothing leaving the
   revision and the events alone; `trackLayoutFromJson` with heights that aren't finite. `tests/engine_tests.cpp`: a
   NaN outside every minimum and maximum.
-- `tests/tracklist_tests.cpp` drives the app's project window with `ui::Automation`: rows level with the lanes and
-  each type's controls; every control's button and the engine's state both ways; Mute, Solo, solo defeat and a lane's
-  Read shown at the click while the engine is held, kept against a read from before the clicks, two quick clicks
-  switching back, an exclusive solo turning the other's off, a refused Record Enable on a frozen track showing off again
-  with no read after it, and a Mute the engine took kept until its read (#1852);
-  selection with clicks, modifiers,
-  Shift-click deselecting, the arrow keys and the key commands; Up, Down and Alt+F2 pressed with the focus in the
-  event display and in the list, selecting the first part on the new track or keeping the parts selected on an
-  empty one, Shift+Up in the list, and `ui.upDownSelectsTracksOnly`; the warning before removing tracks that aren't
-  empty, for a track per kind of content (audio events, audio parts, MIDI parts, markers, automation) and folders for
-  the tracks inside, with Cancel, Escape, Remove, one undo step, "Don't show this warning
-  again" and `ui.removeTracksWarning` from another client; renaming with Enter and Escape; moving by a drag and undoing it; heights by a
-  drag, with Ctrl for all; the wheel; folding from the toggle and the commands, in the event display too; duplicating,
-  disabling, enabling and removing from the context menu and the commands; the settings dialog's Add, Remove,
-  Move Up and Reset, saved in the user setting and shown in the rows, and MIDI Channel offered for MIDI tracks alone;
-  the divider dragged both ways and to both limits, with the rows, the event display and its lanes following, its double
-  click, the width in `ui.layout`, from
-  another client and `Docking::setSize`, a size too large for the window, a narrow window, a side zone squeezing the
-  main zone, a larger UI scale and the dragged width after a restart; and the track name and each type's controls area
-  width from the dialog, its limits, Ctrl-click to the default and Reset, from another client and with defaults for
-  what the setting leaves out, the setting's unknown keys kept, the controls on more lines in a narrow controls area at
-  any track list width, and the name giving way deep in folders and in a narrow track list; heights, folded folders and
-  the selection not taken into a new project's tracks with the same ids, and heights and folded folders back after
-  saving and loading the project; sending only the changes; Ctrl setting every track's height, also inside folded
-  folders; a drag that ends where it started, also after another client gave the track another height meanwhile, and
-  one that stays at the limit sending nothing; a drag whose release never came ending with the next press; a failed
-  set (a track removed meanwhile, a folded folder removed meanwhile) showing the project's heights and folded
-  folders again; a folded folder that undo brings back being folded in the list, also when the list took the
-  engine's layout meanwhile; and the default theme's rows in their tracks' colors (the golden image
-  `track-list-rows`), at dp ratios 1 and 2, a row's MIDI Channel list open over the rows below it for the mouse, the
-  strip back to a bar when the selected track's color is removed, and the 4 dp strip in the other themes and the
-  default theme's look again after switching back.
+- `tests/tracklist_tests.cpp` drives the app's project window with `ui::Automation`: rows level with the lanes and each
+  type's controls; every control's button and the engine's state both ways; Mute, Solo, solo defeat and a lane's Read
+  shown at the click while the engine is held, kept against a read from before the clicks, two quick clicks switching
+  back, an exclusive solo turning the other's off, a refused Record Enable on a frozen track showing off again with no
+  read after it, and a Mute the engine took kept until its read (#1852); selection with clicks, modifiers, Shift-click
+  deselecting, the arrow keys and the key commands; Up, Down and Alt+F2 pressed with the focus in the event display and
+  in the list, selecting the first part on the new track or keeping the parts selected on an empty one, Shift+Up in the
+  list, and `ui.upDownSelectsTracksOnly`; the warning before removing tracks that aren't empty, for a track per kind of
+  content (audio events, audio parts, MIDI parts, markers, automation) and folders for the tracks inside, with Cancel,
+  Escape, Remove, one undo step, "Don't show this warning again" and `ui.removeTracksWarning` from another client;
+  renaming with Enter and Escape; moving by a drag and undoing it; heights by a drag, with Ctrl for all; the wheel;
+  folding from the toggle and the commands, in the event display too; duplicating, disabling, enabling and removing from
+  the context menu and the commands; the settings dialog's Add, Remove, Move Up and Reset, saved in the user setting and
+  shown in the rows, and MIDI Channel and Output Routing offered for MIDI tracks alone; Output Routing choosing ports by
+  display name, excluding hidden ports, hot-plugging, devices and their patches, unavailable devices, instrument
+  destinations and Not Connected, Shift+Alt routing only the selected MIDI tracks as one undo step and reselecting the
+  current port, an unselected row routed alone with no MIDI track selected or another MIDI track selected; the divider
+  dragged both ways and to both limits, with the rows, the event display and its lanes following, its double click, the
+  width in `ui.layout`, from another client and `Docking::setSize`, a size too large for the window, a narrow window, a
+  side zone squeezing the main zone, a larger UI scale and the dragged width after a restart; and the track name and
+  each type's controls area width from the dialog, its limits, Ctrl-click to the default and Reset, from another client
+  and with defaults for what the setting leaves out, the setting's unknown keys kept, the controls on more lines in a
+  narrow controls area at any track list width, and the name giving way deep in folders and in a narrow track list;
+  heights, folded folders and the selection not taken into a new project's tracks with the same ids, and heights and
+  folded folders back after saving and loading the project; sending only the changes; Ctrl setting every track's height,
+  also inside folded folders; a drag that ends where it started, also after another client gave the track another height
+  meanwhile, and one that stays at the limit sending nothing; a drag whose release never came ending with the next
+  press; a failed set (a track removed meanwhile, a folded folder removed meanwhile) showing the project's heights and
+  folded folders again; a folded folder that undo brings back being folded in the list, also when the list took the
+  engine's layout meanwhile; and the default theme's rows in their tracks' colors (the golden image `track-list-rows`),
+  at dp ratios 1 and 2, a row's MIDI Channel list open over the rows below it for the mouse, the strip back to a bar
+  when the selected track's color is removed, and the 4 dp strip in the other themes and the default theme's look again
+  after switching back.
