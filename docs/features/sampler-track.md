@@ -38,7 +38,7 @@ The sampler's settings are its parameters (`processor.list`, `parameter.set`, au
 | Keyboard | Root key (default 60), Key low and Key high (the key range), Pitchbend range (0-24 semitones) | pp. 713, 730, 733-734 |
 | Pitch | Fixed pitch, Octave, Coarse (semitones), Fine (cents), Glide (ms, 0: off), Fingered, the pitch envelope's
   amount (semitones), mode and velocity, and the pitch LFO's source and depth (semitones) | pp. 714, 721, 724-725, 729 |
-| Playback | Start, End, Loop start and Loop end (shares of the sample, 0 to 1), Fade in, Fade out and Loop crossfade (lengths, shares of the sample too), Loop mode (No loop, Continuous, Alternate, Once, Until release, Alternate until release), Reverse, One shot, Playback mode (Normal or Slice), Slices, Monophonic, Legato, Sample gain | pp. 714-720, 732 |
+| Playback | Start, End, Loop start and Loop end (shares of the sample, 0 to 1), Fade in, Fade out and Loop crossfade (lengths, shares of the sample too), Loop mode (No loop, Continuous, Alternate, Once, Until release, Alternate until release), Reverse, One shot, Playback mode (Normal or Slice), Slices, Slice fade in and Slice fade out (ms), Quality (Standard, High, Best, Extreme, Vintage), Turntable (33, 45, 78 rpm), Monophonic, Legato, Sample gain | pp. 714-720, 732 |
 | Filter | Filter on, type (low pass, high pass, band pass: 12 dB/oct), Cutoff, Resonance, Drive, Cutoff key follow,
   the filter envelope's amount (semitones), mode and velocity, and the filter LFO's source and depth (semitones) | pp. 721-725, 729 |
 | Amp | Volume, Pan, the amp envelope's Attack, Decay, Sustain, Release (its attack, sustain and release nodes, p. 726),
@@ -70,8 +70,16 @@ How it plays:
   from the key of the note played last, also while that still glides, or from the one started last once nothing
   sounds. With Fingered only a note played while another is held glides, from the latest held; going back to a held
   key in monophonic mode glides too. Slices and Fixed pitch don't glide; the filter's key follow follows the glide.
+- Quality (p. 718, #1122) is how a voice reads between the sample's frames. Standard is the Catmull-Rom above. High,
+  Best and Extreme read through a windowed sinc (Blackman) of 8, 16 and 32 frames, low-passed at the sample's Nyquist
+  frequency divided by how much faster than its rate the voice plays, so that playing it higher doesn't alias; a frame
+  read at its own rate comes out unchanged in every quality. Vintage plays the sample as an early sampler held it: 12
+  bits at 26 040 Hz, without interpolation, so its artifacts move with the pitch. Turntable (Vintage only) is the speed
+  a 33 1/3 rpm record was sampled at to fit the sampler's memory: 45 and 78 rpm leave 1.35 and 2.34 times fewer frames
+  of the sound. All of them are a function of the position alone, so rendering stays deterministic.
 - Slice mode cuts the range between Start and End into Slices equal slices, mapped to the keys from the root key up,
-  each at the sample's pitch without loops (p. 735).
+  each at the sample's pitch without loops (p. 735). Slice fade in and Slice fade out (p. 720, #1122) fade every slice
+  in from its start and out to its end over that many ms; the sample's Fade in and Fade out don't fade slices.
 - Up to 128 voices; a new note beyond that takes the oldest. Monophonic plays one note: a note stolen while still held
   plays again when the newer one ends, and with Legato a new note only changes the pitch while the envelope runs on
   (p. 715). The note taken over fades out in 5 ms instead of stopping with a click, and notes still held from before
@@ -131,8 +139,8 @@ How it plays:
   holding up those who ask for other files. `sampler.normalize` still reads a file that no sampler holds on the
   command thread, or waits there for the loader's read of it.
 
-Not yet: warped (time-stretched) playback with sync to the tempo, the quality modes, transient, grid and manual slicing
-with fades and the slices' MIDI phrase, the envelope editors in the panel (the nodes are parameters, but the panel
+Not yet: warped (time-stretched) playback with sync to the tempo (and the formant settings, p. 719), transient, grid and
+manual slicing and the slices' MIDI phrase, the envelope editors in the panel (the nodes are parameters, but the panel
 shows no node editor yet), Trim Sample, Hot Swap Preview Sample that restores the sample before, the sampler panel's
 own undo history, loading a MIDI part dragged onto the panel (rendered through its instrument, p. 711) and an audio
 event dragged onto the panel in a window of its own, and transferring the sample to another instrument, which needs a
@@ -283,3 +291,8 @@ settings as parameters that the A/B settings and the project keep and that reach
 got the new sections' controls. The review of #2257 added a key released during the attack, which then fades from its
 level over the release time, the Shaper envelopes after the release (the pitch and filter ones looping on, the amp one
 stopping at once) and the modulation's update frames not depending on the block size, to `tests/sampler_tests.cpp`.
+#1122 then added the quality modes, Turntable and the slices' fades (reference manual pp. 718, 720): to
+`tests/sampler_tests.cpp` High, Best and Extreme keeping the sample at the root key and filtering what an octave up
+would alias while passing 1 kHz, Vintage's 12 bits and lower rate at each turntable speed, and the slices' fades;
+`tests/rtcheck_tests.cpp` plays every quality and speed with the slices' fades without allocating, and
+`tests/sampler_ui_tests.cpp` checks their controls.

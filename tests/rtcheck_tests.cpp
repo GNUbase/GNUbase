@@ -473,6 +473,11 @@ TEST_CASE("the sampler plays notes, loops, slices, glides, fades and its filter 
 		set(Sampler::FadeIn, 0.1);
 		set(Sampler::FadeOut, 0.1);
 		set(Sampler::LoopCrossfade, 0.05);
+		// Every quality (p. 718), the turntable's speeds and the slices' fades (p. 720).
+		set(Sampler::Quality, static_cast<double>(block % 5));
+		set(Sampler::Turntable, static_cast<double>(block % 3));
+		set(Sampler::SliceFadeIn, 10.0);
+		set(Sampler::SliceFadeOut, 10.0);
 		// The envelopes and LFOs, at their extremes: the scalar parameters here, the nodes with the channel's values.
 		set(Sampler::PitchEnvAmount, 24.0);
 		set(Sampler::PitchEnvMode, 3.0);

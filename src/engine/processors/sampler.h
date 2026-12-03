@@ -170,6 +170,11 @@ namespace gnubase::engine::processors
 			PanLfo,            // None, LFO 1, LFO 2 (p. 722)
 			PanLfoDepth,
 			Lfo1, // the two LFOs' parameters: Lfo1 + lfo * g_lfoStride + LfoParameter (p. 728-729)
+			// After the two LFOs' (Lfo1 + 2 * g_lfoStride):
+			Quality = Lfo1 + 32, // Standard, High, Best, Extreme, Vintage (p. 718)
+			Turntable,           // 33, 45, 78 rpm: the speed Vintage's sample was recorded at (p. 718)
+			SliceFadeIn,         // ms, every slice's (p. 720)
+			SliceFadeOut,        // ms
 		};
 
 		// A LFO's parameters (pp. 728-729), at Lfo1 + lfo * g_lfoStride + field.
@@ -187,6 +192,7 @@ namespace gnubase::engine::processors
 		};
 		static constexpr uint32_t g_lfoStride = 16;
 		static constexpr uint32_t g_lfoFields = LfoModWheel + 1; // the LFO parameters per LFO
+		static_assert(Quality == Lfo1 + (2 * g_lfoStride));
 		static constexpr uint32_t lfoParameter(int lfo, int field)
 		{
 			return Lfo1 + (static_cast<uint32_t>(lfo) * g_lfoStride) + static_cast<uint32_t>(field);
