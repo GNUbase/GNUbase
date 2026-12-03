@@ -1138,3 +1138,50 @@ TEST_CASE("sends to group child destinations keep pre post gains and fade betwee
 	run(client, "history.undo");
 	CHECK(sounds(outputPeaks(client, 6)[0], gain));
 }
+
+TEST_CASE("parent format changes preserve valid child destinations through project save and load", "[integration]")
+{
+	const std::string type = GENERATE("group", "effect");
+	const bool byCount = GENERATE(false, true);
+	const bool rear = GENERATE(false, true);
+	INFO(type << ", channels parameter: " << byCount << ", rear mapping: " << rear);
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "parent-format.dawproject").u8string();
+	Engine engine;
+	Client client(engine);
+	const Json parent = run(client, "track.add", {{"type", type}, {"format", "5.1"}}).at("channel").at("id");
+	if (rear)
+		addBus(client, {{"parent", parent}}); // a compatible first child must not hide an invalid later child
+	const ObjectId child = addBus(client, {{"parent", parent}, {"parentChannels", rear ? Json({4, 5}) : Json({0, 1})}});
+	addTrack(client, child);
+	const Json before = run(client, "project.get");
+	Json change = {{"channel", parent}, {"volume", -9.0}};
+	change[byCount ? "channels" : "format"] = byCount ? Json(rear ? 4 : 2) : Json(rear ? "quadro" : "stereo");
+	// Front children become as wide as the parent; rear children lose their mapped indices even while smaller.
+	const Result result = client.call("channel.set", change);
+	CHECK(!result.ok());
+	CHECK_THAT(result.error, ContainsSubstring("child"));
+	CHECK(run(client, "project.get") == before);
+	const auto roundTrip = [&](const Json& expected)
+	{
+		run(client, "project.save", {{"path", file}});
+		run(client, "project.new");
+		run(client, "project.load", {{"path", file}});
+		const Json loaded = run(client, "project.get");
+		CHECK(loaded.at("channels") == expected.at("channels"));
+		CHECK(loaded.at("busses") == expected.at("busses"));
+		run(client, "graph.get");
+	};
+	roundTrip(before);
+	// A compatible format change keeps the mapping and is an ordinary undo step.
+	change = {{"channel", parent}};
+	change[byCount ? "channels" : "format"] = byCount ? Json(8) : Json("7.1");
+	run(client, "channel.set", change);
+	const Json expanded = run(client, "project.get");
+	CHECK(expanded.at("busses") == before.at("busses"));
+	run(client, "history.undo");
+	CHECK(run(client, "project.get").at("channels") == before.at("channels"));
+	run(client, "history.redo");
+	CHECK(run(client, "project.get").at("channels") == expanded.at("channels"));
+	roundTrip(expanded);
+}

@@ -2365,6 +2365,16 @@ namespace gnubase::engine
 				require(type != TrackType::Midi, "a MIDI channel has no audio channels");
 				require(type != TrackType::Vca, "a VCA channel has no audio channels");
 				changed.format = channelFormat(parameters, channel.format);
+				if (changed.format != channel.format)
+					for (const Bus& bus : project.busses)
+						if (bus.parent == channel.id)
+						{
+							const int channels = channelCount(changed.format);
+							require(channelCount(bus.format) < channels &&
+									std::all_of(bus.parentChannels.begin(), bus.parentChannels.end(),
+										[channels](int index) { return index >= 0 && index < channels; }),
+								"format would invalidate child bus " + idText(bus.id));
+						}
 			}
 			require(type != TrackType::Vca ||
 					(!parameters.contains("input") && !parameters.contains("output") &&
@@ -5480,7 +5490,8 @@ namespace gnubase::engine
 		const std::array<Json, 3> sections = sectionSchemas();
 		add(engine,
 			{"channel.set", 1,
-				"Changes a channel's format (or channels, as in bus.add), input (an input bus, an output bus or a "
+				"Changes a channel's format (or channels, as in bus.add; refused if it invalidates a child bus), "
+				"input (an input bus, an output bus or a "
 				"group or effect channel, which the audio track then records from: it plays what they play, such as a "
 				"downmix of the tracks routed to a group, as long as its own audio doesn't come back to it) or output "
 				"(an output bus or a group channel; for MIDI tracks an instrument channel). 0 disconnects. Audio "

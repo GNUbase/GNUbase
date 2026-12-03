@@ -24,7 +24,9 @@ in [busses.md](busses.md) and [folder-tracks.md](folder-tracks.md), the fader in
   mapped edge. A send stores its child's id as its destination, so changing between children of the same parent fades
   out the old mapping and into the new one. Project files keep the exact children and routes; their standard XML falls
   back to the parent channel. Invalid mapped parents or indices are refused on load, and an output that feeds back
-  through its child's parent is disconnected. See [busses.md](busses.md).
+  through its child's parent is disconnected. `channel.set` refuses a parent format or channel-count change that
+  invalidates a child's size or mapped indices, leaving the project unchanged. Compatible changes keep the mappings and
+  can be undone and saved normally. See [busses.md](busses.md).
 - **Recording a downmix** (pp. 472–473). An audio track's `input` can also be an output bus, a group channel or an
   effect channel, a folder's group channel included, so that the track records what they play: a downmix of the tracks
   routed to a group, say, which then plays through the track's own strip. Recording an input bus is as before. A track
@@ -196,7 +198,8 @@ track preset/archive transfer, related-channel lists and complete-signal-path re
 - `tests/bus_tests.cpp`: group/effect child mappings and invalid parents, graph entry before inserts, nested mapped
   playback and solo, cycle prevention through outputs and off sends, parent removal and subtree duplication with undo,
   project persistence and XML fallback, preserving children when hardware presets change, pasting child sends without
-  feedback, and pre/post-fader send gains and fades between mappings.
+  feedback, pre/post-fader send gains and fades between mappings, and refusing incompatible parent format/channel-count
+  changes while compatible changes survive undo, redo and project save/load.
 - `tests/routing_tests.cpp`: `channel.set` sets, clamps, refuses and undoes sends; outputs and sends through nested
   groups and effect channels never close a loop; removing a destination and duplicating a folder; the send nodes of
   `graph.get`; rendered through the dummy device, post-fader sends follow the fader, pre-fader ones don't and play while
