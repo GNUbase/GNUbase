@@ -40,7 +40,7 @@ What it measures, each in offline mode and in real-time mode (output pulled in b
 - **Unity null:** the pulse wave at ratio 1 and no shift, subtracted from the input at the best whole-sample lag; the residual in dB below the input.
 - **CPU:** 10 s of stereo (pulse wave and bursts), stretched by 1.25 and shifted by +3 semitones. Offline: total time as a multiple of real time. Real time: the same plus the slowest block as a share of its 10.7 ms.
 - **Latency:** in real-time mode, the output frames before the output lines up with the input. Rubber Band also wants a start pad of input frames before the first one; a player reads those from before the start, so they cost no time.
-- **Allocations:** heap allocations and frees in the real-time process path, counted by the RT checker (`gnubase-rtcheck`). On Linux and in an MSVC Debug build, it also sees `malloc` and `free`, so third-party code can't hide them.
+- **Allocations:** heap allocations and frees in the real-time process path, counted by the RT checker (`gnubase-rtcheck`). On Linux with glibc and in an MSVC Debug build, it also sees `malloc` and `free`, so third-party code can't hide them.
 
 ### Results
 
