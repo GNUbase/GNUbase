@@ -1,0 +1,41 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Asks before a project template is deleted (docs/features/project-files.md, reference manual p. 123):
+     ui::ProjectFiles opens it from the start screen's template menu, names the template in the message and deletes it
+     (project.deleteTemplate) only if it closes with Delete (the result ok). -->
+<rml>
+<head>
+	<title>Delete Template</title>
+	<style>
+		dialog
+		{
+			width: 360dp;
+		}
+
+		.row
+		{
+			display: flex;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+</head>
+<body>
+	<dialog id="delete-template-dialog">
+		<div class="dialog-titlebar">Delete Template</div>
+		<div class="row" id="delete-template-message">Delete the template? Its file is deleted.</div>
+		<div class="row buttons">
+			<button result="cancel">Cancel</button>
+			<button id="delete-template-confirm" class="primary" result="ok">Delete</button>
+		</div>
+	</dialog>
+</body>
+</rml>

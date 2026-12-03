@@ -3,6 +3,7 @@
 
 #include "engine/clock.h"
 #include "engine/jobs/jobs.h"
+#include "engine/media/audiocd.h"
 #include "engine/plugins/slotinstances.h"
 #include "engine/schema.h"
 #include "platform/audio/device.h"
@@ -23,6 +24,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -267,8 +269,9 @@ namespace gnubase::engine
 		plugins::HostManager& pluginHosts();
 		// The plugin manager window's data: the known plugins, the blocklist, hidden plugins and the collections.
 		plugins::PluginManager& pluginManager();
-		// Command thread: prepare a render from the current snapshot, or start background work.
-		Jobs::Work prepareMixdown(const Json& parameters);
+		// Command thread: prepare a render from the current snapshot, or of project (the project as JSON) if given, or
+		// start background work.
+		Jobs::Work prepareMixdown(const Json& parameters, const std::optional<Json>& project = std::nullopt);
 		Json startJob(std::string kind, Jobs::Work work);
 		bool jobCancelled(JobId job) const;
 
@@ -312,6 +315,9 @@ namespace gnubase::engine
 		// For tests: reads the samplers' samples asked for from now on with read instead of processors::sharedSample,
 		// e.g. to hold a read back (AudioEngine::setSampleReader). Any thread.
 		void setSampleReader(std::function<std::shared_ptr<const processors::Sample>(const std::string& path)> read);
+		// For tests: lists these CD drives, such as a fake one, instead of the OS's (cd::drives); set it before the
+		// audioCd commands run.
+		void setCdDrives(CdDrives drives) { m_cdDrives = std::move(drives); }
 		// Substitute the private render's plugin factory for tests; set before issuing render commands.
 		void setRenderPluginFactory(plugins::SlotInstances::Factory factory);
 		// For tests: how long an offline render waits for the samplers' samples before it logs a warning and waits
@@ -391,6 +397,7 @@ namespace gnubase::engine
 		std::unique_ptr<ProjectModel> m_project;                 // only the command thread touches the document
 		std::unique_ptr<AudioEngine> m_audio;      // plays the project; only the command thread changes it
 		std::unique_ptr<peaks::PeakCache> m_peaks; // waveform overviews of the project's media files
+		CdDrives m_cdDrives;                       // what the audioCd commands read
 		std::thread m_thread;
 	};
 

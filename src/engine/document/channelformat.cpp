@@ -75,6 +75,13 @@ namespace gnubase::engine
 		return names[static_cast<size_t>(speaker)];
 	}
 
+	std::string splitChannelName(int channels, int channel)
+	{
+		if (channels > g_maxFormatChannels)
+			return std::to_string(channel + 1);
+		return speakerName(speakers(defaultFormat(channels)).at(static_cast<size_t>(channel)));
+	}
+
 	std::optional<ChannelFormat> formatFromName(const std::string& name)
 	{
 		for (const FormatInfo& entry : formats())

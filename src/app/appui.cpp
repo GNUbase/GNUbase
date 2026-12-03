@@ -1013,9 +1013,7 @@ namespace gnubase::app
 			"Opens the project setup dialog for the project's sample rate, record format, frame rate, start time, "
 			"length, time display, pan law and maximum volume.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openProjectSetup(window); }});
-		m_keys.add({"window.metronomeSetup", "Opens the metronome setup dialog for click destinations and count-in.",
-			[this](ui::Window& window, Rml::Element* /*zone*/)
-			{ openOnce(window, "metronome-setup.rml", m_metronomeSetup); }});
+		addMetronomeSetup();
 		// For the project setup dialog: a timecode at a project frame rate (see project.set), and the seconds of one
 		// typed (none for text that isn't one).
 		m_lua.addFunction("ui.formatTimecode",
@@ -3540,6 +3538,41 @@ namespace gnubase::app
 	Rml::ElementDocument& AppUi::openStudioSetup(ui::Window& window)
 	{
 		return openOnce(window, "studio-setup.rml", m_studioSetup);
+	}
+
+	void AppUi::addMetronomeSetup()
+	{
+		m_keys.add({"window.metronomeSetup", "Opens the metronome setup dialog for click destinations and count-in.",
+			[this](ui::Window& window, Rml::Element* /*zone*/)
+			{ openOnce(window, "metronome-setup.rml", m_metronomeSetup); }});
+		m_lua.addFunction("ui.chooseMetronomeSample",
+			[this](const engine::Json& parameters)
+			{
+				const int accent = parameters.value("accent", 0);
+				if (accent < 1 || accent > 4)
+					throw std::invalid_argument("a click accent is from 1 to 4");
+				Rml::Element* field = m_metronomeSetup
+					? m_metronomeSetup->GetElementById("click-sample-" + std::to_string(accent))
+					: nullptr;
+				if (field == nullptr)
+					return engine::Json::object();
+				ui::FileDialog dialog;
+				dialog.title = "Choose Click Sound";
+				dialog.filters = {{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3"}, {"All files", "*"}};
+				dialog.parent = m_main.id();
+				for (const ui::Window* window : m_shell.windows())
+					if (&window->context() == field->GetContext())
+						dialog.parent = window->id();
+				dialog.location = std::filesystem::u8path(field->GetAttribute<std::string>("value", ""));
+				chooseProjectFile(dialog,
+					[field = field->GetObserverPtr()](const std::filesystem::path& file)
+					{
+						if (field && field->GetOwnerDocument() != nullptr &&
+							field->GetOwnerDocument()->GetParentNode() != nullptr)
+							field->SetAttribute("value", file.u8string());
+					});
+				return engine::Json::object();
+			});
 	}
 
 	Rml::ElementDocument& AppUi::openProjectSetup(ui::Window& window)

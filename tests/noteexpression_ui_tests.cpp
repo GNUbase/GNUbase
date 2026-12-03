@@ -388,8 +388,12 @@ TEST_CASE("the key editor shows the expressions the tracks' setups hide only whe
 TEST_CASE("the key editor draws an expression's lines in its Parameter Color", "[ui]")
 {
 	// #2120, reference manual p. 1301: over the notes and in the expression editor, which shows tuning.
+	const std::string type = GENERATE("tuning", "cc0", "cc74", "cc127", "pitchBend", "aftertouch", "polyPressure");
 	Fixture f;
-	f.app.call("editor.set", {{"editor", "window"}, {"showExpression", true}});
+	const Json expression = {{"type", type}, {"position", 0}, {"value", 0.25}};
+	const Json note = {{"id", f.notes[0]}, {"expressions", Json::array({expression})}};
+	f.app.call("note.set", {{"part", f.parts[0]}, {"notes", Json::array({note})}});
+	f.app.call("editor.set", {{"editor", "window"}, {"showExpression", true}, {"expressionType", type}});
 	const auto style = [&](const std::string& selector)
 	{
 		const Json found = f.elements(selector);
@@ -401,10 +405,139 @@ TEST_CASE("the key editor draws an expression's lines in its Parameter Color", "
 	CHECK(style(over).find("background-color") == std::string::npos);
 	const Json project = f.app.call("project.get");
 	f.app.call("noteExpression.set",
-		{{"track", project.at("midiParts").at(0).at("track")},
-			{"colors", {{{"type", "tuning"}, {"color", "#20c040"}}}}});
+		{{"track", project.at("midiParts").at(0).at("track")}, {"colors", {{{"type", type}, {"color", "#20c040"}}}}});
 	REQUIRE(f.app.waitUntil([&] { return style(over).find("background-color: #20c040") != std::string::npos; }));
 	REQUIRE(f.app.waitUntil([&] { return style(inEditor).find("background-color: #20c040") != std::string::npos; }));
+	f.app.call("noteExpression.set", {{"track", project.at("midiParts").at(0).at("track")}, {"hidden", {type}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(over).empty(); }));
+}
+
+TEST_CASE("the inspector lists MIDI expressions with visibility, color and input, filtered by Controller Setup", "[ui]")
+{
+	test::UiApp app({1200, 800});
+	app.appUi().showProject();
+	app.appUi().docking().open("inspector");
+	const auto track =
+		app.call("track.add", {{"type", "midi"}, {"name", "Expressions"}}).at("track").at("id").get<uint64_t>();
+	app.appUi().trackList()->select({track});
+	const std::string section = ".inspector [section=noteExpression] ";
+	const auto elements = [&](const std::string& selector)
+	{ return app.ui().dom(std::nullopt, selector, 0).at("elements"); };
+	const auto click = [&](const std::string& selector)
+	{ app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {}); };
+	const auto has = [&](const std::string& selector, const std::string& name)
+	{
+		const Json found = elements(selector);
+		const Json classes = found.empty() ? Json::array() : found.at(0).value("classes", Json::array());
+		return std::find(classes.begin(), classes.end(), name) != classes.end();
+	};
+	const auto setup = [&]
+	{
+		const Json project = app.call("project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.contains("noteExpression"))
+				return channel.at("noteExpression");
+		return Json();
+	};
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json name = elements(".inspector textdisplay.inspector-name");
+			return !name.empty() && name.at(0).at("attributes").value("value", "") == "Expressions";
+		}));
+	REQUIRE(app.waitUntil([&] { return elements(section + "[expression]").size() == 138; }));
+	for (int i = 0; i < 128; ++i)
+		CHECK(elements(section + "[expression=\"" + std::to_string(i + 10) + "\"] .expression-name").at(0).at("text") ==
+			"CC " + std::to_string(i));
+	for (const char* other : {"basics", "routing", "modifiers", "midiInserts", "midiSends"})
+		click(".inspector [section=" + std::string(other) + "] .section-header");
+	app.call("settings.set", {{"key", "ui.hiddenControllers"}, {"value", {0, 127}}});
+	REQUIRE(app.waitUntil([&] { return has(section + "[expression=\"10\"]", "unavailable"); }));
+	CHECK(has(section + "[expression=\"137\"]", "unavailable"));
+	CHECK(!has(section + "[expression=\"7\"]", "unavailable"));
+	CHECK(!has(section + "[expression=\"8\"]", "unavailable"));
+	CHECK(!has(section + "[expression=\"9\"]", "unavailable"));
+	// The actual dialog adds CC 0 back to the expression list.
+	click(section + ".inspector-expression-functions");
+	click("#inspector-expression-menu .expression-controller-setup");
+	REQUIRE(app.waitUntil([&] { return elements("#hidden-controllers > listitem").size() == 2; }));
+	click("#hidden-controllers > [value=\"0\"]");
+	click("#controllers-add");
+	click("#controllers-ok");
+	REQUIRE(app.waitUntil([&] { return !has(section + "[expression=\"10\"]", "unavailable"); }));
+	CHECK(has(section + "[expression=\"137\"]", "unavailable"));
+	app.call("settings.set", {{"key", "ui.hiddenControllers"}, {"value", Json::array()}});
+	REQUIRE(app.waitUntil([&] { return !has(section + "[expression=\"137\"]", "unavailable"); }));
+	const std::vector<std::pair<std::string, size_t>> types = {
+		{"pitchBend", 7}, {"aftertouch", 8}, {"polyPressure", 9}, {"cc0", 10}, {"cc74", 84}, {"cc127", 137}};
+	const Json first = app.call("project.get").at("colors").at(0);
+	for (const auto& each : types)
+	{
+		const std::string& type = each.first;
+		INFO(type);
+		const std::string row = section + "[expression=\"" + std::to_string(each.second) + "\"]";
+		click(row + " .expression-name");
+		REQUIRE(app.waitUntil([&] { return has(row, "selected"); }));
+		click(row + " [control=noteExpression-visible]");
+		REQUIRE(app.waitUntil(
+			[&]
+			{
+				const Json hidden = setup().at("hidden");
+				return std::find(hidden.begin(), hidden.end(), type) != hidden.end();
+			}));
+		REQUIRE(app.waitUntil([&] { return !has(row + " [control=noteExpression-visible]", "checked"); }));
+		click(section + "select[control=noteExpression-color]");
+		app.ui().key(std::nullopt, "Home");
+		app.ui().key(std::nullopt, "Down");
+		click(section + "select[control=noteExpression-color]");
+		REQUIRE(app.waitUntil(
+			[&]
+			{
+				const Json colors = setup().at("colors");
+				return std::find(colors.begin(), colors.end(), Json{{"type", type}, {"color", first.at("color")}}) !=
+					colors.end();
+			}));
+		// Choose poly pressure as an input; the In column shows PP and the MIDI range remains 0-1.
+		click(section + "select[control=noteExpression-input]");
+		app.ui().key(std::nullopt, "Home");
+		for (int step = 0; step < 3; ++step)
+			app.ui().key(std::nullopt, "Down");
+		click(section + "select[control=noteExpression-input]");
+		REQUIRE(app.waitUntil([&] { return elements(row + " .expression-in").at(0).at("text") == "PP"; }));
+		CHECK(elements(section + "[control=noteExpression-min]").at(0).at("attributes").at("min") == "0");
+		CHECK(elements(section + "[control=noteExpression-max]").at(0).at("attributes").at("max") == "1");
+	}
+	const auto part =
+		app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", g_bar}}).at("part").at("id");
+	app.call("note.add",
+		{{"part", part},
+			{"notes",
+				{{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5},
+					{"expressions", {{{"type", "cc74"}, {"position", 0}, {"value", 0.5}}}}}}}});
+	const std::string used = section + "[expression=\"84\"]";
+	REQUIRE(app.waitUntil([&] { return elements(used + " .expression-name").at(0).at("text") == "*CC 74"; }));
+	click(section + ".inspector-expression-functions");
+	click("#inspector-expression-menu .expression-used");
+	REQUIRE(app.waitUntil([&] { return has(section + "[expression=\"7\"]", "unavailable"); }));
+	CHECK(!has(used, "unavailable"));
+	// Controller Setup still hides a used expression; it keeps its points, visibility and color.
+	const Json before = setup();
+	app.call("settings.set", {{"key", "ui.hiddenControllers"}, {"value", {74}}});
+	REQUIRE(app.waitUntil([&] { return has(used, "unavailable"); }));
+	CHECK(setup() == before);
+	app.call("settings.set", {{"key", "ui.hiddenControllers"}, {"value", Json::array()}});
+	REQUIRE(app.waitUntil([&] { return !has(used, "unavailable"); }));
+	click(section + ".inspector-expression-functions");
+	click("#inspector-expression-menu .expression-used");
+	// The global visibility actions include every MIDI kind, also those not in the current viewport.
+	click(section + ".inspector-expression-functions");
+	click("#inspector-expression-menu .expression-only-edited");
+	REQUIRE(app.waitUntil([&] { return setup().at("hidden").size() == 137; }));
+	const Json hidden = setup().at("hidden");
+	CHECK(std::find(hidden.begin(), hidden.end(), "cc127") == hidden.end());
+	click(section + ".inspector-expression-functions");
+	click("#inspector-expression-menu .expression-all-visible");
+	REQUIRE(app.waitUntil([&] { return setup().at("hidden").empty(); }));
 }
 
 TEST_CASE(
@@ -479,8 +612,9 @@ TEST_CASE(
 	CHECK_FALSE(has(section + "[expression=\"1\"]", "unavailable"));
 	click(section + ".inspector-expression-functions");
 	click("#inspector-expression-menu .expression-only-edited");
-	REQUIRE(app.waitUntil(
-		[&] { return hidden() == Json{"volume", "tuning", "vibrato", "expression", "brightness", "pressure"}; }));
+	REQUIRE(app.waitUntil([&] { return hidden().size() == 137; }));
+	const Json others = hidden();
+	CHECK(std::find(others.begin(), others.end(), "pan") == others.end());
 	click(section + ".inspector-expression-functions");
 	click("#inspector-expression-menu .expression-all-visible");
 	REQUIRE(app.waitUntil([&] { return hidden() == Json::array(); }));

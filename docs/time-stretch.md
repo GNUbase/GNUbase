@@ -40,7 +40,7 @@ What it measures, each in offline mode and in real-time mode (output pulled in b
 - **Unity null:** the pulse wave at ratio 1 and no shift, subtracted from the input at the best whole-sample lag; the residual in dB below the input.
 - **CPU:** 10 s of stereo (pulse wave and bursts), stretched by 1.25 and shifted by +3 semitones. Offline: total time as a multiple of real time. Real time: the same plus the slowest block as a share of its 10.7 ms.
 - **Latency:** in real-time mode, the output frames before the output lines up with the input. Rubber Band also wants a start pad of input frames before the first one; a player reads those from before the start, so they cost no time.
-- **Allocations:** heap allocations and frees in the real-time process path, counted by the RT checker (`gnubase-rtcheck`). On Linux and in an MSVC Debug build, it also sees `malloc` and `free`, so third-party code can't hide them.
+- **Allocations:** heap allocations and frees in the real-time process path, counted by the RT checker (`gnubase-rtcheck`). On Linux with glibc and in an MSVC Debug build, it also sees `malloc` and `free`, so third-party code can't hide them.
 
 ### Results
 
@@ -99,7 +99,7 @@ What the patch leaves to the wrapper: the R2 output buffer, which only grows, an
 
 The patch should become a GNUbase fork of Rubber Band like SDL and RmlUi (and go upstream); see [dependencies.md](dependencies.md).
 
-`tests/timestretch_tests.cpp` plays every preset in real-time mode while ratio and pitch sweep the whole real-time range back and forth, crossing every window and FFT size change, under the RT checker. The RT checker sees the C heap too (`malloc`, `posix_memalign`, `free`) on Linux and in MSVC Debug builds, so the Linux CI jobs catch allocations in Rubber Band, which allocates with those. GNUbase builds Rubber Band without threads, timing or thread checks; its log messages go to GNUbase's real-time safe log.
+`tests/timestretch_tests.cpp` plays every preset in real-time mode while ratio and pitch sweep the whole real-time range back and forth, crossing every window and FFT size change, under the RT checker. The RT checker sees the C heap too (`malloc`, `posix_memalign`, `free`) on Linux with glibc and in MSVC Debug builds, so the Linux CI jobs catch allocations in Rubber Band, which allocates with those. GNUbase builds Rubber Band without threads, timing or thread checks; its log messages go to GNUbase's real-time safe log.
 
 ## Alignment
 

@@ -1,6 +1,5 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- General metronome setup (#101, reference manual pp. 325-326). Only changed fields are sent, through the engine
-     API. Click sounds and patterns are edited separately. -->
+<!-- Metronome setup (#101, reference manual pp. 325-328). Only edited fields are sent through the engine API. -->
 <rml>
 <head>
 	<title>Metronome Setup</title>
@@ -27,6 +26,7 @@
 		end
 
 		local function text(id, value)
+			setup.initial[id] = tostring(value)
 			return '<input type="text" id="' .. id .. '" value="' .. escape(value) .. '"/>'
 		end
 
@@ -36,6 +36,130 @@
 
 		local function value(document, id)
 			return tostring(document:GetElementById(id):GetAttribute("value") or "")
+		end
+
+		function setup.source(document)
+			document = document or setup.document
+			local custom = document:GetElementById("click-custom-sounds")
+			if custom then
+				document:GetElementById("metronome-setup"):SetClass("custom-click", custom:HasAttribute("checked"))
+			end
+		end
+
+		local function destination(midi)
+			if midi.destination then return "instrument:" .. midi.destination end
+			return midi.port ~= "" and "port:" .. midi.port or ""
+		end
+
+		local function sounds(document)
+			local s = setup.settings
+			setup.destination = destination(s.midi)
+			local choices = {{"", "Not Connected"}}
+			for _, port in ipairs(gnubase.midi.ports().ports) do
+				if not port.input and port.visible ~= false and port.present ~= false then
+					choices[#choices + 1] = {"port:" .. port.backend .. "/out/" .. port.id, port.showAs or port.name}
+				end
+			end
+			for _, track in ipairs(gnubase.project.get().tracks) do
+				if track.type == "instrument" then
+					choices[#choices + 1] = {"instrument:" .. track.channel, track.name .. " (Instrument)"}
+				end
+			end
+			local options, found = {}, false
+			for _, choice in ipairs(choices) do
+				local selected = choice[1] == setup.destination
+				found = found or selected
+				options[#options + 1] = '<option value="' .. escape(choice[1]) .. '"' ..
+					(selected and ' selected' or '') .. '>' .. escape(choice[2]) .. '</option>'
+			end
+			if not found then
+				options[#options + 1] = '<option selected value="' .. escape(setup.destination) .. '">Unavailable: ' ..
+					escape(setup.destination:match(":(.*)")) .. '</option>'
+			end
+			local notes = {'<tr><th>Accent</th><th>Note (0-127)</th><th>Velocity (0-127)</th></tr>'}
+			local beeps = {'<tr><th>Accent</th><th>Pitch (Hz)</th><th>Level (dB)</th></tr>'}
+			local samples = {'<tr><th>Accent</th><th class="sample-path">Sound</th><th>Level (dB)</th></tr>'}
+			for accent = 1, 4 do
+				local prefix = '<tr><td>' .. accent .. '</td><td>'
+				notes[#notes + 1] = prefix .. text("click-note-" .. accent, s.midi.notes[accent].note) .. '</td><td>' ..
+					text("click-velocity-" .. accent, math.floor(s.midi.notes[accent].velocity * 127 + 0.5)) ..
+					'</td></tr>'
+				beeps[#beeps + 1] = prefix .. text("click-frequency-" .. accent, s.audio.beeps[accent].frequency) ..
+					'</td><td>' .. text("click-beep-level-" .. accent, s.audio.beeps[accent].level) .. '</td></tr>'
+				samples[#samples + 1] = '<tr><td>' .. accent .. '</td><td class="sample-path">' ..
+					text("click-sample-" .. accent, s.audio.samples[accent].path or "") ..
+					'<button id="click-browse-' .. accent .. '" title="Choose Click Sound" ' ..
+					'onclick="gnubase.ui.chooseMetronomeSample{accent = ' .. accent .. '}">...</button></td><td>' ..
+					text("click-sample-level-" .. accent, s.audio.samples[accent].level) .. '</td></tr>'
+			end
+			document:GetElementById("metronome-sounds").inner_rml =
+				'<div class="section">MIDI Click Settings</div>' ..
+				field("MIDI Output Port / Instrument", '<select id="click-midi-destination">' ..
+					table.concat(options) .. '</select>') ..
+				field("MIDI Output Channel", text("click-midi-channel", s.midi.channel)) ..
+				'<table class="accent-settings">' .. table.concat(notes) .. '</table>' ..
+				'<div class="section">Audio Click Settings</div>' ..
+				'<label class="field"><input type="radio" name="click-source" id="click-default-sounds"' ..
+					(s.audio.sounds == "beeps" and ' checked' or '') ..
+					' onchange="MetronomeSetup.source(document)"/><span>Use Default Sounds</span></label>' ..
+				'<label class="field"><input type="radio" name="click-source" id="click-custom-sounds"' ..
+					(s.audio.sounds == "samples" and ' checked' or '') ..
+					' onchange="MetronomeSetup.source(document)"/><span>Use Custom Sounds</span></label>' ..
+				field("Audio Click Level (dB)", text("click-audio-level", s.audio.level)) ..
+				'<table class="accent-settings beep-sounds">' .. table.concat(beeps) .. '</table>' ..
+				'<table class="accent-settings sample-sounds">' .. table.concat(samples) .. '</table>' ..
+				'<div class="sample-sounds">An empty Sound uses the default beep for that accent.</div>'
+			setup.source(document)
+		end
+
+		local function soundChanges(document, patch)
+			local names = {frequency = "Pitch (Hz)", ["beep-level"] = "Default Sound Level (dB)",
+				["sample-level"] = "Custom Sound Level (dB)", note = "MIDI Note", velocity = "MIDI Velocity"}
+			local function number(id, minimum, maximum, integer)
+				local typed = value(document, id)
+				if typed == setup.initial[id] then return nil end
+				local n = tonumber(typed)
+				if not n or n ~= n or n < minimum or n > maximum or (integer and n % 1 ~= 0) then
+					local field, accent = id:match("^click%-(.-)%-(%d)$")
+					local label = id == "click-audio-level" and "Audio Click Level (dB)" or "MIDI Output Channel"
+					if accent then label = names[field] .. " of Accent " .. accent end
+					error(label .. " must be " .. (integer and "a whole number" or "a number") ..
+						" from " .. minimum .. " to " .. maximum, 0)
+				end
+				return n
+			end
+			patch.audio.level = number("click-audio-level", -144, 6)
+			patch.midi.channel = number("click-midi-channel", 1, 16, true)
+			local source = checked(document, "click-custom-sounds") and "samples" or "beeps"
+			if source ~= setup.settings.audio.sounds then patch.audio.sounds = source end
+			local picked = value(document, "click-midi-destination")
+			if picked ~= setup.destination then
+				if picked == "" then
+					patch.midi.destination, patch.midi.port = 0, ""
+				elseif picked:sub(1, 11) == "instrument:" then
+					patch.midi.destination = tonumber(picked:sub(12))
+				else
+					patch.midi.port = picked:sub(6)
+				end
+			end
+			local beeps, samples, notes = {}, {}, {}
+			local beepChanged, sampleChanged, noteChanged = false, false, false
+			for accent = 1, 4 do
+				beeps[accent] = {frequency = number("click-frequency-" .. accent, 20, 20000),
+					level = number("click-beep-level-" .. accent, -144, 6)}
+				samples[accent] = {level = number("click-sample-level-" .. accent, -144, 6)}
+				local path = value(document, "click-sample-" .. accent)
+				if path ~= setup.initial["click-sample-" .. accent] then samples[accent].path = path end
+				notes[accent] = {note = number("click-note-" .. accent, 0, 127, true)}
+				local velocity = number("click-velocity-" .. accent, 0, 127, true)
+				if velocity then notes[accent].velocity = velocity / 127 end
+				beepChanged = beepChanged or next(beeps[accent]) ~= nil
+				sampleChanged = sampleChanged or next(samples[accent]) ~= nil
+				noteChanged = noteChanged or next(notes[accent]) ~= nil
+			end
+			if beepChanged then patch.audio.beeps = beeps end
+			if sampleChanged then patch.audio.samples = samples end
+			if noteChanged then patch.midi.notes = notes end
 		end
 
 		function setup.reset()
@@ -51,6 +175,7 @@
 
 		function setup.load(document)
 			setup.document = document
+			setup.initial = {}
 			setup.settings = gnubase.metronome.get()
 			setup.active = gnubase.transport.get().metronome
 			local s = setup.settings
@@ -84,6 +209,7 @@
 				radio("custom", "Use Custom Time Signature", s.countIn.signature) ..
 				field("Numerator", text("count-in-numerator", s.countIn.customSignature.numerator)) ..
 				field("Denominator", text("count-in-denominator", s.countIn.customSignature.denominator))
+			sounds(document)
 			gnubase.on("project.reset", setup.reset)
 		end
 
@@ -130,6 +256,7 @@
 				if selected then outputs[#outputs + 1] = id end
 			end
 			if outputChanged then patch.audio.outputs = outputs end
+			soundChanges(document, patch)
 			for _, key in ipairs{"audio", "midi", "countIn"} do
 				if next(patch[key]) == nil then patch[key] = nil end
 			end
@@ -153,11 +280,18 @@
 </head>
 <body onload="MetronomeSetup.load(document)" onunload="MetronomeSetup.close()">
 	<dialog id="metronome-setup">
-		<div class="dialog-titlebar">Metronome Setup — General</div>
-		<div class="content">
-			<div class="column" id="metronome-general"/>
-			<div class="column" id="metronome-count-in"/>
-		</div>
+		<div class="dialog-titlebar">Metronome Setup</div>
+		<tabset>
+			<tab id="metronome-general-tab">General</tab>
+			<panel>
+				<div class="content">
+					<div class="column" id="metronome-general"/>
+					<div class="column" id="metronome-count-in"/>
+				</div>
+			</panel>
+			<tab id="metronome-sounds-tab">Click Sounds</tab>
+			<panel><div id="metronome-sounds"/></panel>
+		</tabset>
 		<div class="row">
 			<div id="metronome-message"/>
 			<button id="metronome-cancel" result="cancel">Cancel</button>

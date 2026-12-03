@@ -131,6 +131,7 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   options apply to every track. It needs `oneEvent`, tracks that play through one output, and processing that isn't
   `dry` (p. 280). The file has the format the tracks' panners put out, which must be the same for all of them: on a
   mono output a stereo track keeps two channels and a mono track has one, so the command refuses them up front
+  (tested); complete signal paths all end in the output bus's format, so they mix down whatever their panners put out
   (tested). With `completeSignalPath` the file is the sum of the tracks' renders, and
   the main mix stays as it was with the sources muted (tested). With `channelSettings` one new track can't take the
   fader and pan of several tracks: each track renders at `panner`, after its panner without its fader and mute, and the
@@ -151,8 +152,19 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   display's selection (see In the UI).
 - `processing` (p. 1472): `dry` renders at `source`, and the new track gets the channel's plugin slots (copies, with
   their state), strip sections, fader, pan and sends; `channelSettings` (the default) renders at `strip`, and the new
-  track gets the fader, pan and sends; `completeSignalPath` renders at `output`, so a mono track panned on a stereo
-  bus gives a stereo track, with no settings of its own.
+  track gets the fader, pan and sends; `completeSignalPath` renders the output bus that the track's output ends in,
+  through its groups, as the bus plays the track alone: the track's fader and panner, its groups, its effect channels
+  and the groups after them, before the bus's fader, in the bus's format, so a mono track gives a stereo track on a
+  stereo bus. `completeSignalPathMasterFx` (Complete Signal Path + Master FX, pp. 1473, 1476) also renders the master
+  bus settings: the bus's fader, the only one an output bus has so far. The private render compiles the project with
+  the track soloed alone, without solo defeat, so that the groups and effect channels play only what it plays into
+  them, and for `completeSignalPath` with the busses at 0 dB; the channels that solo silences are left out of it
+  ([mixdown.md](mixdown.md)). The new track has no settings of its own and plays into the bus, past the groups and
+  effect channels its file holds already (tested: the files are bit-identical to the main mix with the other tracks
+  muted, at 0 dB and at the bus's fader). The notes that other tracks send into a rendered instrument through MIDI
+  sends stay in it: a MIDI track that sends into a soloed one is heard, and an instrument track's MIDI send plays
+  while solo silences its audio (tested, also for a freeze while soloed). While it renders, the groups and effect
+  channels on the path and the busses are locked too (tested).
 - `sourceTracks` (p. 1473): `keep` (the default), `mute`, `disable` or `remove` the tracks it rendered.
   `hideSourceTracks` (p. 1473) hides them in the project window, unless they are removed, with `trackVisibility.set`,
   whose changes are settings, not undo steps: undoing the render leaves them hidden. `sourceEvents: mute` (p. 1476,
@@ -166,9 +178,10 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   key, if it has one, and Follow, so that changing the project root key afterwards shifts it by the step from the old
   key; with transpose events no root key and Independent, since following them it would be transposed again (tested).
 - Refused for a disabled track; `dry` for a frozen track, whose freeze file is already through the slots that `dry`
-  copies onto the new track (unfreeze it first); and `completeSignalPath` for a silent track, muted or silenced by
-  another track's solo, since the complete signal path ends after the mute (unmute it, or solo it too). Before the
-  fader, mute and solo don't matter. If a step fails after rendering, the rendered files are removed.
+  copies onto the new track (unfreeze it first); and the complete signal paths for a muted track, since they go
+  through the mute (unmute it; another track's solo doesn't matter, as the render solos the track alone), or for a
+  track whose output, through its groups, ends in no output bus (tested). Before the fader, mute and solo don't
+  matter. If a step fails after rendering, the rendered files are removed.
 
 ## In the UI
 
@@ -215,8 +228,9 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
 - Unload Instruments When Frozen (p. 993) as an option: a frozen track's channel has no instrument in the render
   snapshot, so its built-in instrument isn't made and lets go of its samples in any case.
 - Locking a frozen track's events, parts and controls (p. 220); edits of them play once the track is unfrozen.
-- Complete Signal Path + Master FX, and groups and effect returns in the complete signal path; copying the track's
-  automation to the new track.
+- Copying the track's automation to the new track.
+- Inserts and strip settings of the output busses, which have only a fader so far: + Master FX renders them once they
+  have them.
 - Freezing external instruments and effects.
 - Plugin delay compensation (#71): a freeze file rendered at `inserts` holds its slots' latency, so once latency is
   compensated it has to play earlier by the latency of the slots it replaces.
@@ -238,7 +252,10 @@ engine shuts down. A tail in bars is as long as the same tail in seconds in 4/4 
 3/4 signature, a folder of its own that isn't there yet gets the file, and a mixdown is the sum of the tracks'
 complete signal paths, on one track, without the tracks' own files, in float32 and in int24 within its rounding, and
 named after its name made a file name; with Channel Settings, it holds the pans, not the faders and mutes, and its track
-is centred at 0 dB without sends. `tests/tracklist_tests.cpp` renders a selected MIDI part, a selection
+is centred at 0 dB without sends. A complete signal path through a group with an insert and an effect channel, with
+another track in the group, is bit-identical to the main mix with that track muted and the bus at 0 dB, and with +
+Master FX at the bus's fader; its new track plays into the bus.
+`tests/tracklist_tests.cpp` renders a selected MIDI part, a selection
 range and, with neither, the selected track through the Edit menu's Render, and checks that the render and freeze
 dialogs' options reach the commands, are saved for the commands with current settings, and leave a selection's tracks
 as they are; Unfreeze Channel Options' Delete Freeze Files reaches the unfreeze and is saved, and Render

@@ -192,9 +192,10 @@ the next import.
 Of the MIDI file import options: Convert RPN/NRPN to Single Events, which needs RPN and NRPN events of their own (the
 project holds them as the control changes they are made of, #177), Import Karaoke Lyrics as Text, which needs lyric and
 text events (#719), and the Destination that loads a multi-timbral instrument per channel, which needs plugin
-instruments; the export options of the MIDI File page. Import of audio CDs, audio from video and REX files. Converting
-as a job: files are converted on the command thread, which waits for a long MP3 file (as for `media.convert`). Removing
-the files an unsaved project made (recordings and converted imports) when it is closed without saving.
+instruments; the export options of the MIDI File page. Import of audio from video and REX files; audio CDs have their
+engine side only ([audio-cd-import.md](audio-cd-import.md)). Converting as a job: files are converted on the command
+thread, which waits for a long MP3 file (as for `media.convert`). Removing the files an unsaved project made
+(recordings and converted imports) when it is closed without saving.
 
 ## Checks
 

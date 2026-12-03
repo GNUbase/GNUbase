@@ -7,11 +7,13 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
+#include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
 #include <filesystem>
+#include <initializer_list>
 #include <set>
 #include <string>
 #include <string_view>
@@ -93,6 +95,33 @@ namespace gnubase::ui
 				if (element->GetId() == id)
 					return true;
 			return false;
+		}
+
+		// A right click in one of the start screen's lists selects the row under the mouse, or none, as the list's
+		// context menu opens: its items for a row act on that row and are disabled without one.
+		void selectForMenu(Rml::ElementDocument& dialog, const Rml::Element* target)
+		{
+			const Rml::Element* row = target;
+			while (row != nullptr && row->GetTagName() != "listitem")
+				row = row->GetParentNode();
+			const std::string value = row != nullptr ? row->GetAttribute<Rml::String>("value", "") : std::string();
+			const auto menu = [&dialog, target, &value](const char* list, std::initializer_list<const char*> items)
+			{
+				Rml::Element* view = dialog.GetElementById(list);
+				if (view == nullptr || !inside(target, list))
+					return;
+				view->SetAttribute("value", value);
+				for (const char* id : items)
+				{
+					Rml::Element* item = dialog.GetElementById(id);
+					if (item != nullptr && value.empty())
+						item->SetAttribute("disabled", "");
+					else if (item != nullptr)
+						item->RemoveAttribute("disabled");
+				}
+			};
+			menu("start-templates", {"rename-template", "delete-template"});
+			menu("start-recent", {"forget-recent"});
 		}
 
 		// Whether a modal document other than own is open in the context, such as the fade editor.
@@ -243,6 +272,7 @@ namespace gnubase::ui
 		{
 			dialog->RemoveEventListener(Rml::EventId::Dblclick, this);
 			dialog->RemoveEventListener(Rml::EventId::Keydown, this);
+			dialog->RemoveEventListener(Rml::EventId::Mousedown, this);
 			dialog->RemoveEventListener(g_dialogCloseEvent, this);
 			dialog->RemoveEventListener(Rml::EventId::Unload, this);
 		}
@@ -264,6 +294,7 @@ namespace gnubase::ui
 					return;
 				dialog->AddEventListener(Rml::EventId::Dblclick, this);
 				dialog->AddEventListener(Rml::EventId::Keydown, this);
+				dialog->AddEventListener(Rml::EventId::Mousedown, this);
 				m_templates.clear();
 				m_recent.clear();
 				const Rml::ObserverPtr<Rml::Element> shown = dialog->GetObserverPtr();
@@ -303,6 +334,88 @@ namespace gnubase::ui
 				{
 					open(window);
 				}
+				else if (result == "forget-recent" || result == "clear-recent")
+				{
+					const std::string file = selected(closed, "start-recent", m_recent);
+					if (result == "clear-recent")
+						m_binding.send("project.forgetRecent", Json::object(), thenStartScreen(window));
+					else if (!file.empty())
+						m_binding.send("project.forgetRecent", {{"file", file}}, thenStartScreen(window));
+				}
+				else if (result == "rename-template" || result == "delete-template")
+				{
+					const std::string name = selected(closed, "start-templates", m_templates);
+					if (!name.empty() && result == "rename-template")
+						renameTemplate(window, name);
+					else if (!name.empty())
+						deleteTemplate(window, name);
+				}
+			});
+	}
+
+	std::function<void(const engine::Result&)> ProjectFiles::thenStartScreen(Window& window)
+	{
+		return [this, done = reportFailure(window), id = window.id()](const engine::Result& result)
+		{
+			done(result);
+			// Posted after done's error, which is posted too: the error opens first and the start screen waits for it.
+			m_shell.post([this, id] { reopenStartScreen(id); });
+		};
+	}
+
+	void ProjectFiles::reopenStartScreen(WindowId id)
+	{
+		if (Window* window = m_shell.find(id); window != nullptr && !m_quitting)
+			openStartScreen(*window);
+	}
+
+	void ProjectFiles::renameTemplate(Window& window, const std::string& name)
+	{
+		openDialog(
+			window.id(), "save-template.rml",
+			[name](Rml::ElementDocument* dialog)
+			{
+				if (dialog == nullptr)
+					return;
+				if (Rml::Element* title = dialog->QuerySelector(".dialog-titlebar"))
+					title->SetInnerRML("Rename Template");
+				if (auto* field = dynamic_cast<Rml::ElementFormControlInput*>(dialog->GetElementById("template-name")))
+				{
+					field->SetValue(name);
+					field->Focus();
+					field->Select(); // typing replaces the name
+				}
+			},
+			[this, name, then = thenStartScreen(window), id = window.id()](
+				Rml::ElementDocument& dialog, const std::string& result)
+			{
+				const auto* field = dynamic_cast<Rml::ElementFormControl*>(dialog.GetElementById("template-name"));
+				const std::string newName = field != nullptr ? field->GetValue() : std::string();
+				if (result == "ok" && !newName.empty() && newName != name)
+					m_binding.send("project.renameTemplate", {{"name", name}, {"newName", newName}}, then);
+				else
+					reopenStartScreen(id);
+			});
+	}
+
+	void ProjectFiles::deleteTemplate(Window& window, const std::string& name)
+	{
+		openDialog(
+			window.id(), "delete-template.rml",
+			[name](Rml::ElementDocument* dialog)
+			{
+				if (Rml::Element* message =
+						dialog != nullptr ? dialog->GetElementById("delete-template-message") : nullptr)
+					message->SetInnerRML(
+						Rml::StringUtilities::EncodeRml("Delete the template " + name + "? Its file is deleted."));
+			},
+			[this, name, then = thenStartScreen(window), id = window.id()](
+				Rml::ElementDocument&, const std::string& result)
+			{
+				if (result == "ok")
+					m_binding.send("project.deleteTemplate", {{"name", name}}, then);
+				else
+					reopenStartScreen(id);
 			});
 	}
 
@@ -629,6 +742,12 @@ namespace gnubase::ui
 		auto* dialog = dynamic_cast<Rml::ElementDocument*>(event.GetCurrentElement());
 		if (dialog == nullptr)
 			return;
+		if (event.GetId() == Rml::EventId::Mousedown)
+		{
+			if (event.GetParameter("button", 0) == 1)
+				selectForMenu(*dialog, event.GetTargetElement());
+			return;
+		}
 		// A double click on a row of the start screen's lists, or Enter while a list has the focus, does what the
 		// list's button does; nothing while the list has no selected row, as the button would close the start screen
 		// and do nothing.
@@ -655,6 +774,7 @@ namespace gnubase::ui
 			return;
 		dialog->RemoveEventListener(Rml::EventId::Dblclick, this);
 		dialog->RemoveEventListener(Rml::EventId::Keydown, this);
+		dialog->RemoveEventListener(Rml::EventId::Mousedown, this);
 		dialog->RemoveEventListener(g_dialogCloseEvent, this);
 		m_dialog.reset();
 		m_autoSaveErrorOpen = false;
@@ -922,7 +1042,9 @@ namespace gnubase::ui
 			m_shell.raise(m_quitQuestionWindow);
 			return;
 		}
-		// A dialog that is open, such as the start screen, would keep the question from opening: quitting cancels it.
+		// A dialog that is open, such as the start screen, would keep the question from opening: quitting cancels it,
+		// and a dialog that the start screen's menu opened doesn't open the start screen again (reopenStartScreen).
+		m_quitting = true;
 		closeDialog("cancel");
 		// The questions and start screens that wait for it go too, so that the quit question is next instead of one
 		// of them: their asked hears that they won't open, and an error stays, as what it says may bear on the
@@ -938,7 +1060,7 @@ namespace gnubase::ui
 				waiting->shown(nullptr);
 			waiting = m_waitingDialogs.erase(waiting);
 		}
-		m_quitting = true;
+		m_quitting = true; // again: the asked of a question that went may have cleared it
 		// Quitting closes every window, so it waits until the event that asked for it is done with them.
 		unlessUnsaved(
 			window, [this] { m_shell.post([this] { m_shell.quit(); }); },

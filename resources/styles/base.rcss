@@ -2953,6 +2953,12 @@ menuitem svg.effect-favorite
 }
 
 /* The Note Expression section's expressions (docs/features/note-expression-setup.md): the In column, then the name. */
+.inspector-expression-list
+{
+	max-height: 176dp;
+	overflow-y: auto;
+}
+
 .inspector .expression-in
 {
 	width: 28dp;

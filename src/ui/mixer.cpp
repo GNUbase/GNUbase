@@ -596,7 +596,12 @@ namespace gnubase::ui
 			{R"(<menu id="mixer-agents-menu">)",
 				R"(<menuitem agent="showAll">Show All Channels</menuitem>)"
 				R"(<menuitem agent="showSelected">Show Only Selected Channels</menuitem>)"
-				R"(<menuitem agent="hideSelected">Hide Selected Channels</menuitem><menuseparator/>)"
+				R"(<menuitem agent="hideSelected">Hide Selected Channels</menuitem>)"
+				R"(<menuitem agent="data-all">Show Channels for Tracks with Data</menuitem>)"
+				R"(<menuitem agent="data-cursor">Show Channels for Tracks with Data at the Cursor Position</menuitem>)"
+				R"(<menuitem agent="data-locators">Show Channels for Tracks with Data between the Locators</menuitem>)"
+				R"(<menuitem agent="connected">Show Channels that are Connected to the First Selected Channel)"
+				R"(</menuitem><menuseparator/>)"
 				R"(<menuitem agent="undo">Undo Visibility Change</menuitem>)"
 				R"(<menuitem agent="redo">Redo Visibility Change</menuitem>)"},
 			{R"(<menu id="mixer-find-menu">)", ""}, // showFindMenu fills it
@@ -1615,6 +1620,21 @@ namespace gnubase::ui
 
 	void Mixer::agent(const std::string& agent)
 	{
+		// The agents that pick channels by their data or connections are the engine's (reference manual p. 456).
+		if (agent.rfind("data-", 0) == 0) // data-all, data-cursor or data-locators
+		{
+			m_binding.send("mixer.showTracksWithData", {{"mixer", m_view}, {"range", agent.substr(5)}});
+			return;
+		}
+		if (agent == "connected")
+		{
+			// The first selected: the leftmost, as the mixer shows them.
+			const auto first = std::find_if(m_channels.begin(), m_channels.end(),
+				[this](const MixerChannel& channel) { return m_selected.count(channel.id) != 0; });
+			if (first != m_channels.end())
+				m_binding.send("mixer.showConnected", {{"mixer", m_view}, {"channel", first->id}});
+			return;
+		}
 		if (agent != "showSelected" && agent != "hideSelected")
 			return;
 		const bool show = agent == "showSelected";
@@ -1630,7 +1650,7 @@ namespace gnubase::ui
 			[](const Rml::ObserverPtr<Rml::Element>& each) { return each && each->GetId() == "mixer-agents-menu"; });
 		if (menu == m_menus.end())
 			return;
-		for (const char* name : {"showSelected", "hideSelected"})
+		for (const char* name : {"showSelected", "hideSelected", "connected"})
 			if (Rml::Element* item = (*menu)->QuerySelector(std::string("[agent=") + name + "]"))
 			{
 				if (m_selected.empty())
@@ -2336,7 +2356,7 @@ namespace gnubase::ui
 					m_binding.send(
 						agent == "undo" ? "mixer.undoVisibility" : "mixer.redoVisibility", {{"mixer", m_view}});
 				else if (!target->HasAttribute("disabled"))
-					this->agent(agent); // Show Only Selected, Hide Selected (reference manual p. 456)
+					this->agent(agent); // the selection's and the data's agents (reference manual p. 456)
 			}
 			else if (target->HasAttribute("move-selected"))
 			{

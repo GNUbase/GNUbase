@@ -64,3 +64,73 @@
 {
 	margin-left: 6dp;
 }
+
+#metronome-setup #metronome-sounds
+{
+	margin: 8dp 12dp;
+}
+
+#metronome-setup tabset panel
+{
+	min-height: 560dp;
+}
+
+#metronome-setup #click-midi-destination
+{
+	width: 380dp;
+}
+
+#metronome-setup .accent-settings
+{
+	width: 100%;
+}
+
+#metronome-setup .accent-settings td
+{
+	height: 28dp;
+}
+
+#metronome-setup .accent-settings th:first-child, #metronome-setup .accent-settings td:first-child
+{
+	width: 48dp;
+}
+
+#metronome-setup .sample-path
+{
+	width: 380dp;
+}
+
+#metronome-setup .accent-settings input.text
+{
+	width: 72dp;
+}
+
+#metronome-setup .sample-path input.text
+{
+	width: 300dp;
+}
+
+#metronome-setup .sample-path button
+{
+	min-width: 28dp;
+}
+
+#metronome-setup .sample-path input.text, #metronome-setup .sample-path button
+{
+	vertical-align: middle;
+}
+
+#metronome-setup .sample-sounds, #metronome-setup.custom-click .beep-sounds
+{
+	display: none;
+}
+
+#metronome-setup.custom-click table.sample-sounds
+{
+	display: table;
+}
+
+#metronome-setup.custom-click div.sample-sounds
+{
+	display: block;
+}
