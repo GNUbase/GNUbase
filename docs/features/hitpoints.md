@@ -242,8 +242,9 @@ hand-annotated onsets (room sound, bleed, flams) are yet to come.
   selected track; Tab after a click plays each next slice up to the event's end, then nothing, and with Edit Hitpoints
   off plays nothing.
 - `tests/hitpoints_ui_tests.cpp` drives the sample editor with `ui::Automation`: Edit Hitpoints showing the detected
-  hitpoints at their frames, the threshold slider's drag as one undo step, Remove All; Edit Hitpoints off and on during a detection; the handle, Shift, Ctrl and
-  Alt, Alt and the drag, playing a slice without stopping on release; MIDI Notes with its options and Slices.
+  hitpoints at their frames, the threshold slider's drag as one undo step, Remove All; Edit Hitpoints off and on during
+  a detection; the handle, Shift, Ctrl and Alt, Alt and the drag, playing a slice without stopping on release; MIDI
+  Notes with its options and Slices.
 
 - `tests/hitpoints_tests.cpp`: with `editing.automaticHitpointDetection` on, its default, `audioFile.import` (with
   events, and `clipsOnly` into the pool) and `recording.add` each start a `clip.detectHitpoints` job whose result
