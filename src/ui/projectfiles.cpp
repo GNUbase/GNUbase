@@ -99,9 +99,9 @@ namespace gnubase::ui
 
 		// A right click in one of the start screen's lists selects the row under the mouse, or none, as the list's
 		// context menu opens: its items for a row act on that row and are disabled without one.
-		void selectForMenu(Rml::ElementDocument& dialog, Rml::Element* target)
+		void selectForMenu(Rml::ElementDocument& dialog, const Rml::Element* target)
 		{
-			Rml::Element* row = target;
+			const Rml::Element* row = target;
 			while (row != nullptr && row->GetTagName() != "listitem")
 				row = row->GetParentNode();
 			const std::string value = row != nullptr ? row->GetAttribute<Rml::String>("value", "") : std::string();
