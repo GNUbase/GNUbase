@@ -3488,6 +3488,33 @@ namespace gnubase::app
 			m_keys.add({input ? "bus.addInput" : "bus.addOutput", "Opens the Add Bus dialog.",
 				[this, input](ui::Window& window, Rml::Element*)
 				{ openOnce(window, "add-bus.rml", m_addBus, {{"direction", input ? "input" : "output"}}); }});
+		for (const bool group : {true, false})
+			m_keys.add({group ? "bus.addGroup" : "bus.addEffect", "Opens Add Track for a group or effect channel.",
+				[this, group](ui::Window& window, Rml::Element*)
+				{ openOnce(window, "add-track.rml", m_addTrack, {{"type", group ? "group" : "effect"}}); }});
+		m_lua.addFunction("ui.addChildBus",
+			[this](const engine::Json& parameters)
+			{
+				openOnce(callingWindow(), "add-bus.rml", m_addBus,
+					{{"parent", std::to_string(parameters.at("parent").get<uint64_t>())}});
+				return engine::Json::object();
+			});
+		m_lua.addFunction("ui.connectionOutputs",
+			[](const engine::Json& project)
+			{
+				engine::Json choices = engine::Json::object();
+				for (const auto& track : project.at("tracks"))
+					if (track.at("type") == "group" || track.at("type") == "effect")
+					{
+						const uint64_t channel = track.at("channel").get<uint64_t>();
+						engine::Json options = engine::Json::array();
+						for (const auto& [value, text] : ui::outputChoices(project, "group", channel))
+							if (!ui::routesTo(project, std::stoull(value), channel))
+								options.push_back({{"value", value}, {"text", text}});
+						choices[std::to_string(channel)] = std::move(options);
+					}
+				return choices;
+			});
 		// Lua commands dispatch engine events synchronously. Rebuilding the rows from one of those events would
 		// destroy a text field while it still handles Return, or a select while it handles its selection.
 		m_lua.addFunction("ui.refreshConnections",
