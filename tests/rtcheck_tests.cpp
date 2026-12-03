@@ -775,6 +775,38 @@ TEST_CASE("rendering a project through the dummy device passes the RT checker", 
 	CHECK(g_violations == 0);
 }
 
+TEST_CASE("MIDI clock and timecode to MIDI output ports, with cycle jumps and stops, pass the RT checker", "[unit]")
+{
+	// #197: SyncOutput makes the messages and queues them for the ports on the audio thread.
+	using gnubase::engine::Json;
+	auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
+	dummy->addLoopback("Clock");
+	std::vector<std::unique_ptr<gnubase::midi::Backend>> midi;
+	midi.push_back(std::move(dummy));
+	gnubase::engine::Engine engine(gnubase::audio::makeBackends(), {}, std::move(midi));
+	gnubase::engine::Client client(engine);
+	const auto run = [&client](const std::string& command, const Json& parameters = Json::object())
+	{
+		const gnubase::engine::Result result = client.call(command, parameters);
+		INFO(command << ": " << result.error);
+		REQUIRE(result.ok());
+	};
+	run("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	run("sync.set",
+		{{"midiClock", {{"ports", {"dummy/out/Clock"}}, {"sendInStop", true}}},
+			{"mtc", {{"ports", {"dummy/out/Clock"}}}}});
+	run("transport.set", {{"left", 0}, {"right", 3000}, {"cycle", true}});
+	run("audio.render", {{"frames", 64}}); // the new graph
+
+	const RecordViolations record;
+	run("audio.render", {{"frames", 2400}}); // stopped
+	run("transport.play");
+	run("audio.render", {{"frames", 9600}});
+	run("transport.stop");
+	run("audio.render", {{"frames", 2400}});
+	CHECK(g_violations == 0);
+}
+
 TEST_CASE("recording audio, with cycle laps and a punch out, passes the RT checker", "[integration]")
 {
 	using gnubase::engine::Json;

@@ -222,6 +222,17 @@ namespace gnubase::engine
 			m_sendWake.release();
 	}
 
+	void MidiPorts::send(int slot, const audio::MidiBuffer& messages, HostTime time, double sampleRate) noexcept
+	{
+		bool queued = false;
+		for (const audio::MidiMessage& message : messages)
+			queued = m_outgoing.tryPush(Outgoing{slot, message,
+						 time + static_cast<HostTime>(std::llround(message.offset * 1e9 / sampleRate))}) ||
+				queued;
+		if (queued)
+			m_sendWake.release();
+	}
+
 	void MidiPorts::release(int slot, HeldNotes& held, const HeldNotes& staying, HostTime time) noexcept
 	{
 		const HeldNotes ending = held & ~staying;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // MIDI output (#2173, reference manual p. 349): a MIDI track routed to a MIDI output port plays its events there, at
 // the host times of their frames, through a queue the audio thread fills and a thread of its own empties.
+#include "engine/audio/syncoutput.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/time/tempomap.h"
@@ -1024,4 +1025,158 @@ TEST_CASE("equal drum notes on two explicit ports are chased and stopped indepen
 	setup.render();
 	CHECK(bytesOf(setup.wait(2)) == Messages{{0x90, 60}, {0x80, 60}});
 	CHECK(bytesOf(setup.waitForDrums(2)) == Messages{{0x90, 60}, {0x80, 60}});
+}
+
+namespace
+{
+	// A sync message as the generator made it: its frame and bytes.
+	struct Sent
+	{
+		uint32_t frame = 0;
+		std::vector<int> bytes;
+		bool operator==(const Sent& other) const { return frame == other.frame && bytes == other.bytes; }
+	};
+
+	std::vector<Sent> sentIn(const gnubase::audio::MidiBuffer& buffer)
+	{
+		std::vector<Sent> result;
+		for (const gnubase::audio::MidiMessage& message : buffer)
+		{
+			std::vector<int> bytes;
+			for (size_t i = 0; i < message.size; ++i)
+				bytes.push_back(message.bytes.at(i));
+			result.push_back({message.offset, bytes});
+		}
+		return result;
+	}
+
+	// Plays segments ({offset, frames, position}) of a block of frames at 120 BPM and 48 kHz, or stands still with
+	// none; the project starts at startTime, at 25 fps.
+	struct SyncBlocks
+	{
+		gnubase::engine::SyncGenerator generator;
+		gnubase::time::TempoMap tempo{120.0};
+		SyncOptions options;
+		double startTime = 0.0;
+
+		void play(const std::vector<graph::TransportSegment>& segments, uint32_t frames = 4096)
+		{
+			graph::TransportBlock block;
+			block.playing = !segments.empty();
+			block.segments = segments.data();
+			block.segmentCount = segments.size();
+			generator.process(block, frames, tempo, 48000.0, gnubase::time::g_fps25, startTime, options);
+		}
+		std::vector<Sent> clock() const { return sentIn(generator.clock()); }
+		std::vector<Sent> mtc() const { return sentIn(generator.mtc()); }
+	};
+}
+
+TEST_CASE("MIDI clock starts with the song position and ticks 24 times per quarter note", "[unit]")
+{
+	SyncBlocks sync; // a clock every 1000 frames, a sixteenth every 6000
+	SECTION("from the project start, across blocks")
+	{
+		sync.play({{0, 4096, 0}});
+		CHECK(sync.clock() ==
+			std::vector<Sent>{{0, {0xF2, 0, 0}}, {0, {0xFA}}, {0, {0xF8}}, {1000, {0xF8}}, {2000, {0xF8}},
+				{3000, {0xF8}}, {4000, {0xF8}}});
+		sync.play({{0, 4096, 4096}});
+		CHECK(sync.clock() == std::vector<Sent>{{904, {0xF8}}, {1904, {0xF8}}, {2904, {0xF8}}, {3904, {0xF8}}});
+		sync.play({});
+		CHECK(sync.clock() == std::vector<Sent>{{0, {0xFC}}});
+	}
+	SECTION("from within a sixteenth: Continue, and the clock from the next one")
+	{
+		sync.play({{0, 8192, 1500}}, 8192);
+		CHECK(sync.clock() ==
+			std::vector<Sent>{
+				{0, {0xF2, 1, 0}}, {0, {0xFB}}, {4500, {0xF8}}, {5500, {0xF8}}, {6500, {0xF8}}, {7500, {0xF8}}});
+	}
+	SECTION("Always Send Start Message")
+	{
+		sync.options.alwaysSendStart = true;
+		sync.play({{0, 1000, 6000}}, 1000);
+		CHECK(sync.clock() == std::vector<Sent>{{0, {0xF2, 1, 0}}, {0, {0xFA}}, {0, {0xF8}}});
+	}
+	SECTION("a cycle's jump stops the clock and continues at the new position")
+	{
+		sync.play({{0, 2000, 0}, {2000, 2000, 12000}});
+		CHECK(sync.clock() ==
+			std::vector<Sent>{{0, {0xF2, 0, 0}}, {0, {0xFA}}, {0, {0xF8}}, {1000, {0xF8}}, {2000, {0xFC}},
+				{2000, {0xF2, 2, 0}}, {2000, {0xFB}}, {2000, {0xF8}}, {3000, {0xF8}}});
+	}
+	SECTION("Send MIDI Clock in Stop Mode")
+	{
+		sync.options.clockInStop = true;
+		sync.play({}, 2500);
+		CHECK(sync.clock() == std::vector<Sent>{{0, {0xF8}}, {1000, {0xF8}}, {2000, {0xF8}}});
+		sync.play({}, 2500);
+		CHECK(sync.clock() == std::vector<Sent>{{500, {0xF8}}, {1500, {0xF8}}});
+	}
+}
+
+TEST_CASE("MIDI timecode sends quarter frames from a full timecode on", "[unit]")
+{
+	SyncBlocks sync; // 25 fps: a quarter frame every 480 frames
+	SECTION("from the project start at one hour")
+	{
+		sync.startTime = 3600.0;
+		sync.play({{0, 4096, 0}});
+		// 01:00:00:00 at 25 fps, then piece 0 of frame 2.
+		CHECK(sync.mtc() ==
+			std::vector<Sent>{{0, {0xF1, 0x00}}, {480, {0xF1, 0x10}}, {960, {0xF1, 0x20}}, {1440, {0xF1, 0x30}},
+				{1920, {0xF1, 0x40}}, {2400, {0xF1, 0x50}}, {2880, {0xF1, 0x61}}, {3360, {0xF1, 0x72}},
+				{3840, {0xF1, 0x02}}});
+		CHECK(sync.clock().size() == 7);
+	}
+	SECTION("from within a timecode: the next full one")
+	{
+		sync.play({{0, 4096, 1000}});
+		CHECK(sync.mtc() == std::vector<Sent>{{2840, {0xF1, 0x02}}, {3320, {0xF1, 0x10}}, {3800, {0xF1, 0x20}}});
+		sync.play({{0, 4096, 5096}});
+		CHECK(sync.mtc().front() == Sent{184, {0xF1, 0x30}});
+	}
+	SECTION("stopping ends it")
+	{
+		sync.play({{0, 1000, 0}}, 1000);
+		sync.play({});
+		CHECK(sync.mtc().empty());
+	}
+}
+
+TEST_CASE("sync.set sends MIDI clock and timecode to MIDI output ports", "[integration]")
+{
+	Setup setup;
+	std::vector<Arrived> clock;
+	std::vector<Arrived> mtc;
+	const auto keep = [&setup](std::vector<Arrived>& into)
+	{
+		return [&setup, &into](const gnubase::audio::MidiMessage& message, gnubase::HostTime time)
+		{
+			const std::scoped_lock lock(setup.mutex);
+			if (message.bytes[0] >= 0xF0)
+				into.push_back({{message.bytes[0]}, time});
+		};
+	};
+	const std::unique_ptr<gnubase::midi::Input> clockInput = setup.backend.openInput("Synth", keep(clock));
+	const std::unique_ptr<gnubase::midi::Input> mtcInput = setup.backend.openInput("Drums", keep(mtc));
+	const Json defaults = run(setup.client, "sync.get");
+	CHECK(defaults.at("midiClock").at("ports").empty());
+	const Json set = run(setup.client, "sync.set",
+		{{"midiClock", {{"ports", {"dummy/out/Synth"}}}}, {"mtc", {{"ports", {"dummy/out/Drums"}}}}});
+	CHECK(set == run(setup.client, "sync.get"));
+	CHECK(set.at("midiClock").at("alwaysSendStart") == false);
+	CHECK_THAT(
+		reject(setup.client, "sync.set", {{"midiClock", {{"port", "dummy/out/Synth"}}}}), ContainsSubstring("port"));
+	setup.play(0);
+	const std::vector<Arrived> clocks = setup.waitFor(clock, 7);
+	REQUIRE(clocks.size() == 7);
+	CHECK(clocks[0].bytes == std::vector<int>{0xF2});
+	CHECK(clocks[1].bytes == std::vector<int>{0xFA});
+	CHECK(clocks[6].bytes == std::vector<int>{0xF8});
+	CHECK(clocks[6].time - clocks[2].time == 83333333); // 4000 frames at 48 kHz
+	const std::vector<Arrived> frames = setup.waitFor(mtc, 9);
+	REQUIRE(frames.size() == 9);
+	CHECK(frames[8].time - frames[0].time == 80000000); // 8 quarter frames at 25 fps
 }
