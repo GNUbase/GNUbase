@@ -849,6 +849,16 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 		CHECK(shown(app, "#lower-zone"));
 	}
 
+	// A project change after the reload runs the reloaded-away event display's project read, which shows the root
+	// key: with the old document's elements freed, the display must not touch them, or its root key menu among
+	// them (#2265).
+	app.call("track.add", {{"type", "audio"}});
+	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("tracks").size() == 1; }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(*docked.alive == 1);
+	CHECK(elements(app, "#test-content").size() == 1);
+	CHECK(docking.showing("test"));
+
 	// An event that names anything but another document of the same window changes nothing.
 	Rml::ElementDocument* project = nullptr;
 	for (int i = 0; i < app.main().context().GetNumDocuments(); ++i)
@@ -921,6 +931,26 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 		std::vector<std::string>{"editor", "mixer", "chordPads", "sampler", "drumMachine", "test", "floating"});
 	CHECK(*floating.alive == 1);
 	CHECK(*docked.alive == 1);
+
+	// The event display destroyed after the reload, with its old document closed and its listeners off it, ends
+	// cleanly: the app restarts and shows a project window again.
+	app.restart();
+	app.appUi().showProject();
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(elements(app, "#event-display").size() == 1);
+	CHECK(app.call("project.get").at("tracks").size() == 0);
+
+	// A reload and the app's end in the same frame, before the context's next update frees the old document:
+	// every listener came off the old root and document in clearElements, so their going calls OnDetach on
+	// nothing freed.
+	const std::filesystem::path projectFile = resources.path() / "ui" / "project.rml";
+	std::filesystem::last_write_time(
+		projectFile, std::filesystem::last_write_time(projectFile) + std::chrono::seconds(3));
+	CHECK(ui::reloadChangedDocuments(app.appUi().rmlui().files(), app.shell()) >= 1);
+	app.restart(); // no step between the reload and this
+	app.appUi().showProject();
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(elements(app, "#event-display").size() == 1);
 }
 
 TEST_CASE("the layout comes back exactly after a restart", "[ui]")
@@ -972,7 +1002,7 @@ TEST_CASE("the layout comes back exactly after a restart", "[ui]")
 	const Json layout = docking.layout();
 	CHECK(before["left"] == Json{"visibility", "inspector", "lowerEditorInspector"});
 	CHECK(before["lower"] == Json{"editor", "pool", "chordPads", "sampler", "drumMachine"});
-	CHECK(before["right"] == Json{"media", "instruments", "history", "quantize"});
+	CHECK(before["right"] == Json{"media", "automation", "instruments", "history", "quantize"});
 	CHECK(before["active"] == "inspector");
 
 	app.restart();

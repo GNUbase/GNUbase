@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The automation panel (#123, docs/features/automation-panel.md, reference manual pp. 882-894) in the app's project
+// window, driven with ui::Automation as MCP's UI tools drive it: opening it with F6 and Project > Automation in the
+// right zone, the horizontal and vertical views and the Operations and Settings pages, the Settings page's options,
+// the Automation Functions menu, and the last touched parameters in the parameter selector.
+#include "uiapp.h"
+
+#include "engine/engine.h"
+#include "ui/automation.h"
+
+#include <RmlUi/Core/Element.h>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+using namespace gnubase;
+using engine::Json;
+
+namespace
+{
+	Json elements(test::UiApp& app, const std::string& selector)
+	{
+		return app.ui().dom(std::nullopt, selector, 0).at("elements");
+	}
+
+	bool hasClass(const Json& element, const std::string& name)
+	{
+		const Json classes = element.value("classes", Json::array());
+		return std::find(classes.begin(), classes.end(), name) != classes.end();
+	}
+
+	bool visible(test::UiApp& app, const std::string& selector)
+	{
+		const Json found = elements(app, selector);
+		return !found.empty() && found.at(0).value("visible", false);
+	}
+
+	bool checked(test::UiApp& app, const std::string& selector)
+	{
+		const Json found = elements(app, selector);
+		if (found.empty())
+			return false;
+		const Json pseudoClasses = found.at(0).value("pseudoClasses", Json::array());
+		return std::find(pseudoClasses.begin(), pseudoClasses.end(), "checked") != pseudoClasses.end();
+	}
+
+	void click(test::UiApp& app, const std::string& selector, int index = 0)
+	{
+		app.ui().click(std::nullopt, {selector, index, std::nullopt}, ui::MouseButton::Left, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+
+	std::string row(uint64_t track)
+	{
+		return "#track-list listitem[value=\"" + std::to_string(track) + "\"]";
+	}
+
+	// The project window at a dp ratio of 1, with an audio track on a linear time base, and the panel open in the
+	// right zone.
+	struct Panel
+	{
+		Panel()
+		{
+			app.appUi().showProject();
+			app.setDpRatio(1.0F);
+			app.shell().step(std::chrono::milliseconds(0));
+			track = app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+			app.call("track.set", {{"track", track}, {"timeBase", "linear"}});
+			app.call("snap.set", {{"on", false}});
+			REQUIRE(app.waitUntil([&] { return elements(app, row(track) + " .automation-toggle").size() == 1; }));
+			app.ui().key(std::nullopt, "F6"); // Project > Automation (reference manual p. 882)
+			REQUIRE(app.waitUntil([&] { return !elements(app, "#right-zone .automation-panel").empty(); }));
+		}
+
+		uint64_t channel()
+		{
+			const Json project = app.call("project.get");
+			for (const Json& t : project.at("tracks"))
+				if (t.at("id").get<uint64_t>() == track)
+					return t.at("channel").get<uint64_t>();
+			throw std::runtime_error("no track " + std::to_string(track));
+		}
+
+		test::UiApp app{ui::Size{1200, 700}};
+		uint64_t track = 0;
+	};
+}
+
+TEST_CASE("the automation panel opens in the right zone and switches between its views and pages", "[ui]")
+{
+	Panel f;
+
+	// F6 opened it in the right zone (reference manual p. 882): the Operations page shows, the Settings page
+	// doesn't, in the horizontal view.
+	CHECK(elements(f.app, "#right-zone").at(0).at("visible") == true);
+	CHECK(!hasClass(elements(f.app, ".automation-panel").at(0), "vertical"));
+	CHECK(visible(f.app, ".automation-page.operations"));
+	CHECK(!visible(f.app, ".automation-page.settings"));
+	CHECK(hasClass(elements(f.app, ".automation-tab[page=\"operations\"]").at(0), "checked"));
+
+	// Project > Automation runs the same command.
+	CHECK(!elements(f.app, "menuitem[command=\"window.automation\"]").empty());
+
+	// The view switch goes to the compact vertical view, and the setting ui.automationPanel keeps it.
+	click(f.app, ".automation-panel .automation-view");
+	REQUIRE(f.app.waitUntil([&] { return hasClass(elements(f.app, ".automation-panel").at(0), "vertical"); }));
+	CHECK(f.app.call("settings.get", {{"key", "ui.automationPanel"}}).at("value").at("view") == "vertical");
+	click(f.app, ".automation-panel .automation-view");
+	REQUIRE(f.app.waitUntil([&] { return !hasClass(elements(f.app, ".automation-panel").at(0), "vertical"); }));
+	CHECK(f.app.call("settings.get", {{"key", "ui.automationPanel"}}).at("value").at("view") == "horizontal");
+
+	// The Settings tab switches the page, kept as well.
+	click(f.app, ".automation-tab[page=\"settings\"]");
+	REQUIRE(f.app.waitUntil([&] { return visible(f.app, ".automation-page.settings"); }));
+	CHECK(!visible(f.app, ".automation-page.operations"));
+	CHECK(f.app.call("settings.get", {{"key", "ui.automationPanel"}}).at("value").at("page") == "settings");
+	click(f.app, ".automation-tab[page=\"operations\"]");
+	REQUIRE(f.app.waitUntil([&] { return visible(f.app, ".automation-page.operations"); }));
+}
+
+TEST_CASE("the automation panel's Settings page shows and changes the automation settings", "[ui]")
+{
+	Panel f;
+	click(f.app, ".automation-tab[page=\"settings\"]");
+	REQUIRE(f.app.waitUntil([&] { return visible(f.app, ".automation-page.settings"); }));
+
+	// The checkboxes show automation.get's values: Use Virgin Territory off to start.
+	REQUIRE(f.app.waitUntil([&] { return !checked(f.app, "input[setting=\"virginTerritory\"]"); }));
+	// A click on it sets the setting (reference manual p. 893).
+	click(f.app, "input[setting=\"virginTerritory\"]");
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("automation.get").at("virginTerritory") == true; }));
+	REQUIRE(f.app.waitUntil([&] { return checked(f.app, "input[setting=\"virginTerritory\"]"); }));
+
+	// A number field: Reduction Level 50 to start, 80 after typing it, refused at 101.
+	REQUIRE(f.app.waitUntil(
+		[&] { return elements(f.app, "input[setting=\"reductionLevel\"]").at(0).at("value") == "50"; }));
+	click(f.app, "input[setting=\"reductionLevel\"]");
+	f.app.ui().key(std::nullopt, "Mod+A");
+	f.app.ui().text(std::nullopt, "80");
+	f.app.ui().key(std::nullopt, "Enter");
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("automation.get").at("reductionLevel") == 80.0; }));
+	click(f.app, "input[setting=\"reductionLevel\"]");
+	f.app.ui().key(std::nullopt, "Mod+A");
+	f.app.ui().text(std::nullopt, "101");
+	f.app.ui().key(std::nullopt, "Enter");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.app.call("automation.get").at("reductionLevel") == 80.0); // refused, above 100
+	REQUIRE(f.app.waitUntil(
+		[&] { return elements(f.app, "input[setting=\"reductionLevel\"]").at(0).at("value") == "80"; }));
+
+	// A change through the engine (MCP, Lua) shows in the panel: the Freeze Trim list and the Last Touched one.
+	f.app.call("automation.set", {{"freezeTrim", "onPassEnd"}, {"lastTouchedParameter", "atTop"}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return elements(f.app, "select[setting=\"freezeTrim\"]").at(0).at("value") == "onPassEnd" &&
+				elements(f.app, "select[setting=\"lastTouchedParameter\"]").at(0).at("value") == "atTop";
+		}));
+	f.app.call("automation.set", {{"virginTerritory", false}});
+}
+
+TEST_CASE("the automation panel's Automation Functions menu deletes automation in one undo step", "[ui]")
+{
+	Panel f;
+	const auto lane = f.app.call("automationLane.add", {{"track", f.track}, {"target", {{"type", "volume"}}}})
+						  .at("lane")
+						  .at("id")
+						  .get<uint64_t>();
+	f.app.call("automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -6.0}}, {{"position", 1000}, {"value", 0.0}}}}});
+	CHECK(f.app.call("automationLane.list").at("lanes").size() == 1);
+
+	// The menu opens from the Operations page and Delete All Automation in Project (reference manual p. 889) runs.
+	click(f.app, ".automation-panel .automation-functions");
+	REQUIRE(f.app.waitUntil([&] { return hasClass(elements(f.app, "#automation-functions-menu").at(0), "open"); }));
+	CHECK(elements(f.app, "#automation-functions-menu menuitem").size() == 9);
+	click(f.app, "#automation-functions-menu menuitem[function=\"deleteAll\"]");
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("automationLane.list").at("lanes").empty(); }));
+	// One undo step, and undo brings the lane back with its points.
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json lanes = f.app.call("automationLane.list").at("lanes");
+			return lanes.size() == 1 && lanes.at(0).at("points").size() == 2;
+		}));
+	f.app.call("history.redo");
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("automationLane.list").at("lanes").empty(); }));
+}
+
+TEST_CASE(
+	"the last touched parameters come first in the parameter selector, and append shows the last touched one", "[ui]")
+{
+	Panel f;
+	const uint64_t channel = f.channel();
+
+	// Touch pan, then volume: the last touched is volume.
+	f.app.call("parameter.set", {{"channel", channel}, {"target", {{"type", "pan"}}}, {"value", 0.5}});
+	f.app.call("parameter.set", {{"channel", channel}, {"target", {{"type", "volume"}}}, {"value", -6.0}});
+
+	// Show the track's automation and append another track: volume, then pan.
+	click(f.app, row(f.track) + " .automation-toggle");
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-row .automation-parameter").size() == 1; }));
+	click(f.app, ".automation-row .automation-append");
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-row").size() == 2; }));
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-parameter").at(1).value("text", "") == "Pan"; }));
+
+	// The parameter selector lists the recently touched parameters at the top (reference manual p. 880): volume,
+	// which the first track shows, then pan, then the rest.
+	click(f.app, ".automation-parameter", 0);
+	REQUIRE(f.app.waitUntil([&] { return hasClass(elements(f.app, "#automation-parameter-menu").at(0), "open"); }));
+	const Json items = elements(f.app, "#automation-parameter-menu menuitem.automation-target");
+	REQUIRE(items.size() > 2);
+	CHECK(items.at(0).value("text", "") == "Volume");
+	CHECK(items.at(1).value("text", "") == "Pan");
+	CHECK(hasClass(items.at(0), "checked"));
+
+	// Show on Next Automation Track (reference manual p. 894): with the setting on, appending shows the last
+	// touched parameter that no automation track shows: mute, touched now.
+	f.app.ui().key(std::nullopt, "Escape"); // close the selector
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.call("automation.set", {{"lastTouchedParameter", "nextAutomationTrack"}});
+	f.app.call("parameter.set", {{"channel", channel}, {"target", {{"type", "mute"}}}, {"value", 1.0}});
+	// The app hands the setting and the touch over when the shell steps: the Settings page's select shows the
+	// setting once it has, and the touch went out before it.
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return elements(f.app, "select[setting=\"lastTouchedParameter\"]").at(0).at("value") ==
+				"nextAutomationTrack";
+		}));
+	click(f.app, ".automation-row .automation-append", 1);
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-row").size() == 3; }));
+	CHECK(elements(f.app, ".automation-parameter").at(2).value("text", "") == "Mute");
+	f.app.call("automation.set", {{"lastTouchedParameter", "off"}});
+}
+
+TEST_CASE("Show at Top moves the last touched parameter's automation track to the top of its track's", "[ui]")
+{
+	Panel f;
+	const uint64_t channel = f.channel();
+	f.app.call("automationLane.add", {{"track", f.track}, {"target", {{"type", "volume"}}}});
+	f.app.call("automationLane.add", {{"track", f.track}, {"target", {{"type", "pan"}}}});
+
+	// Show the automation: volume's track, then append pan's.
+	click(f.app, row(f.track) + " .automation-toggle");
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-row .automation-parameter").size() == 1; }));
+	click(f.app, ".automation-row .automation-append");
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-row").size() == 2; }));
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-parameter").at(1).value("text", "") == "Pan"; }));
+
+	// With Show at Top (reference manual p. 894), touching pan moves its automation track to the top.
+	f.app.call("automation.set", {{"lastTouchedParameter", "atTop"}});
+	f.app.call("parameter.set", {{"channel", channel}, {"target", {{"type", "pan"}}}, {"value", -0.5}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json shown = elements(f.app, ".automation-parameter");
+			return shown.size() == 2 && shown.at(0).value("text", "") == "Pan" &&
+				shown.at(1).value("text", "") == "Volume";
+		}));
+	f.app.call("automation.set", {{"lastTouchedParameter", "off"}});
+}

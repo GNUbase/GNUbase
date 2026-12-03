@@ -1,0 +1,92 @@
+# Automation panel
+
+The automation panel (#123, reference manual pp. 882–894): a panel of the project window's right zone that can also open
+in a window of its own, with an Operations page and a Settings page, in a horizontal or a more compact vertical view.
+The code is `src/ui/automationpanel.{h,cpp}`, registered in `src/app/appui.cpp` like the other panels
+([docking.md](docking.md)); the lanes and their points it works on are in [automation.md](automation.md) and
+[automation-tracks.md](automation-tracks.md).
+
+## Opening and layout
+
+- **Opening** (p. 882): Project > Automation, or the key command `window.automation` (F6 by default), opens the panel
+  as the right zone's active tab, with the zone shown; a panel in a window of its own comes to the front, as
+  [docking.md](docking.md) describes. The tab menu's Open in Separate Window and Dock move it between the zone and a
+  window of its own.
+- **Views** (p. 883): the view switch in the panel's tab row switches between the horizontal view, where the pages lay
+  their controls out in rows, and the vertical one (the state class `.vertical` on `.automation-panel`), where they
+  lay them out in a column. The user setting `ui.automationPanel` keeps the view and the shown page (`view`
+  `horizontal` or `vertical`, `page` `operations` or `settings`), so MCP and Lua switch them too with `settings.set`.
+- **Pages**: the Operations tab and the Settings tab of the tab row switch the pages; the shown page gets `.checked`
+  on its tab and `.hidden` leaves the other page.
+
+## Operations page
+
+The write modes, fill and suspend options of the top and main sections (pp. 884–892) come with #122. What is here:
+
+- **Automation Functions** (p. 889): the menu button opens `#automation-functions-menu` (in the project window's and
+  the panel window's document), whose items run as the panel runs them:
+  - Delete All Automation in Project sends `automation.delete`;
+  - Delete Automation of Selected Tracks and Delete Automation in Range run the UI commands
+    `automation.deleteSelectedTracks` and `automation.deleteInRange` in the project window (`ui::TrackList` sends
+    `automation.delete` with the selected tracks, or with the locators from `transport.get`);
+  - Copy and Paste Automation of All Tracks, of Selected Tracks and of Selected Parameters run the track list's
+    commands of [copy-automation.md](copy-automation.md) (`track.copyAutomationAll` and so on).
+
+## Settings page
+
+The options of p. 893–894, which `automation.get` returns and `automation.set` changes, so MCP and Lua set them too;
+the panel follows `automation.changed`, whichever client changed a setting, and shows a refused value as the setting
+is again. Of them, only Use Virgin Territory (`virginTerritory`, saved with the project) and Last Touched Parameter
+(`lastTouchedParameter`) have an effect in the panel so far — the rest are only stored until the panel's Operations
+page shows them. (The write mode and fill options of pp. 884–891, which `automation.get` and `automation.set` carry
+too, act in the engine since #122.)
+
+- Show Data on Tracks, Use Virgin Territory (`virginTerritory`, saved with the project), Continue Writing on Transport
+  Jump, Reveal Parameter on Write: checkboxes.
+- Last Touched Parameter: a list of Off, Show at Top and Show on Next Automation Track (`lastTouchedParameter`).
+- Return Time in seconds (0 to 10), Reduction Level in percent (0 to 100, default 50) and Spike Detection Range in
+  milliseconds (0 to 200): text fields, sent as numbers when they parse and the engine accepts them.
+- Freeze Trim: a list of Manually, On Pass End and On Leaving Trim Mode (`freezeTrim`).
+
+The user's settings among them stay when a new project starts and are not saved with it, like `followsEvents`
+([automation.md](automation.md)); only `virginTerritory` is the project's.
+
+## Last touched parameters
+
+`parameter.set` and `channel.set` (the fader's volume, the pan, panLeft and panRight, the mute button — as the mixer,
+the inspector and the track list send them) record the parameter they set as the last touched one (the panel's Last
+Touched Parameter, p. 894): **`automation.touched`** lists them, most recent first, at most 16, each with its `track`,
+`channel` and `target`; a new or loaded project starts with none. `parameter.set` announces the list in the event
+`automation.touched`; `channel.set` records without announcing — it already announces `channel.changed` — and the
+project window reads the list anew with every project read. In the project window:
+
+- The parameter selector lists the track's recently touched parameters at the top (p. 880), above the rest in
+  `automationLane.targets`' order.
+- With `lastTouchedParameter` `nextAutomationTrack`, Append Automation Track shows the last touched parameter that no
+  automation track shows, instead of the next in order.
+- With `atTop`, touching a parameter whose automation track its track shows moves that automation track to the top of
+  the track's.
+
+## Not yet
+
+The Operations page's write mode, fill options, suspend read/write and show options as its own controls (pp. 884–892;
+the engine's write passes are #122), which also make the Settings page's stored options — Show Data on Tracks,
+Continue Writing on Transport Jump, Reveal Parameter on Write, Return Time, Reduction Level, Spike Detection Range
+and Freeze Trim — act in the panel; the toolbar's Open Automation Panel button (p. 882), Fill Gaps and Freeze Trim
+in the Automation Functions menu (p. 889), and the settings being saved with the project instead of the session.
+
+## Checks
+
+- `tests/automation_tests.cpp`: the Settings page's options on `automation.get` and `automation.set`, with their
+  ranges and enums refused, as settings not undo steps and not changing the project, and a failed transaction leaving
+  them as they were; `parameter.set` and `channel.set` recording the last touched parameters, most recent first,
+  deduplicated, capped at sixteen and cleared by a new project, `parameter.set` with `automation.touched` events; `automation.delete`
+  removing whole lanes of the given or every track, or cutting the automation out of a range on all tracks as
+  `range.delete` cuts it — the curve's values held at the range's edges, a gap with virgin territory — one undo step,
+  with its events, and a range that deletes nothing leaving no step.
+- `tests/automationpanel_ui_tests.cpp`: F6 and the Project menu open the panel in the right zone; the horizontal and
+  vertical views and the two pages, kept in `ui.automationPanel`; the Settings page showing and changing the settings,
+  a refused value shown as the setting is again, and an engine change showing in the panel; the Automation Functions
+  menu deleting all automation in one undo step, undone and redone; the parameter selector's touched parameters at the
+  top, Append Automation Track showing the last touched one with `nextAutomationTrack`, and Show at Top moving the
+  touched parameter's automation track to the top.

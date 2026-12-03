@@ -4,6 +4,7 @@
 #include "app/uitools.h"
 #include "platform/files.h"
 #include "platform/log.h"
+#include "ui/automationpanel.h"
 #include "ui/chordpads.h"
 #include "ui/displays.h"
 #include "ui/fonts.h"
@@ -49,6 +50,20 @@ namespace gnubase::app
 		{
 			ui::Fonts(resources / "fonts").load();
 			return ui::Themes(resources);
+		}
+
+		// The Lua state the documents run in: GNUbase's print, instead of the plugin's, which writes into RmlUi's
+		// log (kept in the registry: the plugin changes the stack), then the UI's functions.
+		void initLua(scripting::Runtime& lua, ui::Shell& shell)
+		{
+			lua_State* state = lua.state();
+			lua_getglobal(state, "print");
+			const int print = luaL_ref(state, LUA_REGISTRYINDEX);
+			Rml::Lua::Initialise(state); // until Rml::Shutdown
+			lua_rawgeti(state, LUA_REGISTRYINDEX, print);
+			luaL_unref(state, LUA_REGISTRYINDEX, print);
+			lua_setglobal(state, "print");
+			addUiFunctions(lua, shell);
 		}
 
 		// A point in one window's pixels, also outside it as captured mouse input is, in another window's pixels.
@@ -147,7 +162,7 @@ namespace gnubase::app
 			const char* zone;
 		};
 
-		constexpr std::array<ProjectPanel, 7> g_projectPanels{{
+		constexpr std::array<ProjectPanel, 8> g_projectPanels{{
 			{"channel", "Channel", "channel"},
 			{"inspector", "Inspector", "left"},
 			{"visibility", "Visibility", "left"},
@@ -155,6 +170,7 @@ namespace gnubase::app
 			{"editor", "Editor", "lower"},
 			{"media", "Media", "right"},
 			{"meter", "Meter", "right"},
+			{"automation", "Automation", "right"},
 		}};
 
 		// The event display's commands (ui::EventDisplay::actions) and the reference's keys for them in the project
@@ -369,7 +385,7 @@ namespace gnubase::app
 		}
 
 		// The track list's commands (ui::TrackList::actions, docs/features/track-list.md) and their keys.
-		constexpr std::array<ProjectCommand, 34> g_trackCommands{{
+		constexpr std::array<ProjectCommand, 37> g_trackCommands{{
 			{"track.selectPrevious",
 				"Selects the track above the selected one, and its first event while an event is selected (unless "
 				"ui.upDownSelectsTracksOnly).",
@@ -439,6 +455,12 @@ namespace gnubase::app
 				"Shows the automation tracks of the selected tracks, or hides them if every one shows them.", nullptr},
 			{"track.showUsedAutomation", "Shows the automation tracks with automation on every track.", nullptr},
 			{"track.hideAllAutomation", "Hides every automation track.", nullptr},
+			// Deleting automation, the automation panel's Automation Functions menu (reference manual p. 889,
+			// docs/features/automation-panel.md).
+			{"automation.deleteAll", "Deletes all automation in the project.", nullptr},
+			{"automation.deleteSelectedTracks", "Deletes the automation of the selected tracks.", nullptr},
+			{"automation.deleteInRange", "Deletes the automation between the left and right locators on all tracks.",
+				nullptr},
 			// Copying automation to other tracks (docs/features/copy-automation.md).
 			{"track.copyAutomationAll", "Copies the automation of every track between the locators.", nullptr},
 			{"track.copyAutomationSelected", "Copies the automation of the selected tracks between the locators.",
@@ -569,16 +591,7 @@ namespace gnubase::app
 	{
 		ui::registerWidgets(m_rmlui);
 		m_rmlui.loadCursors(resources / "cursors");
-		lua_State* state = m_lua.state();
-		// GNUbase's print, instead of the plugin's, which writes into RmlUi's log. Kept in the registry: the plugin
-		// changes the stack.
-		lua_getglobal(state, "print");
-		const int print = luaL_ref(state, LUA_REGISTRYINDEX);
-		Rml::Lua::Initialise(state); // until Rml::Shutdown
-		lua_rawgeti(state, LUA_REGISTRYINDEX, print);
-		luaL_unref(state, LUA_REGISTRYINDEX, print);
-		lua_setglobal(state, "print");
-		addUiFunctions(m_lua, m_shell);
+		initLua(m_lua, m_shell);
 		m_shell.eachStep(
 			[this]
 			{
@@ -842,6 +855,8 @@ namespace gnubase::app
 			else if (added.id == "meter")
 				added.create = [this](Rml::Element& element)
 				{ return std::make_shared<ui::MeterPanel>(m_meters, m_binding, element); };
+			else if (added.id == "automation")
+				added.create = [this](Rml::Element& element) { return createAutomationPanel(element); };
 			m_docking.add(std::move(added));
 		}
 		addInstruments();
@@ -974,6 +989,11 @@ namespace gnubase::app
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("drumMachine"); }});
 		m_keys.add({"window.history", "Shows the edit history, where steps are undone and redone.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("history"); }});
+		// The automation panel (reference manual pp. 882-894, docs/features/automation-panel.md): Project > Automation
+		// or F6 opens it in the right zone, or brings its window to the front.
+		m_keys.add({"window.automation", "Shows the automation panel.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("automation"); }});
+		m_keys.bind({"F6", "window.automation"});
 		m_keys.add({"window.pool", "Shows the pool, the project's clips and media files.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("pool"); }});
 		m_keys.bind({"Mod+P", "window.pool"});
@@ -3421,6 +3441,12 @@ namespace gnubase::app
 					file += ".drm";
 				m_binding.send("drumMap.export", {{"map", map}, {"path", file.u8string()}});
 			});
+	}
+
+	std::shared_ptr<void> AppUi::createAutomationPanel(Rml::Element& element)
+	{
+		return std::make_shared<ui::AutomationPanel>(m_binding, element,
+			[this](const std::string& command) { m_keys.run(command, engine::Json::object(), m_main, nullptr); });
 	}
 
 	std::shared_ptr<void> AppUi::createInspector(Rml::Element& element)
