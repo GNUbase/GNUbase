@@ -1,0 +1,52 @@
+# OMF import
+
+OMF files (Open Media Framework Interchange) carry the audio tracks of a project between applications, mostly from
+video and post-production workstations (reference manual pp. 1549-1553, #202). GNUbase imports OMF 2.0 files' audio
+tracks; export, OMF 1.0 files and the import options dialog are still to come.
+
+## Commands
+
+- `omfFile.tracks` lists the tracks of a file's compositions, as the OMF Import Options dialog shows them (reference
+  manual p. 1550): name, type (`audio`, `video` or `other`) and, for audio tracks, how many clips they have.
+- `omfFile.import` imports audio tracks, all of them or those that `tracks` chooses by their index in that list (the
+  dialog's Import column). Each becomes a new audio track with the track's name, linear since an OMF file's times are
+  in seconds, not in beats, and with the channels of its first clip's media file. Each clip becomes an audio event at
+  its time from the composition's start plus `position` (sample frames from the project start, default 0), playing the
+  part of the media file the clip refers to, cut at the file's end. One media file and one clip in the pool serve all
+  the events that play it. The import is one undo step ("Import OMF file") made of the `media.add`, `clip.add`,
+  `track.add` and `audioEvent.add` a client would send.
+
+Media files the OMF file contains are written into the project's media folder as the WAV or AIFF files they are,
+named after their source; a project without a file writes them where it records (`unsavedMediaFolder`, as
+`audioFile.import` does with the files it converts). Undo leaves them on disk, as for `audioFile.import`; a failed import
+removes them. Media files the OMF file only refers to are taken from where it says they were, or else from the OMF file's
+folder by the name of that path or of the source, since files often travel in a folder beside the OMF file and the path
+of another computer means nothing here.
+
+Not imported yet: fades and transitions (a transition only overlaps its clips, as in the file), clip volume ("Import
+Clip Gain as Automation"), media not used by a clip ("Import All Media Files"), markers for video events, placement at
+the file's timecode, and a new project for the import. They go with the options dialog.
+
+## Reading the file
+
+`src/engine/omf/omf.cpp` reads the file; the command (`src/engine/document/omfcommands.cpp`) turns what it finds into
+the project. An OMF 2.0 file is a Bento container: the values of its objects' properties lie anywhere in the file, and a
+table of contents at its end, found through the 24-byte label that ends the file, says which object, property and type
+each value belongs to. Property and type names are objects of their own that hold the name; references between objects
+are keys into a list of (key, object) pairs that the referencing object, or an object its reference list names, holds.
+Everything is in the byte order the label's version number shows. The reader keeps the values' places in the file and
+reads them when they are asked for, so embedded media are copied from the OMF file in chunks and never held in memory.
+
+From the composition mobs it takes the mob slots with a track description: their segment's data kind says whether a
+track is audio. An audio track's segment is a sequence of components with lengths in the slot's edit rate: source clips
+play, transitions move back by their length, since they overlap the components around them, and fillers and anything
+else only take time; a nested scope plays its last segment and an effect its input (argument -1). A source clip refers
+to a mob and a track in it by ID; the clip's start time counts in that track's edit rate from its origin. The chain is
+followed through master mobs down to the source mob whose media descriptor has a sample rate, a file. Its media is
+embedded when a media data object (`WAVE` or `AIFC`) has its mob ID, and otherwise found through its locators' path
+names.
+
+The reader was written from the format's description and checked against files built by the tests (both byte orders,
+references in the object and in a reference list, a table of contents in 1 KiB blocks, clips in an effect and in a
+nested scope), not yet against files from other applications: a file another
+reader handles that this one doesn't is a bug to report with the file.
