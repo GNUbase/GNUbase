@@ -551,6 +551,8 @@ TEST_CASE("dragging the edit history's separator follows the wheel and scrolls t
 	for (const int at : {from.y + 2, y})
 		app.ui().move(std::nullopt, point(from.x, at));
 	REQUIRE(app.waitUntil([&app] { return undoneAfter(app, 2); }, slow));
+	// The wheel scrolls at once: a smooth scroll would go on under the release and the next press.
+	app.main().context().SetDefaultScrollBehavior(Rml::ScrollBehavior::Instant, 1.0F);
 	app.ui().wheel(std::nullopt, {}, 0.0F, 3.0F);
 	REQUIRE(app.waitUntil([&] { return previewed(app) > 4 && between(app, previewed(app), y); }, slow));
 	const size_t wheeled = previewed(app);
