@@ -105,7 +105,8 @@ namespace
 		audio.samples.reserve(4800 * channels);
 		for (size_t frame = 0; frame < 4800; ++frame)
 			for (size_t c = 0; c < channels; ++c)
-				audio.samples.push_back(static_cast<float>(c + 1) / 32.0F + static_cast<float>(frame % 127) / 4096.0F);
+				audio.samples.push_back(
+					(static_cast<float>(c + 1) / 32.0F) + (static_cast<float>(frame % 127) / 4096.0F));
 		const auto wav = dir.path() / "speakers.wav";
 		test::writeWav(wav, audio);
 		const Json media = app.call("media.add", {{"path", wav.u8string()}}).at("media").at("id");
@@ -337,7 +338,7 @@ TEST_CASE("the mixdown Export as selector writes the same audio as its engine mo
 	const std::string format = GENERATE("mono", "stereo", "5.1");
 	const int modeIndex = GENERATE(0, 1, 2, 3);
 	const std::vector<std::string> modes = {"interleaved", "split", "mono", "leftRight"};
-	const std::string mode = modes.at(static_cast<size_t>(modeIndex));
+	const std::string& mode = modes.at(static_cast<size_t>(modeIndex));
 	CAPTURE(format, mode);
 	const Json source = addSpeakers(app, dir, format);
 	app.call("transport.set", {{"left", 1000}, {"right", 3001}});
