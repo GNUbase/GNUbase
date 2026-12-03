@@ -286,8 +286,9 @@ namespace gnubase::engine
 						   "mixer.undoVisibility last went back from, until a new visibility change. Returns the view, "
 						   "unchanged when there is none, and emits mixer.changed when it changes."
 						 : "Undo Visibility Change (reference manual p. 457): the mixer's view goes back to the one "
-						   "before its last visibility change (mixer.set changing hidden or hiddenTypes, or the "
-						   "track list changing the channels of a mixer that follows it), up to 10 changes back. "
+						   "before its last visibility change (mixer.set changing hidden or hiddenTypes, "
+						   "mixer.showTracksWithData or mixer.showConnected changing hidden, or the track list "
+						   "changing the channels of a mixer that follows it), up to 10 changes back. "
 						   "Each mixer has its own; not kept in the file. Returns the view, unchanged when there is "
 						   "none, and emits mixer.changed when it changes.",
 					{{"type", "object"}, {"properties", {{"mixer", mixerSchema}}}, {"required", {"mixer"}},

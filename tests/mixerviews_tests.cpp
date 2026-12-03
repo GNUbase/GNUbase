@@ -297,8 +297,16 @@ TEST_CASE("the agents show the channels of tracks with data, at the cursor or be
 	const auto [early, earlyChannel] = f.track("midi");
 	const auto [late, lateChannel] = f.track("midi");
 	const auto [empty, emptyChannel] = f.track("audio");
+	const auto [earlyAudio, earlyAudioChannel] = f.track("audio");
+	const auto [lateAudio, lateAudioChannel] = f.track("audio");
 	f.call("midiPart.add", {{"track", early}, {"position", 0}, {"length", bar}});
 	f.call("midiPart.add", {{"track", late}, {"position", 100 * bar}, {"length", bar}});
+	// Audio counts as an event (a second of a clip) and as a part, empty or not.
+	const Json media =
+		f.call("media.add", {{"path", "take.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 48000}});
+	const Json clip = f.call("clip.add", {{"media", media.at("media").at("id")}}).at("clip").at("id");
+	f.call("audioEvent.add", {{"track", earlyAudio}, {"clip", clip}, {"position", 0}, {"length", 48000}});
+	f.call("audioPart.add", {{"track", lateAudio}, {"position", 100 * bar}, {"length", bar}});
 	const auto agent = [&f](const std::string& range)
 	{
 		const Json hidden = f.call("mixer.showTracksWithData", {{"mixer", "window1"}, {"range", range}}).at("hidden");
@@ -308,20 +316,24 @@ TEST_CASE("the agents show the channels of tracks with data, at the cursor or be
 	const auto hides = [](const Json& hidden, uint64_t channel)
 	{ return std::find(hidden.begin(), hidden.end(), Json(channel)) != hidden.end(); };
 
-	// With data anywhere: both MIDI tracks; the empty track and the busses are hidden.
+	// With data anywhere: the MIDI and audio tracks; the empty track and the busses are hidden.
 	Json hidden = agent("all");
 	CHECK(!hides(hidden, earlyChannel));
 	CHECK(!hides(hidden, lateChannel));
+	CHECK(!hides(hidden, earlyAudioChannel));
+	CHECK(!hides(hidden, lateAudioChannel));
 	CHECK(hides(hidden, emptyChannel));
 	const Json project = f.call("project.get");
 	for (const Json& bus : project.at("busses"))
 		CHECK(hides(hidden, bus.at("id").get<uint64_t>()));
 
-	// At the cursor, at the project's start: the early part only.
+	// At the cursor, at the project's start: the early part and event only.
 	f.call("transport.locate", {{"position", 0}});
 	hidden = agent("cursor");
 	CHECK(!hides(hidden, earlyChannel));
 	CHECK(hides(hidden, lateChannel));
+	CHECK(!hides(hidden, earlyAudioChannel));
+	CHECK(hides(hidden, lateAudioChannel));
 
 	// Between the locators, well after the first bar and around bar 101 at any common tempo: the late part only.
 	const auto rate = project.at("sampleRate").get<double>();
@@ -329,6 +341,8 @@ TEST_CASE("the agents show the channels of tracks with data, at the cursor or be
 	hidden = agent("locators");
 	CHECK(hides(hidden, earlyChannel));
 	CHECK(!hides(hidden, lateChannel));
+	CHECK(hides(hidden, earlyAudioChannel));
+	CHECK(!hides(hidden, lateAudioChannel));
 
 	// Each is a visibility change: undo goes back through them.
 	hidden = f.call("mixer.undoVisibility", {{"mixer", "window1"}}).at("hidden");

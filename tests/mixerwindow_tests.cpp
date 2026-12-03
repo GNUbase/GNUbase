@@ -2507,13 +2507,14 @@ TEST_CASE("the agents show the channels of tracks with data and those connected 
 		REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 5; }));
 	}
 
-	// Connected to the first selected channel: disabled while nothing is selected, then b and its output bus.
+	// Connected to the first selected channel: disabled while nothing is selected, then the leftmost selected one, b
+	// though c is clicked first, and its output bus.
 	click(app, window, "#mixer-agents");
 	CHECK(element(app, window, "#mixer-agents-menu menuitem[agent=connected]").at("attributes").contains("disabled"));
 	app.ui().key(window, "Escape");
-	click(app, window, strip(b.channel) + " .mixer-channel-name");
+	click(app, window, strip(c.channel) + " .mixer-channel-name");
 	app.ui().click(
-		window, {strip(c.channel) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+		window, {strip(b.channel) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
 	app.shell().step(std::chrono::milliseconds(0));
 	agent("connected");
 	REQUIRE(app.waitUntil([&] { return strips(app, window) == std::vector<uint64_t>{b.channel, output}; }));

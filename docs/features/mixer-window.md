@@ -18,8 +18,8 @@ and panners' engine side is in [mixer.md](mixer.md).
 - Views are settings, like snap: not undo steps (undo takes back a track, not what a mixer hides), saved with the
   project in GNUbase's extra entry (`mixers` in `project.get`), empty for files from before.
 - **Undo and Redo Visibility Change** (p. 457, `mixer.undoVisibility`, `mixer.redoVisibility`): each mixer keeps the
-  views before its last 10 visibility changes, `mixer.set` calls that change `hidden` or `hiddenTypes`
-  (`Project::mixerHistory`), and those it undid until the next change. A mixer that follows the track list (below)
+  views before its last 10 visibility changes, `mixer.set` calls that change `hidden` or `hiddenTypes` and
+  `mixer.showTracksWithData` or `mixer.showConnected` calls that change `hidden` (`Project::mixerHistory`), and those it undid until the next change. A mixer that follows the track list (below)
   also counts each change the track list makes to its channels as one, so undo takes back exactly the last; channels
   the track list hides again right after a `mixer.set` (a folder's tracks) are part of that set's change. Not kept in
   the file, and a loaded project has none; with nothing to undo or redo, the view stays.
