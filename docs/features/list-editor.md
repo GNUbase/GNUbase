@@ -2,8 +2,8 @@
 
 The list editor (#130, reference manual pp. 1243-1258): the MIDI editors' second content
 ([midi-editors.md](midi-editors.md)), beside the key editor ([key-editor.md](key-editor.md)). It lists every event of
-the editor's parts in playback order and edits their values as numbers, SysEx messages too, with the filters bar, the
-event display and the value display.
+the editor's parts in playback order and edits their values as numbers, SysEx messages in the MIDI SysEx Editor, with
+the filters bar, the event display and the value display.
 
 ## In the engine
 
@@ -88,11 +88,13 @@ doesn't have (#1580).
 - **MIDI SysEx Editor** (p. 1258, `resources/ui/sysex-editor.rml`). A click on a SysEx event's Attributes column opens
   it, modal, on a copy of the message: eight bytes in hexadecimal a line, after the line's address, with the selected
   byte in hexadecimal, ASCII, decimal and binary fields beside them, where a value typed for it, 0-127, changes it as it
-  is typed. The F0 and the F7 stay: the F0 can't be selected, the F7 only so that Insert adds a byte (00) before it;
-  Insert adds one before the selected byte, Delete removes the selected byte. Import reads the first message of a .syx
-  file into the editor, Export writes the editor's message into one (`ui.chooseSysexFile` shows the file dialog, then
-  `app::AppUi` gives the editor's document the file in its attribute `file` and the event `sysexopen` or `sysexsave`).
-  OK sets the event's data (`controller.set`, one undo step), Cancel drops the changes.
+  is typed; the binary field shows all eight bits of the F7, the ASCII field a space as the byte 20. The F0 and the F7
+  stay: the F0 can't be selected, the F7 only so that Insert adds a byte (00) before it; Insert adds one before the
+  selected byte, Delete removes the selected byte. Import reads the first message of a .syx file into the editor, or,
+  from a file without one, keeps the bytes and shows why; Export writes the editor's message into one
+  (`ui.chooseSysexFile` shows the file dialog, then `app::AppUi` gives the editor's document the file in its attribute
+  `file` and the event `sysexopen` or `sysexsave`). OK sets the event's data (`controller.set`, one undo step), Cancel
+  drops the changes. A new or opened project closes it (`project.reset`), as it holds the old project's ids.
 - **Auditioning column** (p. 1251, #719). Its arrow points at the last event shown that starts at the project cursor or
   before it, also while playing: the list editor follows `transport.changed` and, while playing, the playback position
   (`Engine::playbackPosition`, which `app::AppUi` hands the editors), and moves the arrow only when it points at
@@ -166,30 +168,31 @@ their own for the key and list editors, which share the editor window.
   note and a controller event of each type in playback order, with their columns, the events at their time and the
   velocity as a bar, and once closed Open/Close Editor opens the key editor; typing values for two selected notes keeps
   their distance, with Ctrl sets the same value, a pitch typed as a name, a start that sorts the list again and a pitch
-  bend; the filters hiding a type, Ctrl showing one type and all again, and the
-  Focus menu's subtype and channel; the draw tool drawing a controller event and a note, the erase tool, moving a note
-  in the event display and a drag in the value display; a move, a draw and a value display drag released outside the
-  list editor and past the window's edge, each with its effect, also a move with a Focus filter on, and ones whose
-  mouseup never comes, ended by the next press without it, and a value display drag whose release was lost ended as the
-  mouse leaves the window; a touch pan over the type column scrolling the list; a draw dragged in the event display
-  being a multiple of the length quantize's length; a typed end, length, channel and release velocity, a value with
-  spaces around it, a pitch name in lower case and a velocity of 0 that stays 1; the Insert Velocity and Length Quantize
-  controls and the note the draw tool then draws; a typed value for notes of two parts in one undo step; a value display
-  drag across two rows in one undo step that builds no time context while it goes on; a Shift-click's selection staying
-  while the view of the click before it comes in, and a press whose selection the engine refuses showing the view's
-  selection again; a move of two selected events that would take one before its part's start moving nothing, and one
-  that moves both; the erase tool erasing in the event display; Focus on Event Channels with a SysEx event selected;
-  the selection rectangle in the event display selecting the events it encloses, a second one replacing the selection,
-  Shift adding to it and Ctrl (Cmd) toggling within it, one released past the window's edge selecting there too, and a
-  click without one deselecting in the empty rest of the display and selecting on a row's empty lane;
-  Delete deleting a selected note and controller event in one undo step, and Backspace a SysEx message, but not while a
-  value is typed; the MIDI SysEx Editor showing a message's bytes and the selected byte in its four fields, a value
-  typed into each, one it refuses, Insert, Delete, the F0 and the F7 kept, Export and Import of a .syx file, OK
-  setting the message in one undo step and Cancel changing nothing; Alt and a drag copying a selected note and controller event in one undo step; a drag at a note's end
-  resizing both selected notes in one undo step; typed values, a value display drag, a move, a copy and Delete keeping
-  their undo names over notes, controller events and both, of one part and of two, and a resize over notes; a program
-  change's bank typed where it has none, for two selected ones keeping their distance, held at 16383, and typed empty
-  taking both away in one undo step; a click without a drag at the end of a note off the grid, and an
-  Alt-click and a click on the SysEx message off it, changing nothing; the auditioning column's arrow at the event at
-  or before the cursor, a click there locating to an event, a double click starting and stopping playback, and the arrow
-  following the playback position.
+  bend; the filters hiding a type, Ctrl showing one type and all again, and the Focus menu's subtype and channel; the
+  draw tool drawing a controller event and a note, the erase tool, moving a note in the event display and a drag in the
+  value display; a move, a draw and a value display drag released outside the list editor and past the window's edge,
+  each with its effect, also a move with a Focus filter on, and ones whose mouseup never comes, ended by the next press
+  without it, and a value display drag whose release was lost ended as the mouse leaves the window; a touch pan over the
+  type column scrolling the list; a draw dragged in the event display being a multiple of the length quantize's length;
+  a typed end, length, channel and release velocity, a value with spaces around it, a pitch name in lower case and a
+  velocity of 0 that stays 1; the Insert Velocity and Length Quantize controls and the note the draw tool then draws; a
+  typed value for notes of two parts in one undo step; a value display drag across two rows in one undo step that builds
+  no time context while it goes on; a Shift-click's selection staying while the view of the click before it comes in,
+  and a press whose selection the engine refuses showing the view's selection again; a move of two selected events that
+  would take one before its part's start moving nothing, and one that moves both; the erase tool erasing in the event
+  display; Focus on Event Channels with a SysEx event selected; the selection rectangle in the event display selecting
+  the events it encloses, a second one replacing the selection, Shift adding to it and Ctrl (Cmd) toggling within it,
+  one released past the window's edge selecting there too, and a click without one deselecting in the empty rest of the
+  display and selecting on a row's empty lane; Delete deleting a selected note and controller event in one undo step,
+  and Backspace a SysEx message, but not while a value is typed; the MIDI SysEx Editor showing a message's bytes and the
+  selected byte in its four fields, a value typed into each, a space into the ASCII field, one it refuses, the F7's
+  eight bits, Insert, Delete, the F0 and the F7 kept, Export and Import of a .syx file, an Import of a file without a
+  message keeping the bytes, OK setting the message in one undo step and Cancel changing nothing, the list's Attributes
+  cell of a SysEx event taking no typing, and a new project closing the editor opened in the lower zone; Alt and a drag
+  copying a selected note and controller event in one undo step; a drag at a note's end resizing both selected notes in
+  one undo step; typed values, a value display drag, a move, a copy and Delete keeping their undo names over notes,
+  controller events and both, of one part and of two, and a resize over notes; a program change's bank typed where it
+  has none, for two selected ones keeping their distance, held at 16383, and typed empty taking both away in one undo
+  step; a click without a drag at the end of a note off the grid, and an Alt-click and a click on the SysEx message off
+  it, changing nothing; the auditioning column's arrow at the event at or before the cursor, a click there locating to
+  an event, a double click starting and stopping playback, and the arrow following the playback position.

@@ -304,6 +304,15 @@ namespace gnubase::ui
 				if (!alive.expired() && result.ok() && m_schemeColors.is_null()) // newer changes win
 					schemeColors(result.value.at("value"));
 			});
+		// The MIDI SysEx Editor holds the old project's ids: OK would set whatever event has them in the new project.
+		m_subscriptions.push_back(m_binding.on("project.reset",
+			[this](const engine::Event&)
+			{
+				if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_sysexEditor.get());
+					dialog != nullptr && dialog->GetParentNode() != nullptr)
+					dialog->Close();
+				m_sysexEditor.reset();
+			}));
 	}
 
 	void ListEditor::followTransport(const Json& status)
@@ -1205,27 +1214,29 @@ namespace gnubase::ui
 
 	void ListEditor::openSysexEditor(const Row& row)
 	{
-		openDialog("sysex-editor.rml",
-			{{"part", std::to_string(row.part)}, {"controller", std::to_string(row.id)}, {"data", hex(row.data)}});
+		if (Rml::ElementDocument* dialog = openDialog("sysex-editor.rml",
+				{{"part", std::to_string(row.part)}, {"controller", std::to_string(row.id)}, {"data", hex(row.data)}}))
+			m_sysexEditor = dialog->GetObserverPtr();
 	}
 
-	void ListEditor::openDialog(
+	Rml::ElementDocument* ListEditor::openDialog(
 		const std::string& name, const std::vector<std::pair<std::string, std::string>>& attributes)
 	{
 		const Rml::Element* root = m_root.get();
 		if (root == nullptr || root->GetContext() == nullptr)
-			return;
+			return nullptr;
 		const std::string path =
 			std::filesystem::u8path(root->GetOwnerDocument()->GetSourceURL()).replace_filename(name).generic_u8string();
 		Rml::ElementDocument* dialog = root->GetContext()->LoadDocument(path);
 		if (dialog == nullptr)
 		{
 			logging::warning("The list editor can't open the dialog {}", path);
-			return;
+			return nullptr;
 		}
 		for (const auto& [attribute, value] : attributes)
 			dialog->SetAttribute(attribute, value);
 		dialog->Show(Rml::ModalFlag::Modal);
+		return dialog;
 	}
 
 	void ListEditor::ProcessEvent(Rml::Event& event)

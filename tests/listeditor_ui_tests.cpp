@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The list editor in the app (#130, docs/features/list-editor.md), driven with ui::Automation as MCP's UI tools drive
 // it: Open List Editor, the event list with every event type, editing values of several events, the MIDI SysEx Editor,
-// the filters
-// bar and the Focus menu, the draw and erase tools, moving events and the value display, and gestures released outside
-// the editor or never released. tests/listeditor_tests.cpp checks the engine's side.
+// the filters bar and the Focus menu, the draw and erase tools, moving events and the value display, and gestures
+// released outside the editor or never released. tests/listeditor_tests.cpp checks the engine's side.
 #include "engine/midi/midivalues.h"
 #include "engine/time/tempomap.h"
 #include "testutils/commandholds.h"
@@ -470,6 +469,7 @@ TEST_CASE("the MIDI SysEx Editor edits a SysEx message, imports and exports it",
 
 	// A click on the Attributes column opens it with the message and the byte after the F0 selected, in hexadecimal,
 	// ASCII, decimal and binary (reference manual p. 1258). In the list, the column takes no typing (p. 1255).
+	CHECK(f.elements(sysEx + " textdisplay[field=attributes]").at(0).at("attributes").contains("disabled"));
 	f.click(of(sysEx + " textdisplay[field=attributes]"));
 	REQUIRE(f.app.waitUntil(open));
 	CHECK(bytes() == Bytes{"F0", "41", "10", "F7"});
@@ -488,6 +488,8 @@ TEST_CASE("the MIDI SysEx Editor edits a SysEx message, imports and exports it",
 	CHECK(field("ascii") == "B");
 	typeInto("ascii", "C");
 	CHECK(field("binary") == "1000011");
+	typeInto("ascii", " ");
+	CHECK(field("hex") == "20");
 	typeInto("binary", "1111111");
 	CHECK(field("hex") == "7F");
 	typeInto("hex", "G");
@@ -500,6 +502,10 @@ TEST_CASE("the MIDI SysEx Editor edits a SysEx message, imports and exports it",
 	f.click(of("#sysex-editor-insert"));
 	CHECK(bytes() == Bytes{"F0", "7F", "00", "10", "F7"});
 	f.click(of(byte(5)));
+	CHECK(field("hex") == "F7");
+	CHECK(field("ascii").empty());
+	CHECK(field("decimal") == "247");
+	CHECK(field("binary") == "11110111");
 	f.click(of("#sysex-editor-insert"));
 	f.click(of("#sysex-editor-insert"));
 	f.click(of("#sysex-editor-insert"));
@@ -536,6 +542,15 @@ TEST_CASE("the MIDI SysEx Editor edits a SysEx message, imports and exports it",
 	f.click(of("#sysex-editor-import"));
 	answer(folder.path() / "import.syx");
 	CHECK(bytes() == Bytes{"F0", "43", "10", "4C", "F7"});
+	// A file without a message keeps the bytes and says why.
+	{
+		std::ofstream out(folder.path() / "empty.syx", std::ios::binary);
+		out << "";
+	}
+	f.click(of("#sysex-editor-import"));
+	answer(folder.path() / "empty.syx");
+	CHECK(bytes() == Bytes{"F0", "43", "10", "4C", "F7"});
+	CHECK_FALSE(f.elements("#sysex-editor-message").at(0).value("text", "").empty());
 
 	// OK sets the message, in one undo step.
 	const size_t before = f.steps();
@@ -555,6 +570,24 @@ TEST_CASE("the MIDI SysEx Editor edits a SysEx message, imports and exports it",
 	REQUIRE(f.app.waitUntil([&] { return !open(); }));
 	CHECK(f.event("controllers", f.events[5]).at("data") == Json::array({0xF0, 0x43, 0x10, 0x4C, 0xF7}));
 	CHECK(f.steps() == before + 1);
+}
+
+TEST_CASE("a new project closes the MIDI SysEx Editor of the old project's SysEx event", "[ui]")
+{
+	Fixture f;
+	// In the lower zone the dialog is in the main window, which stays: OK would set the new project's event with the
+	// old one's ids.
+	f.app.call("editor.close", {{"editor", "window"}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
+	f.window.reset();
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", Json::array({f.part})}});
+	f.app.call("editor.set", {{"editor", "lower"}, {"content", "list"}});
+	const std::string attributes = row("controller", f.events[5]) + " textdisplay[field=attributes]";
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(attributes).empty(); }));
+	f.click(of(attributes));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#sysex-editor-dialog").empty(); }));
+	f.app.call("project.new");
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#sysex-editor-dialog").empty(); }));
 }
 
 TEST_CASE("the filters bar hides event types and the Focus menu shows the selected event's kind", "[ui]")

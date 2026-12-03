@@ -106,7 +106,7 @@
 
 		local function binary(value)
 			local digits = {}
-			for bit = 6, 0, -1 do
+			for bit = value > 127 and 7 or 6, 0, -1 do -- all eight bits of the F7
 				digits[#digits + 1] = (value >> bit) & 1
 			end
 			return table.concat(digits)
@@ -186,7 +186,11 @@
 		end
 
 		function dialog.typed(document, event, name)
-			local text = tostring(event.parameters.value or ""):match("^%s*(.-)%s*$")
+			-- The ASCII field's space is the byte 20.
+			local text = tostring(event.parameters.value or "")
+			if name ~= "ascii" then
+				text = text:match("^%s*(.-)%s*$")
+			end
 			local value = fields[name].parse(text)
 			if selected >= #bytes or value == nil or value > 127 then
 				return

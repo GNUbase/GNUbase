@@ -22,6 +22,7 @@
 namespace Rml
 {
 	class Element;
+	class ElementDocument;
 }
 
 // The list editor (#130, reference manual pp. 1243-1258): docs/features/list-editor.md describes it.
@@ -144,8 +145,9 @@ namespace gnubase::ui
 		void openColorsSetup();
 		// The MIDI SysEx Editor (sysex-editor.rml, p. 1258) of a SysEx event, from a click on its Attributes column.
 		void openSysexEditor(const Row& row);
-		// A modal dialog of resources/ui, with its attributes, over the list editor's document.
-		void openDialog(const std::string& name, const std::vector<std::pair<std::string, std::string>>& attributes);
+		// A modal dialog of resources/ui, with its attributes, over the list editor's document; null if it can't load.
+		Rml::ElementDocument* openDialog(
+			const std::string& name, const std::vector<std::pair<std::string, std::string>>& attributes);
 		void chooseArticulation(const std::string& name);
 		bool selected(const Row& row) const;
 		std::vector<const Row*> selectedRows() const;
@@ -212,6 +214,7 @@ namespace gnubase::ui
 		// The document that a gesture hears the mouseup in, wherever in it the mouse goes up.
 		Rml::ObserverPtr<Rml::Element> m_document;
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus;
+		Rml::ObserverPtr<Rml::Element> m_sysexEditor; // the open MIDI SysEx Editor, which project.reset closes
 		std::optional<std::pair<uint64_t, uint64_t>> m_menuRow; // the part and note or direction of the menu
 		bool m_menuNote = false;
 		std::function<int64_t()> m_playbackPosition;
