@@ -47,5 +47,6 @@ embedded when a media data object (`WAVE` or `AIFC`) has its mob ID, and otherwi
 names.
 
 The reader was written from the format's description and checked against files built by the tests (both byte orders,
-references in the object and in a reference list), not yet against files from other applications: a file another
+references in the object and in a reference list, a table of contents in 1 KiB blocks, clips in an effect and in a
+nested scope), not yet against files from other applications: a file another
 reader handles that this one doesn't is a bug to report with the file.

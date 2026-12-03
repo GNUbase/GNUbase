@@ -839,22 +839,32 @@ namespace
 					naming.emplace_back(kind, name);
 				return found->second;
 			};
+			// The table of contents is written in blocks: an entry that doesn't fit into what is left of a block goes
+			// into the next one, and zeros pad the rest of the block.
+			const auto put = [&](const std::vector<uint8_t>& bytes)
+			{
+				if ((toc.size() % g_blockSize) + bytes.size() > g_blockSize)
+					toc.resize(((toc.size() / g_blockSize) + 1) * g_blockSize);
+				append(toc, bytes);
+			};
 			const auto entry = [&](uint8_t code, const std::vector<uint32_t>& operands)
 			{
-				toc.push_back(code);
+				std::vector<uint8_t> bytes{code};
 				for (const uint32_t operand : operands)
-					append(toc, number(operand, 4));
+					append(bytes, number(operand, 4));
+				put(bytes);
 			};
 			const auto value = [&](const std::vector<uint8_t>& bytes)
 			{
 				if (bytes.size() <= 4)
 				{
-					toc.push_back(static_cast<uint8_t>(9 + bytes.size())); // immediate, padded to 4 bytes
+					std::vector<uint8_t> immediate{static_cast<uint8_t>(9 + bytes.size())};
 					if (!bytes.empty())
 					{
-						append(toc, bytes);
-						toc.resize(toc.size() + 4 - bytes.size());
+						append(immediate, bytes);
+						immediate.resize(5); // padded to 4 bytes
 					}
+					put(immediate);
 					return;
 				}
 				entry(5, {static_cast<uint32_t>(data.size()), static_cast<uint32_t>(bytes.size())});
@@ -900,9 +910,9 @@ namespace
 			std::vector<uint8_t> file = data;
 			append(file, toc);
 			append(file, {0xA4, 'C', 'M', 0xA5, 'H', 'd', 'r', 0xD7});
-			append(file, number(0, 2));                       // flags
-			append(file, number((toc.size() / 1024) + 1, 2)); // block size in KiB
-			append(file, number(2, 2));                       // OMF 2.0
+			append(file, number(0, 2));                  // flags
+			append(file, number(g_blockSize / 1024, 2)); // block size in KiB
+			append(file, number(2, 2));                  // OMF 2.0
 			append(file, number(0, 2));
 			append(file, number(data.size(), 4));
 			append(file, number(toc.size(), 4));
@@ -911,6 +921,7 @@ namespace
 		}
 
 	private:
+		static constexpr size_t g_blockSize = 1024; // smaller than the table of contents, which takes several blocks
 		static constexpr uint32_t g_firstObject = 1000;
 		static constexpr uint32_t g_firstName = 64;
 		static constexpr uint32_t g_listOffset = 5000;
@@ -946,9 +957,9 @@ namespace
 		return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 	}
 
-	// A composition of three tracks: "Dialog" at 25 frames per second with a filler, a clip of the embedded kick
-	// through its master mob, a transition and a clip of the snare file next to the OMF file; a video track; and a
-	// track without a name at 48 kHz with a clip longer than the kick.
+	// A composition of three tracks: "Dialog" at 25 frames per second with a filler, an effect on a clip of the
+	// embedded kick through its master mob, a transition and a nested scope with a clip of the snare file next to the
+	// OMF file; a video track; and a track without a name at 48 kHz with a clip longer than the kick.
 	void writeOmf(const fs::path& path, const std::vector<uint8_t>& kick, bool bigEndian, bool referenceLists)
 	{
 		OmfWriter omf(bigEndian, referenceLists);
@@ -1014,9 +1025,23 @@ namespace
 		omf.references(snare, "OMFI:MDES:Locator", {locator});
 		mob("MMOB", 3, "kick", {slot(48000, 1, nullptr, clip(1, 4800, 43200))});
 
+		// The kick clip is an effect's input (argument -1; the effect's other argument doesn't play), the snare clip
+		// the last segment of a nested scope (the scope plays only that one).
+		const auto effectSlot = [&](int64_t argument, uint32_t argumentValue)
+		{
+			const uint32_t object = omf.add("ESLT");
+			omf.integer(object, "OMFI:ESLT:ArgID", argument);
+			omf.reference(object, "OMFI:ESLT:ArgValue", argumentValue);
+			return object;
+		};
+		const uint32_t effect = component("EFFE", sound, 10);
+		omf.references(
+			effect, "OMFI:EFFE:EffectSlots", {effectSlot(-1, clip(3, 4800, 10)), effectSlot(1, clip(2, 0, 10))});
+		const uint32_t nested = component("NEST", sound, 25);
+		omf.references(nested, "OMFI:NEST:Slots", {clip(3, 0, 25), clip(2, 0, 25)});
 		const uint32_t dialog = component("SEQU", sound, 50);
 		omf.references(dialog, "OMFI:SEQU:Components",
-			{component("FILL", sound, 25), clip(3, 4800, 10), component("TRAN", sound, 5), clip(2, 0, 25)});
+			{component("FILL", sound, 25), effect, component("TRAN", sound, 5), nested});
 		const uint32_t unnamed = component("SEQU", sound, 96000);
 		omf.references(unnamed, "OMFI:SEQU:Components", {clip(1, 0, 96000)});
 		mob("CMOB", 4, "Mix",
@@ -1100,7 +1125,7 @@ TEST_CASE("omfFile.import refuses what it can't import", "[integration]")
 	const std::vector<uint8_t> kick = fileBytes(dir.path() / "kick.wav");
 	writeOmf(dir.path() / "mix.omf", kick, false, false);
 	const std::string file = utf8(dir.path() / "mix.omf");
-	Engine engine;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
 	Client client(engine);
 	const Json empty = run(client, "project.get");
 
@@ -1109,9 +1134,11 @@ TEST_CASE("omfFile.import refuses what it can't import", "[integration]")
 	CHECK_THAT(reject(client, "omfFile.tracks", {{"file", utf8(dir.path() / "gone.omf")}}), ContainsSubstring("gone"));
 	CHECK_THAT(reject(client, "omfFile.import", {{"file", file}, {"tracks", {1}}}), ContainsSubstring("video"));
 	CHECK_THAT(reject(client, "omfFile.import", {{"file", file}, {"tracks", {3}}}), ContainsSubstring("no track 3"));
-	// The snare isn't where the OMF file says nor next to it.
+	// The snare isn't where the OMF file says nor next to it. The kick, written before, is removed again.
 	CHECK_THAT(reject(client, "omfFile.import", {{"file", file}, {"tracks", {0}}}), ContainsSubstring("snare"));
 	CHECK(run(client, "project.get") == empty);
+	REQUIRE(fs::exists(dir.path() / "settings" / "Recordings"));
+	CHECK(fs::is_empty(dir.path() / "settings" / "Recordings"));
 
 	// OMF 1.0 files have another layout.
 	std::vector<uint8_t> old = fileBytes(dir.path() / "mix.omf");
