@@ -550,7 +550,8 @@ def flat_rules(theme: dict, skin, on_accent: str) -> list:
         (".track-list listitem.selected", {"decorator": skin("list-item-selected")}, {}),
         # The color strip a bar at the row's left edge; a folder's row tinted in its color and the selected row lit in
         # its track's color, outlined in it (#1314). The strip stretches across the row, and a skin in the row's
-        # color over it lets the track's color through. A track without a color keeps the selection above. The
+        # color over it lets the track's color through. A folder's row the code colorizes (Colorize Folder Tracks,
+        # #553) has its own tint and keeps the bar. A track without a color keeps the selection above. The
         # strip is positioned, so it paints over what flows in the row: what comes after it in the row is positioned
         # too and paints over it in order, and the folder's toggle, which comes before it, is lifted above it. No
         # row is a stacking context of its own, which would keep a drop-down list in the controls under the rows
@@ -560,7 +561,7 @@ def flat_rules(theme: dict, skin, on_accent: str) -> list:
          ".track-list .track-controls", {"position": "relative"}, {}),
         (".track-list listitem > .tree-toggle", {"position": "relative", "z-index": "1"}, {}),
         (".track-list .track-name", {"font-weight": "500"}, {}),
-        (".track-list listitem[type=folder] .track-color[color]",
+        (".track-list listitem[type=folder]:not(.colorized) .track-color[color]",
          {"width": "auto", "right": "0", "decorator": skin("track-row-folder")}, {}),
         (".track-list listitem.selected .track-color[color]",
          {"width": "auto", "right": "0", "border-radius": f"{r['control']}dp", "decorator": skin("track-row-selected")},

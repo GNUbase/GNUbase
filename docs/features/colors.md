@@ -117,17 +117,19 @@ its track's.
   Folder Tracks (`ui.colorizeFolderTracks`) the folders' rows; Mixer Channels (`ui.colorizeMixerChannels`) tints the
   mixer's channel strips (`.mixer-channel`), also in the channel settings window. The tint is the color as the row's
   or strip's `background-color` with Color Strength (`ui.colorStrength`, 50 % at first) as its alpha, over what is
-  behind it; rows and strips without a color, and busses, keep the theme's look. A selected strip shows the theme's
-  selected look unless Show Color for Selected Channel (`ui.showSelectedChannelColor`) is on: then it keeps its color,
-  stronger by Selection Brightness (`ui.selectionBrightness`, 50 % at first), the part of the way from the strength
-  to opaque. All are off at first, so the look is the theme's. The channel name shows its track's color either way.
+  behind it; rows and strips without a `#rrggbb` color, and busses, keep the theme's look. A tinted row has the class
+  `colorized`, which keeps the themes' full-row folder look off it, so its color strip stays a bar. A selected strip
+  shows the theme's selected look unless Show Color for Selected Channel (`ui.showSelectedChannelColor`) is on: then
+  it keeps its color, stronger by Selection Brightness (`ui.selectionBrightness`, 50 % at first), the part of the way
+  from the strength to opaque. All are off at first, so the look is the theme's. The channel name shows its track's
+  color either way.
 - **Styling.** The swatches and the color strip get `background-color` from code because the color is user data
   (CLAUDE.md, UI conventions); `tests/stylerules_tests.cpp` lists those files, and checks the documents' Lua too.
 
 ## Not yet
 
-The inspector's track controls in their track's color (#89), and the Event Colors menu's Voice and Scale/Chords with their Setup dialogs (pp. 1134-1136; Voice
-needs notes with voices, and Scale/Chords the key editor's Scale Assistant).
+The inspector's track controls in their track's color (#89), and the Event Colors menu's Voice and Scale/Chords with
+their Setup dialogs (pp. 1134-1136; Voice needs notes with voices, and Scale/Chords the key editor's Scale Assistant).
 
 ## Checks
 

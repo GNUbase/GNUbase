@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/tracklist.h"
 
+#include "ui/canvas.h"
 #include "ui/markers.h"
 #include "ui/midipatches.h"
 #include "ui/mixer.h"
@@ -1372,8 +1373,13 @@ namespace gnubase::ui
 						strip->SetProperty("background-color", value);
 					}
 				}
-				// Colorize Tracks and Folder Tracks (pp. 1621-1622): the row in the color, the strength as its alpha.
-				if (!value.empty() && (row.type == "folder" ? m_colorizeFolders : m_colorizeTracks))
+				// Colorize Tracks and Folder Tracks (pp. 1621-1622): the row in the color, the strength as its alpha,
+				// marked colorized, which keeps the themes' full-row folder look off it. A color that isn't #rrggbb,
+				// which a project file can have, tints nothing.
+				const bool colorized =
+					spanColor(value) != 0 && (row.type == "folder" ? m_colorizeFolders : m_colorizeTracks);
+				setClass(*element, "colorized", colorized);
+				if (colorized)
 				{
 					const auto alpha =
 						static_cast<size_t>(std::lround(static_cast<double>(m_colorStrength) * 255.0 / 100.0));

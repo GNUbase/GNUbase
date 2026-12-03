@@ -2016,7 +2016,7 @@
 	.track-list .track-name
 	{
 	}
-	.track-list listitem[type=folder] .track-color[color]
+	.track-list listitem[type=folder]:not(.colorized) .track-color[color]
 	{
 	}
 	.track-list listitem.selected .track-color[color]
