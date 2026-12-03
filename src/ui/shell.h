@@ -19,11 +19,6 @@
 #include <utility>
 #include <vector>
 
-namespace Rml
-{
-	class EventListener;
-}
-
 // The application shell (#48): GNUbase's top-level windows, each with its own RmlUi context, and the event loop that
 // draws them only when something changed. docs/architecture.md, "UI shell", has the reasoning.
 namespace gnubase::ui
@@ -50,8 +45,9 @@ namespace gnubase::ui
 		bool renderRequested() const { return m_renderRequested; }
 
 		// The mouse buttons that ui::Automation holds down in the window, by RmlUi's index (0 left, 1 right, 2 middle).
-		// Each is held until it goes up in the window, whether the automation or the user lets it go, so that every
-		// automation of the shell (MCP's, Lua's) knows them (#827).
+		// Each is held until it goes up in the window, whether the automation or the user's mouse
+		// (WindowEvent::buttonUp) lets it go. Kept here so that every automation of the shell (MCP's, Lua's) knows them
+		// (#827).
 		const std::set<int>& heldButtons() const { return m_heldButtons; }
 		void holdButton(int button) { m_heldButtons.insert(button); }
 		void releaseButton(int button) { m_heldButtons.erase(button); }
@@ -287,7 +283,6 @@ namespace gnubase::ui
 
 		WindowSystem& m_windows;
 		Renderer& m_renderer;
-		std::unique_ptr<Rml::EventListener> m_buttonUp; // listens to every window's context, so it outlives them
 		std::map<WindowId, std::unique_ptr<Window>> m_open;
 		float m_uiScale = 1.0F;
 		std::string m_theme;

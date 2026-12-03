@@ -371,7 +371,7 @@ TEST_CASE(
 	Rml::Context& context = f.app.main().context();
 	context.ProcessMouseMove(-50, -50, 0);
 	context.ProcessMouseLeave();
-	context.ProcessMouseButtonUp(0, 0);
+	f.app.ui().release(std::nullopt, {}, ui::MouseButton::Left);
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(plays({{0x90, 40, 127}, {0x80, 40, 0}}));
 

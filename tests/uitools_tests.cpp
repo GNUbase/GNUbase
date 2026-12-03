@@ -583,13 +583,15 @@ TEST_CASE("a button that ui_click holds is let go by a click there, a release ou
 	press("left");
 	press("middle");
 	CHECK(held(0) == Json::array({"left", "middle"}));
-	fixture.window->context().ProcessMouseButtonDown(0, 0);
-	fixture.window->context().ProcessMouseButtonUp(0, 0);
+	ui::WindowEvent up{ui::WindowEventKind::Input, fixture.window->id()};
+	up.buttonUp = 0;
+	fixture.ui.windows.push(up);
+	fixture.ui.shell.step(milliseconds(0));
 	CHECK(held(0) == Json::array({"middle"}));
 	fixture.call("ui_click", {{"button", "middle"}, {"action", "up"}});
 	CHECK(held(0) == Json::array());
 
-	// A click's and a drag's own release in the window, and a release over no element, where RmlUi sends no mouseup.
+	// A click's and a drag's own release in the window, and a release, also over no element.
 	press("left");
 	fixture.call("ui_click", {{"x", -20}, {"y", -20}});
 	CHECK(held(0) == Json::array());

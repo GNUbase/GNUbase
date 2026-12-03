@@ -206,8 +206,7 @@ namespace gnubase::ui
 						std::to_string(open->id()) + ": release it there first");
 		}
 
-		// The button goes up in the window. Where no element is under the mouse RmlUi sends no mouseup, which else
-		// lets a held button go.
+		// The button goes up in the window, which holds it no longer.
 		void buttonUp(Window& window, int index, int state)
 		{
 			window.releaseButton(index);

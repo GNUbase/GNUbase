@@ -3,17 +3,13 @@
 
 #include "platform/log.h"
 #include "ui/rmlui.h"
-#include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
-#include <RmlUi/Core/Event.h>
-#include <RmlUi/Core/EventListener.h>
 
 #include <algorithm>
-#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -61,17 +57,7 @@ namespace gnubase::ui
 		window.requestRender();
 	}
 
-	Shell::Shell(WindowSystem& windows, Renderer& renderer)
-		: m_windows(windows), m_renderer(renderer),
-		  m_buttonUp(std::make_unique<widgets::Listener>(
-			  [this](Rml::Event& event)
-			  {
-				  // A button that went up, the user's or the automation's, isn't held any more.
-				  const Rml::Element* root = event.GetCurrentElement(); // of the window's context
-				  for (const auto& entry : m_open)
-					  if (entry.second->m_context->GetRootElement() == root)
-						  entry.second->releaseButton(event.GetParameter("button", 0));
-			  }))
+	Shell::Shell(WindowSystem& windows, Renderer& renderer) : m_windows(windows), m_renderer(renderer)
 	{
 	}
 
@@ -114,8 +100,6 @@ namespace gnubase::ui
 			m_windows.destroyWindow(window->m_id);
 			throw;
 		}
-		// In the capture phase, so that no document's listener can stop it.
-		window->m_context->AddEventListener("mouseup", m_buttonUp.get(), true);
 		window->m_dpRatio = m_windows.scale(window->m_id) * m_uiScale;
 		window->m_context->SetDensityIndependentPixelRatio(window->m_dpRatio);
 		if (!m_theme.empty())
@@ -363,6 +347,8 @@ namespace gnubase::ui
 			break;
 		case WindowEventKind::Input:
 			window->m_renderRequested = true;
+			if (event.buttonUp) // the user's: what the automation held is let go too
+				window->releaseButton(*event.buttonUp);
 			if (event.key)
 				unusedKey(*window, *event.key);
 			if (event.keyUp)
