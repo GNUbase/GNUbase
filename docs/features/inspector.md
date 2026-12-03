@@ -199,12 +199,16 @@ no editor is displayed in the lower zone.
   inspector shows the channel as it is again.
 - **Routing** (p. 168): what an audio track records from, an input bus or an output bus, group or effect channel whose
   audio doesn't come back to it, and where the channel plays: an output bus or a group channel, for MIDI tracks an
-  instrument track's channel, as in the add track dialog (`channel.set` `input` and `output`). On
-  MIDI tracks also the MIDI channel their patch, MIDI volume and pan go out on (Channel: Any or 1 to 16, p. 349,
-  `channel.set` `midiChannel`, [mixer.md](mixer.md)) and the MIDI device, bank and program (pp. 1108, 1113,
-  [midi-devices.md](midi-devices.md)). On MIDI and instrument tracks the Input Transformer (pp. 1097, 1393,
-  [midi-rules.md](midi-rules.md)): Off, Project or Track (`channel.set` `inputTransformer` `mode`) and, while it isn't
-  off, Open Panel..., which opens the project input transformer or the track's and leaves the mode as it was.
+  instrument track's channel, a visible MIDI output port or an installed device (`channel.set` `input`, `output`,
+  `midiPort` and `device`, pp. 349, 1113, [midi-output.md](midi-output.md)). Shift+Alt sets every selected MIDI track's
+  output in one undo step, even when the shown track already has it. Ports use their display names; an unavailable
+  selected port or removed device remains listed. Port events and device setting changes update the choices from cached
+  data, without adding project reads on level-only steps. On MIDI tracks also the MIDI channel their patch, MIDI volume
+  and pan go out on (Channel: Any or 1 to 16, p. 349, `channel.set` `midiChannel`, [mixer.md](mixer.md)) and the MIDI
+  device, bank and program (pp. 1108, 1113, [midi-devices.md](midi-devices.md)). On MIDI and instrument tracks the Input
+  Transformer (pp. 1097, 1393, [midi-rules.md](midi-rules.md)): Off, Project or Track (`channel.set` `inputTransformer`
+  `mode`) and, while it isn't off, Open Panel..., which opens the project input transformer or the track's and leaves
+  the mode as it was.
 - **MIDI Modifiers** (pp. 1099–1102, [midi-modifiers.md](midi-modifiers.md)): Bypass, Transpose, Velocity Shift,
   Velocity and Length Compression as numerator and denominator, Random 1 and 2 with their target and minimum and
   maximum, and Range 1 and 2 with their mode and minimum and maximum, sent with `channel.set` `modifiers`. Each control
@@ -213,16 +217,15 @@ no editor is displayed in the lower zone.
   480 to a quarter note, up to 480 either way; the other values as `channel.set` takes them. A drag, wheel turns or a
   held arrow key on a value are one undo step, and a value the engine refuses, such as a minimum above the maximum,
   shows as it is again.
-- **MIDI Inserts and MIDI Sends** (pp. 1104-1106, [midi-effects.md](midi-effects.md)): Bypass, the inserts' divider
-  (the slots above it are recorded, marked at their side; a line between the slots that is dragged to another place,
-  p. 1105, or chosen from a drop-down list; a drag ends without moving it when the inspector shows another track
-  before it ends, also one without a channel), switched-off slots dimmed, and the sends' Pre/Post MIDI Modifiers and
-  Inserts, and per slot Activate, Select
-  Effect Type (No Effect and the effects `midiEffect.list` lists), the sends' output (Track Output or another
-  instrument track) and the edit button, which opens and closes the effect's control panel below the slot: a
-  drop-down list for each parameter with options, a value field for the others, sent with `channel.set` `midiInserts`
-  and `midiSends`. An effect chosen is on and its control panel opens (p. 1105). A drag, wheel turns or a held arrow
-  key on a value are one undo step.
+- **MIDI Inserts and MIDI Sends** (pp. 1104-1106, [midi-effects.md](midi-effects.md)): Bypass, the inserts' divider (the
+  slots above it are recorded, marked at their side; a line between the slots that is dragged to another place, p. 1105,
+  or chosen from a drop-down list; a drag ends without moving it when the inspector shows another track before it ends,
+  also one without a channel), switched-off slots dimmed, and the sends' Pre/Post MIDI Modifiers and Inserts, and per
+  slot Activate, Select Effect Type (No Effect and the effects `midiEffect.list` lists), the sends' output (Track Output
+  or another instrument track or a visible MIDI output port) and the edit button, which opens and closes the effect's
+  control panel below the slot: a drop-down list for each parameter with options, a value field for the others, sent
+  with `channel.set` `midiInserts` and `midiSends`. An effect chosen is on and its control panel opens (p. 1105). A
+  drag, wheel turns or a held arrow key on a value are one undo step.
 - **Note Expression** (pp. 1300-1304, [note-expression-setup.md](note-expression-setup.md)): Bypass, the expressions
   with their visibility in the key editor and their inputs' short names in the In column, the selected one's Parameter
   Details: Input, MIDI Learn and its Max. and Min. Value, and Show Additional Functions: Show only used Expressions,
@@ -355,3 +358,8 @@ program together, and MIDI channel, bank and program also return to Any or Off w
 answered, the engine and control agree, and a change from another client shows again. The holds and condition waits make
 the ordering independent of timing. A second test chooses a stale routing option that would now close a loop: the
 refused step restores the engine's output and leaves no undo step.
+
+The MIDI output chooser tests in `tests/inspector_tests.cpp` choose ports by display name, exclude hidden ports, select
+installed devices with their patches, apply Shift+Alt to the selected MIDI tracks in one undo step, reselect an already
+chosen port for the other tracks, retain unplugged ports and recover their names after reconnection. MIDI send ports
+are chosen and undone on both MIDI and instrument tracks.

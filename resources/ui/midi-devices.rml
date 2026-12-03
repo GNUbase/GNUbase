@@ -32,6 +32,11 @@
 			flex: 1;
 		}
 
+		#midi-devices #device-output
+		{
+			margin-left: 6dp;
+		}
+
 		#patch-banks
 		{
 			flex: 1;
@@ -126,6 +131,63 @@
 
 		local function report(document, message)
 			document:GetElementById("midi-devices-message").inner_rml = escape(message or "")
+		end
+
+		local function showOutput(document)
+			local device = manager.devices[selectedName(document)]
+			local selected = device and device.output or ""
+			local choices = {{"", "Not Connected"}}
+			for _, port in ipairs(manager.outputs or {}) do
+				choices[#choices + 1] = port
+			end
+			local options, found = {}, false
+			for _, choice in ipairs(choices) do
+				local on = choice[1] == selected
+				found = found or on
+				options[#options + 1] = '<option value="' .. escape(choice[1]) .. '"' ..
+					(on and ' selected=""' or '') .. '>' .. escape(choice[2]) .. '</option>'
+			end
+			if not found then
+				options[#options + 1] = '<option value="' .. escape(selected) .. '" selected="">' ..
+					escape(selected) .. ' (unavailable)</option>'
+			end
+			local output = document:GetElementById("device-output")
+			local wasBusy = busy
+			busy = true
+			output.inner_rml = table.concat(options)
+			output:SetAttribute("disabled", "")
+			if device then output:RemoveAttribute("disabled") end
+			busy = wasBusy
+		end
+
+		local function readOutputs(ports)
+			manager.outputs = {}
+			for _, port in ipairs(ports.ports) do
+				if not port.input and port.visible ~= false and port.present ~= false then
+					manager.outputs[#manager.outputs + 1] = {port.backend .. "/out/" .. port.id, port.showAs or port.name}
+				end
+			end
+		end
+
+		function manager.portsChanged(event)
+			if manager.document then
+				readOutputs(event.data)
+				showOutput(manager.document)
+			end
+		end
+
+		function manager.changeOutput(document)
+			local name = selectedName(document)
+			local device = manager.devices[name]
+			if busy or not device then return end
+			local output = tostring(document:GetElementById("device-output"):GetAttribute("value") or "")
+			if output == (device.output or "") then return end
+			busy = true
+			local ok, result = pcall(gnubase.midiDevice.set, {name = name, banks = device.banks, output = output})
+			busy = false
+			if ok then manager.devices[name] = result.device end
+			showOutput(document)
+			report(document, ok and "" or tostring(result))
 		end
 
 		-- A patch's program and bank as the reference shows them, from 1.
@@ -269,6 +331,7 @@
 			end
 			showPatches(document)
 			showAssignment(document)
+			showOutput(document)
 			manager.edit(document)
 		end
 
@@ -282,6 +345,7 @@
 
 		function manager.open(document)
 			manager.document = document
+			readOutputs(gnubase.midi.ports())
 			local channels = {}
 			for channel = 1, 16 do
 				channels[channel] = '<option value="' .. channel .. '">Channel ' .. channel .. "</option>"
@@ -290,11 +354,13 @@
 				'onchange="MidiDevices.showAssignment(document)">' .. table.concat(channels) .. "</select>"
 			manager.load(document)
 			gnubase.on("settings.changed", manager.follow)
+			gnubase.on("midi.changed", manager.portsChanged)
 		end
 
 		function manager.close()
 			manager.document = nil
 			gnubase.off("settings.changed", manager.follow)
+			gnubase.off("midi.changed", manager.portsChanged)
 		end
 
 		-- Open Device (p. 1115): the selected device's panels, over the manager.
@@ -308,6 +374,7 @@
 		function manager.select(document)
 			showPatches(document)
 			showAssignment(document)
+			showOutput(document)
 			manager.edit(document)
 		end
 
@@ -596,6 +663,8 @@
 		<div class="content">
 			<div class="devices">
 				<listview id="installed-devices" title="Installed Devices" onchange="MidiDevices.select(document)"/>
+				<div class="row">Output<select id="device-output" title="Output Routing"
+					onchange="MidiDevices.changeOutput(document)"/></div>
 				<div class="row">
 					<select id="device-template" title="Device">
 						<option value="gm" selected>GM Device</option>
