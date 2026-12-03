@@ -272,6 +272,7 @@ namespace gnubase::ui
 		{
 			dialog->RemoveEventListener(Rml::EventId::Dblclick, this);
 			dialog->RemoveEventListener(Rml::EventId::Keydown, this);
+			dialog->RemoveEventListener(Rml::EventId::Mousedown, this);
 			dialog->RemoveEventListener(g_dialogCloseEvent, this);
 			dialog->RemoveEventListener(Rml::EventId::Unload, this);
 		}
@@ -357,7 +358,8 @@ namespace gnubase::ui
 		return [this, done = reportFailure(window), id = window.id()](const engine::Result& result)
 		{
 			done(result);
-			reopenStartScreen(id);
+			// Posted after done's error, which is posted too: the error opens first and the start screen waits for it.
+			m_shell.post([this, id] { reopenStartScreen(id); });
 		};
 	}
 

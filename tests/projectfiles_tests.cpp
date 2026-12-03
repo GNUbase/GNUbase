@@ -29,6 +29,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -2387,6 +2388,19 @@ TEST_CASE("the start screen's context menus remove recent projects and rename an
 	REQUIRE(app.waitUntil(
 		[&texts] { return texts("#start-templates listitem") == std::vector<std::string>{"Big Band", "Duo"}; }));
 
+	// A name another template has is an error, which shows before the start screen opens again.
+	rightClick("#start-templates listitem[value=0]");
+	click(app, "#rename-template");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#template-name"); }));
+	app.ui().text(std::nullopt, "Duo");
+	click(app, "#save-template-dialog button.primary");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+	CHECK_THAT(errorMessage(app), ContainsSubstring("already"));
+	CHECK(!shown(app, "#start-screen"));
+	closeError(app);
+	REQUIRE(app.waitUntil(
+		[&texts] { return texts("#start-templates listitem") == std::vector<std::string>{"Big Band", "Duo"}; }));
+
 	// Delete asks first: Cancel keeps the template, Delete deletes it.
 	rightClick("#start-templates listitem[value=1]");
 	click(app, "#delete-template");
@@ -2400,6 +2414,34 @@ TEST_CASE("the start screen's context menus remove recent projects and rename an
 		app.waitUntil([&texts] { return texts("#start-templates listitem") == std::vector<std::string>{"Big Band"}; }));
 	CHECK(app.call("project.templates").at("templates").size() == 1);
 	click(app, "#start-screen button[result=cancel]");
+}
+
+TEST_CASE("quitting while the start screen's menu asks about a template doesn't open the start screen again", "[ui]")
+{
+	const auto menuItem = GENERATE(table<std::string, std::string>(
+		{{"#rename-template", "#save-template-dialog"}, {"#delete-template", "#delete-template-dialog"}}));
+	const std::string item = std::get<0>(menuItem);
+	const std::string dialog = std::get<1>(menuItem);
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	app.call("project.saveTemplate", {{"name", "Band"}});
+	app.call("track.add", {{"type", "audio"}});
+	app.appUi().openStartScreen();
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#start-templates listitem").size() == 1; }));
+	app.ui().click(
+		std::nullopt, {"#start-templates listitem[value=0]", 0, std::nullopt}, gnubase::ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, item);
+	REQUIRE(app.waitUntil([&app, &dialog] { return shown(app, dialog); }));
+
+	// The quit request closes the dialog, and its question comes next instead of the start screen.
+	closeLastWindow(app);
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#discard-changes-dialog"); }));
+	CHECK(elements(app, dialog).empty());
+	CHECK(elements(app, "#start-screen").empty());
+	CHECK(app.call("project.templates").at("templates").size() == 1);
+	click(app, "#discard-changes");
+	REQUIRE(app.waitUntil([&app] { return !app.shell().running(); }));
 }
 
 TEST_CASE("File > Save as Template and Back up Project", "[ui]")
