@@ -865,6 +865,8 @@ TEST_CASE("audioCd.import copies CD tracks into WAV files and imports them onto 
 TEST_CASE("audioCd.import in secure mode reads again until two reads agree", "[integration]")
 {
 	SavedProject song;
+	// The hitpoint detection an import starts could end between the project snapshots compared below.
+	run(song.client, "settings.set", {{"key", "editing.automaticHitpointDetection"}, {"value", false}});
 	const auto drive = insertFakeDrive(song.engine);
 	drive->wrongReads = 1;
 	REQUIRE(importCd(song.client, {{"tracks", {{{"number", 1}, {"name", "fast"}}}}}).at("state") == "done");
