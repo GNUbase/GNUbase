@@ -1076,6 +1076,17 @@
 	{
 		color: #17202d;
 	}
+	.key-editor-grid .tool-rectangle
+	{
+		border-width: 1dp;
+		border-color: #0969da;
+		background-color: #0969da1a;
+	}
+	.key-editor-trim-line
+	{
+		height: 1dp;
+		background-color: #0969da;
+	}
 	.key-editor-step-cursor
 	{
 		background-color: #0969da;
@@ -2016,7 +2027,7 @@
 	.track-list .track-name
 	{
 	}
-	.track-list listitem[type=folder] .track-color[color]
+	.track-list listitem[type=folder]:not(.colorized) .track-color[color]
 	{
 	}
 	.track-list listitem.selected .track-color[color]

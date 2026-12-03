@@ -2,12 +2,17 @@
 // The list editor's side of the engine (#130, docs/features/list-editor.md): the editor views' content, key or list,
 // and the selected controller events. tests/listeditor_ui_tests.cpp drives the list editor in the app.
 #include "engine/engine.h"
+#include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <utility>
+#include <vector>
 
 using Catch::Matchers::ContainsSubstring;
 using namespace gnubase;
@@ -112,4 +117,42 @@ TEST_CASE("the list editor's selected controller events are view state of the ed
 	CHECK(
 		f.call("editor.get", {{"editor", "window"}}).at("controllerSelection") == Json::array({f.selected(f.volume)}));
 	CHECK(f.call("editor.close", {{"editor", "window"}}).at("controllerSelection").empty());
+}
+
+TEST_CASE("the MIDI SysEx Editor reads the first message of a .syx file and writes one", "[unit]")
+{
+	Fixture f;
+	const test::TempDir folder;
+	const auto write = [](const std::filesystem::path& file, const std::vector<unsigned char>& bytes)
+	{
+		std::ofstream out(file, std::ios::binary);
+		out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+	};
+	// Only the first dump of the file (reference manual p. 1258), past whatever comes before it.
+	const std::filesystem::path dumps = folder.path() / "dumps.syx";
+	write(dumps, {0x00, 0xF0, 0x43, 0x10, 0x4C, 0xF7, 0xF0, 0x41, 0xF7});
+	CHECK(f.call("midiFile.readSysex", {{"path", dumps.u8string()}}).at("data") ==
+		Json::array({0xF0, 0x43, 0x10, 0x4C, 0xF7}));
+
+	// Written as it is, and read back.
+	const std::filesystem::path written = folder.path() / "written.syx";
+	f.call("midiFile.writeSysex", {{"path", written.u8string()}, {"data", {0xF0, 0x7E, 0x01, 0xF7}}});
+	std::ifstream in(written, std::ios::binary);
+	const std::vector<unsigned char> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+	CHECK(bytes == std::vector<unsigned char>{0xF0, 0x7E, 0x01, 0xF7});
+	CHECK(f.call("midiFile.readSysex", {{"path", written.u8string()}}).at("data") ==
+		Json::array({0xF0, 0x7E, 0x01, 0xF7}));
+
+	// A file without a whole message, a message without its F0 and F7 or with a byte over 7F, a file that isn't there.
+	const std::filesystem::path broken = folder.path() / "broken.syx";
+	write(broken, {0xF0, 0x43, 0x90, 0xF7});
+	CHECK_THAT(f.fails("midiFile.readSysex", {{"path", broken.u8string()}}), ContainsSubstring("no SysEx message"));
+	write(broken, {0x43, 0x10});
+	CHECK_THAT(f.fails("midiFile.readSysex", {{"path", broken.u8string()}}), ContainsSubstring("no SysEx message"));
+	CHECK_THAT(f.fails("midiFile.readSysex", {{"path", (folder.path() / "missing.syx").u8string()}}),
+		ContainsSubstring("can't read"));
+	CHECK_THAT(f.fails("midiFile.writeSysex", {{"path", written.u8string()}, {"data", {0x43, 0xF7}}}),
+		ContainsSubstring("F0"));
+	CHECK_THAT(f.fails("midiFile.writeSysex", {{"path", written.u8string()}, {"data", {0xF0, 0x80, 0xF7}}}),
+		ContainsSubstring("0 to 127"));
 }

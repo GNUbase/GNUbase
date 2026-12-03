@@ -25,7 +25,9 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   failure or cancellation. Cancellation and failure remove the files made by the job.
 - **What a private render keeps.** Its snapshot is a copy of the starting one with only the selected channels or
   busses and their upstream audio and MIDI dependencies, so a field added to `RenderSnapshot` later is kept as well.
-  Routing indices are remapped within that snapshot; unrelated plugins and sampler reads are left out. A slot that was
+  Routing indices are remapped within that snapshot; unrelated plugins and sampler reads are left out, and so are the
+  channels that another channel's solo silences or that are on disabled tracks, which play silence, unless they send
+  notes into the render through a MIDI send, which plays while they are silent. A slot that was
   active in the live engine must become active in the private renderer too, or the job fails rather than silently
   exporting without that plugin; so must one still loading live, which is about to play. The private plugins are made
   in offline mode, so that their own `setProcessMode` is offline before they are activated, and the live plugins never
@@ -89,6 +91,14 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   `mixdown.export` with the checked channels over the locator range; the dialog closes, or stays and shows why the
   export failed, or that no channel is checked. The render progress appears in a separate, nonmodal dialog with Cancel;
   editing stays available.
+- **Export as** (p. 1483) selects `mixdown.export`'s `channelMode`: Interleaved (the default) keeps the output's mono,
+  stereo or surround format; Split Channels writes a mono file per speaker; Mono Downmix writes one mono file; L/R
+  Channels from Surround writes only the left and right speakers into a stereo file. The choice applies to every checked
+  channel and every offered file type, through the same engine command as MCP and Lua. If a checked output has no left
+  and right speakers, exporting L/R keeps the dialog open with the engine's reason, without starting a job or creating
+  the destination folder; changing the mode keeps the other fields ready for another export. Cancel starts no export,
+  and reopening the dialog starts with Interleaved. The bit-depth handler is attached after the controls are created, so
+  populating its choices cannot call it before Dither exists.
 - **File > Export > Quick Audio Export...** (`file.quickExport`) asks for a WAV file in the OS's file dialog, adds
   `.wav` to a name without an extension, and sends `mixdown.quickExport`. Its render progress appears as the Export
   Audio Mixdown's does, with Cancel. A refused or failed export shows why in the project error dialog
@@ -100,8 +110,7 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
 - Real-time export (p. 1485), with the meters updating.
 - Cycle marker and arranger ranges (p. 1480), and the Effects choices for several channels: dry, and through groups,
   sends and the master (p. 1484).
-- The export dialog's channel mode selector (p. 1483); marker and iXML chunks; the Broadcast Wave chunk in the export
-  dialog.
+- Marker and iXML chunks; the Broadcast Wave chunk in the export dialog.
 - The export queue, saved with the project (pp. 1490–1494); file format presets (p. 1501); naming schemes
   (pp. 1486–1488); Always Ask for conflicts; After Export (create an audio track, insert into the pool, new project).
 - Keep Dialog Open; a folder chooser and recent paths; Show in Explorer/Finder; channel search and syncing the
@@ -125,6 +134,13 @@ MIDI played into the live engine with `midi.inject` stays out of an export. `tes
 that a second client can edit and remove an exported track while the job is held, without changing its audio, and that
 exports take no track locks. `tests/mixdown_ui_tests.cpp` drives the real export dialog, the render progress and Cancel
 through the automation API.
+
+The Export as cases in `tests/mixdown_ui_tests.cpp` check all four choices, the default, Cancel and reopening, and
+compare the exported files and samples with the corresponding engine exports on mono, stereo and 5.1 outputs. They cover
+WAV, AIFF and FLAC, rate conversion, multiple selected channels split into mono files, dither and individual
+normalization, and correction of a refused mono-to-L/R export without losing the other fields. A dialog image is written
+to the test output for layout inspection. A log regression checks that loading the dialog does not call the bit-depth
+handler before Dither exists and that changing the bit depth still updates Dither.
 
 The channel mode tests in `tests/mixdown_tests.cpp` compare split and L/R files with the corresponding interleaved
 samples, covering mono, stereo, LRS+LFE, 5.1 and 7.1, multiple channels in one pass, the stereo panner and every render

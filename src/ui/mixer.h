@@ -175,6 +175,9 @@ namespace gnubase::ui
 		void showStates();
 		void buildStrips(const std::vector<const MixerChannel*>& strips);
 		void updateStrip(Rml::Element& strip, const MixerChannel& channel);
+		// The strip's tint: its track's color, the name's attribute color, as background-color at the color strength,
+		// or none, the theme's look.
+		void tintStrip(Rml::Element& strip) const;
 		void showVisibilityList();
 		void setHidden(uint64_t id, bool hidden);
 		void setTypeHidden(const std::string& type, bool hidden);
@@ -189,7 +192,8 @@ namespace gnubase::ui
 		void setRouting(const MixerChannel& source, const std::string& param, uint64_t destination);
 		// The selected channels' tracks, in mixer order, without those inside other selected folders.
 		std::vector<uint64_t> selectedTracks() const;
-		// The visibility agents that work on the selection (reference manual p. 456).
+		// The visibility agents that work on the selection, the tracks' data or a channel's connections (reference
+		// manual p. 456).
 		void agent(const std::string& agent);
 		// Move Selected Channels (reference manual p. 496): newFolder, previous, next, first or last.
 		void moveSelected(const std::string& command);
@@ -290,6 +294,12 @@ namespace gnubase::ui
 		bool m_dropping = false;                        // while another project drops the notes being typed
 		SoloHold m_soloHold;
 		double m_defaultSendLevel = 0.0; // the user setting audio.defaultSendLevel
+		// Colorize Mixer Channels (reference manual pp. 1621-1622): ui.colorizeMixerChannels, ui.colorStrength,
+		// ui.showSelectedChannelColor and ui.selectionBrightness, which tintStrip applies.
+		bool m_colorize = false;
+		int64_t m_colorStrength = 50;
+		bool m_showSelectedColor = false;
+		int64_t m_selectionBrightness = 50;
 		// The Global Meter Settings (reference manual p. 467): meter.holdPeaks, meter.holdForever, meter.peakHoldTime;
 		// and meter.fallback (p. 1614).
 		bool m_holdPeaks = true;

@@ -64,7 +64,7 @@ namespace gnubase::engine
 		MidiPorts(const MidiPorts&) = delete;
 		MidiPorts& operator=(const MidiPorts&) = delete;
 
-		// Registers midi.padListen, midi.activityListen, midi.ports, midi.setPort, midi.reset, midiDevice.sendControl,
+		// Registers midi.padListen, midi.activityListen, midi.ports, midi.setPort, midiDevice.sendControl,
 		// midi.refresh, midi.monitor and midi.activity. When a backend's ports change, the engine refreshes them on its
 		// own.
 		void registerCommands(Engine& engine);
@@ -106,6 +106,8 @@ namespace gnubase::engine
 		// Command thread: All Notes Off and Reset All Controllers on every MIDI channel of the open outputs, now
 		// (midi.reset).
 		void reset();
+		// Audio thread: queues the same reset at the block's host time, without opening ports or doing I/O.
+		void queueReset(HostTime time) noexcept;
 
 		// Command thread: midiDevice.sendControl, a control of a MIDI device's panel to the device's output now.
 		// False if the device has no output.
@@ -121,6 +123,9 @@ namespace gnubase::engine
 		// sender thread passes them on to the port, which sends them then. What doesn't fit is dropped.
 		void send(int slot, const graph::EventBuffer& events, HostTime time, double sampleRate, HeldNotes& held,
 			int64_t onlyOutput = -1, bool ownEnds = false) noexcept;
+		// Audio thread: the same for MIDI 1.0 messages, such as MIDI clock and timecode (SyncOutput), each at its
+		// offset.
+		void send(int slot, const audio::MidiBuffer& messages, HostTime time, double sampleRate) noexcept;
 		// Audio thread: a channel left the output slot. Queues note-offs at time for the notes in held that staying,
 		// those of the channels still playing there, doesn't hold, and forgets held's notes.
 		void release(int slot, HeldNotes& held, const HeldNotes& staying, HostTime time) noexcept;
@@ -319,6 +324,7 @@ namespace gnubase::engine
 		std::mutex m_outputMutex; // guards m_outputs between the command thread and the sender
 		std::vector<std::unique_ptr<gnubase::midi::Output>> m_outputs; // null while its port isn't there
 		std::map<std::string, int> m_outputSlots;
+		std::atomic<int> m_outputCount{0}; // published for queueReset; slots never go away
 		rt::Semaphore m_sendWake;
 		std::atomic<bool> m_stopSending{false};
 		std::thread m_sender;

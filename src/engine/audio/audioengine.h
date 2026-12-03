@@ -11,6 +11,7 @@
 #include "engine/audio/recorder.h"
 #include "engine/audio/sampleloader.h"
 #include "engine/audio/sequencer.h"
+#include "engine/audio/syncoutput.h"
 #include "engine/audio/transport.h"
 #include "engine/graph/graph.h"
 #include "engine/jobs/jobs.h"
@@ -101,7 +102,9 @@ namespace gnubase::engine
 		// audio.analyze, audio.compare and audio.record are in analysiscommands.cpp, midi.inject and midi.capture in
 		// miditap.cpp.
 		void registerCommands(Engine& engine);
-		Jobs::Work mixdownWork(const Json& parameters, const Json& project);
+		// compileProject renders project, which the live snapshot needn't be (track.renderInPlace's complete signal
+		// path).
+		Jobs::Work mixdownWork(const Json& parameters, const Json& project, bool compileProject = false);
 
 		// Command thread: the user setting audio.stopAfterPunchOut, for the transport.
 		void setStopAfterPunchOut(bool stop);
@@ -119,6 +122,8 @@ namespace gnubase::engine
 		void readMeters(MeterFrame& frame); // metercommands.cpp
 		// Command thread: what the MIDI and instrument tracks chase when playback jumps (MidiSequencer).
 		void setChase(const MidiChase& chase);
+		// Command thread: the MIDI preference Reset on Stop.
+		void setMidiResetOnStop(bool on) { m_midiResetOnStop.store(on, std::memory_order_relaxed); }
 		// Any thread: reads the samplers' samples asked for from now on with read (SampleLoader::setRead).
 		void setSampleReader(SampleLoader::Read read);
 		void setRenderPluginFactory(plugins::SlotInstances::Factory factory)
@@ -256,7 +261,9 @@ namespace gnubase::engine
 			time::TempoMap tempo{120.0};                  // the project's, for the tempo in each transport block
 			std::shared_ptr<const ArrangerPlan> arranger; // what arranger mode plays
 			double sampleRate = 48000.0;                  // the project's: transport positions are in its samples
-			uint64_t generation = 0;                      // counts up from 1
+			time::FrameRate frameRate = time::g_fps25;    // the project's, and its start time, for MIDI timecode
+			double startTime = 0.0;
+			uint64_t generation = 0; // counts up from 1
 			std::vector<Release> releases;
 			MidiTap::Sequencers sequencers;     // of the MIDI and instrument channels, for midi.inject
 			std::vector<uint64_t> destinations; // per sequencer, where it plays (MidiSequencer::playOn)
@@ -268,7 +275,9 @@ namespace gnubase::engine
 			ChordPadKeys chordPadKeys; // what MIDI inputs' notes on the chord pads' remote keys play
 			// Per sequencer, its input transformer, which changes its input after the MIDI thru.
 			std::vector<InputTransform> inputTransformers;
-			MidiTap::Instruments instruments; // for midi.capture
+			MidiTap::Instruments instruments;                       // for midi.capture
+			std::vector<std::shared_ptr<ChannelState>> midiStates;  // the strips' held notes and deferred controllers
+			std::vector<std::shared_ptr<MidiSendTap>> midiSendTaps; // instrument sends' held notes
 			// The MIDI channels that play to a MIDI output port: their node, the port's slot and the notes they hold
 			// there (MidiPorts::send), in the order of the channels.
 			std::vector<PortOutput> midiOutputs;
@@ -660,6 +669,7 @@ namespace gnubase::engine
 		std::map<ObjectId, int> m_sourceNodes;          // rebuild: per channel
 		Transport m_transport;                          // advanced by the audio thread
 		MidiPorts m_midi;
+		SyncOutput m_sync; // MIDI clock and timecode to the ports
 		// The block's events from all MIDI inputs: MIDI thru (MidiTap::thru), the recorder.
 		graph::EventBuffer m_midiInput;
 		PortInputs m_portInputs;           // and from the single ports that tracks play
@@ -694,6 +704,10 @@ namespace gnubase::engine
 		std::atomic<bool> m_meterHoldOnStop{true};
 		rt::TripleBuffer<PerformanceData> m_performance;
 		std::atomic<bool> m_resetPerformance{false};
+		std::atomic<bool> m_midiReset{false}; // manual reset requested by the command thread
+		std::atomic<bool> m_midiResetOnStop{false};
+		uint64_t m_midiStopRequests = 0;      // audio thread: the transport's stops seen last
+		bool m_midiWasPlaying = false;        // audio thread: playing or counting in in the preceding block
 		uint64_t m_deviceOverloadsBefore = 0; // the device's overloads when the measurement started
 		uint64_t m_deviceOverloadsKept = 0;   // the dropouts of the devices before an audio.reset
 

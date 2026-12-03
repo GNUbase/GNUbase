@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // MIDI output (#2173, reference manual p. 349): a MIDI track routed to a MIDI output port plays its events there, at
 // the host times of their frames, through a queue the audio thread fills and a thread of its own empties.
+#include "engine/audio/syncoutput.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/time/tempomap.h"
@@ -10,6 +11,7 @@
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <chrono>
@@ -755,6 +757,218 @@ TEST_CASE("midi.reset sends All Notes Off and Reset All Controllers to the MIDI 
 	CHECK(controls == expected);
 }
 
+TEST_CASE("MIDI resets release held port notes as well as resetting controllers", "[integration]")
+{
+	const bool manual = GENERATE(false, true);
+	CAPTURE(manual);
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "settings.set", {{"key", "midi.resetOnStop"}, {"value", !manual}});
+	Json routing = toSynth();
+	routing["midiChannel"] = 2;
+	setup.midiTrack({{0, g_quarter, 60}}, routing);
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 64}});
+	const std::vector<Arrived> started = setup.wait(1);
+	REQUIRE(started.size() == 1);
+	CHECK(started[0].bytes == std::vector<int>{0x92, 60});
+	run(client, manual ? "midi.reset" : "transport.stop");
+	run(client, "audio.render", {{"frames", 64}});
+	const auto controls = setup.waitForControls(32);
+	std::vector<std::vector<int>> expected;
+	for (int channel = 0; channel < 16; ++channel)
+		for (const int controller : {123, 121})
+			expected.push_back({0xB0 | channel, controller, 0});
+	CHECK(controls == expected);
+	const std::vector<Arrived> notes = setup.wait(2);
+	REQUIRE(notes.size() == 2);
+	CHECK(notes[1].bytes == std::vector<int>{0x82, 60});
+}
+
+TEST_CASE("midi.reset releases instrument notes and resets every MIDI channel", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	const Json channel = run(client, "track.add", {{"type", "instrument"}}).at("channel").at("id");
+	run(client, "channel.set",
+		{{"channel", channel}, {"instrument", "testSynth"},
+			{"midiInserts", {{"slots", {{{"effect", "transformer"}, {"parameters", {{"value", 12}}}}}}}}});
+	run(client, "midi.inject",
+		{{"channel", channel}, {"direct", true},
+			{"messages",
+				{{{"position", 0}, {"bytes", {0x90, 60, 100}}}, {{"position", 0}, {"bytes", {0x9F, 72, 100}}}}}});
+	run(client, "audio.render", {{"frames", 64}});
+	run(client, "midi.capture", {{"start", true}});
+	const Json before = run(client, "project.get");
+	run(client, "midi.reset");
+	run(client, "audio.render", {{"frames", 64}});
+	const Json captured = run(client, "midi.capture").at("captured");
+	std::vector<std::vector<int>> controls;
+	std::vector<std::vector<int>> offs;
+	for (const Json& message : captured)
+	{
+		const auto bytes = message.at("bytes").get<std::vector<int>>();
+		if ((bytes[0] & 0xF0) == 0xB0)
+			controls.push_back(bytes);
+		if ((bytes[0] & 0xF0) == 0x80)
+			offs.push_back(bytes);
+	}
+	std::vector<std::vector<int>> expected;
+	for (int midiChannel = 0; midiChannel < 16; ++midiChannel)
+		for (const int controller : {123, 121})
+			expected.push_back({0xB0 | midiChannel, controller, 0});
+	CHECK(controls == expected);
+	CHECK(offs == std::vector<std::vector<int>>{{0x80, 60, 0}, {0x8F, 72, 0}});
+	CHECK(run(client, "project.get") == before);
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(run(client, "midi.capture").at("captured").empty());
+}
+
+TEST_CASE("midi.reset forgets held notes in MIDI inserts and pre sends", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	const Json instrument = run(client, "track.add", {{"type", "instrument"}}).at("channel").at("id");
+	const ObjectId source = setup.midiTrack({}, {{"output", instrument}});
+	run(client, "channel.set", {{"channel", instrument}, {"instrument", "testSynth"}});
+	run(client, "channel.set",
+		{{"channel", source}, {"modifiers", {{"transpose", 12}}},
+			{"midiInserts", {{"slots", {{{"effect", "arpeggiator"}}}}}},
+			{"midiSends", {{"pre", true}, {"slots", {{{"effect", "arpeggiator"}}}}}}});
+	run(client, "midi.inject", {{"channel", source}, {"messages", {{{"position", 0}, {"bytes", {0x90, 60, 100}}}}}});
+	run(client, "audio.render", {{"frames", 512}});
+	run(client, "midi.capture", {{"start", true}});
+	run(client, "midi.reset");
+	run(client, "audio.render", {{"frames", 24000}});
+	const Json captured = run(client, "midi.capture").at("captured");
+	for (const Json& message : captured)
+		CHECK((message.at("bytes")[0].get<int>() & 0xF0) != 0x90);
+	run(client, "midi.inject",
+		{{"channel", source}, {"messages", {{{"position", 24512}, {"bytes", {0x90, 64, 100}}}}}});
+	run(client, "audio.render", {{"frames", 4096}});
+	const Json again = run(client, "midi.capture").at("captured");
+	bool played = false;
+	for (const Json& message : again)
+		played = played || (message.at("bytes")[0].get<int>() & 0xF0) == 0x90;
+	CHECK(played);
+}
+
+TEST_CASE("Reset on Stop resets instruments and open MIDI ports only when enabled", "[integration]")
+{
+	const bool enabled = GENERATE(false, true);
+	Setup setup;
+	Client& client = setup.client;
+	CHECK(run(client, "settings.get", {{"key", "midi.resetOnStop"}}).at("value") == false);
+	run(client, "settings.set", {{"key", "midi.resetOnStop"}, {"value", enabled}});
+	setup.midiTrack({}, toSynth());
+	const Json channel = run(client, "track.add", {{"type", "instrument"}}).at("channel").at("id");
+	run(client, "channel.set", {{"channel", channel}, {"instrument", "testSynth"}});
+	run(client, "transport.play");
+	run(client, "midi.inject", {{"channel", channel}, {"messages", {{{"position", 0}, {"bytes", {0x90, 60, 100}}}}}});
+	run(client, "audio.render", {{"frames", 64}});
+	run(client, "midi.capture", {{"start", true}});
+	SECTION("Stop")
+	{
+		run(client, "transport.stop");
+	}
+	SECTION("Toggle")
+	{
+		run(client, "transport.toggle");
+	}
+	SECTION("Stop and restart before another block")
+	{
+		run(client, "transport.stop");
+		run(client, "transport.play");
+	}
+	SECTION("Automatic punch out")
+	{
+		run(client, "settings.set", {{"key", "audio.stopAfterPunchOut"}, {"value", true}});
+		run(client, "transport.set", {{"left", 100}, {"right", 128}, {"punchIn", true}, {"punchOut", true}});
+		run(client, "audio.render", {{"frames", 64}});
+		CHECK(run(client, "transport.get").at("playing") == false);
+	}
+	run(client, "audio.render", {{"frames", 64}});
+	const Json captured = run(client, "midi.capture").at("captured");
+	size_t resets = 0;
+	for (const Json& message : captured)
+		resets += (message.at("bytes")[0].get<int>() & 0xF0) == 0xB0 ? 1 : 0;
+	CHECK(resets == (enabled ? 32 : 0));
+	if (enabled)
+		CHECK(setup.waitForControls(32).size() == 32);
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(run(client, "midi.capture").at("captured").empty());
+}
+
+TEST_CASE("Reset on Stop resets instruments when a count-in is cancelled", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "settings.set", {{"key", "midi.resetOnStop"}, {"value", true}});
+	const Json channel = run(client, "track.add", {{"type", "instrument"}}).at("channel").at("id");
+	run(client, "channel.set", {{"channel", channel}, {"instrument", "testSynth"}});
+	run(client, "metronome.set", {{"countIn", {{"enabled", true}}}});
+	REQUIRE(run(client, "transport.record").at("countingIn") == true);
+	run(client, "audio.render", {{"frames", 64}});
+	run(client, "midi.capture", {{"start", true}});
+	SECTION("Stop")
+	{
+		run(client, "transport.stop");
+	}
+	SECTION("Cancel recording and start playback before another block")
+	{
+		run(client, "transport.record", {{"record", false}});
+		run(client, "transport.play");
+	}
+	run(client, "audio.render", {{"frames", 64}});
+	const Json captured = run(client, "midi.capture").at("captured");
+	REQUIRE(captured.size() == 32);
+	CHECK(captured[0].at("bytes") == Json::array({0xB0, 123, 0}));
+	CHECK(captured[31].at("bytes") == Json::array({0xBF, 121, 0}));
+}
+
+TEST_CASE("Reset on Stop keeps controllers reset when returning to the start", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "settings.set", {{"key", "midi.resetOnStop"}, {"value", true}});
+	const Json added = run(client, "track.add", {{"type", "instrument"}});
+	run(client, "channel.set", {{"channel", added.at("channel").at("id")}, {"instrument", "testSynth"}});
+	const Json part =
+		run(client, "midiPart.add", {{"track", added.at("track").at("id")}, {"position", 0}, {"length", g_quarter}})
+			.at("part")
+			.at("id");
+	run(client, "controller.add",
+		{{"part", part}, {"controllers", {{{"position", 0}, {"number", 64}, {"value", 1.0}}}}});
+	run(client, "transport.set", {{"returnToStart", true}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 64}});
+	run(client, "midi.capture", {{"start", true}});
+	run(client, "transport.stop");
+	run(client, "audio.render", {{"frames", 64}});
+	const Json captured = run(client, "midi.capture").at("captured");
+	REQUIRE(captured.size() == 32);
+	CHECK(captured[31].at("bytes") == Json::array({0xBF, 121, 0}));
+}
+
+TEST_CASE("midi.reset clears deferred controllers on muted tracks", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	const Json instrument = run(client, "track.add", {{"type", "instrument"}}).at("channel").at("id");
+	run(client, "channel.set", {{"channel", instrument}, {"instrument", "testSynth"}});
+	const ObjectId source = setup.midiTrack({}, {{"output", instrument}, {"mute", true}});
+	run(client, "midi.inject", {{"channel", source}, {"messages", {{{"position", 0}, {"bytes", {0xB0, 64, 127}}}}}});
+	run(client, "audio.render", {{"frames", 64}});
+	run(client, "midi.reset");
+	run(client, "audio.render", {{"frames", 64}});
+	run(client, "midi.capture", {{"start", true}});
+	run(client, "channel.set", {{"channel", source}, {"mute", false}});
+	run(client, "audio.render", {{"frames", 64}});
+	const Json captured = run(client, "midi.capture").at("captured");
+	for (const Json& message : captured)
+		CHECK(message.at("bytes") != Json::array({0xB0, 64, 127}));
+}
+
 TEST_CASE("a MIDI device's panel sends its controls to the device's output port", "[integration]")
 {
 	// Device panels, reference manual pp. 1115-1117: controls assigned to MIDI controllers on the panel's channel.
@@ -1024,4 +1238,212 @@ TEST_CASE("equal drum notes on two explicit ports are chased and stopped indepen
 	setup.render();
 	CHECK(bytesOf(setup.wait(2)) == Messages{{0x90, 60}, {0x80, 60}});
 	CHECK(bytesOf(setup.waitForDrums(2)) == Messages{{0x90, 60}, {0x80, 60}});
+}
+
+namespace
+{
+	// A sync message as the generator made it: its frame and bytes.
+	struct Sent
+	{
+		uint32_t frame = 0;
+		std::vector<int> bytes;
+		bool operator==(const Sent& other) const { return frame == other.frame && bytes == other.bytes; }
+	};
+
+	std::vector<Sent> sentIn(const gnubase::audio::MidiBuffer& buffer)
+	{
+		std::vector<Sent> result;
+		for (const gnubase::audio::MidiMessage& message : buffer)
+		{
+			result.push_back(
+				{message.offset, std::vector<int>(message.bytes.begin(), message.bytes.begin() + message.size)});
+		}
+		return result;
+	}
+
+	// Plays segments ({offset, frames, position}) of a block of frames at 120 BPM and 48 kHz, or stands still with
+	// none; the project starts at startTime, at 25 fps.
+	struct SyncBlocks
+	{
+		gnubase::engine::SyncGenerator generator;
+		gnubase::time::TempoMap tempo{120.0};
+		SyncOptions options;
+		double startTime = 0.0;
+
+		void play(const std::vector<graph::TransportSegment>& segments, uint32_t frames = 4096)
+		{
+			graph::TransportBlock block;
+			block.playing = !segments.empty();
+			block.segments = segments.data();
+			block.segmentCount = segments.size();
+			generator.process(block, frames, tempo, 48000.0, gnubase::time::g_fps25, startTime, options);
+		}
+		std::vector<Sent> clock() const { return sentIn(generator.clock()); }
+		std::vector<Sent> mtc() const { return sentIn(generator.mtc()); }
+	};
+
+	// Keeps the system messages (clock, timecode) that arrive at a port in into, their status bytes only.
+	gnubase::midi::Receiver keepSystem(Setup& setup, std::vector<Arrived>& into)
+	{
+		return [&setup, &into](const gnubase::audio::MidiMessage& message, gnubase::HostTime time)
+		{
+			const std::scoped_lock lock(setup.mutex);
+			if (message.bytes[0] >= 0xF0)
+				into.push_back({{message.bytes[0]}, time});
+		};
+	}
+}
+
+TEST_CASE("MIDI clock starts with the song position and ticks 24 times per quarter note", "[unit]")
+{
+	SyncBlocks sync; // a clock every 1000 frames, a sixteenth every 6000
+	SECTION("from the project start, across blocks")
+	{
+		sync.play({{0, 4096, 0}});
+		CHECK(sync.clock() ==
+			std::vector<Sent>{{0, {0xF2, 0, 0}}, {0, {0xFA}}, {0, {0xF8}}, {1000, {0xF8}}, {2000, {0xF8}},
+				{3000, {0xF8}}, {4000, {0xF8}}});
+		sync.play({{0, 4096, 4096}});
+		CHECK(sync.clock() == std::vector<Sent>{{904, {0xF8}}, {1904, {0xF8}}, {2904, {0xF8}}, {3904, {0xF8}}});
+		sync.play({});
+		CHECK(sync.clock() == std::vector<Sent>{{0, {0xFC}}});
+	}
+	SECTION("from within a sixteenth: Continue, and the clock from the next one")
+	{
+		sync.play({{0, 8192, 1500}}, 8192);
+		CHECK(sync.clock() ==
+			std::vector<Sent>{
+				{0, {0xF2, 1, 0}}, {0, {0xFB}}, {4500, {0xF8}}, {5500, {0xF8}}, {6500, {0xF8}}, {7500, {0xF8}}});
+	}
+	SECTION("Always Send Start Message")
+	{
+		sync.options.alwaysSendStart = true;
+		sync.play({{0, 1000, 6000}}, 1000);
+		CHECK(sync.clock() == std::vector<Sent>{{0, {0xF2, 1, 0}}, {0, {0xFA}}, {0, {0xF8}}});
+	}
+	SECTION("a cycle's jump stops the clock and continues at the new position")
+	{
+		sync.play({{0, 2000, 0}, {2000, 2000, 12000}});
+		CHECK(sync.clock() ==
+			std::vector<Sent>{{0, {0xF2, 0, 0}}, {0, {0xFA}}, {0, {0xF8}}, {1000, {0xF8}}, {2000, {0xFC}},
+				{2000, {0xF2, 2, 0}}, {2000, {0xFB}}, {2000, {0xF8}}, {3000, {0xF8}}});
+	}
+	SECTION("Send MIDI Clock in Stop Mode")
+	{
+		sync.options.clockInStop = true;
+		sync.play({}, 2500);
+		CHECK(sync.clock() == std::vector<Sent>{{0, {0xF8}}, {1000, {0xF8}}, {2000, {0xF8}}});
+		sync.play({}, 2500);
+		CHECK(sync.clock() == std::vector<Sent>{{500, {0xF8}}, {1500, {0xF8}}});
+	}
+	SECTION("a faster tempo while playing continues at the new song position, without a burst of clocks")
+	{
+		sync.play({{0, 48000, 0}}, 48000);
+		sync.tempo = gnubase::time::TempoMap{130.0}; // the next clock moves from 48000 to 44308
+		sync.play({{0, 4096, 48000}});
+		CHECK(sync.clock() ==
+			std::vector<Sent>{
+				{0, {0xFC}}, {0, {0xF2, 9, 0}}, {0, {0xFB}}, {1846, {0xF8}}, {2769, {0xF8}}, {3692, {0xF8}}});
+	}
+	SECTION("a slower tempo while playing continues at the new song position, without a pause")
+	{
+		sync.play({{0, 48000, 0}}, 48000);
+		sync.tempo = gnubase::time::TempoMap{110.0}; // the next clock moves from 48000 to 52364
+		sync.play({{0, 8192, 48000}}, 8192);
+		CHECK(sync.clock() ==
+			std::vector<Sent>{{0, {0xFC}}, {0, {0xF2, 8, 0}}, {0, {0xFB}}, {4364, {0xF8}}, {5455, {0xF8}},
+				{6545, {0xF8}}, {7636, {0xF8}}});
+	}
+}
+
+TEST_CASE("MIDI timecode sends quarter frames from a full timecode on", "[unit]")
+{
+	SyncBlocks sync; // 25 fps: a quarter frame every 480 frames
+	SECTION("from the project start at one hour")
+	{
+		sync.startTime = 3600.0;
+		sync.play({{0, 4096, 0}});
+		// 01:00:00:00 at 25 fps, then piece 0 of frame 2.
+		CHECK(sync.mtc() ==
+			std::vector<Sent>{{0, {0xF1, 0x00}}, {480, {0xF1, 0x10}}, {960, {0xF1, 0x20}}, {1440, {0xF1, 0x30}},
+				{1920, {0xF1, 0x40}}, {2400, {0xF1, 0x50}}, {2880, {0xF1, 0x61}}, {3360, {0xF1, 0x72}},
+				{3840, {0xF1, 0x02}}});
+		CHECK(sync.clock().size() == 7);
+	}
+	SECTION("from within a timecode: the next full one")
+	{
+		sync.play({{0, 4096, 1000}});
+		CHECK(sync.mtc() == std::vector<Sent>{{2840, {0xF1, 0x02}}, {3320, {0xF1, 0x10}}, {3800, {0xF1, 0x20}}});
+		sync.play({{0, 4096, 5096}});
+		CHECK(sync.mtc().front() == Sent{184, {0xF1, 0x30}});
+	}
+	SECTION("stopping ends it")
+	{
+		sync.play({{0, 1000, 0}}, 1000);
+		sync.play({});
+		CHECK(sync.mtc().empty());
+	}
+	SECTION("a start time change while playing goes on with the next full timecode")
+	{
+		sync.play({{0, 4096, 0}});
+		sync.startTime = 10.0;
+		sync.play({{0, 4096, 4096}});
+		// 00:00:10:04, the first full timecode after 10.085 s.
+		CHECK(sync.mtc() == std::vector<Sent>{{3584, {0xF1, 0x04}}, {4064, {0xF1, 0x10}}});
+	}
+}
+
+TEST_CASE("sync.set sends MIDI clock and timecode to MIDI output ports", "[integration]")
+{
+	Setup setup;
+	std::vector<Arrived> clock;
+	std::vector<Arrived> mtc;
+	const std::unique_ptr<gnubase::midi::Input> clockInput = setup.backend.openInput("Synth", keepSystem(setup, clock));
+	const std::unique_ptr<gnubase::midi::Input> mtcInput = setup.backend.openInput("Drums", keepSystem(setup, mtc));
+	const Json defaults = run(setup.client, "sync.get");
+	CHECK(defaults.at("midiClock").at("ports").empty());
+	const Json set = run(setup.client, "sync.set",
+		{{"midiClock", {{"ports", {"dummy/out/Synth"}}}}, {"mtc", {{"ports", {"dummy/out/Drums"}}}}});
+	CHECK(gnubase::test::waitForEvent(setup.client, "sync.changed") == set);
+	CHECK(set == run(setup.client, "sync.get"));
+	CHECK(set.at("midiClock").at("alwaysSendStart") == false);
+	CHECK_THAT(
+		reject(setup.client, "sync.set", {{"midiClock", {{"port", "dummy/out/Synth"}}}}), ContainsSubstring("port"));
+	CHECK_THAT(reject(setup.client, "sync.set", {{"mtc", {{"ports", {"dummy/out/Synth", "dummy/out/Synth"}}}}}),
+		ContainsSubstring("dummy/out/Synth is listed twice"));
+	CHECK(run(setup.client, "sync.get") == set);
+	setup.play(0);
+	const std::vector<Arrived> clocks = setup.waitFor(clock, 7);
+	REQUIRE(clocks.size() == 7);
+	CHECK(clocks[0].bytes == std::vector<int>{0xF2});
+	CHECK(clocks[1].bytes == std::vector<int>{0xFA});
+	CHECK(clocks[6].bytes == std::vector<int>{0xF8});
+	CHECK(clocks[6].time - clocks[2].time == 83333333); // 4000 frames at 48 kHz
+	const std::vector<Arrived> frames = setup.waitFor(mtc, 9);
+	REQUIRE(frames.size() == 9);
+	CHECK(frames[8].time - frames[0].time == 80000000); // 8 quarter frames at 25 fps
+}
+
+TEST_CASE("sync.set while playing stops the clock at the ports it leaves and starts it with the song position at new "
+		  "ones",
+	"[integration]")
+{
+	Setup setup;
+	std::vector<Arrived> synth;
+	std::vector<Arrived> drums;
+	const std::unique_ptr<gnubase::midi::Input> synthInput = setup.backend.openInput("Synth", keepSystem(setup, synth));
+	const std::unique_ptr<gnubase::midi::Input> drumsInput = setup.backend.openInput("Drums", keepSystem(setup, drums));
+	run(setup.client, "sync.set", {{"midiClock", {{"ports", {"dummy/out/Synth"}}}}});
+	setup.play(0);
+	REQUIRE(setup.waitFor(synth, 7).size() == 7); // the song position, Start and 5 clocks
+	run(setup.client, "sync.set", {{"midiClock", {{"ports", {"dummy/out/Drums"}}}}});
+	setup.render();
+	const std::vector<Arrived> stopped = setup.waitFor(synth, 8);
+	REQUIRE(stopped.size() == 8);
+	CHECK(stopped.back().bytes == std::vector<int>{0xFC});
+	const std::vector<Arrived> started = setup.waitFor(drums, 3);
+	REQUIRE(started.size() >= 3);
+	CHECK(started[0].bytes == std::vector<int>{0xF2});
+	CHECK(started[1].bytes == std::vector<int>{0xFB});
+	CHECK(started[2].bytes == std::vector<int>{0xF8});
 }

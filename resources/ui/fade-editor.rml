@@ -8,7 +8,8 @@
      when it opened again, and gives the events back the fades they had then if Apply changed them, as one undo step.
      As Default (p. 387) makes the shapes and lengths shown the default fades (the user settings
      editing.defaultFadeIn and editing.defaultFadeOut) that Apply Standard Fade In and Out give, and leaves the dialog
-     open. -->
+     open. The Presets menu (p. 386) shows a preset's fades when it is chosen; Save Preset saves the fades shown as a
+     preset of the name typed (fade.savePreset), Remove Preset removes the one chosen (fade.removePreset). -->
 <rml>
 <head>
 	<title>Fades</title>
@@ -18,7 +19,7 @@
 			width: 520dp;
 		}
 
-		#fade-editor-fields
+		#fade-editor-fields, #fade-editor-presets
 		{
 			margin: 8dp 12dp 0 12dp;
 		}
@@ -38,6 +39,11 @@
 		.field select, .field input.text
 		{
 			width: 180dp;
+		}
+
+		.field button
+		{
+			margin-left: 6dp;
 		}
 
 		.row
@@ -73,13 +79,14 @@
 			return '<div class="field"><span class="label">' .. escape(label) .. "</span>" .. control .. "</div>"
 		end
 
-		local function dropDown(id, choices, current)
+		local function dropDown(id, choices, current, onchange)
 			local options = {}
 			for _, choice in ipairs(choices) do
-				options[#options + 1] = '<option value="' .. choice[1] .. '"' .. (choice[1] == current and " selected" or "") ..
-					">" .. escape(choice[2]) .. "</option>"
+				options[#options + 1] = '<option value="' .. escape(choice[1]) .. '"' ..
+					(choice[1] == current and " selected" or "") .. ">" .. escape(choice[2]) .. "</option>"
 			end
-			return '<select id="' .. id .. '">' .. table.concat(options) .. "</select>"
+			return '<select id="' .. id .. '"' .. (onchange and (' onchange="' .. onchange .. '"') or "") .. ">" ..
+				table.concat(options) .. "</select>"
 		end
 
 		local function valueOf(document, id)
@@ -125,6 +132,7 @@
 			dialog.first = first
 			dialog.applied = false
 			dialog.show(document)
+			dialog.showPresets(document, "")
 		end
 
 		-- Shows the first event's fades as they were when the dialog opened.
@@ -160,15 +168,71 @@
 			document:GetElementById("fade-editor-message").inner_rml = escape(text)
 		end
 
-		function dialog.asDefault(document)
+		-- The fades shown as the default fades and presets have them, lengths in seconds; nil if a length isn't one.
+		local function shownFades(document)
 			local inMs, outMs = lengths(document)
 			if inMs == nil or outMs == nil then
 				problem(document, "Lengths must be milliseconds, 0 or more")
+				return nil
+			end
+			return {fadeIn = {shape = valueOf(document, "fade-in-shape"), length = inMs / 1000},
+				fadeOut = {shape = valueOf(document, "fade-out-shape"), length = outMs / 1000}}
+		end
+
+		function dialog.asDefault(document)
+			local fades = shownFades(document)
+			if fades == nil then
 				return
 			end
-			local ok, failure = pcall(gnubase.settings.set, {values = {
-				["editing.defaultFadeIn"] = {shape = valueOf(document, "fade-in-shape"), length = inMs / 1000},
-				["editing.defaultFadeOut"] = {shape = valueOf(document, "fade-out-shape"), length = outMs / 1000}}})
+			local ok, failure = pcall(gnubase.settings.set,
+				{values = {["editing.defaultFadeIn"] = fades.fadeIn, ["editing.defaultFadeOut"] = fades.fadeOut}})
+			problem(document, ok and "" or tostring(failure))
+		end
+
+		-- The Presets menu with the user's fade presets (fade.presets), the one named chosen ("": none).
+		function dialog.showPresets(document, chosen)
+			local choices = {{"", ""}}
+			dialog.presets = {}
+			for _, preset in ipairs(gnubase.fade.presets().presets) do
+				choices[#choices + 1] = {preset.name, preset.name}
+				dialog.presets[preset.name] = preset.fades
+			end
+			document:GetElementById("fade-preset-field").inner_rml =
+				dropDown("fade-preset", choices, chosen, "FadeEditor.choosePreset(document)")
+		end
+
+		-- Shows the fades of the preset chosen, each length standing for the preset's exact one while it shows it.
+		function dialog.choosePreset(document)
+			local fades = dialog.presets[valueOf(document, "fade-preset")]
+			if fades == nil then
+				return
+			end
+			for prefix, fade in pairs({["fade-in"] = fades.fadeIn, ["fade-out"] = fades.fadeOut}) do
+				local ms = fade.length * 1000
+				document:GetElementById(prefix .. "-shape"):SetAttribute("value", fade.shape)
+				document:GetElementById(prefix .. "-length"):SetAttribute("value", string.format("%.1f", ms))
+				dialog.shown[prefix .. "-length"] = {string.format("%.1f", ms), ms}
+			end
+		end
+
+		function dialog.savePreset(document)
+			local fades = shownFades(document)
+			if fades == nil then
+				return
+			end
+			local name = valueOf(document, "fade-preset-name")
+			local ok, failure = pcall(gnubase.fade.savePreset, {name = name, fades = fades})
+			if ok then
+				dialog.showPresets(document, name)
+			end
+			problem(document, ok and "" or tostring(failure))
+		end
+
+		function dialog.removePreset(document)
+			local ok, failure = pcall(gnubase.fade.removePreset, {name = valueOf(document, "fade-preset")})
+			if ok then
+				dialog.showPresets(document, "")
+			end
 			problem(document, ok and "" or tostring(failure))
 		end
 
@@ -231,6 +295,18 @@
 <body onshow="FadeEditor.load(document)">
 	<dialog id="fade-editor">
 		<div class="dialog-titlebar">Fades</div>
+		<div id="fade-editor-presets">
+			<div class="field">
+				<span class="label">Preset</span>
+				<span id="fade-preset-field"/>
+				<button id="fade-preset-remove" onclick="FadeEditor.removePreset(document)">Remove Preset</button>
+			</div>
+			<div class="field">
+				<span class="label">Preset Name</span>
+				<input type="text" id="fade-preset-name" value=""/>
+				<button id="fade-preset-save" onclick="FadeEditor.savePreset(document)">Save Preset</button>
+			</div>
+		</div>
 		<div id="fade-editor-fields"/>
 		<div class="row">
 			<div id="fade-editor-message"/>

@@ -1,0 +1,472 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Channel configurations and multichannel tracks (#169, reference manual pp. 208-212): switching a channel between
+// mono and stereo, splitting multichannel tracks into mono tracks and merging mono tracks into multichannel ones. The
+// split and merged files are written on the command thread, as audioFile.import splits files; each command is one undo
+// step made of the commands a client would send, and the files it wrote stay for redo.
+#include "engine/document/multichannel.h"
+
+#include "engine/audiofile/audiofile.h"
+#include "engine/audiofile/resampler.h"
+#include "engine/document/channelformat.h"
+#include "engine/document/document.h"
+#include "engine/document/projectmodel.h"
+#include "engine/document/serialize.h"
+#include "engine/document/warp.h"
+#include "engine/engine.h"
+#include "engine/media/backup.h"
+#include "engine/time/tempomap.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstddef>
+#include <exception>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+namespace gnubase::engine
+{
+	namespace
+	{
+		namespace fs = std::filesystem;
+
+		void require(bool condition, const std::string& message)
+		{
+			if (!condition)
+				throw CommandError(message);
+		}
+
+		ChannelFormat formatOf(const Project& project, const Track& track)
+		{
+			return track.channel == 0 ? ChannelFormat::None : project.channels.at(track.channel).format;
+		}
+
+		// The audio tracks the command works on, from top to bottom: the parameters' tracks, or without them every
+		// mono (mono) or multichannel audio track that isn't frozen.
+		std::vector<ObjectId> sourceTracks(const Project& project, const Json& parameters, bool mono)
+		{
+			const auto fits = [&project, mono](const Track& track)
+			{
+				const int channels = channelCount(formatOf(project, track));
+				return track.type == TrackType::Audio && (mono ? channels == 1 : channels > 1);
+			};
+			const char* kind = mono ? "mono" : "multichannel";
+			std::set<ObjectId> given;
+			for (const Json& item : parameters.value("tracks", Json::array()))
+			{
+				const auto found = project.trackById.find(item.get<ObjectId>());
+				require(found != project.trackById.end(), "no track " + item.dump());
+				require(fits(found->second), found->second.name + " isn't a " + kind + " audio track");
+				require(!found->second.frozen, found->second.name + " is frozen");
+				given.insert(found->first);
+			}
+			std::vector<ObjectId> tracks;
+			for (const ObjectId id : project.trackOrder())
+			{
+				const Track& track = project.trackById.at(id);
+				if (parameters.contains("tracks") ? given.count(id) != 0 : fits(track) && !track.frozen)
+					tracks.push_back(id);
+			}
+			require(!tracks.empty(), std::string("there is no ") + kind + " audio track");
+			return tracks;
+		}
+
+		// The folder in the project's media folder that the command writes its files into.
+		fs::path writeFolder(const ProjectModel& model, const char* name)
+		{
+			require(!model.file().empty(), "save the project first: the files go into the folder of its project file");
+			const fs::path folder = mediaFolderFor(fs::u8path(model.file())) / name;
+			std::error_code error;
+			fs::create_directories(folder, error);
+			require(!error, "can't create " + folder.u8string() + ": " + error.message());
+			return folder;
+		}
+
+		// Keep Source Tracks, Mute Source Tracks or Delete Source Tracks, once the new tracks are in.
+		void treatSource(ProjectModel& model, Project& project, ObjectId track, CommandContext& context)
+		{
+			const std::string source = context.parameters().value("source", std::string("keep"));
+			if (source == "mute")
+				model.runEdit("channel.set", project,
+					{{"channel", project.trackById.at(track).channel}, {"mute", true}}, context);
+			else if (source == "delete")
+				model.runEdit("track.remove", project, {{"track", track}}, context);
+		}
+
+		// A copy of a track right below it, with its channel settings and events, as the given format, panned to pan.
+		// Its audio parts are its own, not shared copies of the track's, as their events change on their own.
+		ObjectId copyAs(ProjectModel& model, Project& project, ObjectId track, const std::string& name,
+			ChannelFormat format, double pan, CommandContext& context)
+		{
+			const auto copy = model.runEdit("track.duplicate", project, {{"track", track}}, context)
+								  .at("track")
+								  .at("id")
+								  .get<ObjectId>();
+			for (auto& [id, part] : project.audioParts)
+				if (part.track == copy && part.shared != 0)
+				{
+					part.shared = 0; // the source's last copy leaves its group when the next edit syncs it
+					context.emit("audioPart.changed", {{"part", toJson(part)}});
+				}
+			model.runEdit("track.set", project, {{"track", copy}, {"name", name}}, context);
+			Json parameters = {
+				{"channel", project.trackById.at(copy).channel}, {"format", formatName(format)}, {"pan", pan}};
+			if (format != ChannelFormat::Stereo)
+				parameters["panner"] = "balance"; // the combined panner is a stereo channel's
+			model.runEdit("channel.set", project, parameters, context);
+			return copy;
+		}
+
+		// Writes a mono file of each channel of a media file into folder and adds them to the project.
+		std::vector<ObjectId> splitFile(ProjectModel& model, Project& project, const MediaFile& media,
+			const fs::path& folder, std::vector<std::string>& written, CommandContext& context)
+		{
+			std::set<std::string> taken = takenNames(folder);
+			const std::string stem = fs::u8path(media.path).stem().u8string();
+			std::vector<std::string> outputs;
+			try
+			{
+				for (int c = 0; c < media.channels; ++c)
+				{
+					const auto name = fs::u8path(stem + "-" + splitChannelName(media.channels, c) + ".wav");
+					outputs.push_back(createFreeFile(folder, name, taken).u8string());
+					written.push_back(outputs.back());
+				}
+				convertSampleRate(media.path, outputs, media.sampleRate);
+			}
+			catch (const std::exception& problem)
+			{
+				throw CommandError(problem.what());
+			}
+			std::vector<ObjectId> mono;
+			mono.reserve(outputs.size());
+			for (const std::string& path : outputs)
+				mono.push_back(model.runEdit("media.add", project, {{"path", path}}, context)
+						.at("media")
+						.at("id")
+						.get<ObjectId>());
+			return mono;
+		}
+
+		Json splitToMono(ProjectModel& model, Project& project, CommandContext& context)
+		{
+			const std::vector<ObjectId> tracks = sourceTracks(project, context.parameters(), false);
+			const fs::path folder = writeFolder(model, "Split");
+			std::map<ObjectId, std::vector<ObjectId>> splitMedia;    // a media file's mono files
+			std::map<std::pair<ObjectId, int>, ObjectId> splitClips; // a clip's per channel
+			std::vector<std::string> written;
+			Json added = Json::array();
+			try
+			{
+				for (const ObjectId id : tracks)
+				{
+					const Track source = project.trackById.at(id);
+					const ChannelFormat format = formatOf(project, source);
+					const int count = channelCount(format);
+					std::vector<ObjectId> copies(static_cast<size_t>(count));
+					// Each copy goes right below the source track, the last channel's first.
+					for (int c = count - 1; c >= 0; --c)
+					{
+						const std::string speaker = speakerName(speakers(format).at(static_cast<size_t>(c)));
+						// A split stereo track's mono tracks are panned hard left and right (reference manual p. 210).
+						double pan = 0.0;
+						if (format == ChannelFormat::Stereo)
+							pan = c == 0 ? -1.0 : 1.0;
+						const ObjectId copy =
+							copyAs(model, project, id, source.name + " " + speaker, ChannelFormat::Mono, pan, context);
+						copies[static_cast<size_t>(c)] = copy;
+						std::vector<ObjectId> gone;
+						for (auto& [eventId, event] : project.audioEvents)
+						{
+							if (event.track != copy)
+								continue;
+							const Clip clip = project.clips.at(event.clip);
+							const MediaFile media = project.media.at(clip.media);
+							// A mono file plays on the first two tracks as it is; a file with fewer channels than the
+							// track has none for the others.
+							if (media.channels == 1 ? c >= 2 : c >= media.channels)
+								gone.push_back(eventId);
+							if (media.channels == 1 || c >= media.channels)
+								continue;
+							auto& mono = splitMedia[media.id];
+							if (mono.empty())
+								mono = splitFile(model, project, media, folder, written, context);
+							ObjectId& split = splitClips[{clip.id, c}];
+							if (split == 0)
+							{
+								Clip copied = clip;
+								copied.id = project.newId();
+								copied.media = mono.at(static_cast<size_t>(c));
+								copied.name = clip.name + " " + splitChannelName(media.channels, c);
+								project.clips[copied.id] = copied;
+								context.emit("clip.added", {{"clip", toJson(copied)}});
+								split = copied.id;
+							}
+							event.clip = split;
+							context.emit("audioEvent.changed", {{"event", toJson(event)}});
+						}
+						for (const ObjectId event : gone)
+							model.runEdit("audioEvent.remove", project, {{"event", event}}, context);
+					}
+					for (const ObjectId copy : copies)
+						added.push_back(copy);
+					treatSource(model, project, id, context);
+				}
+			}
+			catch (...)
+			{
+				removeFiles(written);
+				throw;
+			}
+			return {{"tracks", std::move(added)}};
+		}
+
+		// The name of the track that tracks merge into, from the topmost one's (reference manual p. 211): without the
+		// first channel's suffix, such as "_L" or "(L)", or else with the format added.
+		std::string mergedName(const std::string& name, ChannelFormat format)
+		{
+			const std::string speaker = speakerName(speakers(format).front());
+			for (const std::string& suffix : {"(" + speaker + ")", speaker})
+			{
+				if (name.size() <= suffix.size() ||
+					name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0)
+					continue;
+				std::string stem = name.substr(0, name.size() - suffix.size());
+				if (suffix == speaker && std::isalnum(static_cast<unsigned char>(stem.back())) != 0)
+					continue; // part of a word, such as the L of "Vocal"
+				while (!stem.empty() && std::string(" _-.").find(stem.back()) != std::string::npos)
+					stem.pop_back();
+				if (!stem.empty())
+					return stem;
+			}
+			return name + " (" + formatName(format) + ")";
+		}
+
+		// Writes the events, one per channel (id 0 for none), into a file at path with a channel each, from their
+		// offsets, as long as the longest of them.
+		void mergeFile(
+			const Project& project, const std::vector<AudioEvent>& events, const fs::path& path, double sampleRate)
+		{
+			std::vector<std::unique_ptr<AudioFileReader>> readers;
+			time::Samples frames = 0;
+			for (const AudioEvent& event : events)
+			{
+				readers.emplace_back();
+				if (event.id == 0)
+					continue;
+				const MediaFile& media = project.media.at(project.clips.at(event.clip).media);
+				require(
+					media.sampleRate == sampleRate, "the files of events at one position must have one sample rate");
+				readers.back() = AudioFileReader::open(media.path);
+				readers.back()->seek(event.offset);
+				frames = std::max(frames, event.length);
+			}
+			WriteOptions options;
+			options.sampleFormat = SampleFormat::Float32;
+			options.sampleRate = sampleRate;
+			options.channels = static_cast<int>(events.size());
+			const auto writer = AudioFileWriter::create(path.u8string(), options);
+			constexpr size_t block = 4096;
+			std::vector<float> output;
+			std::vector<float> input;
+			for (time::Samples at = 0; at < frames; at += block)
+			{
+				const auto count = static_cast<size_t>(std::min<time::Samples>(block, frames - at));
+				output.assign(count * events.size(), 0.0f);
+				for (size_t c = 0; c < events.size(); ++c)
+				{
+					if (events[c].id == 0 || at >= events[c].length)
+						continue;
+					const auto channels = static_cast<size_t>(readers[c]->info().channels);
+					const auto wanted =
+						static_cast<size_t>(std::min(static_cast<time::Samples>(count), events[c].length - at));
+					input.resize(wanted * channels);
+					const size_t got = readers[c]->read(input.data(), wanted);
+					for (size_t i = 0; i < got; ++i) // the first channel of a file with more
+						output[(i * events.size()) + c] = input[i * channels];
+				}
+				writer->write(output.data(), count);
+			}
+			writer->close();
+		}
+
+		Json mergeToMultiChannel(ProjectModel& model, Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			const ChannelFormat format =
+				formatFromName(parameters.value("format", std::string("stereo"))).value_or(ChannelFormat::None);
+			require(channelCount(format) > 1, "format must be a multichannel format");
+			const auto count = static_cast<size_t>(channelCount(format));
+			const std::vector<ObjectId> tracks = sourceTracks(project, parameters, true);
+			require(tracks.size() % count == 0,
+				std::to_string(tracks.size()) + " tracks don't fill " + formatName(format) + " tracks evenly");
+			const fs::path folder = writeFolder(model, "Merge");
+			std::vector<std::string> written;
+			Json added = Json::array();
+			try
+			{
+				for (size_t first = 0; first < tracks.size(); first += count)
+				{
+					const std::vector<ObjectId> group(tracks.begin() + static_cast<std::ptrdiff_t>(first),
+						tracks.begin() + static_cast<std::ptrdiff_t>(first + count));
+					const Track top = project.trackById.at(group.front());
+					// Events by their lane and position in samples, one per channel.
+					std::map<std::pair<int, time::Samples>, std::vector<AudioEvent>> positions;
+					for (size_t c = 0; c < count; ++c)
+					{
+						require(project.trackById.at(group[c]).parent == top.parent,
+							"the tracks must be on the same level of the track list, in the same folder or none");
+						for (const auto& [id, event] : project.audioEvents)
+						{
+							if (event.track != group[c])
+								continue;
+							require(event.part == 0, "the tracks' events must not be in audio parts");
+							require(!warped(project.clips.at(event.clip)),
+								"the tracks' events must not be warped: in musical mode or with warp markers");
+							auto& events = positions[{
+								event.lane, time::toSamples(event.position, project.tempo, project.sampleRate)}];
+							events.resize(count);
+							events[c] = event;
+						}
+					}
+					const std::string name = mergedName(top.name, format);
+					const ObjectId copy = copyAs(model, project, group.front(), name, format, 0.0, context);
+					for (const auto& [id, event] : std::map<ObjectId, AudioEvent>(project.audioEvents))
+						if (event.track == copy)
+							model.runEdit("audioEvent.remove", project, {{"event", id}}, context);
+					// Below the source tracks.
+					const std::vector<ObjectId>& list =
+						top.parent == 0 ? project.tracks : project.trackById.at(top.parent).children;
+					const auto below = std::find(list.begin(), list.end(), group.back()) - list.begin();
+					model.runEdit(
+						"track.move", project, {{"track", copy}, {"parent", top.parent}, {"index", below}}, context);
+					std::set<std::string> taken = takenNames(folder);
+					const fs::path fileName = fs::u8path(safeFileName(name) + ".wav");
+					for (const auto& [place, events] : positions)
+					{
+						const AudioEvent& lead = *std::find_if(
+							events.begin(), events.end(), [](const AudioEvent& event) { return event.id != 0; });
+						const double sampleRate = project.media.at(project.clips.at(lead.clip).media).sampleRate;
+						const fs::path path = createFreeFile(folder, fileName, taken);
+						written.push_back(path.u8string());
+						mergeFile(project, events, path, sampleRate);
+						const Json media = model.runEdit("media.add", project, {{"path", path.u8string()}}, context);
+						const Json clip = model.runEdit(
+							"clip.add", project, {{"media", media.at("media").at("id")}, {"name", name}}, context);
+						const time::Position at = time::rebase({time::TimeBase::Linear, place.second},
+							project.trackById.at(copy).timeBase, project.tempo, project.sampleRate);
+						const Json event = model.runEdit("audioEvent.add", project,
+							{{"track", copy}, {"clip", clip.at("clip").at("id")}, {"position", at.value},
+								{"volume", lead.volume}, {"mute", lead.mute}, {"lane", place.first}},
+							context);
+						if (lead.fadeIn.length > 0 || lead.fadeOut.length > 0)
+							model.runEdit("audioEvent.setFades", project,
+								{{"event", event.at("event").at("id")}, {"fadeIn", toJson(lead.fadeIn)},
+									{"fadeOut", toJson(lead.fadeOut)}},
+								context);
+					}
+					added.push_back(copy);
+					for (const ObjectId id : group)
+						treatSource(model, project, id, context);
+				}
+			}
+			catch (const AudioFileError& problem)
+			{
+				removeFiles(written);
+				throw CommandError(problem.what());
+			}
+			catch (...)
+			{
+				removeFiles(written);
+				throw;
+			}
+			return {{"tracks", std::move(added)}};
+		}
+	}
+
+	void registerMultiChannelCommands(ProjectModel& model, Engine& engine)
+	{
+		const Json id = {{"type", "integer"}};
+		const Json tracks = {{"type", "array"}, {"items", id}, {"minItems", 1}};
+		const Json source = {{"type", "string"}, {"enum", {"keep", "mute", "delete"}}};
+		const Json result = {{"type", "object"}, {"properties", {{"tracks", {{"type", "array"}, {"items", id}}}}},
+			{"required", {"tracks"}}};
+		const auto schema = [](Json properties, std::vector<std::string> required)
+		{
+			return Json{{"type", "object"}, {"properties", std::move(properties)}, {"required", std::move(required)},
+				{"additionalProperties", false}};
+		};
+		const std::string options =
+			" source is what happens to the source tracks: keep (default), mute or delete them. The files go into a "
+			"folder in the project's media folder, so the project must be saved; undo keeps them for redo. One undo "
+			"step. Returns the new tracks from top to bottom.";
+
+		model.addEdit(engine,
+			{"channel.switchMonoStereo", 1,
+				"Switches an audio, group or effect channel from mono to stereo or back (Channel Configuration, "
+				"reference manual pp. 208-209), as channel.set with format does; not while recording, and not on a "
+				"frozen track. Its input and output stay, and a stereo channel's combined panner becomes the balance. "
+				"Returns the channel.",
+				schema({{"channel", id}}, {"channel"}),
+				{{"type", "object"}, {"properties", {{"channel", {{"type", "object"}}}}}, {"required", {"channel"}}},
+				false},
+			"Switch Channel Configuration",
+			[&model](Project& project, CommandContext& context)
+			{
+				const auto channel = context.parameters().at("channel").get<ObjectId>();
+				const auto found = project.channels.find(channel);
+				require(found != project.channels.end(), "no channel " + std::to_string(channel));
+				const Track& track = project.trackById.at(found->second.track);
+				require(
+					track.type == TrackType::Audio || track.type == TrackType::Group || track.type == TrackType::Effect,
+					"only audio, group and effect channels switch between mono and stereo");
+				const ChannelFormat format = found->second.format;
+				require(format == ChannelFormat::Mono || format == ChannelFormat::Stereo,
+					"only mono or stereo channels switch, not " + std::string(formatName(format)));
+				require(!track.frozen, track.name + " is frozen: unfreeze it to switch its channel configuration");
+				require(!context.call("transport.get").value("recording", false),
+					"the channel configuration doesn't switch while recording");
+				Json parameters = {{"channel", channel}, {"format", format == ChannelFormat::Mono ? "stereo" : "mono"}};
+				if (format == ChannelFormat::Stereo)
+					parameters["panner"] = "balance";
+				return model.runEdit("channel.set", project, parameters, context);
+			});
+		model.addEdit(engine,
+			{"track.splitToMono", 1,
+				"Multi-Channel to Mono (reference manual pp. 209-211): puts each channel of multichannel audio tracks "
+				"on a mono track of its own below it, named after it and the speaker (\"Guitar L\"). tracks are the "
+				"tracks to split; without them, every multichannel audio track that isn't frozen. The new tracks are "
+				"copies of the track with its channel settings, events and automation; a split stereo track's are "
+				"panned hard left and right, the others' to the center. Each event plays its channel of the file, "
+				"written as a mono WAV file per channel (\"take-L.wav\") into Split. A mono file plays on the first "
+				"two "
+				"tracks as it is; a file with fewer channels than the track has no event on the other tracks." +
+					options,
+				schema({{"tracks", tracks}, {"source", source}}, {}), result, false},
+			"Split Multi-Channel to Mono",
+			[&model](Project& project, CommandContext& context) { return splitToMono(model, project, context); });
+		Json formats = {{"type", "string"}, {"enum", formatNames()}};
+		model.addEdit(engine,
+			{"track.mergeToMultiChannel", 1,
+				"Mono to Multi-Channel (reference manual pp. 211-212): merges mono audio tracks into tracks of format "
+				"(default stereo), each made of as many tracks as it has channels, in the order of the track list, "
+				"below them. tracks are the tracks to merge; without them, every mono audio track that isn't frozen. "
+				"They must fill the format evenly, each group on one level of the track list, with events outside "
+				"audio parts and not warped (musical mode or warp markers). A new track is a copy of the topmost "
+				"track of its group with its channel settings and automation, its pan centered, named after it without "
+				"the first channel's suffix (\"Vox_L\" or "
+				"\"Vox (L)\" becomes \"Vox\"), or with the format added (\"Vox (stereo)\"). Events of the group at "
+				"the same position on the same lane become one event of a WAV file in Merge with a channel each, as "
+				"long as the longest, on that lane; its volume, mute and fades are the topmost event's. Their files "
+				"must have one sample rate." +
+					options,
+				schema({{"tracks", tracks}, {"format", formats}, {"source", source}}, {}), result, false},
+			"Merge Mono to Multi-Channel", [&model](Project& project, CommandContext& context)
+			{ return mergeToMultiChannel(model, project, context); });
+	}
+}

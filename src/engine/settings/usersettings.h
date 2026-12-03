@@ -51,6 +51,7 @@ namespace gnubase::engine::settings
 	inline constexpr Key<bool> g_midiChasePitchBend{"midi.chasePitchBend"};
 	inline constexpr Key<bool> g_midiChaseBeyondParts{"midi.chaseBeyondParts"};
 	inline constexpr Key<double> g_midiRecordCatchRange{"midi.recordCatchRange"};
+	inline constexpr Key<bool> g_midiResetOnStop{"midi.resetOnStop"};
 	inline constexpr Key<bool> g_midiSnapPartsToBars{"midi.snapPartsToBars"};
 	inline constexpr Key<int64_t> g_midiRetrospectiveEvents{"midi.retrospectiveEvents"};
 

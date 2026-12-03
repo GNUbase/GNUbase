@@ -668,6 +668,20 @@ TEST_CASE(
 	const ui::MarkerLines& lines = *window.app.appUi().markerLines();
 	const auto select = [&window, &lines](const std::vector<uint64_t>& ids, const char* first)
 	{
+		// The marker lines have the markers and no read is out: an answer read before marker.add drops a selection
+		// of markers it doesn't have, which an asan run once did.
+		REQUIRE(window.app.waitUntil(
+			[&]
+			{
+				const std::vector<ui::MarkerItem>& known = lines.markers().markers;
+				return !lines.loading() &&
+					std::all_of(ids.begin(), ids.end(),
+						[&](uint64_t id)
+						{
+							return std::any_of(
+								known.begin(), known.end(), [id](const ui::MarkerItem& item) { return item.id == id; });
+						});
+			}));
 		window.app.appUi().markerLines()->setSelection(ids);
 		window.app.shell().step(std::chrono::milliseconds(0));
 		REQUIRE(window.shows("#info-line textdisplay[field=name]", first));
@@ -3831,11 +3845,11 @@ TEST_CASE("the inspector's Note Expression section shows and changes the track's
 	const std::unique_ptr<midi::Output> keysOut = dummy.openOutput("Keys");
 	const std::unique_ptr<midi::Output> padsOut = dummy.openOutput("Pads");
 	// The device sends a controller, and the inspector hears of it (midi.activity, which offline the test runs).
-	const auto send = [&](midi::Output& device, uint8_t number)
+	const auto send = [&](midi::Output& device, uint8_t number, uint8_t status = 0xB0)
 	{
 		audio::MidiMessage message;
 		message.size = 3;
-		message.bytes = {0xB0, number, 64};
+		message.bytes = {status, number, 64};
 		device.send(message, hostTime() - 1000000000);
 		return window.app.waitUntil(
 			[&]
@@ -3881,6 +3895,17 @@ TEST_CASE("the inspector's Note Expression section shows and changes the track's
 	REQUIRE(send(*padsOut, 24));
 	REQUIRE(window.app.waitUntil([&] { return setup().at("inputs").size() == 2; }));
 	CHECK(setup().at("inputs").at(1).at("input") == "cc24");
+	// A MIDI expression row learns poly pressure too, and shows its PP abbreviation in the In column.
+	window.click(section + "[expression=\"9\"]");
+	window.click(section + "button[control=noteExpression-learn]");
+	REQUIRE(window.app.waitUntil(
+		[&] { return hasClass(window.app, section + "button[control=noteExpression-learn]", "checked"); }));
+	REQUIRE(send(*padsOut, 60, 0xA0));
+	REQUIRE(window.app.waitUntil([&] { return setup().at("inputs").size() == 3; }));
+	CHECK(setup().at("inputs").at(2).at("type") == "polyPressure");
+	CHECK(setup().at("inputs").at(2).at("input") == "polyPressure");
+	REQUIRE(window.app.waitUntil(
+		[&] { return element(window.app, section + "[expression=\"9\"] .expression-in").value("text", "") == "PP"; }));
 }
 
 TEST_CASE("the inspector's Freeze Channel button freezes and unfreezes the shown track, lit while frozen", "[ui]")

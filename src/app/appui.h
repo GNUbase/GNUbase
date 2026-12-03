@@ -304,7 +304,11 @@ namespace gnubase::app
 		// The lower zone's mixer panel, the mixer windows' Visibility tabs and their UI commands, and Edit Channel
 		// Settings.
 		void addMixers();
+		void addInstruments(); // the instrument rack, its window and track creation commands (#118)
+		void openInstrumentPanel(uint64_t channel);
 		void addAudioConnections();
+		// Metronome Setup and the file picker that edits its custom click sound fields.
+		void addMetronomeSetup();
 		// Once a frame: lets go of the mixer windows the user closed, and the channel settings windows that follow show
 		// the first selected track (reference manual p. 499).
 		void updateMixerWindows();

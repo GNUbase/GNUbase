@@ -1006,6 +1006,11 @@ namespace gnubase::engine::settings
 									{{"type", "array"},
 										{"items", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}}}}}},
 					Json::object(), true},
+				{"midi.resetOnStop",
+					"Reset on Stop (reference manual pp. 352, 1610): when playback stops, ends held instrument "
+					"notes and resets controllers on every MIDI channel of instruments and open MIDI output ports, "
+					"as MIDI > Reset does. Off by default; activate it on the Preferences MIDI page.",
+					Json{{"type", "boolean"}}, false, true},
 				{"midi.retrospectiveEvents",
 					"How many MIDI events each MIDI or instrument track's retrospective buffer keeps of what came "
 					"from its MIDI input while it didn't record (midi.insertRetrospective); 0 keeps none, only the "
@@ -1088,7 +1093,10 @@ namespace gnubase::engine::settings
 						{"properties",
 							{{"mode", {{"type", "string"}, {"enum", {"oneEvent", "separateEvents", "blockEvents"}}}},
 								{"processing",
-									{{"type", "string"}, {"enum", {"dry", "channelSettings", "completeSignalPath"}}}},
+									{{"type", "string"},
+										{"enum",
+											{"dry", "channelSettings", "completeSignalPath",
+												"completeSignalPathMasterFx"}}}},
 								{"tail", {{"type", "number"}, {"minimum", 0}, {"maximum", 60}}},
 								{"sampleFormat",
 									{{"type", "string"}, {"enum", {"int16", "int24", "int32", "float32", "float64"}}}},
@@ -1165,6 +1173,27 @@ namespace gnubase::engine::settings
 				{"ui.noteBrightness",
 					"The brightness of the notes MIDI parts show in the event display, in percent: 50 as the theme "
 					"draws them, less dims them, more lightens them.",
+					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 100}}, 50, true},
+				// Colorize Tracks and Channels (reference manual pp. 1621-1622, docs/features/colors.md).
+				{"ui.colorizeTracks",
+					"Whether the track list's rows of tracks that aren't folders are tinted in their tracks' colors.",
+					Json{{"type", "boolean"}}, false, true},
+				{"ui.colorizeFolderTracks",
+					"Whether the track list's rows of folder tracks are tinted in their folders' colors.",
+					Json{{"type", "boolean"}}, false, true},
+				{"ui.colorizeMixerChannels", "Whether the mixer's channel strips are tinted in their tracks' colors.",
+					Json{{"type", "boolean"}}, false, true},
+				{"ui.colorStrength",
+					"How strong the tint of colorized track rows and channel strips is, in percent: 0 shows none, 100 "
+					"the color itself.",
+					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 100}}, 50, true},
+				{"ui.showSelectedChannelColor",
+					"Whether a selected, colorized channel strip shows its color, stronger by "
+					"ui.selectionBrightness; otherwise it shows the theme's selected look.",
+					Json{{"type", "boolean"}}, false, true},
+				{"ui.selectionBrightness",
+					"How much stronger a selected channel strip's color is with ui.showSelectedChannelColor, in "
+					"percent of the way from the color strength to the color itself.",
 					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 100}}, 50, true},
 				{"ui.keyCommandPresets",
 					"The key commands presets (reference manual p. 1559), by name: each the key commands and macros "

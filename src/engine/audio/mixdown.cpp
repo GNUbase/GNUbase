@@ -71,30 +71,36 @@ namespace gnubase::engine
 		};
 
 		// Keep the upstream closure of the selected outputs, including sends, MIDI routes and child busses.
-		// Formats and panners are already compiled, so removing a downstream destination cannot change them.
+		// Formats and panners are already compiled, so removing a downstream destination cannot change them. A
+		// channel that isn't heard (another one's solo, a disabled track) plays silence into it: it is left out, and
+		// its plugins aren't made, unless it sends notes into it (a MIDI send, which plays while it is quiet).
 		RenderSnapshot renderSnapshot(const RenderSnapshot& snapshot, const std::vector<ObjectId>& targets)
 		{
+			std::set<ObjectId> quiet;
+			for (const RenderChannel& channel : snapshot.channels)
+				if (channel.quiet && std::find(targets.begin(), targets.end(), channel.id) == targets.end())
+					quiet.insert(channel.id);
 			const graph::GraphDesc graph = graph::describe(snapshot);
-			std::vector<std::vector<int>> inputs(graph.nodes.size());
+			std::vector<std::vector<std::pair<int, bool>>> inputs(graph.nodes.size()); // node, through events
 			for (const auto* edges : {&graph.audio, &graph.events})
 				for (const auto& edge : *edges)
-					inputs.at(static_cast<size_t>(edge.to)).push_back(edge.from);
+					inputs.at(static_cast<size_t>(edge.to)).emplace_back(edge.from, edges == &graph.events);
 			std::vector<bool> needed(graph.nodes.size(), false);
-			std::vector<size_t> pending;
+			std::vector<std::pair<size_t, bool>> pending;
 			for (size_t i = 0; i < snapshot.busses.size() + snapshot.channels.size(); ++i)
 				if (std::find(targets.begin(), targets.end(), graph.nodes[i].object) != targets.end())
-					pending.push_back(i);
+					pending.emplace_back(i, false);
 			std::set<ObjectId> objects;
 			while (!pending.empty())
 			{
-				const size_t node = pending.back();
+				const auto [node, events] = pending.back();
 				pending.pop_back();
-				if (needed[node])
+				if (needed[node] || (!events && quiet.count(graph.nodes[node].object) != 0))
 					continue;
 				needed[node] = true;
 				objects.insert(graph.nodes[node].object);
-				for (const int input : inputs[node])
-					pending.push_back(static_cast<size_t>(input));
+				for (const auto& [input, through] : inputs[node])
+					pending.emplace_back(static_cast<size_t>(input), through);
 			}
 			// Every field as it is, so that one added later isn't left at its default (#1850), but the three lists.
 			RenderSnapshot result = snapshot;
@@ -698,7 +704,7 @@ namespace gnubase::engine
 			return result;
 		}
 	}
-	Jobs::Work AudioEngine::mixdownWork(const Json& parameters, const Json& project)
+	Jobs::Work AudioEngine::mixdownWork(const Json& parameters, const Json& project, bool compileProject)
 	{
 		require(m_device != nullptr && m_programs, "there is no audio device; set one with audio.setDevice");
 		require(!m_transport.recording() && !m_transport.countingIn(), "stop recording first");
@@ -755,18 +761,20 @@ namespace gnubase::engine
 		}
 		request["channels"] = objects;
 		const auto prepared = std::make_shared<PreparedMixdown>();
-		if (request.contains("renderEvents"))
+		const bool select = request.contains("renderEvents");
+		if (select || compileProject)
 		{
-			// Private render-in-place input: isolate the material before compiling overlaps, MIDI and tails.
-			const auto selected = request.at("renderEvents").get<std::set<ObjectId>>();
+			// Private render-in-place input: the project as given, and the selected material alone, isolated before
+			// compiling overlaps, MIDI and tails.
+			const auto selected = select ? request.at("renderEvents").get<std::set<ObjectId>>() : std::set<ObjectId>();
 			Project input = projectFromJson(project);
 			for (auto it = input.audioEvents.begin(); it != input.audioEvents.end();)
-				if (selected.count(it->first) == 0 && selected.count(it->second.part) == 0)
+				if (select && selected.count(it->first) == 0 && selected.count(it->second.part) == 0)
 					it = input.audioEvents.erase(it);
 				else
 					++it;
 			for (auto it = input.midiParts.begin(); it != input.midiParts.end();)
-				if (selected.count(it->first) == 0)
+				if (select && selected.count(it->first) == 0)
 					it = input.midiParts.erase(it);
 				else
 					++it;

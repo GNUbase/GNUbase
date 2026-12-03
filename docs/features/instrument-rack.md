@@ -1,0 +1,70 @@
+# Instrument rack and instruments window
+
+The instrument rack (#118, reference manual pp. 93–94, 985–987) lists the instruments loaded on instrument tracks. It
+uses the engine's existing instrument tracks and MIDI routing; it does not add another kind of channel.
+
+## Opening the rack
+
+`window.instrumentRack` opens the Instruments tab in the project window's right zone. Studio > Instruments
+(`window.instruments`) opens that panel in a separate window. Both show the same rack, and the window's Dock button
+returns it to the right zone. The docking system keeps its layout and handles live reload as for other panels.
+
+Each entry shows its track's name and the loaded instrument's name from `processor.list`, in project track order. Tracks
+without a loaded instrument have no entry. The rack follows changes from every engine client, including renaming tracks,
+changing their instruments, removing tracks, undo, redo and replacing the project.
+
+Channel level, send, routing and other control changes and bus-volume steps do not change the rack, so they trigger no
+project read, even while the rack is hidden. `ChannelSteps` settles each step's `channel.changed` events at
+`history.changed`; `takeChannel` updates the cached channels and a read follows only if an instrument changed or a
+channel is not cached yet. Other steps still refresh the rack; `project.reset` clears the cached project before the next
+one is read, so reused channel ids cannot keep the previous project's instruments.
+
+## Adding tracks
+
+Add Track Instrument opens the existing add-track dialog on its Instrument page, in the rack's window. Its choices,
+Count, placement and undo behavior are those of [the add-track dialog](add-track.md).
+
+Add MIDI Track on an entry adds a MIDI track with that instrument track's name and its channel as the output, through
+one `track.add`. Undo removes that MIDI track in one step. The rack shows the engine's error if the track cannot be
+added, for example if another client removed the instrument while the rack was still showing it.
+
+## Instrument control panels
+
+Edit Instrument opens a separate generic control panel for a built-in track instrument (reference manual pp. 982–988).
+Opening it again raises the same window. Each panel shows the track and instrument names, editable parameter values and
+the instrument's factory programs. Parameter edits share the engine's undo history; successive wheel or drag changes in
+one gesture form one undo step. Programs and changes from other clients update the displayed controls.
+
+Read toggles reading the instrument's existing automation lanes in one undo step, leaves other automation targets and
+write flags unchanged and follows lane changes from other clients. The button shows its enabled state when all
+instrument lanes have Read enabled; with no lanes it is off. The panel does not create automation lanes.
+
+Panels follow track renames and instrument replacements, and close when their track or instrument is removed or the
+project is replaced. Each panel reads the project once when opened, then follows channel, track and automation events.
+Channel level changes update its cached channel without reading the full project. Closing a panel removes its event
+subscriptions, and different instruments have independent windows and controls.
+
+## Remaining work
+
+Instrument automation Write needs engine support for recording points from parameter edits and creating lanes when a
+parameter is first written. The panel leaves Write out until that support is available; parameter edits currently change
+static values only.
+
+Standalone rack instruments need engine and project-format support and follow in another slice. Third-party instrument
+selection and native editors, quick controls, activation, A/B settings and the remaining per-instrument controls also
+remain. The rack and generic panels reuse existing instrument-track creation, parameter and automation commands.
+
+## Checks
+
+`tests/instrumentrack_ui_tests.cpp` drives the real app through UI automation: track and instrument names (including
+markup characters), unloaded instruments and unrelated tracks, changes from another client, undo, redo and project
+replacement; a MIDI track routed to the chosen one of two instruments with undo and redo; and the floating rack's
+Instrument page, adding a track there, docking it and opening the same page in the right zone. It also counts UI project
+reads for level, pan, send and bus-volume steps with the rack visible and hidden, for routing, mute and record-enable
+changes, and checks that an instrument replacement still refreshes the rack.
+
+The panel tests cover opening an existing window again, grouped parameter edits and undo, external value and name
+changes, independent programs and automation controls, instrument replacement, track removal, project replacement and
+closing and reopening a panel. They verify that Write is absent, that the panel creates no automation lanes and that
+Read leaves other automation targets and write flags unchanged, with undo restoring the Read state. An engine command
+hook counts project reads from all clients while a panel is open and channel levels change, checking that none occur.

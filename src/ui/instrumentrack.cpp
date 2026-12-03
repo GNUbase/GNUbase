@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/instrumentrack.h"
+
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/StringUtilities.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <utility>
+
+namespace gnubase::ui
+{
+	using engine::Json;
+
+	InstrumentRack::InstrumentRack(EngineBinding& binding, ProjectReads& reads, Rml::Element& element,
+		std::function<void()> addTrack, std::function<void(uint64_t)> editInstrument)
+		: m_binding(binding), m_reads(reads), m_addTrack(std::move(addTrack)),
+		  m_editInstrument(std::move(editInstrument))
+	{
+		element.SetInnerRML(R"(<div id="instrument-rack" class="instrument-rack"><div class="toolbar">)"
+							R"(<button id="instrument-add-track">Add Track Instrument</button></div>)"
+							R"(<div id="instrument-rack-list"/><div id="instrument-rack-message"/></div>)");
+		m_view = element.GetFirstChild()->GetObserverPtr();
+		m_view->AddEventListener(Rml::EventId::Click, this);
+		for (const char* name : {"history.changed", "project.reset"})
+			m_changed.push_back(binding.on(name,
+				[this](const engine::Event& changed)
+				{
+					const std::vector<engine::Event> steps =
+						m_channelSteps.settle(changed, {"channel.changed", "bus.volume.changed"});
+					if (changedOnly(changed, {"channel.changed", "bus.volume.changed"}))
+					{
+						bool instruments = false;
+						for (const engine::Event& step : steps)
+						{
+							Json before;
+							const Json* channel = takeChannel(m_project, step, &before);
+							instruments = instruments || channel == nullptr ||
+								before.at("instrument") != channel->at("instrument");
+						}
+						if (!instruments)
+							return; // levels, routing and the other channel controls show nothing in this rack
+					}
+					if (changed.name == "project.reset")
+						m_project = Json::object(); // the next project may reuse the channels' ids
+					request();
+				}));
+		m_changed.push_back(
+			binding.on("channel.changed", [this](const engine::Event& changed) { m_channelSteps.keep(changed); }));
+		binding.send("processor.list", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				for (const Json& processor : result.value.at("processors"))
+					m_names[processor.at("id").get<std::string>()] = processor.at("name").get<std::string>();
+				show();
+			});
+		request();
+	}
+
+	InstrumentRack::~InstrumentRack()
+	{
+		if (m_view)
+			m_view->RemoveEventListener(Rml::EventId::Click, this);
+	}
+
+	void InstrumentRack::request()
+	{
+		m_reads.read(
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired())
+					return;
+				if (result.ok())
+					read(result.value);
+				else
+					message(result.error);
+			});
+	}
+
+	void InstrumentRack::read(const Json& project)
+	{
+		m_project = project; // also seed channels whose last change preceded opening the rack
+		std::map<uint64_t, const Json*> channels;
+		for (const Json& channel : project.at("channels"))
+			channels.emplace(channel.at("id").get<uint64_t>(), &channel);
+		m_entries = Json::array();
+		for (const Json& track : project.at("tracks"))
+		{
+			if (track.at("type") != "instrument")
+				continue;
+			const auto channel = channels.find(track.at("channel").get<uint64_t>());
+			if (channel == channels.end())
+				continue;
+			const auto instrument = channel->second->at("instrument").get<std::string>();
+			if (!instrument.empty())
+				m_entries.push_back({{"track", track.at("id")}, {"channel", channel->first}, {"name", track.at("name")},
+					{"instrument", instrument}});
+		}
+		show();
+	}
+
+	void InstrumentRack::show()
+	{
+		if (!m_view)
+			return;
+		std::string rml;
+		if (m_entries.empty())
+			rml = R"(<p id="instrument-rack-empty">No instruments loaded.</p>)";
+		for (const Json& entry : m_entries)
+		{
+			const auto instrument = entry.at("instrument").get<std::string>();
+			const auto name = m_names.find(instrument);
+			rml += R"(<div class="instrument-entry" id="instrument-)" +
+				std::to_string(entry.at("track").get<uint64_t>()) + R"("><div class="instrument-name">)" +
+				Rml::StringUtilities::EncodeRml(entry.at("name").get<std::string>()) +
+				R"(</div><div class="instrument-type">)" +
+				Rml::StringUtilities::EncodeRml(name == m_names.end() ? instrument : name->second) +
+				R"(</div><button class="instrument-edit" channel=")" +
+				std::to_string(entry.at("channel").get<uint64_t>()) + R"(">Edit Instrument</button>)" +
+				R"(<button class="instrument-add-midi" channel=")" +
+				std::to_string(entry.at("channel").get<uint64_t>()) + R"(">Add MIDI Track</button></div>)";
+		}
+		// Keep the buttons (and their focus) while edits elsewhere leave the rack as it was.
+		if (rml == m_shown)
+			return;
+		m_shown = std::move(rml);
+		m_view->QuerySelector("#instrument-rack-list")->SetInnerRML(m_shown);
+		m_view->GetContext()->RequestNextUpdate(0);
+	}
+
+	void InstrumentRack::message(const std::string& text)
+	{
+		if (m_view)
+		{
+			m_view->QuerySelector("#instrument-rack-message")->SetInnerRML(Rml::StringUtilities::EncodeRml(text));
+			m_view->GetContext()->RequestNextUpdate(0);
+		}
+	}
+
+	void InstrumentRack::ProcessEvent(Rml::Event& event)
+	{
+		const Rml::Element* button = event.GetTargetElement();
+		while (button != nullptr && button != m_view.get() && button->GetTagName() != "button")
+			button = button->GetParentNode();
+		if (button == nullptr)
+			return;
+		if (button->GetId() == "instrument-add-track")
+		{
+			m_addTrack();
+			return;
+		}
+		if (button->IsClassSet("instrument-edit"))
+		{
+			m_editInstrument(button->GetAttribute<uint64_t>("channel", 0));
+			return;
+		}
+		if (!button->IsClassSet("instrument-add-midi"))
+			return;
+		const auto channel = button->GetAttribute<uint64_t>("channel", 0);
+		const auto entry = std::find_if(
+			m_entries.begin(), m_entries.end(), [channel](const Json& each) { return each.at("channel") == channel; });
+		if (entry == m_entries.end())
+			return;
+		m_binding.send("track.add", {{"type", "midi"}, {"name", entry->at("name")}, {"output", channel}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired())
+					message(result.error);
+			});
+	}
+}

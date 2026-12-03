@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Standard MIDI file export and import (#137): midiFile.export and midiFile.import. Files are read and written on
-// the command thread, like every command; the audio thread never sees them. The import is one undo step that adds
-// tracks, parts, notes and controllers through the same commands a client would send, so it emits their events.
+// Standard MIDI file export and import (#137): midiFile.export and midiFile.import, and the MIDI SysEx Editor's .syx
+// files: midiFile.readSysex and midiFile.writeSysex. Files are read and written on the command thread, like every
+// command; the audio thread never sees them. The import is one undo step that adds tracks, parts, notes and
+// controllers through the same commands a client would send, so it emits their events.
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
@@ -13,6 +14,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -30,6 +33,42 @@ namespace gnubase::engine
 		{
 			if (!condition)
 				throw CommandError(message);
+		}
+
+		// The first SysEx message of a .syx file (reference manual p. 1258): from its first F0 to the F7 that ends it,
+		// with no other status byte in between.
+		Json readSysex(CommandContext& context)
+		{
+			const std::string path = context.parameters().at("path").get<std::string>();
+			std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
+			require(in.is_open(), "can't read " + path);
+			const std::vector<unsigned char> file{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+			const auto start = std::find(file.begin(), file.end(), 0xF0);
+			const auto end = start == file.end()
+				? file.end()
+				: std::find_if(start + 1, file.end(), [](int byte) { return byte >= 0x80; });
+			require(end != file.end() && *end == 0xF7, path + " has no SysEx message");
+			return {{"data", std::vector<int>(start, end + 1)}};
+		}
+
+		Json writeSysex(CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			const std::string path = parameters.at("path").get<std::string>();
+			const auto data = parameters.at("data").get<std::vector<int64_t>>();
+			require(data.size() >= 2 && data.front() == 0xF0 && data.back() == 0xF7,
+				"data must start with 0xF0 and end with 0xF7");
+			require(
+				std::all_of(data.begin() + 1, data.end() - 1, [](int64_t byte) { return byte >= 0 && byte < 0x80; }),
+				"data bytes between 0xF0 and 0xF7 must be 0 to 127");
+			std::string bytes;
+			for (const int64_t byte : data)
+				bytes.push_back(static_cast<char>(byte));
+			std::ofstream out(std::filesystem::u8path(path), std::ios::binary | std::ios::trunc);
+			out << bytes;
+			out.close();
+			require(static_cast<bool>(out), "can't write " + path);
+			return Json::object();
 		}
 
 		Json exportFile(Project& project, CommandContext& context)
@@ -220,6 +259,25 @@ namespace gnubase::engine
 					{"required", {"tracks", "parts"}}},
 				false},
 			[this](Project& project, CommandContext& context) { return importMidiFile(project, context); });
+
+		const Json bytes = {{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 0}, {"maximum", 255}}}};
+		engine.registerCommand(
+			{"midiFile.readSysex", 1,
+				"Reads the first SysEx message of a MIDI SysEx file (.syx) at path, for the MIDI SysEx Editor's Import "
+				"(reference manual p. 1258): the bytes from the file's first 0xF0 to the 0xF7 that ends it, as "
+				"controller.set takes a SysEx event's data. Refused for a file without one.",
+				{{"type", "object"}, {"additionalProperties", false}, {"properties", {{"path", string}}},
+					{"required", {"path"}}},
+				{{"type", "object"}, {"properties", {{"data", bytes}}}, {"required", {"data"}}}, true},
+			readSysex);
+		engine.registerCommand(
+			{"midiFile.writeSysex", 1,
+				"Writes a SysEx message, data as controller.set takes a SysEx event's (0xF0, bytes of 0-127, 0xF7), "
+				"into a MIDI SysEx file (.syx) at path, for the MIDI SysEx Editor's Export (reference manual p. 1258).",
+				{{"type", "object"}, {"additionalProperties", false},
+					{"properties", {{"path", string}, {"data", bytes}}}, {"required", {"path", "data"}}},
+				Json::object(), true, false, true},
+			writeSysex);
 	}
 
 	Json ProjectModel::importMidiFile(Project& project, CommandContext& context)

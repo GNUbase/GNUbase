@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Audio file import (#92): audioFile.import puts audio files on tracks as events, copying, converting and splitting
-// them on the way as the import options say.
+// them on the way as the import options say. audioCd.import (#479) copies CD tracks from a fake drive and imports them.
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/resampler.h"
 #include "engine/engine.h"
 #include "engine/time/tempomap.h"
+#include "platform/cd/drive.h"
 #include "testutils/heldjob.h"
 #include "testutils/tempfolder.h"
 #include "testutils/testutils.h"
@@ -19,7 +20,10 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <memory>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -744,4 +748,571 @@ TEST_CASE("audioFile.import rejects what it can't do and then changes nothing", 
 		ContainsSubstring("gone.wav"));
 	CHECK(run(client, "project.get") == before);
 	CHECK(!fs::exists(folder / "Audio" / "slow.wav"));
+}
+
+namespace
+{
+	// A small OMF 2.0 file for the OMF import (#202): objects with named properties in a Bento container, values in
+	// the order of the file's bytes and references through each object's list of keys, as the OMF reader expects.
+	class OmfWriter
+	{
+	public:
+		OmfWriter(bool bigEndian, bool referenceLists) : m_bigEndian(bigEndian), m_referenceLists(referenceLists) {}
+
+		uint32_t add(const char* type)
+		{
+			const auto id = static_cast<uint32_t>(g_firstObject + m_objects.size());
+			m_objects.emplace_back();
+			set(id, "OMFI:OOBJ:ObjClass", "omfi:ClassID", std::vector<uint8_t>(type, type + 4));
+			return id;
+		}
+
+		void set(uint32_t object, std::string name, std::string type, std::vector<uint8_t> bytes)
+		{
+			m_objects.at(object - g_firstObject).push_back({std::move(name), std::move(type), std::move(bytes)});
+		}
+
+		std::vector<uint8_t> number(uint64_t value, size_t size) const
+		{
+			std::vector<uint8_t> bytes(size);
+			for (size_t i = 0; i < size; ++i)
+				bytes[m_bigEndian ? size - 1 - i : i] = static_cast<uint8_t>(value >> (8 * i));
+			return bytes;
+		}
+
+		void integer(uint32_t object, std::string name, int64_t value)
+		{
+			set(object, std::move(name), "omfi:Int32", number(static_cast<uint64_t>(value), 4));
+		}
+
+		void text(uint32_t object, std::string name, const std::string& value)
+		{
+			std::vector<uint8_t> bytes(value.begin(), value.end());
+			bytes.push_back(0);
+			set(object, std::move(name), "omfi:String", std::move(bytes));
+		}
+
+		void rate(uint32_t object, std::string name, uint32_t numerator)
+		{
+			std::vector<uint8_t> bytes = number(numerator, 4);
+			const std::vector<uint8_t> denominator = number(1, 4);
+			bytes.insert(bytes.end(), denominator.begin(), denominator.end());
+			set(object, std::move(name), "omfi:Rational", std::move(bytes));
+		}
+
+		void uid(uint32_t object, std::string name, uint32_t mob)
+		{
+			std::vector<uint8_t> bytes = number(7, 4); // prefix, major, minor
+			for (const uint32_t part : {mob, 0U})
+			{
+				const std::vector<uint8_t> more = number(part, 4);
+				bytes.insert(bytes.end(), more.begin(), more.end());
+			}
+			set(object, std::move(name), "omfi:UID", std::move(bytes));
+		}
+
+		void reference(uint32_t object, std::string name, uint32_t target)
+		{
+			set(object, std::move(name), "omfi:ObjRef", number(key(object, target), 4));
+		}
+
+		void references(uint32_t object, std::string name, const std::vector<uint32_t>& targets)
+		{
+			std::vector<uint8_t> bytes = number(targets.size(), 2);
+			for (const uint32_t target : targets)
+			{
+				const std::vector<uint8_t> more = number(key(object, target), 4);
+				bytes.insert(bytes.end(), more.begin(), more.end());
+			}
+			set(object, std::move(name), "omfi:ObjRefArray", std::move(bytes));
+		}
+
+		void save(const fs::path& path) const
+		{
+			std::vector<uint8_t> data;
+			std::vector<uint8_t> toc;
+			std::map<std::string, uint32_t> names;
+			std::vector<std::pair<uint32_t, std::string>> naming; // (property or type id, name) in order
+			const auto append = [](std::vector<uint8_t>& to, const std::vector<uint8_t>& bytes)
+			{ to.insert(to.end(), bytes.begin(), bytes.end()); };
+			const auto nameId = [&](const std::string& name, uint32_t kind)
+			{
+				const auto [found, added] = names.emplace(name, g_firstName + static_cast<uint32_t>(names.size()));
+				if (added)
+					naming.emplace_back(kind, name);
+				return found->second;
+			};
+			// The table of contents is written in blocks: an entry that doesn't fit into what is left of a block goes
+			// into the next one, and zeros pad the rest of the block.
+			const auto put = [&](const std::vector<uint8_t>& bytes)
+			{
+				if ((toc.size() % g_blockSize) + bytes.size() > g_blockSize)
+					toc.resize(((toc.size() / g_blockSize) + 1) * g_blockSize);
+				append(toc, bytes);
+			};
+			const auto entry = [&](uint8_t code, const std::vector<uint32_t>& operands)
+			{
+				std::vector<uint8_t> bytes{code};
+				for (const uint32_t operand : operands)
+					append(bytes, number(operand, 4));
+				put(bytes);
+			};
+			const auto value = [&](const std::vector<uint8_t>& bytes)
+			{
+				if (bytes.size() <= 4)
+				{
+					std::vector<uint8_t> immediate{static_cast<uint8_t>(9 + bytes.size())};
+					if (!bytes.empty())
+					{
+						append(immediate, bytes);
+						immediate.resize(5); // padded to 4 bytes
+					}
+					put(immediate);
+					return;
+				}
+				entry(5, {static_cast<uint32_t>(data.size()), static_cast<uint32_t>(bytes.size())});
+				append(data, bytes);
+			};
+			for (size_t i = 0; i < m_objects.size(); ++i)
+			{
+				const auto object = static_cast<uint32_t>(g_firstObject + i);
+				for (size_t p = 0; p < m_objects[i].size(); ++p)
+				{
+					const Property& property = m_objects[i][p];
+					const uint32_t name = nameId(property.name, g_propertyName);
+					const uint32_t type = nameId(property.type, g_typeName);
+					if (p == 0)
+						entry(1, {object, name, type});
+					else
+						entry(2, {name, type});
+					value(property.bytes);
+					if (p == 0 && m_referenceLists && m_keys.count(object) != 0)
+						entry(15, {object + g_listOffset});
+				}
+				if (m_keys.count(object) == 0)
+					continue;
+				std::vector<uint8_t> pairs;
+				for (const auto& [target, key] : m_keys.at(object))
+				{
+					append(pairs, number(key, 4));
+					append(pairs, number(target, 4));
+				}
+				if (m_referenceLists)
+					entry(1, {object + g_listOffset, g_references, g_referenceData});
+				else
+					entry(2, {g_references, g_referenceData});
+				value(pairs);
+			}
+			for (const auto& [kind, name] : naming)
+			{
+				std::vector<uint8_t> bytes(name.begin(), name.end());
+				bytes.push_back(0);
+				entry(1, {names.at(name), kind, g_string});
+				value(bytes);
+			}
+			std::vector<uint8_t> file = data;
+			append(file, toc);
+			append(file, {0xA4, 'C', 'M', 0xA5, 'H', 'd', 'r', 0xD7});
+			append(file, number(0, 2));                  // flags
+			append(file, number(g_blockSize / 1024, 2)); // block size in KiB
+			append(file, number(2, 2));                  // OMF 2.0
+			append(file, number(0, 2));
+			append(file, number(data.size(), 4));
+			append(file, number(toc.size(), 4));
+			std::ofstream(path, std::ios::binary)
+				.write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
+		}
+
+	private:
+		static constexpr size_t g_blockSize = 1024; // smaller than the table of contents, which takes several blocks
+		static constexpr uint32_t g_firstObject = 1000;
+		static constexpr uint32_t g_firstName = 64;
+		static constexpr uint32_t g_listOffset = 5000;
+		static constexpr uint32_t g_string = 21;
+		static constexpr uint32_t g_typeName = 23;
+		static constexpr uint32_t g_propertyName = 24;
+		static constexpr uint32_t g_references = 31;
+		static constexpr uint32_t g_referenceData = 32;
+
+		struct Property
+		{
+			std::string name;
+			std::string type;
+			std::vector<uint8_t> bytes;
+		};
+
+		// References are keys of their object, here other numbers than the objects'.
+		uint32_t key(uint32_t object, uint32_t target)
+		{
+			std::map<uint32_t, uint32_t>& keys = m_keys[object];
+			return keys.emplace(target, static_cast<uint32_t>(0x70000 + keys.size())).first->second;
+		}
+
+		bool m_bigEndian;
+		bool m_referenceLists;
+		std::vector<std::vector<Property>> m_objects;
+		std::map<uint32_t, std::map<uint32_t, uint32_t>> m_keys; // by object: target to key
+	};
+
+	std::vector<uint8_t> fileBytes(const fs::path& path)
+	{
+		std::ifstream in(path, std::ios::binary);
+		return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+	}
+
+	// A composition of three tracks: "Dialog" at 25 frames per second with a filler, an effect on a clip of the
+	// embedded kick through its master mob, a transition and a nested scope with a clip of the snare file next to the
+	// OMF file; a video track; and a track without a name at 48 kHz with a clip longer than the kick.
+	void writeOmf(const fs::path& path, const std::vector<uint8_t>& kick, bool bigEndian, bool referenceLists)
+	{
+		OmfWriter omf(bigEndian, referenceLists);
+		const auto kind = [&omf](const char* id)
+		{
+			const uint32_t definition = omf.add("DDEF");
+			omf.text(definition, "OMFI:DDEF:DataKindID", id);
+			return definition;
+		};
+		const uint32_t sound = kind("omfi:data:Sound");
+		const uint32_t picture = kind("omfi:data:Picture");
+		const auto component = [&](const char* type, uint32_t dataKind, int64_t length)
+		{
+			const uint32_t object = omf.add(type);
+			omf.reference(object, "OMFI:CPNT:DataKind", dataKind);
+			omf.integer(object, "OMFI:CPNT:Length", length);
+			return object;
+		};
+		const auto clip = [&](uint32_t mob, int64_t start, int64_t length)
+		{
+			const uint32_t object = component("SCLP", sound, length);
+			omf.uid(object, "OMFI:SCLP:SourceID", mob);
+			omf.integer(object, "OMFI:SCLP:SourceTrackID", 1);
+			omf.integer(object, "OMFI:SCLP:StartTime", start);
+			return object;
+		};
+		const auto slot = [&](uint32_t rate, int64_t track, const char* name, uint32_t segment)
+		{
+			const uint32_t object = omf.add("MSLT");
+			const uint32_t description = omf.add("TRKD");
+			omf.integer(description, "OMFI:TRKD:TrackID", track);
+			if (name != nullptr)
+				omf.text(description, "OMFI:TRKD:TrackName", name);
+			omf.rate(object, "OMFI:MSLT:EditRate", rate);
+			omf.reference(object, "OMFI:MSLT:TrackDesc", description);
+			omf.reference(object, "OMFI:MSLT:Segment", segment);
+			return object;
+		};
+		const auto mob = [&](const char* type, uint32_t id, const char* name, const std::vector<uint32_t>& slots)
+		{
+			const uint32_t object = omf.add(type);
+			omf.uid(object, "OMFI:MOBJ:MobID", id);
+			omf.text(object, "OMFI:MOBJ:Name", name);
+			omf.references(object, "OMFI:MOBJ:Slots", slots);
+			return object;
+		};
+		const auto fileMob = [&](uint32_t id, const char* name, uint32_t rate, int64_t length)
+		{
+			const uint32_t object = mob("SMOB", id, name, {slot(rate, 1, nullptr, component("FILL", sound, length))});
+			const uint32_t description = omf.add("WAVD");
+			omf.rate(description, "OMFI:MDFL:SampleRate", rate);
+			omf.reference(object, "OMFI:SMOB:MediaDescription", description);
+			return description;
+		};
+
+		fileMob(1, "kick", 48000, 48000);
+		const uint32_t data = omf.add("WAVE");
+		omf.uid(data, "OMFI:MDAT:MobID", 1);
+		omf.set(data, "OMFI:WAVE:Data", "omfi:DataValue", kick);
+		const uint32_t snare = fileMob(2, "snare", 44100, 44100);
+		const uint32_t locator = omf.add("DOSL");
+		omf.text(locator, "OMFI:DOSL:PathName", R"(D:\Mixes\Audio Files\snare.wav)");
+		omf.references(snare, "OMFI:MDES:Locator", {locator});
+		mob("MMOB", 3, "kick", {slot(48000, 1, nullptr, clip(1, 4800, 43200))});
+
+		// The kick clip is an effect's input (argument -1; the effect's other argument doesn't play), the snare clip
+		// the last segment of a nested scope (the scope plays only that one).
+		const auto effectSlot = [&](int64_t argument, uint32_t argumentValue)
+		{
+			const uint32_t object = omf.add("ESLT");
+			omf.integer(object, "OMFI:ESLT:ArgID", argument);
+			omf.reference(object, "OMFI:ESLT:ArgValue", argumentValue);
+			return object;
+		};
+		const uint32_t effect = component("EFFE", sound, 10);
+		omf.references(
+			effect, "OMFI:EFFE:EffectSlots", {effectSlot(-1, clip(3, 4800, 10)), effectSlot(1, clip(2, 0, 10))});
+		const uint32_t nested = component("NEST", sound, 25);
+		omf.references(nested, "OMFI:NEST:Slots", {clip(3, 0, 25), clip(2, 0, 25)});
+		const uint32_t dialog = component("SEQU", sound, 50);
+		omf.references(dialog, "OMFI:SEQU:Components",
+			{component("FILL", sound, 25), effect, component("TRAN", sound, 5), nested});
+		const uint32_t unnamed = component("SEQU", sound, 96000);
+		omf.references(unnamed, "OMFI:SEQU:Components", {clip(1, 0, 96000)});
+		mob("CMOB", 4, "Mix",
+			{slot(25, 1, "Dialog", dialog), slot(25, 2, "V1", component("FILL", picture, 100)),
+				slot(48000, 3, nullptr, unnamed)});
+		omf.save(path);
+	}
+}
+
+TEST_CASE("omfFile.import puts the clips of an OMF file's audio tracks on new tracks", "[integration]")
+{
+	const bool bigEndian = GENERATE(false, true);
+	const bool referenceLists = GENERATE(false, true);
+	INFO("big-endian " << bigEndian << ", reference lists " << referenceLists);
+	const test::TempDir dir;
+	writeFile(dir.path() / "source" / "kick.wav", 48000, 1);
+	writeFile(dir.path() / "mix" / "snare.wav", 44100, 2, 44100.0);
+	const std::vector<uint8_t> kick = fileBytes(dir.path() / "source" / "kick.wav");
+	const std::string file = utf8(dir.path() / "mix" / "mix.omf");
+	writeOmf(dir.path() / "mix" / "mix.omf", kick, bigEndian, referenceLists);
+
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	CHECK(run(client, "omfFile.tracks", {{"file", file}}).at("tracks") ==
+		Json::parse(R"([{"name": "Dialog", "type": "audio", "clips": 2}, {"name": "V1", "type": "video", "clips": 0},
+			{"name": "", "type": "audio", "clips": 1}])"));
+
+	const Json result = run(client, "omfFile.import", {{"file", file}, {"position", 48000}});
+	REQUIRE(result.at("tracks").size() == 2);
+	REQUIRE(result.at("media").size() == 2);
+	REQUIRE(result.at("events").size() == 3);
+	const Json project = run(client, "project.get");
+	// The embedded kick is written where an unsaved project's recordings go; the snare is found next to the OMF file.
+	const fs::path written = dir.path() / "settings" / "Recordings" / "kick.wav";
+	CHECK(byId(project.at("media"), result.at("media")[0]).at("path") == utf8(written));
+	CHECK(fileBytes(written) == kick);
+	CHECK(byId(project.at("media"), result.at("media")[1]).at("path") == utf8(dir.path() / "mix" / "snare.wav"));
+
+	const Json dialog = byId(project.at("tracks"), result.at("tracks")[0]);
+	CHECK(dialog.at("name") == "Dialog");
+	CHECK(dialog.at("timeBase") == "linear");
+	CHECK(byId(project.at("channels"), dialog.at("channel")).at("format") == "mono");
+	CHECK(byId(project.at("tracks"), result.at("tracks")[1]).at("timeBase") == "linear");
+	struct Expected
+	{
+		size_t track;
+		int64_t position;
+		int64_t offset;
+		int64_t length;
+	};
+	// After a second of filler, 0.4 s of the kick from 0.2 s into the file: 0.1 s into the master clip, which starts
+	// 0.1 s into the file. The transition moves the snare back by 0.2 s. The last clip is cut at the kick's end.
+	const std::vector<Expected> expected{
+		{0, 48000 + 48000, 9600, 19200}, {0, 48000 + 57600, 0, 44100}, {1, 48000, 0, 48000}};
+	for (size_t i = 0; i < expected.size(); ++i)
+	{
+		INFO("event " << i);
+		const Json event = byId(project.at("audioEvents"), result.at("events")[i]);
+		CHECK(event.at("track") == result.at("tracks")[expected[i].track]);
+		CHECK(event.at("position") == expected[i].position);
+		CHECK(event.at("offset") == expected[i].offset);
+		CHECK(event.at("length") == expected[i].length);
+	}
+
+	CHECK(run(client, "history.get").at("steps").back().at("action") == "Import OMF file");
+	run(client, "history.undo");
+	const Json undone = run(client, "project.get");
+	CHECK(undone.at("tracks").empty());
+	CHECK(undone.at("audioEvents").empty());
+
+	// tracks chooses audio tracks by their index.
+	const Json chosen = run(client, "omfFile.import", {{"file", file}, {"tracks", {2}}});
+	CHECK(chosen.at("tracks").size() == 1);
+	CHECK(chosen.at("events").size() == 1);
+}
+
+TEST_CASE("omfFile.import refuses what it can't import", "[integration]")
+{
+	const test::TempDir dir;
+	writeFile(dir.path() / "kick.wav", 4800, 1);
+	const std::vector<uint8_t> kick = fileBytes(dir.path() / "kick.wav");
+	writeOmf(dir.path() / "mix.omf", kick, false, false);
+	const std::string file = utf8(dir.path() / "mix.omf");
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Json empty = run(client, "project.get");
+
+	CHECK_THAT(reject(client, "omfFile.import", {{"file", utf8(dir.path() / "kick.wav")}}),
+		ContainsSubstring("isn't an OMF file"));
+	CHECK_THAT(reject(client, "omfFile.tracks", {{"file", utf8(dir.path() / "gone.omf")}}), ContainsSubstring("gone"));
+	CHECK_THAT(reject(client, "omfFile.import", {{"file", file}, {"tracks", {1}}}), ContainsSubstring("video"));
+	CHECK_THAT(reject(client, "omfFile.import", {{"file", file}, {"tracks", {3}}}), ContainsSubstring("no track 3"));
+	// The snare isn't where the OMF file says nor next to it. The kick, written before, is removed again.
+	CHECK_THAT(reject(client, "omfFile.import", {{"file", file}, {"tracks", {0}}}), ContainsSubstring("snare"));
+	CHECK(run(client, "project.get") == empty);
+	REQUIRE(fs::exists(dir.path() / "settings" / "Recordings"));
+	CHECK(fs::is_empty(dir.path() / "settings" / "Recordings"));
+
+	// OMF 1.0 files have another layout.
+	std::vector<uint8_t> old = fileBytes(dir.path() / "mix.omf");
+	old[old.size() - 12] = 1;
+	std::ofstream(dir.path() / "old.omf", std::ios::binary)
+		.write(reinterpret_cast<const char*>(old.data()), static_cast<std::streamsize>(old.size()));
+	CHECK_THAT(reject(client, "omfFile.tracks", {{"file", utf8(dir.path() / "old.omf")}}), ContainsSubstring("1.0"));
+}
+
+namespace
+{
+	namespace cd = gnubase::cd;
+
+	// An audio CD whose every sample tells its frame and channel apart. Its first reads of each chunk can come out
+	// wrong, as on a scratched disc, and its reads can fail.
+	class FakeDrive final : public cd::Drive
+	{
+	public:
+		int wrongReads = 0; // per chunk
+		bool failing = false;
+
+		static int16_t sampleAt(int64_t frame, int channel)
+		{
+			return static_cast<int16_t>((((frame * 7) + (int64_t{channel} * 1000)) % 65536) - 32768);
+		}
+
+		std::string id() const override { return "fake"; }
+
+		std::vector<cd::Track> tracks() override { return {{1, 0, 10}, {2, 10, 30}}; }
+
+		void read(int64_t start, int sectors, int16_t* samples) override
+		{
+			if (failing)
+				throw std::runtime_error("the disc is scratched");
+			const int reads = m_reads[start]++;
+			for (int64_t frame = 0; frame < int64_t{sectors} * cd::g_framesPerSector; ++frame)
+				for (int channel = 0; channel < 2; ++channel)
+					samples[(frame * 2) + channel] =
+						static_cast<int16_t>(sampleAt((start * cd::g_framesPerSector) + frame, channel) +
+							(reads < wrongReads ? reads + 1 : 0));
+		}
+
+	private:
+		std::map<int64_t, int> m_reads; // by first sector; only the job's thread reads
+	};
+
+	std::shared_ptr<FakeDrive> insertFakeDrive(Engine& engine)
+	{
+		auto drive = std::make_shared<FakeDrive>();
+		engine.setCdDrives([drive] { return std::vector<std::shared_ptr<cd::Drive>>{drive}; });
+		return drive;
+	}
+
+	// Whether the file holds the frames of the CD from frame on, as the drive has them.
+	bool holdsCd(const fs::path& path, int64_t frame, int64_t frames)
+	{
+		const auto reader = AudioFileReader::open(utf8(path));
+		if (reader->info().sampleRate != 44100.0 || reader->info().channels != 2 || reader->info().frames != frames)
+			return false;
+		std::vector<float> samples(static_cast<size_t>(frames) * 2);
+		reader->read(samples.data(), static_cast<size_t>(frames));
+		for (int64_t i = 0; i < frames; ++i)
+			for (int channel = 0; channel < 2; ++channel)
+				if (samples[static_cast<size_t>((i * 2) + channel)] !=
+					static_cast<float>(FakeDrive::sampleAt(frame + i, channel)) / 32768.0f)
+					return false;
+		return true;
+	}
+
+	Json importCd(Client& client, Json parameters)
+	{
+		parameters["drive"] = "fake";
+		const Json started = run(client, "audioCd.import", std::move(parameters));
+		return waitForJob(client, started.at("job").at("id").get<uint64_t>());
+	}
+}
+
+TEST_CASE("An enhanced CD's last audio track ends before the gap to the data session", "[unit]")
+{
+	// Two audio tracks, a data track in a second session and the lead-out.
+	const std::vector<cd::Track> tracks =
+		cd::audioTracks({{1, 0, false}, {2, 15000, false}, {3, 15000 + 20000 + 11400, true}, {0xAA, 60000, false}});
+	REQUIRE(tracks.size() == 2);
+	CHECK((tracks[0].number == 1 && tracks[0].start == 0 && tracks[0].sectors == 15000));
+	CHECK((tracks[1].number == 2 && tracks[1].start == 15000 && tracks[1].sectors == 20000));
+
+	// A data track first, as on a mixed-mode CD, takes nothing from the audio after it.
+	const std::vector<cd::Track> mixed = cd::audioTracks({{1, 0, true}, {2, 3000, false}, {0xAA, 9000, false}});
+	REQUIRE(mixed.size() == 1);
+	CHECK((mixed[0].number == 2 && mixed[0].start == 3000 && mixed[0].sectors == 6000));
+}
+
+TEST_CASE("audioCd.import copies CD tracks into WAV files and imports them onto new tracks", "[integration]")
+{
+	SavedProject song;
+	insertFakeDrive(song.engine);
+	CHECK(run(song.client, "audioCd.drives").at("drives") == Json::parse(R"([{"id": "fake"}])"));
+	CHECK(run(song.client, "audioCd.tracks", {{"drive", "fake"}}).at("tracks") ==
+		Json::parse(R"([{"number": 1, "length": 5880}, {"number": 2, "length": 17640}])"));
+
+	// A section of track 2, which starts inside a sector and runs over several reads, and track 1 under a name.
+	const Json job = importCd(song.client,
+		{{"tracks", {{{"number", 2}, {"start", 1000}, {"end", 16000}}, {{"number", 1}, {"name", "Intro"}}}},
+			{"position", 96000}});
+	REQUIRE(job.at("state") == "done");
+	const Json& result = job.at("result");
+	CHECK(result.at("files") == Json::array({utf8(song.media / "Track 02.wav"), utf8(song.media / "Intro.wav")}));
+	CHECK(holdsCd(song.media / "Track 02.wav", 5880 + 1000, 15000));
+	CHECK(holdsCd(song.media / "Intro.wav", 0, 5880));
+
+	const Json project = run(song.client, "project.get");
+	REQUIRE(result.at("tracks").size() == 2);
+	CHECK(byId(project.at("tracks"), result.at("tracks")[0]).at("name") == "Track 02");
+	CHECK(byId(project.at("tracks"), result.at("tracks")[1]).at("name") == "Intro");
+	for (const Json& event : result.at("events"))
+		CHECK(byId(project.at("audioEvents"), event).at("position") == ticksAt(96000));
+	CHECK(run(song.client, "history.get").at("steps").back().at("action") == "Import audio files");
+	run(song.client, "history.undo");
+	CHECK(run(song.client, "project.get").at("tracks").empty());
+}
+
+TEST_CASE("audioCd.import in secure mode reads again until two reads agree", "[integration]")
+{
+	SavedProject song;
+	// The hitpoint detection an import starts could end between the project snapshots compared below.
+	run(song.client, "settings.set", {{"key", "editing.automaticHitpointDetection"}, {"value", false}});
+	const auto drive = insertFakeDrive(song.engine);
+	drive->wrongReads = 1;
+	REQUIRE(importCd(song.client, {{"tracks", {{{"number", 1}, {"name", "fast"}}}}}).at("state") == "done");
+	CHECK(!holdsCd(song.media / "fast.wav", 0, 5880));
+	REQUIRE(importCd(song.client, {{"tracks", {{{"number", 2}, {"name", "secure"}}}}, {"secure", true}}).at("state") ==
+		"done");
+	CHECK(holdsCd(song.media / "secure.wav", 5880, 17640));
+
+	// Reads that never agree fail the job, which leaves no file and no track behind.
+	drive->wrongReads = 1000;
+	const Json before = run(song.client, "project.get");
+	const Json job = importCd(song.client, {{"tracks", {{{"number", 2}, {"name", "scratched"}}}}, {"secure", true}});
+	CHECK(job.at("state") == "failed");
+	CHECK_THAT(job.at("error").get<std::string>(), ContainsSubstring("reads differently"));
+	CHECK(!fs::exists(song.media / "scratched.wav"));
+	CHECK(run(song.client, "project.get") == before);
+}
+
+TEST_CASE("audioCd.import of an unsaved project goes into its recordings folder, and it rejects what it can't do",
+	"[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const auto drive = insertFakeDrive(engine);
+	const Json job = importCd(client, {{"tracks", {{{"number", 1}, {"end", 100}}}}, {"clipsOnly", true}});
+	REQUIRE(job.at("state") == "done");
+	const fs::path file = dir.path() / "settings" / "Recordings" / "Track 01.wav";
+	CHECK(job.at("result").at("files") == Json::array({utf8(file)}));
+	CHECK(holdsCd(file, 0, 100));
+	CHECK(run(client, "project.get").at("tracks").empty()); // the pool only
+
+	CHECK_THAT(reject(client, "audioCd.tracks", {{"drive", "E:"}}), ContainsSubstring("no CD drive E:"));
+	CHECK_THAT(reject(client, "audioCd.import", {{"drive", "fake"}, {"tracks", {{{"number", 3}}}}}),
+		ContainsSubstring("no audio track 3"));
+	for (const Json& range : {Json{{"number", 1}, {"end", 5881}}, Json{{"number", 1}, {"start", 10}, {"end", 10}}})
+		CHECK_THAT(reject(client, "audioCd.import", {{"drive", "fake"}, {"tracks", {range}}}),
+			ContainsSubstring("start must come before end"));
+	CHECK_THAT(reject(client, "audioCd.import", {{"drive", "fake"}, {"tracks", {{{"number", 1}, {"name", "a/b"}}}}}),
+		ContainsSubstring("can't contain /"));
+
+	// A read that fails ends the job as failed and removes what it wrote.
+	drive->failing = true;
+	const Json failed = importCd(client, {{"tracks", {{{"number", 2}, {"name", "lost"}}}}});
+	CHECK(failed.at("state") == "failed");
+	CHECK_THAT(failed.at("error").get<std::string>(), ContainsSubstring("scratched"));
+	CHECK(!fs::exists(dir.path() / "settings" / "Recordings" / "lost.wav"));
 }

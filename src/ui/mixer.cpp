@@ -28,6 +28,7 @@
 #include <locale>
 #include <optional>
 #include <sstream>
+#include <string_view>
 #include <utility>
 
 namespace gnubase::ui
@@ -596,7 +597,12 @@ namespace gnubase::ui
 			{R"(<menu id="mixer-agents-menu">)",
 				R"(<menuitem agent="showAll">Show All Channels</menuitem>)"
 				R"(<menuitem agent="showSelected">Show Only Selected Channels</menuitem>)"
-				R"(<menuitem agent="hideSelected">Hide Selected Channels</menuitem><menuseparator/>)"
+				R"(<menuitem agent="hideSelected">Hide Selected Channels</menuitem>)"
+				R"(<menuitem agent="data-all">Show Channels for Tracks with Data</menuitem>)"
+				R"(<menuitem agent="data-cursor">Show Channels for Tracks with Data at the Cursor Position</menuitem>)"
+				R"(<menuitem agent="data-locators">Show Channels for Tracks with Data between the Locators</menuitem>)"
+				R"(<menuitem agent="connected">Show Channels that are Connected to the First Selected Channel)"
+				R"(</menuitem><menuseparator/>)"
 				R"(<menuitem agent="undo">Undo Visibility Change</menuitem>)"
 				R"(<menuitem agent="redo">Redo Visibility Change</menuitem>)"},
 			{R"(<menu id="mixer-find-menu">)", ""}, // showFindMenu fills it
@@ -752,7 +758,8 @@ namespace gnubase::ui
 				}
 			}));
 		for (const char* key : {"audio.defaultSendLevel", "meter.colorHandles", "meter.holdPeaks", "meter.holdForever",
-				 "meter.peakHoldTime", "meter.position", "meter.fallback"})
+				 "meter.peakHoldTime", "meter.position", "meter.fallback", "ui.colorizeMixerChannels",
+				 "ui.colorStrength", "ui.showSelectedChannelColor", "ui.selectionBrightness"})
 			m_binding.send("settings.get", {{"key", key}},
 				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 				{
@@ -1200,6 +1207,21 @@ namespace gnubase::ui
 			}
 			return;
 		}
+		if (key == "ui.colorizeMixerChannels" || key == "ui.colorStrength" || key == "ui.showSelectedChannelColor" ||
+			key == "ui.selectionBrightness")
+		{
+			if (key == "ui.colorizeMixerChannels")
+				m_colorize = value.get<bool>();
+			else if (key == "ui.colorStrength")
+				m_colorStrength = value.get<int64_t>();
+			else if (key == "ui.showSelectedChannelColor")
+				m_showSelectedColor = value.get<bool>();
+			else
+				m_selectionBrightness = value.get<int64_t>();
+			for (const auto& [id, strip] : m_stripOf)
+				tintStrip(*strip);
+			return;
+		}
 		if (key == "meter.holdPeaks")
 			m_holdPeaks = value.get<bool>();
 		else if (key == "meter.holdForever")
@@ -1237,6 +1259,7 @@ namespace gnubase::ui
 				}
 				name->SetClass("colored", !channel.color.empty());
 				name->SetClass("bright", bright(channel.color));
+				tintStrip(strip);
 			}
 		}
 		if (Rml::Element* picture = strip.QuerySelector(".mixer-picture");
@@ -1549,7 +1572,29 @@ namespace gnubase::ui
 	void Mixer::showSelection()
 	{
 		for (const auto& [id, strip] : m_stripOf)
+		{
 			strip->SetClass("selected", m_selected.count(id) != 0);
+			tintStrip(*strip);
+		}
+	}
+
+	void Mixer::tintStrip(Rml::Element& strip) const
+	{
+		const Rml::Element* name = strip.QuerySelector(".mixer-channel-name");
+		const std::string color = name != nullptr ? name->GetAttribute<Rml::String>("color", "") : std::string();
+		const bool selected = strip.IsClassSet("selected");
+		if (!m_colorize || color.empty() || (selected && !m_showSelectedColor))
+		{
+			strip.RemoveProperty("background-color");
+			return;
+		}
+		// The strength as the alpha; a selected strip's goes the selection brightness of the way on to opaque.
+		double alpha = static_cast<double>(m_colorStrength) / 100.0;
+		if (selected)
+			alpha += (1.0 - alpha) * static_cast<double>(m_selectionBrightness) / 100.0;
+		const auto byte = static_cast<size_t>(std::lround(alpha * 255.0));
+		const std::string_view digits = "0123456789abcdef";
+		strip.SetProperty("background-color", color + digits.at(byte / 16) + digits.at(byte % 16));
 	}
 
 	void Mixer::setRouting(const MixerChannel& source, const std::string& param, uint64_t destination)
@@ -1615,6 +1660,21 @@ namespace gnubase::ui
 
 	void Mixer::agent(const std::string& agent)
 	{
+		// The agents that pick channels by their data or connections are the engine's (reference manual p. 456).
+		if (agent.rfind("data-", 0) == 0) // data-all, data-cursor or data-locators
+		{
+			m_binding.send("mixer.showTracksWithData", {{"mixer", m_view}, {"range", agent.substr(5)}});
+			return;
+		}
+		if (agent == "connected")
+		{
+			// The first selected: the leftmost, as the mixer shows them.
+			const auto first = std::find_if(m_channels.begin(), m_channels.end(),
+				[this](const MixerChannel& channel) { return m_selected.count(channel.id) != 0; });
+			if (first != m_channels.end())
+				m_binding.send("mixer.showConnected", {{"mixer", m_view}, {"channel", first->id}});
+			return;
+		}
 		if (agent != "showSelected" && agent != "hideSelected")
 			return;
 		const bool show = agent == "showSelected";
@@ -1630,7 +1690,7 @@ namespace gnubase::ui
 			[](const Rml::ObserverPtr<Rml::Element>& each) { return each && each->GetId() == "mixer-agents-menu"; });
 		if (menu == m_menus.end())
 			return;
-		for (const char* name : {"showSelected", "hideSelected"})
+		for (const char* name : {"showSelected", "hideSelected", "connected"})
 			if (Rml::Element* item = (*menu)->QuerySelector(std::string("[agent=") + name + "]"))
 			{
 				if (m_selected.empty())
@@ -2336,7 +2396,7 @@ namespace gnubase::ui
 					m_binding.send(
 						agent == "undo" ? "mixer.undoVisibility" : "mixer.redoVisibility", {{"mixer", m_view}});
 				else if (!target->HasAttribute("disabled"))
-					this->agent(agent); // Show Only Selected, Hide Selected (reference manual p. 456)
+					this->agent(agent); // the selection's and the data's agents (reference manual p. 456)
 			}
 			else if (target->HasAttribute("move-selected"))
 			{

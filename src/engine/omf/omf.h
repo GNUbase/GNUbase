@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+// OMF 2.0 files (Open Media Framework Interchange, reference manual pp. 1549-1551) as far as an import of audio events
+// needs them: read() takes the tracks of a file's compositions with the clips on its audio tracks and the media they
+// play, embedded in the file or referenced by path. The file is a Bento container: values stored anywhere in the file
+// and a table of contents at its end that gives each object's properties, with their names as objects of their own.
+// Only the command thread reads files. docs/features/omf.md has the details.
+namespace gnubase::engine::omf
+{
+	struct Error : std::runtime_error
+	{
+		using std::runtime_error::runtime_error;
+	};
+
+	// A part of the file: where embedded media data are, for copyMedia().
+	struct Piece
+	{
+		uint64_t offset = 0;
+		uint64_t length = 0;
+	};
+
+	struct Media
+	{
+		std::string name;               // the source's name, empty without one
+		std::vector<Piece> embedded;    // the WAV or AIFF file's bytes when the OMF file contains it, else empty
+		std::string extension;          // of the embedded file: ".wav" or ".aif"
+		std::vector<std::string> paths; // where the file was when the OMF file was written, for media not embedded
+	};
+
+	// A clip on an audio track: times in seconds.
+	struct Clip
+	{
+		double position = 0.0; // from the composition's start
+		double length = 0.0;
+		double offset = 0.0; // into the media
+		size_t media = 0;    // in File::media
+	};
+
+	struct Track
+	{
+		std::string name; // empty without one
+		std::string kind; // "audio", "video" or "other": only audio tracks have clips
+		std::vector<Clip> clips;
+	};
+
+	struct File
+	{
+		std::vector<Track> tracks; // of every composition in the file, in the order of the file
+		std::vector<Media> media;
+	};
+
+	// Throws Error for files that aren't OMF 2.0 files or are damaged.
+	File read(const std::filesystem::path& path);
+	// Writes the embedded media file of media, read from the OMF file at path, to target. Throws Error.
+	void copyMedia(const std::filesystem::path& path, const Media& media, const std::filesystem::path& target);
+}

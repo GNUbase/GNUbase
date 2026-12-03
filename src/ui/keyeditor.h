@@ -179,6 +179,8 @@ namespace gnubase::ui
 			Erase,      // the drumstick's press on a note
 			ZoomScroll, // the press on the keyboard's left part (p. 1261)
 			Expression, // the draw or erase tool in the expression editor (pp. 1310-1311)
+			Select,     // the object selection tool's rectangle, from a press off the notes
+			Trim,       // the trim tool's click on a note or drag across several (p. 1215)
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -226,9 +228,9 @@ namespace gnubase::ui
 		void removeDrawn();
 		// Where a note drawn from the ticks pressed starts: the grid's step it falls in, unsnapped with Snap off.
 		int64_t drawStart(double ticks, int pitch) const;
-		// The drumstick's note as a drag changes it (p. 1241): where it starts, its length, pitch and velocity, and how
-		// many times it repeats at the grid's steps.
-		struct DrumDraw
+		// The draw tool's or the drumstick's note as a drag changes it (pp. 1212, 1241): where it starts, its length,
+		// pitch and velocity, and how many times the drumstick repeats it at the grid's steps.
+		struct NoteDraw
 		{
 			int64_t start = 0;
 			int64_t length = 0;
@@ -236,9 +238,22 @@ namespace gnubase::ui
 			double velocity = 0.0;
 			int64_t repeats = 1;
 		};
-		DrumDraw drumDraw(const Rml::Event& event) const;
-		// Ends the drumstick's draw: removes the drawn note and the velocity and inserts the draw's notes.
-		void endDrumDraw(const DrumDraw& draw);
+		NoteDraw noteDraw(const Rml::Event& event) const;
+		// Ends the draw: removes the drawn note and the velocity and inserts the draw's notes.
+		void endDraw(const NoteDraw& draw);
+		// Whether the mouse went past the drag threshold from the press.
+		bool dragged(const Rml::Event& event) const;
+		// The part of the grid the note display shows, its corners in absolute pixels.
+		std::pair<Rml::Vector2f, Rml::Vector2f> shownArea() const;
+		// The selection rectangle from the press to the mouse while it is dragged, and its release: the notes with any
+		// part of their box in it are selected, with Shift at the press added, with Ctrl (Cmd) toggled.
+		void dragRectangle(const Rml::Event& event);
+		void selectRectangle(const Rml::Event& event);
+		// The trim tool's line from the press to the mouse, with Ctrl (Cmd) vertical, while it is dragged, and its
+		// release: a click cuts off the note pressed, a drag every note whose row the line crosses, where it crosses
+		// the row's middle; from there on, with Alt up to there (p. 1215).
+		void placeTrimLine(const Rml::Event& event);
+		void trim(const Rml::Event& event);
 		// Plays the pitch at the MIDI velocity on the active track's instrument, as a pressed key of the keyboard
 		// does (p. 1204), after ending the pitch played before; without one only ends it.
 		void sound(std::optional<int> pitch, int velocity = 100);
@@ -416,6 +431,8 @@ namespace gnubase::ui
 		std::optional<Note> m_pressed;                      // the note pressed, as it was
 		std::optional<std::pair<float, float>> m_draggedTo; // the mouse at a move's or resize's last move, in pixels
 		bool m_snapOff = false;
+		bool m_pressShift = false;  // Shift held at the press
+		bool m_pressCtrl = false;   // Ctrl (Cmd) held at the press
 		bool m_dragged = false;     // a drag event came since the press: the mouse leaving the window keeps the gesture
 		float m_pitchZoom = 1.0F;   // the pitch rows' scale, which the keyboard's left part drags (p. 1261)
 		float m_zoomStart = 1.0F;   // m_pitchZoom at the press
@@ -425,7 +442,7 @@ namespace gnubase::ui
 		// The drawn note taken out of the grid, kept until the next one goes: the mouse event that ends the draw may
 		// have it as its target, which the listeners after this one still read.
 		Rml::ElementPtr m_removedDrawn;
-		int64_t m_drawnLength = 0;                          // its length, at m_pressedAt
+		NoteDraw m_draw;                                    // as the drag has it now
 		double m_drawnFrom = 0.0;                           // the mouse's ticks at the press that started it
 		std::optional<std::pair<uint64_t, int>> m_sounding; // the channel and pitch of the key pressed
 		Rml::ObserverPtr<Rml::Element> m_document;          // ends the key's pitch on a release anywhere in it

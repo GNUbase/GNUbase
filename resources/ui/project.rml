@@ -534,6 +534,8 @@
 	</menu>
 	<!-- MIDI functions (reference manual pp. 1118-1131, docs/features/midi-functions.md) -->
 	<menu id="midi-menu">
+		<menuitem command="midi.reset">Reset</menuitem>
+		<menuseparator/>
 		<!-- The MIDI editors in the editor window (docs/features/midi-editors.md) -->
 		<menuitem command="editor.openKey">Open Key Editor</menuitem>
 		<menuitem command="editor.openDrum">Open Drum Editor</menuitem>
@@ -736,6 +738,7 @@
 	</menu>
 	<menu id="studio-menu">
 		<menuitem command="window.audioConnections">Audio Connections...</menuitem>
+		<menuitem command="window.instruments">Instruments</menuitem>
 		<menuitem command="window.mixer">Mixer</menuitem>
 		<menuitem command="window.lowerZoneMixer">Mixer in Project Window</menuitem>
 		<menuitem command="window.mixer2">Mixer 2</menuitem>

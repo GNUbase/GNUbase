@@ -10,6 +10,7 @@
 #include "ui/fonts.h"
 #include "ui/historypanel.h"
 #include "ui/inspector.h"
+#include "ui/instrumentrack.h"
 #include "ui/keyeditor.h"
 #include "ui/meterpanel.h"
 #include "ui/poolpanel.h"
@@ -492,6 +493,73 @@ namespace gnubase::app
 		}};
 	}
 
+	void AppUi::addInstruments()
+	{
+		m_docking.add({"instruments", "Instruments", "project", "right", [this](Rml::Element& element)
+			{
+				return std::make_shared<ui::InstrumentRack>(
+					m_binding, m_projectReads, element,
+					[this]
+					{
+						ui::Window* window = m_docking.windowOf("instruments");
+						m_keys.run("project.addInstrumentTrack", engine::Json::object(),
+							window != nullptr ? *window : m_main, nullptr);
+					},
+					[this](uint64_t channel) { m_shell.post([this, channel] { openInstrumentPanel(channel); }); });
+			}});
+		// Moving a panel destroys its old view, so do it after the key or menu event has finished.
+		for (const bool floating : {false, true})
+			m_keys.add({floating ? "window.instruments" : "window.instrumentRack",
+				floating ? "Opens the instruments window." : "Shows the instrument rack in the right zone.",
+				[this, floating](ui::Window& /*window*/, Rml::Element* /*zone*/)
+				{
+					m_shell.post(
+						[this, floating]
+						{
+							m_docking.setFloating("instruments", floating);
+							m_docking.open("instruments");
+						});
+				}});
+		m_keys.add({"project.addInstrumentTrack", "Opens the add track dialog on its Instrument page.",
+			[this](ui::Window& window, Rml::Element* /*zone*/)
+			{
+				std::vector<std::pair<std::string, std::string>> attributes{{"type", "instrument"}};
+				if (m_trackList && !m_trackList->selection().empty())
+					attributes.emplace_back("below", std::to_string(m_trackList->selection().back()));
+				openOnce(window, "add-track.rml", m_addTrack, attributes);
+			}});
+	}
+
+	void AppUi::openInstrumentPanel(uint64_t channel)
+	{
+		for (const ui::Window* window : m_shell.windows())
+			for (int index = 0; index < window->context().GetNumDocuments(); ++index)
+			{
+				const Rml::ElementDocument* document = window->context().GetDocument(index);
+				if (document->GetId() == "instrument-panel" &&
+					document->GetAttribute<uint64_t>("channel", 0) == channel)
+				{
+					m_shell.raise(window->id());
+					return;
+				}
+			}
+		ui::WindowSpec spec;
+		spec.title = "Instrument";
+		spec.size = {440, 360};
+		spec.hidden = m_hidden;
+		const ui::Window& window = m_shell.open(spec);
+		Rml::ElementDocument* document =
+			window.context().LoadDocument((m_resources / "ui" / "instrument-panel.rml").generic_u8string());
+		if (document == nullptr)
+		{
+			m_shell.close(window.id());
+			throw std::runtime_error("cannot load the instrument control panel");
+		}
+		document->SetAttribute("channel", std::to_string(channel));
+		document->SetAttribute("window", std::to_string(window.id()));
+		document->Show();
+	}
+
 	AppUi::AppUi(engine::Engine& engine, const std::filesystem::path& resources, const ui::WindowSpec& main,
 		std::ostream& output, int msaaSamples)
 		: m_scriptOutput(output), m_renderer(m_windows, msaaSamples),
@@ -791,6 +859,7 @@ namespace gnubase::app
 				added.create = [this](Rml::Element& element) { return createAutomationPanel(element); };
 			m_docking.add(std::move(added));
 		}
+		addInstruments();
 		addMixers();
 		addEditors();
 		// The edit history (reference manual pp. 110-111), a dialog there, which Edit > History opens.
@@ -964,9 +1033,7 @@ namespace gnubase::app
 			"Opens the project setup dialog for the project's sample rate, record format, frame rate, start time, "
 			"length, time display, pan law and maximum volume.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openProjectSetup(window); }});
-		m_keys.add({"window.metronomeSetup", "Opens the metronome setup dialog for click destinations and count-in.",
-			[this](ui::Window& window, Rml::Element* /*zone*/)
-			{ openOnce(window, "metronome-setup.rml", m_metronomeSetup); }});
+		addMetronomeSetup();
 		// For the project setup dialog: a timecode at a project frame rate (see project.set), and the seconds of one
 		// typed (none for text that isn't one).
 		m_lua.addFunction("ui.formatTimecode",
@@ -3497,6 +3564,41 @@ namespace gnubase::app
 	Rml::ElementDocument& AppUi::openStudioSetup(ui::Window& window)
 	{
 		return openOnce(window, "studio-setup.rml", m_studioSetup);
+	}
+
+	void AppUi::addMetronomeSetup()
+	{
+		m_keys.add({"window.metronomeSetup", "Opens the metronome setup dialog for click destinations and count-in.",
+			[this](ui::Window& window, Rml::Element* /*zone*/)
+			{ openOnce(window, "metronome-setup.rml", m_metronomeSetup); }});
+		m_lua.addFunction("ui.chooseMetronomeSample",
+			[this](const engine::Json& parameters)
+			{
+				const int accent = parameters.value("accent", 0);
+				if (accent < 1 || accent > 4)
+					throw std::invalid_argument("a click accent is from 1 to 4");
+				Rml::Element* field = m_metronomeSetup
+					? m_metronomeSetup->GetElementById("click-sample-" + std::to_string(accent))
+					: nullptr;
+				if (field == nullptr)
+					return engine::Json::object();
+				ui::FileDialog dialog;
+				dialog.title = "Choose Click Sound";
+				dialog.filters = {{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3"}, {"All files", "*"}};
+				dialog.parent = m_main.id();
+				for (const ui::Window* window : m_shell.windows())
+					if (&window->context() == field->GetContext())
+						dialog.parent = window->id();
+				dialog.location = std::filesystem::u8path(field->GetAttribute<std::string>("value", ""));
+				chooseProjectFile(dialog,
+					[field = field->GetObserverPtr()](const std::filesystem::path& file)
+					{
+						if (field && field->GetOwnerDocument() != nullptr &&
+							field->GetOwnerDocument()->GetParentNode() != nullptr)
+							field->SetAttribute("value", file.u8string());
+					});
+				return engine::Json::object();
+			});
 	}
 
 	Rml::ElementDocument& AppUi::openProjectSetup(ui::Window& window)
