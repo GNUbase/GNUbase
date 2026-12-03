@@ -427,6 +427,123 @@ TEST_CASE("in slice mode each key from the root key plays a slice at the sample'
 	CHECK(sampler.activeVoices() == 0);
 }
 
+TEST_CASE("the slices' fades shape every slice, in milliseconds", "[unit]")
+{
+	// Reference manual p. 720: Fade-In and Fade-Out for all slices.
+	auto constant = std::make_unique<Sample>();
+	constant->left.assign(960, 0.5f);
+	Sampler sampler;
+	sampler.setSample(std::move(constant));
+	Bench bench(sampler);
+	bench.add(parameter(0, Sampler::PlaybackMode, 1.0));
+	bench.add(parameter(0, Sampler::Slices, 4.0));      // 240 frames each
+	bench.add(parameter(0, Sampler::SliceFadeIn, 1.0)); // 48 frames
+	bench.add(parameter(0, Sampler::SliceFadeOut, 2.0));
+	bench.add(parameter(0, Sampler::FadeIn, 0.5)); // the sample's fades don't fade slices
+	bench.add(note(0, true, 61));
+	const std::vector<float> played = bench.left(4);
+	CHECK(played[0] == 0.0f);
+	CHECK_THAT(played[24], WithinAbs(0.25, 1e-6));
+	CHECK_THAT(played[100], WithinAbs(0.5, 1e-6));
+	CHECK_THAT(played[192], WithinAbs(0.25, 1e-6));
+	CHECK(played[240] == 0.0f);
+}
+
+namespace
+{
+	// A mono sine of frequency Hz at 48 kHz, 4800 frames at half scale.
+	std::unique_ptr<const Sample> sine(double frequency)
+	{
+		auto sample = std::make_unique<Sample>();
+		for (int i = 0; i < 4800; ++i)
+			sample->left.push_back(static_cast<float>(0.5 * std::sin(2.0 * g_pi * frequency * i / g_sampleRate)));
+		return sample;
+	}
+
+	// The level of a sine played at key with a quality, from frame 256 to 2048.
+	double level(double quality, double frequency, uint8_t key)
+	{
+		Sampler sampler;
+		sampler.setSample(sine(frequency));
+		Bench bench(sampler);
+		bench.add(parameter(0, Sampler::Quality, quality));
+		bench.add(note(0, true, key));
+		const std::vector<float> played = bench.left(32);
+		double sum = 0.0;
+		for (size_t i = 256; i < played.size(); ++i)
+			sum += static_cast<double>(played[i]) * played[i];
+		return std::sqrt(sum / static_cast<double>(played.size() - 256));
+	}
+
+	// How often the played values change in their first frames.
+	int changes(const std::vector<float>& played, size_t frames)
+	{
+		int count = 0;
+		for (size_t i = 1; i < frames; ++i)
+			count += played[i] != played[i - 1] ? 1 : 0;
+		return count;
+	}
+}
+
+TEST_CASE(
+	"High, Best and Extreme quality keep the sample at the root key and filter what transposing up aliases", "[unit]")
+{
+	// Reference manual p. 718: the higher the quality, the better the suppression of artifacts.
+	for (const double quality : {1.0, 2.0, 3.0})
+	{
+		INFO("quality " << quality);
+		Sampler sampler;
+		sampler.setSample(ramp(256));
+		Bench bench(sampler);
+		bench.add(parameter(0, Sampler::Quality, quality));
+		bench.add(note(0, true, 60));
+		const std::vector<float> played = bench.left(2);
+		CHECK(first(played, 4) == expected({0, 1, 2, 3}));
+		CHECK(played[127] == rampAt(127));
+	}
+	// 18 kHz an octave up is above the Nyquist frequency: Standard plays it back as 12 kHz, the sinc filters it out.
+	const double standard = level(0.0, 18000.0, 72);
+	CHECK(standard > 0.3);
+	CHECK(level(1.0, 18000.0, 72) < standard * 0.7);
+	CHECK(level(2.0, 18000.0, 72) < standard * 0.1);
+	CHECK(level(3.0, 18000.0, 72) < standard * 0.01);
+	// 1 kHz passes at every quality, an octave up too.
+	for (const double quality : {0.0, 1.0, 2.0, 3.0})
+	{
+		INFO("quality " << quality);
+		CHECK_THAT(level(quality, 1000.0, 72), WithinAbs(0.5 / std::sqrt(2.0), 0.01));
+	}
+}
+
+TEST_CASE("Vintage quality plays 12 bits at a lower rate, lower still from a faster turntable", "[unit]")
+{
+	// Reference manual p. 718: Vintage lowers the bit rate and the sample rate, Turntable 45 and 78 rpm more so.
+	const auto played = [](double turntable, std::unique_ptr<const Sample> sample)
+	{
+		Sampler sampler;
+		sampler.setSample(std::move(sample));
+		Bench bench(sampler);
+		bench.add(parameter(0, Sampler::Quality, 4.0));
+		bench.add(parameter(0, Sampler::Turntable, turntable));
+		bench.add(note(0, true, 60));
+		return bench.left(16);
+	};
+	// 12 bits: multiples of 1/2048.
+	const std::vector<float> bits = played(0.0, sine(1000.0));
+	bool quantized = true;
+	for (const float value : bits)
+		quantized = quantized && std::abs((value * 2048.0) - std::round(value * 2048.0)) < 1e-3;
+	CHECK(quantized);
+	CHECK(std::any_of(bits.begin(), bits.end(), [](float value) { return value > 0.4f; }));
+	// A ramp changes once per frame of the lower rate: 26 040 Hz at 33 rpm, slowed by 45 and 78 to 33 1/3 rpm.
+	for (const auto& [turntable, speed] : {std::pair{0.0, 1.0}, std::pair{1.0, 1.35}, std::pair{2.0, 2.34}})
+	{
+		INFO("turntable " << turntable);
+		const double held = 1000.0 * 26040.0 / speed / g_sampleRate; // the lower rate's frames in 1000 frames
+		CHECK(std::abs(changes(played(turntable, ramp(1100)), 1000) - held) <= 2.0);
+	}
+}
+
 TEST_CASE("in monophonic mode a new note takes over and a held note plays again when it ends", "[unit]")
 {
 	Sampler sampler;
