@@ -269,6 +269,16 @@ TEST_CASE("pool.get lists the clips with their use, status and info, and the poo
 	CHECK(pool.at("missingExternalFiles") == 1); // gone.wav, which Prepare Archive can't copy
 	CHECK(pool.at("totalSize") ==
 		static_cast<int64_t>(fs::file_size(song.media / "kick.wav") + fs::file_size(song.library / "loop.wav")));
+
+	// A missing file's media file is listed also once no clip uses it.
+	CHECK(pool.at("missingMedia") == Json::array({song.mediaOf(gone)}));
+	const uint64_t unused =
+		run(song.client, "media.add",
+			{{"path", utf8(song.library / "never.wav")}, {"sampleRate", 48000}, {"channels", 1}, {"length", 480}})
+			.at("media")
+			.at("id")
+			.get<uint64_t>();
+	CHECK(run(song.client, "pool.get").at("missingMedia") == Json::array({song.mediaOf(gone), unused}));
 }
 
 TEST_CASE("pool folders organize clips as undo steps and are kept in the project file", "[integration]")

@@ -459,7 +459,7 @@ TEST_CASE("clips have hitpoints, detected, filtered and edited as undo steps and
 	CHECK(result.at("clip") == f.clip);
 	const Json detected = result.at("hitpoints");
 	REQUIRE(detected.size() == f.hits.size());
-	CHECK(f.call("history.get").at("steps").back().at("action") == "Set hitpoints");
+	CHECK(f.call("history.get").at("steps").back().at("action") == "Detect hitpoints");
 	double sharpest = 0.0;
 	for (const Json& hitpoint : detected)
 	{
@@ -1017,6 +1017,85 @@ TEST_CASE("hitpoints inserted or moved by hand get the peak and intensity of the
 	CHECK(std::abs(find(top).at("peak").get<double>() - detected.at(sharpest).at("peak").get<double>()) < 0.5);
 }
 
+TEST_CASE("a hitpoint's intensity is relative to the detected hitpoints, not to a sharper locked one", "[unit]")
+{
+	Fixture f;
+	const Json detected = f.detect().at("hitpoints");
+	REQUIRE(detected.size() == f.hits.size());
+	// As if the detection had missed its sharpest one and the ghost note, and the sharpest was then inserted: locked,
+	// its intensity capped at 1 though it rises more than the sharpest detected one, which isn't there anymore.
+	double second = 0.0;
+	for (const Json& hitpoint : detected)
+		if (const auto intensity = hitpoint.at("intensity").get<double>(); intensity < 1.0)
+			second = std::max(second, intensity);
+	const auto ghostIntensity = detected.at(g_ghost).at("intensity").get<double>();
+	REQUIRE(ghostIntensity < second * 0.9);
+	REQUIRE(second < 0.999);
+	Json given = Json::array();
+	for (size_t i = 0; i < detected.size(); ++i)
+	{
+		Json hitpoint = detected.at(i);
+		const auto intensity = hitpoint.at("intensity").get<double>();
+		if (i == g_ghost || intensity == second)
+			continue;
+		if (intensity == 1.0)
+			hitpoint["locked"] = true;
+		else
+			hitpoint["intensity"] = intensity / second;
+		given.push_back(std::move(hitpoint));
+	}
+	f.call("clip.setHitpoints", {{"clip", f.clip}, {"hitpoints", given}});
+	const auto at = detected.at(g_ghost).at("position").get<int64_t>();
+	const Json hitpoints = f.call("clip.addHitpoint", {{"clip", f.clip}, {"position", at}}).at("hitpoints");
+	const auto inserted = std::find_if(
+		hitpoints.begin(), hitpoints.end(), [at](const Json& hitpoint) { return hitpoint.at("position") == at; });
+	REQUIRE(inserted != hitpoints.end());
+	CHECK(std::abs(inserted->at("intensity").get<double>() - (ghostIntensity / second)) < 1e-6);
+}
+
+TEST_CASE("hitpoints inserted where the detection found them get its intensities", "[unit]")
+{
+	Fixture f;
+	SECTION("a drum loop")
+	{
+	}
+	SECTION("a sound that rises most in the last frame measured, 20 ms after it starts")
+	{
+		test::Audio audio;
+		audio.samples.assign(96000, 0.0F);
+		const auto burst = [&audio](size_t at, double level)
+		{
+			for (size_t i = 0; i < 4800; ++i)
+				audio.samples[at + i] += static_cast<float>(level * std::exp(-static_cast<double>(i) / 960.0));
+		};
+		burst(9600, 0.004);
+		burst(9600 + 960, 0.8);
+		burst(48000, 1.0); // the sharpest
+		const std::string file = (f.dir.path() / "late.wav").u8string();
+		test::writeWav(file, audio);
+		const Json media = f.call("media.add", {{"path", file}}).at("media");
+		f.clip = f.call("clip.add", {{"media", media.at("id")}}).at("clip").at("id").get<int64_t>();
+	}
+	Json detected = f.detect().at("hitpoints");
+	f.call("clip.removeHitpoints", {{"clip", f.clip}});
+	// The sharpest one first, which the others' intensities are relative to.
+	std::stable_sort(detected.begin(), detected.end(), [](const Json& a, const Json& b)
+		{ return a.at("intensity").get<double>() > b.at("intensity").get<double>(); });
+	REQUIRE(detected.size() > 1);
+	REQUIRE(detected.at(0).at("intensity") == 1.0);
+	for (const Json& hitpoint : detected)
+	{
+		INFO("the hitpoint at " << hitpoint.at("position"));
+		const Json hitpoints =
+			f.call("clip.addHitpoint", {{"clip", f.clip}, {"position", hitpoint.at("position")}}).at("hitpoints");
+		const auto inserted = std::find_if(hitpoints.begin(), hitpoints.end(),
+			[&hitpoint](const Json& each) { return each.at("position") == hitpoint.at("position"); });
+		REQUIRE(inserted != hitpoints.end());
+		CHECK(std::abs(inserted->at("intensity").get<double>() - hitpoint.at("intensity").get<double>()) < 1e-6);
+		CHECK(std::abs(inserted->at("peak").get<double>() - hitpoint.at("peak").get<double>()) < 0.5);
+	}
+}
+
 TEST_CASE("clip.setHitpoints sets a clip's hitpoints as given and checks them", "[unit]")
 {
 	Fixture f;
@@ -1053,6 +1132,22 @@ TEST_CASE("clip.setHitpoints sets a clip's hitpoints as given and checks them", 
 		ContainsSubstring("another project was opened"));
 	CHECK_THAT(f.fails("clip.setHitpoints", {{"clip", f.clip}, {"hitpoints", Json::array()}, {"path", "other.wav"}}),
 		ContainsSubstring("relinked"));
+	// Nor in place of hitpoints edited since: replaces are those the clip had, whatever their active says.
+	Json replaces = result.at("hitpoints");
+	replaces.at(0).erase("active");
+	replaces.at(1).at("active") = false;
+	CHECK(f.call("clip.setHitpoints",
+			  {{"clip", f.clip}, {"hitpoints", result.at("hitpoints")}, {"replaces", replaces}}) == result);
+	for (const auto& [key, value] : std::vector<std::pair<std::string, Json>>{{"position", 1001}, {"peak", -6.5},
+			 {"intensity", 0.9}, {"locked", true}, {"disabled", false}})
+	{
+		Json other = replaces;
+		other.at(0)[key] = value;
+		INFO("another " << key);
+		CHECK_THAT(
+			f.fails("clip.setHitpoints", {{"clip", f.clip}, {"hitpoints", Json::array()}, {"replaces", other}}),
+			ContainsSubstring("edited meanwhile"));
+	}
 	CHECK(f.clipJson().at("hitpoints") == result.at("hitpoints")); // nothing changed
 }
 
@@ -1085,6 +1180,134 @@ TEST_CASE("detecting hitpoints runs as a job, which can be cancelled and fails w
 		CHECK(finished.at("state") == "failed");
 		CHECK_THAT(finished.at("error").get<std::string>(), ContainsSubstring("another project was opened"));
 		CHECK(f.call("project.get").at("clips").empty());
+	}
+	SECTION("cancelled after its last read, it leaves the hitpoints as they were")
+	{
+		// A file of one read: the job is held after it, with nothing left to do but to set the hitpoints.
+		test::Audio loop = rockLoop().audio;
+		loop.samples.resize(48000);
+		const std::string file = (f.dir.path() / "short.wav").u8string();
+		test::writeWav(file, loop);
+		const Json source = f.call("media.add", {{"path", file}}).at("media");
+		const auto shortClip = f.call("clip.add", {{"media", source.at("id")}}).at("clip").at("id").get<int64_t>();
+		const size_t before = f.call("history.get").at("steps").size();
+		const Json finished = test::whileHeld(f.engine, f.client, "clip.detectHitpoints", {{"clip", shortClip}},
+			[&f](uint64_t job) { f.call("job.cancel", {{"job", job}}); });
+		CHECK(finished.at("state") == "cancelled");
+		CHECK(f.call("history.get").at("steps").size() == before);
+	}
+	SECTION("media relinked meanwhile fails the job")
+	{
+		const std::string other = (f.dir.path() / "other.wav").u8string();
+		test::writeWav(other, rockLoop().audio);
+		const Json finished = whileHeld(
+			[&](uint64_t /*job*/)
+			{
+				f.call("media.relink",
+					{{"files", Json::array({{{"media", media.at("id")}, {"path", other}}})}});
+			});
+		CHECK(finished.at("state") == "failed");
+		CHECK_THAT(finished.at("error").get<std::string>(), ContainsSubstring("relinked meanwhile"));
+		f.clip = clip;
+		CHECK(f.clipJson().at("hitpoints").empty());
+	}
+	SECTION("hitpoints edited by hand meanwhile stay, and fail the job")
+	{
+		f.clip = clip;
+		const Json given = {{{"position", 1000}, {"peak", -6.0}, {"intensity", 1.0}},
+			{{"position", 5000}, {"peak", -6.0}, {"intensity", 0.5}}};
+		std::string command;
+		Json parameters = {{"clip", clip}};
+		SECTION("inserted")
+		{
+			command = "clip.addHitpoint";
+			parameters["position"] = 3000;
+		}
+		SECTION("moved")
+		{
+			f.call("clip.setHitpoints", {{"clip", clip}, {"hitpoints", given}});
+			command = "clip.setHitpoint";
+			parameters.update({{"position", 1000}, {"moveTo", 2000}});
+		}
+		SECTION("locked")
+		{
+			f.call("clip.setHitpoints", {{"clip", clip}, {"hitpoints", given}});
+			command = "clip.setHitpoint";
+			parameters.update({{"position", 1000}, {"locked", true}});
+		}
+		SECTION("disabled")
+		{
+			f.call("clip.setHitpoints", {{"clip", clip}, {"hitpoints", given}});
+			command = "clip.setHitpoint";
+			parameters.update({{"position", 1000}, {"disabled", true}});
+		}
+		SECTION("removed")
+		{
+			f.call("clip.setHitpoints", {{"clip", clip}, {"hitpoints", given}});
+			command = "clip.removeHitpoints";
+		}
+		Json edited;
+		const Json finished =
+			whileHeld([&](uint64_t /*job*/) { edited = f.call(command, parameters).at("hitpoints"); });
+		CHECK(finished.at("state") == "failed");
+		CHECK_THAT(finished.at("error").get<std::string>(), ContainsSubstring("hitpoints were edited meanwhile"));
+		CHECK(f.clipJson().at("hitpoints") == edited);
+		CHECK(f.detect().at("hitpoints").size() == f.hits.size()); // another detection starts from them
+	}
+	SECTION("an edit undone meanwhile and the filter, which isn't part of the hitpoints, don't fail the job")
+	{
+		f.clip = clip;
+		f.call("clip.setHitpoints",
+			{{"clip", clip}, {"hitpoints", Json::array({{{"position", 1000}, {"peak", -6.0}, {"intensity", 0.5}}})}});
+		const Json finished = whileHeld(
+			[&](uint64_t /*job*/)
+			{
+				f.call("clip.removeHitpoints", {{"clip", clip}});
+				f.call("history.undo");
+				f.call("clip.setHitpointFilter", {{"clip", clip}, {"intensity", 0.9}});
+			});
+		INFO(finished.dump());
+		CHECK(finished.at("state") == "done");
+		CHECK(f.clipJson().at("hitpoints").size() == f.hits.size());
+	}
+	SECTION("a second detection of the clip meanwhile is the same job")
+	{
+		const auto start = [&f](int64_t id)
+		{ return f.call("clip.detectHitpoints", {{"clip", id}}).at("job").at("id").get<uint64_t>(); };
+		uint64_t edited = 0;
+		const Json finished = whileHeld(
+			[&](uint64_t job)
+			{
+				CHECK(start(clip) == job);
+				f.call("clip.setHitpointFilter", {{"clip", clip}, {"intensity", 0.9}});
+				CHECK(start(clip) == job);
+				const uint64_t other = start(f.clip); // another clip, of the same file
+				CHECK(other != job);
+				test::waitForJob(f.client, other);
+				// The job can't set its hitpoints anymore: a second one can.
+				f.call("clip.addHitpoint", {{"clip", clip}, {"position", 3000}});
+				edited = start(clip);
+				CHECK(edited != job);
+				CHECK(test::waitForJob(f.client, edited).at("state") == "done");
+			});
+		CHECK(finished.at("state") == "failed");
+		f.clip = clip;
+		CHECK(f.clipJson().at("hitpoints").size() == f.hits.size());
+		CHECK(start(clip) > edited); // once it ended, another one starts
+	}
+	SECTION("a second detection doesn't join one that is being cancelled")
+	{
+		uint64_t second = 0;
+		const Json finished = whileHeld(
+			[&](uint64_t job)
+			{
+				f.call("job.cancel", {{"job", job}});
+				second = f.call("clip.detectHitpoints", {{"clip", clip}}).at("job").at("id").get<uint64_t>();
+				CHECK(second != job);
+				CHECK(test::waitForJob(f.client, second).at("state") == "done");
+			});
+		CHECK(finished.at("state") == "cancelled");
+		CHECK(f.call("history.get").at("steps").size() == steps + 1);
 	}
 	SECTION("a clip removed meanwhile fails the job")
 	{
@@ -1421,6 +1644,30 @@ TEST_CASE("imported and recorded audio gets its hitpoints detected automatically
 		const Json undone = call("project.get");
 		CHECK(undone.at("audioEvents").empty());
 		CHECK(undone.at("clips").empty());
+	}
+
+	SECTION("clip.detectHitpoints while the detection runs is that job, with no undo step")
+	{
+		test::HeldJob held(engine, "clip.detectHitpoints");
+		call("audioFile.import", {{"files", Json::array({file})}});
+		const int64_t clip = call("project.get").at("clips").at(0).at("id").get<int64_t>();
+		REQUIRE(held.waitUntilHeld());
+		CHECK(call("clip.detectHitpoints", {{"clip", clip}}).at("job").at("id") == held.job());
+		CHECK(held.release());
+		waitForDetection(clip);
+		CHECK(call("history.get").at("steps").size() == 1);
+	}
+
+	SECTION("hitpoints inserted by hand while the detection runs stay")
+	{
+		test::HeldJob held(engine, "clip.detectHitpoints");
+		call("audioFile.import", {{"files", Json::array({file})}});
+		const int64_t clip = call("project.get").at("clips").at(0).at("id").get<int64_t>();
+		REQUIRE(held.waitUntilHeld());
+		const Json inserted = call("clip.addHitpoint", {{"clip", clip}, {"position", 3000}}).at("hitpoints");
+		CHECK(held.release());
+		CHECK(test::waitForJob(client, held.job()).at("state") == "failed");
+		CHECK(call("project.get").at("clips").at(0).at("hitpoints") == inserted);
 	}
 
 	SECTION("with Enable Automatic Hitpoint Detection off, no job starts")
