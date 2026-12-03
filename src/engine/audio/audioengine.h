@@ -11,6 +11,7 @@
 #include "engine/audio/recorder.h"
 #include "engine/audio/sampleloader.h"
 #include "engine/audio/sequencer.h"
+#include "engine/audio/syncoutput.h"
 #include "engine/audio/transport.h"
 #include "engine/graph/graph.h"
 #include "engine/jobs/jobs.h"
@@ -101,7 +102,9 @@ namespace gnubase::engine
 		// audio.analyze, audio.compare and audio.record are in analysiscommands.cpp, midi.inject and midi.capture in
 		// miditap.cpp.
 		void registerCommands(Engine& engine);
-		Jobs::Work mixdownWork(const Json& parameters, const Json& project);
+		// compileProject renders project, which the live snapshot needn't be (track.renderInPlace's complete signal
+		// path).
+		Jobs::Work mixdownWork(const Json& parameters, const Json& project, bool compileProject = false);
 
 		// Command thread: the user setting audio.stopAfterPunchOut, for the transport.
 		void setStopAfterPunchOut(bool stop);
@@ -258,7 +261,9 @@ namespace gnubase::engine
 			time::TempoMap tempo{120.0};                  // the project's, for the tempo in each transport block
 			std::shared_ptr<const ArrangerPlan> arranger; // what arranger mode plays
 			double sampleRate = 48000.0;                  // the project's: transport positions are in its samples
-			uint64_t generation = 0;                      // counts up from 1
+			time::FrameRate frameRate = time::g_fps25;    // the project's, and its start time, for MIDI timecode
+			double startTime = 0.0;
+			uint64_t generation = 0; // counts up from 1
 			std::vector<Release> releases;
 			MidiTap::Sequencers sequencers;     // of the MIDI and instrument channels, for midi.inject
 			std::vector<uint64_t> destinations; // per sequencer, where it plays (MidiSequencer::playOn)
@@ -664,6 +669,7 @@ namespace gnubase::engine
 		std::map<ObjectId, int> m_sourceNodes;          // rebuild: per channel
 		Transport m_transport;                          // advanced by the audio thread
 		MidiPorts m_midi;
+		SyncOutput m_sync; // MIDI clock and timecode to the ports
 		// The block's events from all MIDI inputs: MIDI thru (MidiTap::thru), the recorder.
 		graph::EventBuffer m_midiInput;
 		PortInputs m_portInputs;           // and from the single ports that tracks play

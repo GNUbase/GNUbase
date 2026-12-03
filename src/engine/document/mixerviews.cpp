@@ -8,6 +8,9 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -53,6 +56,96 @@ namespace gnubase::engine
 			Json result = viewJson(project, mixer);
 			context.emit("mixer.changed", result);
 			return result;
+		}
+
+		// The mixer shows only the channels and busses in shown and hides the others: a visibility change as mixer.set
+		// makes one, for the agents that pick channels (reference manual p. 456).
+		Json showOnly(
+			Project& project, const std::string& mixer, const std::set<ObjectId>& shown, CommandContext& context)
+		{
+			MixerView& view = project.mixers[mixer];
+			const MixerView before = view;
+			view.hidden.clear();
+			for (const Bus& bus : project.busses)
+				if (shown.count(bus.id) == 0)
+					view.hidden.push_back(bus.id);
+			for (const auto& [id, channel] : project.channels)
+				if (shown.count(id) == 0)
+					view.hidden.push_back(id);
+			std::sort(view.hidden.begin(), view.hidden.end());
+			Json result = announce(project, mixer, context);
+			if (!sameView(before, view))
+				recordMixerView(project, mixer, before);
+			return result;
+		}
+
+		// The channels of the tracks with events or parts that play in [from, to), in project samples.
+		std::set<ObjectId> channelsWithData(const Project& project, time::Samples from, time::Samples to)
+		{
+			std::set<ObjectId> tracks;
+			const auto add = [&](ObjectId track, time::Samples start, time::Samples end)
+			{
+				if (start < to && end > from)
+					tracks.insert(track);
+			};
+			const auto samples = [&project](const time::Position& position)
+			{ return time::toSamples(position, project.tempo, project.sampleRate); };
+			for (const auto& [id, event] : project.audioEvents)
+			{
+				const EventSpan span = eventSpan(project, event);
+				add(event.track, span.start, span.end);
+			}
+			for (const auto& [id, part] : project.audioParts)
+				add(part.track, samples(part.position),
+					samples({part.position.base, part.position.value + part.length}));
+			for (const auto& [id, part] : project.midiParts)
+				add(part.track, samples(part.position),
+					samples({part.position.base, part.position.value + part.length}));
+			std::set<ObjectId> channels;
+			for (const ObjectId track : tracks)
+				if (const auto found = project.trackById.find(track); found != project.trackById.end())
+					channels.insert(found->second.channel);
+			return channels;
+		}
+
+		// The channel, the channels and busses its audio or MIDI goes to through outputs, sends and the tracks that
+		// record it, those the audio of which comes to it the same ways, and so on in each direction.
+		std::set<ObjectId> connectedChannels(const Project& project, ObjectId first)
+		{
+			std::map<ObjectId, std::vector<ObjectId>> to;
+			std::map<ObjectId, std::vector<ObjectId>> from;
+			const auto edge = [&](ObjectId a, ObjectId b)
+			{
+				if (a != 0 && b != 0)
+				{
+					to[a].push_back(b);
+					from[b].push_back(a);
+				}
+			};
+			for (const auto& [id, channel] : project.channels)
+			{
+				edge(id, channel.output);
+				edge(channel.input, id);
+				for (const Send& send : channel.sends)
+					edge(id, send.destination);
+			}
+			std::set<ObjectId> connected{first};
+			for (const auto* edges : {&to, &from})
+			{
+				std::vector<ObjectId> pending{first};
+				std::set<ObjectId> seen{first};
+				while (!pending.empty())
+				{
+					const ObjectId next = pending.back();
+					pending.pop_back();
+					if (const auto found = edges->find(next); found != edges->end())
+						for (const ObjectId each : found->second)
+							if (seen.insert(each).second)
+								pending.push_back(each);
+				}
+				connected.insert(seen.begin(), seen.end());
+			}
+			return connected;
 		}
 
 		// Undo or Redo Visibility Change: the mixer's view goes back to the one before its last change, or forward
@@ -193,14 +286,75 @@ namespace gnubase::engine
 						   "mixer.undoVisibility last went back from, until a new visibility change. Returns the view, "
 						   "unchanged when there is none, and emits mixer.changed when it changes."
 						 : "Undo Visibility Change (reference manual p. 457): the mixer's view goes back to the one "
-						   "before its last visibility change (mixer.set changing hidden or hiddenTypes, or the "
-						   "track list changing the channels of a mixer that follows it), up to 10 changes back. "
+						   "before its last visibility change (mixer.set changing hidden or hiddenTypes, "
+						   "mixer.showTracksWithData or mixer.showConnected changing hidden, or the track list "
+						   "changing the channels of a mixer that follows it), up to 10 changes back. "
 						   "Each mixer has its own; not kept in the file. Returns the view, unchanged when there is "
 						   "none, and emits mixer.changed when it changes.",
 					{{"type", "object"}, {"properties", {{"mixer", mixerSchema}}}, {"required", {"mixer"}},
 						{"additionalProperties", false}},
 					viewSchema, false},
 				redo ? "Redo visibility change" : "Undo visibility change", visibilityStep(redo));
+		// The visibility agents that show channels with certain properties (reference manual p. 456).
+		model.addEdit(engine,
+			{"mixer.showTracksWithData", 1,
+				"Show Channels for Tracks with Data (reference manual p. 456): the mixer shows only the channels of "
+				"the "
+				"tracks with events or parts, and hides the others and the busses. range: all (default), cursor (the "
+				"events or parts at the project cursor) or locators (those between the left and right locators). A "
+				"visibility change as mixer.set makes one; emits mixer.changed with the mixer's view.",
+				{{"type", "object"},
+					{"properties",
+						{{"mixer", mixerSchema},
+							{"range", {{"type", "string"}, {"enum", {"all", "cursor", "locators"}}}}}},
+					{"required", {"mixer"}}, {"additionalProperties", false}},
+				viewSchema, false},
+			"Change mixer view",
+			[](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const std::string range = parameters.value("range", "all");
+				time::Samples from = std::numeric_limits<time::Samples>::min();
+				time::Samples to = std::numeric_limits<time::Samples>::max();
+				if (range != "all")
+				{
+					const Json transport = context.call("transport.get");
+					if (range == "cursor")
+					{
+						from = transport.at("position").get<time::Samples>();
+						to = from + 1;
+					}
+					else
+					{
+						from = std::min(
+							transport.at("left").get<time::Samples>(), transport.at("right").get<time::Samples>());
+						to = std::max(
+							transport.at("left").get<time::Samples>(), transport.at("right").get<time::Samples>());
+					}
+				}
+				return showOnly(
+					project, parameters.at("mixer").get<std::string>(), channelsWithData(project, from, to), context);
+			});
+		model.addEdit(engine,
+			{"mixer.showConnected", 1,
+				"Show Channels that are Connected to the First Selected Channel (reference manual p. 456): the mixer "
+				"shows only channel (a channel's or a bus's id) and the channels and busses connected to it, those its "
+				"audio or MIDI goes to through outputs, sends and the tracks that record it, and on, and those that "
+				"come to it the same ways. A visibility change as mixer.set makes one; emits mixer.changed with the "
+				"mixer's view.",
+				{{"type", "object"}, {"properties", {{"mixer", mixerSchema}, {"channel", {{"type", "integer"}}}}},
+					{"required", {"mixer", "channel"}}, {"additionalProperties", false}},
+				viewSchema, false},
+			"Change mixer view",
+			[](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const ObjectId channel = parameters.at("channel").get<ObjectId>();
+				require(!mixerChannelType(project, channel).empty(),
+					"no channel or bus " + std::to_string(channel) + " in the project");
+				return showOnly(
+					project, parameters.at("mixer").get<std::string>(), connectedChannels(project, channel), context);
+			});
 		registerTrackVisibilityCommands(model, engine);
 		registerTrackLayoutCommands(model, engine);
 	}

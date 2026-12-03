@@ -1478,6 +1478,43 @@ TEST_CASE("noteExpression.set gives expressions their parameter colors, which th
 	CHECK(colors() == both);
 }
 
+TEST_CASE("MIDI expressions keep their visibility and parameter colors through save and undo", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	Json hidden = Json::array();
+	Json colors = Json::array();
+	for (const char* type : g_pointExpressionNames)
+	{
+		hidden.push_back(type);
+		colors.push_back({{"type", type}, {"color", "#20c040"}});
+	}
+	Json reversed = hidden;
+	std::reverse(reversed.begin(), reversed.end());
+	events(client);
+	run(client, "noteExpression.set", {{"track", setup.track}, {"hidden", reversed}, {"colors", colors}});
+	const Json expected = setupOf(client, setup.channel);
+	CHECK(expected.at("hidden") == hidden);
+	CHECK(expected.at("colors") == colors);
+	CHECK(events(client)["noteExpression.changed"].size() == 1);
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "expressions.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "noteExpression.set",
+		{{"track", setup.track}, {"hidden", Json::array()}, {"colors", {{{"type", "cc127"}, {"color", ""}}}}});
+	CHECK(setupOf(client, setup.channel).at("hidden").empty());
+	CHECK(setupOf(client, setup.channel).at("colors").size() == colors.size() - 1);
+	run(client, "history.undo");
+	CHECK(setupOf(client, setup.channel) == expected);
+	run(client, "project.load", {{"path", file}});
+	CHECK(setupOf(client, setup.channel) == expected);
+	const Json before = run(client, "project.get");
+	reject(client, "noteExpression.set", {{"track", setup.track}, {"hidden", {"cc128"}}});
+	reject(
+		client, "noteExpression.set", {{"track", setup.track}, {"colors", {{{"type", "cc74"}, {"color", "green"}}}}});
+	CHECK(run(client, "project.get") == before);
+}
+
 TEST_CASE("an input assignment saved as a file loads into another track, replacing its assignments", "[integration]")
 {
 	// Save and Load Input Assignment (#2120, reference manual pp. 1302, 1304).

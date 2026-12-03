@@ -4,16 +4,19 @@
 // realloc, free and their aligned variants in third-party code are reported:
 // - MSVC debug builds hook the C runtime's heap.
 // - On Linux the executable replaces malloc, free and the other C heap functions with the ones at the end of this file
-//   (GNUBASE_RTCHECK_MALLOC, set in src/platform/CMakeLists.txt), so every call in the process goes through them,
-//   from the C and C++ libraries too. Sanitizer builds leave the C heap alone, as the sanitizers replace it themselves.
+//   (GNUBASE_RTCHECK_MALLOC, set in src/platform/CMakeLists.txt where glibc's allocator names link), so every call in
+//   the process goes through them, from the C and C++ libraries too. Sanitizer builds leave the C heap alone, as the
+//   sanitizers replace it themselves (allocationcheck.h checks for them).
 // ponytail: macOS and MSVC release builds see C++ allocations only: macOS has no exported allocator to hand on to, and
 // its SDK may turn malloc calls into typed-allocation calls, so replacing malloc there is unreliable. Rubber Band runs
 // the same code on every platform, so Linux CI covers it. None of these see locks or system calls in third-party code;
 // RealtimeSanitizer (Clang 20+, -fsanitize=realtime, Linux and macOS) catches those if we need it.
+#include "platform/rt/allocationcheck.h"
 #include "platform/rt/realtime.h"
 
 #include <cerrno>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <new>
 
@@ -259,6 +262,8 @@ extern "C"
 	void* __libc_realloc(void* memory, std::size_t size) noexcept;
 	void __libc_free(void* memory) noexcept;
 	void* __libc_memalign(std::size_t alignment, std::size_t size) noexcept;
+	void* __libc_valloc(std::size_t size) noexcept;
+	void* __libc_pvalloc(std::size_t size) noexcept;
 
 	void* malloc(std::size_t size) noexcept
 	{
@@ -306,6 +311,34 @@ extern "C"
 			return nullptr;
 		}
 		return __libc_memalign(alignment, size);
+	}
+
+	void* memalign(std::size_t alignment, std::size_t size) noexcept
+	{
+		checkCHeap(g_allocation);
+		return __libc_memalign(alignment, size);
+	}
+
+	void* valloc(std::size_t size) noexcept
+	{
+		checkCHeap(g_allocation);
+		return __libc_valloc(size);
+	}
+
+	void* pvalloc(std::size_t size) noexcept
+	{
+		checkCHeap(g_allocation);
+		return __libc_pvalloc(size);
+	}
+
+	void* reallocarray(void* memory, std::size_t count, std::size_t size) noexcept
+	{
+		if (size != 0 && count > SIZE_MAX / size)
+		{
+			errno = ENOMEM;
+			return nullptr;
+		}
+		return realloc(memory, count * size);
 	}
 }
 // NOLINTEND(bugprone-reserved-identifier,readability-identifier-naming,misc-use-internal-linkage,

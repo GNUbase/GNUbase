@@ -391,6 +391,8 @@ namespace gnubase::engine
 		time::TempoMap tempo{120.0}; // for processors that follow the tempo, e.g. a synced delay
 		time::SignatureMap signatures;
 		metronome::MetronomeSettings metronome;
+		time::FrameRate frameRate = time::g_fps25; // the project setup's, for MIDI timecode (SyncOutput)
+		double startTime = 0.0;                    // the project setup's: the time at the project start, in seconds
 		PanLaw panLaw = PanLaw::Minus3;
 		double maxVolume = 6.0;               // dB
 		std::string recordBitDepth = "int24"; // the project's, for audio.get; not read on the audio thread

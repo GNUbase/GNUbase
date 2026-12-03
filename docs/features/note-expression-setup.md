@@ -25,40 +25,44 @@ note expression setup"; what a call leaves out stays as it was. `project.get` li
   refuses other tracks, unknown expressions and messages and values out of range, changing nothing; a project file's
   values out of range load clamped, an unknown message as none and an unknown expression not at all.
 
-- **The inspector's Note Expression section** (pp. 1300-1304, `src/ui/inspector.cpp`): its bypass button, a row per
-  expression with its input's short name in the In column (PB, AT or the controller's number), of which a click
-  selects one, and the selected one's Parameter Details: Input (Off, Pitchbend, Aftertouch, CC 0-127), MIDI Learn and
-  its Max. and Min. Value, in the expression's range. MIDI Learn listens to the MIDI inputs (`midi.activityListen`,
-  `midi.activity`) until the next controller, pitch bend or aftertouch the track receives, which becomes the selected
-  expression's input: from the inputs among all MIDI inputs (`midi.ports` `inAllInputs`) while the track's MIDI input
-  is All MIDI Inputs, else none. It ends when another expression is selected or the inspector shows another track.
-  Every change is a `noteExpression.set`.
-- **Visibility** (p. 1301, #2120): `hidden` lists the common expressions that the key editor doesn't show, in the
-  expressions' order, none by default; a call with `hidden` replaces the list. Over a track's notes in the key editor
-  and the in-place editors, a hidden expression draws no lines, and the expression editor's Parameter Selection lists
-  only the expressions that the selected notes have points of or their tracks show (p. 1309). A change of the list emits
-  `noteExpression.changed` besides `channel.changed`, so that the editors read the notes again, which they don't after a
-  step of channels only. In the inspector each expression's row has its visibility button. The Global section's Show
-  Additional Functions (p. 1302) opens a menu: Show only used Expressions shows only the rows of the expressions that
-  the track's notes have points of, which are marked with an asterisk (\*) whether it is on or not; Make all Expressions
-  visible empties `hidden`, and Make only edited Expression visible hides all but the selected expression.
-- **Parameter Color** (p. 1301, #2120): `colors` lists the common expressions that have a color of their own, `{type,
-  color}` with the color as `#rrggbb`, in the expressions' order; a call's empty color gives the expression the theme's
-  again. The key editor and the in-place editors draw the expression's lines over the notes and in the expression editor
-  in it: the themes draw a line as the step's background, which the color replaces (`KeyEditor::stepsRml`). A change
-  emits `noteExpression.changed` too, as one of `hidden` does. In the inspector's Parameter Details, the selected
-  expression's Color offers Default and the colors of the project's color set ([colors.md](colors.md)), and its swatch
-  shows the color; a color no longer in the set is listed by its value. Being user data, it is the one color the
-  inspector's and the key editor's code set (`tests/stylerules_tests.cpp`).
+- **The inspector's Note Expression section** (pp. 1300-1304, `src/ui/inspector.cpp`): its bypass button and a scrolling
+  list of the seven common expressions, Pitchbend, Aftertouch, Poly Pressure and CC 0-127 (#2207). Each row has its
+  visibility button and its input's short name in the In column (PB, AT, PP or the controller's number). A click selects
+  an expression for Parameter Details: Parameter Color, Input (Off, Pitchbend, Aftertouch, Poly Pressure, CC 0-127),
+  MIDI Learn and its Max. and Min. Value, in the expression's range. MIDI Learn listens to the MIDI inputs
+  (`midi.activityListen`, `midi.activity`) until the next controller, pitch bend, aftertouch or poly pressure the track
+  receives, which becomes the selected expression's input: from the inputs among all MIDI inputs (`midi.ports`
+  `inAllInputs`) while the track's MIDI input is All MIDI Inputs, else none. It ends when another expression is selected
+  or the inspector shows another track. Every change is a `noteExpression.set`.
+- **Visibility** (p. 1301, #2120, #2207): `hidden` lists the common or MIDI expressions that the key editor doesn't
+  show, in the expressions' order, none by default; a call with `hidden` replaces the list. Over a track's notes in the
+  key editor and the in-place editors, a hidden expression draws no lines, and the expression editor's Parameter
+  Selection lists only the expressions that the selected notes have points of or their tracks show (p. 1309). A change
+  of the list emits `noteExpression.changed` besides `channel.changed`, so that the editors read the notes again, which
+  they don't after a step of channels only. In the inspector each expression's row has its visibility button. The Global
+  section's Show Additional Functions (p. 1302) opens a menu: Show only used Expressions shows only the rows of the
+  expressions that the track's notes have points of, which are marked with an asterisk (\*) whether it is on or not;
+  Make all Expressions visible empties `hidden`, and Make only edited Expression visible hides all but the selected
+  expression.
+- **Parameter Color** (p. 1301, #2120, #2207): `colors` lists the common or MIDI expressions that have a color of their
+  own, `{type, color}` with the color as `#rrggbb`, in the expressions' order; a call's empty color gives the expression
+  the theme's again. The key editor and the in-place editors draw the expression's lines over the notes and in the
+  expression editor in it: the themes draw a line as the step's background, which the color replaces
+  (`KeyEditor::stepsRml`). A change emits `noteExpression.changed` too, as one of `hidden` does. In the inspector's
+  Parameter Details, the selected expression's Color offers Default and the colors of the project's color set
+  ([colors.md](colors.md)), and its swatch shows the color; a color no longer in the set is listed by its value. Being
+  user data, it is the one color the inspector's and the key editor's code set (`tests/stylerules_tests.cpp`).
 - **Load and Save Input Assignment** (pp. 1302, 1304, #2120): `noteExpression.saveInputs` saves a track's input
   assignments as a file at a path, JSON `{inputs}` as `project.get` lists them, and `noteExpression.loadInputs` gives
   a track the file's assignments in place of its own, one undo step ("Load input assignment"), read as a project
   file's are; the bypass, visibility and colors stay. Show Additional Functions' Load Input Assignment... and Save
   Input Assignment... ask for the file (`.neinput`, GNUbase's own JSON, not the reference's format) and run them.
-- **MIDI Controller Setup** (pp. 1165, 1302, #2120): Show Additional Functions' MIDI Controller Setup opens the dialog
-  of the controller lanes ([controller-lanes.md](controller-lanes.md), `midi.controllerSetup`), and Input lists only
-  the controllers it doesn't hide (the user setting `ui.hiddenControllers`), and the expression's input also when
-  that is hidden.
+- **MIDI Controller Setup** (pp. 1165, 1302, #2120, #2207): Show Additional Functions' MIDI Controller Setup opens the
+  dialog of the controller lanes ([controller-lanes.md](controller-lanes.md), `midi.controllerSetup`). The expression
+  list leaves out the CC rows it hides (the user setting `ui.hiddenControllers`), even when their notes have points of
+  them; common expressions, pitchbend, aftertouch and poly pressure remain available. Applying the dialog or changing
+  the setting from another client updates the list immediately, without changing the track's points, input assignments,
+  visibility or colors. Input also lists only the controllers it doesn't hide, and the expression's input when hidden.
 - **Live input** (p. 1303): the track's MIDI input plays each assigned message as the expression of the notes the
   input holds on the message's channel, every one of them getting the same value, over the expression's range: the
   message's lowest value plays `min`, its highest `max`. The sequencer turns them into note expression events before
@@ -99,14 +103,15 @@ assignment saved as a file and loaded into another track, and the files that `no
 MIDI input-assignment tests cover every controller and pitch bend, aftertouch and poly pressure through project files,
 input-assignment files and undo; live MIDI messages and recording with and without bypass; matching channels and poly
 pressure keys; reversed conversion ranges, unmatched controllers kept and conversion undo. The MIDI-menu test converts
-the four MIDI expression families as well as a common expression, on two parts in one undo step.
+the four MIDI expression families as well as a common expression, on two parts in one undo step. Visibility and colors
+are checked for all 138 kinds through a saved project and undo. The UI tests cover all CC row labels and representative
+MIDI rows' visibility, Parameter Color, poly pressure input and In abbreviation, MIDI value range, Controller Setup
+adding rows, settings changes hiding rows even when used, used asterisks and global visibility actions. The overlay and
+expression editor tests cover MIDI Parameter Colors and visibility too. `tests/inspector_tests.cpp` also checks MIDI
+Learn assigning poly pressure to a MIDI expression row and its In column.
 
 ## Not yet
 
-- MIDI controllers, pitchbend, aftertouch and poly pressure as expressions of their own in the Note Expression section,
-  where the MIDI Controller Setup decides which controllers it lists (pp. 1293-1294, 1300, 1302, #2207). Notes can save
-  and play these MIDI expressions through the engine API, but the section still lists the seven common expressions, so
-  the setting filters Input instead.
 - Record MIDI as Note Expression, Overdub Note Exp. and its Latch Buffer (p. 1302): recording into the notes of the
   parts that play, which the input doesn't hold (#1515); the release phases of Convert to Note Expression (p. 1316,
   #1515).

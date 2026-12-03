@@ -123,6 +123,9 @@ namespace gnubase::engine
 		// sender thread passes them on to the port, which sends them then. What doesn't fit is dropped.
 		void send(int slot, const graph::EventBuffer& events, HostTime time, double sampleRate, HeldNotes& held,
 			int64_t onlyOutput = -1, bool ownEnds = false) noexcept;
+		// Audio thread: the same for MIDI 1.0 messages, such as MIDI clock and timecode (SyncOutput), each at its
+		// offset.
+		void send(int slot, const audio::MidiBuffer& messages, HostTime time, double sampleRate) noexcept;
 		// Audio thread: a channel left the output slot. Queues note-offs at time for the notes in held that staying,
 		// those of the channels still playing there, doesn't hold, and forgets held's notes.
 		void release(int slot, HeldNotes& held, const HeldNotes& staying, HostTime time) noexcept;
