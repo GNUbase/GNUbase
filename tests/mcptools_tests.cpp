@@ -534,3 +534,18 @@ TEST_CASE("MCP clients send MIDI into tracks and receive what the instrument pla
 	const Json after = mcp.call("audio_analyze", {{"channels", {0}}, {"start", 16000}, {"frames", 8000}});
 	CHECK(after.at("channels").at(0).at("peak").get<double>() < 1e-4);
 }
+
+TEST_CASE("MCP clients reset instruments through MIDI Reset", "[integration]")
+{
+	Engine engine;
+	McpClient mcp(engine);
+	mcp.call("audio_setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const int64_t synth = idOf(mcp.call("track_add", {{"type", "instrument"}}).at("channel"));
+	mcp.call("channel_set", {{"channel", synth}, {"instrument", "testSynth"}});
+	mcp.call("midi_reset");
+	mcp.call("audio_render", {{"frames", 64}});
+	const Json captured = mcp.call("midi_capture").at("captured");
+	REQUIRE(captured.size() == 32);
+	CHECK(captured[0].at("bytes") == Json::array({0xB0, 123, 0}));
+	CHECK(captured[31].at("bytes") == Json::array({0xBF, 121, 0}));
+}

@@ -247,6 +247,8 @@ namespace gnubase::engine
 				start(request.position);
 			return;
 		case Request::Type::Stop:
+			if (m_playing || m_countingIn)
+				++m_stoppedRequests;
 			m_countingIn = false;
 			m_inPreRoll = false; // playback isn't rolling in anymore
 			if (!m_playing)
@@ -293,6 +295,8 @@ namespace gnubase::engine
 		case Request::Type::Record:
 			if (!request.record)
 			{
+				if (m_countingIn)
+					++m_stoppedRequests;
 				m_recording = false;
 				m_recordAt = -1;
 				m_countingIn = false;

@@ -1006,6 +1006,11 @@ namespace gnubase::engine::settings
 									{{"type", "array"},
 										{"items", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}}}}}},
 					Json::object(), true},
+				{"midi.resetOnStop",
+					"Reset on Stop (reference manual pp. 352, 1610): when playback stops, ends held instrument "
+					"notes and resets controllers on every MIDI channel of instruments and open MIDI output ports, "
+					"as MIDI > Reset does. Off by default; activate it on the Preferences MIDI page.",
+					Json{{"type", "boolean"}}, false, true},
 				{"midi.retrospectiveEvents",
 					"How many MIDI events each MIDI or instrument track's retrospective buffer keeps of what came "
 					"from its MIDI input while it didn't record (midi.insertRetrospective); 0 keeps none, only the "

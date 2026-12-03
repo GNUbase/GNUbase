@@ -11,6 +11,7 @@
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <chrono>
@@ -754,6 +755,218 @@ TEST_CASE("midi.reset sends All Notes Off and Reset All Controllers to the MIDI 
 		expected.push_back({0xB0 | channel, 121, 0});
 	}
 	CHECK(controls == expected);
+}
+
+TEST_CASE("MIDI resets release held port notes as well as resetting controllers", "[integration]")
+{
+	const bool manual = GENERATE(false, true);
+	CAPTURE(manual);
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "settings.set", {{"key", "midi.resetOnStop"}, {"value", !manual}});
+	Json routing = toSynth();
+	routing["midiChannel"] = 2;
+	setup.midiTrack({{0, g_quarter, 60}}, routing);
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 64}});
+	const std::vector<Arrived> started = setup.wait(1);
+	REQUIRE(started.size() == 1);
+	CHECK(started[0].bytes == std::vector<int>{0x92, 60});
+	run(client, manual ? "midi.reset" : "transport.stop");
+	run(client, "audio.render", {{"frames", 64}});
+	const auto controls = setup.waitForControls(32);
+	std::vector<std::vector<int>> expected;
+	for (int channel = 0; channel < 16; ++channel)
+		for (const int controller : {123, 121})
+			expected.push_back({0xB0 | channel, controller, 0});
+	CHECK(controls == expected);
+	const std::vector<Arrived> notes = setup.wait(2);
+	REQUIRE(notes.size() == 2);
+	CHECK(notes[1].bytes == std::vector<int>{0x82, 60});
+}
+
+TEST_CASE("midi.reset releases instrument notes and resets every MIDI channel", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	const Json channel = run(client, "track.add", {{"type", "instrument"}}).at("channel").at("id");
+	run(client, "channel.set",
+		{{"channel", channel}, {"instrument", "testSynth"},
+			{"midiInserts", {{"slots", {{{"effect", "transformer"}, {"parameters", {{"value", 12}}}}}}}}});
+	run(client, "midi.inject",
+		{{"channel", channel}, {"direct", true},
+			{"messages",
+				{{{"position", 0}, {"bytes", {0x90, 60, 100}}}, {{"position", 0}, {"bytes", {0x9F, 72, 100}}}}}});
+	run(client, "audio.render", {{"frames", 64}});
+	run(client, "midi.capture", {{"start", true}});
+	const Json before = run(client, "project.get");
+	run(client, "midi.reset");
+	run(client, "audio.render", {{"frames", 64}});
+	const Json captured = run(client, "midi.capture").at("captured");
+	std::vector<std::vector<int>> controls;
+	std::vector<std::vector<int>> offs;
+	for (const Json& message : captured)
+	{
+		const auto bytes = message.at("bytes").get<std::vector<int>>();
+		if ((bytes[0] & 0xF0) == 0xB0)
+			controls.push_back(bytes);
+		if ((bytes[0] & 0xF0) == 0x80)
+			offs.push_back(bytes);
+	}
+	std::vector<std::vector<int>> expected;
+	for (int midiChannel = 0; midiChannel < 16; ++midiChannel)
+		for (const int controller : {123, 121})
+			expected.push_back({0xB0 | midiChannel, controller, 0});
+	CHECK(controls == expected);
+	CHECK(offs == std::vector<std::vector<int>>{{0x80, 60, 0}, {0x8F, 72, 0}});
+	CHECK(run(client, "project.get") == before);
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(run(client, "midi.capture").at("captured").empty());
+}
+
+TEST_CASE("midi.reset forgets held notes in MIDI inserts and pre sends", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	const Json instrument = run(client, "track.add", {{"type", "instrument"}}).at("channel").at("id");
+	const ObjectId source = setup.midiTrack({}, {{"output", instrument}});
+	run(client, "channel.set", {{"channel", instrument}, {"instrument", "testSynth"}});
+	run(client, "channel.set",
+		{{"channel", source}, {"modifiers", {{"transpose", 12}}},
+			{"midiInserts", {{"slots", {{{"effect", "arpeggiator"}}}}}},
+			{"midiSends", {{"pre", true}, {"slots", {{{"effect", "arpeggiator"}}}}}}});
+	run(client, "midi.inject", {{"channel", source}, {"messages", {{{"position", 0}, {"bytes", {0x90, 60, 100}}}}}});
+	run(client, "audio.render", {{"frames", 512}});
+	run(client, "midi.capture", {{"start", true}});
+	run(client, "midi.reset");
+	run(client, "audio.render", {{"frames", 24000}});
+	const Json captured = run(client, "midi.capture").at("captured");
+	for (const Json& message : captured)
+		CHECK((message.at("bytes")[0].get<int>() & 0xF0) != 0x90);
+	run(client, "midi.inject",
+		{{"channel", source}, {"messages", {{{"position", 24512}, {"bytes", {0x90, 64, 100}}}}}});
+	run(client, "audio.render", {{"frames", 4096}});
+	const Json again = run(client, "midi.capture").at("captured");
+	bool played = false;
+	for (const Json& message : again)
+		played = played || (message.at("bytes")[0].get<int>() & 0xF0) == 0x90;
+	CHECK(played);
+}
+
+TEST_CASE("Reset on Stop resets instruments and open MIDI ports only when enabled", "[integration]")
+{
+	const bool enabled = GENERATE(false, true);
+	Setup setup;
+	Client& client = setup.client;
+	CHECK(run(client, "settings.get", {{"key", "midi.resetOnStop"}}).at("value") == false);
+	run(client, "settings.set", {{"key", "midi.resetOnStop"}, {"value", enabled}});
+	setup.midiTrack({}, toSynth());
+	const Json channel = run(client, "track.add", {{"type", "instrument"}}).at("channel").at("id");
+	run(client, "channel.set", {{"channel", channel}, {"instrument", "testSynth"}});
+	run(client, "transport.play");
+	run(client, "midi.inject", {{"channel", channel}, {"messages", {{{"position", 0}, {"bytes", {0x90, 60, 100}}}}}});
+	run(client, "audio.render", {{"frames", 64}});
+	run(client, "midi.capture", {{"start", true}});
+	SECTION("Stop")
+	{
+		run(client, "transport.stop");
+	}
+	SECTION("Toggle")
+	{
+		run(client, "transport.toggle");
+	}
+	SECTION("Stop and restart before another block")
+	{
+		run(client, "transport.stop");
+		run(client, "transport.play");
+	}
+	SECTION("Automatic punch out")
+	{
+		run(client, "settings.set", {{"key", "audio.stopAfterPunchOut"}, {"value", true}});
+		run(client, "transport.set", {{"left", 100}, {"right", 128}, {"punchIn", true}, {"punchOut", true}});
+		run(client, "audio.render", {{"frames", 64}});
+		CHECK(run(client, "transport.get").at("playing") == false);
+	}
+	run(client, "audio.render", {{"frames", 64}});
+	const Json captured = run(client, "midi.capture").at("captured");
+	size_t resets = 0;
+	for (const Json& message : captured)
+		resets += (message.at("bytes")[0].get<int>() & 0xF0) == 0xB0 ? 1 : 0;
+	CHECK(resets == (enabled ? 32 : 0));
+	if (enabled)
+		CHECK(setup.waitForControls(32).size() == 32);
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(run(client, "midi.capture").at("captured").empty());
+}
+
+TEST_CASE("Reset on Stop resets instruments when a count-in is cancelled", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "settings.set", {{"key", "midi.resetOnStop"}, {"value", true}});
+	const Json channel = run(client, "track.add", {{"type", "instrument"}}).at("channel").at("id");
+	run(client, "channel.set", {{"channel", channel}, {"instrument", "testSynth"}});
+	run(client, "metronome.set", {{"countIn", {{"enabled", true}}}});
+	REQUIRE(run(client, "transport.record").at("countingIn") == true);
+	run(client, "audio.render", {{"frames", 64}});
+	run(client, "midi.capture", {{"start", true}});
+	SECTION("Stop")
+	{
+		run(client, "transport.stop");
+	}
+	SECTION("Cancel recording and start playback before another block")
+	{
+		run(client, "transport.record", {{"record", false}});
+		run(client, "transport.play");
+	}
+	run(client, "audio.render", {{"frames", 64}});
+	const Json captured = run(client, "midi.capture").at("captured");
+	REQUIRE(captured.size() == 32);
+	CHECK(captured[0].at("bytes") == Json::array({0xB0, 123, 0}));
+	CHECK(captured[31].at("bytes") == Json::array({0xBF, 121, 0}));
+}
+
+TEST_CASE("Reset on Stop keeps controllers reset when returning to the start", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "settings.set", {{"key", "midi.resetOnStop"}, {"value", true}});
+	const Json added = run(client, "track.add", {{"type", "instrument"}});
+	run(client, "channel.set", {{"channel", added.at("channel").at("id")}, {"instrument", "testSynth"}});
+	const Json part =
+		run(client, "midiPart.add", {{"track", added.at("track").at("id")}, {"position", 0}, {"length", g_quarter}})
+			.at("part")
+			.at("id");
+	run(client, "controller.add",
+		{{"part", part}, {"controllers", {{{"position", 0}, {"number", 64}, {"value", 1.0}}}}});
+	run(client, "transport.set", {{"returnToStart", true}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 64}});
+	run(client, "midi.capture", {{"start", true}});
+	run(client, "transport.stop");
+	run(client, "audio.render", {{"frames", 64}});
+	const Json captured = run(client, "midi.capture").at("captured");
+	REQUIRE(captured.size() == 32);
+	CHECK(captured[31].at("bytes") == Json::array({0xBF, 121, 0}));
+}
+
+TEST_CASE("midi.reset clears deferred controllers on muted tracks", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	const Json instrument = run(client, "track.add", {{"type", "instrument"}}).at("channel").at("id");
+	run(client, "channel.set", {{"channel", instrument}, {"instrument", "testSynth"}});
+	const ObjectId source = setup.midiTrack({}, {{"output", instrument}, {"mute", true}});
+	run(client, "midi.inject", {{"channel", source}, {"messages", {{{"position", 0}, {"bytes", {0xB0, 64, 127}}}}}});
+	run(client, "audio.render", {{"frames", 64}});
+	run(client, "midi.reset");
+	run(client, "audio.render", {{"frames", 64}});
+	run(client, "midi.capture", {{"start", true}});
+	run(client, "channel.set", {{"channel", source}, {"mute", false}});
+	run(client, "audio.render", {{"frames", 64}});
+	const Json captured = run(client, "midi.capture").at("captured");
+	for (const Json& message : captured)
+		CHECK(message.at("bytes") != Json::array({0xB0, 64, 127}));
 }
 
 TEST_CASE("a MIDI device's panel sends its controls to the device's output port", "[integration]")

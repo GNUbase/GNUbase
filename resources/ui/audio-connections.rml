@@ -424,7 +424,8 @@
 			<button class="io-only" id="bus-preset-remove"
 				onclick="AudioConnections.removePreset()">Remove Preset</button>
 			<button class="io-only" id="connections-expand" onclick="AudioConnections.expand(true)">Expand All</button>
-			<button class="io-only" id="connections-collapse" onclick="AudioConnections.expand(false)">Collapse All</button>
+			<button class="io-only" id="connections-collapse"
+				onclick="AudioConnections.expand(false)">Collapse All</button>
 		</div>
 		<div class="connections-row io-only">
 			<input type="text" id="bus-preset-name" title="Preset Name"/>

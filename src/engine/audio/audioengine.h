@@ -122,6 +122,8 @@ namespace gnubase::engine
 		void readMeters(MeterFrame& frame); // metercommands.cpp
 		// Command thread: what the MIDI and instrument tracks chase when playback jumps (MidiSequencer).
 		void setChase(const MidiChase& chase);
+		// Command thread: the MIDI preference Reset on Stop.
+		void setMidiResetOnStop(bool on) { m_midiResetOnStop.store(on, std::memory_order_relaxed); }
 		// Any thread: reads the samplers' samples asked for from now on with read (SampleLoader::setRead).
 		void setSampleReader(SampleLoader::Read read);
 		void setRenderPluginFactory(plugins::SlotInstances::Factory factory)
@@ -273,7 +275,9 @@ namespace gnubase::engine
 			ChordPadKeys chordPadKeys; // what MIDI inputs' notes on the chord pads' remote keys play
 			// Per sequencer, its input transformer, which changes its input after the MIDI thru.
 			std::vector<InputTransform> inputTransformers;
-			MidiTap::Instruments instruments; // for midi.capture
+			MidiTap::Instruments instruments;                       // for midi.capture
+			std::vector<std::shared_ptr<ChannelState>> midiStates;  // the strips' held notes and deferred controllers
+			std::vector<std::shared_ptr<MidiSendTap>> midiSendTaps; // instrument sends' held notes
 			// The MIDI channels that play to a MIDI output port: their node, the port's slot and the notes they hold
 			// there (MidiPorts::send), in the order of the channels.
 			std::vector<PortOutput> midiOutputs;
@@ -700,6 +704,10 @@ namespace gnubase::engine
 		std::atomic<bool> m_meterHoldOnStop{true};
 		rt::TripleBuffer<PerformanceData> m_performance;
 		std::atomic<bool> m_resetPerformance{false};
+		std::atomic<bool> m_midiReset{false}; // manual reset requested by the command thread
+		std::atomic<bool> m_midiResetOnStop{false};
+		uint64_t m_midiStopRequests = 0;      // audio thread: the transport's stops seen last
+		bool m_midiWasPlaying = false;        // audio thread: playing or counting in in the preceding block
 		uint64_t m_deviceOverloadsBefore = 0; // the device's overloads when the measurement started
 		uint64_t m_deviceOverloadsKept = 0;   // the dropouts of the devices before an audio.reset
 

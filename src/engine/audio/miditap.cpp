@@ -317,6 +317,21 @@ namespace gnubase::engine
 	void AudioEngine::registerMidiTapCommands(Engine& engine)
 	{
 		engine.registerCommand(
+			{"midi.reset", 1,
+				"MIDI > Reset (reference manual p. 351): ends held instrument notes and sends All Notes Off (CC 123) "
+				"and Reset All Controllers (CC 121) on all 16 MIDI channels to every instrument, at its next audio "
+				"block, and every open MIDI output port, now. Held port notes get their own note-offs at the next "
+				"block. Also clears MIDI effects' held notes, without changing "
+				"their parameters, the project or the transport position. Bypasses track modifiers, effects and mute. "
+				"The MIDI preference midi.resetOnStop does the same when playback stops.",
+				CommandInfo{}.parameters, Json{{"type", "object"}}, false},
+			[this](CommandContext&)
+			{
+				m_midi.reset();
+				m_midiReset.store(true, std::memory_order_release);
+				return Json::object();
+			});
+		engine.registerCommand(
 			{"midi.inject", 1,
 				"Plays MIDI 1.0 channel messages into a MIDI or instrument track's channel as if they came from the "
 				"track's MIDI input: the track sends them on to its instrument, before the events of its parts, also "

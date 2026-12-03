@@ -357,6 +357,7 @@
 				{key = "project.autoSaveInterval", label = "Auto Save Interval", unit = "min"},
 				{key = "project.autoSaveFiles", label = "Maximum Number of Auto Save Files"}}},
 			{id = "midi", name = "MIDI", items = {
+				{key = "midi.resetOnStop", label = "Reset on Stop"},
 				{section = "Chase Events"},
 				{key = "midi.chaseNotes", label = "Note"},
 				{key = "midi.chaseControllers", label = "Controller"},

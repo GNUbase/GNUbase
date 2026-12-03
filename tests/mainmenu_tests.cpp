@@ -55,6 +55,32 @@ using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinAbs;
 using engine::Json;
 
+TEST_CASE("MIDI Reset in the menu reaches every instrument through the engine", "[ui]")
+{
+	test::UiApp app({1200, 800});
+	app.appUi().showProject();
+	app.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const Json channel = app.call("track.add", {{"type", "instrument"}}).at("channel").at("id");
+	app.call("channel.set", {{"channel", channel}, {"instrument", "testSynth"}});
+	app.call("midi.inject", {{"channel", channel}, {"messages", {{{"position", 0}, {"bytes", {0x90, 60, 100}}}}}});
+	app.call("audio.render", {{"frames", 64}});
+	app.call("midi.capture", {{"start", true}});
+	app.ui().click(std::nullopt, {"#menu-bar button[menu=midi-menu]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.ui().click(
+		std::nullopt, {"#midi-menu menuitem[command='midi.reset']", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json log = app.call("engine.commandLog").at("commands");
+			return std::any_of(
+				log.begin(), log.end(), [](const Json& command) { return command.at("command") == "midi.reset"; });
+		}));
+	app.call("audio.render", {{"frames", 64}});
+	const Json captured = app.call("midi.capture").at("captured");
+	CHECK(std::any_of(captured.begin(), captured.end(),
+		[](const Json& event) { return event.at("bytes") == Json::array({0xB0, 121, 0}); }));
+}
+
 TEST_CASE("Audio Hitpoints divides the selected folder with Group Editing enabled", "[ui]")
 {
 	const bool hitpoints = GENERATE(false, true);
