@@ -1,8 +1,52 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Room for the full channel mode names in the Export as selector. */
+/* Layout of the Export Audio Mixdown dialog, with room for the full channel mode names. */
 #export-mixdown-dialog
 {
 	width: 760dp;
+}
+
+#export-mixdown-dialog .content
+{
+	display: flex;
+	margin: 8dp 12dp 0 12dp;
+}
+
+#export-mixdown-dialog .column
+{
+	flex: 1;
+}
+
+#export-mixdown-dialog .column + .column
+{
+	margin-left: 16dp;
+}
+
+#export-mixdown-dialog .section
+{
+	margin-top: 8dp;
+}
+
+#export-mixdown-dialog #mixdown-channels
+{
+	height: 240dp;
+	overflow-y: auto;
+}
+
+#export-mixdown-dialog .field
+{
+	display: flex;
+	align-items: center;
+	height: 28dp;
+}
+
+#export-mixdown-dialog .channel span
+{
+	margin-left: 6dp;
+}
+
+#export-mixdown-dialog .field .label
+{
+	width: 110dp;
 }
 
 #export-mixdown-dialog .field select,
@@ -10,4 +54,20 @@
 #export-mixdown-dialog .field valuefield
 {
 	width: 240dp;
+}
+
+#export-mixdown-dialog .row
+{
+	display: flex;
+	margin: 8dp 12dp 0 12dp;
+}
+
+#export-mixdown-dialog #mixdown-message
+{
+	flex: 1;
+}
+
+#export-mixdown-dialog .row button
+{
+	margin-left: 6dp;
 }
