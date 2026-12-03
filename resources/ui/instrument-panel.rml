@@ -1,0 +1,183 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<rml>
+<head>
+	<title>Instrument</title>
+	<script>
+		InstrumentPanels = InstrumentPanels or {}
+		local panels = InstrumentPanels
+		local events = {"channel.changed", "track.changed", "track.removed", "project.reset",
+			"automationLane.added", "automationLane.changed", "automationLane.removed"}
+		local function escape(value)
+			return tostring(value):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"})
+		end
+		local function state(document) return panels[document:GetAttribute("window")] end
+		local function call(st, command, arguments)
+			local ok, result = pcall(command, arguments)
+			st.document:GetElementById("instrument-message").inner_rml = ok and "" or escape(result)
+			return ok, result
+		end
+		local function close(st) gnubase.ui.close{window = st.window} end
+		local function checked(element, on)
+			if on then element:SetAttribute("checked", "") else element:RemoveAttribute("checked") end
+		end
+		local function title(st)
+			st.document:GetElementById("instrument-title").inner_rml = escape(st.name .. " — " .. st.instrument.name)
+		end
+		local function values(st)
+			st.updating = true
+			local current = {}
+			for _, parameter in ipairs(st.parameters) do current[parameter.target.parameter] = parameter.default end
+			for _, parameter in ipairs(st.channel.instrumentParameters) do current[parameter.parameter] = parameter.value end
+			for _, parameter in ipairs(st.parameters) do
+				st.document:GetElementById("instrument-parameter-" .. parameter.target.parameter):SetAttribute("value",
+					tostring(current[parameter.target.parameter]))
+			end
+			local selected = ""
+			for _, program in ipairs(st.instrument.programs or {}) do
+				local expected = {}
+				for _, parameter in ipairs(program.values) do expected[parameter.parameter] = parameter.value end
+				local matches = true
+				for _, parameter in ipairs(st.parameters) do
+					local id = parameter.target.parameter
+					if math.abs(current[id] - (expected[id] or parameter.default)) > 1e-8 then matches = false end
+				end
+				if matches then selected = program.name end
+			end
+			st.document:GetElementById("instrument-program"):SetAttribute("value", selected)
+			st.updating = false
+		end
+		local function parameters(st)
+			st.instrument = nil
+			for _, instrument in ipairs(gnubase.processor.list().processors) do
+				if instrument.id == st.channel.instrument then st.instrument = instrument end
+			end
+			if not st.instrument then close(st); return end
+			st.parameters = {}
+			local controls = {}
+			for _, parameter in ipairs(gnubase.parameter.list{channel = st.channel.id}.parameters) do
+				if parameter.target.type == "instrument" then
+					st.parameters[#st.parameters + 1] = parameter
+					local id = parameter.target.parameter
+					local attributes = ' id="instrument-parameter-' .. id .. '" parameter="' .. id ..
+						'" onchange="InstrumentPanels.change(document, element, event)"'
+					local field
+					if #parameter.options > 0 then
+						local options = {}
+						for index, option in ipairs(parameter.options) do
+							options[#options + 1] = '<option value="' .. (parameter.minimum + index - 1) .. '">' .. escape(option) .. '</option>'
+						end
+						field = '<select' .. attributes .. '>' .. table.concat(options) .. '</select>'
+					else
+						field = '<valuefield' .. attributes .. ' min="' .. parameter.minimum .. '" max="' .. parameter.maximum ..
+							'" default="' .. parameter.default .. '" step="' .. (parameter.stepped and 1 or 0.01) ..
+							'" decimals="' .. (parameter.stepped and 0 or 3) .. '" unit="' .. escape(parameter.unit) .. '"/>'
+					end
+					controls[#controls + 1] = '<div class="parameter-row"><label>' .. escape(parameter.name) .. '</label>' .. field .. '</div>'
+				end
+			end
+			st.document:GetElementById("instrument-parameters").inner_rml = table.concat(controls)
+			local programs = {'<option value="">No Program</option>'}
+			for _, program in ipairs(st.instrument.programs or {}) do
+				programs[#programs + 1] = '<option value="' .. escape(program.name) .. '">' .. escape(program.name) .. '</option>'
+			end
+			st.document:GetElementById("instrument-program").inner_rml = table.concat(programs)
+			title(st)
+			values(st)
+		end
+		local function automation(st)
+			st.lanes = {}
+			local reading, writing = true, true
+			for _, lane in ipairs(gnubase.automationLane.list{track = st.track}.lanes) do
+				if lane.target.type == "instrument" then
+					st.lanes[#st.lanes + 1] = lane
+					reading = reading and lane.read
+					writing = writing and lane.write
+				end
+			end
+			checked(st.document:GetElementById("instrument-read"), #st.lanes > 0 and reading)
+			checked(st.document:GetElementById("instrument-write"), #st.lanes > 0 and writing)
+		end
+		function panels.change(document, element, event)
+			local st = state(document)
+			if not st or st.updating then return end
+			local id = tonumber(element:GetAttribute("parameter"))
+			local gesture = tonumber(event.parameters.gesture or 0)
+			local command = {command = "parameter.set", parameters = {channel = st.channel.id,
+				target = {type = "instrument", parameter = id}, value = tonumber(event.parameters.value)}}
+			call(st, gnubase.history.transaction, {description = "Change Instrument Parameter", commands = {command},
+				merge = gesture > 0 and ("instrument " .. st.window .. " " .. id .. " " .. gesture) or nil})
+		end
+		function panels.program(document, element)
+			local st = state(document)
+			if not st or st.updating then return end
+			local program = element:GetAttribute("value")
+			if program ~= "" then call(st, gnubase.instrument.loadProgram, {channel = st.channel.id, program = program}) end
+		end
+		function panels.automation(document, key)
+			local st = state(document)
+			local on = document:GetElementById("instrument-" .. key):HasAttribute("checked")
+			local commands, existing = {}, {}
+			for _, lane in ipairs(st.lanes) do
+				existing[lane.target.parameter] = true
+				commands[#commands + 1] = {command = "automationLane.set", parameters = {lane = lane.id, [key] = not on}}
+			end
+			-- Write enables lanes for the instrument's parameters, without changing the channel's other automation.
+			if key == "write" and not on then
+				for _, parameter in ipairs(st.parameters) do
+					if not existing[parameter.target.parameter] then
+						commands[#commands + 1] = {command = "automationLane.add", parameters =
+							{track = st.track, target = parameter.target, write = true}}
+					end
+				end
+			end
+			if #commands > 0 then call(st, gnubase.history.transaction, {description = "Instrument Automation", commands = commands}) end
+		end
+		function panels.open(document)
+			local key = document:GetAttribute("window")
+			if not key then return end
+			if panels[key] then return end
+			local st = {document = document, window = tonumber(key)}
+			panels[key] = st
+			local channel = tonumber(document:GetAttribute("channel"))
+			local project = gnubase.project.get()
+			for _, each in ipairs(project.channels) do if each.id == channel then st.channel = each; st.track = each.track end end
+			for _, track in ipairs(project.tracks) do if track.id == st.track then st.name = track.name end end
+			if not st.channel or st.channel.instrument == "" then close(st); return end
+			parameters(st)
+			automation(st)
+			st.follow = function(event)
+				if event.name == "project.reset" or (event.name == "track.removed" and event.data.track == st.track) then
+					close(st)
+				elseif event.name == "channel.changed" and event.data.channel.id == channel then
+					local replaced = st.channel.instrument ~= event.data.channel.instrument
+					st.channel = event.data.channel
+					if st.channel.instrument == "" then close(st)
+					elseif replaced then parameters(st); automation(st)
+					else values(st) end
+				elseif event.name == "track.changed" and event.data.track.id == st.track then
+					st.name = event.data.track.name
+					title(st)
+				elseif event.name:sub(1, 15) == "automationLane." then automation(st) end
+			end
+			for _, name in ipairs(events) do gnubase.on(name, st.follow) end
+		end
+		function panels.close(document)
+			local key = document:GetAttribute("window")
+			if not key then return end
+			local st = panels[key]
+			if st and st.follow then for _, name in ipairs(events) do gnubase.off(name, st.follow) end end
+			panels[key] = nil
+		end
+	</script>
+</head>
+<body id="instrument-panel" onshow="InstrumentPanels.open(document)" onunload="InstrumentPanels.close(document)">
+	<h3 id="instrument-title"/>
+	<div class="toolbar">
+		<button id="instrument-read" onclick="InstrumentPanels.automation(document, 'read')">Read</button>
+		<button id="instrument-write" onclick="InstrumentPanels.automation(document, 'write')">Write</button>
+		<select id="instrument-program" onchange="InstrumentPanels.program(document, element)"/>
+	</div>
+	<div id="instrument-parameters"/>
+	<p id="instrument-message"/>
+</body>
+</rml>

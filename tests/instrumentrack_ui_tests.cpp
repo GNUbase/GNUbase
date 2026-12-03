@@ -4,9 +4,12 @@
 #include "ui/automation.h"
 #include "ui/docking.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <atomic>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -35,6 +38,26 @@ namespace
 	std::string row(const Json& track)
 	{
 		return "#instrument-" + std::to_string(track.at("track").at("id").get<uint64_t>());
+	}
+
+	std::optional<ui::WindowId> panel(test::UiApp& app, const Json& channel)
+	{
+		for (const ui::Window* window : app.shell().windows())
+		{
+			const Json found = elements(app, "#instrument-panel", window->id());
+			if (!found.empty() && found[0].at("attributes").at("channel") == channel.dump())
+				return window->id();
+		}
+		return std::nullopt;
+	}
+
+	ui::WindowId edit(test::UiApp& app, const Json& synth)
+	{
+		REQUIRE(app.waitUntil([&] { return !elements(app, row(synth) + " .instrument-edit").empty(); }));
+		click(app, row(synth) + " .instrument-edit");
+		const Json channel = synth.at("channel").at("id");
+		REQUIRE(app.waitUntil([&] { return panel(app, channel).has_value(); }));
+		return *panel(app, channel);
 	}
 }
 
@@ -161,4 +184,130 @@ TEST_CASE("the instruments window shares the rack and opens Add Track on the ins
 	click(app, "#instrument-add-track");
 	REQUIRE(
 		app.waitUntil([&] { return elements(app, "#track-types")[0].at("attributes").at("value") == "instrument"; }));
+}
+
+TEST_CASE("instrument control panels edit parameters as one undoable gesture and follow other clients", "[ui]")
+{
+	test::UiApp app({900, 640});
+	const Json synth =
+		app.call("track.add", {{"type", "instrument"}, {"name", "Lead <one>"}, {"instrument", "testSynth"}});
+	const Json channel = synth.at("channel").at("id");
+	open(app);
+	const ui::WindowId window = edit(app, synth);
+	REQUIRE(app.waitUntil([&] { return elements(app, "valuefield[parameter=0]", window).size() == 1; }));
+	CHECK(elements(app, "#instrument-title", window)[0].at("text") == "Lead <one> — Test synth");
+	click(app, row(synth) + " .instrument-edit");
+	CHECK(panel(app, channel) == window); // opening it twice raises the same window
+	const Json position = app.call("history.get").at("position");
+	app.ui().wheel(window, {"valuefield[parameter=0]", 0, std::nullopt}, 0.0F, 1.0F);
+	app.ui().wheel(window, {"valuefield[parameter=0]", 0, std::nullopt}, 0.0F, 1.0F);
+	click(app, "#instrument-title", window);
+	const Json target = {{"type", "instrument"}, {"parameter", 0}};
+	CHECK(app.call("parameter.get", {{"channel", channel}, {"target", target}}).at("parameter").at("value") ==
+		Catch::Approx(0.23));
+	CHECK(app.call("history.get").at("position").get<int>() == position.get<int>() + 1);
+	app.call("history.undo");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return std::stod(elements(app, "valuefield[parameter=0]", window)[0]
+						   .at("attributes")
+						   .at("value")
+						   .get<std::string>()) == 0.25;
+		}));
+	app.call("parameter.set", {{"channel", channel}, {"target", target}, {"value", 0.5}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return std::stod(elements(app, "valuefield[parameter=0]", window)[0]
+						   .at("attributes")
+						   .at("value")
+						   .get<std::string>()) == 0.5;
+		}));
+	app.call("track.set", {{"track", synth.at("track").at("id")}, {"name", "Renamed"}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, "#instrument-title", window)[0].at("text") == "Renamed — Test synth"; }));
+}
+
+TEST_CASE("instrument control panels have independent programs and automation controls and close with their instrument",
+	"[ui]")
+{
+	test::UiApp app({900, 640});
+	const Json a = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const Json b = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	open(app);
+	const ui::WindowId first = edit(app, a);
+	const ui::WindowId second = edit(app, b);
+	REQUIRE(app.waitUntil([&] { return test::selectOptions(app, "#instrument-program", first).size() == 3; }));
+	click(app, "#instrument-program", first);
+	app.ui().key(first, "Down");
+	click(app, "#instrument-program", first);
+	const Json attack = {{"type", "instrument"}, {"parameter", 1}};
+	CHECK(app.call("parameter.get", {{"channel", a.at("channel").at("id")}, {"target", attack}})
+			  .at("parameter")
+			  .at("value") == Catch::Approx(0.001));
+	CHECK(app.call("parameter.get", {{"channel", b.at("channel").at("id")}, {"target", attack}})
+			  .at("parameter")
+			  .at("value") == Catch::Approx(0.005));
+	app.call("automationLane.add", {{"track", a.at("track").at("id")}, {"target", {{"type", "volume"}}}});
+	click(app, "#instrument-write", first);
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, "#instrument-write", first)[0].at("attributes").contains("checked"); }));
+	CHECK(elements(app, "#instrument-write.checked", first).size() == 1);
+	CHECK(!elements(app, "#instrument-write", second)[0].at("attributes").contains("checked"));
+	click(app, "#instrument-read", first);
+	REQUIRE(app.waitUntil(
+		[&] { return !elements(app, "#instrument-read", first)[0].at("attributes").contains("checked"); }));
+	const Json lanes = app.call("automationLane.list", {{"track", a.at("track").at("id")}}).at("lanes");
+	REQUIRE(lanes.size() == 4);
+	for (const Json& lane : lanes)
+	{
+		const bool instrument = lane.at("target").at("type") == "instrument";
+		CHECK(lane.at("read") == !instrument);
+		CHECK(lane.at("write") == instrument);
+	}
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-read.checked", first).size() == 1; }));
+	app.call("channel.set", {{"channel", a.at("channel").at("id")}, {"instrument", "noteProbe"}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, "#instrument-title", first)[0].at("text").get<std::string>().find("Note probe") !=
+				std::string::npos;
+		}));
+	app.call("track.remove", {{"track", a.at("track").at("id")}});
+	REQUIRE(app.waitUntil([&] { return !panel(app, a.at("channel").at("id")); }));
+	app.call("project.new");
+	REQUIRE(app.waitUntil([&] { return !panel(app, b.at("channel").at("id")); }));
+}
+
+TEST_CASE("an open instrument panel does not add project reads during channel level changes", "[ui]")
+{
+	test::UiApp app({900, 640});
+	const Json synth = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	open(app);
+	const ui::WindowId window = edit(app, synth);
+	ui::EngineBinding& binding = app.appUi().binding();
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, "valuefield[parameter=0]", window).size() == 1 && binding.waiting() == 0; }));
+	const auto reads = std::make_shared<std::atomic<size_t>>(0);
+	size_t steps = 0;
+	app.engine().setCommandRanHook(
+		[reads](const std::string& command)
+		{
+			if (command == "project.get")
+				reads->fetch_add(1);
+		});
+	const ui::Subscription changed = binding.on("history.changed", [&](const engine::Event&) { ++steps; });
+	for (const double level : {-6.0, -12.0, -18.0})
+	{
+		const size_t before = steps;
+		app.call("channel.set", {{"channel", synth.at("channel").at("id")}, {"volume", level}});
+		REQUIRE(app.waitUntil([&] { return steps > before && binding.waiting() == 0; }));
+	}
+	app.engine().setCommandRanHook({});
+	CHECK(reads->load() == 0);
+	app.ui().close(window, false);
+	REQUIRE(app.waitUntil([&] { return !panel(app, synth.at("channel").at("id")); }));
+	CHECK(edit(app, synth) != window);
 }

@@ -1,0 +1,40 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#instrument-panel
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	display: flex;
+	flex-direction: column;
+	padding: 8dp;
+}
+
+#instrument-panel #instrument-title
+{
+	margin: 0 0 8dp 0;
+}
+
+#instrument-panel #instrument-parameters
+{
+	flex: 1 1 0;
+	overflow: auto;
+}
+
+#instrument-panel .parameter-row
+{
+	display: flex;
+	align-items: center;
+	margin: 6dp 0;
+}
+
+#instrument-panel .parameter-row label
+{
+	width: 180dp;
+}
+
+#instrument-panel valuefield, #instrument-panel select
+{
+	width: 160dp;
+}
