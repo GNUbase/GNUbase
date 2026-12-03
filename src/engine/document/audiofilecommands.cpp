@@ -7,6 +7,7 @@
 #include "engine/document/channelformat.h"
 #include "engine/document/document.h"
 #include "engine/document/hitpoints.h"
+#include "engine/document/omfcommands.h"
 #include "engine/document/projectmodel.h"
 #include "engine/engine.h"
 #include "engine/jobs/jobs.h"
@@ -142,6 +143,9 @@ namespace gnubase::engine
 				false},
 			[this, &jobs](Project& project, CommandContext& context)
 			{ return importAudioFiles(project, context, jobs); });
+		// OMF files write their embedded media files where audioFile.import writes the files it converts.
+		registerOmfCommands(*this, engine, [this]
+			{ return m_file.empty() ? unsavedMediaFolder(m_settingsDirectory) : mediaFolderFor(fs::u8path(m_file)); });
 	}
 
 	Json ProjectModel::importAudioFiles(Project& project, CommandContext& context, Jobs& jobs)
