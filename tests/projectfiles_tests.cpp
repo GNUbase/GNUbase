@@ -886,6 +886,43 @@ TEST_CASE("templates are projects in the settings folder that new projects start
 	}
 }
 
+TEST_CASE("templates are renamed and deleted by name", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const fs::path folder = dir.path() / "settings" / "Project Templates";
+	run(client, "track.add", {{"type", "audio"}});
+	run(client, "project.saveTemplate", {{"name", "Band"}});
+	run(client, "project.saveTemplate", {{"name", "Duo"}});
+
+	const Json renamed = run(client, "project.renameTemplate", {{"name", "Band"}, {"newName", "Big Band"}});
+	CHECK(renamed.at("file") == utf8(folder / "Big Band.dawproject"));
+	CHECK(!fs::exists(folder / "Band.dawproject"));
+	run(client, "project.new", {{"template", "Big Band"}});
+	CHECK(trackCount(client) == 1);
+	// Only in case, which the file systems of Windows and macOS don't tell apart.
+	run(client, "project.renameTemplate", {{"name", "Duo"}, {"newName", "DUO"}});
+	const Json templates = run(client, "project.templates").at("templates");
+	REQUIRE(templates.size() == 2);
+	CHECK(templates[1].at("name") == "DUO");
+
+	CHECK_THAT(reject(client, "project.renameTemplate", {{"name", "Big Band"}, {"newName", "DUO"}}),
+		ContainsSubstring("already"));
+	CHECK_THAT(reject(client, "project.renameTemplate", {{"name", "Nothing"}, {"newName", "Other"}}),
+		ContainsSubstring("Nothing"));
+	CHECK_THAT(
+		reject(client, "project.renameTemplate", {{"name", "DUO"}, {"newName", "a/b"}}), ContainsSubstring("name"));
+	CHECK_THAT(
+		reject(client, "project.renameTemplate", {{"name", "../x"}, {"newName", "x"}}), ContainsSubstring("name"));
+
+	CHECK(run(client, "project.deleteTemplate", {{"name", "DUO"}}).at("file") == utf8(folder / "DUO.dawproject"));
+	CHECK(!fs::exists(folder / "DUO.dawproject"));
+	CHECK(run(client, "project.templates").at("templates").size() == 1);
+	CHECK_THAT(reject(client, "project.deleteTemplate", {{"name", "DUO"}}), ContainsSubstring("DUO"));
+	CHECK_THAT(reject(client, "project.deleteTemplate", {{"name", "../x"}}), ContainsSubstring("name"));
+}
+
 TEST_CASE("without a settings folder there are no templates, recent projects or untitled auto saves", "[integration]")
 {
 	Engine engine;
@@ -2297,6 +2334,71 @@ TEST_CASE("the start screen creates projects, from templates too, and opens rece
 	app.appUi().openStartScreen();
 	REQUIRE(app.waitUntil([&app] { return elements(app, "#start-recent listitem").size() == 2; }));
 	CHECK(elements(app, "#start-recent listitem")[0].at("text") == "Mix v2.1");
+	click(app, "#start-screen button[result=cancel]");
+}
+
+TEST_CASE("the start screen's context menus remove recent projects and rename and delete templates", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	app.call("project.save", {{"path", utf8(dir.path() / "First.dawproject")}});
+	app.call("project.save", {{"path", utf8(dir.path() / "Second.dawproject")}});
+	app.call("project.saveTemplate", {{"name", "Band"}});
+	app.call("project.saveTemplate", {{"name", "Duo"}});
+	const auto rightClick = [&app](const std::string& selector)
+	{
+		REQUIRE(app.waitUntil([&app, &selector] { return shown(app, selector); }));
+		app.ui().click(std::nullopt, {selector, 0, std::nullopt}, gnubase::ui::MouseButton::Right, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto texts = [&app](const std::string& selector)
+	{
+		std::vector<std::string> found;
+		for (const Json& element : elements(app, selector))
+			found.push_back(element.at("text").get<std::string>());
+		return found;
+	};
+
+	// A right click selects the row under the mouse, and the menu acts on it; the start screen shows the rest.
+	app.appUi().openStartScreen();
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#start-recent listitem").size() == 2; }));
+	rightClick("#start-recent listitem[value=1]");
+	CHECK(!disabled(app, "#forget-recent"));
+	click(app, "#forget-recent");
+	REQUIRE(app.waitUntil([&texts] { return texts("#start-recent listitem") == std::vector<std::string>{"Second"}; }));
+	CHECK(app.call("project.recent").at("projects").size() == 1);
+
+	// Clear List needs no row; the ones for a row are disabled without one.
+	rightClick("#start-recent");
+	CHECK(disabled(app, "#forget-recent"));
+	click(app, "#clear-recent");
+	REQUIRE(app.waitUntil([&app] { return app.call("project.recent").at("projects").empty(); }));
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#start-templates listitem").size() == 2; }));
+	CHECK(elements(app, "#start-recent listitem").empty());
+
+	// Rename asks for the name, which starts as the template's.
+	rightClick("#start-templates listitem[value=0]");
+	click(app, "#rename-template");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#template-name"); }));
+	CHECK(elements(app, "#template-name").at(0).at("attributes").at("value") == "Band");
+	app.ui().text(std::nullopt, "Big Band");
+	click(app, "#save-template-dialog button.primary");
+	REQUIRE(app.waitUntil(
+		[&texts] { return texts("#start-templates listitem") == std::vector<std::string>{"Big Band", "Duo"}; }));
+
+	// Delete asks first: Cancel keeps the template, Delete deletes it.
+	rightClick("#start-templates listitem[value=1]");
+	click(app, "#delete-template");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#delete-template-dialog"); }));
+	click(app, "#delete-template-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#start-templates listitem").size() == 2; }));
+	rightClick("#start-templates listitem[value=1]");
+	click(app, "#delete-template");
+	click(app, "#delete-template-confirm");
+	REQUIRE(
+		app.waitUntil([&texts] { return texts("#start-templates listitem") == std::vector<std::string>{"Big Band"}; }));
+	CHECK(app.call("project.templates").at("templates").size() == 1);
 	click(app, "#start-screen button[result=cancel]");
 }
 

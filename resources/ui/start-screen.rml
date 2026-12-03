@@ -4,7 +4,11 @@
      templates (project.templates) and the recent projects that are still there (project.recent), and acts on the
      result it closes with: empty creates an empty project, template a project from the selected template, recent
      opens the selected recent project and open asks for a project file. A double click on a row, or Enter on a list,
-     does what its button does. -->
+     does what its button does. A right click selects the row under the mouse and opens the list's context menu, whose
+     items close the start screen with their result; ProjectFiles opens it again once it acted on the row:
+     forget-recent and clear-recent remove the selected or every recent project from the list, rename-template asks
+     for the selected template's new name (save-template.rml) and delete-template whether to delete it
+     (delete-template.rml). -->
 <rml>
 <head>
 	<title>Projects</title>
@@ -62,13 +66,13 @@
 		<div class="columns">
 			<div class="column">
 				<h2>Templates</h2>
-				<listview id="start-templates"/>
+				<listview id="start-templates" contextmenu="start-templates-menu"/>
 				<button id="create-template" result="template">Create</button>
 				<button id="create-empty" result="empty">Create Empty Project</button>
 			</div>
 			<div class="column">
 				<h2>Recent</h2>
-				<listview id="start-recent"/>
+				<listview id="start-recent" contextmenu="start-recent-menu"/>
 				<button id="open-recent" result="recent">Open</button>
 				<button id="open-other" result="open">Open Other...</button>
 			</div>
@@ -76,6 +80,14 @@
 		<div class="row">
 			<button result="cancel">Close</button>
 		</div>
+		<menu id="start-templates-menu">
+			<menuitem id="rename-template" result="rename-template">Rename...</menuitem>
+			<menuitem id="delete-template" result="delete-template">Delete...</menuitem>
+		</menu>
+		<menu id="start-recent-menu">
+			<menuitem id="forget-recent" result="forget-recent">Remove from List</menuitem>
+			<menuitem id="clear-recent" result="clear-recent">Clear List</menuitem>
+		</menu>
 	</dialog>
 </body>
 </rml>

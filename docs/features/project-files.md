@@ -66,7 +66,9 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   project itself, its file and whether it is saved don't change. A template name must be a file name on every
   platform, as a backup's name must ([backup.md](backup.md)): not ending in a dot or a space and not a name that Windows
   keeps for a device (`NUL`, `com1.mix`). Opening a template doesn't refuse such a name, so that one saved before
-  they were refused still opens.
+  they were refused still opens. `project.renameTemplate` renames a template to another file name that no other
+  template has (one that differs only in case is the same template where the file system folds case), and
+  `project.deleteTemplate` deletes its file; both find templates as `project.new` does.
 - **Auto save.** `project.autoSave` saves a copy of a project that changed since it was last saved or auto saved into
   the folder `Auto Saves` of its project folder as `<name>-01.bak`, `<name>-02.bak` and so on, up to the user setting
   `project.autoSaveFiles` (5), after which the oldest is overwritten. The name is the one versions take: `Song` for
@@ -152,7 +154,12 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 - **Start screen.** `start-screen.rml`, the minimal version of the reference's hub: the templates with Create, Create
   Empty Project, the recent projects that are still there with Open, and Open Other..., which asks for a file. A double
   click on a row, or Enter while its list has the focus, does what the list's button does. File > New Project opens it,
-  and the app at its start when no project was given on the command line.
+  and the app at its start when no project was given on the command line. A right click on a list selects the row
+  under the mouse and opens the list's context menu (manual pp. 122-123): Remove from List and Clear List for the
+  recent projects (`project.forgetRecent`), Rename... and Delete... for the templates. Rename asks for the new name in
+  the Save as Template dialog, titled Rename Template, and Delete asks first (`delete-template.rml`), as its file is
+  gone for good. The items for a row are disabled when the click was on no row. Each item closes the start screen,
+  which opens again once the item is done, also after Cancel or an error, but not when quitting closed the dialog.
 - **File dialogs** are the OS's (`Shell::showFileDialog`). UI tests switch them off (`Shell::showOsFileDialogs`) and
   answer them with `Shell::answerFileDialog`; MCP's `ui_file_dialog` and Lua's `gnubase.ui.file_dialog` list the
   dialogs that wait and answer one the same way ([ui-automation.md](ui-automation.md)). MCP's `ui_close` and Lua's
@@ -205,7 +212,8 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 
 The reference's hub beyond the start screen (audio settings, user locations, sorting, project previews, web content
 and its settings dialog); the default project location and folder name, so that a new project asks for its folder;
-renaming and deleting templates, their descriptions and categories; Recent Projects in the File menu; asking whether to
+the context menus' Show in File Explorer/Finder, and renaming and deleting recent projects' files; templates'
+descriptions and categories; Recent Projects in the File menu; asking whether to
 keep audio recorded since the last save on Revert; Close and several open projects with Activate Project; the time of
 the last edit in auto save names; Run Setup on Create
 New Project and Open Last Project on Startup.
@@ -238,7 +246,8 @@ Revert with the unsaved changes dialog, Save asking for a file after Open of an 
 it was made of, quitting through the main window's close button and the OS's quit request with and without unsaved
 changes, SDL's close and quit requests for the last window and more requests while the question is open asking one
 question (the same document stays open) that Cancel and Discard answer, a question asked in a panel's own window that
-closes with it leaving the next quit request to ask again, the start screen's buttons and double clicks, Save as
+closes with it leaving the next quit request to ask again, the start screen's buttons and double clicks, its context menus removing recent projects and renaming and deleting
+templates (with the engine's `project.renameTemplate` and `project.deleteTemplate` on their own), Save as
 Template and Back up Project, and the error dialog for a failed save and backup, and for failed auto saves: once per
 reason and again after File > Save, in place of the open error when the reason changes, at the next failure if another
 project dialog kept it from showing, once the auto fades dialog and the studio setup over it closed or a modal document
