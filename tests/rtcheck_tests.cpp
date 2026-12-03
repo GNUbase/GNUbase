@@ -1023,6 +1023,8 @@ TEST_CASE("MIDI inserts, sends and input transformers on tracks, and changing th
 	run("channel.set", {{"channel", other}, {"instrument", "testSynth"}});
 	run("channel.set", {{"channel", instrument}, {"midiInserts", {{"divider", 2}}}});
 	run("channel.set", {{"channel", midi}, {"midiSends", {{"pre", true}, {"slots", {{{"output", other}}}}}}});
+	run("channel.set",
+		{{"channel", midi}, {"midiSends", {{"slots", {Json::object(), {{"output", "dummy/out/Send"}}}}}}});
 	run("channel.set", {{"channel", midi}, {"modifiers", {{"transpose", 3}}}});
 	// Input transformers, the track's and the project's, run before the effects.
 	const Json rules = {
@@ -1051,6 +1053,9 @@ TEST_CASE("MIDI inserts, sends and input transformers on tracks, and changing th
 	run("channel.set", {{"channel", midi}, {"midiSends", {{"slots", {{{"output", 0}}, {{"output", other}}}}}}});
 	run("channel.set", {{"channel", instrument}, {"inputTransformer", {{"modules", Json::array({{{"on", false}}})}}}});
 	run("audio.render", {{"frames", 2400}});
+	run("channel.set",
+		{{"channel", midi}, {"midiSends", {{"slots", {Json::object(), {{"output", "dummy/out/Other"}}}}}}});
+	run("audio.render", {{"frames", 64}});
 	run("midi.capture", Json::object());
 	CHECK(g_violations == 0);
 }

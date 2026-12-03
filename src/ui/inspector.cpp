@@ -638,6 +638,8 @@ namespace gnubase::ui
 					  m_stale = true; // a favorite shows in the selector when it next opens
 				  }
 			  })),
+		  // Hidden and collection changes turn processor.list's offered flags off and on: the selector follows.
+		  m_pluginsChanged(binding.on("plugins.changed", [this](const engine::Event&) { readProcessors(); })),
 		  m_inPlaceChanged(binding.on("editor.changed",
 			  [this](const engine::Event& event)
 			  {
@@ -796,14 +798,7 @@ namespace gnubase::ui
 			});
 		// The effects the insert slots' selector offers, with their parameters (processor.list), and the favorites
 		// the user setting ui.effectFavorites marks.
-		m_binding.send("processor.list", Json::object(),
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
-			{
-				if (alive.expired() || !result.ok())
-					return;
-				m_processors = result.value.at("processors");
-				m_stale = true;
-			});
+		readProcessors();
 		m_binding.send("settings.get", {{"key", "ui.effectFavorites"}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
@@ -1635,6 +1630,19 @@ namespace gnubase::ui
 		m_stale = true;
 	}
 
+	void Inspector::readProcessors()
+	{
+		m_binding.send("processor.list", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				m_processors = result.value.at("processors");
+				m_stale = true;
+				m_refillEffectMenu = true; // an open selector lists the entries again
+			});
+	}
+
 	void Inspector::showMidiEffects(const std::string& section, const Json& rack)
 	{
 		Rml::Element* root = m_root->QuerySelector("[section=" + section + "]");
@@ -1680,7 +1688,13 @@ namespace gnubase::ui
 			if (Rml::Element* on = box->QuerySelector("button[control=" + name + "-on]"))
 				checked(*on, slot.at("on").get<bool>());
 			if (Rml::Element* output = box->QuerySelector("select[control=" + name + "-output]"))
-				widgets::fill(*output, outputs, std::to_string(slot.value("output", uint64_t{0})));
+			{
+				const Json value = slot.value("output", Json(0));
+				Options choices = outputs;
+				if (value.is_string())
+					choices.emplace_back(value.get<std::string>(), value.get<std::string>());
+				widgets::fill(*output, choices, value.is_string() ? value.get<std::string>() : value.dump());
+			}
 			if (Rml::Element* row = box->QuerySelector("[row=output]"))
 				setClass(*row, "unavailable", id.empty());
 			// The control panel of the slot's effect, made again when the effect changes.
@@ -1777,9 +1791,11 @@ namespace gnubase::ui
 			}
 			else if (field == "output")
 			{
-				const uint64_t output =
-					std::strtoull(event.GetParameter<Rml::String>("value", "0").c_str(), nullptr, 10);
-				if (slot.value("output", uint64_t{0}) == output)
+				const auto value = event.GetParameter<Rml::String>("value", "0");
+				const Json output = value.find("/out/") != std::string::npos
+					? Json(value)
+					: Json(std::strtoull(value.c_str(), nullptr, 10));
+				if (slot.value("output", Json(0)) == output)
 					return;
 				changed["output"] = output;
 			}
@@ -1968,7 +1984,8 @@ namespace gnubase::ui
 		std::vector<const Json*> favorites;
 		for (const Json& plugin : m_effectFavorites)
 			if (const Json* effect = builtinEffect(m_processors, plugin.get<std::string>()))
-				favorites.push_back(effect);
+				if (effect->value("offered", true)) // the selector offers only what the plugin manager offers
+					favorites.push_back(effect);
 		if (!favorites.empty())
 		{
 			rml += R"(<menuitem class="effect-header" disabled>Favorites</menuitem>)";
@@ -1981,8 +1998,8 @@ namespace gnubase::ui
 		}
 		for (const Json& effect : m_processors)
 		{
-			if (effect.at("instrument") == true)
-				continue;
+			if (effect.at("instrument") == true || !effect.value("offered", true))
+				continue; // not an effect, or the plugin manager doesn't offer it
 			const bool favorite = std::any_of(favorites.begin(), favorites.end(),
 				[&effect](const Json* each) { return each->at("id") == effect.at("id"); });
 			if (favorite) // listed under Favorites above

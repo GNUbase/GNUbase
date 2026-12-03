@@ -116,6 +116,17 @@ control's last step answered, its strip shows the engine's value; a refused one 
   bus, or a group or effect channel whose audio doesn't come back to it, for a MIDI track an instrument; No Bus or Not
   Connected disconnects. Each sends `channel.set` with `input` or `output`; the lists are the inspector's
   (`inputChoices`, `outputChoices`). The channel settings window has no Routing section, as in the reference.
+- **Routing selected channels** (p. 471, #636): holding Shift+Alt when picking an Input or Output Routing entry gives
+  every selected channel with that kind of routing the same destination, including No Bus. Input Routing changes audio
+  tracks only; Output Routing changes audio channels or MIDI channels according to the list used. Selected busses and
+  VCA channels have no routing controls and stay as they are. A selected channel whose own routing list does not offer
+  the destination is skipped too: selecting tracks with their group and routing them to it changes the tracks while the
+  group keeps its output, and a track cannot record a group it plays into. Opening a selected channel's routing list
+  keeps the selection, and opening an unselected channel's list selects that channel alone. The modifiers belong to the
+  choice, with the mouse or the keyboard, so a plain choice still changes only its own channel. Picking the bus that the
+  clicked channel already uses also routes the other eligible selected channels. One `history.transaction` of
+  `channel.set` calls makes the eligible changes one undo step; the engine still validates the transaction, and a
+  refused choice restores the lists' previous values.
 - **Order** (pp. 496-497). Dragging a channel's name drags the selected channels: the green drop line
   (`.mixer-drop-line`) shows where they go, between the strips, and dropping them there moves their tracks into that
   track's folder, after it when they came from the left, before it otherwise, in one undo step
@@ -190,10 +201,13 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 
 ## Not yet
 
-The Zones tab (locking channels to the left and right), the History and Snapshots tabs and
-the right zone; the channel overview, the meter bridge, the inserts section (#113), routing several selected channels at once (p. 471) and the
-channel meters' colors (the +3 dB digital scale's color handles, pp. 467-468, [metering.md](metering.md)); channel visibility configurations, linking mixers ([link-groups.md](link-groups.md) links channels), the zoom palette and the transport buttons of the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and the Functions menu of the mixer windows (pp. 461-462). The
-windows' places are kept in `ui.layout` and workspaces ([workspaces.md](workspaces.md)).
+The Zones tab (locking channels to the left and right), the History and Snapshots tabs and the right zone; the channel
+overview, the meter bridge, the inserts section (#113), routing selected channels to incrementing busses with Shift (p.
+471) and the channel meters' colors (the +3 dB digital scale's color handles, pp. 467-468, [metering.md](metering.md));
+channel visibility configurations, linking mixers ([link-groups.md](link-groups.md) links channels), the zoom palette
+and the transport buttons of the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and
+pictures in the track list; and the Functions menu of the mixer windows (pp. 461-462). The windows' places are kept in
+`ui.layout` and workspaces ([workspaces.md](workspaces.md)).
 
 ## Checks
 
@@ -236,6 +250,9 @@ windows' places are kept in `ui.layout` and workspaces ([workspaces.md](workspac
   Overview button opens the dialog with the insert and panner rows and the total in ms and samples and is disabled
   while there is no latency (#119, [latency-and-monitoring.md](latency-and-monitoring.md),
   `tests/channellatency_tests.cpp`).
+- `tests/mixerwindow_tests.cpp`: Shift+Alt routing with the mouse and the keyboard, including a bus already selected, No
+  Bus, plain choices after modified ones, mixed channel selections, MIDI outputs, one-step undo and redo, routing to a
+  selected group while it keeps its output, and skipping a selected audio input whose own list excludes the source.
 - `tests/meterpanel_tests.cpp`: an audio channel's strip meter shows no bars and `-inf` before it played, then a bar
   per side at the sine's level with its peak mark, in the frame that the master meter shows the same peak;
   a MIDI channel's has no bars until a note played and then one bar at the note's velocity, and a click on the peak

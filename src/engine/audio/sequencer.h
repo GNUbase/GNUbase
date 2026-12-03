@@ -551,6 +551,7 @@ namespace gnubase::engine
 			std::shared_ptr<MidiEffectInstance> effect;
 			uint64_t serial = 0;
 			uint64_t output = 0; // sends: MidiSequence::sendOutputs
+			std::string port;    // sends: the port it plays to instead
 			bool input = false;  // inserts: above the divider
 			uint8_t source = 0;  // sends: where their events come from (setSequence)
 		};

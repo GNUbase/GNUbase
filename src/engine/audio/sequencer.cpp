@@ -446,10 +446,11 @@ namespace gnubase::engine
 				continue;
 			}
 			const uint64_t output = sends ? sequence->sendOutputs[number] : 0;
+			const std::string port = sends ? slot.port : std::string();
 			const bool input = !sends && number < rack.divider;
 			const uint8_t source = sends ? sendSource : 0;
-			if (!kept.effect || kept.id != slot.effect || kept.output != output || kept.input != input ||
-				kept.source != source || before)
+			if (!kept.effect || kept.id != slot.effect || kept.output != output || kept.port != port ||
+				kept.input != input || kept.source != source || before)
 			{
 				// The slot's values, not on the audio thread yet. Later the lanes of its automation carry them, which
 				// they send again only when they change (#992); the audio thread gives it the last ones they sent.
@@ -462,6 +463,7 @@ namespace gnubase::engine
 				kept.id = slot.effect;
 				kept.serial = ++m_effectSerial;
 				kept.output = output;
+				kept.port = port;
 				kept.input = input;
 				kept.source = source;
 				if (m_sampleRate > 0.0)
@@ -469,7 +471,7 @@ namespace gnubase::engine
 				insertsNew = insertsNew || !sends;
 				inputNew = inputNew || input || wasInput;
 			}
-			sequence->effects.push_back({kept.effect, info, kept.serial, number, output != 0, sends});
+			sequence->effects.push_back({kept.effect, info, kept.serial, number, output != 0 || !port.empty(), sends});
 			sequence->insertCount += sends ? 0 : 1;
 			sequence->inputCount += input ? 1 : 0;
 		}
@@ -489,8 +491,10 @@ namespace gnubase::engine
 		}
 		// The buffers stay once they are there: the audio thread may use them as long as it has a sequence that
 		// says so. A MidiSendTap reads them for every send with an output, also one that doesn't play.
-		const bool elsewhere = std::any_of(
-			sequence->sendOutputs.begin(), sequence->sendOutputs.end(), [](uint64_t output) { return output != 0; });
+		const bool elsewhere = std::any_of(sequence->sendOutputs.begin(), sequence->sendOutputs.end(),
+								   [](uint64_t output) { return output != 0; }) ||
+			std::any_of(sequence->sends.slots.begin(), sequence->sends.slots.end(),
+				[](const midi::EffectSlot& slot) { return !slot.port.empty(); });
 		if (elsewhere && m_sendOut[0].capacity() == 0)
 			for (graph::EventBuffer& buffer : m_sendOut)
 				buffer = graph::EventBuffer(graph::g_maxEventsPerBlock);

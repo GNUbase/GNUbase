@@ -7,6 +7,7 @@
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "engine/plugins/pluginmanager.h"
 #include "engine/processors/builtin.h"
 
 #include <algorithm>
@@ -81,7 +82,8 @@ namespace gnubase::engine
 			return processors::findBuiltinPlugin(plugin);
 		}
 
-		Json insertPlugin(Project& project, CommandContext& context, const SlotStatus& status)
+		Json insertPlugin(
+			Project& project, CommandContext& context, const SlotStatus& status, const plugins::PluginManager& manager)
 		{
 			const Json& parameters = context.parameters();
 			Channel& channel = audioChannel(project, parameters.at("channel").get<ObjectId>());
@@ -89,6 +91,9 @@ namespace gnubase::engine
 			const processors::BuiltinInfo* info = knownPlugin(plugin);
 			require(info != nullptr, "no plugin " + plugin);
 			require(!info->instrument, plugin + " is an instrument, not an effect");
+			// The selectors only offer plugins that are neither hidden nor outside their kind's active collection.
+			require(!manager.hidden(plugin), plugin + " is hidden");
+			require(manager.inActiveCollection(plugin), plugin + " is not in the active collection");
 			requireRoom(channel);
 			const auto index = parameters.value("index", static_cast<int64_t>(channel.slots.size()));
 			requireIndex(index, channel.slots.size());
@@ -229,6 +234,8 @@ namespace gnubase::engine
 			return [this, handler](Project& project, CommandContext& context)
 			{ return handler(project, context, m_slotStatus); };
 		};
+		// plugin.insert also needs the plugin manager, for what the selectors offer.
+		const plugins::PluginManager& manager = engine.pluginManager();
 
 		add(engine,
 			{"plugin.insert", 1,
@@ -236,13 +243,16 @@ namespace gnubase::engine
 				"others; the slot at the index and those below it move down. A channel has at most 16 slots. The "
 				"audio passes through the slots from top to bottom before the fader. plugin is a built-in effect, "
 				"\"builtin:<id>\" with an id from processor.list that isn't an instrument; plugins of other formats "
-				"come with the plugin scan. The plugin starts with its parameters at their defaults, active and not "
+				"come with the plugin scan. The plugin must be one the selectors offer: not hidden "
+				"(plugins.setHidden) and in its kind's active collection (plugins.collectionActivate). The plugin "
+				"starts with its parameters at their defaults, active and not "
 				"bypassed. Emits plugin.added with the slot. Returns the slot. " +
 					slotText,
 				objectSchema({{"channel", idSchema}, {"plugin", {{"type", "string"}}}, {"index", indexSchema}},
 					{"channel", "plugin"}),
 				slotResult, false},
-			with(insertPlugin));
+			[this, &manager](Project& project, CommandContext& context)
+			{ return insertPlugin(project, context, m_slotStatus, manager); });
 		add(engine,
 			{"plugin.remove", 1,
 				"Removes a slot and its plugin; the slots below it move up. Emits plugin.removed with the slot's id. "
