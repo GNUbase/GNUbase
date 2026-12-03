@@ -7,6 +7,7 @@
 #include "engine/document/channelformat.h"
 #include "engine/document/document.h"
 #include "engine/document/hitpoints.h"
+#include "engine/document/multichannel.h"
 #include "engine/document/projectmodel.h"
 #include "engine/engine.h"
 #include "engine/jobs/jobs.h"
@@ -142,6 +143,8 @@ namespace gnubase::engine
 				false},
 			[this, &jobs](Project& project, CommandContext& context)
 			{ return importAudioFiles(project, context, jobs); });
+		// Splitting tracks into mono files and merging them, as splitChannels splits imported files (#169).
+		registerMultiChannelCommands(*this, engine);
 	}
 
 	Json ProjectModel::importAudioFiles(Project& project, CommandContext& context, Jobs& jobs)

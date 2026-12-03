@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "engine/audiofile/audiofile.h"
 #include "engine/document/channelformat.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
 #include "engine/graph/graph.h"
+#include "testutils/heldjob.h"
+#include "testutils/testutils.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
 #include <string>
 #include <utility>
 #include <vector>
@@ -284,4 +290,251 @@ TEST_CASE("a 5.1 track plays its downmix on the stereo output, through the engin
 	}
 	CHECK(peak > 0.09f);
 	CHECK(wrong == 0);
+}
+
+namespace
+{
+	namespace fs = std::filesystem;
+
+	// A saved project, whose media folder the split and merged files go into, and audio files to put on its tracks.
+	struct MultiChannel
+	{
+		gnubase::test::TempDir dir;
+		Engine engine;
+		Client client{engine};
+		fs::path media = dir.path() / "project" / "Audio";
+
+		MultiChannel()
+		{
+			run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}}); // for freezing
+			fs::create_directories(dir.path() / "project");
+			run(client, "project.save",
+				{{"path", (dir.path() / "project" / "Song.dawproject").u8string()}, {"embedMedia", false}});
+		}
+
+		// What channel c of a file holds at frame: (c + 1) / 10 plus a ramp, so that every channel can be told apart.
+		static float sample(int channel, int64_t frame)
+		{
+			return (static_cast<float>(channel + 1) * 0.1f) + (static_cast<float>(frame) * 0.0001f);
+		}
+
+		// A clip of a new file of 1000 frames.
+		ObjectId clip(const std::string& name, int channels)
+		{
+			const fs::path path = dir.path() / "library" / (name + ".wav");
+			fs::create_directories(path.parent_path());
+			WriteOptions options;
+			options.sampleFormat = SampleFormat::Float32;
+			options.channels = channels;
+			const auto writer = AudioFileWriter::create(path.u8string(), options);
+			std::vector<float> samples;
+			for (int64_t frame = 0; frame < 1000; ++frame)
+				for (int c = 0; c < channels; ++c)
+					samples.push_back(sample(c, frame));
+			writer->write(samples.data(), 1000);
+			writer->close();
+			const Json added = run(client, "media.add", {{"path", path.u8string()}});
+			return run(client, "clip.add", {{"media", added.at("media").at("id")}}).at("clip").at("id").get<ObjectId>();
+		}
+
+		// A linear audio track with an event of clip at 4800, from frame 100 of the clip.
+		Json track(const std::string& name, const char* format, ObjectId clip, int64_t length = 500)
+		{
+			const Json added = run(
+				client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"format", format}, {"name", name}});
+			run(client, "audioEvent.add",
+				{{"track", added.at("track").at("id")}, {"clip", clip}, {"position", 4800}, {"offset", 100},
+					{"length", length}});
+			return added;
+		}
+
+		Json get(const char* list, const Json& id)
+		{
+			Json found;
+			const Json project = run(client, "project.get");
+			for (const Json& item : project.at(list))
+				if (item.at("id") == id)
+					found = item;
+			INFO("no " << id << " in " << list);
+			REQUIRE(!found.is_null());
+			return found;
+		}
+
+		Json eventsOn(const Json& track)
+		{
+			Json events = Json::array();
+			const Json project = run(client, "project.get");
+			for (const Json& event : project.at("audioEvents"))
+				if (event.at("track") == track)
+					events.push_back(event);
+			return events;
+		}
+
+		// The names of the tracks at the top level, from top to bottom.
+		std::vector<Json> topTracks()
+		{
+			std::vector<Json> names;
+			const Json project = run(client, "project.get");
+			for (const Json& track : project.at("tracks"))
+				if (track.at("parent") == 0)
+					names.push_back(track.at("name"));
+			return names;
+		}
+
+		std::vector<float> read(const Json& mediaId)
+		{
+			const auto reader = AudioFileReader::open(get("media", mediaId).at("path").get<std::string>());
+			std::vector<float> samples(static_cast<size_t>(reader->info().frames * reader->info().channels));
+			reader->read(samples.data(), static_cast<size_t>(reader->info().frames));
+			return samples;
+		}
+	};
+}
+
+TEST_CASE("channel.switchMonoStereo switches audio, group and effect channels between mono and stereo", "[integration]")
+{
+	MultiChannel song;
+	for (const char* type : {"audio", "group", "effect"})
+	{
+		INFO(type);
+		const Json channel = run(song.client, "track.add", {{"type", type}}).at("channel").at("id");
+		CHECK(
+			run(song.client, "channel.switchMonoStereo", {{"channel", channel}}).at("channel").at("format") == "mono");
+		CHECK(song.get("channels", channel).at("format") == "mono");
+		run(song.client, "channel.switchMonoStereo", {{"channel", channel}});
+		CHECK(song.get("channels", channel).at("format") == "stereo");
+	}
+	// Other formats and other channels don't switch.
+	const Json surround = run(song.client, "track.add", {{"type", "audio"}, {"format", "5.1"}});
+	CHECK_THAT(reject(song.client, "channel.switchMonoStereo", {{"channel", surround.at("channel").at("id")}}),
+		ContainsSubstring("mono or stereo"));
+	const Json midi = run(song.client, "track.add", {{"type", "midi"}});
+	CHECK_THAT(reject(song.client, "channel.switchMonoStereo", {{"channel", midi.at("channel").at("id")}}),
+		ContainsSubstring("audio, group and effect"));
+
+	// Nor does a frozen track's (reference manual p. 209).
+	const Json frozen = song.track("Frozen", "stereo", song.clip("frozen", 2));
+	const Json job = run(song.client, "track.freeze", {{"tracks", {frozen.at("track").at("id")}}, {"tail", 0}});
+	REQUIRE(gnubase::test::waitForJob(song.client, job.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	CHECK_THAT(reject(song.client, "channel.switchMonoStereo", {{"channel", frozen.at("channel").at("id")}}),
+		ContainsSubstring("frozen"));
+}
+
+TEST_CASE("track.splitToMono puts each channel of a track on a mono track of its own", "[integration]")
+{
+	MultiChannel song;
+	const Json guitar = song.track("Guitar", "stereo", song.clip("guitar", 2));
+	run(song.client, "channel.set", {{"channel", guitar.at("channel").at("id")}, {"volume", -6.0}});
+	const Json result = run(song.client, "track.splitToMono", {{"tracks", {guitar.at("track").at("id")}}});
+	REQUIRE(result.at("tracks").size() == 2);
+	CHECK(song.topTracks() == std::vector<Json>{"Guitar", "Guitar L", "Guitar R"});
+
+	// The channel settings go with them, panned hard left and right; each plays its channel of the file, split into
+	// the media folder's Split folder, where the event played the file.
+	for (size_t c = 0; c < 2; ++c)
+	{
+		INFO(c);
+		const Json track = song.get("tracks", result.at("tracks")[c]);
+		const Json channel = song.get("channels", track.at("channel"));
+		CHECK(channel.at("format") == "mono");
+		CHECK(channel.at("pan") == (c == 0 ? -1.0 : 1.0));
+		CHECK(channel.at("volume") == -6.0);
+		const Json events = song.eventsOn(track.at("id"));
+		REQUIRE(events.size() == 1);
+		CHECK(events[0].at("position") == 4800);
+		CHECK(events[0].at("offset") == 100);
+		CHECK(events[0].at("length") == 500);
+		const Json media = song.get("clips", events[0].at("clip")).at("media");
+		CHECK(song.get("media", media).at("path") ==
+			(song.media / "Split" / (c == 0 ? "guitar-L.wav" : "guitar-R.wav")).u8string());
+		const std::vector<float> samples = song.read(media);
+		REQUIRE(samples.size() == 1000);
+		CHECK(samples[123] == MultiChannel::sample(static_cast<int>(c), 123));
+	}
+	CHECK(song.get("channels", guitar.at("channel").at("id")).at("mute") == false);
+
+	// One undo step.
+	run(song.client, "history.undo");
+	CHECK(song.topTracks() == std::vector<Json>{"Guitar"});
+
+	// Mute Source Tracks and Delete Source Tracks.
+	run(song.client, "track.splitToMono", {{"tracks", {guitar.at("track").at("id")}}, {"source", "mute"}});
+	CHECK(song.get("channels", guitar.at("channel").at("id")).at("mute") == true);
+	run(song.client, "history.undo");
+	run(song.client, "track.splitToMono", {{"tracks", {guitar.at("track").at("id")}}, {"source", "delete"}});
+	CHECK(song.topTracks() == std::vector<Json>{"Guitar L", "Guitar R"});
+}
+
+TEST_CASE("track.splitToMono gives a mono file on a multichannel track to its first two tracks", "[integration]")
+{
+	MultiChannel song;
+	const Json surround = song.track("Room", "5.1", song.clip("voice", 1));
+	song.track("Mono", "mono", song.clip("other", 1));
+	// Without tracks, it splits every multichannel track.
+	const Json result = run(song.client, "track.splitToMono");
+	REQUIRE(result.at("tracks").size() == 6);
+	CHECK(song.topTracks() ==
+		std::vector<Json>{"Room", "Room L", "Room R", "Room C", "Room LFE", "Room Ls", "Room Rs", "Mono"});
+	const Json clip = song.eventsOn(surround.at("track").at("id"))[0].at("clip");
+	for (size_t c = 0; c < 6; ++c)
+	{
+		INFO(c);
+		const Json track = song.get("tracks", result.at("tracks")[c]);
+		CHECK(song.get("channels", track.at("channel")).at("pan") == 0.0); // no stereo panner to go hard left
+		const Json events = song.eventsOn(track.at("id"));
+		REQUIRE(events.size() == (c < 2 ? 1U : 0U));
+		if (c < 2)
+			CHECK(events[0].at("clip") == clip);
+	}
+	CHECK_THAT(reject(song.client, "track.splitToMono", {{"tracks", {result.at("tracks")[0]}}}),
+		ContainsSubstring("multichannel"));
+}
+
+TEST_CASE("track.mergeToMultiChannel merges mono tracks into multichannel tracks", "[integration]")
+{
+	MultiChannel song;
+	const Json left = song.track("Vox_L", "mono", song.clip("left", 1), 500);
+	const Json right = song.track("Vox_R", "mono", song.clip("right", 1), 600);
+	run(song.client, "channel.set", {{"channel", left.at("channel").at("id")}, {"volume", -3.0}});
+	const Json ids = {left.at("track").at("id"), right.at("track").at("id")};
+	const Json result = run(song.client, "track.mergeToMultiChannel", {{"tracks", ids}, {"format", "stereo"}});
+	REQUIRE(result.at("tracks").size() == 1);
+	// The channel's suffix goes; the settings are the topmost track's.
+	CHECK(song.topTracks() == std::vector<Json>{"Vox_L", "Vox_R", "Vox"});
+	const Json track = song.get("tracks", result.at("tracks")[0]);
+	const Json channel = song.get("channels", track.at("channel"));
+	CHECK(channel.at("format") == "stereo");
+	CHECK(channel.at("volume") == -3.0);
+
+	// Events at the same position become one event of a stereo file in Merge, as long as the longer one.
+	const Json events = song.eventsOn(track.at("id"));
+	REQUIRE(events.size() == 1);
+	CHECK(events[0].at("position") == 4800);
+	CHECK(events[0].at("offset") == 0);
+	CHECK(events[0].at("length") == 600);
+	const Json media = song.get("clips", events[0].at("clip")).at("media");
+	CHECK(song.get("media", media).at("path") == (song.media / "Merge" / "Vox.wav").u8string());
+	const std::vector<float> samples = song.read(media);
+	REQUIRE(samples.size() == 1200);
+	CHECK(samples[0] == MultiChannel::sample(0, 100)); // left, from the event's offset
+	CHECK(samples[1] == MultiChannel::sample(0, 100)); // right: both files are mono
+	CHECK(samples[(499 * 2) + 1] == MultiChannel::sample(0, 599));
+	CHECK(samples[550 * 2] == 0.0f); // left has ended, right goes on
+	CHECK(samples[(550 * 2) + 1] == MultiChannel::sample(0, 650));
+
+	// Names without a channel suffix get the format.
+	run(song.client, "history.undo");
+	run(song.client, "track.set", {{"track", ids[0]}, {"name", "Drums"}});
+	run(song.client, "track.mergeToMultiChannel", {{"tracks", ids}, {"source", "delete"}});
+	CHECK(song.topTracks() == std::vector<Json>{"Drums (stereo)"});
+	run(song.client, "history.undo");
+
+	// The tracks must fill the format evenly, be mono and be on one level.
+	CHECK_THAT(reject(song.client, "track.mergeToMultiChannel", {{"tracks", {ids[0]}}}), ContainsSubstring("evenly"));
+	const Json stereo = song.track("Stereo", "stereo", song.clip("stereo", 2));
+	CHECK_THAT(reject(song.client, "track.mergeToMultiChannel", {{"tracks", {ids[0], stereo.at("track").at("id")}}}),
+		ContainsSubstring("mono"));
+	const Json folder = run(song.client, "track.add", {{"type", "folder"}}).at("track").at("id");
+	run(song.client, "track.move", {{"track", ids[1]}, {"parent", folder}, {"index", 0}});
+	CHECK_THAT(reject(song.client, "track.mergeToMultiChannel", {{"tracks", ids}}), ContainsSubstring("level"));
 }
