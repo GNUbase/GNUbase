@@ -518,9 +518,9 @@ TEST_CASE("track.mergeToMultiChannel merges mono tracks into multichannel tracks
 	REQUIRE(samples.size() == 1200);
 	CHECK(samples[0] == MultiChannel::sample(0, 100)); // left, from the event's offset
 	CHECK(samples[1] == MultiChannel::sample(0, 100)); // right: both files are mono
-	CHECK(samples[(499 * 2) + 1] == MultiChannel::sample(0, 599));
-	CHECK(samples[550 * 2] == 0.0f); // left has ended, right goes on
-	CHECK(samples[(550 * 2) + 1] == MultiChannel::sample(0, 650));
+	CHECK(samples[999] == MultiChannel::sample(0, 599));
+	CHECK(samples[1100] == 0.0f); // left has ended, right goes on
+	CHECK(samples[1101] == MultiChannel::sample(0, 650));
 
 	// Names without a channel suffix get the format.
 	run(song.client, "history.undo");

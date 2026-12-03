@@ -22,7 +22,6 @@
 #include <filesystem>
 #include <map>
 #include <memory>
-#include <optional>
 #include <set>
 #include <string>
 #include <system_error>
@@ -296,13 +295,13 @@ namespace gnubase::engine
 		Json mergeToMultiChannel(ProjectModel& model, Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
-			const std::optional<ChannelFormat> format =
-				formatFromName(parameters.value("format", std::string("stereo")));
-			require(format.has_value() && channelCount(*format) > 1, "format must be a multichannel format");
-			const auto count = static_cast<size_t>(channelCount(*format));
+			const ChannelFormat format =
+				formatFromName(parameters.value("format", std::string("stereo"))).value_or(ChannelFormat::None);
+			require(channelCount(format) > 1, "format must be a multichannel format");
+			const auto count = static_cast<size_t>(channelCount(format));
 			const std::vector<ObjectId> tracks = sourceTracks(project, parameters, true);
 			require(tracks.size() % count == 0,
-				std::to_string(tracks.size()) + " tracks don't fill " + formatName(*format) + " tracks evenly");
+				std::to_string(tracks.size()) + " tracks don't fill " + formatName(format) + " tracks evenly");
 			const fs::path folder = writeFolder(model, "Merge");
 			std::vector<std::string> written;
 			Json added = Json::array();
@@ -332,8 +331,8 @@ namespace gnubase::engine
 							events[c] = event;
 						}
 					}
-					const std::string name = mergedName(top.name, *format);
-					const ObjectId copy = copyAs(model, project, group.front(), name, *format, 0.0, context);
+					const std::string name = mergedName(top.name, format);
+					const ObjectId copy = copyAs(model, project, group.front(), name, format, 0.0, context);
 					for (const auto& [id, event] : std::map<ObjectId, AudioEvent>(project.audioEvents))
 						if (event.track == copy)
 							model.runEdit("audioEvent.remove", project, {{"event", id}}, context);
