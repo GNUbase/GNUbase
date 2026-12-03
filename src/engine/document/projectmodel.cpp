@@ -3895,6 +3895,7 @@ namespace gnubase::engine
 			{"automationPoint.add", "Add automation points"},
 			{"automationPoint.set", "Change automation points"},
 			{"automationPoint.remove", "Remove automation points"},
+			{"automation.delete", "Delete automation"},
 			{"automation.punchOut", "Punch out automation write"},
 			{"midiFile.import", "Import MIDI file"},
 			{"audioFile.import", "Import audio files"},
@@ -4160,8 +4161,9 @@ namespace gnubase::engine
 		lane->points[point.id] = point;
 		// Cross-Over: the pass ends as soon as a re-touched control crosses the previous curve (p. 887). The first
 		// write of a pass never crosses it. On/off switches like the mute always latch, whatever the write mode.
-		const AutomationWriteMode mode =
-			lane->target.type == AutomationTargetType::Mute ? AutomationWriteMode::Latch : m_automationWriteMode;
+		const AutomationWriteMode mode = lane->target.type == AutomationTargetType::Mute
+			? AutomationWriteMode::Latch
+			: m_automationSettings.writeMode;
 		bool crossed = false;
 		if (mode == AutomationWriteMode::Crossover && pass.lastAt >= 0 && pass.lastAt < at)
 			if (const std::optional<double> original = curveValueAt(project, pass.before, at))
@@ -4208,8 +4210,9 @@ namespace gnubase::engine
 			lane.points[point.id] = point;
 		};
 		// On/off switches like the mute always latch, whatever the write mode (p. 887).
-		const AutomationWriteMode mode =
-			lane.target.type == AutomationTargetType::Mute ? AutomationWriteMode::Latch : m_automationWriteMode;
+		const AutomationWriteMode mode = lane.target.type == AutomationTargetType::Mute
+			? AutomationWriteMode::Latch
+			: m_automationSettings.writeMode;
 		switch (mode)
 		{
 		case AutomationWriteMode::Touch:
@@ -4226,7 +4229,7 @@ namespace gnubase::engine
 			break;
 		}
 		// The fill options (pp. 890-891): each writes one value across its section, overwriting what is there.
-		if (m_fillToPunch)
+		if (m_automationSettings.fillToPunch)
 		{
 			// From the punch out back to where the pass punched in: the found value, the values written while
 			// moving to find it deleted.
@@ -4239,7 +4242,7 @@ namespace gnubase::engine
 			}
 			pointAt(pass.punchIn, pass.lastValue, AutomationShape::Step, false);
 		}
-		if (m_fillToStart)
+		if (m_automationSettings.fillToStart)
 		{
 			// From the punch out to the start of the project.
 			for (auto it = lane.points.begin(); it != lane.points.end();)
@@ -4251,7 +4254,7 @@ namespace gnubase::engine
 			}
 			pointAt(0, pass.lastValue, AutomationShape::Step, false);
 		}
-		if (m_fillToEnd)
+		if (m_automationSettings.fillToEnd)
 		{
 			// From the punch out to the end of the project the old curve is overwritten with the found value
 			// (pp. 890-891, "the automation curve takes the found value setting, from where you punched out to the
@@ -4266,7 +4269,7 @@ namespace gnubase::engine
 			pointAt(at, pass.lastValue, AutomationShape::Step, false);
 			pointAt(longestPosition(project, track.timeBase), pass.lastValue, AutomationShape::Step, false);
 		}
-		if (m_fillLoop)
+		if (m_automationSettings.fillLoop)
 		{
 			// Within the left and right locators.
 			const int64_t left = time::rebase({time::TimeBase::Linear, transport.at("left").get<int64_t>()},
@@ -4288,7 +4291,7 @@ namespace gnubase::engine
 				pointAt(right, pass.lastValue, AutomationShape::Linear, false);
 			}
 		}
-		if (m_fillGaps)
+		if (m_automationSettings.fillGaps)
 		{
 			// Every gap between the lane's points is filled with the last value the pass found (p. 891).
 			std::vector<int64_t> gaps;
@@ -4423,7 +4426,8 @@ namespace gnubase::engine
 				};
 				const ResetRender resetRender{m_applyingRender, applying};
 				Project before = m_project;
-				const bool followsEvents = m_automationFollowsEvents; // automation.set in a transaction changes it
+				// automation.set in a transaction changes these: a failed one puts them back.
+				const AutomationUserSettings automationSettings = m_automationSettings;
 				const std::shared_ptr<const RangeClipboard> clipboard = m_clipboard;        // and range.cut this
 				const std::shared_ptr<const LaneClipboard> laneClipboard = m_laneClipboard; // and controller.cut this
 				Json result;
@@ -4445,7 +4449,7 @@ namespace gnubase::engine
 				catch (...)
 				{
 					m_project = std::move(before);
-					m_automationFollowsEvents = followsEvents;
+					m_automationSettings = automationSettings;
 					m_clipboard = clipboard;
 					m_laneClipboard = laneClipboard;
 					tieUnfrozenFiles(0);
@@ -5586,9 +5590,17 @@ namespace gnubase::engine
 			[this](Project& project, CommandContext& context)
 			{
 				Json result = setChannel(project, context);
+				// The last touched parameters (automation.touched): the keys channel.set automates, as the mixer's
+				// fader, pan knob and mute button send them. Recorded without announcing: channel.set already
+				// announces channel.changed with its result, and the views read the list anew with the project.
+				const Json& parameters = context.parameters();
+				const ObjectId channel = parameters.at("channel").get<ObjectId>();
+				for (const char* key : {"volume", "pan", "panLeft", "panRight", "mute"})
+					if (parameters.contains(key))
+						recordTouchedParameter(project, channel, Json{{"type", key}});
 				// A parameter change on a write-enabled lane while playback runs is written as a point of the
 				// lane's write pass (reference manual p. 871).
-				writeChangedChannelAutomation(project, context, context.parameters());
+				writeChangedChannelAutomation(project, context, parameters);
 				return result;
 			});
 
@@ -5728,7 +5740,7 @@ namespace gnubase::engine
 					{"event"}),
 				resultSchema({"event"}), false},
 			[this](Project& project, CommandContext& context)
-			{ return setAudioEvent(project, context, m_automationFollowsEvents); });
+			{ return setAudioEvent(project, context, m_automationSettings.followsEvents); });
 		add(engine,
 			{"audioEvent.remove", 1, "Removes an audio event.", objectSchema({{"event", idSchema}}, {"event"}),
 				noResult, false},
@@ -5779,7 +5791,7 @@ namespace gnubase::engine
 					{"part"}),
 				resultSchema({"part"}), false},
 			[this](Project& project, CommandContext& context)
-			{ return setMidiPart(project, context, m_automationFollowsEvents); });
+			{ return setMidiPart(project, context, m_automationSettings.followsEvents); });
 		add(engine,
 			{"midiPart.remove", 1, "Removes a MIDI part with its notes and controllers.",
 				objectSchema({{"part", idSchema}}, {"part"}), noResult, false},
@@ -6012,38 +6024,50 @@ namespace gnubase::engine
 				false},
 			removeAutomationPoints);
 
-		const Json writeMode = enumSchema({"touch", "latch", "crossover"});
+		// The automation settings the user keeps across projects (automation.get and automation.set), with the
+		// project's virginTerritory: the write mode and fill options of the Operations page (#122, reference manual
+		// pp. 884-891) and the Settings page's options (pp. 893-894).
+		const Json writeModeSchema = enumSchema({"touch", "latch", "crossover"});
 		const Json settingsProperties = {{"followsEvents", booleanSchema}, {"virginTerritory", booleanSchema},
-			{"writeMode", writeMode}, {"fillToPunch", booleanSchema}, {"fillToStart", booleanSchema},
-			{"fillToEnd", booleanSchema}, {"fillLoop", booleanSchema}, {"fillGaps", booleanSchema}};
+			{"writeMode", writeModeSchema}, {"fillToPunch", booleanSchema}, {"fillToStart", booleanSchema},
+			{"fillToEnd", booleanSchema}, {"fillLoop", booleanSchema}, {"fillGaps", booleanSchema},
+			{"showDataOnTracks", booleanSchema}, {"continueOnTransportJump", booleanSchema},
+			{"revealOnWrite", booleanSchema},
+			{"lastTouchedParameter", enumSchema({"off", "atTop", "nextAutomationTrack"})},
+			{"returnTime", {{"type", "number"}, {"minimum", 0.0}, {"maximum", 10.0}}},
+			{"reductionLevel", {{"type", "number"}, {"minimum", 0.0}, {"maximum", 100.0}}},
+			{"spikeDetectionRange", {{"type", "number"}, {"minimum", 0.0}, {"maximum", 200.0}}},
+			{"freezeTrim", enumSchema({"manually", "onPassEnd", "onLeavingTrimMode"})}};
+		const Json settings = objectSchema(settingsProperties,
+			{"followsEvents", "virginTerritory", "writeMode", "fillToPunch", "fillToStart", "fillToEnd", "fillLoop",
+				"fillGaps", "showDataOnTracks", "continueOnTransportJump", "revealOnWrite", "lastTouchedParameter",
+				"returnTime", "reductionLevel", "spikeDetectionRange", "freezeTrim"});
 		const Json settingsResult = {{"type", "object"},
 			{"properties",
-				{{"followsEvents", booleanSchema}, {"virginTerritory", booleanSchema}, {"writeMode", writeMode},
+				{{"followsEvents", booleanSchema}, {"virginTerritory", booleanSchema}, {"writeMode", writeModeSchema},
 					{"fillToPunch", booleanSchema}, {"fillToStart", booleanSchema}, {"fillToEnd", booleanSchema},
-					{"fillLoop", booleanSchema}, {"fillGaps", booleanSchema},
+					{"fillLoop", booleanSchema}, {"fillGaps", booleanSchema}, {"showDataOnTracks", booleanSchema},
+					{"continueOnTransportJump", booleanSchema}, {"revealOnWrite", booleanSchema},
+					{"lastTouchedParameter", enumSchema({"off", "atTop", "nextAutomationTrack"})},
+					{"returnTime", {{"type", "number"}}}, {"reductionLevel", {{"type", "number"}}},
+					{"spikeDetectionRange", {{"type", "number"}}}, {"freezeTrim", {{"type", "string"}}},
 					{"writingLanes", {{"type", "array"}, {"items", idSchema}}}}},
 			{"required",
 				{"followsEvents", "virginTerritory", "writeMode", "fillToPunch", "fillToStart", "fillToEnd", "fillLoop",
-					"fillGaps", "writingLanes"}}};
-		const auto writeModeName = [](AutomationWriteMode mode)
+					"fillGaps", "showDataOnTracks", "continueOnTransportJump", "revealOnWrite", "lastTouchedParameter",
+					"returnTime", "reductionLevel", "spikeDetectionRange", "freezeTrim", "writingLanes"}}};
+		const auto settingsJson = [this]()
 		{
-			switch (mode)
-			{
-			case AutomationWriteMode::Touch:
-				return "touch";
-			case AutomationWriteMode::Latch:
-				return "latch";
-			case AutomationWriteMode::Crossover:
-				return "crossover";
-			}
-			return "latch";
-		};
-		const auto settingsJson = [this, writeModeName]()
-		{
-			Json result = {{"followsEvents", m_automationFollowsEvents}, {"virginTerritory", m_project.virginTerritory},
-				{"writeMode", writeModeName(m_automationWriteMode)}, {"fillToPunch", m_fillToPunch},
-				{"fillToStart", m_fillToStart}, {"fillToEnd", m_fillToEnd}, {"fillLoop", m_fillLoop},
-				{"fillGaps", m_fillGaps}};
+			const AutomationUserSettings& settings = m_automationSettings;
+			Json result = {{"followsEvents", settings.followsEvents}, {"virginTerritory", m_project.virginTerritory},
+				{"writeMode", automationWriteModeName(settings.writeMode)}, {"fillToPunch", settings.fillToPunch},
+				{"fillToStart", settings.fillToStart}, {"fillToEnd", settings.fillToEnd},
+				{"fillLoop", settings.fillLoop}, {"fillGaps", settings.fillGaps},
+				{"showDataOnTracks", settings.showDataOnTracks},
+				{"continueOnTransportJump", settings.continueOnTransportJump},
+				{"revealOnWrite", settings.revealOnWrite}, {"lastTouchedParameter", settings.lastTouchedParameter},
+				{"returnTime", settings.returnTime}, {"reductionLevel", settings.reductionLevel},
+				{"spikeDetectionRange", settings.spikeDetectionRange}, {"freezeTrim", settings.freezeTrim}};
 			Json writing = Json::array();
 			for (const auto& [id, pass] : m_automationPasses)
 				if (pass.active)
@@ -6062,39 +6086,54 @@ namespace gnubase::engine
 				"global automation write mode, touch, latch or crossover, how a write pass ends when the control is "
 				"released or writing is punched out (see automation.punchOut). fillToPunch, fillToStart, fillToEnd, "
 				"fillLoop and fillGaps (default false; pp. 890-891): the fill options, what a punch out writes across "
-				"their sections of a lane. writingLanes: the lanes a write pass of which is running now, which with "
-				"their write flag is the write status a W button shows (off, enabled, writing).",
+				"their sections of a lane. The rest are the automation panel's Settings page (reference manual "
+				"pp. 893-894), the user's settings: showDataOnTracks (default true), whether audio waveforms or MIDI "
+				"events show on automation tracks; continueOnTransportJump (default false), whether writing automation "
+				"is blocked when locating; revealOnWrite (default false), whether the automation track of a parameter "
+				"written reveals itself; lastTouchedParameter (default off, also atTop or nextAutomationTrack), how "
+				"the last touched parameter shows, see automation.touched; returnTime (default 0, seconds, up to 10), "
+				"how fast an automated parameter returns to a previously automated value when the control is "
+				"released; reductionLevel (default 50, percent 0 to 100), how much punching out reduces the "
+				"automation points, 0 removing repeated points only; spikeDetectionRange (default 0, milliseconds 0 "
+				"to 200), the period in which sudden changes count as unwanted spikes; freezeTrim (default "
+				"manually, also onPassEnd or onLeavingTrimMode), when a trim curve freezes into the automation curve. "
+				"writingLanes: the lanes a write pass of which is running now, which with their write flag is the "
+				"write status a W button shows (off, enabled, writing). Of the Settings page's options, only "
+				"lastTouchedParameter has an effect so far: the rest are stored until the behavior they belong to "
+				"exists.",
 				objectSchema({}), settingsResult, true},
 			[settingsJson](CommandContext&) { return settingsJson(); });
 		// Only a change of virginTerritory changes the project (project.revision): the rest are the user's settings.
 		// A transaction can run it, and if the transaction fails, addEdit puts them back.
 		CommandInfo setInfo{"automation.set", 1,
-			"Changes the automation settings (see automation.get). followsEvents, writeMode and the fill options are "
-			"settings, so they stay when a new project starts; virginTerritory is saved with the project. Neither is "
-			"an undo step, and run on its own only a change of virginTerritory changes the project "
-			"(project.revision); in a transaction, the transaction counts as a change.",
+			"Changes the automation settings (see automation.get). The user's settings stay when a new project "
+			"starts; virginTerritory is saved with the project. Neither is an undo step, and run on its own "
+			"only a change of virginTerritory changes the project (project.revision); in a transaction, the "
+			"transaction counts as a change.",
 			// What is given changes; the rest stays as it is.
 			objectSchema(settingsProperties), settingsResult, false};
 		Handler set = [this, settingsJson](Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
-			m_automationFollowsEvents = parameters.value("followsEvents", m_automationFollowsEvents);
+			AutomationUserSettings& settings = m_automationSettings;
+			settings.followsEvents = parameters.value("followsEvents", settings.followsEvents);
+			settings.showDataOnTracks = parameters.value("showDataOnTracks", settings.showDataOnTracks);
+			settings.continueOnTransportJump =
+				parameters.value("continueOnTransportJump", settings.continueOnTransportJump);
+			settings.revealOnWrite = parameters.value("revealOnWrite", settings.revealOnWrite);
+			settings.lastTouchedParameter = parameters.value("lastTouchedParameter", settings.lastTouchedParameter);
+			settings.returnTime = parameters.value("returnTime", settings.returnTime);
+			settings.reductionLevel = parameters.value("reductionLevel", settings.reductionLevel);
+			settings.spikeDetectionRange = parameters.value("spikeDetectionRange", settings.spikeDetectionRange);
+			settings.freezeTrim = parameters.value("freezeTrim", settings.freezeTrim);
 			project.virginTerritory = parameters.value("virginTerritory", project.virginTerritory);
 			if (parameters.contains("writeMode"))
-			{
-				const std::string name = parameters.at("writeMode").get<std::string>();
-				if (name == "touch")
-					m_automationWriteMode = AutomationWriteMode::Touch;
-				else if (name == "crossover")
-					m_automationWriteMode = AutomationWriteMode::Crossover;
-				else
-					m_automationWriteMode = AutomationWriteMode::Latch;
-			}
-			m_fillToPunch = parameters.value("fillToPunch", m_fillToPunch);
-			m_fillToStart = parameters.value("fillToStart", m_fillToStart);
-			m_fillToEnd = parameters.value("fillToEnd", m_fillToEnd);
-			m_fillLoop = parameters.value("fillLoop", m_fillLoop);
-			m_fillGaps = parameters.value("fillGaps", m_fillGaps);
+				settings.writeMode = automationWriteModeFromName(parameters.at("writeMode").get<std::string>());
+			settings.fillToPunch = parameters.value("fillToPunch", settings.fillToPunch);
+			settings.fillToStart = parameters.value("fillToStart", settings.fillToStart);
+			settings.fillToEnd = parameters.value("fillToEnd", settings.fillToEnd);
+			settings.fillLoop = parameters.value("fillLoop", settings.fillLoop);
+			settings.fillGaps = parameters.value("fillGaps", settings.fillGaps);
 			Json result = settingsJson();
 			context.emit("automation.changed", result);
 			return result;
@@ -6110,6 +6149,19 @@ namespace gnubase::engine
 				return result;
 			});
 
+		// The last touched parameters (the automation panel's Last Touched Parameter, reference manual p. 894).
+		const Json touchedItem = objectSchema(
+			{{"track", idSchema}, {"channel", idSchema}, {"target", target}}, {"track", "channel", "target"});
+		addControl(engine,
+			{"automation.touched", 1,
+				"The parameters the last parameter.set and channel.set calls set, most recent first, at most 16: "
+				"each with its track, channel and target, as parameter.list names the target. The automation panel's "
+				"Last Touched Parameter setting (automation.set) says how the last one shows; the parameter selector "
+				"lists them at the top (reference manual p. 880). A new or loaded project starts with none. "
+				"parameter.set announces the list in the event automation.touched; channel.set records without "
+				"announcing, as it already announces channel.changed.",
+				objectSchema({}), objectSchema({{"touched", arraySchema(touchedItem)}}, {"touched"}), true},
+			[this](CommandContext&) { return touchedParametersJson(); });
 		add(engine,
 			{"automation.punchOut", 1,
 				"Punches a running write pass out: the lane (lane), every lane of a track (track), or every lane of "
@@ -6154,6 +6206,34 @@ namespace gnubase::engine
 	std::string ProjectModel::backupName() const
 	{
 		return safeFileName(m_file.empty() ? m_project.name : projectFileStem(std::filesystem::u8path(m_file)));
+	}
+
+	void ProjectModel::touchParameter(const Project& project, CommandContext& context)
+	{
+		touchParameter(
+			project, context.parameters().at("channel").get<ObjectId>(), context.parameters().at("target"), context);
+	}
+
+	void ProjectModel::touchParameter(
+		const Project& project, ObjectId channel, const Json& target, CommandContext& context)
+	{
+		recordTouchedParameter(project, channel, target);
+		context.emit("automation.touched", touchedParametersJson());
+	}
+
+	void ProjectModel::recordTouchedParameter(const Project& project, ObjectId channel, const Json& target)
+	{
+		Json entry = {{"channel", channel}, {"target", target}, {"track", ObjectId{0}}};
+		const auto found = project.channels.find(channel);
+		if (found != project.channels.end())
+			entry["track"] = found->second.track;
+		m_touchedParameters.erase(
+			std::remove_if(m_touchedParameters.begin(), m_touchedParameters.end(), [&entry](const Json& each)
+				{ return each.at("channel") == entry.at("channel") && each.at("target") == entry.at("target"); }),
+			m_touchedParameters.end());
+		m_touchedParameters.insert(m_touchedParameters.begin(), std::move(entry));
+		if (m_touchedParameters.size() > g_maxTouchedParameters)
+			m_touchedParameters.pop_back();
 	}
 
 	void ProjectModel::registerMediaFolderCommands(Engine& engine, Jobs& jobs)

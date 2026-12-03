@@ -3,6 +3,7 @@
 
 #include "platform/log.h"
 #include "ui/cursors.h"
+#include "ui/livereload.h"
 #include "ui/rmlui.h"
 #include "ui/widgets.h"
 
@@ -107,7 +108,7 @@ namespace gnubase::ui
 		: m_engine(engine), m_binding(binding), m_reads(reads),
 		  m_wheelSteps(binding.stepOwner("event display") + "wheel"),
 		  m_curveSteps(binding.stepOwner("event display") + "curve"), m_root(root.GetObserverPtr()),
-		  m_document(root.GetOwnerDocument())
+		  m_document(root.GetOwnerDocument()), m_reloadEvent(g_documentReloadEvent)
 	{
 		m_overview = &add(root, "div", "overview");
 		m_overviewEvents = &addCanvas<EventLanes>(*m_overview, "event-lanes", "overview-events");
@@ -145,6 +146,7 @@ namespace gnubase::ui
 		m_document->AddEventListener(g_fileDropEvent, this);
 		for (const Rml::EventId id : g_documentEvents)
 			m_document->AddEventListener(id, this);
+		m_document->AddEventListener(m_reloadEvent, this); // the document is loaded again, its elements freed
 		findControls();
 		showRuler();
 
@@ -440,11 +442,7 @@ namespace gnubase::ui
 		}
 		if (!alive())
 			return;
-		for (const Rml::EventId id : g_rootEvents)
-			m_root->RemoveEventListener(id, this);
-		m_document->RemoveEventListener(g_fileDropEvent, this);
-		for (const Rml::EventId id : g_documentEvents)
-			m_document->RemoveEventListener(id, this);
+		removeListeners();
 	}
 
 	float EventDisplay::dpRatio() const
@@ -568,6 +566,8 @@ namespace gnubase::ui
 
 	void EventDisplay::loadProject(const Json& project)
 	{
+		if (!alive()) // its document was loaded again, its elements freed
+			return;
 		if (!readTimeContext(project, m_time))
 			logging::warning("The event display can't read the project's tempo or signatures");
 		readMarkerMagnets(project);
@@ -1708,6 +1708,53 @@ namespace gnubase::ui
 		showPresets();
 	}
 
+	// Every listener the display has on its root and document: off them in the destructor, and off the old
+	// ones in clearElements, while they still exist — an element calls OnDetach on its listeners when it goes,
+	// and the display may go before the old document does (AppUi destroys it before the shell's contexts).
+	void EventDisplay::removeListeners()
+	{
+		if (m_root)
+			for (const Rml::EventId id : g_rootEvents)
+				m_root->RemoveEventListener(id, this);
+		if (m_document != nullptr)
+		{
+			m_document->RemoveEventListener(g_fileDropEvent, this);
+			for (const Rml::EventId id : g_documentEvents)
+				m_document->RemoveEventListener(id, this);
+			m_document->RemoveEventListener(m_reloadEvent, this);
+		}
+	}
+
+	void EventDisplay::clearElements()
+	{
+		// The old root and document are still there while the reload event is handled: every listener comes off
+		// them now, so that neither calls into the display after this, and the destructor's early return through
+		// !alive() is safe.
+		removeListeners();
+		m_root.reset();
+		m_document = nullptr;
+		m_overview = m_overviewView = m_area = m_rangeElement = m_rectangle = nullptr;
+		m_overviewEvents = m_lanes = m_gridLines = m_snapPoints = nullptr;
+		m_ruler = nullptr;
+		m_waveforms.reset();
+		m_contents = nullptr;
+		m_names = nullptr;
+		m_mutedLanes = m_selectedLanes = m_folderLanes = nullptr;
+		m_fadeLines = nullptr;
+		m_partMarks = m_cuts = m_hitpoints = m_volumeReadout = nullptr;
+		m_automationArea = m_editor = nullptr;
+		m_crossVertical = m_crossHorizontal = m_cursorLine = m_stepCursor = nullptr;
+		m_formatMenu = m_presetsMenu = m_autoScrollButton = m_autoScrollMenu = nullptr;
+		m_combineButton = m_objectMenu = m_lineMenu = m_timeWarpMenu = m_timeWarpToolbarMenu = m_playMenu = nullptr;
+		m_toolbox = m_contextMenu = m_notification = m_refusal = nullptr;
+		m_snapButton = m_snapTypeButton = m_snapTypeMenu = m_gridTypeButton = m_gridTypeMenu = nullptr;
+		m_zeroCrossingButton = m_nudgeMenu = m_nudgeButtonsToggle = m_nudgeButtonsRow = nullptr;
+		m_rootKeyButton = m_rootKeyMenu = nullptr;
+		m_toolButtons.clear();
+		m_stateButtons.clear();
+		m_alive.reset(); // the binding's answers that arrive later find it expired
+	}
+
 	void EventDisplay::ProcessEvent(Rml::Event& event)
 	{
 		if (!alive())
@@ -1720,6 +1767,13 @@ namespace gnubase::ui
 		if (event.GetType() == g_fileDropEvent)
 		{
 			dropFiles(event);
+			return;
+		}
+		if (event.GetType() == m_reloadEvent)
+		{
+			// The document this display filled is loaded again and the old one closed: its elements are freed, so
+			// the display keeps no pointers to them, and its binding answers stop.
+			clearElements();
 			return;
 		}
 		Rml::Element* target = event.GetTargetElement();

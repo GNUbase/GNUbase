@@ -57,8 +57,8 @@ cuts and pastes it shares; the track list's commands are in `src/ui/tracklist.cp
 
 ## Not yet
 
-The automation panel's commands (p. 882), pasting one parameter's automation onto another parameter, and the
-Automation Functions menu (p. 889).
+Pasting one parameter's automation onto another parameter. The automation panel's Automation Functions menu runs the
+copy and paste commands here (p. 889, [automation-panel.md](automation-panel.md)).
 
 ## Checks
 

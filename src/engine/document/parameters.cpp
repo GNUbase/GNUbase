@@ -711,7 +711,12 @@ namespace gnubase::engine
 								 {"text", {{"type", "string"}}}, {"linked", {{"type", "boolean"}}}},
 					{"channel", "target"}),
 				parameterResult, false},
-			[this](Project& project, CommandContext& context) { return setParameter(project, context, *this); });
+			[this](Project& project, CommandContext& context)
+			{
+				Json result = setParameter(project, context, *this);
+				touchParameter(project, context); // the last touched parameter (automation.touched)
+				return result;
+			});
 		add(engine,
 			{"instrument.loadProgram", 1,
 				"Loads a program of an instrument track's built-in instrument, by name as processor.list lists them "
