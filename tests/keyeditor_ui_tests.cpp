@@ -889,6 +889,81 @@ TEST_CASE("the object selection tool selects, moves, resizes, inserts and delete
 	f.settle();
 }
 
+TEST_CASE(
+	"a drag from the empty note display selects the notes in its rectangle, Shift adds them, Ctrl toggles them", "[ui]")
+{
+	Fixture f;
+	const std::vector<uint64_t> ids = f.add({{0, 60, g_quarter}, {g_quarter, 62, g_quarter},
+		{2 * g_quarter, 64, g_quarter}, {3 * g_quarter, 72, g_quarter}});
+	f.click(of(noteSelector(ids[0])));
+	REQUIRE(f.app.waitUntil([&] { return f.selection() == std::vector<uint64_t>{ids[0]}; }));
+
+	// The rectangle shows while it is dragged, and selects the notes with any part of their box in it in place of the
+	// selection: the one on 62, not the one on 60 below it or the one on 64 right of it.
+	f.app.ui().press(f.window, f.at(2, 66), ui::MouseButton::Left);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.ui().move(f.window, f.at(4, 63));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.ui().move(f.window, f.at(6, 61));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.has(".key-editor-grid .tool-rectangle", "shown"));
+	f.app.ui().release(f.window, f.at(6, 61), ui::MouseButton::Left);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(f.has(".key-editor-grid .tool-rectangle", "shown"));
+	REQUIRE(f.app.waitUntil([&] { return f.selection() == std::vector<uint64_t>{ids[1]}; }));
+
+	// With Shift held at the press the notes in it join the selection.
+	f.app.ui().drag(f.window, f.at(9, 70), f.at(15, 63), {"shift"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.selection().size() == 2; }));
+	CHECK(f.selection() == std::vector<uint64_t>{ids[1], ids[2]});
+
+	// With Ctrl (Cmd) they toggle within it: the one on 64 goes, the one on 72 comes.
+	f.app.ui().drag(f.window, f.at(1, 73), f.at(13, 63), {"ctrl"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.selection() == std::vector<uint64_t>{ids[1], ids[3]}; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note.selected").size() == 2; }));
+
+	// One that holds no note selects none.
+	f.drag(f.at(13, 50), f.at(15, 45));
+	REQUIRE(f.app.waitUntil([&] { return f.selection().empty(); }));
+}
+
+TEST_CASE("the selection rectangle selects only the notes the note display shows", "[ui]")
+{
+	// The grid holds all rows inside the scrolled note display: a rectangle dragged past its top ends there, and a note
+	// on a row scrolled out of view stays unselected (review of #679).
+	Fixture f;
+	const uint64_t shown = f.add({{g_quarter, 64, g_quarter}}).at(0);
+	const Json grid = f.box(".key-editor-grid");
+	const double top = f.box(".key-editor-body").at("y").get<double>();
+	const double row = grid.at("height").get<double>() / 128.0;
+	// The pitch whose row lies two rows above the note display, below the window's top.
+	const auto pitch = static_cast<int>(std::lround(127.5 - ((top - (2.0 * row) - grid.at("y").get<double>()) / row)));
+	REQUIRE(pitch > 64);
+	REQUIRE(pitch < 128);
+	f.app.call("note.add",
+		{{"part", f.part},
+			{"notes", {{{"position", g_quarter}, {"length", g_quarter}, {"pitch", pitch}, {"velocity", 0.5}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 2; }));
+	f.scroll(64);
+	uint64_t hidden = 0;
+	for (const Json& note : f.partNotes())
+		if (note.at("pitch") == pitch)
+			hidden = note.at("id").get<uint64_t>();
+	const Json box = f.box(noteSelector(hidden));
+	REQUIRE(box.at("y").get<double>() > 0.0);
+	REQUIRE(box.at("y").get<double>() + box.at("height").get<double>() <= top);
+
+	// Released on the hidden note's row, the rectangle ends at the display's top: only the shown note is in it.
+	ui::Target above = f.at(6, 64);
+	above.point = ui::Point{above.point.value_or(ui::Point{}).x,
+		static_cast<int>(std::lround(box.at("y").get<double>() + (box.at("height").get<double>() / 2.0)))};
+	f.drag(f.at(2, 62), above);
+	REQUIRE(f.app.waitUntil([&] { return !f.selection().empty(); }));
+	CHECK(f.selection() == std::vector<uint64_t>{shown});
+}
+
 TEST_CASE("a view older than a click that deselects leaves the notes and the controller lanes deselected", "[ui]")
 {
 	// On a loaded machine the engine's answers to an earlier selection, such as its editor.changed, can come in after a
@@ -981,6 +1056,51 @@ TEST_CASE("the draw tool draws notes of the length quantize's length or a multip
 	f.settle();
 	CHECK(f.partNotes()[1].at("position") == 2 * g_quarter);
 	CHECK(f.partNotes()[1].at("length") == 6 * g_sixteenth);
+}
+
+TEST_CASE("while the draw tool draws, up and down change the velocity, with Alt the pitch, with Shift the time", "[ui]")
+{
+	Fixture f;
+	f.add({});
+	f.tool("draw");
+	const double inserted = f.view().at("insertVelocity").get<double>();
+	const auto below = [&](double sixteenths, int pitch, int pixels)
+	{
+		ui::Target target = f.at(sixteenths, pitch);
+		target.point = ui::Point{target.point.value_or(ui::Point{}).x, target.point.value_or(ui::Point{}).y + pixels};
+		return target;
+	};
+
+	// Down lowers the velocity, up raises it (p. 1212); the note keeps its place and length.
+	f.drag(f.at(4.5, 64), below(4.5, 64, 60));
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 1; }));
+	f.settle();
+	CHECK(f.partNotes()[0].at("velocity").get<double>() < inserted - 0.1);
+	CHECK(f.partNotes()[0].at("position") == g_quarter);
+	CHECK(f.partNotes()[0].at("length") == g_sixteenth);
+	CHECK(f.partNotes()[0].at("pitch") == 64);
+	f.drag(f.at(0.5, 64), below(0.5, 64, -20));
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 2; }));
+	f.settle();
+	CHECK(f.partNotes()[0].at("velocity").get<double>() > inserted);
+
+	// With Alt up and down change the pitch instead, the velocity stays.
+	f.app.ui().drag(f.window, f.at(8.5, 60), f.at(8.5, 67), {"alt"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 3; }));
+	f.settle();
+	CHECK(f.partNotes()[2].at("pitch") == 67);
+	CHECK(f.partNotes()[2].at("position") == 2 * g_quarter);
+	CHECK(std::abs(f.partNotes()[2].at("velocity").get<double>() - inserted) < 1e-4);
+
+	// With Shift left and right move it, snapped, at its length.
+	f.app.ui().drag(f.window, f.at(8.5, 55), f.at(12.4, 55), {"shift"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 4; }));
+	f.settle();
+	CHECK(f.partNotes()[3].at("pitch") == 55);
+	CHECK(f.partNotes()[3].at("position") == 3 * g_quarter);
+	CHECK(f.partNotes()[3].at("length") == g_sixteenth);
 }
 
 TEST_CASE("a move released outside the key editor ends without its effect, a draw released there draws", "[ui]")
@@ -1315,6 +1435,99 @@ TEST_CASE("the erase, trim, split and glue tools", "[ui]")
 	f.settle();
 	CHECK(f.note(ids[2]).at("length") == 6 * g_sixteenth);
 	CHECK(f.note(ids[3]).is_null());
+}
+
+TEST_CASE("the trim tool dragged across several notes trims them along its line, with Ctrl a vertical one", "[ui]")
+{
+	Fixture f;
+	const std::vector<uint64_t> ids = f.add({{0, 64, g_quarter}, {0, 62, g_quarter}, {0, 60, g_quarter}});
+	// A note of a second part on the line: the trims of both parts go as one undo step.
+	const uint64_t track = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t second = f.app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", g_bar}})
+								.at("part")
+								.at("id")
+								.get<uint64_t>();
+	const uint64_t otherId =
+		f.app
+			.call("note.add",
+				{{"part", second},
+					{"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 63}, {"velocity", 0.5}}}}})
+			.at("notes")
+			.at(0)
+			.at("id")
+			.get<uint64_t>();
+	f.app.call("editor.open", {{"editor", "window"}, {"parts", {f.part, second}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 4; }));
+	f.scroll(62);
+	const auto other = [&]
+	{
+		const Json project = f.app.call("project.get");
+		for (const Json& part : project.at("midiParts"))
+			if (part.at("id") == second)
+				return part.at("notes").at(0);
+		return Json();
+	};
+	// Waits until the display shows both parts' notes at their engine lengths, as settle() does for one part.
+	const auto settle = [&]
+	{
+		REQUIRE(f.app.waitUntil(
+			[&]
+			{
+				const auto width = f.box(".key-editor-grid").at("width").get<double>();
+				std::vector<std::pair<uint64_t, Json>> notes;
+				notes.emplace_back(otherId, other());
+				for (const uint64_t id : ids)
+					notes.emplace_back(id, f.note(id));
+				return std::all_of(notes.begin(), notes.end(),
+					[&](const auto& each)
+					{
+						const Json found = f.elements(noteSelector(each.first));
+						return !found.empty() &&
+							std::abs(found.at(0).at("box").at("width").get<double>() -
+								(each.second.at("length").template get<double>() / g_bar * width)) <= 1.5;
+					});
+			}));
+	};
+	f.tool("trim");
+	const auto near = [](const Json& value, double sixteenths)
+	{ return std::abs(value.get<double>() - (sixteenths * g_sixteenth)) < g_sixteenth / 4.0; };
+
+	// A drag across the chord, from above its top note to below its bottom one, shows a line while it goes on and cuts
+	// off each note's end where the line crosses its row (p. 1215): from the row of 65 at the first sixteenth to the
+	// row of 59 at the third, the row of 64 is a sixth of the way down, 63 a third, 62 half and 60 five sixths.
+	f.app.ui().press(f.window, f.at(1, 65), ui::MouseButton::Left);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.ui().move(f.window, f.at(2, 62));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.ui().move(f.window, f.at(3, 59));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.has(".key-editor-trim-line", "shown"));
+	f.app.ui().release(f.window, f.at(3, 59), ui::MouseButton::Left);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(f.has(".key-editor-trim-line", "shown"));
+	REQUIRE(f.app.waitUntil([&] { return f.note(ids[2]).at("length").get<int64_t>() < g_quarter; }));
+	settle();
+	CHECK(near(f.note(ids[0]).at("length"), 4.0 / 3.0));
+	CHECK(near(f.note(ids[1]).at("length"), 2.0));
+	CHECK(near(f.note(ids[2]).at("length"), 8.0 / 3.0));
+	CHECK(near(other().at("length"), 5.0 / 3.0));
+
+	// With Alt it cuts off their starts, and with Ctrl (Cmd) along a vertical line at the press, all at one time; one
+	// undo step takes back both parts' trims.
+	f.app.ui().drag(f.window, f.at(1, 65), f.at(3, 59), {"alt", "ctrl"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.note(ids[2]).at("position").get<int64_t>() > 0; }));
+	settle();
+	for (const uint64_t id : ids)
+		CHECK(near(f.note(id).at("position"), 1.0));
+	CHECK(near(other().at("position"), 1.0));
+	CHECK(near(f.note(ids[1]).at("length"), 1.0));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.note(ids[2]).at("position") == 0; }));
+	CHECK(f.note(ids[0]).at("position") == 0);
+	CHECK(near(f.note(ids[1]).at("length"), 2.0));
+	CHECK(other().at("position") == 0);
+	CHECK(near(other().at("length"), 5.0 / 3.0));
 }
 
 TEST_CASE("the split tool splits the selected notes of every part at one position, undone in one step", "[ui]")
