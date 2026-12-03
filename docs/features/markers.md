@@ -152,11 +152,11 @@ project through the app's shared reads (`ui::ProjectReads`, #378) like the event
   lengths ("0.2.0.0" for two beats in bars and beats); a new position moves a cycle marker as a whole, a new length
   moves its end. Rows select with clicks, Ctrl, Shift, the arrow keys, Page Up and Page Down, Home and End (p. 428);
   Enter locates to the selected marker.
-- **Several markers at once** (p. 430): a description or a length typed into a row of a selection of several gives it
-  to all the selected markers (the length to the cycle markers among them), in one undo step (`history.transaction`).
-  The reference does this with checkbox attributes, which markers here don't have. A field counts as edited when text
-  was typed into it, also to the row's own value, which then goes to the others; one left without an edit changes
-  nothing. A time typed in another notation of the time a marker has ("2" for "2.1.1.0") changes nothing either.
+- **Several markers at once** (p. 430): with several rows selected, a value typed into a text field (id number,
+  description, position, end or length) changes only the marker of its row, as the reference does for timecode values
+  and text fields. The reference changes several selected markers together only through an attribute's checkbox, and
+  none of the attributes in its list (p. 429) is a checkbox here yet, so for now no edit changes several markers. A
+  field left without a change, or given the value it has, changes nothing.
 - **Columns** (p. 429): a click on a header sorts by its column, a second one the other way round, the position always
   second (`.sorted` and `.descending` on the header, with a `.sort-arrow` in it that the themes draw: up for the
   ascending order); dragging a header moves its column, dragging the line between two headers resizes the column on
@@ -207,8 +207,8 @@ views, and three changes arriving while a read is out loading each view once per
 the markers window, its rows, locating from the locate column and with Enter, the arrow at the cursor, editing
 descriptions and ids, the functions, adding and removing markers and picking the marker track; editing positions, ends
 and lengths in the primary time format and refusing what isn't valid; sorting by a column with the position second,
-moving and resizing columns and the setting's changes from MCP; Auto-Scroll on and off, Page Up and Page Down; changing
-the descriptions and lengths of several selected markers in one undo step; the marker settings: marker ids on the marker
+moving and resizing columns and the setting's changes from MCP; Auto-Scroll on and off, Page Up and Page Down; a description or
+length typed into one of several selected rows changing only that row; the marker settings: marker ids on the marker
 track, cycle follows and sync selection both ways, paused while recording; and the marker key commands locating, setting
 and recalling markers. `tests/marker_tests.cpp` covers `transport.cycleFollowsMarkers` for the three locate commands.
 `tests/markertrack_ui_tests.cpp`: on the fake window system, dragging a position marker, moving a cycle marker by its
