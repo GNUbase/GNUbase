@@ -347,6 +347,8 @@ namespace gnubase::ui
 			break;
 		case WindowEventKind::Input:
 			window->m_renderRequested = true;
+			if (event.buttonUp) // the user's: what the automation held is let go too
+				window->releaseButton(*event.buttonUp);
 			if (event.key)
 				unusedKey(*window, *event.key);
 			if (event.keyUp)

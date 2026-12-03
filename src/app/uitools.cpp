@@ -172,9 +172,10 @@ namespace gnubase::app
 		tools.push_back({"ui_windows",
 			"Lists GNUbase's open windows: each window's id, whether it's the main window, its size in pixels, its dp "
 			"ratio (pixels per density-independent pixel: its monitor's scale times the UI scale) and its documents "
-			"(title, source file, whether visible and modal), and cursor, the mouse pointer the UI shows as its style "
-			"sheets name it (empty for the OS's arrow). Coordinates in the other ui_ tools are in the window's "
-			"pixels, as in its screenshots.",
+			"(title, source file, whether visible and modal) and heldButtons, the mouse buttons (left, right, middle) "
+			"that ui_click's action down holds there and that haven't gone up yet, and cursor, the mouse pointer the "
+			"UI shows as its style sheets name it (empty for the OS's arrow). Coordinates in the other ui_ tools are "
+			"in the window's pixels, as in its screenshots.",
 			object(Json::object()),
 			object({{"windows", {{"type", "array"}}}, {"cursor", {{"type", "string"}}}}, {"windows", "cursor"}), true,
 			run([](ui::Automation& ui, const Json& /*arguments*/) { return ui.windows(); })});
@@ -253,8 +254,9 @@ namespace gnubase::app
 			"Clicks the centre of the element that the CSS selector matches, or a point. The element must be visible. "
 			"With action down the button stays pressed until an action up for it, and with neither selector nor x and "
 			"y they press or release it where the mouse is: ui_move in between moves the mouse with the button held, "
-			"and other tools run while it is, e.g. a settings change halfway through a drag. Returns the element under "
-			"the mouse, the one that got the click unless another covers it.",
+			"and other tools run while it is, e.g. a settings change halfway through a drag. A button held in one "
+			"window can't be used in another until it's let go there: ui_windows lists the held buttons. Returns the "
+			"element under the mouse, the one that got the click unless another covers it.",
 			object(std::move(clickProperties)), elementResult, false,
 			run(
 				[](ui::Automation& ui, const Json& arguments)

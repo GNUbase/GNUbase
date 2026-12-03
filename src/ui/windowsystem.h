@@ -85,6 +85,7 @@ namespace gnubase::ui
 		std::string error;                        // FileDialogClosed: why the dialog failed; empty if it didn't
 		std::optional<KeyPress> key;              // Input: a key pressed that no element used, for key commands
 		std::optional<KeyPress> keyUp;            // Input: a key released, or focusLost
+		std::optional<int> buttonUp;              // Input: a mouse button that went up, by RmlUi's index
 	};
 
 	enum class FileDialogKind : uint8_t

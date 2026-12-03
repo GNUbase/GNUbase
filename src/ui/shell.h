@@ -14,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -43,6 +44,14 @@ namespace gnubase::ui
 		void requestRender() { m_renderRequested = true; }
 		bool renderRequested() const { return m_renderRequested; }
 
+		// The mouse buttons that ui::Automation holds down in the window, by RmlUi's index (0 left, 1 right, 2 middle).
+		// Each is held until it goes up in the window, whether the automation or the user's mouse
+		// (WindowEvent::buttonUp) lets it go. Kept here so that every automation of the shell (MCP's, Lua's) knows them
+		// (#827).
+		const std::set<int>& heldButtons() const { return m_heldButtons; }
+		void holdButton(int button) { m_heldButtons.insert(button); }
+		void releaseButton(int button) { m_heldButtons.erase(button); }
+
 		// How many frames the window has shown.
 		uint64_t frames() const { return m_frames; }
 
@@ -55,6 +64,7 @@ namespace gnubase::ui
 		Rml::Context* m_context = nullptr;
 		float m_dpRatio = 1.0F;
 		Size m_pixelSize;
+		std::set<int> m_heldButtons;
 		bool m_renderRequested = true;
 		std::chrono::steady_clock::time_point m_nextUpdate = std::chrono::steady_clock::time_point::max();
 		uint64_t m_frames = 0;

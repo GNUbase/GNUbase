@@ -1611,11 +1611,10 @@ namespace
 	// Presses or releases the left mouse button where the mouse is in the main window.
 	void mouseButton(test::UiApp& app, bool down)
 	{
-		Rml::Context& context = app.main().context();
 		if (down)
-			context.ProcessMouseButtonDown(0, 0);
+			app.ui().press(std::nullopt, {}, ui::MouseButton::Left);
 		else
-			context.ProcessMouseButtonUp(0, 0);
+			app.ui().release(std::nullopt, {}, ui::MouseButton::Left);
 		app.shell().step(std::chrono::milliseconds(0));
 	}
 }

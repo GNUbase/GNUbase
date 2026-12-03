@@ -182,6 +182,37 @@ namespace gnubase::ui
 			}
 		}
 
+		const char* buttonName(int index)
+		{
+			switch (index)
+			{
+			case 1:
+				return "right";
+			case 2:
+				return "middle";
+			default:
+				return "left";
+			}
+		}
+
+		// Throws std::invalid_argument if the automation holds the button in another window: there is one mouse, and
+		// the OS sends a button's release to the window that got its press.
+		void requireFree(Shell& shell, const Window& window, MouseButton button)
+		{
+			const int index = buttonIndex(button);
+			for (const Window* open : shell.windows())
+				if (open != &window && open->heldButtons().count(index) != 0)
+					throw std::invalid_argument(std::string("the ") + buttonName(index) + " button is held in window " +
+						std::to_string(open->id()) + ": release it there first");
+		}
+
+		// The button goes up in the window, which holds it no longer.
+		void buttonUp(Window& window, int index, int state)
+		{
+			window.releaseButton(index);
+			window.context().ProcessMouseButtonUp(index, state);
+		}
+
 		// The window's context, laid out as it is now.
 		Rml::Context& updated(Window& window)
 		{
@@ -324,9 +355,12 @@ namespace gnubase::ui
 				documents.push_back({{"title", document->GetTitle()}, {"source", source},
 					{"visible", document->IsVisible()}, {"modal", document->IsModal()}});
 			}
+			Json held = Json::array();
+			for (const int index : open->heldButtons())
+				held.push_back(buttonName(index));
 			list.push_back({{"id", open->id()}, {"main", open->main()}, {"width", open->pixelSize().width},
-				{"height", open->pixelSize().height}, {"dpRatio", open->dpRatio()},
-				{"documents", std::move(documents)}});
+				{"height", open->pixelSize().height}, {"dpRatio", open->dpRatio()}, {"documents", std::move(documents)},
+				{"heldButtons", std::move(held)}});
 		}
 		const auto* system = dynamic_cast<SystemInterface*>(Rml::GetSystemInterface());
 		return {{"windows", std::move(list)}, {"cursor", system != nullptr ? system->cursor() : std::string()}};
@@ -386,6 +420,7 @@ namespace gnubase::ui
 		const std::vector<std::string>& modifiers)
 	{
 		Window& shown = resolve(window);
+		requireFree(m_shell, shown, button);
 		Rml::Context& context = updated(shown);
 		const Point at = targetPoint(shown, target);
 		const int state = modifierState(modifiers);
@@ -399,7 +434,7 @@ namespace gnubase::ui
 				context.ProcessMouseMove(at.x, at.y, state); // what's under the mouse now
 			}
 			context.ProcessMouseButtonDown(buttonIndex(button), state);
-			context.ProcessMouseButtonUp(buttonIndex(button), state);
+			buttonUp(shown, buttonIndex(button), state);
 		}
 		return under(m_shell, shown);
 	}
@@ -408,6 +443,7 @@ namespace gnubase::ui
 		std::optional<WindowId> window, const Target& from, const Target& to, const std::vector<std::string>& modifiers)
 	{
 		Window& shown = resolve(window);
+		requireFree(m_shell, shown, MouseButton::Left);
 		Rml::Context& context = updated(shown);
 		targetPoint(shown, from); // scrolls the start into view
 		const Point end = targetPoint(shown, to);
@@ -421,7 +457,7 @@ namespace gnubase::ui
 		for (int step = 1; step <= g_dragSteps; ++step)
 			context.ProcessMouseMove(start.x + ((end.x - start.x) * step / g_dragSteps),
 				start.y + ((end.y - start.y) * step / g_dragSteps), state);
-		context.ProcessMouseButtonUp(0, state);
+		buttonUp(shown, 0, state);
 		return under(m_shell, shown);
 	}
 
@@ -429,8 +465,10 @@ namespace gnubase::ui
 		std::optional<WindowId> window, const Target& at, MouseButton button, const std::vector<std::string>& modifiers)
 	{
 		Window& shown = resolve(window);
+		requireFree(m_shell, shown, button);
 		const int state = modifierState(modifiers);
 		Rml::Context& context = movedTo(shown, at, state);
+		shown.holdButton(buttonIndex(button));
 		context.ProcessMouseButtonDown(buttonIndex(button), state);
 		return under(m_shell, shown);
 	}
@@ -439,9 +477,10 @@ namespace gnubase::ui
 		std::optional<WindowId> window, const Target& at, MouseButton button, const std::vector<std::string>& modifiers)
 	{
 		Window& shown = resolve(window);
+		requireFree(m_shell, shown, button);
 		const int state = modifierState(modifiers);
-		Rml::Context& context = movedTo(shown, at, state);
-		context.ProcessMouseButtonUp(buttonIndex(button), state);
+		movedTo(shown, at, state);
+		buttonUp(shown, buttonIndex(button), state);
 		return under(m_shell, shown);
 	}
 
