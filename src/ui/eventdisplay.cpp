@@ -108,7 +108,7 @@ namespace gnubase::ui
 		: m_engine(engine), m_binding(binding), m_reads(reads),
 		  m_wheelSteps(binding.stepOwner("event display") + "wheel"),
 		  m_curveSteps(binding.stepOwner("event display") + "curve"), m_root(root.GetObserverPtr()),
-		  m_document(root.GetOwnerDocument())
+		  m_document(root.GetOwnerDocument()), m_reloadEvent(g_documentReloadEvent)
 	{
 		m_overview = &add(root, "div", "overview");
 		m_overviewEvents = &addCanvas<EventLanes>(*m_overview, "event-lanes", "overview-events");
@@ -146,7 +146,7 @@ namespace gnubase::ui
 		m_document->AddEventListener(g_fileDropEvent, this);
 		for (const Rml::EventId id : g_documentEvents)
 			m_document->AddEventListener(id, this);
-		m_document->AddEventListener(g_documentReloadEvent, this); // the document is loaded again, its elements freed
+		m_document->AddEventListener(m_reloadEvent, this); // the document is loaded again, its elements freed
 		findControls();
 		showRuler();
 
@@ -447,6 +447,7 @@ namespace gnubase::ui
 		m_document->RemoveEventListener(g_fileDropEvent, this);
 		for (const Rml::EventId id : g_documentEvents)
 			m_document->RemoveEventListener(id, this);
+		m_document->RemoveEventListener(m_reloadEvent, this);
 	}
 
 	float EventDisplay::dpRatio() const
@@ -1752,7 +1753,7 @@ namespace gnubase::ui
 			dropFiles(event);
 			return;
 		}
-		if (event.GetType() == g_documentReloadEvent)
+		if (event.GetType() == m_reloadEvent)
 		{
 			// The document this display filled is loaded again and the old one closed: its elements are freed, so
 			// the display keeps no pointers to them, and its binding answers stop.

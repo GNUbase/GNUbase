@@ -1027,6 +1027,8 @@ namespace gnubase::ui
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for the binding's answers after it went
 		Rml::ObserverPtr<Rml::Element> m_root;
 		Rml::Element* m_document = nullptr;
+		Rml::String
+			m_reloadEvent; // g_documentReloadEvent, made once: the destructor removes the listener without allocating
 		Rml::Element* m_overview = nullptr;
 		EventLanes* m_overviewEvents = nullptr;
 		Rml::Element* m_overviewView = nullptr;
