@@ -170,7 +170,10 @@ namespace gnubase::engine::processors
 			PanLfo,            // None, LFO 1, LFO 2 (p. 722)
 			PanLfoDepth,
 			Lfo1, // the two LFOs' parameters: Lfo1 + lfo * g_lfoStride + LfoParameter (p. 728-729)
-			// After the two LFOs' (Lfo1 + 2 * g_lfoStride):
+		};
+		// The parameters after the two LFOs' (Lfo1 + 2 * g_lfoStride).
+		enum LaterParameter : uint8_t
+		{
 			Quality = Lfo1 + 32, // Standard, High, Best, Extreme, Vintage (p. 718)
 			Turntable,           // 33, 45, 78 rpm: the speed Vintage's sample was recorded at (p. 718)
 			SliceFadeIn,         // ms, every slice's (p. 720)
