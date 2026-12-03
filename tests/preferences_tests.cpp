@@ -324,6 +324,8 @@ TEST_CASE("the preferences dialog shows each preference and changes it through t
 	CHECK(checked(app, "#pref-ui-removeTracksWarning"));
 	CHECK(element(app, "#pref-editing-defaultTimeBase").at("value") == "musical");
 	CHECK(element(app, "#pref-project-autoSaveInterval").at("value") == "15");
+	page(app, "midi");
+	CHECK(!checked(app, "#pref-midi-resetOnStop"));
 
 	// Every control of every page, changed: a check box clicked, another choice, a number at its minimum (or maximum
 	// if it is there already).
@@ -383,7 +385,7 @@ TEST_CASE("the preferences dialog shows each preference and changes it through t
 
 	// The dialog shows the values the engine has now.
 	openDialog(app);
-	CHECK_FALSE(checked(app, "#pref-ui-removeTracksWarning"));
+	CHECK(!checked(app, "#pref-ui-removeTracksWarning"));
 	CHECK(element(app, "#pref-project-autoSaveInterval").at("value") == "1");
 	CHECK(element(app, "#pref-audio-broadcastDescription").at("value") == "Changed <&\">"); // #580
 }

@@ -178,6 +178,9 @@ namespace gnubase::engine
 
 		// Audio thread, or the command thread while no audio thread runs: applies the waiting requests.
 		void update() noexcept;
+		// On the thread applying requests: stops of playback or a count-in, including a stop followed by a start
+		// before the next block. Automatic stops are reflected by advance's first stopped block instead.
+		uint64_t stoppedRequests() const noexcept { return m_stoppedRequests; }
 
 		// Audio thread: applies the waiting requests, then plays a block of up to maxFrames frames, in arranger mode
 		// along the plan. The result stays valid until the next call.
@@ -230,6 +233,7 @@ namespace gnubase::engine
 		bool m_playing = false;
 		bool m_recording = false;
 		bool m_countingIn = false; // before a recording from stop
+		uint64_t m_stoppedRequests = 0;
 		graph::CountIn m_countIn;
 		time::Samples m_countedIn = 0; // samples of the count-in done
 		time::Samples m_position = 0;
