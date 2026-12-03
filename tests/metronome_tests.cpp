@@ -273,7 +273,7 @@ TEST_CASE("the MIDI click accepts zero to clear its instrument destination from 
 	run(client, "metronome.set", {{"midi", {{"destination", channelOf(client, track)}}}});
 	const Json cleared = run(client, "metronome.set", {{"midi", {{"destination", 0}, {"port", ""}}}});
 	CHECK(cleared.at("midi").at("destination").is_null());
-	CHECK(cleared.at("midi").at("port") == "");
+	CHECK(cleared.at("midi").at("port").get<std::string>().empty());
 	run(client, "metronome.set", {{"midi", {{"destination", channelOf(client, track)}}}});
 	std::ostringstream output;
 	gnubase::scripting::Runtime lua(engine, gnubase::scripting::Trust::Untrusted, output);

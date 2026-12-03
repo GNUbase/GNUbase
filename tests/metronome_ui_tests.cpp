@@ -354,7 +354,7 @@ TEST_CASE("metronome click sounds route to output ports or instruments and disco
 	click(app, "#metronome-ok");
 	REQUIRE(closed(app));
 	CHECK(app.call("metronome.get").at("midi").at("destination") == track.at("channel").at("id"));
-	CHECK(app.call("metronome.get").at("midi").at("port") == "");
+	CHECK(app.call("metronome.get").at("midi").at("port").get<std::string>().empty());
 	sounds(app);
 	choose(app, "#click-midi-destination", "");
 	click(app, "#metronome-ok");
@@ -371,7 +371,7 @@ TEST_CASE("metronome click sounds route to output ports or instruments and disco
 	choose(app, "#click-midi-destination", "");
 	click(app, "#metronome-ok");
 	REQUIRE(closed(app));
-	CHECK(app.call("metronome.get").at("midi").at("port") == "");
+	CHECK(app.call("metronome.get").at("midi").at("port").get<std::string>().empty());
 	const Json before = app.call("metronome.get");
 	sounds(app);
 	choose(app, "#click-midi-destination", instrument);

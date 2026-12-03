@@ -305,6 +305,8 @@ namespace gnubase::app
 		// Settings.
 		void addMixers();
 		void addAudioConnections();
+		// Metronome Setup and the file picker that edits its custom click sound fields.
+		void addMetronomeSetup();
 		// Once a frame: lets go of the mixer windows the user closed, and the channel settings windows that follow show
 		// the first selected track (reference manual p. 499).
 		void updateMixerWindows();
