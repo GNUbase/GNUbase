@@ -6,6 +6,7 @@
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/jobs/jobs.h"
+#include "engine/media/audiocd.h"
 #include "engine/media/backup.h"
 #include "engine/media/diskspace.h"
 #include "engine/midi/devices.h"
@@ -15,6 +16,7 @@
 #include "engine/processors/builtin.h"
 #include "engine/settings/profiles.h"
 #include "engine/settings/usersettings.h"
+#include "platform/cd/drive.h"
 #include "platform/log.h"
 #include "platform/rt/realtime.h"
 
@@ -155,6 +157,8 @@ namespace gnubase::engine
 		// The first project gets the last used bus configuration, as project.new gives it (#2218).
 		m_project = std::make_unique<ProjectModel>(m_settings->value("audio.lastBusConfiguration"));
 		m_project->registerCommands(*this, *m_jobs);
+		m_cdDrives = cd::drives;
+		registerAudioCdCommands(*this, *m_jobs, *m_project, m_cdDrives);
 		settings::registerCommands(*this, *m_settings,
 			[this](CommandContext& context, const std::vector<std::string>& keys) { settingsChanged(context, keys); });
 		settings::registerProfileCommands(*this, m_profileDirectory);

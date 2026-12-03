@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Audio file import (#92): audioFile.import puts audio files on tracks as events, copying, converting and splitting
-// them on the way as the import options say.
+// them on the way as the import options say. audioCd.import (#479) copies CD tracks from a fake drive and imports them.
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/resampler.h"
 #include "engine/engine.h"
 #include "engine/time/tempomap.h"
+#include "platform/cd/drive.h"
 #include "testutils/heldjob.h"
 #include "testutils/tempfolder.h"
 #include "testutils/testutils.h"
@@ -19,7 +20,10 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <memory>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -744,4 +748,153 @@ TEST_CASE("audioFile.import rejects what it can't do and then changes nothing", 
 		ContainsSubstring("gone.wav"));
 	CHECK(run(client, "project.get") == before);
 	CHECK(!fs::exists(folder / "Audio" / "slow.wav"));
+}
+
+namespace
+{
+	namespace cd = gnubase::cd;
+
+	// An audio CD whose every sample tells its frame and channel apart. Its first reads of each chunk can come out
+	// wrong, as on a scratched disc, and its reads can fail.
+	class FakeDrive final : public cd::Drive
+	{
+	public:
+		int wrongReads = 0; // per chunk
+		bool failing = false;
+
+		static int16_t sampleAt(int64_t frame, int channel)
+		{
+			return static_cast<int16_t>((((frame * 7) + (channel * 1000)) % 65536) - 32768);
+		}
+
+		std::string id() const override { return "fake"; }
+
+		std::vector<cd::Track> tracks() override { return {{1, 0, 10}, {2, 10, 30}}; }
+
+		void read(int64_t start, int sectors, int16_t* samples) override
+		{
+			if (failing)
+				throw std::runtime_error("the disc is scratched");
+			const int reads = m_reads[start]++;
+			for (int64_t frame = 0; frame < int64_t{sectors} * cd::g_framesPerSector; ++frame)
+				for (int channel = 0; channel < 2; ++channel)
+					samples[(frame * 2) + channel] =
+						static_cast<int16_t>(sampleAt((start * cd::g_framesPerSector) + frame, channel) +
+							(reads < wrongReads ? reads + 1 : 0));
+		}
+
+	private:
+		std::map<int64_t, int> m_reads; // by first sector; only the job's thread reads
+	};
+
+	std::shared_ptr<FakeDrive> insertFakeDrive(Engine& engine)
+	{
+		auto drive = std::make_shared<FakeDrive>();
+		engine.setCdDrives([drive] { return std::vector<std::shared_ptr<cd::Drive>>{drive}; });
+		return drive;
+	}
+
+	// Whether the file holds the frames of the CD from frame on, as the drive has them.
+	bool holdsCd(const fs::path& path, int64_t frame, int64_t frames)
+	{
+		const auto reader = AudioFileReader::open(utf8(path));
+		if (reader->info().sampleRate != 44100.0 || reader->info().channels != 2 || reader->info().frames != frames)
+			return false;
+		std::vector<float> samples(static_cast<size_t>(frames) * 2);
+		reader->read(samples.data(), static_cast<size_t>(frames));
+		for (int64_t i = 0; i < frames; ++i)
+			for (int channel = 0; channel < 2; ++channel)
+				if (samples[static_cast<size_t>((i * 2) + channel)] !=
+					static_cast<float>(FakeDrive::sampleAt(frame + i, channel)) / 32768.0f)
+					return false;
+		return true;
+	}
+
+	Json importCd(Client& client, Json parameters)
+	{
+		parameters["drive"] = "fake";
+		const Json started = run(client, "audioCd.import", std::move(parameters));
+		return waitForJob(client, started.at("job").at("id").get<uint64_t>());
+	}
+}
+
+TEST_CASE("audioCd.import copies CD tracks into WAV files and imports them onto new tracks", "[integration]")
+{
+	SavedProject song;
+	insertFakeDrive(song.engine);
+	CHECK(run(song.client, "audioCd.drives").at("drives") == Json::parse(R"([{"id": "fake"}])"));
+	CHECK(run(song.client, "audioCd.tracks", {{"drive", "fake"}}).at("tracks") ==
+		Json::parse(R"([{"number": 1, "length": 5880}, {"number": 2, "length": 17640}])"));
+
+	// A section of track 2, which starts inside a sector and runs over several reads, and track 1 under a name.
+	const Json job = importCd(song.client,
+		{{"tracks", {{{"number", 2}, {"start", 1000}, {"end", 16000}}, {{"number", 1}, {"name", "Intro"}}}},
+			{"position", 96000}});
+	REQUIRE(job.at("state") == "done");
+	const Json& result = job.at("result");
+	CHECK(result.at("files") == Json::array({utf8(song.media / "Track 02.wav"), utf8(song.media / "Intro.wav")}));
+	CHECK(holdsCd(song.media / "Track 02.wav", 5880 + 1000, 15000));
+	CHECK(holdsCd(song.media / "Intro.wav", 0, 5880));
+
+	const Json project = run(song.client, "project.get");
+	REQUIRE(result.at("tracks").size() == 2);
+	CHECK(byId(project.at("tracks"), result.at("tracks")[0]).at("name") == "Track 02");
+	CHECK(byId(project.at("tracks"), result.at("tracks")[1]).at("name") == "Intro");
+	for (const Json& event : result.at("events"))
+		CHECK(byId(project.at("audioEvents"), event).at("position") == ticksAt(96000));
+	CHECK(run(song.client, "history.get").at("steps").back().at("action") == "Import audio files");
+	run(song.client, "history.undo");
+	CHECK(run(song.client, "project.get").at("tracks").empty());
+}
+
+TEST_CASE("audioCd.import in secure mode reads again until two reads agree", "[integration]")
+{
+	SavedProject song;
+	const auto drive = insertFakeDrive(song.engine);
+	drive->wrongReads = 1;
+	REQUIRE(importCd(song.client, {{"tracks", {{{"number", 1}, {"name", "fast"}}}}}).at("state") == "done");
+	CHECK(!holdsCd(song.media / "fast.wav", 0, 5880));
+	REQUIRE(importCd(song.client, {{"tracks", {{{"number", 2}, {"name", "secure"}}}}, {"secure", true}}).at("state") ==
+		"done");
+	CHECK(holdsCd(song.media / "secure.wav", 5880, 17640));
+
+	// Reads that never agree fail the job, which leaves no file and no track behind.
+	drive->wrongReads = 1000;
+	const Json before = run(song.client, "project.get");
+	const Json job = importCd(song.client, {{"tracks", {{{"number", 2}, {"name", "scratched"}}}}, {"secure", true}});
+	CHECK(job.at("state") == "failed");
+	CHECK_THAT(job.at("error").get<std::string>(), ContainsSubstring("reads differently"));
+	CHECK(!fs::exists(song.media / "scratched.wav"));
+	CHECK(run(song.client, "project.get") == before);
+}
+
+TEST_CASE("audioCd.import of an unsaved project goes into its recordings folder, and it rejects what it can't do",
+	"[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const auto drive = insertFakeDrive(engine);
+	const Json job = importCd(client, {{"tracks", {{{"number", 1}, {"end", 100}}}}, {"clipsOnly", true}});
+	REQUIRE(job.at("state") == "done");
+	const fs::path file = dir.path() / "settings" / "Recordings" / "Track 01.wav";
+	CHECK(job.at("result").at("files") == Json::array({utf8(file)}));
+	CHECK(holdsCd(file, 0, 100));
+	CHECK(run(client, "project.get").at("tracks").empty()); // the pool only
+
+	CHECK_THAT(reject(client, "audioCd.tracks", {{"drive", "E:"}}), ContainsSubstring("no CD drive E:"));
+	CHECK_THAT(reject(client, "audioCd.import", {{"drive", "fake"}, {"tracks", {{{"number", 3}}}}}),
+		ContainsSubstring("no audio track 3"));
+	for (const Json& range : {Json{{"number", 1}, {"end", 5881}}, Json{{"number", 1}, {"start", 10}, {"end", 10}}})
+		CHECK_THAT(reject(client, "audioCd.import", {{"drive", "fake"}, {"tracks", {range}}}),
+			ContainsSubstring("start must come before end"));
+	CHECK_THAT(reject(client, "audioCd.import", {{"drive", "fake"}, {"tracks", {{{"number", 1}, {"name", "a/b"}}}}}),
+		ContainsSubstring("can't contain /"));
+
+	// A read that fails ends the job as failed and removes what it wrote.
+	drive->failing = true;
+	const Json failed = importCd(client, {{"tracks", {{{"number", 2}, {"name", "lost"}}}}});
+	CHECK(failed.at("state") == "failed");
+	CHECK_THAT(failed.at("error").get<std::string>(), ContainsSubstring("scratched"));
+	CHECK(!fs::exists(dir.path() / "settings" / "Recordings" / "lost.wav"));
 }

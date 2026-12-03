@@ -1,0 +1,48 @@
+# Audio CD import
+
+File > Import > Audio CD (reference manual pp. 360-363, #479) copies tracks of an audio CD, or sections of them, into
+WAV files and imports them onto new tracks at the project cursor. This is its engine side; the dialog isn't there yet.
+
+## Drives
+
+`cd::Drive` (`src/platform/cd/drive.h`) is a drive with an audio CD: its audio tracks (number, first sector and
+length; data tracks are left out) and their sectors, each 1/75 s of 44.1 kHz 16-bit stereo audio, read as they are.
+`cd::drives` lists the OS's drives: drive letters of CD drives on Windows (`IOCTL_CDROM_READ_TOC`,
+`IOCTL_CDROM_RAW_READ`), `/dev/sr*` on Linux (`CDROMREADTOCENTRY`, `CDROMREADAUDIO`), none on macOS yet. The device
+is opened for each call, so a disc changed in between is read anew. Tests give the engine a fake drive with
+`Engine::setCdDrives`.
+
+## Commands
+
+`src/engine/media/audiocd.cpp`:
+
+- `audioCd.drives` lists the drives by id (`D:`, `/dev/sr0`): the dialog's Drive pop-up.
+- `audioCd.tracks` lists the audio tracks of the disc in a drive, by number with their length in sample frames at
+  44.1 kHz: the dialog's #, Length and, at 4 bytes a frame, Size columns.
+- `audioCd.import` takes the tracks to copy (the Copy column), each with `start` and `end` in sample frames from the
+  track's start (Copy Start and Copy End, default the whole track) and a `name` (the CD Track column, default `Track`
+  and its two-digit number), and `folder` (Destination Folder, default the project's media folder, or for a project
+  without a file the folder its recordings go to, as for imported MP3 files, [file-import.md](file-import.md)). A
+  job reads them into 16-bit stereo WAV files at 44.1 kHz, the CD's own format, named after them or a free name
+  after it, then imports the files with `audioFile.import` at `position`, each on a new track named after it, or with
+  `clipsOnly` into the pool only: one undo step, "Import audio files". The command returns the job at once; its
+  result is `audioFile.import`'s with the files written. A read that fails, `job.cancel` or a failed import removes
+  the files the job wrote. Reading is slow I/O, so it runs on the job's thread, as copying media does.
+- `secure` (Secure Mode) reads each chunk of 25 sectors again until two reads in a row agree, 8 reads at most, and
+  fails the job where they never do: a scratched disc reads differently each time. GNUbase does it the same way on
+  every OS, where the reference has it on Windows only.
+
+## Not yet
+
+The Import from Audio CD dialog with its ruler, preview playback and Copied Files list; Speed and Eject CD; track
+names from CD-Text or an online database; drives on macOS. Audio from video files and REX files need a library each.
+
+## Checks
+
+`tests/audioimport_tests.cpp` gives the engine a fake drive whose samples tell every frame and channel apart: it lists
+the drive and its tracks, copies a section of a track that starts inside a sector and spans several reads and a
+whole track under a name into the media folder bit for bit, imports them onto new tracks at the position as one undo
+step, and in an unsaved project into its recordings folder and the pool only. Secure mode reads a disc whose first
+read of each chunk is wrong correctly where a plain read doesn't, and fails, leaving nothing behind, where reads never
+agree; a read that fails removes the file; unknown drives and tracks, empty or too long sections and bad names are
+refused.
