@@ -112,6 +112,9 @@ namespace gnubase::ui
 		void learn(bool on);
 		// Takes the MIDI inputs that aren't among all MIDI inputs, which MIDI Learn leaves out, from midi.ports.
 		void readPorts(const engine::Json& ports);
+		// Visible, connected output ports, retaining an unavailable selected port in the list.
+		void addOutputPorts(widgets::Options& choices, const std::string& selected) const;
+		void changeMidiOutput(const std::string& value);
 		// Reads processor.list into m_processors; plugins.changed sends it again, as hidden and collection changes
 		// turn entries' offered off and on.
 		void readProcessors();
@@ -236,6 +239,7 @@ namespace gnubase::ui
 		// The visible MIDI inputs, by midi.portSettings key, with the names they show as, for a track's MIDI input
 		// (#641); asked for once a MIDI or instrument track shows.
 		std::vector<std::pair<std::string, std::string>> m_inputPorts;
+		widgets::Options m_outputPorts;
 		bool m_portsAsked = false;
 		// Shift+Alt held at the latest press or key, with which a MIDI input goes to all selected tracks (p. 348).
 		bool m_shiftAlt = false;

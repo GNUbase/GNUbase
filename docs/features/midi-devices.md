@@ -97,9 +97,8 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
 
 ## Not yet
 
-- The manager's Output for a device and choosing a device in the Output Routing (p. 1113): a device's `output` is set
-  with `midiDevice.set`, and a track that names the device plays there unless it plays to an instrument or a port of
-  its own ([midi-output.md](midi-output.md)).
+- The track list's device choice in Output Routing (p. 1113); the inspector and device manager's Output chooser are
+  available ([midi-output.md](midi-output.md)).
 - Preset events other than bank select MSB and LSB and program change (p. 1112), and the reference's other device
   scripts (XG and the instruments').
 - More of device panels (pp. 1115–1117, MIDI Devices pp. 7–35): building them in the Edit Panel window (objects,
@@ -110,6 +109,10 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
 
 ## Checks
 
+- `tests/mididevices_ui_tests.cpp`: the Output chooser assigns the selected device's port, displays its name, retains
+  an unavailable port and restores its name after reconnection; another device's output shows when it is selected,
+  external edits update it, and without a device it is disabled. `tests/inspector_tests.cpp` covers choosing an
+  installed device in Output Routing and the resulting patch list, including Shift+Alt and undo.
 - `tests/automation_tests.cpp`: newer automation arriving while the old graph still plays does not consume a new MIDI
   destination; its patch and controllers go out when the graph changes destination, while stopped and playing.
 - `tests/midipatches_tests.cpp`: installing a GM device and an empty one, a taken or empty name refused, removing,
