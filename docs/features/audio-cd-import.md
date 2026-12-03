@@ -9,8 +9,10 @@ WAV files and imports them onto new tracks at the project cursor. This is its en
 length; data tracks are left out) and their sectors, each 1/75 s of 44.1 kHz 16-bit stereo audio, read as they are.
 `cd::drives` lists the OS's drives: drive letters of CD drives on Windows (`IOCTL_CDROM_READ_TOC`,
 `IOCTL_CDROM_RAW_READ`), `/dev/sr*` on Linux (`CDROMREADTOCENTRY`, `CDROMREADAUDIO`), none on macOS yet. The device
-is opened for each call, so a disc changed in between is read anew. Tests give the engine a fake drive with
-`Engine::setCdDrives`.
+is opened for each call, so a disc changed in between is read anew. `cd::audioTracks` turns the table of contents
+of both into tracks: a track runs to the next entry, but an audio track that a data track follows ends 11400 sectors
+before it, since on an enhanced CD the data track lies in a second session after the lead-out, lead-in and pregap
+between them. Tests give the engine a fake drive with `Engine::setCdDrives`.
 
 ## Commands
 
@@ -36,13 +38,14 @@ is opened for each call, so a disc changed in between is read anew. Tests give t
 
 The Import from Audio CD dialog with its ruler, preview playback and Copied Files list; Speed and Eject CD; track
 names from CD-Text or an online database; drives on macOS. Audio from video files and REX files need a library each.
+Secure mode's second read can come from the drive's cache, so on drives that cache audio it finds nothing (#2290).
 
 ## Checks
 
-`tests/audioimport_tests.cpp` gives the engine a fake drive whose samples tell every frame and channel apart: it lists
-the drive and its tracks, copies a section of a track that starts inside a sector and spans several reads and a
-whole track under a name into the media folder bit for bit, imports them onto new tracks at the position as one undo
-step, and in an unsaved project into its recordings folder and the pool only. Secure mode reads a disc whose first
-read of each chunk is wrong correctly where a plain read doesn't, and fails, leaving nothing behind, where reads never
-agree; a read that fails removes the file; unknown drives and tracks, empty or too long sections and bad names are
-refused.
+`tests/audioimport_tests.cpp` checks that an enhanced CD's last audio track ends before the gap to its data session, and
+gives the engine a fake drive whose samples tell every frame and channel apart: it lists the drive and its tracks,
+copies a section of a track that starts inside a sector and spans several reads and a whole track under a name into the
+media folder bit for bit, imports them onto new tracks at the position as one undo step, and in an unsaved project into
+its recordings folder and the pool only. Secure mode reads a disc whose first read of each chunk is wrong correctly
+where a plain read doesn't, and fails, leaving nothing behind, where reads never agree; a read that fails removes the
+file; unknown drives and tracks, empty or too long sections and bad names are refused.

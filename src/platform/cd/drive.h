@@ -20,6 +20,19 @@ namespace gnubase::cd
 		int64_t sectors = 0; // how many it has
 	};
 
+	// An entry of a disc's table of contents: a track, or the lead-out that follows the last one.
+	struct TocEntry
+	{
+		int number = 0;
+		int64_t start = 0; // LBA
+		bool data = false;
+	};
+
+	// The audio tracks of a table of contents whose last entry is the lead-out. A track runs to the next entry, except
+	// that an audio track a data track follows ends 11400 sectors before it: on an enhanced CD that data track lies in
+	// a second session, after the first one's lead-out, the second's lead-in and the data track's pregap.
+	std::vector<Track> audioTracks(const std::vector<TocEntry>& entries);
+
 	class Drive
 	{
 	public:

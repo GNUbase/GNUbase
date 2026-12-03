@@ -818,6 +818,21 @@ namespace
 	}
 }
 
+TEST_CASE("An enhanced CD's last audio track ends before the gap to the data session", "[unit]")
+{
+	// Two audio tracks, a data track in a second session and the lead-out.
+	const std::vector<cd::Track> tracks =
+		cd::audioTracks({{1, 0, false}, {2, 15000, false}, {3, 15000 + 20000 + 11400, true}, {0xAA, 60000, false}});
+	REQUIRE(tracks.size() == 2);
+	CHECK((tracks[0].number == 1 && tracks[0].start == 0 && tracks[0].sectors == 15000));
+	CHECK((tracks[1].number == 2 && tracks[1].start == 15000 && tracks[1].sectors == 20000));
+
+	// A data track first, as on a mixed-mode CD, takes nothing from the audio after it.
+	const std::vector<cd::Track> mixed = cd::audioTracks({{1, 0, true}, {2, 3000, false}, {0xAA, 9000, false}});
+	REQUIRE(mixed.size() == 1);
+	CHECK((mixed[0].number == 2 && mixed[0].start == 3000 && mixed[0].sectors == 6000));
+}
+
 TEST_CASE("audioCd.import copies CD tracks into WAV files and imports them onto new tracks", "[integration]")
 {
 	SavedProject song;

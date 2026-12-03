@@ -52,16 +52,12 @@ namespace gnubase::cd
 				// The entries run from the first track to the last, followed by the lead-out.
 				const auto sectorOf = [](const TRACK_DATA& entry)
 				{ return ((((entry.Address[1] * 60) + entry.Address[2]) * 75) + entry.Address[3]) - 150; };
-				std::vector<Track> result;
+				std::vector<TocEntry> entries;
 				const int count = toc.LastTrack - toc.FirstTrack + 1;
-				for (int i = 0; i < count && i + 1 < MAXIMUM_NUMBER_TRACKS; ++i)
-				{
-					const TRACK_DATA& entry = toc.TrackData[i];
-					if ((entry.Control & 4) == 0) // not a data track
-						result.push_back({entry.TrackNumber, sectorOf(entry),
-							static_cast<int64_t>(sectorOf(toc.TrackData[i + 1]) - sectorOf(entry))});
-				}
-				return result;
+				for (int i = 0; i <= count && i < MAXIMUM_NUMBER_TRACKS; ++i)
+					entries.push_back({toc.TrackData[i].TrackNumber, sectorOf(toc.TrackData[i]),
+						i < count && (toc.TrackData[i].Control & 4) != 0});
+				return audioTracks(entries);
 			}
 
 			void read(int64_t start, int sectors, int16_t* samples) override
@@ -121,16 +117,14 @@ namespace gnubase::cd
 						throw std::runtime_error("can't read the table of contents of " + m_path);
 					return result;
 				};
-				std::vector<Track> result;
+				std::vector<TocEntry> entries;
 				for (int number = header.cdth_trk0; number <= header.cdth_trk1; ++number)
 				{
 					const cdrom_tocentry track = entry(number);
-					const cdrom_tocentry next = entry(number < header.cdth_trk1 ? number + 1 : CDROM_LEADOUT);
-					if ((track.cdte_ctrl & CDROM_DATA_TRACK) == 0)
-						result.push_back({number, track.cdte_addr.lba,
-							static_cast<int64_t>(next.cdte_addr.lba) - track.cdte_addr.lba});
+					entries.push_back({number, track.cdte_addr.lba, (track.cdte_ctrl & CDROM_DATA_TRACK) != 0});
 				}
-				return result;
+				entries.push_back({CDROM_LEADOUT, entry(CDROM_LEADOUT).cdte_addr.lba, false});
+				return audioTracks(entries);
 			}
 
 			void read(int64_t start, int sectors, int16_t* samples) override
@@ -163,6 +157,19 @@ namespace gnubase::cd
 			std::string m_path;
 		};
 #endif
+	}
+
+	std::vector<Track> audioTracks(const std::vector<TocEntry>& entries)
+	{
+		constexpr int64_t sessionGap = 11400; // sectors: lead-out 6750, lead-in 4500, pregap 150
+		std::vector<Track> result;
+		for (size_t i = 0; i + 1 < entries.size(); ++i)
+			if (const TocEntry& entry = entries[i]; !entry.data)
+			{
+				const TocEntry& next = entries[i + 1];
+				result.push_back({entry.number, entry.start, next.start - (next.data ? sessionGap : 0) - entry.start});
+			}
+		return result;
 	}
 
 	std::vector<std::shared_ptr<Drive>> drives()
