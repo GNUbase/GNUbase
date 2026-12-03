@@ -38,6 +38,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -239,6 +240,7 @@ namespace gnubase::engine
 			// index.
 			std::shared_ptr<const SoundPortEvents> sounds;
 			uint32_t output = 0;
+			bool send = false; // a send ends only notes it started on this port
 		};
 
 		struct Program
@@ -285,7 +287,7 @@ namespace gnubase::engine
 		// A channel that left a port, waiting for the audio thread to start a program that releases its notes there.
 		struct PendingPortRelease
 		{
-			std::pair<ObjectId, int> channelAndSlot;
+			std::tuple<ObjectId, size_t, int> channelAndSlot; // channel, 0 for its output or 1 + send, port slot
 			std::shared_ptr<MidiPorts::HeldNotes> held;
 			uint64_t generation = 0; // the first program that has it
 		};
@@ -346,6 +348,7 @@ namespace gnubase::engine
 		bool updateLatency(const Json& parameters); // audio.updateLatency; true if anything changed
 		// The MIDI channels of the program that play to MIDI output ports, and the releases of those that left one.
 		void attachPorts(const RenderSnapshot& snapshot, Program& program, uint64_t generation);
+		std::string midiOutputPort(const RenderChannel& channel) const;
 		Json devices() const;
 		Json ports() const;                                    // audio.ports
 		Json setPort(Engine& engine, CommandContext& context); // audio.setPort
@@ -607,8 +610,15 @@ namespace gnubase::engine
 		std::vector<PendingRelease> m_releases;
 		// By MIDI channel and output slot, the notes of the channels the newest program plays to MIDI output ports,
 		// and those of the channels that left a port, until the audio thread started a program that releases them.
-		std::map<std::pair<ObjectId, int>, std::shared_ptr<MidiPorts::HeldNotes>> m_portNotes;
+		std::map<std::tuple<ObjectId, size_t, int>, std::shared_ptr<MidiPorts::HeldNotes>> m_portNotes;
 		std::vector<PendingPortRelease> m_portReleases;
+		struct PortSend
+		{
+			int node = -1;
+			std::string port;
+			std::shared_ptr<ChannelState> state; // the send's MIDI mute, independent of the track's main output
+		};
+		std::map<std::pair<ObjectId, size_t>, PortSend> m_portSends;
 		// The newest program's MIDI tracks whose drum sounds play on MIDI output ports of their own, by channel.
 		std::map<ObjectId, std::shared_ptr<SoundPortEvents>> m_soundPorts;
 		uint64_t m_instrumentSerial = 0; // the last InstrumentChannel::serial given, counting up from 1

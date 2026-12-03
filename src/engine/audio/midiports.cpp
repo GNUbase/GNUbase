@@ -192,7 +192,7 @@ namespace gnubase::engine
 	}
 
 	void MidiPorts::send(int slot, const graph::EventBuffer& events, HostTime time, double sampleRate, HeldNotes& held,
-		int64_t onlyOutput) noexcept
+		int64_t onlyOutput, bool ownEnds) noexcept
 	{
 		std::array<audio::MidiMessage, 3> messages;
 		bool queued = false;
@@ -205,11 +205,13 @@ namespace gnubase::engine
 			for (size_t i = 0; i < count; ++i)
 			{
 				const audio::MidiMessage& message = messages[i];
+				const auto status = message.bytes[0] & 0xF0;
+				const size_t note = ((message.bytes[0] & 0x0Fu) * 128u) + (message.bytes[1] & 0x7Fu);
+				if (ownEnds && (status == 0x80 || (status == 0x90 && message.bytes[2] == 0)) && !held.test(note))
+					continue;
 				if (!m_outgoing.tryPush(Outgoing{slot, message, due}))
 					continue;
 				queued = true;
-				const auto status = message.bytes[0] & 0xF0;
-				const size_t note = ((message.bytes[0] & 0x0Fu) * 128u) + (message.bytes[1] & 0x7Fu);
 				if (status == 0x90 && message.bytes[2] != 0)
 					held.set(note);
 				else if (status == 0x80 || status == 0x90)
