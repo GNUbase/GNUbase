@@ -931,6 +931,14 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 		std::vector<std::string>{"editor", "mixer", "chordPads", "sampler", "drumMachine", "test", "floating"});
 	CHECK(*floating.alive == 1);
 	CHECK(*docked.alive == 1);
+
+	// The event display destroyed after the reload, with its old document closed and its listener off it, ends
+	// cleanly: the app restarts and shows a project window again.
+	app.restart();
+	app.appUi().showProject();
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(elements(app, "#event-display").size() == 1);
+	CHECK(app.call("project.get").at("tracks").size() == 0);
 }
 
 TEST_CASE("the layout comes back exactly after a restart", "[ui]")

@@ -626,7 +626,8 @@ namespace gnubase::ui
 		};
 		void findControls();
 		// Nulls every element pointer the display keeps, when live reload loads its document again and frees the
-		// old one: the display shows nothing more, and its binding answers stop (m_alive reset).
+		// old one: the display shows nothing more, and its binding answers stop (m_alive reset). The old document
+		// is still there while its reload event is handled, so its reload listener comes off it here.
 		void clearElements();
 		void requestMarkers();
 		void readMarkerMagnets(const engine::Json& project); // m_markers, from a project.get answer

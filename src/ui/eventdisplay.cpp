@@ -1715,6 +1715,10 @@ namespace gnubase::ui
 
 	void EventDisplay::clearElements()
 	{
+		// The old document is still there while its reload event is handled: its listener comes off now, so that
+		// it never calls into the display after this, and the destructor's early return through !alive() is safe.
+		if (m_document != nullptr)
+			m_document->RemoveEventListener(m_reloadEvent, this);
 		m_root.reset();
 		m_document = nullptr;
 		m_overview = m_overviewView = m_area = m_rangeElement = m_rectangle = nullptr;
