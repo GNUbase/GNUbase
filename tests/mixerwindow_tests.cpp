@@ -1332,6 +1332,7 @@ TEST_CASE("Shift routing increments selected audio outputs in mixer order as one
 	const Added midi = addTrack(app, "midi", "MIDI");
 	const uint64_t output = bus(app, "output");
 	std::vector<uint64_t> destinations;
+	destinations.reserve(3);
 	for (int i = 0; i < 3; ++i)
 		destinations.push_back(
 			app.call("bus.add", {{"direction", "output"}, {"format", "stereo"}}).at("bus").at("id").get<uint64_t>());
