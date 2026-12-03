@@ -1042,10 +1042,8 @@ namespace
 		std::vector<Sent> result;
 		for (const gnubase::audio::MidiMessage& message : buffer)
 		{
-			std::vector<int> bytes;
-			for (size_t i = 0; i < message.size; ++i)
-				bytes.push_back(message.bytes.at(i));
-			result.push_back({message.offset, bytes});
+			result.push_back(
+				{message.offset, std::vector<int>(message.bytes.begin(), message.bytes.begin() + message.size)});
 		}
 		return result;
 	}
