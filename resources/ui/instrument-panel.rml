@@ -64,7 +64,8 @@
 					if #parameter.options > 0 then
 						local options = {}
 						for index, option in ipairs(parameter.options) do
-							options[#options + 1] = '<option value="' .. (parameter.minimum + index - 1) .. '">' .. escape(option) .. '</option>'
+							options[#options + 1] = '<option value="' .. (parameter.minimum + index - 1) .. '">' ..
+								escape(option) .. '</option>'
 						end
 						field = '<select' .. attributes .. '>' .. table.concat(options) .. '</select>'
 					else
@@ -72,7 +73,8 @@
 							'" default="' .. parameter.default .. '" step="' .. (parameter.stepped and 1 or 0.01) ..
 							'" decimals="' .. (parameter.stepped and 0 or 3) .. '" unit="' .. escape(parameter.unit) .. '"/>'
 					end
-					controls[#controls + 1] = '<div class="parameter-row"><label>' .. escape(parameter.name) .. '</label>' .. field .. '</div>'
+					controls[#controls + 1] = '<div class="parameter-row"><label>' .. escape(parameter.name) ..
+						'</label>' .. field .. '</div>'
 				end
 			end
 			st.document:GetElementById("instrument-parameters").inner_rml = table.concat(controls)
@@ -130,7 +132,9 @@
 					end
 				end
 			end
-			if #commands > 0 then call(st, gnubase.history.transaction, {description = "Instrument Automation", commands = commands}) end
+			if #commands > 0 then
+				call(st, gnubase.history.transaction, {description = "Instrument Automation", commands = commands})
+			end
 		end
 		function panels.open(document)
 			local key = document:GetAttribute("window")
@@ -140,7 +144,9 @@
 			panels[key] = st
 			local channel = tonumber(document:GetAttribute("channel"))
 			local project = gnubase.project.get()
-			for _, each in ipairs(project.channels) do if each.id == channel then st.channel = each; st.track = each.track end end
+			for _, each in ipairs(project.channels) do
+				if each.id == channel then st.channel = each; st.track = each.track end
+			end
 			for _, track in ipairs(project.tracks) do if track.id == st.track then st.name = track.name end end
 			if not st.channel or st.channel.instrument == "" then close(st); return end
 			parameters(st)
