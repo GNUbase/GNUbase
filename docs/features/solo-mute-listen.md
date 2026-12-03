@@ -16,7 +16,9 @@ modes, solo defeat, the Deactivate All buttons and listen.
   the group it plays through, not that group's other sources. Channels with **solo defeat** stay heard while others
   are soloed, with the channels they play through; alone, solo defeat changes nothing. A muted channel stays silent
   either way. The others are `silent` in the render snapshot and glide out over one block. Sends are links of the
-  same graph: a soloed track keeps the effect channels it sends to ([routing.md](routing.md)).
+  same graph: a soloed track keeps the effect channels it sends to ([routing.md](routing.md)), and so are a MIDI
+  track's MIDI sends, as its output is. An instrument track's MIDI send isn't: soloing the instrument it sends to
+  silences the sender's audio, not the notes it sends.
 - **Exclusive solo** (p. 466): `channel.set` with `solo: true` and `exclusive: true` turns every other channel's
   solo off in the same undo step, announcing each with `channel.changed`; `exclusive` without `solo: true` changes
   nothing.

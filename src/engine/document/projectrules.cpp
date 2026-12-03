@@ -1120,7 +1120,7 @@ namespace gnubase::engine
 		const auto presets = std::make_shared<PresetLibrary>(
 			RulePresetKind<ProjectRulePreset>{std::string(g_presetsKey), &projectRulePresetsFormat(),
 				"project rule preset", "projectRules.presetsChanged", &factoryProjectRulePresets(),
-				[](const ProjectRules& rules) { return toJson(rules); }, projectRulesFromJson},
+				[](const ProjectRules& rules) { return toJson(rules); }, projectRulesFromJson, "rules"},
 			engine.settingsDirectory());
 		const Json ids = {{"type", "array"}, {"items", {{"type", "integer"}}}};
 		const Json stringSchema = {{"type", "string"}};

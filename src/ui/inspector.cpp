@@ -99,6 +99,8 @@ namespace gnubase::ui
 			R"(<div class="inspector-section" section="midiInserts" label="MIDI Inserts"/>)"
 			R"(<div class="inspector-section" section="midiSends" label="MIDI Sends"/>)"
 			R"(<div class="inspector-section" section="noteExpression" label="Note Expression"/>)"
+			R"(<div class="inspector-section" section="quickControls" label="Quick Controls")"
+			R"( contextmenu="inspector-quickcontrols-menu"/>)"
 			R"(<div class="inspector-section" section="chords" label="Chords">)"
 			R"(<button class="section-header">Chords</button><div class="section-body">)"
 			R"(<div class="inspector-row" row="followChords"><span class="inspector-label">Follow</span>)"
@@ -256,26 +258,38 @@ namespace gnubase::ui
 			return rml + "</div>";
 		}
 
+		std::string expressionLabel(size_t index)
+		{
+			const size_t firstController = plugin::expressionId(plugin::NoteExpression::MidiControlFirst);
+			if (index >= firstController)
+				return "CC " + std::to_string(index - firstController);
+			if (index == plugin::expressionId(plugin::NoteExpression::MidiPitchBend))
+				return "Pitchbend";
+			if (index == plugin::expressionId(plugin::NoteExpression::MidiPolyPressure))
+				return "Poly Pressure";
+			std::string name = engine::g_pointExpressionNames.at(index);
+			name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+			return name;
+		}
+
 		// The Note Expression section (pp. 1300-1302, #1513): its bypass, a row per expression with its visibility
 		// (#2120) and its input's short name (the In column), of which a click selects one, that one's Parameter
 		// Details: its Parameter Color (#2120), a color of the project's color set, its input (Input), MIDI Learn, and
 		// its range (Max. Value and Min. Value), and the Global section's Show Additional Functions.
 		std::string noteExpressionRml()
 		{
-			std::string rml =
-				R"(<button class="section-header">Note Expression</button><div class="section-body">)"
-				R"(<div class="inspector-buttons"><button type="toggle" class="toggle bypass")"
-				R"( control="noteExpression-bypass" title="Bypass Note Expression">Bypass</button></div>)";
-			for (size_t i = 0; i < engine::g_expressionNames.size(); ++i)
+			std::string rml = R"(<button class="section-header">Note Expression</button><div class="section-body">)"
+							  R"(<div class="inspector-buttons"><button type="toggle" class="toggle bypass")"
+							  R"( control="noteExpression-bypass" title="Bypass Note Expression">Bypass</button></div>)"
+							  R"(<div class="inspector-expression-list">)";
+			for (size_t i = 0; i < engine::g_pointExpressionNames.size(); ++i)
 			{
-				std::string name = engine::g_expressionNames.at(i);
-				name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
 				rml += R"(<div class="inspector-row list-item" expression=")" + std::to_string(i) +
 					R"("><button type="toggle" class="toggle" control="noteExpression-visible" title="Visibility"/>)"
 					R"(<span class="expression-in"/><span class="expression-name">)" +
-					name + "</span></div>";
+					expressionLabel(i) + "</span></div>";
 			}
-			rml += R"(<div class="inspector-list-title">Parameter Details</div>)";
+			rml += R"(</div><div class="inspector-list-title">Parameter Details</div>)";
 			rml += row("expressionColor", "Color",
 				R"(<span class="color-swatch"/><select control="noteExpression-color" title="Parameter Color"/>)");
 			rml += row("expressionInput", "Input", R"(<select control="noteExpression-input" title="Input"/>)");
@@ -298,13 +312,15 @@ namespace gnubase::ui
 				R"(Functions</button></div></div>)";
 		}
 
-		// An expression's input as the In column shows it: PB, AT or a controller's number (p. 1304).
+		// An expression's input as the In column shows it: PB, AT, PP or a controller's number (p. 1304).
 		std::string inputShort(const std::string& input)
 		{
 			if (input == "pitchBend")
 				return "PB";
 			if (input == "aftertouch")
 				return "AT";
+			if (input == "polyPressure")
+				return "PP";
 			return input.rfind("cc", 0) == 0 ? input.substr(2) : "";
 		}
 
@@ -312,14 +328,15 @@ namespace gnubase::ui
 		// input set.
 		Options expressionInputs(const std::bitset<128>& hidden, const std::string& input)
 		{
-			Options options = {{"none", "Off"}, {"pitchBend", "Pitchbend"}, {"aftertouch", "Aftertouch"}};
+			Options options = {{"none", "Off"}, {"pitchBend", "Pitchbend"}, {"aftertouch", "Aftertouch"},
+				{"polyPressure", "Poly Pressure"}};
 			for (size_t number = 0; number < hidden.size(); ++number)
 				if (const std::string value = "cc" + std::to_string(number); !hidden.test(number) || value == input)
 					options.emplace_back(value, "CC " + std::to_string(number));
 			return options;
 		}
 
-		// The input MIDI Learn takes from a message's bytes: a controller's, pitch bend or aftertouch; else none.
+		// The input MIDI Learn takes from a message's bytes: a controller's, pitch bend or either pressure; else none.
 		std::string learnedInput(const Json& bytes)
 		{
 			const int status = bytes.empty() ? 0 : bytes.at(0).get<int>() & 0xF0;
@@ -327,7 +344,28 @@ namespace gnubase::ui
 				return "cc" + std::to_string(bytes.at(1).get<int>());
 			if (status == 0xE0)
 				return "pitchBend";
+			if (status == 0xA0)
+				return "polyPressure";
 			return status == 0xD0 ? "aftertouch" : "";
+		}
+
+		// The Quick Controls section (pp. 1007-1010, #195): a row per slot with the parameter assigned to it (a
+		// drop-down list of the track's parameters, No Parameter for an empty slot) and a place for its value, which
+		// showQuickControls fills: a drop-down list for a stepped parameter with options, a value field for the others.
+		std::string quickControlsRml()
+		{
+			std::string rml = R"(<button class="section-header">Quick Controls</button><div class="section-body">)";
+			for (size_t slot = 0; slot < engine::g_maxQuickControls; ++slot)
+			{
+				rml += R"(<div class="inspector-row quick-control" slot=")" + std::to_string(slot) +
+					R"(">)"
+					R"(<select control="quickControl-)" +
+					std::to_string(slot) + R"(" title="Quick Control )" + std::to_string(slot + 1) +
+					R"("/>)"
+					R"(<div class="quick-control-value" slot=")" +
+					std::to_string(slot) + R"("/></div>)";
+			}
+			return rml + "</div>";
 		}
 
 		// The MIDI Inserts and MIDI Sends sections (pp. 1104-1106): their controls are named after the channel's
@@ -713,6 +751,8 @@ namespace gnubase::ui
 			section->SetInnerRML(noteExpressionRml());
 		if (Rml::Element* section = root.QuerySelector("[section=inserts]"))
 			section->SetInnerRML(insertsRml());
+		if (Rml::Element* section = root.QuerySelector("[section=quickControls]"))
+			section->SetInnerRML(quickControlsRml());
 		Rml::ElementList controls;
 		root.QuerySelectorAll(controls, "[control], textarea");
 		for (Rml::Element* control : controls)
@@ -749,9 +789,12 @@ namespace gnubase::ui
 				R"(<input type="text" class="insert-search" placeholder="Search"/></menu>)"
 				R"(<menu id="inspector-insert-menu">)"
 				R"(<menuitem class="insert-menu-select">Select Effect...</menuitem>)"
-				R"(<menuitem class="insert-menu-remove">Remove Insert</menuitem></menu>)");
+				R"(<menuitem class="insert-menu-remove">Remove Insert</menuitem></menu>)"
+				R"(<menu id="inspector-quickcontrols-menu">)"
+				R"(<menuitem class="quickcontrols-remove-all">Remove All QC Assignments</menuitem>)"
+				R"(</menu>)");
 			for (Rml::ObserverPtr<Rml::Element>* kept :
-				{&m_stepMenu, &m_retrospectiveMenu, &m_expressionMenu, &m_effectMenu, &m_insertMenu})
+				{&m_stepMenu, &m_retrospectiveMenu, &m_expressionMenu, &m_effectMenu, &m_insertMenu, &m_quickMenu})
 			{
 				Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 				menu->AddEventListener(Rml::EventId::Click, this);
@@ -821,7 +864,7 @@ namespace gnubase::ui
 			logging::warning("The inspector cannot stop listening for MIDI input: {}", error.what());
 		}
 		for (Rml::Element* menu : {m_stepMenu.get(), m_retrospectiveMenu.get(), m_expressionMenu.get(),
-				 m_effectMenu.get(), m_insertMenu.get()})
+				 m_effectMenu.get(), m_insertMenu.get(), m_quickMenu.get()})
 			if (menu != nullptr)
 			{
 				menu->RemoveEventListener(Rml::EventId::Click, this);
@@ -866,6 +909,48 @@ namespace gnubase::ui
 		m_track = track;
 		m_selected = tracks;
 		m_loads = loads;
+		// The Quick Controls section's slots (quickControl.list) and the parameters its slots can be assigned
+		// (parameter.list of the track's channel): asked when the track shown or the project read changes, so that
+		// another client's changes show too. The slots shown stay until the new answer arrives.
+		if (m_track != m_quickTrack)
+		{
+			m_quickTrack = m_track;
+			m_quickControls = Json::array();
+			m_quickParameters = Json::array();
+			m_quickLoads = 0;
+		}
+		if (loads != m_quickLoads)
+		{
+			m_quickLoads = loads;
+			if (const Json* shown = m_project != nullptr ? findIn(m_project, "tracks", m_track) : nullptr;
+				shown != nullptr && shown->value("channel", uint64_t{0}) != 0)
+			{
+				const uint64_t asked = m_track;
+				const Json channel = shown->at("channel");
+				m_binding.sendQuietly("quickControl.list", {{"track", asked}},
+					[this, alive = std::weak_ptr<bool>(m_alive), asked](const engine::Result& result)
+					{
+						if (alive.expired() || !result.ok() || m_quickTrack != asked)
+							return;
+						if (m_quickControls != result.value.at("quickControls"))
+						{
+							m_quickControls = result.value.at("quickControls");
+							m_stale = true;
+						}
+					});
+				m_binding.sendQuietly("parameter.list", {{"channel", channel}},
+					[this, alive = std::weak_ptr<bool>(m_alive), asked](const engine::Result& result)
+					{
+						if (alive.expired() || !result.ok() || m_quickTrack != asked)
+							return;
+						if (m_quickParameters != result.value.at("parameters"))
+						{
+							m_quickParameters = result.value.at("parameters");
+							m_stale = true;
+						}
+					});
+			}
+		}
 		show();
 	}
 
@@ -1102,6 +1187,8 @@ namespace gnubase::ui
 		available("[section=midiInserts]", noteTrack);
 		available("[section=midiSends]", noteTrack);
 		available("[section=noteExpression]", noteTrack);
+		// Quick Controls (pp. 1007-1010, #195): the track types that have a channel.
+		available("[section=quickControls]", channel != nullptr);
 		// Edit In-Place (p. 1259), checked while the track's in-place editor is open.
 		available("button[control=editInPlace]", noteTrack);
 		if (Rml::Element* button = element("button[control=editInPlace]"))
@@ -1356,6 +1443,7 @@ namespace gnubase::ui
 								m_usedExpressions.insert(point.at("type").get<std::string>());
 				showNoteExpression(channel->at("noteExpression"));
 			}
+			showQuickControls();
 
 			// The inserts: the channel's plugin slots, with their control panels, bypass and deactivate.
 			if (audio)
@@ -1487,19 +1575,19 @@ namespace gnubase::ui
 		m_hiddenControllers.reset();
 		for (const Json& number : hidden)
 			m_hiddenControllers.set(number.get<size_t>() % m_hiddenControllers.size());
-		m_stale = true; // the next update shows Input's controllers
+		m_stale = true; // the next update shows the expression rows and Input's controllers
 	}
 
 	void Inspector::showNoteExpression(const Json& setup)
 	{
 		const auto [low, high] = engine::expressionRange(static_cast<plugin::NoteExpression>(m_expression));
 		Json selected = {{"input", "none"}, {"min", low}, {"max", high}};
-		std::array<std::string, engine::g_expressionNames.size()> shorts;
+		std::array<std::string, engine::g_pointExpressionNames.size()> shorts;
 		for (const Json& input : setup.at("inputs"))
 		{
 			const std::string type = input.at("type").get<std::string>();
 			size_t index = 0;
-			while (index < shorts.size() && type != engine::g_expressionNames.at(index))
+			while (index < shorts.size() && type != engine::g_pointExpressionNames.at(index))
 				++index;
 			if (index == shorts.size())
 				continue;
@@ -1512,13 +1600,15 @@ namespace gnubase::ui
 		m_root->QuerySelectorAll(rows, "[section=noteExpression] [expression]");
 		for (Rml::Element* row : rows)
 		{
-			const auto index = row->GetAttribute<size_t>("expression", 0);
+			const size_t index = std::min(row->GetAttribute<size_t>("expression", 0), shorts.size() - 1);
 			setClass(*row, "selected", index == m_expression);
 			// Visibility (#2120, p. 1301), and the used expressions marked with an asterisk, the others hidden with
 			// Show only used Expressions (p. 1302).
-			const std::string type = engine::g_expressionNames.at(std::min(index, shorts.size() - 1));
+			const std::string type = engine::g_pointExpressionNames.at(index);
 			const bool used = m_usedExpressions.count(type) != 0;
-			setClass(*row, "unavailable", m_onlyUsed && !used);
+			const size_t firstController = plugin::expressionId(plugin::NoteExpression::MidiControlFirst);
+			const bool controllerHidden = index >= firstController && m_hiddenControllers.test(index - firstController);
+			setClass(*row, "unavailable", controllerHidden || (m_onlyUsed && !used));
 			if (Rml::Element* visible = row->QuerySelector("[control=noteExpression-visible]"))
 			{
 				if (std::find(hidden.begin(), hidden.end(), type) == hidden.end())
@@ -1526,8 +1616,7 @@ namespace gnubase::ui
 				else
 					visible->RemoveAttribute("checked");
 			}
-			std::string name = (used ? "*" : "") + type;
-			name[used ? 1 : 0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[used ? 1 : 0])));
+			const std::string name = (used ? "*" : "") + expressionLabel(index);
 			if (Rml::Element* label = row->QuerySelector(".expression-name");
 				label != nullptr && label->GetInnerRML() != name)
 				label->SetInnerRML(name);
@@ -1560,7 +1649,7 @@ namespace gnubase::ui
 		// shows; a color no longer in the set is listed as it is.
 		std::string color;
 		for (const Json& each : setup.value("colors", Json::array()))
-			if (each.at("type") == engine::g_expressionNames.at(m_expression))
+			if (each.at("type") == engine::g_pointExpressionNames.at(m_expression))
 				color = each.at("color").get<std::string>();
 		Options colors = {{"", "Default"}};
 		for (const Json& each : m_project->value("colors", Json::array()))
@@ -1590,9 +1679,143 @@ namespace gnubase::ui
 	{
 		if (m_track == 0)
 			return;
-		change["type"] = engine::g_expressionNames.at(m_expression);
+		change["type"] = engine::g_pointExpressionNames.at(m_expression);
 		m_binding.send(
 			"noteExpression.set", {{"track", m_track}, {"inputs", Json::array({std::move(change)})}}, whenRefused());
+	}
+
+	void Inspector::showQuickControls()
+	{
+		if (!m_root)
+			return;
+		Rml::Element& root = *m_root.get();
+		const auto element = [&root](const std::string& selector) { return root.QuerySelector(selector); };
+		// The parameters a slot can be assigned: No Parameter, then the track's channel's, by their targets as
+		// quickControl.assign takes them.
+		Options assignments = {{"", "No Parameter"}};
+		for (const Json& parameter : m_quickParameters)
+			assignments.emplace_back(parameter.at("target").dump(), parameter.at("name").get<std::string>());
+		for (size_t slot = 0; slot < engine::g_maxQuickControls; ++slot)
+		{
+			const std::string prefix = "quickControl-" + std::to_string(slot);
+			const Json item = slot < m_quickControls.size() ? m_quickControls.at(slot) : Json::object();
+			const Json target = item.value("target", Json());
+			if (Rml::Element* select = element("select[control=" + prefix + "]"))
+				widgets::fill(*select, assignments, target.is_null() ? "" : target.dump());
+			// The value control: a drop-down list for a stepped parameter with options, a value field for the others,
+			// none for an empty slot. Rebuilt only when its RML changes, so that a field being edited stays.
+			std::string rml;
+			if (!target.is_null() && item.contains("name"))
+			{
+				const std::string label = Rml::StringUtilities::EncodeRml(item.at("name").get<std::string>());
+				if (!item.at("options").empty())
+				{
+					rml = R"(<select control=")";
+					rml += prefix;
+					rml += R"(-value" title=")";
+					rml += label;
+					rml += R"(">)";
+					for (const Json& option : item.at("options"))
+					{
+						const std::string name = Rml::StringUtilities::EncodeRml(option.get<std::string>());
+						rml += R"(<option value=")";
+						rml += name;
+						rml += item.at("text") == option ? R"(" selected="">)" : R"(">)";
+						rml += name;
+						rml += "</option>";
+					}
+					rml += "</select>";
+				}
+				else
+				{
+					const double minimum = item.at("minimum").get<double>();
+					const double maximum = item.at("maximum").get<double>();
+					const bool stepped = item.at("stepped") == true;
+					rml = R"(<valuefield control=")";
+					rml += prefix;
+					rml += R"(-value" min=")";
+					rml += widgets::format(static_cast<float>(minimum));
+					rml += R"(" max=")";
+					rml += widgets::format(static_cast<float>(maximum));
+					rml += R"(" default=")";
+					rml += widgets::format(static_cast<float>(item.at("default").get<double>()));
+					rml += R"(" step=")";
+					rml += widgets::format(
+						static_cast<float>(stepped ? 1.0 : std::max((maximum - minimum) / 100.0, 0.01)));
+					rml += R"(" decimals=")";
+					rml += stepped ? "0" : "2";
+					rml += R"(" unit=")";
+					rml += Rml::StringUtilities::EncodeRml(item.at("unit").get<std::string>());
+					rml += R"(" title=")";
+					rml += label;
+					rml += R"("/>)";
+				}
+			}
+			if (Rml::Element* holder = element(".quick-control-value[slot=" + std::to_string(slot) + "]"))
+			{
+				if (holder->GetAttribute<Rml::String>("value-rml", "") != rml)
+				{
+					holder->SetAttribute("value-rml", rml);
+					holder->SetInnerRML(rml);
+				}
+				if (Rml::Element* value = element("[control=" + prefix + "-value]"))
+					if (value->GetTagName() == "valuefield")
+						setAttribute(*value, "value",
+							fieldValue(stepKey(m_stepOwner, m_channel.at("id"), prefix + "-value"),
+								widgets::format(static_cast<float>(item.value("value", 0.0)))));
+			}
+		}
+	}
+
+	void Inspector::changeQuickControl(const std::string& name, Rml::Element& control, const Rml::Event& event)
+	{
+		// "quickControl-N" assigns a parameter to the slot, "quickControl-N-value" changes its value.
+		const std::string prefix = "quickControl-";
+		if (name.rfind(prefix, 0) != 0)
+			return;
+		const std::string rest = name.substr(prefix.size()); // "N" or "N-value"
+		const size_t dash = rest.find('-');
+		const bool isValue = dash != std::string::npos && rest.substr(dash + 1) == "value";
+		const int slot = std::stoi(dash == std::string::npos ? rest : rest.substr(0, dash));
+		if (m_track == 0 || !m_channel.is_object())
+			return;
+		const Json& current =
+			static_cast<size_t>(slot) < m_quickControls.size() ? m_quickControls.at(slot) : Json::object();
+		if (!isValue)
+		{
+			// The assignment: the target as its option's value, or none for No Parameter.
+			const auto chosen = event.GetParameter<Rml::String>("value", "");
+			Json target = Json();
+			if (!chosen.empty())
+			{
+				try
+				{
+					target = Json::parse(chosen);
+				}
+				catch (const std::exception&)
+				{
+					return;
+				}
+				if (!target.is_object())
+					return;
+			}
+			if (current.value("target", Json()) == target)
+				return;
+			m_binding.send(
+				"quickControl.assign", {{"track", m_track}, {"slot", slot}, {"target", target}}, whenRefused());
+			return;
+		}
+		// The value: an option's name as text for a stepped parameter with options, a number for the others.
+		Json parameters = {{"track", m_track}, {"slot", slot}};
+		if (control.GetTagName() == "select")
+			parameters["text"] = event.GetParameter<Rml::String>("value", "");
+		else
+			parameters["value"] = event.GetParameter<float>("value", 0.0F);
+		// A drag, wheel turns or a held arrow key on the value: one undo step.
+		const int gesture = event.GetParameter<int>("gesture", 0);
+		const Json step = {{"command", "quickControl.set"}, {"parameters", parameters}};
+		sendFieldStep(gesture, stepKey(m_stepOwner, m_channel.at("id"), name), event.GetParameter<float>("value", 0.0F),
+			"Change Quick Control", Json::array({step}));
 	}
 
 	void Inspector::learn(bool on)
@@ -2338,9 +2561,9 @@ namespace gnubase::ui
 				(target->IsClassSet("expression-all-visible") || target->IsClassSet("expression-only-edited")))
 			{
 				Json hidden = Json::array();
-				for (size_t i = 0; i < engine::g_expressionNames.size(); ++i)
+				for (size_t i = 0; i < engine::g_pointExpressionNames.size(); ++i)
 					if (target->IsClassSet("expression-only-edited") && i != m_expression)
-						hidden.push_back(engine::g_expressionNames.at(i));
+						hidden.push_back(engine::g_pointExpressionNames.at(i));
 				m_binding.send("noteExpression.set", {{"track", m_track}, {"hidden", hidden}}, whenRefused());
 			}
 			// A click on an expression's row selects it for Parameter Details.
@@ -2348,10 +2571,13 @@ namespace gnubase::ui
 				row != nullptr && m_channel.is_object())
 			{
 				m_expression =
-					std::min(row->GetAttribute<size_t>("expression", 0), engine::g_expressionNames.size() - 1);
+					std::min(row->GetAttribute<size_t>("expression", 0), engine::g_pointExpressionNames.size() - 1);
 				learn(false);
 				showNoteExpression(m_channel.at("noteExpression"));
 			}
+			// Remove All QC Assignments (p. 1010), from the Quick Controls section header's context menu.
+			if (target->IsClassSet("quickcontrols-remove-all") && m_track != 0)
+				m_binding.send("quickControl.clear", {{"track", m_track}}, whenRefused());
 			// A MIDI effect's edit button opens and closes its control panel.
 			if (target->IsClassSet("midi-effect-edit") && target->GetParentNode() != nullptr &&
 				target->GetParentNode()->GetParentNode() != nullptr)
@@ -2705,6 +2931,11 @@ namespace gnubase::ui
 		}
 		if (!m_channel.is_object())
 			return;
+		if (name.rfind("quickControl-", 0) == 0)
+		{
+			changeQuickControl(name, control, event);
+			return;
+		}
 		if (name.rfind("modifiers-", 0) == 0)
 		{
 			changeModifier(name, event);
@@ -2732,7 +2963,7 @@ namespace gnubase::ui
 			const Rml::Element* row = control.Closest("[expression]");
 			const size_t index = row != nullptr ? row->GetAttribute<size_t>("expression", 0) : 0;
 			const std::string type =
-				engine::g_expressionNames.at(std::min(index, engine::g_expressionNames.size() - 1));
+				engine::g_pointExpressionNames.at(std::min(index, engine::g_pointExpressionNames.size() - 1));
 			Json hidden = Json::array();
 			for (const Json& each : m_channel.at("noteExpression").value("hidden", Json::array()))
 				if (each != type)
@@ -2747,7 +2978,7 @@ namespace gnubase::ui
 			m_binding.send("noteExpression.set",
 				{{"track", m_track},
 					{"colors",
-						{{{"type", engine::g_expressionNames.at(m_expression)},
+						{{{"type", engine::g_pointExpressionNames.at(m_expression)},
 							{"color", event.GetParameter<Rml::String>("value", "")}}}}},
 				whenRefused());
 			return;

@@ -562,6 +562,10 @@ namespace gnubase::engine
 			{"enabled", track.enabled}, {"picture", track.picture}, {"frozen", nullptr}, {"drumMap", track.drumMap},
 			{"articulationMap", track.articulationMap}, {"nameList", track.nameList},
 			{"groupEditing", track.groupEditing}, {"lock", track.lock}};
+		Json quickControls = Json::array();
+		for (const std::optional<AutomationTarget>& slot : track.quickControls)
+			quickControls.push_back(slot ? toJson(*slot) : Json(nullptr));
+		json["quickControls"] = std::move(quickControls);
 		if (track.frozen)
 			json["frozen"] = {{"path", track.frozen->path}, {"sampleRate", track.frozen->sampleRate},
 				{"channels", track.frozen->channels}, {"length", track.frozen->length},
@@ -1050,6 +1054,32 @@ namespace gnubase::engine
 				throw std::invalid_argument("order must have each pitch 0 to 127 once");
 		}
 		return map;
+	}
+
+	namespace
+	{
+		// A quick control's target from a file (Track::quickControls, #195): an entry that isn't an object, or whose
+		// type this build doesn't know, e.g. from a newer one, leaves the slot empty.
+		std::optional<AutomationTarget> quickControlTargetFromJson(const Json& json)
+		{
+			if (!json.is_object())
+				return std::nullopt;
+			const std::optional<AutomationTargetType> type =
+				automationTargetTypeFromName(json.value("type", std::string()));
+			if (!type.has_value())
+				return std::nullopt;
+			AutomationTarget target;
+			target.type = *type;
+			if (json.contains("parameter") && json.at("parameter").is_number_unsigned())
+				target.parameter = json.at("parameter").get<uint32_t>();
+			if (json.contains("number") && json.at("number").is_number_integer())
+				target.number = static_cast<uint8_t>(std::clamp<int64_t>(json.at("number").get<int64_t>(), 0, 127));
+			if (json.contains("channel") && json.at("channel").is_number_integer())
+				target.channel = static_cast<uint8_t>(std::clamp<int64_t>(json.at("channel").get<int64_t>(), 0, 15));
+			if (json.contains("slot") && json.at("slot").is_number_unsigned())
+				target.slot = json.at("slot").get<ObjectId>();
+			return target;
+		}
 	}
 
 	Json toJson(const AutomationTarget& target)
@@ -1925,10 +1955,10 @@ namespace gnubase::engine
 		}
 		Json hidden = Json::array();
 		for (const plugin::NoteExpression type : setup.hidden)
-			hidden.push_back(g_expressionNames.at(static_cast<size_t>(type)));
+			hidden.push_back(g_pointExpressionNames.at(static_cast<size_t>(type)));
 		Json colors = Json::array();
 		for (const auto& [type, color] : setup.colors)
-			colors.push_back({{"type", g_expressionNames.at(static_cast<size_t>(type))}, {"color", color}});
+			colors.push_back({{"type", g_pointExpressionNames.at(static_cast<size_t>(type))}, {"color", color}});
 		return {{"bypass", setup.bypass}, {"inputs", std::move(inputs)}, {"hidden", std::move(hidden)},
 			{"colors", std::move(colors)}};
 	}
@@ -1959,14 +1989,14 @@ namespace gnubase::engine
 			setup.hidden.clear();
 			for (const Json& named : json.at("hidden"))
 				if (const std::optional<plugin::NoteExpression> type =
-						expression(named, "hidden", g_expressionNames.size()))
+						expression(named, "hidden", g_pointExpressionNames.size()))
 					setup.hidden.insert(*type);
 		}
 		// Parameter Colors (#2120): "#rrggbb", or empty for the theme's; a project file's other values are dropped.
 		for (const Json& item : json.value("colors", Json::array()))
 		{
 			const std::optional<plugin::NoteExpression> type =
-				expression(item.at("type"), "colors", g_expressionNames.size());
+				expression(item.at("type"), "colors", g_pointExpressionNames.size());
 			const auto color = item.value("color", std::string());
 			if (!color.empty() && !isColor(color) && !loading)
 				throw std::invalid_argument("noteExpression.colors: a color must be #rrggbb or empty, not " + color);
@@ -2367,6 +2397,10 @@ namespace gnubase::engine
 				throw std::invalid_argument("unknown name list " + track.nameList);
 			track.groupEditing = track.type == TrackType::Folder && item.value("groupEditing", false); // #1579
 			track.lock = track.type == TrackType::Signature && item.value("lock", false);              // and #729
+			// Files from before #195 have no quick controls.
+			if (const Json quickControls = item.value("quickControls", Json::array()); quickControls.is_array())
+				for (size_t slot = 0; slot < track.quickControls.size() && slot < quickControls.size(); ++slot)
+					track.quickControls[slot] = quickControlTargetFromJson(quickControls.at(slot));
 			if (const Json frozen = item.value("frozen", Json()); !frozen.is_null()) // and before #116 none
 			{
 				track.frozen = Freeze{frozen.at("path").get<std::string>(), frozen.at("sampleRate").get<double>(),

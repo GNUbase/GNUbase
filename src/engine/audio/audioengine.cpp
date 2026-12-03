@@ -861,6 +861,8 @@ namespace gnubase::engine
 		rotatePlans(
 			snapshot.arranger); // the cue thread walks the plan the transport's state means, not just the new one
 		program->sampleRate = snapshot.sampleRate;
+		program->frameRate = snapshot.frameRate;
+		program->startTime = snapshot.startTime;
 		program->generation = generation;
 		program->releases = releases();
 		// What the graph feeds the tracks that record a channel or an output bus, per graph channel of the recorder's
@@ -1936,6 +1938,8 @@ namespace gnubase::engine
 		for (const PortOutput& port : program.midiOutputs)
 			m_midi.send(port.slot, port.sounds ? port.sounds->events : program.graph.eventsOut(port.node), portTime,
 				format.sampleRate, *port.held, port.sounds ? static_cast<int64_t>(port.output) : -1, port.send);
+		m_sync.process(transport, block.frames, program.tempo, program.sampleRate, program.frameRate, program.startTime,
+			m_midi, portTime, format.sampleRate);
 		// What the graph fed the tracks that record a channel or an output bus, after their faders, which the recorder
 		// copies in this block: the graph plays them before those tracks, as their input's connections say.
 		for (size_t s = 0; s < program.recordSources.size(); ++s)
@@ -3468,6 +3472,7 @@ namespace gnubase::engine
 		registerTransportCommands(engine);
 		registerArrangerCommands(engine);
 		m_midi.registerCommands(engine);
+		m_sync.registerCommands(engine, m_midi);
 		registerMidiTapCommands(engine);
 		registerAuditionCommands(engine);
 	}

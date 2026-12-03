@@ -14,7 +14,9 @@
 #include "platform/log.h"
 #include "ui/keyeditor.h"
 
+#include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
@@ -351,6 +353,41 @@ namespace gnubase::app
 							file += ".articulationmap";
 						m_binding.send("articulationMap.export", {{"map", map}, {"path", file.u8string()}},
 							[this](const engine::Result& exported) { showArticulationMapError(exported); });
+					});
+				return Json::object();
+			});
+		// The MIDI SysEx Editor's Import and Export (p. 1258, docs/features/list-editor.md): the OS's file dialog for
+		// a .syx file, then the editor's document (resources/ui/sysex-editor.rml) in the calling window gets it in its
+		// attribute file and the event sysexopen or sysexsave, and reads or writes it.
+		m_lua.addFunction("ui.chooseSysexFile",
+			[this](const Json& parameters)
+			{
+				const bool save = parameters.is_object() && parameters.value("save", false);
+				ui::FileDialog dialog;
+				dialog.kind = save ? ui::FileDialogKind::Save : ui::FileDialogKind::Open;
+				dialog.title = save ? "Export SysEx" : "Import SysEx";
+				dialog.filters = {{"MIDI SysEx files", "syx"}};
+				if (save)
+					dialog.location = "SysEx.syx";
+				else
+					dialog.filters.push_back({"All files", "*"});
+				dialog.parent = callingWindow().id();
+				m_shell.showFileDialog(dialog,
+					[this, save, id = dialog.parent](const ui::FileDialogResult& result)
+					{
+						if (!result.error.empty())
+							logging::warning("The file dialog failed: {}", result.error);
+						const ui::Window* window = m_shell.find(id);
+						Rml::ElementDocument* editor = window != nullptr && !result.files.empty()
+							? window->context().GetDocument("sysex-editor")
+							: nullptr;
+						if (editor == nullptr)
+							return;
+						std::filesystem::path file = result.files.front();
+						if (save && file.extension().empty())
+							file += ".syx";
+						editor->SetAttribute("file", file.u8string());
+						editor->DispatchEvent(save ? "sysexsave" : "sysexopen", Rml::Dictionary());
 					});
 				return Json::object();
 			});

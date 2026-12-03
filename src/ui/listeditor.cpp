@@ -22,7 +22,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include <sstream>
 #include <tuple>
 #include <utility>
 
@@ -200,37 +199,6 @@ namespace gnubase::ui
 			}
 			return text;
 		}
-
-		// Bytes typed in hexadecimal, with or without the F0 and F7 around them; nothing if they aren't.
-		std::optional<std::vector<int>> parseHex(const std::string& text)
-		{
-			std::istringstream stream(text);
-			std::vector<int> data;
-			std::string word;
-			while (stream >> word)
-			{
-				size_t used = 0;
-				int byte = 0;
-				try
-				{
-					byte = std::stoi(word, &used, 16);
-				}
-				catch (const std::exception&)
-				{
-					return std::nullopt;
-				}
-				if (used != word.size() || byte < 0 || byte > 0xFF)
-					return std::nullopt;
-				data.push_back(byte);
-			}
-			if (data.empty() || data.front() != 0xF0)
-				data.insert(data.begin(), 0xF0);
-			if (data.size() < 2 || data.back() != 0xF7)
-				data.push_back(0xF7);
-			if (!std::all_of(data.begin() + 1, data.end() - 1, [](int byte) { return byte < 0x80; }))
-				return std::nullopt;
-			return data;
-		}
 	}
 
 	ListEditor::ListEditor(
@@ -336,6 +304,15 @@ namespace gnubase::ui
 				if (!alive.expired() && result.ok() && m_schemeColors.is_null()) // newer changes win
 					schemeColors(result.value.at("value"));
 			});
+		// The MIDI SysEx Editor holds the old project's ids: OK would set whatever event has them in the new project.
+		m_subscriptions.push_back(m_binding.on("project.reset",
+			[this](const engine::Event&)
+			{
+				if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_sysexEditor.get());
+					dialog != nullptr && dialog->GetParentNode() != nullptr)
+					dialog->Close();
+				m_sysexEditor.reset();
+			}));
 	}
 
 	void ListEditor::followTransport(const Json& status)
@@ -662,10 +639,10 @@ namespace gnubase::ui
 				typeLabel(row.type) + "</span>";
 			for (const auto& [field, name] : g_fields)
 			{
+				// SysEx's bytes are edited in the MIDI SysEx Editor, which a click on them opens (p. 1255).
 				const bool editable = row.editable &&
 					(number(row, field) || (field == std::string("value") && row.type == "program") ||
-						(field == std::string("attributes") &&
-							(row.type == "sysEx" || row.type == "articulation" || row.isNote())));
+						(field == std::string("attributes") && (row.type == "articulation" || row.isNote())));
 				const bool menu =
 					field == std::string("attributes") && row.editable && (row.isNote() || row.type == "articulation");
 				rml += std::string(R"(<textdisplay class="list-cell" field=")") + field + '"' +
@@ -923,12 +900,7 @@ namespace gnubase::ui
 		if (field == "attributes")
 		{
 			std::map<std::pair<uint64_t, std::string>, Json> changes;
-			if (const std::optional<std::vector<int>> data = parseHex(typed); data && edited.type == "sysEx")
-			{
-				changes[{edited.part, "controller.set"}].push_back({{"id", edited.id}, {"data", *data}});
-				edit(std::move(changes));
-			}
-			else if (edited.isNote())
+			if (edited.isNote())
 			{
 				// The note's attributes, names separated by commas; empty clears them (p. 1291).
 				changes[{edited.part, "note.set"}].push_back({{"id", edited.id}, {"articulations", splitNames(typed)}});
@@ -1237,20 +1209,34 @@ namespace gnubase::ui
 
 	void ListEditor::openColorsSetup()
 	{
+		openDialog("event-colors.rml", {{"scheme", m_view.value("eventColors", std::string("velocity"))}});
+	}
+
+	void ListEditor::openSysexEditor(const Row& row)
+	{
+		if (Rml::ElementDocument* dialog = openDialog("sysex-editor.rml",
+				{{"part", std::to_string(row.part)}, {"controller", std::to_string(row.id)}, {"data", hex(row.data)}}))
+			m_sysexEditor = dialog->GetObserverPtr();
+	}
+
+	Rml::ElementDocument* ListEditor::openDialog(
+		const std::string& name, const std::vector<std::pair<std::string, std::string>>& attributes)
+	{
 		const Rml::Element* root = m_root.get();
 		if (root == nullptr || root->GetContext() == nullptr)
-			return;
-		const std::string path = std::filesystem::u8path(root->GetOwnerDocument()->GetSourceURL())
-									 .replace_filename("event-colors.rml")
-									 .generic_u8string();
+			return nullptr;
+		const std::string path =
+			std::filesystem::u8path(root->GetOwnerDocument()->GetSourceURL()).replace_filename(name).generic_u8string();
 		Rml::ElementDocument* dialog = root->GetContext()->LoadDocument(path);
 		if (dialog == nullptr)
 		{
 			logging::warning("The list editor can't open the dialog {}", path);
-			return;
+			return nullptr;
 		}
-		dialog->SetAttribute("scheme", m_view.value("eventColors", std::string("velocity")));
+		for (const auto& [attribute, value] : attributes)
+			dialog->SetAttribute(attribute, value);
 		dialog->Show(Rml::ModalFlag::Modal);
+		return dialog;
 	}
 
 	void ListEditor::ProcessEvent(Rml::Event& event)
@@ -1342,6 +1328,12 @@ namespace gnubase::ui
 			else
 			{
 				click(*target, ctrl);
+				// A click on a SysEx event's Attributes column opens the MIDI SysEx Editor (p. 1258); the press has
+				// selected the event. The click can be on the cell's text.
+				const Rml::Element* cell = target->HasAttribute("field") ? target : target->GetParentNode();
+				if (row != nullptr && row->editable && row->type == "sysEx" && cell != nullptr &&
+					attribute(*cell, "field") == "attributes")
+					openSysexEditor(*row);
 			}
 			break;
 		case Rml::EventId::Dblclick:

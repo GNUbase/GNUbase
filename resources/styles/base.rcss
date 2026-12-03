@@ -2793,6 +2793,28 @@ splitter.column .splitter-grip-horizontal
 	width: auto;
 }
 
+/* The Quick Controls section's rows (docs/features/quick-controls.md): the parameter assigned to the slot and its
+   value share the row. The assignment list gets a width of its own, so that its selected text, No Parameter for an
+   empty slot, shows on one line instead of wrapping and being cut off; the value takes the rest of the row. */
+.inspector-row.quick-control > select
+{
+	flex: 0 1 auto;
+	width: 128dp;
+	margin-right: 2dp;
+}
+
+.quick-control-value
+{
+	flex: 1 1 0;
+	display: flex;
+}
+
+.quick-control-value select, .quick-control-value valuefield
+{
+	flex: 1 1 0;
+	width: auto;
+}
+
 .insert
 {
 	padding: 2dp 6dp;
@@ -2931,6 +2953,12 @@ menuitem svg.effect-favorite
 }
 
 /* The Note Expression section's expressions (docs/features/note-expression-setup.md): the In column, then the name. */
+.inspector-expression-list
+{
+	max-height: 176dp;
+	overflow-y: auto;
+}
+
 .inspector .expression-in
 {
 	width: 28dp;

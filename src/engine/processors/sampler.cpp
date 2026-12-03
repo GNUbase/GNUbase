@@ -7,6 +7,7 @@
 #include "engine/processors/builtin.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <exception>
@@ -30,6 +31,58 @@ namespace gnubase::engine::processors
 			const double c3 = (0.5 * (y3 - y0)) + (1.5 * (y1 - y2));
 			return (((((c3 * t) + c2) * t) + c1) * t) + y1;
 		}
+
+		// The Blackman window's half, from its middle (1) at 0 to its end (0) at g_windowSteps, and once more its end
+		// for the interpolation there.
+		constexpr size_t g_windowSteps = 1024;
+		std::array<double, g_windowSteps + 2> blackman() noexcept
+		{
+			std::array<double, g_windowSteps + 2> window{};
+			for (size_t i = 0; i <= g_windowSteps; ++i)
+			{
+				const double x = g_pi * static_cast<double>(i) / static_cast<double>(g_windowSteps);
+				window[i] = 0.42 + (0.5 * std::cos(x)) + (0.08 * std::cos(2.0 * x));
+			}
+			window[g_windowSteps + 1] = window[g_windowSteps];
+			return window;
+		}
+		const std::array<double, g_windowSteps + 2> g_window = blackman();
+
+		// The quality's windowed sinc (reference manual p. 718) at position i + t (t from 0 to 1) from the frames
+		// around it, half on each side, low-passed at cutoff, a share of the sample's Nyquist frequency, so that
+		// playing it faster doesn't alias. Its weights are normalized, so it passes DC unchanged.
+		template <typename At> double sinc(const At& at, int64_t i, double t, int half, double cutoff) noexcept
+		{
+			// sin(angle * d) for the distances d from the position, t + half - 1 down to t - half, by rotation.
+			const double angle = g_pi * cutoff;
+			const double turnCos = std::cos(angle);
+			const double turnSin = std::sin(angle);
+			double d = t + static_cast<double>(half - 1);
+			double s = std::sin(angle * d);
+			double c = std::cos(angle * d);
+			double sum = 0.0;
+			double weights = 0.0;
+			for (int k = 1 - half; k <= half; ++k)
+			{
+				const double x = std::abs(d) * static_cast<double>(g_windowSteps) / static_cast<double>(half);
+				const auto step = static_cast<size_t>(x);
+				const double window =
+					g_window[step] + ((x - static_cast<double>(step)) * (g_window[step + 1] - g_window[step]));
+				const double weight = (d == 0.0 ? 1.0 : s / (angle * d)) * window;
+				sum += weight * at(i + k);
+				weights += weight;
+				const double next = (s * turnCos) - (c * turnSin);
+				c = (c * turnCos) + (s * turnSin);
+				s = next;
+				d -= 1.0;
+			}
+			return weights != 0.0 ? sum / weights : 0.0;
+		}
+
+		// Vintage (p. 718): an early sampler's 12 bits at 26 040 Hz, which a turntable sped up from 33 1/3 rpm to 45
+		// or 78 rpm while it was recorded leaves the record's sound fewer frames of.
+		constexpr double g_vintageRate = 26040.0;
+		constexpr std::array<double, 3> g_turntableSpeeds = {1.0, 45.0 / (100.0 / 3.0), 78.0 / (100.0 / 3.0)};
 
 		double milliseconds(double ms, double sampleRate)
 		{
@@ -795,17 +848,37 @@ namespace gnubase::engine::processors
 				return 0.0;
 			return data[static_cast<size_t>(reverse ? frames - 1 - index : index)];
 		};
-		const auto read = [&](const std::vector<float>& data, double position)
+		// The quality (p. 718): Standard reads between frames with Catmull-Rom, High, Best and Extreme with a windowed
+		// sinc of 8, 16 and 32 frames, Vintage holds 12-bit frames of a lower rate.
+		const int quality = std::clamp(static_cast<int>(std::lround(m_values[Quality])), 0, 4);
+		const int half = quality >= 1 && quality <= 3 ? 2 << quality : 0;
+		const double speed =
+			g_turntableSpeeds[static_cast<size_t>(std::clamp(std::lround(m_values[Turntable]), 0L, 2L))];
+		const double hold = std::max(sample.sampleRate * speed / g_vintageRate, 1.0); // the sample's frames per frame
+		const auto read = [&](const std::vector<float>& data, double position, double cutoff)
 		{
 			const double whole = std::floor(position);
 			const auto i = static_cast<int64_t>(whole);
-			return hermite(at(data, i - 1), at(data, i), at(data, i + 1), at(data, i + 2), position - whole);
+			const double t = position - whole;
+			if (quality == 4)
+			{
+				const auto held = static_cast<int64_t>(std::floor(std::floor(position / hold) * hold));
+				return std::round(at(data, held) * 2048.0) / 2048.0;
+			}
+			if (half == 0)
+				return hermite(at(data, i - 1), at(data, i), at(data, i + 1), at(data, i + 2), t);
+			if (t == 0.0 && cutoff >= 1.0)
+				return at(data, i);
+			return sinc([&](int64_t index) { return at(data, index); }, i, t, half, cutoff);
 		};
 		const auto length = static_cast<double>(frames);
 		// The fades and the loop's crossfade (p. 717), in frames.
 		const double fadeIn = std::max(m_values[FadeIn], 0.0) * length;
 		const double fadeOut = std::max(m_values[FadeOut], 0.0) * length;
 		const double crossfade = std::max(m_values[LoopCrossfade], 0.0) * length;
+		// The slices' fades (p. 720), in the sample's frames, which slices play at its own pitch.
+		const double sliceFadeIn = milliseconds(m_values[SliceFadeIn], sample.sampleRate);
+		const double sliceFadeOut = milliseconds(m_values[SliceFadeOut], sample.sampleRate);
 		const double gain = dsp::dbToGain(m_values[Volume] + m_values[Gain]);
 		const double pan = std::clamp(m_values[Pan], -1.0, 1.0);
 		const bool filter = m_values[FilterOn] >= 0.5;
@@ -888,21 +961,25 @@ namespace gnubase::engine::processors
 					loop.wraps ? std::min({crossfade, loop.end - loop.start, loop.start - voice.from}) : 0.0;
 				const double blend =
 					fading > 0.0 ? std::clamp((voice.position - (loop.end - fading)) / fading, 0.0, 1.0) : 0.0;
+				// Played faster than the sample's rate, the sinc filters what would alias.
+				const double cutoff = voice.step > 1.0 ? 1.0 / voice.step : 1.0;
 				const auto play = [&](const std::vector<float>& data)
 				{
-					const double value = read(data, voice.position);
+					const double value = read(data, voice.position, cutoff);
 					return blend > 0.0
-						? value + (blend * (read(data, voice.position - (loop.end - loop.start)) - value))
+						? value + (blend * (read(data, voice.position - (loop.end - loop.start), cutoff) - value))
 						: value;
 				};
 				double l = play(sample.left);
 				double r = stereo ? play(sample.right) : l;
-				// The fades belong to the sample's range, not to slices.
+				// The fades belong to the sample's range, slices have their own (p. 720).
 				double fade = 1.0;
-				if (!voice.slice && fadeIn > 0.0)
-					fade = std::min(fade, (voice.position - voice.from) / fadeIn);
-				if (!voice.slice && fadeOut > 0.0)
-					fade = std::min(fade, (voice.to - voice.position) / fadeOut);
+				const double in = voice.slice ? sliceFadeIn : fadeIn;
+				const double out = voice.slice ? sliceFadeOut : fadeOut;
+				if (in > 0.0)
+					fade = std::min(fade, (voice.position - voice.from) / in);
+				if (out > 0.0)
+					fade = std::min(fade, (voice.to - voice.position) / out);
 				// The amp envelope (pp. 722-725), or the few ms a note it takes over fades out.
 				EnvRun& ampRun = voice.env[AmpEnvelope];
 				double amp;

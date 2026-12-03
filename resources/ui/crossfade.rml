@@ -8,7 +8,10 @@
      shown (the longer fade's) the default crossfade (the user setting editing.defaultCrossfade) that new crossfades
      get, and Recall Default shows the default's; both leave the dialog open. The Play buttons (p. 392) audition the
      crossfade's parts: Play Fade Out, Play Crossfade and Play Fade In play the track from a position to an end with
-     audition.start, and closing the dialog stops the audition. -->
+     audition.start, and closing the dialog stops the audition. The Presets menu (p. 391) shows a preset's settings as
+     Recall Default shows the default's; Save Preset saves what As Default would keep as a preset of the name typed
+     (crossfade.savePreset), Remove Preset removes the one chosen (crossfade.removePreset). With Symmetric Fades on
+     (p. 391), a change of the fade out's or the fade in's curve or length gives the other one the same. -->
 <rml>
 <head>
 	<title>Crossfade</title>
@@ -18,7 +21,7 @@
 			width: 540dp;
 		}
 
-		#crossfade-fields
+		#crossfade-fields, #crossfade-presets
 		{
 			margin: 8dp 12dp 0 12dp;
 		}
@@ -38,6 +41,11 @@
 		.field select, .field input.text
 		{
 			width: 180dp;
+		}
+
+		.field button
+		{
+			margin-left: 6dp;
 		}
 
 		.row
@@ -73,13 +81,14 @@
 			return '<div class="field"><span class="label">' .. escape(label) .. "</span>" .. control .. "</div>"
 		end
 
-		local function dropDown(id, choices, current)
+		local function dropDown(id, choices, current, onchange)
 			local options = {}
 			for _, choice in ipairs(choices) do
-				options[#options + 1] = '<option value="' .. choice[1] .. '"' .. (choice[1] == current and " selected" or "") ..
-					">" .. escape(choice[2]) .. "</option>"
+				options[#options + 1] = '<option value="' .. escape(choice[1]) .. '"' ..
+					(choice[1] == current and " selected" or "") .. ">" .. escape(choice[2]) .. "</option>"
 			end
-			return '<select id="' .. id .. '">' .. table.concat(options) .. "</select>"
+			return '<select id="' .. id .. '"' .. (onchange and (' onchange="' .. onchange .. '"') or "") .. ">" ..
+				table.concat(options) .. "</select>"
 		end
 
 		local function valueOf(document, id)
@@ -105,6 +114,24 @@
 				end
 			end
 			return project.sampleRate / 1000
+		end
+
+		-- The onchange of a control of one fade that Symmetric Fades links to the other's.
+		local function linked(from, to)
+			return "Crossfade.link(document, 'crossfade-" .. from .. "', 'crossfade-" .. to .. "')"
+		end
+
+		-- Symmetric Fades (p. 391): while it is on, a change of the control from gives the control to the same value.
+		-- The fades are symmetric with the same curve and length, as a fade out plays its curve backwards.
+		function dialog.link(document, from, to)
+			-- Not while load builds the controls, before the box is there.
+			local symmetric = document:GetElementById("crossfade-symmetric")
+			if dialog.linking or symmetric == nil or not symmetric:HasAttribute("checked") then
+				return
+			end
+			dialog.linking = true
+			document:GetElementById(to):SetAttribute("value", valueOf(document, from))
+			dialog.linking = false
 		end
 
 		function dialog.load(document)
@@ -136,12 +163,16 @@
 			dialog.shownMs = {["crossfade-in-length"] = inLength, ["crossfade-out-length"] = outLength}
 			document:GetElementById("crossfade-fields").inner_rml =
 				field("Mode", dropDown("crossfade-mode", modes, crossfade.mode)) ..
-				field("Fade Out", dropDown("crossfade-out-shape", shapes, crossfade.outShape)) ..
-				field("Fade Out Length (ms)",
-					'<input type="text" id="crossfade-out-length" value="' .. milliseconds(outLength) .. '"/>') ..
-				field("Fade In", dropDown("crossfade-in-shape", shapes, crossfade.shape)) ..
-				field("Fade In Length (ms)",
-					'<input type="text" id="crossfade-in-length" value="' .. milliseconds(inLength) .. '"/>')
+				field("Fade Out",
+					dropDown("crossfade-out-shape", shapes, crossfade.outShape, linked("out-shape", "in-shape"))) ..
+				field("Fade Out Length (ms)", '<input type="text" id="crossfade-out-length" value="' ..
+					milliseconds(outLength) .. '" onchange="' .. linked("out-length", "in-length") .. '"/>') ..
+				field("Fade In",
+					dropDown("crossfade-in-shape", shapes, crossfade.shape, linked("in-shape", "out-shape"))) ..
+				field("Fade In Length (ms)", '<input type="text" id="crossfade-in-length" value="' ..
+					milliseconds(inLength) .. '" onchange="' .. linked("in-length", "out-length") .. '"/>') ..
+				field("Symmetric Fades", '<input type="checkbox" id="crossfade-symmetric"/>')
+			dialog.showPresets(document, "")
 		end
 
 		local function finish(document, ok, failure)
@@ -185,30 +216,93 @@
 			finish(document, pcall(gnubase.crossfade.set, parameters))
 		end
 
-		function dialog.asDefault(document)
-			-- The crossfade's length is the longer of its fades (p. 388: the length new crossfades get where the
-			-- events are lengthened).
-			local inLength = tonumber(valueOf(document, "crossfade-in-length"))
-			local outLength = tonumber(valueOf(document, "crossfade-out-length"))
-			if inLength == nil or outLength == nil then
-				document:GetElementById("crossfade-message").inner_rml = "Lengths must be numbers of milliseconds"
-				return
-			end
-			local ok, failure = pcall(gnubase.settings.set, {key = "editing.defaultCrossfade", value = {
-				mode = valueOf(document, "crossfade-mode"), shape = valueOf(document, "crossfade-in-shape"),
-				outShape = valueOf(document, "crossfade-out-shape"), length = math.max(inLength, outLength) / 1000}})
+		local function message(document, ok, failure)
 			document:GetElementById("crossfade-message").inner_rml = ok and "" or escape(tostring(failure))
 		end
 
-		function dialog.recallDefault(document)
-			local default = gnubase.settings.get{key = "editing.defaultCrossfade"}.value
-			document:GetElementById("crossfade-mode"):SetAttribute("value", default.mode)
-			document:GetElementById("crossfade-in-shape"):SetAttribute("value", default.shape)
-			document:GetElementById("crossfade-out-shape"):SetAttribute("value", default.outShape)
+		-- The settings shown as editing.defaultCrossfade and crossfade presets have them, or nil if a length isn't a
+		-- number. The crossfade's length is the longer of its fades (p. 388: the length new crossfades get where the
+		-- events are lengthened).
+		local function shownSettings(document)
+			local inLength = tonumber(valueOf(document, "crossfade-in-length"))
+			local outLength = tonumber(valueOf(document, "crossfade-out-length"))
+			if inLength == nil or outLength == nil then
+				message(document, false, "Lengths must be numbers of milliseconds")
+				return nil
+			end
+			return {mode = valueOf(document, "crossfade-mode"), shape = valueOf(document, "crossfade-in-shape"),
+				outShape = valueOf(document, "crossfade-out-shape"), length = math.max(inLength, outLength) / 1000}
+		end
+
+		-- Shows settings as shownSettings has them, the length for both fades up to the overlap.
+		local function showSettings(document, settings)
+			dialog.linking = true -- the settings' own curves, not linked ones
+			document:GetElementById("crossfade-mode"):SetAttribute("value", settings.mode)
+			document:GetElementById("crossfade-in-shape"):SetAttribute("value", settings.shape)
+			document:GetElementById("crossfade-out-shape"):SetAttribute("value", settings.outShape)
 			-- Up to the overlap, as far as the crossfade can go.
-			local length = milliseconds(math.min((default.length or 0.01) * 1000, dialog.overlap))
+			local length = milliseconds(math.min((settings.length or 0.01) * 1000, dialog.overlap))
 			document:GetElementById("crossfade-in-length"):SetAttribute("value", length)
 			document:GetElementById("crossfade-out-length"):SetAttribute("value", length)
+			dialog.linking = false
+		end
+
+		function dialog.asDefault(document)
+			local settings = shownSettings(document)
+			if settings ~= nil then
+				message(document, pcall(gnubase.settings.set, {key = "editing.defaultCrossfade", value = settings}))
+			end
+		end
+
+		function dialog.recallDefault(document)
+			showSettings(document, gnubase.settings.get{key = "editing.defaultCrossfade"}.value)
+		end
+
+		-- The Presets menu with the user's crossfade presets (crossfade.presets), the one named chosen ("": none).
+		function dialog.showPresets(document, chosen)
+			local choices = {{"", ""}}
+			dialog.presets = {}
+			for _, preset in ipairs(gnubase.crossfade.presets().presets) do
+				choices[#choices + 1] = {preset.name, preset.name}
+				dialog.presets[preset.name] = preset.crossfade
+			end
+			-- The select sends change for the option selected here once it has its options; that is no choice.
+			dialog.shownPreset = chosen
+			document:GetElementById("crossfade-preset-field").inner_rml =
+				dropDown("crossfade-preset", choices, chosen, "Crossfade.choosePreset(document)")
+		end
+
+		function dialog.choosePreset(document)
+			local name = valueOf(document, "crossfade-preset")
+			if name == dialog.shownPreset then
+				return
+			end
+			dialog.shownPreset = name
+			local settings = dialog.presets[name]
+			if settings ~= nil then
+				showSettings(document, settings)
+			end
+		end
+
+		function dialog.savePreset(document)
+			local settings = shownSettings(document)
+			if settings == nil then
+				return
+			end
+			local name = valueOf(document, "crossfade-preset-name")
+			local ok, failure = pcall(gnubase.crossfade.savePreset, {name = name, crossfade = settings})
+			if ok then
+				dialog.showPresets(document, name)
+			end
+			message(document, ok, failure)
+		end
+
+		function dialog.removePreset(document)
+			local ok, failure = pcall(gnubase.crossfade.removePreset, {name = valueOf(document, "crossfade-preset")})
+			if ok then
+				dialog.showPresets(document, "")
+			end
+			message(document, ok, failure)
 		end
 
 		function dialog.remove(document)
@@ -226,7 +320,7 @@
 			if to <= position then
 				document:GetElementById("crossfade-message").inner_rml = "Nothing to audition in that stretch"
 				return
-		end
+			end
 			local ok, failure = pcall(gnubase.audition.start,
 				{track = dialog.track, position = position, ["end"] = to, events = events})
 			document:GetElementById("crossfade-message").inner_rml = ok and "" or escape(tostring(failure))
@@ -257,6 +351,18 @@
 <body onshow="Crossfade.load(document)" onunload="Crossfade.close()">
 	<dialog id="crossfade-editor">
 		<div class="dialog-titlebar">Crossfade</div>
+		<div id="crossfade-presets">
+			<div class="field">
+				<span class="label">Preset</span>
+				<span id="crossfade-preset-field"/>
+				<button id="crossfade-preset-remove" onclick="Crossfade.removePreset(document)">Remove Preset</button>
+			</div>
+			<div class="field">
+				<span class="label">Preset Name</span>
+				<input type="text" id="crossfade-preset-name" value=""/>
+				<button id="crossfade-preset-save" onclick="Crossfade.savePreset(document)">Save Preset</button>
+			</div>
+		</div>
 		<div id="crossfade-fields"/>
 		<div class="row">
 			<div id="crossfade-message"/>

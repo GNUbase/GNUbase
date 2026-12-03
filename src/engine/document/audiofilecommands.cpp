@@ -7,6 +7,7 @@
 #include "engine/document/channelformat.h"
 #include "engine/document/document.h"
 #include "engine/document/hitpoints.h"
+#include "engine/document/multichannel.h"
 #include "engine/document/projectmodel.h"
 #include "engine/engine.h"
 #include "engine/jobs/jobs.h"
@@ -47,14 +48,6 @@ namespace gnubase::engine
 			}
 		}
 
-		// What a channel's file is called when a file is split: its speaker, or its number beyond 8 channels.
-		std::string channelName(int channels, int channel)
-		{
-			if (channels > g_maxFormatChannels)
-				return std::to_string(channel + 1);
-			return speakerName(speakers(defaultFormat(channels)).at(static_cast<size_t>(channel)));
-		}
-
 		// What goes between a file's name and its channel's when it is split, by nameFormat (#477).
 		std::string separatorOf(const std::string& nameFormat)
 		{
@@ -84,7 +77,7 @@ namespace gnubase::engine
 				std::set<std::string> taken = takenNames(folder); // one listing for all channels
 				for (int channel = 0; channel < (split ? info.channels : 1); ++channel)
 				{
-					const std::string name = split ? stem + separator + channelName(info.channels, channel) : stem;
+					const std::string name = split ? stem + separator + splitChannelName(info.channels, channel) : stem;
 					outputs.push_back(createFreeFile(folder, fs::u8path(name + ".wav"), taken).u8string());
 					written.push_back(outputs.back());
 				}
@@ -142,6 +135,8 @@ namespace gnubase::engine
 				false},
 			[this, &jobs](Project& project, CommandContext& context)
 			{ return importAudioFiles(project, context, jobs); });
+		// Splitting tracks into mono files and merging them, as splitChannels splits imported files (#169).
+		registerMultiChannelCommands(*this, engine);
 	}
 
 	Json ProjectModel::importAudioFiles(Project& project, CommandContext& context, Jobs& jobs)

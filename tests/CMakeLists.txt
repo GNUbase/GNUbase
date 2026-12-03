@@ -101,6 +101,7 @@ add_executable(gnubase-tests
 	inplaceeditor_tests.cpp
 	inplaceeditor_ui_tests.cpp
 	inspector_tests.cpp
+	instrumentrack_ui_tests.cpp
 	ipc_process_tests.cpp
 	ipc_tests.cpp
 	keycommands_tests.cpp
@@ -177,6 +178,8 @@ add_executable(gnubase-tests
 	projectsetup_tests.cpp
 	quantize_tests.cpp
 	quantize_ui_tests.cpp
+	quickcontrols_tests.cpp
+	quickcontrols_ui_tests.cpp
 	rangeinfoline_ui_tests.cpp
 	recording_tests.cpp
 	renderinplace_tests.cpp

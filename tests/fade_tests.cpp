@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -1262,4 +1263,64 @@ TEST_CASE("event.removeFades removes the fades and crossfades at an event's ends
 	CHECK(fadeLengths(client, a) == Lengths{0, 0});
 	CHECK(fadeLengths(client, b) == Lengths{0, 0});
 	CHECK_THAT(reject(client, "event.removeFades", {{"events", {999}}}), ContainsSubstring("no audio event 999"));
+}
+
+TEST_CASE("fade and crossfade presets are the user's, kept in the settings folder", "[integration]")
+{
+	// Reference manual pp. 386 and 391: the fade dialog's and the crossfade editor's Presets pop-up menus.
+	const gnubase::test::TempDir dir;
+	const Json fades = {
+		{"fadeIn", {{"shape", "sCurve"}, {"length", 0.1}}}, {"fadeOut", {{"shape", "linear"}, {"length", 0.25}}}};
+	const Json crossfade = {{"mode", "custom"}, {"shape", "linear"}, {"outShape", "sCurve"}, {"length", 0.05}};
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client{engine};
+		const Json listed = run(client, "fade.presets");
+		CHECK(listed.at("presets").empty());
+		CHECK(listed.at("file").is_string());
+		// The data of the last event of that name that arrived, null if none did.
+		const auto lastEvent = [&client](const std::string& name)
+		{
+			Json data;
+			while (const std::optional<gnubase::engine::Message> message = client.poll())
+				if (const auto* event = std::get_if<gnubase::engine::Event>(&*message);
+					event != nullptr && event->name == name)
+					data = event->data;
+			return data;
+		};
+		const Json other = {
+			{"fadeIn", {{"shape", "linear"}, {"length", 0.5}}}, {"fadeOut", {{"shape", "linear"}, {"length", 0.5}}}};
+		run(client, "fade.savePreset", {{"name", "Soft"}, {"fades", other}});
+		CHECK(lastEvent("fade.presetsChanged") == Json{{"presets", Json::array({"Soft"})}});
+		// Saving a name that is there replaces that preset.
+		CHECK(run(client, "fade.savePreset", {{"name", "Soft"}, {"fades", fades}}).at("preset") ==
+			Json{{"name", "Soft"}, {"factory", false}, {"fades", fades}});
+		CHECK(run(client, "fade.presets").at("presets") ==
+			Json::array({{{"name", "Soft"}, {"factory", false}, {"fades", fades}}}));
+		run(client, "fade.savePreset", {{"name", "Gone"}, {"fades", fades}});
+		CHECK(lastEvent("fade.presetsChanged") == Json{{"presets", Json::array({"Soft", "Gone"})}});
+		run(client, "fade.removePreset", {{"name", "Gone"}});
+		CHECK(lastEvent("fade.presetsChanged") == Json{{"presets", Json::array({"Soft"})}});
+		CHECK_THAT(reject(client, "fade.removePreset", {{"name", "Gone"}}), ContainsSubstring("no fade preset Gone"));
+		CHECK_THAT(reject(client, "fade.savePreset", {{"name", ""}, {"fades", fades}}), ContainsSubstring("name"));
+		CHECK_THAT(reject(client, "fade.savePreset", {{"name", "Half"}, {"fades", {{"fadeIn", fades.at("fadeIn")}}}}),
+			ContainsSubstring("fadeOut"));
+		// Crossfade presets are a library of their own: the same name is another preset.
+		run(client, "crossfade.savePreset", {{"name", "Soft"}, {"crossfade", crossfade}});
+		CHECK(lastEvent("crossfade.presetsChanged") == Json{{"presets", Json::array({"Soft"})}});
+		CHECK_THAT(
+			reject(client, "crossfade.savePreset",
+				{{"name", "Odd"},
+					{"crossfade", {{"mode", "loud"}, {"shape", "linear"}, {"outShape", "linear"}, {"length", 0.01}}}}),
+			ContainsSubstring("mode"));
+		CHECK(run(client, "fade.presets").at("presets").size() == 1);
+	}
+
+	// They come back when GNUbase starts again.
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client{engine};
+	CHECK(run(client, "fade.presets").at("presets") ==
+		Json::array({{{"name", "Soft"}, {"factory", false}, {"fades", fades}}}));
+	CHECK(run(client, "crossfade.presets").at("presets") ==
+		Json::array({{{"name", "Soft"}, {"factory", false}, {"crossfade", crossfade}}}));
 }

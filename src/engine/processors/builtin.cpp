@@ -156,6 +156,11 @@ namespace gnubase::engine::processors
 				parameters.push_back(
 					number(id(Sampler::LfoModWheel), prefix + "modulation wheel", 0.0, 100.0, 0.0, "%"));
 			}
+			parameters.push_back(
+				choice(Sampler::Quality, "Quality", {"Standard", "High", "Best", "Extreme", "Vintage"}, 0.0));
+			parameters.push_back(choice(Sampler::Turntable, "Turntable", {"33 rpm", "45 rpm", "78 rpm"}, 0.0));
+			parameters.push_back(number(Sampler::SliceFadeIn, "Slice fade in", 0.0, 1000.0, 0.0, "ms"));
+			parameters.push_back(number(Sampler::SliceFadeOut, "Slice fade out", 0.0, 1000.0, 0.0, "ms"));
 			const std::array<const char*, 3> envelopeNames = {"Pitch envelope", "Filter envelope", "Amp envelope"};
 			for (int envelope = 0; envelope < 3; ++envelope)
 			{

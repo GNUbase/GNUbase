@@ -16,6 +16,7 @@
 #include "platform/hosttime.h"
 #include "platform/log.h"
 #include "platform/midi/dummyport.h"
+#include "platform/rt/allocationcheck.h"
 #include "platform/rt/realtime.h"
 #include "platform/rt/snapshotpublisher.h"
 #include "platform/rt/workerpool.h"
@@ -27,6 +28,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+
+#ifdef GNUBASE_RTCHECK_MALLOC
+#include <cstring>
+#include <malloc.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -181,6 +187,58 @@ TEST_CASE("the RT checker reports aligned C allocations in real-time code", "[un
 		std::free(memory);
 	}
 	CHECK(g_violations == 2);
+}
+
+namespace
+{
+	char* (*volatile g_strdup)(const char*) = strdup;
+	void* (*volatile g_memalign)(std::size_t, std::size_t) = memalign;
+	void* (*volatile g_valloc)(std::size_t) = valloc;
+	void* (*volatile g_pvalloc)(std::size_t) = pvalloc;
+	void* (*volatile g_reallocarray)(void*, std::size_t, std::size_t) = reallocarray;
+}
+
+TEST_CASE("the RT checker reports allocations from inside the C library in real-time code", "[unit]")
+{
+	const RecordViolations record;
+	char* copy = nullptr;
+	{
+		const ScopedRealtimeContext realtime;
+		copy = g_strdup("allocated by the C library"); // its malloc call binds to the checker's
+		g_keepAlive = copy;
+	}
+	REQUIRE(copy != nullptr);
+	CHECK(g_violations == 1);
+	std::free(copy);
+	CHECK(g_violations == 1);
+}
+
+TEST_CASE("the RT checker reports the older C allocation functions in real-time code", "[unit]")
+{
+	const RecordViolations record;
+	std::array<void*, 4> blocks{};
+	{
+		const ScopedRealtimeContext realtime;
+		blocks[0] = g_memalign(64, 256);
+		blocks[1] = g_valloc(256);
+		blocks[2] = g_pvalloc(256);
+		blocks[3] = g_reallocarray(nullptr, 4, 64);
+		g_keepAlive = blocks[3];
+	}
+	CHECK(g_violations == 4);
+	CHECK(reinterpret_cast<std::uintptr_t>(blocks[0]) % 64 == 0);
+	for (void* block : blocks)
+	{
+		CHECK(block != nullptr);
+		std::free(block);
+	}
+	CHECK(g_violations == 4);
+	// reallocarray refuses a size that overflows, without allocating.
+	{
+		const ScopedRealtimeContext realtime;
+		g_keepAlive = g_reallocarray(nullptr, SIZE_MAX, 2);
+	}
+	CHECK(g_keepAlive == nullptr);
 }
 #endif
 
@@ -473,6 +531,11 @@ TEST_CASE("the sampler plays notes, loops, slices, glides, fades and its filter 
 		set(Sampler::FadeIn, 0.1);
 		set(Sampler::FadeOut, 0.1);
 		set(Sampler::LoopCrossfade, 0.05);
+		// Every quality (p. 718), the turntable's speeds and the slices' fades (p. 720).
+		set(Sampler::Quality, static_cast<double>(block % 5));
+		set(Sampler::Turntable, static_cast<double>(block % 3));
+		set(Sampler::SliceFadeIn, 10.0);
+		set(Sampler::SliceFadeOut, 10.0);
 		// The envelopes and LFOs, at their extremes: the scalar parameters here, the nodes with the channel's values.
 		set(Sampler::PitchEnvAmount, 24.0);
 		set(Sampler::PitchEnvMode, 3.0);
@@ -772,6 +835,38 @@ TEST_CASE("rendering a project through the dummy device passes the RT checker", 
 	run("audio.render", {{"frames", 4800}});
 	run("track.add", {{"type", "audio"}}); // a new graph, swapped in between blocks
 	run("audio.render", {{"frames", 4800}});
+	CHECK(g_violations == 0);
+}
+
+TEST_CASE("MIDI clock and timecode to MIDI output ports, with cycle jumps and stops, pass the RT checker", "[unit]")
+{
+	// #197: SyncOutput makes the messages and queues them for the ports on the audio thread.
+	using gnubase::engine::Json;
+	auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
+	dummy->addLoopback("Clock");
+	std::vector<std::unique_ptr<gnubase::midi::Backend>> midi;
+	midi.push_back(std::move(dummy));
+	gnubase::engine::Engine engine(gnubase::audio::makeBackends(), {}, std::move(midi));
+	gnubase::engine::Client client(engine);
+	const auto run = [&client](const std::string& command, const Json& parameters = Json::object())
+	{
+		const gnubase::engine::Result result = client.call(command, parameters);
+		INFO(command << ": " << result.error);
+		REQUIRE(result.ok());
+	};
+	run("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	run("sync.set",
+		{{"midiClock", {{"ports", {"dummy/out/Clock"}}, {"sendInStop", true}}},
+			{"mtc", {{"ports", {"dummy/out/Clock"}}}}});
+	run("transport.set", {{"left", 0}, {"right", 3000}, {"cycle", true}});
+	run("audio.render", {{"frames", 64}}); // the new graph
+
+	const RecordViolations record;
+	run("audio.render", {{"frames", 2400}}); // stopped
+	run("transport.play");
+	run("audio.render", {{"frames", 9600}});
+	run("transport.stop");
+	run("audio.render", {{"frames", 2400}});
 	CHECK(g_violations == 0);
 }
 
