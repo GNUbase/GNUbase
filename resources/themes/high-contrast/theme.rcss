@@ -2083,6 +2083,9 @@
 	.info-line .info-field textdisplay
 	{
 	}
+	.info-line .info-field, .status-line .status-field
+	{
+	}
 	.info-line .info-field:not(.unavailable):not(.hidden) ~ .info-field, .status-line .status-field:not(.hidden) ~ .status-field
 	{
 	}

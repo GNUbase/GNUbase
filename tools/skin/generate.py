@@ -604,11 +604,14 @@ def flat_rules(theme: dict, skin, on_accent: str) -> list:
          (skin("button-pressed"), skin("button-pressed"))),
         (".mixer-meter-scale span", {"color": c["textMuted"]}, {}),
         # The info line's values as plain bright text after their muted labels, and thin lines between the info line's
-        # and the status line's fields, before each field after a shown one (#1316)
+        # and the status line's fields, before each field after a shown one (#1316). Each line in the middle of the
+        # space between two fields, which stays about as wide as without the lines: wider, the info line's last fields
+        # no longer fit a 1024-pixel window
         (".info-line .info-field textdisplay", {"decorator": "none"}, {}),
+        (".info-line .info-field, .status-line .status-field", {"margin-right": "6dp"}, {}),
         (".info-line .info-field:not(.unavailable):not(.hidden) ~ .info-field, "
          ".status-line .status-field:not(.hidden) ~ .status-field",
-         {"border-left-width": f"{widths['hairline']}dp", "border-left-color": c["border"], "padding-left": "12dp"},
+         {"border-left-width": f"{widths['hairline']}dp", "border-left-color": c["border"], "padding-left": "6dp"},
          {}),
         (".transport .display", {"decorator": "none"}, {}),
         # The tempo too, a value field the general rules give the displays' skin (#1342)

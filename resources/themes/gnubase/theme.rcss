@@ -2164,11 +2164,15 @@
 	{
 		decorator: none;
 	}
+	.info-line .info-field, .status-line .status-field
+	{
+		margin-right: 6dp;
+	}
 	.info-line .info-field:not(.unavailable):not(.hidden) ~ .info-field, .status-line .status-field:not(.hidden) ~ .status-field
 	{
 		border-left-width: 1dp;
 		border-left-color: #303754;
-		padding-left: 12dp;
+		padding-left: 6dp;
 	}
 	.transport .display
 	{
