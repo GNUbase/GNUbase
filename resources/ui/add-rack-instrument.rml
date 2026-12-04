@@ -16,7 +16,8 @@
 			table.sort(instruments, function(a, b) return a.name < b.name end)
 			local options = {}
 			for _, processor in ipairs(instruments) do
-				options[#options + 1] = '<option value="' .. escape(processor.id) .. '">' .. escape(processor.name) .. '</option>'
+				options[#options + 1] = '<option value="' .. escape(processor.id) .. '">' ..
+				escape(processor.name) .. '</option>'
 			end
 			document:GetElementById("rack-instrument").inner_rml = table.concat(options)
 			if #instruments == 0 then document:GetElementById("rack-create"):SetAttribute("disabled", "") end

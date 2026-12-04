@@ -131,19 +131,18 @@ namespace gnubase::ui
 		{
 			const auto instrument = entry.at("instrument").get<std::string>();
 			const auto name = m_names.find(instrument);
+			const std::string instrumentName = name == m_names.end() ? instrument : name->second;
 			rml += R"(<div class="instrument-entry" id="instrument-)" +
 				std::to_string(entry.at("track").get<uint64_t>()) + R"(" kind=")" +
 				entry.at("kind").get<std::string>() + R"("><div class="instrument-name">)" +
 				Rml::StringUtilities::EncodeRml(entry.at("name").get<std::string>()) +
 				R"(</div><div class="instrument-type">)" +
-				Rml::StringUtilities::EncodeRml(instrument.empty() ? "No Instrument"
-						: name == m_names.end()                    ? instrument
-																   : name->second) +
+				Rml::StringUtilities::EncodeRml(instrument.empty() ? "No Instrument" : instrumentName) +
 				R"(</div><select class="instrument-selector" channel=")" +
 				std::to_string(entry.at("channel").get<uint64_t>()) + R"("><option value="">No Instrument</option>)";
 			std::map<std::string, std::string> choices = m_instruments;
 			if (!instrument.empty()) // retain a loaded processor even when it is hidden in the manager
-				choices[instrument] = name == m_names.end() ? instrument : name->second;
+				choices[instrument] = instrumentName;
 			for (const auto& [id, label] : choices)
 				rml += R"(<option value=")" + Rml::StringUtilities::EncodeRml(id) + R"(")" +
 					(id == instrument ? " selected" : "") + ">" + Rml::StringUtilities::EncodeRml(label) + "</option>";
