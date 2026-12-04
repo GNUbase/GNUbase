@@ -752,8 +752,8 @@ namespace gnubase::ui
 			if (event == nullptr)
 				continue;
 			const auto at = static_cast<size_t>(i);
-			event->SetProperty(
-				Rml::PropertyId::Left, percent(static_cast<double>(m_starts[at] - m_from) / range * 100.0));
+			const double left = static_cast<double>(m_starts[at] - m_from) / range * 100.0;
+			event->SetProperty(Rml::PropertyId::Left, percent(left));
 			if (m_lengths[at] > 0)
 				event->SetProperty(Rml::PropertyId::Width, percent(static_cast<double>(m_lengths[at]) / range * 100.0));
 		}
