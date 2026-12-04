@@ -49,8 +49,22 @@ changes the transport's click switch if edited. Unchanged numeric text keeps the
 velocity more precise than its displayed integer; a typed velocity is divided by 127 for the engine. A changed accent
 sends only its edited properties, preserving remote changes to the other properties and accents.
 
-The Click Patterns page, click audition, sound presets, the pattern library, the transport's pattern editor, patterns
-per signature event and grid line emphasis from patterns remain for later slices of #101.
+Start on Click Sounds auditions the dialog's draft, including the General page's audio and MIDI destinations. Stop, OK,
+Cancel and closing the dialog end audition; a new project or a closed or reset audio device ends it too. Edits made
+while auditioning update the sound without restarting its beat clock. Invalid edits show their error and leave the last
+valid audition playing. Audition uses the tempo and signature at the cursor when Start is pressed, beginning with the
+first beat of a bar, and keeps that tempo and signature until stopped. It runs while the transport stands or plays,
+independently of the click switch and the playback, recording and count-in options.
+
+Audition replaces the normal metronome click, including count-in clicks, until Stop restores it. It changes neither
+project settings, revision or history nor the transport's cursor, playback, recording or click switch. This replacement
+and draft isolation are GNUbase's own choice: the reference manual, pp. 326-327, only says to click Start to audition.
+`metronome.audition` starts or updates audition with optional draft settings, or stops it; `metronome.auditionStatus`
+reports whether it is enabled. `metronome.auditionChanged` announces changes. Mixdown uses its own render engine, so an
+audition cannot enter the export or be interrupted by it.
+
+The Click Patterns page, sound presets, the pattern library, the transport's pattern editor, patterns per signature
+event and grid line emphasis from patterns remain for later slices of #101.
 
 ## Checks
 
@@ -60,10 +74,17 @@ and project signatures, unchanged sounds and patterns, cancellation, invalid cou
 opening from the Transport menu, a single dialog keeping its edits and closing on a new project. Click Sounds tests
 cover all four accents, switching pages and sources, file picking and clearing, cancelled and late picker answers,
 output aliases and hidden/input ports, port/instrument/disconnected destinations, unavailable routes, a removed
-instrument, validation across both pages, preserved precision, remote accent edits and Cancel.
-`tests/metronome_tests.cpp` covers the engine's settings, persistence, the signature-change audio golden, deterministic
-clicks, count-ins, MIDI destinations, audio outputs, sample sounds, pickup bars and playback/recording options. It also
-checks destination 0 through the command registry and Lua.
+instrument, validation across both pages, preserved precision, remote accent edits and Cancel. Audition tests cover
+Start, Stop, live edits and invalid drafts, unchanged project and transport settings, closing through OK, Cancel and a
+new project, and the absence of full project reads during level edits. `tests/metronome_tests.cpp` covers the engine's
+settings, persistence, the signature-change audio golden, deterministic clicks, count-ins, MIDI destinations, audio
+outputs, sample sounds, pickup bars and playback/recording options. It also checks destination 0 through the command
+registry and Lua, draft audition with a stopped or playing transport, replacement and restoration of normal and count-in
+clicks, the cursor's tempo and signature, deterministic timing across block sizes and differing sample rates, preserved
+project and transport state, invalid drafts, project and device replacement, draft samples and outputs, and MIDI routing
+and note release. Mixdown tests check that audition stays out of exports and keeps running. `tests/midioutput_tests.cpp`
+checks draft ports and releasing only owned notes on rerouting and Stop. `tests/rtcheck_tests.cpp` checks audition,
+draft updates and restoration without allocations or locks on the audio thread.
 
 ## Processing
 - The metronome is a built-in processor (`Metronome`), added to the graph as its last node, so that the switch turns the click on without a rebuild. Its mono output goes to the chosen output busses, its events to the destination instrument channel, so busses sum it in their fixed order like every other input.

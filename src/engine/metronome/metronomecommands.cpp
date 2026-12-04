@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/metronome/metronomecommands.h"
 
+#include "engine/audio/audioengine.h"
 #include "engine/document/projectmodel.h"
 #include "engine/metronome/metronome.h"
 #include "engine/metronome/metronomesettings.h"
@@ -65,6 +66,42 @@ namespace gnubase::engine::metronome
 			context.emit("metronome.changed", result);
 			return result;
 		}
+	}
+
+	void registerClickAuditionCommands(ProjectModel& model, Engine& engine, AudioEngine& audio)
+	{
+		const Json status = {{"type", "object"}, {"properties", {{"enabled", {{"type", "boolean"}}}}},
+			{"required", {"enabled"}}, {"additionalProperties", false}};
+		engine.registerCommand({"metronome.auditionStatus", 1, "Whether a draft metronome click is being auditioned.",
+								   Json{{"type", "object"}, {"additionalProperties", false}}, status, true},
+			[&audio](CommandContext&) { return Json{{"enabled", audio.clickAuditioning()}}; });
+		engine.registerCommand(
+			{"metronome.audition", 1,
+				"Starts or updates audition of optional draft settings (as metronome.set), or stops it with enabled "
+				"false. Omitted settings use the project's. Replaces the normal audio and MIDI click without editing "
+				"the project or transport, independently of the click switch, playback and count-in options. Starts "
+				"on beat one at the cursor's tempo and signature, kept until Stop; updates keep the beat clock. Stop "
+				"restores the project's click. Project replacement or closing/resetting the device ends audition. "
+				"Emits metronome.auditionChanged {enabled}.",
+				Json{{"type", "object"}, {"additionalProperties", false},
+					{"properties", {{"enabled", {{"type", "boolean"}}}, {"settings", settingsSchema()}}},
+					{"required", {"enabled"}}},
+				status, false},
+			[&model, &audio](CommandContext& context)
+			{
+				if (context.parameters().at("enabled").get<bool>())
+				{
+					const Project& project = model.project();
+					MetronomeSettings settings = project.metronome;
+					if (const auto draft = context.parameters().find("settings"); draft != context.parameters().end())
+						apply(settings, *draft, true);
+					check(project, settings, project.metronome);
+					audio.auditionClick(std::move(settings));
+				}
+				else
+					audio.auditionClick(std::nullopt);
+				return Json{{"enabled", audio.clickAuditioning()}};
+			});
 	}
 
 	void registerMetronomeCommands(ProjectModel& model, Engine& engine)

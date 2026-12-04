@@ -7,6 +7,7 @@
 #include "engine/metronome/metronome.h"
 #include "engine/midifile/smf.h"
 #include "scripting/runtime.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -161,6 +162,178 @@ namespace
 	{
 		importTempo(session.client, dir, {{0, 240.0}}, {{0, 4, 4}, {1920, 3, 4}, {3360, 4, 4}});
 	}
+}
+
+TEST_CASE("click audition plays a draft without editing the project or transport", "[integration]")
+{
+	Session session(GENERATE(64, 257));
+	Client& client = session.client;
+	const Json project = run(client, "project.get");
+	const Json history = run(client, "history.get");
+	const Json transport = run(client, "transport.get");
+	CHECK(run(client, "metronome.auditionStatus").at("enabled") == false);
+	run(client, "metronome.audition", {{"enabled", true}, {"settings", {{"audio", {{"level", -12.0}}}}}});
+	CHECK(run(client, "metronome.auditionStatus").at("enabled") == true);
+	run(client, "audio.render", {{"frames", 16000}});
+	const auto clicks = onsets(capture(client, 0, 16000));
+	CHECK(framesOf(clicks) == std::vector<int64_t>{0, 8000});
+	REQUIRE(clicks.size() == 2);
+	CHECK(clicks[0].peak < 0.26f);
+	CHECK(clicks[0].peak > 0.01f);
+	CHECK(run(client, "project.get") == project);
+	CHECK(run(client, "history.get") == history);
+	CHECK(run(client, "transport.get") == transport);
+	CHECK_THAT(reject(client, "metronome.audition", {{"enabled", true}, {"settings", {{"audio", {{"level", 7.0}}}}}}),
+		ContainsSubstring("level"));
+	CHECK(run(client, "metronome.auditionStatus").at("enabled") == true);
+	run(client, "metronome.audition", {{"enabled", false}});
+	run(client, "audio.render", {{"frames", 8000}});
+	CHECK(onsets(capture(client, 0, 24000)).size() == 2);
+	run(client, "metronome.audition", {{"enabled", true}});
+	const test::TempDir dir;
+	const Json job = run(client, "mixdown.export",
+		{{"folder", dir.path().u8string()}, {"name", "mix"}, {"start", 0}, {"end", 8000}, {"sampleFormat", "float32"}})
+						 .at("job");
+	const Json finished = test::waitForJob(client, job.at("id").get<uint64_t>());
+	REQUIRE(finished.at("state") == "done");
+	const auto exported = test::readWav(dir.path() / "mix.wav");
+	CHECK(std::all_of(exported.samples.begin(), exported.samples.end(), [](float s) { return s == 0.0f; }));
+	CHECK(run(client, "metronome.auditionStatus").at("enabled") == true);
+	run(client, "project.new");
+	CHECK(run(client, "metronome.auditionStatus").at("enabled") == false);
+	run(client, "metronome.audition", {{"enabled", true}});
+	run(client, "audio.reset");
+	CHECK(run(client, "metronome.auditionStatus").at("enabled") == false);
+}
+
+TEST_CASE("click audition plays draft samples through draft audio outputs", "[integration]")
+{
+	const test::TempDir dir;
+	Session session(128, 4);
+	Client& client = session.client;
+	const auto bus = run(client, "bus.add", {{"direction", "output"}, {"name", "Click"}}).at("bus").at("id");
+	test::Audio audio;
+	audio.channels = 1;
+	audio.sampleRate = static_cast<int>(g_rate);
+	audio.samples.assign(100, 0.25f);
+	const auto path = dir.path() / "click.wav";
+	test::writeWav(path, audio);
+	Json draft = {{"audio", {{"outputs", {bus}}, {"sounds", "samples"}, {"samples", {{{"path", path.u8string()}}}}}}};
+	run(client, "metronome.audition", {{"enabled", true}, {"settings", draft}});
+	run(client, "audio.render", {{"frames", 128}});
+	const float level = 0.25f * static_cast<float>(std::pow(10.0, -3.0 / 20.0)); // mono pan law
+	CHECK(std::abs(capture(client, 2, 128)[0] - level) < 0.000001f);
+	CHECK(capture(client, 0, 128)[0] == 0.0f);
+	// An empty output list resolves to the main mix, including when the project chooses a different bus.
+	run(client, "metronome.audition", {{"enabled", false}});
+	run(client, "metronome.set", {{"audio", {{"outputs", {bus}}}}});
+	draft["audio"]["outputs"] = Json::array();
+	run(client, "metronome.audition", {{"enabled", true}, {"settings", draft}});
+	run(client, "audio.render", {{"frames", 128}});
+	CHECK(std::abs(capture(client, 0, 256)[128] - level) < 0.000001f);
+	CHECK(capture(client, 2, 256)[128] == 0.0f);
+}
+
+TEST_CASE("click audition replaces the normal click and stopping restores it", "[integration]")
+{
+	Session session;
+	Client& client = session.client;
+	run(client, "metronome.setPattern", {{"numerator", 4}, {"denominator", 4}, {"accents", {1, 1, 1, 1}}});
+	run(client, "transport.set", {{"metronome", true}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 8000}});
+	const auto normal = onsets(capture(client, 0, 8000));
+	REQUIRE(normal.size() == 1);
+	const Json settings = run(client, "metronome.get");
+	run(client, "metronome.audition", {{"enabled", true}, {"settings", {{"audio", {{"level", -12.0}}}}}});
+	run(client, "audio.render", {{"frames", 4000}});
+	// An update keeps the audition's clock, rather than adding a click at the update's boundary.
+	run(client, "metronome.audition", {{"enabled", true}, {"settings", {{"audio", {{"level", -6.0}}}}}});
+	run(client, "audio.render", {{"frames", 8000}});
+	run(client, "metronome.audition", {{"enabled", false}});
+	run(client, "audio.render", {{"frames", 12000}});
+	const auto clicks = onsets(capture(client, 0, 32000));
+	CHECK(framesOf(clicks) == std::vector<int64_t>{0, 8000, 16000, 24000});
+	REQUIRE(clicks.size() == 4);
+	CHECK(std::abs(clicks[1].peak / normal[0].peak - std::pow(10.0, -12.0 / 20.0)) < 0.001);
+	CHECK(std::abs(clicks[2].peak / normal[0].peak - std::pow(10.0, -6.0 / 20.0)) < 0.001);
+	CHECK(clicks[3].peak > clicks[2].peak);
+	CHECK(run(client, "metronome.get") == settings);
+	CHECK(run(client, "transport.get").at("playing") == true);
+	CHECK(run(client, "transport.get").at("position") == 32000);
+}
+
+TEST_CASE("click audition uses the cursor's tempo and signature in place of count-in clicks", "[integration]")
+{
+	const test::TempDir dir;
+	Session session;
+	Client& client = session.client;
+	importTempo(client, dir, {{0, 120.0}, {1680, 240.0}, {1920, 60.0}}, {{0, 7, 8}, {1680, 3, 4}});
+	run(client, "transport.locate", {{"position", 28000}});
+	run(client, "metronome.set",
+		{{"countIn",
+			{{"enabled", true}, {"bars", 4}, {"signature", "custom"},
+				{"customSignature", {{"numerator", 7}, {"denominator", 8}}}}}});
+	run(client, "transport.record");
+	const Json transport = run(client, "transport.get");
+	REQUIRE(transport.at("countingIn") == true);
+	run(client, "metronome.audition", {{"enabled", true}, {"settings", {{"audio", {{"level", -12.0}}}}}});
+	CHECK(run(client, "transport.get") == transport);
+	run(client, "audio.render", {{"frames", 20000}});
+	const auto clicks = onsets(capture(client, 0, 20000));
+	CHECK(framesOf(clicks) == std::vector<int64_t>{0, 4000, 8000, 12000, 16000});
+	REQUIRE(clicks.size() == 5);
+	CHECK(clicks[0].peak == clicks[3].peak); // 3/4: a new bar after three quarters
+	CHECK(clicks[0].peak > clicks[1].peak);
+	run(client, "metronome.audition", {{"enabled", false}});
+	CHECK(run(client, "transport.get").at("countingIn") == true);
+	run(client, "audio.render", {{"frames", 4000}});
+	const auto restored = onsets(capture(client, 0, 24000));
+	CHECK(framesOf(restored) == std::vector<int64_t>{0, 4000, 8000, 12000, 16000, 20000, 22000});
+}
+
+TEST_CASE("click audition keeps musical time at the device rate when it differs from the project", "[integration]")
+{
+	Session session;
+	Client& client = session.client;
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"externallyClocked", true}, {"blockSize", 257}, {"inputChannels", 0},
+			{"captureSeconds", 2}});
+	run(client, "metronome.audition", {{"enabled", true}});
+	run(client, "audio.render", {{"frames", 48000}});
+	CHECK(framesOf(onsets(capture(client, 0, 48000))) == std::vector<int64_t>{0, 24000});
+	CHECK(run(client, "transport.get").at("position") == 0);
+}
+
+TEST_CASE("click audition routes draft MIDI and releases its notes when stopped", "[integration]")
+{
+	Session session;
+	Client& client = session.client;
+	std::vector<ObjectId> instruments;
+	for (int i = 0; i < 2; ++i)
+	{
+		const auto track = run(client, "track.add", {{"type", "instrument"}}).at("track").at("id").get<ObjectId>();
+		instruments.push_back(channelOf(client, track));
+		run(client, "channel.set", {{"channel", instruments.back()}, {"instrument", "noteProbe"}});
+	}
+	const Json draft = {{"audio", {{"enabled", false}}},
+		{"midi", {{"enabled", true}, {"destination", instruments[0]}, {"notes", {{{"note", 60}}}}}}};
+	run(client, "metronome.audition", {{"enabled", true}, {"settings", draft}});
+	run(client, "audio.render", {{"frames", 128}});
+	Json rerouted = draft;
+	rerouted["midi"]["destination"] = instruments[1];
+	run(client, "metronome.audition", {{"enabled", true}, {"settings", rerouted}});
+	run(client, "audio.render", {{"frames", 8000}});
+	run(client, "metronome.audition", {{"enabled", false}});
+	run(client, "audio.render", {{"frames", 128}});
+	const auto count = capture(client, 0, 8256);
+	CHECK(count[127] == 1.0f);
+	CHECK(count[128] == 0.0f); // the old instrument releases the note on rerouting
+	CHECK(count[8000] == 1.0f);
+	CHECK(count[8127] == 1.0f);
+	CHECK(count[8128] == 0.0f); // Stop releases the draft's instrument too
+	CHECK(run(client, "transport.get").at("playing") == false);
+	CHECK(run(client, "metronome.get").at("midi").at("enabled") == false);
 }
 
 TEST_CASE("metronome.set changes the given settings, checks them and is no undo step", "[unit]")

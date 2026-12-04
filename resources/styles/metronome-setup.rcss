@@ -134,3 +134,8 @@
 {
 	display: block;
 }
+
+#metronome-setup .audition-row
+{
+	margin: 8dp 12dp;
+}

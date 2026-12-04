@@ -7,6 +7,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <memory>
 #include <optional>
 #include <string>
@@ -94,6 +96,98 @@ namespace
 		click(app, selector);
 		CHECK(value(app, selector) == picked);
 	}
+
+	void auditionLevel(test::UiApp& app, int level)
+	{
+		REQUIRE(app.waitUntil(
+			[&app, level]
+			{
+				const Json commands = app.call("engine.commandLog").at("commands");
+				return std::any_of(commands.begin(), commands.end(),
+					[level](const Json& entry)
+					{
+						return entry.at("command") == "metronome.audition" &&
+							entry.at("parameters").contains("settings") &&
+							entry.at("parameters").at("settings").at("audio").at("level") == level;
+					});
+			}));
+	}
+}
+
+TEST_CASE("Click Sounds auditions the draft and stops on Stop or closing setup", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.setDpRatio(0.65F);
+	app.appUi().showProject();
+	const Json settings = app.call("metronome.get");
+	const Json transport = app.call("transport.get");
+	for (const std::string action : {"#metronome-cancel", "#metronome-ok", "reset"})
+	{
+		sounds(app);
+		type(app, "#click-audio-level", "-12");
+		click(app, "#click-audition");
+		REQUIRE(app.waitUntil([&app] { return app.call("metronome.auditionStatus").at("enabled") == true; }));
+		CHECK(app.call("metronome.get") == settings);
+		CHECK(app.call("transport.get") == transport);
+		// Invalid edits keep the last valid audition and display the validation error.
+		type(app, "#click-audio-level", "7");
+		click(app, "#click-midi-channel");
+		REQUIRE(app.waitUntil([&app] { return !element(app, "#metronome-message").value("text", "").empty(); }));
+		CHECK(app.call("metronome.auditionStatus").at("enabled") == true);
+		type(app, "#click-audio-level", "-6");
+		click(app, "#click-audition");
+		REQUIRE(app.waitUntil([&app] { return app.call("metronome.auditionStatus").at("enabled") == false; }));
+		click(app, "#click-audition");
+		REQUIRE(app.waitUntil([&app] { return app.call("metronome.auditionStatus").at("enabled") == true; }));
+		const Json log = app.call("engine.commandLog").at("commands");
+		type(app, "#click-audio-level", "-9");
+		click(app, "#click-midi-channel"); // commits the field edit
+		auditionLevel(app, -9);
+		const Json after = app.call("engine.commandLog").at("commands");
+		const auto reads = [](const Json& commands)
+		{
+			return std::count_if(commands.begin(), commands.end(),
+				[](const Json& entry) { return entry.at("command") == "project.get"; });
+		};
+		CHECK(reads(after) == reads(log));
+		if (action == "reset")
+			app.call("project.new");
+		else
+			click(app, action);
+		REQUIRE(closed(app));
+		CHECK(app.call("metronome.auditionStatus").at("enabled") == false);
+		CHECK(app.call("metronome.get").at("audio").at("level") == (action == "#metronome-ok" ? -9 : 0));
+		app.call("metronome.set", {{"audio", {{"level", 0}}}});
+	}
+}
+
+TEST_CASE("Click Sounds live audition plays edited levels without committing settings", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.setDpRatio(0.65F);
+	app.appUi().showProject();
+	app.call("audio.setDevice", {{"sampleRate", 48000}, {"blockSize", 128}, {"captureSeconds", 1}});
+	app.call("metronome.setPattern", {{"numerator", 4}, {"denominator", 4}, {"accents", {1, 1, 1, 1}}});
+	sounds(app);
+	const Json settings = app.call("metronome.set", {{"audio", {{"level", -3}}}}); // another client's edit
+	type(app, "#click-audio-level", "-12");
+	click(app, "#click-audition");
+	REQUIRE(app.waitUntil([&app] { return app.call("metronome.auditionStatus").at("enabled") == true; }));
+	app.call("audio.render", {{"frames", 128}});
+	type(app, "#click-audio-level", "-6");
+	click(app, "#click-midi-channel");
+	auditionLevel(app, -6);
+	app.call("audio.render", {{"frames", 24000}});
+	const auto samples = app.call("audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 24128}})
+							 .at("samples")
+							 .get<std::vector<float>>();
+	const float first = *std::max_element(samples.begin(), samples.begin() + 128);
+	const float second = *std::max_element(samples.begin() + 24000, samples.end());
+	REQUIRE(first > 0.01f);
+	CHECK(std::abs(second / first - std::pow(10.0, 6.0 / 20.0)) < 0.001);
+	CHECK(app.call("metronome.get") == settings);
+	click(app, "#metronome-cancel");
+	REQUIRE(closed(app));
 }
 
 TEST_CASE("the count-in switches in the transport bar and panel follow the metronome settings", "[ui]")
