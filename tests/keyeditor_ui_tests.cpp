@@ -1172,20 +1172,25 @@ TEST_CASE("the line tool's Paint mode draws a note at the pitch under the mouse 
 		[&] { return f.elements("#key-line-menu menuitem[line-mode=paint]").at(0).at("visible") == true; }));
 	f.click(of("#key-line-menu menuitem[line-mode=paint]"));
 	REQUIRE(f.has(".key-tool[key-tool=line]", "checked"));
-	f.drag(f.at(0.5, 50), f.at(7.5, 57));
-	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 8; }));
+	// Up to 57 and back down to 52, a path no line takes: each step gets the pitch the mouse went over there.
+	const std::vector<int> path{50, 52, 55, 57, 57, 55, 54, 52};
+	f.app.ui().press(f.window, f.at(0.5, path[0]), ui::MouseButton::Left);
+	for (size_t i = 1; i < path.size(); ++i)
+	{
+		f.app.ui().move(f.window, f.at(static_cast<double>(i) + 0.5, path[i]));
+		f.app.shell().step(std::chrono::milliseconds(0));
+	}
+	f.app.ui().release(f.window, f.at(7.5, path.back()), ui::MouseButton::Left);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == path.size(); }));
 	f.settle();
-	int last = 0;
-	for (size_t i = 0; i < 8; ++i)
+	for (size_t i = 0; i < path.size(); ++i)
 	{
 		const Json note = f.partNotes()[i];
 		INFO("note " << i);
 		CHECK(note.at("position") == static_cast<int64_t>(i) * g_sixteenth);
-		CHECK(note.at("pitch").get<int>() >= last);
-		last = note.at("pitch").get<int>();
+		CHECK(note.at("pitch") == path[i]);
 	}
-	CHECK(f.partNotes()[0].at("pitch") == 50);
-	CHECK(f.partNotes()[7].at("pitch") == 57);
 }
 
 TEST_CASE("a move released outside the key editor ends without its effect, a draw released there draws", "[ui]")
@@ -1222,6 +1227,21 @@ TEST_CASE("a move released outside the key editor ends without its effect, a dra
 	CHECK(f.partNotes()[1].at("position") == 8 * g_sixteenth);
 	CHECK(f.partNotes()[1].at("length") == 4 * g_sixteenth);
 	CHECK(f.partNotes()[1].at("pitch") == 64);
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note.drawing").empty(); }));
+	// So does the line tool's: with Ctrl released above the editor, a note every sixteenth at the press's pitch up to
+	// the mouse's step.
+	f.tool("line");
+	const ui::Point end = f.at(15.5, 60).point.value_or(ui::Point{});
+	f.app.ui().drag(
+		f.window, f.at(12.5, 60), {"", 0, ui::Point{end.x, f.box(".key-editor").at("y").get<int>() - 4}}, {"ctrl"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 6; }));
+	for (size_t i = 2; i < 6; ++i)
+	{
+		INFO("note " << i);
+		CHECK(f.partNotes()[i].at("position") == static_cast<int64_t>(i + 10) * g_sixteenth);
+		CHECK(f.partNotes()[i].at("pitch") == 60);
+	}
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note.drawing").empty(); }));
 }
 
