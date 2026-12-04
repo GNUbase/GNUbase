@@ -2462,6 +2462,21 @@ TEST_CASE("creating a project asks for its folder, or takes the hub's default lo
 	// A project made otherwise, such as through MCP or Lua, has no folder: Save proposes Untitled.
 	app.call("project.new");
 	savedIn("Untitled.dawproject");
+
+	// A project folder that can't be made, such as one under a file, shows the error and leaves the project as it was.
+	app.call("settings.set", {{"key", "hub.defaultLocation"}, {"value", utf8(dir.path() / "Before.dawproject")}});
+	app.call("track.add", {{"type", "audio"}});
+	app.call("project.save", {{"path", utf8(dir.path() / "After.dawproject")}});
+	app.appUi().openStartScreen();
+	REQUIRE(app.waitUntil([&app] { return !elements(app, "#start-recent listitem").empty(); }));
+	click(app, "#create-empty");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+	CHECK_THAT(elements(app, "#project-error-message").at(0).at("text").get<std::string>(),
+		ContainsSubstring("can't be made"));
+	CHECK(app.call("project.get").at("tracks").size() == 1);
+	CHECK(fs::is_regular_file(dir.path() / "Before.dawproject"));
+	click(app, "#project-error-dialog button[result=ok]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-error-dialog"); }));
 }
 
 TEST_CASE("the Hub Settings dialog and the start screen's Project Location set the hub's settings", "[ui]")
@@ -2476,13 +2491,18 @@ TEST_CASE("the Hub Settings dialog and the start screen's Project Location set t
 		app.ui().key(std::nullopt, "Mod+A");
 		app.ui().text(std::nullopt, text);
 	};
+	const auto folderName = [&app] { return elements(app, "#hub-folder-name").at(0).value("value", std::string()); };
 	app.call("project.save", {{"path", utf8(dir.path() / "Recent.dawproject")}});
+	app.call("settings.set", {{"key", "hub.projectFolderName"}, {"value", "Before"}});
 
-	// Hub Settings opens from the start screen with the settings, which OK sets; Browse... asks for the Default
-	// Location. The start screen opens again.
+	// The start screen hides the Project Location fields while Show Project Location is off. Hub Settings opens from
+	// it with the settings, which OK sets; Browse... asks for the Default Location. The start screen opens again.
 	app.appUi().openStartScreen();
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#start-recent listitem").size() == 1; }));
+	CHECK(!shown(app, "#start-location"));
 	click(app, "#hub-settings");
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#hub-settings-dialog"); }));
+	REQUIRE(app.waitUntil([&] { return folderName() == "Before"; })); // the settings show, so clicks stay
 	CHECK(!shown(app, "#start-screen"));
 	click(app, "#hub-use-default");
 	click(app, "#hub-browse");

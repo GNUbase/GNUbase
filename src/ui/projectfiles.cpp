@@ -225,8 +225,8 @@ namespace gnubase::ui
 			  [this](const engine::Event&)
 			  {
 				  autoSaveWorks();
-				  // A project that createProject made comes with its own reset, before its done: another one has no
-				  // folder until it is saved.
+				  // A project that createProject made comes with its own reset, before project.new answers: another one
+				  // has no folder until it is saved.
 				  m_newProjectFolder.clear();
 				  readLocation();
 			  })),
@@ -339,6 +339,7 @@ namespace gnubase::ui
 			dialog->RemoveEventListener(Rml::EventId::Dblclick, this);
 			dialog->RemoveEventListener(Rml::EventId::Keydown, this);
 			dialog->RemoveEventListener(Rml::EventId::Mousedown, this);
+			dialog->RemoveEventListener(Rml::EventId::Click, this);
 			dialog->RemoveEventListener(g_dialogCloseEvent, this);
 			dialog->RemoveEventListener(Rml::EventId::Unload, this);
 		}

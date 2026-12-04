@@ -1062,14 +1062,15 @@ namespace gnubase::engine::settings
 					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},
 				// The hub's settings (docs/features/project-files.md, reference manual pp. 122-125).
 				{"hub.useDefaultLocation",
-					"Use Default Location: new projects go into hub.projectFolderName in hub.defaultLocation instead "
-					"of a folder that creating them asks for.",
+					"Use Default Location: the projects that the start screen creates go into hub.projectFolderName "
+					"in hub.defaultLocation instead of a folder that creating them asks for (project.new ignores it).",
 					Json{{"type", "boolean"}}, false},
-				{"hub.defaultLocation", "Default Location: the folder that new projects' folders go into.",
+				{"hub.defaultLocation",
+					"Default Location: the folder that the folders of the projects the start screen creates go into.",
 					Json{{"type", "string"}}, ""},
 				{"hub.projectFolderName",
-					"Project Folder Name: the folder in hub.defaultLocation that new projects go into; empty for "
-					"Untitled.",
+					"Project Folder Name: the folder in hub.defaultLocation that the projects the start screen "
+					"creates go into; empty for Untitled.",
 					Json{{"type", "string"}}, ""},
 				{"hub.showFilePaths", "Display File Paths: the start screen shows the recent projects' files.",
 					Json{{"type", "boolean"}}, false},
