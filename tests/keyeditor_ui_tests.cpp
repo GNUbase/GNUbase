@@ -1103,6 +1103,96 @@ TEST_CASE("while the draw tool draws, up and down change the velocity, with Alt 
 	CHECK(f.partNotes()[3].at("length") == g_sixteenth);
 }
 
+TEST_CASE("the line tool draws notes along its line every length quantize step, with Ctrl at one pitch", "[ui]")
+{
+	Fixture f;
+	f.add({});
+	f.tool("line");
+	const auto pitches = [&](size_t from, size_t count)
+	{
+		std::vector<int> found;
+		for (size_t i = from; i < from + count; ++i)
+			found.push_back(f.partNotes()[i].at("pitch").get<int>());
+		return found;
+	};
+
+	// A drag draws a note every sixteenth (Quantize Link) from the press to the mouse, rising along the line
+	// (p. 1213), shown while dragged.
+	const size_t steps = f.app.call("history.get").at("steps").size();
+	f.app.ui().press(f.window, f.at(0.5, 60), ui::MouseButton::Left);
+	f.app.ui().move(f.window, f.at(2.5, 62));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.elements(".key-note.drawing").size() == 3);
+	f.app.ui().move(f.window, f.at(4.5, 64));
+	f.app.ui().release(f.window, f.at(4.5, 64), ui::MouseButton::Left);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 5; }));
+	f.settle();
+	CHECK(f.elements(".key-note.drawing").empty());
+	CHECK(pitches(0, 5) == std::vector<int>{60, 61, 62, 63, 64});
+	for (size_t i = 0; i < 5; ++i)
+	{
+		CHECK(f.partNotes()[i].at("position") == static_cast<int64_t>(i) * g_sixteenth);
+		CHECK(f.partNotes()[i].at("length") == g_sixteenth);
+	}
+	CHECK(f.app.call("history.get").at("steps").size() == steps + 1);
+
+	// With Ctrl (Cmd) the notes stay at the press's pitch; a drag to the left draws from the mouse to the press.
+	f.app.ui().drag(f.window, f.at(11.5, 50), f.at(8.5, 57), {"ctrl"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 9; }));
+	f.settle();
+	CHECK(pitches(5, 4) == std::vector<int>{50, 50, 50, 50});
+	CHECK(f.partNotes()[5].at("position") == 8 * g_sixteenth);
+
+	// Square alternates between the press's and the mouse's pitch every half quantize grid: with notes of a 32nd,
+	// one each.
+	f.click(of("#key-length-quantize"));
+	f.click(of("#key-length-menu menuitem[length=\"1/32\"]"));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("lengthQuantize") == "1/32"; }));
+	f.click(of(".key-tool[key-tool=line]"));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements("#key-line-menu menuitem[line-mode=square]").at(0).at("visible") == true; }));
+	f.click(of("#key-line-menu menuitem[line-mode=square]"));
+	f.drag(f.at(12.25, 55), f.at(13.75, 60));
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 13; }));
+	f.settle();
+	CHECK(pitches(9, 4) == std::vector<int>{55, 60, 55, 60});
+	CHECK(f.partNotes()[12].at("position") == (12 * g_sixteenth) + (3 * g_sixteenth / 2));
+	CHECK(f.partNotes()[12].at("length") == g_sixteenth / 2);
+}
+
+TEST_CASE("the line tool's Paint mode draws a note at the pitch under the mouse at every step it goes over", "[ui]")
+{
+	Fixture f;
+	f.add({});
+	f.tool("line");
+	f.click(of(".key-tool[key-tool=line]"));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements("#key-line-menu menuitem[line-mode=paint]").at(0).at("visible") == true; }));
+	f.click(of("#key-line-menu menuitem[line-mode=paint]"));
+	REQUIRE(f.has(".key-tool[key-tool=line]", "checked"));
+	// Up to 57 and back down to 52, a path no line takes: each step gets the pitch the mouse went over there.
+	const std::vector<int> path{50, 52, 55, 57, 57, 55, 54, 52};
+	f.app.ui().press(f.window, f.at(0.5, path[0]), ui::MouseButton::Left);
+	for (size_t i = 1; i < path.size(); ++i)
+	{
+		f.app.ui().move(f.window, f.at(static_cast<double>(i) + 0.5, path[i]));
+		f.app.shell().step(std::chrono::milliseconds(0));
+	}
+	f.app.ui().release(f.window, f.at(7.5, path.back()), ui::MouseButton::Left);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == path.size(); }));
+	f.settle();
+	for (size_t i = 0; i < path.size(); ++i)
+	{
+		const Json note = f.partNotes()[i];
+		INFO("note " << i);
+		CHECK(note.at("position") == static_cast<int64_t>(i) * g_sixteenth);
+		CHECK(note.at("pitch") == path[i]);
+	}
+}
+
 TEST_CASE("a move released outside the key editor ends without its effect, a draw released there draws", "[ui]")
 {
 	Fixture f;
@@ -1137,6 +1227,21 @@ TEST_CASE("a move released outside the key editor ends without its effect, a dra
 	CHECK(f.partNotes()[1].at("position") == 8 * g_sixteenth);
 	CHECK(f.partNotes()[1].at("length") == 4 * g_sixteenth);
 	CHECK(f.partNotes()[1].at("pitch") == 64);
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note.drawing").empty(); }));
+	// So does the line tool's: with Ctrl released above the editor, a note every sixteenth at the press's pitch up to
+	// the mouse's step.
+	f.tool("line");
+	const ui::Point end = f.at(15.5, 60).point.value_or(ui::Point{});
+	f.app.ui().drag(
+		f.window, f.at(12.5, 60), {"", 0, ui::Point{end.x, f.box(".key-editor").at("y").get<int>() - 4}}, {"ctrl"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 6; }));
+	for (size_t i = 2; i < 6; ++i)
+	{
+		INFO("note " << i);
+		CHECK(f.partNotes()[i].at("position") == static_cast<int64_t>(i + 10) * g_sixteenth);
+		CHECK(f.partNotes()[i].at("pitch") == 60);
+	}
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note.drawing").empty(); }));
 }
 

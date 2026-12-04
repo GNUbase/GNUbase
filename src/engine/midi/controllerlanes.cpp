@@ -114,57 +114,18 @@ namespace gnubase::engine::midi
 			return {{"notes", changed}, {"removed", removed}};
 		}
 
-		// A point of a line: a position from the part's start and a value in the lane's range.
-		struct Point
-		{
-			time::Ticks position = 0;
-			double value = 0.0;
-		};
-
-		Point pointFrom(const Json& parameters, const char* name, double minimum)
+		LinePoint pointFrom(const Json& parameters, const char* name, double minimum)
 		{
 			const Json& item = parameters.at(name);
-			const Point point{item.at("position").get<time::Ticks>(), item.at("value").get<double>()};
+			const LinePoint point{item.at("position").get<time::Ticks>(), item.at("value").get<double>()};
 			require(point.position >= 0, std::string(name) + ".position must not be negative");
 			require(point.value >= minimum && point.value <= 1.0,
 				std::string(name) + ".value must be " + (minimum < 0.0 ? "-1" : "0") + " to 1");
 			return point;
 		}
 
-		// What controller.line draws: the value at a position, from the start value to the end value.
-		struct Shape
-		{
-			std::string mode;
-			Point from;
-			Point to;
-			bool reverse = false;
-			time::Ticks period = 1;
-
-			double at(time::Ticks position) const
-			{
-				const double range = to.value - from.value;
-				if (mode == "line" || mode == "parabola")
-				{
-					const double t = to.position == from.position ? 0.0
-																  : static_cast<double>(position - from.position) /
-							static_cast<double>(to.position - from.position);
-					if (mode == "line")
-						return from.value + (range * t);
-					return from.value + (range * (reverse ? 1.0 - ((1.0 - t) * (1.0 - t)) : t * t));
-				}
-				// The periodic modes go from the start value to the end value and back once a period.
-				const double phase =
-					static_cast<double>((position - from.position) % period) / static_cast<double>(period);
-				if (mode == "sine")
-					return from.value + (range * (1.0 - std::cos(2.0 * g_pi * phase)) / 2.0);
-				if (mode == "triangle")
-					return from.value + (range * (1.0 - std::abs((2.0 * phase) - 1.0)));
-				return phase < 0.5 ? from.value : to.value; // square
-			}
-		};
-
 		// Sets the field that a note lane shows on the notes in the shape's range.
-		Json lineOnNotes(MidiPart& part, const std::string& lane, const Shape& shape, const Json& parameters,
+		Json lineOnNotes(MidiPart& part, const std::string& lane, const LineShape& shape, const Json& parameters,
 			CommandContext& context)
 		{
 			Json changed = Json::array();
@@ -190,7 +151,7 @@ namespace gnubase::engine::midi
 		}
 
 		// Replaces the lane's controller events in the shape's range with events every density ticks and at its end.
-		Json lineOnControllers(Project& project, MidiPart& part, const Json& lane, const Shape& shape,
+		Json lineOnControllers(Project& project, MidiPart& part, const Json& lane, const LineShape& shape,
 			time::Ticks density, CommandContext& context)
 		{
 			const std::optional<ControllerType> laneType = controllerTypeFromName(lane.at("type").get<std::string>());
@@ -252,7 +213,7 @@ namespace gnubase::engine::midi
 			require(number >= 0 && number <= 127, "lane.number must be 0 to 127");
 			require(channel >= 0 && channel <= 15, "lane.channel must be 0 to 15");
 			const double minimum = type == "velocityVariance" ? -1.0 : 0.0;
-			const Shape shape{parameters.at("mode").get<std::string>(), pointFrom(parameters, "from", minimum),
+			const LineShape shape{parameters.at("mode").get<std::string>(), pointFrom(parameters, "from", minimum),
 				pointFrom(parameters, "to", minimum), parameters.value("reverse", false),
 				parameters.value("period", project.quantize.grid.ticks())};
 			require(shape.from.position <= shape.to.position, "from.position must not be after to.position");
@@ -504,6 +465,27 @@ namespace gnubase::engine::midi
 			context.emit("controller.added", {{"part", part.id}, {"controllers", added}});
 			return {{"controllers", added}, {"removed", removed}};
 		}
+	}
+
+	double LineShape::at(time::Ticks position) const
+	{
+		const double range = to.value - from.value;
+		if (mode == "line" || mode == "parabola")
+		{
+			const double t = to.position == from.position
+				? 0.0
+				: static_cast<double>(position - from.position) / static_cast<double>(to.position - from.position);
+			if (mode == "line")
+				return from.value + (range * t);
+			return from.value + (range * (reverse ? 1.0 - ((1.0 - t) * (1.0 - t)) : t * t));
+		}
+		// The periodic modes go from the start value to the end value and back once a period.
+		const double phase = static_cast<double>((position - from.position) % period) / static_cast<double>(period);
+		if (mode == "sine")
+			return from.value + (range * (1.0 - std::cos(2.0 * g_pi * phase)) / 2.0);
+		if (mode == "triangle")
+			return from.value + (range * (1.0 - std::abs((2.0 * phase) - 1.0)));
+		return phase < 0.5 ? from.value : to.value; // square
 	}
 
 	bool isLaneType(const std::string& type)
