@@ -161,7 +161,9 @@ namespace gnubase::engine
 					return viewJson(project, mixer);
 				MixerView& view = project.mixers[mixer];
 				(redo ? undone : redone).push_back(view);
-				view = from.back();
+				// Only what it shows goes back: the zoom palette's steps stay.
+				view.hidden = from.back().hidden;
+				view.hiddenTypes = from.back().hiddenTypes;
 				from.pop_back();
 				return announce(project, mixer, context);
 			};
@@ -225,15 +227,20 @@ namespace gnubase::engine
 			{"enum", std::vector<std::string>(g_mixerChannelTypes.begin(), g_mixerChannelTypes.end())}};
 		const Json hiddenSchema = {{"type", "array"}, {"items", {{"type", "integer"}}}};
 		const Json typesSchema = {{"type", "array"}, {"items", typeSchema}};
-		const Json viewSchema = {{"type", "object"},
-			{"properties", {{"mixer", mixerSchema}, {"hidden", hiddenSchema}, {"hiddenTypes", typesSchema}}},
-			{"required", {"mixer", "hidden", "hiddenTypes"}}};
+		const Json zoomSchema = {{"type", "integer"}, {"minimum", 1}, {"maximum", g_mixerZoomSteps}};
+		const Json viewProperties = {{"mixer", mixerSchema}, {"hidden", hiddenSchema}, {"hiddenTypes", typesSchema},
+			{"channelWidth", zoomSchema}, {"sectionHeight", zoomSchema}};
+		const Json viewSchema = {{"type", "object"}, {"properties", viewProperties},
+			{"required", {"mixer", "hidden", "hiddenTypes", "channelWidth", "sectionHeight"}}};
 		const std::string viewText =
 			"mixer: lower (the mixer in the project window's lower zone) or window1 to window4 (the mixer windows). "
 			"hidden: the channels and busses (by id) it doesn't show. hiddenTypes: the channel types its filter hides: "
-			"input, audio, instrument, midi, group (also folders' group channels), effect, vca and output.";
+			"input, audio, instrument, midi, group (also folders' group channels), effect, vca and output. "
+			"channelWidth and sectionHeight: its zoom palette's steps (reference manual p. 448), from 1 (the narrowest "
+			"strips, the lowest sections) to " +
+			std::to_string(g_mixerZoomSteps) + ", " + std::to_string(g_mixerZoomDefault) + " by default.";
 
-		engine.registerCommand({"mixer.get", 1, "What a mixer hides. " + viewText,
+		engine.registerCommand({"mixer.get", 1, "What a mixer hides and its zoom. " + viewText,
 								   {{"type", "object"}, {"properties", {{"mixer", mixerSchema}}},
 									   {"required", {"mixer"}}, {"additionalProperties", false}},
 								   viewSchema, true},
@@ -242,12 +249,11 @@ namespace gnubase::engine
 
 		model.addEdit(engine,
 			{"mixer.set", 1,
-				"Changes what a mixer hides; what isn't given stays. " + viewText +
+				"Changes what a mixer hides and its zoom; what isn't given stays. " + viewText +
 					" Each mixer has its own; they are settings, not undo steps, saved with the project. Emits "
 					"mixer.changed with the mixer's view.",
-				{{"type", "object"},
-					{"properties", {{"mixer", mixerSchema}, {"hidden", hiddenSchema}, {"hiddenTypes", typesSchema}}},
-					{"required", {"mixer"}}, {"additionalProperties", false}},
+				{{"type", "object"}, {"properties", viewProperties}, {"required", {"mixer"}},
+					{"additionalProperties", false}},
 				viewSchema, false},
 			"Change mixer view",
 			[](Project& project, CommandContext& context)
@@ -275,6 +281,8 @@ namespace gnubase::engine
 						if (std::find(given.begin(), given.end(), type) != given.end())
 							view.hiddenTypes.emplace_back(type);
 				}
+				view.channelWidth = parameters.value("channelWidth", view.channelWidth);
+				view.sectionHeight = parameters.value("sectionHeight", view.sectionHeight);
 				Json result = announce(project, mixer, context);
 				if (!sameView(before, view))
 					recordMixerView(project, mixer, before);

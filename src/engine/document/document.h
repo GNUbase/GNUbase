@@ -1644,11 +1644,18 @@ namespace gnubase::engine
 	inline constexpr std::array<const char*, 8> g_mixerChannelTypes = {
 		"input", "audio", "instrument", "midi", "group", "effect", "vca", "output"};
 
-	// What a mixer hides (#106, docs/features/mixer-window.md): channels and busses by id, and channel types.
+	// The steps of a mixer's zoom palette (reference manual p. 448), from 1, and the default step.
+	inline constexpr int g_mixerZoomSteps = 5;
+	inline constexpr int g_mixerZoomDefault = 2;
+
+	// What a mixer hides (#106, docs/features/mixer-window.md): channels and busses by id, and channel types; and its
+	// zoom palette's channel width and section height (#542), steps from 1 to g_mixerZoomSteps.
 	struct MixerView
 	{
 		std::vector<ObjectId> hidden;
 		std::vector<std::string> hiddenTypes; // from g_mixerChannelTypes
+		int channelWidth = g_mixerZoomDefault;
+		int sectionHeight = g_mixerZoomDefault;
 	};
 
 	// A track visibility configuration (#166, reference manual p. 58): a name for a set of hidden tracks.
