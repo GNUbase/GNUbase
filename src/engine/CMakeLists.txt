@@ -108,6 +108,7 @@ add_library(gnubase-engine STATIC
 	audio/midiports.cpp audio/midiports.h
 	audio/miditap.cpp audio/miditap.h
 	audio/mixdown.cpp
+	audio/mixdown.h
 	audio/performance.cpp audio/performance.h
 	audio/playback.cpp audio/playback.h
 	audio/recorder.cpp audio/recorder.h
@@ -137,6 +138,8 @@ add_library(gnubase-engine STATIC
 	document/drumtrack.cpp document/drumtrack.h
 	document/editors.cpp document/editors.h
 	document/eventedits.cpp
+	document/exportqueue.cpp
+	document/exportqueue.h
 	document/fadeedits.cpp
 	document/history.cpp document/history.h
 	document/hitpoints.cpp document/hitpoints.h

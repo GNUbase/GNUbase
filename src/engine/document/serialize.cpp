@@ -3,6 +3,7 @@
 
 #include "engine/document/chordpads.h"
 #include "engine/document/chordtrack.h"
+#include "engine/document/exportqueue.h"
 #include "engine/document/stripparameters.h"
 
 #include "engine/document/linkgroups.h"
@@ -1339,7 +1340,8 @@ namespace gnubase::engine
 			{"activeMarkerTrack", project.activeMarkerTrack}, {"snap", toJson(project.snap)},
 			{"nudge", toJson(project.nudge)}, {"mixers", mixersJson(project.mixers)},
 			{"trackVisibility", toJson(project.trackVisibility)}, {"trackLayout", toJson(project.trackLayout)},
-			{"metronome", metronome::toJson(project.metronome)}, {"workspaces", toJson(project.workspaces)}};
+			{"metronome", metronome::toJson(project.metronome)}, {"workspaces", toJson(project.workspaces)},
+			{"exportQueue", exportQueueJson(project.exportQueue)}};
 		json.update(toJson(project.setup));
 		if (!project.presetKeeps.empty())
 			json["presetKeeps"] = project.presetKeeps;
@@ -3053,6 +3055,7 @@ namespace gnubase::engine
 		project.trackVisibility = trackVisibilityFromJson(json.value("trackVisibility", Json::object()));
 		project.trackLayout = trackLayoutFromJson(json.value("trackLayout", Json::object())); // before #491: none
 		project.workspaces = workspacesFromJson(json.value("workspaces", Json::object()));    // before #163: none
+		project.exportQueue = exportQueueFromJson(json.value("exportQueue", Json::array()));  // before #115: empty
 		{
 			// Only the project's tracks have heights and only folders fold: a hand-edited file's others are left out
 			// (#991).

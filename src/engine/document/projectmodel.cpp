@@ -12,6 +12,7 @@
 #include "engine/document/chordtrack.h"
 #include "engine/document/drumtrack.h"
 #include "engine/document/editors.h"
+#include "engine/document/exportqueue.h"
 #include "engine/document/hitpoints.h"
 #include "engine/document/latencycommands.h"
 #include "engine/document/linkgroups.h"
@@ -5948,6 +5949,7 @@ namespace gnubase::engine
 		registerAudioFileCommands(engine, jobs);
 		registerRecordingCommands(engine, jobs);
 		registerRenderCommands(engine);
+		registerExportQueueCommands(*this, engine);
 		registerPoolCommands(engine, jobs);
 		registerFadeCommands(engine);
 		registerVolumeCurveCommands(*this, engine);

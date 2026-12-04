@@ -85,6 +85,29 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   be made for the render; the error names the plugin and its channel. All 30 seconds are rendered: the processors'
   `tail()` could end it sooner, but instruments and samplers don't report their release in it.
 
+## Saved export queue
+
+The engine stores up to 20 ordered export definitions with the project (pp. 1490–1494), in the native metadata of its
+DAWproject container. `mixdown.queueGet` returns `{entries}`; each entry has `settings`, using `mixdown.export`'s
+parameters, and `projectSampleRate`, the rate in which its range's sample positions were captured. Adding requires an
+explicit folder, name, channel list, start and end. The folder becomes absolute; omitted format, bit depth, output
+sample rate, channel mode, conflict policy, dither, render point and tail get their current defaults. Enabled Broadcast
+Wave metadata captures missing description, author and reference strings from the preferences. Later locator, preference
+or project sample rate changes leave these saved definitions unchanged.
+
+`mixdown.queueAdd` appends `{settings}`; `mixdown.queueUpdate` replaces the definition at its zero-based `index` with
+`settings`; `mixdown.queueRemove` erases `index`; `mixdown.queueClear` removes all entries. Each returns `{entries}`.
+Adding and updating check the range, formats and audio targets before changing anything, without needing a device,
+creating a folder, writing files or starting jobs. The format schema and checks are shared with `mixdown.export`.
+Changes mark the project modified and emit `mixdown.queueChanged` with `{entries}`, without creating musical undo steps
+or rebuilding the audio graph. Identical updates and clearing an empty queue do neither. These commands cannot run
+inside `history.transaction`. Reading the queue and its change event contain only queue definitions.
+
+Old projects start with an empty queue. Malformed saved entries are ignored, keeping up to 20 valid definitions.
+References to deleted channels stay in the queue when saving, loading or undoing unrelated edits, so a client can repair
+them with Update. Updating rechecks those references. This slice manages saved definitions only; queue execution,
+progress, cancellation cleanup and the dialog controls follow separately.
+
 ## In the UI
 
 - **File > Export > Audio Mixdown...** (`file.exportMixdown`) opens `resources/ui/export-mixdown.rml`. Its Lua lists the
@@ -115,8 +138,9 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
 - Cycle marker and arranger ranges (p. 1480), and the Effects choices for several channels: dry, and through groups,
   sends and the master (p. 1484).
 - Marker and iXML chunks; the Broadcast Wave chunk in the export dialog.
-- The export queue, saved with the project (pp. 1490–1494); file format presets (p. 1501); naming schemes
-  (pp. 1486–1488); Always Ask for conflicts; After Export (create an audio track, insert into the pool, new project).
+- Serial export queue execution, progress, cancellation cleanup and its dialog controls (pp. 1490–1494); file format
+  presets (p. 1501); naming schemes (pp. 1486–1488); Always Ask for conflicts; After Export (create an audio track,
+  insert into the pool, new project).
 - Keep Dialog Open; a folder chooser and recent paths; Show in Explorer/Finder; channel search and syncing the
   selection with the mixer.
 - AIFF files with 32- and 64-bit float samples (p. 1497).
@@ -138,6 +162,11 @@ MIDI played into the live engine with `midi.inject` stays out of an export. `tes
 that a second client can edit and remove an exported track while the job is held, without changing its audio, and that
 exports take no track locks. `tests/mixdown_ui_tests.cpp` drives the real export dialog, the render progress and Cancel
 through the automation API.
+
+`tests/exportqueue_tests.cpp` checks captured defaults and range rates, the 20-entry limit, ordered add/update/remove
+and clear, atomic rejection of invalid settings and audio targets, save/load, old and malformed data, missing channel
+references, dirty revisions, no-op updates, bounded change events and survival across unrelated undo. It also checks
+that queue changes leave the audio graph unchanged and cannot join musical history transactions.
 
 The Export as cases in `tests/mixdown_ui_tests.cpp` check all four choices, the default, Cancel and reopening, and
 compare the exported files and samples with the corresponding engine exports on mono, stereo and 5.1 outputs. They cover
