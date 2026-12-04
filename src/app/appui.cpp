@@ -3646,7 +3646,10 @@ namespace gnubase::app
 					{
 						if (field && field->GetOwnerDocument() != nullptr &&
 							field->GetOwnerDocument()->GetParentNode() != nullptr)
+						{
 							field->SetAttribute("value", file.u8string());
+							field->DispatchEvent(Rml::EventId::Change, {});
+						}
 					});
 				return engine::Json::object();
 			});

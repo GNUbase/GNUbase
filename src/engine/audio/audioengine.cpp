@@ -565,6 +565,8 @@ namespace gnubase::engine
 
 	void AudioEngine::sync()
 	{
+		if (m_clickAudition && m_snapshots.latest().opened != m_opened)
+			auditionClick(std::nullopt);
 		// A new record bit depth is only announced, for the status line's record format.
 		const std::string depth = m_snapshots.latest().recordBitDepth;
 		bool announce = !m_recordBitDepth.empty() && depth != m_recordBitDepth;
@@ -1010,7 +1012,7 @@ namespace gnubase::engine
 			// Drum sounds on the port of the channel's MIDI device share the channel's notes there.
 			if (const auto shared = kept.find(key); shared != kept.end())
 			{
-				program.midiOutputs.push_back({node, slot, shared->second, sounds, output, send != 0});
+				program.midiOutputs.push_back({node, slot, shared->second, sounds, output, send != 0 || source == 0});
 				return;
 			}
 			std::shared_ptr<MidiPorts::HeldNotes> held;
@@ -1025,7 +1027,7 @@ namespace gnubase::engine
 			}
 			if (!held)
 				held = std::make_shared<MidiPorts::HeldNotes>();
-			program.midiOutputs.push_back({node, slot, held, sounds, output, send != 0});
+			program.midiOutputs.push_back({node, slot, held, sounds, output, send != 0 || source == 0});
 			kept.emplace(key, std::move(held));
 		};
 		for (const RenderChannel& channel : snapshot.channels)
@@ -1045,8 +1047,8 @@ namespace gnubase::engine
 					attach(channel.id, found->second.node, send.port, nullptr, {}, s + 1);
 			}
 		}
-		if (snapshot.metronome.midi && m_clickNode >= 0)
-			attach(0, m_clickNode, snapshot.metronome.port, nullptr, {});
+		if (clickSettings(snapshot).midi && m_clickNode >= 0)
+			attach(0, m_clickNode, clickSettings(snapshot).port, nullptr, {});
 		for (auto& [key, held] : m_portNotes)
 			if (held)
 				m_portReleases.push_back({key, std::move(held), generation});
@@ -1722,27 +1724,89 @@ namespace gnubase::engine
 		m_channelStates.swap(states);
 	}
 
-	void AudioEngine::attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation)
+	const metronome::MetronomeSettings& AudioEngine::clickSettings(const RenderSnapshot& snapshot) const
 	{
-		// Always there, so the metronome switch (transport.set metronome) clicks without a rebuild.
-		const metronome::MetronomeSettings& settings = snapshot.metronome;
+		return m_clickAudition ? m_clickDraft : snapshot.metronome;
+	}
+
+	void AudioEngine::auditionClick(std::optional<metronome::MetronomeSettings> settings)
+	{
+		const RenderSnapshot& snapshot = m_snapshots.latest();
+		const auto route = [](const metronome::MetronomeSettings& click)
+		{ return std::make_tuple(click.audio, click.outputs, click.midi, click.destination, click.port); };
+		const auto before = route(clickSettings(snapshot));
+		if (settings.has_value())
+		{
+			if (!m_device)
+				throw CommandError("there is no audio device; set one with audio.setDevice");
+			if (!m_clickAudition)
+			{
+				++m_clickAuditionSerial;
+				const time::Ticks at = snapshot.tempo.toTicks(m_transport.position(), snapshot.sampleRate);
+				m_clickTimeline = {
+					snapshot.tempo.bpmAt(at), snapshot.signatures.signatureAt(at), m_device->format().sampleRate};
+			}
+			m_clickDraft = std::move(settings.value());
+			// The snapshot resolves the project's default output; the draft needs the same resolution.
+			auto& outputs = m_clickDraft.outputs;
+			outputs.erase(std::remove_if(outputs.begin(), outputs.end(),
+							  [&snapshot](ObjectId id)
+							  {
+								  return std::none_of(snapshot.busses.begin(), snapshot.busses.end(),
+									  [id](const RenderBus& bus)
+									  { return bus.id == id && bus.direction == BusDirection::Output; });
+							  }),
+				outputs.end());
+			if (outputs.empty())
+				for (const RenderBus& bus : snapshot.busses)
+					if (bus.mainMix)
+						outputs.push_back(bus.id);
+		}
+		m_clickAudition = settings.has_value();
+		m_clickSource.reset();
+		if (m_device)
+		{
+			if (route(clickSettings(snapshot)) == before)
+				configureClick(snapshot); // level and sound edits publish only the click, not a new project graph
+			else
+				rebuild();
+		}
+		if (m_engine != nullptr)
+			m_engine->broadcast("metronome.auditionChanged", {{"enabled", m_clickAudition}});
+	}
+
+	void AudioEngine::configureClick(const RenderSnapshot& snapshot)
+	{
+		const metronome::MetronomeSettings& settings = clickSettings(snapshot);
 		const double deviceRate = m_device->format().sampleRate;
 		std::array<metronome::SoundLibrary::Stamp, metronome::g_accents> samples;
 		if (settings.sounds == metronome::Sounds::Samples)
 			for (size_t accent = 0; accent < samples.size(); ++accent)
 				if (!settings.samples[accent].path.empty())
 					samples[accent] = metronome::SoundLibrary::stamp(settings.samples[accent].path);
-		const bool same = m_clickSource && m_clickSource->settings == settings &&
-			m_clickSource->tempo == snapshot.tempo && m_clickSource->signatures == snapshot.signatures &&
-			m_clickSource->projectRate == snapshot.sampleRate && m_clickSource->deviceRate == deviceRate &&
-			m_clickSource->samples == samples;
+		bool same = false;
+		if (m_clickSource.has_value())
+		{
+			const ClickSource& source = m_clickSource.value();
+			same = source.settings == settings && source.tempo == snapshot.tempo &&
+				source.signatures == snapshot.signatures && source.projectRate == snapshot.sampleRate &&
+				source.deviceRate == deviceRate && source.samples == samples;
+		}
 		if (!same)
 		{
-			m_metronome->setConfig(metronome::compile(
-				settings, snapshot.tempo, snapshot.signatures, snapshot.sampleRate, deviceRate, m_clickSounds));
+			m_metronome->setConfig(
+				metronome::compile(settings, snapshot.tempo, snapshot.signatures, snapshot.sampleRate, deviceRate,
+					m_clickSounds, m_clickAudition ? m_clickAuditionSerial : 0, m_clickTimeline));
 			m_clickSource =
 				ClickSource{settings, snapshot.tempo, snapshot.signatures, snapshot.sampleRate, deviceRate, samples};
 		}
+	}
+
+	void AudioEngine::attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation)
+	{
+		// Always there, so the metronome switch (transport.set metronome) clicks without a rebuild.
+		configureClick(snapshot);
+		const metronome::MetronomeSettings& settings = clickSettings(snapshot);
 
 		// After every other node, so busses add the click last. Outputs and destinations that are gone are left out.
 		const int node = static_cast<int>(desc.nodes.size());
@@ -2161,6 +2225,13 @@ namespace gnubase::engine
 
 	void AudioEngine::closeDevice()
 	{
+		if (m_clickAudition)
+		{
+			m_clickAudition = false;
+			m_clickSource.reset();
+			if (m_engine != nullptr)
+				m_engine->broadcast("metronome.auditionChanged", {{"enabled", false}});
+		}
 		if (m_device || m_lost)
 			++m_closed;
 		stopDevice();

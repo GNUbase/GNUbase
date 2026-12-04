@@ -533,6 +533,22 @@ TEST_CASE("the default theme's bars, tabs and inspector headers are flat, the ot
 			CHECK(value(last(".transport .primary-time"), "color") == token("text"));
 			CHECK(value(last(".transport .primary-time"), "font-size") ==
 				std::to_string(tokens.at("fontSizes").at("title").get<int>()) + "dp");
+			// The inspector's track name in the titles' font, not in a display, its section headers without bars until
+			// the mouse is over them; the info line's values plain, and thin lines between the info line's and the
+			// status line's fields (#1316).
+			CHECK(value(last(".inspector-header .inspector-color[color]"), "display") == "block");
+			CHECK(value(last(".inspector-header textdisplay"), "decorator") == "none");
+			CHECK(value(last(".inspector-header textdisplay"), "font-family") ==
+				tokens.at("fontFamilies").at("ui").get<std::string>());
+			CHECK(value(last(header), "background-color") == "transparent");
+			CHECK(value(last(header + ":hover"), "background-color").rfind('#', 0) == 0);
+			CHECK(value(last(".info-line .info-field textdisplay"), "decorator") == "none");
+			// The lines only before fields after a shown one, so that the first shown field has none.
+			const std::string divided = ".info-line .info-field:not(.unavailable):not(.hidden) ~ .info-field, "
+										".status-line .status-field:not(.hidden) ~ .status-field";
+			CHECK(value(last(divided), "border-left-color") == token("border"));
+			CHECK(value(last(divided), "border-left-width") ==
+				std::to_string(tokens.at("borderWidths").at("hairline").get<int>()) + "dp");
 			// Zones as rounded panels on the surface.
 			CHECK(!value(last(".docking [zone]"), "border-radius").empty());
 			CHECK(value(last(".docking [zone]"), "background-color") == token("surface"));
@@ -585,8 +601,15 @@ TEST_CASE("the default theme's bars, tabs and inspector headers are flat, the ot
 			CHECK(last(".track-list").find("background-color: " + background) == std::string::npos);
 			CHECK(last(".track-list listitem.selected").find("list-item-selected.svg") != std::string::npos);
 			CHECK(file("list-item-selected.svg").find("stroke=") != std::string::npos);
-			// Mixer channel strips as raised panels, the transport bar's time displays as plain digits.
+			// Mixer channel strips as raised panels, a selected one lit as the track list's selected row, its Edit
+			// Channel Settings button in the toggles' look (#1317); the transport bar's time displays as plain digits.
 			CHECK(last(".mixer-channel").find("border-radius") != std::string::npos);
+			CHECK(value(last(".mixer-channel.selected"), "decorator").find("list-item-selected.svg") !=
+				std::string::npos);
+			CHECK(value(last(".mixer-channel button.mixer-edit"), "decorator").find("toggle-off.svg") !=
+				std::string::npos);
+			CHECK(value(last(".mixer-channel button.mixer-edit:hover"), "decorator").find("toggle-hover.svg") !=
+				std::string::npos);
 			CHECK(last(".transport .display").find("decorator: none") != std::string::npos);
 			// A light fader cap with grip lines; a knob without a fixed accent arc.
 			CHECK(file("fader-cap.svg").find("linearGradient") != std::string::npos);
@@ -637,8 +660,10 @@ TEST_CASE("the default theme's bars, tabs and inspector headers are flat, the ot
 			CHECK(file("dropdown-button-hover.svg") == file("button-hover.svg"));
 			CHECK(file("dropdown-button-pressed.svg") == file("button-pressed.svg"));
 			CHECK(file("dropdown-button-disabled.svg") == file("button-disabled.svg"));
-			// The primary time display in the displays' size, as before.
+			// The primary time display in the displays' size, as before, and no swatch before the inspector's track
+			// name.
 			CHECK(value(last(".transport .primary-time"), "font-size").empty());
+			CHECK(value(last(".inspector-header .inspector-color[color]"), "display").empty());
 			// The tempo keeps the displays' skin.
 			CHECK(value(last(".transport .transport-section valuefield"), "decorator") ==
 				value(last(".display, valuefield"), "decorator"));

@@ -20,6 +20,7 @@
 #include "ui/rmlui.h"
 #include "ui/tracklist.h"
 
+#include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
@@ -881,6 +882,106 @@ TEST_CASE("the info line shows the selected automation points, and its Terminato
 	CHECK(hasClass(window.app, "#info-line", "markers"));
 	CHECK_FALSE(hasClass(window.app, "#info-line [info-field=name]", "unavailable"));
 	CHECK(element(window.app, "#info-line [info-field=name] .info-label").at("text") == "Description");
+}
+
+TEST_CASE("the default theme's inspector, info line and status line look as the mockup shows them", "[ui]")
+{
+	// #1316: the track's name in the titles' font over section headers without bars, the info line's values plain after
+	// their muted labels, and thin lines between the info line's and the status line's fields. CI's screens are 1024
+	// pixels wide.
+	Window window(1000);
+	window.app.appUi().docking().setVisible("project", "statusLine", true);
+	const uint64_t keys = window.addTrack({{"type", "midi"}, {"name", "Keys"}, {"color", "#e12ad8"}});
+	const uint64_t verse = window.addPart(keys, 4 * g_quarter, 8 * g_quarter, "Verse");
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("midiParts").size() == 1; }));
+	window.list.select({keys});
+	window.display.select({verse});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	REQUIRE(window.shows("#info-line textdisplay[field=name]", "Verse"));
+	REQUIRE(window.app.waitUntil([&] { return !element(window.app, "#record-time").value("text", "").empty(); }));
+	window.app.shell().step(std::chrono::milliseconds(0));
+
+	// Each of them cut from the window, the inspector's top only, so that its later sections don't touch the image.
+	const ui::Image shot = window.app.screenshot("inspector-info-status-window", {1000, 600});
+	const auto cut = [&](const std::string& selector, int most)
+	{
+		const Json box = element(window.app, selector).at("box");
+		const int x = box.at("x").get<int>();
+		const int y = box.at("y").get<int>();
+		const int width = box.at("width").get<int>();
+		const int height = std::min(box.at("height").get<int>(), most);
+		REQUIRE(x >= 0);
+		REQUIRE(y >= 0);
+		REQUIRE(x + width <= shot.width);
+		REQUIRE(y + height <= shot.height);
+		ui::Image part{width, height, {}};
+		for (int row = y; row < y + height; ++row)
+		{
+			const auto begin = shot.pixels.begin() + (((static_cast<std::ptrdiff_t>(row) * shot.width) + x) * 4);
+			part.pixels.insert(part.pixels.end(), begin, begin + (static_cast<std::ptrdiff_t>(width) * 4));
+		}
+		return part;
+	};
+	test::UiApp::checkGolden("default-theme-inspector", cut(".inspector", 240));
+	test::UiApp::checkGolden("default-theme-info-line", cut("#info-line", 40));
+	test::UiApp::checkGolden("default-theme-status-line", cut("#status-line", 40));
+
+	// A line only before the fields after a shown one: with a selection range, which has no Name, Range Start is the
+	// first shown field and has none.
+	const auto line = [&window](const std::string& field)
+	{
+		window.app.shell().step(std::chrono::milliseconds(0));
+		Rml::Context& context = window.app.main().context();
+		Rml::Element* found = nullptr;
+		for (int i = 0; i < context.GetNumDocuments() && found == nullptr; ++i)
+			found = context.GetDocument(i)->QuerySelector("#info-line [info-field=" + field + "]");
+		REQUIRE(found != nullptr);
+		return found->GetBox().GetEdge(Rml::BoxArea::Border, Rml::BoxEdge::Left);
+	};
+	CHECK(line("start") > 0.0F);
+	window.display.setTool(ui::Tool::RangeSelection);
+	window.display.setRange(ui::RangeSelection{48000, 96000, {keys}});
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, "#info-line [info-field=name]", "unavailable"); }));
+	CHECK(line("start") == 0.0F);
+	CHECK(line("end") > 0.0F);
+}
+
+TEST_CASE("the default theme's inspector shows the selected track's color before its name", "[ui]")
+{
+	// #1316: a swatch in the track's color, which is user data, following a change of it; a track without a color has
+	// none.
+	Window window;
+	const uint64_t keys = window.addTrack({{"type", "midi"}, {"name", "Keys"}, {"color", "#e12ad8"}});
+	const uint64_t plain = window.addTrack({{"type", "midi"}, {"name", "Plain"}});
+	const std::string selector = ".inspector .inspector-color";
+	const auto swatch = [&window, &selector]
+	{
+		window.app.shell().step(std::chrono::milliseconds(0));
+		Rml::Context& context = window.app.main().context();
+		Rml::Element* found = nullptr;
+		for (int i = 0; i < context.GetNumDocuments() && found == nullptr; ++i)
+			found = context.GetDocument(i)->QuerySelector(selector);
+		REQUIRE(found != nullptr);
+		return found;
+	};
+	const auto shows = [&](const std::string& color)
+	{ return window.app.waitUntil([&] { return attribute(window.app, selector, "color") == color; }); };
+
+	window.list.select({keys});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	REQUIRE(shows("#e12ad8"));
+	CHECK(swatch()->GetComputedValues().background_color() == Rml::Colourb(0xe1, 0x2a, 0xd8, 255));
+	CHECK(swatch()->GetComputedValues().display() != Rml::Style::Display::None);
+	CHECK(swatch()->GetBox().GetSize().x > 0.0F);
+
+	window.call("track.set", {{"track", keys}, {"color", "#20c040"}});
+	REQUIRE(shows("#20c040"));
+	CHECK(swatch()->GetComputedValues().background_color() == Rml::Colourb(0x20, 0xc0, 0x40, 255));
+
+	window.list.select({plain});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Plain"));
+	REQUIRE(shows(""));
+	CHECK(swatch()->GetComputedValues().display() == Rml::Style::Display::None);
 }
 
 TEST_CASE("the inspector shows the selected track, and its controls change the track's channel", "[ui]")

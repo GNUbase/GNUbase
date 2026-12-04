@@ -3,6 +3,7 @@
 // as audio.render does, and writes what busses and channels put out to audio files; mixdown.quickExport writes the
 // main mix of every event, with the tail of the effects. Each file is written twice: first as it is rendered, at
 // 32-bit float into a part file next to it, then from there into its format, normalized and dithered.
+#include "engine/audio/mixdown.h"
 #include "engine/audio/audioengine.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/resampler.h"
@@ -846,6 +847,29 @@ namespace gnubase::engine
 		};
 	}
 
+	Json mixdownParameters()
+	{
+		return Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["folder", "name"],
+					"properties": {"folder": {"type": "string"}, "name": {"type": "string", "minLength": 1},
+					"channels": {"type": "array", "items": {"type": "integer"}},
+					"start": {"type": "integer", "minimum": 0}, "end": {"type": "integer", "minimum": 0},
+					"format": {"type": "string", "enum": ["wav", "aiff", "flac"]},
+					"channelMode": {"type": "string", "enum": ["interleaved", "split", "mono", "leftRight"]},
+					"sampleFormat": {"type": "string", "enum": ["int16", "int24", "int32", "float32", "float64"]},
+					"sampleRate": {"type": "number"}, "dither": {"type": "boolean"}, "normalize": {"type": "number"},
+					"conflicts": {"type": "string", "enum": ["unique", "overwrite"]},
+					"broadcastWave": {"type": "object", "additionalProperties": false, "properties": {
+						"description": {"type": "string"}, "author": {"type": "string"},
+						"reference": {"type": "string"}}},
+											"point": {"type": "string", "enum": ["output", "panner", "strip", "inserts", "source"]},
+											"tail": {"type": "number", "minimum": 0, "maximum": 60}}})");
+	}
+
+	void checkMixdownFormat(const Json& parameters, double projectRate)
+	{
+		(void)formatFrom(parameters, projectRate);
+	}
+
 	void AudioEngine::registerMixdownCommands(Engine& engine)
 	{
 		engine.registerCommand(
@@ -885,20 +909,7 @@ namespace gnubase::engine
 				"completion "
 				"are job.progress and job.finished events. Rendering uses a private starting snapshot and leaves "
 				"playback running.",
-				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["folder", "name"],
-					"properties": {"folder": {"type": "string"}, "name": {"type": "string", "minLength": 1},
-					"channels": {"type": "array", "items": {"type": "integer"}},
-					"start": {"type": "integer", "minimum": 0}, "end": {"type": "integer", "minimum": 0},
-					"format": {"type": "string", "enum": ["wav", "aiff", "flac"]},
-					"channelMode": {"type": "string", "enum": ["interleaved", "split", "mono", "leftRight"]},
-					"sampleFormat": {"type": "string", "enum": ["int16", "int24", "int32", "float32", "float64"]},
-					"sampleRate": {"type": "number"}, "dither": {"type": "boolean"}, "normalize": {"type": "number"},
-					"conflicts": {"type": "string", "enum": ["unique", "overwrite"]},
-					"broadcastWave": {"type": "object", "additionalProperties": false, "properties": {
-						"description": {"type": "string"}, "author": {"type": "string"},
-						"reference": {"type": "string"}}},
-											"point": {"type": "string", "enum": ["output", "panner", "strip", "inserts", "source"]},
-											"tail": {"type": "number", "minimum": 0, "maximum": 60}}})"),
+				mixdownParameters(),
 				{{"type", "object"}, {"properties", {{"job", Jobs::schema()}}}, {"required", {"job"}}}, false},
 			[this, &engine](CommandContext& context)
 			{

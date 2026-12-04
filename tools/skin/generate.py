@@ -523,7 +523,8 @@ def flat_rules(theme: dict, skin, on_accent: str) -> list:
         # color at a quarter opacity, pressed in the skinned themes
         (".transport button#record.waiting", {"decorator": "none", "background-color": record + "40"},
          {"decorator": skin("button-pressed")}),
-        # The primary time display bold and in the titles' size; the position displays' height follows it (#1342)
+        # The primary time display bold and in the titles' size; the position displays' height follows it (#1342). A
+        # larger one would push the transport bar's last controls out of 1280 dp (#1450, #1315)
         (".transport .primary-time", {"color": c["text"], "font-weight": "600",
                                       "font-size": f"{theme['fontSizes']['title']}dp"}, {}),
         # Tabs: no boxes, the selected one's name bright over an accent line
@@ -568,9 +569,15 @@ def flat_rules(theme: dict, skin, on_accent: str) -> list:
          {}),
         # Record Enable in the record color while it is off, as the transport's Record
         (".track-list .track-controls button[control=record]:not(.checked) svg.icon", {"image-color": record}, {}),
-        # Inspector sections: a bold name after a disclosure arrow, pointing down while the section is open
+        # The inspector's track name in the titles' font over its sections, not in a display, after a swatch in the
+        # track's color, which a track without a color doesn't have (#1316)
+        (".inspector-header .inspector-color[color]", {"display": "block", "border-radius": f"{r['control']}dp"}, {}),
+        (".inspector-header textdisplay", {"decorator": "none", "font-family": theme["fontFamilies"]["ui"],
+                                           "font-size": f"{theme['fontSizes']['title']}dp", "font-weight": "600"}, {}),
+        # Inspector sections: a bold name after a disclosure arrow, pointing down while the section is open, without a
+        # bar under it until the mouse is over it (#1316)
         (".inspector-section button.section-header",
-         {"decorator": skin("disclosure-open"), "background-color": mix(c["surface"], c["surfaceRaised"], .8),
+         {"decorator": skin("disclosure-open"), "background-color": "transparent",
           "border-radius": f"{r['control']}dp", "color": c["text"], "font-weight": "600", "padding-left": "22dp"},
          {"decorator": skin("disclosure-open"), "color": c["text"]}),
         (".inspector-section.collapsed button.section-header", {"decorator": skin("disclosure-closed")},
@@ -584,6 +591,28 @@ def flat_rules(theme: dict, skin, on_accent: str) -> list:
         (".mixer-channel", {"background-color": c["surfaceRaised"], "border-radius": f"{r['panel']}dp",
                             "border-right-color": c["background"]}, {}),
         (".mixer-channel-name", {"font-weight": "600"}, {}),
+        # A selected strip lit in the second accent and outlined in it, as the track list's selected row (#1317)
+        (".mixer-channel.selected", {"decorator": skin("list-item-selected"), "border-right-color": c["background"]},
+         {}),
+        # The strip's Edit Channel Settings button in the toggles' look, beside the mute and solo buttons, and its
+        # meter scale's marks muted (#1317)
+        (".mixer-channel button.mixer-edit", {"decorator": skin("toggle-off"), "color": c["textMuted"]}, {},
+         (skin("toggle-off"), skin("button-normal"))),
+        (".mixer-channel button.mixer-edit:hover", {"decorator": skin("toggle-hover"), "color": c["text"]}, {},
+         (skin("toggle-hover"), skin("button-hover"))),
+        (".mixer-channel button.mixer-edit:active", {"decorator": skin("button-pressed")}, {},
+         (skin("button-pressed"), skin("button-pressed"))),
+        (".mixer-meter-scale span", {"color": c["textMuted"]}, {}),
+        # The info line's values as plain bright text after their muted labels, and thin lines between the info line's
+        # and the status line's fields, before each field after a shown one (#1316). Each line in the middle of the
+        # space between two fields, which stays about as wide as without the lines: wider, the info line's last fields
+        # no longer fit a 1024-pixel window
+        (".info-line .info-field textdisplay", {"decorator": "none"}, {}),
+        (".info-line .info-field, .status-line .status-field", {"margin-right": "6dp"}, {}),
+        (".info-line .info-field:not(.unavailable):not(.hidden) ~ .info-field, "
+         ".status-line .status-field:not(.hidden) ~ .status-field",
+         {"border-left-width": f"{widths['hairline']}dp", "border-left-color": c["border"], "padding-left": "6dp"},
+         {}),
         (".transport .display", {"decorator": "none"}, {}),
         # The tempo too, a value field the general rules give the displays' skin (#1342)
         (".transport .transport-section valuefield", {"decorator": "none"}, {"decorator": skin("display")}),

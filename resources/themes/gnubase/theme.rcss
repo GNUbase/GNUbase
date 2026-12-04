@@ -2094,10 +2094,22 @@
 	{
 		image-color: #ff5270;
 	}
+	.inspector-header .inspector-color[color]
+	{
+		display: block;
+		border-radius: 5dp;
+	}
+	.inspector-header textdisplay
+	{
+		decorator: none;
+		font-family: Inter;
+		font-size: 15dp;
+		font-weight: 600;
+	}
 	.inspector-section button.section-header
 	{
 		decorator: svg-ninepatch(disclosure-open.svg, 6 6 6 20);
-		background-color: #161a30;
+		background-color: transparent;
 		border-radius: 5dp;
 		color: #f1f4ff;
 		font-weight: 600;
@@ -2124,6 +2136,43 @@
 	.mixer-channel-name
 	{
 		font-weight: 600;
+	}
+	.mixer-channel.selected
+	{
+		decorator: svg-ninepatch(list-item-selected.svg, 6 6 6 6);
+		border-right-color: #090b18;
+	}
+	.mixer-channel button.mixer-edit
+	{
+		decorator: svg-ninepatch(toggle-off.svg, 6 6 6 6);
+		color: #aeb7d0;
+	}
+	.mixer-channel button.mixer-edit:hover
+	{
+		decorator: svg-ninepatch(toggle-hover.svg, 6 6 6 6);
+		color: #f1f4ff;
+	}
+	.mixer-channel button.mixer-edit:active
+	{
+		decorator: svg-ninepatch(button-pressed.svg, 6 6 6 6);
+	}
+	.mixer-meter-scale span
+	{
+		color: #aeb7d0;
+	}
+	.info-line .info-field textdisplay
+	{
+		decorator: none;
+	}
+	.info-line .info-field, .status-line .status-field
+	{
+		margin-right: 6dp;
+	}
+	.info-line .info-field:not(.unavailable):not(.hidden) ~ .info-field, .status-line .status-field:not(.hidden) ~ .status-field
+	{
+		border-left-width: 1dp;
+		border-left-color: #303754;
+		padding-left: 6dp;
 	}
 	.transport .display
 	{
@@ -2212,6 +2261,18 @@
 	.inspector-section button.section-header:active:focus-visible
 	{
 		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
+	}
+	.mixer-channel button.mixer-edit:focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(toggle-off.svg, 6 6 6 6);
+	}
+	.mixer-channel button.mixer-edit:hover:focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(toggle-hover.svg, 6 6 6 6);
+	}
+	.mixer-channel button.mixer-edit:active:focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-pressed.svg, 6 6 6 6);
 	}
 	.transport .transport-section valuefield:focus-visible
 	{

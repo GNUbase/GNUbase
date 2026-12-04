@@ -50,7 +50,8 @@ namespace gnubase::ui
 
 		// The track's name above the sections, which the docking system shows, hides and orders (sections="inspector").
 		const char* const g_rml =
-			R"(<div class="inspector-header"><textdisplay class="display inspector-name" control="name")"
+			R"(<div class="inspector-header"><span class="inspector-color"/>)"
+			R"(<textdisplay class="display inspector-name" control="name")"
 			R"( title="Track Name"/><button class="inspector-edit" title="Edit Channel Settings">e</button></div>)"
 			R"(<div class="inspector-empty">No Track Selected</div>)"
 			R"(<div class="inspector-sections" sections="inspector">)"
@@ -1179,6 +1180,23 @@ namespace gnubase::ui
 
 		if (Rml::Element* name = element("textdisplay.inspector-name"))
 			name->SetAttribute("value", track->at("name").get<std::string>());
+		// The track's color swatch before its name (#1316): the track's color, user data, or none for the default
+		// color. Only a swatch with a color has the attribute, which the themes select, as the track list's strip
+		// (#1314).
+		if (Rml::Element* swatch = element(".inspector-color"))
+		{
+			const Json color = track->value("color", Json());
+			if (color.is_string())
+			{
+				swatch->SetAttribute("color", color.get<std::string>());
+				swatch->SetProperty("background-color", color.get<std::string>());
+			}
+			else
+			{
+				swatch->RemoveAttribute("color");
+				swatch->RemoveProperty("background-color");
+			}
+		}
 		for (const char* section : {"basics", "routing", "notepad"})
 			available("[section=" + std::string(section) + "]",
 				channel != nullptr && (!vca || std::string(section) != "routing"));
