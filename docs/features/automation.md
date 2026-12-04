@@ -41,11 +41,12 @@ MIDI part moves the points in its range with it and replaces the points where it
 - **A MIDI track's instrument lanes** (#639, which the reference lacks: there the instrument's own track or rack return
 has them). A MIDI track routed to an instrument track or a rack return (`channel.set` `output`) has `instrument` lanes
 for that instrument's parameters, which `automationLane.targets` lists under the instrument's name. They play on the
-instrument's channel as the instrument track's own lanes do, whatever the MIDI track's mute, solo or MIDI channel; a
-lane of a parameter that a lane of the instrument track plays too doesn't play, and of two MIDI tracks' lanes of one
-parameter the older lane plays. Routed elsewhere, or to a frozen instrument track, the lanes stay and play nothing,
-like those of an instrument that changed; routed back, they play again. Copying and pasting them works as between
-instrument tracks: onto a track that plays the same instrument.
+instrument's channel as the instrument track's own lanes do, whatever the MIDI track's MIDI channel; while the MIDI
+track is silent (muted, soloed out or disabled) they play nothing, so that it doesn't change the instrument that other
+tracks play, and once it is heard they play again. A lane of a parameter that a lane of the instrument track plays too
+doesn't play, and of two MIDI tracks' lanes of one parameter the older lane plays. Routed elsewhere, or to a frozen
+instrument track, the lanes stay and play nothing, like those of an instrument that changed; routed back, they play
+again. Copying and pasting them works as between instrument tracks: onto a track that plays the same instrument.
 
 ## Writing
 

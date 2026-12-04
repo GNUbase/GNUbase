@@ -1128,6 +1128,11 @@ namespace gnubase::engine
 			const bool vca = track.type == TrackType::Vca && lane.target.type == AutomationTargetType::Volume;
 			const bool playsElsewhere =
 				track.type == TrackType::Midi && lane.target.type == AutomationTargetType::Instrument;
+			// A silent MIDI track's lanes don't change the instrument that other tracks play
+			// (ChannelAutomation::silent); markSilent has marked it.
+			if (playsElsewhere && channel != trackChannel.end() &&
+				snapshot->channels[static_cast<size_t>(channel->second)].silent)
+				continue;
 			if (playsElsewhere)
 			{
 				const Channel* played = instrumentChannelOf(project, track);

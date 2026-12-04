@@ -750,9 +750,10 @@ namespace gnubase::engine
 		add(engine,
 			{"automationLane.targets", 1,
 				"What a track's automation lanes can automate, in the order automation tracks offer them: its "
-				"channel's parameters as parameter.list returns them, then on MIDI and instrument tracks pitch bend, "
-				"channel pressure and controllers 0 to 127 (MIDI channel 0, from 0 to 1, pitch bend's default 0.5; a "
-				"MIDI "
+				"channel's parameters as parameter.list returns them (on a MIDI track routed to an instrument track or "
+				"a rack return, the instrument targets of the instrument it plays), then on MIDI and instrument "
+				"tracks pitch bend, channel pressure, controllers 0 to 127 and poly pressure per pitch 0 to 127 "
+				"(polyPressure, target.number the pitch; MIDI channel 0, from 0 to 1, pitch bend's default 0.5; a MIDI "
 				"track whose midiChannel is set, channel.set, plays them on that channel). "
 				"Each also has group (Channel, the instrument's or plugin's name, Pre, Equalizer or Strip for the "
 				"channel strip's sections, or MIDI) and lane, the id of the "

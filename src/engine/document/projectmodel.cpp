@@ -791,8 +791,8 @@ namespace gnubase::engine
 				automationTargetTypeFromName(json.at("type").get<std::string>());
 			if (!parsed.has_value())
 				throw CommandError(
-					"target.type must be volume, pan, panLeft, panRight, mute, instrument, plugin, strip, controller, "
-					"pitchBend or channelPressure");
+					"target.type must be volume, pan, panLeft, panRight, mute, instrument, plugin, strip, midiEffect, "
+					"controller, pitchBend, channelPressure or polyPressure");
 			const AutomationTargetType type = *parsed;
 			AutomationTarget target;
 			target.type = type;
@@ -5982,8 +5982,10 @@ namespace gnubase::engine
 				"channel's fader, in dB), pan, panLeft and panRight (-1 to 1, see channel.set) on tracks with audio "
 				"channels; mute (0 off, 1 on; a lane that plays overrides the mute button) on those and on MIDI "
 				"tracks, whose notes and controllers it silences, ending the notes that sound; instrument, a parameter "
-				"of an instrument track's built-in instrument (target.parameter, an id from processor.list, in its "
-				"range); plugin, a parameter of the built-in plugin in one of the track's slots (target.slot and "
+				"of an instrument track's built-in instrument, or on a MIDI track routed to an instrument track or a "
+				"rack return (channel.set output) of the instrument it plays, which plays the lane on that "
+				"instrument's channel (target.parameter, an id from processor.list, in its range); plugin, a parameter "
+				"of the built-in plugin in one of the track's slots (target.slot and "
 				"target.parameter, as parameter.list gives them, in its range; the lane goes when the plugin is "
 				"removed or moves to another channel); strip, a parameter of the channel strip's sections on tracks "
 				"with audio channels (target.parameter, as parameter.list gives them: the pre section's gain, phase "
@@ -5991,8 +5993,9 @@ namespace gnubase::engine
 				"stepped choices have step curves); midiEffect, a parameter of the MIDI effect in one of the track's "
 				"MIDI slots on MIDI and instrument tracks (target.number, 0-3 the MIDI inserts and 4-7 the MIDI "
 				"sends, and target.parameter, an id from midiEffect.list, in its range; the lane goes when the slot "
-				"gets another effect); controller (target.number 0-127), pitchBend (0.5 is no bend) "
-				"and channelPressure, all 0 to 1, on MIDI and instrument tracks, with target.channel 0-15 (default 0). "
+				"gets another effect); controller (target.number 0-127), pitchBend (0.5 is no bend), "
+				"channelPressure and polyPressure (target.number the pitch, 0-127), all 0 to 1, on MIDI and "
+				"instrument tracks, with target.channel 0-15 (default 0). "
 				"A track has one lane per target. read (default true): the curve plays; without it, or without points, "
 				"the parameter keeps its static value. write (default false): parameter changes on the lane's target "
 				"while playback runs are written as points of a write pass at the project cursor (see automation.set's "

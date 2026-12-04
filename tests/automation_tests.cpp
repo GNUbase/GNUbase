@@ -809,6 +809,90 @@ TEST_CASE("a MIDI track automates the parameters of the instrument it plays", "[
 	CHECK(peak(12000, 18000) > 0.4f);
 }
 
+TEST_CASE("a MIDI track's instrument lanes play while it is heard and routed, the older first, the instrument track's "
+		  "own lane before them",
+	"[integration]")
+{
+	const gnubase::test::TempDir folder; // outlives the engine, which plays the freeze file
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	run(client, "project.save", {{"path", (folder.path() / "routed.dawproject").u8string()}});
+	const ObjectId synth = idOf(run(client, "track.add", {{"type", "instrument"}}), "track");
+	const ObjectId synthChannel = channelOf(client, synth);
+	run(client, "channel.set", {{"channel", synthChannel}, {"instrument", "testSynth"}});
+	const Json level = {{"type", "instrument"}, {"parameter", processors::TestSynth::Level}};
+	const auto addLane = [&client, &level](ObjectId track, double value)
+	{
+		const ObjectId lane = idOf(run(client, "automationLane.add", {{"track", track}, {"target", level}}), "lane");
+		run(client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", value}}}}});
+	};
+	std::array<ObjectId, 2> midi{};
+	for (ObjectId& track : midi)
+	{
+		track = idOf(run(client, "track.add", {{"type", "midi"}}), "track");
+		run(client, "channel.set", {{"channel", channelOf(client, track)}, {"output", synthChannel}});
+	}
+	addLane(midi[0], 0.25);
+	addLane(midi[1], 0.5);
+	// The value the instrument's level plays, or -1 for none: its static value, or no level at all.
+	const auto played = [&engine, synth]
+	{
+		const AutomationTarget target{AutomationTargetType::Instrument, processors::TestSynth::Level, 0, 0, 0};
+		for (const RenderChannel& channel : engine.renderSnapshots().acquire().channels)
+			if (channel.track == synth)
+			{
+				const std::unique_ptr<ChannelAutomation> automation = channelAutomation(channel, 6.0);
+				for (const PlayedLane& lane : automation->lanes)
+					if (lane.target == target && !lane.points.empty())
+						return lane.points.front().value;
+			}
+		return -1.0;
+	};
+	const auto set = [&client](ObjectId track, const char* key, bool on)
+	{ run(client, "channel.set", {{"channel", channelOf(client, track)}, {key, on}}); };
+
+	// Of two MIDI tracks' lanes of one parameter the older plays.
+	CHECK(played() == 0.25);
+	// A muted, soloed-out or disabled MIDI track's lane plays nothing; heard again, it plays.
+	set(midi[0], "mute", true);
+	CHECK(played() == 0.5);
+	set(midi[1], "mute", true);
+	CHECK(played() == -1.0);
+	set(midi[0], "mute", false);
+	set(midi[1], "mute", false);
+	CHECK(played() == 0.25);
+	set(midi[1], "solo", true);
+	CHECK(played() == 0.5);
+	set(midi[1], "solo", false);
+	CHECK(played() == 0.25);
+	run(client, "track.set", {{"track", midi[0]}, {"enabled", false}});
+	CHECK(played() == 0.5);
+	run(client, "track.set", {{"track", midi[0]}, {"enabled", true}});
+	CHECK(played() == 0.25);
+
+	// Routed elsewhere, its lane plays nothing; routed back, it plays again.
+	run(client, "channel.set", {{"channel", channelOf(client, midi[0])}, {"output", 0}});
+	CHECK(played() == 0.5);
+	run(client, "channel.set", {{"channel", channelOf(client, midi[0])}, {"output", synthChannel}});
+	CHECK(played() == 0.25);
+
+	// To a frozen instrument track, neither plays.
+	const ObjectId part =
+		idOf(run(client, "midiPart.add", {{"track", synth}, {"position", 0}, {"length", ticks(4800)}}), "part");
+	run(client, "note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", ticks(2400)}, {"pitch", 69}, {"velocity", 1.0}}}}});
+	const Json job = run(client, "track.freeze", {{"tracks", {synth}}, {"tail", 0}});
+	REQUIRE(gnubase::test::waitForJob(client, job.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	CHECK(played() == -1.0);
+	run(client, "track.unfreeze", {{"tracks", {synth}}});
+	CHECK(played() == 0.25);
+
+	// The instrument track's own lane of the parameter wins over theirs.
+	addLane(synth, 0.75);
+	CHECK(played() == 0.75);
+}
+
 TEST_CASE("automation follows moved events and parts when the setting is on", "[unit]")
 {
 	Engine engine;
