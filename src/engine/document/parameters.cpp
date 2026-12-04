@@ -13,6 +13,7 @@
 #include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
 #include "engine/engine.h"
+#include "engine/midi/chords.h"
 #include "engine/processors/builtin.h"
 #include "engine/processors/builtinplugin.h"
 #include "engine/processors/midieffects.h"
@@ -398,8 +399,8 @@ namespace gnubase::engine
 		}
 
 		// What a track's automation tracks can show (reference manual p. 880): its channel's parameters, and on MIDI
-		// and instrument tracks pitch bend, channel pressure and the controllers, each with the lane the track has for
-		// it.
+		// and instrument tracks pitch bend, channel pressure, the controllers and each pitch's poly pressure, each with
+		// the lane the track has for it.
 		Json listAutomationTargets(Project& project, CommandContext& context)
 		{
 			const auto id = context.parameters().at("track").get<ObjectId>();
@@ -450,6 +451,9 @@ namespace gnubase::engine
 			for (int number = 0; number < 128; ++number)
 				midi(AutomationTargetType::Controller, static_cast<uint8_t>(number),
 					"Controller " + std::to_string(number), 0.0);
+			for (int pitch = 0; pitch < 128; ++pitch)
+				midi(AutomationTargetType::PolyPressure, static_cast<uint8_t>(pitch),
+					"Poly Pressure " + midi::pitchName(pitch), 0.0);
 			return {{"targets", std::move(targets)}};
 		}
 

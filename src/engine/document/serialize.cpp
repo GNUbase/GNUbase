@@ -103,6 +103,7 @@ namespace gnubase::engine
 			{AutomationTargetType::PitchBend, "pitchBend"},
 			{AutomationTargetType::ChannelPressure, "channelPressure"},
 			{AutomationTargetType::MidiEffect, "midiEffect"},
+			{AutomationTargetType::PolyPressure, "polyPressure"},
 		};
 
 		constexpr struct
@@ -1103,6 +1104,7 @@ namespace gnubase::engine
 			json["parameter"] = target.parameter;
 			break;
 		case AutomationTargetType::Controller:
+		case AutomationTargetType::PolyPressure:
 			json["number"] = target.number;
 			json["channel"] = target.channel;
 			break;
@@ -1622,6 +1624,7 @@ namespace gnubase::engine
 			case AutomationTargetType::Controller:
 			case AutomationTargetType::PitchBend:
 			case AutomationTargetType::ChannelPressure:
+			case AutomationTargetType::PolyPressure:
 				break;
 			case AutomationTargetType::MidiEffect:
 				// The effect's range applies when it plays; the slot may hold another effect since.

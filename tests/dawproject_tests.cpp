@@ -183,6 +183,9 @@ namespace
 					{{{"position", 0}, {"value", 0.25}, {"shape", "step"}},
 						{{"position", g_ticksPerQuarter / 2}, {"value", 1.0}}}}});
 		run(client, "automationPoint.add",
+			{{"lane", lane(midi, {{"type", "polyPressure"}, {"number", 62}, {"channel", 4}})},
+				{"points", {{{"position", 0}, {"value", 0.5}}}}});
+		run(client, "automationPoint.add",
 			{{"lane", lane(reverb, {{"type", "pan"}}, false)}, {"points", {{{"position", 0}, {"value", 0.5}}}}});
 	}
 
@@ -658,7 +661,7 @@ TEST_CASE("without GNUbase's entry, a project is read from project.xml", "[integ
 	CHECK(std::abs(channelOf("Piano").at("volume").get<double>() - 3.0) < 1e-9);
 	CHECK(std::abs(channelOf("Piano").at("pan").get<double>() + 0.25) < 1e-9);
 	const Json& lanes = after.at("automation");
-	REQUIRE(lanes.size() == 4);
+	REQUIRE(lanes.size() == 5);
 	const auto laneOf = [&](const std::string& track, const std::string& type)
 	{
 		const ObjectId id = withId(after.at("tracks"), "name", track).at("id").get<ObjectId>();
@@ -687,6 +690,9 @@ TEST_CASE("without GNUbase's entry, a project is read from project.xml", "[integ
 	CHECK(controller.at("target") == Json{{"type", "controller"}, {"number", 11}, {"channel", 1}});
 	REQUIRE(controller.at("points").size() == 2);
 	CHECK(controller.at("points")[1].at("position") == g_ticksPerQuarter / 2);
+	const Json pressure = laneOf("Strings", "polyPressure");
+	CHECK(pressure.at("target") == Json{{"type", "polyPressure"}, {"number", 62}, {"channel", 4}});
+	CHECK(pressure.at("points")[0].at("value") == 0.5);
 	CHECK(laneOf("Reverb", "pan").at("read") == true);
 }
 

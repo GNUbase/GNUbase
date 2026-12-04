@@ -961,13 +961,14 @@ namespace gnubase::engine
 		ChannelPressure, // channel; 0 to 1
 		MidiEffect,      // a parameter of the MIDI effect in one of the channel's MIDI slots, in its range: number and
 						 // parameter
+		PolyPressure,    // number (the pitch) and channel; 0 to 1
 	};
 
 	struct AutomationTarget
 	{
 		AutomationTargetType type = AutomationTargetType::Volume;
 		uint32_t parameter = 0; // Instrument, Plugin, Strip and MidiEffect: the parameter's id
-		uint8_t number = 0;     // Controller: 0-127; MidiEffect: the slot, 0-3 the MIDI inserts, 4-7 the MIDI sends
+		uint8_t number = 0;     // Controller: 0-127; PolyPressure: the pitch; MidiEffect: the slot, 0-7
 		uint8_t channel = 0;    // the MIDI types: 0-15
 		ObjectId slot = 0;      // Plugin: the slot
 	};

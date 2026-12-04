@@ -3392,6 +3392,7 @@ namespace gnubase::engine
 			case AutomationTargetType::Controller:
 			case AutomationTargetType::PitchBend:
 			case AutomationTargetType::ChannelPressure:
+			case AutomationTargetType::PolyPressure:
 				has = track.type == TrackType::Midi || track.type == TrackType::Instrument;
 				break;
 			case AutomationTargetType::MidiEffect: // the same effect in the same slot

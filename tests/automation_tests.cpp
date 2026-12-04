@@ -2029,6 +2029,37 @@ TEST_CASE("section parameters' automation lanes have their ranges and are saved 
 	CHECK(run(client, "automationLane.list", {{"track", copy}}).at("lanes").size() == 2);
 }
 
+TEST_CASE("poly pressure lanes automate one pitch's pressure on MIDI and instrument tracks, and are saved", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId audio = idOf(run(client, "track.add", {{"type", "audio"}}), "track");
+	const ObjectId midi = idOf(run(client, "track.add", {{"type", "midi"}}), "track");
+	const Json pressure = {{"type", "polyPressure"}, {"number", 60}, {"channel", 2}}; // C3 on MIDI channel 3
+	const ObjectId lane = idOf(run(client, "automationLane.add", {{"track", midi}, {"target", pressure}}), "lane");
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", 0.25}}, {{"position", 960}, {"value", 1.0}}}}});
+	CHECK_THAT(reject(client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", 1.5}}}}}),
+		ContainsSubstring("from 0 to 1"));
+	const auto badLane = [&](ObjectId track, const Json& target)
+	{ return reject(client, "automationLane.add", {{"track", track}, {"target", target}}); };
+	CHECK_THAT(badLane(audio, {{"type", "polyPressure"}, {"number", 60}}), ContainsSubstring("MIDI and instrument"));
+	CHECK_THAT(badLane(midi, {{"type", "polyPressure"}}), ContainsSubstring("target.number"));
+	CHECK_THAT(badLane(midi, {{"type", "polyPressure"}, {"number", 128}}), ContainsSubstring("target.number"));
+	CHECK_THAT(badLane(midi, {{"type", "polyPressure"}, {"number", 60}, {"parameter", 1}}),
+		ContainsSubstring("target.parameter"));
+
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "pressure.dawproject").u8string();
+	run(client, "project.save", {{"path", path}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", path}});
+	const Json lanes = run(client, "automationLane.list").at("lanes");
+	REQUIRE(lanes.size() == 1);
+	CHECK(lanes.at(0).at("target") == pressure);
+	CHECK(lanes.at(0).at("points").size() == 2);
+}
+
 TEST_CASE("a lane of the limiter's switch plays it bypassed with its look-ahead, and limits once it turns it on",
 	"[integration]")
 {

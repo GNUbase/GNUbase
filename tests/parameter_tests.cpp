@@ -647,11 +647,14 @@ TEST_CASE("automationLane.targets lists what a track's automation tracks can sho
 	CHECK(targets.back().at("target").at("slot") == gain);
 	CHECK(targets.back().at("group") == processors::findBuiltinPlugin("builtin:gainPan")->name);
 
-	// MIDI and instrument tracks also have pitch bend, channel pressure and the 128 controllers, from 0 to 1; a MIDI
-	// track has its mute first.
+	// MIDI and instrument tracks also have pitch bend, channel pressure, the 128 controllers and the 128 pitches' poly
+	// pressure, from 0 to 1; a MIDI track has its mute first.
 	const TestTrack midi = addTrack(client, "midi");
 	const Json midiTargets = run(client, "automationLane.targets", {{"track", midi.track}}).at("targets");
-	REQUIRE(midiTargets.size() == 131);
+	REQUIRE(midiTargets.size() == 259);
+	CHECK(midiTargets[131 + 60].at("target") == Json{{"type", "polyPressure"}, {"number", 60}, {"channel", 0}});
+	CHECK(midiTargets[131 + 60].at("name") == "Poly Pressure C3");
+	CHECK(midiTargets[131 + 60].at("group") == "MIDI");
 	CHECK(midiTargets[0].at("target").at("type") == "mute");
 	CHECK(midiTargets[0].at("group") == "Channel");
 	CHECK(midiTargets[1].at("target").at("type") == "pitchBend");
@@ -669,7 +672,7 @@ TEST_CASE("automationLane.targets lists what a track's automation tracks can sho
 	CHECK(run(client, "automationLane.targets", {{"track", midi.track}}).at("targets")[10].at("lane") != 0);
 	const TestTrack synth = addSynth(client);
 	CHECK(run(client, "automationLane.targets", {{"track", synth.track}}).at("targets").size() ==
-		8 + g_stripParameterCount + 130);
+		8 + g_stripParameterCount + 258);
 
 	// Tracks without a channel have none.
 	const Json marker = run(client, "track.add", {{"type", "marker"}}).at("track").at("id");

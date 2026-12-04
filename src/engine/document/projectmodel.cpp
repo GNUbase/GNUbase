@@ -874,6 +874,7 @@ namespace gnubase::engine
 				target.parameter = json.at("parameter").get<uint32_t>();
 				break;
 			case AutomationTargetType::Controller:
+			case AutomationTargetType::PolyPressure: // number: the pitch
 				only({"number", "channel"});
 				require(midi, "MIDI controllers are automated on MIDI and instrument tracks");
 				require(json.contains("number"), "target.number is required");
@@ -974,6 +975,7 @@ namespace gnubase::engine
 			case AutomationTargetType::Controller:
 			case AutomationTargetType::PitchBend:
 			case AutomationTargetType::ChannelPressure:
+			case AutomationTargetType::PolyPressure:
 				return {0.0, 1.0};
 			}
 			return {0.0, 1.0};
@@ -3808,7 +3810,7 @@ namespace gnubase::engine
 		return objectSchema(
 			{{"type",
 				 enumSchema({"volume", "pan", "panLeft", "panRight", "mute", "instrument", "plugin", "strip",
-					 "controller", "pitchBend", "channelPressure", "midiEffect"})},
+					 "controller", "pitchBend", "channelPressure", "midiEffect", "polyPressure"})},
 				{"parameter", idSchema}, {"slot", idSchema}, {"number", idSchema}, {"channel", idSchema}},
 			{"type"});
 	}

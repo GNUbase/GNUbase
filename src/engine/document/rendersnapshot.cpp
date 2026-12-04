@@ -1147,7 +1147,7 @@ namespace gnubase::engine
 			const AutomationTargetType type = lane.target.type;
 			if (const std::optional<int> on = midi::trackMidiChannel(project, lane.track); on &&
 				(type == AutomationTargetType::Controller || type == AutomationTargetType::PitchBend ||
-					type == AutomationTargetType::ChannelPressure))
+					type == AutomationTargetType::ChannelPressure || type == AutomationTargetType::PolyPressure))
 				played.target.channel = static_cast<uint8_t>(*on);
 			for (const AutomationPoint* point : sorted)
 			{
