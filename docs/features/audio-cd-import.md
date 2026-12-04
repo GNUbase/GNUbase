@@ -40,10 +40,12 @@ Most drives keep the sectors they read last in a cache and answer a read of them
 would agree with a wrong first one (#2290). `cd::Drive::cacheSectors` says how many sectors a drive may cache: 3566
 (8 MB) by default, more than most drives have, as the OS doesn't tell; 0 would mean reads always come from the disc.
 Secure mode therefore reads a span of that many sectors plus a chunk once, then again chunk by chunk, so that each
-chunk's first read is out of the cache when its second begins: twice the reads of a plain import, as before. Between
-two rounds over the chunks that don't agree yet, and for a section shorter than the span, it reads as many other
-sectors as the cache could still hold, next to the span (before it where the disc's audio has enough, else after it;
-sectors there that can't be read don't count). A disc shorter than the cache can't push a chunk out.
+chunk's first read is out of the cache when its second begins: twice the reads of a plain import for every full span.
+Between two rounds over the chunks that don't agree yet, and for a section, or the end of one, shorter than the span,
+it reads as many other sectors as the cache could still hold, next to the span (before it where the disc's audio has
+enough, else after it; sectors there that can't be read don't count). So the last part of a longer section costs up to
+a cache's worth of extra reads too, e.g. 3546 sectors for the 45 left after five full spans of a 4-minute track. A disc
+shorter than the cache can't push a chunk out.
 
 ## Not yet
 
