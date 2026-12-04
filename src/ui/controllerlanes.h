@@ -141,8 +141,9 @@ namespace gnubase::ui
 		void menuItem(Rml::Element& menu, Rml::Element& item);
 		// The menus' ids and items, in m_menus' order; the setup menu's are render's.
 		std::array<std::pair<const char*, std::string>, 5> menus() const;
-		// The menus without the controllers of ui.hiddenControllers (p. 1165).
-		void hideControllers(const engine::Json& hidden);
+		// The menus without the controllers of ui.hiddenControllers and with those of ui.parameterControllers (p.
+		// 1165), from the settings' values by key; a setting not among them stays.
+		void setControllers(const engine::Json& values);
 		void openPresetDialog(const char* file);
 		void dialogEvent(Rml::Event& event);
 
@@ -227,6 +228,8 @@ namespace gnubase::ui
 		bool m_presetsKnown = false;
 		std::bitset<128> m_hidden; // the controllers ui.hiddenControllers hides
 		bool m_hiddenKnown = false;
+		engine::Json m_parameterControllers = engine::Json::object(); // ui.parameterControllers
+		bool m_parametersKnown = false;
 		std::vector<Subscription> m_subscriptions;
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus; // lane, create, setup and lane context menus
 		std::optional<size_t> m_menuLane;                    // the lane whose menu opened

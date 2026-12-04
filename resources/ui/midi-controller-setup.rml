@@ -2,8 +2,10 @@
 <!-- The MIDI Controller Setup dialog (#737, docs/features/controller-lanes.md, reference manual pp. 1165, 1302): which
      MIDI controllers the controller lane menus and the inspector's Note Expression Input list. app::AppUi opens it
      (the UI command midi.controllerSetup, Controller Lane Setup's Set up Available Controllers and the Note Expression
-     section's Show Additional Functions). Its Lua edits a copy of the user setting ui.hiddenControllers, Search shows
-     the controllers whose name has the text typed, and OK saves it with settings.set. -->
+     section's Show Additional Functions). Its Lua edits copies of the user settings ui.hiddenControllers and
+     ui.parameterControllers (#177): the lists are trees of the control changes, and the registered (RPN) and
+     assignable (NRPN) controllers in banks of 128. Search shows the controllers whose name has the text typed, and OK
+     saves them with settings.set. -->
 <rml>
 <head>
 	<title>MIDI Controller Setup</title>
@@ -61,6 +63,11 @@
 			justify-content: flex-start;
 		}
 
+		.spacer
+		{
+			flex: 1;
+		}
+
 		.search input
 		{
 			flex: 1;
@@ -73,10 +80,27 @@
 
 		-- The names the controller lane menus give controllers (ui/controllerlanes.cpp).
 		local named = {[1] = "Modulation", [7] = "Volume", [10] = "Pan", [11] = "Expression", [64] = "Sustain"}
+		local registeredNames = {[0] = "Pitch Bend Sensitivity", [1] = "Fine Tuning", [2] = "Coarse Tuning",
+			[3] = "Tuning Program Change", [4] = "Tuning Bank Select", [5] = "Modulation Depth Range",
+			[6] = "MPE Configuration"}
 		local hidden = {} -- by controller number, as the dialog edits ui.hiddenControllers
+		-- The registered and assignable controllers by kind and number, as the dialog edits ui.parameterControllers:
+		-- unlike the control changes, they are hidden until added.
+		local shown = {registered = {}, assignable = {}}
+		local kinds = {{key = "registered", prefix = "RPN", title = "Registered Controllers (RPN)"},
+			{key = "assignable", prefix = "NRPN", title = "Assignable Controllers (NRPN)"}}
+		-- The tree's open folders by row value: kind:cc, kind:<kind> and bank:<kind>:<bank>, 128 controllers each.
+		local open = {["kind:cc"] = true}
+		local filled = {} -- by list id and bank row value, the banks that have all their rows
 
 		local function name(number)
 			return named[number] and (named[number] .. " (CC " .. number .. ")") or ("CC " .. number)
+		end
+
+		local function parameterName(kind, number)
+			local text = kind.prefix .. " " .. number // 128 .. "/" .. number % 128
+			local known = kind.key == "registered" and registeredNames[number]
+			return known and (known .. " (" .. text .. ")") or text
 		end
 
 		local function valueOf(document, id)
@@ -84,40 +108,139 @@
 			return value ~= nil and tostring(value) or ""
 		end
 
+		local function row(value, level, text, class, expanded)
+			return '<listitem value="' .. value .. '" level="' .. level .. '"' .. (class and ' class="' .. class .. '"' or "")
+				.. (expanded and " expanded" or "") .. ">" .. text .. "</listitem>"
+		end
+
+		-- A bank's controllers in the hidden or the visible list whose name has the search text, each its value and
+		-- name; with first only the first of them.
+		local function bankRows(kind, bank, isHidden, search, first)
+			local rows = {}
+			for number = bank * 128, bank * 128 + 127 do
+				if (shown[kind.key][number] ~= true) == isHidden then
+					local text = parameterName(kind, number)
+					if search == "" or string.find(string.lower(text), search, 1, true) then
+						rows[#rows + 1] = {kind.key .. ":" .. number, text}
+						if first then
+							break
+						end
+					end
+				end
+			end
+			return rows
+		end
+
 		function dialog.load(document)
 			for _, number in ipairs(gnubase.settings.get{key = "ui.hiddenControllers"}.value) do
 				hidden[number] = true
 			end
+			local parameters = gnubase.settings.get{key = "ui.parameterControllers"}.value
+			for _, kind in ipairs(kinds) do
+				for _, number in ipairs(parameters[kind.key] or {}) do
+					shown[kind.key][number] = true
+				end
+			end
 			dialog.show(document)
 		end
 
-		-- Both lists, of the controllers whose name has the search text, keeping the one moved selected.
+		-- Both lists as trees of the controllers whose name has the search text, keeping the one moved selected. A
+		-- search opens the kinds. A closed bank has only its first controller, which makes it a parent: opening it
+		-- adds the others (dialog.toggle), so the lists don't hold 16384 rows of each kind.
 		function dialog.show(document, selected)
 			local search = string.lower(valueOf(document, "controller-search"))
-			local rows = {[true] = {}, [false] = {}}
-			for number = 0, 127 do
-				local text = name(number)
-				if search == "" or string.find(string.lower(text), search, 1, true) then
-					local list = rows[hidden[number] == true]
-					list[#list + 1] = '<listitem value="' .. number .. '">' .. text .. "</listitem>"
-				end
-			end
+			filled = {}
 			for id, isHidden in pairs({["hidden-controllers"] = true, ["visible-controllers"] = false}) do
+				local rows = {}
+				local controls = {}
+				for number = 0, 127 do
+					local text = name(number)
+					if (hidden[number] == true) == isHidden and
+						(search == "" or string.find(string.lower(text), search, 1, true)) then
+						controls[#controls + 1] = row(number, 1, text, "cc")
+					end
+				end
+				if #controls > 0 then
+					rows[#rows + 1] = row("kind:cc", 0, "Control Changes (CC)", nil, open["kind:cc"] or search ~= "")
+					rows[#rows + 1] = table.concat(controls)
+				end
+				for _, kind in ipairs(kinds) do
+					local banks = {}
+					for bank = 0, 127 do
+						local value = "bank:" .. kind.key .. ":" .. bank
+						local children = bankRows(kind, bank, isHidden, search, not open[value])
+						filled[id .. value] = open[value]
+						if #children > 0 then
+							banks[#banks + 1] = row(value, 1, "Bank " .. bank, nil, open[value])
+							for _, child in ipairs(children) do
+								banks[#banks + 1] = row(child[1], 2, child[2], kind.key)
+							end
+						end
+					end
+					if #banks > 0 then
+						local value = "kind:" .. kind.key
+						rows[#rows + 1] = row(value, 0, kind.title, nil, open[value] or search ~= "")
+						rows[#rows + 1] = table.concat(banks)
+					end
+				end
 				local list = document:GetElementById(id)
-				list.inner_rml = table.concat(rows[isHidden])
-				local shown = selected ~= nil and (hidden[selected] == true) == isHidden
-				list:SetAttribute("value", shown and tostring(selected) or "")
+				list.inner_rml = table.concat(rows)
+				list:SetAttribute("value", selected ~= nil and selected.hidden == isHidden and selected.value or "")
 			end
 		end
 
-		-- Add >> shows the selected hidden controller, << Remove hides the selected visible one.
-		function dialog.move(document, from, hide)
-			local number = tonumber(valueOf(document, from))
-			if number == nil then
+		-- A folder opened or closed: an opened bank gets the controllers after its first.
+		function dialog.toggle(document, event)
+			local value = tostring(event.parameters.value)
+			open[value] = event.parameters.expanded or nil
+			local kindKey, bank = string.match(value, "^bank:(%a+):(%d+)$")
+			local list = event.current_element
+			if not event.parameters.expanded or kindKey == nil or filled[list.id .. value] then
 				return
 			end
-			hidden[number] = hide or nil
-			dialog.show(document, number)
+			filled[list.id .. value] = true
+			local after = list:QuerySelector('[value="' .. value .. '"]').next_sibling.next_sibling
+			local search = string.lower(valueOf(document, "controller-search"))
+			for _, kind in ipairs(kinds) do
+				if kind.key == kindKey then
+					local rows = bankRows(kind, tonumber(bank), list.id == "hidden-controllers", search, false)
+					for index = 2, #rows do
+						local element = document:CreateElement("listitem")
+						local item = after and list:InsertBefore(element, after) or list:AppendChild(element)
+						item:SetClass(kind.key, true)
+						item:SetAttribute("value", rows[index][1])
+						item:SetAttribute("level", "2")
+						item.inner_rml = rows[index][2]
+					end
+				end
+			end
+		end
+
+		-- Expand All opens the kinds, not their 128 banks each; Collapse All closes every folder.
+		function dialog.expand(document, expanded)
+			open = expanded and {["kind:cc"] = true, ["kind:registered"] = true, ["kind:assignable"] = true} or {}
+			dialog.show(document)
+		end
+
+		-- Add >> shows the selected hidden controller, << Remove hides the selected visible one; the other list opens
+		-- its folders.
+		function dialog.move(document, from, hide)
+			local value = valueOf(document, from)
+			local number = tonumber(value)
+			if number ~= nil then
+				hidden[number] = hide or nil
+				open["kind:cc"] = true
+			else
+				local kind, parameter = string.match(value, "^(%a+):(%d+)$")
+				if shown[kind] == nil then
+					return
+				end
+				parameter = tonumber(parameter)
+				shown[kind][parameter] = not hide or nil
+				open["kind:" .. kind] = true
+				open["bank:" .. kind .. ":" .. parameter // 128] = true
+			end
+			dialog.show(document, {value = value, hidden = hide})
 		end
 
 		function dialog.apply(document)
@@ -127,7 +250,17 @@
 					value[#value + 1] = number
 				end
 			end
+			local parameters = {}
+			for _, kind in ipairs(kinds) do
+				parameters[kind.key] = {}
+				for number = 0, 16383 do
+					if shown[kind.key][number] then
+						parameters[kind.key][#parameters[kind.key] + 1] = number
+					end
+				end
+			end
 			gnubase.settings.set{key = "ui.hiddenControllers", value = value}
+			gnubase.settings.set{key = "ui.parameterControllers", value = parameters}
 			document:Close()
 		end
 	</script>
@@ -142,7 +275,7 @@
 		<div class="content">
 			<div class="controllers-list">
 				<div>Hidden Controllers</div>
-				<listview id="hidden-controllers"/>
+				<listview id="hidden-controllers" ontoggle="ControllerSetup.toggle(document, event)"/>
 			</div>
 			<div class="controllers-buttons">
 				<button id="controllers-add" onclick="ControllerSetup.move(document, 'hidden-controllers', false)">Add &gt;&gt;</button>
@@ -150,10 +283,13 @@
 			</div>
 			<div class="controllers-list">
 				<div>Visible Controllers</div>
-				<listview id="visible-controllers"/>
+				<listview id="visible-controllers" ontoggle="ControllerSetup.toggle(document, event)"/>
 			</div>
 		</div>
 		<div class="row">
+			<button id="controllers-expand" onclick="ControllerSetup.expand(document, true)">Expand All</button>
+			<button id="controllers-collapse" onclick="ControllerSetup.expand(document, false)">Collapse All</button>
+			<div class="spacer"/>
 			<button id="controllers-cancel" result="cancel">Cancel</button>
 			<button id="controllers-ok" class="primary" onclick="ControllerSetup.apply(document)">OK</button>
 		</div>
