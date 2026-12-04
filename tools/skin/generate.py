@@ -589,6 +589,18 @@ def flat_rules(theme: dict, skin, on_accent: str) -> list:
         (".mixer-channel", {"background-color": c["surfaceRaised"], "border-radius": f"{r['panel']}dp",
                             "border-right-color": c["background"]}, {}),
         (".mixer-channel-name", {"font-weight": "600"}, {}),
+        # A selected strip lit in the second accent and outlined in it, as the track list's selected row (#1317)
+        (".mixer-channel.selected", {"decorator": skin("list-item-selected"), "border-right-color": c["background"]},
+         {}),
+        # The strip's Edit Channel Settings button in the toggles' look, beside the mute and solo buttons, and its
+        # meter scale's marks muted (#1317)
+        (".mixer-channel button.mixer-edit", {"decorator": skin("toggle-off"), "color": c["textMuted"]}, {},
+         (skin("toggle-off"), skin("button-normal"))),
+        (".mixer-channel button.mixer-edit:hover", {"decorator": skin("toggle-hover"), "color": c["text"]}, {},
+         (skin("toggle-hover"), skin("button-hover"))),
+        (".mixer-channel button.mixer-edit:active", {"decorator": skin("button-pressed")}, {},
+         (skin("button-pressed"), skin("button-pressed"))),
+        (".mixer-meter-scale span", {"color": c["textMuted"]}, {}),
         # The info line's values as plain bright text after their muted labels, and thin lines between the info line's
         # and the status line's fields (#1316)
         (".info-line .info-field textdisplay", {"decorator": "none"}, {}),

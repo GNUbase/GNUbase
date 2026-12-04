@@ -598,8 +598,15 @@ TEST_CASE("the default theme's bars, tabs and inspector headers are flat, the ot
 			CHECK(last(".track-list").find("background-color: " + background) == std::string::npos);
 			CHECK(last(".track-list listitem.selected").find("list-item-selected.svg") != std::string::npos);
 			CHECK(file("list-item-selected.svg").find("stroke=") != std::string::npos);
-			// Mixer channel strips as raised panels, the transport bar's time displays as plain digits.
+			// Mixer channel strips as raised panels, a selected one lit as the track list's selected row, its Edit
+			// Channel Settings button in the toggles' look (#1317); the transport bar's time displays as plain digits.
 			CHECK(last(".mixer-channel").find("border-radius") != std::string::npos);
+			CHECK(value(last(".mixer-channel.selected"), "decorator").find("list-item-selected.svg") !=
+				std::string::npos);
+			CHECK(value(last(".mixer-channel button.mixer-edit"), "decorator").find("toggle-off.svg") !=
+				std::string::npos);
+			CHECK(value(last(".mixer-channel button.mixer-edit:hover"), "decorator").find("toggle-hover.svg") !=
+				std::string::npos);
 			CHECK(last(".transport .display").find("decorator: none") != std::string::npos);
 			// A light fader cap with grip lines; a knob without a fixed accent arc.
 			CHECK(file("fader-cap.svg").find("linearGradient") != std::string::npos);

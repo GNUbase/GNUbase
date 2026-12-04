@@ -2132,6 +2132,29 @@
 	{
 		font-weight: 600;
 	}
+	.mixer-channel.selected
+	{
+		decorator: svg-ninepatch(list-item-selected.svg, 6 6 6 6);
+		border-right-color: #090b18;
+	}
+	.mixer-channel button.mixer-edit
+	{
+		decorator: svg-ninepatch(toggle-off.svg, 6 6 6 6);
+		color: #aeb7d0;
+	}
+	.mixer-channel button.mixer-edit:hover
+	{
+		decorator: svg-ninepatch(toggle-hover.svg, 6 6 6 6);
+		color: #f1f4ff;
+	}
+	.mixer-channel button.mixer-edit:active
+	{
+		decorator: svg-ninepatch(button-pressed.svg, 6 6 6 6);
+	}
+	.mixer-meter-scale span
+	{
+		color: #aeb7d0;
+	}
 	.info-line .info-field textdisplay
 	{
 		decorator: none;
@@ -2229,6 +2252,18 @@
 	.inspector-section button.section-header:active:focus-visible
 	{
 		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
+	}
+	.mixer-channel button.mixer-edit:focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(toggle-off.svg, 6 6 6 6);
+	}
+	.mixer-channel button.mixer-edit:hover:focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(toggle-hover.svg, 6 6 6 6);
+	}
+	.mixer-channel button.mixer-edit:active:focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-pressed.svg, 6 6 6 6);
 	}
 	.transport .transport-section valuefield:focus-visible
 	{
