@@ -230,6 +230,8 @@ namespace gnubase::ui
 			R"(<valuefield id="sampler-level" class="sampler-level" title="Normalization Level" min="-96" max="0")"
 			R"( default="0" value="0" decimals="1" unit="dB"/>)"
 			R"(<button id="sampler-normalize" title="Normalize Sample">Normalize</button>)"
+			R"(<button id="sampler-trim" title="Trim Sample">Trim</button>)"
+			R"(<button id="sampler-full" title="Revert to Full Sample">Full</button>)"
 			R"(<button id="sampler-lock" type="toggle" title="Lock Parameter Settings">Lock</button>)"
 			R"(<button id="sampler-midi-reset" title="MIDI Reset">Reset</button>)"
 			R"(</div><div class="sampler-timeline"><ruler class="sampler-ruler"/>)"
@@ -374,7 +376,28 @@ namespace gnubase::ui
 			rml += "</div>";
 		}
 		list->SetInnerRML(rml);
+		readTrim();
 		show();
+	}
+
+	// The sample is the part of the file that Trim Sample leaves (p. 715), as the sampler rounds it; another part
+	// shows whole.
+	void SamplerPanel::readTrim()
+	{
+		const double start = std::clamp(value("Trim start"), 0.0, 1.0);
+		const double end = parameter("Trim end") != nullptr ? std::clamp(value("Trim end"), start, 1.0) : 1.0;
+		const auto frames = static_cast<double>(m_fileLength);
+		const int64_t from = std::clamp<int64_t>(std::llround(start * frames), 0, m_fileLength);
+		const int64_t length =
+			std::max<int64_t>(std::clamp<int64_t>(std::llround(end * frames), 0, m_fileLength) - from, 0);
+		if (from != m_trimFrom || length != m_length)
+		{
+			m_viewStart = 0.0;
+			m_viewWidth = 1.0;
+			m_gain = 1.0;
+		}
+		m_trimFrom = from;
+		m_length = length;
 	}
 
 	const SamplerPanel::Parameter* SamplerPanel::parameter(const std::string& name) const
@@ -474,13 +497,10 @@ namespace gnubase::ui
 		}
 		setText(find("sampler-file"), file);
 		if (media != m_media)
-		{
-			m_viewStart = 0.0; // another sample shows whole
-			m_viewWidth = 1.0;
-			m_gain = 1.0;
-		}
+			m_length = -1; // another sample shows whole
 		m_media = media;
-		m_length = length;
+		m_fileLength = length;
+		readTrim();
 		show();
 	}
 
@@ -527,6 +547,19 @@ namespace gnubase::ui
 				read->RemoveAttribute("disabled");
 		}
 		setChecked(find("sampler-zero"), m_snapToZero);
+		// Trim Sample, not in Slice playback mode (p. 715), and Revert to Full Sample while it is trimmed.
+		const auto enable = [this](const std::string& id, bool enabled)
+		{
+			Rml::Element* button = find(id);
+			if (button == nullptr || button->HasAttribute("disabled") != enabled)
+				return;
+			if (enabled)
+				button->RemoveAttribute("disabled");
+			else
+				button->SetAttribute("disabled", "");
+		};
+		enable("sampler-trim", m_media != 0 && value("Playback mode") < 0.5);
+		enable("sampler-full", m_media != 0 && (value("Trim start") > 0.0 || value("Trim end") < 1.0));
 		if (Rml::Element* format = find("sampler-ruler-format"))
 			widgets::fill(
 				*format, {{"barsBeats", "Bars+Beats"}, {"seconds", "Seconds"}, {"samples", "Samples"}}, m_rulerFormat);
@@ -752,12 +785,14 @@ namespace gnubase::ui
 			std::clamp<int64_t>(std::llround(std::ceil((m_viewStart + m_viewWidth) * length)), from + 1, m_length);
 		const int64_t pixels =
 			std::clamp<int64_t>(std::lround(width), 1, std::min(g_maxPixels, g_maxColumnValues / m_mediaChannels));
-		const std::array<int64_t, 4> asked = {static_cast<int64_t>(m_media), from, to, pixels};
+		const std::array<int64_t, 4> asked = {
+			static_cast<int64_t>(m_media), m_trimFrom + from, m_trimFrom + to, pixels};
 		if (asked == m_asked)
 			return;
 		m_asked = asked;
 		m_asking = true;
-		m_binding.send("media.peaks", {{"media", m_media}, {"start", from}, {"frames", to - from}, {"pixels", pixels}},
+		m_binding.send("media.peaks",
+			{{"media", m_media}, {"start", m_trimFrom + from}, {"frames", to - from}, {"pixels", pixels}},
 			[this, alive = std::weak_ptr<bool>(m_alive), media = m_media, from, to](const engine::Result& result)
 			{
 				if (alive.expired())
@@ -1153,6 +1188,18 @@ namespace gnubase::ui
 					{
 						if (!alive.expired() && track == m_track)
 							showMessage(result.ok() ? "" : "Normalize Sample failed: " + result.error);
+					});
+			}
+			else if (target->GetId() == "sampler-trim" || target->GetId() == "sampler-full")
+			{
+				const bool full = target->GetId() == "sampler-full";
+				m_binding.send("sampler.trim", {{"track", m_track}, {"full", full}},
+					[this, alive = std::weak_ptr<bool>(m_alive), track = m_track, full](const engine::Result& result)
+					{
+						if (!alive.expired() && track == m_track)
+							showMessage(result.ok() ? ""
+													: (full ? "Revert to Full Sample" : "Trim Sample") +
+										std::string(" failed: ") + result.error);
 					});
 			}
 			else if (target->GetId() == "sampler-midi-reset")

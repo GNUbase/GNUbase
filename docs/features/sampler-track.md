@@ -14,7 +14,8 @@ sampler is a GNUbase processor and runs inside the engine (architecture rule 3).
 | `sampler.create` | A new sampler track with a pool clip (`clip`), an audio event's clip (`event`) or an audio file (`path`), which goes into the pool as a clip in the same undo step, into the pool folder Sampler Tracks, made when the first file comes (p. 710), from `start` to `end` in clip frames (default: the event's section or the whole clip), or empty without any; named `name`, or Sampler 01, Sampler 02 and so on, the first number no track's name has; placed and routed with `parent`, `index` and `output` as `track.add` does, and taking its MIDI from `midiInput` as `channel.set`'s (`all`, the default, `chordPads`, `none` or a MIDI input port's `midi.portSettings` key; the Add Track dialog's Input Routing, pp. 144, 348) | pp. 143-144, 710-711 |
 | `sampler.load` | Loads another sample, the same way, into a sampler track while it plays (hot swap). Its settings go back to their defaults, or with `keepSettings` (Lock Parameter Settings) only those of the sample: root key, start, end, the fades, loop start, end and crossfade | pp. 710, 715-716 |
 | `sampler.switchSettings` | Switch between A/B Settings: the sampler plays its other settings, all its parameter values, and keeps the ones it played for the next switch; B starts as a copy of A, and the channel's `settingsB` tells which play (its `otherParameters` are the others, null before the first switch). Loading a sample goes back to A with `otherParameters` null, unless `keepSettings` keeps what isn't the sample's in both | p. 713 |
-| `sampler.normalize` | Sets the Sample gain so that the highest peak between start and end reaches `level` dBFS (default 0); refused for a silent sample or a missing file | pp. 715, 735 |
+| `sampler.normalize` | Sets the Sample gain so that the highest peak between start and end (of the trimmed sample) reaches `level` dBFS (default 0); refused for a silent sample or a missing file | pp. 715, 735 |
+| `sampler.trim` | Trim Sample: the sampler plays only the part from `start` to `end` of its sample (shares of it as Start and End are, counted from its end with Reverse; default Start and End); with `full`, Revert to Full Sample plays the whole file again. Start, End and the loop's ends stay where they are in the file, within the new sample, and the fades and the loop crossfade keep their lengths, in A and B. The part is the parameters Trim start and Trim end, shares of the file, which a new sample resets; refused in Slice playback mode | p. 715 |
 | `sampler.zeroCrossings` | A query for Snap to Zero Crossing: moves `positions`, shares of the sample as Start and End are (counted from its end with Reverse), each to the nearest frame within 50 ms where the sum of its channels changes sign, the frame of the two there that is nearer to zero; a position without one near stays | p. 713 |
 
 Each but the query is one undo step and emits `channel.changed`; `sampler.create` also `track.added`, and with a file
@@ -132,6 +133,10 @@ How it plays:
   Files that no sampler waits for any more, after an undo or another project, are dropped from the loader's queue
   unread; the one being read can't be stopped, and the engine's end waits for it. A read that fails plays nothing, as
   a missing file does.
+- Trim Sample (p. 715): the sampler plays the part of the file between Trim start and Trim end
+  (`processors::trimmedFrames`), parameters after the envelopes' nodes that reach it with them (`setModulationValues`)
+  and aren't automatable. Start, End, the loop and the fades are shares of that part, and so are the positions of
+  `sampler.normalize` and `sampler.zeroCrossings`.
 - Hot swap: the sampler takes the new sample without a lock (`rt::SnapshotPublisher`); voices keep playing on the new
   one. It lets go of the sample before by the next update, once the audio thread has moved on.
 - Samples are read through `processors::sharedSample`, which reads a file once while something holds its sample:
@@ -142,7 +147,8 @@ How it plays:
 
 Not yet: warped (time-stretched) playback with sync to the tempo (and the formant settings, p. 719), transient, grid and
 manual slicing and the slices' MIDI phrase, the envelope editors in the panel (the nodes are parameters, but the panel
-shows no node editor yet), Trim Sample, Hot Swap Preview Sample that restores the sample before, the sampler panel's
+shows no node editor yet), Trim Sample's own selection range in the display (the panel trims to Start and End), Hot
+Swap Preview Sample that restores the sample before, the sampler panel's
 own undo history, loading a MIDI part dragged onto the panel (rendered through its instrument, p. 711) and an audio
 event dragged onto the panel in a window of its own, and transferring the sample to another instrument, which needs a
 plugin wrapper extension for samples. The toolbar's Write Automation (with the write modes, #122) and preset section, and the Add Track dialog's
@@ -169,7 +175,9 @@ root `.sampler-panel` has the class `.empty`):
   B settings play, which runs `sampler.switchSettings`, the event received indicator (`#sampler-received`), Snap to Zero
   Crossing (`#sampler-zero`), Import Audio File (`#sampler-import`, a file dialog, then `sampler.load` with `path`), the
   clip's name (`#sampler-file`), the Normalization Level (`#sampler-level`, -96 to 0 dBFS, p. 735), Normalize Sample
-  (`#sampler-normalize`, `sampler.normalize` with that `level`), Lock Parameter Settings (`#sampler-lock`), which loads
+  (`#sampler-normalize`, `sampler.normalize` with that `level`), Trim Sample (`#sampler-trim`, to Start and End,
+  disabled in Slice playback mode) and Revert to Full Sample (`#sampler-full`, disabled while the sample is whole),
+  which run `sampler.trim` (p. 715), Lock Parameter Settings (`#sampler-lock`), which loads
   keep the settings with (`keepSettings`), and MIDI Reset (`#sampler-midi-reset`). The lock, the level, Snap
   to Zero Crossing and the ruler's format are the user setting `ui.samplerPanel` (`lockParameters`, `normalizeLevel`,
   `snapToZero`, `rulerFormat`; what later versions add to it is kept), so they stay as they were when the panel is made anew, e.g. in a window of its
@@ -190,9 +198,10 @@ root `.sampler-panel` has the class `.empty`):
     fields set what they are given.
   - MIDI Reset (p. 716) sends All Sound Off and Reset All Controllers on all 16 MIDI channels straight to the sampler
     (`midi.inject` with `direct`), which stops what it plays, a long One shot sample too, and resets the pitch bend.
-- **Waveform display** (`#sampler-display`): the sample's waveform from `media.peaks`, its parts before Start and after
-  End shaded (`.sampler-outside`), the loop (`.sampler-loop`) and the markers (`.sampler-marker`, attribute `marker`:
-  Start, End, Loop start, Loop end, Fade in, Fade out, Loop crossfade), placed in percent of the sample and mirrored
+- **Waveform display** (`#sampler-display`): the sample's waveform (the part Trim Sample leaves) from `media.peaks`, its
+  parts before Start and after End shaded (`.sampler-outside`), the loop (`.sampler-loop`) and the markers
+  (`.sampler-marker`, attribute `marker`: Start, End, Loop start, Loop end, Fade in, Fade out, Loop crossfade), placed
+  in percent of the sample and mirrored
   when Reverse is on. Without a loop mode the loop and its markers have `.off`. Dragging a marker sets its parameter,
   one undo step per drag; Start stays before End and the loop's start before its end. The fades' and the loop
   crossfade's markers (`.length`, p. 717) mark the end of their lengths: Fade in's lies that far after Start, Fade out's
@@ -297,3 +306,7 @@ stopping at once) and the modulation's update frames not depending on the block 
 would alias while passing 1 kHz, Vintage's 12 bits and lower rate at each turntable speed, and the slices' fades;
 `tests/rtcheck_tests.cpp` plays every quality and speed with the slices' fades without allocating, and
 `tests/sampler_ui_tests.cpp` checks their controls.
+#1122 then added Trim Sample: to `tests/sampler_tests.cpp` a trimmed sampler playing its part forwards and reversed,
+and `sampler.trim` to Start and End, to a range and back to the full sample, reversed, in A and B, with Normalize
+Sample and Snap to Zero Crossing on the trimmed sample and undo; `tests/sampler_ui_tests.cpp` trims and reverts from
+the toolbar, the display showing the part played.
