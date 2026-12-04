@@ -549,10 +549,12 @@ namespace gnubase::engine
 
 	Json toJson(const Bus& bus)
 	{
-		return {{"id", bus.id}, {"name", bus.name}, {"direction", directionName(bus.direction)},
+		Json json = {{"id", bus.id}, {"name", bus.name}, {"direction", directionName(bus.direction)},
 			{"format", formatName(bus.format)}, {"channels", channelCount(bus.format)}, {"ports", bus.ports},
 			{"parent", bus.parent}, {"parentChannels", bus.parentChannels}, {"mainMix", bus.mainMix},
 			{"volume", bus.volume}};
+		json.update(toJson(bus.sections));
+		return json;
 	}
 
 	Json toJson(const Track& track)
@@ -2383,7 +2385,7 @@ namespace gnubase::engine
 				item.at("direction") == "input" ? BusDirection::Input : BusDirection::Output, formatFromJson(item),
 				item.value("ports", std::vector<std::string>()), item.value("parent", ObjectId{0}),
 				parentChannelsFromJson(item.value("parentChannels", Json::array())), item.value("mainMix", false),
-				item.value("volume", 0.0)});
+				item.value("volume", 0.0), sectionsFromJson(item)});
 		if (std::count_if(project.busses.begin(), project.busses.end(), [](const Bus& bus) { return bus.mainMix; }) > 1)
 			throw std::invalid_argument("more than one bus is the main mix");
 		keepMainMix(project);

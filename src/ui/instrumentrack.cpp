@@ -27,9 +27,9 @@ namespace gnubase::ui
 			m_changed.push_back(binding.on(name,
 				[this](const engine::Event& changed)
 				{
-					const std::vector<engine::Event> steps =
-						m_channelSteps.settle(changed, {"channel.changed", "bus.volume.changed"});
-					if (changedOnly(changed, {"channel.changed", "bus.volume.changed"}))
+					const std::vector<engine::Event> steps = m_channelSteps.settle(
+						changed, {"channel.changed", "bus.volume.changed", "bus.sections.changed"});
+					if (changedOnly(changed, {"channel.changed", "bus.volume.changed", "bus.sections.changed"}))
 					{
 						bool instruments = false;
 						for (const engine::Event& step : steps)

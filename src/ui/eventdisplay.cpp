@@ -184,9 +184,9 @@ namespace gnubase::ui
 			m_subscriptions.push_back(m_binding.on(event,
 				[this](const engine::Event& changed)
 				{
-					const std::vector<engine::Event> steps =
-						m_channelSteps.settle(changed, {"channel.changed", "bus.volume.changed"});
-					if (changedOnly(changed, {"channel.changed", "bus.volume.changed"}))
+					const std::vector<engine::Event> steps = m_channelSteps.settle(
+						changed, {"channel.changed", "bus.volume.changed", "bus.sections.changed"});
+					if (changedOnly(changed, {"channel.changed", "bus.volume.changed", "bus.sections.changed"}))
 					{
 						bool channels = false;
 						for (const engine::Event& step : steps)
@@ -215,6 +215,8 @@ namespace gnubase::ui
 			m_binding.on("channel.changed", [this](const engine::Event& event) { m_channelSteps.keep(event); }));
 		m_subscriptions.push_back(
 			m_binding.on("bus.volume.changed", [this](const engine::Event& event) { m_channelSteps.keep(event); }));
+		m_subscriptions.push_back(
+			m_binding.on("bus.sections.changed", [this](const engine::Event& event) { m_channelSteps.keep(event); }));
 		// A dialog for the old project's events or parts closes: OK would act on whatever has those ids in the new
 		// project (#1586).
 		m_subscriptions.push_back(m_binding.on("project.reset",

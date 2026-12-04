@@ -934,6 +934,60 @@ namespace gnubase::engine
 		m_processors.insert(m_processors.begin(), m_source.get());
 	}
 
+	BusStrip::BusStrip(std::shared_ptr<ChannelState> state, double volume, const ChannelSections& sections)
+		: m_state(std::move(state)), m_volume(volume), m_values(sections), m_settings(stripParameters().size()),
+		  m_changes(stripParameters().size())
+	{
+		for (const processors::ParameterInfo& parameter : stripParameters())
+		{
+			graph::ProcessEvent event;
+			event.type = graph::ProcessEvent::Type::Parameter;
+			event.parameter = g_stripEvents + parameter.id;
+			event.parameterValue = stripValue(sections, parameter.id);
+			if (parameter.id == StripParameter::PreGain)
+				event.parameterValue = std::pow(10.0, event.parameterValue / 20.0);
+			m_settings.add(event);
+		}
+	}
+
+	void BusStrip::prepare(double sampleRate, uint32_t maxFrames)
+	{
+		m_state->sections.prepare(sampleRate, maxFrames);
+		m_sampleRate = sampleRate;
+		m_smoothing = static_cast<uint32_t>(std::llround(sampleRate * g_faderSmoothing));
+	}
+
+	void BusStrip::process(const graph::ProcessContext& context) noexcept
+	{
+		m_changes.clear();
+		ParameterRamp& fader = m_state->busVolume;
+		if (!m_set)
+		{
+			for (graph::ProcessEvent event : m_settings)
+			{
+				const uint32_t id = event.parameter - g_stripEvents;
+				if (m_state->busSectionsSet && stripValue(m_state->busSections, id) == stripValue(m_values, id))
+					continue;
+				if (id == StripParameter::PreGain && m_state->busSectionsSet && context.transport.playing)
+					event.ramp = m_smoothing;
+				m_changes.add(event);
+			}
+			m_state->busSections = m_values;
+			m_state->busSectionsSet = true;
+			fader.set(volumeGain(m_volume), context.transport.playing ? m_smoothing : 0);
+			m_set = true;
+		}
+		m_state->sections.processPre(m_changes, context.audio, context.channels, context.frames);
+		m_state->sections.processPost(m_changes, m_values.limiter.on, context.audio, context.channels, context.frames);
+		for (uint32_t frame = 0; frame < context.frames; ++frame)
+		{
+			const auto gain = static_cast<float>(fader.next());
+			for (int c = 0; c < context.channels; ++c)
+				context.audio[c][frame] *= gain;
+		}
+		m_state->meter.process(context.audio, context.channels, context.frames, m_sampleRate);
+	}
+
 	void ChannelStrip::prepare(double sampleRate, uint32_t maxFrames)
 	{
 		if (m_source)

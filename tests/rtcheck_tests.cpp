@@ -1401,6 +1401,12 @@ TEST_CASE("playing automation of volume, pan, instrument, plugin and strip param
 	const Json controller = lane(instrument, {{"type", "controller"}, {"number", 7}, {"channel", 0}});
 	run("automationPoint.add",
 		{{"lane", controller}, {"points", points({{0, 0.0}, {1000, 1.0}, {7000, 0.25}}, "curve")}});
+	const Json project = run("project.get", Json::object());
+	for (const Json& bus : project.at("busses"))
+		run("bus.set",
+			{{"bus", bus.at("id")}, {"pre", {{"gain", -3.0}, {"phase", true}}},
+				{"eq", {{"bands", {{{"band", 2}, {"on", true}, {"gain", 6.0}}}}}},
+				{"strip", {{"gate", {{"on", true}}}, {"compressor", {{"on", true}}}, {"limiter", {{"on", true}}}}}});
 	run("transport.set", {{"left", 1000}, {"right", 9000}, {"cycle", true}});
 	run("transport.play", Json::object());
 

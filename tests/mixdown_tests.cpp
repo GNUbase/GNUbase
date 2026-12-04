@@ -841,3 +841,29 @@ TEST_CASE("mixdowns keep group child destinations when their downstream parent i
 			CHECK(surround.samples[(frame * 6) + channel] ==
 				(channel < 4 ? 0.0f : pair.samples[(frame * 2) + channel - 4]));
 }
+
+TEST_CASE("mixdowns apply output bus sections with the same latency as channel sections", "[integration]")
+{
+	Session busProject;
+	Session reference;
+	const ObjectId output = busProject.addFormatTrack("stereo").second;
+	const auto [referenceSource, referenceOutput] = reference.addFormatTrack("stereo");
+	Json settings = {{"pre", {{"gain", 6.0}, {"phase", true}}},
+		{"eq", {{"bands", {{{"band", 2}, {"on", true}, {"gain", 6.0}}}}}},
+		{"strip",
+			{{"compressor", {{"on", true}, {"threshold", -12.0}}}, {"limiter", {{"on", true}, {"threshold", -15.0}}}}}};
+	settings["bus"] = output;
+	run(busProject.client, "bus.set", settings);
+	settings.erase("bus");
+	settings["channel"] = referenceSource;
+	run(reference.client, "channel.set", settings);
+	const auto exported = [](Session& project, ObjectId bus)
+	{
+		return readFile(
+			project.exportedFile({{"channels", {bus}}, {"start", 0}, {"end", 1001}, {"sampleFormat", "float32"}}))
+			.samples;
+	};
+	const std::vector<float> actual = exported(busProject, output);
+	CHECK(peakOf(actual) > 0.01F);
+	CHECK(firstDifference(actual, exported(reference, referenceOutput)) == -1);
+}
