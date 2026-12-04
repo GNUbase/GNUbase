@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <utility>
 
 // GNUbase keeps MIDI values at the resolution of MIDI 2.0: 16-bit velocities, 32-bit controllers, pressure and pitch
 // bend. These convert from and to MIDI 1.0 with the MIDI 2.0 specification's min-center-max scaling: 0, the center
@@ -60,6 +62,11 @@ namespace gnubase::engine::midi
 	// A pitch bend as semitones of a pitch range, and back; semitones beyond the range bend to its end.
 	double bendToSemitones(uint32_t bend, double range);
 	uint32_t semitonesToBend(double semitones, double range);
+
+	// A registered (RPN) or assignable (NRPN) controller's value (#177) as the MIDI 1.0 control changes that set it:
+	// the parameter number's MSB and LSB (101 and 100, or 99 and 98), then the value's 14 bits as data entry MSB and
+	// LSB (6 and 38). Each is a controller number and its 7-bit value.
+	std::array<std::pair<uint8_t, uint8_t>, 4> parameterControls(bool registered, uint16_t number, uint32_t value);
 
 	// A controller or pressure value as 0-1, and back, clamped to 0-1.
 	double controllerToUnit(uint32_t value);

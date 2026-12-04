@@ -1885,7 +1885,7 @@ namespace gnubase::engine::midi
 				graph::ProcessEvent event;
 				event.type = *type;
 				event.channel = controller.channel;
-				event.key = keyed(controller.type) ? controller.number : 0;
+				event.key = keyed(controller.type) ? static_cast<uint8_t>(controller.number) : 0;
 				event.value = controller.value;
 				controllersIn.push_back({sampleOf(controller.position), event});
 			}
@@ -2422,7 +2422,7 @@ namespace gnubase::engine::midi
 				if (controller.type == ControllerType::Control && isContinuousController(controller.number) &&
 					controller.position < to - from)
 				{
-					lanes[{controller.channel, controller.number}].push_back(&controller);
+					lanes[{controller.channel, static_cast<uint8_t>(controller.number)}].push_back(&controller);
 					moved.insert(controllerId);
 				}
 			if (lanes.empty())

@@ -933,7 +933,7 @@ TEST_CASE("settings.set refuses controller lane presets whose lanes have no lane
 	CHECK_FALSE(setLanes(Json::parse(R"([{"type": "unknown"}])")).ok());
 	CHECK_FALSE(setLanes(Json::parse(R"([{"type": 1}])")).ok());
 	CHECK_FALSE(setLanes(Json::parse(R"([{"type": "controller", "number": "7"}])")).ok());
-	CHECK_FALSE(setLanes(Json::parse(R"([{"type": "controller", "number": 128}])")).ok());
+	CHECK_FALSE(setLanes(Json::parse(R"([{"type": "registered", "number": 16384}])")).ok());
 	CHECK(client.call("settings.get", {{"key", "ui.controllerLanePresets"}}).value.at("value") ==
 		Json::parse(R"([{"name": "x", "lanes": [{"type": "velocity"}, {"type": "controller", "number": 7}]}])"));
 }

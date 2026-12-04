@@ -385,11 +385,12 @@ namespace gnubase::engine::midifile
 			{
 				const auto channelBits = static_cast<uint8_t>(controller.channel & 0x0FU);
 				const auto status = [channelBits](uint8_t kind) { return static_cast<uint8_t>(kind | channelBits); };
+				const auto number = static_cast<uint8_t>(controller.number); // a control change's, pitch or program
 				switch (controller.type)
 				{
 				case ControllerType::Control:
-					events.push_back(channel(
-						tick, Rank::Other, status(0xB0), controller.number, midi::controllerToMidi1(controller.value)));
+					events.push_back(
+						channel(tick, Rank::Other, status(0xB0), number, midi::controllerToMidi1(controller.value)));
 					break;
 				case ControllerType::PitchBend:
 				{
@@ -403,8 +404,8 @@ namespace gnubase::engine::midifile
 						channel(tick, Rank::Other, status(0xD0), midi::controllerToMidi1(controller.value)));
 					break;
 				case ControllerType::PolyPressure:
-					events.push_back(channel(
-						tick, Rank::Other, status(0xA0), controller.number, midi::controllerToMidi1(controller.value)));
+					events.push_back(
+						channel(tick, Rank::Other, status(0xA0), number, midi::controllerToMidi1(controller.value)));
 					break;
 				case ControllerType::Program:
 					if (controller.value <= g_maxBank)
@@ -414,7 +415,7 @@ namespace gnubase::engine::midifile
 						events.push_back(channel(tick, Rank::Other, status(0xB0), g_bankSelectLsb,
 							static_cast<uint8_t>(controller.value & 0x7FU)));
 					}
-					events.push_back(channel(tick, Rank::Other, status(0xC0), controller.number));
+					events.push_back(channel(tick, Rank::Other, status(0xC0), number));
 					break;
 				case ControllerType::SysEx:
 					if (controller.data.size() >= 2)
@@ -427,6 +428,12 @@ namespace gnubase::engine::midifile
 					}
 					break;
 				case ControllerType::Articulation: // MIDI files have no articulations
+					break;
+				case ControllerType::Registered:
+				case ControllerType::Assignable:
+					for (const auto& [control, value] : midi::parameterControls(
+							 controller.type == ControllerType::Registered, controller.number, controller.value))
+						events.push_back(channel(tick, Rank::Other, status(0xB0), control, value));
 					break;
 				}
 			}

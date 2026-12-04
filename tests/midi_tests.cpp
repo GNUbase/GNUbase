@@ -740,6 +740,17 @@ TEST_CASE("a jump sends each chased controller's last value before it, in their 
 	CHECK(player.heard == expected);
 }
 
+TEST_CASE("a jump doesn't chase data entry and parameter numbers, which mean something only in their order", "[unit]")
+{
+	// #177: an RPN or NRPN change plays as these control changes, chased by number they would set another parameter.
+	const std::vector<RenderController> controllers = {control(10, 101, 0), control(10, 100, 0), control(10, 6, 2),
+		control(10, 38, 0), control(10, 99, 1), control(10, 98, 1), control(10, 7, 50)};
+	Player player(chasing(chaseAll(), {}, controllers), 16);
+	player.locate(20);
+	player.play(16);
+	CHECK(player.heard == std::vector<Heard>{{0, Type::Controller, 0, 7, 50, {}}});
+}
+
 TEST_CASE("only the chosen event types are chased", "[unit]")
 {
 	const std::vector<RenderController> controllers = {control(10, 7, 50),
@@ -1247,7 +1258,7 @@ TEST_CASE("a chase that doesn't fit into the event buffer goes on in the next bl
 		std::vector<RenderController> controllers;
 		controllers.reserve(10);
 		for (int number = 0; number < 10; ++number)
-			controllers.push_back(control(number, number, 1));
+			controllers.push_back(control(number, number + 10, 1)); // past data entry, which isn't chased
 		Player player(chasing(chaseAll(), {}, controllers), 16);
 		fillInputBut(player, 4);
 		player.locate(100);
@@ -1255,16 +1266,19 @@ TEST_CASE("a chase that doesn't fit into the event buffer goes on in the next bl
 		std::vector<Heard> expected;
 		expected.reserve(10);
 		for (int number = 0; number < 10; ++number)
-			expected.push_back({number < 4 ? 0 : 16, Type::Controller, 0, number, 1, {}});
+			expected.push_back({number < 4 ? 0 : 16, Type::Controller, 0, number + 10, 1, {}});
 		CHECK(ofType(player.heard, Type::Controller) == expected);
 	}
 	SECTION("more than a block holds")
 	{
-		// 16 channels of 128 controllers: two blocks; the note that starts at the position is chased in the third.
+		// 16 channels of the 122 controllers chased (not data entry and the parameter numbers), with the input in 96
+		// of the first block's events: two blocks; the note that starts at the position is chased in the third.
 		std::vector<RenderController> controllers;
 		for (int channel = 0; channel < 16; ++channel)
 			for (int number = 0; number < 128; ++number)
 			{
+				if (number == 6 || number == 38 || (number >= 98 && number <= 101))
+					continue;
 				RenderController c = control(channel, number, 1);
 				c.channel = static_cast<uint8_t>(channel);
 				controllers.push_back(c);
@@ -1272,6 +1286,7 @@ TEST_CASE("a chase that doesn't fit into the event buffer goes on in the next bl
 		std::sort(controllers.begin(), controllers.end(),
 			[](const RenderController& a, const RenderController& b) { return a.position < b.position; });
 		Player player(chasing(chaseAll(), {note(100, 1000, 60)}, controllers), 16);
+		fillInputBut(player, graph::g_maxEventsPerBlock - 96);
 		player.locate(100);
 		player.play(48);
 		CHECK(ofType(player.heard, Type::Controller).size() == controllers.size());

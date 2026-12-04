@@ -72,6 +72,8 @@ namespace gnubase::engine
 			{ControllerType::Program, "program"},
 			{ControllerType::SysEx, "sysEx"},
 			{ControllerType::Articulation, "articulation"},
+			{ControllerType::Registered, "registered"},
+			{ControllerType::Assignable, "assignable"},
 		};
 
 		constexpr struct
@@ -821,6 +823,8 @@ namespace gnubase::engine
 		{
 		case ControllerType::Control:
 		case ControllerType::PolyPressure:
+		case ControllerType::Registered:
+		case ControllerType::Assignable:
 			json["number"] = controller.number;
 			json["value"] = controller.value / g_maxControllerValue;
 			break;
@@ -854,8 +858,8 @@ namespace gnubase::engine
 			controllerTypeFromName(json.value("type", std::string("controller"))).value_or(ControllerType::Control);
 		// Only what the type uses; the rest stays zero, as toJson leaves it out.
 		const ControllerType type = controller.type;
-		if (type == ControllerType::Control || type == ControllerType::PolyPressure || type == ControllerType::Program)
-			controller.number = json.value("number", uint8_t{0});
+		if (hasNumber(type))
+			controller.number = json.value("number", uint16_t{0});
 		if (type != ControllerType::SysEx && type != ControllerType::Articulation)
 			controller.channel = json.value("channel", uint8_t{0});
 		if (type == ControllerType::Articulation)

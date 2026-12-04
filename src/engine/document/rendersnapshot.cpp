@@ -347,9 +347,19 @@ namespace gnubase::engine
 			{
 				if (controller.position >= end - start || controller.type == ControllerType::Articulation)
 					continue;
-				uint8_t number = controller.number;
+				auto number = static_cast<uint8_t>(controller.number);
 				uint32_t output = 0;
 				auto midiChannel = static_cast<uint8_t>(trackChannel.value_or(controller.channel));
+				// Registered and assignable controllers play as the control changes of MIDI 1.0 (#177), which every
+				// output and plugin takes, in their order.
+				if (controller.type == ControllerType::Registered || controller.type == ControllerType::Assignable)
+				{
+					for (const auto& [control, byte] : midi::parameterControls(
+							 controller.type == ControllerType::Registered, controller.number, controller.value))
+						channel.controllers.push_back({toSamples(project, start + controller.position),
+							ControllerType::Control, control, midi::controllerFromMidi1(byte), midiChannel, {}, index});
+					continue;
+				}
 				// Poly pressure presses the key of its note wherever the note plays, and goes nowhere if the note
 				// doesn't play, as live input's does (#870). Pressure without a note moves by the transposition.
 				if (controller.type == ControllerType::PolyPressure)

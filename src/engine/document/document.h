@@ -857,17 +857,37 @@ namespace gnubase::engine
 		// A direction of the track's articulation map (#175): articulation is its name; value 1 makes it a reset
 		// event, which ends the directions of its group. Plays nothing itself.
 		Articulation,
+		// MIDI 2.0's registered (RPN) and assignable (NRPN) controllers (#177, reference manual p. 1165): number is
+		// the controller, 0 to g_maxParameterNumber (bank * 128 + index); value. They play as MIDI 1.0's parameter
+		// number and data entry control changes (midi::parameterControls).
+		Registered,
+		Assignable,
 	};
 
 	inline constexpr uint32_t g_noBank = 0xFFFFFFFFU;
 	inline constexpr uint32_t g_maxBank = 16383; // MIDI's bank select: 14 bits
+	inline constexpr uint16_t g_maxParameterNumber = 16383;
+
+	// Whether events of the type have a number: the controller, the pitch or the program.
+	constexpr bool hasNumber(ControllerType type)
+	{
+		return type == ControllerType::Control || type == ControllerType::PolyPressure ||
+			type == ControllerType::Program || type == ControllerType::Registered || type == ControllerType::Assignable;
+	}
+
+	// Whether a controller lane of the type shows the events of one number: all but a program change lane, whose
+	// number is the value it shows.
+	constexpr bool lanePerNumber(ControllerType type)
+	{
+		return hasNumber(type) && type != ControllerType::Program;
+	}
 
 	struct Controller
 	{
 		ObjectId id = 0;
 		time::Ticks position = 0; // from the start of the part
 		ControllerType type = ControllerType::Control;
-		uint8_t number = 0;        // 0-127
+		uint16_t number = 0;       // 0-127; Registered and Assignable: 0-g_maxParameterNumber
 		uint32_t value = 0;        // 0-4294967295
 		uint8_t channel = 0;       // 0-15
 		std::vector<uint8_t> data; // SysEx

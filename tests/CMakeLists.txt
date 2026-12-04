@@ -156,6 +156,7 @@ add_executable(gnubase-tests
 	nudge_tests.cpp
 	onscreenkeyboard_tests.cpp
 	parameter_tests.cpp
+	parametercontrollers_tests.cpp
 	patterneditor_ui_tests.cpp
 	patterns_tests.cpp
 	plugincommands_tests.cpp

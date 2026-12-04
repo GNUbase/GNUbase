@@ -17,6 +17,22 @@ namespace gnubase::engine::settings
 
 	namespace
 	{
+		// Lua can't tell an empty list from an empty object, and sends both as an object: where the schema takes an
+		// array, an empty object is an empty array.
+		void emptyArrays(Json& value, const Json& schema)
+		{
+			if (!schema.is_object())
+				return;
+			if (value.is_object() && value.empty() && schema.value("type", Json()) == "array")
+				value = Json::array();
+			else if (value.is_array())
+				for (Json& item : value)
+					emptyArrays(item, schema.value("items", Json()));
+			else if (value.is_object())
+				for (auto item = value.begin(); item != value.end(); ++item)
+					emptyArrays(*item, schema.value("properties", Json::object()).value(item.key(), Json()));
+		}
+
 		// A file that can't be used at all: why, and the suffix of the backup it is moved to. A newer GNUbase's file
 		// is left as it is instead.
 		class Unusable : public std::runtime_error
@@ -166,6 +182,7 @@ namespace gnubase::engine::settings
 	{
 		rt::assertNotRealtime("settings::Store::set");
 		const Definition& setting = definition(key);
+		emptyArrays(value, setting.schema);
 		if (const std::string problem = validate(value, setting.schema, setting.key); !problem.empty())
 			throw SettingsError(problem);
 		const bool changed = m_values.find(setting.key)->second != value;

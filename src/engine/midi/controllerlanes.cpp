@@ -189,6 +189,16 @@ namespace gnubase::engine::midi
 			return {{"notes", changed}, {"controllers", Json::array()}, {"removed", Json::array()}};
 		}
 
+		// A controller lane's number, default 0: 0-127, a registered or assignable controller's 0-16383.
+		uint16_t laneNumber(const Json& lane, ControllerType type)
+		{
+			const int64_t number = lane.value("number", int64_t{0});
+			const bool parameter = type == ControllerType::Registered || type == ControllerType::Assignable;
+			const int64_t most = parameter ? g_maxParameterNumber : 127;
+			require(number >= 0 && number <= most, "lane.number must be 0 to " + std::to_string(most));
+			return static_cast<uint16_t>(number);
+		}
+
 		// Replaces the lane's controller events in the shape's range with events every density ticks and at its end.
 		Json lineOnControllers(Project& project, MidiPart& part, const Json& lane, const Shape& shape,
 			time::Ticks density, CommandContext& context)
@@ -197,9 +207,9 @@ namespace gnubase::engine::midi
 			if (!laneType.has_value())
 				throw CommandError("lane.type must be a controller lane type");
 			const ControllerType type = *laneType;
-			const auto number = static_cast<uint8_t>(lane.value("number", 0));
+			const uint16_t number = laneNumber(lane, type);
 			const auto channel = static_cast<uint8_t>(lane.value("channel", 0));
-			const bool numbered = type == ControllerType::Control || type == ControllerType::PolyPressure;
+			const bool numbered = lanePerNumber(type);
 			std::vector<ObjectId> removed;
 			for (const auto& [id, controller] : part.controllers)
 				if (controller.type == type && controller.channel == channel &&
@@ -247,9 +257,8 @@ namespace gnubase::engine::midi
 			const Json& lane = parameters.at("lane");
 			const std::string type = lane.at("type").get<std::string>();
 			require(isLaneType(type), "lane.type must be one of the lane types, not " + type);
-			const auto number = lane.value("number", int64_t{0});
 			const auto channel = lane.value("channel", int64_t{0});
-			require(number >= 0 && number <= 127, "lane.number must be 0 to 127");
+			laneNumber(lane, controllerTypeFromName(type).value_or(ControllerType::Control));
 			require(channel >= 0 && channel <= 15, "lane.channel must be 0 to 15");
 			const double minimum = type == "velocityVariance" ? -1.0 : 0.0;
 			const Shape shape{parameters.at("mode").get<std::string>(), pointFrom(parameters, "from", minimum),
@@ -332,6 +341,8 @@ namespace gnubase::engine::midi
 			case ControllerType::PitchBend:
 			case ControllerType::ChannelPressure:
 			case ControllerType::PolyPressure:
+			case ControllerType::Registered:
+			case ControllerType::Assignable:
 				return controller.value / g_maxControllerValue;
 			case ControllerType::Program:
 				return controller.number / 127.0;
@@ -344,7 +355,7 @@ namespace gnubase::engine::midi
 		bool isControllerLane(const std::string& type)
 		{
 			return type == "controller" || type == "pitchBend" || type == "channelPressure" || type == "polyPressure" ||
-				type == "program";
+				type == "program" || type == "registered" || type == "assignable";
 		}
 
 		// The part a paste without part goes into: the one at the project cursor that starts latest, not locked.
@@ -378,8 +389,7 @@ namespace gnubase::engine::midi
 			if (!laneTypeOption.has_value())
 				throw CommandError("lane.type must be a controller lane type, not " + type);
 			const ControllerType laneType = *laneTypeOption;
-			const int64_t number = lane.value("number", int64_t{0});
-			require(number >= 0 && number <= 127, "lane.number must be 0 to 127");
+			const uint16_t number = laneNumber(lane, laneType);
 			std::optional<int64_t> channel;
 			if (lane.contains("channel"))
 			{
@@ -445,7 +455,7 @@ namespace gnubase::engine::midi
 			const time::Ticks delta = origin ? 0 : at - first;
 
 			// Where each lands in the part, checked before anything changes.
-			const bool numbered = laneType == ControllerType::Control || laneType == ControllerType::PolyPressure;
+			const bool numbered = lanePerNumber(laneType);
 			std::vector<time::Ticks> positions;
 			positions.reserve(sources.size());
 			std::set<int> channels;
@@ -493,7 +503,7 @@ namespace gnubase::engine::midi
 				}
 				else
 				{
-					event.number = numbered ? static_cast<uint8_t>(number) : 0;
+					event.number = numbered ? number : 0;
 					event.value = static_cast<uint32_t>(std::llround(sources[i].value * g_maxControllerValue));
 				}
 				part.controllers[event.id] = event;
@@ -545,7 +555,7 @@ namespace gnubase::engine::midi
 
 	const Note* PressedNotes::find(const Controller& pressure) const
 	{
-		const auto found = m_keys.find(keyOf(pressure.channel, pressure.number));
+		const auto found = m_keys.find(keyOf(pressure.channel, static_cast<uint8_t>(pressure.number)));
 		if (found == m_keys.end())
 			return nullptr;
 		const Key& key = found->second;
@@ -593,8 +603,9 @@ namespace gnubase::engine::midi
 			{"controller.line", 1,
 				"Draws on a controller lane of a MIDI part as the line tool does (reference manual p. 1186). lane: "
 				"type, one of velocity, offVelocity, probability and velocityVariance (properties of the notes) or "
-				"controller, pitchBend, channelPressure, polyPressure and program (controller events), number (the "
-				"controller, or the pitch of poly pressure) and channel 0-15, both default 0. from and to: positions "
+				"controller, pitchBend, channelPressure, polyPressure, program, registered and assignable (controller "
+				"events), number (the controller, 0-127 or a registered or assignable one's 0-16383, or the pitch of "
+				"poly pressure) and channel 0-15, both default 0. from and to: positions "
 				"from the part's start in ticks, to before the part's end, and values, 0-1 (velocityVariance "
 				"-1 to 1; a program change's 0-1 is program 0-127). mode: line draws a straight line from the start to "
 				"the end value; parabola a curve "
@@ -731,8 +742,9 @@ namespace gnubase::engine::midi
 				"controller "
 				"lane of a MIDI part, as the controller lane context menu's Paste and Paste at Origin do (reference "
 				"manual "
-				"pp. 1160, 1180). lane: type, one of controller, pitchBend, channelPressure, polyPressure and program, "
-				"number (the controller, or the pitch of poly pressure, default 0) and channel 0-15, which the pasted "
+				"pp. 1160, 1180). lane: type, one of controller, pitchBend, channelPressure, polyPressure, program, "
+				"registered and assignable, number (the controller, 0-127 or a registered or assignable one's "
+				"0-16383, or the pitch of poly pressure, default 0) and channel 0-15, which the pasted "
 				"events "
 				"take; without it they keep the channel they were copied with. The clipboard's controller events come "
 				"as "
