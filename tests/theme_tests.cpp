@@ -524,7 +524,7 @@ TEST_CASE("the default theme's bars, tabs and inspector headers are flat, the ot
 			CHECK(value(last(bars("", ":hover")), "background-color").rfind('#', 0) == 0);
 			CHECK(value(last(bars(".checked", "")), "color") == token("accent"));
 			// Start in the accent, filled while playing; Record in the danger color, filled while recording; the
-			// primary time display bold (#1342) and large, in the displays' size (#1315).
+			// primary time display bold and in the titles' size (#1342).
 			CHECK(value(last(".transport #start svg.icon"), "image-color") == token("accent"));
 			CHECK(value(last(".transport button#start.checked"), "background-color") == token("accent"));
 			CHECK(value(last(".transport #record svg.icon"), "image-color") == token("danger"));
@@ -532,7 +532,7 @@ TEST_CASE("the default theme's bars, tabs and inspector headers are flat, the ot
 			CHECK(value(last(".transport .primary-time"), "font-weight") == "600");
 			CHECK(value(last(".transport .primary-time"), "color") == token("text"));
 			CHECK(value(last(".transport .primary-time"), "font-size") ==
-				std::to_string(tokens.at("fontSizes").at("display").get<int>()) + "dp");
+				std::to_string(tokens.at("fontSizes").at("title").get<int>()) + "dp");
 			// The inspector's track name in the titles' font, not in a display, its section headers without bars until
 			// the mouse is over them; the info line's values plain, and thin lines between the info line's and the
 			// status line's fields (#1316).
