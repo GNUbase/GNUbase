@@ -10,10 +10,13 @@
 #include "engine/document/serialize.h"
 #include "engine/document/snap.h"
 #include "engine/engine.h"
+#include "engine/processors/builtin.h"
 #include "engine/processors/sampler.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <set>
@@ -67,8 +70,9 @@ namespace gnubase::engine
 			const auto reset = [start, end](std::map<uint32_t, double>& settings)
 			{
 				// The sample's own settings are the new sample's (Lock Parameter Settings, p. 715).
-				for (const uint32_t id : {Sampler::RootKey, Sampler::LoopStart, Sampler::LoopEnd, Sampler::FadeIn,
-						 Sampler::FadeOut, Sampler::LoopCrossfade, Sampler::Start, Sampler::End})
+				for (const uint32_t id : std::initializer_list<uint32_t>{Sampler::RootKey, Sampler::LoopStart,
+						 Sampler::LoopEnd, Sampler::FadeIn, Sampler::FadeOut, Sampler::LoopCrossfade, Sampler::Start,
+						 Sampler::End, processors::g_samplerTrimStart, processors::g_samplerTrimEnd})
 					settings.erase(id);
 				if (start > 0.0)
 					settings[Sampler::Start] = start;
@@ -84,6 +88,43 @@ namespace gnubase::engine
 		{
 			const auto found = channel.instrumentParameters.find(id);
 			return found != channel.instrumentParameters.end() ? found->second : defaultValue;
+		}
+
+		// The frames of the sampler's file of frames that Trim Sample leaves it (p. 715).
+		processors::TrimmedFrames trimmed(const Channel& channel, int64_t frames)
+		{
+			return processors::trimmedFrames(parameter(channel, processors::g_samplerTrimStart, 0.0),
+				parameter(channel, processors::g_samplerTrimEnd, 1.0), frames);
+		}
+
+		// Trims one of the sampler's settings (A or B) to the file's shares start to end: the positions stay where they
+		// are in the file, within the new ends, and the fades and the loop's crossfade keep their lengths. Reversed,
+		// positions count from the sample's end.
+		void retrim(std::map<uint32_t, double>& settings, double start, double end)
+		{
+			const auto value = [&settings](uint32_t id)
+			{
+				const auto found = settings.find(id);
+				if (found != settings.end())
+					return found->second;
+				const processors::BuiltinInfo* info = processors::findBuiltin("sampler");
+				const processors::ParameterInfo* parameter =
+					info != nullptr ? processors::findParameter(*info, id) : nullptr;
+				return parameter != nullptr ? parameter->defaultValue : 0.0;
+			};
+			const double from = value(processors::g_samplerTrimStart);
+			const double to = value(processors::g_samplerTrimEnd);
+			const bool reverse = value(Sampler::Reverse) >= 0.5;
+			for (const uint32_t id : {Sampler::Start, Sampler::End, Sampler::LoopStart, Sampler::LoopEnd})
+			{
+				const double share = reverse ? 1.0 - value(id) : value(id);
+				const double moved = std::clamp((from + (share * (to - from)) - start) / (end - start), 0.0, 1.0);
+				settings[id] = reverse ? 1.0 - moved : moved;
+			}
+			for (const uint32_t id : {Sampler::FadeIn, Sampler::FadeOut, Sampler::LoopCrossfade})
+				settings[id] = std::clamp(value(id) * (to - from) / (end - start), 0.0, 1.0);
+			settings[processors::g_samplerTrimStart] = start;
+			settings[processors::g_samplerTrimEnd] = end;
 		}
 
 		// The command's parameters with a file's clip in place of path, in the pool folder Sampler Tracks (p. 710).
@@ -275,7 +316,8 @@ namespace gnubase::engine
 		model.addEdit(engine,
 			{"sampler.normalize", 1,
 				"Normalize Sample (reference manual pp. 715, 735): sets the sampler's Sample gain parameter so that "
-				"the highest peak between its Start and End reaches level (dBFS, default 0), within the parameter's "
+				"the highest peak between its Start and End, of the sample that Trim Sample leaves, reaches level "
+				"(dBFS, default 0), within the parameter's "
 				"range of -48 to 48 dB. Refused for a silent or missing sample. Emits channel.changed. Returns the "
 				"track and its channel.",
 				objectSchema({{"track", integer}, {"level", number}}, {"track"}), resultSchema, false},
@@ -290,13 +332,16 @@ namespace gnubase::engine
 				const std::string& path = project.media.at(project.clips.at(channel.sample).media).path;
 				const std::shared_ptr<const processors::Sample> sample = processors::sharedSample(path);
 				require(sample->frames() > 0, "the sample's file " + path + " is missing or can't be read");
-				const auto frames = static_cast<double>(sample->frames());
+				const processors::TrimmedFrames trim = trimmed(channel, sample->frames());
+				const auto frames = static_cast<double>(trim.frames);
 				// Reversed, the sampler counts Start and End from the sample's end.
 				const bool reverse = parameter(channel, Sampler::Reverse, 0.0) >= 0.5;
 				const double start = parameter(channel, Sampler::Start, 0.0);
 				const double end = parameter(channel, Sampler::End, 1.0);
-				const auto from = static_cast<size_t>(std::floor((reverse ? 1.0 - end : start) * frames));
-				const auto to = static_cast<size_t>(std::ceil((reverse ? 1.0 - start : end) * frames));
+				const auto from =
+					static_cast<size_t>(trim.from + std::llround(std::floor((reverse ? 1.0 - end : start) * frames)));
+				const auto to =
+					static_cast<size_t>(trim.from + std::llround(std::ceil((reverse ? 1.0 - start : end) * frames)));
 				float peak = 0.0f;
 				for (const std::vector<float>* data : {&sample->left, &sample->right})
 					for (size_t i = from; i < std::min(to, data->size()); ++i)
@@ -307,14 +352,62 @@ namespace gnubase::engine
 				return result(project, channel, context);
 			});
 
+		model.addEdit(engine,
+			{"sampler.trim", 1,
+				"Trim Sample (reference manual p. 715): the sampler of a sampler track plays only a part of its "
+				"sample from now on, from start to end, shares of the sample as Start and End are, counted from its "
+				"end while Reverse is on (default: Start and End). With full, Revert to Full Sample: it plays the "
+				"whole file again. Start, End and the loop's start and end stay where they are in the file, within "
+				"the new sample, and the fades and the loop's crossfade keep their lengths, at most the whole sample; "
+				"in both settings, A and B (p. 713). The sample is the part of the file between the parameters Trim "
+				"start and Trim end, shares of the file, which a new sample resets. Refused in Slice playback mode "
+				"and for a sampler without a sample. Emits channel.changed. Returns the track and its channel.",
+				objectSchema({{"track", integer}, {"start", number}, {"end", number}, {"full", {{"type", "boolean"}}}},
+					{"track"}),
+				resultSchema, false},
+			"Trim sample",
+			[](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				Channel& channel = samplerChannel(project, parameters.at("track").get<ObjectId>());
+				require(channel.sample != 0, "the sampler has no sample");
+				require(parameter(channel, Sampler::PlaybackMode, 0.0) < 0.5,
+					"Trim Sample isn't available in Slice playback mode");
+				const bool full = parameters.value("full", false);
+				require(!full || (!parameters.contains("start") && !parameters.contains("end")),
+					"full takes no start and end");
+				const double from = parameter(channel, processors::g_samplerTrimStart, 0.0);
+				const double to = parameter(channel, processors::g_samplerTrimEnd, 1.0);
+				double start = 0.0;
+				double end = 1.0;
+				if (!full)
+				{
+					const double first = parameters.value("start", parameter(channel, Sampler::Start, 0.0));
+					const double last = parameters.value("end", parameter(channel, Sampler::End, 1.0));
+					require(first >= 0.0 && first < last && last <= 1.0,
+						"start and end must be shares of the sample, start before end");
+					const bool reverse = parameter(channel, Sampler::Reverse, 0.0) >= 0.5;
+					start = from + ((reverse ? 1.0 - last : first) * (to - from));
+					end = from + ((reverse ? 1.0 - first : last) * (to - from));
+				}
+				const int64_t length = project.media.at(project.clips.at(channel.sample).media).length;
+				require(processors::trimmedFrames(start, end, length).frames > 0,
+					"the trimmed sample would have no frames");
+				retrim(channel.instrumentParameters, start, end);
+				if (channel.otherParameters)
+					retrim(*channel.otherParameters, start, end);
+				return result(project, channel, context);
+			});
+
 		const Json numbers = {{"type", "array"}, {"items", number}};
 		model.addEdit(engine,
 			{"sampler.zeroCrossings", 1,
 				"Where Snap to Zero Crossing (reference manual p. 713) moves positions of a sampler track's sample, "
 				"shares of it as Start, End and the loop's start and end are, counted from its end while Reverse is "
 				"on: each to the nearest frame within 50 ms where the sum of the sample's channels changes sign (of "
-				"the two frames there, the one nearer to zero). A position without a zero crossing near stays. Refused "
-				"for a sampler without a sample. Returns positions in the same order.",
+				"the two frames there, the one nearer to zero), within the sample that Trim Sample leaves. A position "
+				"without a zero crossing near stays. Refused for a sampler without a sample. Returns positions in the "
+				"same order.",
 				objectSchema({{"track", integer}, {"positions", numbers}}, {"track", "positions"}),
 				objectSchema({{"positions", numbers}}, {"positions"}), true},
 			{},
@@ -325,14 +418,16 @@ namespace gnubase::engine
 				require(channel.sample != 0, "the sampler has no sample");
 				const MediaFile& media = project.media.at(project.clips.at(channel.sample).media);
 				const bool reverse = parameter(channel, Sampler::Reverse, 0.0) >= 0.5;
-				const auto frames = static_cast<double>(media.length);
+				const processors::TrimmedFrames trim = trimmed(channel, media.length);
+				require(trim.frames > 0, "the sampler's sample is empty");
+				const auto frames = static_cast<double>(trim.frames);
 				Json positions = Json::array();
 				for (const Json& position : parameters.at("positions"))
 				{
 					const double share = std::clamp(position.get<double>(), 0.0, 1.0);
-					const auto frame = std::llround((reverse ? 1.0 - share : share) * frames);
-					const time::Samples found = zeroCrossingFrame(media, frame, 0, media.length - 1);
-					const double snapped = static_cast<double>(found) / frames;
+					const auto frame = trim.from + std::llround((reverse ? 1.0 - share : share) * frames);
+					const time::Samples found = zeroCrossingFrame(media, frame, trim.from, trim.from + trim.frames - 1);
+					const double snapped = static_cast<double>(found - trim.from) / frames;
 					if (found == frame)
 						positions.push_back(share);
 					else

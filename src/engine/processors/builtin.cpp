@@ -180,6 +180,9 @@ namespace gnubase::engine::processors
 						envelopeNodeLevel(envelope, node), nodePrefix + "level", 0.0, 1.0, node == 0 ? 0.0 : 1.0));
 				}
 			}
+			// Trim Sample's shares of the file (p. 715), which sampler.trim sets.
+			parameters.push_back(number(g_samplerTrimStart, "Trim start", 0.0, 1.0, 0.0));
+			parameters.push_back(number(g_samplerTrimEnd, "Trim end", 0.0, 1.0, 1.0));
 			return parameters;
 		}
 

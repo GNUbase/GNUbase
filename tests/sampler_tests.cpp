@@ -334,6 +334,33 @@ TEST_CASE("the sampler plays from its start to its end, reversed if set", "[unit
 	}
 }
 
+TEST_CASE("a trimmed sampler plays only its part of the file, whose shares its positions are", "[unit]")
+{
+	// Trim Sample (reference manual p. 715, #1122): frames 20 to 59 of the file are the sample.
+	Sampler sampler;
+	sampler.setSample(ramp(100));
+	sampler.setModulationValues({{processors::g_samplerTrimStart, 0.2}, {processors::g_samplerTrimEnd, 0.6}});
+	Bench bench(sampler);
+	SECTION("forwards")
+	{
+		bench.add(parameter(0, Sampler::Start, 0.25)); // the trimmed sample's frame 10, the file's 30
+		bench.add(note(0, true, 60));
+		const std::vector<float> played = bench.left(1);
+		CHECK(first(played, 2) == expected({30, 31}));
+		CHECK(played[29] == rampAt(59));
+		CHECK(played[30] == 0.0f);
+	}
+	SECTION("reversed")
+	{
+		bench.add(parameter(0, Sampler::Reverse, 1.0));
+		bench.add(note(0, true, 60));
+		const std::vector<float> played = bench.left(1);
+		CHECK(first(played, 3) == expected({59, 58, 57}));
+		CHECK(played[39] == rampAt(20));
+		CHECK(played[40] == 0.0f);
+	}
+}
+
 TEST_CASE("the sampler's loop modes", "[unit]")
 {
 	// A sample of 32 frames, its loop from frame 8 to 16.
@@ -1605,7 +1632,8 @@ TEST_CASE("processor.list has the sampler, an instrument", "[unit]")
 	// parameters, in strides from g_samplerNodeBase.
 	const auto scalars = static_cast<size_t>(std::count_if(info->parameters.begin(), info->parameters.end(),
 		[](const processors::ParameterInfo& parameter) { return parameter.id < processors::g_samplerNodeBase; }));
-	REQUIRE(info->parameters.size() == scalars + (static_cast<size_t>(3) * processors::g_samplerEnvelopeStride));
+	// The two of Trim Sample last.
+	REQUIRE(info->parameters.size() == scalars + (static_cast<size_t>(3) * processors::g_samplerEnvelopeStride) + 2);
 	bool sorted = true;
 	for (size_t i = 1; i < info->parameters.size(); ++i)
 		sorted = sorted && info->parameters[i].id > info->parameters[i - 1].id;
@@ -1615,8 +1643,13 @@ TEST_CASE("processor.list has the sampler, an instrument", "[unit]")
 	CHECK(info->parameters[scalars].name == "Pitch envelope node count");
 	CHECK(info->parameters[scalars + 2].name == "Pitch envelope node 0 time");
 	CHECK(info->parameters[scalars + 3].name == "Pitch envelope node 0 level");
-	CHECK(info->parameters.back().id ==
+	const size_t trim = info->parameters.size() - 2;
+	CHECK(info->parameters[trim - 1].id ==
 		processors::envelopeNodeLevel(processors::AmpEnvelope, processors::g_samplerEnvelopeNodes - 1));
+	CHECK(info->parameters[trim].id == processors::g_samplerTrimStart);
+	CHECK(info->parameters[trim].name == "Trim start");
+	CHECK(info->parameters.back().id == processors::g_samplerTrimEnd);
+	CHECK(info->parameters.back().defaultValue == 1.0);
 }
 
 namespace
@@ -2202,6 +2235,98 @@ TEST_CASE("sampler.zeroCrossings moves positions to where the sample crosses zer
 	const auto empty = run(client, "sampler.create").at("track").at("id");
 	CHECK_THAT(reject(client, "sampler.zeroCrossings", {{"track", empty}, {"positions", {0.5}}}),
 		ContainsSubstring("no sample"));
+}
+
+TEST_CASE(
+	"sampler.trim trims the sample to a range or its start and end, and reverts to the full sample", "[integration]")
+{
+	// Trim Sample and Revert to Full Sample (reference manual p. 715, #1122).
+	Session session;
+	Client& client = session.client;
+	const Json created = run(client, "sampler.create", {{"clip", session.clip}});
+	const auto track = created.at("track").at("id");
+	const auto channel = created.at("channel").at("id");
+	const auto setParameter = [&](uint32_t id, double value)
+	{
+		run(client, "parameter.set",
+			{{"channel", channel}, {"target", {{"type", "instrument"}, {"parameter", id}}}, {"value", value}});
+	};
+	const auto check = [](const Json& changed, const std::map<uint32_t, double>& values)
+	{
+		for (const auto& [id, value] : values)
+		{
+			INFO("parameter " << id);
+			CHECK_THAT(instrumentParameter(changed.at("channel"), id), WithinAbs(value, 1e-9));
+		}
+	};
+	setParameter(Sampler::Start, 0.25);
+	setParameter(Sampler::End, 0.75);
+	setParameter(Sampler::LoopStart, 0.5);
+	setParameter(Sampler::LoopEnd, 0.6);
+	setParameter(Sampler::FadeIn, 0.1);
+	const size_t steps = run(client, "history.get").at("steps").size();
+
+	// To Start and End: the positions stay where they are in the file, the fade keeps its length.
+	check(run(client, "sampler.trim", {{"track", track}}),
+		{{processors::g_samplerTrimStart, 0.25}, {processors::g_samplerTrimEnd, 0.75}, {Sampler::Start, 0.0},
+			{Sampler::End, 1.0}, {Sampler::LoopStart, 0.5}, {Sampler::LoopEnd, 0.7}, {Sampler::FadeIn, 0.2}});
+	// To a range of the trimmed sample: its second half, the file's 0.5 to 0.75. Start goes to the new start.
+	check(run(client, "sampler.trim", {{"track", track}, {"start", 0.5}, {"end", 1.0}}),
+		{{processors::g_samplerTrimStart, 0.5}, {processors::g_samplerTrimEnd, 0.75}, {Sampler::Start, 0.0},
+			{Sampler::End, 1.0}, {Sampler::LoopStart, 0.0}, {Sampler::LoopEnd, 0.4}, {Sampler::FadeIn, 0.4}});
+	CHECK(run(client, "history.get").at("steps").size() == steps + 2);
+	const auto channelNow = [&]
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& item : project.at("channels"))
+			if (item.at("id") == channel)
+				return Json{{"channel", item}};
+		return Json();
+	};
+	run(client, "history.undo");
+	check(channelNow(),
+		{{processors::g_samplerTrimStart, 0.25}, {processors::g_samplerTrimEnd, 0.75}, {Sampler::LoopStart, 0.5},
+			{Sampler::FadeIn, 0.2}});
+	run(client, "history.redo");
+
+	// Normalize Sample and Snap to Zero Crossing measure the trimmed sample: the file's quieter part from 0.5 on
+	// (13 dB under the first half), and 0.105 of it is the file's frame 25260, nearest to the 232nd crossing at
+	// 25309.1.
+	setParameter(Sampler::End, 0.5);
+	CHECK_THAT(instrumentParameter(run(client, "sampler.normalize", {{"track", track}}).at("channel"), Sampler::Gain),
+		WithinAbs(6.02 + 13.03, 0.2));
+	const std::vector<double> positions =
+		run(client, "sampler.zeroCrossings", {{"track", track}, {"positions", {0.105}}})
+			.at("positions")
+			.get<std::vector<double>>();
+	CHECK_THAT(24000.0 + (positions.at(0) * 12000.0), WithinAbs(25309.0, 1e-6));
+
+	// Revert to Full Sample: the positions are the file's again.
+	check(run(client, "sampler.trim", {{"track", track}, {"full", true}}),
+		{{processors::g_samplerTrimStart, 0.0}, {processors::g_samplerTrimEnd, 1.0}, {Sampler::Start, 0.5},
+			{Sampler::End, 0.625}, {Sampler::LoopStart, 0.5}, {Sampler::LoopEnd, 0.6}, {Sampler::FadeIn, 0.1}});
+
+	// Reversed, the range counts from the sample's end: its last half from the end is the file's first half. Both
+	// settings, A and B, play the trimmed sample.
+	setParameter(Sampler::Reverse, 1.0);
+	run(client, "sampler.switchSettings", {{"track", track}}); // B: a copy of A
+	run(client, "sampler.switchSettings", {{"track", track}});
+	run(client, "sampler.trim", {{"track", track}, {"start", 0.5}, {"end", 1.0}});
+	check(run(client, "sampler.switchSettings", {{"track", track}}),
+		{{processors::g_samplerTrimStart, 0.0}, {processors::g_samplerTrimEnd, 0.5}});
+
+	// A new sample plays whole.
+	check(run(client, "sampler.load", {{"track", track}, {"clip", session.clip}, {"keepSettings", true}}),
+		{{processors::g_samplerTrimStart, -1.0}, {processors::g_samplerTrimEnd, -1.0}});
+
+	CHECK_THAT(reject(client, "sampler.trim", {{"track", track}, {"start", 0.5}, {"end", 0.5}}),
+		ContainsSubstring("start before end"));
+	CHECK_THAT(
+		reject(client, "sampler.trim", {{"track", track}, {"full", true}, {"start", 0.5}}), ContainsSubstring("full"));
+	setParameter(Sampler::PlaybackMode, 1.0);
+	CHECK_THAT(reject(client, "sampler.trim", {{"track", track}}), ContainsSubstring("Slice"));
+	const auto empty = run(client, "sampler.create").at("track").at("id");
+	CHECK_THAT(reject(client, "sampler.trim", {{"track", empty}}), ContainsSubstring("no sample"));
 }
 
 TEST_CASE("a track preset with another instrument takes the sampler's sample away", "[integration]")
