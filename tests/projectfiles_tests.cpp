@@ -2308,6 +2308,7 @@ TEST_CASE("the start screen creates projects, from templates too, and opens rece
 	CHECK(elements(app, "#start-recent listitem")[0].at("text") == "Recent");
 	click(app, "#start-templates listitem");
 	click(app, "#create-template");
+	answer(app, {dir.path() / "From Template"}); // the project folder
 	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("tracks").size() == 2; }));
 	CHECK(location(app).is_null());
 	CHECK(!shown(app, "#start-screen"));
@@ -2323,6 +2324,7 @@ TEST_CASE("the start screen creates projects, from templates too, and opens rece
 
 	app.appUi().openStartScreen();
 	click(app, "#create-empty");
+	answer(app, {dir.path() / "Empty"});
 	REQUIRE(app.waitUntil([&app] { return location(app).is_null(); }));
 	CHECK(app.call("project.get").at("tracks").empty());
 
@@ -2413,6 +2415,112 @@ TEST_CASE("the start screen's context menus remove recent projects and rename an
 	REQUIRE(
 		app.waitUntil([&texts] { return texts("#start-templates listitem") == std::vector<std::string>{"Big Band"}; }));
 	CHECK(app.call("project.templates").at("templates").size() == 1);
+	click(app, "#start-screen button[result=cancel]");
+}
+
+TEST_CASE("creating a project asks for its folder, or takes the hub's default location, and Save proposes it", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	app.call("track.add", {{"type", "audio"}});
+	app.call("project.saveTemplate", {{"name", "One Track"}});
+	const auto savedIn = [&app](const fs::path& file)
+	{
+		fileMenu(app, "file.save");
+		const gnubase::ui::FileDialog save = answer(app, {});
+		CHECK(save.kind == gnubase::ui::FileDialogKind::Save);
+		CHECK(save.location == file);
+	};
+
+	// Without Use Default Location, Create Empty Project asks for the project folder (reference manual p. 120), and
+	// Save proposes a file named after it in it. Cancel goes back to the start screen and creates nothing.
+	app.call("project.save", {{"path", utf8(dir.path() / "Before.dawproject")}});
+	app.appUi().openStartScreen();
+	click(app, "#create-empty");
+	const gnubase::ui::FileDialog folder = answer(app, {});
+	CHECK(folder.kind == gnubase::ui::FileDialogKind::Folder);
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+	CHECK(app.call("project.get").at("tracks").size() == 1);
+	click(app, "#create-empty");
+	answer(app, {dir.path() / "Song"});
+	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("tracks").empty(); }));
+	CHECK(fs::is_directory(dir.path() / "Song"));
+	savedIn(dir.path() / "Song" / "Song.dawproject");
+
+	// With it, the project goes into the Project Folder Name in the Default Location without asking, Untitled
+	// without a name; a template's project too.
+	app.call("settings.set", {{"key", "hub.useDefaultLocation"}, {"value", true}});
+	app.call("settings.set", {{"key", "hub.defaultLocation"}, {"value", utf8(dir.path())}});
+	app.appUi().openStartScreen();
+	click(app, "#start-templates listitem");
+	click(app, "#create-template");
+	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("tracks").size() == 1; }));
+	CHECK(app.shell().fileDialogs().empty());
+	savedIn(dir.path() / "Untitled" / "Untitled.dawproject");
+
+	// A project made otherwise, such as through MCP or Lua, has no folder: Save proposes Untitled.
+	app.call("project.new");
+	savedIn("Untitled.dawproject");
+}
+
+TEST_CASE("the Hub Settings dialog and the start screen's Project Location set the hub's settings", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const auto setting = [&app](const char* key) { return app.call("settings.get", {{"key", key}}).at("value"); };
+	const auto type = [&app](const std::string& selector, const std::string& text)
+	{
+		click(app, selector);
+		app.ui().key(std::nullopt, "Mod+A");
+		app.ui().text(std::nullopt, text);
+	};
+	app.call("project.save", {{"path", utf8(dir.path() / "Recent.dawproject")}});
+
+	// Hub Settings opens from the start screen with the settings, which OK sets; Browse... asks for the Default
+	// Location. The start screen opens again.
+	app.appUi().openStartScreen();
+	click(app, "#hub-settings");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#hub-settings-dialog"); }));
+	CHECK(!shown(app, "#start-screen"));
+	click(app, "#hub-use-default");
+	click(app, "#hub-browse");
+	const gnubase::ui::FileDialog browse = answer(app, {dir.path()});
+	CHECK(browse.kind == gnubase::ui::FileDialogKind::Folder);
+	REQUIRE(app.waitUntil([&app, &dir]
+		{ return elements(app, "#hub-default-location").at(0).value("value", std::string()) == utf8(dir.path()); }));
+	type("#hub-folder-name", "Sessions");
+	click(app, "#hub-show-paths");
+	click(app, "#hub-show-location");
+	click(app, "#hub-settings-ok");
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#start-recent listitem").size() == 1; }));
+	CHECK(setting("hub.useDefaultLocation") == true);
+	CHECK(setting("hub.defaultLocation") == utf8(dir.path()));
+	CHECK(setting("hub.projectFolderName") == "Sessions");
+	CHECK(setting("hub.showFilePaths") == true);
+	CHECK(setting("hub.showProjectLocation") == true);
+
+	// Display File Paths shows the recent project's file under its name; Show Project Location the location's fields,
+	// which closing the start screen sets before it acts.
+	CHECK_THAT(elements(app, "#start-recent listitem").at(0).at("text").get<std::string>(),
+		ContainsSubstring("Recent.dawproject"));
+	CHECK(shown(app, "#start-location"));
+	CHECK(elements(app, "#hub-folder-name").at(0).value("value", std::string()) == "Sessions");
+	type("#hub-folder-name", "Live");
+	click(app, "#create-empty");
+	REQUIRE(app.waitUntil([&dir] { return fs::is_directory(dir.path() / "Live"); }));
+	CHECK(setting("hub.projectFolderName") == "Live");
+	CHECK(app.shell().fileDialogs().empty());
+
+	// Cancel keeps the settings as they were.
+	app.appUi().openStartScreen();
+	click(app, "#hub-settings");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#hub-settings-dialog"); }));
+	click(app, "#hub-show-location");
+	click(app, "#hub-settings-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+	CHECK(setting("hub.showProjectLocation") == true);
 	click(app, "#start-screen button[result=cancel]");
 }
 
