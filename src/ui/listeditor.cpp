@@ -5,8 +5,10 @@
 #include "engine/midi/chords.h"
 #include "engine/midi/midivalues.h"
 #include "engine/midi/quantizesettings.h"
+#include "engine/time/tempomap.h"
 #include "platform/log.h"
 #include "ui/articulationnames.h"
+#include "ui/canvas.h"
 #include "ui/timeformat.h"
 
 #include <RmlUi/Core/Context.h>
@@ -37,10 +39,18 @@ namespace gnubase::ui
 		constexpr int64_t g_bendCenter = 8192;
 		constexpr int64_t g_maxBank = 16383; // MIDI's bank select: 14 bits
 		constexpr float g_edge = 6.0F;       // dp at a note's end where the object selection tool resizes it
+		// The event display's zoom (#719, reference manual p. 101), as the project window's: it shows at least a
+		// sixteenth note; a drag in the ruler zooms by 2 per 40 dp, the wheel with Ctrl (Cmd) by 1.25 per line, and
+		// with Shift it scrolls a tenth of what shows per line.
+		constexpr int64_t g_minView = time::g_ticksPerQuarter / 4;
+		constexpr double g_zoomDrag = 40.0;
+		constexpr double g_wheelZoom = 1.25;
+		constexpr double g_wheelScroll = 0.1;
 
 		// What the root hears in the bubble phase.
-		constexpr std::array<Rml::EventId, 6> g_events = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
-			Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Drag, Rml::EventId::Dragend};
+		constexpr std::array<Rml::EventId, 7> g_events = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
+			Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Drag, Rml::EventId::Dragend,
+			Rml::EventId::Mousescroll};
 
 		// The event types, as controller.add names them, with the list's names (p. 1253), in the filters bar's order.
 		constexpr std::array<std::pair<const char*, const char*>, 8> g_types = {{
@@ -54,10 +64,11 @@ namespace gnubase::ui
 			{"articulation", "Articulation"}, // directions (#1112, p. 1291), which have no channel
 		}};
 
-		constexpr std::array<std::pair<const char*, const char*>, 3> g_tools = {{
+		constexpr std::array<std::pair<const char*, const char*>, 4> g_tools = {{
 			{"objectSelection", "Object Selection"},
 			{"draw", "Draw"},
 			{"erase", "Erase"},
+			{"zoom", "Zoom"},
 		}};
 
 		// The event list's columns (p. 1251-1252) after Type.
@@ -230,7 +241,7 @@ namespace gnubase::ui
 			R"(<button id="list-event-colors" menu="list-event-colors-menu" title="Event Colors"/></div>)"
 			R"(<div class="toolbar list-editor-filters"><button id="list-focus" menu="list-focus-menu" title="Focus"/>)" +
 			filters + R"(</div><div class="list-editor-header list-row">)" + header +
-			R"(<div class="list-event-lane"/><div class="list-value-lane"/></div>)"
+			R"(<div class="list-event-lane"><ruler class="list-ruler"/></div><div class="list-value-lane"/></div>)"
 			R"(<div class="list-editor-body"><div class="list-editor-rows"/>)"
 			R"(<div class="list-row list-filler">)" +
 			spacers + R"(<div class="list-event-lane"/><div class="list-value-lane"/></div></div>)");
@@ -433,18 +444,27 @@ namespace gnubase::ui
 		// one.
 		if (m_selectionsOut == 0)
 			m_selection = viewSelection();
-		m_from = 0;
-		m_to = 1;
+		m_partsFrom = 0;
+		m_partsTo = 1;
 		if (!m_parts.empty())
 		{
-			m_from = m_parts.front().start;
-			m_to = m_parts.front().end;
+			m_partsFrom = m_parts.front().start;
+			m_partsTo = m_parts.front().end;
 			for (const Part& part : m_parts)
 			{
-				m_from = std::min(m_from, part.start);
-				m_to = std::max(m_to, part.end);
+				m_partsFrom = std::min(m_partsFrom, part.start);
+				m_partsTo = std::max(m_partsTo, part.end);
 			}
-			m_to = std::max(m_to, m_from + 1);
+			m_partsTo = std::max(m_partsTo, m_partsFrom + 1);
+		}
+		fitView();
+		// The ruler counts in quarter notes, so that it lies on the event display's axis, which is linear in ticks:
+		// a time context at 60 BPM with the project's signatures and bars.
+		if (auto* ruler = m_root ? dynamic_cast<Ruler*>(m_root->QuerySelector(".list-ruler")) : nullptr)
+		{
+			TimeContext quarters = m_time;
+			quarters.tempo = gnubase::time::TempoMap(60.0); // a local "time" hides the namespace
+			ruler->setScale(rulerScale(TimeFormat::BarsBeats, quarters));
 		}
 		render();
 	}
@@ -619,6 +639,10 @@ namespace gnubase::ui
 			}
 		setAttribute(root->QuerySelector("#list-insert-velocity"), "value",
 			std::to_string(std::lround(m_view.value("insertVelocity", 100.0 / g_maxVelocity) * g_maxVelocity)));
+		Rml::Element* ruler = root->QuerySelector(".list-ruler");
+		constexpr auto quarter = static_cast<double>(time::g_ticksPerQuarter);
+		setAttribute(ruler, "start", Rml::CreateString("%.17g", static_cast<double>(m_from) / quarter));
+		setAttribute(ruler, "end", Rml::CreateString("%.17g", static_cast<double>(m_to) / quarter));
 
 		// The rows only change when events come, go or move; the values go into the elements there. The selection
 		// only changes classes, so that the second click of a double click that edits a value finds its element.
@@ -772,6 +796,62 @@ namespace gnubase::ui
 	{
 		const float x = (event.GetParameter("mouse_x", 0.0F) - left) / width;
 		return static_cast<double>(m_from) + (x * static_cast<double>(m_to - m_from));
+	}
+
+	void ListEditor::fitView()
+	{
+		const int64_t whole = m_partsTo - m_partsFrom;
+		const int64_t length = m_viewLength <= 0 ? whole : std::clamp(m_viewLength, std::min(g_minView, whole), whole);
+		m_from = std::clamp(m_viewStart, m_partsFrom, m_partsTo - length);
+		m_to = m_from + length;
+	}
+
+	void ListEditor::showRange(double start, double length)
+	{
+		const int64_t whole = m_partsTo - m_partsFrom;
+		m_viewLength = std::llround(
+			std::clamp(length, static_cast<double>(std::min(g_minView, whole)), static_cast<double>(whole)));
+		if (m_viewLength >= whole)
+			m_viewLength = 0; // the whole range, also once the parts grow
+		m_viewStart = std::llround(start);
+		const std::pair<int64_t, int64_t> before{m_from, m_to};
+		fitView();
+		if (before != std::pair<int64_t, int64_t>{m_from, m_to})
+			render();
+	}
+
+	void ListEditor::zoomAround(double factor, double ticks, double fraction)
+	{
+		const double length = static_cast<double>(m_to - m_from) * factor;
+		showRange(ticks - (fraction * length), length);
+	}
+
+	void ListEditor::wheel(Rml::Event& event)
+	{
+		Rml::Element* lane = closest(event.GetTargetElement(), "list-event-lane", m_root.get());
+		const bool control = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+		const bool shift = event.GetParameter("shift_key", 0) != 0;
+		// The plain wheel scrolls the list.
+		if (lane == nullptr || (!control && !shift))
+			return;
+		const auto lines = event.GetParameter("wheel_delta_y", 0.0F);
+		// Some systems turn the wheel with Shift into one across.
+		const float turned = lines != 0.0F || !shift ? lines : event.GetParameter("wheel_delta_x", 0.0F);
+		const auto length = static_cast<double>(m_to - m_from);
+		if (control)
+		{
+			// Around the time under the mouse.
+			const float width = std::max(lane->GetBox().GetSize(Rml::BoxArea::Border).x, 1.0F);
+			const double fraction = std::clamp(
+				(event.GetParameter("mouse_x", 0.0F) - lane->GetAbsoluteOffset(Rml::BoxArea::Border).x) / width, 0.0F,
+				1.0F);
+			zoomAround(std::pow(g_wheelZoom, turned), static_cast<double>(m_from) + (fraction * length), fraction);
+		}
+		else
+		{
+			showRange(static_cast<double>(m_from) + (turned * g_wheelScroll * length), length);
+		}
+		event.StopPropagation();
 	}
 
 	int64_t ListEditor::grid() const
@@ -1302,6 +1382,12 @@ namespace gnubase::ui
 			break;
 		case Rml::EventId::Drag:
 			m_dragged = true;
+			// The ruler is a drag element: past the list editor only it hears the mouse.
+			if (m_gesture == Gesture::Zoom)
+				drag(event);
+			break;
+		case Rml::EventId::Mousescroll:
+			wheel(event);
 			break;
 		case Rml::EventId::Dragend:
 			// After the mouseup, if there was one: a gesture that it ended is over.
@@ -1417,6 +1503,18 @@ namespace gnubase::ui
 		m_gesture = Gesture::None;
 		const Rml::Element* root = m_root.get();
 		Rml::Element* target = event.GetTargetElement();
+		if (Rml::Element* ruler = closest(target, "list-ruler", root))
+		{
+			// A drag down in the ruler zooms in, up zooms out, around where it started, which stays under the mouse
+			// as it goes across (#719, p. 101).
+			m_gesture = Gesture::Zoom;
+			m_laneLeft = ruler->GetAbsoluteOffset(Rml::BoxArea::Border).x;
+			m_laneWidth = std::max(ruler->GetBox().GetSize(Rml::BoxArea::Border).x, 1.0F);
+			m_pressedAt = ticksAt(event, m_laneLeft, m_laneWidth);
+			m_pressY = event.GetParameter("mouse_y", 0.0F);
+			m_zoomLength = m_to - m_from;
+			return;
+		}
 		if (closest(target, "list-editor-body", root) == nullptr || closest(target, "list-audition", root) != nullptr)
 			return;
 		const bool modified = event.GetParameter("shift_key", 0) != 0 || event.GetParameter("ctrl_key", 0) != 0 ||
@@ -1428,6 +1526,14 @@ namespace gnubase::ui
 		if (row != nullptr)
 			m_pressed = *row;
 		Rml::Element* lane = closest(target, "list-event-lane", root);
+		if (m_tool == "zoom" && lane != nullptr)
+		{
+			// The zoom tool zooms in by 2 around the click, with Alt (Opt) out (p. 101).
+			const double at = ticksAt(event, *lane);
+			zoomAround(event.GetParameter("alt_key", 0) != 0 ? 2.0 : 0.5, at,
+				(at - static_cast<double>(m_from)) / static_cast<double>(m_to - m_from));
+			return;
+		}
 		if (m_tool == "draw")
 		{
 			// Draws in the event display: a click a note of the length quantize's length, a drag a multiple of it.
@@ -1507,6 +1613,16 @@ namespace gnubase::ui
 
 	void ListEditor::drag(Rml::Event& event)
 	{
+		if (m_gesture == Gesture::Zoom)
+		{
+			const Rml::Context* context = m_root ? m_root->GetContext() : nullptr;
+			const float ratio = context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0F;
+			const double down = (event.GetParameter("mouse_y", 0.0F) - m_pressY) / ratio;
+			const double length = static_cast<double>(m_zoomLength) * std::pow(2.0, -down / g_zoomDrag);
+			const double fraction = (event.GetParameter("mouse_x", 0.0F) - m_laneLeft) / m_laneWidth;
+			showRange(m_pressedAt - (fraction * length), length);
+			return;
+		}
 		if (m_gesture == Gesture::Select)
 		{
 			dragSelect(event);

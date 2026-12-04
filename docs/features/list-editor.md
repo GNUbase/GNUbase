@@ -27,7 +27,7 @@ which returns the first message of a .syx file at `path` (from its first F0 to t
 `history.transaction`.
 
 ```
-.list-editor[tool=objectSelection|draw|erase]
+.list-editor[tool=objectSelection|draw|erase|zoom]
   .toolbar.list-editor-toolbar
     button.list-tool[list-tool]     the tools; .checked for the current one
     #list-insert-type               Insert Event Type, menu #list-insert-type-menu (menuitem[insert-type])
@@ -38,7 +38,8 @@ which returns the first message of a .syx file at `path` (from its first F0 to t
   .toolbar.list-editor-filters
     #list-focus                     the Focus menu #list-focus-menu (menuitem[focus=none|type|subtype|channel])
     button.list-filter[event-type]  the event type options; .checked while the type is hidden
-  .list-row.list-editor-header      the columns' names
+  .list-row.list-editor-header      the columns' names, and over the event display ruler.list-ruler, its start and
+                                    end the stretch the event display shows, in quarter notes
   .list-editor-body                 scrolls vertically
     .list-editor-rows               a .list-row[part][note|controller][type] per event shown (.selected, .inactive
                                     outside the part editing mode, .at-cursor for the auditioning column's arrow):
@@ -51,7 +52,7 @@ which returns the first message of a .syx file at `path` (from its first F0 to t
     .list-row.list-filler           the empty rest of the event display, where drawing can start
 ```
 
-Code places the events in percent of the event display, which fits the parts' range into its width, and sets the
+Code places the events in percent of the event display, which fits the stretch it shows into its width, and sets the
 value bars' width; `listeditor.rcss` lays the columns out and the themes color the states.
 
 | Type | Subtype | Main Value | Secondary Value | Value display | Attributes |
@@ -120,6 +121,17 @@ doesn't have (#1580).
 - **Delete and Backspace** (pp. 1255, 1258) delete the selected events, those of several parts in one undo step, while
   the list, the event display or the value display has the keyboard focus, as a press there gives it: the list editor
   takes them before the key commands. While a value is typed they edit its text.
+- **Ruler, zoom and scrolling** (pp. 101, 1243, #719). The ruler over the event display shows its bars and beats, in
+  the project's signatures and bar offset; it counts in quarter notes, as the event display's time axis is linear in
+  ticks (a `<ruler>` with `start` and `end`, [canvas.md](canvas.md)). The event display shows the editor's parts'
+  whole range at first, and zooms and scrolls as the project window does
+  ([event-display.md](event-display.md)): the zoom tool zooms in by 2 around a click in it, with Alt (Opt) out; Ctrl
+  (Cmd) and the wheel over it or the ruler zoom around the mouse, 1.25 per line, and Shift and the wheel scroll a tenth
+  of what shows per line; a drag down in the ruler zooms in, up out, 2 per 40 dp, around where it started, which stays
+  under the mouse as it goes across, so that a drag sideways scrolls. It shows at least a sixteenth note and at most
+  the parts' range, and stays within it as the parts change. The zoom is the editor's own, like the project window's:
+  no engine state, and the MCP UI tools reach it with the mouse. The body always shows its vertical scrollbar, and the
+  header keeps the scrollbar's room without showing one, so that the ruler lies exactly over the rows' event display.
 - **Value display** (pp. 1252, 1255): a press and a drag set the value of every event they cross from the mouse's
   place in the bar, in one undo step; a velocity is at least 1. While the drag goes on only the bars change, and the
   rows are built once per project and view the editor is given, with the project's time context read once for them.
@@ -149,12 +161,12 @@ doesn't have (#1580).
 ## Not yet
 
 The setup panes of the toolbar and the info line (p. 1575), which only the project window and the key, drum and in-place
-editors have so far ([docking.md](docking.md)); typing a byte into the MIDI SysEx Editor's main display, which takes
-it in its hexadecimal field instead; the project cursor in the event display (p. 1245); the Focus menu's user presets
-and Setup (the transform editor); text, lyrics and SMF events, which the project has no type for; muting events and
-the mute tool (notes have no mute yet); key commands other than Delete and Backspace; the ruler, zooming and scrolling
-the event display; Set up Window Layout, the status line, nudging, snap and quantize on the toolbar; and windows of
-their own for the key and list editors, which share the editor window.
+editors have so far ([docking.md](docking.md)); typing a byte into the MIDI SysEx Editor's main display, which takes it
+in its hexadecimal field instead; the project cursor in the event display (p. 1245); the Focus menu's user presets and
+Setup (the transform editor); text, lyrics and SMF events, which the project has no type for; muting events and the mute
+tool (notes have no mute yet); key commands other than Delete and Backspace, such as zooming with H and G; the zoom
+tool's rectangle and the zoom history; Set up Window Layout, the status line, nudging, snap and quantize on the toolbar;
+and windows of their own for the key and list editors, which share the editor window.
 
 ## Checks
 
@@ -195,4 +207,8 @@ their own for the key and list editors, which share the editor window.
   has none, for two selected ones keeping their distance, held at 16383, and typed empty taking both away in one undo
   step; a click without a drag at the end of a note off the grid, and an Alt-click and a click on the SysEx message off
   it, changing nothing; the auditioning column's arrow at the event at or before the cursor, a click there locating to
-  an event, a double click starting and stopping playback, and the arrow following the playback position.
+  an event, a double click starting and stopping playback, and the arrow following the playback position; the ruler
+  over the event display showing its stretch, the zoom tool zooming in around a click and with Alt out, no further
+  than the parts' range, Ctrl and the wheel zooming around the mouse, Shift and the wheel scrolling as far as the
+  parts' end, a drag in the ruler zooming in and out around where it started, and the draw tool drawing in the
+  stretch shown.

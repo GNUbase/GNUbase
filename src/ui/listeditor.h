@@ -31,6 +31,8 @@ namespace gnubase::ui
 	// Fills an element of a MidiEditor with the list editor: its toolbar (tools, Insert Event Type, Length Quantize,
 	// Insert Velocity, Event Colors), the filters bar, and a row per event of the editor's parts in playback order: the
 	// event list's columns, the event in the event display at its time and its value as a bar in the value display.
+	// The ruler over the event display shows the stretch it shows, which the zoom tool, the wheel and a drag in the
+	// ruler zoom and scroll.
 	// show() gives it the project and the engine's editor view whenever they change; the selection is the view's
 	// (editor.set selection and controllerSelection), and every edit goes to the engine as note.* and controller.*
 	// commands, those of several parts in one history.transaction. The auditioning column points at the event at the
@@ -94,6 +96,7 @@ namespace gnubase::ui
 			Draw,
 			Values,
 			Select, // the selection rectangle in the event display
+			Zoom,   // a drag in the ruler
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -151,6 +154,14 @@ namespace gnubase::ui
 		void chooseArticulation(const std::string& name);
 		bool selected(const Row& row) const;
 		std::vector<const Row*> selectedRows() const;
+		// The event display's zoom and scroll (#719): shows the stretch from start on, length long, within the parts'
+		// range and at least a sixteenth note, keeping it as the parts change.
+		void fitView();
+		void showRange(double start, double length);
+		// Zooms by the factor, above 1 out, so that the ticks stay at the fraction of the event display's width.
+		void zoomAround(double factor, double ticks, double fraction);
+		// Ctrl (Cmd) and the wheel over the event display or the ruler zoom, Shift and the wheel scroll (p. 101).
+		void wheel(Rml::Event& event);
 		double ticksAt(const Rml::Event& event, Rml::Element& lane) const;
 		double ticksAt(const Rml::Event& event, float left, float width) const;
 		int64_t snap(double ticks) const;
@@ -188,10 +199,15 @@ namespace gnubase::ui
 		std::vector<Row> m_rows;
 		std::set<std::pair<uint64_t, uint64_t>> m_selection; // notes and controller events: ids are unique
 		int m_selectionsOut = 0; // select()'s editor.set commands not answered yet: show() keeps m_selection then
-		int64_t m_from = 0;      // the event display's time axis, project ticks
+		int64_t m_from = 0;      // the event display's time axis, project ticks: what it shows
 		int64_t m_to = 1;
-		std::string m_rowsRml; // the rows' elements as last set
-		bool m_ctrl = false;   // Ctrl (Cmd) held at the last key press: an edit sets every selected event's value
+		int64_t m_partsFrom = 0; // the range of the editor's parts
+		int64_t m_partsTo = 1;
+		int64_t m_viewStart = 0; // the zoom and scroll: from where, and how long, 0 for the parts' whole range
+		int64_t m_viewLength = 0;
+		int64_t m_zoomLength = 0; // what the event display showed at the press of a drag in the ruler
+		std::string m_rowsRml;    // the rows' elements as last set
+		bool m_ctrl = false;      // Ctrl (Cmd) held at the last key press: an edit sets every selected event's value
 
 		Gesture m_gesture = Gesture::None;
 		std::optional<Row> m_pressed;

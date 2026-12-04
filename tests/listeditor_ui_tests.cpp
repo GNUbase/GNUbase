@@ -1694,3 +1694,73 @@ TEST_CASE("a program change's Main Value is its bank, typed for the selected one
 	CHECK(f.steps() == before + 1);
 	CHECK(f.app.waitUntil([&] { return f.cell(program, "value").empty(); }));
 }
+
+TEST_CASE(
+	"the ruler shows the event display's stretch, which the zoom tool, the wheel and the ruler zoom and scroll", "[ui]")
+{
+	Fixture f;
+	const std::string filler = ".list-filler .list-event-lane";
+	// What the ruler shows, in quarter notes: the event display's stretch.
+	const auto shows = [&](double start, double end)
+	{
+		const Json ruler = f.elements(".list-editor-header ruler.list-ruler").at(0).at("attributes");
+		return std::abs(std::stod(ruler.value("start", "nan")) - start) < 0.02 &&
+			std::abs(std::stod(ruler.value("end", "nan")) - end) < 0.02;
+	};
+	// The ruler lies over the event display: as wide as the rows' event lanes, which the body's scrollbar narrows.
+	CHECK(shows(0.0, 4.0));
+	CHECK(f.box(".list-editor-header .list-ruler").at("width") == f.box(filler).at("width"));
+	CHECK(f.box(".list-editor-header .list-ruler").at("x") == f.box(filler).at("x"));
+	const auto eventWidth = [&](uint64_t note)
+	{
+		return f.box(row("note", note) + " .list-event").at("width").get<double>() /
+			f.box(row("note", note) + " .list-event-lane").at("width").get<double>();
+	};
+	CHECK(std::abs(eventWidth(f.high) - 0.25) < 0.01);
+
+	// The zoom tool zooms in by 2 around the click, with Alt out again (p. 101).
+	f.tool("zoom");
+	f.click(f.at(filler, 0.75));
+	REQUIRE(f.app.waitUntil([&] { return shows(1.5, 3.5); }));
+	CHECK(std::abs(eventWidth(f.high) - 0.5) < 0.01);
+	f.click(f.at(filler, 0.75), 1, {"alt"});
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 4.0); }));
+	// It zooms out no further than the parts' range.
+	f.click(f.at(filler, 0.75), 1, {"alt"});
+	CHECK(shows(0.0, 4.0));
+
+	// Ctrl (Cmd) and the wheel zoom around the mouse, 1.25 per line; Shift and the wheel scroll a tenth of what shows
+	// per line, as far as the parts' end; the plain wheel leaves the stretch.
+	f.app.ui().wheel(f.window, f.at(filler, 0.5), 0.0F, -3.0F, {"ctrl"});
+	const double length = 4.0 * std::pow(1.25, -3.0);
+	REQUIRE(f.app.waitUntil([&] { return shows(2.0 - (length / 2), 2.0 + (length / 2)); }));
+	f.app.ui().wheel(f.window, f.at(filler, 0.5), 0.0F, 1.0F, {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return shows(2.0 - (length * 0.4), 2.0 + (length * 0.6)); }));
+	f.app.ui().wheel(f.window, f.at(filler, 0.5), 0.0F, 1.0F);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(shows(2.0 - (length * 0.4), 2.0 + (length * 0.6)));
+	f.app.ui().wheel(f.window, f.at(filler, 0.5), 0.0F, 20.0F, {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return shows(4.0 - length, 4.0); }));
+	f.app.ui().wheel(f.window, f.at(".list-editor-header .list-ruler", 0.5), 0.0F, 10.0F, {"ctrl"});
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 4.0); }));
+
+	// A drag down in the ruler zooms in by 2 per 40 dp around where it started, which follows the mouse across; up
+	// zooms out.
+	const std::string ruler = ".list-editor-header .list-ruler";
+	const int top = f.middle(ruler);
+	const auto dp40 = static_cast<int>(std::lround(40.0F * f.context().GetDensityIndependentPixelRatio()));
+	f.app.ui().drag(f.window, Fixture::point(f.xAt(ruler, 0.5), top), Fixture::point(f.xAt(ruler, 0.25), top + dp40));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return shows(1.5, 3.5); }));
+
+	// The tools work in the stretch shown: the draw tool draws where the event display is clicked.
+	f.tool("draw");
+	f.click(f.at(filler, 0.55));
+	REQUIRE(f.app.waitUntil([&] { return f.notes() == 3; }));
+	CHECK(f.app.call("project.get").at("midiParts").at(0).at("notes").back().at("position") == 5 * g_quarter / 2);
+
+	f.app.ui().drag(
+		f.window, Fixture::point(f.xAt(ruler, 0.5), top), Fixture::point(f.xAt(ruler, 0.5), top - (2 * dp40)));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 4.0); }));
+}
