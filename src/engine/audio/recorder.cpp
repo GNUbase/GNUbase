@@ -421,7 +421,7 @@ namespace gnubase::engine
 		if (m_next.preRecordFrames > 0)
 			for (const RecordTrack& track : m_next.tracks)
 				for (const int port : track.ports)
-					if (port >= 0 && port < m_channels)
+					if (port >= 0 && static_cast<size_t>(port) < stride())
 						ports.push_back(port);
 		std::sort(ports.begin(), ports.end());
 		ports.erase(std::unique(ports.begin(), ports.end()), ports.end());
@@ -477,13 +477,14 @@ namespace gnubase::engine
 
 	void Recorder::process(const audio::DeviceBlock& block, const PlayedPositions& played, int64_t offset,
 		const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs, const float* const* graph,
-		size_t graphSources) noexcept
+		size_t graphSources, const std::bitset<g_graphChannels>& graphInputs) noexcept
 	{
 		if (!m_filled)
 			return;
 		// The graph's fed audio first, for the frames of every run, recorded or not: the chunks read it the send delay
-		// back, which keeps what a track records where the transport played it, as the device's inputs are kept.
+		// back, except for processed input-bus feeds, which already incurred the device latency.
 		m_sendDelay = std::clamp<int64_t>(offset, 0, g_graphDelay);
+		m_graphInputs = graphInputs;
 		keepGraph(block.position, block.frames, graph, graphSources);
 		processMidi(
 			block, played, sequencers, allInputs); // first: a MIDI recording ends before the audio one it goes with
@@ -531,9 +532,10 @@ namespace gnubase::engine
 		{
 			for (int c = 0; c < m_channels; ++c)
 				chunk->samples[n + static_cast<size_t>(c)] = block.inputs[c][offset + i];
-			const int64_t kept = static_cast<int64_t>(chunk->deviceFrame + i) - m_sendDelay;
 			for (int g = 0; g < g_graphChannels; ++g)
 			{
+				const int64_t delay = m_graphInputs.test(static_cast<size_t>(g)) ? 0 : m_sendDelay;
+				const int64_t kept = static_cast<int64_t>(chunk->deviceFrame + i) - delay;
 				const auto to = n + static_cast<size_t>(m_channels) + static_cast<size_t>(g);
 				chunk->samples[to] = kept < 0 || m_graphStride == 0
 					? 0.0f

@@ -42,9 +42,9 @@ namespace gnubase::ui
 	engine::Json* takeChannel(
 		engine::Json& project, const engine::Event& channelChanged, engine::Json* before = nullptr);
 
-	// Puts the bus that a bus.changed or bus.volume.changed brings into a project as project.get returned it, in
-	// place of the one with its id: project.get shows busses the same way. Returns the bus's place in the project's
-	// busses, or null if it has none of that id.
+	// Puts the bus that a bus.changed, bus.volume.changed or bus.sections.changed brings into a project as project.get
+	// returned it, in place of the one with its id: project.get shows busses the same way. Returns the bus's place in
+	// the project's busses, or null if it has none of that id.
 	engine::Json* takeBus(engine::Json& project, const engine::Event& busChanged);
 
 	// The channel.changed of a step, kept until the step's history.changed tells whether it changed only channels

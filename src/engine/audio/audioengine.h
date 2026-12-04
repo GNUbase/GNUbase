@@ -28,6 +28,7 @@
 
 #include <array>
 #include <atomic>
+#include <bitset>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -204,10 +205,11 @@ namespace gnubase::engine
 		// A track's input that the graph feeds (reference manual pp. 472-473): the channel or output bus it records.
 		struct RecordSource
 		{
-			ObjectId channel = 0; // the channel of the track that records it
-			int node = -1;        // the node of the channel or bus whose audio it records
-			int base = -1;        // the first of Recorder::g_graphChannels it takes, or -1 if there was no room
-			int channels = 0;     // how many of them it takes
+			ObjectId channel = 0;     // the channel of the track that records it
+			int node = -1;            // the node of the channel or bus whose audio it records
+			int base = -1;            // the first of Recorder::g_graphChannels it takes, or -1 if there was no room
+			int channels = 0;         // how many of them it takes
+			bool deviceInput = false; // input bus feeds already arrived through the device latency
 		};
 
 		// The notes of a MIDI track that left an instrument track, for the audio thread to end
@@ -291,6 +293,7 @@ namespace gnubase::engine
 			// The audio the graph feeds the tracks that record a channel or an output bus, per slot of the recorder's
 			// graph channels (Recorder::g_graphChannels), which the audio thread hands it every block.
 			std::vector<GraphFeed> recordSources;
+			std::bitset<g_graphChannels> recordInputs;
 		};
 
 		// A channel that left a port, waiting for the audio thread to start a program that releases its notes there.
@@ -492,7 +495,8 @@ namespace gnubase::engine
 		void updateRecorder();
 		// Command thread: the tracks' inputs that the graph feeds, in the order the recorder's graph channels carry
 		// them (reference manual pp. 472-473).
-		static std::vector<RecordSource> recordSources(const RenderSnapshot& snapshot);
+		bool processedInput(const RenderSnapshot& snapshot, int index) const;
+		std::vector<RecordSource> recordSources(const RenderSnapshot& snapshot) const;
 
 		rt::SnapshotPublisher<RenderSnapshot>& m_snapshots;
 		uint64_t m_revision = 0;

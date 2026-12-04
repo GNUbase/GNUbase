@@ -132,7 +132,7 @@ namespace gnubase::ui
 			m_subscriptions.push_back(m_binding.on(event,
 				[this](const engine::Event& changed)
 				{
-					if (!changedOnly(changed, {"channel.changed", "bus.volume.changed"}))
+					if (!changedOnly(changed, {"channel.changed", "bus.volume.changed", "bus.sections.changed"}))
 						requestProject();
 				}));
 		m_subscriptions.push_back(m_binding.on("quantize.changed",

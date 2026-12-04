@@ -169,7 +169,8 @@ namespace gnubase::engine
 			return {{"type", "array"}, {"items", std::move(items)}};
 		}
 
-		// channel.set's pre, eq and strip, with each field's type and range (docs/features/channel-strip.md).
+		// channel.set and bus.set's pre, eq and strip, with each field's type and range
+		// (docs/features/channel-strip.md).
 		std::array<Json, 3> sectionSchemas()
 		{
 			const Json on = {{"type", "boolean"}};
@@ -2604,12 +2605,14 @@ namespace gnubase::engine
 				}
 				else if (!(*match == bus))
 				{
-					// Only the bus's volume — its fader — changed: a bus.volume.changed, so that a view that shows no
-					// bus name or ports needs no project read for it, as for a channel's levels (#1881). Anything
-					// else about the bus stays a bus.changed, which they read for.
-					Bus exceptVolume = *match;
-					exceptVolume.volume = bus.volume;
-					context.emit(exceptVolume == bus ? "bus.volume.changed" : "bus.changed", {{"bus", toJson(bus)}});
+					// Processing-only steps bring the whole bus, so views need no full project read for them.
+					Bus exceptProcessing = *match;
+					exceptProcessing.volume = bus.volume;
+					exceptProcessing.sections = bus.sections;
+					std::string event = "bus.changed";
+					if (exceptProcessing == bus)
+						event = match->sections == bus.sections ? "bus.volume.changed" : "bus.sections.changed";
+					context.emit(event, {{"bus", toJson(bus)}});
 				}
 			}
 			for (const Bus& bus : previous)
@@ -2720,6 +2723,15 @@ namespace gnubase::engine
 				bus.ports = parameters.at("ports").get<std::vector<std::string>>();
 			if (parameters.contains("volume"))
 				bus.volume = std::clamp(parameters.at("volume").get<double>(), g_minChannelVolume, project.maxVolume);
+			try
+			{
+				bus.sections = sectionsFromJson(parameters, bus.sections);
+			}
+			catch (const std::invalid_argument& error)
+			{
+				throw CommandError(error.what());
+			}
+
 			if (parameters.contains("mainMix"))
 			{
 				require(parameters.at("mainMix").get<bool>(), "make another bus the main mix instead");
@@ -5237,13 +5249,18 @@ namespace gnubase::engine
 					{"parentChannels", arraySchema(integerSchema)}}),
 				resultSchema({"bus"}), false},
 			addBus);
+		const std::array<Json, 3> sections = sectionSchemas();
 		add(engine,
 			{"bus.set", 1,
 				"Renames a bus, changes its ports (as in bus.add; [] for consecutive ports in bus order), its volume "
 				"(the fader, in dB, clamped from -144 to the project's maximum volume) or makes it the main mix "
-				"(mainMix: true), the output bus new channels are routed to and that is monitored.",
-				objectSchema({{"bus", idSchema}, {"name", stringSchema}, {"ports", portNames},
-								 {"mainMix", booleanSchema}, {"volume", numberSchema}},
+				"(mainMix: true), the output bus new channels are routed to and that is monitored. "
+				"Changes its pre, eq and strip sections as in channel.set; processing precedes the fader. "
+				"Input bus processing is printed into recordings. Enabling the limiter adds 1 ms of look-ahead "
+				"latency.",
+				objectSchema(
+					{{"bus", idSchema}, {"name", stringSchema}, {"ports", portNames}, {"mainMix", booleanSchema},
+						{"volume", numberSchema}, {"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]}},
 					{"bus"}),
 				resultSchema({"bus"}), false},
 			setBus);
@@ -5487,7 +5504,6 @@ namespace gnubase::engine
 				objectSchema({{"track", idSchema}}, {"track"}), resultSchema({"track"}), false},
 			duplicateTrack);
 
-		const std::array<Json, 3> sections = sectionSchemas();
 		add(engine,
 			{"channel.set", 1,
 				"Changes a channel's format (or channels, as in bus.add; refused if it invalidates a child bus), "

@@ -2826,6 +2826,26 @@ TEST_CASE("Find Track/Channel selects the channel it finds, and a bus's strip ha
 			CHECK(entry.at("volume") == Catch::Approx(inDragged.value).margin(0.001));
 }
 
+TEST_CASE("bus section steps update the mixer without full project reads", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	addTrack(app, "audio", "Audio");
+	const uint64_t output = bus(app, "output");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 3; }));
+	ui::EngineBinding& binding = app.appUi().binding();
+	REQUIRE(app.waitUntil([&] { return binding.waiting("project.get") == 0; }));
+	size_t reads = 0;
+	const ui::Subscription subscription = binding.onResult("project.get", [&](const engine::Result&) { ++reads; });
+	for (int step = 1; step <= 3; ++step)
+	{
+		app.call("bus.set", {{"bus", output}, {"volume", -step}, {"pre", {{"gain", step}}}});
+		REQUIRE(app.waitUntil([&] { return valueOf(app, window, strip(output) + " fader") == -step; }));
+	}
+	CHECK(reads == 0);
+}
+
 TEST_CASE("a channel strip's Freeze Channel button freezes and unfreezes its track, lit while frozen", "[ui]")
 {
 	// Reference manual pp. 220, 991-993: Freeze Channel on the strip opens the Freeze Channel Options dialog, in the

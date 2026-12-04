@@ -277,6 +277,61 @@ TEST_CASE("recording through the dummy device matches its input sample-exactly",
 	CHECK(eventsOn(client, setup.track).empty());
 }
 
+TEST_CASE("input bus sections are printed into recordings while track sections are not", "[integration]")
+{
+	const int latency = GENERATE(0, 257);
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}, {"inputLatency", latency}});
+	Client& client = setup.client;
+	const Json project = run(client, "project.get");
+	const ObjectId input = project.at("channels")[0].at("input").get<ObjectId>();
+	run(client, "bus.set", {{"bus", input}, {"pre", {{"gain", -6.0}, {"phase", true}}}});
+	// The track's own processing changes monitoring, not what is written to its file.
+	run(client, "channel.set", {{"channel", setup.channel}, {"pre", {{"gain", 12.0}}}});
+	const Json second = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	run(client, "channel.set", {{"channel", second.at("channel").at("id")}, {"recordEnable", true}});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 4800}});
+	REQUIRE(setup.stop().is_object());
+	for (const ObjectId track : {setup.track, idOf(second, "track")})
+	{
+		const std::vector<Json> events = eventsOn(client, track);
+		REQUIRE(events.size() == 1);
+		const std::vector<float> samples = channelOf(pathOf(client, events[0]), 0);
+		const std::vector<float> raw = recorded(client, 0, 0, 4800);
+		REQUIRE(samples.size() == raw.size());
+		const auto gain = static_cast<float>(-std::pow(10.0, -6.0 / 20.0));
+		for (size_t i = 0; i < samples.size(); ++i)
+			if (samples[i] != raw[i] * gain)
+				FAIL("track " << track << " frame " << i << ": " << samples[i] << " != " << raw[i] * gain);
+	}
+}
+
+TEST_CASE("recorded input bus gain keeps its ramp when processing returns to defaults", "[integration]")
+{
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
+	Client& client = setup.client;
+	const ObjectId input = run(client, "project.get").at("channels")[0].at("input").get<ObjectId>();
+	run(client, "bus.set", {{"bus", input}, {"pre", {{"gain", -6.0}}}});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 960}});
+	run(client, "bus.set", {{"bus", input}, {"pre", {{"gain", 0.0}}}});
+	run(client, "audio.render", {{"frames", 640}});
+	REQUIRE(setup.stop().is_object());
+	const std::vector<Json> events = eventsOn(client, setup.track);
+	REQUIRE(events.size() == 1);
+	const std::vector<float> file = channelOf(pathOf(client, events[0]), 0);
+	const std::vector<float> raw = recorded(client, 0, 0, 1600);
+	REQUIRE(file.size() == raw.size());
+	const double before = std::pow(10.0, -6.0 / 20.0);
+	for (size_t i = 0; i < file.size(); ++i)
+	{
+		const double fraction = i < 960 ? 0.0 : std::min(1.0, static_cast<double>(i - 960) / 240.0);
+		const auto gain = static_cast<float>(before + ((1.0 - before) * fraction));
+		if (std::abs(file[i] - (raw[i] * gain)) > 0.000001F)
+			FAIL("frame " << i << ": " << file[i] << " != " << raw[i] * gain);
+	}
+}
+
 TEST_CASE("a track that records a group channel or an output bus records what it plays", "[integration]")
 {
 	// A downmix: the track's input is a group channel or an output bus, and it records what reaches its input from the
@@ -729,6 +784,36 @@ TEST_CASE("audio pre-record keeps the input from before recording started in the
 	REQUIRE(file.size() == 3400);
 	CHECK(slice(file, 2400, 1000) == recorded(client, 0, 0, 1000));
 	CHECK(std::any_of(file.begin(), file.begin() + 2400, [](float sample) { return sample != 0.0f; }));
+}
+
+TEST_CASE("audio pre-record keeps processed input and output bus audio", "[integration]")
+{
+	const bool output = GENERATE(false, true);
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
+	Client& client = setup.client;
+	ObjectId input = run(client, "project.get").at("channels")[0].at("input").get<ObjectId>();
+	if (output)
+	{
+		input = idOf(run(client, "bus.add", {{"direction", "output"}}), "bus");
+		const Json source = run(client, "track.add", {{"type", "audio"}});
+		run(client, "channel.set", {{"channel", idOf(source, "channel")}, {"monitor", true}, {"output", input}});
+		run(client, "channel.set", {{"channel", setup.channel}, {"output", 0}, {"input", input}});
+	}
+	run(client, "bus.set", {{"bus", input}, {"pre", {{"gain", -6.0}}}});
+	run(client, "settings.set", {{"key", "audio.preRecordSeconds"}, {"value", 0.05}});
+	run(client, "audio.render", {{"frames", 4800}});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 1000}});
+	REQUIRE(setup.stop().is_object());
+	const std::vector<Json> events = eventsOn(client, setup.track);
+	REQUIRE(events.size() == 1);
+	CHECK(events[0].at("offset") == 2400);
+	const std::vector<float> file = channelOf(pathOf(client, events[0]), 0);
+	REQUIRE(file.size() == 3400);
+	float peak = 0.0F;
+	for (const float sample : file)
+		peak = std::max(peak, std::abs(sample));
+	CHECK(std::abs(peak - static_cast<float>(0.5 * std::pow(10.0, -6.0 / 20.0))) < 0.00001F);
 }
 
 TEST_CASE("punch recording replaces only the punch range, after the pre-roll and before the post-roll", "[integration]")

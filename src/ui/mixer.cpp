@@ -664,9 +664,10 @@ namespace gnubase::ui
 			m_subscriptions.push_back(m_binding.on(event,
 				[this, reset = std::string(event) == "project.reset"](const engine::Event& changed)
 				{
-					const std::vector<engine::Event> steps =
-						m_channelSteps.settle(changed, {"channel.changed", "bus.changed", "bus.volume.changed"});
-					if (changedOnly(changed, {"channel.changed", "bus.changed", "bus.volume.changed"}))
+					const std::vector<engine::Event> steps = m_channelSteps.settle(
+						changed, {"channel.changed", "bus.changed", "bus.volume.changed", "bus.sections.changed"});
+					if (changedOnly(
+							changed, {"channel.changed", "bus.changed", "bus.volume.changed", "bus.sections.changed"}))
 					{
 						// New routing changes which destinations the other strips' sends can take, and a new routing
 						// or format which strips routed into a channel have a panner.
@@ -713,6 +714,8 @@ namespace gnubase::ui
 			m_binding.on("bus.changed", [this](const engine::Event& event) { m_channelSteps.keep(event); }));
 		m_subscriptions.push_back(
 			m_binding.on("bus.volume.changed", [this](const engine::Event& event) { m_channelSteps.keep(event); }));
+		m_subscriptions.push_back(
+			m_binding.on("bus.sections.changed", [this](const engine::Event& event) { m_channelSteps.keep(event); }));
 		m_subscriptions.push_back(m_binding.on("channel.changed",
 			[this](const engine::Event& event)
 			{

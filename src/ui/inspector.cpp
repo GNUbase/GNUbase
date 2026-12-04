@@ -697,7 +697,7 @@ namespace gnubase::ui
 		  m_historyChanged(binding.on("history.changed",
 			  [this](const engine::Event& changed)
 			  {
-				  if (!changedOnly(changed, {"channel.changed", "bus.volume.changed"}))
+				  if (!changedOnly(changed, {"channel.changed", "bus.volume.changed", "bus.sections.changed"}))
 					  readInPlace();
 			  })),
 		  // The Arranger Track section follows arranger.changed, as arranger.setMode brings no project read; turning

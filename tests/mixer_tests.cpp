@@ -338,6 +338,34 @@ TEST_CASE("a bus's fader change during playback ramps instead of jumping", "[int
 		});
 }
 
+TEST_CASE("a bus pre gain glides across graph rebuilds without restarting its ramp", "[integration]")
+{
+	for (const std::string direction : {"input", "output"})
+	{
+		Mixer mixer;
+		ObjectId busId = 0;
+		const Json project = run(mixer.client, "project.get");
+		for (const Json& bus : project.at("busses"))
+			if (bus.at("direction") == direction)
+				busId = bus.at("id").get<ObjectId>();
+		REQUIRE(busId != 0);
+		run(mixer.client, "transport.play");
+		run(mixer.client, "audio.render", {{"frames", 1024}});
+		run(mixer.client, "bus.set", {{"bus", busId}, {"pre", {{"gain", -20.0}}}});
+		run(mixer.client, "audio.render", {{"frames", 64}});
+		run(mixer.client, "bus.set", {{"bus", busId}, {"name", "Renamed"}});
+		run(mixer.client, "audio.render", {{"frames", 912}});
+		const double target = gain(-20.0);
+		checkGain(mixer.output(0, 2000),
+			[target](size_t i)
+			{
+				if (i < 1024)
+					return 1.0;
+				return 1.0 + ((target - 1.0) * std::min(1.0, static_cast<double>(i - 1024) / 240.0));
+			});
+	}
+}
+
 TEST_CASE("pan law, maximum volume, panner settings and MIDI volume and pan are saved and undone", "[integration]")
 {
 	Mixer mixer;

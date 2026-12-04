@@ -107,7 +107,7 @@ namespace gnubase::ui
 			return false;
 		}
 		// A step that changed only busses' volumes changes no channel either, so it needs no view (#1881).
-		bool levels = changedOnly(changed, {"channel.changed", "bus.volume.changed"});
+		bool levels = changedOnly(changed, {"channel.changed", "bus.volume.changed", "bus.sections.changed"});
 		// Every kept channel is the channel as it is now, also after a step that changed more: a later step that
 		// changes it back isn't levels only.
 		for (const engine::Event& event : kept)
