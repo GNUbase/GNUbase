@@ -7,6 +7,7 @@
 #include "engine/graph/events.h"
 #include "engine/graph/graph.h"
 #include "engine/midi/midivalues.h"
+#include "engine/processors/builtin.h"
 #include "engine/processors/testsynth.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
@@ -725,6 +726,73 @@ TEST_CASE("instrument parameter automation reaches the built-in instrument", "[i
 			{"points",
 				{{{"position", 0}, {"value", 0.0}, {"shape", "step"}},
 					{{"position", ticks(9000)}, {"value", 0.5}, {"shape", "step"}}}}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 18000}});
+	const std::vector<float> output = run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 18000}})
+										  .at("samples")
+										  .get<std::vector<float>>();
+	const auto peak = [&output](size_t begin, size_t end)
+	{
+		float result = 0.0f;
+		for (size_t i = begin; i < end; ++i)
+			result = std::max(result, std::abs(output[i]));
+		return result;
+	};
+	CHECK(peak(0, 12000) == 0.0f);
+	CHECK(peak(12000, 18000) > 0.4f);
+}
+
+TEST_CASE("a MIDI track automates the parameters of the instrument it plays", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const ObjectId synth = idOf(run(client, "track.add", {{"type", "instrument"}}), "track");
+	run(client, "channel.set", {{"channel", channelOf(client, synth)}, {"instrument", "testSynth"}});
+	const ObjectId midi = idOf(run(client, "track.add", {{"type", "midi"}}), "track");
+	const Json level = {{"type", "instrument"}, {"parameter", processors::TestSynth::Level}};
+	// Not routed to an instrument, it has none.
+	CHECK_THAT(reject(client, "automationLane.add", {{"track", midi}, {"target", level}}),
+		ContainsSubstring("routed to an instrument"));
+	run(client, "channel.set", {{"channel", channelOf(client, midi)}, {"output", channelOf(client, synth)}});
+
+	// Its targets have the instrument's parameters, grouped under the instrument's name, with their values.
+	const auto targetOf = [&client, midi, &level]
+	{
+		Json found;
+		const Json targets = run(client, "automationLane.targets", {{"track", midi}}).at("targets");
+		for (const Json& target : targets)
+			if (target.at("target") == level)
+				found = target;
+		return found;
+	};
+	REQUIRE(targetOf().is_object());
+	CHECK(targetOf().at("group") == processors::findBuiltin("testSynth")->name);
+	CHECK(targetOf().at("lane") == 0);
+
+	const ObjectId part =
+		idOf(run(client, "midiPart.add", {{"track", midi}, {"position", 0}, {"length", ticks(48000)}}), "part");
+	run(client, "note.add",
+		{{"part", part},
+			{"notes",
+				{{{"position", 0}, {"length", ticks(6000)}, {"pitch", 69}, {"velocity", 1.0}},
+					{{"position", ticks(12000)}, {"length", ticks(6000)}, {"pitch", 69}, {"velocity", 1.0}}}}});
+	const ObjectId lane = idOf(run(client, "automationLane.add", {{"track", midi}, {"target", level}}), "lane");
+	CHECK(targetOf().at("lane") == lane);
+	run(client, "automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", 0.0}, {"shape", "step"}},
+					{{"position", ticks(9000)}, {"value", 0.5}, {"shape", "step"}}}}});
+
+	// Saved and loaded with the project.
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "routed.dawproject").u8string();
+	run(client, "project.save", {{"path", path}});
+	run(client, "project.load", {{"path", path}});
+	REQUIRE(run(client, "automationLane.list").at("lanes").size() == 1);
+
+	// The test synth takes its level when a note starts: silent first, then loud.
 	run(client, "transport.play");
 	run(client, "audio.render", {{"frames", 18000}});
 	const std::vector<float> output = run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 18000}})

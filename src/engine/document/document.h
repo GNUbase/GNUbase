@@ -1863,6 +1863,10 @@ namespace gnubase::engine
 	// The link group a VCA fader's channel controls, or none.
 	const LinkGroup* controlledBy(const Project& project, ObjectId vca);
 
+	// The channel whose instrument a track's instrument lanes automate: an instrument track's or rack return's own,
+	// and the instrument channel a MIDI track plays (#639); none for other tracks and a MIDI track routed elsewhere.
+	const Channel* instrumentChannelOf(const Project& project, const Track& track);
+
 	// The VCA faders that control a channel, nearest first: the one of its link group, the one of that VCA fader's
 	// group, and so on (nested VCA faders, reference manual p. 518). Stops before a VCA fader it has met, so a loop
 	// ends it.

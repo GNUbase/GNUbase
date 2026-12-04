@@ -1616,8 +1616,9 @@ namespace gnubase::engine
 				break;
 			}
 			case AutomationTargetType::Instrument:
-				// The instrument's range applies when it plays; the instrument may have changed since.
-				fits = hostsInstrument(track.type);
+				// The instrument's range applies when it plays; the instrument may have changed since, and a MIDI
+				// track's routing (#639).
+				fits = hostsInstrument(track.type) || track.type == TrackType::Midi;
 				minimum = std::numeric_limits<double>::lowest();
 				maximum = std::numeric_limits<double>::max();
 				break;

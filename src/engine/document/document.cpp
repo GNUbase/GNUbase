@@ -142,6 +142,21 @@ namespace gnubase::engine
 		return nullptr;
 	}
 
+	const Channel* instrumentChannelOf(const Project& project, const Track& track)
+	{
+		if (track.channel == 0)
+			return nullptr;
+		const Channel& channel = project.channels.at(track.channel);
+		if (hostsInstrument(track.type))
+			return &channel;
+		if (track.type != TrackType::Midi || channel.output == 0)
+			return nullptr;
+		const auto output = project.channels.find(channel.output);
+		if (output == project.channels.end() || !hostsInstrument(project.trackById.at(output->second.track).type))
+			return nullptr;
+		return &output->second;
+	}
+
 	const LinkGroup* controlledBy(const Project& project, ObjectId vca)
 	{
 		if (vca == 0)

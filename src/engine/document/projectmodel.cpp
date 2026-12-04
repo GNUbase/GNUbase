@@ -832,14 +832,17 @@ namespace gnubase::engine
 			case AutomationTargetType::Instrument:
 			{
 				only({"parameter"});
-				require(hostsInstrument(track.type), "only instrument tracks and rack returns have an instrument");
-				require(!channel.instrument.empty(), "track " + idText(track.id) + " plays no instrument");
+				// A MIDI track's are those of the instrument it plays (#639).
+				const Channel* played = instrumentChannelOf(project, track);
+				require(played != nullptr,
+					"only instrument tracks, rack returns and MIDI tracks routed to an instrument have an instrument");
+				require(!played->instrument.empty(), "track " + idText(track.id) + " plays no instrument");
 				require(json.contains("parameter"), "target.parameter is required");
 				const auto parameter = json.at("parameter").get<int64_t>();
-				const processors::BuiltinInfo* info = processors::findBuiltin(channel.instrument);
+				const processors::BuiltinInfo* info = processors::findBuiltin(played->instrument);
 				require(info != nullptr && isParameterId(json.at("parameter")) &&
 						processors::findParameter(*info, static_cast<uint32_t>(parameter)) != nullptr,
-					channel.instrument + " has no parameter " + std::to_string(parameter));
+					played->instrument + " has no parameter " + std::to_string(parameter));
 				target.parameter = static_cast<uint32_t>(parameter);
 				break;
 			}
@@ -918,8 +921,8 @@ namespace gnubase::engine
 		{
 			const processors::BuiltinInfo* info = nullptr;
 			if (lane.target.type == AutomationTargetType::Instrument)
-				info =
-					processors::findBuiltin(project.channels.at(project.trackById.at(lane.track).channel).instrument);
+				if (const Channel* played = instrumentChannelOf(project, project.trackById.at(lane.track)))
+					info = processors::findBuiltin(played->instrument);
 			if (lane.target.type == AutomationTargetType::Plugin)
 			{
 				const auto slot = project.slots.find(lane.target.slot);

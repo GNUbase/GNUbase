@@ -3345,7 +3345,8 @@ namespace gnubase::engine
 					copied.processor = project.slots.at(lane->target.slot).plugin;
 				}
 				if (lane->target.type == AutomationTargetType::Instrument)
-					copied.processor = channel.instrument;
+					if (const Channel* played = instrumentChannelOf(project, project.trackById.at(lane->track)))
+						copied.processor = played->instrument;
 				if (lane->target.type == AutomationTargetType::MidiEffect)
 					copied.processor = midiEffectSlot(channel, lane->target.number).effect;
 				if (!given && !contains(clipboard.tracks, lane->track))
@@ -3381,8 +3382,11 @@ namespace gnubase::engine
 				has = channel.format != ChannelFormat::None;
 				break;
 			case AutomationTargetType::Instrument:
-				has = hostsInstrument(track.type) && channel.instrument == copied.processor;
+			{
+				const Channel* played = instrumentChannelOf(project, track);
+				has = played != nullptr && played->instrument == copied.processor;
 				break;
+			}
 			case AutomationTargetType::Plugin:
 				has = copied.slot < channel.slots.size() &&
 					project.slots.at(channel.slots[copied.slot]).plugin == copied.processor;

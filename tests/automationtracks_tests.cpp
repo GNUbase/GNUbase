@@ -5,6 +5,7 @@
 #include "uiapp.h"
 
 #include "engine/engine.h"
+#include "engine/processors/builtin.h"
 #include "ui/automation.h"
 #include "ui/canvas.h"
 #include "ui/enginebinding.h"
@@ -953,6 +954,28 @@ TEST_CASE("the zoom and play tools work on automation tracks, Show All Used Auto
 	const Json shown = f.box(used);
 	CHECK(shown.at("y").get<int>() + shown.at("height").get<int>() <=
 		lanes.at("y").get<int>() + lanes.at("height").get<int>());
+}
+
+TEST_CASE("a MIDI track's parameter selector offers the parameters of the instrument it plays, also a new one", "[ui]")
+{
+	Automation f;
+	const Json synth = f.app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const Json midi = f.app.call("track.add", {{"type", "midi"}});
+	const uint64_t track = midi.at("track").at("id").get<uint64_t>();
+	f.app.call("channel.set", {{"channel", midi.at("channel").at("id")}, {"output", synth.at("channel").at("id")}});
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, row(track) + " .automation-toggle").size() == 1; }));
+	f.click(row(track) + " .automation-toggle");
+	const auto offers = [&f, track](const std::string& group)
+	{
+		const Json* targets = f.display.automationTargets(track);
+		return targets != nullptr &&
+			std::any_of(
+				targets->begin(), targets->end(), [&group](const Json& target) { return target.at("group") == group; });
+	};
+	REQUIRE(f.app.waitUntil([&] { return offers(engine::processors::findBuiltin("testSynth")->name); }));
+	// Another instrument on the instrument track changes only that track's channel.
+	f.app.call("channel.set", {{"channel", synth.at("channel").at("id")}, {"instrument", "drumMachine"}});
+	CHECK(f.app.waitUntil([&] { return offers(engine::processors::findBuiltin("drumMachine")->name); }));
 }
 
 TEST_CASE("Show Only Automation Tracks of a plugin shows its lanes and hides the track's others", "[ui]")

@@ -7,7 +7,8 @@ its own.
 
 - **Automation** (#120) lives in lanes (`AutomationLane`): one per track and target, with a read flag and points. A
 target is the channel's `volume`, `pan` or the combined panner's `panLeft` and `panRight` ([mixer.md](mixer.md)), its
-`mute` button on tracks with audio channels and on MIDI tracks, a parameter of the track's built-in `instrument`, a
+`mute` button on tracks with audio channels and on MIDI tracks, a parameter of the track's built-in `instrument` (on a
+MIDI track, of the instrument it plays, below), a
 parameter of the built-in `plugin` in one of the channel's slots (`slot` and `parameter`, as `parameter.list` names
 them), a parameter of the channel `strip`'s sections on tracks with audio channels (`parameter`: the pre section, the
 equalizer, the gate, the compressor and the limiter, [channel-strip.md](channel-strip.md)), a parameter of the
@@ -36,6 +37,15 @@ terminator point ends the curve up to the next point ([virgin-territory.md](virg
 `automation.set` `followsEvents` (a setting, off by default, not part of the project or undo) moving an audio event or a
 MIDI part moves the points in its range with it and replaces the points where it lands, in the same undo step. Besides
 `read`, a lane has `write`, `suspendRead` and `suspendWrite` (below, #122).
+
+- **A MIDI track's instrument lanes** (#639, which the reference lacks: there the instrument's own track or rack return
+has them). A MIDI track routed to an instrument track or a rack return (`channel.set` `output`) has `instrument` lanes
+for that instrument's parameters, which `automationLane.targets` lists under the instrument's name. They play on the
+instrument's channel as the instrument track's own lanes do, whatever the MIDI track's mute, solo or MIDI channel; a
+lane of a parameter that a lane of the instrument track plays too doesn't play, and of two MIDI tracks' lanes of one
+parameter the older lane plays. Routed elsewhere, or to a frozen instrument track, the lanes stay and play nothing,
+like those of an instrument that changed; routed back, they play again. Copying and pasting them works as between
+instrument tracks: onto a track that plays the same instrument.
 
 ## Writing
 
@@ -121,6 +131,9 @@ again when another track's solo ends or enabled after playback moved or ran is c
 move is chased once, a note another track's mute button kept ends when a MIDI track leaves its instrument, and a track
 its button unmutes in a locate's block gets the locate's chase once. A poly pressure lane sends its pitch's pressure on
 the track's MIDI channel; `tests/automation_tests.cpp` checks its targets and saves and loads it.
+- `tests/automation_tests.cpp`: a MIDI track routed to an instrument lists, adds, saves and plays lanes of the
+instrument's parameters, and has none while routed nowhere; `tests/automationtracks_tests.cpp`: its parameter selector
+follows a new instrument on the instrument track.
 - `tests/monitoring_tests.cpp`: a directly
 monitored track with mute automation that mutes is silent.
 - `tests/dawproject_tests.cpp`: poly pressure lanes round-trip through `project.xml`; mute lanes round-trip

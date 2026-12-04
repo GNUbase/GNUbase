@@ -398,9 +398,9 @@ namespace gnubase::engine
 			return {{"parameters", std::move(parameters)}};
 		}
 
-		// What a track's automation tracks can show (reference manual p. 880): its channel's parameters, and on MIDI
-		// and instrument tracks pitch bend, channel pressure, the controllers and each pitch's poly pressure, each with
-		// the lane the track has for it.
+		// What a track's automation tracks can show (reference manual p. 880): its channel's parameters, a MIDI track's
+		// instrument's, and on MIDI and instrument tracks pitch bend, channel pressure, the controllers and each
+		// pitch's poly pressure, each with the lane the track has for it.
 		Json listAutomationTargets(Project& project, CommandContext& context)
 		{
 			const auto id = context.parameters().at("track").get<ObjectId>();
@@ -435,6 +435,13 @@ namespace gnubase::engine
 						processors::findMidiEffect(midiEffectSlot(channel, parameter.target.number).effect)->name;
 				add(parameter.target, describe(project, channel, parameter), group);
 			}
+			// A MIDI track's also those of the instrument it plays (#639), as that instrument's channel has them.
+			if (track->second.type == TrackType::Midi)
+				if (const Channel* played = instrumentChannelOf(project, track->second))
+					for (const ChannelParameter& parameter : channelParameters(project, *played))
+						if (parameter.target.type == AutomationTargetType::Instrument)
+							add(parameter.target, describe(project, *played, parameter),
+								processors::findBuiltin(played->instrument)->name);
 			if (track->second.type != TrackType::Midi && track->second.type != TrackType::Instrument)
 				return {{"targets", std::move(targets)}};
 			const auto midi = [&](AutomationTargetType type, uint8_t number, const std::string& name, double value)
