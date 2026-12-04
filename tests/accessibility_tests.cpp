@@ -79,6 +79,13 @@ namespace
 	{
 		return app.call("project.get").at("tracks").size();
 	}
+
+	// New projects go into the folder without asking for one (the hub's Use Default Location).
+	void useDefaultLocation(test::UiApp& app, const test::TempDir& folder)
+	{
+		app.call("settings.set", {{"key", "hub.useDefaultLocation"}, {"value", true}});
+		app.call("settings.set", {{"key", "hub.defaultLocation"}, {"value", folder.path().u8string()}});
+	}
 }
 
 TEST_CASE("the add track dialog works with the keyboard alone", "[ui]")
@@ -200,6 +207,8 @@ TEST_CASE("the start screen creates a project from a template with the keyboard 
 {
 	test::UiApp app({900, 640});
 	app.appUi().showProject();
+	const test::TempDir dir;
+	useDefaultLocation(app, dir);
 	app.call("track.add", {{"type", "audio"}});
 	app.call("track.add", {{"type", "audio"}});
 	app.call("project.saveTemplate", {{"name", "Two Tracks"}});
@@ -221,6 +230,8 @@ TEST_CASE("Enter on the start screen's selected row does what its button does, a
 {
 	test::UiApp app({900, 640});
 	app.appUi().showProject();
+	const test::TempDir dir;
+	useDefaultLocation(app, dir);
 	app.call("track.add", {{"type", "audio"}});
 	app.call("project.saveTemplate", {{"name", "One Track"}});
 	app.call("project.new");

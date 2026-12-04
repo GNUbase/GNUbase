@@ -8,7 +8,10 @@
      items close the start screen with their result; ProjectFiles opens it again once it acted on the row:
      forget-recent and clear-recent remove the selected or every recent project from the list, rename-template asks
      for the selected template's new name (save-template.rml) and delete-template whether to delete it
-     (delete-template.rml). -->
+     (delete-template.rml). hub-settings opens the Hub Settings dialog (hub-settings.rml). #start-location has the
+     hub's Project Location fields, under the ids the Hub Settings dialog has them, and shows while the user setting
+     hub.showProjectLocation is on: what they hold is set when the start screen closes, before it acts. Creating a
+     project asks for its folder unless they say where it goes. -->
 <rml>
 <head>
 	<title>Projects</title>
@@ -58,6 +61,32 @@
 			justify-content: flex-end;
 			margin: 8dp 12dp 0 12dp;
 		}
+
+		.row button
+		{
+			margin-left: 6dp;
+		}
+
+		#start-location .row
+		{
+			justify-content: flex-start;
+			align-items: center;
+		}
+
+		#start-location label
+		{
+			flex: 1;
+		}
+
+		#start-location input[type=text]
+		{
+			flex: 2;
+		}
+
+		#start-location.hidden
+		{
+			display: none;
+		}
 	</style>
 </head>
 <body>
@@ -77,7 +106,23 @@
 				<button id="open-other" result="open">Open Other...</button>
 			</div>
 		</div>
+		<div id="start-location" class="hidden">
+			<div class="row">
+				<label for="hub-use-default">Use Default Location</label>
+				<input type="checkbox" id="hub-use-default"/>
+			</div>
+			<div class="row">
+				<label for="hub-default-location">Default Location</label>
+				<input type="text" id="hub-default-location"/>
+				<button id="hub-browse">Browse...</button>
+			</div>
+			<div class="row">
+				<label for="hub-folder-name">Project Folder Name</label>
+				<input type="text" id="hub-folder-name"/>
+			</div>
+		</div>
 		<div class="row">
+			<button id="hub-settings" result="hub-settings">Hub Settings...</button>
 			<button result="cancel">Close</button>
 		</div>
 		<menu id="start-templates-menu">

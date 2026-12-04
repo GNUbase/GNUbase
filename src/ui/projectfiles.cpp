@@ -12,6 +12,7 @@
 #include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <initializer_list>
 #include <set>
@@ -67,15 +68,77 @@ namespace gnubase::ui
 			return file.parent_path() / std::filesystem::u8path(name);
 		}
 
-		// The rows of a start screen list: value is the row's index in the list, text what it shows.
-		std::string listItems(const std::vector<std::string>& texts, const std::vector<std::string>& titles)
+		// The rows of a start screen list: value is the row's index in the list, text what it shows, and with
+		// withTitles the title, a file, under it (the hub's Display File Paths).
+		std::string listItems(
+			const std::vector<std::string>& texts, const std::vector<std::string>& titles, bool withTitles = false)
 		{
 			std::string rml;
 			for (size_t i = 0; i < texts.size(); ++i)
 				rml += "<listitem value=\"" + std::to_string(i) + "\" title=\"" +
 					Rml::StringUtilities::EncodeRml(titles[i]) + "\">" + Rml::StringUtilities::EncodeRml(texts[i]) +
-					"</listitem>";
+					(withTitles ? "<br/>" + Rml::StringUtilities::EncodeRml(titles[i]) : std::string()) + "</listitem>";
 			return rml;
+		}
+
+		// The hub's fields in the Hub Settings dialog and the start screen, by id, with their user settings.
+		struct HubField
+		{
+			const char* id;
+			const char* key;
+			bool checkbox;
+		};
+		constexpr std::array<HubField, 5> g_hubFields = {{{"hub-use-default", "hub.useDefaultLocation", true},
+			{"hub-default-location", "hub.defaultLocation", false}, {"hub-folder-name", "hub.projectFolderName", false},
+			{"hub-show-paths", "hub.showFilePaths", true}, {"hub-show-location", "hub.showProjectLocation", true}}};
+
+		// The hub.* settings of a settings.list result, by key.
+		Json hubSettings(const Json& list)
+		{
+			Json hub = Json::object();
+			for (const Json& setting : list.at("settings"))
+				if (const std::string key = setting.at("key").get<std::string>(); key.rfind("hub.", 0) == 0)
+					hub[key] = setting.at("value");
+			return hub;
+		}
+
+		// Shows the settings in the fields that the dialog has.
+		void showHubFields(Rml::ElementDocument& dialog, const Json& hub)
+		{
+			for (const HubField& field : g_hubFields)
+			{
+				auto* control = dynamic_cast<Rml::ElementFormControl*>(dialog.GetElementById(field.id));
+				if (control == nullptr || !hub.contains(field.key))
+					continue;
+				if (!field.checkbox)
+					control->SetValue(hub.at(field.key).get<std::string>());
+				else if (hub.at(field.key).get<bool>())
+					control->SetAttribute("checked", "");
+				else
+					control->RemoveAttribute("checked");
+			}
+		}
+
+		// The settings that the dialog's fields hold, by key.
+		Json hubFields(Rml::ElementDocument& dialog)
+		{
+			Json hub = Json::object();
+			for (const HubField& field : g_hubFields)
+				if (auto* control = dynamic_cast<Rml::ElementFormControl*>(dialog.GetElementById(field.id)))
+					hub[field.key] =
+						field.checkbox ? Json(control->HasAttribute("checked")) : Json(control->GetValue());
+			return hub;
+		}
+
+		// The folder that a new project goes into without asking: with Use Default Location, the Project Folder Name,
+		// or Untitled, in the Default Location (reference manual p. 122). Empty when creating asks for it.
+		std::filesystem::path defaultProjectFolder(const Json& hub)
+		{
+			const std::string location = hub.value("hub.defaultLocation", std::string());
+			if (!hub.value("hub.useDefaultLocation", false) || location.empty())
+				return {};
+			const std::string name = hub.value("hub.projectFolderName", std::string());
+			return std::filesystem::u8path(location) / std::filesystem::u8path(name.empty() ? "Untitled" : name);
 		}
 
 		// What the start screen's list selects: one of the items, or nothing.
@@ -162,6 +225,9 @@ namespace gnubase::ui
 			  [this](const engine::Event&)
 			  {
 				  autoSaveWorks();
+				  // A project that createProject made comes with its own reset, before project.new answers: another one
+				  // has no folder until it is saved.
+				  m_newProjectFolder.clear();
 				  readLocation();
 			  })),
 		  m_jobStarted(binding.on("job.started",
@@ -273,6 +339,7 @@ namespace gnubase::ui
 			dialog->RemoveEventListener(Rml::EventId::Dblclick, this);
 			dialog->RemoveEventListener(Rml::EventId::Keydown, this);
 			dialog->RemoveEventListener(Rml::EventId::Mousedown, this);
+			dialog->RemoveEventListener(Rml::EventId::Click, this);
 			dialog->RemoveEventListener(g_dialogCloseEvent, this);
 			dialog->RemoveEventListener(Rml::EventId::Unload, this);
 		}
@@ -295,6 +362,7 @@ namespace gnubase::ui
 				dialog->AddEventListener(Rml::EventId::Dblclick, this);
 				dialog->AddEventListener(Rml::EventId::Keydown, this);
 				dialog->AddEventListener(Rml::EventId::Mousedown, this);
+				dialog->AddEventListener(Rml::EventId::Click, this);
 				m_templates.clear();
 				m_recent.clear();
 				const Rml::ObserverPtr<Rml::Element> shown = dialog->GetObserverPtr();
@@ -304,25 +372,45 @@ namespace gnubase::ui
 						m_binding.send("project.recent", Json::object(),
 							[this, shown, templates](const engine::Result& recent)
 							{
-								if (auto* document = dynamic_cast<Rml::ElementDocument*>(shown.get());
-									document != nullptr && templates.ok() && recent.ok())
-									showStartScreen(
-										*document, templates.value.at("templates"), recent.value.at("projects"));
+								m_binding.send("settings.list", Json::object(),
+									[this, shown, templates, recent](const engine::Result& settings)
+									{
+										auto* document = dynamic_cast<Rml::ElementDocument*>(shown.get());
+										if (document == nullptr || !templates.ok() || !recent.ok() || !settings.ok())
+											return;
+										m_hub = hubSettings(settings.value);
+										showStartScreen(
+											*document, templates.value.at("templates"), recent.value.at("projects"));
+									});
 							});
 					});
 			},
 			[this, &window](Rml::ElementDocument& closed, const std::string& result)
 			{
+				// The Project Location fields, while they show, are the settings from now on.
+				if (const Rml::Element* location = closed.GetElementById("start-location");
+					location != nullptr && !location->IsClassSet("hidden"))
+				{
+					const Json fields = hubFields(closed);
+					for (const auto& [key, value] : fields.items())
+						if (m_hub.value(key, Json()) != value)
+						{
+							m_hub[key] = value;
+							m_binding.send("settings.set", {{"key", key}, {"value", value}}, reportFailure(window));
+						}
+				}
 				if (result == "empty")
 				{
-					unlessUnsaved(window,
-						[this, done = reportFailure(window)] { m_binding.send("project.new", Json::object(), done); });
+					createProject(window, Json::object());
 				}
 				else if (result == "template")
 				{
 					if (const std::string name = selected(closed, "start-templates", m_templates); !name.empty())
-						unlessUnsaved(window, [this, name, done = reportFailure(window)]
-							{ m_binding.send("project.new", {{"template", name}}, done); });
+						createProject(window, {{"template", name}});
+				}
+				else if (result == "hub-settings")
+				{
+					openHubSettings(window);
 				}
 				else if (result == "recent")
 				{
@@ -453,7 +541,107 @@ namespace gnubase::ui
 				names.push_back(item.at("name").get<std::string>());
 			}
 		if (Rml::Element* list = dialog.GetElementById("start-recent"))
-			list->SetInnerRML(listItems(names, m_recent));
+			list->SetInnerRML(listItems(names, m_recent, m_hub.value("hub.showFilePaths", false)));
+		showHubFields(dialog, m_hub);
+		if (Rml::Element* location = dialog.GetElementById("start-location"))
+			location->SetClass("hidden", !m_hub.value("hub.showProjectLocation", false));
+	}
+
+	void ProjectFiles::createProject(Window& window, const Json& parameters)
+	{
+		const auto create = [this, parameters](Window& window, const std::filesystem::path& folder)
+		{
+			unlessUnsaved(window,
+				[this, parameters, folder, id = window.id(), done = reportFailure(window)]
+				{
+					std::error_code error;
+					std::filesystem::create_directories(folder, error);
+					if (error)
+					{
+						showError(id, "The project folder " + folder.u8string() + " can't be made: " + error.message());
+						return;
+					}
+					m_binding.send("project.new", parameters,
+						[this, folder, done](const engine::Result& result)
+						{
+							done(result);
+							if (result.ok())
+								m_newProjectFolder = folder;
+						});
+				});
+		};
+		if (const std::filesystem::path folder = defaultProjectFolder(m_hub); !folder.empty())
+		{
+			create(window, folder);
+			return;
+		}
+		// Asks for the project folder (reference manual p. 120); Cancel goes back to the start screen.
+		FileDialog dialog;
+		dialog.kind = FileDialogKind::Folder;
+		dialog.title = "Select Project Folder";
+		dialog.parent = window.id();
+		dialog.location = std::filesystem::u8path(m_hub.value("hub.defaultLocation", std::string()));
+		m_shell.showFileDialog(dialog,
+			[this, create, id = window.id()](const FileDialogResult& chosen)
+			{
+				Window* window = m_shell.find(id);
+				if (window == nullptr)
+					return;
+				if (!chosen.error.empty())
+					showError(id, chosen.error);
+				if (chosen.files.empty())
+					reopenStartScreen(id);
+				else
+					create(*window, chosen.files.front());
+			});
+	}
+
+	void ProjectFiles::openHubSettings(Window& window)
+	{
+		openDialog(
+			window.id(), "hub-settings.rml",
+			[this](Rml::ElementDocument* dialog)
+			{
+				if (dialog == nullptr)
+					return;
+				dialog->AddEventListener(Rml::EventId::Click, this);
+				m_binding.send("settings.list", Json::object(),
+					[shown = dialog->GetObserverPtr()](const engine::Result& settings)
+					{
+						if (auto* document = dynamic_cast<Rml::ElementDocument*>(shown.get());
+							document != nullptr && settings.ok())
+							showHubFields(*document, hubSettings(settings.value));
+					});
+			},
+			[this, id = window.id(), done = reportFailure(window)](
+				Rml::ElementDocument& dialog, const std::string& result)
+			{
+				const Json fields = result == "ok" ? hubFields(dialog) : Json::object();
+				for (const auto& [key, value] : fields.items())
+					m_binding.send("settings.set", {{"key", key}, {"value", value}}, done);
+				reopenStartScreen(id);
+			});
+	}
+
+	void ProjectFiles::browseDefaultLocation(Rml::ElementDocument& dialog)
+	{
+		auto* field = dynamic_cast<Rml::ElementFormControl*>(dialog.GetElementById("hub-default-location"));
+		if (field == nullptr)
+			return;
+		FileDialog browse;
+		browse.kind = FileDialogKind::Folder;
+		browse.title = "Default Location";
+		browse.location = std::filesystem::u8path(field->GetValue());
+		for (const Window* window : m_shell.windows())
+			if (&window->context() == dialog.GetContext())
+				browse.parent = window->id();
+		m_shell.showFileDialog(browse,
+			[shown = field->GetObserverPtr()](const FileDialogResult& chosen)
+			{
+				if (auto* field = dynamic_cast<Rml::ElementFormControl*>(shown.get());
+					field != nullptr && !chosen.files.empty())
+					field->SetValue(chosen.files.front().u8string());
+			});
 	}
 
 	void ProjectFiles::backup(Window& window, const std::string& folder)
@@ -742,6 +930,12 @@ namespace gnubase::ui
 		auto* dialog = dynamic_cast<Rml::ElementDocument*>(event.GetCurrentElement());
 		if (dialog == nullptr)
 			return;
+		if (event.GetId() == Rml::EventId::Click)
+		{
+			if (inside(event.GetTargetElement(), "hub-browse"))
+				browseDefaultLocation(*dialog);
+			return;
+		}
 		if (event.GetId() == Rml::EventId::Mousedown)
 		{
 			if (event.GetParameter("button", 0) == 1)
@@ -775,6 +969,7 @@ namespace gnubase::ui
 		dialog->RemoveEventListener(Rml::EventId::Dblclick, this);
 		dialog->RemoveEventListener(Rml::EventId::Keydown, this);
 		dialog->RemoveEventListener(Rml::EventId::Mousedown, this);
+		dialog->RemoveEventListener(Rml::EventId::Click, this);
 		dialog->RemoveEventListener(g_dialogCloseEvent, this);
 		m_dialog.reset();
 		m_autoSaveErrorOpen = false;
@@ -1115,6 +1310,8 @@ namespace gnubase::ui
 			dialog.location = std::filesystem::u8path(m_file);
 		else if (!m_autoSaveOf.empty())
 			dialog.location = std::filesystem::u8path(m_autoSaveOf);
+		else if (!m_newProjectFolder.empty()) // named after its project folder
+			dialog.location = withProjectExtension(m_newProjectFolder / m_newProjectFolder.filename());
 		else
 			dialog.location = "Untitled.dawproject";
 		m_shell.showFileDialog(dialog,
