@@ -451,3 +451,21 @@ TEST_CASE("the agent shows the channels connected to a channel through outputs, 
 	CHECK_THAT(
 		f.fails("mixer.showConnected", {{"mixer", "window2"}, {"channel", 999999}}), ContainsSubstring("no channel"));
 }
+
+TEST_CASE("connected channel lists follow group and effect child destinations", "[unit]")
+{
+	Fixture f;
+	const uint64_t source = f.track("audio").second;
+	const uint64_t group = f.track("group").second;
+	const uint64_t effect = f.track("effect").second;
+	f.call("channel.set", {{"channel", group}, {"format", "5.1"}});
+	f.call("channel.set", {{"channel", effect}, {"format", "5.1"}});
+	const Json rear = f.call("bus.add", {{"parent", group}}).at("bus").at("id");
+	const Json front = f.call("bus.add", {{"parent", effect}}).at("bus").at("id");
+	f.call("channel.set", {{"channel", source}, {"output", rear}, {"sends", {{{"send", 1}, {"destination", front}}}}});
+	const Json hidden = f.call("mixer.showConnected", {{"mixer", "window2"}, {"channel", source}}).at("hidden");
+	CHECK(std::find(hidden.begin(), hidden.end(), group) == hidden.end());
+	CHECK(std::find(hidden.begin(), hidden.end(), effect) == hidden.end());
+	const Json upstream = f.call("mixer.showConnected", {{"mixer", "window2"}, {"channel", group}}).at("hidden");
+	CHECK(std::find(upstream.begin(), upstream.end(), source) == upstream.end());
+}

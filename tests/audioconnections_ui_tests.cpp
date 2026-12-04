@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Audio Connections (#108), driven through the app's automation API.
+#include "ui/mixer.h"
 #include "uiapp.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -425,4 +426,110 @@ TEST_CASE("Audio Connections assigns ports to selected busses consecutively or w
 	REQUIRE(app.waitUntil([&] { return busses(app) == before; }));
 	settle(app);
 	CHECK(busses(app) == before);
+}
+
+TEST_CASE("Audio Connections creates and edits group effect child destinations", "[ui]")
+{
+	const std::string typeName = GENERATE("group", "effect");
+	test::UiApp app({1100, 800});
+	const Json parent = app.call("track.add", {{"type", typeName}, {"name", "Surround & mix"}, {"format", "5.1"}});
+	const Json parentId = parent.at("channel").at("id");
+	const Json source = app.call("track.add", {{"type", "group"}, {"name", "Source"}}).at("channel").at("id");
+	open(app);
+	click(app, "#connections-groups");
+	const std::string parentRow = groupRow(parentId);
+	click(app, parentRow + " .group-add-child");
+	REQUIRE(elements(app, "#add-bus").size() == 1);
+	type(app, "#bus-name", "Rear <pair>");
+	choose(app, ".child-channel[index='1']", "4");
+	choose(app, ".child-channel[index='2']", "5");
+	click(app, "#bus-create");
+	REQUIRE(app.waitUntil([&] { return busses(app).size() == 3; }));
+	const Json child = busses(app).back();
+	CHECK(child.at("parent") == parentId);
+	CHECK(child.at("parentChannels") == Json({4, 5}));
+	const std::string childRow = row(child);
+	REQUIRE(app.waitUntil([&] { return elements(app, childRow).size() == 1; }));
+	CHECK(elements(app, childRow + " .bus-port").empty());
+	CHECK(elements(app, childRow + " .child-channels")[0].at("text") == "Parent channels 5, 6");
+	const Json outputs = test::selectOptions(app, groupRow(source) + " .group-output");
+	CHECK(std::any_of(outputs.begin(), outputs.end(),
+		[&](const Json& option) { return option.at("text") == "Surround & mix / Rear <pair>"; }));
+	choose(app, groupRow(source) + " .group-output", std::to_string(child.at("id").get<uint64_t>()));
+	REQUIRE(app.waitUntil([&] { return channel(app, source).at("output") == child.at("id"); }));
+	settle(app);
+	const Json blocked = test::selectOptions(app, parentRow + " .group-output");
+	CHECK(std::none_of(blocked.begin(), blocked.end(),
+		[&](const Json& option) { return option.at("value") == std::to_string(child.at("id").get<uint64_t>()); }));
+	type(app, childRow + " .bus-name", "Rear pair");
+	app.ui().key(std::nullopt, "Return");
+	REQUIRE(app.waitUntil([&] { return busses(app).back().at("name") == "Rear pair"; }));
+	settle(app);
+	click(app, parentRow + " .group-toggle");
+	REQUIRE(app.waitUntil([&] { return elements(app, childRow).empty(); }));
+	click(app, "#connections-expand");
+	REQUIRE(app.waitUntil([&] { return elements(app, childRow).size() == 1; }));
+	click(app, "#connections-collapse");
+	REQUIRE(app.waitUntil([&] { return elements(app, childRow).empty(); }));
+	click(app, "#connections-expand");
+	REQUIRE(app.waitUntil([&] { return elements(app, childRow).size() == 1; }));
+	click(app, childRow + " .bus-remove");
+	REQUIRE(app.waitUntil([&] { return elements(app, childRow).empty(); }));
+	CHECK(channel(app, source).at("output") == 0);
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return elements(app, childRow).size() == 1; }));
+	CHECK(channel(app, source).at("output") == child.at("id"));
+	// The same destination is offered, qualified by its parent, when adding a track.
+	click(app, "#connections-add-group");
+	const Json addOutputs = test::selectOptions(app, "#track-output");
+	CHECK(std::any_of(addOutputs.begin(), addOutputs.end(),
+		[&](const Json& option) { return option.at("text") == "Surround & mix / Rear pair"; }));
+}
+
+TEST_CASE("child routing choices follow parent edges and qualify destinations", "[unit]")
+{
+	engine::Engine engine;
+	engine::Client client(engine);
+	const auto run = [&](const std::string& command, const Json& parameters)
+	{
+		const auto result = client.call(command, parameters);
+		INFO(result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	const Json group =
+		run("track.add", {{"type", "group"}, {"name", "Group"}, {"format", "5.1"}}).at("channel").at("id");
+	const Json child =
+		run("bus.add", {{"parent", group}, {"name", "Rear"}, {"parentChannels", {4, 5}}}).at("bus").at("id");
+	const Json source = run("track.add", {{"type", "audio"}}).at("channel").at("id");
+	const auto owns = [&](const ui::widgets::Options& choices, const Json& id)
+	{
+		return std::find_if(choices.begin(), choices.end(),
+			[&](const auto& choice) { return choice.first == std::to_string(id.get<uint64_t>()); });
+	};
+	Json project = run("project.get", Json::object());
+	CHECK(ui::routesTo(project, child.get<uint64_t>(), group.get<uint64_t>()));
+	const auto choices = ui::outputChoices(project, "audio", source.get<uint64_t>());
+	const auto found = owns(choices, group);
+	REQUIRE(found != choices.end());
+	REQUIRE(found + 1 != choices.end());
+	CHECK((found + 1)->first == std::to_string(child.get<uint64_t>()));
+	CHECK((found + 1)->second == "Group / Rear");
+	const auto own = ui::outputChoices(project, "group", group.get<uint64_t>());
+	CHECK(owns(own, child) == own.end());
+	// A child can remain a valid recording source when its downstream parent is excluded.
+	run("channel.set", {{"channel", source}, {"output", group}});
+	project = run("project.get", Json::object());
+	const auto inputs = ui::inputChoices(project, source.get<uint64_t>());
+	CHECK(owns(inputs, group) == inputs.end());
+	const auto input = owns(inputs, child);
+	REQUIRE(input != inputs.end());
+	CHECK(input->second == "Group / Rear");
+	run("channel.set", {{"channel", source}, {"input", child}});
+	const Json hardware = run("bus.add", {{"direction", "output"}, {"format", "5.1"}}).at("bus").at("id");
+	const Json sub = run("bus.add", {{"parent", hardware}}).at("bus").at("id");
+	run("channel.set", {{"channel", source}, {"input", hardware}});
+	project = run("project.get", Json::object());
+	const auto feedback = ui::outputChoices(project, "group", group.get<uint64_t>());
+	CHECK(owns(feedback, sub) == feedback.end());
 }
