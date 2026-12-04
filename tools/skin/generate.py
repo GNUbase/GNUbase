@@ -523,9 +523,10 @@ def flat_rules(theme: dict, skin, on_accent: str) -> list:
         # color at a quarter opacity, pressed in the skinned themes
         (".transport button#record.waiting", {"decorator": "none", "background-color": record + "40"},
          {"decorator": skin("button-pressed")}),
-        # The primary time display bold and in the titles' size; the position displays' height follows it (#1342)
+        # The primary time display bold, large, in the displays' size (#1315); the position displays' height and
+        # width follow it (#1342)
         (".transport .primary-time", {"color": c["text"], "font-weight": "600",
-                                      "font-size": f"{theme['fontSizes']['title']}dp"}, {}),
+                                      "font-size": f"{theme['fontSizes']['display']}dp"}, {}),
         # Tabs: no boxes, the selected one's name bright over an accent line
         ("tabset tabs", {"decorator": "none", "background-color": c["surface"]}, {"decorator": skin("tabbar")}),
         ("tabset tab", {"decorator": "none", "color": c["textMuted"], "border-bottom-width": "2dp",

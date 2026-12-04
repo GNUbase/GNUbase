@@ -206,13 +206,33 @@ TEST_CASE("the transport bar's buttons run the transport and show its state", "[
 		REQUIRE(app.waitUntil([&app, &button] { return !checked(app, button); }));
 	}
 
-	// Start, record, stop.
+	// Start, record, stop. The default theme fills Start with the accent while playing and Record with the danger
+	// color while recording (#1315).
+	REQUIRE(app.shell().theme() == "gnubase");
+	const Json tokens =
+		Json::parse(test::readText(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "themes" / "gnubase" / "tokens.json"));
+	const auto filled = [&app, &tokens](const char* id, const char* token)
+	{
+		app.shell().step(std::chrono::milliseconds(0));
+		Rml::Context& context = app.main().context();
+		Rml::Element* button = nullptr;
+		for (int i = 0; i < context.GetNumDocuments() && button == nullptr; ++i)
+			button = context.GetDocument(i)->GetElementById(id);
+		REQUIRE(button != nullptr);
+		const std::string color = tokens.at(token).get<std::string>();
+		const auto channel = [&color](size_t at) { return static_cast<Rml::byte>(std::stoi(color.substr(at, 2), nullptr, 16)); };
+		return button->GetComputedValues().background_color() == Rml::Colourb(channel(1), channel(3), channel(5), 255);
+	};
+	CHECK(!filled("start", "accent"));
+	CHECK(!filled("record", "danger"));
 	click(app, "#start");
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("playing") == true; }));
 	REQUIRE(app.waitUntil([&app] { return checked(app, "#start"); }));
+	CHECK(filled("start", "accent"));
 	click(app, "#record");
 	REQUIRE(app.waitUntil([&app] { return checked(app, "#record"); }));
 	CHECK(transport(app).at("recording") == true);
+	CHECK(filled("record", "danger"));
 	click(app, "#record"); // punches out, playback goes on
 	REQUIRE(app.waitUntil([&app] { return !checked(app, "#record"); }));
 	CHECK(transport(app).at("playing") == true);
