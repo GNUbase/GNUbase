@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Saved export jobs (#115, reference manual pp. 1490-1494); rendering the queue follows in a separate slice.
+#include "engine/document/exportqueue.h"
+
+#include "engine/audio/mixdown.h"
+#include "engine/document/projectmodel.h"
+#include "engine/document/rendersnapshot.h"
+#include "engine/engine.h"
+
+#include <algorithm>
+#include <filesystem>
+#include <set>
+#include <stdexcept>
+#include <utility>
+
+namespace gnubase::engine
+{
+	namespace
+	{
+		constexpr size_t g_maxEntries = 20;
+
+		void require(bool condition, const std::string& problem)
+		{
+			if (!condition)
+				throw CommandError(problem);
+		}
+
+		Json settingsSchema()
+		{
+			Json schema = mixdownParameters();
+			schema["required"] = {"folder", "name", "channels", "start", "end"};
+			auto& properties = schema["properties"];
+			properties["folder"]["minLength"] = 1;
+			properties["channels"]["minItems"] = 1;
+			properties["channels"]["items"]["minimum"] = 1;
+			for (const char* key : {"start", "end"})
+				properties[key]["maximum"] = time::g_maxPosition;
+			return schema;
+		}
+
+		Json rateSchema()
+		{
+			return {{"type", "number"}, {"minimum", g_lowestSampleRate}, {"maximum", g_highestSampleRate}};
+		}
+
+		Json object(Json properties, Json required)
+		{
+			return {{"type", "object"}, {"properties", std::move(properties)}, {"required", std::move(required)},
+				{"additionalProperties", false}};
+		}
+
+		void checkChannels(const Json& settings, const RenderSnapshot& snapshot)
+		{
+			const auto point = settings.at("point").get<std::string>();
+			for (const Json& value : settings.at("channels"))
+			{
+				const auto id = value.get<ObjectId>();
+				const auto bus = std::find_if(snapshot.busses.begin(), snapshot.busses.end(),
+					[id](const RenderBus& item) { return item.id == id; });
+				ChannelFormat format = ChannelFormat::None;
+				if (bus != snapshot.busses.end())
+				{
+					require(bus->direction == BusDirection::Output, "only output busses have audio to export");
+					require(point == "output", "a bus only exports from output, not a channel render point");
+					format = bus->format;
+				}
+				else
+				{
+					const auto channel = std::find_if(snapshot.channels.begin(), snapshot.channels.end(),
+						[id](const RenderChannel& item) { return item.id == id; });
+					require(channel != snapshot.channels.end(), "there is no audio channel " + std::to_string(id));
+					format = channel->format;
+					const auto panned = pannerOutput(channel->panner);
+					if ((point == "output" || point == "panner") && panned != ChannelFormat::None)
+						format = panned;
+				}
+				require(channelCount(format) > 0, "channel has no audio");
+				if (settings.at("channelMode") == "leftRight")
+				{
+					const auto& layout = speakers(format);
+					require(layout.size() >= 2 && layout[0] == Speaker::L && layout[1] == Speaker::R,
+						"channel has no left and right speakers");
+				}
+			}
+		}
+
+		Json checkedSettings(Json settings, double projectRate, const RenderSnapshot* snapshot)
+		{
+			require(validate(settings, settingsSchema()).empty(), "invalid export queue settings");
+			require(settings.at("end").get<int64_t>() > settings.at("start").get<int64_t>(), "export range is empty");
+			const auto channels = settings.at("channels").get<std::vector<ObjectId>>();
+			require(std::set<ObjectId>(channels.begin(), channels.end()).size() == channels.size(),
+				"export channels names a channel twice");
+			settings.emplace("format", "wav");
+			settings.emplace("sampleFormat", "int24");
+			settings.emplace("sampleRate", projectRate);
+			settings.emplace("channelMode", "interleaved");
+			settings.emplace("conflicts", "unique");
+			settings.emplace("dither", false);
+			settings.emplace("point", "output");
+			settings.emplace("tail", 0);
+			checkMixdownFormat(settings, projectRate);
+			if (snapshot != nullptr)
+				checkChannels(settings, *snapshot);
+			settings["folder"] =
+				std::filesystem::absolute(std::filesystem::u8path(settings.at("folder").get<std::string>()))
+					.lexically_normal()
+					.u8string();
+			return settings;
+		}
+	}
+
+	Json exportQueueJson(const std::vector<std::string>& entries)
+	{
+		Json json = Json::array();
+		for (const auto& entry : entries)
+			json.push_back(Json::parse(entry));
+		return json;
+	}
+
+	std::vector<std::string> exportQueueFromJson(const Json& json)
+	{
+		std::vector<std::string> entries;
+		if (!json.is_array())
+			return entries;
+		for (const Json& entry : json)
+		{
+			if (entries.size() == g_maxEntries)
+				break;
+			try
+			{
+				if (!entry.is_object() || !entry.contains("settings") || !entry.contains("projectSampleRate") ||
+					!validate(entry.at("projectSampleRate"), rateSchema()).empty())
+					continue;
+				const auto rate = entry.at("projectSampleRate").get<double>();
+				// Removed channels stay in the saved definition for repair; actual rendering must revalidate them.
+				entries.push_back(Json{
+					{"settings", checkedSettings(entry.at("settings"), rate, nullptr)}, {"projectSampleRate", rate}}
+						.dump());
+			}
+			catch (const std::exception&)
+			{
+				// Malformed queue metadata must not discard the project's musical data.
+				continue;
+			}
+		}
+		return entries;
+	}
+
+	void registerExportQueueCommands(ProjectModel& model, Engine& engine)
+	{
+		const Json entry = object(
+			{{"settings", settingsSchema()}, {"projectSampleRate", rateSchema()}}, {"settings", "projectSampleRate"});
+		const Json result =
+			object({{"entries", {{"type", "array"}, {"items", entry}, {"maxItems", g_maxEntries}}}}, {"entries"});
+		const auto current = [&model] { return Json{{"entries", exportQueueJson(model.project().exportQueue)}}; };
+		engine.registerCommand(
+			{"mixdown.queueGet", 1,
+				"The project's saved export queue (reference manual pp. 1490-1494), at most 20 entries in order. Each "
+				"has mixdown.export settings and projectSampleRate, the rate in which its start/end samples were set. "
+				"Missing channel references stay for repair. This reads only queue settings, not the whole project.",
+				CommandInfo{}.parameters, result, true},
+			[current](CommandContext&) { return current(); });
+		const Json index = {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxEntries - 1}};
+		for (const std::string action : {"Add", "Update", "Remove", "Clear"})
+		{
+			Json properties = Json::object();
+			Json required = Json::array();
+			if (action == "Add" || action == "Update")
+			{
+				properties["settings"] = settingsSchema();
+				required.push_back("settings");
+			}
+			if (action == "Update" || action == "Remove")
+			{
+				properties["index"] = index;
+				required.push_back("index");
+			}
+			engine.registerCommand({"mixdown.queue" + action, 1,
+									   "Changes the project-saved export queue: " + action +
+										   ". add appends, update replaces, remove erases "
+										   "the zero-based index, clear empties the queue. settings uses "
+										   "mixdown.export parameters, with explicit "
+										   "channels, start and end. Defaults are captured now, including the output "
+										   "sample rate. Checks settings "
+										   "and audio targets without requiring a device or writing files. Changes "
+										   "mark the project modified and "
+										   "emit mixdown.queueChanged with the returned entries, without undo steps "
+										   "or audio graph rebuilds. "
+										   "Not allowed in history.transaction. This manages definitions only; it does "
+										   "not start rendering.",
+									   object(std::move(properties), std::move(required)), result, false},
+				[&model, action = action, current](CommandContext& context)
+				{
+					auto entries = model.project().exportQueue;
+					const auto at = context.parameters().value("index", size_t{0});
+					if (action == "Add")
+						require(entries.size() < g_maxEntries, "the export queue already has 20 entries");
+					if (action == "Update" || action == "Remove")
+						require(at < entries.size(), "there is no export queue index " + std::to_string(at));
+					if (action == "Add" || action == "Update")
+					{
+						const double rate = model.project().sampleRate;
+						Json settings =
+							checkedSettings(context.parameters().at("settings"), rate, &model.snapshots().latest());
+						if (const auto chunk = settings.find("broadcastWave"); chunk != settings.end())
+						{
+							const Json keys = {{"description", "audio.broadcastDescription"},
+								{"author", "audio.broadcastAuthor"}, {"reference", "audio.broadcastReference"}};
+							for (const auto& [field, key] : keys.items())
+								if (!chunk->contains(field))
+									(*chunk)[field] = context.call("settings.get", {{"key", key}}).at("value");
+						}
+						const std::string saved =
+							Json{{"settings", std::move(settings)}, {"projectSampleRate", rate}}.dump();
+						if (action == "Add")
+							entries.push_back(saved);
+						else
+							entries.at(at) = saved;
+					}
+					else if (action == "Remove")
+					{
+						entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(at));
+					}
+					else
+					{
+						entries.clear();
+					}
+					if (entries == model.project().exportQueue)
+						return current();
+					model.setExportQueue(std::move(entries));
+					Json value = current();
+					context.emit("mixdown.queueChanged", value);
+					return value;
+				});
+		}
+	}
+}

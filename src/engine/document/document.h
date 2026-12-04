@@ -1841,6 +1841,9 @@ namespace gnubase::engine
 		TrackLayout trackLayout;
 		// The project workspaces and the active workspace (#163). Settings, not part of undo.
 		ProjectWorkspaces workspaces;
+		// Export queue definitions in order, as JSON text (settings and the range's projectSampleRate). Saved with
+		// the project, not part of musical undo. At most 20; no rendering progress is stored here.
+		std::vector<std::string> exportQueue;
 
 		// The metronome and count-in (#101). Settings, not part of undo.
 		metronome::MetronomeSettings metronome;
