@@ -2629,6 +2629,18 @@ namespace gnubase::app
 										{"send", std::to_string(send)}, {"below", std::to_string(track)}});
 						});
 		};
+		// The Functions menu's Open Audio Connections (p. 462), in the mixer's window, later in the step.
+		actions.openAudioConnections = [this](const Rml::Element& from)
+		{
+			for (const ui::Window* window : m_shell.windows())
+				if (&window->context() == from.GetContext())
+					m_shell.post(
+						[this, id = window->id()]
+						{
+							if (ui::Window* found = m_shell.find(id))
+								openOnce(*found, "audio-connections.rml", m_audioConnections);
+						});
+		};
 		actions.wentTo = [this](uint64_t track)
 		{
 			if (m_trackList)

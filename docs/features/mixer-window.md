@@ -15,6 +15,10 @@ and panners' engine side is in [mixer.md](mixer.md).
   `src/engine/document/mixerviews.h`). `mixer.set` changes what it is given and emits `mixer.changed` with the view;
   it refuses ids that are neither a channel nor a bus. `mixer.get` leaves out channels that have gone since. As in the
   reference, the lower zone's mixer and the windows don't follow each other's visibility (p. 442).
+- **Zoom** (p. 448, #542): a view also has the zoom palette's `channelWidth` and `sectionHeight`, steps from 1 (the
+  narrowest strips, the lowest sections) to 5 (`g_mixerZoomSteps`), 2 by default, which `mixer.set` changes and
+  `mixer.changed` brings like the rest. They aren't visibility changes: Undo Visibility Change neither counts nor
+  takes them back.
 - Views are settings, like snap: not undo steps (undo takes back a track, not what a mixer hides), saved with the
   project in GNUbase's extra entry (`mixers` in `project.get`), empty for files from before.
 - **Undo and Redo Visibility Change** (p. 457, `mixer.undoVisibility`, `mixer.redoVisibility`): each mixer keeps the
@@ -56,9 +60,11 @@ control's last step answered, its strip shows the engine's value; a refused one 
     #mixer-filter            Set Channel Type Filter, menu #mixer-filter-menu; .checked while a type is hidden
     #mixer-agents            Set Channel Visibility Agents, menu #mixer-agents-menu
     #mixer-find              Find Track/Channel, the selector #mixer-find-menu
+    button[zoom]             the zoom palette: width-, width+, height-, height+, disabled at the ends
+    #mixer-functions         Functions Menu, menu #mixer-functions-menu
     #mixer-left-zone         Show/Hide Left Zone (windows only)
     #mixer-layout            Set up Window Layout, the setup pane #mixer-layout-pane
-  .mixer-channels            the fader section, scrolled sideways
+  .mixer-channels[channel-width][section-height]   the fader section, scrolled sideways, with the zoom steps
     .mixer-channel[sections=channel][channel=<id>][type=<type>]   a strip per channel it shows
       .mixer-top                     the top row: .mixer-channel-name[color] (the track's color, .colored while it has
                                    one, .bright on a bright color) and on an audio or instrument track
@@ -114,6 +120,17 @@ control's last step answered, its strip shows the engine's value; a refused one 
 - **Find Track/Channel** (pp. 449-450) opens a selector with a search field (`input.mixer-find-search`) over the
   channels, hidden ones too, but not those of the types the filter hides; typing narrows it to the names with the
   text, in any case. The channel picked shows again if it was hidden, is selected, and its strip scrolls into view.
+- **Zoom palette** (p. 448): Reduce and Increase Channel Width and Reduce and Increase Section Height step the
+  view's `channelWidth` and `sectionHeight` with `mixer.set`; the mixer gives the fader section the steps as its
+  `channel-width` and `section-height` attributes, and the style sheet (`resources/styles/mixer.rcss`) sizes the strips
+  (56 to 160dp wide) and the picture and notepad sections by them. A button is disabled at its end. The channel
+  settings window has no zoom.
+- **Functions menu** (pp. 461-462): Copy First Selected Channel's Settings (`channel.copySettings` of the leftmost
+  selected channel with settings) and Paste Settings to Selected Channels (`channel.pasteSettings` on the selected
+  ones), which leave out MIDI and VCA channels and busses and are disabled while no such channel is selected; Zoom,
+  the zoom palette's four steps; Open Audio Connections, in the mixer's window ([busses.md](busses.md)); and Constrain
+  Delay Compensation, the user setting `audio.constrainLatency` ([latency-and-monitoring.md](latency-and-monitoring.md)),
+  checked as it says.
 - **Set up Window Layout** (p. 439): the setup pane ([docking.md](docking.md)) shows and hides the left zone (in a
   window) and the strips' sections Pictures, Routing, Pre, Equalizer, Strip, Sends, Notepad and Fader, and reorders
   them, with Show All, Reset All and presets ([docking.md](docking.md)). In a window it also shows and hides the menu
@@ -222,16 +239,19 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 The Zones tab (locking channels to the left and right), the History and Snapshots tabs and the right zone; the channel
 overview, the meter bridge, the inserts section (#113) and the channel meters' colors (the +3 dB digital scale's color
 handles, pp. 467-468, [metering.md](metering.md)); channel visibility configurations, linking mixers
-([link-groups.md](link-groups.md) links channels), the zoom palette and the transport buttons of the toolbar (the state
-buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and the Functions menu of the
-mixer windows (pp. 461-462). The windows' places are kept in `ui.layout` and workspaces
+([link-groups.md](link-groups.md) links channels), the zoom palette's Set Number of Channels and the transport buttons of
+the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and
+the Functions menu's other items (pp. 461-462): Scroll to Selected Channel, Link Sections to Configurations, Control
+Room Cue Channels, Direct Routing's Summing Mode, After Fader Listen Mode, EQ/Filter Transition, Save and Load Selected
+Channels, Global Meter Settings (a right click on a meter has them), Reset Mixer Channels and Link Mixers. The windows' places are kept in `ui.layout` and workspaces
 ([workspaces.md](workspaces.md)).
 
 ## Checks
 
 - `tests/mixerviews_tests.cpp`: each mixer's hidden channels and types, sorted and in the filter's order, kept per
   mixer, refused for unknown ids, types and mixers, not undo steps, without channels that are gone, and saved and
-  loaded; each mixer's last ten visibility changes undone and redone, without the sets that change nothing, and the track
+  loaded; each mixer's zoom steps, refused outside 1 to 5, kept by Undo Visibility Change and saved; each mixer's last
+  ten visibility changes undone and redone, without the sets that change nothing, and the track
   list's changes to the lower mixer undone one at a time; the agents showing the channels of the tracks with parts
   anywhere, at the cursor and between the locators, and those connected to a channel; notes
   and pictures as undo steps, copied with a track, saved and loaded; a picture embedded in the file and extracted next
@@ -270,6 +290,11 @@ mixer windows (pp. 461-462). The windows' places are kept in `ui.layout` and wor
   Overview button opens the dialog with the insert and panner rows and the total in ms and samples and is disabled
   while there is no latency (#119, [latency-and-monitoring.md](latency-and-monitoring.md),
   `tests/channellatency_tests.cpp`).
+- `tests/mixerwindow_tests.cpp`: the zoom palette's buttons widening and narrowing the strips to their ends, where they
+  are disabled, and making the notepad taller and lower, as `mixer.set` from the engine does; the Functions menu's
+  Zoom items, Copy First Selected Channel's Settings and Paste Settings to Selected Channels (disabled without a
+  selection, leaving out a selected MIDI channel), Constrain Delay Compensation following the user setting both ways,
+  and Open Audio Connections in the mixer's window.
 - `tests/mixerwindow_tests.cpp`: Shift+Alt routing with the mouse and the keyboard, including a bus already selected, No
   Bus, plain choices after modified ones, mixed channel selections, MIDI outputs, one-step undo and redo, routing to a
   selected group while it keeps its output, and skipping a selected audio input whose own list excludes the source.
