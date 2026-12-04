@@ -5256,7 +5256,8 @@ namespace gnubase::engine
 				"(the fader, in dB, clamped from -144 to the project's maximum volume) or makes it the main mix "
 				"(mainMix: true), the output bus new channels are routed to and that is monitored. "
 				"Changes its pre, eq and strip sections as in channel.set; processing precedes the fader. "
-				"Input bus processing is printed into recordings. Enabling the limiter adds 1 ms of look-ahead "
+				"Input bus processing is printed into recordings while graph capture has room; overflowing inputs "
+				"record their device ports without bus processing. Enabling the limiter adds 1 ms of look-ahead "
 				"latency.",
 				objectSchema(
 					{{"bus", idSchema}, {"name", stringSchema}, {"ports", portNames}, {"mainMix", booleanSchema},

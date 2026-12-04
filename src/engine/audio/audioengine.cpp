@@ -662,17 +662,20 @@ namespace gnubase::engine
 			if (channel == snapshot.channels.end())
 				continue;
 			const int channels = channelCount(channel->format);
-			if (channel->input >= 0 && !processedInput(snapshot, channel->input))
+			const auto source = std::find_if(sources.begin(), sources.end(),
+				[&channel](const RecordSource& candidate) { return candidate.channel == channel->id; });
+			const bool missing = source == sources.end() || source->channels == 0;
+			if (channel->input >= 0 && missing)
 			{
+				// An input bus that cannot fit still records its device ports, without bus processing.
+				crowded = crowded || processedInput(snapshot, channel->input);
 				const std::vector<int>& bus = ports.at(static_cast<size_t>(channel->input));
 				for (int c = 0; c < channels; ++c)
 					track.ports.push_back(bus.empty() ? -1 : bus[std::min(static_cast<size_t>(c), bus.size() - 1)]);
 				tracks.push_back(std::move(track));
 				continue;
 			}
-			const auto source = std::find_if(sources.begin(), sources.end(),
-				[&channel](const RecordSource& candidate) { return candidate.channel == channel->id; });
-			if (source == sources.end() || source->channels == 0)
+			if (missing)
 			{
 				crowded = crowded || channel->input >= 0 || channel->inputMix.kind != RenderTarget::Kind::None;
 				continue;
@@ -685,8 +688,8 @@ namespace gnubase::engine
 		if (!(setup == m_recordSetup))
 		{
 			if (crowded)
-				logging::warning("Recording: the inputs the graph feeds take more than {} channels, so some of what "
-								 "they play isn't recorded",
+				logging::warning("Recording: graph-fed inputs take more than {} channels; overflowing device inputs "
+								 "record without bus processing, and other overflowing sources are not recorded",
 					g_graphChannels);
 			m_recordSetup = setup;
 			m_recorder.setup(std::move(setup));
@@ -746,7 +749,7 @@ namespace gnubase::engine
 				continue;
 			}
 			if (channels == 0 || base + channels > g_graphChannels)
-				continue; // no audio to record, or no room for it: it records nothing
+				continue; // updateRecorder falls back to device input; other sources record nothing
 			source.base = base;
 			source.channels = channels;
 			base += channels;

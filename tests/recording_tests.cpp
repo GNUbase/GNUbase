@@ -306,6 +306,53 @@ TEST_CASE("input bus sections are printed into recordings while track sections a
 	}
 }
 
+TEST_CASE("processed input busses beyond the capture limit still record device audio", "[integration]")
+{
+	constexpr int inputs = gnubase::engine::g_graphChannels + 8;
+	const bool sections = GENERATE(false, true);
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"inputChannels", inputs}, {"input", sineInput()}});
+	Client& client = setup.client;
+	run(client, "channel.set", {{"channel", setup.channel}, {"recordEnable", false}});
+	std::vector<ObjectId> tracks;
+	tracks.reserve(inputs);
+	for (int i = 0; i < inputs; ++i)
+	{
+		const ObjectId input =
+			idOf(run(client, "bus.add",
+					 {{"direction", "input"}, {"channels", 1}, {"ports", {"Input " + std::to_string(i + 1)}}}),
+				"bus");
+		if (sections)
+			run(client, "bus.set", {{"bus", input}, {"pre", {{"gain", -6.0}}}});
+		else
+			run(client, "bus.set", {{"bus", input}, {"volume", -6.0}});
+		const Json added = run(client, "track.add", {{"type", "audio"}, {"channels", 1}, {"timeBase", "linear"}});
+		tracks.push_back(idOf(added, "track"));
+		run(client, "channel.set",
+			{{"channel", idOf(added, "channel")}, {"input", input}, {"output", 0}, {"recordEnable", true}});
+	}
+	// Let the bus faders take their values while stopped, before recording starts.
+	run(client, "audio.render", {{"frames", 64}});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 4800}});
+	const Json added = setup.stop();
+	REQUIRE(added.is_object());
+	CHECK(added.at("events").size() == tracks.size());
+	for (size_t i = 0; i < tracks.size(); ++i)
+	{
+		INFO("input " << i + 1);
+		const std::vector<Json> events = eventsOn(client, tracks[i]);
+		REQUIRE(events.size() == 1);
+		const std::vector<float> file = channelOf(pathOf(client, events[0]), 0);
+		REQUIRE(file.size() == 4800);
+		float peak = 0.0F;
+		for (const float sample : file)
+			peak = std::max(peak, std::abs(sample));
+		// The sources that fit keep processing; the rest fall back to raw device input at unity gain.
+		const double expected = i < gnubase::engine::g_graphChannels ? 0.5 * std::pow(10.0, -6.0 / 20.0) : 0.5;
+		CHECK(std::abs(peak - expected) < 0.00001);
+	}
+}
+
 TEST_CASE("recorded input bus gain keeps its ramp when processing returns to defaults", "[integration]")
 {
 	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});

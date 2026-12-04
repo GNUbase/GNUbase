@@ -27,25 +27,27 @@ transport's record state and the record mode setting.
   interleaved) into a chunk taken from a pool allocated when the device opens, and hands it with its device frame and
   project position to the recorder's disk thread through lock-free queues (`Recorder` in `src/engine/audio/recorder.h`).
   The graph channels hold what the graph feeds the tracks that record a processed input bus, a channel or an output bus,
-  shared by tracks recording the same source: at most that many record at once (`Recorder::g_graphChannels`), and a
-  track whose source doesn't fit records nothing, which the engine logs when the setup changes. Input busses that have
-  not used processing in this project keep the direct device-input path, which uses no graph capture channels; after
-  processing has been used, graph capture stays for this project so ramps and tails finish without changing a
-  recording's feed. A processed input child also prints its parent's processing. It sends chunks only while some track
-  is armed. A block that finds no free chunk is lost and counted; if a later chunk shows that the take just went on, the
-  gap is written as silence, so the take keeps its timing. The disk thread polls every 2 ms while a track is armed or
-  records, since the audio thread can't wake it; the pool holds over a second of input. Otherwise only MIDI input for
-  the retrospective buffers comes, and it polls every 50 ms (a new setup wakes it); without a device it sleeps until one
-  opens (#531). An offline render (`audio.render`) makes the blocks much faster than a device: before each block it
-  waits for the disk thread once half the pool is in use (`Recorder::waitForChunks`), so a recording made offline of any
-  length loses no input. What the next recording records and where (`Recorder::setup`) is numbered when the engine hands
-  it over, not applied: each chunk carries the latest number, and the disk thread applies a setup when a chunk sent
-  after it comes, or when it finds none. So a recording that the audio thread started before keeps the setup it started
-  with, and handing a setup over never waits for the disk thread. The disk thread lists the folder and creates a
-  recording's files without its lock, so `midi.insertRetrospective` and `midi.clearRetrospective` don't wait for that
-  either; the chunks behind the one that started the recording wait meanwhile, and so do a device change and the
-  engine's end. Those two commands handle the chunks that came in only up to one that starts a recording, which they
-  leave to the disk thread (#1356).
+  shared by tracks recording the same source: at most that many source channels use processing at once
+  (`Recorder::g_graphChannels`). A processed input bus that does not fit falls back to its mapped device ports, without
+  the bus fader or sections, so every connected input still records audio. An output bus or channel source that does not
+  fit still records nothing. The engine logs capture overflow when the setup changes, including that device inputs fall
+  back without processing. Input busses that have not used processing in this project keep the direct device-input path,
+  which uses no graph capture channels; after processing has been used, graph capture stays for this project so ramps
+  and tails finish without changing a recording's feed. A processed input child also prints its parent's processing. It
+  sends chunks only while some track is armed. A block that finds no free chunk is lost and counted; if a later chunk
+  shows that the take just went on, the gap is written as silence, so the take keeps its timing. The disk thread polls
+  every 2 ms while a track is armed or records, since the audio thread can't wake it; the pool holds over a second of
+  input. Otherwise only MIDI input for the retrospective buffers comes, and it polls every 50 ms (a new setup wakes it);
+  without a device it sleeps until one opens (#531). An offline render (`audio.render`) makes the blocks much faster
+  than a device: before each block it waits for the disk thread once half the pool is in use
+  (`Recorder::waitForChunks`), so a recording made offline of any length loses no input. What the next recording records
+  and where (`Recorder::setup`) is numbered when the engine hands it over, not applied: each chunk carries the latest
+  number, and the disk thread applies a setup when a chunk sent after it comes, or when it finds none. So a recording
+  that the audio thread started before keeps the setup it started with, and handing a setup over never waits for the
+  disk thread. The disk thread lists the folder and creates a recording's files without its lock, so
+  `midi.insertRetrospective` and `midi.clearRetrospective` don't wait for that either; the chunks behind the one that
+  started the recording wait meanwhile, and so do a device change and the engine's end. Those two commands handle the
+  chunks that came in only up to one that starts a recording, which they leave to the disk thread (#1356).
 - **Files.** The disk thread writes one file per track, named after the track (`Audio 1.wav`, `Audio 1-2.wav` if that is
   taken; characters that file systems refuse become `_`, and `_` follows a name that Windows reserves for a device,
   whatever its case and extension: `CON_.wav`, `lpt1_.take.wav`), into the project's media folder `Audio`; an unsaved
@@ -160,4 +162,6 @@ fullest disk (p. 356).
 ## Checks
 
 Tests in `tests/recording_tests.cpp` check processed input-bus recording with and without device latency, two tracks
-sharing its source, gain ramps when settings return to defaults, and processed input/output bus pre-record history.
+sharing its source, gain ramps when settings return to defaults, and processed input/output bus pre-record history. The
+capture-limit regression arms 24 mono input busses, with lowered faders or changed Pre gain, and checks that every track
+records audio: processing for the 16 sources that fit and raw device input for the rest.

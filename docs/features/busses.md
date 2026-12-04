@@ -30,7 +30,9 @@ Connections use these commands ([routing.md](routing.md)).
   fields and ranges as `channel.set` ([channel-strip.md](channel-strip.md), #636, reference manual pp. 473–488). They
   run before the bus fader and meter and are saved with the project. Tracks record the input bus's processed graph
   output, so its settings are printed into the file. The graph allocates one recording feed per distinct source node,
-  shared by tracks recording the same bus or channel.
+  shared by tracks recording the same bus or channel. When the graph capture pool is full, input busses that do not fit
+  record their mapped device ports without bus processing, with a warning in the log ([recording.md](recording.md));
+  they still produce takes.
 - **Events.** `bus.added`, `bus.changed`, `bus.volume.changed`, `bus.sections.changed` and `bus.removed`, as for every
   document change: a step that changes only volume announces `bus.volume.changed`; sections, with or without volume,
   announce `bus.sections.changed`; changes to names, ports or routing announce `bus.changed`. Section and volume events
