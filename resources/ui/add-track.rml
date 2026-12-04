@@ -140,7 +140,7 @@
 			if type == "midi" then
 				local options = {option(0, "Not Connected", true)}
 				for _, track in ipairs(project.tracks) do
-					if track.type == "instrument" then
+					if track.type == "instrument" or track.type == "rackInstrument" then
 						options[#options + 1] = option(track.channel, track.name)
 					end
 				end

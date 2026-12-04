@@ -23,6 +23,7 @@
 #include <RmlUi/Core/Types.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -1310,7 +1311,7 @@ TEST_CASE("Shift-Alt routing shares a MIDI output only with the selected MIDI ch
 	const Added a = addTrack(app, "midi", "A");
 	const Added b = addTrack(app, "midi", "B");
 	const Added other = addTrack(app, "midi", "Other");
-	const Added synth = addTrack(app, "instrument", "Synth");
+	const Added synth = addTrack(app, GENERATE("instrument", "rackInstrument"), "Synth");
 	const uint64_t output = bus(app, "output");
 	const Window window = openMixer(app, 1);
 	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 6; }));

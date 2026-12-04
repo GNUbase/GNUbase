@@ -1,0 +1,51 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<rml>
+<head>
+	<title>Add Rack Instrument</title>
+	<script>
+		AddRackInstrument = {}
+		local dialog = AddRackInstrument
+		local function escape(value)
+			return tostring(value):gsub('[&<>\"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['\"'] = "&quot;"})
+		end
+		function dialog.load(document)
+			local instruments = {}
+			for _, processor in ipairs(gnubase.processor.list().processors) do
+				if processor.instrument and processor.offered then instruments[#instruments + 1] = processor end
+			end
+			table.sort(instruments, function(a, b) return a.name < b.name end)
+			local options = {}
+			for _, processor in ipairs(instruments) do
+				options[#options + 1] = '<option value="' .. escape(processor.id) .. '">' ..
+				escape(processor.name) .. '</option>'
+			end
+			document:GetElementById("rack-instrument").inner_rml = table.concat(options)
+			if #instruments == 0 then document:GetElementById("rack-create"):SetAttribute("disabled", "") end
+		end
+		function dialog.create(document)
+			local ok, result = pcall(gnubase.instrument.createRack, {
+				instrument = document:GetElementById("rack-instrument"):GetAttribute("value"),
+				name = document:GetElementById("rack-name"):GetAttribute("value") or "",
+				midiTrack = document:GetElementById("rack-create-midi"):HasAttribute("checked")})
+			if not ok then
+				document:GetElementById("rack-create-message").inner_rml = escape(result)
+				return
+			end
+			document:Close()
+			gnubase.ui.editInstrument{channel = result.channel.id}
+		end
+	</script>
+</head>
+<body onshow="AddRackInstrument.load(document)">
+	<dialog id="add-rack-instrument-dialog">
+		<div class="dialog-titlebar">Add Rack Instrument</div>
+		<div class="rack-field"><label for="rack-instrument">Instrument</label><select id="rack-instrument"/></div>
+		<div class="rack-field"><label for="rack-name">Name</label><input type="text" id="rack-name"/></div>
+		<div class="rack-field"><input type="checkbox" id="rack-create-midi" checked/>
+			<label for="rack-create-midi">Create MIDI Track</label></div>
+		<div id="rack-create-message"/>
+		<div class="rack-buttons"><button result="cancel">Cancel</button>
+			<button id="rack-create" class="primary" onclick="AddRackInstrument.create(document)">Create</button></div>
+	</dialog>
+</body>
+</rml>

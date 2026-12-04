@@ -1,0 +1,38 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#add-rack-instrument-dialog
+{
+	width: 440dp;
+}
+
+#add-rack-instrument-dialog .rack-field, #add-rack-instrument-dialog .rack-buttons
+{
+	display: flex;
+	align-items: center;
+	margin: 8dp 12dp;
+}
+
+#add-rack-instrument-dialog .rack-field label
+{
+	margin-right: 8dp;
+}
+
+#add-rack-instrument-dialog select, #add-rack-instrument-dialog input.text
+{
+	flex: 1;
+}
+
+#add-rack-instrument-dialog .rack-buttons
+{
+	justify-content: flex-end;
+}
+
+#add-rack-instrument-dialog .rack-buttons button
+{
+	margin-left: 6dp;
+}
+
+#add-rack-instrument-dialog #rack-create-message
+{
+	margin: 8dp 12dp;
+	word-break: break-all;
+}

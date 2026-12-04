@@ -535,6 +535,7 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_lockRecordDialog; // the open lock record dialog's document
 		Rml::ObserverPtr<Rml::Element> m_autoFades;        // the open auto fades dialog's document
 		Rml::ObserverPtr<Rml::Element> m_addTrack;         // the open add track dialog's document
+		Rml::ObserverPtr<Rml::Element> m_addRack;          // the open rack instrument dialog
 		Rml::ObserverPtr<Rml::Element> m_midiFunction;     // the open dialog of the MIDI menu's
 		Rml::ObserverPtr<Rml::Element> m_articulationMaps; // the articulation map setup (openOnce)
 		Rml::ObserverPtr<Rml::Element> m_drumMaps;         // the open drum map setup's document
