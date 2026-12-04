@@ -1255,6 +1255,43 @@ TEST_CASE("events show their names and MIDI parts their notes and controllers, a
 	CHECK(lanes.GetAttribute<double>("body-opacity", 0.0) == Approx(1.0));
 }
 
+TEST_CASE("a MIDI part on a track with a drum map shows drum symbols while drum maps open the drum editor", "[unit]")
+{
+	// Use Drum Editor when Drum Map is assigned overrides Part Data Mode for such tracks (reference manual pp. 1603,
+	// 1607); Controller Brightness reaches the part contents (#1313).
+	Fixture fixture;
+	fixture.addEvents();
+	const Json project = fixture.call("project.get");
+	const Json part = project.at("midiParts").at(0).at("id");
+	const Json midi = project.at("tracks").at(1).at("id");
+	fixture.call("note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 36}, {"velocity", 0.5}}}}});
+	auto* contents = dynamic_cast<ui::PartContents*>(&fixture.element(".event-area part-contents"));
+	REQUIRE(contents != nullptr);
+	const auto drums = [contents](bool on)
+	{
+		return contents->lanes().size() == 2 && contents->lanes()[1].parts.size() == 1 &&
+			contents->lanes()[1].parts[0].notes.size() == 1 && contents->lanes()[1].parts[0].drums == on;
+	};
+	REQUIRE(fixture.waitUntil([&] { return drums(false); }));
+
+	fixture.call("track.set", {{"track", midi}, {"drumMap", project.at("drumMaps").at(0).at("id")}});
+	REQUIRE(fixture.waitUntil([&] { return drums(true); }));
+	// Part Data Mode doesn't apply to it: Off leaves its drum symbols (the brightness shows the change arrived).
+	fixture.call("settings.set", {{"values", {{"ui.partDataMode", "off"}, {"ui.noteBrightness", 80}}}});
+	REQUIRE(fixture.waitUntil([&] { return contents->GetAttribute<double>("brightness", 0.0) == Approx(0.8); }));
+	CHECK(drums(true));
+	// Without Use Drum Editor it follows Part Data Mode like any other part.
+	fixture.call("settings.set", {{"key", "editing.useDrumEditor"}, {"value", false}});
+	REQUIRE(fixture.waitUntil([&] { return contents->lanes().size() == 2 && contents->lanes()[1].parts.empty(); }));
+	fixture.call("settings.set", {{"key", "ui.partDataMode"}, {"value", "lines"}});
+	REQUIRE(fixture.waitUntil([&] { return drums(false); }));
+
+	fixture.call("settings.set", {{"key", "ui.controllerBrightness"}, {"value", 70}});
+	REQUIRE(
+		fixture.waitUntil([&] { return contents->GetAttribute<double>("controller-brightness", 0.0) == Approx(0.7); }));
+}
+
 TEST_CASE("the ruler shows the chosen time format", "[unit]")
 {
 	Fixture fixture;

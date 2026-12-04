@@ -1062,6 +1062,8 @@ namespace gnubase::ui
 			std::string partDataMode = "lines"; // ui.partDataMode
 			bool controllers = true;            // ui.showControllers
 			int noteBrightness = 50;            // ui.noteBrightness, percent
+			int controllerBrightness = 50;      // ui.controllerBrightness, percent
+			bool drums = true;                  // editing.useDrumEditor: drum symbols on tracks with drum maps
 		};
 		DisplayPreferences m_display;
 		std::set<std::string> m_displayKnown; // those settings.changed gave, which an earlier settings.get doesn't undo
