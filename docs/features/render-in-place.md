@@ -57,10 +57,11 @@ sample a 24-bit file doesn't hold as silence, or at the range's end.
 ## Freeze
 
 - **`track.freeze`** renders each audio and instrument track from the project's start to the end of its last event or
-  note (on an instrument track also those of the MIDI tracks that play it) at `inserts`, with a tail of up to 30 s by
-  default, into a 32-bit float WAV file named after the track in the `Freeze` folder next to the project file (p. 220),
-  or for a project without a file in the folder its recordings go to. Then the track is frozen: `Track::frozen` holds
-  the file, its sample rate, channels and length, saved in the project's GNUbase entry. One undo step.
+  note (on an instrument track also those of the MIDI tracks that play it through their output or a MIDI send) at
+  `inserts`, with a tail of up to 30 s by default, into a 32-bit float WAV file named after the track in the `Freeze`
+  folder next to the project file (p. 220), or for a project without a file in the folder its recordings go to. Then the
+  track is frozen: `Track::frozen` holds the file, its sample rate, channels and length, saved in the project's GNUbase
+  entry. One undo step.
 - **`includeInserts: false`** (Include Inserts for Instrument Tracks off, p. 992) renders an instrument track at
   `source`: the file holds the instrument only, and `frozen.inserts` is false. The frozen track then plays its pre
   section and plugin slots on the file, with their automation, so they stay editable and the track null-tests against
@@ -181,7 +182,11 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   copies onto the new track (unfreeze it first); and the complete signal paths for a muted track, since they go
   through the mute (unmute it; another track's solo doesn't matter, as the render solos the track alone), or for a
   track whose output, through its groups, ends in no output bus (tested). Before the fader, mute and solo don't
-  matter. If a step fails after rendering, the rendered files are removed.
+  matter. Solo makes the channels it doesn't hear quiet, and the compile leaves out the parts of quiet MIDI tracks
+  and turns down the pre-fader sends of quiet channels, which play into the rendered track: so with a channel soloed,
+  freezes and renders take what each track plays, and render, from the project compiled without solo
+  (`withoutSolo` in `renderinplace.cpp`; tested for MIDI tracks that play an instrument track through their output
+  and through a MIDI send, #2287). If a step fails after rendering, the rendered files are removed.
 
 ## In the UI
 

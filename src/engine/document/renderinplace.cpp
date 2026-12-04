@@ -160,6 +160,33 @@ namespace gnubase::engine
 			return groups;
 		}
 
+		// Before the fader solo doesn't matter (#2287), but solo makes the channels it doesn't hear quiet, and the
+		// compile leaves out the parts of quiet MIDI tracks and turns down the pre-fader sends of quiet channels
+		// (markSilent in rendersnapshot.cpp), which play into the rendered tracks. With a channel soloed, renders take
+		// what plays from the project compiled without solo, and render that project.
+		struct WithoutSolo
+		{
+			std::optional<Json> project; // without solo; none if no channel is soloed
+			std::unique_ptr<const RenderSnapshot> compiled;
+			const RenderSnapshot* snapshot = nullptr; // compiled, or the live one if no channel is soloed
+		};
+
+		WithoutSolo withoutSolo(const Project& project, const RenderSnapshot& live)
+		{
+			WithoutSolo result;
+			result.snapshot = &live;
+			if (std::none_of(project.channels.begin(), project.channels.end(),
+					[](const auto& entry) { return entry.second.solo; }))
+				return result;
+			Project unsoloed = project;
+			for (auto& entry : unsoloed.channels)
+				entry.second.solo = false;
+			result.compiled = compile(unsoloed, live.revision);
+			result.snapshot = result.compiled.get();
+			result.project = toJson(unsoloed);
+			return result;
+		}
+
 		Span spanOf(const RenderSnapshot& snapshot, ObjectId channel)
 		{
 			Span span;
@@ -170,19 +197,19 @@ namespace gnubase::engine
 			};
 			for (const RenderChannel& candidate : snapshot.channels)
 			{
-				const bool plays = candidate.output.kind == RenderTarget::Kind::Channel &&
-					candidate.type == TrackType::Midi &&
-					snapshot.channels[static_cast<size_t>(candidate.output.index)].id == channel;
-				if (candidate.id != channel && !plays)
+				// MIDI tracks play an instrument through their output or a MIDI send: their notes count.
+				const bool own = candidate.id == channel;
+				if (!own && !feedsInstrument(snapshot, candidate, channel))
 					continue;
-				for (const RenderAudioEvent& event : candidate.audioEvents)
-				{
-					const double ratio =
-						snapshot.sampleRate / snapshot.media[static_cast<size_t>(event.media)].sampleRate;
-					add(event.start,
-						event.start +
-							static_cast<time::Samples>(std::llround(static_cast<double>(event.length) * ratio)));
-				}
+				if (own)
+					for (const RenderAudioEvent& event : candidate.audioEvents)
+					{
+						const double ratio =
+							snapshot.sampleRate / snapshot.media[static_cast<size_t>(event.media)].sampleRate;
+						add(event.start,
+							event.start +
+								static_cast<time::Samples>(std::llround(static_cast<double>(event.length) * ratio)));
+					}
 				for (const RenderNote& note : candidate.notes)
 					add(note.start, note.end);
 			}
@@ -399,12 +426,12 @@ namespace gnubase::engine
 				value.erase(key);
 			input["tracks"].push_back(value);
 			Json channel = toJson(project.channels.at(track.channel));
-			for (const char* key :
-				{"notes", "listen", "monitor", "recordEnable", "input", "midiInput", "inputTransformer"})
+			for (const char* key : {"notes", "listen", "solo", "soloDefeat", "monitor", "recordEnable", "input",
+					 "midiInput", "inputTransformer"})
 				channel.erase(key);
 			if (preFader && track.type != TrackType::Midi)
 			{
-				for (const char* key : {"volume", "sends", "mute", "solo", "soloDefeat"})
+				for (const char* key : {"volume", "sends", "mute"})
 					channel.erase(key);
 				if (!panned)
 					for (const char* key : {"pan", "panner", "panLeft", "panRight", "panBypass"})
@@ -770,7 +797,8 @@ namespace gnubase::engine
 				const std::vector<ObjectId> tracks = trackList(parameters);
 				const double seconds = parameters.value("tail", 30.0);
 				const bool inserts = parameters.value("includeInserts", true);
-				const RenderSnapshot& snapshot = m_snapshots.latest();
+				const WithoutSolo unsoloed = withoutSolo(project, m_snapshots.latest());
+				const RenderSnapshot& snapshot = *unsoloed.snapshot;
 				std::vector<Span> spans;
 				for (const ObjectId id : tracks)
 				{
@@ -790,10 +818,12 @@ namespace gnubase::engine
 					const Track& track = project.trackById.at(tracks[i]);
 					render->starts.push_back(0);
 					render->ends.push_back(spans[i].end);
-					render->work.push_back(engine.prepareMixdown({{"folder", folder.u8string()},
-						{"name", fileNameOf(track)}, {"channels", {track.channel}}, {"start", 0}, {"end", spans[i].end},
-						{"point", inserts || track.type != TrackType::Instrument ? "inserts" : "source"},
-						{"tail", seconds}, {"sampleFormat", "float32"}}));
+					render->work.push_back(engine.prepareMixdown(
+						{{"folder", folder.u8string()}, {"name", fileNameOf(track)}, {"channels", {track.channel}},
+							{"start", 0}, {"end", spans[i].end},
+							{"point", inserts || track.type != TrackType::Instrument ? "inserts" : "source"},
+							{"tail", seconds}, {"sampleFormat", "float32"}},
+						unsoloed.project));
 				}
 				return startTrackRender(engine, render, context);
 			});
@@ -1030,7 +1060,8 @@ namespace gnubase::engine
 					point = "source";
 				else if (mode == "channelSettings")
 					point = mixdown ? "panner" : "strip"; // one new track can't take several panners (pp. 279-280)
-				const RenderSnapshot& snapshot = m_snapshots.latest();
+				const WithoutSolo unsoloed = withoutSolo(project, m_snapshots.latest());
+				const RenderSnapshot& snapshot = *unsoloed.snapshot;
 				std::vector<std::vector<EventRender>> groups;
 				for (const ObjectId id : tracks)
 				{
@@ -1133,7 +1164,7 @@ namespace gnubase::engine
 										: parameters.value("sampleFormat", std::string("float32"))}};
 						if (split)
 							request["renderEvents"] = group.events;
-						render->work.push_back(engine.prepareMixdown(request, alone));
+						render->work.push_back(engine.prepareMixdown(request, complete ? alone : unsoloed.project));
 					}
 				}
 				return startTrackRender(engine, render, context);
