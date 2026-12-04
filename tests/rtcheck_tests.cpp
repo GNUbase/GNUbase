@@ -654,8 +654,8 @@ TEST_CASE("click audition and restoring the normal click pass the RT checker", "
 	metronome::MetronomeSettings settings;
 	settings.midi = true;
 	std::array<float, 256> samples{};
-	float* channels[] = {samples.data()};
-	graph::EventBuffer in(64);
+	float* const channels[] = {samples.data()};
+	const graph::EventBuffer in(64);
 	graph::EventBuffer out(64);
 	const RecordViolations record;
 	for (const uint64_t session : {1, 1, 0, 2, 0})

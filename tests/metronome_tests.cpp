@@ -255,8 +255,8 @@ TEST_CASE("click audition replaces the normal click and stopping restores it", "
 	const auto clicks = onsets(capture(client, 0, 32000));
 	CHECK(framesOf(clicks) == std::vector<int64_t>{0, 8000, 16000, 24000});
 	REQUIRE(clicks.size() == 4);
-	CHECK(std::abs(clicks[1].peak / normal[0].peak - std::pow(10.0, -12.0 / 20.0)) < 0.001);
-	CHECK(std::abs(clicks[2].peak / normal[0].peak - std::pow(10.0, -6.0 / 20.0)) < 0.001);
+	CHECK(std::abs((clicks[1].peak / normal[0].peak) - std::pow(10.0, -12.0 / 20.0)) < 0.001);
+	CHECK(std::abs((clicks[2].peak / normal[0].peak) - std::pow(10.0, -6.0 / 20.0)) < 0.001);
 	CHECK(clicks[3].peak > clicks[2].peak);
 	CHECK(run(client, "metronome.get") == settings);
 	CHECK(run(client, "transport.get").at("playing") == true);

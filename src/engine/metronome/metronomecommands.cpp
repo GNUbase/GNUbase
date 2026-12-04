@@ -99,7 +99,9 @@ namespace gnubase::engine::metronome
 					audio.auditionClick(std::move(settings));
 				}
 				else
+				{
 					audio.auditionClick(std::nullopt);
+				}
 				return Json{{"enabled", audio.clickAuditioning()}};
 			});
 	}

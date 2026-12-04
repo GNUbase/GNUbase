@@ -184,7 +184,7 @@ TEST_CASE("Click Sounds live audition plays edited levels without committing set
 	const float first = *std::max_element(samples.begin(), samples.begin() + 128);
 	const float second = *std::max_element(samples.begin() + 24000, samples.end());
 	REQUIRE(first > 0.01f);
-	CHECK(std::abs(second / first - std::pow(10.0, 6.0 / 20.0)) < 0.001);
+	CHECK(std::abs((second / first) - std::pow(10.0, 6.0 / 20.0)) < 0.001);
 	CHECK(app.call("metronome.get") == settings);
 	click(app, "#metronome-cancel");
 	REQUIRE(closed(app));
