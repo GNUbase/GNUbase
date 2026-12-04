@@ -109,8 +109,10 @@ TEST_CASE("the follower locks to MIDI timecode at the master's position after Lo
 		chase.rate = rate;
 		chase.masterRate = rate;
 		CHECK(chase.step() == SyncFollower::g_keep); // nothing came in yet
-		// The first full timecode (2 frames) is enough: playback starts where the master is.
-		CHECK(chase.until(3) == chase.master - g_block);
+		// The first full timecode (2 frames) is enough: playback starts where the master is. until() moves the master,
+		// so it runs before the check reads it: the operands of == are unsequenced.
+		const int64_t to = chase.until(3);
+		CHECK(to == chase.master - g_block);
 		CHECK(chase.follower.locked());
 		for (int i = 0; i < 20; ++i)
 			CHECK(chase.step() == SyncFollower::g_keep);
@@ -172,7 +174,8 @@ TEST_CASE("the follower follows a jump of the timecode and a stop of the transpo
 		chase.playing = false; // the user stopped playback
 		CHECK(chase.step() == SyncFollower::g_keep);
 		CHECK_FALSE(chase.follower.locked());
-		CHECK(chase.until() == chase.master - g_block);
+		const int64_t to = chase.until();
+		CHECK(to == chase.master - g_block);
 	}
 	SECTION("Auto-Detect Frame Rate Changes stops playback when the frame count changes")
 	{
