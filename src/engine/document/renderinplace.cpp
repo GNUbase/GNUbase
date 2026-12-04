@@ -197,19 +197,19 @@ namespace gnubase::engine
 			};
 			for (const RenderChannel& candidate : snapshot.channels)
 			{
-				const bool plays = candidate.output.kind == RenderTarget::Kind::Channel &&
-					candidate.type == TrackType::Midi &&
-					snapshot.channels[static_cast<size_t>(candidate.output.index)].id == channel;
-				if (candidate.id != channel && !plays)
+				// MIDI tracks play an instrument through their output or a MIDI send: their notes count.
+				const bool own = candidate.id == channel;
+				if (!own && !feedsInstrument(snapshot, candidate, channel))
 					continue;
-				for (const RenderAudioEvent& event : candidate.audioEvents)
-				{
-					const double ratio =
-						snapshot.sampleRate / snapshot.media[static_cast<size_t>(event.media)].sampleRate;
-					add(event.start,
-						event.start +
-							static_cast<time::Samples>(std::llround(static_cast<double>(event.length) * ratio)));
-				}
+				if (own)
+					for (const RenderAudioEvent& event : candidate.audioEvents)
+					{
+						const double ratio =
+							snapshot.sampleRate / snapshot.media[static_cast<size_t>(event.media)].sampleRate;
+						add(event.start,
+							event.start +
+								static_cast<time::Samples>(std::llround(static_cast<double>(event.length) * ratio)));
+					}
 				for (const RenderNote& note : candidate.notes)
 					add(note.start, note.end);
 			}
@@ -426,12 +426,12 @@ namespace gnubase::engine
 				value.erase(key);
 			input["tracks"].push_back(value);
 			Json channel = toJson(project.channels.at(track.channel));
-			for (const char* key :
-				{"notes", "listen", "monitor", "recordEnable", "input", "midiInput", "inputTransformer"})
+			for (const char* key : {"notes", "listen", "solo", "soloDefeat", "monitor", "recordEnable", "input",
+					 "midiInput", "inputTransformer"})
 				channel.erase(key);
 			if (preFader && track.type != TrackType::Midi)
 			{
-				for (const char* key : {"volume", "sends", "mute", "solo", "soloDefeat"})
+				for (const char* key : {"volume", "sends", "mute"})
 					channel.erase(key);
 				if (!panned)
 					for (const char* key : {"pan", "panner", "panLeft", "panRight", "panBypass"})

@@ -57,10 +57,11 @@ sample a 24-bit file doesn't hold as silence, or at the range's end.
 ## Freeze
 
 - **`track.freeze`** renders each audio and instrument track from the project's start to the end of its last event or
-  note (on an instrument track also those of the MIDI tracks that play it) at `inserts`, with a tail of up to 30 s by
-  default, into a 32-bit float WAV file named after the track in the `Freeze` folder next to the project file (p. 220),
-  or for a project without a file in the folder its recordings go to. Then the track is frozen: `Track::frozen` holds
-  the file, its sample rate, channels and length, saved in the project's GNUbase entry. One undo step.
+  note (on an instrument track also those of the MIDI tracks that play it through their output or a MIDI send) at
+  `inserts`, with a tail of up to 30 s by default, into a 32-bit float WAV file named after the track in the `Freeze`
+  folder next to the project file (p. 220), or for a project without a file in the folder its recordings go to. Then the
+  track is frozen: `Track::frozen` holds the file, its sample rate, channels and length, saved in the project's GNUbase
+  entry. One undo step.
 - **`includeInserts: false`** (Include Inserts for Instrument Tracks off, p. 992) renders an instrument track at
   `source`: the file holds the instrument only, and `frozen.inserts` is false. The frozen track then plays its pre
   section and plugin slots on the file, with their automation, so they stay editable and the track null-tests against

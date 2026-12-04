@@ -2033,6 +2033,40 @@ TEST_CASE("freezes and renders before the fader keep the notes of MIDI tracks wh
 	}
 }
 
+TEST_CASE("an instrument track without parts freezes and renders the notes a MIDI send plays into it (#2287)",
+	"[integration]")
+{
+	Session project;
+	const Json synth = run(project.client, "track.add",
+		{{"type", "instrument"}, {"timeBase", "linear"}, {"instrument", "testSynth"}, {"name", "Synth"}});
+	const ObjectId synthTrack = synth.at("track").at("id").get<ObjectId>();
+	const Json midi = run(project.client, "track.add", {{"type", "midi"}, {"timeBase", "linear"}});
+	const Json part =
+		run(project.client, "midiPart.add", {{"track", midi.at("track").at("id")}, {"position", 0}, {"length", 48000}});
+	// A sixteenth from 3000 to 9000 samples.
+	run(project.client, "note.add",
+		{{"part", part.at("part").at("id")},
+			{"notes", {{{"position", 215040}, {"length", 430080}, {"pitch", 48}, {"velocity", 0.9}}}}});
+	run(project.client, "channel.set",
+		{{"channel", midi.at("channel").at("id")}, {"output", 0},
+			{"midiSends",
+				{{"slots",
+					{{{"effect", "transformer"}, {"parameters", {{"value", 0}}},
+						{"output", synth.at("channel").at("id")}}}}}}});
+
+	const Json frozen = run(project.client, "track.freeze", {{"tracks", {synthTrack}}, {"tail", 0}});
+	const std::vector<float> freeze = samplesOf(frozen.at("tracks").at(0).at("frozen").at("path").get<std::string>());
+	CHECK(freeze.size() == 2 * 9000);
+	CHECK(peakOf(freeze) > 0.01f);
+	run(project.client, "track.unfreeze", {{"tracks", {synthTrack}}});
+
+	const Json result = run(project.client, "track.renderInPlace",
+		{{"tracks", {synthTrack}}, {"processing", "channelSettings"}, {"tail", 0}});
+	const std::vector<float> render = samplesOf(mediaPath(project, result.at("media").at(0)));
+	CHECK(render.size() == 2 * 6000);
+	CHECK(peakOf(render) > 0.01f);
+}
+
 TEST_CASE("render in place takes its tail in bars and renders into a folder of its own (#760)", "[integration]")
 {
 	Session project;
@@ -2558,6 +2592,8 @@ TEST_CASE("a background instrument render locks the MIDI tracks feeding it", "[i
 			CHECK_THAT(reject(session.client, "track.remove", {{"track", track}}), ContainsSubstring("being rendered"));
 			CHECK_THAT(reject(session.client, "channel.set", {{"channel", channel}, {"output", 0}}),
 				ContainsSubstring("being rendered"));
+			// No render reads solo: soloing the MIDI track changes nothing in the freeze.
+			run(session.client, "channel.set", {{"channel", channel}, {"solo", true}});
 			const Json locks = run(session.client, "track.renderLocks").at("locks").at(0).at("tracks");
 			CHECK(std::find(locks.begin(), locks.end(), track) != locks.end());
 		});
