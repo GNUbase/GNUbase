@@ -35,19 +35,22 @@ how each state looks (CLAUDE.md, "UI conventions"). The code is in `src/ui/theme
 - **Flat widgets.** The default theme follows the mockup `art/mockups/main-window.webp` (#1311, #1328); the elements and
   layout stay as they are. Its toolbar and transport buttons have no frame: muted until the mouse is over them, a soft
   fill under it, the accent when checked, Start in the accent and Record in the danger color, as the track list's record
-  toggle; the primary time display is bold and in the titles' size, the position displays' height following their font
-  size (#1342). The menu bar and toolbars are in the window's dark tone. Menu buttons that show a value look like
-  drop-down fields with an arrow, pressed a step toward the accent and dimmed when disabled (#1342), tabs are names over
-  an accent line, zones are rounded panels over the window's background, the zone with the keyboard focus framed by a
-  hairline in the accent, the event display's lanes are on the panels' surface with the track list a step lighter, track
-  list rows are raised with the track's color a bar at their left edge, a folder's row tinted and the selected row
-  lit and outlined in its track's color, names in medium weight and Record Enable's icon in the record color (#1314,
-  [track-list.md](track-list.md)), a selected list item is tinted and outlined in the second accent, inspector section
-  headers are
-  bold names on a tile after a disclosure arrow, value and text fields and drop-down lists are raised fields lighter
-  than their panel, without the accent line, mute, solo and record buttons are filled boxes, mixer channel strips are
-  raised panels with light fader caps over thin slots, whose round ends don't stretch, and knobs without the fixed
-  accent arc, and the transport bar's time displays, signature and tempo are plain digits. The generator's `flat_rules`
+  toggle, both filled while playing and recording; the primary time display is bold (#1342) and large, in the displays'
+  size (#1315), the position displays' height following their font size (#1342). The menu bar and toolbars are in the
+  window's dark tone. Menu buttons that show a value look like drop-down fields with an arrow, pressed a step toward the
+  accent and dimmed when disabled (#1342), tabs are names over an accent line, zones are rounded panels over the
+  window's background, the zone with the keyboard focus framed by a hairline in the accent, the event display's lanes
+  are on the panels' surface with the track list a step lighter, track list rows are raised with the track's color a bar
+  at their left edge, a folder's row tinted and the selected row lit and outlined in its track's color, names in medium
+  weight and Record Enable's icon in the record color (#1314, [track-list.md](track-list.md)), a selected list item is
+  tinted and outlined in the second accent, the inspector's track name is in the titles' font, not in a display, over
+  section headers that are bold names after a disclosure arrow without a bar, tinted under the mouse, the info line's
+  values are plain text after their muted labels, with thin lines between the info line's and the status line's fields
+  (#1316), value and text fields and drop-down lists are raised fields lighter than their panel, without the accent
+  line, mute, solo and record buttons are filled boxes, mixer channel strips are raised panels with light fader caps
+  over thin slots, whose round ends don't stretch, and knobs without the fixed accent arc, a selected strip lit and
+  outlined in the second accent, its Edit Channel Settings button in the toggles' look and its meter scale's marks muted
+  (#1317), and the transport bar's time displays, signature and tempo are plain digits. The generator's `flat_rules`
   gives every theme the same selectors (the check below): the default theme its flat look, the others what their general
   rules already give, so they keep their framed look. Their drop-down button and disclosure skins are the plain
   button's, in each state. Rules for buttons in bars skip toggle and primary buttons (`:not(.toggle):not(.primary)`),
@@ -124,7 +127,7 @@ The theme styles RmlUi's controls by their tags and states, and GNUbase's contai
   unchecked ones', after their rules, and the high contrast theme meets WCAG's
   contrast ratios. The default theme's bar buttons, tabs and inspector headers are flat, the other themes' framed,
   their arrow skins the plain button's, and no bar rule reaches toggle or primary buttons; the disabled menu button's
-  rule comes after the checked one's; the default theme's primary time display is in the titles' size; its lanes
+  rule comes after the checked one's; the default theme's primary time display is in the displays' size; its lanes
   and track list are off the window's background, the other themes' lanes on it, and its mixer strips and transport
   displays follow the mockup; the zone with the focus is framed in the accent, and the fader slot's round ends and
   the selected track list row's rounded corners lie in the skins' corners.
@@ -138,3 +141,8 @@ The theme styles RmlUi's controls by their tags and states, and GNUbase's contai
   range and the punch points, so that its other sections, the tempo and signature too, fit the image (#1711). This test
   and the other goldens of the project window (`event-display.png`, `event-colors.png`, `ruler-tracks.png`) also check
   which toolbar sections show, since a golden image's tolerance can hide a whole button (#1342).
+- `tests/inspector_tests.cpp`: the default theme's inspector, info line and status line, each cut from the window
+  (`default-theme-inspector.png`, `default-theme-info-line.png`, `default-theme-status-line.png`, #1316);
+  `tests/mixerwindow_tests.cpp`: the lower zone's mixer with a selected strip (`lower-zone-mixer.png`, #1317);
+  `tests/transportbar_tests.cpp`: Start filled with the accent while playing and Record with the danger color while
+  recording (#1315).
