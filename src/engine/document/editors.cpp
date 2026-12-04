@@ -877,7 +877,8 @@ namespace gnubase::engine
 			"1157-1188): lanes, from the top, each {type, number}: velocity, offVelocity, probability or "
 			"velocityVariance (the notes' play probability and velocity variance), or the controller events of a "
 			"type: controller (number is the controller), pitchBend, channelPressure, polyPressure (number is the "
-			"pitch) or program, or articulations (the directions and attributes of the track's articulation map, "
+			"pitch), program, registered or assignable (number is the RPN or NRPN, 0-16383), or articulations "
+			"(the directions and attributes of the track's articulation map, "
 			"articulationMap.add, pp. 1287-1289); showLanes, whether the controller display shows them; "
 			"soundSlotsLane, whether the Articulations lane shows its sound slots lane, and collapsedGroups, the "
 			"groups of its map, by index, that it shows collapsed into one row each (pp. 1287-1288); "
@@ -1191,7 +1192,8 @@ namespace gnubase::engine
 						const std::string type = lanes[i].at("type").get<std::string>();
 						require(midi::isLaneType(type), name + ".type must be a lane type, not " += type);
 						const int number = lanes[i].value("number", 0);
-						require(number >= 0 && number <= 127, name + ".number must be 0 to 127");
+						const int most = type == "registered" || type == "assignable" ? g_maxParameterNumber : 127;
+						require(number >= 0 && number <= most, name + ".number must be 0 to " + std::to_string(most));
 						view.lanes.emplace_back(type, number);
 					}
 				}

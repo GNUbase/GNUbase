@@ -57,7 +57,14 @@ namespace gnubase::engine
 			switch (controller.type)
 			{
 			case ControllerType::Control:
-				return (channel * 128) + (controller.number % 128);
+			{
+				// Data entry and the parameter numbers only mean something in the order they came in (#177): chased
+				// by controller number, data entry would set whichever parameter was selected before.
+				const int number = controller.number % 128;
+				if (number == 6 || number == 38 || (number >= 98 && number <= 101))
+					return -1;
+				return (channel * 128) + number;
+			}
 			case ControllerType::Program:
 				return static_cast<int>(MidiSequencer::g_notes) + channel;
 			case ControllerType::PitchBend:
@@ -66,6 +73,8 @@ namespace gnubase::engine
 			case ControllerType::PolyPressure:
 			case ControllerType::SysEx:
 			case ControllerType::Articulation:
+			case ControllerType::Registered: // rendered as control changes
+			case ControllerType::Assignable:
 				return -1;
 			}
 			return -1;
@@ -224,6 +233,8 @@ namespace gnubase::engine
 				break;
 			case ControllerType::SysEx:
 			case ControllerType::Articulation: // never rendered: directions play through the slots' output events
+			case ControllerType::Registered:   // never rendered: they play as control changes
+			case ControllerType::Assignable:
 				event.type = Type::SysEx;
 				event.channel = 0;
 				event.key = 0;

@@ -20,31 +20,33 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
   controller events alone, up to and including those at the cursor (a program change on a part's first tick), so the
   instrument is ready for live playing. The user settings `midi.chaseNotes`, `midi.chaseControllers`,
   `midi.chasePrograms` and `midi.chasePitchBend` (all on) choose what is chased; channel and polyphonic pressure and
-  SysEx aren't. Controller events are chased from the whole track, or with `midi.chaseBeyondParts` off only from the
-  MIDI parts under the position; outside parts, then, none, except a sound slot's output events, which are the track's
-  and chased all the same ([articulation-maps.md](articulation-maps.md), #1521). Each controller event in the render
-  snapshot knows its part (`RenderController::part`), so an overlapping part that ended before the position isn't
-  chased. An instrument track chases the controller events of the MIDI tracks routed to it together with its own
-  (`MidiSequence::chase`), so the latest of each kind wins whichever track it is on; those MIDI tracks chase only their
-  notes into their output. Each also chases its own controller events into its strip alone
-  (`MidiSequence::chaseIntoStrip`, `ChannelStrip::chaseFrom`), which doesn't send them on: the strip learns from them
-  which pedals its mute has to release. A track that its mute button mutes the instrument leaves out, and its strip
-  keeps its chase for unmuting ([automation.md](automation.md)). A track with a mute lane the instrument chases with the
-  others, also where the lane mutes, since the chase doesn't know where it does. A MIDI track heard again after playback
-  moved while it was muted, soloed out or disabled, or after playback ran while it was soloed out or disabled, is chased
-  in the block in which it is heard again, after its channel's values, and so is an instrument track heard again after
-  playback moved or ran while it was soloed out or disabled ([track-list.md](track-list.md)). A stop where playback
-  ended isn't a move: neither the sequencer nor the channel's automation chases again there. With Reset on Stop off, the
-  instrument keeps the controller values the parts played; with it on, instruments and open MIDI ports reset on the
-  first stopped block (midi.resetOnStop, [midi-output.md](midi-output.md)). The command thread indexes every kind of
-  event, notes by channel and pitch, controller events by kind, of the whole track, of each part and of its sound slots'
-  output events (`ChaseTrack`, `makeChaseTrack`), so the audio thread finds each kind's last event by binary search,
-  however long the track. The engine hands the settings to every sequencer (`AudioEngine::setChase`) when it starts and
-  whenever `settings.set` or `settings.reset` changes one; the audio thread reads them as one atomic byte. A chase that
-  doesn't fit into the sequencer's event buffer goes on in the next blocks, each controller event once; the notes are
-  those that sound at the position where they fit. Not chased yet: an instrument that a running track gets anew (a new
-  instrument, a MIDI track routed to another one) waits for the next jump; a new sequencer (a loaded project, a new
-  track, an undo) chases once the cursor moves or playback starts, and editing a controller event before the cursor
-  while stopped doesn't chase again. The index is rebuilt with every graph rebuild; caching it per channel can come when
-  large projects need it.
+  SysEx aren't, nor are data entry (controllers 6 and 38) and the parameter numbers (98-101), which mean something only
+  in their order, and so registered and assignable controllers aren't either (#2331). Controller events are chased from
+  the whole track, or with `midi.chaseBeyondParts` off only from the MIDI parts under the position; outside parts, then,
+  none, except a sound slot's output events, which are the track's and chased all the same
+  ([articulation-maps.md](articulation-maps.md), #1521). Each controller event in the render snapshot knows its part
+  (`RenderController::part`), so an overlapping part that ended before the position isn't chased. An instrument track
+  chases the controller events of the MIDI tracks routed to it together with its own (`MidiSequence::chase`), so the
+  latest of each kind wins whichever track it is on; those MIDI tracks chase only their notes into their output. Each
+  also chases its own controller events into its strip alone (`MidiSequence::chaseIntoStrip`,
+  `ChannelStrip::chaseFrom`), which doesn't send them on: the strip learns from them which pedals its mute has to
+  release. A track that its mute button mutes the instrument leaves out, and its strip keeps its chase for unmuting
+  ([automation.md](automation.md)). A track with a mute lane the instrument chases with the others, also where the lane
+  mutes, since the chase doesn't know where it does. A MIDI track heard again after playback moved while it was muted,
+  soloed out or disabled, or after playback ran while it was soloed out or disabled, is chased in the block in which it
+  is heard again, after its channel's values, and so is an instrument track heard again after playback moved or ran
+  while it was soloed out or disabled ([track-list.md](track-list.md)). A stop where playback ended isn't a move:
+  neither the sequencer nor the channel's automation chases again there. With Reset on Stop off, the instrument keeps
+  the controller values the parts played; with it on, instruments and open MIDI ports reset on the first stopped block
+  (midi.resetOnStop, [midi-output.md](midi-output.md)). The command thread indexes every kind of event, notes by channel
+  and pitch, controller events by kind, of the whole track, of each part and of its sound slots' output events
+  (`ChaseTrack`, `makeChaseTrack`), so the audio thread finds each kind's last event by binary search, however long the
+  track. The engine hands the settings to every sequencer (`AudioEngine::setChase`) when it starts and whenever
+  `settings.set` or `settings.reset` changes one; the audio thread reads them as one atomic byte. A chase that doesn't
+  fit into the sequencer's event buffer goes on in the next blocks, each controller event once; the notes are those that
+  sound at the position where they fit. Not chased yet: an instrument that a running track gets anew (a new instrument,
+  a MIDI track routed to another one) waits for the next jump; a new sequencer (a loaded project, a new track, an undo)
+  chases once the cursor moves or playback starts, and editing a controller event before the cursor while stopped
+  doesn't chase again. The index is rebuilt with every graph rebuild; caching it per channel can come when large
+  projects need it.
 - Processors that follow the tempo read it from the transport block: the audio engine sets `TransportBlock::tempo` from the project's tempo map, which the render snapshot carries, at each block's position.

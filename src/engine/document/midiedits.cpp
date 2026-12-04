@@ -213,7 +213,7 @@ namespace gnubase::engine
 				const Controller& event = controller->second;
 				std::optional<uint8_t> message;
 				if (event.type == ControllerType::Control)
-					message = event.number;
+					message = static_cast<uint8_t>(event.number);
 				else if (event.type == ControllerType::PitchBend)
 					message = midi::MpeSetup::g_pitchBend;
 				else if (event.type == ControllerType::ChannelPressure)
@@ -593,6 +593,8 @@ namespace gnubase::engine
 			{
 			case ControllerType::Control:
 			case ControllerType::PolyPressure:
+			case ControllerType::Registered:
+			case ControllerType::Assignable:
 				return key == "number" || key == "value" || key == "channel";
 			case ControllerType::PitchBend:
 			case ControllerType::ChannelPressure:
@@ -852,7 +854,7 @@ namespace gnubase::engine
 							{{"type", "string"},
 								{"enum",
 									{"controller", "pitchBend", "channelPressure", "polyPressure", "program", "sysEx",
-										"articulation"}}}},
+										"articulation", "registered", "assignable"}}}},
 						{"number", integer}, {"value", number}, {"channel", integer},
 						{"bank", {{"type", {"integer", "null"}}}}, {"data", {{"type", "array"}, {"items", integer}}},
 						{"articulation", {{"type", "string"}}}, {"reset", {{"type", "boolean"}}},

@@ -55,13 +55,39 @@ namespace gnubase::ui
 			{64, "Sustain"},
 		}};
 
+		// The registered controllers MIDI defines, by number (#177).
+		constexpr std::array<const char*, 7> g_registeredNames = {"Pitch Bend Sensitivity", "Fine Tuning",
+			"Coarse Tuning", "Tuning Program Change", "Tuning Bank Select", "Modulation Depth Range",
+			"MPE Configuration"};
+
+		// The registered (RPN) and assignable (NRPN) controllers' lane types, as their menus are titled (p. 1165).
+		constexpr std::array<std::pair<const char*, const char*>, 2> g_parameterKinds = {{
+			{"registered", "Registered Controllers"},
+			{"assignable", "Assignable Controllers"},
+		}};
+
 		bool isNoteLane(const std::string& type)
 		{
 			return type == "velocity" || type == "offVelocity" || type == "probability" || type == "velocityVariance";
 		}
 
+		// Whether a lane of the type shows the controller events of one number: a controller, a pitch, an RPN or
+		// NRPN.
+		bool lanePerNumber(const std::string& type)
+		{
+			return type == "controller" || type == "polyPressure" || type == "registered" || type == "assignable";
+		}
+
 		std::string laneName(const std::string& type, int number)
 		{
+			if (type == "registered" || type == "assignable")
+			{
+				std::string text = (type == "registered" ? "RPN " : "NRPN ") + std::to_string(number / 128) + "/" +
+					std::to_string(number % 128);
+				if (type == "registered" && number >= 0 && static_cast<size_t>(number) < g_registeredNames.size())
+					return std::string(g_registeredNames.at(static_cast<size_t>(number))) + " (" + text + ")";
+				return text;
+			}
 			if (type == "controller")
 			{
 				for (const auto& [each, name] : g_namedControllers)
@@ -125,8 +151,8 @@ namespace gnubase::ui
 		}
 
 		// A lane type's items for a menu: the types, named controllers and every controller by sixteen, but those the
-		// MIDI Controller Setup hides (p. 1165).
-		std::string typeItems(const std::bitset<128>& hidden)
+		// MIDI Controller Setup hides, and the registered and assignable controllers it shows (p. 1165).
+		std::string typeItems(const std::bitset<128>& hidden, const Json& parameters)
 		{
 			std::string rml;
 			const auto item = [](const std::string& type, int number, const std::string& text)
@@ -140,20 +166,31 @@ namespace gnubase::ui
 			for (const auto& [number, name] : g_namedControllers)
 				if (!hidden.test(static_cast<size_t>(number)))
 					rml += item("controller", number, laneName("controller", number));
-			if (hidden.all())
-				return rml;
-			rml += "<menuitem>Continuous Controllers<menu>";
-			for (int group = 0; group < 128; group += 16)
+			if (!hidden.all())
+			{
+				rml += "<menuitem>Continuous Controllers<menu>";
+				for (int group = 0; group < 128; group += 16)
+				{
+					std::string items;
+					for (int number = group; number < group + 16; ++number)
+						if (!hidden.test(static_cast<size_t>(number)))
+							items += item("controller", number, laneName("controller", number));
+					if (!items.empty())
+						rml += "<menuitem>CC " + std::to_string(group) + "-" + std::to_string(group + 15) + "<menu>" +
+							items + "</menu></menuitem>";
+				}
+				rml += "</menu></menuitem>";
+			}
+			for (const auto& [type, title] : g_parameterKinds)
 			{
 				std::string items;
-				for (int number = group; number < group + 16; ++number)
-					if (!hidden.test(static_cast<size_t>(number)))
-						items += item("controller", number, laneName("controller", number));
+				for (const Json& number : parameters.value(type, Json::array()))
+					items += item(type, number.get<int>(), laneName(type, number.get<int>()));
 				if (!items.empty())
-					rml += "<menuitem>CC " + std::to_string(group) + "-" + std::to_string(group + 15) + "<menu>" +
-						items + "</menu></menuitem>";
+					rml += std::string(R"(<menuitem lane-kinds=")") + type + R"(">)" + title + "<menu>" + items +
+						"</menu></menuitem>";
 			}
-			return rml + "</menu></menuitem>";
+			return rml;
 		}
 
 		std::string actionItem(const char* action, const char* text)
@@ -251,11 +288,9 @@ namespace gnubase::ui
 					m_presetsKnown = true;
 					render();
 				}
-				if (const auto hidden = values.find("ui.hiddenControllers"); hidden != values.end())
-				{
-					m_hiddenKnown = true;
-					hideControllers(*hidden);
-				}
+				m_hiddenKnown = m_hiddenKnown || values.contains("ui.hiddenControllers");
+				m_parametersKnown = m_parametersKnown || values.contains("ui.parameterControllers");
+				setControllers(values);
 			}));
 		m_binding.send("settings.get", {{"key", "ui.controllerLanePresets"}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
@@ -269,7 +304,13 @@ namespace gnubase::ui
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (!alive.expired() && result.ok() && !m_hiddenKnown)
-					hideControllers(result.value.at("value"));
+					setControllers({{"ui.hiddenControllers", result.value.at("value")}});
+			});
+		m_binding.send("settings.get", {{"key", "ui.parameterControllers"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && !m_parametersKnown)
+					setControllers({{"ui.parameterControllers", result.value.at("value")}});
 			});
 	}
 
@@ -277,33 +318,44 @@ namespace gnubase::ui
 	{
 		return {{
 			{"controller-lane-menu",
-				typeItems(m_hidden) + "<menuseparator/>" + actionItem("selectAll", "Select All Events on Lane") +
-					actionItem("remove", "Remove This Lane") + "<menuseparator/>" +
-					actionItem("applyProbability", "Apply MIDI Play Probability") +
+				typeItems(m_hidden, m_parameterControllers) + "<menuseparator/>" +
+					actionItem("selectAll", "Select All Events on Lane") + actionItem("remove", "Remove This Lane") +
+					"<menuseparator/>" + actionItem("applyProbability", "Apply MIDI Play Probability") +
 					actionItem("resetProbability", "Reset MIDI Play Probability") +
 					actionItem("applyVariance", "Apply MIDI Velocity Variance") +
 					actionItem("resetVariance", "Reset MIDI Velocity Variance")},
 			{"controller-create-menu",
-				typeItems(m_hidden) + "<menuseparator/>" + actionItem("showUsed", "Show Used Controllers") +
+				typeItems(m_hidden, m_parameterControllers) + "<menuseparator/>" +
+					actionItem("showUsed", "Show Used Controllers") +
 					actionItem("velocityOnly", "Show Velocity Lane Only") +
 					actionItem("toggle", "Show/Hide Controller Lanes")},
 			{"controller-setup-menu", ""},
 			// What a right click below a lane's name opens (pp. 1160, 1261): the lanes to add, this one to remove, and
 			// Cut, Copy, Paste and Paste at Origin for the selected controller events (p. 1160).
 			{"controller-lane-context-menu",
-				typeItems(m_hidden) + "<menuseparator/>" + actionItem("remove", "Remove This Lane") +
-					"<menuseparator/>" + actionItem("cut", "Cut") + actionItem("copy", "Copy") +
-					actionItem("paste", "Paste") + actionItem("pasteAtOrigin", "Paste at Origin")},
+				typeItems(m_hidden, m_parameterControllers) + "<menuseparator/>" +
+					actionItem("remove", "Remove This Lane") + "<menuseparator/>" + actionItem("cut", "Cut") +
+					actionItem("copy", "Copy") + actionItem("paste", "Paste") +
+					actionItem("pasteAtOrigin", "Paste at Origin")},
 			// The event pop-up menu of a direction on the Articulations lane (p. 1290), Reset checked on a reset.
 			{"controller-articulation-menu", R"(<menuitem type="toggle" lane-action="reset">Reset</menuitem>)"},
 		}};
 	}
 
-	void ControllerLanes::hideControllers(const Json& hidden)
+	void ControllerLanes::setControllers(const Json& values)
 	{
-		m_hidden.reset();
-		for (const Json& number : hidden)
-			m_hidden.set(number.get<size_t>() % m_hidden.size());
+		const auto hidden = values.find("ui.hiddenControllers");
+		const auto parameters = values.find("ui.parameterControllers");
+		if (hidden == values.end() && parameters == values.end())
+			return;
+		if (hidden != values.end())
+		{
+			m_hidden.reset();
+			for (const Json& number : *hidden)
+				m_hidden.set(number.get<size_t>() % m_hidden.size());
+		}
+		if (parameters != values.end())
+			m_parameterControllers = *parameters;
 		// The setup menu, which render fills, stays.
 		const auto items = menus();
 		for (size_t i = 0; i < items.size() && i < m_menus.size(); ++i)
@@ -529,8 +581,7 @@ namespace gnubase::ui
 			for (const Json& event : part.json.at("controllers"))
 			{
 				if (event.at("type") != lane.type ||
-					((lane.type == "controller" || lane.type == "polyPressure") &&
-						event.value("number", 0) != lane.number))
+					(lanePerNumber(lane.type) && event.value("number", 0) != lane.number))
 					continue;
 				const uint64_t id = event.at("id").get<uint64_t>();
 				events.push_back({part.id, id, part.start + event.at("position").get<int64_t>(), part.end,
@@ -1040,8 +1091,7 @@ namespace gnubase::ui
 					const std::string type = event.at("type").get<std::string>();
 					if (type == "sysEx" || type == "articulation")
 						continue;
-					const Lane lane{
-						type, type == "controller" || type == "polyPressure" ? event.value("number", 0) : 0};
+					const Lane lane{type, lanePerNumber(type) ? event.value("number", 0) : 0};
 					if (std::none_of(lanes.begin(), lanes.end(),
 							[&](const Lane& each) { return each.type == lane.type && each.number == lane.number; }))
 						lanes.push_back(lane);
@@ -1536,7 +1586,7 @@ namespace gnubase::ui
 				event["number"] = std::lround(std::clamp(value, 0.0, 1.0) * 127.0);
 			else
 				event["value"] = std::clamp(value, 0.0, 1.0);
-			if (shown.type == "controller" || shown.type == "polyPressure")
+			if (lanePerNumber(shown.type))
 				event["number"] = shown.number;
 			added.push_back(event);
 		}

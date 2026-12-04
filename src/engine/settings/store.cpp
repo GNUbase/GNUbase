@@ -17,6 +17,22 @@ namespace gnubase::engine::settings
 
 	namespace
 	{
+		// Lua can't tell an empty list from an empty object, and sends both as an object: where the schema takes an
+		// array, an empty object is an empty array.
+		void emptyArrays(Json& value, const Json& schema)
+		{
+			if (!schema.is_object())
+				return;
+			if (value.is_object() && value.empty() && schema.value("type", Json()) == "array")
+				value = Json::array();
+			else if (value.is_array())
+				for (Json& item : value)
+					emptyArrays(item, schema.value("items", Json()));
+			else if (value.is_object())
+				for (auto item = value.begin(); item != value.end(); ++item)
+					emptyArrays(*item, schema.value("properties", Json::object()).value(item.key(), Json()));
+		}
+
 		// A file that can't be used at all: why, and the suffix of the backup it is moved to. A newer GNUbase's file
 		// is left as it is instead.
 		class Unusable : public std::runtime_error
@@ -166,6 +182,7 @@ namespace gnubase::engine::settings
 	{
 		rt::assertNotRealtime("settings::Store::set");
 		const Definition& setting = definition(key);
+		emptyArrays(value, setting.schema);
 		if (const std::string problem = validate(value, setting.schema, setting.key); !problem.empty())
 			throw SettingsError(problem);
 		const bool changed = m_values.find(setting.key)->second != value;
@@ -191,11 +208,14 @@ namespace gnubase::engine::settings
 		rt::assertNotRealtime("settings::Store::set");
 		if (!values.is_object())
 			throw SettingsError("the settings to change must be an object of values by key");
+		Json given = values; // with empty lists for empty objects
 		std::vector<const Definition*> settings;
 		std::vector<std::string> changed;
-		for (const auto& [key, value] : values.items())
+		for (auto item = given.begin(); item != given.end(); ++item)
 		{
-			const Definition& setting = definition(key);
+			const Definition& setting = definition(item.key());
+			Json& value = item.value();
+			emptyArrays(value, setting.schema);
 			if (const std::string problem = validate(value, setting.schema, setting.key); !problem.empty())
 				throw SettingsError(problem);
 			settings.push_back(&setting);
@@ -205,11 +225,11 @@ namespace gnubase::engine::settings
 		if (!m_file.empty() && !m_report.readOnly)
 		{
 			update(
-				[&settings, &values](Json& fileValues)
+				[&settings, &given](Json& fileValues)
 				{
 					for (const Definition* setting : settings)
 					{
-						const Json& value = values.at(setting->key);
+						const Json& value = given.at(setting->key);
 						if (value == setting->defaultValue)
 							fileValues.erase(setting->key);
 						else
@@ -218,7 +238,7 @@ namespace gnubase::engine::settings
 				});
 		}
 		for (const Definition* setting : settings)
-			m_values[setting->key] = values.at(setting->key);
+			m_values[setting->key] = given.at(setting->key);
 		std::sort(changed.begin(), changed.end());
 		return changed;
 	}

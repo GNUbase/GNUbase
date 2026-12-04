@@ -460,7 +460,7 @@ TEST_CASE("the inspector lists MIDI expressions with visibility, color and input
 	// The actual dialog adds CC 0 back to the expression list.
 	click(section + ".inspector-expression-functions");
 	click("#inspector-expression-menu .expression-controller-setup");
-	REQUIRE(app.waitUntil([&] { return elements("#hidden-controllers > listitem").size() == 2; }));
+	REQUIRE(app.waitUntil([&] { return elements("#hidden-controllers > listitem.cc").size() == 2; }));
 	click("#hidden-controllers > [value=\"0\"]");
 	click("#controllers-add");
 	click("#controllers-ok");
@@ -685,5 +685,5 @@ TEST_CASE(
 	CHECK(offers("cc11"));
 	click(section + ".inspector-expression-functions");
 	click("#inspector-expression-menu .expression-controller-setup");
-	REQUIRE(app.waitUntil([&] { return elements("#hidden-controllers > listitem").size() == 2; }));
+	REQUIRE(app.waitUntil([&] { return elements("#hidden-controllers > listitem.cc").size() == 2; }));
 }

@@ -32,6 +32,14 @@ namespace gnubase::engine::midi
 		return value >> (fromBits - toBits);
 	}
 
+	std::array<std::pair<uint8_t, uint8_t>, 4> parameterControls(bool registered, uint16_t number, uint32_t value)
+	{
+		const uint32_t data = scaleDown(value, 32, 14);
+		const auto byte = [](uint32_t bits) { return static_cast<uint8_t>(bits & 0x7FU); };
+		return {{{byte(registered ? 101 : 99), byte(number >> 7U)}, {byte(registered ? 100 : 98), byte(number)},
+			{byte(6), byte(data >> 7U)}, {byte(38), byte(data)}}};
+	}
+
 	namespace
 	{
 		constexpr double g_center = g_pitchBendCenter;

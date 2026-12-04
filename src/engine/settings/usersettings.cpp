@@ -517,6 +517,8 @@ namespace gnubase::engine::settings
 						{"length", {{"type", "number"}, {"minimum", 0}}}}},
 				{"required", {"shape", "length"}}, {"additionalProperties", false}};
 			const Json gridMatchColors = defaultGridMatch();
+			const Json parameterNumbers = {
+				{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxParameterNumber}}}};
 			Format result;
 			result.name = "settings";
 			result.version = 2;
@@ -1470,7 +1472,7 @@ namespace gnubase::engine::settings
 																			 midi::g_laneTypes.end())}}},
 																{"number",
 																	{{"type", "integer"}, {"minimum", 0},
-																		{"maximum", 127}}}}}}}}}}},
+																		{"maximum", g_maxParameterNumber}}}}}}}}}}},
 								{"required", Json::array({"name", "lanes"})}}}},
 					Json::array()},
 				{"ui.effectFavorites",
@@ -1485,6 +1487,13 @@ namespace gnubase::engine::settings
 					"list them.",
 					Json{{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}},
 					Json::array()},
+				{"ui.parameterControllers",
+					"The registered (RPN) and assignable (NRPN) controllers, 0 to 16383 (bank * 128 + index), that the "
+					"MIDI Controller Setup dialog shows (#177, reference manual p. 1165): the controller lane menus "
+					"list them. None by default.",
+					Json{{"type", "object"}, {"additionalProperties", false},
+						{"properties", {{"registered", parameterNumbers}, {"assignable", parameterNumbers}}}},
+					Json{{"registered", Json::array()}, {"assignable", Json::array()}}},
 				{"ui.samplerPanel",
 					"The sampler panel's toolbar (#1122, reference manual pp. 712, 735): lockParameters, Lock "
 					"Parameter Settings, whether a sample loaded into the sampler keeps its settings, and "

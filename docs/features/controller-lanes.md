@@ -63,6 +63,19 @@ left out) and the inspector's Note Expression controller rows and Input
 Controllers by name, Search shows those whose name has the text typed, Add >> shows the selected hidden one, << Remove
 hides the selected visible one, and OK saves the setting.
 
+**Registered (RPN) and assignable (NRPN) controllers** (#177, p. 1165) are MIDI 2.0's 16384 controllers of each
+kind, addressed by bank and index: controller events of the types `registered` and `assignable`, `number` 0-16383
+(bank * 128 + index) and `value` 0-1, which `controller.add` and `controller.set` take and the lanes of those types
+show, one number each. They play, and export to MIDI files, as MIDI 1.0's control changes: the parameter number (101
+and 100, or 99 and 98), then the value's 14 bits as data entry (6 and 38), in that order
+(`midi::parameterControls`). Chasing leaves out data entry and the parameter numbers, which mean something only in
+their order. The user setting `ui.parameterControllers` lists those of each kind that the MIDI Controller Setup shows,
+none by default: the lane menus list them in Registered Controllers and Assignable Controllers, by name ("Pitch Bend
+Sensitivity (RPN 0/0)" for the ones MIDI defines, else "RPN 0/7" or "NRPN 3/12"). The dialog's lists are trees: the
+control changes, and the registered and the assignable controllers in banks of 128. A search opens the kinds; Expand
+All opens the kinds, not their 128 banks each, and Collapse All closes every folder. A closed bank holds only its
+first row, so that the lists stay small; opening it adds the others.
+
 ## In the UI
 
 `ui::ControllerLanes` (`src/ui/controllerlanes.h`) fills the key editor's `.controller-lanes`, below the note display
@@ -141,14 +154,14 @@ part, or else channel 0.
 
 The controller event editor and its smart controls (p. 1187); ramps and curves between controller events and Type of New
 Controller Events (pp. 1159, 1181); the pitchbend lane's semitone grid, Grid Settings and Snap Pitchbend Events (pp.
-1173-1176); SysEx and dynamics lanes, and the Dynamics Mapping Setup (pp. 1177-1179); RPN and NRPN controllers (p.
-1165), and with them the MIDI Controller Setup's tree of controller kinds and its Expand All and Collapse All, as its
-lists hold the 128 controllers only; the poly pressure lane's pitch menu and editing its events with Ctrl+Alt (pp.
-1179-1180); the rhombus for controllers with automation and the value at the project cursor (pp. 1161, 1166); the
-divider between the note display and the lanes (p. 1158); a channel per lane; a velocity variance and play probability
-chosen anew on each cycle pass; MIDI file export, Merge MIDI in Loop and Freeze MIDI Modifiers applying them; the line
-tool's modifier keys and its use in the note display; the selection rectangle on lanes; the info line for controller
-events. The drum editor ([drum-editor.md](drum-editor.md)) and the in-place editor
+1173-1176); SysEx and dynamics lanes, and the Dynamics Mapping Setup (pp. 1177-1179); recording RPN and NRPN input as
+registered and assignable controller events, MIDI file import turning parameter number and data entry sequences into
+them, and the rule editor and MIDI effects seeing them; the poly pressure lane's pitch menu and editing its events with
+Ctrl+Alt (pp. 1179-1180); the rhombus for controllers with automation and the value at the project cursor (pp. 1161,
+1166); the divider between the note display and the lanes (p. 1158); a channel per lane; a velocity variance and play
+probability chosen anew on each cycle pass; MIDI file export, Merge MIDI in Loop and Freeze MIDI Modifiers applying
+them; the line tool's modifier keys and its use in the note display; the selection rectangle on lanes; the info line for
+controller events. The drum editor ([drum-editor.md](drum-editor.md)) and the in-place editor
 ([in-place-editor.md](in-place-editor.md)) have the key editor's lanes.
 
 ## Checks
@@ -190,3 +203,9 @@ events. The drum editor ([drum-editor.md](drum-editor.md)) and the in-place edit
   sixteen and Continuous Controllers with all theirs hidden, and the MIDI Controller Setup dialog's Add >>, << Remove,
   Search, Cancel and OK. `tests/settings_tests.cpp`: the range of `ui.hiddenControllers`. `tests/uithemes_tests.cpp`:
   every theme draws play probability and velocity variance bars dashed.
+- `tests/parametercontrollers_tests.cpp`: registered and assignable controller events and their numbers, saved with the
+  project, played and exported as parameter number and data entry, shown and drawn on their lanes, copied and pasted,
+  and `ui.parameterControllers`, also with Lua's empty tables. `tests/controllerlanes_ui_tests.cpp`: the MIDI
+  Controller Setup's tree with registered and assignable controllers, Expand All and Collapse All, and their lanes.
+  `tests/midi_tests.cpp`: a jump not chasing data entry and the parameter numbers. `tests/midifunctions_tests.cpp`:
+  Merge MIDI in Loop chasing each registered and assignable controller by its number.

@@ -202,13 +202,12 @@ namespace gnubase::engine::midi
 		}
 
 		// Events of one controller on one channel form a lane.
-		using LaneKey = std::tuple<ControllerType, uint8_t, uint8_t>; // type, channel, number
+		using LaneKey = std::tuple<ControllerType, uint8_t, uint16_t>; // type, channel, number
 
 		LaneKey laneOf(const Controller& controller)
 		{
-			const bool numbered =
-				controller.type == ControllerType::Control || controller.type == ControllerType::PolyPressure;
-			return {controller.type, controller.channel, numbered ? controller.number : uint8_t{0}};
+			return {
+				controller.type, controller.channel, lanePerNumber(controller.type) ? controller.number : uint16_t{0}};
 		}
 
 		bool isSustain(const Controller& controller)
@@ -1609,7 +1608,7 @@ namespace gnubase::engine::midi
 				{
 					LaneKey key = laneOf(copy);
 					if (group >= 0)
-						key = {ControllerType::Articulation, 0, static_cast<uint8_t>(group)};
+						key = {ControllerType::Articulation, 0, static_cast<uint16_t>(group)};
 					else if (controller.type == ControllerType::Program)
 						key = {ControllerType::Program, copy.channel, 0};
 					const auto previous = chasedAt.find(key);
@@ -1885,7 +1884,7 @@ namespace gnubase::engine::midi
 				graph::ProcessEvent event;
 				event.type = *type;
 				event.channel = controller.channel;
-				event.key = keyed(controller.type) ? controller.number : 0;
+				event.key = keyed(controller.type) ? static_cast<uint8_t>(controller.number) : 0;
 				event.value = controller.value;
 				controllersIn.push_back({sampleOf(controller.position), event});
 			}
@@ -2422,7 +2421,7 @@ namespace gnubase::engine::midi
 				if (controller.type == ControllerType::Control && isContinuousController(controller.number) &&
 					controller.position < to - from)
 				{
-					lanes[{controller.channel, controller.number}].push_back(&controller);
+					lanes[{controller.channel, static_cast<uint8_t>(controller.number)}].push_back(&controller);
 					moved.insert(controllerId);
 				}
 			if (lanes.empty())

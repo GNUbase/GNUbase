@@ -3603,15 +3603,15 @@ namespace gnubase::engine
 			controllerTypeFromName(item.value("type", std::string("controller")));
 		if (!parsed.has_value())
 			throw CommandError(name +
-				".type must be controller, pitchBend, channelPressure, polyPressure, program, sysEx or articulation");
+				".type must be controller, pitchBend, channelPressure, polyPressure, program, sysEx, articulation, "
+				"registered or assignable");
 		const ControllerType type = *parsed;
 		const auto needs = [&](const char* key) { require(item.contains(key), name + "." + key + " is required"); };
-		const bool numbered =
-			type == ControllerType::Control || type == ControllerType::PolyPressure || type == ControllerType::Program;
-		if (numbered)
+		if (hasNumber(type))
 		{
 			needs("number");
-			requireRange(item.at("number").get<int64_t>(), 0, 127, name + ".number");
+			const bool parameter = type == ControllerType::Registered || type == ControllerType::Assignable;
+			requireRange(item.at("number").get<int64_t>(), 0, parameter ? g_maxParameterNumber : 127, name + ".number");
 		}
 		require(type == ControllerType::Articulation || !item.contains("muted"),
 			name + ".muted applies only to articulation events");
@@ -5903,7 +5903,7 @@ namespace gnubase::engine
 			objectSchema({{"position", integerSchema},
 							 {"type",
 								 enumSchema({"controller", "pitchBend", "channelPressure", "polyPressure", "program",
-									 "sysEx", "articulation"})},
+									 "sysEx", "articulation", "registered", "assignable"})},
 							 {"number", integerSchema}, {"value", numberSchema}, {"channel", integerSchema},
 							 {"bank", integerSchema}, {"data", arraySchema(integerSchema)},
 							 {"articulation", stringSchema}, {"reset", booleanSchema}, {"muted", booleanSchema}},
@@ -5917,7 +5917,9 @@ namespace gnubase::engine
 				"message's bytes from 0xF0 to 0xF7; articulation: a direction of the track's articulation map "
 				"(articulationMap.add), articulation its name and reset (default false) whether it ends the "
 				"directions of its group instead, and muted (default false) whether the mute tool muted it: a muted "
-				"direction selects no sound slot. It plays nothing itself.",
+				"direction selects no sound slot. It plays nothing itself. registered and assignable: MIDI 2.0's "
+				"registered (RPN) and assignable (NRPN) controllers, number 0-16383 (bank * 128 + index) and value "
+				"0-1; they play as the MIDI 1.0 control changes of their parameter number and data entry.",
 				objectSchema({{"part", idSchema}, {"controllers", arraySchema(controller)}}, {"part", "controllers"}),
 				{{"type", "object"}, {"properties", {{"controllers", {{"type", "array"}}}}},
 					{"required", {"controllers"}}},

@@ -78,7 +78,7 @@ namespace gnubase::engine::midi
 			return event;
 		}
 
-		// False for SysEx, which the rules don't see.
+		// False for SysEx, and registered and assignable controllers, which the rules don't see.
 		bool controllerEvent(const Controller& controller, Ticks start, LogicalEvent& event)
 		{
 			LogicalType type = LogicalType::Controller;
@@ -100,12 +100,14 @@ namespace gnubase::engine::midi
 				break;
 			case ControllerType::SysEx:
 			case ControllerType::Articulation:
+			case ControllerType::Registered:
+			case ControllerType::Assignable:
 				return false;
 			}
 			event = LogicalEvent{};
 			event.channel = controller.channel + 1;
 			event.position = toLogicalTicks(start + controller.position);
-			setLogicalValues(type, controller.number, controller.value, event);
+			setLogicalValues(type, static_cast<uint8_t>(controller.number), controller.value, event);
 			return true;
 		}
 
@@ -135,7 +137,9 @@ namespace gnubase::engine::midi
 		{
 			controller.position = positionIn(changed, original, controller.position, start);
 			controller.channel = static_cast<uint8_t>(changed.channel - 1);
-			logicalValues(changed, original, controller.number, controller.value);
+			auto number = static_cast<uint8_t>(controller.number); // the rules see no registered or assignable ones
+			logicalValues(changed, original, number, controller.value);
+			controller.number = number;
 			switch (changed.type)
 			{
 			case LogicalType::Controller:

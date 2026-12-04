@@ -1460,8 +1460,8 @@ TEST_CASE(
 	const auto open = [&] { return !f.elements("#controller-setup-dialog").empty(); };
 	f.choose("#controller-lane-setup", "#controller-setup-menu #controller-available");
 	REQUIRE(f.app.waitUntil(open));
-	CHECK(f.elements("#hidden-controllers > listitem").size() == 2);
-	CHECK(f.elements("#visible-controllers > listitem").size() == 126);
+	CHECK(f.elements("#hidden-controllers > listitem.cc").size() == 2);
+	CHECK(f.elements("#visible-controllers > listitem.cc").size() == 126);
 	f.click(of("#hidden-controllers > [value=\"1\"]"));
 	f.click(of("#controllers-add"));
 	CHECK(f.elements("#visible-controllers > [value=\"1\"]").size() == 1);
@@ -1475,7 +1475,7 @@ TEST_CASE(
 	f.click(of("#controllers-add"));
 	f.click(of("#controller-search"));
 	f.app.ui().text(f.window, "volume");
-	REQUIRE(f.app.waitUntil([&] { return f.elements("#visible-controllers > listitem").size() == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#visible-controllers > listitem.cc").size() == 1; }));
 	CHECK(f.elements("#hidden-controllers > listitem").empty());
 	f.click(of("#visible-controllers > [value=\"7\"]"));
 	f.click(of("#controllers-remove"));
@@ -1484,6 +1484,64 @@ TEST_CASE(
 	REQUIRE(f.app.waitUntil([&] { return hidden() == Json({7, 20}); }));
 	REQUIRE(f.app.waitUntil([&] { return f.elements(modulation).size() == 2; }));
 	CHECK(f.elements(R"(#controller-create-menu menuitem[lane-type="controller"][lane-number="7"])").empty());
+}
+
+TEST_CASE("the MIDI Controller Setup shows registered and assignable controllers, which then have lanes", "[ui]")
+{
+	// #177, reference manual p. 1165: hidden until the dialog adds them.
+	Fixture f;
+	const std::string rpn = R"(#controller-create-menu menuitem[lane-type="registered"][lane-number="0"])";
+	CHECK(f.elements(rpn).empty());
+	CHECK(f.elements(R"(#controller-create-menu menuitem[lane-type="assignable"])").empty());
+
+	// Collapse All, then open Registered Controllers and its bank 0, which gets all its 128 rows; Add >> moves Pitch
+	// Bend Sensitivity into the visible list, opened there.
+	f.choose("#controller-lane-setup", "#controller-setup-menu #controller-available");
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#controller-setup-dialog").empty(); }));
+	CHECK(f.elements(R"(#visible-controllers > [value="kind:cc"][expanded])").size() == 1);
+	CHECK(f.elements(R"(#visible-controllers > [value="kind:registered"])").empty());
+	f.click(of("#controllers-collapse"));
+	CHECK(f.elements(R"(#visible-controllers > [expanded])").empty());
+	f.click(of(R"(#hidden-controllers > [value="kind:registered"] .tree-toggle)"));
+	CHECK(f.elements(R"(#hidden-controllers > [value="registered:1"])").empty()); // a closed bank's first row only
+	f.click(of(R"(#hidden-controllers > [value="bank:registered:0"] .tree-toggle)"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(R"(#hidden-controllers > .registered)").size() == 128 + 127; }));
+	f.click(of(R"(#hidden-controllers > [value="registered:0"])"));
+	f.click(of("#controllers-add"));
+	CHECK(f.elements(R"(#hidden-controllers > [value="registered:0"])").empty());
+	CHECK(f.elements(R"(#visible-controllers > [value="registered:0"])").at(0).at("text") ==
+		"Pitch Bend Sensitivity (RPN 0/0)");
+	CHECK(f.elements(R"(#visible-controllers > [value="bank:registered:0"][expanded])").size() == 1);
+	// Expand All opens the kinds, not the banks.
+	f.click(of("#controllers-expand"));
+	CHECK(f.elements(R"(#hidden-controllers > [value="kind:assignable"][expanded])").size() == 1);
+	CHECK(f.elements(R"(#hidden-controllers > [value="bank:assignable:0"][expanded])").empty());
+	f.click(of("#controllers-ok"));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return f.app.call("settings.get", {{"key", "ui.parameterControllers"}}).at("value") ==
+				Json{{"registered", {0}}, {"assignable", Json::array()}};
+		}));
+
+	// Registered Controllers in the menu adds its lane, which the draw tool draws on.
+	f.add({0});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(rpn).size() == 1; }));
+	const std::string submenu = R"(#controller-create-menu menuitem[lane-kinds="registered"])";
+	f.click(of("#controller-lane-create"));
+	REQUIRE(f.app.waitUntil([&] { return f.visible(submenu); }));
+	f.app.ui().move(f.window, of(submenu));
+	REQUIRE(f.app.waitUntil([&] { return f.visible(rpn); }));
+	f.click(of(rpn));
+	REQUIRE(f.app.waitUntil([&] { return f.lanes().size() == 2; }));
+	CHECK(f.lanes()[1] == Json{{"type", "registered"}, {"number", 0}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(1)).size() == 1; }));
+	CHECK(f.elements(".controller-lane-type").at(1).at("text") == "Pitch Bend Sensitivity (RPN 0/0)");
+	f.tool("draw");
+	f.click(f.at(1, 4.5, 0.5));
+	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 1; }));
+	CHECK(f.controllers()[0].at("type") == "registered");
+	CHECK(f.controllers()[0].at("number") == 0);
 }
 
 TEST_CASE("the lane menus leave out a group of sixteen with all its controllers hidden, and Continuous Controllers "
