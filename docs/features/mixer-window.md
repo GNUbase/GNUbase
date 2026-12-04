@@ -127,9 +127,9 @@ control's last step answered, its strip shows the engine's value; a refused one 
   settings window has no zoom.
 - **Functions menu** (pp. 461-462): Copy First Selected Channel's Settings (`channel.copySettings` of the leftmost
   selected channel with settings) and Paste Settings to Selected Channels (`channel.pasteSettings` on the selected
-  ones), which leave out MIDI and VCA channels and busses and are disabled while no such channel is selected; Zoom,
-  the zoom palette's four steps; Open Audio Connections, in the mixer's window ([busses.md](busses.md)); and Constrain
-  Delay Compensation, the user setting `audio.constrainLatency` ([latency-and-monitoring.md](latency-and-monitoring.md)),
+  ones), which leave out MIDI and VCA channels and busses and are disabled while no such channel is selected; Zoom, the
+  zoom palette's four steps; Open Audio Connections, in the mixer's window ([busses.md](busses.md)); and Constrain Delay
+  Compensation, the user setting `audio.constrainLatency` ([latency-and-monitoring.md](latency-and-monitoring.md)),
   checked as it says.
 - **Set up Window Layout** (p. 439): the setup pane ([docking.md](docking.md)) shows and hides the left zone (in a
   window) and the strips' sections Pictures, Routing, Pre, Equalizer, Strip, Sends, Notepad and Fader, and reorders
@@ -239,24 +239,23 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 The Zones tab (locking channels to the left and right), the History and Snapshots tabs and the right zone; the channel
 overview, the meter bridge, the inserts section (#113) and the channel meters' colors (the +3 dB digital scale's color
 handles, pp. 467-468, [metering.md](metering.md)); channel visibility configurations, linking mixers
-([link-groups.md](link-groups.md) links channels), the zoom palette's Set Number of Channels and the transport buttons of
-the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and
+([link-groups.md](link-groups.md) links channels), the zoom palette's Set Number of Channels and the transport buttons
+of the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and
 the Functions menu's other items (pp. 461-462): Scroll to Selected Channel, Link Sections to Configurations, Control
 Room Cue Channels, Direct Routing's Summing Mode, After Fader Listen Mode, EQ/Filter Transition, Save and Load Selected
-Channels, Global Meter Settings (a right click on a meter has them), Reset Mixer Channels and Link Mixers. The windows' places are kept in `ui.layout` and workspaces
-([workspaces.md](workspaces.md)).
+Channels, Global Meter Settings (a right click on a meter has them), Reset Mixer Channels and Link Mixers. The windows'
+places are kept in `ui.layout` and workspaces ([workspaces.md](workspaces.md)).
 
 ## Checks
 
 - `tests/mixerviews_tests.cpp`: each mixer's hidden channels and types, sorted and in the filter's order, kept per
   mixer, refused for unknown ids, types and mixers, not undo steps, without channels that are gone, and saved and
   loaded; each mixer's zoom steps, refused outside 1 to 5, kept by Undo Visibility Change and saved; each mixer's last
-  ten visibility changes undone and redone, without the sets that change nothing, and the track
-  list's changes to the lower mixer undone one at a time; the agents showing the channels of the tracks with parts
-  anywhere, at the cursor and between the locators, and those connected to a channel; notes
-  and pictures as undo steps, copied with a track, saved and loaded; a picture embedded in the file and extracted next
-  to it once the original is gone, kept by `media.cleanup`, and referred to relative to the file when not embedded, so
-  it loads from a folder that moved.
+  ten visibility changes undone and redone, without the sets that change nothing, and the track list's changes to the
+  lower mixer undone one at a time; the agents showing the channels of the tracks with parts anywhere, at the cursor and
+  between the locators, and those connected to a channel; notes and pictures as undo steps, copied with a track, saved
+  and loaded; a picture embedded in the file and extracted next to it once the original is gone, kept by
+  `media.cleanup`, and referred to relative to the file when not embedded, so it loads from a folder that moved.
 - `tests/mixerwindow_tests.cpp` drives the app with `ui::Automation`: F3 opens a mixer window with the busses and the
   channels in the track list's order and closes it again; tracks added, renamed, moved and removed by the engine show at
   once; the fader, the dB text and the mute and solo buttons both ways; two windows, the Visibility tab and the type
