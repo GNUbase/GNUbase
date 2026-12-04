@@ -190,6 +190,52 @@ TEST_CASE("Click Sounds live audition plays edited levels without committing set
 	REQUIRE(closed(app));
 }
 
+TEST_CASE("choosing a click sample updates the running draft audition", "[ui]")
+{
+	const test::TempDir dir;
+	test::Audio audio;
+	audio.sampleRate = 48000;
+	audio.samples.assign(100, 0.1f);
+	const auto firstPath = dir.path() / "first.wav";
+	const auto secondPath = dir.path() / "second.wav";
+	test::writeWav(firstPath, audio);
+	audio.samples.assign(100, 0.2f);
+	test::writeWav(secondPath, audio);
+	test::UiApp app({1024, 700});
+	app.setDpRatio(0.65F);
+	app.appUi().showProject();
+	app.call("audio.setDevice", {{"sampleRate", 48000}, {"blockSize", 128}, {"captureSeconds", 1}});
+	app.call("metronome.setPattern", {{"numerator", 4}, {"denominator", 4}, {"accents", {1, 1, 1, 1}}});
+	const Json settings = app.call("metronome.get");
+	sounds(app);
+	click(app, "#click-custom-sounds");
+	type(app, "#click-sample-1", firstPath.u8string());
+	click(app, "#click-audition");
+	REQUIRE(app.waitUntil([&app] { return app.call("metronome.auditionStatus").at("enabled") == true; }));
+	app.call("audio.render", {{"frames", 128}});
+	click(app, "#click-browse-1");
+	REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
+	CHECK(app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {secondPath}));
+	REQUIRE(app.waitUntil(
+		[&app, &secondPath]
+		{
+			const Json commands = app.call("engine.commandLog").at("commands");
+			return std::any_of(commands.begin(), commands.end(),
+				[&secondPath](const Json& entry)
+				{
+					return entry.at("command") == "metronome.audition" && entry.at("parameters").contains("settings") &&
+						entry.at("parameters").at("settings").at("audio").at("samples")[0].at("path") ==
+						secondPath.u8string();
+				});
+		}));
+	app.call("audio.render", {{"frames", 24000}});
+	const Json samples = app.call("audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 24128}}).at("samples");
+	CHECK(samples[24000].get<float>() == 2.0f * samples[0].get<float>());
+	CHECK(app.call("metronome.get") == settings);
+	click(app, "#metronome-cancel");
+	REQUIRE(closed(app));
+}
+
 TEST_CASE("the count-in switches in the transport bar and panel follow the metronome settings", "[ui]")
 {
 	test::UiApp app({1024, 700});
