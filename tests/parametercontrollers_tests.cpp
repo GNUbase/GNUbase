@@ -230,5 +230,11 @@ TEST_CASE(
 	// Lua's empty tables come as empty objects: where the setting takes a list, they are empty lists.
 	CHECK(set({{"registered", Json::object()}, {"assignable", {5}}}));
 	CHECK(get() == Json{{"registered", Json::array()}, {"assignable", {5}}});
+	// Also among several settings at once.
+	CHECK(client
+			.call("settings.set",
+				{{"values", {{"ui.parameterControllers", {{"registered", {1}}, {"assignable", Json::object()}}}}}})
+			.ok());
+	CHECK(get() == Json{{"registered", {1}}, {"assignable", Json::array()}});
 	CHECK(client.call("settings.set", {{"key", "ui.hiddenControllers"}, {"value", Json::object()}}).ok());
 }

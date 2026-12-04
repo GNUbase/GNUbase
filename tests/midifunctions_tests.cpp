@@ -53,7 +53,7 @@ namespace
 			ObjectId id, Ticks position, ControllerType type, int number, uint32_t value, int channel = 0)
 		{
 			part.controllers[id] = Controller{
-				id, position, type, static_cast<uint8_t>(number), value, static_cast<uint8_t>(channel), {}, {}};
+				id, position, type, static_cast<uint16_t>(number), value, static_cast<uint8_t>(channel), {}, {}};
 			return *this;
 		}
 
@@ -1013,6 +1013,37 @@ TEST_CASE("merge copies the events in a range into a new part", "[unit]")
 		CHECK(notesOf(into.midiParts.at(result.addedParts[0])) ==
 			std::vector<std::vector<int64_t>>{{2 * g_quarter, 72, g_quarter, 0}});
 	}
+}
+
+TEST_CASE("merge chases each registered and assignable controller by its number", "[unit]")
+{
+	// #177: RPN 0/0, 0/1 and 2/0 (numbers 0, 1 and 256) before the range all arrive at the new part's start, apart
+	// from the assignable controller of the same number.
+	Project project = newProject();
+	const ObjectId piano = addTrack(project, TrackType::Instrument, "Piano");
+	addPart(project, piano, 0, 8 * g_quarter,
+		PartBuilder()
+			.controller(1, 0, ControllerType::Registered, 0, 100)
+			.controller(2, g_quarter, ControllerType::Registered, 1, 200)
+			.controller(3, g_quarter, ControllerType::Assignable, 1, 300)
+			.controller(5, g_quarter, ControllerType::Registered, 256, 400)
+			.note(4, 2 * g_quarter, g_quarter, 60)
+			.part);
+	MergeSettings settings;
+	settings.start = project.tempo.toSamples(2 * g_quarter, project.sampleRate);
+	settings.end = project.tempo.toSamples(4 * g_quarter, project.sampleRate);
+	settings.includeChase = true;
+	const PartChanges changes = merge(project, settings);
+	REQUIRE(changes.addedParts.size() == 1);
+	std::vector<std::vector<int64_t>> chased;
+	for (const auto& [id, controller] : project.midiParts.at(changes.addedParts[0]).controllers)
+		chased.push_back({static_cast<int64_t>(controller.type), controller.number, controller.position});
+	std::sort(chased.begin(), chased.end());
+	const auto registered = static_cast<int64_t>(ControllerType::Registered);
+	const auto assignable = static_cast<int64_t>(ControllerType::Assignable);
+	CHECK(chased ==
+		std::vector<std::vector<int64_t>>{
+			{registered, 0, 0}, {registered, 1, 0}, {registered, 256, 0}, {assignable, 1, 0}});
 }
 
 TEST_CASE("merge writes the events of a MIDI track set to a MIDI channel on that channel", "[unit]")

@@ -59,6 +59,8 @@ namespace gnubase::engine
 			case ControllerType::Program:
 			case ControllerType::SysEx:
 			case ControllerType::Articulation:
+			case ControllerType::Registered:
+			case ControllerType::Assignable:
 				return nullptr;
 			}
 			return nullptr;
