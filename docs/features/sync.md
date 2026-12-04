@@ -1,11 +1,12 @@
 # Synchronization
 
 GNUbase sends MIDI clock and MIDI timecode (MTC) to MIDI output ports, the Destinations page of the project
-synchronization setup (#197, reference manual pp. 1503-1511). The code is in `src/engine/audio/syncoutput.cpp`.
+synchronization setup, and follows incoming MTC, its Sources page (#197, reference manual pp. 1503-1511). The code is in
+`src/engine/audio/syncoutput.cpp` and `src/engine/audio/syncinput.cpp`.
 
 ## Settings
 
-`sync.get` returns the destinations, `sync.set` changes the fields it is given and emits `sync.changed` with all of
+`sync.get` returns the destinations and sources, `sync.set` changes the fields it is given and emits `sync.changed` with all of
 them. Ports are keys as `channel.set` `midiPort` takes them (`backend/out/id`, [midi-output.md](midi-output.md)), up to
 16 per kind, each port once in a list; they open as a track's port does and wait for a port that isn't connected. The
 settings last while the engine runs.
@@ -28,6 +29,33 @@ settings last while the engine runs.
   a full timecode (8 quarter frames, 2 frames), so a receiver never mixes two positions; a time before 00:00:00:00
   waits for it. MIDI timecode always follows the project time.
 
+## Following MIDI timecode
+
+`sources` holds the Sources page. With **Activate External Sync** (`externalSync`) on and **MIDI Timecode** as the
+timecode source (`timecode`: `mtc`; `internal` makes GNUbase the timecode master), playback follows the quarter frames
+that come in at the **MIDI Input** (`mtcInput`: an input key, `backend/in/id`, or `all` for all MIDI inputs). The
+timecode is a time at the project setup's start time and frame rate: MTC carries 24, 25, 30 drop or 30 frames, and the
+project's frame rate says whether they are pulled down (23.976, 29.97). Following never changes the speed, which comes
+from the audio clock (word clock), as the reference manual has it (p. 1506).
+
+- **Lock Frames** (`lockFrames`, 2 to 100, default 2): after that many frames of timecode in a row, from a quarter
+  frame that begins a full timecode on, playback starts where the timecode is. A timecode before the start time waits
+  for it.
+- While locked, a jump of the timecode, or playback that drifted more than a frame from it (a locate, a cycle), moves
+  playback to where the timecode is.
+- **Drop Out Frames** (`dropOutFrames`, 1 to 100, default 10): after that many frames without a quarter frame,
+  playback stops.
+- **Inhibit Restart ms** (`inhibitRestart`, 0 to 10000): after playback stopped, by a drop out or by the user, incoming
+  timecode is ignored that long; then it has to lock again.
+- **Auto-Detect Frame Rate Changes** (`detectFrameRateChanges`): a change of the incoming frame count stops playback,
+  which locks again at the new one. Without it, playback goes on at the new frame count.
+
+The audio thread decodes the quarter frames (`SyncFollower`) before the transport plays the block. They arrived a
+block earlier (the MIDI input queue's latency) and the block sounds the output latency later, so playback starts at the
+block's first frame where the timecode will be when that frame is heard: sample-exact for timecode that a GNUbase
+master sends, as the tests check. Playback starts and stops on the audio thread (`Transport::chase`), and the command
+thread takes it over as it does a stop after a punch out.
+
 ## Timing
 
 The audio thread makes the block's messages after the graph (`SyncGenerator`) and queues them for every port of its
@@ -41,15 +69,26 @@ clocks or none for a while; so is a start time or frame rate change for MTC.
 
 ## Not yet
 
-- The Sources page: following incoming MTC (Activate External Sync, the timecode source, Lock Frames, Drop Out Frames,
-  Inhibit Restart, Auto-Detect Frame Rate Changes), the ASIO positioning protocol, system link and LTC.
+- The Sources page's other timecode sources: LTC, the ASIO positioning protocol and system link; MTC's full-frame
+  message (SysEx), which positions a stopped receiver; the notification that Auto-Detect Frame Rate Changes gives.
 - The Machine Control page and the MMC Master Panel: MMC and MTC's full-frame message are SysEx, which the MIDI
-  ports don't send yet.
+  ports don't send yet. With it, external sync sends the transport commands (locate, play, stop, record) to the machine
+  control destination and Play waits for the incoming timecode (reference manual p. 1513); here Play still starts
+  playback on the internal clock.
+- Audio tracks are silent where following starts or moves playback, until their disk streams are cued (#2318).
 - MIDI Clock Follows Project Position and MIDI Timecode Follows Project Time switched off.
-- The Project Synchronization Setup dialog, the transport bar's Sync button and keeping the settings in the user
-  settings.
+- The Project Synchronization Setup dialog with its Transport Start/Stop, the transport bar's Sync button and sync
+  status, and keeping the settings in the user settings.
 
 ## Tests
+
+`tests/syncinput_tests.cpp`: the follower locked to a `SyncGenerator` master at its exact position at every project
+frame rate, after more Lock Frames, and with a timecode before the start time; Drop Out Frames and Inhibit Restart; a
+jump of the master, a stop here and Auto-Detect Frame Rate Changes on and off; and `sync.set` following quarter frames
+sent to a dummy loopback port through the dummy device, until they drop out, again after the device opens anew, and
+not from another input unless `mtcInput` is `all`. `tests/rtcheck_tests.cpp` follows the engine's own timecode through
+a loopback under the RT checker: it locks, follows the cycle's jumps and stops when the timecode drops out.
+`tests/transport_tests.cpp`: a recording that waits for the punch in starts where following moves playback past it.
 
 `tests/midioutput_tests.cpp`: the generator's clock from the project start across blocks, from within a sixteenth, with
 Always Send Start Message, at a cycle's jump, with Stop, in stop mode and after a faster and a slower tempo; MTC from

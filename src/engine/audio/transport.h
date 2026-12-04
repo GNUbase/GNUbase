@@ -182,6 +182,13 @@ namespace gnubase::engine
 		// before the next block. Automatic stops are reflected by advance's first stopped block instead.
 		uint64_t stoppedRequests() const noexcept { return m_stoppedRequests; }
 
+		// Audio thread, before advance: external sync (#197) plays from position at the block's first frame, also while
+		// playing (a locate), or stops with a negative one. The command thread takes it over with sync().
+		void chase(time::Samples position) noexcept;
+		// Audio thread: whether the next block plays, and where it starts, as of the requests applied so far.
+		bool playingNow() const noexcept { return m_playing; }
+		time::Samples positionNow() const noexcept { return m_position; }
+
 		// Audio thread: applies the waiting requests, then plays a block of up to maxFrames frames, in arranger mode
 		// along the plan. The result stays valid until the next call.
 		const graph::TransportBlock& advance(uint32_t frames, const ArrangerPlan* plan = nullptr) noexcept;
