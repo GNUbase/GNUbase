@@ -1118,11 +1118,28 @@ namespace gnubase::engine
 		}
 
 		std::map<ObjectId, Points> vcaCurves; // by the VCA fader's channel
+		// A MIDI track's instrument lanes play on the instrument's channel (#639), after that track's own, so that
+		// its own lane of a parameter wins (channelAutomation plays the first lane of a target).
+		std::vector<std::pair<size_t, RenderAutomationLane>> routed;
 		for (const auto& [id, lane] : project.automation)
 		{
-			const auto channel = trackChannel.find(lane.track);
+			auto channel = trackChannel.find(lane.track);
 			const Track& track = project.trackById.at(lane.track);
 			const bool vca = track.type == TrackType::Vca && lane.target.type == AutomationTargetType::Volume;
+			const bool playsElsewhere =
+				track.type == TrackType::Midi && lane.target.type == AutomationTargetType::Instrument;
+			// A silent MIDI track's lanes don't change the instrument that other tracks play
+			// (ChannelAutomation::silent); markSilent has marked it.
+			if (playsElsewhere && channel != trackChannel.end() &&
+				snapshot->channels[static_cast<size_t>(channel->second)].silent)
+				continue;
+			if (playsElsewhere)
+			{
+				const Channel* played = instrumentChannelOf(project, track);
+				const Track* instrument = played != nullptr ? &project.trackById.at(played->track) : nullptr;
+				channel = instrument != nullptr && !instrument->frozen ? trackChannel.find(instrument->id)
+																	   : trackChannel.end();
+			}
 			if (!readsAutomation(lane) || lane.points.empty() || (channel == trackChannel.end() && !vca) ||
 				(track.frozen && !afterFreeze(lane.target, *track.frozen)))
 				continue;
@@ -1147,7 +1164,7 @@ namespace gnubase::engine
 			const AutomationTargetType type = lane.target.type;
 			if (const std::optional<int> on = midi::trackMidiChannel(project, lane.track); on &&
 				(type == AutomationTargetType::Controller || type == AutomationTargetType::PitchBend ||
-					type == AutomationTargetType::ChannelPressure))
+					type == AutomationTargetType::ChannelPressure || type == AutomationTargetType::PolyPressure))
 				played.target.channel = static_cast<uint8_t>(*on);
 			for (const AutomationPoint* point : sorted)
 			{
@@ -1166,9 +1183,13 @@ namespace gnubase::engine
 			}
 			if (vca)
 				vcaCurves[track.channel] = std::move(played.points);
+			else if (playsElsewhere)
+				routed.emplace_back(static_cast<size_t>(channel->second), std::move(played));
 			else
 				snapshot->channels[static_cast<size_t>(channel->second)].automation.push_back(std::move(played));
 		}
+		for (auto& [index, lane] : routed)
+			snapshot->channels[index].automation.push_back(std::move(lane));
 		applyVcaFaders(project, vcaCurves, *snapshot);
 
 		renderChordTrack(project, *snapshot);

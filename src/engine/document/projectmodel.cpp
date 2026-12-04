@@ -792,8 +792,8 @@ namespace gnubase::engine
 				automationTargetTypeFromName(json.at("type").get<std::string>());
 			if (!parsed.has_value())
 				throw CommandError(
-					"target.type must be volume, pan, panLeft, panRight, mute, instrument, plugin, strip, controller, "
-					"pitchBend or channelPressure");
+					"target.type must be volume, pan, panLeft, panRight, mute, instrument, plugin, strip, midiEffect, "
+					"controller, pitchBend, channelPressure or polyPressure");
 			const AutomationTargetType type = *parsed;
 			AutomationTarget target;
 			target.type = type;
@@ -833,14 +833,17 @@ namespace gnubase::engine
 			case AutomationTargetType::Instrument:
 			{
 				only({"parameter"});
-				require(hostsInstrument(track.type), "only instrument tracks and rack returns have an instrument");
-				require(!channel.instrument.empty(), "track " + idText(track.id) + " plays no instrument");
+				// A MIDI track's are those of the instrument it plays (#639).
+				const Channel* played = instrumentChannelOf(project, track);
+				require(played != nullptr,
+					"only instrument tracks, rack returns and MIDI tracks routed to an instrument have an instrument");
+				require(!played->instrument.empty(), "track " + idText(track.id) + " plays no instrument");
 				require(json.contains("parameter"), "target.parameter is required");
 				const auto parameter = json.at("parameter").get<int64_t>();
-				const processors::BuiltinInfo* info = processors::findBuiltin(channel.instrument);
+				const processors::BuiltinInfo* info = processors::findBuiltin(played->instrument);
 				require(info != nullptr && isParameterId(json.at("parameter")) &&
 						processors::findParameter(*info, static_cast<uint32_t>(parameter)) != nullptr,
-					channel.instrument + " has no parameter " + std::to_string(parameter));
+					played->instrument + " has no parameter " + std::to_string(parameter));
 				target.parameter = static_cast<uint32_t>(parameter);
 				break;
 			}
@@ -875,6 +878,7 @@ namespace gnubase::engine
 				target.parameter = json.at("parameter").get<uint32_t>();
 				break;
 			case AutomationTargetType::Controller:
+			case AutomationTargetType::PolyPressure: // number: the pitch
 				only({"number", "channel"});
 				require(midi, "MIDI controllers are automated on MIDI and instrument tracks");
 				require(json.contains("number"), "target.number is required");
@@ -918,8 +922,8 @@ namespace gnubase::engine
 		{
 			const processors::BuiltinInfo* info = nullptr;
 			if (lane.target.type == AutomationTargetType::Instrument)
-				info =
-					processors::findBuiltin(project.channels.at(project.trackById.at(lane.track).channel).instrument);
+				if (const Channel* played = instrumentChannelOf(project, project.trackById.at(lane.track)))
+					info = processors::findBuiltin(played->instrument);
 			if (lane.target.type == AutomationTargetType::Plugin)
 			{
 				const auto slot = project.slots.find(lane.target.slot);
@@ -975,6 +979,7 @@ namespace gnubase::engine
 			case AutomationTargetType::Controller:
 			case AutomationTargetType::PitchBend:
 			case AutomationTargetType::ChannelPressure:
+			case AutomationTargetType::PolyPressure:
 				return {0.0, 1.0};
 			}
 			return {0.0, 1.0};
@@ -3820,7 +3825,7 @@ namespace gnubase::engine
 		return objectSchema(
 			{{"type",
 				 enumSchema({"volume", "pan", "panLeft", "panRight", "mute", "instrument", "plugin", "strip",
-					 "controller", "pitchBend", "channelPressure", "midiEffect"})},
+					 "controller", "pitchBend", "channelPressure", "midiEffect", "polyPressure"})},
 				{"parameter", idSchema}, {"slot", idSchema}, {"number", idSchema}, {"channel", idSchema}},
 			{"type"});
 	}
@@ -5994,8 +5999,10 @@ namespace gnubase::engine
 				"channel's fader, in dB), pan, panLeft and panRight (-1 to 1, see channel.set) on tracks with audio "
 				"channels; mute (0 off, 1 on; a lane that plays overrides the mute button) on those and on MIDI "
 				"tracks, whose notes and controllers it silences, ending the notes that sound; instrument, a parameter "
-				"of an instrument track's built-in instrument (target.parameter, an id from processor.list, in its "
-				"range); plugin, a parameter of the built-in plugin in one of the track's slots (target.slot and "
+				"of an instrument track's built-in instrument, or on a MIDI track routed to an instrument track or a "
+				"rack return (channel.set output) of the instrument it plays, which plays the lane on that "
+				"instrument's channel (target.parameter, an id from processor.list, in its range); plugin, a parameter "
+				"of the built-in plugin in one of the track's slots (target.slot and "
 				"target.parameter, as parameter.list gives them, in its range; the lane goes when the plugin is "
 				"removed or moves to another channel); strip, a parameter of the channel strip's sections on tracks "
 				"with audio channels (target.parameter, as parameter.list gives them: the pre section's gain, phase "
@@ -6003,8 +6010,9 @@ namespace gnubase::engine
 				"stepped choices have step curves); midiEffect, a parameter of the MIDI effect in one of the track's "
 				"MIDI slots on MIDI and instrument tracks (target.number, 0-3 the MIDI inserts and 4-7 the MIDI "
 				"sends, and target.parameter, an id from midiEffect.list, in its range; the lane goes when the slot "
-				"gets another effect); controller (target.number 0-127), pitchBend (0.5 is no bend) "
-				"and channelPressure, all 0 to 1, on MIDI and instrument tracks, with target.channel 0-15 (default 0). "
+				"gets another effect); controller (target.number 0-127), pitchBend (0.5 is no bend), "
+				"channelPressure and polyPressure (target.number the pitch, 0-127), all 0 to 1, on MIDI and "
+				"instrument tracks, with target.channel 0-15 (default 0). "
 				"A track has one lane per target. read (default true): the curve plays; without it, or without points, "
 				"the parameter keeps its static value. write (default false): parameter changes on the lane's target "
 				"while playback runs are written as points of a write pass at the project cursor (see automation.set's "

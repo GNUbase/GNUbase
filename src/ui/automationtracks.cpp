@@ -37,24 +37,32 @@ namespace gnubase::ui
 		}
 
 		// What a track's automationLane.targets depend on in the project: the track, its channel, the channel's
-		// plugins and the track's lanes, without their points.
+		// plugins, the track's lanes, without their points, and a MIDI track's instrument channel (#639).
 		std::string targetsKey(const Json& project, uint64_t track)
 		{
 			Json key = Json::array({project.value("maxVolume", Json())}); // volume's range
 			uint64_t channel = 0;
+			bool midi = false;
 			for (const Json& each : project.at("tracks"))
 				if (each.at("id") == track)
 				{
 					key.push_back(each);
 					channel = each.value("channel", uint64_t{0});
+					midi = each.value("type", "") == "midi";
 				}
 			Json slots = Json::array();
+			uint64_t instrument = 0;
 			for (const Json& each : project.at("channels"))
 				if (each.at("id") == channel)
 				{
 					key.push_back(each);
 					slots = each.value("slots", Json::array());
+					if (midi)
+						instrument = each.value("output", uint64_t{0});
 				}
+			for (const Json& each : project.at("channels"))
+				if (instrument != 0 && each.at("id") == instrument)
+					key.push_back(each);
 			for (const Json& each : project.at("slots"))
 				if (std::find(slots.begin(), slots.end(), each.at("id")) != slots.end())
 					key.push_back(each);

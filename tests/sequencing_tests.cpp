@@ -434,6 +434,30 @@ TEST_CASE("muted, soloed-out and disabled MIDI tracks send their instrument no a
 	CHECK(played() == ControllerBytes{{0xB0, 7, 95}, {0xB0, 10, 20}, {0xC0, 5}});
 }
 
+TEST_CASE("a poly pressure lane sends its pitch's pressure to the instrument, on the MIDI track's MIDI channel",
+	"[integration]")
+{
+	Song song(64);
+	const ObjectId lane = idOf(run(song.client, "automationLane.add",
+								   {{"track", song.midi}, {"target", {{"type", "polyPressure"}, {"number", 62}}}}),
+		"lane");
+	run(song.client, "automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", 0.5}, {"shape", "step"}},
+					{{"position", ticks(100)}, {"value", 1.0}, {"shape", "step"}}}}});
+	// A MIDI track set to a MIDI channel plays it there, as its controller lanes.
+	run(song.client, "channel.set", {{"channel", channelOf(song.client, song.midi)}, {"midiChannel", 2}});
+	run(song.client, "midi.capture", {{"start", true}});
+	run(song.client, "transport.play");
+	run(song.client, "audio.render", {{"frames", 128}});
+	std::vector<Played> pressures;
+	for (const Played& played : captured(song.client))
+		if ((played.bytes.at(0) & 0xF0) == 0xA0)
+			pressures.push_back(played);
+	CHECK(pressures == std::vector<Played>{{0, {0xA2, 62, 64}}, {100, {0xA2, 62, 127}}});
+}
+
 TEST_CASE("a MIDI track heard again keeps its parts' program and controllers, and sends what changed meanwhile",
 	"[integration]")
 {

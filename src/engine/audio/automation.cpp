@@ -237,6 +237,11 @@ namespace gnubase::engine
 			{
 				event.type = Type::ChannelPressure;
 			}
+			else if (lane.target.type == AutomationTargetType::PolyPressure)
+			{
+				event.type = Type::PolyPressure;
+				event.key = lane.target.number;
+			}
 			else
 			{
 				event.type = Type::Controller;
@@ -552,7 +557,8 @@ namespace gnubase::engine
 			else if (midi &&
 				(lane.target.type == AutomationTargetType::Controller ||
 					lane.target.type == AutomationTargetType::PitchBend ||
-					lane.target.type == AutomationTargetType::ChannelPressure))
+					lane.target.type == AutomationTargetType::ChannelPressure ||
+					lane.target.type == AutomationTargetType::PolyPressure))
 			{
 				played = &lanes.emplace_back(PlayedLane{lane.target, Kind::Midi, 0, 0.0, 0.0, 1.0, {}});
 			}
