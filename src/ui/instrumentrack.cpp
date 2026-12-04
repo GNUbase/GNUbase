@@ -2,6 +2,7 @@
 #include "ui/instrumentrack.h"
 
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/StringUtilities.h>
@@ -19,13 +20,24 @@ namespace gnubase::ui
 		: m_binding(binding), m_reads(reads), m_addTrack(std::move(addTrack)), m_addRack(std::move(addRack)),
 		  m_editInstrument(std::move(editInstrument))
 	{
-		element.SetInnerRML(R"(<div id="instrument-rack" class="instrument-rack"><div class="toolbar">)"
+		element.SetInnerRML(R"(<div id="instrument-rack" class="instrument-rack" contextmenu="instrument-rack-menu">)"
+							R"(<div class="toolbar">)"
 							R"(<button id="instrument-add-track">Add Track Instrument</button>)"
 							R"(<button id="instrument-add-rack">Add Rack Instrument</button></div>)"
 							R"(<div id="instrument-rack-list"/><div id="instrument-rack-message"/></div>)");
 		m_view = element.GetFirstChild()->GetObserverPtr();
 		m_view->AddEventListener(Rml::EventId::Click, this);
 		m_view->AddEventListener(Rml::EventId::Change, this);
+		if (Rml::ElementDocument* document = element.GetOwnerDocument())
+		{
+			const Rml::ElementPtr holder = document->CreateElement("div");
+			holder->SetInnerRML(R"(<menu id="instrument-rack-menu">)"
+								R"(<menuitem id="instrument-menu-add-rack">Add Rack Instrument</menuitem></menu>)");
+			Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+			menu->AddEventListener(Rml::EventId::Click, this);
+			m_menu = menu->GetObserverPtr();
+		}
+
 		for (const char* name : {"history.changed", "project.reset"})
 			m_changed.push_back(binding.on(name,
 				[this](const engine::Event& changed)
@@ -62,6 +74,12 @@ namespace gnubase::ui
 		{
 			m_view->RemoveEventListener(Rml::EventId::Click, this);
 			m_view->RemoveEventListener(Rml::EventId::Change, this);
+		}
+		if (m_menu)
+		{
+			m_menu->RemoveEventListener(Rml::EventId::Click, this);
+			if (Rml::Element* parent = m_menu->GetParentNode())
+				parent->RemoveChild(m_menu.get());
 		}
 	}
 
@@ -127,29 +145,40 @@ namespace gnubase::ui
 		std::string rml;
 		if (m_entries.empty())
 			rml = R"(<p id="instrument-rack-empty">No instruments loaded.</p>)";
-		for (const Json& entry : m_entries)
+		for (const auto& [kind, title] : {std::pair{"track", "Track"}, std::pair{"rack", "Rack"}})
 		{
-			const auto instrument = entry.at("instrument").get<std::string>();
-			const auto name = m_names.find(instrument);
-			const std::string instrumentName = name == m_names.end() ? instrument : name->second;
-			rml += R"(<div class="instrument-entry" id="instrument-)" +
-				std::to_string(entry.at("track").get<uint64_t>()) + R"(" kind=")" +
-				entry.at("kind").get<std::string>() + R"("><div class="instrument-name">)" +
-				Rml::StringUtilities::EncodeRml(entry.at("name").get<std::string>()) +
-				R"(</div><div class="instrument-type">)" +
-				Rml::StringUtilities::EncodeRml(instrument.empty() ? "No Instrument" : instrumentName) +
-				R"(</div><select class="instrument-selector" channel=")" +
-				std::to_string(entry.at("channel").get<uint64_t>()) + R"("><option value="">No Instrument</option>)";
-			std::map<std::string, std::string> choices = m_instruments;
-			if (!instrument.empty()) // retain a loaded processor even when it is hidden in the manager
-				choices[instrument] = instrumentName;
-			for (const auto& [id, label] : choices)
-				rml += R"(<option value=")" + Rml::StringUtilities::EncodeRml(id) + R"(")" +
-					(id == instrument ? " selected" : "") + ">" + Rml::StringUtilities::EncodeRml(label) + "</option>";
-			rml += R"(</select><button class="instrument-edit")" + std::string(instrument.empty() ? " disabled" : "") +
-				R"( channel=")" + std::to_string(entry.at("channel").get<uint64_t>()) +
-				R"(">Edit Instrument</button>)" + R"(<button class="instrument-add-midi" channel=")" +
-				std::to_string(entry.at("channel").get<uint64_t>()) + R"(">Add MIDI Track</button></div>)";
+			rml += std::string(R"(<div class="instrument-section" kind=")") + kind +
+				R"("><div class="instrument-section-title">)" + title + "</div>";
+			for (const Json& entry : m_entries)
+			{
+				if (entry.at("kind") != kind)
+					continue;
+				const auto instrument = entry.at("instrument").get<std::string>();
+				const auto name = m_names.find(instrument);
+				const std::string instrumentName = name == m_names.end() ? instrument : name->second;
+				rml += R"(<div class="instrument-entry" id="instrument-)" +
+					std::to_string(entry.at("track").get<uint64_t>()) + R"(" kind=")" +
+					entry.at("kind").get<std::string>() + R"("><div class="instrument-name">)" +
+					Rml::StringUtilities::EncodeRml(entry.at("name").get<std::string>()) +
+					R"(</div><div class="instrument-type">)" +
+					Rml::StringUtilities::EncodeRml(instrument.empty() ? "No Instrument" : instrumentName) +
+					R"(</div><select class="instrument-selector" channel=")" +
+					std::to_string(entry.at("channel").get<uint64_t>()) +
+					R"("><option value="">No Instrument</option>)";
+				std::map<std::string, std::string> choices = m_instruments;
+				if (!instrument.empty()) // retain a loaded processor even when it is hidden in the manager
+					choices[instrument] = instrumentName;
+				for (const auto& [id, label] : choices)
+					rml += R"(<option value=")" + Rml::StringUtilities::EncodeRml(id) + R"(")" +
+						(id == instrument ? " selected" : "") + ">" + Rml::StringUtilities::EncodeRml(label) +
+						"</option>";
+				rml += R"(</select><button class="instrument-edit")" +
+					std::string(instrument.empty() ? " disabled" : "") + R"( channel=")" +
+					std::to_string(entry.at("channel").get<uint64_t>()) + R"(">Edit Instrument</button>)" +
+					R"(<button class="instrument-add-midi" channel=")" +
+					std::to_string(entry.at("channel").get<uint64_t>()) + R"(">Add MIDI Track</button></div>)";
+			}
+			rml += "</div>";
 		}
 		// Keep the buttons (and their focus) while edits elsewhere leave the rack as it was.
 		if (rml == m_shown)
@@ -188,7 +217,8 @@ namespace gnubase::ui
 			return;
 		}
 		const Rml::Element* button = event.GetTargetElement();
-		while (button != nullptr && button != m_view.get() && button->GetTagName() != "button")
+		while (button != nullptr && button != m_view.get() && button->GetTagName() != "button" &&
+			button->GetTagName() != "menuitem")
 			button = button->GetParentNode();
 		if (button == nullptr)
 			return;
@@ -197,7 +227,7 @@ namespace gnubase::ui
 			m_addTrack();
 			return;
 		}
-		if (button->GetId() == "instrument-add-rack")
+		if (button->GetId() == "instrument-add-rack" || button->GetId() == "instrument-menu-add-rack")
 		{
 			m_addRack();
 			return;

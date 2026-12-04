@@ -14,6 +14,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 
 using namespace gnubase;
 using engine::Json;
@@ -98,6 +99,69 @@ TEST_CASE("the instrument rack follows track instruments and project history", "
 	app.call("project.new");
 	REQUIRE(app.waitUntil([&] { return elements(app, ".instrument-entry").empty(); }));
 	CHECK(elements(app, "#instrument-rack-empty")[0].at("visible") == true);
+}
+
+TEST_CASE("the instrument rack separates Track and Rack sections in both windows", "[ui]")
+{
+	test::UiApp app({900, 640});
+	const bool floating = GENERATE(false, true);
+	const Json firstRack = app.call("track.add", {{"type", "rackInstrument"}, {"instrument", "testSynth"}});
+	const Json firstTrack = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const Json secondRack = app.call("track.add", {{"type", "rackInstrument"}}); // unloaded returns stay in Rack
+	const Json secondTrack = app.call("track.add", {{"type", "instrument"}, {"instrument", "noteProbe"}});
+	open(app);
+	if (floating)
+		app.keys().run("window.instruments", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return (app.appUi().docking().windowOf("instruments") != nullptr) == floating; }));
+	const ui::Window* rackWindow = app.appUi().docking().windowOf("instruments");
+	const std::optional<ui::WindowId> window =
+		rackWindow != nullptr ? std::optional<ui::WindowId>(rackWindow->id()) : std::nullopt;
+	REQUIRE(app.waitUntil([&] { return elements(app, ".instrument-section", window).size() == 2; }));
+	const Json sections = elements(app, ".instrument-section", window);
+	CHECK(sections[0].at("attributes").at("kind") == "track");
+	CHECK(sections[1].at("attributes").at("kind") == "rack");
+	const Json headings = elements(app, ".instrument-section-title", window);
+	REQUIRE(headings.size() == 2);
+	CHECK(headings[0].at("text") == "Track");
+	CHECK(headings[1].at("text") == "Rack");
+	for (const auto& [kind, tracks] : {std::pair{"track", Json::array({firstTrack, secondTrack})},
+			 std::pair{"rack", Json::array({firstRack, secondRack})}})
+	{
+		const std::string selector = ".instrument-section[kind=" + std::string(kind) + "] .instrument-entry";
+		REQUIRE(app.waitUntil([&] { return elements(app, selector, window).size() == 2; }));
+		const Json entries = elements(app, selector, window);
+		for (size_t i = 0; i < tracks.size(); ++i)
+		{
+			CHECK(entries[i].at("id") == row(tracks[i]).substr(1));
+			CHECK(entries[i].at("attributes").at("kind") == kind);
+		}
+	}
+}
+
+TEST_CASE("the instrument rack context menu adds a rack instrument in either window", "[ui]")
+{
+	test::UiApp app({900, 640});
+	const bool floating = GENERATE(false, true);
+	open(app);
+	if (floating)
+		app.keys().run("window.instruments", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return (app.appUi().docking().windowOf("instruments") != nullptr) == floating; }));
+	const ui::Window* rackWindow = app.appUi().docking().windowOf("instruments");
+	const std::optional<ui::WindowId> window =
+		rackWindow != nullptr ? std::optional<ui::WindowId>(rackWindow->id()) : std::nullopt;
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-rack-list", window).size() == 1; }));
+	app.ui().click(window, {"#instrument-rack-list", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json menu = elements(app, "#instrument-menu-add-rack", window);
+			return !menu.empty() && menu[0].at("visible") == true;
+		}));
+	CHECK(elements(app, "#instrument-menu-add-rack", window)[0].at("text") == "Add Rack Instrument");
+	click(app, "#instrument-menu-add-rack", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#add-rack-instrument-dialog", window).size() == 1; }));
+	click(app, "#add-rack-instrument-dialog button[result=cancel]", window);
+	CHECK(app.call("project.get").at("tracks").empty());
 }
 
 TEST_CASE("the rack creates standalone instruments in either window and opens their panels", "[ui]")

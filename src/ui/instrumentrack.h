@@ -44,6 +44,7 @@ namespace gnubase::ui
 		std::function<void()> m_addRack;
 		std::function<void(uint64_t)> m_editInstrument;
 		Rml::ObserverPtr<Rml::Element> m_view;
+		Rml::ObserverPtr<Rml::Element> m_menu;
 		engine::Json m_project = engine::Json::object();
 		engine::Json m_entries = engine::Json::array();
 		std::map<std::string, std::string> m_names;       // processor id to display name, from processor.list
