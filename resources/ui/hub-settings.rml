@@ -1,0 +1,85 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The Hub Settings dialog (docs/features/project-files.md, reference manual pp. 124-125): ui::ProjectFiles opens it
+     with the start screen's Hub Settings button, fills its fields from the hub.* user settings and, when it closes
+     with OK, sets them. Browse... (#hub-browse) asks for the Default Location in a folder dialog without closing it.
+     The start screen has the Project Location fields too, under the same ids. -->
+<rml>
+<head>
+	<title>Hub Settings</title>
+	<style>
+		dialog
+		{
+			width: 420dp;
+		}
+
+		h2
+		{
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row label
+		{
+			flex: 1;
+		}
+
+		.row input[type=text]
+		{
+			flex: 2;
+		}
+
+		#hub-browse
+		{
+			margin-left: 6dp;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+</head>
+<body>
+	<dialog id="hub-settings-dialog">
+		<div class="dialog-titlebar">Hub Settings</div>
+		<h2>Project Location</h2>
+		<div class="row">
+			<label for="hub-use-default">Use Default Location</label>
+			<input type="checkbox" id="hub-use-default"/>
+		</div>
+		<div class="row">
+			<label for="hub-default-location">Default Location</label>
+			<input type="text" id="hub-default-location"/>
+			<button id="hub-browse">Browse...</button>
+		</div>
+		<div class="row">
+			<label for="hub-folder-name">Project Folder Name</label>
+			<input type="text" id="hub-folder-name"/>
+		</div>
+		<h2>General Hub Settings</h2>
+		<div class="row">
+			<label for="hub-show-paths">Display File Paths</label>
+			<input type="checkbox" id="hub-show-paths"/>
+		</div>
+		<div class="row">
+			<label for="hub-show-location">Show Project Location on Projects' Page</label>
+			<input type="checkbox" id="hub-show-location"/>
+		</div>
+		<div class="row buttons">
+			<button result="cancel">Cancel</button>
+			<button class="primary" id="hub-settings-ok" result="ok">OK</button>
+		</div>
+	</dialog>
+</body>
+</rml>

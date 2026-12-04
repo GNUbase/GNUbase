@@ -185,6 +185,13 @@ namespace gnubase::ui
 		// then shows nothing more. False if progress isn't a running backup's progress.
 		bool cancelBackupOf(Rml::Element* progress);
 		void showStartScreen(Rml::ElementDocument& dialog, const engine::Json& templates, const engine::Json& recent);
+		// The hub (reference manual pp. 120-125): createProject runs project.new with the parameters once it knows the
+		// project's folder, from the hub.* settings in m_hub or a folder dialog, and makes the folder; Save proposes it
+		// until the project has a file. openHubSettings opens the Hub Settings dialog, then the start screen again.
+		// browseDefaultLocation asks for the Default Location of a dialog with the hub's fields.
+		void createProject(Window& window, const engine::Json& parameters);
+		void openHubSettings(Window& window);
+		void browseDefaultLocation(Rml::ElementDocument& dialog);
 		// The start screen's context menus (reference manual pp. 122-123) close it and act on the row it selected:
 		// renameTemplate asks for the template's new name (save-template.rml), deleteTemplate whether to delete it
 		// (delete-template.rml). Afterwards, also after Cancel or a failure, reopenStartScreen opens the start screen
@@ -221,6 +228,8 @@ namespace gnubase::ui
 		WindowId m_quitQuestionWindow = 0;             // the window it opens in
 		std::vector<std::string> m_templates;          // the start screen's templates, by name
 		std::vector<std::string> m_recent;             // and its recent projects, by file
+		engine::Json m_hub = engine::Json::object();   // the hub.* settings, by key, as the start screen last read them
+		std::filesystem::path m_newProjectFolder;      // the folder createProject made the project in, until a reset
 
 		// A failed auto save's error that modal dialogs keep away, and those dialogs, which ProcessEvent hears close.
 		std::optional<WaitingError> m_waitingError;

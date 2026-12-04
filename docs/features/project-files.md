@@ -160,6 +160,22 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   the Save as Template dialog, titled Rename Template, and Delete asks first (`delete-template.rml`), as its file is
   gone for good. The items for a row are disabled when the click was on no row. Each item closes the start screen, which
   opens again once the item is done, also after Cancel or an error, but not when quitting closed the dialog.
+- **Project location** (reference manual pp. 120, 122, 124). Create and Create Empty Project ask for the project's
+  folder in a folder dialog (Select Project Folder) and make it, unless the user setting `hub.useDefaultLocation` is on:
+  then the project goes into `hub.projectFolderName`, or `Untitled` without one, in `hub.defaultLocation` without
+  asking (a Default Location left empty asks too). Cancel goes back to the start screen and creates nothing. The engine
+  doesn't keep the folder, since a project without a file has none (its recordings go where those of every untitled
+  project go): the UI remembers it until the next `project.reset`, and Save and Save As propose a file named after it
+  in it, `Song/Song.dawproject`. A project made otherwise, such as with `project.new` through MCP or Lua, has no folder
+  until it is saved, and Save proposes `Untitled.dawproject` as before. Scripts save it where they want with
+  `project.save`'s `path`.
+- **Hub Settings.** The start screen's Hub Settings... button opens `hub-settings.rml` with the hub's user settings
+  (none of them preferences): Use Default Location, Default Location (Browse... asks for it in a folder dialog), Project
+  Folder Name, Display File Paths (`hub.showFilePaths`: the recent projects show their file under their name) and Show
+  Project Location on Projects' Page (`hub.showProjectLocation`: the start screen shows the three Project Location
+  fields too, and what they hold becomes the settings as it closes, before it creates the project). OK sets them,
+  Cancel keeps them; either opens the start screen again. Show Web Content has nothing to show, and Open Hub When
+  Closing Projects waits for Close.
 - **File dialogs** are the OS's (`Shell::showFileDialog`). UI tests switch them off (`Shell::showOsFileDialogs`) and
   answer them with `Shell::answerFileDialog`; MCP's `ui_file_dialog` and Lua's `gnubase.ui.file_dialog` list the
   dialogs that wait and answer one the same way ([ui-automation.md](ui-automation.md)). MCP's `ui_close` and Lua's
@@ -210,12 +226,11 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 
 ## Not yet
 
-The reference's hub beyond the start screen (audio settings, user locations, sorting, project previews, web content and
-its settings dialog); the default project location and folder name, so that a new project asks for its folder; the
-context menus' Show in File Explorer/Finder, and renaming and deleting recent projects' files; templates' descriptions
-and categories; Recent Projects in the File menu; asking whether to keep audio recorded since the last save on Revert;
-Close and several open projects with Activate Project; the time of the last edit in auto save names; Run Setup on Create
-New Project and Open Last Project on Startup.
+The reference's hub beyond the start screen and its project location (audio settings, user locations and the Hub
+Settings' Move Up/Move Down, sorting, project previews, web content); the context menus' Show in File Explorer/Finder,
+and renaming and deleting recent projects' files; templates' descriptions and categories; Recent Projects in the File
+menu; asking whether to keep audio recorded since the last save on Revert; Close and several open projects with Activate
+Project; the time of the last edit in auto save names; Run Setup on Create New Project and Open Last Project on Startup.
 
 Quit requests (#615): a signal waits for the unsaved changes question like the other requests, although on a Linux
 shutdown or a `kill` nobody may answer it before SIGKILL: whether a signal should rather quit after an auto save is
@@ -245,26 +260,29 @@ file after Open of an auto save and proposing the project file it was made of, q
 button and the OS's quit request with and without unsaved changes, SDL's close and quit requests for the last window and
 more requests while the question is open asking one question (the same document stays open) that Cancel and Discard
 answer, a question asked in a panel's own window that closes with it leaving the next quit request to ask again, the
-start screen's buttons and double clicks, its context menus removing recent projects and renaming and deleting templates
-(with the engine's `project.renameTemplate` and `project.deleteTemplate` on their own), a failed rename's error opening
-before the start screen again and quitting while they ask not opening it again, Save as Template and Back up Project,
-and the error dialog for a failed save and backup, and for failed auto saves: once per reason and again after File >
-Save, in place of the open error when the reason changes, at the next failure if another project dialog kept it from
-showing, once the auto fades dialog and the studio setup over it closed or a modal document hid, without another
-failure, not in place of a newer failure's error that came in the step the dialog closed, before or after it, nor when
-the app ends while it waits, but not after an auto save succeeded or the project was saved or reverted meanwhile, nor
-when a success follows the failure before the UI heard of either, not kept away by a modal dialog in a panel's own
-window, again after the unsaved changes question or a failed save's error took its place, the unsaved changes question
-and a failed save's error waiting for the start screen and Save as Template and opening in the order they came, an open
-dialog that goes with its window letting the next one open, a question that waited not asking once the project was saved
-meanwhile, an error whose window closed while it waited showing in the main window, a quit request dropping the
-questions and start screens that wait so that its own question is next, a quit question that waits behind an error and
-goes with its window leaving the next quit request to ask again, a quit question that opens after a newer question came
-still answering, so that Cancel there leaves quitting working, a quit question cancelled before the engine answered its
-second look letting the next quit request ask (the engine held by a test command), and with the quit question: the error
-makes way for it, an auto save failing while it is open leaves it open, and the error shows at the next failure after
-Cancel. `tests/uitools_tests.cpp` checks `ui_file_dialog` and `ui_close`, `tests/lua/ui/dialog.lua` the unsaved changes
-question through `gnubase.ui.close`, and `tests/widgets_tests.cpp` `ui::closeDialog`. `tests/clock_tests.cpp` checks the
-clock's ticks and `advance` on their own.
+start screen's buttons and double clicks, creating a project in the folder a dialog chose or in the default location and
+Save proposing it there, an error for a project folder that can't be made, the Hub Settings dialog and the start
+screen's Project Location fields, hidden until Show Project Location is on, setting the hub's settings, its context
+menus removing recent projects and renaming and deleting templates (with the engine's `project.renameTemplate` and
+`project.deleteTemplate` on their own), a failed rename's error opening before the start screen again and quitting while
+they ask not opening it again, Save as Template and Back up Project, and the error dialog for a failed save and backup,
+and for failed auto saves: once per reason and again after File > Save, in place of the open error when the reason
+changes, at the next failure if another project dialog kept it from showing, once the auto fades dialog and the studio
+setup over it closed or a modal document hid, without another failure, not in place of a newer failure's error that came
+in the step the dialog closed, before or after it, nor when the app ends while it waits, but not after an auto save
+succeeded or the project was saved or reverted meanwhile, nor when a success follows the failure before the UI heard of
+either, not kept away by a modal dialog in a panel's own window, again after the unsaved changes question or a failed
+save's error took its place, the unsaved changes question and a failed save's error waiting for the start screen and
+Save as Template and opening in the order they came, an open dialog that goes with its window letting the next one open,
+a question that waited not asking once the project was saved meanwhile, an error whose window closed while it waited
+showing in the main window, a quit request dropping the questions and start screens that wait so that its own question
+is next, a quit question that waits behind an error and goes with its window leaving the next quit request to ask again,
+a quit question that opens after a newer question came still answering, so that Cancel there leaves quitting working, a
+quit question cancelled before the engine answered its second look letting the next quit request ask (the engine held by
+a test command), and with the quit question: the error makes way for it, an auto save failing while it is open leaves it
+open, and the error shows at the next failure after Cancel. `tests/uitools_tests.cpp` checks `ui_file_dialog` and
+`ui_close`, `tests/lua/ui/dialog.lua` the unsaved changes question through `gnubase.ui.close`, and
+`tests/widgets_tests.cpp` `ui::closeDialog`. `tests/clock_tests.cpp` checks the clock's ticks and `advance` on their
+own.
 
 Project object ids stay within Lua's positive integer range. A load refuses ids at or above 9223372036854775807, or a next-id counter above it, with a clear error; the last signed integer is reserved for that counter. Allocation also refuses to pass that limit, so a project cannot create ids that scripts would receive as negative values.

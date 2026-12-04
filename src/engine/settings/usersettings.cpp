@@ -1060,6 +1060,24 @@ namespace gnubase::engine::settings
 					"The plug-ins the plugin manager window hides from all collections (reference manual p. 1005), "
 					"by id: they stay out of the selectors (plugins.setHidden).",
 					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},
+				// The hub's settings (docs/features/project-files.md, reference manual pp. 122-125).
+				{"hub.useDefaultLocation",
+					"Use Default Location: the projects that the start screen creates go into hub.projectFolderName "
+					"in hub.defaultLocation instead of a folder that creating them asks for (project.new ignores it).",
+					Json{{"type", "boolean"}}, false},
+				{"hub.defaultLocation",
+					"Default Location: the folder that the folders of the projects the start screen creates go into.",
+					Json{{"type", "string"}}, ""},
+				{"hub.projectFolderName",
+					"Project Folder Name: the folder in hub.defaultLocation that the projects the start screen "
+					"creates go into; empty for Untitled.",
+					Json{{"type", "string"}}, ""},
+				{"hub.showFilePaths", "Display File Paths: the start screen shows the recent projects' files.",
+					Json{{"type", "boolean"}}, false},
+				{"hub.showProjectLocation",
+					"Show Project Location on Projects' Page: the start screen shows hub.useDefaultLocation, "
+					"hub.defaultLocation and hub.projectFolderName.",
+					Json{{"type", "boolean"}}, false},
 				{"project.autoSave",
 					"Saves a copy of a project with unsaved changes every project.autoSaveInterval minutes into the "
 					"folder Auto Saves of its project folder (see project.autoSave).",
