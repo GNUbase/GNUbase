@@ -639,10 +639,6 @@ namespace gnubase::ui
 			}
 		setAttribute(root->QuerySelector("#list-insert-velocity"), "value",
 			std::to_string(std::lround(m_view.value("insertVelocity", 100.0 / g_maxVelocity) * g_maxVelocity)));
-		Rml::Element* ruler = root->QuerySelector(".list-ruler");
-		constexpr auto quarter = static_cast<double>(time::g_ticksPerQuarter);
-		setAttribute(ruler, "start", Rml::CreateString("%.17g", static_cast<double>(m_from) / quarter));
-		setAttribute(ruler, "end", Rml::CreateString("%.17g", static_cast<double>(m_to) / quarter));
 
 		// The rows only change when events come, go or move; the values go into the elements there. The selection
 		// only changes classes, so that the second click of a double click that edits a value finds its element.
@@ -650,11 +646,13 @@ namespace gnubase::ui
 		const Row* first = selection.empty() ? nullptr : selection.front();
 		std::string rml;
 		std::vector<time::Ticks> starts;
+		std::vector<time::Ticks> lengths;
 		for (const Row& row : m_rows)
 		{
 			if (!shown(row, first))
 				continue;
 			starts.push_back(row.start);
+			lengths.push_back(row.isNote() ? row.length : 0);
 			rml += R"(<div class="list-row)" + std::string(row.editable ? "" : " inactive") + R"(" part=")" +
 				std::to_string(row.part) + (row.isNote() ? R"(" note=")" : R"(" controller=")") +
 				std::to_string(row.id) + R"(" type=")" + row.type +
@@ -691,7 +689,7 @@ namespace gnubase::ui
 			m_atCursor = -1;
 		}
 		m_starts = std::move(starts); // the starts change without the rows' RML when an event moves in its place
-		const auto range = static_cast<double>(m_to - m_from);
+		m_lengths = std::move(lengths);
 		for (int i = 0; i < rows->GetNumChildren(); ++i)
 		{
 			Rml::Element* element = rows->GetChild(i);
@@ -704,11 +702,6 @@ namespace gnubase::ui
 					text(*row, field));
 			if (Rml::Element* event = element->QuerySelector(".list-event"))
 			{
-				const double left = static_cast<double>(row->start - m_from) / range * 100.0;
-				const double width = static_cast<double>(row->length) / range * 100.0;
-				event->SetProperty(Rml::PropertyId::Left, percent(left));
-				if (row->isNote())
-					event->SetProperty(Rml::PropertyId::Width, percent(width));
 				// The Event Colors menu's color, which is user data (CLAUDE.md, UI conventions); selected events and
 				// those of parts that aren't editable keep the style sheets' look.
 				const std::string color = row->editable && !selected(*row) ? row->color : std::string();
@@ -733,9 +726,37 @@ namespace gnubase::ui
 				value->SetProperty(Rml::PropertyId::Width, percent(width * 100.0));
 			}
 		}
+		placeEvents();
 		showCursor();
 		if (Rml::Context* context = root->GetContext())
 			context->RequestNextUpdate(0);
+	}
+
+	void ListEditor::placeEvents()
+	{
+		Rml::Element* root = m_root.get();
+		const Rml::Element* rows = root != nullptr ? root->QuerySelector(".list-editor-rows") : nullptr;
+		if (rows == nullptr)
+			return;
+		constexpr auto quarter = static_cast<double>(time::g_ticksPerQuarter);
+		Rml::Element* ruler = root->QuerySelector(".list-ruler");
+		setAttribute(ruler, "start", Rml::CreateString("%.17g", static_cast<double>(m_from) / quarter));
+		setAttribute(ruler, "end", Rml::CreateString("%.17g", static_cast<double>(m_to) / quarter));
+		const auto range = static_cast<double>(m_to - m_from);
+		// The rows' elements are those of m_starts, in its order: the event display's is each one's first event.
+		const int count = std::min(rows->GetNumChildren(), static_cast<int>(m_starts.size()));
+		for (int i = 0; i < count; ++i)
+		{
+			const Rml::Element* lane = rows->GetChild(i)->QuerySelector(".list-event-lane");
+			Rml::Element* event = lane != nullptr ? lane->GetFirstChild() : nullptr;
+			if (event == nullptr)
+				continue;
+			const auto at = static_cast<size_t>(i);
+			event->SetProperty(
+				Rml::PropertyId::Left, percent(static_cast<double>(m_starts[at] - m_from) / range * 100.0));
+			if (m_lengths[at] > 0)
+				event->SetProperty(Rml::PropertyId::Width, percent(static_cast<double>(m_lengths[at]) / range * 100.0));
+		}
 	}
 
 	bool ListEditor::showCursor()
@@ -806,24 +827,27 @@ namespace gnubase::ui
 		m_to = m_from + length;
 	}
 
-	void ListEditor::showRange(double start, double length)
+	void ListEditor::showRange(double ticks, double fraction, double length)
 	{
 		const int64_t whole = m_partsTo - m_partsFrom;
 		m_viewLength = std::llround(
 			std::clamp(length, static_cast<double>(std::min(g_minView, whole)), static_cast<double>(whole)));
+		m_viewStart = std::llround(ticks - (fraction * static_cast<double>(m_viewLength)));
 		if (m_viewLength >= whole)
 			m_viewLength = 0; // the whole range, also once the parts grow
-		m_viewStart = std::llround(start);
 		const std::pair<int64_t, int64_t> before{m_from, m_to};
 		fitView();
-		if (before != std::pair<int64_t, int64_t>{m_from, m_to})
-			render();
+		if (before == std::pair<int64_t, int64_t>{m_from, m_to})
+			return;
+		// Only the events' places and the ruler change: the rows stay as they are.
+		placeEvents();
+		if (Rml::Context* context = m_root ? m_root->GetContext() : nullptr)
+			context->RequestNextUpdate(0);
 	}
 
 	void ListEditor::zoomAround(double factor, double ticks, double fraction)
 	{
-		const double length = static_cast<double>(m_to - m_from) * factor;
-		showRange(ticks - (fraction * length), length);
+		showRange(ticks, fraction, static_cast<double>(m_to - m_from) * factor);
 	}
 
 	void ListEditor::wheel(Rml::Event& event)
@@ -849,7 +873,7 @@ namespace gnubase::ui
 		}
 		else
 		{
-			showRange(static_cast<double>(m_from) + (turned * g_wheelScroll * length), length);
+			showRange(static_cast<double>(m_from) + (turned * g_wheelScroll * length), 0.0, length);
 		}
 		event.StopPropagation();
 	}
@@ -1505,8 +1529,11 @@ namespace gnubase::ui
 		Rml::Element* target = event.GetTargetElement();
 		if (Rml::Element* ruler = closest(target, "list-ruler", root))
 		{
-			// A drag down in the ruler zooms in, up zooms out, around where it started, which stays under the mouse
-			// as it goes across (#719, p. 101).
+			// A drag down in the ruler's lower half zooms in, up zooms out, around where it started, which stays under
+			// the mouse as it goes across (#719, p. 101). The upper half is for the locators.
+			if (event.GetParameter("mouse_y", 0.0F) < ruler->GetAbsoluteOffset(Rml::BoxArea::Border).y +
+					(ruler->GetBox().GetSize(Rml::BoxArea::Border).y / 2.0F))
+				return;
 			m_gesture = Gesture::Zoom;
 			m_laneLeft = ruler->GetAbsoluteOffset(Rml::BoxArea::Border).x;
 			m_laneWidth = std::max(ruler->GetBox().GetSize(Rml::BoxArea::Border).x, 1.0F);
@@ -1620,7 +1647,7 @@ namespace gnubase::ui
 			const double down = (event.GetParameter("mouse_y", 0.0F) - m_pressY) / ratio;
 			const double length = static_cast<double>(m_zoomLength) * std::pow(2.0, -down / g_zoomDrag);
 			const double fraction = (event.GetParameter("mouse_x", 0.0F) - m_laneLeft) / m_laneWidth;
-			showRange(m_pressedAt - (fraction * length), length);
+			showRange(m_pressedAt, fraction, length);
 			return;
 		}
 		if (m_gesture == Gesture::Select)

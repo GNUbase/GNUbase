@@ -121,17 +121,18 @@ doesn't have (#1580).
 - **Delete and Backspace** (pp. 1255, 1258) delete the selected events, those of several parts in one undo step, while
   the list, the event display or the value display has the keyboard focus, as a press there gives it: the list editor
   takes them before the key commands. While a value is typed they edit its text.
-- **Ruler, zoom and scrolling** (pp. 101, 1243, #719). The ruler over the event display shows its bars and beats, in
-  the project's signatures and bar offset; it counts in quarter notes, as the event display's time axis is linear in
-  ticks (a `<ruler>` with `start` and `end`, [canvas.md](canvas.md)). The event display shows the editor's parts'
-  whole range at first, and zooms and scrolls as the project window does
-  ([event-display.md](event-display.md)): the zoom tool zooms in by 2 around a click in it, with Alt (Opt) out; Ctrl
-  (Cmd) and the wheel over it or the ruler zoom around the mouse, 1.25 per line, and Shift and the wheel scroll a tenth
-  of what shows per line; a drag down in the ruler zooms in, up out, 2 per 40 dp, around where it started, which stays
-  under the mouse as it goes across, so that a drag sideways scrolls. It shows at least a sixteenth note and at most
-  the parts' range, and stays within it as the parts change. The zoom is the editor's own, like the project window's:
-  no engine state, and the MCP UI tools reach it with the mouse. The body always shows its vertical scrollbar, and the
-  header keeps the scrollbar's room without showing one, so that the ruler lies exactly over the rows' event display.
+- **Ruler, zoom and scrolling** (pp. 101, 1243, #719). The ruler over the event display shows its bars and beats, in the
+  project's signatures and bar offset; it counts in quarter notes, as the event display's time axis is linear in ticks
+  (a `<ruler>` with `start` and `end`, [canvas.md](canvas.md)). The event display shows the editor's parts' whole range
+  at first, and zooms and scrolls as the project window does ([event-display.md](event-display.md)): the zoom tool zooms
+  in by 2 around a click in it, with Alt (Opt) out; Ctrl (Cmd) and the wheel over it or the ruler zoom around the mouse,
+  1.25 per line, and Shift and the wheel scroll a tenth of what shows per line; a drag down in the ruler's lower half
+  zooms in, up out, 2 per 40 dp, around where it started, which stays under the mouse as it goes across, so that a drag
+  sideways scrolls. It shows at least a sixteenth note and at most the parts' range, and stays within it as the parts
+  change. A zoom or scroll step only moves the events and sets the ruler; the rows stay. The zoom is the editor's own,
+  like the project window's: no engine state, and the MCP UI tools reach it with the mouse. The body always shows its
+  vertical scrollbar, and the header keeps the scrollbar's room without showing one, so that the ruler lies exactly over
+  the rows' event display.
 - **Value display** (pp. 1252, 1255): a press and a drag set the value of every event they cross from the mouse's
   place in the bar, in one undo step; a velocity is at least 1. While the drag goes on only the bars change, and the
   rows are built once per project and view the editor is given, with the project's time context read once for them.
@@ -207,8 +208,9 @@ and windows of their own for the key and list editors, which share the editor wi
   has none, for two selected ones keeping their distance, held at 16383, and typed empty taking both away in one undo
   step; a click without a drag at the end of a note off the grid, and an Alt-click and a click on the SysEx message off
   it, changing nothing; the auditioning column's arrow at the event at or before the cursor, a click there locating to
-  an event, a double click starting and stopping playback, and the arrow following the playback position; the ruler
-  over the event display showing its stretch, the zoom tool zooming in around a click and with Alt out, no further
-  than the parts' range, Ctrl and the wheel zooming around the mouse, Shift and the wheel scrolling as far as the
-  parts' end, a drag in the ruler zooming in and out around where it started, and the draw tool drawing in the
-  stretch shown.
+  an event, a double click starting and stopping playback, and the arrow following the playback position; the ruler over
+  the event display showing its stretch, the zoom tool zooming in around a click and with Alt out, no further than the
+  parts' range, Ctrl and the wheel zooming around the mouse, Shift and the wheel scrolling as far as the parts' end, a
+  drag in the ruler's lower half zooming in and out around where it started and one in its upper half not, zooming in at
+  the least stretch keeping it in place, the stretch keeping its length inside the parts' range as a part shortens and
+  the whole range following a part that grows, and the draw tool drawing in the stretch shown.

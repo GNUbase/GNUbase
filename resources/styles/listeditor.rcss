@@ -117,8 +117,8 @@
 	visibility: hidden;
 }
 
-/* The ruler over the event display (#719): code sets the stretch it shows; a drag in it zooms, also past the
-   window's edge, where only a drag element hears the mouse. */
+/* The ruler over the event display (#719): code sets the stretch it shows; a drag in its lower half zooms, also past
+   the window's edge, where only a drag element hears the mouse. */
 .list-ruler
 {
 	display: block;

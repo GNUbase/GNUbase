@@ -1744,11 +1744,19 @@ TEST_CASE(
 	f.app.ui().wheel(f.window, f.at(".list-editor-header .list-ruler", 0.5), 0.0F, 10.0F, {"ctrl"});
 	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 4.0); }));
 
-	// A drag down in the ruler zooms in by 2 per 40 dp around where it started, which follows the mouse across; up
-	// zooms out.
+	// A drag down in the ruler's lower half zooms in by 2 per 40 dp around where it started, which follows the mouse
+	// across; up zooms out. One in its upper half, which is for the locators, doesn't zoom (p. 101).
 	const std::string ruler = ".list-editor-header .list-ruler";
-	const int top = f.middle(ruler);
+	const Json rulerBox = f.box(ruler);
+	const auto upper =
+		static_cast<int>(std::lround(rulerBox.at("y").get<double>() + (rulerBox.at("height").get<double>() / 4)));
+	const auto top =
+		static_cast<int>(std::lround(rulerBox.at("y").get<double>() + (rulerBox.at("height").get<double>() * 3 / 4)));
 	const auto dp40 = static_cast<int>(std::lround(40.0F * f.context().GetDensityIndependentPixelRatio()));
+	f.app.ui().drag(
+		f.window, Fixture::point(f.xAt(ruler, 0.5), upper), Fixture::point(f.xAt(ruler, 0.25), upper + dp40));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(shows(0.0, 4.0));
 	f.app.ui().drag(f.window, Fixture::point(f.xAt(ruler, 0.5), top), Fixture::point(f.xAt(ruler, 0.25), top + dp40));
 	f.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(f.app.waitUntil([&] { return shows(1.5, 3.5); }));
@@ -1763,4 +1771,44 @@ TEST_CASE(
 		f.window, Fixture::point(f.xAt(ruler, 0.5), top), Fixture::point(f.xAt(ruler, 0.5), top - (2 * dp40)));
 	f.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 4.0); }));
+}
+
+TEST_CASE("the event display's stretch stays in place at the least zoom and within the parts as they change", "[ui]")
+{
+	Fixture f;
+	const std::string filler = ".list-filler .list-event-lane";
+	// What the ruler shows, in quarter notes: the event display's stretch.
+	const auto shown = [&]
+	{
+		const Json ruler = f.elements(".list-editor-header ruler.list-ruler").at(0).at("attributes");
+		return std::pair{std::stod(ruler.value("start", "nan")), std::stod(ruler.value("end", "nan"))};
+	};
+	const auto shows = [&](double start, double end)
+	{
+		const auto [from, to] = shown();
+		return std::abs(from - start) < 0.01 && std::abs(to - end) < 0.01;
+	};
+
+	// The zoom tool zooms in by 2 around the click, which stays at three quarters of the width, as far as a sixteenth
+	// note; a further click there leaves the stretch where it is.
+	f.tool("zoom");
+	for (int i = 0; i < 4; ++i)
+		f.click(f.at(filler, 0.75));
+	REQUIRE(f.app.waitUntil([&] { return shows(3.0 - 0.1875, 3.0 + 0.0625); }));
+	f.click(f.at(filler, 0.75));
+	CHECK(shows(3.0 - 0.1875, 3.0 + 0.0625));
+
+	// Zoomed in near the part's end, the stretch keeps its length inside the part as it shortens.
+	f.app.ui().wheel(f.window, f.at(filler, 0.5), 0.0F, 20.0F, {"ctrl"});
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 4.0); }));
+	f.click(f.at(filler, 0.75));
+	REQUIRE(f.app.waitUntil([&] { return shows(1.5, 3.5); }));
+	f.app.call("midiPart.set", {{"part", f.part}, {"length", 3 * g_quarter}});
+	REQUIRE(f.app.waitUntil([&] { return shows(1.0, 3.0); }));
+
+	// Showing the whole range, it follows the part to its new end as it grows.
+	f.click(f.at(filler, 0.5), 1, {"alt"});
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 3.0); }));
+	f.app.call("midiPart.set", {{"part", f.part}, {"length", 2 * g_bar}});
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 8.0); }));
 }

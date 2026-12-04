@@ -154,10 +154,13 @@ namespace gnubase::ui
 		void chooseArticulation(const std::string& name);
 		bool selected(const Row& row) const;
 		std::vector<const Row*> selectedRows() const;
-		// The event display's zoom and scroll (#719): shows the stretch from start on, length long, within the parts'
-		// range and at least a sixteenth note, keeping it as the parts change.
+		// The event display's zoom and scroll (#719): shows a stretch length long within the parts' range and at least
+		// a sixteenth note, with the ticks at the fraction of its width, and keeps it as the parts change. The length
+		// clamps first, so that the ticks stay in place also where it does.
 		void fitView();
-		void showRange(double start, double length);
+		void showRange(double ticks, double fraction, double length);
+		// Places the events in the stretch shown, and sets the ruler to it: all that a zoom or scroll changes.
+		void placeEvents();
 		// Zooms by the factor, above 1 out, so that the ticks stay at the fraction of the event display's width.
 		void zoomAround(double factor, double ticks, double fraction);
 		// Ctrl (Cmd) and the wheel over the event display or the ruler zoom, Shift and the wheel scroll (p. 101).
@@ -234,9 +237,10 @@ namespace gnubase::ui
 		std::optional<std::pair<uint64_t, uint64_t>> m_menuRow; // the part and note or direction of the menu
 		bool m_menuNote = false;
 		std::function<int64_t()> m_playbackPosition;
-		int64_t m_cursor = 0;              // the project cursor, samples
-		std::vector<time::Ticks> m_starts; // the rows shown's starts, in their order
-		int m_atCursor = -1;               // the row shown that the arrow is at, -1 for none
+		int64_t m_cursor = 0;               // the project cursor, samples
+		std::vector<time::Ticks> m_starts;  // the rows shown's starts, in their order
+		std::vector<time::Ticks> m_lengths; // and their notes' lengths, 0 for other events, which keep their width
+		int m_atCursor = -1;                // the row shown that the arrow is at, -1 for none
 		std::vector<Subscription> m_subscriptions;
 		std::optional<Subscription> m_position; // while playing
 		bool m_doubleClicked = false;           // the auditioning column's dblclick, until the click that ends it
