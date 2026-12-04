@@ -53,6 +53,14 @@ they are.
   DAWproject file rather than the reference's XML, as the project format is DAWproject. Routing to tracks that weren't
   exported doesn't go along. Tracks inside an exported folder that can't be exported yet (VCA tracks) stay behind,
   and the result lists them as `skipped`; listed themselves, they are refused.
+- **Child destinations** ([routing.md](routing.md)). Group/effect children follow copied parents through presets and
+  archives, with new ids and the same formats, mappings, names and clamped volumes. Outputs, sends and recording inputs
+  inside the copy use the copied children. Exporting a subset leaves out children of unexported channels. A route to an
+  existing parent's child matches the parent track first, then the child's name, format and mapping; a same-named child
+  under another parent is never used. Replacing a parent preserves its existing children under the replacement channel,
+  refusing the import if its format cannot fit them. Loading a preset's sound onto existing tracks keeps its existing
+  routing policy. `tests/trackpresets_tests.cpp` checks preset/archive round trips, undo/redo, subset export, qualified
+  matches, replacement and refusal of incompatible mappings.
 - **The tracks of a file.** `track.importSources` `{path, range, events}` lists the tracks of an archive or a project
   file, with their ids in the file, names, types, folders, whether they can be imported (`importable`), and the sample
   rates of the media files their events play (`mediaSampleRates`, each once, from the lowest, the events of the versions

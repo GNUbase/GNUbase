@@ -129,6 +129,14 @@ namespace gnubase::engine
 				for (const Send& send : channel.sends)
 					edge(id, send.destination);
 			}
+			for (const Bus& bus : project.busses)
+				if (bus.parent != 0)
+				{
+					if (bus.direction == BusDirection::Input)
+						edge(bus.parent, bus.id);
+					else
+						edge(bus.id, bus.parent);
+				}
 			std::set<ObjectId> connected{first};
 			for (const auto* edges : {&to, &from})
 			{

@@ -189,11 +189,23 @@ namespace gnubase::engine
 			// Routes the copies once all tracks are copied.
 			void connect()
 			{
+				for (const Bus& bus : m_from.busses)
+					if (const auto parent = m_channels.find(bus.parent); parent != m_channels.end())
+					{
+						Bus child = bus;
+						child.id = m_to.newId();
+						child.parent = parent->second;
+						child.volume = std::clamp(child.volume, g_minChannelVolume, m_to.maxVolume);
+						m_busses[bus.id] = child.id;
+						m_to.busses.push_back(std::move(child));
+					}
 				for (const auto& [source, copy] : m_channels)
 				{
 					const Channel& original = m_from.channels.at(source);
 					Channel& channel = m_to.channels.at(copy);
 					channel.input = bus(original.input, BusDirection::Input);
+					if (channel.input == 0)
+						channel.input = destination(original.input, false);
 					channel.output = destination(original.output, false);
 					if (channel.output == 0 && original.output != 0 && channel.format != ChannelFormat::None)
 						channel.output = mainMix(m_to);
@@ -496,10 +508,14 @@ namespace gnubase::engine
 			{
 				const auto original = std::find_if(
 					m_from.busses.begin(), m_from.busses.end(), [id](const Bus& bus) { return bus.id == id; });
-				if (original == m_from.busses.end())
+				if (original == m_from.busses.end() || original->direction != direction)
 					return 0;
 				const auto mine = std::find_if(m_to.busses.begin(), m_to.busses.end(),
-					[&](const Bus& bus) { return bus.name == original->name && bus.direction == direction; });
+					[&](const Bus& bus)
+					{
+						return bus.name == original->name && bus.direction == direction &&
+							m_to.channels.count(bus.parent) == 0;
+					});
 				return mine == m_to.busses.end() ? 0 : mine->id;
 			}
 
@@ -512,6 +528,21 @@ namespace gnubase::engine
 					return 0;
 				if (const auto copy = m_channels.find(id); copy != m_channels.end())
 					return copy->second;
+				if (const auto copy = m_busses.find(id); copy != m_busses.end())
+					return copy->second;
+				const auto child = std::find_if(
+					m_from.busses.begin(), m_from.busses.end(), [id](const Bus& bus) { return bus.id == id; });
+				if (child != m_from.busses.end() && m_from.channels.count(child->parent) != 0)
+				{
+					const ObjectId parent = destination(child->parent, false);
+					const auto mine = std::find_if(m_to.busses.begin(), m_to.busses.end(),
+						[&](const Bus& bus)
+						{
+							return parent != 0 && bus.parent == parent && bus.name == child->name &&
+								bus.format == child->format && bus.parentChannels == child->parentChannels;
+						});
+					return mine != m_to.busses.end() ? mine->id : 0;
+				}
 				const auto channel = m_from.channels.find(id);
 				if (channel == m_from.channels.end())
 					return send ? 0 : bus(id, BusDirection::Output);
@@ -532,6 +563,7 @@ namespace gnubase::engine
 			std::map<ObjectId, ObjectId> m_copies; // by the track's id in from
 			std::vector<ObjectId> m_skipped;
 			std::map<ObjectId, ObjectId> m_channels;
+			std::map<ObjectId, ObjectId> m_busses;
 			std::map<ObjectId, ObjectId> m_slots;
 			std::map<ObjectId, ObjectId> m_clips;
 			std::map<ObjectId, ObjectId> m_patterns;
@@ -643,6 +675,11 @@ namespace gnubase::engine
 			file.signatures = project.signatures;
 			file.maxVolume = project.maxVolume;
 			file.busses = project.busses;
+			// Only hardware busses go along without their tracks; connect copies the selected channel parents'
+			// children.
+			file.busses.erase(std::remove_if(file.busses.begin(), file.busses.end(),
+								  [&project](const Bus& bus) { return project.channels.count(bus.parent) != 0; }),
+				file.busses.end());
 			file.nextId = project.nextId;
 			const Copied copied = copyTracks(project, file, tracks, options, 0, 0);
 			if (skipped != nullptr)
@@ -864,6 +901,13 @@ namespace gnubase::engine
 		// What played or sent into the channel from goes into the channel to.
 		void reroute(Project& project, ObjectId from, ObjectId to)
 		{
+			for (Bus& bus : project.busses)
+				if (bus.parent == from)
+				{
+					bus.parent = to;
+					const std::string problem = busProblem(project, bus);
+					require(problem.empty(), "cannot preserve child bus " + std::to_string(bus.id) + ": " + problem);
+				}
 			for (auto& [id, channel] : project.channels)
 			{
 				if (channel.output == from)
@@ -1248,7 +1292,7 @@ namespace gnubase::engine
 				"track in its folder or else at the bottom of the track list. Sends to group and effect channels go "
 				"to the project's tracks with the same name, outputs to its busses with the same name or else the "
 				"main output. Faders and send levels above the project's fader top come down to it. Emits track.added "
-				"and track.reordered. Returns the new tracks.",
+				"and track.reordered. Child destinations follow copied parents. Returns the new tracks.",
 				objectSchema({{"name", stringSchema}, {"track", idSchema}}, {"name"}), tracksResult, false},
 			"Add tracks from preset",
 			[&model, &engine](Project& project, CommandContext& context)
@@ -1268,7 +1312,8 @@ namespace gnubase::engine
 				"DAWproject file with the tracks, a folder with the tracks inside it, their channels, events, patterns "
 				"and automation, which track.import imports into other projects and other applications open as a "
 				"project. The project's sample rate, tempo, time signatures, fader top and busses come along so that "
-				"positions, volumes and routing mean the same. copyMedia (default true) copies the media files into "
+				"positions, volumes and routing mean the same. Child destinations follow exported parents. "
+				"copyMedia (default true) copies the media files into "
 				"the archive, otherwise it refers to them where they are; those that are missing it refers to where "
 				"they were (missing). Marker and ruler tracks can be exported; "
 				"tempo, signature, arranger, transpose, chord and VCA tracks not yet: listed, also inside a listed "
@@ -1398,8 +1443,9 @@ namespace gnubase::engine
 				"The project's length grows to the end of what is imported, up to 24 hours (p. 204). The buttons "
 				"(mute, solo, listen, monitor, record enable) of new tracks are off and automation reads, as these "
 				"states aren't imported (p. 200). Routing between the imported tracks stays; sends and outputs to "
-				"other channels go to the tracks the project had with the same name and type, outputs to busses to its "
-				"busses with the same name or else the main output. Linear positions from a file at another sample "
+				"child destinations follow their copied parents; existing children match by parent, name, format and "
+				"mapping. Other channel routes use tracks the project had with the same name and type; hardware "
+				"outputs use busses with the same name, or the main output. Linear positions from another sample "
 				"rate are rescaled to keep their time, as project.set does; faders, send levels and volume automation "
 				"above the project's fader top come down to it. Clips come into the pool's top folder, a drum "
 				"machine pad's into the folder Drum Machine, unless the project has the same clip already, as after "

@@ -3081,3 +3081,39 @@ TEST_CASE(
 	click(app, window, "#mixer-functions-menu menuitem[function=audioConnections]");
 	REQUIRE(app.waitUntil([&] { return elements(app, window, "#audio-connections").size() == 1; }));
 }
+
+TEST_CASE("mixer sends choose group effect children and follow feedback through their parents", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added source = addTrack(app, "audio", "Source");
+	const Added group = addTrack(app, "group", "Group");
+	const Added effect = addTrack(app, "effect", "Effect");
+	app.call("channel.set", {{"channel", group.channel}, {"format", "5.1"}});
+	app.call("channel.set", {{"channel", effect.channel}, {"format", "5.1"}});
+	const Json child = app.call("bus.add", {{"parent", group.channel}, {"name", "Rear"}}).at("bus").at("id");
+	const Json other = app.call("bus.add", {{"parent", effect.channel}, {"name", "Front"}}).at("bus").at("id");
+	const Window window = openMixer(app, 1);
+	const auto select = [&](uint64_t channel)
+	{
+		return dynamic_cast<Rml::ElementFormControlSelect*>(
+			findElement(app, window, strip(channel) + " [param=\"sends.1.destination\"]"));
+	};
+	REQUIRE(app.waitUntil([&] { return select(source.channel) != nullptr; }));
+	const auto contains = [&](uint64_t channel, const Json& id)
+	{
+		auto* control = select(channel);
+		if (control == nullptr)
+			return false;
+		for (int i = 0; i < control->GetNumOptions(); ++i)
+			if (control->GetOption(i)->GetAttribute<Rml::String>("value", "") == std::to_string(id.get<uint64_t>()))
+				return true;
+		return false;
+	};
+	REQUIRE(app.waitUntil([&] { return contains(source.channel, child) && contains(source.channel, other); }));
+	CHECK(!contains(group.channel, child));
+	select(source.channel)->SetValue(std::to_string(child.get<uint64_t>()));
+	REQUIRE(app.waitUntil([&] { return channelJson(app, source.channel).at("sends")[0].at("destination") == child; }));
+	app.call("channel.set", {{"channel", group.channel}, {"sends", {{{"send", 1}, {"destination", effect.channel}}}}});
+	REQUIRE(app.waitUntil([&] { return !contains(effect.channel, child); }));
+}

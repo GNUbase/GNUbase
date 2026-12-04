@@ -34,6 +34,12 @@ events}` for render in place. Lua and MCP callers obtain it through `job.get` or
 cancellation. `track.unfreeze` retains its synchronous result. The job-starting commands cannot be nested in
 `history.transaction`; each job applies its own single undo step when it completes.
 
+Complete-signal-path rendering follows child destinations through their group/effect parents to the hardware output bus,
+including parents reached by sends. Those parents are protected by the render lock, and the rendered track plays into
+the final bus rather than back into a child. Child-bus gains remain part of the path; without Master FX, only top-level
+bus gains are bypassed. `tests/renderinplace_tests.cpp` compares both complete-path modes with playback sample by sample
+and checks parent locks. Connected-channel visibility also follows child-parent edges (`tests/mixerviews_tests.cpp`).
+
 ## Render points
 
 `mixdown.export`'s `point` renders channels from inside their strip instead of after the fader and panner (`output`, the

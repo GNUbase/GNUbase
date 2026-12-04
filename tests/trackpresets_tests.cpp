@@ -12,6 +12,7 @@
 #include "uiapp.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -2286,4 +2287,102 @@ TEST_CASE("track.import and project.load leave an extracted media file as it is 
 		CHECK(test::readWav(beside).samples == audio.samples);
 		CHECK(test::readWav(extracted).samples == other.samples);
 	}
+}
+
+TEST_CASE("child destinations follow parents through track presets and archives", "[integration]")
+{
+	const bool preset = GENERATE(false, true);
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Added group = add(client, {{"type", "group"}, {"name", "Group"}, {"format", "5.1"}});
+	const Added effect = add(client, {{"type", "effect"}, {"name", "Effect"}, {"format", "5.1"}});
+	const Json rear = run(client, "bus.add", {{"parent", group.channel}, {"name", "Pair"}, {"parentChannels", {4, 5}}})
+						  .at("bus")
+						  .at("id");
+	const Json front = run(client, "bus.add", {{"parent", effect.channel}, {"name", "Pair"}}).at("bus").at("id");
+	const Added source = add(client, {{"type", "audio"}, {"name", "Source"}, {"output", rear}});
+	run(client, "channel.set",
+		{{"channel", source.channel}, {"sends", {{{"send", 1}, {"destination", front}, {"on", true}}}}});
+	const Added recorder = add(client, {{"type", "audio"}, {"name", "Recorder"}});
+	run(client, "channel.set", {{"channel", recorder.channel}, {"input", rear}, {"output", 0}});
+	const Json tracks = {group.track, effect.track, source.track, recorder.track};
+	const std::string file = preset
+		? run(client, "track.savePreset", {{"tracks", tracks}, {"name", "Mapped"}}).at("file").get<std::string>()
+		: (dir.path() / "mapped.dawproject").u8string();
+	if (!preset)
+		run(client, "track.export", {{"tracks", tracks}, {"path", file}});
+	run(client, "project.new");
+	const Json before = run(client, "project.get");
+	if (preset)
+		run(client, "track.addFromPreset", {{"name", "Mapped"}});
+	else
+		run(client, "track.import", {{"path", file}});
+	const Json imported = run(client, "project.get");
+	REQUIRE(imported.at("busses").size() == 4);
+	const Json groupId = channelOf(imported, "Group").at("id");
+	const Json effectId = channelOf(imported, "Effect").at("id");
+	const Json importedSource = channelOf(imported, "Source");
+	const Json output = find(imported.at("busses"), importedSource.at("output").get<ObjectId>());
+	CHECK(output.at("parent") == groupId);
+	CHECK(output.at("parentChannels") == Json({4, 5}));
+	CHECK(channelOf(imported, "Recorder").at("input") == output.at("id"));
+	const Json send = find(imported.at("busses"), importedSource.at("sends")[0].at("destination").get<ObjectId>());
+	CHECK(send.at("parent") == effectId);
+	CHECK(send.at("parentChannels") == Json({0, 1}));
+	run(client, "history.undo");
+	CHECK(run(client, "project.get") == before);
+	run(client, "history.redo");
+	CHECK(run(client, "project.get") == imported);
+	// Exporting only the source must not retain orphan child busses from the unexported parents.
+	const auto exported = (dir.path() / "source-only.dawproject").u8string();
+	run(client, "track.export", {{"tracks", {trackNamed(imported, "Source").at("id")}}, {"path", exported}});
+	const Project standalone = loadDawProject(exported, (dir.path() / "media").u8string());
+	CHECK(standalone.busses.size() == 2);
+}
+
+TEST_CASE("imported child routes match the parent and mapping and survive parent replacement", "[integration]")
+{
+	const test::TempDir dir;
+	const auto file = (dir.path() / "children.dawproject").u8string();
+	Engine engine;
+	Client client(engine);
+	const Added group = add(client, {{"type", "group"}, {"name", "Group"}, {"format", "5.1"}});
+	const Json child = run(client, "bus.add", {{"parent", group.channel}, {"name", "Pair"}, {"parentChannels", {4, 5}}})
+						   .at("bus")
+						   .at("id");
+	const Added source = add(client, {{"type", "audio"}, {"name", "Source"}, {"output", child}});
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	const Added target = add(client, {{"type", "group"}, {"name", "Group"}, {"format", "5.1"}});
+	const Added wrong = add(client, {{"type", "effect"}, {"name", "Other"}, {"format", "5.1"}});
+	run(client, "bus.add", {{"parent", wrong.channel}, {"name", "Pair"}, {"parentChannels", {4, 5}}});
+	run(client, "bus.add", {{"parent", target.channel}, {"name", "Pair"}, {"parentChannels", {0, 1}}});
+	const Json matching =
+		run(client, "bus.add", {{"parent", target.channel}, {"name", "Pair"}, {"parentChannels", {4, 5}}})
+			.at("bus")
+			.at("id");
+	run(client, "track.import", {{"path", file}, {"tracks", {source.track}}});
+	CHECK(channelOf(run(client, "project.get"), "Source").at("output") == matching);
+	run(client, "channel.set", {{"channel", target.channel}, {"format", "7.1"}});
+	const Json wideChild =
+		run(client, "bus.add", {{"parent", target.channel}, {"parentChannels", {6, 7}}}).at("bus").at("id");
+	const Json unchanged = run(client, "project.get");
+	CHECK_THAT(reject(client, "track.import",
+				   {{"path", file}, {"tracks", {group.track}},
+					   {"destinations", {{{"source", group.track}, {"track", target.track}}}}}),
+		ContainsSubstring("child bus"));
+	CHECK(run(client, "project.get") == unchanged);
+	run(client, "bus.remove", {{"bus", wideChild}});
+	run(client, "channel.set", {{"channel", target.channel}, {"format", "5.1"}});
+	const Json before = run(client, "project.get");
+	run(client, "track.import",
+		{{"path", file}, {"tracks", {group.track}},
+			{"destinations", {{{"source", group.track}, {"track", target.track}}}}});
+	const Json replaced = run(client, "project.get");
+	const Json newParent = channelOf(replaced, "Group").at("id");
+	CHECK(find(replaced.at("busses"), matching.get<ObjectId>()).at("parent") == newParent);
+	CHECK(channelOf(replaced, "Source").at("output") == matching);
+	run(client, "history.undo");
+	CHECK(run(client, "project.get") == before);
 }

@@ -99,14 +99,30 @@
 			for _, choice in ipairs(dialog.outputs[tostring(channel.id)] or {}) do
 				options[#options + 1] = option(choice.value, choice.text, tonumber(choice.value) == channel.output)
 			end
+			local add = channel.channels > 2 and '<button class="group-add-child" ' ..
+				'onclick="gnubase.ui.addChildBus{parent = ' .. channel.id .. '}">Add Child Bus...</button>' or ''
 			return '<listitem class="connection-group" channel="' .. channel.id .. '" value="' .. channel.id ..
-				'"><input type="text" class="group-name" value="' .. escape(track.name) ..
+				'">' .. '<button class="group-toggle" onclick="AudioConnections.toggle(' .. channel.id .. ')">' ..
+				(dialog.collapsed[channel.id] and '+' or '-') .. '</button>' ..
+				'<input type="text" class="group-name" value="' ..
+				escape(track.name) ..
 				'" onchange="AudioConnections.renameGroup(' .. channel.id .. ', event)"/>' ..
 				'<span class="bus-format">' .. escape(channel.format) .. '</span>' ..
 				'<select class="group-output" onchange="AudioConnections.output(' .. channel.id .. ', element)">' ..
-				table.concat(options) .. '</select><button class="group-remove" ' ..
+				table.concat(options) .. '</select>' .. add .. '<button class="group-remove" ' ..
 				'onclick="AudioConnections.removeGroup(' ..
 				channel.id .. ')">Remove</button></listitem>'
+		end
+
+		local function childRow(bus)
+			local channels = {}
+			for _, channel in ipairs(bus.parentChannels) do channels[#channels + 1] = tostring(channel + 1) end
+			return '<listitem class="connection-bus child-bus" bus="' .. bus.id .. '" value="' .. bus.id .. '">' ..
+				'<div class="bus-heading"><input type="text" class="bus-name" value="' .. escape(bus.name) ..
+				'" onchange="AudioConnections.rename(' .. bus.id .. ', event)"/>' ..
+				'<span class="bus-format">' .. escape(bus.format) .. '</span><span class="child-channels">' ..
+				'Parent channels ' .. table.concat(channels, ', ') .. '</span><button class="bus-remove" ' ..
+				'onclick="AudioConnections.remove(' .. bus.id .. ')">Remove</button></div></listitem>'
 		end
 
 		function dialog.presets()
@@ -148,7 +164,14 @@
 				dialog.outputs = gnubase.ui.connectionOutputs{
 					tracks = project.tracks, channels = project.channels, busses = project.busses}
 				for _, track in ipairs(project.tracks) do
-					if track.type == "group" or track.type == "effect" then rows[#rows + 1] = groupRow(track) end
+					if track.type == "group" or track.type == "effect" then
+						rows[#rows + 1] = groupRow(track)
+						if not dialog.collapsed[track.channel] then
+							for _, bus in ipairs(project.busses) do
+								if bus.parent == track.channel then rows[#rows + 1] = childRow(bus) end
+							end
+						end
+					end
 				end
 			else
 				for _, bus in ipairs(project.busses) do
@@ -206,6 +229,7 @@
 
 		function dialog.expand(expand)
 			for id in pairs(dialog.busses) do dialog.collapsed[id] = not expand end
+			for id in pairs(dialog.channels) do dialog.collapsed[id] = not expand end
 			dialog.queueRefresh()
 		end
 
@@ -216,7 +240,7 @@
 		function dialog.rename(id, event)
 			if not event.parameters.linebreak then return end
 			local ids = dialog.selected(id)
-			if #ids > 1 then
+			if #ids > 1 and dialog.direction ~= "groups" then
 				call(gnubase.bus.rename, {busses = ids, name = event.parameters.value})
 			else call(gnubase.bus.set, {bus = id, name = event.parameters.value}) end
 		end
@@ -423,8 +447,8 @@
 				onclick="AudioConnections.applyPreset(true)">Apply Preset</button>
 			<button class="io-only" id="bus-preset-remove"
 				onclick="AudioConnections.removePreset()">Remove Preset</button>
-			<button class="io-only" id="connections-expand" onclick="AudioConnections.expand(true)">Expand All</button>
-			<button class="io-only" id="connections-collapse"
+			<button id="connections-expand" onclick="AudioConnections.expand(true)">Expand All</button>
+			<button id="connections-collapse"
 				onclick="AudioConnections.expand(false)">Collapse All</button>
 		</div>
 		<div class="connections-row io-only">

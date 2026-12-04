@@ -136,6 +136,12 @@
 
 		-- Where a new track's channel can play: output busses, group and effect channels, or for MIDI tracks the instrument
 		-- channels. The engine's defaults are selected: the main output, or for MIDI none.
+		local function childOptions(options, project, parent, name)
+			for _, bus in ipairs(project.busses) do
+				if bus.parent == parent then options[#options + 1] = option(bus.id, name .. " / " .. bus.name) end
+			end
+		end
+
 		local function outputs(project, type)
 			if type == "midi" then
 				local options = {option(0, "Not Connected", true)}
@@ -148,13 +154,15 @@
 			end
 			local options = {option(0, "No Bus")}
 			for _, bus in ipairs(project.busses) do
-				if bus.direction == "output" then
+				if bus.direction == "output" and bus.parent == 0 then
 					options[#options + 1] = option(bus.id, bus.name, bus.mainMix)
+					childOptions(options, project, bus.id, bus.name)
 				end
 			end
 			for _, track in ipairs(project.tracks) do
 				if (track.type == "group" or track.type == "effect" or track.type == "folder") and track.channel ~= 0 then
 					options[#options + 1] = option(track.channel, track.name)
+					childOptions(options, project, track.channel, track.name)
 				end
 			end
 			return options
@@ -166,8 +174,9 @@
 				local options = {option(0, "No Bus")}
 				local first = true
 				for _, bus in ipairs(project.busses) do
-					if bus.direction == "input" then
+					if bus.direction == "input" and bus.parent == 0 then
 						options[#options + 1] = option(bus.id, bus.name, first) -- the engine's default
+						childOptions(options, project, bus.id, bus.name)
 						first = false
 					end
 				end

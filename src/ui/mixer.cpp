@@ -356,14 +356,29 @@ namespace gnubase::ui
 
 		// Where a channel's sends can go: no destination, or the group and effect channels other than its own whose
 		// audio doesn't come back to it; and with add, Add Effect Track to Send (reference manual p. 554).
+		void childChoices(widgets::Options& choices, const Json& project, uint64_t parent, const std::string& name,
+			uint64_t own, bool input = false)
+		{
+			for (const Json& bus : project.at("busses"))
+				if (bus.at("parent") == parent)
+				{
+					const uint64_t id = bus.at("id").get<uint64_t>();
+					if (!(input ? routesTo(project, own, id) : routesTo(project, id, own)))
+						choices.emplace_back(std::to_string(id), name + " / " + bus.at("name").get<std::string>());
+				}
+		}
+
 		widgets::Options sendDestinations(
 			const Json& project, const std::vector<MixerChannel>& channels, uint64_t own, bool add)
 		{
 			widgets::Options options{{"0", "No Destination"}};
 			for (const MixerChannel& channel : channels)
-				if (channel.id != own && channel.channel != nullptr &&
-					(channel.type == "group" || channel.type == "effect") && !routesTo(project, channel.id, own))
-					options.emplace_back(std::to_string(channel.id), channel.name);
+				if (channel.channel != nullptr && (channel.type == "group" || channel.type == "effect"))
+				{
+					if (channel.id != own && !routesTo(project, channel.id, own))
+						options.emplace_back(std::to_string(channel.id), channel.name);
+					childChoices(options, project, channel.id, channel.name, own);
+				}
 			if (add)
 				options.emplace_back(g_addEffect, "Add Effect Track to Send");
 			return options;
@@ -430,13 +445,22 @@ namespace gnubase::ui
 		}
 		options.emplace_back("0", "No Bus");
 		for (const Json& bus : project.at("busses"))
-			if (bus.at("direction") == "output")
-				options.emplace_back(std::to_string(bus.at("id").get<uint64_t>()), bus.at("name"));
+			if (bus.at("direction") == "output" && bus.at("parent") == 0)
+			{
+				const uint64_t id = bus.at("id").get<uint64_t>();
+				if (!routesTo(project, id, channel))
+					options.emplace_back(std::to_string(id), bus.at("name"));
+				childChoices(options, project, id, bus.at("name").get<std::string>(), channel);
+			}
 		for (const Json& track : project.at("tracks"))
 			if ((track.at("type") == "group" || track.at("type") == "effect" || track.at("type") == "folder") &&
-				track.at("channel") != 0 && track.at("channel") != channel &&
-				!routesTo(project, track.at("channel").get<uint64_t>(), channel))
-				options.emplace_back(std::to_string(track.at("channel").get<uint64_t>()), track.at("name"));
+				track.at("channel") != 0)
+			{
+				const uint64_t id = track.at("channel").get<uint64_t>();
+				if (id != channel && !routesTo(project, id, channel))
+					options.emplace_back(std::to_string(id), track.at("name"));
+				childChoices(options, project, id, track.at("name").get<std::string>(), channel);
+			}
 		return options;
 	}
 
@@ -446,24 +470,41 @@ namespace gnubase::ui
 	{
 		widgets::Options options{{"0", "No Bus"}};
 		for (const Json& bus : project.at("busses"))
-			if (bus.at("direction") == "input")
+			if (bus.at("direction") == "input" && bus.at("parent") == 0)
+			{
 				options.emplace_back(std::to_string(bus.at("id").get<uint64_t>()), bus.at("name"));
+				childChoices(
+					options, project, bus.at("id").get<uint64_t>(), bus.at("name").get<std::string>(), channel, true);
+			}
 		for (const Json& bus : project.at("busses"))
-			if (bus.at("direction") == "output" && !routesTo(project, channel, bus.at("id").get<uint64_t>()))
-				options.emplace_back(std::to_string(bus.at("id").get<uint64_t>()), bus.at("name"));
+			if (bus.at("direction") == "output" && bus.at("parent") == 0)
+			{
+				const uint64_t id = bus.at("id").get<uint64_t>();
+				if (!routesTo(project, channel, id))
+					options.emplace_back(std::to_string(id), bus.at("name"));
+				childChoices(options, project, id, bus.at("name").get<std::string>(), channel, true);
+			}
 		for (const Json& track : project.at("tracks"))
 			if ((track.at("type") == "group" || track.at("type") == "effect" || track.at("type") == "folder") &&
-				track.at("channel") != 0 && !routesTo(project, channel, track.at("channel").get<uint64_t>()))
-				options.emplace_back(std::to_string(track.at("channel").get<uint64_t>()), track.at("name"));
+				track.at("channel") != 0)
+			{
+				const uint64_t id = track.at("channel").get<uint64_t>();
+				if (!routesTo(project, channel, id))
+					options.emplace_back(std::to_string(id), track.at("name"));
+				childChoices(options, project, id, track.at("name").get<std::string>(), channel, true);
+			}
 		return options;
 	}
 
 	bool routesTo(const Json& project, uint64_t from, uint64_t to)
 	{
+		if (from == 0 || to == 0)
+			return false;
 		const auto channels = project.find("channels");
 		if (channels == project.end())
 			return false;
 		std::vector<uint64_t> pending{from};
+		const auto busses = project.find("busses");
 		std::set<uint64_t> seen;
 		while (!pending.empty())
 		{
@@ -473,6 +514,10 @@ namespace gnubase::ui
 				return true;
 			if (next == 0 || !seen.insert(next).second) // a channel without a destination leads nowhere
 				continue;
+			if (busses != project.end())
+				for (const Json& bus : *busses)
+					if (bus.at("id") == next && bus.at("direction") == "output" && bus.at("parent") != 0)
+						pending.push_back(bus.at("parent").get<uint64_t>());
 			// The channels that record next's audio play after it, as its output and sends do.
 			for (const Json& recording : *channels)
 				if (recording.at("input") == next)
