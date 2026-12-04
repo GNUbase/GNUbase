@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Fades and crossfades (#138): audioEvent.setFades, clip.setFades, crossfade.set, crossfade.remove, autoFades.set,
-// and the Fades menu's range.fades, event.crossfade and event.removeFades.
+// the Fades menu's range.fades, event.crossfade and event.removeFades, and the crossfade editor's crossfade.nudge.
 // Like every command that changes the project, each is one undo step and changes nothing if it fails
 // (ProjectModel::add). Playback applies them (makePlaylist in src/engine/audio/playback.cpp).
 #include "engine/audio/fades.h"
@@ -481,6 +481,86 @@ namespace gnubase::engine
 			return crossfade(project, model, context.parameters().at("events").get<std::vector<ObjectId>>(), context);
 		}
 
+		// Nudge in the crossfade editor (reference manual pp. 390-394): moves a crossfade's area, the overlap of its
+		// events, by delta project samples with event.resize, or the event fading in with its audio with event.move.
+		Json nudgeCrossfade(Project& project, ProjectModel& model, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			const AudioEvent& to = find(project.audioEvents, parameters, "event", "audio event");
+			require(to.crossfade.from != 0 && crossfadeApplies(project, to),
+				"audio event " + idText(to.id) + " has no crossfade that plays");
+			const AudioEvent& from = project.audioEvents.at(to.crossfade.from);
+			const ObjectId toId = to.id;
+			const ObjectId fromId = from.id;
+			const auto delta = parameters.at("delta").get<time::Samples>();
+			const std::string move = parameters.value("move", std::string("fade"));
+			const std::string chaining = parameters.value("chaining", std::string("none"));
+			require(move == "audio" || chaining == "none", "chaining is for moving the audio");
+			const EventSpan out = eventSpan(project, from);
+			const EventSpan in = eventSpan(project, to);
+
+			// The audio after the one fading in on its lane that moves with it, until the end or until a gap: its
+			// events, and the track's audio parts when it is in none (reference manual p. 391). Start, end and id.
+			std::vector<std::tuple<time::Samples, time::Samples, ObjectId>> after;
+			if (chaining != "none")
+			{
+				for (const auto& [id, event] : project.audioEvents)
+					if (id != toId && id != fromId && event.track == to.track && event.part == to.part &&
+						event.lane == to.lane && eventSpan(project, event).start > in.start)
+						after.emplace_back(eventSpan(project, event).start, eventSpan(project, event).end, id);
+				if (to.part == 0)
+					for (const auto& [id, part] : project.audioParts)
+					{
+						const time::Samples start = time::toSamples(part.position, project.tempo, project.sampleRate);
+						if (part.track == to.track && part.lane == to.lane && start > in.start)
+							after.emplace_back(start,
+								time::toSamples({part.position.base, part.position.value + part.length}, project.tempo,
+									project.sampleRate),
+								id);
+					}
+			}
+			std::sort(after.begin(), after.end());
+			std::vector<ObjectId> moved = {toId};
+			time::Samples reach = in.end;
+			for (const auto& [start, end, id] : after)
+			{
+				if (chaining == "untilGap" && start > reach)
+					break;
+				reach = std::max(reach, end);
+				moved.push_back(id);
+			}
+
+			const auto resize = [&](ObjectId id, const char* edge)
+			{ model.runEdit("event.resize", project, {{"events", {id}}, {"edge", edge}, {"delta", delta}}, context); };
+			if (move == "audio")
+				model.runEdit("event.move", project, {{"events", moved}, {"delta", delta}}, context);
+			if (move != "fadeIn")
+				resize(fromId, "end");
+			if (move == "fade" || move == "fadeIn")
+				resize(toId, "start");
+
+			// Neither may have stopped short: at the clip's edge, at the project's start or locked.
+			AudioEvent& nudged = project.audioEvents.at(toId);
+			const EventSpan outNow = eventSpan(project, project.audioEvents.at(fromId));
+			const EventSpan inNow = eventSpan(project, nudged);
+			require(outNow.end == out.end + (move == "fadeIn" ? 0 : delta) &&
+					inNow.start == in.start + (move == "fadeOut" ? 0 : delta),
+				"the crossfade can't move that far: its events can't follow (their clips end there, or one of them is "
+				"locked)");
+			require(crossfadeApplies(project, nudged), "the nudge would end the crossfade");
+			// Fades longer than the overlap now get shorter.
+			const time::Samples overlap = outNow.end - inNow.start;
+			const auto fit = [overlap](time::Samples& length, double ratio)
+			{
+				length = std::min(length, static_cast<time::Samples>(std::floor(static_cast<double>(overlap) / ratio)));
+			};
+			fit(nudged.crossfade.length, inNow.ratio);
+			fit(nudged.crossfade.outLength, outNow.ratio);
+			changed(nudged, context);
+			moved.insert(moved.begin(), fromId);
+			return {{"events", moved}};
+		}
+
 		// Remove Fade In, Remove Fade Out and Remove Fades (reference manual pp. 385, 395).
 		Json removeEventFades(Project& project, CommandContext& context)
 		{
@@ -797,6 +877,25 @@ namespace gnubase::engine
 				object({{"events", ids}}, {"events"}), eventsResult, false},
 			"Crossfade",
 			[this](Project& project, CommandContext& context) { return crossfadeEvents(project, *this, context); });
+		addEdit(engine,
+			{"crossfade.nudge", 1,
+				"Nudge in the crossfade editor: moves the area of the crossfade into an audio event (event), where it "
+				"overlaps the event it crossfades from, by delta project samples. move fade (the default): the area, "
+				"the audio stays where it is; fadeOut or fadeIn: only that fade's end of the area, so it gets longer "
+				"or shorter, and fades longer than the overlap get shorter; audio: event with its audio, and the end "
+				"of the event fading out with it, so the area keeps its size. chaining (for audio): none (the "
+				"default), untilGap moves the events after event on its lane up to the next gap with it, and the "
+				"track's audio parts there when event is in none, untilEnd all of them. Refused if the events can't "
+				"follow, as far as their clips reach and unlocked, or if the "
+				"crossfade would no longer play. Returns the events changed: the one fading out, event and those that "
+				"moved.",
+				object({{"event", id}, {"delta", integer},
+						   {"move", {{"type", "string"}, {"enum", {"fade", "fadeOut", "fadeIn", "audio"}}}},
+						   {"chaining", {{"type", "string"}, {"enum", {"none", "untilGap", "untilEnd"}}}}},
+					{"event", "delta"}),
+				eventsResult, false},
+			"Nudge Crossfade",
+			[this](Project& project, CommandContext& context) { return nudgeCrossfade(project, *this, context); });
 		addEdit(engine,
 			{"event.removeFades", 1,
 				"Removes the fade in (fadeIn, default true) and the fade out (fadeOut, default true) of audio events, "

@@ -3,15 +3,18 @@
      crossfade from the audio event in the document's attribute from into the one in to. ui::EventDisplay opens it
      (audio.crossfade on events that crossfade). Its Lua reads the crossfade when the dialog shows: its mode, the
      curves of its fade out and fade in, and their lengths in milliseconds, up to the overlap of the two events. OK
-     sends them with crossfade.set, a length left as shown as it was, not rounded to the 0.1 ms shown; Remove removes
-     the crossfade (crossfade.remove), Cancel drops the changes. As Default (p. 391) makes the mode, shapes and length
-     shown (the longer fade's) the default crossfade (the user setting editing.defaultCrossfade) that new crossfades
-     get, and Recall Default shows the default's; both leave the dialog open. The Play buttons (p. 392) audition the
-     crossfade's parts: Play Fade Out, Play Crossfade and Play Fade In play the track from a position to an end with
-     audition.start, and closing the dialog stops the audition. The Presets menu (p. 391) shows a preset's settings as
-     Recall Default shows the default's; Save Preset saves what As Default would keep as a preset of the name typed
-     (crossfade.savePreset), Remove Preset removes the one chosen (crossfade.removePreset). With Symmetric Fades on
-     (p. 391), a change of the fade out's or the fade in's curve or length gives the other one the same. -->
+     sends them with crossfade.set, a length left as shown as it was, not rounded to the 0.1 ms shown; Remove
+     removes the crossfade (crossfade.remove), Cancel drops what the fields changed. As Default (p. 391) makes the
+     mode, shapes and length shown (the longer fade's) the default crossfade (the user setting
+     editing.defaultCrossfade) that new crossfades get, and Recall Default shows the default's; both leave the
+     dialog open. The Play buttons (p. 392) audition the crossfade's parts: Play Fade Out, Play Crossfade and Play
+     Fade In play the track from a position to an end with audition.start, and closing the dialog stops the
+     audition. The Presets menu (p. 391) shows a preset's settings as Recall Default shows the default's; Save
+     Preset saves what As Default would keep as a preset of the name typed (crossfade.savePreset), Remove Preset
+     removes the one chosen (crossfade.removePreset). With Symmetric Fades on (p. 391), a change of the fade out's
+     or the fade in's curve or length gives the other one the same. The Nudge buttons (pp. 390-393) move the
+     crossfade's area or the audio of the event fading in by the nudge range, each press a crossfade.nudge of its
+     own: an edit Cancel keeps, which Undo takes back one at a time. -->
 <rml>
 <head>
 	<title>Crossfade</title>
@@ -21,7 +24,7 @@
 			width: 540dp;
 		}
 
-		#crossfade-fields, #crossfade-presets
+		#crossfade-fields, #crossfade-presets, #crossfade-nudge
 		{
 			margin: 8dp 12dp 0 12dp;
 		}
@@ -134,6 +137,22 @@
 			dialog.linking = false
 		end
 
+		-- Reads the crossfade's area, the overlap of its two events in project samples, and returns the lengths of
+		-- its fade in and fade out in milliseconds.
+		function dialog.readArea(crossfade)
+			local where = gnubase.event.get{events = {dialog.from, dialog.to}}.events
+			dialog.areaStart = where[2].start
+			dialog.areaEnd = where[1]["end"]
+			dialog.overlap = (dialog.areaEnd - dialog.areaStart) / dialog.rate * 1000
+			return crossfade.length > 0 and crossfade.length / dialog.inRate or dialog.overlap,
+				crossfade.outLength > 0 and crossfade.outLength / dialog.outRate or dialog.overlap
+		end
+
+		function dialog.remember(id, ms, frames)
+			dialog.shown[id] = {milliseconds(ms), frames}
+			dialog.shownMs[id] = ms
+		end
+
 		function dialog.load(document)
 			dialog.from = tonumber(document:GetAttribute("from"))
 			dialog.to = tonumber(document:GetAttribute("to"))
@@ -148,19 +167,14 @@
 					crossfade = event.crossfade
 				end
 			end
-			local where = gnubase.event.get{events = {dialog.from, dialog.to}}.events
 			dialog.rate = project.sampleRate
-			-- The crossfade's area, the overlap of the two events, in project samples.
-			dialog.areaStart = where[2].start
-			dialog.areaEnd = where[1]["end"]
-			dialog.overlap = (dialog.areaEnd - dialog.areaStart) / project.sampleRate * 1000
-			local inLength = crossfade.length > 0 and crossfade.length / dialog.inRate or dialog.overlap
-			local outLength = crossfade.outLength > 0 and crossfade.outLength / dialog.outRate or dialog.overlap
+			local inLength, outLength = dialog.readArea(crossfade)
 			-- What the length fields show, and the clip frames they stand for while they show it.
-			dialog.shown = {["crossfade-in-length"] = {milliseconds(inLength), crossfade.length},
-				["crossfade-out-length"] = {milliseconds(outLength), crossfade.outLength}}
+			dialog.shown = {}
 			-- Their exact lengths in milliseconds, for the Play buttons.
-			dialog.shownMs = {["crossfade-in-length"] = inLength, ["crossfade-out-length"] = outLength}
+			dialog.shownMs = {}
+			dialog.remember("crossfade-in-length", inLength, crossfade.length)
+			dialog.remember("crossfade-out-length", outLength, crossfade.outLength)
 			document:GetElementById("crossfade-fields").inner_rml =
 				field("Mode", dropDown("crossfade-mode", modes, crossfade.mode)) ..
 				field("Fade Out",
@@ -305,6 +319,54 @@
 			message(document, ok, failure)
 		end
 
+		-- The nudge range in project samples: a number of samples or of milliseconds.
+		local function nudgeRange(document)
+			local count, unit = valueOf(document, "crossfade-nudge-range"):match("^(%d+)(%a+)$")
+			return unit == "ms" and math.floor(tonumber(count) * dialog.rate / 1000 + 0.5) or tonumber(count)
+		end
+
+		-- Nudge (pp. 390-393) with the buttons of the fade out (side "out") or the fade in, direction -1 or 1. Move
+		-- Fade moves the fade's end of the area, with Symmetric Fades on the whole area; Move Audio moves the event
+		-- fading in with its audio, and the events after it as the chaining mode says. The fade out's audio can't move.
+		function dialog.nudge(document, side, direction)
+			local parameters = {event = dialog.to, delta = direction * nudgeRange(document)}
+			if valueOf(document, "crossfade-nudge-mode") == "audio" then
+				if side == "out" then
+					message(document, false, "The audio of the fade out event can't move")
+					return
+				end
+				parameters.move = "audio"
+				parameters.chaining = valueOf(document, "crossfade-chaining")
+			elseif document:GetElementById("crossfade-symmetric"):HasAttribute("checked") then
+				parameters.move = "fade"
+			else
+				parameters.move = side == "out" and "fadeOut" or "fadeIn"
+			end
+			local ok, failure = pcall(gnubase.crossfade.nudge, parameters)
+			message(document, ok, failure)
+			if not ok then
+				return
+			end
+			-- The area changed: a length field still showing what it showed shows the crossfade's length now.
+			local crossfade = nil
+			for _, event in ipairs(gnubase.project.get().audioEvents) do
+				if event.id == dialog.to then
+					crossfade = event.crossfade
+				end
+			end
+			local inLength, outLength = dialog.readArea(crossfade)
+			local lengths = {["crossfade-in-length"] = {inLength, crossfade.length},
+				["crossfade-out-length"] = {outLength, crossfade.outLength}}
+			for id, length in pairs(lengths) do
+				if valueOf(document, id) == dialog.shown[id][1] then
+					dialog.linking = true
+					document:GetElementById(id):SetAttribute("value", milliseconds(length[1]))
+					dialog.linking = false
+					dialog.remember(id, length[1], length[2])
+				end
+			end
+		end
+
 		function dialog.remove(document)
 			finish(document, pcall(gnubase.crossfade.remove, {event = dialog.to}))
 		end
@@ -364,6 +426,43 @@
 			</div>
 		</div>
 		<div id="crossfade-fields"/>
+		<div id="crossfade-nudge">
+			<div class="field">
+				<span class="label">Nudge Range</span>
+				<select id="crossfade-nudge-range">
+					<option value="1samples">1 Sample</option>
+					<option value="10samples">10 Samples</option>
+					<option value="1ms" selected>1 ms</option>
+					<option value="10ms">10 ms</option>
+					<option value="100ms">100 ms</option>
+				</select>
+			</div>
+			<div class="field">
+				<span class="label">Nudge Mode</span>
+				<select id="crossfade-nudge-mode">
+					<option value="fade" selected>Move Fade</option>
+					<option value="audio">Move Audio</option>
+				</select>
+			</div>
+			<div class="field">
+				<span class="label">Chaining Mode</span>
+				<select id="crossfade-chaining">
+					<option value="none" selected>None</option>
+					<option value="untilGap">Until Gap</option>
+					<option value="untilEnd">Until End</option>
+				</select>
+			</div>
+			<div class="field">
+				<span class="label">Nudge Fade Out</span>
+				<button id="crossfade-nudge-out-left" onclick="Crossfade.nudge(document, 'out', -1)" title="Nudge Fade Out Left">&lt;</button>
+				<button id="crossfade-nudge-out-right" onclick="Crossfade.nudge(document, 'out', 1)" title="Nudge Fade Out Right">&gt;</button>
+			</div>
+			<div class="field">
+				<span class="label">Nudge Fade In</span>
+				<button id="crossfade-nudge-in-left" onclick="Crossfade.nudge(document, 'in', -1)" title="Nudge Fade In Left">&lt;</button>
+				<button id="crossfade-nudge-in-right" onclick="Crossfade.nudge(document, 'in', 1)" title="Nudge Fade In Right">&gt;</button>
+			</div>
+		</div>
 		<div class="row">
 			<div id="crossfade-message"/>
 			<button id="crossfade-play-out" onclick="Crossfade.playOut(document)" title="Play Fade Out">Play Fade Out</button>
