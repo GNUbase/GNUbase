@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 
 // Background jobs: long work such as backups, which runs on a thread of its own so that neither the command thread
@@ -72,15 +73,20 @@ namespace gnubase::engine
 		using Work = std::function<Json(JobContext& context)>;
 
 		// Starts work as a job of the given kind, e.g. "project.backup", announces it with job.started and returns
-		// the job as job.get shows it. folder, if given, is where the job writes; see writesInto. Only the command
-		// thread starts jobs.
-		Json start(std::string kind, Work work, const std::filesystem::path& folder = {});
+		// the job as job.get shows it. folder, if given, is where the job writes; see writesInto. subject, if given, is
+		// what the job works on; see running. Only the command thread starts jobs.
+		Json start(
+			std::string kind, Work work, const std::filesystem::path& folder = {}, const Json& subject = nullptr);
 
 		// Whether a running job writes into folder, a folder inside it or a folder around it.
 		bool writesInto(const std::filesystem::path& folder) const;
 
 		// Whether a job of the kind, e.g. "project.save", is running.
 		bool runs(const std::string& kind) const;
+
+		// The running job of the kind that was started with that subject and isn't being cancelled, as job.get shows
+		// it, so that a command can return it instead of starting another one; none without one.
+		std::optional<Json> running(const std::string& kind, const Json& subject) const;
 
 		// The JSON schema of a job as job.get shows it, for the results of commands that start one.
 		static Json schema();

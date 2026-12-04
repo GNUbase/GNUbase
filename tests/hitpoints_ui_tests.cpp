@@ -2,6 +2,7 @@
 // The sample editor's Hitpoints section in the app (#143, docs/features/hitpoints.md), driven with ui::Automation as
 // MCP's UI tools drive it: Edit Hitpoints with the hitpoints in the display, the filters, editing them with the mouse,
 // Remove All and the Create section. tests/hitpoints_tests.cpp checks the engine's side.
+#include "testutils/heldjob.h"
 #include "ui/enginebinding.h"
 #include "uiapp.h"
 
@@ -178,6 +179,38 @@ TEST_CASE("Edit Hitpoints detects a clip's hitpoints, shows them and filters the
 	CHECK(!f.has(".sample-editor", "edit-hitpoints"));
 	f.edit();
 	f.shown(g_bursts.size());
+}
+
+TEST_CASE("Edit Hitpoints off and on while it detects starts one job, and a hitpoint inserted meanwhile stays", "[ui]")
+{
+	Fixture f;
+	test::HeldJob held(f.app.engine(), "clip.detectHitpoints");
+	f.click(of("#se-edit-hitpoints"));
+	REQUIRE(f.app.waitUntil([&] { return held.held(); }));
+	f.click(of("#se-edit-hitpoints"));
+	REQUIRE(!f.has("#se-edit-hitpoints", "checked"));
+	f.click(of("#se-edit-hitpoints"));
+	REQUIRE(f.has("#se-edit-hitpoints", "checked"));
+	f.click(f.at(24000), {"alt"});
+	REQUIRE(f.app.waitUntil([&] { return f.hitpoints().size() == 1; }));
+	Json detections = Json::array();
+	const Json list = f.app.call("job.list");
+	for (const Json& job : list.at("jobs"))
+		if (job.at("kind") == "clip.detectHitpoints")
+			detections.push_back(job);
+	REQUIRE(detections.size() == 1);
+	CHECK(detections.at(0).at("id") == held.job());
+	const Json inserted = f.hitpoints();
+	CHECK(held.release());
+	Json ended;
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			ended = f.app.call("job.get", {{"job", held.job()}}).at("job");
+			return ended.at("state") != "running";
+		}));
+	CHECK(ended.at("state") == "failed");
+	CHECK(f.hitpoints() == inserted);
 }
 
 TEST_CASE("Edit Hitpoints' gestures lock, disable, reset, insert and move hitpoints and play slices", "[ui]")
