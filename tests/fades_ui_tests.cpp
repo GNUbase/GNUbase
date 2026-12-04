@@ -655,3 +655,60 @@ TEST_CASE("Symmetric Fades in the crossfade editor links the fade out's and the 
 	CHECK(crossfade.at("length") == 7200);
 	CHECK(crossfade.at("outLength") == 7200);
 }
+
+TEST_CASE("the crossfade editor's Nudge buttons move the crossfade's area or the audio fading in", "[ui]")
+{
+	// Reference manual pp. 390-393: Move Fade moves the fade's end of the area, with Symmetric Fades on the whole
+	// area; Move Audio the event fading in, as the chaining mode says. Each press is a crossfade.nudge.
+	test::UiApp app({900, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const Events events(app);
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
+	app.call("event.crossfade", {{"events", {events.first, events.second}}});
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	display.select({events.first, events.second});
+	run(app, "audio.crossfade", "#crossfade-editor");
+	CHECK(element(app, "#crossfade-nudge-range").at("value") == "1ms");
+	const auto nudged = [&app](size_t count, const Json& parameters)
+	{
+		REQUIRE(app.waitUntil([&app, count] { return commands(app, "crossfade.nudge").size() == count; }));
+		CHECK(commands(app, "crossfade.nudge").back() == parameters);
+	};
+	const auto end = [&app](uint64_t id)
+	{ return eventOf(app, id).at("position").get<int64_t>() + eventOf(app, id).at("length").get<int64_t>(); };
+
+	// Move Fade without Symmetric Fades: the fade in's end of the area, 1 ms (48 samples) later. The fade in, which
+	// took the whole overlap, still does.
+	click(app, "#crossfade-nudge-in-right");
+	nudged(1, {{"event", events.second}, {"delta", 48}, {"move", "fadeIn"}});
+	CHECK(eventOf(app, events.second).at("position") == 36048);
+	CHECK(eventOf(app, events.second).at("offset") == 48);
+	CHECK(element(app, "#crossfade-in-length").at("value") == "249.0");
+	CHECK(element(app, "#crossfade-out-length").at("value") == "249.0");
+
+	// With Symmetric Fades, the whole area.
+	click(app, "#crossfade-symmetric");
+	click(app, "#crossfade-nudge-out-left");
+	nudged(2, {{"event", events.second}, {"delta", -48}, {"move", "fade"}});
+	CHECK(end(events.first) == 47952);
+	CHECK(eventOf(app, events.second).at("position") == 36000);
+
+	// Move Audio, the events after it until the end: the event fading in moves with its audio. The fade out's audio
+	// can't move.
+	choose(app, "#crossfade-nudge-mode", 1);
+	choose(app, "#crossfade-chaining", 2);
+	click(app, "#crossfade-nudge-in-right");
+	nudged(3, {{"event", events.second}, {"delta", 48}, {"move", "audio"}, {"chaining", "untilEnd"}});
+	CHECK(eventOf(app, events.second).at("position") == 36048);
+	CHECK(eventOf(app, events.second).at("offset") == 0);
+	CHECK(end(events.first) == 48000);
+	click(app, "#crossfade-nudge-out-right");
+	CHECK(commands(app, "crossfade.nudge").size() == 3);
+	CHECK_THAT(element(app, "#crossfade-message").value("text", std::string()),
+		Catch::Matchers::ContainsSubstring("can't move"));
+
+	// The nudges are edits of their own, which Cancel keeps.
+	click(app, "#crossfade-cancel");
+	closes(app, "#crossfade-editor");
+	CHECK(eventOf(app, events.second).at("position") == 36048);
+}
