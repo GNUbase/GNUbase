@@ -2094,6 +2094,11 @@
 	{
 		image-color: #ff5270;
 	}
+	.inspector-header .inspector-color[color]
+	{
+		display: block;
+		border-radius: 5dp;
+	}
 	.inspector-header textdisplay
 	{
 		decorator: none;
@@ -2159,7 +2164,7 @@
 	{
 		decorator: none;
 	}
-	.info-line .info-field + .info-field, .status-line .status-field + .status-field
+	.info-line .info-field:not(.unavailable):not(.hidden) ~ .info-field, .status-line .status-field:not(.hidden) ~ .status-field
 	{
 		border-left-width: 1dp;
 		border-left-color: #303754;

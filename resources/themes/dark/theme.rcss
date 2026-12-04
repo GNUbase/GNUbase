@@ -2036,6 +2036,9 @@
 	.track-list .track-controls button[control=record]:not(.checked) svg.icon
 	{
 	}
+	.inspector-header .inspector-color[color]
+	{
+	}
 	.inspector-header textdisplay
 	{
 	}
@@ -2080,7 +2083,7 @@
 	.info-line .info-field textdisplay
 	{
 	}
-	.info-line .info-field + .info-field, .status-line .status-field + .status-field
+	.info-line .info-field:not(.unavailable):not(.hidden) ~ .info-field, .status-line .status-field:not(.hidden) ~ .status-field
 	{
 	}
 	.transport .display

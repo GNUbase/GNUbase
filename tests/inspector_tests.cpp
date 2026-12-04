@@ -20,6 +20,7 @@
 #include "ui/rmlui.h"
 #include "ui/tracklist.h"
 
+#include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
@@ -924,6 +925,63 @@ TEST_CASE("the default theme's inspector, info line and status line look as the 
 	test::UiApp::checkGolden("default-theme-inspector", cut(".inspector", 240));
 	test::UiApp::checkGolden("default-theme-info-line", cut("#info-line", 40));
 	test::UiApp::checkGolden("default-theme-status-line", cut("#status-line", 40));
+
+	// A line only before the fields after a shown one: with a selection range, which has no Name, Range Start is the
+	// first shown field and has none.
+	const auto line = [&window](const std::string& field)
+	{
+		window.app.shell().step(std::chrono::milliseconds(0));
+		Rml::Context& context = window.app.main().context();
+		Rml::Element* found = nullptr;
+		for (int i = 0; i < context.GetNumDocuments() && found == nullptr; ++i)
+			found = context.GetDocument(i)->QuerySelector("#info-line [info-field=" + field + "]");
+		REQUIRE(found != nullptr);
+		return found->GetBox().GetEdge(Rml::BoxArea::Border, Rml::BoxEdge::Left);
+	};
+	CHECK(line("start") > 0.0F);
+	window.display.setTool(ui::Tool::RangeSelection);
+	window.display.setRange(ui::RangeSelection{48000, 96000, {keys}});
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, "#info-line [info-field=name]", "unavailable"); }));
+	CHECK(line("start") == 0.0F);
+	CHECK(line("end") > 0.0F);
+}
+
+TEST_CASE("the default theme's inspector shows the selected track's color before its name", "[ui]")
+{
+	// #1316: a swatch in the track's color, which is user data, following a change of it; a track without a color has
+	// none.
+	Window window;
+	const uint64_t keys = window.addTrack({{"type", "midi"}, {"name", "Keys"}, {"color", "#e12ad8"}});
+	const uint64_t plain = window.addTrack({{"type", "midi"}, {"name", "Plain"}});
+	const std::string selector = ".inspector .inspector-color";
+	const auto swatch = [&window, &selector]
+	{
+		window.app.shell().step(std::chrono::milliseconds(0));
+		Rml::Context& context = window.app.main().context();
+		Rml::Element* found = nullptr;
+		for (int i = 0; i < context.GetNumDocuments() && found == nullptr; ++i)
+			found = context.GetDocument(i)->QuerySelector(selector);
+		REQUIRE(found != nullptr);
+		return found;
+	};
+	const auto shows = [&](const std::string& color)
+	{ return window.app.waitUntil([&] { return attribute(window.app, selector, "color") == color; }); };
+
+	window.list.select({keys});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	REQUIRE(shows("#e12ad8"));
+	CHECK(swatch()->GetComputedValues().background_color() == Rml::Colourb(0xe1, 0x2a, 0xd8, 255));
+	CHECK(swatch()->GetComputedValues().display() != Rml::Style::Display::None);
+	CHECK(swatch()->GetBox().GetSize().x > 0.0F);
+
+	window.call("track.set", {{"track", keys}, {"color", "#20c040"}});
+	REQUIRE(shows("#20c040"));
+	CHECK(swatch()->GetComputedValues().background_color() == Rml::Colourb(0x20, 0xc0, 0x40, 255));
+
+	window.list.select({plain});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Plain"));
+	REQUIRE(shows(""));
+	CHECK(swatch()->GetComputedValues().display() == Rml::Style::Display::None);
 }
 
 TEST_CASE("the inspector shows the selected track, and its controls change the track's channel", "[ui]")

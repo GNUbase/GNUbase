@@ -569,7 +569,9 @@ def flat_rules(theme: dict, skin, on_accent: str) -> list:
          {}),
         # Record Enable in the record color while it is off, as the transport's Record
         (".track-list .track-controls button[control=record]:not(.checked) svg.icon", {"image-color": record}, {}),
-        # The inspector's track name in the titles' font over its sections, not in a display (#1316)
+        # The inspector's track name in the titles' font over its sections, not in a display, after a swatch in the
+        # track's color, which a track without a color doesn't have (#1316)
+        (".inspector-header .inspector-color[color]", {"display": "block", "border-radius": f"{r['control']}dp"}, {}),
         (".inspector-header textdisplay", {"decorator": "none", "font-family": theme["fontFamilies"]["ui"],
                                            "font-size": f"{theme['fontSizes']['title']}dp", "font-weight": "600"}, {}),
         # Inspector sections: a bold name after a disclosure arrow, pointing down while the section is open, without a
@@ -602,9 +604,10 @@ def flat_rules(theme: dict, skin, on_accent: str) -> list:
          (skin("button-pressed"), skin("button-pressed"))),
         (".mixer-meter-scale span", {"color": c["textMuted"]}, {}),
         # The info line's values as plain bright text after their muted labels, and thin lines between the info line's
-        # and the status line's fields (#1316)
+        # and the status line's fields, before each field after a shown one (#1316)
         (".info-line .info-field textdisplay", {"decorator": "none"}, {}),
-        (".info-line .info-field + .info-field, .status-line .status-field + .status-field",
+        (".info-line .info-field:not(.unavailable):not(.hidden) ~ .info-field, "
+         ".status-line .status-field:not(.hidden) ~ .status-field",
          {"border-left-width": f"{widths['hairline']}dp", "border-left-color": c["border"], "padding-left": "12dp"},
          {}),
         (".transport .display", {"decorator": "none"}, {}),

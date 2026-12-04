@@ -117,6 +117,8 @@ no editor is displayed in the lower zone.
 
 ```
 .inspector                         contextmenu #inspector-setup
+  span.inspector-color             the track's color as background-color and in its attribute color, neither for the
+                                   default color; only the default theme shows it (#1316, themes.md)
   textdisplay.inspector-name       the track's name: a double click renames it (track.set name)
   .inspector-sections[sections=inspector]
     [section=basics]               mute, solo, listen, record, monitor, freeze, timeBase, editInPlace (button[control]),

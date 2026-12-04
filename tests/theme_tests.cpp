@@ -536,14 +536,16 @@ TEST_CASE("the default theme's bars, tabs and inspector headers are flat, the ot
 			// The inspector's track name in the titles' font, not in a display, its section headers without bars until
 			// the mouse is over them; the info line's values plain, and thin lines between the info line's and the
 			// status line's fields (#1316).
+			CHECK(value(last(".inspector-header .inspector-color[color]"), "display") == "block");
 			CHECK(value(last(".inspector-header textdisplay"), "decorator") == "none");
 			CHECK(value(last(".inspector-header textdisplay"), "font-family") ==
 				tokens.at("fontFamilies").at("ui").get<std::string>());
 			CHECK(value(last(header), "background-color") == "transparent");
 			CHECK(value(last(header + ":hover"), "background-color").rfind('#', 0) == 0);
 			CHECK(value(last(".info-line .info-field textdisplay"), "decorator") == "none");
-			const std::string divided =
-				".info-line .info-field + .info-field, .status-line .status-field + .status-field";
+			// The lines only before fields after a shown one, so that the first shown field has none.
+			const std::string divided = ".info-line .info-field:not(.unavailable):not(.hidden) ~ .info-field, "
+										".status-line .status-field:not(.hidden) ~ .status-field";
 			CHECK(value(last(divided), "border-left-color") == token("border"));
 			CHECK(value(last(divided), "border-left-width") ==
 				std::to_string(tokens.at("borderWidths").at("hairline").get<int>()) + "dp");
@@ -658,8 +660,10 @@ TEST_CASE("the default theme's bars, tabs and inspector headers are flat, the ot
 			CHECK(file("dropdown-button-hover.svg") == file("button-hover.svg"));
 			CHECK(file("dropdown-button-pressed.svg") == file("button-pressed.svg"));
 			CHECK(file("dropdown-button-disabled.svg") == file("button-disabled.svg"));
-			// The primary time display in the displays' size, as before.
+			// The primary time display in the displays' size, as before, and no swatch before the inspector's track
+			// name.
 			CHECK(value(last(".transport .primary-time"), "font-size").empty());
+			CHECK(value(last(".inspector-header .inspector-color[color]"), "display").empty());
 			// The tempo keeps the displays' skin.
 			CHECK(value(last(".transport .transport-section valuefield"), "decorator") ==
 				value(last(".display, valuefield"), "decorator"));
