@@ -184,6 +184,16 @@ namespace gnubase::engine
 				m_notesCleared = true;
 		}
 
+		// Command thread: the input that external sync takes MIDI timecode from (#197), by its key (backend/in/id), or
+		// "" for all MIDI inputs; lists the ports if they aren't yet. Audio thread: the quarter frames that came in
+		// there in the block, as take found them.
+		void followTimecode(const std::string& key)
+		{
+			listOnce();
+			m_timecodePort.store(chordPadPortHash(key), std::memory_order_relaxed);
+		}
+		const audio::MidiBuffer& timecode() const noexcept { return m_timecode; }
+
 		// Inputs that can be open at once.
 		static constexpr size_t g_maxInputs = 256;
 
@@ -316,7 +326,9 @@ namespace gnubase::engine
 		std::atomic<bool> m_padListen{false};
 		// Per input slot, chordPadPortHash of its port's key, for the MIDI input that the remote keys come from.
 		std::array<std::atomic<uint64_t>, g_maxInputs> m_slotHashes{};
-		graph::EventBuffer m_delivered{64}; // audio thread: one message's events (deliver)
+		graph::EventBuffer m_delivered{64};      // audio thread: one message's events (deliver)
+		std::atomic<uint64_t> m_timecodePort{0}; // followTimecode's port, chordPadPortHash of its key
+		audio::MidiBuffer m_timecode{256};       // audio thread: the block's quarter frames from it
 		std::atomic<size_t> m_monitorDropped{0};
 		// MIDI output: what the audio thread queued, the open outputs by slot and their keys, and the thread that
 		// sends to them, woken by the audio thread.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/audio/syncinput.h"
 #include "engine/graph/processor.h"
 #include "engine/schema.h"
 #include "engine/time/tempomap.h"
@@ -17,6 +18,7 @@ namespace gnubase::engine
 {
 	class Engine;
 	class MidiPorts;
+	class Transport;
 
 	// What the project's synchronization destinations send (reference manual pp. 1510-1511), for the generator.
 	struct SyncOptions
@@ -71,8 +73,9 @@ namespace gnubase::engine
 		time::FrameRate m_mtcRate;  // the frame rate MTC runs at
 	};
 
-	// The project synchronization setup's destinations (reference manual pp. 1507-1511): sync.get and sync.set, and
-	// the generator that sends their messages to the MIDI output ports. The settings last while the engine runs.
+	// The project synchronization setup (reference manual pp. 1507-1511): sync.get and sync.set, the generator that
+	// sends the destinations' messages to the MIDI output ports, and the follower of incoming MIDI timecode that the
+	// Sources page sets up. The settings last while the engine runs.
 	class SyncOutput
 	{
 	public:
@@ -87,8 +90,15 @@ namespace gnubase::engine
 			double sampleRate, time::FrameRate rate, double startTime, MidiPorts& midi, HostTime time,
 			double deviceRate) noexcept;
 
+		// Audio thread, before the transport plays the block that starts at device frame blockStart: while external
+		// sync follows MIDI timecode, the quarter frames that came in (MidiPorts::timecode) start, move or stop the
+		// transport (SyncFollower), latency the device's output latency in frames.
+		void follow(const audio::MidiBuffer& timecode, int64_t blockStart, uint32_t frames, uint32_t latency,
+			Transport& transport, double sampleRate, time::FrameRate rate, double startTime) noexcept;
+
 	private:
-		// What the audio thread needs of the settings: the output slots (MidiPorts::outputSlot) and the options.
+		// What the audio thread needs of the settings: the output slots (MidiPorts::outputSlot), the options and
+		// whether and how it follows MIDI timecode.
 		struct Config
 		{
 			std::array<int, g_maxPorts> clockSlots{};
@@ -96,10 +106,14 @@ namespace gnubase::engine
 			std::array<int, g_maxPorts> mtcSlots{};
 			size_t mtcCount = 0;
 			SyncOptions options;
+			bool follow = false;
+			FollowOptions followOptions;
 		};
 
 		Json m_settings; // command thread: as sync.get returns them
 		rt::TripleBuffer<Config> m_config;
 		SyncGenerator m_generator;
+		SyncFollower m_follower;
+		bool m_following = false; // audio thread: the follower's config.follow
 	};
 }

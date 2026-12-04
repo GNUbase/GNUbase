@@ -1921,6 +1921,9 @@ namespace gnubase::engine
 			}
 		}
 		m_playback.beginBlock();
+		m_sync.follow(m_midi.timecode(), static_cast<int64_t>(block.position), block.frames,
+			m_outputLatency.load(std::memory_order_relaxed), m_transport, program.sampleRate, program.frameRate,
+			program.startTime);
 		graph::TransportBlock transport = m_transport.advance(block.frames, program.arranger.get());
 		const bool midiPlaying = transport.playing || transport.countInFrames != 0;
 		const bool reset = m_midiReset.exchange(false, std::memory_order_acq_rel);

@@ -838,9 +838,12 @@ TEST_CASE("rendering a project through the dummy device passes the RT checker", 
 	CHECK(g_violations == 0);
 }
 
-TEST_CASE("MIDI clock and timecode to MIDI output ports, with cycle jumps and stops, pass the RT checker", "[unit]")
+TEST_CASE("MIDI clock and timecode to MIDI output ports, with cycle jumps and stops, and following the timecode pass "
+		  "the RT checker",
+	"[unit]")
 {
-	// #197: SyncOutput makes the messages and queues them for the ports on the audio thread.
+	// #197: SyncOutput makes the messages and queues them for the ports on the audio thread, and follows the timecode
+	// that comes back at the loopback's input.
 	using gnubase::engine::Json;
 	auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
 	dummy->addLoopback("Clock");
@@ -857,7 +860,8 @@ TEST_CASE("MIDI clock and timecode to MIDI output ports, with cycle jumps and st
 	run("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
 	run("sync.set",
 		{{"midiClock", {{"ports", {"dummy/out/Clock"}}, {"sendInStop", true}}},
-			{"mtc", {{"ports", {"dummy/out/Clock"}}}}});
+			{"mtc", {{"ports", {"dummy/out/Clock"}}}},
+			{"sources", {{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Clock"}}}});
 	run("transport.set", {{"left", 0}, {"right", 3000}, {"cycle", true}});
 	run("audio.render", {{"frames", 64}}); // the new graph
 

@@ -464,6 +464,7 @@ namespace gnubase::engine
 			}
 			m_sectionPadOf.fill(0);
 		}
+		m_timecode.clear();
 		m_queue.take(block.time, sampleRate, block.frames,
 			[this, &block, &allInputs, &pads, &padKeys, &ports](int slot, const audio::MidiMessage& message)
 			{
@@ -484,6 +485,9 @@ namespace gnubase::engine
 				// The remote keys come from all MIDI inputs, or only from the chosen one, which may be outside them.
 				const uint64_t hash = m_slotHashes[static_cast<size_t>(slot)].load(std::memory_order_relaxed);
 				const bool remote = padKeys.portHash == 0 ? inAll : hash == padKeys.portHash;
+				if (const uint64_t from = m_timecodePort.load(std::memory_order_relaxed);
+					message.bytes[0] == 0xF1 && (from == 0 ? inAll : hash == from))
+					m_timecode.add(message);
 				if (m_padListen.load(std::memory_order_relaxed) && message.size == 3 &&
 					(status == 0x90 || status == 0x80))
 				{

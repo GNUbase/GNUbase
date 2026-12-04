@@ -238,6 +238,20 @@ namespace gnubase::engine
 		m_stopAt = -1;
 	}
 
+	void Transport::chase(time::Samples position) noexcept
+	{
+		m_stopAt = -1;
+		if (position >= 0)
+		{
+			locateTo(std::min(position, g_maxPosition));
+			m_playing = true;
+			return;
+		}
+		m_playing = false;
+		m_recording = false;
+		m_recordAt = -1;
+	}
+
 	void Transport::apply(const Request& request) noexcept
 	{
 		switch (request.type)
