@@ -499,21 +499,34 @@ namespace gnubase::engine
 			const EventSpan out = eventSpan(project, from);
 			const EventSpan in = eventSpan(project, to);
 
-			// The events after the one fading in on its lane that move with it: until the end, or until a gap.
-			std::vector<std::pair<time::Samples, ObjectId>> after;
+			// The audio after the one fading in on its lane that moves with it, until the end or until a gap: its
+			// events, and the track's audio parts when it is in none (reference manual p. 391). Start, end and id.
+			std::vector<std::tuple<time::Samples, time::Samples, ObjectId>> after;
 			if (chaining != "none")
+			{
 				for (const auto& [id, event] : project.audioEvents)
 					if (id != toId && id != fromId && event.track == to.track && event.part == to.part &&
 						event.lane == to.lane && eventSpan(project, event).start > in.start)
-						after.emplace_back(eventSpan(project, event).start, id);
+						after.emplace_back(eventSpan(project, event).start, eventSpan(project, event).end, id);
+				if (to.part == 0)
+					for (const auto& [id, part] : project.audioParts)
+					{
+						const time::Samples start = time::toSamples(part.position, project.tempo, project.sampleRate);
+						if (part.track == to.track && part.lane == to.lane && start > in.start)
+							after.emplace_back(start,
+								time::toSamples({part.position.base, part.position.value + part.length}, project.tempo,
+									project.sampleRate),
+								id);
+					}
+			}
 			std::sort(after.begin(), after.end());
 			std::vector<ObjectId> moved = {toId};
 			time::Samples reach = in.end;
-			for (const auto& [start, id] : after)
+			for (const auto& [start, end, id] : after)
 			{
 				if (chaining == "untilGap" && start > reach)
 					break;
-				reach = std::max(reach, eventSpan(project, project.audioEvents.at(id)).end);
+				reach = std::max(reach, end);
 				moved.push_back(id);
 			}
 
@@ -871,8 +884,9 @@ namespace gnubase::engine
 				"the audio stays where it is; fadeOut or fadeIn: only that fade's end of the area, so it gets longer "
 				"or shorter, and fades longer than the overlap get shorter; audio: event with its audio, and the end "
 				"of the event fading out with it, so the area keeps its size. chaining (for audio): none (the "
-				"default), untilGap moves the events after event on its lane up to the next gap with it, untilEnd all "
-				"of them. Refused if the events can't follow, as far as their clips reach and unlocked, or if the "
+				"default), untilGap moves the events after event on its lane up to the next gap with it, and the "
+				"track's audio parts there when event is in none, untilEnd all of them. Refused if the events can't "
+				"follow, as far as their clips reach and unlocked, or if the "
 				"crossfade would no longer play. Returns the events changed: the one fading out, event and those that "
 				"moved.",
 				object({{"event", id}, {"delta", integer},

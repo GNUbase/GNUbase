@@ -3,17 +3,18 @@
      crossfade from the audio event in the document's attribute from into the one in to. ui::EventDisplay opens it
      (audio.crossfade on events that crossfade). Its Lua reads the crossfade when the dialog shows: its mode, the
      curves of its fade out and fade in, and their lengths in milliseconds, up to the overlap of the two events. OK
-     sends them with crossfade.set, a length left as shown as it was, not rounded to the 0.1 ms shown; Remove removes
-     the crossfade (crossfade.remove), Cancel drops the changes. As Default (p. 391) makes the mode, shapes and length
-     shown (the longer fade's) the default crossfade (the user setting editing.defaultCrossfade) that new crossfades
-     get, and Recall Default shows the default's; both leave the dialog open. The Play buttons (p. 392) audition the
-     crossfade's parts: Play Fade Out, Play Crossfade and Play Fade In play the track from a position to an end with
-     audition.start, and closing the dialog stops the audition. The Presets menu (p. 391) shows a preset's settings as
-     Recall Default shows the default's; Save Preset saves what As Default would keep as a preset of the name typed
-     (crossfade.savePreset), Remove Preset removes the one chosen (crossfade.removePreset). With Symmetric Fades on
-     (p. 391), a change of the fade out's or the fade in's curve or length gives the other one the same. The Nudge
-     buttons (pp. 390-393) move the crossfade's area or the audio of the event fading in by the nudge range, each
-     press a crossfade.nudge of its own. -->
+     sends them with crossfade.set, a length left as shown as it was, not rounded to the 0.1 ms shown; Remove
+     removes the crossfade (crossfade.remove), Cancel drops what the fields changed. As Default (p. 391) makes the
+     mode, shapes and length shown (the longer fade's) the default crossfade (the user setting
+     editing.defaultCrossfade) that new crossfades get, and Recall Default shows the default's; both leave the
+     dialog open. The Play buttons (p. 392) audition the crossfade's parts: Play Fade Out, Play Crossfade and Play
+     Fade In play the track from a position to an end with audition.start, and closing the dialog stops the
+     audition. The Presets menu (p. 391) shows a preset's settings as Recall Default shows the default's; Save
+     Preset saves what As Default would keep as a preset of the name typed (crossfade.savePreset), Remove Preset
+     removes the one chosen (crossfade.removePreset). With Symmetric Fades on (p. 391), a change of the fade out's
+     or the fade in's curve or length gives the other one the same. The Nudge buttons (pp. 390-393) move the
+     crossfade's area or the audio of the event fading in by the nudge range, each press a crossfade.nudge of its
+     own: an edit Cancel keeps, which Undo takes back one at a time. -->
 <rml>
 <head>
 	<title>Crossfade</title>

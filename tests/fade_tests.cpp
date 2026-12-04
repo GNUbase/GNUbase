@@ -1339,6 +1339,31 @@ TEST_CASE("crossfade.nudge moves a crossfade's area, or the audio of the event f
 	run(client, "history.undo");
 	unchanged();
 
+	// The chaining takes the track's audio parts on the lane after the events too (reference manual p. 391); a locked
+	// one refuses the nudge, as a locked event does.
+	const ObjectId part = run(client, "audioPart.add", {{"track", track}, {"position", 6000}, {"length", 500}})
+							  .at("part")
+							  .at("id")
+							  .get<ObjectId>();
+	const auto partPosition = [&client, part]
+	{ return run(client, "event.get", {{"events", {part}}}).at("events").at(0).at("start").get<int64_t>(); };
+	CHECK(nudge({{"delta", 100}, {"move", "audio"}, {"chaining", "untilGap"}}).at("events") == Json{a, b, c, part});
+	CHECK(partPosition() == 6100);
+	CHECK(span(d) == Span{7000, 12000, 1000});
+	run(client, "history.undo");
+	CHECK(nudge({{"delta", 100}, {"move", "audio"}, {"chaining", "untilEnd"}}).at("events") == Json{a, b, c, part, d});
+	CHECK(partPosition() == 6100);
+	run(client, "history.undo");
+	nudge({{"delta", 100}, {"move", "audio"}});
+	CHECK(partPosition() == 6000);
+	run(client, "history.undo");
+	run(client, "event.set", {{"events", {part}}, {"lock", true}});
+	CHECK_THAT(
+		reject(client, "crossfade.nudge", {{"event", b}, {"delta", 100}, {"move", "audio"}, {"chaining", "untilGap"}}),
+		ContainsSubstring("locked"));
+	CHECK(partPosition() == 6000);
+	unchanged();
+
 	// A nudge that would end the crossfade, or that the events can't follow, changes nothing.
 	CHECK_THAT(reject(client, "crossfade.nudge", {{"event", b}, {"delta", 1000}, {"move", "fadeIn"}}),
 		ContainsSubstring("end the crossfade"));
