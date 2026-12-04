@@ -569,9 +569,13 @@ def flat_rules(theme: dict, skin, on_accent: str) -> list:
          {}),
         # Record Enable in the record color while it is off, as the transport's Record
         (".track-list .track-controls button[control=record]:not(.checked) svg.icon", {"image-color": record}, {}),
-        # Inspector sections: a bold name after a disclosure arrow, pointing down while the section is open
+        # The inspector's track name in the titles' font over its sections, not in a display (#1316)
+        (".inspector-header textdisplay", {"decorator": "none", "font-family": theme["fontFamilies"]["ui"],
+                                           "font-size": f"{theme['fontSizes']['title']}dp", "font-weight": "600"}, {}),
+        # Inspector sections: a bold name after a disclosure arrow, pointing down while the section is open, without a
+        # bar under it until the mouse is over it (#1316)
         (".inspector-section button.section-header",
-         {"decorator": skin("disclosure-open"), "background-color": mix(c["surface"], c["surfaceRaised"], .8),
+         {"decorator": skin("disclosure-open"), "background-color": "transparent",
           "border-radius": f"{r['control']}dp", "color": c["text"], "font-weight": "600", "padding-left": "22dp"},
          {"decorator": skin("disclosure-open"), "color": c["text"]}),
         (".inspector-section.collapsed button.section-header", {"decorator": skin("disclosure-closed")},
@@ -585,6 +589,12 @@ def flat_rules(theme: dict, skin, on_accent: str) -> list:
         (".mixer-channel", {"background-color": c["surfaceRaised"], "border-radius": f"{r['panel']}dp",
                             "border-right-color": c["background"]}, {}),
         (".mixer-channel-name", {"font-weight": "600"}, {}),
+        # The info line's values as plain bright text after their muted labels, and thin lines between the info line's
+        # and the status line's fields (#1316)
+        (".info-line .info-field textdisplay", {"decorator": "none"}, {}),
+        (".info-line .info-field + .info-field, .status-line .status-field + .status-field",
+         {"border-left-width": f"{widths['hairline']}dp", "border-left-color": c["border"], "padding-left": "12dp"},
+         {}),
         (".transport .display", {"decorator": "none"}, {}),
         # The tempo too, a value field the general rules give the displays' skin (#1342)
         (".transport .transport-section valuefield", {"decorator": "none"}, {"decorator": skin("display")}),

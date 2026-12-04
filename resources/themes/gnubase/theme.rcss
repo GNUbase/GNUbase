@@ -2094,10 +2094,17 @@
 	{
 		image-color: #ff5270;
 	}
+	.inspector-header textdisplay
+	{
+		decorator: none;
+		font-family: Inter;
+		font-size: 15dp;
+		font-weight: 600;
+	}
 	.inspector-section button.section-header
 	{
 		decorator: svg-ninepatch(disclosure-open.svg, 6 6 6 20);
-		background-color: #161a30;
+		background-color: transparent;
 		border-radius: 5dp;
 		color: #f1f4ff;
 		font-weight: 600;
@@ -2124,6 +2131,16 @@
 	.mixer-channel-name
 	{
 		font-weight: 600;
+	}
+	.info-line .info-field textdisplay
+	{
+		decorator: none;
+	}
+	.info-line .info-field + .info-field, .status-line .status-field + .status-field
+	{
+		border-left-width: 1dp;
+		border-left-color: #303754;
+		padding-left: 12dp;
 	}
 	.transport .display
 	{

@@ -533,6 +533,19 @@ TEST_CASE("the default theme's bars, tabs and inspector headers are flat, the ot
 			CHECK(value(last(".transport .primary-time"), "color") == token("text"));
 			CHECK(value(last(".transport .primary-time"), "font-size") ==
 				std::to_string(tokens.at("fontSizes").at("display").get<int>()) + "dp");
+			// The inspector's track name in the titles' font, not in a display, its section headers without bars until
+			// the mouse is over them; the info line's values plain, and thin lines between the info line's and the
+			// status line's fields (#1316).
+			CHECK(value(last(".inspector-header textdisplay"), "decorator") == "none");
+			CHECK(value(last(".inspector-header textdisplay"), "font-family") ==
+				tokens.at("fontFamilies").at("ui").get<std::string>());
+			CHECK(value(last(header), "background-color") == "transparent");
+			CHECK(value(last(header + ":hover"), "background-color").rfind('#', 0) == 0);
+			CHECK(value(last(".info-line .info-field textdisplay"), "decorator") == "none");
+			const std::string divided = ".info-line .info-field + .info-field, .status-line .status-field + .status-field";
+			CHECK(value(last(divided), "border-left-color") == token("border"));
+			CHECK(value(last(divided), "border-left-width") ==
+				std::to_string(tokens.at("borderWidths").at("hairline").get<int>()) + "dp");
 			// Zones as rounded panels on the surface.
 			CHECK(!value(last(".docking [zone]"), "border-radius").empty());
 			CHECK(value(last(".docking [zone]"), "background-color") == token("surface"));

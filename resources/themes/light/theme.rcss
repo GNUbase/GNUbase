@@ -2036,6 +2036,9 @@
 	.track-list .track-controls button[control=record]:not(.checked) svg.icon
 	{
 	}
+	.inspector-header textdisplay
+	{
+	}
 	.inspector-section button.section-header
 	{
 		decorator: svg-ninepatch(disclosure-open.svg, 6 6 6 6);
@@ -2057,6 +2060,12 @@
 	{
 	}
 	.mixer-channel-name
+	{
+	}
+	.info-line .info-field textdisplay
+	{
+	}
+	.info-line .info-field + .info-field, .status-line .status-field + .status-field
 	{
 	}
 	.transport .display

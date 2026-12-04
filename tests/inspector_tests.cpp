@@ -883,6 +883,49 @@ TEST_CASE("the info line shows the selected automation points, and its Terminato
 	CHECK(element(window.app, "#info-line [info-field=name] .info-label").at("text") == "Description");
 }
 
+TEST_CASE("the default theme's inspector, info line and status line look as the mockup shows them", "[ui]")
+{
+	// #1316: the track's name in the titles' font over section headers without bars, the info line's values plain after
+	// their muted labels, and thin lines between the info line's and the status line's fields. CI's screens are 1024
+	// pixels wide.
+	Window window(1000);
+	window.app.appUi().docking().setVisible("project", "statusLine", true);
+	const uint64_t keys = window.addTrack({{"type", "midi"}, {"name", "Keys"}, {"color", "#e12ad8"}});
+	const uint64_t verse = window.addPart(keys, 4 * g_quarter, 8 * g_quarter, "Verse");
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("midiParts").size() == 1; }));
+	window.list.select({keys});
+	window.display.select({verse});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	REQUIRE(window.shows("#info-line textdisplay[field=name]", "Verse"));
+	REQUIRE(window.app.waitUntil([&] { return !element(window.app, "#record-time").value("text", "").empty(); }));
+	window.app.shell().step(std::chrono::milliseconds(0));
+
+	// Each of them cut from the window, the inspector's top only, so that its later sections don't touch the image.
+	const ui::Image shot = window.app.screenshot("inspector-info-status-window", {1000, 600});
+	const auto cut = [&](const std::string& selector, int most)
+	{
+		const Json box = element(window.app, selector).at("box");
+		const int x = box.at("x").get<int>();
+		const int y = box.at("y").get<int>();
+		const int width = box.at("width").get<int>();
+		const int height = std::min(box.at("height").get<int>(), most);
+		REQUIRE(x >= 0);
+		REQUIRE(y >= 0);
+		REQUIRE(x + width <= shot.width);
+		REQUIRE(y + height <= shot.height);
+		ui::Image part{width, height, {}};
+		for (int row = y; row < y + height; ++row)
+		{
+			const auto begin = shot.pixels.begin() + (((static_cast<std::ptrdiff_t>(row) * shot.width) + x) * 4);
+			part.pixels.insert(part.pixels.end(), begin, begin + (static_cast<std::ptrdiff_t>(width) * 4));
+		}
+		return part;
+	};
+	test::UiApp::checkGolden("default-theme-inspector", cut(".inspector", 240));
+	test::UiApp::checkGolden("default-theme-info-line", cut("#info-line", 40));
+	test::UiApp::checkGolden("default-theme-status-line", cut("#status-line", 40));
+}
+
 TEST_CASE("the inspector shows the selected track, and its controls change the track's channel", "[ui]")
 {
 	Window window;
