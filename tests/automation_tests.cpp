@@ -7,6 +7,7 @@
 #include "engine/graph/events.h"
 #include "engine/graph/graph.h"
 #include "engine/midi/midivalues.h"
+#include "engine/processors/builtin.h"
 #include "engine/processors/testsynth.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
@@ -739,6 +740,157 @@ TEST_CASE("instrument parameter automation reaches the built-in instrument", "[i
 	};
 	CHECK(peak(0, 12000) == 0.0f);
 	CHECK(peak(12000, 18000) > 0.4f);
+}
+
+TEST_CASE("a MIDI track automates the parameters of the instrument it plays", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const ObjectId synth = idOf(run(client, "track.add", {{"type", "instrument"}}), "track");
+	run(client, "channel.set", {{"channel", channelOf(client, synth)}, {"instrument", "testSynth"}});
+	const ObjectId midi = idOf(run(client, "track.add", {{"type", "midi"}}), "track");
+	const Json level = {{"type", "instrument"}, {"parameter", processors::TestSynth::Level}};
+	// Not routed to an instrument, it has none.
+	CHECK_THAT(reject(client, "automationLane.add", {{"track", midi}, {"target", level}}),
+		ContainsSubstring("routed to an instrument"));
+	run(client, "channel.set", {{"channel", channelOf(client, midi)}, {"output", channelOf(client, synth)}});
+
+	// Its targets have the instrument's parameters, grouped under the instrument's name, with their values.
+	const auto targetOf = [&client, midi, &level]
+	{
+		Json found;
+		const Json targets = run(client, "automationLane.targets", {{"track", midi}}).at("targets");
+		for (const Json& target : targets)
+			if (target.at("target") == level)
+				found = target;
+		return found;
+	};
+	REQUIRE(targetOf().is_object());
+	CHECK(targetOf().at("group") == processors::findBuiltin("testSynth")->name);
+	CHECK(targetOf().at("lane") == 0);
+
+	const ObjectId part =
+		idOf(run(client, "midiPart.add", {{"track", midi}, {"position", 0}, {"length", ticks(48000)}}), "part");
+	run(client, "note.add",
+		{{"part", part},
+			{"notes",
+				{{{"position", 0}, {"length", ticks(6000)}, {"pitch", 69}, {"velocity", 1.0}},
+					{{"position", ticks(12000)}, {"length", ticks(6000)}, {"pitch", 69}, {"velocity", 1.0}}}}});
+	const ObjectId lane = idOf(run(client, "automationLane.add", {{"track", midi}, {"target", level}}), "lane");
+	CHECK(targetOf().at("lane") == lane);
+	run(client, "automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", 0.0}, {"shape", "step"}},
+					{{"position", ticks(9000)}, {"value", 0.5}, {"shape", "step"}}}}});
+
+	// Saved and loaded with the project.
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "routed.dawproject").u8string();
+	run(client, "project.save", {{"path", path}});
+	run(client, "project.load", {{"path", path}});
+	REQUIRE(run(client, "automationLane.list").at("lanes").size() == 1);
+
+	// The test synth takes its level when a note starts: silent first, then loud.
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 18000}});
+	const std::vector<float> output = run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 18000}})
+										  .at("samples")
+										  .get<std::vector<float>>();
+	const auto peak = [&output](size_t begin, size_t end)
+	{
+		float result = 0.0f;
+		for (size_t i = begin; i < end; ++i)
+			result = std::max(result, std::abs(output[i]));
+		return result;
+	};
+	CHECK(peak(0, 12000) == 0.0f);
+	CHECK(peak(12000, 18000) > 0.4f);
+}
+
+TEST_CASE("a MIDI track's instrument lanes play while it is heard and routed, the older first, the instrument track's "
+		  "own lane before them",
+	"[integration]")
+{
+	const gnubase::test::TempDir folder; // outlives the engine, which plays the freeze file
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	run(client, "project.save", {{"path", (folder.path() / "routed.dawproject").u8string()}});
+	const ObjectId synth = idOf(run(client, "track.add", {{"type", "instrument"}}), "track");
+	const ObjectId synthChannel = channelOf(client, synth);
+	run(client, "channel.set", {{"channel", synthChannel}, {"instrument", "testSynth"}});
+	const Json level = {{"type", "instrument"}, {"parameter", processors::TestSynth::Level}};
+	const auto addLane = [&client, &level](ObjectId track, double value)
+	{
+		const ObjectId lane = idOf(run(client, "automationLane.add", {{"track", track}, {"target", level}}), "lane");
+		run(client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", value}}}}});
+	};
+	std::array<ObjectId, 2> midi{};
+	for (ObjectId& track : midi)
+	{
+		track = idOf(run(client, "track.add", {{"type", "midi"}}), "track");
+		run(client, "channel.set", {{"channel", channelOf(client, track)}, {"output", synthChannel}});
+	}
+	addLane(midi[0], 0.25);
+	addLane(midi[1], 0.5);
+	// The value the instrument's level plays, or -1 for none: its static value, or no level at all.
+	const auto played = [&engine, synth]
+	{
+		const AutomationTarget target{AutomationTargetType::Instrument, processors::TestSynth::Level, 0, 0, 0};
+		for (const RenderChannel& channel : engine.renderSnapshots().acquire().channels)
+			if (channel.track == synth)
+			{
+				const std::unique_ptr<ChannelAutomation> automation = channelAutomation(channel, 6.0);
+				for (const PlayedLane& lane : automation->lanes)
+					if (lane.target == target && !lane.points.empty())
+						return lane.points.front().value;
+			}
+		return -1.0;
+	};
+	const auto set = [&client](ObjectId track, const char* key, bool on)
+	{ run(client, "channel.set", {{"channel", channelOf(client, track)}, {key, on}}); };
+
+	// Of two MIDI tracks' lanes of one parameter the older plays.
+	CHECK(played() == 0.25);
+	// A muted, soloed-out or disabled MIDI track's lane plays nothing; heard again, it plays.
+	set(midi[0], "mute", true);
+	CHECK(played() == 0.5);
+	set(midi[1], "mute", true);
+	CHECK(played() == -1.0);
+	set(midi[0], "mute", false);
+	set(midi[1], "mute", false);
+	CHECK(played() == 0.25);
+	set(midi[1], "solo", true);
+	CHECK(played() == 0.5);
+	set(midi[1], "solo", false);
+	CHECK(played() == 0.25);
+	run(client, "track.set", {{"track", midi[0]}, {"enabled", false}});
+	CHECK(played() == 0.5);
+	run(client, "track.set", {{"track", midi[0]}, {"enabled", true}});
+	CHECK(played() == 0.25);
+
+	// Routed elsewhere, its lane plays nothing; routed back, it plays again.
+	run(client, "channel.set", {{"channel", channelOf(client, midi[0])}, {"output", 0}});
+	CHECK(played() == 0.5);
+	run(client, "channel.set", {{"channel", channelOf(client, midi[0])}, {"output", synthChannel}});
+	CHECK(played() == 0.25);
+
+	// To a frozen instrument track, neither plays.
+	const ObjectId part =
+		idOf(run(client, "midiPart.add", {{"track", synth}, {"position", 0}, {"length", ticks(4800)}}), "part");
+	run(client, "note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", ticks(2400)}, {"pitch", 69}, {"velocity", 1.0}}}}});
+	const Json job = run(client, "track.freeze", {{"tracks", {synth}}, {"tail", 0}});
+	REQUIRE(gnubase::test::waitForJob(client, job.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	CHECK(played() == -1.0);
+	run(client, "track.unfreeze", {{"tracks", {synth}}});
+	CHECK(played() == 0.25);
+
+	// The instrument track's own lane of the parameter wins over theirs.
+	addLane(synth, 0.75);
+	CHECK(played() == 0.75);
 }
 
 TEST_CASE("automation follows moved events and parts when the setting is on", "[unit]")
@@ -2027,6 +2179,37 @@ TEST_CASE("section parameters' automation lanes have their ranges and are saved 
 	// A copy of the track has them too.
 	const ObjectId copy = idOf(run(client, "track.duplicate", {{"track", opened}}), "track");
 	CHECK(run(client, "automationLane.list", {{"track", copy}}).at("lanes").size() == 2);
+}
+
+TEST_CASE("poly pressure lanes automate one pitch's pressure on MIDI and instrument tracks, and are saved", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId audio = idOf(run(client, "track.add", {{"type", "audio"}}), "track");
+	const ObjectId midi = idOf(run(client, "track.add", {{"type", "midi"}}), "track");
+	const Json pressure = {{"type", "polyPressure"}, {"number", 60}, {"channel", 2}}; // C3 on MIDI channel 3
+	const ObjectId lane = idOf(run(client, "automationLane.add", {{"track", midi}, {"target", pressure}}), "lane");
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", 0.25}}, {{"position", 960}, {"value", 1.0}}}}});
+	CHECK_THAT(reject(client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", 1.5}}}}}),
+		ContainsSubstring("from 0 to 1"));
+	const auto badLane = [&](ObjectId track, const Json& target)
+	{ return reject(client, "automationLane.add", {{"track", track}, {"target", target}}); };
+	CHECK_THAT(badLane(audio, {{"type", "polyPressure"}, {"number", 60}}), ContainsSubstring("MIDI and instrument"));
+	CHECK_THAT(badLane(midi, {{"type", "polyPressure"}}), ContainsSubstring("target.number"));
+	CHECK_THAT(badLane(midi, {{"type", "polyPressure"}, {"number", 128}}), ContainsSubstring("target.number"));
+	CHECK_THAT(badLane(midi, {{"type", "polyPressure"}, {"number", 60}, {"parameter", 1}}),
+		ContainsSubstring("target.parameter"));
+
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "pressure.dawproject").u8string();
+	run(client, "project.save", {{"path", path}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", path}});
+	const Json lanes = run(client, "automationLane.list").at("lanes");
+	REQUIRE(lanes.size() == 1);
+	CHECK(lanes.at(0).at("target") == pressure);
+	CHECK(lanes.at(0).at("points").size() == 2);
 }
 
 TEST_CASE("a lane of the limiter's switch plays it bypassed with its look-ahead, and limits once it turns it on",

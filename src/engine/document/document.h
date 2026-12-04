@@ -962,13 +962,14 @@ namespace gnubase::engine
 		ChannelPressure, // channel; 0 to 1
 		MidiEffect,      // a parameter of the MIDI effect in one of the channel's MIDI slots, in its range: number and
 						 // parameter
+		PolyPressure,    // number (the pitch) and channel; 0 to 1
 	};
 
 	struct AutomationTarget
 	{
 		AutomationTargetType type = AutomationTargetType::Volume;
 		uint32_t parameter = 0; // Instrument, Plugin, Strip and MidiEffect: the parameter's id
-		uint8_t number = 0;     // Controller: 0-127; MidiEffect: the slot, 0-3 the MIDI inserts, 4-7 the MIDI sends
+		uint8_t number = 0;     // Controller: 0-127; PolyPressure: the pitch; MidiEffect: the slot, 0-7
 		uint8_t channel = 0;    // the MIDI types: 0-15
 		ObjectId slot = 0;      // Plugin: the slot
 	};
@@ -1872,6 +1873,10 @@ namespace gnubase::engine
 
 	// The link group a VCA fader's channel controls, or none.
 	const LinkGroup* controlledBy(const Project& project, ObjectId vca);
+
+	// The channel whose instrument a track's instrument lanes automate: an instrument track's or rack return's own,
+	// and the instrument channel a MIDI track plays (#639); none for other tracks and a MIDI track routed elsewhere.
+	const Channel* instrumentChannelOf(const Project& project, const Track& track);
 
 	// The VCA faders that control a channel, nearest first: the one of its link group, the one of that VCA fader's
 	// group, and so on (nested VCA faders, reference manual p. 518). Stops before a VCA fader it has met, so a loop

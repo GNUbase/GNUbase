@@ -13,6 +13,7 @@
 #include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
 #include "engine/engine.h"
+#include "engine/midi/chords.h"
 #include "engine/processors/builtin.h"
 #include "engine/processors/builtinplugin.h"
 #include "engine/processors/midieffects.h"
@@ -397,9 +398,9 @@ namespace gnubase::engine
 			return {{"parameters", std::move(parameters)}};
 		}
 
-		// What a track's automation tracks can show (reference manual p. 880): its channel's parameters, and on MIDI
-		// and instrument tracks pitch bend, channel pressure and the controllers, each with the lane the track has for
-		// it.
+		// What a track's automation tracks can show (reference manual p. 880): its channel's parameters, a MIDI track's
+		// instrument's, and on MIDI and instrument tracks pitch bend, channel pressure, the controllers and each
+		// pitch's poly pressure, each with the lane the track has for it.
 		Json listAutomationTargets(Project& project, CommandContext& context)
 		{
 			const auto id = context.parameters().at("track").get<ObjectId>();
@@ -434,6 +435,13 @@ namespace gnubase::engine
 						processors::findMidiEffect(midiEffectSlot(channel, parameter.target.number).effect)->name;
 				add(parameter.target, describe(project, channel, parameter), group);
 			}
+			// A MIDI track's also those of the instrument it plays (#639), as that instrument's channel has them.
+			if (track->second.type == TrackType::Midi)
+				if (const Channel* played = instrumentChannelOf(project, track->second))
+					for (const ChannelParameter& parameter : channelParameters(project, *played))
+						if (parameter.target.type == AutomationTargetType::Instrument)
+							add(parameter.target, describe(project, *played, parameter),
+								processors::findBuiltin(played->instrument)->name);
 			if (track->second.type != TrackType::Midi && track->second.type != TrackType::Instrument)
 				return {{"targets", std::move(targets)}};
 			const auto midi = [&](AutomationTargetType type, uint8_t number, const std::string& name, double value)
@@ -450,6 +458,9 @@ namespace gnubase::engine
 			for (int number = 0; number < 128; ++number)
 				midi(AutomationTargetType::Controller, static_cast<uint8_t>(number),
 					"Controller " + std::to_string(number), 0.0);
+			for (int pitch = 0; pitch < 128; ++pitch)
+				midi(AutomationTargetType::PolyPressure, static_cast<uint8_t>(pitch),
+					"Poly Pressure " + midi::pitchName(pitch), 0.0);
 			return {{"targets", std::move(targets)}};
 		}
 
@@ -739,9 +750,10 @@ namespace gnubase::engine
 		add(engine,
 			{"automationLane.targets", 1,
 				"What a track's automation lanes can automate, in the order automation tracks offer them: its "
-				"channel's parameters as parameter.list returns them, then on MIDI and instrument tracks pitch bend, "
-				"channel pressure and controllers 0 to 127 (MIDI channel 0, from 0 to 1, pitch bend's default 0.5; a "
-				"MIDI "
+				"channel's parameters as parameter.list returns them (on a MIDI track routed to an instrument track or "
+				"a rack return, the instrument targets of the instrument it plays), then on MIDI and instrument "
+				"tracks pitch bend, channel pressure, controllers 0 to 127 and poly pressure per pitch 0 to 127 "
+				"(polyPressure, target.number the pitch; MIDI channel 0, from 0 to 1, pitch bend's default 0.5; a MIDI "
 				"track whose midiChannel is set, channel.set, plays them on that channel). "
 				"Each also has group (Channel, the instrument's or plugin's name, Pre, Equalizer or Strip for the "
 				"channel strip's sections, or MIDI) and lane, the id of the "

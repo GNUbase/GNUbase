@@ -949,6 +949,11 @@ namespace gnubase::engine
 					element.append_attribute("expression") = "channelPressure";
 					element.append_attribute("channel") = target.channel;
 					break;
+				case AutomationTargetType::PolyPressure:
+					element.append_attribute("expression") = "polyPressure";
+					element.append_attribute("channel") = target.channel;
+					element.append_attribute("key") = target.number;
+					break;
 				case AutomationTargetType::Instrument:
 				case AutomationTargetType::Plugin:
 				case AutomationTargetType::Strip:
@@ -1664,8 +1669,7 @@ namespace gnubase::engine
 				else
 				{
 					ControllerType type = ControllerType::Control;
-					if (!controllerTypeOf(target.attribute("expression").as_string(""), type) ||
-						type == ControllerType::PolyPressure || track == 0)
+					if (!controllerTypeOf(target.attribute("expression").as_string(""), type) || track == 0)
 						return;
 					const TrackType trackType = m_project.trackById.at(track).type;
 					if (trackType != TrackType::Midi && trackType != TrackType::Instrument)
@@ -1675,10 +1679,14 @@ namespace gnubase::engine
 						automated.type = AutomationTargetType::Controller;
 					else if (type == ControllerType::PitchBend)
 						automated.type = AutomationTargetType::PitchBend;
+					else if (type == ControllerType::PolyPressure)
+						automated.type = AutomationTargetType::PolyPressure;
 					automated.channel = static_cast<uint8_t>(std::clamp(target.attribute("channel").as_int(0), 0, 15));
 					if (automated.type == AutomationTargetType::Controller)
 						automated.number =
 							static_cast<uint8_t>(std::clamp(target.attribute("controller").as_int(0), 0, 127));
+					if (automated.type == AutomationTargetType::PolyPressure)
+						automated.number = static_cast<uint8_t>(std::clamp(target.attribute("key").as_int(0), 0, 127));
 				}
 				AutomationLane* lane = nullptr;
 				for (auto& [id, existing] : m_project.automation)
@@ -1734,6 +1742,7 @@ namespace gnubase::engine
 					case AutomationTargetType::Controller:
 					case AutomationTargetType::PitchBend:
 					case AutomationTargetType::ChannelPressure:
+					case AutomationTargetType::PolyPressure:
 					case AutomationTargetType::MidiEffect:
 						point.value = std::clamp(value, 0.0, 1.0);
 						break;
