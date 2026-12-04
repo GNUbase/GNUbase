@@ -123,6 +123,14 @@ namespace gnubase::ui
 				setText(*text, decibels(widgets::number(fader, "value", 0.0F)));
 		}
 
+		void setEnabled(Rml::Element& element, bool enabled)
+		{
+			if (enabled)
+				element.RemoveAttribute("disabled");
+			else if (!element.HasAttribute("disabled"))
+				element.SetAttribute("disabled", "");
+		}
+
 		void setChecked(Rml::Element& element, bool checked)
 		{
 			if (checked == element.HasAttribute("checked"))
@@ -565,6 +573,13 @@ namespace gnubase::ui
 		if (settings)
 			rml += R"(<button id="settings-functions" menu="settings-functions-menu" class="icon-only" )"
 				   R"(title="Functions Menu"><svg class="icon" src="../icons/general-menu.svg"/></button>)";
+		else // the zoom palette (reference manual p. 448) and the Functions menu (pp. 461-462)
+			rml += R"(<button zoom="width-" title="Reduce Channel Width">W-</button>)"
+				   R"(<button zoom="width+" title="Increase Channel Width">W+</button>)"
+				   R"(<button zoom="height-" title="Reduce Section Height">H-</button>)"
+				   R"(<button zoom="height+" title="Increase Section Height">H+</button>)"
+				   R"(<button id="mixer-functions" menu="mixer-functions-menu" class="icon-only" )"
+				   R"(title="Functions Menu"><svg class="icon" src="../icons/general-menu.svg"/></button>)";
 		if (m_kind == MixerKind::Window)
 			rml += R"(<button id="mixer-left-zone" type="toggle" toggle="left" class="icon-only" )"
 				   R"(title="Show/Hide Left Zone"><svg class="icon" src="../icons/layout-left-zone.svg"/></button>)";
@@ -617,6 +632,20 @@ namespace gnubase::ui
 				R"(<menuitem move-selected="first">To First Available Position</menuitem>)"
 				R"(<menuitem move-selected="last">To Last Available Position</menuitem>)"
 				R"(</menu></menuitem>)"},
+			// The Functions menu (reference manual pp. 461-462).
+			{R"(<menu id="mixer-functions-menu">)",
+				R"(<menuitem function="copy">Copy First Selected Channel's Settings</menuitem>)"
+				R"(<menuitem function="paste">Paste Settings to Selected Channels</menuitem>)"
+				R"(<menuitem submenu="zoom">Zoom<menu>)"
+				R"(<menuitem zoom="width-">Reduce Channel Width</menuitem>)"
+				R"(<menuitem zoom="width+">Increase Channel Width</menuitem>)"
+				R"(<menuitem zoom="height-">Reduce Section Height</menuitem>)"
+				R"(<menuitem zoom="height+">Increase Section Height</menuitem>)"
+				R"(</menu></menuitem><menuseparator/>)" +
+					std::string(m_actions.openAudioConnections
+							? R"(<menuitem function="audioConnections">Open Audio Connections</menuitem>)"
+							: "") +
+					R"(<menuitem type="toggle" function="constrain">Constrain Delay Compensation</menuitem>)"},
 		};
 		if (settings)
 			menus = {{R"(<menu id="settings-functions-menu">)",
@@ -741,13 +770,8 @@ namespace gnubase::ui
 		m_subscriptions.push_back(m_binding.on("mixer.changed",
 			[this](const engine::Event& event)
 			{
-				if (event.data.at("mixer") != m_view || m_viewSends > 0)
-					return;
-				m_hidden.clear();
-				for (const Json& id : event.data.at("hidden"))
-					m_hidden.insert(id.get<uint64_t>());
-				m_hiddenTypes = event.data.at("hiddenTypes").get<std::set<std::string>>();
-				show();
+				if (event.data.at("mixer") == m_view && m_viewSends == 0)
+					showView(event.data);
 			}));
 		m_subscriptions.push_back(m_binding.on("settings.changed",
 			[this](const engine::Event& event)
@@ -760,9 +784,10 @@ namespace gnubase::ui
 						requestLatencies();
 				}
 			}));
-		for (const char* key : {"audio.defaultSendLevel", "meter.colorHandles", "meter.holdPeaks", "meter.holdForever",
-				 "meter.peakHoldTime", "meter.position", "meter.fallback", "ui.colorizeMixerChannels",
-				 "ui.colorStrength", "ui.showSelectedChannelColor", "ui.selectionBrightness"})
+		for (const char* key : {"audio.constrainLatency", "audio.defaultSendLevel", "meter.colorHandles",
+				 "meter.holdPeaks", "meter.holdForever", "meter.peakHoldTime", "meter.position", "meter.fallback",
+				 "ui.colorizeMixerChannels", "ui.colorStrength", "ui.showSelectedChannelColor",
+				 "ui.selectionBrightness"})
 			m_binding.send("settings.get", {{"key", key}},
 				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 				{
@@ -894,14 +919,87 @@ namespace gnubase::ui
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				// A newer mixer.set still out would be undone; its answer reads the view again.
-				if (alive.expired() || !result.ok() || m_viewSends > 0)
-					return;
-				m_hidden.clear();
-				for (const Json& id : result.value.at("hidden"))
-					m_hidden.insert(id.get<uint64_t>());
-				m_hiddenTypes = result.value.at("hiddenTypes").get<std::set<std::string>>();
-				show();
+				if (!alive.expired() && result.ok() && m_viewSends == 0)
+					showView(result.value);
 			});
+	}
+
+	void Mixer::showView(const Json& view)
+	{
+		m_hidden.clear();
+		for (const Json& id : view.at("hidden"))
+			m_hidden.insert(id.get<uint64_t>());
+		m_hiddenTypes = view.at("hiddenTypes").get<std::set<std::string>>();
+		m_channelWidth = view.at("channelWidth").get<int>();
+		m_sectionHeight = view.at("sectionHeight").get<int>();
+		showZoom();
+		show();
+	}
+
+	void Mixer::zoom(const std::string& step)
+	{
+		const bool width = step.rfind("width", 0) == 0;
+		int& level = width ? m_channelWidth : m_sectionHeight;
+		const int next = level + (step.back() == '+' ? 1 : -1);
+		if (next < 1 || next > engine::g_mixerZoomSteps)
+			return;
+		level = next;
+		showZoom();
+		sendView({{width ? "channelWidth" : "sectionHeight", next}});
+	}
+
+	void Mixer::showZoom()
+	{
+		Rml::Element* strips = m_strips.get();
+		if (strips == nullptr || m_kind == MixerKind::ChannelSettings)
+			return;
+		// The style sheets give each step its width and heights.
+		strips->SetAttribute("channel-width", m_channelWidth);
+		strips->SetAttribute("section-height", m_sectionHeight);
+		Rml::ElementList items;
+		strips->GetParentNode()->QuerySelectorAll(items, "[zoom]"); // the toolbar's
+		Rml::ElementList menuItems;
+		if (Rml::Element* functions = menu("mixer-functions-menu"))
+			functions->QuerySelectorAll(menuItems, "[zoom]");
+		items.insert(items.end(), menuItems.begin(), menuItems.end());
+		for (Rml::Element* item : items)
+		{
+			const std::string step = attribute(*item, "zoom");
+			const int level = step.rfind("width", 0) == 0 ? m_channelWidth : m_sectionHeight;
+			setEnabled(*item, step.back() == '+' ? level < engine::g_mixerZoomSteps : level > 1);
+		}
+	}
+
+	Rml::Element* Mixer::menu(const std::string& id) const
+	{
+		for (const Rml::ObserverPtr<Rml::Element>& each : m_menus)
+			if (each && each->GetId() == id)
+				return each.get();
+		return nullptr;
+	}
+
+	std::vector<uint64_t> Mixer::settingsChannels() const
+	{
+		// MIDI and VCA channels and busses have no settings to copy or paste, which the engine refuses.
+		std::vector<uint64_t> ids;
+		for (const MixerChannel& channel : m_channels)
+			if ((m_kind == MixerKind::ChannelSettings ? m_stripOf.count(channel.id) != 0
+													  : m_selected.count(channel.id) != 0) &&
+				channel.channel != nullptr && channel.channel->at("format") != "none" && channel.type != "vca")
+				ids.push_back(channel.id);
+		return ids;
+	}
+
+	void Mixer::showFunctions()
+	{
+		Rml::Element* functions =
+			menu(m_kind == MixerKind::ChannelSettings ? "settings-functions-menu" : "mixer-functions-menu");
+		const bool any = !settingsChannels().empty();
+		for (const char* function : {"copy", "paste"})
+			if (Rml::Element* item = functions != nullptr
+					? functions->QuerySelector(std::string("menuitem[function=") + function + "]")
+					: nullptr)
+				setEnabled(*item, any);
 	}
 
 	void Mixer::show()
@@ -1174,6 +1272,13 @@ namespace gnubase::ui
 
 	void Mixer::setting(const std::string& key, const Json& value)
 	{
+		if (key == "audio.constrainLatency")
+		{
+			Rml::Element* functions = menu("mixer-functions-menu");
+			if (Rml::Element* item = functions != nullptr ? functions->QuerySelector("[function=constrain]") : nullptr)
+				setChecked(*item, value.get<bool>());
+			return;
+		}
 		if (key == "audio.defaultSendLevel") // what a Ctrl-click gives a send (reference manual p. 552)
 		{
 			m_defaultSendLevel = value.get<double>();
@@ -1445,20 +1550,7 @@ namespace gnubase::ui
 			setText(*button, output != nullptr ? output->name : std::string());
 			point(button, output != nullptr && output->track != 0 ? output : nullptr);
 		}
-		// MIDI and VCA channels have no settings to copy or paste, which the engine refuses.
-		const bool settings = shown != nullptr && shown->channel != nullptr && shown->channel->at("format") != "none" &&
-			shown->type != "vca";
-		Rml::Element* functions = m_menus.front().get();
-		for (const char* function : {"copy", "paste"})
-			if (Rml::Element* item = functions != nullptr
-					? functions->QuerySelector(std::string("menuitem[function=") + function + "]")
-					: nullptr)
-			{
-				if (settings)
-					item->RemoveAttribute("disabled");
-				else
-					item->SetAttribute("disabled", "");
-			}
+		showFunctions();
 	}
 
 	void Mixer::goTo(uint64_t track)
@@ -2300,6 +2392,11 @@ namespace gnubase::ui
 			{
 				m_follows = event.GetParameter("value", true);
 			}
+			else if (attribute(*target, "function") == "constrain") // Constrain Delay Compensation (p. 462)
+			{
+				m_binding.send(
+					"settings.set", {{"key", "audio.constrainLatency"}, {"value", event.GetParameter("value", true)}});
+			}
 			else if (target->HasAttribute("meter") && attribute(*target, "meter") != "reset")
 			{
 				m_binding.send("settings.set",
@@ -2435,15 +2532,23 @@ namespace gnubase::ui
 			{
 				reveal(idAttribute(*target, "find"));
 			}
-			else if (attribute(*target, "function") == "copy" && !target->HasAttribute("disabled"))
+			else if (const std::string function = attribute(*target, "function");
+				(function == "copy" || function == "paste") && !target->HasAttribute("disabled"))
 			{
-				if (const MixerChannel* channel = channelOf(m_stripOf.empty() ? nullptr : m_stripOf.begin()->second))
-					m_binding.send("channel.copySettings", {{"channel", channel->id}});
+				// The channel settings window's channel, or the first selected channel's and the selected ones.
+				const std::vector<uint64_t> channels = settingsChannels();
+				if (!channels.empty() && function == "copy")
+					m_binding.send("channel.copySettings", {{"channel", channels.front()}});
+				else if (!channels.empty())
+					m_binding.send("channel.pasteSettings", {{"channels", channels}});
 			}
-			else if (attribute(*target, "function") == "paste" && !target->HasAttribute("disabled"))
+			else if (function == "audioConnections" && m_actions.openAudioConnections)
 			{
-				if (const MixerChannel* channel = channelOf(m_stripOf.empty() ? nullptr : m_stripOf.begin()->second))
-					m_binding.send("channel.pasteSettings", {{"channels", {channel->id}}});
+				m_actions.openAudioConnections(*target);
+			}
+			else if (target->HasAttribute("zoom") && !target->HasAttribute("disabled"))
+			{
+				zoom(attribute(*target, "zoom")); // the zoom palette (reference manual p. 448)
 			}
 			else if (target->HasAttribute("goto"))
 			{
@@ -2580,6 +2685,9 @@ namespace gnubase::ui
 			if (target->GetId() == "mixer-agents" ||
 				(target->GetParentNode() != nullptr && target->GetParentNode()->GetId() == "mixer-agents"))
 				showAgentsMenu(); // the selection agents are disabled while nothing is selected
+			if (target->GetId() == "mixer-functions" ||
+				(target->GetParentNode() != nullptr && target->GetParentNode()->GetId() == "mixer-functions"))
+				showFunctions(); // Copy and Paste are disabled without a selected channel that has settings
 			// The press fills the display line's or the VCA fader's menu, which the popup behavior opens on the click,
 			// as the list editor's menus do.
 			if (Rml::Element* line = closest(target, "mixer-link", m_root.get()); line != nullptr && button == 0)
