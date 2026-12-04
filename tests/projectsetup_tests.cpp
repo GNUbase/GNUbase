@@ -390,10 +390,18 @@ TEST_CASE("the project setup dialog needs no saved project when no file it would
 {
 	test::UiApp app({900, 700});
 	const test::TempDir dir;
-	// A missing file at 32 kHz, which Conform Files leaves out, and one at the new rate already.
+	// A missing file at 32 kHz, which Conform Files leaves out, whether a clip uses it or not, and one at the new rate
+	// already.
 	const Json missing = app.call("media.add",
 		{{"path", (dir.path() / "gone.wav").u8string()}, {"sampleRate", 32000.0}, {"channels", 1}, {"length", 320}});
-	app.call("clip.add", {{"media", missing.at("media").at("id")}});
+	const Json clip = app.call("clip.add", {{"media", missing.at("media").at("id")}});
+	SECTION("used by a clip")
+	{
+	}
+	SECTION("used by no clip")
+	{
+		app.call("clip.remove", {{"clip", clip.at("clip").at("id")}});
+	}
 	test::writeWav(dir.path() / "slow.wav", {std::vector<float>(4410, 0.25F), 1, 44100});
 	app.call("media.add", {{"path", (dir.path() / "slow.wav").u8string()}});
 

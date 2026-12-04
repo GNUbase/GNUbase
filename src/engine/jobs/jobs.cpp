@@ -44,6 +44,7 @@ namespace gnubase::engine
 		std::string folder; // where it writes, as comparable() makes it; empty for nowhere in particular
 
 		// Guarded by Jobs::m_mutex.
+		Json subject;                  // what it works on while it runs, or null
 		std::string state = "running"; // then "done", "failed" or "cancelled"
 		double progress = 0.0;
 		std::string detail;
@@ -127,6 +128,7 @@ namespace gnubase::engine
 		{
 			const std::scoped_lock lock(m_mutex);
 			job.state = state;
+			job.subject = nullptr;
 			if (job.state == "done")
 				job.progress = 1.0;
 			job.result = std::move(result);
@@ -166,6 +168,18 @@ namespace gnubase::engine
 			[&kind](const auto& entry) { return entry.second->kind == kind && entry.second->state == "running"; });
 	}
 
+	std::optional<Json> Jobs::running(const std::string& kind, const Json& subject) const
+	{
+		const std::scoped_lock lock(m_mutex);
+		for (const auto& entry : m_jobs)
+		{
+			const Job& job = *entry.second;
+			if (job.kind == kind && job.state == "running" && !job.cancel && job.subject == subject)
+				return toJson(job);
+		}
+		return std::nullopt;
+	}
+
 	bool Jobs::writesInto(const std::filesystem::path& folder) const
 	{
 		const std::string wanted = comparable(folder);
@@ -180,7 +194,7 @@ namespace gnubase::engine
 			});
 	}
 
-	Json Jobs::start(std::string kind, Work work, const std::filesystem::path& folder)
+	Json Jobs::start(std::string kind, Work work, const std::filesystem::path& folder, const Json& subject)
 	{
 		// Threads of finished jobs end right after announcing it; joined here, they don't pile up.
 		std::vector<std::shared_ptr<Job>> finished;
@@ -195,6 +209,7 @@ namespace gnubase::engine
 			job->kind = std::move(kind);
 			if (!folder.empty())
 				job->folder = comparable(folder);
+			job->subject = subject;
 			m_jobs[job->id] = job;
 			started = toJson(*job);
 		}

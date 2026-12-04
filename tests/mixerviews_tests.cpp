@@ -65,7 +65,8 @@ TEST_CASE("each mixer hides channels and channel types of its own, saved with th
 			if (event.name == "mixer.changed")
 				changes.push_back(event.data);
 		});
-	const Json none = {{"mixer", "lower"}, {"hidden", Json::array()}, {"hiddenTypes", Json::array()}};
+	const Json none = {{"mixer", "lower"}, {"hidden", Json::array()}, {"hiddenTypes", Json::array()},
+		{"channelWidth", 2}, {"sectionHeight", 2}};
 	CHECK(f.view("lower") == none);
 	const uint64_t audio = f.track("audio").first;
 	const uint64_t groupChannel = f.track("group").second;
@@ -78,7 +79,9 @@ TEST_CASE("each mixer hides channels and channel types of its own, saved with th
 	// Channels and busses by id, sorted and once each; types in the filter's order.
 	const Json set = f.call("mixer.set",
 		{{"mixer", "window1"}, {"hidden", {groupChannel, input, groupChannel}}, {"hiddenTypes", {"output", "midi"}}});
-	CHECK(set == Json{{"mixer", "window1"}, {"hidden", {input, groupChannel}}, {"hiddenTypes", {"midi", "output"}}});
+	CHECK(set ==
+		Json{{"mixer", "window1"}, {"hidden", {input, groupChannel}}, {"hiddenTypes", {"midi", "output"}},
+			{"channelWidth", 2}, {"sectionHeight", 2}});
 	CHECK(f.view("window1") == set);
 	CHECK(f.view("lower") == none); // the others keep theirs
 	CHECK(f.call("mixer.set", {{"mixer", "window1"}, {"hiddenTypes", {"audio"}}}).at("hidden") ==
@@ -106,8 +109,63 @@ TEST_CASE("each mixer hides channels and channel types of its own, saved with th
 	f.call("project.new");
 	CHECK(f.view("window1").at("hiddenTypes").empty());
 	f.call("project.load", {{"path", file}});
-	CHECK(
-		f.view("window1") == Json{{"mixer", "window1"}, {"hidden", {input, groupChannel}}, {"hiddenTypes", {"audio"}}});
+	CHECK(f.view("window1") ==
+		Json{{"mixer", "window1"}, {"hidden", {input, groupChannel}}, {"hiddenTypes", {"audio"}}, {"channelWidth", 2},
+			{"sectionHeight", 2}});
+}
+
+// The zoom palette (reference manual p. 448): each mixer's channel width and section height, in steps.
+TEST_CASE(
+	"each mixer keeps its channel width and section height, saved with the project but no visibility change", "[unit]")
+{
+	Fixture f;
+	std::mutex mutex;
+	std::vector<Json> changes;
+	const engine::Listener listener(f.engine,
+		[&](const engine::Event& event)
+		{
+			const std::scoped_lock lock(mutex);
+			if (event.name == "mixer.changed")
+				changes.push_back(event.data);
+		});
+	const uint64_t channel = f.track("audio").second;
+
+	// Step 2 of 1 to 5 by default; each mixer has its own, and what isn't given stays.
+	Json view = f.call("mixer.set", {{"mixer", "window1"}, {"channelWidth", 5}});
+	CHECK(view.at("channelWidth") == 5);
+	CHECK(view.at("sectionHeight") == 2);
+	view = f.call("mixer.set", {{"mixer", "window1"}, {"sectionHeight", 1}});
+	CHECK(view.at("channelWidth") == 5);
+	CHECK(view.at("sectionHeight") == 1);
+	CHECK(f.view("lower").at("channelWidth") == 2);
+	{
+		const std::scoped_lock lock(mutex);
+		REQUIRE(changes.size() == 2);
+		CHECK(changes.back() == f.view("window1"));
+	}
+	for (const char* step : {"channelWidth", "sectionHeight"})
+		for (const int bad : {0, 6})
+			CHECK_THAT(f.fails("mixer.set", {{"mixer", "window1"}, {step, bad}}), ContainsSubstring(step));
+
+	// Not a visibility change: Undo Visibility Change skips it and keeps it.
+	f.call("mixer.set", {{"mixer", "window1"}, {"hidden", {channel}}});
+	f.call("mixer.set", {{"mixer", "window1"}, {"channelWidth", 3}});
+	view = f.call("mixer.undoVisibility", {{"mixer", "window1"}});
+	CHECK(view.at("hidden").empty());
+	CHECK(view.at("channelWidth") == 3);
+	CHECK(f.call("mixer.undoVisibility", {{"mixer", "window1"}}).at("channelWidth") == 3); // nothing more to undo
+	CHECK(f.call("mixer.redoVisibility", {{"mixer", "window1"}}).at("hidden") == Json{channel});
+
+	// Saved with the project and loaded again.
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "zoom.dawproject").u8string();
+	f.call("project.save", {{"path", file}});
+	f.call("project.new");
+	CHECK(f.view("window1").at("channelWidth") == 2);
+	f.call("project.load", {{"path", file}});
+	view = f.view("window1");
+	CHECK(view.at("channelWidth") == 3);
+	CHECK(view.at("sectionHeight") == 1);
 }
 
 TEST_CASE("channels have notes and tracks a picture, as undo steps saved with the project", "[unit]")

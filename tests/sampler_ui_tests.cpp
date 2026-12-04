@@ -543,6 +543,39 @@ TEST_CASE("the sampler panel loads dropped files and normalizes the sample", "[u
 	REQUIRE(f.app.waitUntil([&] { return std::abs(f.parameter("Sample gain") - 6.02) < 0.1; }));
 }
 
+TEST_CASE("Trim Sample shows the sample from its start to its end, Revert to Full Sample the whole file", "[ui]")
+{
+	// Reference manual p. 715 (#1122).
+	Fixture f;
+	f.set("Start", 0.5);
+	f.open();
+	const auto disabled = [&](const std::string& selector)
+	{ return f.elements(selector).at(0).at("attributes").contains("disabled"); };
+	REQUIRE(f.app.waitUntil([&] { return f.peaksSpanShown(); }));
+	CHECK(f.wave()->span().length > 23000.0);
+	CHECK(!disabled("#sampler-trim"));
+	CHECK(disabled("#sampler-full")); // the sample is whole
+
+	f.click("#sampler-trim");
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Trim start") == 0.5; }));
+	CHECK(f.parameter("Start") == 0.0);
+	// The display shows the trimmed sample, the file's second half, whole.
+	REQUIRE(f.app.waitUntil([&] { return f.peaksSpanShown() && f.wave()->span().length <= 12000.0; }));
+	CHECK(f.wave()->span().length > 11000.0);
+	REQUIRE(f.app.waitUntil([&] { return !disabled("#sampler-full"); }));
+
+	f.click("#sampler-full");
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Trim start") == 0.0; }));
+	CHECK(f.parameter("Start") == 0.5);
+	REQUIRE(f.app.waitUntil([&] { return f.peaksSpanShown() && f.wave()->span().length > 23000.0; }));
+
+	// Neither in Slice playback mode, not even while the sample is trimmed (p. 715).
+	f.click("#sampler-trim");
+	REQUIRE(f.app.waitUntil([&] { return !disabled("#sampler-full"); }));
+	f.set("Playback mode", 1.0);
+	REQUIRE(f.app.waitUntil([&] { return disabled("#sampler-trim") && disabled("#sampler-full"); }));
+}
+
 TEST_CASE("MIDI Reset sends All Sound Off and Reset All Controllers to the sampler on every channel", "[ui]")
 {
 	Fixture f;

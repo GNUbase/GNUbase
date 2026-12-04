@@ -2,6 +2,7 @@
 #include "engine/audio/syncoutput.h"
 
 #include "engine/audio/midiports.h"
+#include "engine/audio/transport.h"
 #include "engine/engine.h"
 
 #include <algorithm>
@@ -50,7 +51,17 @@ namespace gnubase::engine
 									 {"sendInStop", {{"type", "boolean"}}}}}}},
 						{"mtc",
 							{{"type", "object"}, {"additionalProperties", false},
-								{"properties", {{"ports", portsSchema()}}}}}}}};
+								{"properties", {{"ports", portsSchema()}}}}},
+						{"sources",
+							{{"type", "object"}, {"additionalProperties", false},
+								{"properties",
+									{{"externalSync", {{"type", "boolean"}}},
+										{"timecode", {{"type", "string"}, {"enum", {"internal", "mtc"}}}},
+										{"mtcInput", {{"type", "string"}}},
+										{"lockFrames", {{"type", "integer"}, {"minimum", 2}, {"maximum", 100}}},
+										{"dropOutFrames", {{"type", "integer"}, {"minimum", 1}, {"maximum", 100}}},
+										{"inhibitRestart", {{"type", "integer"}, {"minimum", 0}, {"maximum", 10000}}},
+										{"detectFrameRateChanges", {{"type", "boolean"}}}}}}}}}};
 		}
 	}
 
@@ -203,25 +214,35 @@ namespace gnubase::engine
 	void SyncOutput::registerCommands(Engine& engine, MidiPorts& midi)
 	{
 		m_settings = {{"midiClock", {{"ports", Json::array()}, {"alwaysSendStart", false}, {"sendInStop", false}}},
-			{"mtc", {{"ports", Json::array()}}}};
+			{"mtc", {{"ports", Json::array()}}},
+			{"sources",
+				{{"externalSync", false}, {"timecode", "internal"}, {"mtcInput", "all"}, {"lockFrames", 2},
+					{"dropOutFrames", 10}, {"inhibitRestart", 0}, {"detectFrameRateChanges", false}}}};
 		Json result = settingsSchema();
-		result["required"] = {"midiClock", "mtc"};
-		engine.registerCommand({"sync.get", 1, "The project synchronization setup's destinations (see sync.set).",
-								   CommandInfo{}.parameters, result, true},
+		result["required"] = {"midiClock", "mtc", "sources"};
+		engine.registerCommand(
+			{"sync.get", 1, "The project synchronization setup's destinations and sources (see sync.set).",
+				CommandInfo{}.parameters, result, true},
 			[this](CommandContext&) { return m_settings; });
 		engine.registerCommand(
 			{"sync.set", 1,
-				"Changes the given settings of the project synchronization setup's destinations (reference manual "
-				"pp. 1507-1511) and keeps the rest; emits sync.changed with all of them. midiClock: ports, the MIDI "
-				"output ports that get MIDI clock (keys, backend/out/id, as channel.set midiPort takes them); where "
-				"playback starts or jumps they get Stop if the clock ran, the Song Position Pointer of the next "
+				"Changes the given settings of the project synchronization setup's destinations and sources (reference "
+				"manual pp. 1507-1511) and keeps the rest; emits sync.changed with all of them. midiClock: ports, the "
+				"MIDI output ports that get MIDI clock (keys, backend/out/id, as channel.set midiPort takes them); "
+				"where playback starts or jumps they get Stop if the clock ran, the Song Position Pointer of the next "
 				"sixteenth and Continue, or Start from the project start or with alwaysSendStart, then 24 clocks per "
 				"quarter note that follow the tempo, and Stop where playback stops; sendInStop: the clock goes on at "
 				"the cursor's tempo while the transport stands. mtc: ports, the ports that get MIDI timecode as "
 				"quarter frames while playing, at the project's frame rate (50 and 60 fps as 25 and 30, 23.976 as "
 				"24, 29.97 as 30) from the project setup's start time on; after a start or jump they begin with a "
 				"full timecode. Up to 16 ports each, each once; a change while playing sends Stop to the clock ports "
-				"and starts afresh. The settings last while the engine runs.",
+				"and starts afresh. sources: with externalSync on and timecode mtc, playback follows the MIDI "
+				"timecode (quarter frames) that comes in at mtcInput (an input key, backend/in/id, or all for all MIDI "
+				"inputs): after lockFrames frames of it in a row it plays from where the timecode is, at the project "
+				"setup's start time and frame rate, follows its jumps and a drift of more than a frame, and stops "
+				"after dropOutFrames frames without it; after a stop it ignores the timecode for inhibitRestart ms. "
+				"With detectFrameRateChanges a change of the timecode's frame count stops playback too. The speed "
+				"comes from the audio clock. The settings last while the engine runs.",
 				settingsSchema(), result, false},
 			[this, &midi](CommandContext& context)
 			{
@@ -235,7 +256,7 @@ namespace gnubase::engine
 						if (std::find(ports.begin(), port, *port) != port)
 							throw CommandError(port->get<std::string>() + " is listed twice in " + kind + ".ports");
 				}
-				for (const char* kind : {"midiClock", "mtc"})
+				for (const char* kind : {"midiClock", "mtc", "sources"})
 					if (parameters.contains(kind))
 						for (const auto& [key, value] : parameters.at(kind).items())
 							m_settings[kind][key] = value;
@@ -247,6 +268,17 @@ namespace gnubase::engine
 					config.mtcSlots.at(config.mtcCount++) = midi.outputSlot(port.get<std::string>());
 				config.options.alwaysSendStart = m_settings.at("midiClock").at("alwaysSendStart").get<bool>();
 				config.options.clockInStop = m_settings.at("midiClock").at("sendInStop").get<bool>();
+				const Json& sources = m_settings.at("sources");
+				config.follow = sources.at("externalSync").get<bool>() && sources.at("timecode") == "mtc";
+				config.followOptions.lockFrames = sources.at("lockFrames").get<int>();
+				config.followOptions.dropOutFrames = sources.at("dropOutFrames").get<int>();
+				config.followOptions.inhibitRestartMs = sources.at("inhibitRestart").get<int>();
+				config.followOptions.detectRateChanges = sources.at("detectFrameRateChanges").get<bool>();
+				if (config.follow)
+				{
+					const auto input = sources.at("mtcInput").get<std::string>();
+					midi.followTimecode(input == "all" ? std::string() : input);
+				}
 				m_config.publish();
 				context.emit("sync.changed", m_settings);
 				return m_settings;
@@ -273,5 +305,22 @@ namespace gnubase::engine
 			midi.send(config.clockSlots.at(i), m_generator.clock(), time, deviceRate);
 		for (size_t i = 0; i < config.mtcCount; ++i)
 			midi.send(config.mtcSlots.at(i), m_generator.mtc(), time, deviceRate);
+	}
+
+	void SyncOutput::follow(const audio::MidiBuffer& timecode, int64_t blockStart, uint32_t frames, uint32_t latency,
+		Transport& transport, double sampleRate, time::FrameRate rate, double startTime) noexcept
+	{
+		const Config& config = m_config.readBuffer();
+		if (config.follow != m_following)
+		{
+			m_follower.reset();
+			m_following = config.follow;
+		}
+		if (!config.follow)
+			return;
+		const time::Samples to = m_follower.follow(timecode, blockStart, frames, latency, transport.playingNow(),
+			transport.positionNow(), sampleRate, rate, startTime, config.followOptions);
+		if (to != SyncFollower::g_keep)
+			transport.chase(to);
 	}
 }

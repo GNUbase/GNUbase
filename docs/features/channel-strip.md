@@ -13,6 +13,16 @@ equalizer and the strip's dynamics, and their controls in the mixer. The fader a
   schema has each section's fields with their types, ranges and choices (#636), so MCP clients can check a call and
   find the fields without reading the description; the schema refuses unknown fields too. Every change is an undo
   step, copied by `track.duplicate` and saved in GNUbase's extra entry; files from before have every section off.
+- **Input and output busses** (#636) have the same `ChannelSections`, in `project.get` and `bus.set` as `pre`, `eq` and
+  `strip`, with the same nested schemas, validation and partial updates. They are saved in the project extra entry and
+  restored by undo and redo; older projects default to unity gain with every processor off. `BusStrip` applies pre gain,
+  phase and cuts, then gate, compressor, EQ and limiter, before the bus fader and meter. Its DSP state and pre-gain ramp
+  survive graph rebuilds, and an unchanged setting does not restart a ramp. The limiter reports its 1 ms look-ahead to
+  graph delay compensation while enabled. Input-bus processing is printed into recordings, including when several armed
+  tracks share the bus; the track's own sections still affect playback and monitoring only. Output-bus processing
+  affects device output, bus recordings and mixdown. Child busses process at their own graph nodes, before their output
+  parent or after their input parent. Bus sections are not automation targets yet, and bus-configuration presets keep
+  their existing hardware settings only.
 - **Pre** (pp. 473–474): `gain` (-24 to +24 dB), `phase` (inverts the polarity), and a `lowCut` (20 Hz to 20 kHz) and
   a `highCut` (50 Hz to 20 kHz), each `on` with its `frequency` and `slope` (default 12 dB per octave).
 - **Equalizer** (pp. 479–480): four bands, each `on` with its `type`, `frequency` (20 Hz to 20 kHz), `gain` (±24 dB)
@@ -80,10 +90,11 @@ step, whichever client changed them.
 The strip's other modules (tools: de-esser and envelope shaper; saturation), the tube and vintage compressors and the
 maximizer and standard limiter, moving modules in the signal flow, side-chains, auto release and auto makeup, gain
 reduction and gate state LEDs, the EQ curve display and note names for frequencies, EQ and strip presets, choosing the
-combined panner in the pan control's context menu (it is `channel.set`'s `panner`), pre-fader and post-fader
-insert slots, the sections of input and output channels, and the sections in the inspector. The channel settings window
-shows them for one channel ([channel-settings.md](channel-settings.md)). The mixers' Routing section is in
-[mixer-window.md](mixer-window.md). The sends are in [routing.md](routing.md). Mapping the equalizer onto DAWproject's `Equalizer` device comes with DAWproject devices.
+combined panner in the pan control's context menu (it is `channel.set`'s `panner`), pre-fader and post-fader insert
+slots, mixer controls for input and output sections, bus section automation and configuration-preset persistence, and
+the sections in the inspector. The channel settings window shows them for one channel ([channel-settings.md](channel-
+settings.md)). The mixers' Routing section is in [mixer-window.md](mixer-window.md). The sends are in
+[routing.md](routing.md). Mapping the equalizer onto DAWproject's `Equalizer` device comes with DAWproject devices.
 
 ## Checks
 
@@ -97,6 +108,14 @@ shows them for one channel ([channel-settings.md](channel-settings.md)). The mix
   them; the bands' Q, band 1 as a low cut, and the attack and release times of the dynamics; the pre section drives a
   plugin slot and the EQ lifts what comes out of it; the limiter's
   latency, and that the limiter delays its channel only while that latency counts its look-ahead.
+- Bus checks in `tests/channelstrip_tests.cpp` cover input and output section validation, atomic rejection, undo/redo,
+  save/load and defaults in older files, and compare each processing core with the equivalent channel settings,
+  including bit-exact bypass and the limiter's delay at two sample rates. `tests/mixer_tests.cpp` checks that bus pre
+  gain glides over 5 ms without restarting on an unrelated graph rebuild. `tests/recording_tests.cpp` checks that two
+  tracks sharing an input bus record its processed audio, without printing their own sections, also with device latency,
+  and checks processed pre-record history. `tests/mixdown_tests.cpp` compares output-bus processing with channel
+  processing in an exported file. `tests/mixerwindow_tests.cpp` checks section steps update the bus fader without full
+  project reads; `tests/rtcheck_tests.cpp` exercises bus sections under the RT checker.
 - `tests/parameter_tests.cpp`: the sections' parameters with their ranges, units and options, `parameter.set` and
   `channel.set` changing the same values, their groups, and none on a MIDI channel's or a VCA channel's, each refusal
   saying which.

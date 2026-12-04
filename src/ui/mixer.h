@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/document/document.h"
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
 #include "ui/meterpanel.h"
@@ -104,6 +105,8 @@ namespace gnubase::ui
 		// Freeze Channel on a strip (reference manual pp. 220, 991-993): opens the freeze or unfreeze options for the
 		// strip's track, in the window of the element.
 		std::function<void(Rml::Element& from, uint64_t track)> freezeChannel;
+		// The Functions menu's Open Audio Connections (reference manual p. 462), in the window of the element.
+		std::function<void(const Rml::Element& from)> openAudioConnections;
 		// The channel settings window went to another track's channel by itself (previous, next, Go to Output).
 		std::function<void(uint64_t track)> wentTo;
 	};
@@ -169,6 +172,19 @@ namespace gnubase::ui
 		// engine's value again.
 		std::function<void(const engine::Result&)> whenAnswered(std::string what, uint64_t channel);
 		void requestView();
+		// The view from mixer.get or mixer.changed: what it hides and its zoom.
+		void showView(const engine::Json& view);
+		// The zoom palette (reference manual p. 448): width+, width-, height+ or height- a step, with mixer.set;
+		// showZoom gives the fader section the steps (channel-width, section-height), which the style sheets size, and
+		// disables the palette's buttons and the Functions menu's Zoom items at the ends.
+		void zoom(const std::string& step);
+		void showZoom();
+		Rml::Element* menu(const std::string& id) const; // one of m_menus
+		// The channels Copy and Paste of the Functions menu work on, in the mixer's order: the selected ones, or the
+		// channel settings window's, with settings to copy (not MIDI or VCA channels or busses). showFunctions
+		// disables both while there are none.
+		std::vector<uint64_t> settingsChannels() const;
+		void showFunctions();
 		void show();
 		// One channel's JSON changed in m_project: its strip and what else shows it, not every strip (#1881).
 		void showChannel(uint64_t id);
@@ -264,6 +280,8 @@ namespace gnubase::ui
 		std::vector<MixerChannel> m_channels;
 		std::set<uint64_t> m_hidden;
 		std::set<std::string> m_hiddenTypes;
+		int m_channelWidth = engine::g_mixerZoomDefault; // the zoom palette's steps
+		int m_sectionHeight = engine::g_mixerZoomDefault;
 		std::vector<uint64_t> m_shown;
 		std::map<uint64_t, Rml::Element*> m_stripOf; // by channel id, while m_strips lives
 		MeterReader& m_meterReader;

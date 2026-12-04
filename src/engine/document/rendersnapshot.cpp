@@ -800,8 +800,8 @@ namespace gnubase::engine
 		for (const Bus& bus : project.busses)
 		{
 			busIndex[bus.id] = static_cast<int>(snapshot->busses.size());
-			snapshot->busses.push_back(
-				{bus.id, bus.direction, bus.format, bus.ports, -1, bus.parentChannels, bus.mainMix, bus.volume});
+			snapshot->busses.push_back({bus.id, bus.direction, bus.format, bus.ports, -1, bus.parentChannels,
+				bus.mainMix, bus.volume, 0, bus.sections});
 		}
 		for (size_t i = 0; i < project.busses.size(); ++i)
 			if (project.busses[i].parent != 0)

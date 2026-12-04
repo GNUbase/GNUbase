@@ -114,6 +114,7 @@ add_library(gnubase-engine STATIC
 	audio/sampleloader.cpp audio/sampleloader.h
 	audio/sequencer.cpp audio/sequencer.h
 	audio/stripsections.cpp audio/stripsections.h
+	audio/syncinput.cpp audio/syncinput.h
 	audio/syncoutput.cpp audio/syncoutput.h
 	audio/transport.cpp audio/transport.h
 	audiofile/audiofile.h

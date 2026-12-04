@@ -66,28 +66,95 @@ namespace gnubase::engine
 			std::string name; // the file's, without .wav
 		};
 
-		// Reads sectors into samples; in secure mode again until two reads in a row agree, as a damaged or dirty disc
-		// reads differently each time.
-		void readSectors(cd::Drive& drive, int64_t sector, int sectors, std::vector<int16_t>& samples, bool secure)
+		// The disc's audio, from the first sector of its first audio track to the end of its last.
+		struct Audio
 		{
-			samples.resize(static_cast<size_t>(sectors) * cd::g_framesPerSector * 2);
-			drive.read(sector, sectors, samples.data());
+			int64_t start = 0;
+			int64_t end = 0;
+		};
+
+		// Reads count sectors of the disc's audio next to the ones from first to end, before them where there are
+		// enough, so that the drive's cache no longer holds those: their next reads come from the disc (#2290).
+		void readElsewhere(
+			cd::Drive& drive, const Audio& audio, int64_t first, int64_t end, int64_t count, JobContext& job)
+		{
+			std::vector<int16_t> scratch(static_cast<size_t>(g_sectorsPerRead) * cd::g_framesPerSector * 2);
+			const auto readFrom = [&](int64_t from, int64_t to)
+			{
+				for (int64_t sector = from; sector < to && count > 0;)
+				{
+					job.checkCancelled();
+					const auto sectors = static_cast<int>(std::min({int64_t{g_sectorsPerRead}, to - sector, count}));
+					sector += sectors;
+					count -= sectors;
+					try
+					{
+						drive.read(sector - sectors, sectors, scratch.data());
+					}
+					catch (const std::runtime_error&)
+					{
+						count += sectors; // they may not have reached the cache: read further
+					}
+				}
+			};
+			readFrom(std::max(audio.start, first - count), first);
+			readFrom(end, audio.end);
+		}
+
+		// Reads sectors from first into samples, g_sectorsPerRead at a time. In secure mode it reads each of these
+		// chunks again until two reads in a row agree, as a damaged or dirty disc reads differently each time, with
+		// enough other sectors read in between that the drive can't answer from its cache.
+		void readSectors(cd::Drive& drive, const Audio& audio, int64_t first, int64_t sectors,
+			std::vector<int16_t>& samples, bool secure, JobContext& job)
+		{
+			constexpr size_t sectorSamples = size_t{cd::g_framesPerSector} * 2;
+			samples.resize(static_cast<size_t>(sectors) * sectorSamples);
+			const auto size = [&](int64_t chunk)
+			{ return std::min<int64_t>(g_sectorsPerRead, first + sectors - chunk); };
+			const auto read = [&](int64_t chunk, int16_t* into)
+			{
+				job.checkCancelled();
+				drive.read(chunk, static_cast<int>(size(chunk)), into);
+			};
+			const auto at = [&](int64_t chunk)
+			{ return samples.data() + (static_cast<size_t>(chunk - first) * sectorSamples); };
+			std::vector<int64_t> unsettled; // the chunks' first sectors
+			for (int64_t chunk = first; chunk < first + sectors; chunk += g_sectorsPerRead)
+			{
+				read(chunk, at(chunk));
+				unsettled.push_back(chunk);
+			}
 			if (!secure)
 				return;
-			std::vector<int16_t> again(samples.size());
-			for (int read = 1; read < g_secureReads; ++read)
+			std::vector<int16_t> again(size_t{g_sectorsPerRead} * sectorSamples);
+			for (int reads = 1; reads < g_secureReads && !unsettled.empty(); ++reads)
 			{
-				drive.read(sector, sectors, again.data());
-				if (again == samples)
-					return;
-				samples.swap(again);
+				// Between two reads of a chunk come the other unsettled chunks and these: as many as the cache holds.
+				int64_t others = drive.cacheSectors();
+				for (const int64_t chunk : unsettled)
+					others -= size(chunk);
+				readElsewhere(drive, audio, first, first + sectors, others + g_sectorsPerRead, job);
+				std::vector<int64_t> differing;
+				for (const int64_t chunk : unsettled)
+				{
+					const size_t count = static_cast<size_t>(size(chunk)) * sectorSamples;
+					read(chunk, again.data());
+					if (!std::equal(again.data(), again.data() + count, at(chunk)))
+					{
+						std::copy_n(again.data(), count, at(chunk));
+						differing.push_back(chunk);
+					}
+				}
+				unsettled.swap(differing);
 			}
-			throw std::runtime_error("sector " + std::to_string(sector) + " reads differently every time");
+			if (!unsettled.empty())
+				throw std::runtime_error(
+					"sector " + std::to_string(unsettled.front()) + " reads differently every time");
 		}
 
 		// Writes the sections into WAV files in folder, adding each file to written as it is made.
-		void copyTracks(cd::Drive& drive, const std::vector<Copy>& copies, const fs::path& folder, bool secure,
-			JobContext& job, std::vector<std::string>& written)
+		void copyTracks(cd::Drive& drive, const Audio& audio, const std::vector<Copy>& copies, const fs::path& folder,
+			bool secure, JobContext& job, std::vector<std::string>& written)
 		{
 			std::error_code error;
 			fs::create_directories(folder, error);
@@ -98,6 +165,8 @@ namespace gnubase::engine
 				total += copy.frames;
 			int64_t done = 0;
 			std::set<std::string> taken = takenNames(folder);
+			// In secure mode, the first reads of a span this long are out of the cache when the second ones begin.
+			const int64_t span = g_sectorsPerRead + (secure ? drive.cacheSectors() : 0);
 			std::vector<int16_t> samples;
 			std::vector<float> buffer;
 			for (const Copy& copy : copies)
@@ -113,10 +182,10 @@ namespace gnubase::engine
 				{
 					job.checkCancelled();
 					job.progress(static_cast<double>(done) / static_cast<double>(total), copy.name);
-					const auto sectors = static_cast<int>(std::min<int64_t>(
-						g_sectorsPerRead, (skip + left + cd::g_framesPerSector - 1) / cd::g_framesPerSector));
-					readSectors(drive, sector, sectors, samples, secure);
-					const int64_t frames = std::min(left, (int64_t{sectors} * cd::g_framesPerSector) - skip);
+					const int64_t sectors =
+						std::min(span, (skip + left + cd::g_framesPerSector - 1) / cd::g_framesPerSector);
+					readSectors(drive, audio, sector, sectors, samples, secure, job);
+					const int64_t frames = std::min(left, (sectors * cd::g_framesPerSector) - skip);
 					buffer.resize(static_cast<size_t>(frames) * 2);
 					for (size_t i = 0; i < buffer.size(); ++i)
 						buffer[i] = static_cast<float>(samples[(static_cast<size_t>(skip) * 2) + i]) / 32768.0f;
@@ -215,6 +284,8 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				auto drive = findDrive(drives, parameters.at("drive").get<std::string>());
 				const std::vector<cd::Track> onDisc = tracksOf(*drive);
+				const Audio audio =
+					onDisc.empty() ? Audio{} : Audio{onDisc.front().start, onDisc.back().start + onDisc.back().sectors};
 				std::vector<Copy> copies;
 				for (const Json& chosen : parameters.at("tracks"))
 				{
@@ -248,14 +319,14 @@ namespace gnubase::engine
 				return Json{{"job",
 					jobs.start(
 						"audioCd.import",
-						[drive = std::move(drive), copies = std::move(copies), folder,
+						[drive = std::move(drive), audio, copies = std::move(copies), folder,
 							secure = parameters.value("secure", false), import = std::move(import),
 							revision = project.openedRevision()](JobContext& job) mutable
 						{
 							std::vector<std::string> written;
 							try
 							{
-								copyTracks(*drive, copies, folder, secure, job, written);
+								copyTracks(*drive, audio, copies, folder, secure, job, written);
 								if (!projectStillOpen(job, revision))
 									throw std::runtime_error("another project was opened meanwhile");
 								import["files"] = written;

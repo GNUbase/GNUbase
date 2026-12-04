@@ -43,22 +43,6 @@ namespace gnubase::engine
 		Output,
 	};
 
-	// A connection to the audio hardware, e.g. "Stereo Out" (docs/features/busses.md).
-	struct Bus
-	{
-		ObjectId id = 0;
-		std::string name;
-		BusDirection direction = BusDirection::Output;
-		ChannelFormat format = ChannelFormat::Stereo;
-		// The device port each channel uses, by name; empty for none. No ports at all: the bus takes consecutive
-		// device ports in bus order. Child busses have none: they use their parent's.
-		std::vector<std::string> ports;
-		ObjectId parent = 0;             // child busses: a top-level bus, or a group/effect channel (output direction)
-		std::vector<int> parentChannels; // child busses: the parent's channel each of its channels is
-		bool mainMix = false;            // the default output; exactly one top-level output bus has it
-		double volume = 0.0;             // the fader, in dB from g_minChannelVolume to the project's maximum volume
-	};
-
 	enum class TrackType : uint8_t
 	{
 		Audio,
@@ -163,6 +147,23 @@ namespace gnubase::engine
 		StripGate gate;
 		StripCompressor compressor;
 		StripLimiter limiter;
+	};
+
+	// A connection to the audio hardware, e.g. "Stereo Out" (docs/features/busses.md).
+	struct Bus
+	{
+		ObjectId id = 0;
+		std::string name;
+		BusDirection direction = BusDirection::Output;
+		ChannelFormat format = ChannelFormat::Stereo;
+		// The device port each channel uses, by name; empty for none. No ports at all: the bus takes consecutive
+		// device ports in bus order. Child busses have none: they use their parent's.
+		std::vector<std::string> ports;
+		ObjectId parent = 0;             // child busses: a top-level bus, or a group/effect channel (output direction)
+		std::vector<int> parentChannels; // child busses: the parent's channel each of its channels is
+		bool mainMix = false;            // the default output; exactly one top-level output bus has it
+		double volume = 0.0;             // the fader, in dB from g_minChannelVolume to the project's maximum volume
+		ChannelSections sections = {};
 	};
 
 	inline bool operator==(const CutFilter& a, const CutFilter& b)
@@ -1644,11 +1645,18 @@ namespace gnubase::engine
 	inline constexpr std::array<const char*, 8> g_mixerChannelTypes = {
 		"input", "audio", "instrument", "midi", "group", "effect", "vca", "output"};
 
-	// What a mixer hides (#106, docs/features/mixer-window.md): channels and busses by id, and channel types.
+	// The steps of a mixer's zoom palette (reference manual p. 448), from 1, and the default step.
+	inline constexpr int g_mixerZoomSteps = 5;
+	inline constexpr int g_mixerZoomDefault = 2;
+
+	// What a mixer hides (#106, docs/features/mixer-window.md): channels and busses by id, and channel types; and its
+	// zoom palette's channel width and section height (#542), steps from 1 to g_mixerZoomSteps.
 	struct MixerView
 	{
 		std::vector<ObjectId> hidden;
 		std::vector<std::string> hiddenTypes; // from g_mixerChannelTypes
+		int channelWidth = g_mixerZoomDefault;
+		int sectionHeight = g_mixerZoomDefault;
 	};
 
 	// A track visibility configuration (#166, reference manual p. 58): a name for a set of hidden tracks.
@@ -1961,9 +1969,10 @@ namespace gnubase::engine
 
 	inline bool operator==(const Bus& a, const Bus& b)
 	{
-		return std::tie(
-				   a.id, a.name, a.direction, a.format, a.ports, a.parent, a.parentChannels, a.mainMix, a.volume) ==
-			std::tie(b.id, b.name, b.direction, b.format, b.ports, b.parent, b.parentChannels, b.mainMix, b.volume);
+		return std::tie(a.id, a.name, a.direction, a.format, a.ports, a.parent, a.parentChannels, a.mainMix, a.volume,
+				   a.sections) ==
+			std::tie(b.id, b.name, b.direction, b.format, b.ports, b.parent, b.parentChannels, b.mainMix, b.volume,
+				b.sections);
 	}
 
 	inline bool operator==(const Channel& a, const Channel& b)

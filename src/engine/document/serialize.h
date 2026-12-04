@@ -120,7 +120,8 @@ namespace gnubase::engine
 	Json toJson(const AutomationTarget& target);
 	Json toJson(const AutomationPoint& point);
 	Json toJson(const AutomationLane& lane); // with its points, sorted by position
-	Json toJson(const MixerView& view);      // {"hidden": [ids], "hiddenTypes": [types]}
+	// {"hidden": [ids], "hiddenTypes": [types], "channelWidth": step, "sectionHeight": step}
+	Json toJson(const MixerView& view);
 	// {hidden, sync, configurations: [{name, hidden}], configuration}; trackVisibilityFromJson takes what is valid
 	// JSON and leaves out the rest, and the project load checks the values as trackVisibility.set does
 	// (sanitizeTrackVisibility).

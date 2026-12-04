@@ -2826,6 +2826,26 @@ TEST_CASE("Find Track/Channel selects the channel it finds, and a bus's strip ha
 			CHECK(entry.at("volume") == Catch::Approx(inDragged.value).margin(0.001));
 }
 
+TEST_CASE("bus section steps update the mixer without full project reads", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	addTrack(app, "audio", "Audio");
+	const uint64_t output = bus(app, "output");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 3; }));
+	ui::EngineBinding& binding = app.appUi().binding();
+	REQUIRE(app.waitUntil([&] { return binding.waiting("project.get") == 0; }));
+	size_t reads = 0;
+	const ui::Subscription subscription = binding.onResult("project.get", [&](const engine::Result&) { ++reads; });
+	for (int step = 1; step <= 3; ++step)
+	{
+		app.call("bus.set", {{"bus", output}, {"volume", -step}, {"pre", {{"gain", step}}}});
+		REQUIRE(app.waitUntil([&] { return valueOf(app, window, strip(output) + " fader") == -step; }));
+	}
+	CHECK(reads == 0);
+}
+
 TEST_CASE("a channel strip's Freeze Channel button freezes and unfreezes its track, lit while frozen", "[ui]")
 {
 	// Reference manual pp. 220, 991-993: Freeze Channel on the strip opens the Freeze Channel Options dialog, in the
@@ -2944,4 +2964,115 @@ TEST_CASE("a strip's Freeze Channel while a render dialog is open leaves nothing
 	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#render-settings-dialog").empty(); }));
 	renderSettings();
 	REQUIRE(inProject("#render-settings-dialog"));
+}
+
+// #542: the zoom palette (reference manual p. 448) and the Functions menu (pp. 461-462) of the mixer windows.
+TEST_CASE(
+	"the zoom palette and the Functions menu zoom the strips and copy the first selected channel's settings", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "audio", "A");
+	const Added b = addTrack(app, "audio", "B");
+	const Added c = addTrack(app, "audio", "C");
+	const Added keys = addTrack(app, "midi", "Keys");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 6; }));
+	const auto size = [&](const std::string& selector, const char* side)
+	{ return element(app, window, selector).at("box").at(side).get<double>(); };
+	const auto view = [&](const char* key) { return app.call("mixer.get", {{"mixer", "window1"}}).at(key); };
+	const auto disabled = [&](const std::string& selector)
+	{ return element(app, window, selector).at("attributes").contains("disabled"); };
+	const std::string toolbar = ".mixer-toolbar ";
+
+	// Increase Channel Width widens the strips a step at a time, up to the widest, where it is disabled; Reduce Channel
+	// Width narrows them down to the narrowest.
+	const double width = size(strip(a.channel), "width");
+	for (int step = 3; step <= 5; ++step)
+	{
+		click(app, window, toolbar + "button[zoom=width+]");
+		REQUIRE(app.waitUntil([&] { return view("channelWidth") == step; }));
+	}
+	REQUIRE(app.waitUntil([&] { return size(strip(a.channel), "width") > width; }));
+	CHECK(disabled(toolbar + "button[zoom=width+]"));
+	for (int step = 4; step >= 1; --step)
+		click(app, window, toolbar + "button[zoom=width-]");
+	REQUIRE(app.waitUntil([&] { return view("channelWidth") == 1; }));
+	REQUIRE(app.waitUntil([&] { return size(strip(a.channel), "width") < width; }));
+	CHECK(disabled(toolbar + "button[zoom=width-]"));
+	CHECK(!disabled(toolbar + "button[zoom=width+]"));
+
+	// The section height makes the notepad taller; the engine's mixer.set shows at once.
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=notes]");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, strip(a.channel) + " .mixer-notes"), "hidden"); }));
+	app.ui().key(window, "Escape");
+	const std::string notes = strip(a.channel) + " .mixer-notes-field";
+	REQUIRE(app.waitUntil([&] { return size(notes, "height") > 0; }));
+	const double height = size(notes, "height");
+	click(app, window, toolbar + "button[zoom=height+]");
+	REQUIRE(app.waitUntil([&] { return view("sectionHeight") == 3; }));
+	REQUIRE(app.waitUntil([&] { return size(notes, "height") > height; }));
+	app.call("mixer.set", {{"mixer", "window1"}, {"sectionHeight", 1}, {"channelWidth", 5}});
+	REQUIRE(app.waitUntil([&] { return size(notes, "height") < height; }));
+	REQUIRE(app.waitUntil([&] { return size(strip(a.channel), "width") > width; }));
+	CHECK(disabled(toolbar + "button[zoom=height-]"));
+
+	// The Functions menu's Zoom submenu does the same.
+	const auto openZoomMenu = [&]
+	{
+		click(app, window, "#mixer-functions");
+		REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-functions-menu"), "open"); }));
+		app.ui().move(window, {"#mixer-functions-menu menuitem[submenu=zoom]", 0, std::nullopt});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	openZoomMenu();
+	CHECK(disabled("#mixer-functions-menu menuitem[zoom=width+]"));
+	click(app, window, "#mixer-functions-menu menuitem[zoom=width-]");
+	REQUIRE(app.waitUntil([&] { return view("channelWidth") == 4; }));
+	openZoomMenu();
+	click(app, window, "#mixer-functions-menu menuitem[zoom=height+]");
+	REQUIRE(app.waitUntil([&] { return view("sectionHeight") == 2; }));
+
+	// Copy First Selected Channel's Settings and Paste Settings to Selected Channels, disabled without a selected
+	// channel that has them; the MIDI channel selected with them is left out.
+	app.call("channel.set", {{"channel", a.channel}, {"pre", {{"gain", 6.0}}}});
+	click(app, window, "#mixer-functions");
+	CHECK(disabled("#mixer-functions-menu menuitem[function=copy]"));
+	CHECK(disabled("#mixer-functions-menu menuitem[function=paste]"));
+	app.ui().key(window, "Escape");
+	click(app, window, strip(a.channel) + " .mixer-channel-name");
+	app.ui().click(
+		window, {strip(b.channel) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, window, "#mixer-functions");
+	CHECK(!disabled("#mixer-functions-menu menuitem[function=copy]"));
+	click(app, window, "#mixer-functions-menu menuitem[function=copy]"); // A's, the first selected
+	click(app, window, strip(c.channel) + " .mixer-channel-name");
+	app.ui().click(
+		window, {strip(keys.channel) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, window, "#mixer-functions");
+	click(app, window, "#mixer-functions-menu menuitem[function=paste]");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, c.channel).at("pre").at("gain") == 6.0; }));
+	CHECK(channelJson(app, b.channel).at("pre").at("gain") == 0.0);
+
+	// Constrain Delay Compensation is the user setting, checked as it says.
+	click(app, window, "#mixer-functions");
+	click(app, window, "#mixer-functions-menu menuitem[function=constrain]");
+	REQUIRE(app.waitUntil(
+		[&] { return app.call("settings.get", {{"key", "audio.constrainLatency"}}).at("value") == true; }));
+	app.call("settings.set", {{"key", "audio.constrainLatency"}, {"value", false}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return !element(app, window, "#mixer-functions-menu menuitem[function=constrain]")
+						.at("attributes")
+						.contains("checked");
+		}));
+
+	// Open Audio Connections opens them in the mixer's window.
+	click(app, window, "#mixer-functions");
+	click(app, window, "#mixer-functions-menu menuitem[function=audioConnections]");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#audio-connections").size() == 1; }));
 }

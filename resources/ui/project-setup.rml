@@ -212,8 +212,8 @@
 		-- Audio Files converts.
 		local function otherRates(sampleRate)
 			local missing = {}
-			for _, clip in ipairs(gnubase.pool.get().clips) do
-				missing[clip.media] = clip.missing
+			for _, id in ipairs(gnubase.pool.get().missingMedia) do
+				missing[id] = true
 			end
 			for _, media in ipairs(gnubase.project.get().media) do
 				if media.sampleRate ~= sampleRate and not missing[media.id] then

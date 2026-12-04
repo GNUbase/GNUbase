@@ -167,7 +167,7 @@ namespace gnubase::ui
 					// Use by Instrument lists (editor.get's soundsInUse): after a channel-only step that changed
 					// more than levels and sends, such as Reset Pad, it asks for its view again.
 					const bool levels = (history || reset) && m_levelSteps.levelsOnly(changed);
-					if (changedOnly(changed, {"channel.changed", "bus.volume.changed"}))
+					if (changedOnly(changed, {"channel.changed", "bus.volume.changed", "bus.sections.changed"}))
 					{
 						if (!levels)
 							requestView();

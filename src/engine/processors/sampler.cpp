@@ -108,7 +108,7 @@ namespace gnubase::engine::processors
 		{
 			static const std::vector<double> defaults = []
 			{
-				std::vector<double> values(g_samplerNodeBase + (3 * g_samplerEnvelopeStride), 0.0);
+				std::vector<double> values(g_samplerTrimEnd + 1, 0.0);
 				if (const BuiltinInfo* info = findBuiltin("sampler"))
 					for (const ParameterInfo& parameter : info->parameters)
 						if (parameter.id < values.size())
@@ -160,11 +160,15 @@ namespace gnubase::engine::processors
 			Modulations modulations;
 			for (int envelope = 0; envelope < 3; ++envelope)
 				modulations.envelopes[envelope] = envelopeShape(values, envelope);
+			modulations.trimStart = std::clamp(valueOr(values, g_samplerTrimStart), 0.0, 1.0);
+			modulations.trimEnd = std::clamp(valueOr(values, g_samplerTrimEnd), modulations.trimStart, 1.0);
 			return modulations;
 		}
 
 		bool same(const Modulations& a, const Modulations& b)
 		{
+			if (a.trimStart != b.trimStart || a.trimEnd != b.trimEnd)
+				return false;
 			for (int envelope = 0; envelope < 3; ++envelope)
 			{
 				const EnvelopeShape& x = a.envelopes[envelope];
@@ -328,7 +332,7 @@ namespace gnubase::engine::processors
 	}
 
 	// Starts a note on a free voice, or else on the oldest, gliding from the key from (none if negative).
-	void Sampler::start(uint8_t channel, uint8_t note, uint16_t velocity, const Sample& sample, double from) noexcept
+	void Sampler::start(uint8_t channel, uint8_t note, uint16_t velocity, double from) noexcept
 	{
 		Voice* const first = m_voices.data();
 		Voice* const last = first + m_voices.size();
@@ -337,7 +341,7 @@ namespace gnubase::engine::processors
 			chosen =
 				std::min_element(first, last, [](const Voice& a, const Voice& b) { return a.started < b.started; });
 		Voice& voice = *chosen;
-		const auto frames = static_cast<double>(sample.frames());
+		const auto frames = static_cast<double>(m_trim.frames);
 		const double start = std::clamp(m_values[Start], 0.0, 1.0) * frames;
 		const double end = std::clamp(m_values[End], 0.0, 1.0) * frames;
 		voice = {};
@@ -441,8 +445,7 @@ namespace gnubase::engine::processors
 			noteOff(channel, note);
 			return;
 		}
-		const Sample& sample = *m_playing;
-		if (sample.frames() == 0 || note >= m_heldSince.size())
+		if (m_trim.frames == 0 || note >= m_heldSince.size())
 			return;
 		const bool slices = m_values[PlaybackMode] >= 0.5;
 		const auto root = static_cast<int>(std::round(m_values[RootKey]));
@@ -482,7 +485,7 @@ namespace gnubase::engine::processors
 				if (voice.active)
 					fadeOut(voice);
 		}
-		start(channel, note, velocity, sample, from);
+		start(channel, note, velocity, from);
 	}
 
 	void Sampler::noteOff(uint8_t channel, uint8_t note) noexcept
@@ -529,7 +532,7 @@ namespace gnubase::engine::processors
 			}
 			const auto velocity = static_cast<uint16_t>(std::lround(voice.amplitude * 65535.0));
 			fadeOut(voice);
-			start(channel, back, velocity, *m_playing, from);
+			start(channel, back, velocity, from);
 		}
 	}
 
@@ -816,7 +819,7 @@ namespace gnubase::engine::processors
 	{
 		for (int c = 0; c < context.channels; ++c)
 			std::memset(context.audio[c] + begin, 0, (end - begin) * sizeof(float));
-		if (context.channels == 0 || sample.frames() == 0)
+		if (context.channels == 0 || m_trim.frames == 0)
 			return;
 		const Modulations& modulations = *m_modulations.acquire();
 		// The amp envelope's nodes of this block: its attack, sustain and release nodes from the Attack, Decay,
@@ -838,15 +841,17 @@ namespace gnubase::engine::processors
 		const int ampSustain = std::clamp(ampShape.sustain, 0, static_cast<int>(ampCount) - 1);
 		const EnvelopeShape& pitchShape = modulations.envelopes[PitchEnvelope];
 		const EnvelopeShape& filterShape = modulations.envelopes[FilterEnvelope];
-		const int64_t frames = sample.frames();
+		const int64_t frames = m_trim.frames;
+		const int64_t trimFrom = m_trim.from;
 		const bool reverse = m_values[Reverse] >= 0.5;
 		const bool stereo = !sample.right.empty();
-		// The sample's frame index (from its end when reversed) of channel, silence outside it.
+		// The sample's frame index (from its end when reversed) of channel, silence outside it; the sample is the part
+		// of the file that Trim Sample leaves.
 		const auto at = [&](const std::vector<float>& data, int64_t index) -> double
 		{
 			if (index < 0 || index >= frames)
 				return 0.0;
-			return data[static_cast<size_t>(reverse ? frames - 1 - index : index)];
+			return data[static_cast<size_t>(trimFrom + (reverse ? frames - 1 - index : index))];
 		};
 		// The quality (p. 718): Standard reads between frames with Catmull-Rom, High, Best and Extreme with a windowed
 		// sinc of 8, 16 and 32 frames, Vintage holds 12-bit frames of a lower rate.
@@ -1038,6 +1043,8 @@ namespace gnubase::engine::processors
 	{
 		const Sample& sample = *m_sample.acquire();
 		m_playing = &sample;
+		const Modulations& modulations = *m_modulations.acquire();
+		m_trim = trimmedFrames(modulations.trimStart, modulations.trimEnd, sample.frames());
 		splitAtEvents(
 			context,
 			[this](const graph::ProcessEvent& event)

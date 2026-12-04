@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audio/automation.h"
 #include "engine/audio/stripsections.h"
+#include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
 #include "engine/engine.h"
 #include "engine/graph/events.h"
@@ -11,6 +12,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -41,10 +43,14 @@ namespace
 	class Strip
 	{
 	public:
-		explicit Strip(double frequency = 1000.0, double dbfs = -6.0)
+		explicit Strip(double frequency = 1000.0, double dbfs = -6.0, const std::string& direction = "")
 		{
 			channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
 			run(client, "channel.set", {{"channel", channel}, {"monitor", true}});
+			if (!direction.empty())
+				for (const Json& bus : run(client, "project.get").at("busses").get<std::vector<Json>>())
+					if (bus.at("direction") == direction)
+						targetBus = bus.at("id").get<ObjectId>();
 			run(client, "audio.setDevice",
 				{{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 60},
 					{"input",
@@ -54,6 +60,11 @@ namespace
 
 		Json set(Json parameters)
 		{
+			if (targetBus != 0)
+			{
+				parameters["bus"] = targetBus;
+				return run(client, "bus.set", parameters).at("bus");
+			}
 			parameters["channel"] = channel;
 			return run(client, "channel.set", parameters).at("channel");
 		}
@@ -100,7 +111,91 @@ namespace
 		Engine engine;
 		Client client{engine};
 		ObjectId channel = 0;
+		ObjectId targetBus = 0;
 	};
+}
+
+TEST_CASE("bus.set validates, undoes and persists input and output strip sections", "[integration]")
+{
+	for (const std::string direction : {"input", "output"})
+	{
+		INFO(direction);
+		Strip strip(1000.0, -6.0, direction);
+		const Json initial = run(strip.client, "project.get");
+		const Json changed = strip.set({{"pre", {{"gain", 6.0}, {"phase", true}}},
+			{"eq", {{"bands", {{{"band", 2}, {"on", true}, {"gain", -3.0}}}}}},
+			{"strip", {{"compressor", {{"on", true}, {"ratio", 4.0}}}}}});
+		CHECK(changed.at("pre").at("gain") == 6.0);
+		CHECK(changed.at("pre").at("phase") == true);
+		CHECK(changed.at("eq").at("bands")[1].at("gain") == -3.0);
+		CHECK(changed.at("strip").at("compressor").at("ratio") == 4.0);
+		const Json saved = run(strip.client, "project.get");
+		for (const Json& parameters :
+			{Json{{"pre", {{"gain", 30.0}}}}, Json{{"eq", {{"bands", {{{"band", 2}, {"type", "lowShelf"}}}}}}},
+				Json{{"strip", {{"gate", {{"on", 1}}}}}}})
+		{
+			Json call = parameters;
+			call["bus"] = strip.targetBus;
+			CHECK(!strip.client.call("bus.set", call).ok());
+			CHECK(run(strip.client, "project.get") == saved);
+		}
+		run(strip.client, "history.undo");
+		CHECK(run(strip.client, "project.get") == initial);
+		run(strip.client, "history.redo");
+		CHECK(run(strip.client, "project.get") == saved);
+		const gnubase::test::TempDir dir;
+		const std::string file = (dir.path() / "bus-strip.dawproject").u8string();
+		run(strip.client, "project.save", {{"path", file}});
+		run(strip.client, "project.new");
+		run(strip.client, "project.load", {{"path", file}});
+		CHECK(run(strip.client, "project.get").at("busses") == saved.at("busses"));
+		Json legacy = saved;
+		for (Json& bus : legacy.at("busses"))
+			for (const char* key : {"pre", "eq", "strip"})
+				bus.erase(key);
+		for (const Bus& bus : projectFromJson(legacy).busses)
+		{
+			CHECK(toJson(bus).at("pre").at("gain") == 0.0);
+			CHECK(toJson(bus).at("strip").at("limiter").at("on") == false);
+		}
+	}
+}
+
+TEST_CASE("input and output bus sections process like a channel before the bus fader", "[integration]")
+{
+	for (const std::string direction : {"input", "output"})
+	{
+		INFO(direction);
+		Strip bus(1379.0, -6.0, direction);
+		Strip reference(1379.0);
+		// Exercise each core, including changes while active and a return to bit-exact bypass.
+		const std::vector<Json> settings = {{{"pre", {{"gain", 0.0}}}}, {{"pre", {{"gain", 6.0}, {"phase", true}}}},
+			{{"pre", {{"gain", -3.0}, {"lowCut", {{"on", true}, {"frequency", 500.0}, {"slope", 24}}}}}},
+			{{"pre", {{"highCut", {{"on", true}, {"frequency", 2000.0}, {"slope", 48}}}}}},
+			{{"eq", {{"bands", {{{"band", 2}, {"on", true}, {"frequency", 1000.0}, {"gain", 12.0}}}}}}},
+			{{"strip", {{"gate", {{"on", true}, {"threshold", 0.0}, {"range", -30.0}}}}}},
+			{{"strip", {{"gate", {{"on", false}}}, {"compressor", {{"on", true}, {"threshold", -30.0}}}}}},
+			{{"strip", {{"compressor", {{"on", false}}}, {"limiter", {{"on", true}, {"threshold", -20.0}}}}}},
+			{{"pre", {{"gain", 0.0}, {"phase", false}, {"lowCut", {{"on", false}}}, {"highCut", {{"on", false}}}}},
+				{"eq", {{"bypass", true}}}, {"strip", {{"limiter", {{"on", false}}}}}}};
+		for (const Json& values : settings)
+		{
+			INFO(values.dump());
+			bus.set(values);
+			reference.set(values);
+			CHECK_THAT(bus.peakDb(), WithinAbs(reference.peakDb(), 0.001));
+			const std::vector<float> actual = bus.lastFrames(g_block);
+			const std::vector<float> expected = reference.lastFrames(g_block);
+			REQUIRE(actual.size() == expected.size());
+			double difference = 0.0;
+			for (size_t i = 0; i < actual.size(); ++i)
+				difference = std::max(difference, static_cast<double>(std::abs(actual[i] - expected[i])));
+			CHECK(difference < 0.00001);
+		}
+		CHECK(bus.lastFrames(g_block) == reference.lastFrames(g_block));
+		bus.set({{"volume", -6.0}});
+		CHECK_THAT(bus.peakDb(), WithinAbs(-12.0, 0.05));
+	}
 }
 
 TEST_CASE("channel.set changes the strip's sections, checks them, undoes them and saves them", "[integration]")
@@ -439,6 +534,38 @@ TEST_CASE("the strip's limiter adds its look-ahead to the channel's latency whil
 	CHECK(latency(StripPart::Whole, true) == 48); // 1 ms at 48 kHz
 	CHECK(latency(StripPart::Fader, true) == 48);
 	CHECK(latency(StripPart::Source, true) == 0); // the limiter comes after the plugin slots
+}
+
+TEST_CASE("a bus limiter reports and applies its look-ahead only while enabled", "[unit]")
+{
+	for (const double sampleRate : {48000.0, 96000.0})
+	{
+		const auto state = std::make_shared<ChannelState>();
+		for (const bool enabled : {false, true, false})
+		{
+			ChannelSections settings;
+			settings.limiter.on = enabled;
+			settings.limiter.threshold = -20.0;
+			BusStrip strip(state, 0.0, settings);
+			strip.prepareFor(sampleRate, 256);
+			const auto latency = enabled ? static_cast<uint32_t>(sampleRate / 1000.0) : 0;
+			CHECK(strip.latency() == latency);
+			std::vector<float> audio(256, 0.5F);
+			float* const channels[] = {audio.data()};
+			graph::EventBuffer events;
+			const graph::TransportBlock transport;
+			strip.process({channels, 1, 256, events, events, transport});
+			for (size_t i = 0; i < audio.size(); ++i)
+			{
+				if (!enabled)
+					CHECK(audio[i] == 0.5F);
+				else if (i < latency)
+					CHECK(audio[i] == 0.0F);
+				else
+					CHECK(std::abs(audio[i]) <= 0.1F);
+			}
+		}
+	}
 }
 
 TEST_CASE("the strip's limiter delays only while its look-ahead counts in the channel's latency", "[unit]")

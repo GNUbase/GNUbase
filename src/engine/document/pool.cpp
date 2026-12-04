@@ -797,7 +797,8 @@ namespace gnubase::engine
 				"outside the project folder (every file of a project that has no file yet). The totals of the info "
 				"line: audioFiles, usedFiles (media files that an event plays), missingFiles, externalFiles and "
 				"totalSize, the bytes of the files on disk; and missingExternalFiles, how many of the external files "
-				"are missing, which Prepare Archive can't copy. A clip's rootKey is the root key its audio events "
+				"are missing, which Prepare Archive can't copy. missingMedia has the ids of the media files that are "
+				"missing, also those no clip uses. A clip's rootKey is the root key its audio events "
 				"share (the Key column, p. 417), \"\" when they have none or differ, which rootKeysDiffer tells "
 				"apart; audioEvents counts the audio events that play it, those of inactive track versions too, "
 				"which clip.set rootKey sets.",
@@ -805,9 +806,9 @@ namespace gnubase::engine
 				objectSchema({{"folders", {{"type", "array"}, {"items", folderSchema}}},
 								 {"clips", {{"type", "array"}, {"items", clipSchema}}}, {"audioFiles", integer},
 								 {"usedFiles", integer}, {"missingFiles", integer}, {"externalFiles", integer},
-								 {"totalSize", integer}, {"missingExternalFiles", integer}},
+								 {"totalSize", integer}, {"missingExternalFiles", integer}, {"missingMedia", ids}},
 					{"folders", "clips", "audioFiles", "usedFiles", "missingFiles", "externalFiles", "totalSize",
-						"missingExternalFiles"}),
+						"missingExternalFiles", "missingMedia"}),
 				true},
 			[this](Project& project, CommandContext&)
 			{
@@ -877,7 +878,7 @@ namespace gnubase::engine
 				return Json{{"folders", std::move(folders)}, {"clips", std::move(clips)},
 					{"audioFiles", project.media.size()}, {"usedFiles", usedMedia.size()},
 					{"missingFiles", missingMedia.size()}, {"externalFiles", externalFiles}, {"totalSize", totalSize},
-					{"missingExternalFiles", missingExternalFiles}};
+					{"missingExternalFiles", missingExternalFiles}, {"missingMedia", missingMedia}};
 			});
 
 		add(engine,

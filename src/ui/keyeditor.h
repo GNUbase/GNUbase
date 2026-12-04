@@ -47,7 +47,7 @@ namespace gnubase::ui
 		Trim,
 		Split,
 		Glue,
-		Line, // on the controller lanes, in its mode (#128)
+		Line, // in the note display and on the controller lanes, in its mode (#128, #679)
 		Mute, // on the Articulations lane (#1684); notes have no mute yet (#679)
 	};
 
@@ -181,6 +181,7 @@ namespace gnubase::ui
 			Expression, // the draw or erase tool in the expression editor (pp. 1310-1311)
 			Select,     // the object selection tool's rectangle, from a press off the notes
 			Trim,       // the trim tool's click on a note or drag across several (p. 1215)
+			Line,       // the line tool's drag (p. 1213)
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -241,6 +242,15 @@ namespace gnubase::ui
 		NoteDraw noteDraw(const Rml::Event& event) const;
 		// Ends the draw: removes the drawn note and the velocity and inserts the draw's notes.
 		void endDraw(const NoteDraw& draw);
+		// The line tool in the note display (p. 1213): the press starts the line at the snapped position under it, a
+		// note of the length quantize's length; followLine takes it to the mouse, a note every length quantize step
+		// from the press to the mouse along the line mode's shape between their rows (with Ctrl or Cmd at the press's
+		// row), or in Paint mode a note at the row under the mouse at every step it went over. placeLine shows its
+		// notes (.key-note.drawing), endLine inserts them in the pressed part, in one note.add.
+		void startLine(double ticks);
+		void followLine(const Rml::Event& event);
+		void placeLine();
+		void endLine();
 		// Whether the mouse went past the drag threshold from the press.
 		bool dragged(const Rml::Event& event) const;
 		// The part of the grid the note display shows, its corners in absolute pixels.
@@ -371,9 +381,8 @@ namespace gnubase::ui
 		// Whether the project shown may lack an edit that the expression editor sent: one is out, or the last one that
 		// changed points was answered after the read of the project shown. An edit that changed nothing isn't missing.
 		bool expressionBehind() const;
-		// Notes of the pitch at the starts, each of the length.
-		// At the view's insert velocity unless one is given.
-		void addNotes(const Part& part, const std::vector<int64_t>& starts, int64_t length, int pitch,
+		// Notes at the starts and pitches, each of the length, at the view's insert velocity unless one is given.
+		void addNotes(const Part& part, const std::vector<std::pair<int64_t, int>>& starts, int64_t length,
 			std::optional<double> velocity = std::nullopt);
 		void editInfo(const std::string& field, const std::string& text);
 		// The articulation map of a note's track, or null.
@@ -442,7 +451,13 @@ namespace gnubase::ui
 		// The drawn note taken out of the grid, kept until the next one goes: the mouse event that ends the draw may
 		// have it as its target, which the listeners after this one still read.
 		Rml::ElementPtr m_removedDrawn;
-		NoteDraw m_draw;                                    // as the drag has it now
+		NoteDraw m_draw; // as the drag has it now; the line's start, step, pressed pitch and velocity
+		// The line tool's notes as the drag has them: start and pitch; their rows by step from the line's start, and
+		// the step the mouse was at last, for Paint mode.
+		std::vector<std::pair<int64_t, int>> m_line;
+		std::map<int64_t, int> m_lineRows;
+		int64_t m_lineTo = 0;
+		std::vector<Rml::ElementPtr> m_removedLine;         // the line's notes taken out, kept as m_removedDrawn
 		double m_drawnFrom = 0.0;                           // the mouse's ticks at the press that started it
 		std::optional<std::pair<uint64_t, int>> m_sounding; // the channel and pitch of the key pressed
 		Rml::ObserverPtr<Rml::Element> m_document;          // ends the key's pitch on a release anywhere in it

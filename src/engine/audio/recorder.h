@@ -224,13 +224,15 @@ namespace gnubase::engine
 		// Audio thread: a block of the device's input, each frame of which belongs where played says the transport
 		// played the frame offset frames before it (recorded only if the transport recorded then), and what the
 		// sequencers' MIDI input plays in the block, recorded where the transport plays it. graph holds the audio the
-		// graph feeds the tracks that record a channel or an output bus, graphSources of its channels, which arrives
-		// where it is played: each frame of them is kept until a chunk reads it offset frames later. What came in at
-		// all MIDI inputs goes into a retrospective buffer of its own, that of channel 0 (Insert from All MIDI Inputs,
-		// #641).
+		// graph feeds the tracks that record a bus or channel, graphSources of its channels, which arrives
+		// where it is played: each frame of them is kept until a chunk reads it offset frames later. graphInputs names
+		// processed device-input feeds, which already incurred device latency and are read without that extra delay.
+		// What came in at all MIDI inputs goes into a retrospective buffer of its own, that of channel 0 (Insert from
+		// All MIDI Inputs, #641).
 		void process(const audio::DeviceBlock& block, const PlayedPositions& played, int64_t offset,
 			const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs,
-			const float* const* graph = nullptr, size_t graphSources = 0) noexcept;
+			const float* const* graph = nullptr, size_t graphSources = 0,
+			const std::bitset<g_graphChannels>& graphInputs = {}) noexcept;
 
 		// Command thread, while it calls process itself (an offline render): if the chunks the audio thread sent fill
 		// half the pool, waits until the disk thread has handled all of them, so that no block finds the pool empty.
@@ -347,7 +349,7 @@ namespace gnubase::engine
 		void keepRetrospective(const MidiInput& input, const Chunk& chunk);
 		// Makes the latest setup up to number the next recording's.
 		void applySetups(uint64_t number);
-		// The device channels the next recording's tracks record, which the pre-record history keeps, sorted.
+		// The device or graph channels the next recording's tracks record, kept in pre-record history, sorted.
 		std::vector<int> historyPorts() const;
 		// Allocates the pre-record history for the next recording, empty; reports a failure and keeps none then.
 		void resetHistory();
@@ -384,6 +386,7 @@ namespace gnubase::engine
 		// The graph's fed audio: its frames per channel, a power of two, and the record offset send reads it back by.
 		size_t m_graphStride = 0;
 		int64_t m_sendDelay = 0;
+		std::bitset<g_graphChannels> m_graphInputs; // device input feeds are read without the graph send delay
 		std::vector<float> m_graph; // g_graphChannels rings of m_graphStride frames, one after the other
 		std::atomic<bool> m_armed{false};
 		std::atomic<bool> m_midiArmed{false};
