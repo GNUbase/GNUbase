@@ -175,9 +175,9 @@ root `.sampler-panel` has the class `.empty`):
   B settings play, which runs `sampler.switchSettings`, the event received indicator (`#sampler-received`), Snap to Zero
   Crossing (`#sampler-zero`), Import Audio File (`#sampler-import`, a file dialog, then `sampler.load` with `path`), the
   clip's name (`#sampler-file`), the Normalization Level (`#sampler-level`, -96 to 0 dBFS, p. 735), Normalize Sample
-  (`#sampler-normalize`, `sampler.normalize` with that `level`), Trim Sample (`#sampler-trim`, to Start and End,
-  disabled in Slice playback mode) and Revert to Full Sample (`#sampler-full`, disabled while the sample is whole),
-  which run `sampler.trim` (p. 715), Lock Parameter Settings (`#sampler-lock`), which loads
+  (`#sampler-normalize`, `sampler.normalize` with that `level`), Trim Sample (`#sampler-trim`, to Start and End)
+  and Revert to Full Sample (`#sampler-full`, also disabled while the sample is whole), which run `sampler.trim` and
+  are both disabled in Slice playback mode, where it refuses them (p. 715), Lock Parameter Settings (`#sampler-lock`), which loads
   keep the settings with (`keepSettings`), and MIDI Reset (`#sampler-midi-reset`). The lock, the level, Snap
   to Zero Crossing and the ruler's format are the user setting `ui.samplerPanel` (`lockParameters`, `normalizeLevel`,
   `snapToZero`, `rulerFormat`; what later versions add to it is kept), so they stay as they were when the panel is made anew, e.g. in a window of its

@@ -569,9 +569,11 @@ TEST_CASE("Trim Sample shows the sample from its start to its end, Revert to Ful
 	CHECK(f.parameter("Start") == 0.5);
 	REQUIRE(f.app.waitUntil([&] { return f.peaksSpanShown() && f.wave()->span().length > 23000.0; }));
 
-	// Not in Slice playback mode (p. 715).
+	// Neither in Slice playback mode, not even while the sample is trimmed (p. 715).
+	f.click("#sampler-trim");
+	REQUIRE(f.app.waitUntil([&] { return !disabled("#sampler-full"); }));
 	f.set("Playback mode", 1.0);
-	REQUIRE(f.app.waitUntil([&] { return disabled("#sampler-trim"); }));
+	REQUIRE(f.app.waitUntil([&] { return disabled("#sampler-trim") && disabled("#sampler-full"); }));
 }
 
 TEST_CASE("MIDI Reset sends All Sound Off and Reset All Controllers to the sampler on every channel", "[ui]")

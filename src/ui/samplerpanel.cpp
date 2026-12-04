@@ -558,8 +558,10 @@ namespace gnubase::ui
 			else
 				button->SetAttribute("disabled", "");
 		};
-		enable("sampler-trim", m_media != 0 && value("Playback mode") < 0.5);
-		enable("sampler-full", m_media != 0 && (value("Trim start") > 0.0 || value("Trim end") < 1.0));
+		// Only in Normal playback mode: sampler.trim refuses both in Slice mode (p. 715).
+		const bool trimmable = m_media != 0 && value("Playback mode") < 0.5;
+		enable("sampler-trim", trimmable);
+		enable("sampler-full", trimmable && (value("Trim start") > 0.0 || value("Trim end") < 1.0));
 		if (Rml::Element* format = find("sampler-ruler-format"))
 			widgets::fill(
 				*format, {{"barsBeats", "Bars+Beats"}, {"seconds", "Seconds"}, {"samples", "Samples"}}, m_rulerFormat);
