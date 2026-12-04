@@ -51,6 +51,14 @@ namespace gnubase::engine
 				throw CommandError(message);
 		}
 
+		// Check after all routes are mapped, and again after existing tracks are replaced or merged.
+		void requireRecordingRoutes(const Project& project)
+		{
+			for (const auto& [id, channel] : project.channels)
+				require(channel.input == 0 || !routingLoops(project, channel.input, id),
+					"recording input of channel " + std::to_string(id) + " would make a routing loop");
+		}
+
 		Json objectSchema(Json properties, const std::vector<std::string>& required = {})
 		{
 			return {{"type", "object"}, {"properties", std::move(properties)}, {"required", required},
@@ -214,6 +222,7 @@ namespace gnubase::engine
 					for (midi::EffectSlot& slot : channel.midiSends.slots)
 						slot.output = destination(slot.output, true);
 				}
+				requireRecordingRoutes(m_to);
 			}
 
 			// The tracks inside copied folders that stayed behind, from top to bottom.
@@ -898,23 +907,37 @@ namespace gnubase::engine
 			Version, // Create a New Track Version
 		};
 
-		// What played or sent into the channel from goes into the channel to.
+		// Redirect inputs, outputs and sends, preserving existing children and merging matching copies.
 		void reroute(Project& project, ObjectId from, ObjectId to)
 		{
+			std::map<ObjectId, ObjectId> merged;
 			for (Bus& bus : project.busses)
 				if (bus.parent == from)
 				{
+					// Keep the existing child and its settings; route the file's matching child to it.
+					for (const Bus& other : project.busses)
+						if (other.parent == to && other.name == bus.name && other.format == bus.format &&
+							other.parentChannels == bus.parentChannels && merged.count(other.id) == 0)
+							merged[other.id] = bus.id;
 					bus.parent = to;
 					const std::string problem = busProblem(project, bus);
 					require(problem.empty(), "cannot preserve child bus " + std::to_string(bus.id) + ": " + problem);
 				}
+			keepIf(project.busses, [&merged](const Bus& bus) { return merged.count(bus.id) == 0; });
+			const auto destination = [&merged, from, to](ObjectId id)
+			{
+				if (id == from)
+					return to;
+				while (merged.count(id) != 0)
+					id = merged.at(id);
+				return id;
+			};
 			for (auto& [id, channel] : project.channels)
 			{
-				if (channel.output == from)
-					channel.output = to;
+				channel.input = destination(channel.input);
+				channel.output = destination(channel.output);
 				for (Send& send : channel.sends)
-					if (send.destination == from)
-						send.destination = to;
+					send.destination = destination(send.destination);
 			}
 		}
 
@@ -1292,7 +1315,8 @@ namespace gnubase::engine
 				"track in its folder or else at the bottom of the track list. Sends to group and effect channels go "
 				"to the project's tracks with the same name, outputs to its busses with the same name or else the "
 				"main output. Faders and send levels above the project's fader top come down to it. Emits track.added "
-				"and track.reordered. Child destinations follow copied parents. Returns the new tracks.",
+				"and track.reordered. Child destinations follow copied parents. Refused if remapped recording inputs "
+				"would make a routing loop. Returns the new tracks.",
 				objectSchema({{"name", stringSchema}, {"track", idSchema}}, {"name"}), tracksResult, false},
 			"Add tracks from preset",
 			[&model, &engine](Project& project, CommandContext& context)
@@ -1444,7 +1468,9 @@ namespace gnubase::engine
 				"(mute, solo, listen, monitor, record enable) of new tracks are off and automation reads, as these "
 				"states aren't imported (p. 200). Routing between the imported tracks stays; sends and outputs to "
 				"child destinations follow their copied parents; existing children match by parent, name, format and "
-				"mapping. Other channel routes use tracks the project had with the same name and type; hardware "
+				"mapping. Replacing a parent merges matching children, keeping the existing child and its settings. "
+				"Remapped recording inputs that would make a routing loop refuse the import without changing the "
+				"project. Other channel routes use tracks the project had with the same name and type; hardware "
 				"outputs use busses with the same name, or the main output. Linear positions from another sample "
 				"rate are rescaled to keep their time, as project.set does; faders, send levels and volume automation "
 				"above the project's fader top come down to it. Clips come into the pool's top folder, a drum "
@@ -1628,6 +1654,7 @@ namespace gnubase::engine
 						replaceTrack(model, project, destination.copy, destination.track, inner);
 					}
 				}
+				requireRecordingRoutes(project);
 				model.announceChange(before, project, context);
 				skipped.insert(skipped.end(), copied.skipped.begin(), copied.skipped.end());
 				return Json{{"tracks", std::move(copied.tracks)}, {"skipped", describe(file, skipped)},

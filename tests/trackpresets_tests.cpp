@@ -2343,18 +2343,22 @@ TEST_CASE("child destinations follow parents through track presets and archives"
 
 TEST_CASE("imported child routes match the parent and mapping and survive parent replacement", "[integration]")
 {
+	const std::string type = GENERATE("group", "effect");
 	const test::TempDir dir;
 	const auto file = (dir.path() / "children.dawproject").u8string();
 	Engine engine;
 	Client client(engine);
-	const Added group = add(client, {{"type", "group"}, {"name", "Group"}, {"format", "5.1"}});
+	const Added group = add(client, {{"type", type}, {"name", "Group"}, {"format", "5.1"}});
 	const Json child = run(client, "bus.add", {{"parent", group.channel}, {"name", "Pair"}, {"parentChannels", {4, 5}}})
 						   .at("bus")
 						   .at("id");
 	const Added source = add(client, {{"type", "audio"}, {"name", "Source"}, {"output", child}});
+	run(client, "channel.set", {{"channel", source.channel}, {"sends", {{{"send", 1}, {"destination", child}}}}});
+	const Added recorder = add(client, {{"type", "audio"}, {"name", "Recorder"}, {"output", 0}});
+	run(client, "channel.set", {{"channel", recorder.channel}, {"input", child}});
 	run(client, "project.save", {{"path", file}});
 	run(client, "project.new");
-	const Added target = add(client, {{"type", "group"}, {"name", "Group"}, {"format", "5.1"}});
+	const Added target = add(client, {{"type", type}, {"name", "Group"}, {"format", "5.1"}});
 	const Added wrong = add(client, {{"type", "effect"}, {"name", "Other"}, {"format", "5.1"}});
 	run(client, "bus.add", {{"parent", wrong.channel}, {"name", "Pair"}, {"parentChannels", {4, 5}}});
 	run(client, "bus.add", {{"parent", target.channel}, {"name", "Pair"}, {"parentChannels", {0, 1}}});
@@ -2362,6 +2366,9 @@ TEST_CASE("imported child routes match the parent and mapping and survive parent
 		run(client, "bus.add", {{"parent", target.channel}, {"name", "Pair"}, {"parentChannels", {4, 5}}})
 			.at("bus")
 			.at("id");
+	run(client, "bus.set", {{"bus", matching}, {"volume", -3}});
+	run(client, "bus.add", {{"parent", target.channel}, {"name", "Pair"}, {"format", "mono"}, {"parentChannels", {4}}});
+	run(client, "bus.add", {{"parent", target.channel}, {"name", "Other"}, {"parentChannels", {4, 5}}});
 	run(client, "track.import", {{"path", file}, {"tracks", {source.track}}});
 	CHECK(channelOf(run(client, "project.get"), "Source").at("output") == matching);
 	run(client, "channel.set", {{"channel", target.channel}, {"format", "7.1"}});
@@ -2375,14 +2382,87 @@ TEST_CASE("imported child routes match the parent and mapping and survive parent
 	CHECK(run(client, "project.get") == unchanged);
 	run(client, "bus.remove", {{"bus", wideChild}});
 	run(client, "channel.set", {{"channel", target.channel}, {"format", "5.1"}});
+	const Added existingRecorder = add(client, {{"type", "audio"}, {"name", "Existing recorder"}, {"output", 0}});
+	run(client, "channel.set", {{"channel", existingRecorder.channel}, {"input", target.channel}});
 	const Json before = run(client, "project.get");
-	run(client, "track.import",
-		{{"path", file}, {"tracks", {group.track}},
+	const Json imported = run(client, "track.import",
+		{{"path", file}, {"tracks", {group.track, source.track, recorder.track}},
 			{"destinations", {{{"source", group.track}, {"track", target.track}}}}});
 	const Json replaced = run(client, "project.get");
 	const Json newParent = channelOf(replaced, "Group").at("id");
 	CHECK(find(replaced.at("busses"), matching.get<ObjectId>()).at("parent") == newParent);
+	CHECK(find(replaced.at("busses"), matching.get<ObjectId>()).at("volume") == -3);
+	CHECK(std::count_if(replaced.at("busses").begin(), replaced.at("busses").end(),
+			  [&newParent](const Json& bus) { return bus.at("parent") == newParent; }) == 4);
 	CHECK(channelOf(replaced, "Source").at("output") == matching);
+	const Json newSource = find(replaced.at("channels"),
+		find(replaced.at("tracks"), imported.at("tracks").at(1).get<ObjectId>()).at("channel").get<ObjectId>());
+	CHECK(newSource.at("output") == matching);
+	CHECK(newSource.at("sends").at(0).at("destination") == matching);
+	CHECK(channelOf(replaced, "Recorder").at("input") == matching);
+	CHECK(channelOf(replaced, "Existing recorder").at("input") == newParent);
 	run(client, "history.undo");
+	CHECK(run(client, "project.get") == before);
+	run(client, "history.redo");
+	CHECK(run(client, "project.get") == replaced);
+}
+
+TEST_CASE("track import refuses recording inputs that close a routing loop", "[integration]")
+{
+	const std::string input = GENERATE("channel", "child", "output");
+	const test::TempDir dir;
+	const auto file = (dir.path() / "recording.dawproject").u8string();
+	Engine engine;
+	Client client(engine);
+	const auto setup = [&]
+	{
+		const Added a = add(client, {{"type", "group"}, {"name", "A"}, {"output", 0}});
+		const Added b = add(client, {{"type", "group"}, {"name", "B"}, {"format", "5.1"}});
+		const ObjectId child =
+			run(client, "bus.add", {{"parent", b.channel}, {"name", "Pair"}}).at("bus").at("id").get<ObjectId>();
+		ObjectId recorded = run(client, "project.get").at("busses").at(1).at("id").get<ObjectId>();
+		if (input == "channel")
+			recorded = b.channel;
+		else if (input == "child")
+			recorded = child;
+		return std::pair<Added, ObjectId>{a, recorded};
+	};
+	const auto [a, recorded] = setup();
+	const Added track = add(client, {{"type", "audio"}, {"name", "T"}, {"output", a.channel}});
+	run(client, "channel.set", {{"channel", track.channel}, {"input", recorded}});
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	const auto [target, targetInput] = setup();
+	run(client, "channel.set", {{"channel", target.channel}, {"output", targetInput}});
+	const Json before = run(client, "project.get");
+	CHECK_THAT(
+		reject(client, "track.import", {{"path", file}, {"tracks", {track.track}}}), ContainsSubstring("routing loop"));
+	CHECK(run(client, "project.get") == before);
+	const auto saved = (dir.path() / "after.dawproject").u8string();
+	run(client, "project.save", {{"path", saved}});
+	const Project project = loadDawProject(saved, (dir.path() / "media").u8string());
+	for (const auto& [id, channel] : project.channels)
+		CHECK(!routingLoops(project, id, channel.output));
+}
+
+TEST_CASE("track import refuses a recording loop introduced by parent replacement", "[integration]")
+{
+	const test::TempDir dir;
+	const auto file = (dir.path() / "replacement.dawproject").u8string();
+	Engine engine;
+	Client client(engine);
+	const Added a = add(client, {{"type", "group"}, {"name", "A"}, {"output", 0}});
+	const Added b = add(client, {{"type", "group"}, {"name", "B"}, {"output", 0}});
+	const Added track = add(client, {{"type", "audio"}, {"name", "T"}, {"output", a.channel}});
+	run(client, "channel.set", {{"channel", track.channel}, {"input", b.channel}});
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	const Added target = add(client, {{"type", "group"}, {"name", "A"}, {"output", 0}});
+	const Json before = run(client, "project.get");
+	// Copying is safe; replacing A with B then sends T back into the parent it records.
+	CHECK_THAT(reject(client, "track.import",
+				   {{"path", file}, {"tracks", {b.track, track.track}},
+					   {"destinations", {{{"source", b.track}, {"track", target.track}}}}}),
+		ContainsSubstring("routing loop"));
 	CHECK(run(client, "project.get") == before);
 }
