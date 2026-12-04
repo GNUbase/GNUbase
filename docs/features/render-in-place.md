@@ -181,7 +181,11 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   copies onto the new track (unfreeze it first); and the complete signal paths for a muted track, since they go
   through the mute (unmute it; another track's solo doesn't matter, as the render solos the track alone), or for a
   track whose output, through its groups, ends in no output bus (tested). Before the fader, mute and solo don't
-  matter. If a step fails after rendering, the rendered files are removed.
+  matter. Solo makes the channels it doesn't hear quiet, and the compile leaves out the parts of quiet MIDI tracks
+  and turns down the pre-fader sends of quiet channels, which play into the rendered track: so with a channel soloed,
+  freezes and renders take what each track plays, and render, from the project compiled without solo
+  (`withoutSolo` in `renderinplace.cpp`; tested for MIDI tracks that play an instrument track through their output
+  and through a MIDI send, #2287). If a step fails after rendering, the rendered files are removed.
 
 ## In the UI
 
