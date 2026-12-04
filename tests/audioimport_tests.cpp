@@ -14,9 +14,11 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -1155,13 +1157,15 @@ namespace
 {
 	namespace cd = gnubase::cd;
 
-	// An audio CD whose every sample tells its frame and channel apart. Its first reads of each chunk can come out
-	// wrong, as on a scratched disc, and its reads can fail.
+	// An audio CD whose every sample tells its frame and channel apart. The first reads of each sector from the disc
+	// can come out wrong, as on a scratched disc, and its reads can fail. Its cache answers reads of the sectors it
+	// read last again with what it read then, as most drives do.
 	class FakeDrive final : public cd::Drive
 	{
 	public:
-		int wrongReads = 0; // per chunk
+		int wrongReads = 0; // per sector
 		bool failing = false;
+		size_t cache = 0; // sectors
 
 		static int16_t sampleAt(int64_t frame, int channel)
 		{
@@ -1172,20 +1176,40 @@ namespace
 
 		std::vector<cd::Track> tracks() override { return {{1, 0, 10}, {2, 10, 30}}; }
 
+		int64_t cacheSectors() const override { return static_cast<int64_t>(cache); }
+
 		void read(int64_t start, int sectors, int16_t* samples) override
 		{
 			if (failing)
 				throw std::runtime_error("the disc is scratched");
-			const int reads = m_reads[start]++;
-			for (int64_t frame = 0; frame < int64_t{sectors} * cd::g_framesPerSector; ++frame)
-				for (int channel = 0; channel < 2; ++channel)
-					samples[(frame * 2) + channel] =
-						static_cast<int16_t>(sampleAt((start * cd::g_framesPerSector) + frame, channel) +
-							(reads < wrongReads ? reads + 1 : 0));
+			for (int64_t sector = start; sector < start + sectors; ++sector)
+			{
+				const auto cached = std::find_if(m_cached.begin(), m_cached.end(),
+					[sector](const std::pair<int64_t, int>& entry) { return entry.first == sector; });
+				int error = 0;
+				if (cached != m_cached.end())
+				{
+					error = cached->second;
+					m_cached.erase(cached);
+				}
+				else if (const int reads = m_reads[sector]++; reads < wrongReads)
+				{
+					error = reads + 1;
+				}
+				m_cached.emplace_back(sector, error);
+				if (m_cached.size() > cache)
+					m_cached.pop_front();
+				for (int64_t frame = sector * cd::g_framesPerSector; frame < (sector + 1) * cd::g_framesPerSector;
+					++frame)
+					for (int channel = 0; channel < 2; ++channel)
+						*samples++ = static_cast<int16_t>(sampleAt(frame, channel) + error);
+			}
 		}
 
 	private:
-		std::map<int64_t, int> m_reads; // by first sector; only the job's thread reads
+		// Only the job's thread reads.
+		std::map<int64_t, int> m_reads;               // from the disc, by sector
+		std::deque<std::pair<int64_t, int>> m_cached; // sectors and their errors, the one read last at the end
 	};
 
 	std::shared_ptr<FakeDrive> insertFakeDrive(Engine& engine)
@@ -1263,18 +1287,27 @@ TEST_CASE("audioCd.import copies CD tracks into WAV files and imports them onto 
 	CHECK(run(song.client, "project.get").at("tracks").empty());
 }
 
-TEST_CASE("audioCd.import in secure mode reads again until two reads agree", "[integration]")
+TEST_CASE("audioCd.import in secure mode reads again from the disc until two reads agree", "[integration]")
 {
 	SavedProject song;
 	// The hitpoint detection an import starts could end between the project snapshots compared below.
 	run(song.client, "settings.set", {{"key", "editing.automaticHitpointDetection"}, {"value", false}});
-	const auto drive = insertFakeDrive(song.engine);
+	// The drive answers a read again from its cache, wrong as the first time, unless secure mode has read enough
+	// other sectors in between: before track 2, and after the start of track 1, which starts the disc.
+	auto drive = insertFakeDrive(song.engine);
 	drive->wrongReads = 1;
+	drive->cache = 8;
 	REQUIRE(importCd(song.client, {{"tracks", {{{"number", 1}, {"name", "fast"}}}}}).at("state") == "done");
 	CHECK(!holdsCd(song.media / "fast.wav", 0, 5880));
 	REQUIRE(importCd(song.client, {{"tracks", {{{"number", 2}, {"name", "secure"}}}}, {"secure", true}}).at("state") ==
 		"done");
 	CHECK(holdsCd(song.media / "secure.wav", 5880, 17640));
+	drive = insertFakeDrive(song.engine);
+	drive->wrongReads = 1;
+	drive->cache = 8;
+	REQUIRE(importCd(song.client, {{"tracks", {{{"number", 1}, {"end", 2940}, {"name", "first"}}}}, {"secure", true}})
+				.at("state") == "done");
+	CHECK(holdsCd(song.media / "first.wav", 0, 2940));
 
 	// Reads that never agree fail the job, which leaves no file and no track behind.
 	drive->wrongReads = 1000;
