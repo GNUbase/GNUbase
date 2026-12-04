@@ -213,7 +213,8 @@ namespace gnubase::ui
 	// and as high as a pitch's share of the box, at most a sixth of it; controllers and the other events that aren't
 	// notes as bars in stroke-color from the box's bottom, as high as their value of a quarter of the box. The
 	// attribute brightness (0 to 1, 0.5 by default; the event display's Note Brightness) draws the notes brighter or
-	// dimmer (brightened).
+	// dimmer (brightened), controller-brightness (Controller Brightness) the controllers. A part with drums shows its
+	// notes as drum symbols: diamonds a line high, centred on their starts inside the part.
 	class PartContents final : public Canvas
 	{
 	public:
@@ -234,6 +235,7 @@ namespace gnubase::ui
 			double length = 0.0;
 			std::vector<Note> notes;             // by start
 			std::vector<Controller> controllers; // by position
+			bool drums = false;                  // its notes as drum symbols
 
 			double end() const { return start + length; }
 		};

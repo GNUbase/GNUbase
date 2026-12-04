@@ -81,7 +81,8 @@ They emit `drumMap.added`, `drumMap.changed` and `drumMap.removed` with the map 
 - **The editor views** ([midi-editors.md](midi-editors.md)) have the content `drum`, and `lengthQuantize` also takes
   `drumMap` (Drum-Map Link): new notes are as long as their sound's snap, or without a map the quantize grid. A closed
   editor opens the parts of a track with a drum map in the drum editor while the user setting `editing.useDrumEditor` is
-  on, as by default (Use Drum Editor when Drum Map is assigned, pp. 1221, 1603; the preferences' Editors page). The drum
+  on, as by default (Use Drum Editor when Drum Map is assigned, pp. 1221, 1603; the preferences' Editors page), and
+  the event display then shows their parts' notes as drum symbols ([event-display.md](event-display.md)). The drum
   editor's view also has `pitchVisibility` (Pitch Visibility On/Off) with its options `reverseSounds` (Reverse Drum
   Sound List) and `visibleSounds` (`all`, `withEvents` for Show Drum Sounds with Events, or `inUse` for Show Drum Sounds
   in Use by Instrument, p. 1234), with `soundsInUse`, the pitches of the active track's sounds whose pads its

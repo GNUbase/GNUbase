@@ -348,7 +348,8 @@
 			{id = "event-display-midi", parent = "Event Display", name = "MIDI", items = {
 				{key = "ui.partDataMode", label = "Part Data Mode", choices = {{"off", "Off"}, {"lines", "Lines"}}},
 				{key = "ui.showControllers", label = "Show Controllers"},
-				{key = "ui.noteBrightness", label = "Note Brightness", unit = "%"}}},
+				{key = "ui.noteBrightness", label = "Note Brightness", unit = "%"},
+				{key = "ui.controllerBrightness", label = "Controller Brightness", unit = "%"}}},
 			{id = "event-display-markers", parent = "Event Display", name = "Markers", items = {
 				{key = "ui.markerLines", label = "Show Marker Lines", choices = {
 					{"off", "Off"}, {"active", "From Active Marker Track"}, {"all", "From All Marker Tracks"}}}}},

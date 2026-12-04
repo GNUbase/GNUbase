@@ -90,15 +90,17 @@ follows `settings.changed`:
 | `ui.partDataMode` | Lines | MIDI parts show their notes as lines (`<part-contents>`), or nothing with Off |
 | `ui.showControllers` | on | MIDI parts show their controllers, pitch bend and pressure as bars under the notes |
 | `ui.noteBrightness` | 50 % | the notes' `brightness` |
+| `ui.controllerBrightness` | 50 % | the controllers' `controller-brightness` |
+| `editing.useDrumEditor` | on | MIDI parts on tracks with a drum map show their notes as drum symbols, diamonds at their starts, whatever Part Data Mode says (p. 1603) |
 
 The display keeps the names and contents of each lane in seconds, read with the events from `project.get` (notes and
 controllers at their ticks from the part's start, through the tempo map), and gives the canvases those of the lanes
 high enough for them. Automation lanes show neither. An audio event partly behind another one shows its name at the
 start of each piece of it that shows, as the lane shows those pieces. Event Opacity applies to the bodies of every
 event the display draws: selected and muted ones and folders' data blocks too. A display that opens starts with the
-preferences stored then. Open: Append Clip Name to Event Name (audio events have no names of their own yet), the part
-data modes Scores and Drums, and Controller Brightness (#1313); names and notes of dragged, muted and pattern events
-(#1830).
+preferences stored then. Drum symbols sit in rows by pitch, not in the drum map's order. Open: Append Clip Name to
+Event Name (audio events have no names of their own yet) and the part data mode Scores, which waits for a score
+editor (#1313); names and notes of dragged, muted and pattern events (#1830).
 
 ## Ruler and time formats
 
@@ -188,10 +190,10 @@ tempo changes, comes with the tempo track (#155).
   line's drag, click and edge; auto-scroll in both modes, suspended and off, while the dummy device plays; zoom
   presets through the user settings; the cross-hair cursor; the time format; the command ids; the names of events
   and parts and MIDI parts' notes and controllers in seconds, as each event display preference and the lanes' heights
-  say, and the waveforms' brightness and smallest height (#1313).
+  say, the waveforms' brightness and smallest height, and drum symbols on a track with a drum map (#1313).
 - `tests/canvas_tests.cpp`: `<event-names>` at their events' top left, cut, hidden when truncated and only near the
-  view; `<part-contents>` over the part's pitch range, clipped to the part, with controllers as bars; brightness and
-  body opacity.
+  view; `<part-contents>` over the part's pitch range, clipped to the part, with controllers as bars; a drum part's
+  notes as diamonds; brightness, controller brightness and body opacity.
 - `tests/preferences_tests.cpp`, `tests/lua/settings.lua`: the preferences' defaults and limits, on their pages.
 - `tests/uiapp_tests.cpp` shows the project window in the app's own window through SDL_GPU: the cursor's box 150 dp
   from the lanes as MCP's `ui_dom` reports it, a golden image (`tests/golden/ui/event-display.png`), and zooming with

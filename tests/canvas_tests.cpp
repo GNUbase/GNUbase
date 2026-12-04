@@ -883,3 +883,40 @@ TEST_CASE("part contents show notes as lines over the part's pitch range, contro
 	CHECK(notes[0] == 540.0F);
 	CHECK(notes[2] == 550.0F);
 }
+
+TEST_CASE("part contents show a drum part's notes as diamonds and controllers at their brightness", "[unit]")
+{
+	// Drum note symbols on tracks with a drum map (reference manual pp. 1603, 1607) and Controller Brightness (#1313).
+	OneWindow fixture;
+	fixture.show("part-contents { width: 400dp; height: 100dp; color: #ff0000; stroke-color: #0000ff; "
+				 "stroke-width: 1dp; }",
+		R"(<part-contents id="contents" scale="10"/>)");
+	auto& contents = fixture.element<ui::PartContents>("contents");
+	ui::PartContents::Part part{
+		1000.0, 2000.0, {{1000.0, 100.0, 64}, {1500.0, 100.0, 60}, {2000.0, 200.0, 62}}, {{1200.0, 0.5}}, true};
+	contents.setLanes({{60.0F, {part}}});
+	std::vector<Rml::Vertex> vertices = fixture.draw();
+	// Each note a diamond as high as its line would be, centred on its start but inside the part: the first one
+	// starts at the part's start, 500 to 510 by 100 to 110, its corners in the middle of its sides.
+	CHECK(count(vertices, red()) == 3 * 4);
+	CHECK(extent(vertices, red()) == std::vector<float>{500.0F, 100.0F, 605.0F, 160.0F});
+	const auto corner = [&vertices](float x, float y)
+	{
+		return std::any_of(vertices.begin(), vertices.end(),
+			[&](const Rml::Vertex& v) { return v.colour == red() && v.position.x == x && v.position.y == y; });
+	};
+	CHECK(corner(505.0F, 100.0F));
+	CHECK(corner(510.0F, 105.0F));
+	CHECK(corner(505.0F, 110.0F));
+	CHECK(corner(500.0F, 105.0F));
+	CHECK(corner(545.0F, 155.0F)); // the second, centred on its start at 550
+	CHECK(!corner(500.0F, 100.0F));
+
+	// Controller Brightness lightens the bars toward white, as Note Brightness does the notes.
+	CHECK(count(vertices, blue()) == 4);
+	contents.SetAttribute("controller-brightness", 1.0);
+	vertices = fixture.draw();
+	CHECK(count(vertices, blue()) == 0);
+	CHECK(count(vertices, Colour(255, 255, 255, 255)) == 4);
+	CHECK(count(vertices, red()) == 3 * 4);
+}

@@ -44,6 +44,17 @@ namespace gnubase::ui
 			mesh.indices.insert(mesh.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
 		}
 
+		// A diamond around (x, y), half wide and high either side.
+		void diamond(Rml::Mesh& mesh, float x, float y, float half, Colour colour)
+		{
+			const auto base = static_cast<int>(mesh.vertices.size());
+			mesh.vertices.push_back({{x, y - half}, colour, {}});
+			mesh.vertices.push_back({{x + half, y}, colour, {}});
+			mesh.vertices.push_back({{x, y + half}, colour, {}});
+			mesh.vertices.push_back({{x - half, y}, colour, {}});
+			mesh.indices.insert(mesh.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+		}
+
 		// A rectangle filled with body inside an outline of the given width, or, too small for both, the outline's
 		// colour only.
 		void outlined(Rml::Mesh& mesh, float x0, float y0, float x1, float y1, Colour body, Colour outline, float width)
@@ -539,7 +550,7 @@ namespace gnubase::ui
 
 	bool PartContents::drawsWith(const Rml::ElementAttributes& changed) const
 	{
-		return changed.count("brightness") != 0;
+		return changed.count("brightness") != 0 || changed.count("controller-brightness") != 0;
 	}
 
 	void PartContents::build(const Frame& frame, Rml::TexturedMeshList& meshes)
@@ -547,7 +558,7 @@ namespace gnubase::ui
 		if (m_lanes.empty())
 			return;
 		const Colour notes = brightened(fill(), number(*this, "brightness", 0.5));
-		const Colour bars = stroke();
+		const Colour bars = brightened(stroke(), number(*this, "controller-brightness", 0.5));
 		const float barWidth = std::max(1.0F, strokeWidth());
 		const float inset = eventInset();
 		const double from = frame.from();
@@ -590,11 +601,20 @@ namespace gnubase::ui
 						const double end = std::min(note->start + note->length, right);
 						if (end <= left)
 							continue;
-						const float x0 = frame.x(std::max(note->start, left));
-						const float x1 = std::max(frame.x(end), x0 + 1.0F);
 						const float top = pitches > 1
 							? std::round(y0 + (step * static_cast<float>(range.highest - note->pitch)))
 							: std::round(y0 + ((height - line) / 2.0F));
+						if (part->drums)
+						{
+							// ponytail: rows by pitch, not in the drum map's order as the drum editor has them.
+							const float half = std::round(std::max(line, 4.0F) / 2.0F);
+							const float x = std::max(frame.x(part->start) + half,
+								std::min(frame.x(note->start), frame.x(part->end()) - half));
+							diamond(mesh, x, top + (line / 2.0F), half, notes);
+							continue;
+						}
+						const float x0 = frame.x(std::max(note->start, left));
+						const float x1 = std::max(frame.x(end), x0 + 1.0F);
 						quad(mesh, x0, top, x1, top + line, notes);
 					}
 				}
