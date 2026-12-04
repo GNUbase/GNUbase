@@ -770,7 +770,8 @@ namespace gnubase::engine::settings
 					Json{{"type", "string"}, {"enum", {"window", "lowerZone"}}}, "lowerZone", true},
 				{"editing.useDrumEditor",
 					"Use Drum Editor when Drum Map is assigned (reference manual p. 1603): a closed editor opens the "
-					"parts of a track with a drum map in the drum editor (editor.open).",
+					"parts of a track with a drum map in the drum editor (editor.open), and the event display shows "
+					"their notes as drum symbols whatever ui.partDataMode says.",
 					Json{{"type", "boolean"}}, true, true},
 				{"meter.alignmentLevel",
 					"Alignment level (reference manual p. 534): where the meter display's broadcast scales "
@@ -1191,6 +1192,10 @@ namespace gnubase::engine::settings
 				{"ui.noteBrightness",
 					"The brightness of the notes MIDI parts show in the event display, in percent: 50 as the theme "
 					"draws them, less dims them, more lightens them.",
+					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 100}}, 50, true},
+				{"ui.controllerBrightness",
+					"The brightness of the controllers and other events that aren't notes which MIDI parts show in "
+					"the event display, in percent: 50 as the theme draws them, less dims them, more lightens them.",
 					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 100}}, 50, true},
 				// Colorize Tracks and Channels (reference manual pp. 1621-1622, docs/features/colors.md).
 				{"ui.colorizeTracks",

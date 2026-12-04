@@ -54,10 +54,10 @@ namespace gnubase::ui
 		constexpr double g_overviewEdge = 4.0;         // dp either side of the overview rectangle's edges
 
 		// The event display's preferences (reference manual pp. 1603-1604, 1607; #1313).
-		constexpr std::array<const char*, 10> g_displayKeys = {"ui.showEventNames", "ui.hideTruncatedEventNames",
+		constexpr std::array<const char*, 12> g_displayKeys = {"ui.showEventNames", "ui.hideTruncatedEventNames",
 			"ui.highlightSelectedEventBorders", "ui.eventOpacity", "ui.smallestTrackHeightForData",
 			"ui.smallestTrackHeightForName", "ui.waveformBrightness", "ui.partDataMode", "ui.showControllers",
-			"ui.noteBrightness"};
+			"ui.noteBrightness", "ui.controllerBrightness", "editing.useDrumEditor"};
 
 		// What the display listens to in its root element and in its document.
 		constexpr std::array<Rml::EventId, 6> g_rootEvents = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
@@ -580,6 +580,7 @@ namespace gnubase::ui
 		// A lane per track that isn't hidden, in the project's order.
 		std::map<uint64_t, size_t> lanes;
 		std::map<uint64_t, bool> linear;
+		std::set<uint64_t> drumTracks; // with a drum map
 		std::map<uint64_t, uint64_t> parents;
 		std::set<uint64_t> folded;           // folders whose tracks are hidden
 		std::map<uint64_t, uint32_t> colors; // each track's color, 0 for the default
@@ -613,6 +614,8 @@ namespace gnubase::ui
 		{
 			const auto id = track.at("id").get<uint64_t>();
 			linear[id] = track.at("timeBase") == "linear";
+			if (track.value("drumMap", uint64_t{0}) != 0)
+				drumTracks.insert(id);
 			parents[id] = track.at("parent").get<uint64_t>();
 			colors[id] = track.at("color").is_string() ? spanColor(track.at("color").get<std::string>()) : 0;
 			if (m_hidden.count(id) != 0)
@@ -899,7 +902,7 @@ namespace gnubase::ui
 			if (part.value("globalTranspose", std::string()) == "independent")
 				m_independent.insert(part.at("id").get<uint64_t>());
 			// What it holds, in seconds (#1313): notes and the other events at their ticks from the part's start.
-			PartContents::Part contents{start, end - start, {}, {}};
+			PartContents::Part contents{start, end - start, {}, {}, drumTracks.count(track) != 0};
 			const auto from = m_time.tempo.toTicks(start);
 			if (const auto notes = part.find("notes"); notes != part.end())
 				for (const Json& note : *notes)
@@ -1521,6 +1524,10 @@ namespace gnubase::ui
 			display.controllers = value.get<bool>();
 		else if (key == "ui.noteBrightness")
 			display.noteBrightness = value.get<int>();
+		else if (key == "ui.controllerBrightness")
+			display.controllerBrightness = value.get<int>();
+		else if (key == "editing.useDrumEditor")
+			display.drums = value.get<bool>();
 	}
 
 	void EventDisplay::showDisplayPreferences()
@@ -1537,6 +1544,7 @@ namespace gnubase::ui
 		else
 			m_names->RemoveAttribute("hide-truncated");
 		m_contents->SetAttribute("brightness", m_display.noteBrightness / 100.0);
+		m_contents->SetAttribute("controller-brightness", m_display.controllerBrightness / 100.0);
 		m_contentsHeights.clear();
 		setLanes();
 		apply();
@@ -1565,12 +1573,19 @@ namespace gnubase::ui
 			if (m_display.names && lanes[i].height >= static_cast<float>(m_display.nameHeight) &&
 				i < m_trackNames.size())
 				names[i].names = m_trackNames[i].names;
-			if (data && lanes[i].height >= static_cast<float>(m_display.dataHeight) && i < m_trackContents.size())
+			if (lanes[i].height < static_cast<float>(m_display.dataHeight) || i >= m_trackContents.size())
+				continue;
+			// Parts on tracks with a drum map show drum symbols whatever Part Data Mode says, while Use Drum Editor
+			// when Drum Map is assigned is on (reference manual pp. 1603, 1607).
+			for (const PartContents::Part& held : m_trackContents[i].parts)
 			{
-				contents[i].parts = m_trackContents[i].parts;
+				const bool drums = held.drums && m_display.drums;
+				if (!drums && !data)
+					continue;
+				PartContents::Part& part = contents[i].parts.emplace_back(held);
+				part.drums = drums;
 				if (!m_display.controllers)
-					for (PartContents::Part& part : contents[i].parts)
-						part.controllers.clear();
+					part.controllers.clear();
 			}
 		}
 		m_names->setLanes(std::move(names));

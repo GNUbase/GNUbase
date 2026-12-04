@@ -32,6 +32,8 @@ test.case("the event display's preferences are settings like any other (#1313)",
 	test.equal(gnubase.settings.get{key = "ui.partDataMode"}.value, "off")
 	test.raises(function() gnubase.settings.set{key = "ui.eventOpacity", value = 120} end,
 		"ui.eventOpacity must be at most 100")
+	gnubase.settings.set{key = "ui.controllerBrightness", value = 70}
+	test.equal(gnubase.settings.get{key = "ui.controllerBrightness"}.value, 70)
 end)
 
 test.case("reset puts a setting back to its default", function()

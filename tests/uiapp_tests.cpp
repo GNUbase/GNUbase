@@ -418,6 +418,54 @@ TEST_CASE("the project window shows events' names and MIDI parts' notes and cont
 	test::UiApp::checkGolden("event-names-contents", app.screenshot("event-names-contents", {800, 300}));
 }
 
+TEST_CASE("the project window shows the notes of parts on tracks with a drum map as drum symbols", "[ui]")
+{
+	// #1313 (reference manual pp. 1603, 1607): with Use Drum Editor when Drum Map is assigned on, the default, parts
+	// on tracks with the project's GM map show diamonds at their notes' starts, in a 20 dp and an 80 dp track.
+	test::UiApp app({800, 300});
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.call("project.set", {{"length", 60.0}});
+	const Json map = app.call("project.get").at("drumMaps").at(0).at("id");
+	std::vector<uint64_t> tracks;
+	for (const char* name : {"Low", "Drums"})
+	{
+		const auto track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+		tracks.push_back(track);
+		app.call("track.set", {{"track", track}, {"drumMap", map}});
+		const Json part =
+			app.call("midiPart.add",
+				   {{"track", track}, {"position", 0}, {"length", 8 * time::g_ticksPerQuarter}, {"name", name}})
+				.at("part")
+				.at("id");
+		// A kick on one and three, a snare on two and four, closed hi-hats on every eighth.
+		Json notes = Json::array();
+		for (int i = 0; i < 16; ++i)
+		{
+			const int64_t at = i * time::g_ticksPerQuarter / 2;
+			notes.push_back(
+				{{"position", at}, {"length", time::g_ticksPerQuarter / 4}, {"pitch", 42}, {"velocity", 0.6}});
+			if (i % 2 == 0)
+				notes.push_back({{"position", at}, {"length", time::g_ticksPerQuarter / 4},
+					{"pitch", i % 4 == 0 ? 36 : 38}, {"velocity", 0.8}});
+		}
+		app.call("note.add", {{"part", part}, {"notes", notes}});
+	}
+	display.setTrackHeights({tracks[0]}, 20.0);
+	display.setTrackHeights({tracks[1]}, 80.0);
+	Rml::ElementDocument& document = *app.main().context().GetDocument(0);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			auto* contents = dynamic_cast<ui::PartContents*>(document.QuerySelector(".event-area part-contents"));
+			return contents != nullptr && contents->lanes().size() == 2 && contents->lanes()[0].parts.size() == 1 &&
+				contents->lanes()[0].parts[0].drums && contents->lanes()[1].parts.size() == 1 &&
+				contents->lanes()[1].parts[0].drums && contents->lanes()[1].parts[0].notes.size() == 24;
+		}));
+	app.shell().step(std::chrono::milliseconds(0));
+	test::UiApp::checkGolden("event-drum-symbols", app.screenshot("event-drum-symbols", {800, 300}));
+}
+
 TEST_CASE("the project window draws a musical and a linear grid behind the events, and a snap point line", "[ui]")
 {
 	// #412 (reference manual pp. 105, 109): an audio event from 1 to 3 seconds with its snap point at 2 seconds.

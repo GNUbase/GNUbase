@@ -31,9 +31,14 @@ using std::chrono::milliseconds;
 
 namespace
 {
-	// The fake UI with one window at a monitor scale of 1, so a dp is a pixel.
+	// The fake UI with one window at a monitor scale of 1, so a dp is a pixel, or at the scale given.
 	struct OneWindow
 	{
+		explicit OneWindow(float monitorScale = 1.0F)
+			: ui{{{1, "Monitor", {0, 0, 1920, 1080}, {0, 0, 1920, 1080}, monitorScale}}}
+		{
+		}
+
 		static ui::WindowSpec spec()
 		{
 			ui::WindowSpec spec;
@@ -73,7 +78,7 @@ namespace
 			return vertices;
 		}
 
-		test::FakeUi ui{{{1, "Monitor", {0, 0, 1920, 1080}, {0, 0, 1920, 1080}, 1.0F}}};
+		test::FakeUi ui;
 		ui::Window& window = ui.shell.open(spec());
 	};
 
@@ -904,4 +909,80 @@ TEST_CASE("part contents show notes as lines over the part's pitch range, contro
 	notes = extent(fixture.draw(), Colour(255, 255, 255, 255));
 	CHECK(notes[0] == 540.0F);
 	CHECK(notes[2] == 550.0F);
+}
+
+TEST_CASE("part contents show a drum part's notes as diamonds and controllers at their brightness", "[unit]")
+{
+	// Drum note symbols on tracks with a drum map (reference manual pp. 1603, 1607) and Controller Brightness (#1313).
+	OneWindow fixture;
+	fixture.show("part-contents { width: 400dp; height: 100dp; color: #ff0000; stroke-color: #0000ff; "
+				 "stroke-width: 1dp; }",
+		R"(<part-contents id="contents" scale="10"/>)");
+	auto& contents = fixture.element<ui::PartContents>("contents");
+	ui::PartContents::Part part{
+		1000.0, 2000.0, {{1000.0, 100.0, 64}, {1500.0, 100.0, 60}, {2000.0, 200.0, 62}}, {{1200.0, 0.5}}, true};
+	contents.setLanes({{60.0F, {part}}});
+	std::vector<Rml::Vertex> vertices = fixture.draw();
+	// Each note a diamond as high as its line would be, centred on its start but inside the part: the first one
+	// starts at the part's start, 500 to 510 by 100 to 110, its corners in the middle of its sides.
+	CHECK(count(vertices, red()) == 3 * 4);
+	CHECK(extent(vertices, red()) == std::vector<float>{500.0F, 100.0F, 605.0F, 160.0F});
+	const auto corner = [&vertices](float x, float y)
+	{
+		return std::any_of(vertices.begin(), vertices.end(),
+			[&](const Rml::Vertex& v) { return v.colour == red() && v.position.x == x && v.position.y == y; });
+	};
+	CHECK(corner(505.0F, 100.0F));
+	CHECK(corner(510.0F, 105.0F));
+	CHECK(corner(505.0F, 110.0F));
+	CHECK(corner(500.0F, 105.0F));
+	CHECK(corner(545.0F, 155.0F)); // the second, centred on its start at 550
+	CHECK(!corner(500.0F, 100.0F));
+
+	// Controller Brightness lightens the bars toward white, as Note Brightness does the notes.
+	CHECK(count(vertices, blue()) == 4);
+	contents.SetAttribute("controller-brightness", 1.0);
+	vertices = fixture.draw();
+	CHECK(count(vertices, blue()) == 0);
+	CHECK(count(vertices, Colour(255, 255, 255, 255)) == 4);
+	CHECK(count(vertices, red()) == 3 * 4);
+}
+
+TEST_CASE("part contents keep a drum part's diamonds inside its box, at least 4 dp high", "[unit]")
+{
+	// At a monitor scale of 2 a dp is two pixels: the view is 800 pixels wide, 5 units each, and the build starts a
+	// view left of and above the element, so a 20 dp lane at the top is 200 to 240.
+	OneWindow fixture(2.0F);
+	fixture.show("part-contents { width: 400dp; height: 100dp; color: #ff0000; }",
+		R"(<part-contents id="contents" scale="10"/>)");
+	auto& contents = fixture.element<ui::PartContents>("contents");
+	// Two dozen pitches share the 40 pixels, a line of 2 each, yet each diamond is 4 dp, 8 pixels, high: the top and
+	// bottom rows' diamonds stay inside the box, the first one inside the part, which starts at 1000.
+	ui::PartContents::Part part{1000.0, 2000.0, {}, {}, true};
+	for (int pitch = 36; pitch < 60; ++pitch)
+		part.notes.push_back({1000.0 + ((pitch - 36) * 50.0), 50.0, pitch});
+	contents.setLanes({{20.0F, {part}}});
+	std::vector<Rml::Vertex> vertices = fixture.draw();
+	CHECK(count(vertices, red()) == 24 * 4);
+	CHECK(extent(vertices, red()) == std::vector<float>{1000.0F, 200.0F, 1234.0F, 240.0F});
+	// Pitch 48 at 1600 units, x 1120, in the row at 218 to 220: its corners on whole pixels, 4 either side.
+	const auto corner = [&vertices](float x, float y)
+	{
+		return std::any_of(vertices.begin(), vertices.end(),
+			[&](const Rml::Vertex& v) { return v.colour == red() && v.position.x == x && v.position.y == y; });
+	};
+	CHECK(corner(1120.0F, 215.0F));
+	CHECK(corner(1124.0F, 219.0F));
+	CHECK(corner(1120.0F, 223.0F));
+	CHECK(corner(1116.0F, 219.0F));
+
+	// A part 4 pixels wide: its diamond no wider than the part, inside it.
+	contents.setLanes({{20.0F, {{4000.0, 20.0, {{4000.0, 10.0, 60}}, {}, true}}}});
+	vertices = fixture.draw();
+	CHECK(count(vertices, red()) == 4);
+	const std::vector<float> narrow = extent(vertices, red());
+	CHECK(narrow[0] == 1600.0F);
+	CHECK(narrow[2] == 1604.0F);
+	CHECK(narrow[1] >= 200.0F);
+	CHECK(narrow[3] <= 240.0F);
 }

@@ -206,7 +206,7 @@ TEST_CASE("the event display's preferences are user settings with their defaults
 	const Json defaults = {{"ui.showEventNames", true}, {"ui.hideTruncatedEventNames", false},
 		{"ui.highlightSelectedEventBorders", false}, {"ui.eventOpacity", 100}, {"ui.smallestTrackHeightForData", 20},
 		{"ui.smallestTrackHeightForName", 28}, {"ui.waveformBrightness", 50}, {"ui.partDataMode", "lines"},
-		{"ui.showControllers", true}, {"ui.noteBrightness", 50}};
+		{"ui.showControllers", true}, {"ui.noteBrightness", 50}, {"ui.controllerBrightness", 50}};
 	const Json list = run(client, "settings.list");
 	for (const auto& [key, value] : defaults.items())
 	{
@@ -215,7 +215,7 @@ TEST_CASE("the event display's preferences are user settings with their defaults
 		CHECK(entryOf(list, key).at("preference") == true);
 	}
 	// Percentages from 0 to 100, heights from 0 to 400 dp, and the part data modes there are.
-	for (const char* key : {"ui.eventOpacity", "ui.waveformBrightness", "ui.noteBrightness"})
+	for (const char* key : {"ui.eventOpacity", "ui.waveformBrightness", "ui.noteBrightness", "ui.controllerBrightness"})
 	{
 		INFO(key);
 		CHECK_THAT(reject(client, "settings.set", {{"key", key}, {"value", 101}}), ContainsSubstring(key));
