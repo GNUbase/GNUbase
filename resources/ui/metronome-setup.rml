@@ -7,6 +7,7 @@
 	<script>
 		MetronomeSetup = {}
 		local setup = MetronomeSetup
+		local preview = ' onchange="MetronomeSetup.preview(document, false)"'
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -17,17 +18,17 @@
 		end
 
 		local function check(id, on)
-			return '<input type="checkbox" id="' .. id .. '"' .. (on and ' checked' or '') .. '/>'
+			return '<input type="checkbox" id="' .. id .. '"' .. (on and ' checked' or '') .. preview .. '/>'
 		end
 
 		local function radio(mode, label, selected)
 			return '<label class="field"><input type="radio" name="count-in-signature" id="count-in-' .. mode ..
-				'"' .. (selected == mode and ' checked' or '') .. '/>' .. escape(label) .. '</label>'
+				'"' .. (selected == mode and ' checked' or '') .. preview .. '/>' .. escape(label) .. '</label>'
 		end
 
 		local function text(id, value)
 			setup.initial[id] = tostring(value)
-			return '<input type="text" id="' .. id .. '" value="' .. escape(value) .. '"/>'
+			return '<input type="text" id="' .. id .. '" value="' .. escape(value) .. '"' .. preview .. '/>'
 		end
 
 		local function checked(document, id)
@@ -43,6 +44,7 @@
 			local custom = document:GetElementById("click-custom-sounds")
 			if custom then
 				document:GetElementById("metronome-setup"):SetClass("custom-click", custom:HasAttribute("checked"))
+				setup.preview(document, false)
 			end
 		end
 
@@ -94,7 +96,7 @@
 			end
 			document:GetElementById("metronome-sounds").inner_rml =
 				'<div class="section">MIDI Click Settings</div>' ..
-				field("MIDI Output Port / Instrument", '<select id="click-midi-destination">' ..
+				field("MIDI Output Port / Instrument", '<select id="click-midi-destination"' .. preview .. '>' ..
 					table.concat(options) .. '</select>') ..
 				field("MIDI Output Channel", text("click-midi-channel", s.midi.channel)) ..
 				'<table class="accent-settings">' .. table.concat(notes) .. '</table>' ..
@@ -169,8 +171,12 @@
 		end
 
 		function setup.close()
+			local auditioning = setup.auditioning
+			setup.auditioning = false
 			setup.document = nil
 			gnubase.off("project.reset", setup.reset)
+			gnubase.off("metronome.auditionChanged", setup.auditionChanged)
+			if auditioning then gnubase.metronome.audition{enabled = false} end
 		end
 
 		function setup.load(document)
@@ -210,7 +216,9 @@
 				field("Numerator", text("count-in-numerator", s.countIn.customSignature.numerator)) ..
 				field("Denominator", text("count-in-denominator", s.countIn.customSignature.denominator))
 			sounds(document)
+			setup.auditioning = false
 			gnubase.on("project.reset", setup.reset)
+			gnubase.on("metronome.auditionChanged", setup.auditionChanged)
 		end
 
 		-- Build a patch of the fields edited since opening. Untouched fields keep changes from other clients.
@@ -263,6 +271,50 @@
 			return patch
 		end
 
+		-- Merge the edits into the cached draft, including per-accent fields. Output lists replace the whole list.
+		local function overlay(base, patch)
+			local result = {}
+			for key, item in pairs(base) do
+				result[key] = type(item) == "table" and overlay(item, {}) or item
+			end
+			for key, item in pairs(patch) do
+				if type(item) == "table" and key ~= "outputs" then
+					result[key] = overlay(base[key] or {}, item)
+				else
+					result[key] = item
+				end
+			end
+			return result
+		end
+
+		function setup.auditionChanged(event)
+			setup.auditioning = event.data.enabled
+			if setup.document then
+				setup.document:GetElementById("click-audition").inner_rml = setup.auditioning and "Stop" or "Start"
+			end
+		end
+
+		function setup.preview(document, toggle)
+			if not toggle and not setup.auditioning then return end
+			local ok, failure = pcall(function()
+				if toggle and setup.auditioning then
+					gnubase.metronome.audition{enabled = false}
+				else
+					local patch = changes(document)
+					local draft = overlay(setup.settings, patch)
+					if patch.midi then
+						if patch.midi.destination then draft.midi.port = "" end
+						if patch.midi.port then draft.midi.destination = 0 end
+					end
+					-- JSON nulls become nil in Lua; explicitly clear those draft fields instead of inheriting them.
+					draft.midi.destination = draft.midi.destination or 0
+					for _, sample in ipairs(draft.audio.samples) do sample.path = sample.path or "" end
+					gnubase.metronome.audition{enabled = true, settings = draft}
+				end
+			end)
+			document:GetElementById("metronome-message").inner_rml = ok and "" or escape(failure)
+		end
+
 		function setup.ok(document)
 			local ok, failure = pcall(function()
 				local patch = changes(document)
@@ -290,7 +342,11 @@
 				</div>
 			</panel>
 			<tab id="metronome-sounds-tab">Click Sounds</tab>
-			<panel><div id="metronome-sounds"/></panel>
+			<panel>
+				<div id="metronome-sounds"/>
+				<div class="audition-row"><button id="click-audition"
+					onclick="MetronomeSetup.preview(document, true)">Start</button></div>
+			</panel>
 		</tabset>
 		<div class="row">
 			<div id="metronome-message"/>

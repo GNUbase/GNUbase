@@ -27,6 +27,8 @@ namespace gnubase::engine::metronome
 	// the device's sample rate. Immutable once published.
 	struct ClickConfig
 	{
+		uint64_t audition = 0; // 0: normal click; otherwise the audition session, independent of the transport
+		ConstantTimeline auditionTimeline;
 		bool whilePlaying = false;   // segments that play click
 		bool whileRecording = false; // segments that record click
 		double sampleRate = 48000.0; // the project's: transport positions are in its samples
@@ -88,7 +90,8 @@ namespace gnubase::engine::metronome
 
 	// The settings compiled for the audio thread. Sample files that can't be read play the accent's beep.
 	std::unique_ptr<const ClickConfig> compile(const MetronomeSettings& settings, const time::TempoMap& tempo,
-		const time::SignatureMap& signatures, double projectRate, double deviceRate, SoundLibrary& sounds);
+		const time::SignatureMap& signatures, double projectRate, double deviceRate, SoundLibrary& sounds,
+		uint64_t audition = 0, ConstantTimeline auditionTimeline = {});
 
 	// The metronome's node: on a mono output, the audio click, and as events, the MIDI click. It clicks while the
 	// transport plays if the settings say so, and while the transport counts in. A click sounds on, or its note
@@ -130,8 +133,10 @@ namespace gnubase::engine::metronome
 		void endNote(graph::EventBuffer& out, uint32_t offset) noexcept;
 
 		rt::SnapshotPublisher<ClickConfig> m_config;
-		int64_t m_frame = 0;     // frames processed before this block
-		uint32_t m_rendered = 0; // frames of this block the voices are rendered to
+		int64_t m_frame = 0; // frames processed before this block
+		uint64_t m_audition = 0;
+		int64_t m_auditionStart = 0; // first frame of the audition session
+		uint32_t m_rendered = 0;     // frames of this block the voices are rendered to
 		std::array<Voice, g_voices> m_voices{};
 		bool m_noteOn = false;
 		uint8_t m_noteChannel = 0;

@@ -121,9 +121,12 @@ namespace gnubase::engine::metronome
 	}
 
 	std::unique_ptr<const ClickConfig> compile(const MetronomeSettings& settings, const time::TempoMap& tempo,
-		const time::SignatureMap& signatures, double projectRate, double deviceRate, SoundLibrary& sounds)
+		const time::SignatureMap& signatures, double projectRate, double deviceRate, SoundLibrary& sounds,
+		uint64_t audition, ConstantTimeline auditionTimeline)
 	{
 		auto config = std::make_unique<ClickConfig>();
+		config->audition = audition;
+		config->auditionTimeline = auditionTimeline;
 		config->whilePlaying = settings.whilePlaying;
 		config->whileRecording = settings.whileRecording;
 		config->sampleRate = projectRate;
@@ -277,6 +280,14 @@ namespace gnubase::engine::metronome
 		m_rendered = 0;
 		if (context.channels >= 1)
 			std::fill_n(context.audio[0], context.frames, 0.0f);
+		if (m_audition != config.audition)
+		{
+			reset(); // no normal tails in the audition, or audition tails after Stop
+			if (m_noteOn)
+				endNote(context.eventsOut, 0);
+			m_audition = config.audition;
+			m_auditionStart = m_frame;
+		}
 		const auto emit = [this, &config, &context](uint32_t offset, int accent)
 		{
 			// A note that ends before the click ends first, so the events stay in order.
@@ -286,7 +297,14 @@ namespace gnubase::engine::metronome
 		};
 
 		const ProjectTimeline project{config.tempo, config.signatures, config.sampleRate};
-		if (transport.countInFrames > 0)
+		if (config.audition != 0)
+		{
+			const int64_t begin = m_frame - m_auditionStart;
+			clicksIn(config.auditionTimeline, config.patterns, begin, begin + context.frames,
+				[&emit, begin](time::Samples position, int accent)
+				{ emit(static_cast<uint32_t>(position - begin), accent); });
+		}
+		else if (transport.countInFrames > 0)
 		{
 			const graph::CountIn& countIn = transport.countIn;
 			const uint32_t frames = std::min(transport.countInFrames, context.frames);
@@ -300,7 +318,7 @@ namespace gnubase::engine::metronome
 					config.patterns, begin, begin + frames, at);
 		}
 		// With the metronome switch on, segments click as they play or record.
-		if (transport.playing && transport.click)
+		if (config.audition == 0 && transport.playing && transport.click)
 			for (size_t s = 0; s < transport.segmentCount; ++s)
 			{
 				const graph::TransportSegment& segment = transport.segments[s];

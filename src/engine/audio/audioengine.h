@@ -103,6 +103,9 @@ namespace gnubase::engine
 		// audio.analyze, audio.compare and audio.record are in analysiscommands.cpp, midi.inject and midi.capture in
 		// miditap.cpp.
 		void registerCommands(Engine& engine);
+		// Command thread: audition a draft in place of the normal click; nullopt restores the project settings.
+		void auditionClick(std::optional<metronome::MetronomeSettings> settings);
+		bool clickAuditioning() const { return m_clickAudition; }
 		// compileProject renders project, which the live snapshot needn't be (track.renderInPlace's complete signal
 		// path).
 		Jobs::Work mixdownWork(const Json& parameters, const Json& project, bool compileProject = false);
@@ -247,7 +250,7 @@ namespace gnubase::engine
 			// index.
 			std::shared_ptr<const SoundPortEvents> sounds;
 			uint32_t output = 0;
-			bool send = false; // a send ends only notes it started on this port
+			bool send = false; // sends and the click end only notes they started on this port
 		};
 
 		struct Program
@@ -464,6 +467,8 @@ namespace gnubase::engine
 		// Adds the metronome's node, always, with its audio and MIDI routing, and compiles what it plays
 		// when that changed.
 		void attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation);
+		const metronome::MetronomeSettings& clickSettings(const RenderSnapshot& snapshot) const;
+		void configureClick(const RenderSnapshot& snapshot);
 		// Brings the slots' plugins in line with the snapshot and gives the slot nodes those that are ready.
 		void attachSlots(const RenderSnapshot& snapshot, graph::GraphDesc& desc);
 		// Emits plugin.changed for the slots whose plugin's status changed since the last call, e.g. to or from
@@ -649,6 +654,10 @@ namespace gnubase::engine
 		std::shared_ptr<metronome::Metronome> m_metronome = std::make_shared<metronome::Metronome>();
 		metronome::SoundLibrary m_clickSounds;
 		std::optional<ClickSource> m_clickSource; // what m_metronome's config was compiled from
+		bool m_clickAudition = false;
+		uint64_t m_clickAuditionSerial = 0;
+		metronome::MetronomeSettings m_clickDraft;
+		metronome::ConstantTimeline m_clickTimeline;
 		// The instrument the MIDI click plays on (0 for none) and its channel, as the last rebuild connected it.
 		ObjectId m_clickInstrument = 0;
 		std::shared_ptr<InstrumentChannel> m_clickChannel;

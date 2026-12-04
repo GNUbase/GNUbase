@@ -4,6 +4,7 @@
 #include "engine/audiofile/diskstream.h"
 #include "engine/engine.h"
 #include "engine/graph/graph.h"
+#include "engine/metronome/metronome.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginslot.h"
 #include "engine/processors/builtin.h"
@@ -641,6 +642,29 @@ TEST_CASE("the drum machine plays samples, every synth, groups and its effects w
 		}
 		const ScopedRealtimeContext realtime;
 		drums.process({channels, 2, frames, eventsIn, eventsOut, TransportBlock{}});
+	}
+	CHECK(g_violations == 0);
+}
+
+TEST_CASE("click audition and restoring the normal click pass the RT checker", "[unit]")
+{
+	using namespace gnubase::engine;
+	metronome::Metronome click;
+	metronome::SoundLibrary sounds;
+	metronome::MetronomeSettings settings;
+	settings.midi = true;
+	std::array<float, 256> samples{};
+	float* const channels[] = {samples.data()};
+	const graph::EventBuffer in(64);
+	graph::EventBuffer out(64);
+	const RecordViolations record;
+	for (const uint64_t session : {1, 1, 0, 2, 0})
+	{
+		click.setConfig(metronome::compile(settings, gnubase::time::TempoMap{120.0}, gnubase::time::SignatureMap{},
+			48000.0, 48000.0, sounds, session));
+		out.clear();
+		const ScopedRealtimeContext realtime;
+		click.process({channels, 1, 256, in, out, graph::TransportBlock{}});
 	}
 	CHECK(g_violations == 0);
 }
