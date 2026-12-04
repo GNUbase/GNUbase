@@ -357,10 +357,11 @@ TEST_CASE("the lower zone's mixer in the default theme looks as its golden image
 	test::UiApp app({1000, 680}); // CI's screens are 1024 pixels wide, and macOS opens windows at most 684 tall
 	app.appUi().showProject();
 	app.setDpRatio(1.0F);
-	// Strips with dark and bright track colors, one without, a group, and the busses; a muted and a soloed channel.
+	// Strips with dark and bright track colors, one without, a group, and the busses; a muted and a soloed channel, and
+	// a selected one, lit in the second accent and outlined in it (#1317).
 	const Json guitar = app.call("track.add", {{"type", "audio"}, {"name", "Guitar"}, {"color", "#e12ad8"}});
 	const Json vocals = app.call("track.add", {{"type", "audio"}, {"name", "Vocals"}, {"color", "#10dff2"}});
-	addTrack(app, "midi", "Keys");
+	const Added keys = addTrack(app, "midi", "Keys");
 	app.call("track.add", {{"type", "group"}, {"name", "Drums"}, {"color", "#8248ef"}});
 	app.call("channel.set", {{"channel", guitar.at("channel").at("id")}, {"mute", true}, {"volume", -6.0}});
 	app.call("channel.set", {{"channel", vocals.at("channel").at("id")}, {"solo", true}, {"pan", -0.5}});
@@ -375,6 +376,10 @@ TEST_CASE("the lower zone's mixer in the default theme looks as its golden image
 					"#lower-zone " + strip(guitar.at("channel").at("id").get<uint64_t>()) + " button[control=mute]"),
 				"checked");
 		}));
+	app.ui().click(std::nullopt, {"#lower-zone " + strip(keys.channel) + " .mixer-channel-name", 0, std::nullopt},
+		ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil(
+		[&] { return has(element(app, std::nullopt, "#lower-zone " + strip(keys.channel)), "selected"); }));
 	app.shell().step(std::chrono::milliseconds(0));
 
 	// The strips only, from the first one's left edge to the last one's right edge, so that changes elsewhere in the
