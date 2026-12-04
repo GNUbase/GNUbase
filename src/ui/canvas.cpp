@@ -285,7 +285,7 @@ namespace gnubase::ui
 			return;
 		const float dpRatio = context->GetDensityIndependentPixelRatio();
 		const Rml::Vector2f size = GetBox().GetSize(Rml::BoxArea::Content);
-		const double unitsPerPixel = m_scale / dpRatio;
+		const double unitsPerPixel = m_end > m_start && size.x > 0.0F ? (m_end - m_start) / size.x : m_scale / dpRatio;
 		const double left = std::round(m_start / unitsPerPixel);
 		const double top = std::round(m_scrollTop * dpRatio);
 		const bool inView = left >= m_built.left && left + size.x <= m_built.right && top >= m_built.top &&
@@ -330,9 +330,10 @@ namespace gnubase::ui
 		if (drawsWith(changed))
 			this->changed();
 		if (changed.find("start") == changed.end() && changed.find("scale") == changed.end() &&
-			changed.find("scroll-top") == changed.end())
+			changed.find("end") == changed.end() && changed.find("scroll-top") == changed.end())
 			return;
 		m_start = number(*this, "start", 0.0);
+		m_end = number(*this, "end", 0.0);
 		const double scale = number(*this, "scale", 1.0);
 		m_scale = scale > 0.0 ? scale : 1.0;
 		m_scrollTop = number(*this, "scroll-top", 0.0);

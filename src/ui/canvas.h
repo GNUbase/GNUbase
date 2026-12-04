@@ -50,10 +50,12 @@ namespace gnubase::ui
 	uint32_t spanColor(const std::string& text);
 
 	// Base of the canvas elements. The attributes start (the timeline position at the left edge, default 0) and scale
-	// (units per dp, default 1) are the time axis, scroll-top (dp, default 0) scrolls vertically. Geometry is built
-	// for the view and one view's width and height around it; scrolling within that only moves it, so it is rebuilt
-	// once per view's width scrolled, and when the data, the scale, the size or the style changes. Positions are
-	// snapped to whole pixels. The content box clips what is drawn (by scissor, so not inside a transform).
+	// (units per dp, default 1) are the time axis, or start and end (the position at the right edge, past start),
+	// which fit that stretch into the element's width whatever it is; scroll-top (dp, default 0) scrolls vertically.
+	// Geometry is built for the view and one view's width and height around it; scrolling within that only moves it, so
+	// it is rebuilt once per view's width scrolled, and when the data, the scale, the size or the style changes.
+	// Positions are snapped to whole pixels. The content box clips what is drawn (by scissor, so not inside a
+	// transform).
 	class Canvas : public Rml::Element
 	{
 	public:
@@ -129,6 +131,7 @@ namespace gnubase::ui
 
 		double m_start = 0.0;
 		double m_scale = 1.0;
+		double m_end = 0.0; // the end attribute, or 0 without one
 		double m_scrollTop = 0.0;
 		bool m_dirty = true;
 		Frame m_built;
