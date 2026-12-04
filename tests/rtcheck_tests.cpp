@@ -856,17 +856,25 @@ TEST_CASE("MIDI clock and timecode to MIDI output ports, with cycle jumps and st
 		const gnubase::engine::Result result = client.call(command, parameters);
 		INFO(command << ": " << result.error);
 		REQUIRE(result.ok());
+		return result.value;
 	};
 	run("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
 	run("sync.set",
 		{{"midiClock", {{"ports", {"dummy/out/Clock"}}, {"sendInStop", true}}},
 			{"mtc", {{"ports", {"dummy/out/Clock"}}}},
 			{"sources", {{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Clock"}}}});
-	run("transport.set", {{"left", 0}, {"right", 3000}, {"cycle", true}});
+	// The cycle is longer than a full timecode (3840 frames at 25 fps), so the follower locks before the cycle jumps.
+	run("transport.set", {{"left", 0}, {"right", 24000}, {"cycle", true}});
 	run("audio.render", {{"frames", 64}}); // the new graph
 
 	const RecordViolations record;
 	run("audio.render", {{"frames", 2400}}); // stopped
+	run("transport.play");
+	run("audio.render", {{"frames", 60000}}); // the follower locks and follows two cycle jumps
+	run("sync.set", {{"mtc", {{"ports", Json::array()}}}});
+	run("audio.render", {{"frames", 24000}}); // the timecode drops out: after 10 frames the follower stops playback
+	CHECK(run("transport.get").at("playing") == false);
+	run("sync.set", {{"mtc", {{"ports", {"dummy/out/Clock"}}}}});
 	run("transport.play");
 	run("audio.render", {{"frames", 9600}});
 	run("transport.stop");

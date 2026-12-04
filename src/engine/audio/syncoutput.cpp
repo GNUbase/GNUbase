@@ -220,15 +220,16 @@ namespace gnubase::engine
 					{"dropOutFrames", 10}, {"inhibitRestart", 0}, {"detectFrameRateChanges", false}}}};
 		Json result = settingsSchema();
 		result["required"] = {"midiClock", "mtc", "sources"};
-		engine.registerCommand({"sync.get", 1, "The project synchronization setup's destinations (see sync.set).",
-								   CommandInfo{}.parameters, result, true},
+		engine.registerCommand(
+			{"sync.get", 1, "The project synchronization setup's destinations and sources (see sync.set).",
+				CommandInfo{}.parameters, result, true},
 			[this](CommandContext&) { return m_settings; });
 		engine.registerCommand(
 			{"sync.set", 1,
-				"Changes the given settings of the project synchronization setup's destinations (reference manual "
-				"pp. 1507-1511) and keeps the rest; emits sync.changed with all of them. midiClock: ports, the MIDI "
-				"output ports that get MIDI clock (keys, backend/out/id, as channel.set midiPort takes them); where "
-				"playback starts or jumps they get Stop if the clock ran, the Song Position Pointer of the next "
+				"Changes the given settings of the project synchronization setup's destinations and sources (reference "
+				"manual pp. 1507-1511) and keeps the rest; emits sync.changed with all of them. midiClock: ports, the "
+				"MIDI output ports that get MIDI clock (keys, backend/out/id, as channel.set midiPort takes them); "
+				"where playback starts or jumps they get Stop if the clock ran, the Song Position Pointer of the next "
 				"sixteenth and Continue, or Start from the project start or with alwaysSendStart, then 24 clocks per "
 				"quarter note that follow the tempo, and Stop where playback stops; sendInStop: the clock goes on at "
 				"the cursor's tempo while the transport stands. mtc: ports, the ports that get MIDI timecode as "

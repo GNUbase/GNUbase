@@ -55,6 +55,7 @@ namespace gnubase::engine
 		int m_code = -1;                    // the frame count of the run: 0 24, 1 25, 2 30 drop, 3 30
 		int64_t m_last = 0;                 // the device frame the last quarter frame came at
 		int64_t m_ignoreUntil = 0;          // Inhibit Restart: timecode before this device frame is ignored
+		int64_t m_block = 0;                // the device frame the last block started at
 		bool m_locked = false;
 		int m_lockedCode = -1;
 	};

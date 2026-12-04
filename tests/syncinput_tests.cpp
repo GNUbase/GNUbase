@@ -190,6 +190,7 @@ TEST_CASE("sync.set follows MIDI timecode that comes in at a MIDI input and stop
 	auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
 	gnubase::midi::DummyBackend& backend = *dummy;
 	backend.addLoopback("Tape");
+	backend.addLoopback("Other");
 	std::vector<std::unique_ptr<gnubase::midi::Backend>> midi;
 	midi.push_back(std::move(dummy));
 	Engine engine(gnubase::audio::makeBackends(), {}, std::move(midi));
@@ -209,14 +210,23 @@ TEST_CASE("sync.set follows MIDI timecode that comes in at a MIDI input and stop
 
 	// 00:00:10:00 and 00:00:10:02 at 25 fps, long ago: at the next block's first frame.
 	const std::unique_ptr<gnubase::midi::Output> tape = backend.openOutput("Tape");
-	const gnubase::HostTime past = gnubase::hostTime() - 1000000000;
-	for (const int data : {0x00, 0x10, 0x2A, 0x30, 0x40, 0x50, 0x60, 0x72, 0x02})
+	const std::unique_ptr<gnubase::midi::Output> other = backend.openOutput("Other");
+	const auto sendTimecode = [](gnubase::midi::Output& output)
 	{
-		gnubase::audio::MidiMessage message;
-		message.size = 2;
-		message.bytes = {0xF1, static_cast<uint8_t>(data), 0};
-		tape->send(message, past);
-	}
+		const gnubase::HostTime past = gnubase::hostTime() - 1000000000;
+		for (const int data : {0x00, 0x10, 0x2A, 0x30, 0x40, 0x50, 0x60, 0x72, 0x02})
+		{
+			gnubase::audio::MidiMessage message;
+			message.size = 2;
+			message.bytes = {0xF1, static_cast<uint8_t>(data), 0};
+			output.send(message, past);
+		}
+	};
+	sendTimecode(*other); // not the chosen input: ignored
+	run(client, "audio.render", {{"frames", g_block}});
+	CHECK(run(client, "transport.get").at("playing") == false);
+
+	sendTimecode(*tape);
 	run(client, "audio.render", {{"frames", g_block}});
 	Json transport = run(client, "transport.get");
 	CHECK(transport.at("playing") == true);
@@ -228,4 +238,19 @@ TEST_CASE("sync.set follows MIDI timecode that comes in at a MIDI input and stop
 	transport = run(client, "transport.get");
 	CHECK(transport.at("playing") == false);
 	CHECK(transport.at("position") == 483840 + (6 * g_block)); // it stopped where the fifth block began
+
+	// A newly opened device counts its frames from 0 again: the follower locks as before.
+	run(client, "audio.setDevice", {{"blockSize", g_block}, {"inputChannels", 0}});
+	run(client, "audio.render", {{"frames", 64}});
+	sendTimecode(*tape);
+	run(client, "audio.render", {{"frames", g_block}});
+	CHECK(run(client, "transport.get").at("playing") == true);
+
+	// mtcInput all, the default: timecode at any MIDI input.
+	run(client, "transport.stop");
+	run(client, "sync.set", {{"sources", {{"mtcInput", "all"}}}});
+	run(client, "audio.render", {{"frames", g_block}});
+	sendTimecode(*other);
+	run(client, "audio.render", {{"frames", g_block}});
+	CHECK(run(client, "transport.get").at("playing") == true);
 }

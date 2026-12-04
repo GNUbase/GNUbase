@@ -72,6 +72,9 @@ namespace gnubase::engine
 		uint32_t latency, bool playing, time::Samples position, double sampleRate, time::FrameRate projectRate,
 		double startTime, const FollowOptions& options) noexcept
 	{
+		if (blockStart < m_block) // a newly opened device counts its frames from 0 again
+			reset();
+		m_block = blockStart;
 		uint32_t offset = 0;
 		bool received = false;
 		for (const audio::MidiMessage& message : timecode)
@@ -89,6 +92,7 @@ namespace gnubase::engine
 			const int64_t ignoreUntil = blockStart + std::llround(options.inhibitRestartMs * sampleRate / 1000.0);
 			reset();
 			m_ignoreUntil = ignoreUntil;
+			m_block = blockStart;
 		};
 		if (m_locked)
 		{

@@ -613,6 +613,23 @@ TEST_CASE("a locate past the punch in records there also after a record while pl
 	CHECK(recordedPositions(transport, 46640, 64) == range(48000, 48640));
 }
 
+TEST_CASE("external sync moving playback past the punch in records there", "[unit]")
+{
+	// Punch in at 48000, recording asked for while playing at 10000, then the timecode master jumps to 60000 (#197).
+	Transport transport;
+	TransportSettings settings;
+	settings.left = 48000;
+	settings.right = 96000;
+	settings.punchIn = true;
+	REQUIRE(transport.set(settings));
+	REQUIRE(transport.play());
+	CHECK(recordedPositions(transport, 10000, 64).empty());
+	REQUIRE(transport.record(true)); // waits for the left locator
+	transport.advance(64);
+	transport.chase(60000);
+	CHECK(recordedPositions(transport, 640, 64) == range(60000, 60640));
+}
+
 TEST_CASE("a recording that waits for the punch in follows the left locator", "[unit]")
 {
 	// Punch in at 48000, recording asked for from stop or while playing at 10000, then the left locator moves to

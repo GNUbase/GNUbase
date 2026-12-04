@@ -6,7 +6,7 @@ synchronization setup, and follows incoming MTC, its Sources page (#197, referen
 
 ## Settings
 
-`sync.get` returns the destinations, `sync.set` changes the fields it is given and emits `sync.changed` with all of
+`sync.get` returns the destinations and sources, `sync.set` changes the fields it is given and emits `sync.changed` with all of
 them. Ports are keys as `channel.set` `midiPort` takes them (`backend/out/id`, [midi-output.md](midi-output.md)), up to
 16 per kind, each port once in a list; they open as a track's port does and wait for a port that isn't connected. The
 settings last while the engine runs.
@@ -72,7 +72,10 @@ clocks or none for a while; so is a start time or frame rate change for MTC.
 - The Sources page's other timecode sources: LTC, the ASIO positioning protocol and system link; MTC's full-frame
   message (SysEx), which positions a stopped receiver; the notification that Auto-Detect Frame Rate Changes gives.
 - The Machine Control page and the MMC Master Panel: MMC and MTC's full-frame message are SysEx, which the MIDI
-  ports don't send yet.
+  ports don't send yet. With it, external sync sends the transport commands (locate, play, stop, record) to the machine
+  control destination and Play waits for the incoming timecode (reference manual p. 1513); here Play still starts
+  playback on the internal clock.
+- Audio tracks are silent where following starts or moves playback, until their disk streams are cued (#2318).
 - MIDI Clock Follows Project Position and MIDI Timecode Follows Project Time switched off.
 - The Project Synchronization Setup dialog with its Transport Start/Stop, the transport bar's Sync button and sync
   status, and keeping the settings in the user settings.
@@ -82,8 +85,10 @@ clocks or none for a while; so is a start time or frame rate change for MTC.
 `tests/syncinput_tests.cpp`: the follower locked to a `SyncGenerator` master at its exact position at every project
 frame rate, after more Lock Frames, and with a timecode before the start time; Drop Out Frames and Inhibit Restart; a
 jump of the master, a stop here and Auto-Detect Frame Rate Changes on and off; and `sync.set` following quarter frames
-sent to a dummy loopback port through the dummy device, until they drop out. `tests/rtcheck_tests.cpp` follows the
-engine's own timecode through a loopback under the RT checker.
+sent to a dummy loopback port through the dummy device, until they drop out, again after the device opens anew, and
+not from another input unless `mtcInput` is `all`. `tests/rtcheck_tests.cpp` follows the engine's own timecode through
+a loopback under the RT checker: it locks, follows the cycle's jumps and stops when the timecode drops out.
+`tests/transport_tests.cpp`: a recording that waits for the punch in starts where following moves playback past it.
 
 `tests/midioutput_tests.cpp`: the generator's clock from the project start across blocks, from within a sixteenth, with
 Always Send Start Message, at a cycle's jump, with Stop, in stop mode and after a faster and a slower tempo; MTC from
