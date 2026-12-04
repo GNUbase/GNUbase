@@ -2713,7 +2713,7 @@ TEST_CASE("complete signal path rendering follows child destinations and protect
 		});
 	INFO(finished.dump());
 	REQUIRE(finished.at("state") == "done");
-	const Json result = finished.at("result");
+	const Json& result = finished.at("result");
 	CHECK(firstDifference(samplesOf(mediaPath(project, result.at("media").at(0))), expected) == -1);
 	const Json channels = run(project.client, "project.get").at("channels");
 	for (const Json& channel : channels)
