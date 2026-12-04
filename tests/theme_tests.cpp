@@ -542,7 +542,8 @@ TEST_CASE("the default theme's bars, tabs and inspector headers are flat, the ot
 			CHECK(value(last(header), "background-color") == "transparent");
 			CHECK(value(last(header + ":hover"), "background-color").rfind('#', 0) == 0);
 			CHECK(value(last(".info-line .info-field textdisplay"), "decorator") == "none");
-			const std::string divided = ".info-line .info-field + .info-field, .status-line .status-field + .status-field";
+			const std::string divided =
+				".info-line .info-field + .info-field, .status-line .status-field + .status-field";
 			CHECK(value(last(divided), "border-left-color") == token("border"));
 			CHECK(value(last(divided), "border-left-width") ==
 				std::to_string(tokens.at("borderWidths").at("hairline").get<int>()) + "dp");

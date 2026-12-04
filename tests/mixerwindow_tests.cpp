@@ -378,7 +378,8 @@ TEST_CASE("the lower zone's mixer in the default theme looks as its golden image
 		}));
 	app.ui().click(std::nullopt, {"#lower-zone " + strip(keys.channel) + " .mixer-channel-name", 0, std::nullopt},
 		ui::MouseButton::Left, 1, {});
-	REQUIRE(app.waitUntil([&] { return has(element(app, std::nullopt, "#lower-zone " + strip(keys.channel)), "selected"); }));
+	REQUIRE(app.waitUntil(
+		[&] { return has(element(app, std::nullopt, "#lower-zone " + strip(keys.channel)), "selected"); }));
 	app.shell().step(std::chrono::milliseconds(0));
 
 	// The strips only, from the first one's left edge to the last one's right edge, so that changes elsewhere in the

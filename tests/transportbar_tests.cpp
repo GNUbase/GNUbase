@@ -209,8 +209,8 @@ TEST_CASE("the transport bar's buttons run the transport and show its state", "[
 	// Start, record, stop. The default theme fills Start with the accent while playing and Record with the danger
 	// color while recording (#1315).
 	REQUIRE(app.shell().theme() == "gnubase");
-	const Json tokens =
-		Json::parse(test::readText(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "themes" / "gnubase" / "tokens.json"));
+	const Json tokens = Json::parse(
+		test::readText(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "themes" / "gnubase" / "tokens.json"));
 	const auto filled = [&app, &tokens](const char* id, const char* token)
 	{
 		app.shell().step(std::chrono::milliseconds(0));
@@ -220,7 +220,8 @@ TEST_CASE("the transport bar's buttons run the transport and show its state", "[
 			button = context.GetDocument(i)->GetElementById(id);
 		REQUIRE(button != nullptr);
 		const std::string color = tokens.at(token).get<std::string>();
-		const auto channel = [&color](size_t at) { return static_cast<Rml::byte>(std::stoi(color.substr(at, 2), nullptr, 16)); };
+		const auto channel = [&color](size_t at)
+		{ return static_cast<Rml::byte>(std::stoi(color.substr(at, 2), nullptr, 16)); };
 		return button->GetComputedValues().background_color() == Rml::Colourb(channel(1), channel(3), channel(5), 255);
 	};
 	CHECK(!filled("start", "accent"));
