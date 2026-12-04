@@ -3792,7 +3792,7 @@ TEST_CASE("the inspector's MIDI Inserts and MIDI Sends sections show and change 
 {
 	Window window;
 	const uint64_t keys = window.addTrack({{"type", "instrument"}, {"name", "Keys"}});
-	const uint64_t bass = window.addTrack({{"type", "instrument"}, {"name", "Bass"}});
+	const uint64_t bass = window.addTrack({{"type", GENERATE("instrument", "rackInstrument")}, {"name", "Bass"}});
 	const uint64_t vox = window.addTrack({{"type", "audio"}, {"name", "Vox"}});
 	const uint64_t marker = window.addTrack({{"type", "marker"}});
 	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 4; }));

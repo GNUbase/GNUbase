@@ -1625,6 +1625,37 @@ namespace gnubase::engine
 			return result;
 		}
 
+		Json createRackInstrument(Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			const std::string instrument = parameters.at("instrument").get<std::string>();
+			const processors::BuiltinInfo* info = processors::findBuiltin(instrument);
+			require(info != nullptr && info->instrument, "select a built-in instrument");
+			const std::string name = parameters.value("name", std::string());
+			const std::string title = name.empty() ? info->name : name;
+			const auto make = [&](const Json& arguments)
+			{
+				CommandContext inner(arguments, &context);
+				return addTrack(project, inner);
+			};
+			const ObjectId root = projectFolder(project, "Rack Instruments", context);
+			const ObjectId folder =
+				make({{"type", "folder"}, {"name", title}, {"parent", root}}).at("track").at("id").get<ObjectId>();
+			Json arguments = {
+				{"type", "rackInstrument"}, {"name", title}, {"instrument", instrument}, {"parent", folder}};
+			if (parameters.contains("output"))
+				arguments["output"] = parameters.at("output");
+			Json result = make(arguments);
+			result["folder"] = folder;
+			result["midiTrack"] = 0;
+			if (parameters.value("midiTrack", true))
+				result["midiTrack"] =
+					make({{"type", "midi"}, {"name", title}, {"output", result.at("channel").at("id")}})
+						.at("track")
+						.at("id");
+			return result;
+		}
+
 		// Disconnects every channel whose input, output or send destination is one of the given objects.
 		void disconnect(Project& project, std::vector<ObjectId> gone, CommandContext& context)
 		{
@@ -5369,6 +5400,21 @@ namespace gnubase::engine
 				return Json::object();
 			});
 
+		addEdit(engine,
+			{"instrument.createRack", 1,
+				"Creates a built-in rack instrument in an instance folder under the top-level Rack Instruments folder, "
+				"reusing the first folder of that name or adding it. name defaults to the processor's name. output "
+				"is its audio destination, as in track.add. midiTrack (default true) also creates a MIDI track at the "
+				"top level, named after and routed to the instrument. All additions are one undo step; failure adds "
+				"nothing. Returns the return track and channel, instance folder id and MIDI track id (0 if omitted).",
+				objectSchema({{"instrument", stringSchema}, {"name", stringSchema}, {"output", idSchema},
+								 {"midiTrack", booleanSchema}},
+					{"instrument"}),
+				objectSchema({{"track", {{"type", "object"}}}, {"channel", {{"type", "object"}}}, {"folder", idSchema},
+								 {"midiTrack", idSchema}},
+					{"track", "channel", "folder", "midiTrack"}),
+				false},
+			"Add Rack Instrument", createRackInstrument);
 		add(engine,
 			{"track.add", 1,
 				"Adds a track and its channel. Tracks go into a folder with parent, at index among its tracks "

@@ -1960,7 +1960,8 @@ namespace gnubase::ui
 		// A send plays to the track's own output or to another instrument track (p. 1106).
 		Options outputs = {{"0", "Track Output"}};
 		for (const Json& track : m_project->at("tracks"))
-			if (track.at("type") == "instrument" && track.at("channel") != m_channel.at("id"))
+			if ((track.at("type") == "instrument" || track.at("type") == "rackInstrument") &&
+				track.at("channel") != m_channel.at("id"))
 				outputs.emplace_back(
 					std::to_string(track.at("channel").get<uint64_t>()), track.at("name").get<std::string>());
 		const Json& slots = rack.at("slots");

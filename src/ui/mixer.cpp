@@ -424,7 +424,7 @@ namespace gnubase::ui
 		{
 			options.emplace_back("0", "Not Connected");
 			for (const Json& track : project.at("tracks"))
-				if (track.at("type") == "instrument")
+				if (track.at("type") == "instrument" || track.at("type") == "rackInstrument")
 					options.emplace_back(std::to_string(track.at("channel").get<uint64_t>()), track.at("name"));
 			return options;
 		}

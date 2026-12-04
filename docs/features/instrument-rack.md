@@ -1,7 +1,7 @@
 # Instrument rack and instruments window
 
-The instrument rack (#118, reference manual pp. 93–94, 985–987) lists the instruments loaded on instrument tracks. It
-uses the engine's existing instrument tracks and MIDI routing; it does not add another kind of channel.
+The instrument rack (#118, reference manual pp. 93–94, 985–987) lists track instruments and standalone rack returns.
+Both use the engine's existing instrument processing and MIDI routing.
 
 ## Opening the rack
 
@@ -9,9 +9,11 @@ uses the engine's existing instrument tracks and MIDI routing; it does not add a
 (`window.instruments`) opens that panel in a separate window. Both show the same rack, and the window's Dock button
 returns it to the right zone. The docking system keeps its layout and handles live reload as for other panels.
 
-Each entry shows its track's name and the loaded instrument's name from `processor.list`, in project track order. Tracks
-without a loaded instrument have no entry. The rack follows changes from every engine client, including renaming tracks,
-changing their instruments, removing tracks, undo, redo and replacing the project.
+Each entry shows its track's name and the loaded instrument's name from `processor.list`, in project track order. An
+unloaded return stays in the rack as No Instrument, with Edit disabled; unloaded regular instrument tracks have no
+entry. The instrument selector offers the manager's offered built-in instruments, retains the loaded one if hidden in
+the manager, and changes or unloads it through `channel.set`. The rack follows changes from every engine client,
+including renaming tracks, changing their instruments, removing tracks, undo, redo and replacing the project.
 
 Channel level, send, routing and other control changes and bus-volume steps do not change the rack, so they trigger no
 project read, even while the rack is hidden. `ChannelSteps` settles each step's `channel.changed` events at
@@ -30,10 +32,10 @@ added, for example if another client removed the instrument while the rack was s
 
 ## Instrument control panels
 
-Edit Instrument opens a separate generic control panel for a built-in track instrument (reference manual pp. 982–988).
-Opening it again raises the same window. Each panel shows the track and instrument names, editable parameter values and
-the instrument's factory programs. Parameter edits share the engine's undo history; successive wheel or drag changes in
-one gesture form one undo step. Programs and changes from other clients update the displayed controls.
+Edit Instrument opens a separate generic control panel for a built-in track instrument or return (reference manual pp.
+982–988). Opening it again raises the same window. Each panel shows the track and instrument names, editable parameter
+values and the instrument's factory programs. Parameter edits share the engine's undo history; successive wheel or drag
+changes in one gesture form one undo step. Programs and changes from other clients update the displayed controls.
 
 Read toggles reading the instrument's existing automation lanes in one undo step, leaves other automation targets and
 write flags unchanged and follows lane changes from other clients. The button shows its enabled state when all
@@ -45,6 +47,19 @@ Channel level changes update its cached channel without reading the full project
 subscriptions, and different instruments have independent windows and controls.
 
 ## Standalone instruments in the engine
+
+Add Rack Instrument opens the instrument and name dialog in the docked or floating rack's window (reference manual p.
+981). Create MIDI Track starts checked. Create calls `instrument.createRack`, then opens the instrument panel. Cancel
+adds nothing. The dialog's instruments are the offered built-in instruments from `processor.list`, sorted by name.
+
+`instrument.createRack` takes `instrument`, optional `name` (default the processor's name), optional audio `output` and
+`midiTrack` (default true). It reuses the first top-level folder named Rack Instruments, or creates one, and adds a
+named instance folder with the return inside it. The return owns both its instrument and synth-channel automation lanes
+in the existing model. The optional MIDI source is a separate top-level track, named after and routed to the return. All
+additions are one undo step; failure leaves the project unchanged. The result has `track`, `channel`, the instance
+`folder` id and `midiTrack` id (0 when omitted). The usual track events announce the additions. Folder organisation
+persists in the native project data. Additional MIDI tracks can use the rack's Add MIDI Track button or choose the
+return in the shared MIDI output lists and add-track dialog.
 
 `track.add` with `type: "rackInstrument"` creates a standalone built-in instrument return (reference manual p. 981). Its
 channel owns the instrument, parameters, audio routing and automation; separate MIDI tracks send notes to that channel
@@ -66,8 +81,7 @@ unchanged.
 
 The native project entry preserves the return type, instrument, static parameters, automation and MIDI routing. The
 DAWproject XML describes an instrument channel with note content for interoperability; the distinct return type and
-built-in instrument remain native data, as built-in instruments already do. This slice adds engine support; creation,
-listing and editing standalone instruments in the rack UI follow separately.
+built-in instrument remain native data, as built-in instruments already do.
 
 ## Remaining work
 
@@ -75,9 +89,9 @@ Instrument automation Write needs engine support for recording points from param
 parameter is first written. The panel leaves Write out until that support is available; parameter edits currently change
 static values only.
 
-Standalone rack instrument UI and folder organization follow in another slice. Third-party instrument selection and
-native editors, quick controls, activation, A/B settings and the remaining per-instrument controls also remain. The rack
-and generic panels reuse existing instrument-track creation, parameter and automation commands.
+Third-party instrument selection and native editors, quick controls, activation, A/B settings and the remaining
+per-instrument controls also remain. The rack and generic panels reuse existing instrument-track creation, parameter and
+automation commands.
 
 ## Checks
 
@@ -102,3 +116,11 @@ automation at zero verifies that the return reads its parameter automation.
 `tests/automation_tests.cpp` checks copying instrument automation onto the same return and a second one, including
 copies from a regular instrument track and undo/redo. `tests/projectrules_tests.cpp` checks that an Audio filter finds
 and deletes an audio track while leaving a standalone return intact.
+
+The rack UI tests also create returns from both rack windows, check optional MIDI-source creation and automatic panel
+opening, and exercise return listing, instrument unloading, undo, manager visibility changes and external changes. The
+no-project-read test covers an open return panel as well as a regular instrument panel. The engine rack tests check
+organised creation, root-folder reuse, the optional source, atomic failure, one-step undo/redo and persistence of the
+created group.
+The MIDI send inspector and mixer routing tests in `tests/inspector_tests.cpp` and `tests/mixerwindow_tests.cpp` run
+with regular instrument tracks and standalone returns as destinations.

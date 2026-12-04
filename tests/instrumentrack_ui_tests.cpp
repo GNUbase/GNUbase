@@ -6,7 +6,9 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -96,6 +98,107 @@ TEST_CASE("the instrument rack follows track instruments and project history", "
 	app.call("project.new");
 	REQUIRE(app.waitUntil([&] { return elements(app, ".instrument-entry").empty(); }));
 	CHECK(elements(app, "#instrument-rack-empty")[0].at("visible") == true);
+}
+
+TEST_CASE("the rack creates standalone instruments in either window and opens their panels", "[ui]")
+{
+	test::UiApp app({900, 640});
+	open(app);
+	for (const bool floating : {false, true})
+	{
+		if (floating)
+			app.keys().run("window.instruments", Json::object(), app.main(), nullptr);
+		REQUIRE(app.waitUntil([&] { return (app.appUi().docking().windowOf("instruments") != nullptr) == floating; }));
+		const ui::Window* rackWindow = app.appUi().docking().windowOf("instruments");
+		const std::optional<ui::WindowId> window =
+			rackWindow != nullptr ? std::optional<ui::WindowId>(rackWindow->id()) : std::nullopt;
+		REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-add-rack", window).size() == 1; }));
+		click(app, "#instrument-add-rack", window);
+		REQUIRE(app.waitUntil([&] { return elements(app, "#add-rack-instrument-dialog", window).size() == 1; }));
+		const Json choices = test::selectOptions(app, "#rack-instrument", window);
+		size_t selected = 0;
+		while (selected < choices.size() && choices[selected].at("value") != "testSynth")
+			++selected;
+		REQUIRE(selected < choices.size());
+		click(app, "#rack-instrument", window);
+		for (size_t option = 0; option < selected; ++option)
+			app.ui().key(window, "Down");
+		click(app, "#rack-instrument", window);
+		click(app, "#rack-name", window);
+		app.ui().text(window, floating ? "Second" : "Lead <one>");
+		if (floating)
+			click(app, "#rack-create-midi", window);
+		const int position = app.call("history.get").at("position").get<int>();
+		click(app, "#rack-create", window);
+		REQUIRE(app.waitUntil([&] { return elements(app, "#add-rack-instrument-dialog", window).empty(); }));
+		const bool listed = app.waitUntil([&]
+			{ return elements(app, ".instrument-entry[kind=rack]", window).size() == (floating ? 2 : 1); },
+			std::chrono::seconds(30));
+		INFO(elements(app, ".instrument-entry", window).dump());
+		REQUIRE(listed);
+		const Json project = app.call("project.get");
+		Json returned;
+		for (const Json& track : project.at("tracks"))
+			if (track.at("type") == "rackInstrument")
+				returned = track;
+		REQUIRE(!returned.is_null());
+		REQUIRE(app.waitUntil([&] { return panel(app, returned.at("channel")).has_value(); }));
+		CHECK(app.call("history.get").at("position").get<int>() == position + 1);
+		CHECK(project.at("tracks").size() == (floating ? 6 : 4));
+		CHECK(elements(app, "#instrument-" + returned.at("id").dump() + " .instrument-name", window)[0].at("text") ==
+			(floating ? "Second" : "Lead <one>"));
+	}
+}
+
+TEST_CASE("standalone rack entries follow external changes and select or unload their instruments", "[ui]")
+{
+	test::UiApp app({900, 640});
+	const Json rack =
+		app.call("track.add", {{"type", "rackInstrument"}, {"name", "Shared <synth>"}, {"instrument", "testSynth"}});
+	open(app);
+	const auto offered = [&](const std::string& id)
+	{
+		const Json choices = test::selectOptions(app, row(rack) + " .instrument-selector");
+		return std::any_of(
+			choices.begin(), choices.end(), [&](const Json& option) { return option.at("value") == id; });
+	};
+	REQUIRE(app.waitUntil([&] { return offered("noteProbe"); }));
+	app.call("plugins.setHidden", {{"plugin", "builtin:noteProbe"}, {"hidden", true}});
+	REQUIRE(app.waitUntil([&] { return !offered("noteProbe"); }));
+	app.call("plugins.setHidden", {{"plugin", "builtin:noteProbe"}, {"hidden", false}});
+	REQUIRE(app.waitUntil([&] { return offered("noteProbe"); }));
+	click(app, row(rack) + " .instrument-add-midi");
+	REQUIRE(app.waitUntil([&] { return app.call("project.get").at("tracks").size() == 2; }));
+	CHECK(app.call("project.get").at("channels")[1].at("output") == rack.at("channel").at("id"));
+	app.keys().run("project.addTrack", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#add-track-dialog").size() == 1; }));
+	click(app, "#type-midi");
+	const Json outputs = test::selectOptions(app, "#track-output");
+	CHECK(std::any_of(outputs.begin(), outputs.end(),
+		[&](const Json& option) { return option.at("value") == rack.at("channel").at("id").dump(); }));
+	click(app, "#add-track-dialog button[result=cancel]");
+	const ui::WindowId window = edit(app, rack);
+	const int position = app.call("history.get").at("position").get<int>();
+	click(app, row(rack) + " .instrument-selector");
+	const Json choices = test::selectOptions(app, row(rack) + " .instrument-selector");
+	for (size_t option = 1; option < choices.size(); ++option)
+		app.ui().key(std::nullopt, "Up"); // No Instrument is first
+	click(app, row(rack) + " .instrument-selector");
+	const bool unloaded =
+		app.waitUntil([&] { return elements(app, row(rack) + " .instrument-type")[0].at("text") == "No Instrument"; });
+	INFO(elements(app, row(rack)).dump());
+	INFO(elements(app, "#instrument-rack-message").dump());
+	REQUIRE(unloaded);
+	REQUIRE(app.waitUntil([&] { return !panel(app, rack.at("channel").at("id")); }));
+	CHECK(elements(app, row(rack) + " .instrument-edit")[0].at("attributes").contains("disabled"));
+	app.call("history.undo", {{"steps", app.call("history.get").at("position").get<int>() - position}});
+	REQUIRE(
+		app.waitUntil([&] { return elements(app, row(rack) + " .instrument-type")[0].at("text") == "Test synth"; }));
+	CHECK(edit(app, rack) != window);
+	app.call("track.set", {{"track", rack.at("track").at("id")}, {"name", "Renamed"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, row(rack) + " .instrument-name")[0].at("text") == "Renamed"; }));
+	app.call("track.remove", {{"track", rack.at("track").at("id")}});
+	REQUIRE(app.waitUntil([&] { return elements(app, row(rack)).empty(); }));
 }
 
 TEST_CASE("the instrument rack adds MIDI tracks routed to the chosen instrument", "[ui]")
@@ -298,7 +401,8 @@ TEST_CASE("instrument control panels have independent programs and automation co
 TEST_CASE("an open instrument panel does not add project reads during channel level changes", "[ui]")
 {
 	test::UiApp app({900, 640});
-	const Json synth = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const char* type = GENERATE("instrument", "rackInstrument");
+	const Json synth = app.call("track.add", {{"type", type}, {"instrument", "testSynth"}});
 	open(app);
 	const ui::WindowId window = edit(app, synth);
 	ui::EngineBinding& binding = app.appUi().binding();
