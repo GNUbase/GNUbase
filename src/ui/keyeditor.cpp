@@ -4,6 +4,7 @@
 #include "engine/document/document.h"
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/chords.h"
+#include "engine/midi/controllerlanes.h"
 #include "engine/midi/quantizesettings.h"
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
@@ -1375,7 +1376,8 @@ namespace gnubase::ui
 			for (const Part& part : m_parts)
 				if (part.id == idAttribute(*element, "part"))
 					place(*element, part.start, part.end - part.start, -1);
-		// The notes' elements are in m_notes' order (render), and a note being drawn after them (press).
+		// The notes' elements are in m_notes' order (render), and a note being drawn or the line tool's after them
+		// (press).
 		if (const Rml::Element* notes = root->QuerySelector(".key-editor-notes"))
 		{
 			const Rml::Element* drawn = m_drawn.get();
@@ -1387,7 +1389,7 @@ namespace gnubase::ui
 				{
 					place(child, m_draw.start, m_draw.length, m_draw.pitch);
 				}
-				else
+				else if (!child.IsClassSet("drawing")) // the line tool's notes, which placeLine places
 				{
 					while (next < m_notes.size() && !listed(m_notes[next].pitch))
 						++next; // without an element (render)
@@ -1403,6 +1405,7 @@ namespace gnubase::ui
 			cursor != nullptr && m_view.value("stepInput", false))
 			place(*cursor, m_view.value("stepPosition", int64_t{0}), 0, -1);
 		placeDragged(); // a move or resize going on keeps its notes where the mouse took them
+		placeLine();
 		placeExpression();
 	}
 
@@ -1917,12 +1920,12 @@ namespace gnubase::ui
 		return m_expressionAnswered < m_expressionEdits || m_read < m_expressionChanged;
 	}
 
-	void KeyEditor::addNotes(
-		const Part& part, const std::vector<int64_t>& starts, int64_t length, int pitch, std::optional<double> velocity)
+	void KeyEditor::addNotes(const Part& part, const std::vector<std::pair<int64_t, int>>& starts, int64_t length,
+		std::optional<double> velocity)
 	{
 		const double inserted = velocity.value_or(m_view.value("insertVelocity", 100.0 / g_maxVelocity));
 		Json notes = Json::array();
-		for (const int64_t start : starts)
+		for (const auto& [start, pitch] : starts)
 			notes.push_back({{"position", start - part.start}, {"length", std::max<int64_t>(length, 1)},
 				// Shown at the pitch it plays with Indicate Transpositions, under the mouse.
 				{"pitch", std::clamp(pitch - transposition(part.id, start), 0, g_pitches - 1)},
@@ -2249,12 +2252,12 @@ namespace gnubase::ui
 			break;
 		case Rml::EventId::Drag:
 			m_dragged = true;
-			// The draws, the expression editor's and the keyboard's drag, the selection rectangle and the trim line
-			// follow the mouse wherever it is, also outside the window, where the platform captures it while the button
-			// is held but nothing is hovered; in the editor the root's mousemove computes the same absolute state, so
-			// both are harmless.
+			// The draws, the line tool's, the expression editor's and the keyboard's drag, the selection rectangle and
+			// the trim line follow the mouse wherever it is, also outside the window, where the platform captures it
+			// while the button is held but nothing is hovered; in the editor the root's mousemove computes the same
+			// absolute state, so both are harmless.
 			if (m_gesture == Gesture::ZoomScroll || m_gesture == Gesture::Draw || m_gesture == Gesture::Expression ||
-				m_gesture == Gesture::Select || m_gesture == Gesture::Trim)
+				m_gesture == Gesture::Select || m_gesture == Gesture::Trim || m_gesture == Gesture::Line)
 				drag(event);
 			break;
 		case Rml::EventId::Mouseup:
@@ -2485,7 +2488,9 @@ namespace gnubase::ui
 			edit("Split notes", std::move(commands));
 			return;
 		}
-		case KeyTool::Line: // only on the controller lanes
+		case KeyTool::Line:
+			startLine(ticks);
+			return;
 		case KeyTool::Mute: // only on the Articulations lane: notes have no mute yet (#679)
 			return;
 		case KeyTool::Glue:
@@ -2572,6 +2577,108 @@ namespace gnubase::ui
 	{
 		if (Rml::Element* drawn = m_drawn.get(); drawn != nullptr && drawn->GetParentNode() != nullptr)
 			m_removedDrawn = drawn->GetParentNode()->RemoveChild(drawn);
+	}
+
+	void KeyEditor::startLine(double ticks)
+	{
+		// Ctrl (Cmd) keeps the line at the press's pitch (p. 1213), so Snap stays on.
+		m_snapOff = false;
+		const int pitch = m_pressedAt.second;
+		const int64_t start = drawStart(ticks, pitch);
+		const int64_t step = lengthQuantize(pitch);
+		if (partAt(start) == nullptr || step <= 0)
+			return;
+		m_gesture = Gesture::Line;
+		m_draw = {start, step, pitch, m_view.value("insertVelocity", 100.0 / g_maxVelocity)};
+		m_lineRows = {{0, m_rowOf.at(static_cast<size_t>(pitch))}};
+		m_lineTo = 0;
+		m_line = {{start, pitch}};
+		placeLine();
+	}
+
+	void KeyEditor::followLine(const Rml::Event& event)
+	{
+		const auto [ticks, pitch] = at(event);
+		const bool ctrl = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+		const int pressed = m_rowOf.at(static_cast<size_t>(m_draw.pitch));
+		const int shown = m_rowOf.at(static_cast<size_t>(pitch));
+		const int row = ctrl || shown < 0 ? pressed : shown;
+		const Part* part = partAt(m_draw.start);
+		if (part == nullptr)
+			return;
+		// The length quantize's step under the mouse, counted from the line's start, before it negative, within the
+		// part.
+		const auto steps = std::clamp(static_cast<int64_t>(std::floor((ticks - static_cast<double>(m_draw.start)) /
+										  static_cast<double>(m_draw.length))),
+			-((m_draw.start - part->start) / m_draw.length), (part->end - 1 - m_draw.start) / m_draw.length);
+		if (m_lineMode == "paint")
+		{
+			// Each step the mouse goes over gets a note at its row, those it skipped between two moves the row it got
+			// to.
+			for (int64_t i = steps; i != m_lineTo; i += steps < m_lineTo ? 1 : -1)
+				m_lineRows[i] = row;
+			if (steps == m_lineTo)
+				m_lineRows[steps] = row;
+			m_lineTo = steps;
+		}
+		else
+		{
+			// A note every step from the press to the mouse, at the row the mode's shape has at its start, which a
+			// periodic shape repeats every quantize grid (as the line tool's on the controller lanes, p. 1186).
+			const int64_t first = std::min<int64_t>(steps, 0);
+			const int64_t last = std::max<int64_t>(steps, 0);
+			const engine::midi::LineShape shape{m_lineMode,
+				{first * m_draw.length, static_cast<double>(steps < 0 ? row : pressed)},
+				{last * m_draw.length, static_cast<double>(steps < 0 ? pressed : row)}, false,
+				std::max<int64_t>(grid(m_draw.pitch), 1)};
+			m_lineRows.clear();
+			for (int64_t i = first; i <= last; ++i)
+				m_lineRows[i] = static_cast<int>(std::lround(shape.at(i * m_draw.length)));
+		}
+		m_line.clear();
+		for (const auto& [i, rowThere] : m_lineRows)
+		{
+			const int64_t start = m_draw.start + (i * m_draw.length);
+			if (start >= part->start && start < part->end)
+				m_line.emplace_back(start,
+					m_order.at(static_cast<size_t>(std::clamp(rowThere, 0, static_cast<int>(m_order.size()) - 1))));
+		}
+	}
+
+	void KeyEditor::placeLine()
+	{
+		Rml::Element* notes = m_root.get() != nullptr ? m_root.get()->QuerySelector(".key-editor-notes") : nullptr;
+		if (notes == nullptr)
+			return;
+		// Those an earlier event took out: the event that took them out may have had one as its target.
+		m_removedLine.clear();
+		std::vector<Rml::Element*> shown;
+		for (int i = 0; i < notes->GetNumChildren(); ++i)
+			if (const Rml::Element* child = notes->GetChild(i); child->IsClassSet("drawing") && child != m_drawn.get())
+				shown.push_back(notes->GetChild(i));
+		const size_t count = m_gesture == Gesture::Line ? m_line.size() : 0;
+		while (shown.size() < count)
+		{
+			Rml::ElementPtr drawn = notes->GetOwnerDocument()->CreateElement("div");
+			drawn->SetClass("key-note", true);
+			drawn->SetClass("drum-note", diamonds());
+			drawn->SetClass("drawing", true);
+			shown.push_back(notes->AppendChild(std::move(drawn)));
+		}
+		for (size_t i = count; i < shown.size(); ++i)
+			m_removedLine.push_back(notes->RemoveChild(shown[i]));
+		for (size_t i = 0; i < count; ++i)
+			place(*shown[i], m_line[i].first, m_draw.length, m_line[i].second);
+	}
+
+	void KeyEditor::endLine()
+	{
+		m_gesture = Gesture::None;
+		const std::vector<std::pair<int64_t, int>> line = std::move(m_line);
+		m_line.clear();
+		placeLine();
+		if (const Part* part = partAt(m_draw.start); part != nullptr && !line.empty())
+			addNotes(*part, line, m_draw.length, m_draw.velocity);
 	}
 
 	int64_t KeyEditor::drawStart(double ticks, int pitch) const
@@ -2669,6 +2776,12 @@ namespace gnubase::ui
 		if (m_gesture == Gesture::Trim)
 		{
 			placeTrimLine(event);
+			return;
+		}
+		if (m_gesture == Gesture::Line)
+		{
+			followLine(event);
+			placeLine();
 			return;
 		}
 		if (m_gesture == Gesture::Erase)
@@ -2925,11 +3038,11 @@ namespace gnubase::ui
 		// The drumstick repeats notes at every step of the grid it was dragged over (p. 1241).
 		const int64_t step = grid(draw.pitch);
 		const Part* part = partAt(draw.start);
-		std::vector<int64_t> starts;
+		std::vector<std::pair<int64_t, int>> notes;
 		for (int64_t i = 0; part != nullptr && i < draw.repeats && draw.start + (i * step) < part->end; ++i)
-			starts.push_back(draw.start + (i * step));
+			notes.emplace_back(draw.start + (i * step), draw.pitch);
 		if (part != nullptr)
-			addNotes(*part, starts, draw.length, draw.pitch, draw.velocity);
+			addNotes(*part, notes, draw.length, draw.velocity);
 	}
 
 	void KeyEditor::endExpression()
@@ -3030,6 +3143,13 @@ namespace gnubase::ui
 		if (gesture == Gesture::Trim)
 		{
 			trim(event);
+			return;
+		}
+		if (gesture == Gesture::Line)
+		{
+			m_gesture = Gesture::Line;
+			followLine(event);
+			endLine();
 			return;
 		}
 		if (!m_pressed)
@@ -3311,7 +3431,7 @@ namespace gnubase::ui
 		}
 		const int64_t start = snap(ticks - (ctrl ? 0.0 : static_cast<double>(grid()) / 2.0), ctrl);
 		if (const Part* part = partAt(start))
-			addNotes(*part, {start}, lengthQuantize(pitch), pitch);
+			addNotes(*part, {{start, pitch}}, lengthQuantize(pitch));
 	}
 
 	const Json* KeyEditor::articulationMap(const Note& note) const

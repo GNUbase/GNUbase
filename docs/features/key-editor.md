@@ -168,6 +168,7 @@ selected events.
 |---|---|---|
 | Object Selection | A click selects a note, Ctrl (Cmd) or Shift and a click adds or removes it, a click in the empty grid deselects (with step input on, it also moves the step input cursor), and a drag from there draws the selection rectangle, which selects the notes with any part of their box in it, with Shift held at the press adds them to the selection and with Ctrl (Cmd) toggles them within it; a drag on a note moves the selected notes in time and pitch, at a note's ends it resizes them; a double click inserts a note of the length quantize's length, on a note deletes it, or with Double-Click Opens Note Expression Editor opens the expression editor ([note-expression.md](note-expression.md)) | pp. 1211-1214, 1220, 1308 |
 | Draw | A click draws a note of the length quantize's length, a drag to the right a multiple of it; up or down changes its velocity, from Insert Velocity by one per dp past the drag threshold, shown beside it while dragging, with Alt its pitch instead, and with Shift left or right moves it at its length, snapped (as the drumstick, [drum-editor.md](drum-editor.md)) | p. 1212 |
+| Line | A drag draws a note of the length quantize's length every length quantize step from the snapped press to the mouse (to the left, from the mouse to the press), at the pitches the chosen line mode's shape has between the press's row and the mouse's: Line a straight line, Parabola a curve, Sine, Triangle and Square from the one to the other and back once every quantize grid (as on the controller lanes, `engine::midi::LineShape`, [controller-lanes.md](controller-lanes.md)); with Ctrl (Cmd) at the press's pitch; Paint a note at the row under the mouse at every step it goes over. The notes show while dragged (`.key-note.drawing`) and go into the pressed part at the release in one `note.add`, at Insert Velocity | p. 1213 |
 | Erase | A click deletes the note | p. 1212 |
 | Trim | A click cuts off the note's end from the mouse on, with Alt its start up to the mouse; a drag shows a line from the press to the mouse, with Ctrl (Cmd) a vertical one at the press, and at the release cuts each note on a row the line spans where the line passes the row's middle (within one row, at the release), the notes of several parts in one undo step | p. 1215 |
 | Split | A click splits the note at the snapped position; on a selected note, every selected note there (`note.split`: the rests keep the notes' values and their expression from the cut on; as with the notes that `event.split` cuts with `splitNotes`, both pieces lose their quantize origin, so `quantize.reset` no longer moves them) | p. 1215 |
@@ -182,8 +183,8 @@ selected events.
 - **Gestures that leave the editor.** While a press in the note display or on the keyboard's left part goes on, the grid
   or the keyboard's left part is an RmlUi drag element (`.key-editor.in-gesture`): its drag events come wherever the
   mouse is, also outside the window, where the platform captures the mouse while the button is held and nothing is
-  hovered, and its dragend comes where the button goes up, with the modifier keys held then. The draw tool's and the
-  drumstick's drags, the selection rectangle, the trim tool's line, the expression editor's draw and erase and the drag
+  hovered, and its dragend comes where the button goes up, with the modifier keys held then. The draw tool's, the line
+  tool's and the drumstick's drags, the selection rectangle, the trim tool's line, the expression editor's draw and erase and the drag
   on the keyboard's left part follow the mouse out there and end at the release as in the editor; the drumstick's delete drag deletes up to it. A move or resize
   released outside the editor ends without its effect, except onto another in-place editor's grid
   ([in-place-editor.md](in-place-editor.md)). A gesture whose drag never started, as when the window loses the focus
@@ -233,7 +234,7 @@ selected events.
 ## Not yet
 
 The Mute tool on notes (notes have no mute yet; it mutes the Articulations lane's articulations), the Range Selection,
-Zoom and Time Warp tools, and the Line tool in the note display (it draws on the controller lanes); the nudge buttons,
+Zoom and Time Warp tools; the nudge buttons,
 Solo Editor, Record in Editor, pitch visibility, the Scale Assistant, the status line and Set up Window Layout;
 horizontal zoom and scrolling; the key at the mouse's pitch lit while the mouse moves in the note display (p. 1204);
 drum map names in the key editor and articulation names; Add to Chord Track, Match with Chord Track, Create Chord
@@ -272,7 +273,9 @@ key editor's context menu.
   whose selection the engine refuses showing the view's selection again; the selection rectangle shown while dragged,
   selecting the notes it touches in place of the selection, with Shift adding them, with Ctrl toggling them, and none
   when it holds none; the draw tool with Quantize Link and an eighth from the Length Quantize menu, and a drag down
-  lowering and one up raising its velocity, with Alt changing its pitch and with Shift its time; a move released outside the editor ending without its effect, the note not following
+  lowering and one up raising its velocity, with Alt changing its pitch and with Shift its time; the line tool drawing a
+  note every step along its line, shown while dragged, in one undo step, with Ctrl at one pitch and to the left, in
+  Square mode alternating every half grid, and in Paint mode at the pitches the mouse went over; a move released outside the editor ending without its effect, the note not following
   the mouse back and a later click moving nothing, and a draw released there drawing; a move and a draw whose release
   was lost ending as the mouse leaves the window, and a draw whose mouseup never came at the next press; a resize
   released there ending without its effect, its note keeping the length the mouse gives it while the display is shown
