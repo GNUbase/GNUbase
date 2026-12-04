@@ -607,10 +607,17 @@ namespace gnubase::ui
 						if (part->drums)
 						{
 							// ponytail: rows by pitch, not in the drum map's order as the drum editor has them.
-							const float half = std::round(std::max(line, 4.0F) / 2.0F);
-							const float x = std::max(frame.x(part->start) + half,
-								std::min(frame.x(note->start), frame.x(part->end()) - half));
-							diamond(mesh, x, top + (line / 2.0F), half, notes);
+							// A line high, at least 4 dp, but inside the box and the part, its corners on whole pixels.
+							const float partLeft = frame.x(part->start);
+							const float partRight = frame.x(part->end());
+							const float half = std::floor(std::min({std::max(line, std::round(4.0F * frame.dpRatio)),
+															  height, partRight - partLeft}) /
+								2.0F);
+							if (half < 1.0F)
+								continue;
+							const float x = std::clamp(frame.x(note->start), partLeft + half, partRight - half);
+							const float y = std::clamp(std::round(top + (line / 2.0F)), y0 + half, y1 - half);
+							diamond(mesh, x, y, half, notes);
 							continue;
 						}
 						const float x0 = frame.x(std::max(note->start, left));

@@ -214,7 +214,7 @@ namespace gnubase::ui
 	// notes as bars in stroke-color from the box's bottom, as high as their value of a quarter of the box. The
 	// attribute brightness (0 to 1, 0.5 by default; the event display's Note Brightness) draws the notes brighter or
 	// dimmer (brightened), controller-brightness (Controller Brightness) the controllers. A part with drums shows its
-	// notes as drum symbols: diamonds a line high, centred on their starts inside the part.
+	// notes as drum symbols: diamonds a line high, at least 4 dp, centred on their starts inside the part's box.
 	class PartContents final : public Canvas
 	{
 	public:
