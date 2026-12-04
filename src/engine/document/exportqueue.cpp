@@ -141,6 +141,7 @@ namespace gnubase::engine
 			catch (const std::exception&)
 			{
 				// Malformed queue metadata must not discard the project's musical data.
+				continue;
 			}
 		}
 		return entries;
@@ -189,7 +190,7 @@ namespace gnubase::engine
 										   "Not allowed in history.transaction. This manages definitions only; it does "
 										   "not start rendering.",
 									   object(std::move(properties), std::move(required)), result, false},
-				[&model, action, current](CommandContext& context)
+				[&model, action = action, current](CommandContext& context)
 				{
 					auto entries = model.project().exportQueue;
 					const auto at = context.parameters().value("index", size_t{0});
@@ -218,9 +219,13 @@ namespace gnubase::engine
 							entries.at(at) = saved;
 					}
 					else if (action == "Remove")
+					{
 						entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(at));
+					}
 					else
+					{
 						entries.clear();
+					}
 					if (entries == model.project().exportQueue)
 						return current();
 					model.setExportQueue(std::move(entries));

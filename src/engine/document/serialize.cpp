@@ -2327,6 +2327,12 @@ namespace gnubase::engine
 
 	namespace
 	{
+		void readSavedConfigurations(Project& project, const Json& json)
+		{
+			project.workspaces = workspacesFromJson(json.value("workspaces", Json::object()));   // before #163: none
+			project.exportQueue = exportQueueFromJson(json.value("exportQueue", Json::array())); // before #115: empty
+		}
+
 		void disconnectChildLoops(Project& project)
 		{
 			// A hand-edited output to a group/effect child may feed back through its parent. Disconnect it before
@@ -3054,8 +3060,7 @@ namespace gnubase::engine
 		// Files from before #166 have none.
 		project.trackVisibility = trackVisibilityFromJson(json.value("trackVisibility", Json::object()));
 		project.trackLayout = trackLayoutFromJson(json.value("trackLayout", Json::object())); // before #491: none
-		project.workspaces = workspacesFromJson(json.value("workspaces", Json::object()));    // before #163: none
-		project.exportQueue = exportQueueFromJson(json.value("exportQueue", Json::array()));  // before #115: empty
+		readSavedConfigurations(project, json);
 		{
 			// Only the project's tracks have heights and only folders fold: a hand-edited file's others are left out
 			// (#991).
