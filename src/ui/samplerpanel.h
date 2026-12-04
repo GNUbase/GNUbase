@@ -28,22 +28,24 @@ namespace gnubase::ui
 {
 	// The sampler panel (#1029, reference manual pp. 710-717, 730, docs/features/sampler-track.md), a panel of the
 	// lower zone that shows the selected sampler track: its toolbar (Read Automation, the event received indicator,
-	// Snap to Zero Crossing, Import Audio File, the sample's file name, Normalize Sample, Lock Parameter Settings and
-	// MIDI Reset), the waveform display with the markers of the sample's start and end, the loop, the fades and the
-	// loop crossfade and the bars between start and end and between the loop's ends, with its ruler and zoom sliders
-	// (p. 717), the Playback, Pitch, Filter and Amp sections with a control per sampler parameter (from processor.list)
-	// and the keyboard section with the pitchbend range, the root key and the key range above a keyboard that shows
-	// them, with a handle for each (p. 730). The root gets the class empty while the selected track isn't a sampler
-	// track.
+	// Snap to Zero Crossing, Import Audio File, the sample's file name, Normalize Sample, Trim Sample, Revert to Full
+	// Sample, Lock Parameter Settings and MIDI Reset), the waveform display with the markers of the sample's start and
+	// end, the loop, the fades and the loop crossfade and the bars between start and end and between the loop's ends,
+	// with its ruler and zoom sliders (p. 717), the Playback, Pitch, Filter and Amp sections with a control per sampler
+	// parameter (from processor.list) and the keyboard section with the pitchbend range, the root key and the key range
+	// above a keyboard that shows them, with a handle for each (p. 730). The root gets the class empty while the
+	// selected track isn't a sampler track.
 	//
 	// Controls, markers, bars and handles set the sampler's parameters (parameter.set), a drag or a widget's gesture
 	// one undo step (EngineBinding::sendStep); a click on a key sets the root key. A file dropped on the panel, or
 	// chosen with Import Audio File, loads into the sampler (sampler.load path), keeping the settings with Lock
-	// Parameter Settings; Normalize Sample runs sampler.normalize with the toolbar's Normalization Level (p. 735). Why
-	// a load, Normalize Sample or MIDI Reset failed shows in the toolbar (#1122). A press in the display gives the
-	// panel the keyboard focus, its focus zone sampler, whose key commands zoom the display. Lock Parameter Settings,
-	// the Normalization Level and Snap to Zero Crossing are the user setting ui.samplerPanel, so they last when the
-	// panel is made anew, and so is the ruler's format. Use it on the UI thread; the binding must outlive it.
+	// Parameter Settings; Normalize Sample runs sampler.normalize with the toolbar's Normalization Level (p. 735), Trim
+	// Sample and Revert to Full Sample sampler.trim (p. 715), and the display shows the part of the file the sampler
+	// plays. Why a load, Normalize Sample, Trim Sample or MIDI Reset failed shows in the toolbar (#1122). A press in
+	// the display gives the panel the keyboard focus, its focus zone sampler, whose key commands zoom the display. Lock
+	// Parameter Settings, the Normalization Level and Snap to Zero Crossing are the user setting ui.samplerPanel, so
+	// they last when the panel is made anew, and so is the ruler's format. Use it on the UI thread; the binding must
+	// outlive it.
 	class SamplerPanel final : private Rml::EventListener
 	{
 	public:
@@ -92,6 +94,7 @@ namespace gnubase::ui
 		void ProcessEvent(Rml::Event& event) override;
 		void build(const engine::Json& processors);
 		void show();
+		void readTrim();
 		void showMarkers();
 		double markerShare(const std::string& marker) const;
 		double crossfadeLimit() const;
@@ -135,7 +138,9 @@ namespace gnubase::ui
 		std::vector<uint64_t> m_lanes; // its automation lanes
 		bool m_reading = false;        // all of them read: Read Automation is on (p. 712)
 		uint64_t m_media = 0;          // the media file its sample plays
-		int64_t m_length = 0;          // in its frames
+		int64_t m_fileLength = 0;      // in its frames
+		int64_t m_trimFrom = 0;        // the file's frame where the sample starts, which Trim Sample moves (p. 715)
+		int64_t m_length = 0;          // the sample's, in the file's frames
 		int m_mediaChannels = 1;
 		bool m_asking = false;     // media.peaks is in flight
 		bool m_again = false;      // and asks again when it answers

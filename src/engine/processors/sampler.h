@@ -5,7 +5,9 @@
 #include "engine/graph/processor.h"
 #include "platform/rt/snapshotpublisher.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -39,6 +41,27 @@ namespace gnubase::engine::processors
 	inline constexpr uint32_t g_samplerNodeBase = 1024;
 	inline constexpr int g_samplerEnvelopeNodes = 512; // nodes per envelope, as the reference allows (p. 723)
 	inline constexpr uint32_t g_samplerEnvelopeStride = 2 + (2 * g_samplerEnvelopeNodes);
+
+	// Trim Sample (reference manual p. 715): the part of the file the sampler plays as its sample, from and to these
+	// shares of the file, after the envelopes' node parameters. Like those, they come with the channel's values and
+	// aren't automatable.
+	inline constexpr uint32_t g_samplerTrimStart = g_samplerNodeBase + (3 * g_samplerEnvelopeStride);
+	inline constexpr uint32_t g_samplerTrimEnd = g_samplerTrimStart + 1;
+
+	// The frames of a file of frames that the shares start and end of it trim it to: the first one and how many.
+	// Real-time safe.
+	struct TrimmedFrames
+	{
+		int64_t from = 0;
+		int64_t frames = 0;
+	};
+	inline TrimmedFrames trimmedFrames(double start, double end, int64_t frames) noexcept
+	{
+		const auto at = [frames](double share)
+		{ return std::clamp<int64_t>(std::llround(share * static_cast<double>(frames)), 0, frames); };
+		const int64_t from = at(start);
+		return {from, std::max<int64_t>(at(end) - from, 0)};
+	}
 
 	// While a pitch or cutoff modulation (an envelope or an LFO) is active, the sampler updates the
 	// voices' pitch and cutoff every this many frames, counted per voice, so that any block size
@@ -90,6 +113,8 @@ namespace gnubase::engine::processors
 	struct Modulations
 	{
 		std::array<EnvelopeShape, 3> envelopes;
+		double trimStart = 0.0; // Trim Sample's shares of the file
+		double trimEnd = 1.0;
 	};
 
 	// A built-in instrument that plays samples of the pool, which the audio engine's sample loader reads for it: the
@@ -105,7 +130,8 @@ namespace gnubase::engine::processors
 
 	// The sampler track's instrument (#180, reference manual pp. 712-735): plays a sample chromatically from its root
 	// key, or in slice mode a slice per key from the root key up. Positions (start, end, loop start and end) are
-	// shares of the sample's length, so they stay where they are when the sample's sample rate changes. Reverse plays
+	// shares of the sample's length, so they stay where they are when the sample's sample rate changes; the sample is
+	// the part of the file that Trim Sample leaves (p. 715). Reverse plays
 	// the sample backwards with every position measured from its end. Each voice has a multi-node amp envelope
 	// (pp. 722-727), and the pitch and filter envelopes modulate its pitch and cutoff; the two monophonic LFOs
 	// (p. 728) modulate the pitch, cutoff, volume and pan of all voices. Each voice has its own filter, whose cutoff
@@ -295,7 +321,7 @@ namespace gnubase::engine::processors
 
 		void noteOn(uint8_t channel, uint8_t note, uint16_t velocity) noexcept;
 		void noteOff(uint8_t channel, uint8_t note) noexcept;
-		void start(uint8_t channel, uint8_t note, uint16_t velocity, const Sample& sample, double from) noexcept;
+		void start(uint8_t channel, uint8_t note, uint16_t velocity, double from) noexcept;
 		void release(Voice& voice) noexcept;
 		void fadeOut(Voice& voice) const noexcept;
 		Voice* monophonicVoice() noexcept;
@@ -325,6 +351,7 @@ namespace gnubase::engine::processors
 		rt::SnapshotPublisher<std::shared_ptr<const Sample>> m_sample;
 		rt::SnapshotPublisher<std::shared_ptr<const Modulations>> m_modulations;
 		const Sample* m_playing = nullptr; // what the block that runs plays: m_sample's, acquired once per block
+		TrimmedFrames m_trim;              // its frames that Trim Sample leaves, likewise
 		double m_sampleRate = 48000.0;
 		std::array<double, g_samplerNodeBase> m_values{};
 		double m_bend = 0.0;  // -1 to 1
