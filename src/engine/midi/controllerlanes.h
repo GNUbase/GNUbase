@@ -28,6 +28,28 @@ namespace gnubase::engine::midi
 	// Whether the lane shows a property of the notes rather than controller events.
 	bool isNoteLane(const std::string& type);
 
+	// A point of a line: a position and a value, in the lane's range for controller.line.
+	struct LinePoint
+	{
+		time::Ticks position = 0;
+		double value = 0.0;
+	};
+
+	// What the line tool draws in a mode (reference manual pp. 1186, 1213), from one point to another, from <= to:
+	// controller.line's values, and the key editor's notes along a line (#679). line goes straight from the start value
+	// to the end value; parabola starts slowly, with reverse fast; sine, triangle and square go from the start value
+	// to the end value and back once every period ticks, counted from the start.
+	struct LineShape
+	{
+		std::string mode;
+		LinePoint from;
+		LinePoint to;
+		bool reverse = false;
+		time::Ticks period = 1;
+
+		double at(time::Ticks position) const;
+	};
+
 	// Whether a note of a part plays, by its play probability, and the velocity it plays with, by its velocity
 	// variance. Both are the same on every playback and for any number of threads, so rendering stays deterministic,
 	// and note.apply makes permanent what plays: a number from 0 to 1 that the part's and the note's ids fix.
