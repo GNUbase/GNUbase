@@ -1265,6 +1265,90 @@ TEST_CASE("event.removeFades removes the fades and crossfades at an event's ends
 	CHECK_THAT(reject(client, "event.removeFades", {{"events", {999}}}), ContainsSubstring("no audio event 999"));
 }
 
+TEST_CASE("crossfade.nudge moves a crossfade's area, or the audio of the event fading in", "[unit]")
+{
+	// Reference manual pp. 390-394: Nudge in the crossfade editor, Move Fade and Move Audio, with the chaining mode.
+	const gnubase::test::TempDir dir;
+	Session session;
+	Client& client = session.client;
+	const ObjectId track = session.addTrack();
+	const ObjectId clip = session.addClip(writeClip(dir, "one", 1, 20000, one));
+	const ObjectId a = session.addEvent(track, clip, 0, 3000);
+	const ObjectId b = session.addEvent(track, clip, 2000, 3000, 5000);
+	const ObjectId c = session.addEvent(track, clip, 5000, 1000, 10000); // right after b
+	const ObjectId d = session.addEvent(track, clip, 7000, 1000, 12000); // after a gap
+	run(client, "crossfade.set", {{"from", a}, {"to", b}, {"length", 600}});
+	using Span = std::tuple<int64_t, int64_t, int64_t>;
+	const auto span = [&client](ObjectId id)
+	{
+		const Json event = eventOf(client, id);
+		return Span{
+			event.at("position").get<int64_t>(), event.at("offset").get<int64_t>(), event.at("length").get<int64_t>()};
+	};
+	const auto nudge = [&client, b](Json parameters)
+	{
+		parameters["event"] = b;
+		return run(client, "crossfade.nudge", parameters);
+	};
+	const auto unchanged = [&]
+	{
+		CHECK(span(a) == Span{0, 0, 3000});
+		CHECK(span(b) == Span{2000, 5000, 3000});
+		CHECK(span(c) == Span{5000, 10000, 1000});
+		CHECK(span(d) == Span{7000, 12000, 1000});
+	};
+
+	// Move Fade: the area moves, the audio stays where it is.
+	CHECK(nudge({{"delta", 100}}).at("events") == Json{a, b});
+	CHECK(span(a) == Span{0, 0, 3100});
+	CHECK(span(b) == Span{2100, 5100, 2900});
+	CHECK(crossfadeFrom(client, b) == a);
+	CHECK(run(client, "history.get").at("steps").back().at("action") == "Nudge Crossfade");
+	run(client, "history.undo");
+	unchanged();
+
+	// Without Symmetric Fades, the fade out's or the fade in's end of the area alone; a fade longer than the overlap
+	// gets shorter.
+	nudge({{"delta", -200}, {"move", "fadeOut"}});
+	CHECK(span(a) == Span{0, 0, 2800});
+	CHECK(span(b) == Span{2000, 5000, 3000});
+	nudge({{"delta", 300}, {"move", "fadeIn"}});
+	CHECK(span(b) == Span{2300, 5300, 2700});
+	CHECK(eventOf(client, b).at("crossfade").at("length") == 500);
+	run(client, "history.undo");
+	run(client, "history.undo");
+	unchanged();
+
+	// Move Audio: the event fading in moves with its audio, the fade out's end with it, so the area keeps its size.
+	// Until Gap moves the events after it up to the next gap, Until End all of them, None none.
+	CHECK(nudge({{"delta", 100}, {"move", "audio"}, {"chaining", "untilGap"}}).at("events") == Json{a, b, c});
+	CHECK(span(a) == Span{0, 0, 3100});
+	CHECK(span(b) == Span{2100, 5000, 3000});
+	CHECK(span(c) == Span{5100, 10000, 1000});
+	CHECK(span(d) == Span{7000, 12000, 1000});
+	run(client, "history.undo");
+	nudge({{"delta", -100}, {"move", "audio"}, {"chaining", "untilEnd"}});
+	CHECK(span(a) == Span{0, 0, 2900});
+	CHECK(span(b) == Span{1900, 5000, 3000});
+	CHECK(span(c) == Span{4900, 10000, 1000});
+	CHECK(span(d) == Span{6900, 12000, 1000});
+	run(client, "history.undo");
+	nudge({{"delta", 100}, {"move", "audio"}});
+	CHECK(span(b) == Span{2100, 5000, 3000});
+	CHECK(span(c) == Span{5000, 10000, 1000});
+	run(client, "history.undo");
+	unchanged();
+
+	// A nudge that would end the crossfade, or that the events can't follow, changes nothing.
+	CHECK_THAT(reject(client, "crossfade.nudge", {{"event", b}, {"delta", 1000}, {"move", "fadeIn"}}),
+		ContainsSubstring("end the crossfade"));
+	CHECK_THAT(reject(client, "crossfade.nudge", {{"event", b}, {"delta", -2500}}), ContainsSubstring("can't move"));
+	CHECK_THAT(reject(client, "crossfade.nudge", {{"event", c}, {"delta", 100}}), ContainsSubstring("no crossfade"));
+	CHECK_THAT(reject(client, "crossfade.nudge", {{"event", b}, {"delta", 100}, {"chaining", "untilEnd"}}),
+		ContainsSubstring("chaining"));
+	unchanged();
+}
+
 TEST_CASE("fade and crossfade presets are the user's, kept in the settings folder", "[integration]")
 {
 	// Reference manual pp. 386 and 391: the fade dialog's and the crossfade editor's Presets pop-up menus.
