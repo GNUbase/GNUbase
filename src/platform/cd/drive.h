@@ -11,7 +11,8 @@
 namespace gnubase::cd
 {
 	inline constexpr int g_sampleRate = 44100;
-	inline constexpr int g_framesPerSector = 588; // stereo sample frames, 2352 bytes
+	inline constexpr int g_framesPerSector = 588;   // stereo sample frames, 2352 bytes
+	inline constexpr int64_t g_cacheSectors = 3566; // 8 MB, more than most drives cache (#2290)
 
 	struct Track
 	{
@@ -51,6 +52,10 @@ namespace gnubase::cd
 		// Reads sectors sectors from start (LBA) into samples: g_framesPerSector frames per sector, left and right
 		// interleaved. At most 25 sectors at a time. Throws std::runtime_error.
 		virtual void read(int64_t start, int sectors, int16_t* samples) = 0;
+
+		// How many of the sectors read last the drive may answer a read of again from its cache instead of the disc:
+		// secure mode reads this many others in between. 0 for a drive whose reads always come from the disc.
+		virtual int64_t cacheSectors() const { return g_cacheSectors; }
 	};
 
 	// The OS's CD drives: Windows and Linux; none on macOS yet.

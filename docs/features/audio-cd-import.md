@@ -34,11 +34,23 @@ between them. Tests give the engine a fake drive with `Engine::setCdDrives`.
   fails the job where they never do: a scratched disc reads differently each time. GNUbase does it the same way on
   every OS, where the reference has it on Windows only.
 
+## The drive's cache
+
+Most drives keep the sectors they read last in a cache and answer a read of them again from it, so a second read
+would agree with a wrong first one (#2290). `cd::Drive::cacheSectors` says how many sectors a drive may cache: 3566
+(8 MB) by default, more than most drives have, as the OS doesn't tell; 0 would mean reads always come from the disc.
+Secure mode therefore reads a span of that many sectors plus a chunk once, then again chunk by chunk, so that each
+chunk's first read is out of the cache when its second begins: twice the reads of a plain import, as before. Between
+two rounds over the chunks that don't agree yet, and for a section shorter than the span, it reads as many other
+sectors as the cache could still hold, next to the span (before it where the disc's audio has enough, else after it;
+sectors there that can't be read don't count). A disc shorter than the cache can't push a chunk out.
+
 ## Not yet
 
 The Import from Audio CD dialog with its ruler, preview playback and Copied Files list; Speed and Eject CD; track
 names from CD-Text or an online database; drives on macOS. Audio from video files and REX files need a library each.
-Secure mode's second read can come from the drive's cache, so on drives that cache audio it finds nothing (#2290).
+Asking the drive for its cache size (MODE SENSE) or for reads that bypass it (Force Unit Access) instead of reading
+other sectors.
 
 ## Checks
 
@@ -46,6 +58,8 @@ Secure mode's second read can come from the drive's cache, so on drives that cac
 gives the engine a fake drive whose samples tell every frame and channel apart: it lists the drive and its tracks,
 copies a section of a track that starts inside a sector and spans several reads and a whole track under a name into the
 media folder bit for bit, imports them onto new tracks at the position as one undo step, and in an unsaved project into
-its recordings folder and the pool only. Secure mode reads a disc whose first read of each chunk is wrong correctly
-where a plain read doesn't, and fails, leaving nothing behind, where reads never agree; a read that fails removes the
-file; unknown drives and tracks, empty or too long sections and bad names are refused.
+its recordings folder and the pool only. The fake drive can cache the sectors it read last and answer reads of them from
+there: secure mode reads a disc whose first read of each sector is wrong correctly where a plain read doesn't, a whole
+track and a section at the disc's start shorter than the cache, and fails, leaving nothing behind, where reads never
+agree; a read that fails removes the file; unknown drives and tracks, empty or too long sections and bad names are
+refused.
