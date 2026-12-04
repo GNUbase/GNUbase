@@ -842,11 +842,14 @@ TEST_CASE("MIDI clock and timecode to MIDI output ports, with cycle jumps and st
 		  "the RT checker",
 	"[unit]")
 {
-	// #197: SyncOutput makes the messages and queues them for the ports on the audio thread, and follows the timecode
-	// that comes back at the loopback's input.
+	// #197: SyncFollower follows the timecode the test sends to one loopback, stamped in the past so that it comes in
+	// at the next block's first frame; then SyncOutput makes clock and timecode and queues them for another. Not at
+	// once: the engine's own messages come back up to 1.3 ms ahead and hold up the input queue behind them.
 	using gnubase::engine::Json;
 	auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
+	gnubase::midi::DummyBackend& backend = *dummy;
 	dummy->addLoopback("Clock");
+	dummy->addLoopback("Tape");
 	std::vector<std::unique_ptr<gnubase::midi::Backend>> midi;
 	midi.push_back(std::move(dummy));
 	gnubase::engine::Engine engine(gnubase::audio::makeBackends(), {}, std::move(midi));
@@ -859,24 +862,44 @@ TEST_CASE("MIDI clock and timecode to MIDI output ports, with cycle jumps and st
 		return result.value;
 	};
 	run("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
-	run("sync.set",
-		{{"midiClock", {{"ports", {"dummy/out/Clock"}}, {"sendInStop", true}}},
-			{"mtc", {{"ports", {"dummy/out/Clock"}}}},
-			{"sources", {{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Clock"}}}});
-	// The cycle is longer than a full timecode (3840 frames at 25 fps), so the follower locks before the cycle jumps.
-	run("transport.set", {{"left", 0}, {"right", 24000}, {"cycle", true}});
+	run("sync.set", {{"sources", {{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Tape"}}}});
 	run("audio.render", {{"frames", 64}}); // the new graph
 
+	const std::unique_ptr<gnubase::midi::Output> tape = backend.openOutput("Tape");
+	// A full timecode at 25 fps, 00:00:<seconds>:00, and the next quarter frame.
+	const auto sendTimecode = [&tape](int seconds)
+	{
+		const gnubase::HostTime past = gnubase::hostTime() - 1000000000;
+		for (const int data : {0x00, 0x10, 0x20 | (seconds & 0xF), 0x30 | (seconds >> 4), 0x40, 0x50, 0x60, 0x72, 0x02})
+		{
+			gnubase::audio::MidiMessage message;
+			message.size = 2;
+			message.bytes = {0xF1, static_cast<uint8_t>(data), 0};
+			tape->send(message, past);
+		}
+	};
+
 	const RecordViolations record;
-	run("audio.render", {{"frames", 2400}}); // stopped
-	run("transport.play");
-	run("audio.render", {{"frames", 60000}}); // the follower locks and follows two cycle jumps
-	run("sync.set", {{"mtc", {{"ports", Json::array()}}}});
+	sendTimecode(10);
+	run("audio.render", {{"frames", 64}}); // the follower locks and starts playback
+	CHECK(run("transport.get").at("playing") == true);
+	run("audio.render", {{"frames", 4800}});
+	sendTimecode(20);
+	run("audio.render", {{"frames", 64}}); // the timecode jumps: playback moves with it
+	const Json transport = run("transport.get");
+	CHECK(transport.at("playing") == true);
+	CHECK(transport.at("position") == 963840 + 128); // 20.08 s, a block before the block that started there
 	run("audio.render", {{"frames", 24000}}); // the timecode drops out: after 10 frames the follower stops playback
 	CHECK(run("transport.get").at("playing") == false);
-	run("sync.set", {{"mtc", {{"ports", {"dummy/out/Clock"}}}}});
+
+	run("sync.set",
+		{{"midiClock", {{"ports", {"dummy/out/Clock"}}, {"sendInStop", true}}},
+			{"mtc", {{"ports", {"dummy/out/Clock"}}}}});
+	run("transport.set", {{"left", 0}, {"right", 24000}, {"cycle", true}});
+	run("transport.locate", {{"position", 0}});
+	run("audio.render", {{"frames", 2400}}); // stopped
 	run("transport.play");
-	run("audio.render", {{"frames", 9600}});
+	run("audio.render", {{"frames", 60000}}); // two cycle jumps
 	run("transport.stop");
 	run("audio.render", {{"frames", 2400}});
 	CHECK(g_violations == 0);
