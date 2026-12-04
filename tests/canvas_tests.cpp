@@ -712,6 +712,28 @@ TEST_CASE("a ruler labels the major ticks around the view, far enough apart for 
 	CHECK(count(vertices, Colour(255, 255, 255, 255)) > 0); // the labels
 }
 
+TEST_CASE("a canvas with an end fits the stretch from its start to its end into its width", "[unit]")
+{
+	OneWindow fixture;
+	Rml::ElementDocument& document = fixture.show(
+		"ruler { width: 400dp; height: 20dp; }", R"(<ruler id="ruler" start="1000" end="5000" scale="3"/>)");
+	auto& ruler = fixture.element<ui::Ruler>("ruler");
+	std::pair<double, double> built;
+	ui::RulerScale scale;
+	scale.marks = [&built](double from, double to, double /*minimum*/, std::vector<ui::RulerMark>& /*marks*/)
+	{ built = {from, to}; };
+	ruler.setScale(scale);
+	fixture.draw();
+	// 10 units per dp, whatever the scale says: one view either side of 1000 to 5000.
+	CHECK(built == std::pair<double, double>(-3000.0, 9000.0));
+	// A narrower element shows the same stretch, at 20 units per dp: 10 would build from -1000 to 7000.
+	ruler.SetProperty("width", "200dp");
+	document.UpdateDocument();
+	built = {};
+	fixture.draw();
+	CHECK(built == std::pair<double, double>(-3000.0, 9000.0));
+}
+
 TEST_CASE("event lanes draw their bodies at body-opacity, their outlines as they are", "[unit]")
 {
 	// The event display's Event Opacity (reference manual p. 1604, #1313).

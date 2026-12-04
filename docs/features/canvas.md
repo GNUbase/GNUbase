@@ -20,8 +20,10 @@ Direct3D 12 and Vulkan, [render-backend.md](../render-backend.md)). The code is 
 
 - **Time axis.** Positions are in whatever units the code that fills an element uses: ticks, samples or seconds. The
   attributes `start` (the position at the left edge, default 0) and `scale` (units per dp, default 1) map them to the
-  screen, and `scroll-top` (dp, default 0) scrolls `<event-lanes>` down. Attributes make the view visible to the MCP
-  UI tools' DOM and settable from Lua; elements that show the same timeline get the same `start` and `scale`.
+  screen, or `start` and `end` (the position at the right edge, past `start`), which fit that stretch into the element's
+  width whatever it is, as the list editor's ruler over its event display (#719); `scroll-top` (dp, default 0) scrolls
+  `<event-lanes>` down. Attributes make the view visible to the MCP UI tools' DOM and settable from Lua; elements that
+  show the same timeline get the same `start` and `scale`.
 - **Looks.** Colors, line widths and sizes come from the style sheets, as for every widget ([themes.md](themes.md)):
   `color`, and the properties `stroke-color`, `stroke-width` and `handle-size` (a length, 6 dp by default: the size of
   the fade and volume handles of `<fade-lines>`), which `ui::RmlUi` registers when it starts, along with the elements,
@@ -114,7 +116,7 @@ build/windows-x64/bin/Release/gnubase-canvas-bench
   pixel shows the peaks of the columns it covers; own colors at `own-fill-opacity` and with `own-color-tint`, which
   outlines colored events also without a `stroke-color` and keeps them out of view past the build's edges, and
   `event-inset` on events and waveforms, also in lanes too low for it; a curve builds only the segments around the view;
-  the ruler's decimal scale and its marks.
+  the ruler's decimal scale and its marks; an `end` fitting its stretch into the element's width, also once it narrows.
 - `tests/window_tests.cpp` draws all four through SDL_GPU at dp ratios 1 and 2 and checks their pixels: positions,
   outlines, clipping at the box, the waveform's full scale and silence, the curve's ramp, step and level, the ruler's
   ticks and labels, and scrolling.
