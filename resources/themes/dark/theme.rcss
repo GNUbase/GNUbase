@@ -1262,7 +1262,7 @@
 	{
 		background-color: #f3f4f51a;
 	}
-	.se-overview-selection, .se-selection
+	.se-overview-selection, .se-selection, .sampler-selection
 	{
 		background-color: #f3f4f533;
 	}
