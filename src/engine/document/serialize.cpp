@@ -815,14 +815,15 @@ namespace gnubase::engine
 
 	Json toJson(const AudioEvent& event)
 	{
-		Json json = {{"id", event.id}, {"track", event.track}, {"clip", event.clip}, {"position", event.position.value},
-			{"offset", event.offset}, {"length", event.length}, {"volume", event.volume}, {"mute", event.mute},
-			{"lock", event.lock}, {"invertPhase", event.invertPhase}, {"fadeIn", toJson(event.fadeIn)},
-			{"fadeOut", toJson(event.fadeOut)}, {"crossfade", toJson(event.crossfade)},
-			{"snapPoint", event.snapPoint ? Json(*event.snapPoint) : Json()}, {"color", colorJson(event.color)},
-			{"part", event.part}, {"lane", event.lane}, {"volumeCurve", toJson(event.volumeCurve)},
-			{"front", event.front}, {"rank", event.rank}, {"rootKey", rootKeyName(event.rootKey)},
-			{"globalTranspose", event.independent ? "independent" : "follow"}, {"transpose", event.transpose}};
+		Json json = {{"id", event.id}, {"track", event.track}, {"clip", event.clip}, {"name", event.name},
+			{"position", event.position.value}, {"offset", event.offset}, {"length", event.length},
+			{"volume", event.volume}, {"mute", event.mute}, {"lock", event.lock}, {"invertPhase", event.invertPhase},
+			{"fadeIn", toJson(event.fadeIn)}, {"fadeOut", toJson(event.fadeOut)},
+			{"crossfade", toJson(event.crossfade)}, {"snapPoint", event.snapPoint ? Json(*event.snapPoint) : Json()},
+			{"color", colorJson(event.color)}, {"part", event.part}, {"lane", event.lane},
+			{"volumeCurve", toJson(event.volumeCurve)}, {"front", event.front}, {"rank", event.rank},
+			{"rootKey", rootKeyName(event.rootKey)}, {"globalTranspose", event.independent ? "independent" : "follow"},
+			{"transpose", event.transpose}};
 		// Only an origin in the event's time base still counts (#145): one from before the track's time base changed
 		// is gone, as the event isn't where quantizing put it.
 		if (const auto& origin = event.quantizeOrigin; origin &&
@@ -2923,6 +2924,7 @@ namespace gnubase::engine
 			event.track = item.at("track").get<ObjectId>();
 			event.position = {base(event.track), item.at("position").get<int64_t>()};
 			event.clip = item.at("clip").get<ObjectId>();
+			event.name = item.value("name", std::string()); // files from before #1313 have only their clip's
 			event.offset = item.at("offset").get<time::Samples>();
 			event.length = item.at("length").get<time::Samples>();
 			event.volume = item.value("volume", 0.0); // files from before event volume and mute
@@ -2958,10 +2960,7 @@ namespace gnubase::engine
 			return event;
 		};
 		for (const Json& item : json.at("audioEvents"))
-		{
-			const AudioEvent event = readAudioEvent(item);
-			project.audioEvents[event.id] = event;
-		}
+			project.audioEvents.insert_or_assign(item.at("id").get<ObjectId>(), readAudioEvent(item));
 		const auto readAudioPart = [&base](const Json& item)
 		{
 			AudioPart part;

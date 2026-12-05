@@ -10,15 +10,15 @@ holds named rules, as the MIDI rules have one ([midi-rules.md](midi-rules.md)).
   - **Filter lines** test a target: the media type (audio, MIDI for MIDI and instrument tracks and parts, marker, tempo,
     signature, arranger, transpose, chord, group, effect, VCA; folders, ruler tracks and standalone instrument returns
     have none) and the container type (folder, track, part, event) with equal, unequal or all types; the name (an audio
-    event's is its clip's) and the color name (the name the project's colors give the element's color, a part's or
-    event's own or else its track's) with equal, unequal, contains and contains not, case sensitive; the position and
-    length with the numeric conditions of the MIDI rules (tracks have neither, so they never match); and a property with
-    is set or is not set: is muted (a track's channel, a part, an event), is selected and parent is selected (by the ids
-    the command is given as `selected`: the project window's selection of tracks, parts, events and markers), is empty
-    (tracks without events, parts or markers, folders without tracks, parts without notes, controllers or events), is
-    hidden (track visibility), has track version (tracks with more than one version, pp. 1434-1435, which the track
-    version indicator marks, p. 232), follows chord track and is disabled. Brackets and and/or work as in the MIDI
-    rules, through the same reader (`midi::evaluateLines`).
+    event's own, or else its clip's) and the color name (the name the project's colors give the element's color, a
+    part's or event's own or else its track's) with equal, unequal, contains and contains not, case sensitive; the
+    position and length with the numeric conditions of the MIDI rules (tracks have neither, so they never match); and a
+    property with is set or is not set: is muted (a track's channel, a part, an event), is selected and parent is
+    selected (by the ids the command is given as `selected`: the project window's selection of tracks, parts, events and
+    markers), is empty (tracks without events, parts or markers, folders without tracks, parts without notes,
+    controllers or events), is hidden (track visibility), has track version (tracks with more than one version,
+    pp. 1434-1435, which the track version indicator marks, p. 232), follows chord track and is disabled. Brackets
+    and and/or work as in the MIDI rules, through the same reader (`midi::evaluateLines`).
   - **Functions:** delete, transform, select and deselect. Select and deselect change nothing: the UI selects what was
     found, or deselects everything.
   - **Action lines** change, in order: position and length (add, subtract, multiply by, divide by, round by, random,
@@ -26,10 +26,10 @@ holds named rules, as the MIDI rules have one ([midi-rules.md](midi-rules.md)).
     so that its ticks fit at any sample rate a project can have; it stops at the project's start when it is applied,
     where a cycle marker keeps its length, as a part does, and a cycle marker stays at least one sample long), name
     (replace, append, prepend, generate name: text and a number counting up from parameter 2 over the elements that are
-    renamed, so locked parts and audio events take none, replace search string, erase before, erase after, erase the
-    first or last character), track operations (mute, solo, record, monitor: on, off or toggle; time domain: musical,
-    linear or toggle; a marker track's markers that move too take their positions in its new time domain) and color (a
-    project color's name or `#rrggbb`, the next or previous project color).
+    renamed, so locked parts and events take none, replace search string, erase before, erase after, erase the first or
+    last character; a renamed audio event gets a name of its own), track operations (mute, solo, record, monitor: on,
+    off or toggle; time domain: musical, linear or toggle; a marker track's markers that move too take their positions
+    in its new time domain) and color (a project color's name or `#rrggbb`, the next or previous project color).
   - **Pre and post commands:** up to four key commands each ([key-commands.md](key-commands.md)), engine or UI
     commands with parameters, kept with the rules and their presets. The UI runs them before and after the rules.
   - JSON (`toJson`, `projectRulesFromJson`, `projectRulesSchema`): `{filters: [{open, target, condition, parameter1,
@@ -75,9 +75,9 @@ automation tracks and points, arranger, transpose, tempo, signature and chord ev
 need the transport or a bar range (inside bar range, cursor, cycle, track loop, selected marker) and time bases other
 than ticks; the properties Inside NoteExp and Is valid VST 3; the actions Trim, Move to Cursor, Folder, Read, Write,
 EQ, inserts and sends bypass, insert and send slots, Lanes Active, Hide Track, Connect Input and Output and the volume
-operations; Output Name; renaming audio events; Project > Project Rule Editor > Apply Preset and key commands for
-presets; a presets browser with folders, search and Show User Presets Location; dragging commands between the pre
-and post lists and a command browser.
+operations; Output Name; Project > Project Rule Editor > Apply Preset and key commands for presets; a presets browser
+with folders, search and Show User Presets Location; dragging commands between the pre and post lists and a command
+browser.
 
 ## Checks
 

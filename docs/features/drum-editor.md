@@ -194,10 +194,9 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
 The setup's Output pop-up and auditioning there (a sound's output plays on a MIDI output port of its own,
 [midi-output.md](midi-output.md), but the setup takes it as the port's key in a text field), and outputs per sound on
 instruments; name lists other than GM Default and the pads' names, such as a MIDI device's; Show Drum Sounds in Use by
-Instrument for plugin instruments, which needs a wrapper extension for the pads they play; showing drum notes in the
-project window's parts, once parts show their notes (#1313); Create Drum Map from Instrument (p. 1238); reordering the
-list by dragging; the score settings (Display Note, Noteheads, Voice, Instrument Type, Technique); importing the
-reference's own drum map files.
+Instrument for plugin instruments, which needs a wrapper extension for the pads they play; Create Drum Map from
+Instrument (p. 1238); reordering the list by dragging; the score settings (Display Note, Noteheads, Voice, Instrument
+Type, Technique); importing the reference's own drum map files.
 
 ## Checks
 
