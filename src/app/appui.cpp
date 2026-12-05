@@ -1335,6 +1335,7 @@ namespace gnubase::app
 			"Opens the project rule editor, which finds tracks, parts and events and changes, deletes or selects them.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{ openDialog(window, "rule-editor.rml", {{"target", "projectRules"}}); }});
+		addConvertTracks();
 		m_lua.addFunction("ui.projectSelection",
 			[this](const engine::Json& /*parameters*/)
 			{
@@ -3772,6 +3773,44 @@ namespace gnubase::app
 			openAudioFunction(file, window.id() == m_sampleEditor.window);
 		}
 		return true;
+	}
+
+	// Project > Convert Tracks (reference manual pp. 209-212, docs/features/multichannel-tracks.md): the two
+	// dialogs that split multichannel tracks into mono ones and merge mono tracks into multichannel ones.
+	void AppUi::addConvertTracks()
+	{
+		m_keys.add(
+			{"project.convertSplitToMono", "Opens the dialog that splits multichannel audio tracks into mono tracks.",
+				[this](ui::Window& window, Rml::Element* /*zone*/)
+				{ openOnce(window, "split-to-mono.rml", m_splitToMono); }});
+		m_keys.add({"project.convertMergeToMultiChannel",
+			"Opens the dialog that merges mono audio tracks into multichannel tracks.",
+			[this](ui::Window& window, Rml::Element* /*zone*/)
+			{ openOnce(window, "merge-to-multichannel.rml", m_mergeToMultiChannel); }});
+		// Each waits for an audio track it can convert: one with more than one channel to split, one mono one to
+		// merge, neither frozen.
+		const auto convertible = [this](bool mono)
+		{
+			if (m_eventDisplay == nullptr || !m_eventDisplay->project().is_object())
+				return false;
+			const engine::Json& project = m_eventDisplay->project();
+			std::map<uint64_t, int> channels; // a channel's count
+			for (const engine::Json& channel : project.at("channels"))
+				channels[channel.at("id").get<uint64_t>()] = channel.at("channels").get<int>();
+			for (const engine::Json& track : project.at("tracks"))
+				if (track.at("type") == "audio" && track.at("channel") != 0 &&
+					track.value("frozen", engine::Json()).is_null())
+				{
+					const auto found = channels.find(track.at("channel").get<uint64_t>());
+					if (found != channels.end() && (mono ? found->second == 1 : found->second > 1))
+						return true;
+				}
+			return false;
+		};
+		m_keys.enableWhen(
+			"project.convertSplitToMono", [convertible](ui::Window&, Rml::Element*) { return convertible(false); });
+		m_keys.enableWhen("project.convertMergeToMultiChannel",
+			[convertible](ui::Window&, Rml::Element*) { return convertible(true); });
 	}
 
 	void AppUi::addAudioFunctions()
