@@ -1185,3 +1185,80 @@ TEST_CASE("parent format changes preserve valid child destinations through proje
 	CHECK(run(client, "project.get").at("channels") == expanded.at("channels"));
 	roundTrip(expanded);
 }
+
+TEST_CASE("bus configurations preserve parent and child strip sections", "[integration]")
+{
+	const test::TempDir settings;
+	const auto sections = [](Client& client)
+	{
+		Json result = Json::object();
+		for (const Json& entry : projectList(client, "busses"))
+		{
+			const std::string key =
+				entry.at("direction").get<std::string>() + "/" + entry.at("name").get<std::string>();
+			result[key] = {{"pre", entry.at("pre")}, {"eq", entry.at("eq")}, {"strip", entry.at("strip")}};
+		}
+		return result;
+	};
+	Json expected;
+	{
+		Engine engine(gnubase::audio::makeBackends(), settings.path());
+		Client client(engine);
+		for (const char* direction : {"input", "output"})
+		{
+			const ObjectId parent = busIds(client, direction)[0];
+			const ObjectId child = addBus(client, {{"parent", parent}, {"format", "mono"}, {"parentChannels", {1}}});
+			run(client, "bus.set",
+				{{"bus", parent}, {"pre", {{"gain", 6.5}, {"phase", true}}},
+					{"eq", {{"bands", {{{"band", 4}, {"on", true}, {"gain", -3.0}}}}}},
+					{"strip", {{"compressor", {{"on", true}, {"ratio", 2.0}}}}}});
+			run(client, "bus.set",
+				{{"bus", child}, {"pre", {{"gain", -3.0}, {"highCut", {{"slope", 48}}}}},
+					{"strip", {{"gate", {{"on", true}, {"threshold", -30.0}}}}}});
+			run(client, "bus.savePreset", {{"direction", direction}, {"name", "Processing"}});
+		}
+		expected = sections(client);
+		for (const char* direction : {"input", "output"})
+			run(client, "bus.applyPreset", {{"direction", direction}, {"name", "Mono"}});
+		for (const char* direction : {"input", "output"})
+			run(client, "bus.applyPreset", {{"direction", direction}, {"name", "Processing"}});
+		CHECK(sections(client) == expected);
+		run(client, "history.undo");
+		CHECK(bus(client, busIds(client, "output")[0]).at("pre").at("gain") == 0.0);
+		run(client, "history.redo");
+		CHECK(sections(client) == expected);
+		// With no Default preset, New uses the last used configuration, including its child busses.
+		run(client, "project.new");
+		CHECK(sections(client) == expected);
+	}
+	Engine reopened(gnubase::audio::makeBackends(), settings.path());
+	Client client(reopened);
+	CHECK(sections(client) == expected);
+	for (const char* direction : {"input", "output"})
+	{
+		run(client, "bus.savePreset", {{"direction", direction}, {"name", "Default"}});
+		run(client, "bus.applyPreset", {{"direction", direction}, {"name", "Mono"}});
+	}
+	// Default wins over the new last used Mono configuration, including parent and child sections.
+	run(client, "project.new");
+	CHECK(sections(client) == expected);
+}
+
+TEST_CASE("bus configuration section validation is atomic and old presets default to bypass", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json before = run(client, "project.get");
+	const Json invalid = Json::array({{{"name", "Invalid"}, {"format", "mono"}, {"pre", {{"gain", 25.0}}}}});
+	run(client, "settings.set", {{"key", "audio.busPresets"}, {"value", {{"input", {{"Invalid", invalid}}}}}});
+	CHECK_THAT(
+		reject(client, "bus.applyPreset", {{"direction", "input"}, {"name", "Invalid"}}), ContainsSubstring("pre"));
+	CHECK(run(client, "project.get") == before);
+	// Standard and old user presets have no section objects: loading them clears a bus's previous settings.
+	run(client, "bus.set", {{"bus", busIds(client, "input")[0]}, {"pre", {{"gain", 12.0}}}});
+	run(client, "bus.applyPreset", {{"direction", "input"}, {"name", "Mono"}});
+	const Json loaded = bus(client, busIds(client, "input")[0]);
+	CHECK(loaded.at("pre").at("gain") == 0.0);
+	CHECK(loaded.at("pre").at("phase") == false);
+	CHECK(loaded.at("strip").at("limiter").at("on") == false);
+}

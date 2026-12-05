@@ -495,6 +495,13 @@ namespace gnubase::app
 
 	void AppUi::addInstruments()
 	{
+		m_lua.addFunction("ui.editInstrument",
+			[this](const engine::Json& parameters)
+			{
+				const auto channel = parameters.at("channel").get<uint64_t>();
+				m_shell.post([this, channel] { openInstrumentPanel(channel); });
+				return engine::Json::object();
+			});
 		m_docking.add({"instruments", "Instruments", "project", "right", [this](Rml::Element& element)
 			{
 				return std::make_shared<ui::InstrumentRack>(
@@ -504,6 +511,11 @@ namespace gnubase::app
 						ui::Window* window = m_docking.windowOf("instruments");
 						m_keys.run("project.addInstrumentTrack", engine::Json::object(),
 							window != nullptr ? *window : m_main, nullptr);
+					},
+					[this]
+					{
+						ui::Window* window = m_docking.windowOf("instruments");
+						openOnce(window != nullptr ? *window : m_main, "add-rack-instrument.rml", m_addRack);
 					},
 					[this](uint64_t channel) { m_shell.post([this, channel] { openInstrumentPanel(channel); }); });
 			}});

@@ -259,8 +259,9 @@ namespace gnubase::ui
 
 		// The pre section, the equalizer and the strip's dynamics (reference manual pp. 473-489), and the sends
 		// (pp. 552-557). Every strip has the sections, so that the docking system learns them from the first one; only
-		// audio channels have controls. The mixers hide them by default, the channel settings window shows them.
-		std::string sectionsRml(bool audio, bool shown)
+		// audio channels and busses have processing controls, and only audio channels have sends. The mixers hide them
+		// by default, the channel settings window shows them.
+		std::string sectionsRml(bool audio, bool shown, bool hasSends)
 		{
 			const auto number = [](double value) { return widgets::format(static_cast<float>(value)); };
 			const auto knob = [&number](
@@ -331,7 +332,7 @@ namespace gnubase::ui
 							knob("strip.compressor.makeup", "MakeUp Gain", 0.0, 24.0, 0.0)) +
 						row(toggle("strip.limiter.on", "Limiter", "Limit") +
 							knob("strip.limiter.threshold", "Threshold", -30.0, 0.0, 0.0))) +
-				section("sends", "Sends", sends);
+				section("sends", "Sends", hasSends ? sends : "");
 		}
 
 		// The choices of a section's drop-down list (reference manual pp. 474 and 480): a cut filter's slope, or the
@@ -356,14 +357,29 @@ namespace gnubase::ui
 
 		// Where a channel's sends can go: no destination, or the group and effect channels other than its own whose
 		// audio doesn't come back to it; and with add, Add Effect Track to Send (reference manual p. 554).
+		void childChoices(widgets::Options& choices, const Json& project, uint64_t parent, const std::string& name,
+			uint64_t own, bool input = false)
+		{
+			for (const Json& bus : project.at("busses"))
+				if (bus.at("parent") == parent)
+				{
+					const uint64_t id = bus.at("id").get<uint64_t>();
+					if (!(input ? routesTo(project, own, id) : routesTo(project, id, own)))
+						choices.emplace_back(std::to_string(id), name + " / " + bus.at("name").get<std::string>());
+				}
+		}
+
 		widgets::Options sendDestinations(
 			const Json& project, const std::vector<MixerChannel>& channels, uint64_t own, bool add)
 		{
 			widgets::Options options{{"0", "No Destination"}};
 			for (const MixerChannel& channel : channels)
-				if (channel.id != own && channel.channel != nullptr &&
-					(channel.type == "group" || channel.type == "effect") && !routesTo(project, channel.id, own))
-					options.emplace_back(std::to_string(channel.id), channel.name);
+				if (channel.channel != nullptr && (channel.type == "group" || channel.type == "effect"))
+				{
+					if (channel.id != own && !routesTo(project, channel.id, own))
+						options.emplace_back(std::to_string(channel.id), channel.name);
+					childChoices(options, project, channel.id, channel.name, own);
+				}
 			if (add)
 				options.emplace_back(g_addEffect, "Add Effect Track to Send");
 			return options;
@@ -424,19 +440,28 @@ namespace gnubase::ui
 		{
 			options.emplace_back("0", "Not Connected");
 			for (const Json& track : project.at("tracks"))
-				if (track.at("type") == "instrument")
+				if (track.at("type") == "instrument" || track.at("type") == "rackInstrument")
 					options.emplace_back(std::to_string(track.at("channel").get<uint64_t>()), track.at("name"));
 			return options;
 		}
 		options.emplace_back("0", "No Bus");
 		for (const Json& bus : project.at("busses"))
-			if (bus.at("direction") == "output")
-				options.emplace_back(std::to_string(bus.at("id").get<uint64_t>()), bus.at("name"));
+			if (bus.at("direction") == "output" && bus.at("parent") == 0)
+			{
+				const uint64_t id = bus.at("id").get<uint64_t>();
+				if (!routesTo(project, id, channel))
+					options.emplace_back(std::to_string(id), bus.at("name"));
+				childChoices(options, project, id, bus.at("name").get<std::string>(), channel);
+			}
 		for (const Json& track : project.at("tracks"))
 			if ((track.at("type") == "group" || track.at("type") == "effect" || track.at("type") == "folder") &&
-				track.at("channel") != 0 && track.at("channel") != channel &&
-				!routesTo(project, track.at("channel").get<uint64_t>(), channel))
-				options.emplace_back(std::to_string(track.at("channel").get<uint64_t>()), track.at("name"));
+				track.at("channel") != 0)
+			{
+				const uint64_t id = track.at("channel").get<uint64_t>();
+				if (id != channel && !routesTo(project, id, channel))
+					options.emplace_back(std::to_string(id), track.at("name"));
+				childChoices(options, project, id, track.at("name").get<std::string>(), channel);
+			}
 		return options;
 	}
 
@@ -446,24 +471,41 @@ namespace gnubase::ui
 	{
 		widgets::Options options{{"0", "No Bus"}};
 		for (const Json& bus : project.at("busses"))
-			if (bus.at("direction") == "input")
+			if (bus.at("direction") == "input" && bus.at("parent") == 0)
+			{
 				options.emplace_back(std::to_string(bus.at("id").get<uint64_t>()), bus.at("name"));
+				childChoices(
+					options, project, bus.at("id").get<uint64_t>(), bus.at("name").get<std::string>(), channel, true);
+			}
 		for (const Json& bus : project.at("busses"))
-			if (bus.at("direction") == "output" && !routesTo(project, channel, bus.at("id").get<uint64_t>()))
-				options.emplace_back(std::to_string(bus.at("id").get<uint64_t>()), bus.at("name"));
+			if (bus.at("direction") == "output" && bus.at("parent") == 0)
+			{
+				const uint64_t id = bus.at("id").get<uint64_t>();
+				if (!routesTo(project, channel, id))
+					options.emplace_back(std::to_string(id), bus.at("name"));
+				childChoices(options, project, id, bus.at("name").get<std::string>(), channel, true);
+			}
 		for (const Json& track : project.at("tracks"))
 			if ((track.at("type") == "group" || track.at("type") == "effect" || track.at("type") == "folder") &&
-				track.at("channel") != 0 && !routesTo(project, channel, track.at("channel").get<uint64_t>()))
-				options.emplace_back(std::to_string(track.at("channel").get<uint64_t>()), track.at("name"));
+				track.at("channel") != 0)
+			{
+				const uint64_t id = track.at("channel").get<uint64_t>();
+				if (!routesTo(project, channel, id))
+					options.emplace_back(std::to_string(id), track.at("name"));
+				childChoices(options, project, id, track.at("name").get<std::string>(), channel, true);
+			}
 		return options;
 	}
 
 	bool routesTo(const Json& project, uint64_t from, uint64_t to)
 	{
+		if (from == 0 || to == 0)
+			return false;
 		const auto channels = project.find("channels");
 		if (channels == project.end())
 			return false;
 		std::vector<uint64_t> pending{from};
+		const auto busses = project.find("busses");
 		std::set<uint64_t> seen;
 		while (!pending.empty())
 		{
@@ -473,6 +515,10 @@ namespace gnubase::ui
 				return true;
 			if (next == 0 || !seen.insert(next).second) // a channel without a destination leads nowhere
 				continue;
+			if (busses != project.end())
+				for (const Json& bus : *busses)
+					if (bus.at("id") == next && bus.at("direction") == "output" && bus.at("parent") != 0)
+						pending.push_back(bus.at("parent").get<uint64_t>());
 			// The channels that record next's audio play after it, as its output and sends do.
 			for (const Json& recording : *channels)
 				if (recording.at("input") == next)
@@ -515,7 +561,7 @@ namespace gnubase::ui
 			for (const Json& bus : project.at("busses"))
 				if (bus.at("direction") == direction && bus.at("parent") == 0)
 					result.push_back({bus.at("id").get<uint64_t>(), 0, direction, bus.at("name").get<std::string>(),
-						nullptr, {}, {}, bus.value("volume", 0.0), false});
+						nullptr, {}, {}, bus.value("volume", 0.0), false, &bus});
 		};
 		busses("input");
 		std::map<uint64_t, const Json*> channels;
@@ -714,7 +760,7 @@ namespace gnubase::ui
 							}
 							else if (const Json* bus = takeBus(m_project, each))
 							{
-								// A bus's fader, which its strip shows.
+								// A bus's fader and processing sections, which its strip shows.
 								const uint64_t id = bus->at("id").get<uint64_t>();
 								const auto shown = std::find_if(m_channels.begin(), m_channels.end(),
 									[id](const MixerChannel& c) { return c.id == id; });
@@ -1121,7 +1167,7 @@ namespace gnubase::ui
 							? R"(<div class="mixer-row"><select param="output" title="Output Routing"/></div>)"
 							: "") +
 					"</div>";
-			rml += sectionsRml(audio, m_kind == MixerKind::ChannelSettings);
+			rml += sectionsRml(audio || channel->bus != nullptr, m_kind == MixerKind::ChannelSettings, audio);
 			rml += R"(<div class="mixer-notes" section="notes" label="Notepad" default="hidden">)";
 			if (channel->channel != nullptr)
 				rml += R"(<textarea class="mixer-notes-field" rows="4"/>)";
@@ -1403,9 +1449,10 @@ namespace gnubase::ui
 				fader->SetAttribute("value", value);
 			showVolume(*fader);
 		}
-		if (channel.channel == nullptr)
+		const Json* values = channel.channel != nullptr ? channel.channel : channel.bus;
+		if (values == nullptr)
 			return;
-		const Json& json = *channel.channel;
+		const Json& json = *values;
 		// The display line (reference manual p. 458): the number and the name of the channel's link group.
 		if (Rml::Element* link = strip.QuerySelector(".mixer-link"); link != nullptr && !link->IsClassSet("editing"))
 		{
@@ -1466,7 +1513,8 @@ namespace gnubase::ui
 		if (Rml::Element* solo = strip.QuerySelector("button[control=solo]"))
 			solo->SetClass("defeated", json.at("soloDefeat").get<bool>());
 		strip.SetClass("combined", json.value("panner", std::string()) == "combined");
-		strip.SetClass("no-panner", json.at("format") != "none" && !hasPanner(m_project, json));
+		strip.SetClass(
+			"no-panner", channel.channel != nullptr && json.at("format") != "none" && !hasPanner(m_project, json));
 		Rml::ElementList controls;
 		strip.QuerySelectorAll(controls, "[param]");
 		m_updating = true; // filling a drop-down list sends a change
@@ -2473,13 +2521,15 @@ namespace gnubase::ui
 			}
 			else if (target->HasAttribute("param") && !m_updating)
 			{
-				if (const MixerChannel* channel = channelOf(target); channel != nullptr && channel->channel != nullptr)
+				if (const MixerChannel* channel = channelOf(target))
 				{
 					const Rml::Variant* given =
 						event.GetParameters().count("value") != 0 ? &event.GetParameters().at("value") : nullptr;
 					if (given == nullptr)
 						break;
 					const std::string param = attribute(*target, "param");
+					const bool bus = channel->bus != nullptr;
+					const std::string command = bus ? "bus.set" : "channel.set";
 					if (param == "input" || param == "output")
 					{
 						setRouting(*channel, param, std::stoull(given->Get<Rml::String>("0")));
@@ -2505,18 +2555,18 @@ namespace gnubase::ui
 						else
 							value = std::stoull(given->Get<Rml::String>("0"));
 						Json parameters = paramChange(param, std::move(value));
-						parameters["channel"] = channel->id;
-						m_binding.send("channel.set", std::move(parameters));
+						parameters[bus ? "bus" : "channel"] = channel->id;
+						m_binding.send(command, std::move(parameters));
 						break;
 					}
 					// A knob's or a value field's drag, wheel turns or held arrow key: one undo step. MIDI pan is a
 					// MIDI value.
 					Json parameters = paramChange(param,
 						param == "midiPan" ? Json(std::lround(given->Get<double>())) : Json(given->Get<double>()));
-					parameters["channel"] = channel->id;
+					parameters[bus ? "bus" : "channel"] = channel->id;
 					const std::string what = stepKey(m_stepOwner, channel->id, param);
 					m_binding.sendStep(event.GetParameter("gesture", 0), what, "Change " + attribute(*target, "title"),
-						Json::array({Json{{"command", "channel.set"}, {"parameters", std::move(parameters)}}}),
+						Json::array({Json{{"command", command}, {"parameters", std::move(parameters)}}}),
 						whenAnswered(what, channel->id));
 				}
 			}

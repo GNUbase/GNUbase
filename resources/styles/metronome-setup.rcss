@@ -139,3 +139,22 @@
 {
 	margin: 8dp 12dp;
 }
+
+#metronome-setup .preset-row
+{
+	display: flex;
+	align-items: center;
+	margin: 8dp 12dp;
+	gap: 6dp;
+}
+
+#metronome-setup #click-sound-preset
+{
+	flex: 1;
+	min-width: 0dp;
+}
+
+#metronome-setup #click-preset-name
+{
+	width: 130dp;
+}
