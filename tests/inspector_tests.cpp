@@ -243,6 +243,8 @@ TEST_CASE("the inspector audio sends edit routing and levels and offer a send co
 	window.app.ui().move(std::nullopt, {level, 0, std::nullopt});
 	const int64_t history = window.historyPosition();
 	const uint64_t reads = window.display.answers();
+	INFO("level field before the drag: " << window.app.ui().dom(std::nullopt, level, 0).at("elements").at(0).dump());
+	INFO("inspector: " << window.app.ui().dom(std::nullopt, ".inspector", 0).at("elements").at(0).at("box").dump());
 	test::LateDrag drag(window.app, std::nullopt, level);
 	const double changed = drag.move(15, 1);
 	drag.release();
