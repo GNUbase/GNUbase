@@ -4,6 +4,7 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/resampler.h"
 #include "engine/engine.h"
+#include "engine/omf/omfwriter.h"
 #include "engine/time/tempomap.h"
 #include "platform/cd/drive.h"
 #include "testutils/heldjob.h"
@@ -754,207 +755,9 @@ TEST_CASE("audioFile.import rejects what it can't do and then changes nothing", 
 
 namespace
 {
-	// A small OMF 2.0 file for the OMF import (#202): objects with named properties in a Bento container, values in
-	// the order of the file's bytes and references through each object's list of keys, as the OMF reader expects.
-	class OmfWriter
-	{
-	public:
-		OmfWriter(bool bigEndian, bool referenceLists) : m_bigEndian(bigEndian), m_referenceLists(referenceLists) {}
-
-		uint32_t add(const char* type)
-		{
-			const auto id = static_cast<uint32_t>(g_firstObject + m_objects.size());
-			m_objects.emplace_back();
-			set(id, "OMFI:OOBJ:ObjClass", "omfi:ClassID", std::vector<uint8_t>(type, type + 4));
-			return id;
-		}
-
-		void set(uint32_t object, std::string name, std::string type, std::vector<uint8_t> bytes)
-		{
-			m_objects.at(object - g_firstObject).push_back({std::move(name), std::move(type), std::move(bytes)});
-		}
-
-		std::vector<uint8_t> number(uint64_t value, size_t size) const
-		{
-			std::vector<uint8_t> bytes(size);
-			for (size_t i = 0; i < size; ++i)
-				bytes[m_bigEndian ? size - 1 - i : i] = static_cast<uint8_t>(value >> (8 * i));
-			return bytes;
-		}
-
-		void integer(uint32_t object, std::string name, int64_t value)
-		{
-			set(object, std::move(name), "omfi:Int32", number(static_cast<uint64_t>(value), 4));
-		}
-
-		void text(uint32_t object, std::string name, const std::string& value)
-		{
-			std::vector<uint8_t> bytes(value.begin(), value.end());
-			bytes.push_back(0);
-			set(object, std::move(name), "omfi:String", std::move(bytes));
-		}
-
-		void rate(uint32_t object, std::string name, uint32_t numerator)
-		{
-			std::vector<uint8_t> bytes = number(numerator, 4);
-			const std::vector<uint8_t> denominator = number(1, 4);
-			bytes.insert(bytes.end(), denominator.begin(), denominator.end());
-			set(object, std::move(name), "omfi:Rational", std::move(bytes));
-		}
-
-		void uid(uint32_t object, std::string name, uint32_t mob)
-		{
-			std::vector<uint8_t> bytes = number(7, 4); // prefix, major, minor
-			for (const uint32_t part : {mob, 0U})
-			{
-				const std::vector<uint8_t> more = number(part, 4);
-				bytes.insert(bytes.end(), more.begin(), more.end());
-			}
-			set(object, std::move(name), "omfi:UID", std::move(bytes));
-		}
-
-		void reference(uint32_t object, std::string name, uint32_t target)
-		{
-			set(object, std::move(name), "omfi:ObjRef", number(key(object, target), 4));
-		}
-
-		void references(uint32_t object, std::string name, const std::vector<uint32_t>& targets)
-		{
-			std::vector<uint8_t> bytes = number(targets.size(), 2);
-			for (const uint32_t target : targets)
-			{
-				const std::vector<uint8_t> more = number(key(object, target), 4);
-				bytes.insert(bytes.end(), more.begin(), more.end());
-			}
-			set(object, std::move(name), "omfi:ObjRefArray", std::move(bytes));
-		}
-
-		void save(const fs::path& path) const
-		{
-			std::vector<uint8_t> data;
-			std::vector<uint8_t> toc;
-			std::map<std::string, uint32_t> names;
-			std::vector<std::pair<uint32_t, std::string>> naming; // (property or type id, name) in order
-			const auto append = [](std::vector<uint8_t>& to, const std::vector<uint8_t>& bytes)
-			{ to.insert(to.end(), bytes.begin(), bytes.end()); };
-			const auto nameId = [&](const std::string& name, uint32_t kind)
-			{
-				const auto [found, added] = names.emplace(name, g_firstName + static_cast<uint32_t>(names.size()));
-				if (added)
-					naming.emplace_back(kind, name);
-				return found->second;
-			};
-			// The table of contents is written in blocks: an entry that doesn't fit into what is left of a block goes
-			// into the next one, and zeros pad the rest of the block.
-			const auto put = [&](const std::vector<uint8_t>& bytes)
-			{
-				if ((toc.size() % g_blockSize) + bytes.size() > g_blockSize)
-					toc.resize(((toc.size() / g_blockSize) + 1) * g_blockSize);
-				append(toc, bytes);
-			};
-			const auto entry = [&](uint8_t code, const std::vector<uint32_t>& operands)
-			{
-				std::vector<uint8_t> bytes{code};
-				for (const uint32_t operand : operands)
-					append(bytes, number(operand, 4));
-				put(bytes);
-			};
-			const auto value = [&](const std::vector<uint8_t>& bytes)
-			{
-				if (bytes.size() <= 4)
-				{
-					std::vector<uint8_t> immediate{static_cast<uint8_t>(9 + bytes.size())};
-					if (!bytes.empty())
-					{
-						append(immediate, bytes);
-						immediate.resize(5); // padded to 4 bytes
-					}
-					put(immediate);
-					return;
-				}
-				entry(5, {static_cast<uint32_t>(data.size()), static_cast<uint32_t>(bytes.size())});
-				append(data, bytes);
-			};
-			for (size_t i = 0; i < m_objects.size(); ++i)
-			{
-				const auto object = static_cast<uint32_t>(g_firstObject + i);
-				for (size_t p = 0; p < m_objects[i].size(); ++p)
-				{
-					const Property& property = m_objects[i][p];
-					const uint32_t name = nameId(property.name, g_propertyName);
-					const uint32_t type = nameId(property.type, g_typeName);
-					if (p == 0)
-						entry(1, {object, name, type});
-					else
-						entry(2, {name, type});
-					value(property.bytes);
-					if (p == 0 && m_referenceLists && m_keys.count(object) != 0)
-						entry(15, {object + g_listOffset});
-				}
-				if (m_keys.count(object) == 0)
-					continue;
-				std::vector<uint8_t> pairs;
-				for (const auto& [target, key] : m_keys.at(object))
-				{
-					append(pairs, number(key, 4));
-					append(pairs, number(target, 4));
-				}
-				if (m_referenceLists)
-					entry(1, {object + g_listOffset, g_references, g_referenceData});
-				else
-					entry(2, {g_references, g_referenceData});
-				value(pairs);
-			}
-			for (const auto& [kind, name] : naming)
-			{
-				std::vector<uint8_t> bytes(name.begin(), name.end());
-				bytes.push_back(0);
-				entry(1, {names.at(name), kind, g_string});
-				value(bytes);
-			}
-			std::vector<uint8_t> file = data;
-			append(file, toc);
-			append(file, {0xA4, 'C', 'M', 0xA5, 'H', 'd', 'r', 0xD7});
-			append(file, number(0, 2));                  // flags
-			append(file, number(g_blockSize / 1024, 2)); // block size in KiB
-			append(file, number(2, 2));                  // OMF 2.0
-			append(file, number(0, 2));
-			append(file, number(data.size(), 4));
-			append(file, number(toc.size(), 4));
-			std::ofstream(path, std::ios::binary)
-				.write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
-		}
-
-	private:
-		static constexpr size_t g_blockSize = 1024; // smaller than the table of contents, which takes several blocks
-		static constexpr uint32_t g_firstObject = 1000;
-		static constexpr uint32_t g_firstName = 64;
-		static constexpr uint32_t g_listOffset = 5000;
-		static constexpr uint32_t g_string = 21;
-		static constexpr uint32_t g_typeName = 23;
-		static constexpr uint32_t g_propertyName = 24;
-		static constexpr uint32_t g_references = 31;
-		static constexpr uint32_t g_referenceData = 32;
-
-		struct Property
-		{
-			std::string name;
-			std::string type;
-			std::vector<uint8_t> bytes;
-		};
-
-		// References are keys of their object, here other numbers than the objects'.
-		uint32_t key(uint32_t object, uint32_t target)
-		{
-			std::map<uint32_t, uint32_t>& keys = m_keys[object];
-			return keys.emplace(target, static_cast<uint32_t>(0x70000 + keys.size())).first->second;
-		}
-
-		bool m_bigEndian;
-		bool m_referenceLists;
-		std::vector<std::vector<Property>> m_objects;
-		std::map<uint32_t, std::map<uint32_t, uint32_t>> m_keys; // by object: target to key
-	};
+	// The OMF import's files (#202) are written by the export's writer in both byte orders and with references in
+	// the object or in a reference list, as files in the wild have them.
+	using OmfWriter = gnubase::engine::omf::Writer;
 
 	std::vector<uint8_t> fileBytes(const fs::path& path)
 	{
@@ -1151,6 +954,103 @@ TEST_CASE("omfFile.import refuses what it can't import", "[integration]")
 	std::ofstream(dir.path() / "old.omf", std::ios::binary)
 		.write(reinterpret_cast<const char*>(old.data()), static_cast<std::streamsize>(old.size()));
 	CHECK_THAT(reject(client, "omfFile.tracks", {{"file", utf8(dir.path() / "old.omf")}}), ContainsSubstring("1.0"));
+}
+
+TEST_CASE("omfFile.export writes audio tracks into an OMF 2.0 file that omfFile.import reads back", "[integration]")
+{
+	const bool embed = GENERATE(true, false);
+	INFO("embedMedia " << embed);
+	const test::TempDir dir;
+	writeFile(dir.path() / "kick.wav", 48000, 1);
+	writeFile(dir.path() / "snare.wav", 44100, 2, 44100.0);
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const auto clip = [&](const char* file, const char* name)
+	{
+		const Json media = run(client, "media.add", {{"path", utf8(dir.path() / file)}}).at("media").at("id");
+		return run(client, "clip.add", {{"media", media}, {"name", name}}).at("clip").at("id");
+	};
+	const Json kick = clip("kick.wav", "Kick");
+	const Json snare = clip("snare.wav", "Snare");
+	const auto track = [&](const char* name)
+	{
+		return run(client, "track.add", {{"type", "audio"}, {"name", name}, {"timeBase", "linear"}})
+			.at("track")
+			.at("id");
+	};
+	const Json drums = track("Drums");
+	const Json other = track("Other");
+	const Json midi = run(client, "track.add", {{"type", "midi"}}).at("track").at("id");
+	const auto event = [&](const Json& on, const Json& of, int64_t position, int64_t offset, int64_t length)
+	{
+		return run(client, "audioEvent.add",
+			{{"track", on}, {"clip", of}, {"position", position}, {"offset", offset}, {"length", length}})
+			.at("event")
+			.at("id");
+	};
+	// The second kick on Drums cuts the snare (at 44.1 kHz) short; the muted kick on Other isn't exported.
+	event(drums, kick, 48000, 4800, 24000);
+	event(drums, snare, 96000, 0, 44100);
+	event(drums, kick, 120000, 0, 48000);
+	event(other, kick, 0, 0, 48000);
+	run(client, "audioEvent.set", {{"event", event(other, kick, 48000, 0, 48000)}, {"mute", true}});
+
+	const std::string file = utf8(dir.path() / "out" / "mix.omf");
+	fs::create_directories(dir.path() / "out");
+	CHECK(run(client, "omfFile.export", {{"file", file}, {"embedMedia", embed}}) == Json{{"tracks", 2}, {"events", 4}});
+	// Only what lies between the locators, moved to the file's start.
+	const std::string part = utf8(dir.path() / "out" / "part.omf");
+	run(client, "omfFile.export",
+		{{"file", part}, {"embedMedia", embed}, {"tracks", {drums}}, {"range", {{"start", 60000}, {"end", 132000}}}});
+	CHECK_THAT(reject(client, "omfFile.export", {{"file", file}, {"tracks", {midi}}}),
+		ContainsSubstring("isn't an audio track"));
+	CHECK_THAT(reject(client, "omfFile.export", {{"file", file}, {"range", {{"start", 10}, {"end", 10}}}}),
+		ContainsSubstring("range"));
+
+	// Embedded media are written into the importing project's recordings folder, references point to the files.
+	fs::remove(dir.path() / "kick.wav");
+	if (embed)
+		fs::remove(dir.path() / "snare.wav");
+	Engine importing(gnubase::audio::makeBackends(), dir.path() / "importing");
+	Client reader(importing);
+	CHECK(run(reader, "omfFile.tracks", {{"file", file}}).at("tracks") ==
+		Json::parse(R"([{"name": "Drums", "type": "audio", "clips": 3}, {"name": "Other", "type": "audio",
+			"clips": 1}])"));
+	if (!embed)
+	{
+		CHECK_THAT(reject(reader, "omfFile.import", {{"file", file}}), ContainsSubstring("kick"));
+		writeFile(dir.path() / "kick.wav", 48000, 1);
+	}
+	const Json result = run(reader, "omfFile.import", {{"file", file}});
+	const Json ranged = run(reader, "omfFile.import", {{"file", part}});
+	const Json project = run(reader, "project.get");
+	CHECK(byId(project.at("tracks"), result.at("tracks")[0]).at("name") == "Drums");
+	CHECK(byId(project.at("tracks"), result.at("tracks")[1]).at("name") == "Other");
+	const fs::path snarePath = embed ? dir.path() / "importing" / "Recordings" / "snare.wav" : dir.path() / "snare.wav";
+	CHECK(byId(project.at("media"), result.at("media")[1]).at("path") == utf8(snarePath));
+	struct Expected
+	{
+		Json track;
+		int64_t position;
+		int64_t offset;
+		int64_t length;
+	};
+	const std::vector<Expected> expected{{result.at("tracks")[0], 48000, 4800, 24000},
+		{result.at("tracks")[0], 96000, 0, 22050}, {result.at("tracks")[0], 120000, 0, 48000},
+		{result.at("tracks")[1], 0, 0, 48000}, {ranged.at("tracks")[0], 0, 16800, 12000},
+		{ranged.at("tracks")[0], 36000, 0, 22050}, {ranged.at("tracks")[0], 60000, 0, 12000}};
+	Json events = result.at("events");
+	events.insert(events.end(), ranged.at("events").begin(), ranged.at("events").end());
+	REQUIRE(events.size() == expected.size());
+	for (size_t i = 0; i < expected.size(); ++i)
+	{
+		INFO("event " << i);
+		const Json found = byId(project.at("audioEvents"), events[i]);
+		CHECK(found.at("track") == expected[i].track);
+		CHECK(found.at("position") == expected[i].position);
+		CHECK(found.at("offset") == expected[i].offset);
+		CHECK(found.at("length") == expected[i].length);
+	}
 }
 
 namespace

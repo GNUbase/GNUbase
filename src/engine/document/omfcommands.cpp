@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// OMF import (#202): omfFile.tracks lists an OMF file's tracks for the import options, omfFile.import puts the clips
-// of its audio tracks on new audio tracks. The file is read on the command thread, like audioFile.import's; the import
-// is one undo step that adds media, clips, tracks and events through the same commands a client would send.
+// OMF import and export (#202): omfFile.tracks lists an OMF file's tracks for the import options, omfFile.import puts
+// the clips of its audio tracks on new audio tracks, omfFile.export writes audio tracks into an OMF file. Files are
+// read and written on the command thread, like audioFile.import's; the import is one undo step that adds media, clips,
+// tracks and events through the same commands a client would send.
 #include "engine/document/omfcommands.h"
 
 #include "engine/document/channelformat.h"
@@ -10,10 +11,13 @@
 #include "engine/engine.h"
 #include "engine/media/backup.h"
 #include "engine/omf/omf.h"
+#include "engine/omf/omfwriter.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <exception>
+#include <limits>
 #include <map>
 #include <set>
 #include <string>
@@ -191,6 +195,206 @@ namespace gnubase::engine
 			}
 			return {{"tracks", std::move(tracks)}, {"media", std::move(mediaIds)}, {"events", std::move(events)}};
 		}
+
+		// Writes the audio tracks of the project into an OMF 2.0 file: a composition with a track for each, whose
+		// clips refer to a master mob for each pool clip, which plays the source mob of its media file. Media are
+		// embedded or referenced by their path.
+		Json exportFile(const Project& project, const Json& parameters)
+		{
+			const auto chosen = parameters.value("tracks", std::vector<ObjectId>{});
+			for (const ObjectId id : chosen)
+			{
+				const auto track = project.trackById.find(id);
+				require(track != project.trackById.end(), "no track " + std::to_string(id));
+				require(
+					track->second.type == TrackType::Audio, "track " + std::to_string(id) + " isn't an audio track");
+			}
+			time::Samples start = 0;
+			time::Samples end = std::numeric_limits<time::Samples>::max();
+			if (parameters.contains("range"))
+			{
+				start = parameters.at("range").at("start").get<time::Samples>();
+				end = parameters.at("range").at("end").get<time::Samples>();
+				require(start >= 0 && end > start, "range must start at 0 or later and end after its start");
+			}
+			const bool embed = parameters.value("embedMedia", true);
+
+			omf::Writer omf;
+			const uint32_t sound = omf.add("DDEF");
+			omf.text(sound, "OMFI:DDEF:DataKindID", "omfi:data:Sound");
+			const auto component = [&](const char* type, int64_t length)
+			{
+				const uint32_t object = omf.add(type);
+				omf.reference(object, "OMFI:CPNT:DataKind", sound);
+				omf.integer(object, "OMFI:CPNT:Length", length, "omfi:Length32");
+				return object;
+			};
+			const auto clip = [&](uint32_t mob, int64_t offset, int64_t length)
+			{
+				const uint32_t object = component("SCLP", length);
+				omf.uid(object, "OMFI:SCLP:SourceID", mob);
+				omf.integer(object, "OMFI:SCLP:SourceTrackID", 1);
+				omf.integer(object, "OMFI:SCLP:StartTime", offset, "omfi:Position32");
+				return object;
+			};
+			const auto slot = [&](double rate, int64_t track, const std::string& name, uint32_t segment)
+			{
+				const uint32_t object = omf.add("MSLT");
+				const uint32_t description = omf.add("TRKD");
+				omf.integer(description, "OMFI:TRKD:TrackID", track);
+				if (!name.empty())
+					omf.text(description, "OMFI:TRKD:TrackName", name);
+				omf.rate(object, "OMFI:MSLT:EditRate", static_cast<uint32_t>(std::lround(rate)));
+				omf.reference(object, "OMFI:MSLT:TrackDesc", description);
+				omf.reference(object, "OMFI:MSLT:Segment", segment);
+				return object;
+			};
+			std::vector<uint32_t> mobs;
+			std::vector<uint32_t> mediaData;
+			const auto mob = [&](const char* type, const std::string& name, const std::vector<uint32_t>& slots)
+			{
+				const uint32_t object = omf.add(type);
+				const auto id = static_cast<uint32_t>(mobs.size() + 1);
+				omf.uid(object, "OMFI:MOBJ:MobID", id);
+				omf.text(object, "OMFI:MOBJ:Name", name);
+				omf.references(object, "OMFI:MOBJ:Slots", slots);
+				mobs.push_back(object);
+				return std::pair{object, id};
+			};
+
+			std::map<ObjectId, uint32_t> sources; // by media file: its source mob's ID
+			const auto sourceOf = [&](const MediaFile& media)
+			{
+				if (const auto known = sources.find(media.id); known != sources.end())
+					return known->second;
+				const fs::path path = fs::u8path(media.path);
+				std::string extension = path.extension().u8string();
+				std::transform(extension.begin(), extension.end(), extension.begin(),
+					[](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
+				const bool wave = extension == ".wav" || extension == ".wave";
+				const bool aiff = extension == ".aif" || extension == ".aiff" || extension == ".aifc";
+				const auto [source, id] = mob(
+					"SMOB", path.stem().u8string(), {slot(media.sampleRate, 1, "", component("FILL", media.length))});
+				const uint32_t description = omf.add(aiff ? "AIFD" : "WAVD");
+				omf.rate(description, "OMFI:MDFL:SampleRate", static_cast<uint32_t>(std::lround(media.sampleRate)));
+				omf.integer(description, "OMFI:MDFL:Length", media.length, "omfi:Length32");
+				omf.reference(source, "OMFI:SMOB:MediaDescription", description);
+				if (embed && (wave || aiff))
+				{
+					const uint32_t data = omf.add(wave ? "WAVE" : "AIFC");
+					omf.uid(data, "OMFI:MDAT:MobID", id);
+					omf.setFile(data, wave ? "OMFI:WAVE:Data" : "OMFI:AIFC:Data", "omfi:DataValue", path);
+					mediaData.push_back(data);
+				}
+				else
+				{
+					// Other formats than WAV and AIFF can't be embedded: they are referenced as with embedMedia false.
+					const bool windows = fs::path::preferred_separator == '\\';
+					const uint32_t locator = omf.add(windows ? "DOSL" : "UNXL");
+					omf.text(locator, windows ? "OMFI:DOSL:PathName" : "OMFI:UNXL:PathName", media.path);
+					omf.references(description, "OMFI:MDES:Locator", {locator});
+				}
+				return sources.emplace(media.id, id).first->second;
+			};
+			std::map<ObjectId, uint32_t> masters; // by pool clip: its master mob's ID
+			const auto masterOf = [&](const Clip& poolClip)
+			{
+				if (const auto known = masters.find(poolClip.id); known != masters.end())
+					return known->second;
+				const MediaFile& media = project.media.at(poolClip.media);
+				const uint32_t source = sourceOf(media);
+				const uint32_t master =
+					mob("MMOB", poolClip.name, {slot(media.sampleRate, 1, "", clip(source, 0, media.length))}).second;
+				return masters.emplace(poolClip.id, master).first->second;
+			};
+
+			// What each track plays, cut to the range: events that aren't muted, inside their part if they are in one.
+			// Where events overlap, the one that starts later plays.
+			// ponytail: an event that an earlier one ends inside of hides that one's rest even when it is behind it.
+			struct Piece
+			{
+				time::Samples start = 0;
+				time::Samples end = 0;
+				int64_t offset = 0; // into the clip
+				ObjectId clip = 0;
+			};
+			std::vector<uint32_t> tracks;
+			size_t events = 0;
+			for (const ObjectId id : project.trackOrder())
+			{
+				const Track& track = project.trackById.at(id);
+				if (track.type != TrackType::Audio ||
+					(!chosen.empty() && std::find(chosen.begin(), chosen.end(), id) == chosen.end()))
+					continue;
+				std::vector<Piece> pieces;
+				for (const auto& [eventId, event] : project.audioEvents)
+				{
+					if (event.track != id || event.mute)
+						continue;
+					const EventSpan span = eventSpan(project, event);
+					time::Samples from = std::max(span.start, start);
+					time::Samples to = std::min(span.end, end);
+					if (event.part != 0)
+					{
+						const AudioPart& part = project.audioParts.at(event.part);
+						if (part.mute)
+							continue;
+						const time::Samples partStart =
+							time::toSamples(part.position, project.tempo, project.sampleRate);
+						from = std::max(from, partStart);
+						to = std::min(to,
+							time::toSamples({part.position.base, part.position.value + part.length}, project.tempo,
+								project.sampleRate));
+					}
+					if (to > from)
+						pieces.push_back({from - start, to - start,
+							event.offset +
+								std::llround(eventFrames(project, event, static_cast<double>(from - span.start))),
+							event.clip});
+				}
+				std::sort(
+					pieces.begin(), pieces.end(), [](const Piece& a, const Piece& b) { return a.start < b.start; });
+				std::vector<uint32_t> components;
+				time::Samples at = 0;
+				for (size_t i = 0; i < pieces.size(); ++i)
+				{
+					const Piece& piece = pieces[i];
+					const time::Samples pieceEnd =
+						i + 1 < pieces.size() ? std::min(piece.end, pieces[i + 1].start) : piece.end;
+					if (pieceEnd <= piece.start)
+						continue;
+					if (piece.start > at)
+						components.push_back(component("FILL", piece.start - at));
+					components.push_back(
+						clip(masterOf(project.clips.at(piece.clip)), piece.offset, pieceEnd - piece.start));
+					at = pieceEnd;
+					++events;
+				}
+				const uint32_t sequence = component("SEQU", at);
+				omf.references(sequence, "OMFI:SEQU:Components", components);
+				tracks.push_back(
+					slot(project.sampleRate, static_cast<int64_t>(tracks.size() + 1), track.name, sequence));
+			}
+			const uint32_t composition = mob("CMOB", project.name, tracks).first;
+
+			// The header lists the mobs and the media data, as other applications expect.
+			const uint32_t head = omf.add("HEAD");
+			omf.set(head, "OMFI:HEAD:ByteOrder", "omfi:Int16", {'I', 'I'});
+			omf.set(head, "OMFI:HEAD:Version", "omfi:VersionType", {2, 0});
+			omf.references(head, "OMFI:HEAD:Mobs", mobs);
+			omf.references(head, "OMFI:HEAD:PrimaryMobs", {composition});
+			omf.references(head, "OMFI:HEAD:MediaData", mediaData);
+			omf.references(head, "OMFI:HEAD:DefinitionObjects", {sound});
+			try
+			{
+				omf.save(fs::u8path(parameters.at("file").get<std::string>()));
+			}
+			catch (const omf::Error& error)
+			{
+				throw CommandError(error.what());
+			}
+			return {{"tracks", tracks.size()}, {"events", events}};
+		}
 	}
 
 	void registerOmfCommands(ProjectModel& model, Engine& engine, std::function<fs::path()> mediaFolder)
@@ -225,6 +429,29 @@ namespace gnubase::engine
 					tracks.push_back({{"name", track.name}, {"type", track.kind}, {"clips", track.clips.size()}});
 				return Json{{"tracks", std::move(tracks)}};
 			});
+
+		ProjectModel::addControl(engine,
+			{"omfFile.export", 1,
+				"Exports audio tracks into an OMF 2.0 file (File > Export > OMF, reference manual pp. 1551-1553): "
+				"tracks (default every audio track) in track order, each with what it plays, as clips of the pool "
+				"clips' media files. Muted events and what their part doesn't play are left out; where events "
+				"overlap, the one that starts later plays. range {start, end} in sample frames (From Left to Right "
+				"Locator) exports only that, moved to the file's start. embedMedia (default true, Export All to One "
+				"File) puts the WAV and AIFF media files into the OMF file; false (Export Media File References), and "
+				"for other formats, the file refers to them by their path. Fades, volume, warping and video aren't "
+				"exported. Returns the number of tracks and clips written.",
+				{{"type", "object"}, {"additionalProperties", false},
+					{"properties",
+						{{"file", file}, {"tracks", ids}, {"embedMedia", {{"type", "boolean"}}},
+							{"range",
+								{{"type", "object"}, {"additionalProperties", false},
+									{"properties", {{"start", integer}, {"end", integer}}},
+									{"required", {"start", "end"}}}}}},
+					{"required", {"file"}}},
+				{{"type", "object"}, {"properties", {{"tracks", integer}, {"events", integer}}},
+					{"required", {"tracks", "events"}}},
+				true, false, true},
+			[&model](CommandContext& context) { return exportFile(model.project(), context.parameters()); });
 
 		model.addEdit(engine,
 			{"omfFile.import", 1,
