@@ -351,6 +351,59 @@ TEST_CASE("Open List Editor lists every event of the selected parts in playback 
 	CHECK(f.elements(".list-editor").empty());
 }
 
+TEST_CASE("the list editor shows, filters, draws and edits registered and assignable controller events", "[ui]")
+{
+	// #2331, pp. 1251-1254: they show with their type, the parameter number as Subtype and the data entry as Main
+	// Value, the filters bar hides them, Insert Event Type draws them, and their values can be typed.
+	Fixture f;
+	const Json added = f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				Json::array({{{"position", 0}, {"type", "registered"}, {"number", 16383}, {"value", 0.5}, {"channel", 2}},
+					{{"position", g_quarter}, {"type", "assignable"}, {"number", 5}, {"value", 1.0}}})}});
+	const uint64_t registered = added.at("controllers").at(0).at("id").get<uint64_t>();
+	const uint64_t assignable = added.at("controllers").at(1).at("id").get<uint64_t>();
+	REQUIRE(f.app.waitUntil([&] { return f.types().size() == 10 && f.app.appUi().binding().waiting() == 0; }));
+
+	const std::string reg = row("controller", registered);
+	const std::string ass = row("controller", assignable);
+	CHECK(f.elements(reg + " .list-type").at(0).value("text", "") == "Registered");
+	CHECK(f.cell(reg, "subtype") == "16383");
+	CHECK(f.cell(reg, "value") == "8192"); // 0.5 of the data entry's 14 bits
+	CHECK(f.cell(reg, "channel") == "3");
+	CHECK(!f.elements(reg + " .list-value").empty()); // the value display's bar
+	CHECK(f.elements(ass + " .list-type").at(0).value("text", "") == "Assignable");
+	CHECK(f.cell(ass, "subtype") == "5");
+	CHECK(f.cell(ass, "value") == "16383");
+
+	// The filters bar hides the type (p. 1254).
+	f.click(of(".list-filter[event-type=registered]"));
+	REQUIRE(f.app.waitUntil([&] { return f.types().size() == 9; }));
+	CHECK(f.has(".list-filter[event-type=registered]", "checked"));
+	f.click(of(".list-filter[event-type=registered]"));
+	REQUIRE(f.app.waitUntil([&] { return f.types().size() == 10; }));
+
+	// The Insert Event Type menu draws one (p. 1254).
+	f.tool("draw");
+	f.click(of("#list-insert-type"));
+	f.click(of("#list-insert-type-menu menuitem[insert-type=assignable]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#list-insert-type").at(0).value("text", "") == "Assignable"; }));
+	f.click(f.at(".list-filler .list-event-lane", 0.51));
+	REQUIRE(f.app.waitUntil([&] { return f.types().size() == 11; }));
+	const Json drawn = f.app.call("project.get").at("midiParts").at(0).at("controllers").back();
+	CHECK(drawn.at("type") == "assignable");
+	CHECK(drawn.at("number") == 0);
+	CHECK(std::abs(drawn.at("value").get<double>() - 0.5) < 0.001); // the middle of the data entry's 14 bits
+
+	// A typed Subtype and Main Value edit the event, with Ctrl (Cmd) to the value (p. 1254).
+	f.type(reg + " textdisplay[field=subtype]", "259", "Ctrl+Enter");
+	REQUIRE(f.app.waitUntil([&] { return f.event("controllers", registered).at("number") == 259; }));
+	CHECK(f.cell(reg, "subtype") == "259");
+	f.type(reg + " textdisplay[field=value]", "16383", "Ctrl+Enter");
+	REQUIRE(f.app.waitUntil([&] { return f.event("controllers", registered).at("value").get<double>() == 1.0; }));
+	CHECK(f.cell(reg, "value") == "16383");
+}
+
 TEST_CASE("the draw tool shows the pencil over the event display and the erase tool the eraser over the rows", "[ui]")
 {
 	Fixture f;

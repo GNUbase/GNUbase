@@ -33,7 +33,9 @@ namespace gnubase::engine
 	// The events of one kind, in time order, for chasing: a run of an index's events, or of an order vector.
 	struct ChaseLane
 	{
-		uint32_t kind = 0; // channel * 128 + pitch or number; programs and pitch bends follow (MidiSequencer::g_chased)
+		// channel * 128 + pitch or number; programs and pitch bends follow; then the registered and assignable
+		// parameters, channel * (g_maxParameterNumber + 1) + number each (MidiSequencer::g_chased)
+		uint32_t kind = 0;
 		uint32_t first = 0;
 		uint32_t last = 0;
 	};
@@ -65,7 +67,7 @@ namespace gnubase::engine
 		std::shared_ptr<const std::atomic<HeardAgain>> heardAgain;
 		// The kinds (ChaseLane::kind) its channel sends again when it is heard again after a move (channelChaseKinds),
 		// before the chase: their latest event is chased whichever track it is on, as at a jump.
-		std::vector<uint16_t> channelKinds;
+		std::vector<uint32_t> channelKinds;
 	};
 
 	// Command thread: the chase index of a track's controller events (sorted by position, each with the index of its
@@ -76,10 +78,10 @@ namespace gnubase::engine
 	// Command thread: the kinds of controller events (ChaseLane::kind) that a MIDI channel's own values and automation
 	// send (channelAutomation): its program, with bank select if it has a bank, its MIDI volume and pan, and its
 	// controller and pitch bend automation.
-	std::vector<uint16_t> channelChaseKinds(const RenderChannel& channel);
+	std::vector<uint32_t> channelChaseKinds(const RenderChannel& channel);
 
 	// An event of a chase kind (ChaseLane::kind), at offset 0 and without a value.
-	graph::ProcessEvent chaseKindEvent(uint16_t kind) noexcept;
+	graph::ProcessEvent chaseKindEvent(uint32_t kind) noexcept;
 
 	// What a track's sequencer is to the MIDI effects in its slots: their plugin host, which hands the built-in ones
 	// the project's tempo map of the block they process.
@@ -236,7 +238,8 @@ namespace gnubase::engine
 	// started, with its velocity, until its end, or for a sample if it is an articulation map's key switch that ended
 	// (RenderNote::keySwitch); then the notes that start there. A locate while stopped chases the
 	// controller events alone, up to and including those at the cursor. A chase takes a binary search per kind of
-	// event.
+	// event. A registered or assignable controller is chased by its number, as the four control changes it plays as
+	// (#2331): the last value of each of a channel's 16384 registered and 16384 assignable parameters.
 	//
 	// A soloed-out or disabled MIDI track's parts aren't in the sequence, nor a disabled instrument track's, so a jump
 	// or playback while it isn't heard doesn't chase or play them. When it is heard again (ChaseTrack::heardAgain),
@@ -265,8 +268,12 @@ namespace gnubase::engine
 		// The parameter ids below it, per effect, whose automated values a new instance of the effect takes (a test
 		// checks that every MIDI effect's are).
 		static constexpr size_t g_automated = 16;
-		// What is chased by itself: a control change per channel and number, a program and a pitch bend per channel.
-		static constexpr size_t g_chased = g_notes + (size_t{16} * 2);
+		// A registered and an assignable parameter per MIDI channel and number, after the pitch bends: what a chase
+		// keeps of each, by number (#2331).
+		static constexpr size_t g_parameters = size_t{16} * (g_maxParameterNumber + 1);
+		// What is chased by itself: a control change per channel and number, a program and a pitch bend per channel,
+		// and a registered and an assignable parameter per channel and number.
+		static constexpr size_t g_chased = g_notes + (size_t{16} * 2) + (2 * g_parameters);
 
 		// effects makes the MIDI effects' plugins by "builtin:" and the effect's id; nullptr: the
 		// processors::BuiltinFactory every sequencer shares.
@@ -465,17 +472,15 @@ namespace gnubase::engine
 		bool chaseNotes(
 			const MidiSequence& sequence, int64_t position, uint32_t offset, graph::EventBuffer& out) noexcept;
 
-		// A controller event to chase.
+		// A controller event to chase, at the kind it is stored under (m_chased's index): its type and channel come
+		// from the kind.
 		struct Chased
 		{
 			int64_t position = std::numeric_limits<int64_t>::min(); // where it was; the minimum: none of its kind
-			bool played = false; // one of its kind is at the position and plays there: not chased
 			uint32_t value = 0;
-			uint16_t track = 0; // in MidiSequence::chase
-			uint32_t kind = 0;
-			ControllerType type = ControllerType::Control;
-			uint8_t number = 0;
-			uint8_t channel = 0;
+			uint16_t track = 0;  // in MidiSequence::chase
+			uint8_t number = 0;  // the program's, which its kind doesn't hold
+			bool played = false; // one of its kind is at the position and plays there: not chased
 		};
 
 		// The effects' plugin host, which the effects keep: before the sequences and slots that hold them, so it goes
@@ -494,11 +499,14 @@ namespace gnubase::engine
 		int64_t m_cursor = -1;     // while stopped, the position whose controller events were sent last; -1 if unknown
 		bool m_chaseNotes = false; // whether the last jump has yet to chase the notes
 		bool m_resetChase = false; // a reset: do not chase controllers back into the first stopped block
-		// The controller events to chase: while finding, by kind; then the first m_chasedCount in time order, of
-		// which the first m_chasedSent were sent.
+		// The controller events to chase: while finding, by kind (m_chased); then m_chasedOrder's first m_chasedCount
+		// kinds, in time order, of which the first m_chasedSent were sent. While finding, m_chasedOrder's first
+		// m_touchedCount kinds are those m_chased holds, so that a chase finds them without scanning all g_chased.
 		std::array<Chased, g_chased> m_chased{};
+		std::array<uint32_t, g_chased> m_chasedOrder{};
 		size_t m_chasedCount = 0;
 		size_t m_chasedSent = 0;
+		size_t m_touchedCount = 0;
 		std::array<uint32_t, 2 * g_notes> m_chasedNotes{}; // while chasing: the notes to start, as indices into notes
 		std::array<bool, g_chased> m_resent{}; // while chasing tracks heard again: the kinds their channels sent
 		graph::EventBuffer m_input;

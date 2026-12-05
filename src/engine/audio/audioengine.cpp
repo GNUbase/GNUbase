@@ -1612,10 +1612,10 @@ namespace gnubase::engine
 				if (channel.output.kind == RenderTarget::Kind::Channel)
 					sourceStrip->chaseFrom(sequencer->second->stripChase(), channel.muted);
 				// Every sequencer has the same chase settings (setChase).
-				const std::vector<uint16_t> chaseKinds = channelChaseKinds(channel);
+				const std::vector<uint32_t> chaseKinds = channelChaseKinds(channel);
 				std::vector<graph::ProcessEvent> kinds;
 				kinds.reserve(chaseKinds.size());
-				for (const uint16_t kind : chaseKinds)
+				for (const uint32_t kind : chaseKinds)
 					kinds.push_back(chaseKindEvent(kind));
 				sourceStrip->chasedWhenHeard(std::move(kinds), sequencer->second);
 				sourceStrip->playsProject(snapshot.opened);

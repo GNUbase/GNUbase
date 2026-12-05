@@ -58,8 +58,8 @@ namespace gnubase::engine
 			{
 			case ControllerType::Control:
 			{
-				// Data entry and the parameter numbers only mean something in the order they came in (#177): chased
-				// by controller number, data entry would set whichever parameter was selected before.
+				// Data entry and the parameter numbers only mean something in the order they came in (#177): a
+				// control change of one of them on its own isn't chased.
 				const int number = controller.number % 128;
 				if (number == 6 || number == 38 || (number >= 98 && number <= 101))
 					return -1;
@@ -69,12 +69,21 @@ namespace gnubase::engine
 				return static_cast<int>(MidiSequencer::g_notes) + channel;
 			case ControllerType::PitchBend:
 				return static_cast<int>(MidiSequencer::g_notes) + 16 + channel;
+			case ControllerType::Registered:
+			case ControllerType::Assignable:
+			{
+				// Chased by number, as the four control changes the event plays as (#2331).
+				const size_t parameters = MidiSequencer::g_notes + 32;
+				const size_t base = controller.type == ControllerType::Registered
+										? parameters
+										: parameters + MidiSequencer::g_parameters;
+				return static_cast<int>(base + (static_cast<size_t>(channel) * (g_maxParameterNumber + 1)) +
+										(controller.number % (g_maxParameterNumber + 1)));
+			}
 			case ControllerType::ChannelPressure:
 			case ControllerType::PolyPressure:
 			case ControllerType::SysEx:
 			case ControllerType::Articulation:
-			case ControllerType::Registered: // rendered as control changes
-			case ControllerType::Assignable:
 				return -1;
 			}
 			return -1;
@@ -86,7 +95,9 @@ namespace gnubase::engine
 				return (chase & g_chaseControllers) != 0;
 			if (kind < MidiSequencer::g_notes + 16)
 				return (chase & g_chasePrograms) != 0;
-			return (chase & g_chasePitchBend) != 0;
+			if (kind < MidiSequencer::g_notes + 32)
+				return (chase & g_chasePitchBend) != 0;
+			return (chase & g_chaseControllers) != 0; // a registered or assignable parameter
 		}
 
 		// How the track is heard again in this block (ChaseTrack::heardAgain).
@@ -129,7 +140,7 @@ namespace gnubase::engine
 			index.lanes.clear();
 			for (size_t i = 0; i < index.controllers.size(); ++i)
 			{
-				const auto kind = static_cast<uint16_t>(chaseKind(index.controllers[i]));
+				const auto kind = static_cast<uint32_t>(chaseKind(index.controllers[i]));
 				if (index.lanes.empty() || index.lanes.back().kind != kind)
 					index.lanes.push_back({kind, static_cast<uint32_t>(i), static_cast<uint32_t>(i)});
 				index.lanes.back().last = static_cast<uint32_t>(i + 1);
@@ -246,8 +257,8 @@ namespace gnubase::engine
 
 		graph::ProcessEvent controllerEvent(const RenderController& controller, uint32_t offset)
 		{
-			graph::ProcessEvent event =
-				controllerEvent(controller.type, controller.channel, controller.number, controller.value, offset);
+			graph::ProcessEvent event = controllerEvent(
+				controller.type, controller.channel, static_cast<uint8_t>(controller.number), controller.value, offset);
 			event.output = controller.output;
 			if (controller.type == ControllerType::SysEx)
 			{
@@ -256,15 +267,71 @@ namespace gnubase::engine
 			}
 			return event;
 		}
+
+		// The event of a chase kind below the parameters, with the chased value: a control change, program or pitch
+		// bend, as the kind says.
+		graph::ProcessEvent chasedEvent(uint32_t kind, uint8_t number, uint32_t value, uint32_t offset) noexcept
+		{
+			graph::ProcessEvent event = chaseKindEvent(kind);
+			event.key = number;
+			event.value = value;
+			event.offset = offset;
+			return event;
+		}
+	}
+
+	// The chase's controller events: the render flattens a registered or assignable controller into the four control
+	// changes it plays as (rendersnapshot), so they are grouped back into one event here, of its parameter's kind
+	// (chaseKind), which a chase sends as its four control changes again (#2331). A data entry or a parameter number
+	// that stands alone keeps its own kind: it isn't chased.
+	std::vector<RenderController> parameterEvents(const std::vector<RenderController>& controllers)
+	{
+		std::vector<RenderController> result;
+		result.reserve(controllers.size());
+		for (size_t i = 0; i < controllers.size(); ++i)
+		{
+			const RenderController& msb = controllers[i];
+			const bool numberMsb = msb.type == ControllerType::Control && (msb.number == 101 || msb.number == 99);
+			if (numberMsb && i + 3 < controllers.size())
+			{
+				const RenderController& lsb = controllers[i + 1];
+				const RenderController& entryMsb = controllers[i + 2];
+				const RenderController& entryLsb = controllers[i + 3];
+				const int lsbNumber = msb.number == 101 ? 100 : 98;
+				const bool group = lsb.type == ControllerType::Control && lsb.number == lsbNumber &&
+					entryMsb.type == ControllerType::Control && entryMsb.number == 6 &&
+					entryLsb.type == ControllerType::Control && entryLsb.number == 38 &&
+					lsb.position == msb.position && entryMsb.position == msb.position &&
+					entryLsb.position == msb.position && lsb.channel == msb.channel &&
+					entryMsb.channel == msb.channel && entryLsb.channel == msb.channel && lsb.part == msb.part &&
+					entryMsb.part == msb.part && entryLsb.part == msb.part;
+				if (group)
+				{
+					RenderController grouped = msb;
+					grouped.type = msb.number == 101 ? ControllerType::Registered : ControllerType::Assignable;
+					grouped.number = static_cast<uint16_t>((midi::controllerToMidi1(msb.value) << 7U) |
+														   midi::controllerToMidi1(lsb.value));
+					grouped.value = midi::scaleUp(static_cast<uint32_t>((midi::controllerToMidi1(entryMsb.value) << 7U) |
+																	 midi::controllerToMidi1(entryLsb.value)),
+											  14, 32);
+					result.push_back(grouped);
+					i += 3;
+					continue;
+				}
+			}
+			result.push_back(msb);
+		}
+		return result;
 	}
 
 	ChaseTrack makeChaseTrack(const std::vector<RenderController>& controllers, const std::vector<RenderPart>& parts)
 	{
 		ChaseTrack track;
+		const std::vector<RenderController> grouped = parameterEvents(controllers);
 		track.parts.resize(parts.size());
 		for (size_t i = 0; i < parts.size(); ++i)
 			track.parts[i].range = parts[i];
-		for (const RenderController& controller : controllers)
+		for (const RenderController& controller : grouped)
 		{
 			if (chaseKind(controller) < 0) // SysEx among them, so no data is copied
 				continue;
@@ -281,7 +348,7 @@ namespace gnubase::engine
 		return track;
 	}
 
-	std::vector<uint16_t> channelChaseKinds(const RenderChannel& channel)
+	std::vector<uint32_t> channelChaseKinds(const RenderChannel& channel)
 	{
 		std::vector<RenderController> sent;
 		const auto add = [&sent](ControllerType type, uint8_t number, uint8_t midiChannel)
@@ -310,14 +377,14 @@ namespace gnubase::engine
 				add(ControllerType::Control, lane.target.number, lane.target.channel);
 			else if (lane.target.type == AutomationTargetType::PitchBend)
 				add(ControllerType::PitchBend, 0, lane.target.channel);
-		std::vector<uint16_t> kinds;
+		std::vector<uint32_t> kinds;
 		kinds.reserve(sent.size());
 		for (const RenderController& controller : sent)
-			kinds.push_back(static_cast<uint16_t>(chaseKind(controller)));
+			kinds.push_back(static_cast<uint32_t>(chaseKind(controller)));
 		return kinds;
 	}
 
-	graph::ProcessEvent chaseKindEvent(uint16_t kind) noexcept
+	graph::ProcessEvent chaseKindEvent(uint32_t kind) noexcept
 	{
 		graph::ProcessEvent event;
 		if (kind < MidiSequencer::g_notes)
@@ -328,8 +395,16 @@ namespace gnubase::engine
 			return event;
 		}
 		const size_t after = kind - MidiSequencer::g_notes;
-		event.type = after < 16 ? graph::ProcessEvent::Type::Program : graph::ProcessEvent::Type::PitchBend;
-		event.channel = static_cast<uint8_t>(after % 16);
+		if (after < 32)
+		{
+			event.type = after < 16 ? graph::ProcessEvent::Type::Program : graph::ProcessEvent::Type::PitchBend;
+			event.channel = static_cast<uint8_t>(after % 16);
+			return event;
+		}
+		// A registered or assignable parameter: its data entry chases with the controllers.
+		event.type = graph::ProcessEvent::Type::Controller;
+		event.channel = static_cast<uint8_t>((after - 32) / (g_maxParameterNumber + 1));
+		event.key = 6;
 		return event;
 	}
 
@@ -1317,8 +1392,9 @@ namespace gnubase::engine
 	void MidiSequencer::findChased(
 		const MidiSequence& sequence, int64_t position, uint8_t chase, bool stopped, bool heardAgain) noexcept
 	{
-		for (size_t i = m_chasedSent; i < m_chasedCount; ++i) // the rest of a chase that didn't fit
-			m_chased[i] = Chased();
+		for (size_t i = 0; i < m_touchedCount; ++i) // what the last chase left, sent or not: chased again whole
+			m_chased[m_chasedOrder[i]] = Chased();
+		m_touchedCount = 0;
 		m_chasedCount = 0;
 		m_chasedSent = 0;
 		if ((chase & g_chaseControllerEvents) == 0)
@@ -1328,7 +1404,7 @@ namespace gnubase::engine
 			m_resent.fill(false);
 			for (const ChaseTrack& track : sequence.chase)
 				if (raised(track))
-					for (const uint16_t kind : track.channelKinds)
+					for (const uint32_t kind : track.channelKinds)
 						m_resent[kind] = true;
 		}
 		for (size_t t = 0; t < sequence.chase.size(); ++t)
@@ -1356,8 +1432,9 @@ namespace gnubase::engine
 		// Per MIDI channel, the earlier bank select (CC 0 or CC 32) chased for tracks heard again, known by the time
 		// its program comes: the controllers' kinds come before the programs'.
 		std::array<const Chased*, 16> bank{};
-		for (size_t kind = 0; kind < m_chased.size(); ++kind)
+		for (size_t t = 0; t < m_touchedCount; ++t)
 		{
+			const uint32_t kind = m_chasedOrder[t];
 			const Chased& found = m_chased[kind];
 			// Heard again: the parts of a track that was soloed out or disabled, and the kinds the channels sent.
 			const bool none = found.played || found.position == std::numeric_limits<int64_t>::min();
@@ -1382,15 +1459,16 @@ namespace gnubase::engine
 				const Chased*& select = bank[kind / 128];
 				if (select == nullptr ||
 					std::tie(found.position, found.track) < std::tie(select->position, select->track))
-					select = &m_chased[m_chasedCount];
+					select = &m_chased[kind];
 			}
-			m_chased[m_chasedCount++] = m_chased[kind];
-			if (m_chasedCount - 1 != kind)
-				m_chased[kind] = Chased();
+			m_chasedOrder[m_chasedCount++] = kind;
 		}
-		std::sort(m_chased.begin(), m_chased.begin() + static_cast<std::ptrdiff_t>(m_chasedCount),
-			[](const Chased& a, const Chased& b)
-			{ return std::tie(a.position, a.track, a.kind) < std::tie(b.position, b.track, b.kind); });
+		std::sort(m_chasedOrder.begin(), m_chasedOrder.begin() + static_cast<std::ptrdiff_t>(m_chasedCount),
+			[this](uint32_t a, uint32_t b)
+			{
+				return std::tie(m_chased[a].position, m_chased[a].track, a) <
+					std::tie(m_chased[b].position, m_chased[b].track, b);
+			});
 	}
 
 	void MidiSequencer::consider(
@@ -1409,27 +1487,46 @@ namespace gnubase::engine
 									   : std::lower_bound(first, last, position,
 											 [](const RenderController& c, int64_t at) { return c.position < at; });
 			Chased& chased = m_chased[lane.kind];
+			const bool empty = chased.position == std::numeric_limits<int64_t>::min() && !chased.played;
 			if (!stopped && found != last && found->position == position)
 				chased.played = true;
 			if (found == first)
+			{
+				if (empty && chased.played && m_touchedCount < m_chasedOrder.size())
+					m_chasedOrder[m_touchedCount++] = lane.kind;
 				continue;
+			}
 			const RenderController& controller = *std::prev(found);
 			if (controller.position < chased.position) // at one position the later track wins
 				continue;
-			const bool played = chased.played;
-			chased = {controller.position, played, controller.value, track, lane.kind, controller.type,
-				controller.number, controller.channel};
+			if (empty && m_touchedCount < m_chasedOrder.size())
+				m_chasedOrder[m_touchedCount++] = lane.kind;
+			chased = {controller.position, controller.value, track, static_cast<uint8_t>(controller.number),
+				chased.played};
 		}
 	}
 
 	bool MidiSequencer::sendChased(uint32_t offset, graph::EventBuffer& out) noexcept
 	{
+		const size_t parameters = g_notes + 32; // where the parameters' kinds start (chaseKind)
 		for (; m_chasedSent < m_chasedCount; ++m_chasedSent)
 		{
-			const Chased& chased = m_chased[m_chasedSent];
-			if (!out.add(controllerEvent(chased.type, chased.channel, chased.number, chased.value, offset)))
+			const uint32_t kind = m_chasedOrder[m_chasedSent];
+			const Chased& chased = m_chased[kind];
+			if (kind >= parameters) // a registered or assignable parameter: its four control changes (#2331)
+			{
+				const bool registered = kind < parameters + g_parameters;
+				const size_t within = kind - (registered ? parameters : parameters + g_parameters);
+				const auto channel = static_cast<uint8_t>(within / (g_maxParameterNumber + 1));
+				const auto number = static_cast<uint16_t>(within % (g_maxParameterNumber + 1));
+				for (const auto& [control, byte] : midi::parameterControls(registered, number, chased.value))
+					if (!out.add(controllerEvent(
+							ControllerType::Control, channel, control, midi::controllerFromMidi1(byte), offset)))
+						return false;
+			}
+			else if (!out.add(chasedEvent(kind, chased.number, chased.value, offset)))
 				return false;
-			m_chased[m_chasedSent] = Chased();
+			m_chased[kind] = Chased();
 		}
 		m_chasedCount = 0;
 		m_chasedSent = 0;
