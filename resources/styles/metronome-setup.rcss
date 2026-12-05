@@ -158,3 +158,38 @@
 {
 	width: 130dp;
 }
+
+#metronome-setup #metronome-patterns
+{
+	padding: 12dp;
+}
+
+#metronome-setup .pattern-controls
+{
+	display: flex;
+	align-items: center;
+	gap: 6dp;
+	margin-bottom: 12dp;
+}
+
+#metronome-setup .pattern-controls input
+{
+	width: 40dp;
+}
+
+#metronome-setup #pattern-name, #metronome-setup #pattern-preset
+{
+	width: 130dp;
+}
+
+#metronome-setup .pattern-scroll
+{
+	overflow-x: auto;
+}
+
+#metronome-setup #pattern-grid td, #metronome-setup #pattern-grid th
+{
+	min-width: 28dp;
+	height: 28dp;
+	text-align: center;
+}

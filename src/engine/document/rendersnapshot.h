@@ -132,7 +132,8 @@ namespace gnubase::engine
 	{
 		time::Samples position = 0;
 		ControllerType type = ControllerType::Control;
-		uint8_t number = 0;
+		// 0-127; a registered or assignable controller in a chase index: 0 to g_maxParameterNumber
+		uint16_t number = 0;
 		uint32_t value = 0;
 		uint8_t channel = 0;
 		std::vector<uint8_t> data; // SysEx

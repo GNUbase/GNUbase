@@ -1233,9 +1233,9 @@ namespace gnubase::engine
 		// A MIDI or instrument track's chase is told by its automation when the track is heard again after playback
 		// moved while it was silent, or ran while it was soloed out or disabled (AutomationPlayer::heardAgain). The
 		// channel's state is there from the graph before, which had the track while it wasn't heard.
-		const auto chaseTrack = [this](const RenderChannel& channel)
+		const auto chaseTrack = [this](const RenderChannel& channel, MidiSequence& sequence)
 		{
-			ChaseTrack track = makeChaseTrack(channel.controllers, channel.midiParts);
+			ChaseTrack track = makeChaseTrack(channel.controllers, channel.midiParts, sequence);
 			if (const auto state = m_channelStates.find(channel.id); state != m_channelStates.end())
 			{
 				track.heardAgain = state->second->automation.heardAgain();
@@ -1303,12 +1303,12 @@ namespace gnubase::engine
 			// (MidiSequence::chaseIntoStrip), which learns its pedals from it and, muted by the button, keeps the
 			// values for unmuting (ChannelStrip::chaseFrom). Both are told when the track is heard again, so that its
 			// strip learns the pedals that the instrument's chase presses then.
-			sequence->chase.push_back(chaseTrack(channel));
+			sequence->chase.push_back(chaseTrack(channel, *sequence));
 			sequence->chaseIntoStrip = routed.count(channel.id) != 0;
 			if (channel.type == TrackType::Instrument)
 				for (const ObjectId source : sources[channel.id])
 					if (!routed.at(source)->muted)
-						sequence->chase.push_back(chaseTrack(*routed.at(source)));
+						sequence->chase.push_back(chaseTrack(*routed.at(source), *sequence));
 			sequencer->setSequence(std::move(sequence));
 			sequencer->setChase(m_chase);
 			sequencers[channel.id] = sequencer;
@@ -1645,10 +1645,10 @@ namespace gnubase::engine
 				if (channel.output.kind == RenderTarget::Kind::Channel)
 					sourceStrip->chaseFrom(sequencer->second->stripChase(), channel.muted);
 				// Every sequencer has the same chase settings (setChase).
-				const std::vector<uint16_t> chaseKinds = channelChaseKinds(channel);
+				const std::vector<uint32_t> chaseKinds = channelChaseKinds(channel);
 				std::vector<graph::ProcessEvent> kinds;
 				kinds.reserve(chaseKinds.size());
-				for (const uint16_t kind : chaseKinds)
+				for (const uint32_t kind : chaseKinds)
 					kinds.push_back(chaseKindEvent(kind));
 				sourceStrip->chasedWhenHeard(std::move(kinds), sequencer->second);
 				sourceStrip->playsProject(snapshot.opened);
@@ -1743,7 +1743,7 @@ namespace gnubase::engine
 				if (bus != snapshot.busses.end() && (bus->volume != 0.0 || !(bus->sections == ChannelSections{})))
 					state->busGraphCapture = true;
 				node.processor = std::make_shared<BusStrip>(state, bus != snapshot.busses.end() ? bus->volume : 0.0,
-					bus != snapshot.busses.end() ? bus->sections : ChannelSections{});
+					bus != snapshot.busses.end() ? bus->sections : ChannelSections{}, m_meterPosition);
 			}
 		for (graph::NodeDesc& node : desc.nodes)
 			if (node.kind == graph::NodeKind::Listen)

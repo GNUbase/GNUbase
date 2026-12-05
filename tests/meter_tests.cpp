@@ -1033,6 +1033,42 @@ TEST_CASE("the input and output busses' meters read what goes through them", "[i
 	CHECK_FALSE(run(client, "meter.get").at("main").at("peakMax").at(0).is_null());
 }
 
+TEST_CASE("meter.position input measures the input and output busses after their input gain", "[integration]")
+{
+	// The reference manual's p. 467: Input is post input gain, Post-Fader and Post-Panner after the bus fader, as a
+	// bus has no panner. The -6 dBFS sine on the inputs, monitored by a stereo track on the main mix.
+	const std::string direction = GENERATE("input", "output");
+	INFO(direction);
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"blockSize", 64},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 1000.0}, {"Level", 0.5}}}}}});
+	const auto channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"monitor", true}});
+	ObjectId bus = 0;
+	const Json project = run(client, "project.get");
+	for (const Json& candidate : project.at("busses"))
+		if (bus == 0 && candidate.at("direction") == direction &&
+			(direction == "input" || candidate.at("mainMix") == true))
+			bus = candidate.at("id").get<ObjectId>();
+	REQUIRE(bus != 0);
+	run(client, "bus.set", {{"bus", bus}, {"pre", {{"gain", 6.0}}}, {"volume", -10.0}});
+	const auto peak = [&client, bus](const std::string& position)
+	{
+		run(client, "settings.set", {{"key", "meter.position"}, {"value", position}});
+		run(client, "meter.reset", {{"meters", "channels"}});
+		run(client, "audio.render", {{"frames", 9600}});
+		const Json read = run(client, "meter.get", {{"channels", {bus}}}).at("channels").at(0).at("peak");
+		REQUIRE(read.size() == 2);
+		return read.at(1).get<double>();
+	};
+	CHECK(peak("input") == Approx(-0.02).margin(0.05));
+	CHECK(peak("postFader") == Approx(-10.02).margin(0.05));
+	CHECK(peak("postPanner") == Approx(-10.02).margin(0.05));
+	CHECK(peak("input") == Approx(-0.02).margin(0.05));
+}
+
 TEST_CASE("the loudness meter reads EBU Tech 3341's changing levels", "[unit]")
 {
 	// The meter's reading after each block, from a time on, all within 0.1 LU of -23 LUFS.

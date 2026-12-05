@@ -664,10 +664,12 @@ namespace gnubase::engine
 
 	// An input or output bus's sections, fader and meter (#636). Settings belong to this graph; the DSP and ramps
 	// stay in ChannelState. Only changed values are sent on its first block, so another graph doesn't restart them.
+	// The meter measures after the pre section with MeterPosition::Input, else after the fader: a bus has no panner.
 	class BusStrip : public graph::Processor
 	{
 	public:
-		BusStrip(std::shared_ptr<ChannelState> state, double volume, const ChannelSections& sections = {});
+		BusStrip(std::shared_ptr<ChannelState> state, double volume, const ChannelSections& sections = {},
+			MeterPosition meterPosition = MeterPosition::PostPanner);
 		void process(const graph::ProcessContext& context) noexcept override;
 		uint32_t latency() const override { return m_state->sections.latency(m_values.limiter.on); }
 
@@ -678,6 +680,7 @@ namespace gnubase::engine
 		std::shared_ptr<ChannelState> m_state;
 		double m_volume = 0.0; // dB
 		ChannelSections m_values;
+		MeterPosition m_meterPosition = MeterPosition::PostPanner;
 		graph::EventBuffer m_settings; // compiled off the audio thread, pre gain as a linear gain
 		graph::EventBuffer m_changes;  // the changed values, played once by this graph
 		double m_sampleRate = 48000.0;

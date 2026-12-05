@@ -317,7 +317,9 @@
 				{key = "editing.strumSpacing", label = "Strum Spacing", unit = "Ticks"},
 				{key = "editing.strumDirection", label = "Strum Direction", choices = {
 					{"up", "Up"}, {"down", "Down"}, {"alternating", "Alternating"}}},
-				{key = "editing.strumRandom", label = "Strum Random Variation"}}},
+				{key = "editing.strumRandom", label = "Strum Random Variation"},
+				{key = "editing.stretchFactor", label = "Stretch Factor"},
+				{key = "editing.stretchCurve", label = "Stretch Curve"}}},
 			{id = "editing-tool-modifiers", parent = "Editing", name = "Tool Modifiers", custom = "toolModifiers",
 				keys = {"ui.toolModifiers"}},
 			{id = "editing-tools", parent = "Editing", name = "Tools", items = {
