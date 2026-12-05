@@ -165,6 +165,8 @@ namespace gnubase::ui
 		// steps dragged move, with Alt copy, and events go into the chain (reference manual pp. 409-410), as do
 		// arranger events dragged from the lane (g_arrangerDrop, p. 409).
 		void dropOnChain(Rml::Event& event);
+		// Takes the colorize settings among values (settings.changed's, or one settings.get answer's) and shows them.
+		void readColorSettings(const engine::Json& values);
 
 		EngineBinding& m_binding;
 		const std::string m_stepOwner; // begins the whats of its steps (EngineBinding::stepOwner)
@@ -199,6 +201,11 @@ namespace gnubase::ui
 		bool m_devicesKnown = false;          // settings.changed came before settings.get's answer
 		std::bitset<128> m_hiddenControllers; // the user setting ui.hiddenControllers
 		bool m_hiddenKnown = false;
+		// Colorize Tracks and Folder Tracks (reference manual pp. 1621-1622): the user settings ui.colorizeTracks,
+		// ui.colorizeFolderTracks and ui.colorStrength, as the track list's rows have them.
+		bool m_colorizeTracks = false;
+		bool m_colorizeFolders = false;
+		int64_t m_colorStrength = 50;
 		std::set<uint64_t> m_inPlace;  // the tracks whose in-place editors are open (#131)
 		Subscription m_inPlaceChanged; // editor.changed of in-place editors
 		Subscription m_historyChanged; // history.changed, for m_inPlace
