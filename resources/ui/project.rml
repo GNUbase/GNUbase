@@ -465,6 +465,14 @@
 			</menu>
 		</menuitem>
 		<menuseparator/>
+		<!-- Convert Tracks (reference manual pp. 209-212, docs/features/multichannel-tracks.md) -->
+		<menuitem id="convert-tracks-submenu">Convert Tracks
+			<menu>
+				<menuitem command="project.convertSplitToMono">Multi-Channel to Mono...</menuitem>
+				<menuitem command="project.convertMergeToMultiChannel">Mono to Multi-Channel...</menuitem>
+			</menu>
+		</menuitem>
+		<menuseparator/>
 		<menuitem command="project.autoFades">Auto Fades Settings...</menuitem>
 		<menuitem command="window.projectSetup">Project Setup...</menuitem>
 	</menu>
