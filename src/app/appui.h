@@ -546,6 +546,8 @@ namespace gnubase::app
 			std::unique_ptr<ui::Mixer> mixer;
 		};
 		std::array<MixerWindow, 4> m_mixers;
+		// The mixer snapshots' recall settings (reference manual p. 454), which every mixer shares.
+		std::shared_ptr<engine::Json> m_snapshotRecall = std::make_shared<engine::Json>(engine::Json::object());
 		MixerWindow m_channelSettings;                    // the first channel settings window
 		std::map<int, MixerWindow> m_moreChannelSettings; // the others, from 2 on, as Edit Channel Settings opened them
 		std::weak_ptr<ui::Mixer> m_lowerMixer;            // the docking system owns it while it is there

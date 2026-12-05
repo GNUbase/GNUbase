@@ -2591,7 +2591,7 @@ namespace gnubase::app
 					m_docking.open("mixer");
 			}});
 		m_keys.bind({"Alt+F3", "window.lowerZoneMixer"});
-		// The mixer windows (pp. 437-462), each with the Visibility tab in its left zone.
+		// The mixer windows (pp. 437-462), each with the Visibility and Snapshots tabs in its left zone.
 		for (int number = 1; number <= static_cast<int>(m_mixers.size()); ++number)
 		{
 			const std::string name = "mixer" + std::to_string(number);
@@ -2599,6 +2599,12 @@ namespace gnubase::app
 				{
 					if (ui::Mixer* found = mixer(number))
 						found->showVisibility(element);
+					return std::shared_ptr<void>();
+				}});
+			m_docking.add({name + "Snapshots", "Snapshots", name, "left", [this, number](Rml::Element& element)
+				{
+					if (ui::Mixer* found = mixer(number))
+						found->showSnapshots(element);
 					return std::shared_ptr<void>();
 				}});
 			m_keys.add({number == 1 ? std::string("window.mixer") : "window.mixer" + std::to_string(number),
@@ -2653,6 +2659,7 @@ namespace gnubase::app
 								openOnce(*found, "audio-connections.rml", m_audioConnections);
 						});
 		};
+		actions.snapshotRecall = m_snapshotRecall;
 		actions.wentTo = [this](uint64_t track)
 		{
 			if (m_trackList)

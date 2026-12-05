@@ -1,0 +1,378 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/mixersnapshots.h"
+
+#include "ui/widgets.h"
+
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControl.h>
+#include <RmlUi/Core/Elements/ElementFormControlInput.h>
+#include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/Input.h>
+#include <RmlUi/Core/StringUtilities.h>
+
+#include <filesystem>
+#include <utility>
+
+namespace gnubase::ui
+{
+	using engine::Json;
+
+	namespace
+	{
+		// What the recall settings dialog's check boxes recall (p. 454), as mixer.recallSnapshot names it.
+		constexpr const char* g_recalled[] = {"pre", "inserts", "eq", "strip", "sends", "pan", "volume"};
+
+		std::string text(const Rml::Element& element, const char* name)
+		{
+			return element.GetAttribute<Rml::String>(name, "");
+		}
+
+		int number(const Rml::Element& element, const char* name)
+		{
+			const std::string value = text(element, name);
+			return value.empty() ? 0 : std::stoi(value);
+		}
+
+		void setText(Rml::Element& element, const std::string& value)
+		{
+			const std::string rml = Rml::StringUtilities::EncodeRml(value);
+			if (element.GetInnerRML() != rml)
+				element.SetInnerRML(rml);
+		}
+
+		void setDisabled(Rml::Element& element, bool disabled)
+		{
+			if (disabled)
+				element.SetAttribute("disabled", "");
+			else
+				element.RemoveAttribute("disabled");
+		}
+
+		bool focused(const Rml::Element& element)
+		{
+			Rml::Context* context = element.GetContext();
+			return context != nullptr && context->GetFocusElement() == &element;
+		}
+	}
+
+	MixerSnapshots::MixerSnapshots(EngineBinding& binding, Rml::Element& toolbar,
+		std::function<std::vector<uint64_t>()> selected, std::shared_ptr<Json> recall)
+		: m_binding(binding), m_channels(std::move(selected)),
+		  m_recall(recall ? std::move(recall) : std::make_shared<Json>(Json::object())),
+		  m_toolbar(toolbar.GetObserverPtr())
+	{
+		// The menu goes into the body, so that no zone clips it.
+		Rml::ElementDocument* document = toolbar.GetOwnerDocument();
+		const Rml::ElementPtr holder = document->CreateElement("div");
+		holder->SetInnerRML(R"(<menu id="mixer-snapshot-menu"></menu>)");
+		Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+		m_menu = menu->GetObserverPtr();
+		menu->AddEventListener(Rml::EventId::Click, this);
+		toolbar.AddEventListener(Rml::EventId::Click, this);
+		m_subscriptions.push_back(m_binding.on("mixer.snapshots.changed",
+			[this](const engine::Event& event)
+			{
+				m_snapshots = event.data.at("snapshots");
+				show();
+			}));
+		m_subscriptions.push_back(m_binding.on("project.reset",
+			[this](const engine::Event&)
+			{
+				finishRename(false);
+				m_selected = 0;
+				request();
+			}));
+		request();
+	}
+
+	MixerSnapshots::~MixerSnapshots()
+	{
+		leaveNotes();
+		if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_dialog.get()))
+		{
+			dialog->RemoveEventListener(g_dialogCloseEvent, this);
+			closeDialog(*dialog, "cancel");
+		}
+		if (Rml::Element* toolbar = m_toolbar.get())
+			toolbar->RemoveEventListener(Rml::EventId::Click, this);
+		if (Rml::Element* tab = m_tab.get())
+			for (const Rml::EventId id : {Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Dblclick,
+					 Rml::EventId::Keydown, Rml::EventId::Blur})
+				tab->RemoveEventListener(id, this, id == Rml::EventId::Blur || id == Rml::EventId::Keydown);
+		if (Rml::Element* menu = m_menu.get())
+		{
+			menu->RemoveEventListener(Rml::EventId::Click, this);
+			if (Rml::Element* parent = menu->GetParentNode())
+				parent->RemoveChild(menu);
+		}
+	}
+
+	std::string MixerSnapshots::toolbarRml()
+	{
+		return R"(<button id="mixer-save-snapshot" class="icon-only" title="Save Mixer Snapshot">)"
+			   R"(<svg class="icon" src="../icons/general-save.svg"/></button>)"
+			   R"(<button id="mixer-snapshot-functions" menu="mixer-snapshot-menu" )"
+			   R"(title="Mixer Snapshot Functions">Snapshots</button>)";
+	}
+
+	void MixerSnapshots::showTab(Rml::Element& element)
+	{
+		m_tab = element.GetObserverPtr();
+		element.SetInnerRML(R"(<div class="toolbar mixer-snapshots-toolbar">)"
+							R"(<button id="mixer-snapshot-recall" disabled="">Recall Snapshot</button></div>)"
+							R"(<listview class="mixer-snapshots" contextmenu="mixer-snapshot-menu"/>)"
+							R"(<div class="mixer-snapshot-notes-label">Snapshot Notes</div>)"
+							R"(<textarea class="mixer-snapshot-notes" disabled=""></textarea>)");
+		element.AddEventListener(Rml::EventId::Click, this);
+		element.AddEventListener(Rml::EventId::Change, this);
+		element.AddEventListener(Rml::EventId::Dblclick, this);
+		element.AddEventListener(Rml::EventId::Keydown, this, true); // before the field takes Escape
+		element.AddEventListener(Rml::EventId::Blur, this, true);    // which doesn't bubble
+		show();
+	}
+
+	void MixerSnapshots::request()
+	{
+		m_binding.send("mixer.snapshots", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+				{
+					m_snapshots = result.value.at("snapshots");
+					show();
+				}
+			});
+	}
+
+	void MixerSnapshots::show()
+	{
+		if (m_selected > static_cast<int>(m_snapshots.size()))
+			m_selected = 0;
+		const auto name = [this](int number) { return m_snapshots.at(number - 1).at("name").get<std::string>(); };
+		if (Rml::Element* menu = m_menu.get())
+		{
+			std::string rml = m_selected != 0
+				? R"(<menuitem snapshot-function="update">Update Selected Snapshot: )" +
+					Rml::StringUtilities::EncodeRml(name(m_selected)) + "</menuitem>"
+				: std::string(
+					  R"(<menuitem snapshot-function="update" disabled="">Update Selected Snapshot</menuitem>)");
+			rml += "<menuseparator/>";
+			for (int i = 1; i <= static_cast<int>(m_snapshots.size()); ++i)
+				rml += R"(<menuitem snapshot-recall=")" + std::to_string(i) + R"(">)" +
+					Rml::StringUtilities::EncodeRml(name(i)) + "</menuitem>";
+			if (!m_snapshots.empty())
+				rml += "<menuseparator/>";
+			rml += R"(<menuitem snapshot-function="settings">Mixer Snapshot Recall Settings...</menuitem>)";
+			menu->SetInnerRML(rml);
+		}
+		Rml::Element* tab = m_tab.get();
+		if (tab == nullptr)
+			return;
+		if (Rml::Element* list = tab->QuerySelector(".mixer-snapshots"))
+		{
+			// Rows are made again only when there are more or fewer, so that a name being typed stays.
+			if (list->GetNumChildren() != static_cast<int>(m_snapshots.size()))
+			{
+				finishRename(false);
+				std::string rml;
+				for (int i = 1; i <= static_cast<int>(m_snapshots.size()); ++i)
+					rml += R"(<listitem value=")" + std::to_string(i) +
+						R"("><span class="mixer-snapshot-name"/><input type="text" class="mixer-snapshot-field"/>)"
+						R"(</listitem>)";
+				list->SetInnerRML(rml);
+			}
+			for (int i = 1; i <= static_cast<int>(m_snapshots.size()); ++i)
+				setText(*list->GetChild(i - 1)->GetFirstChild(), name(i));
+			if (m_selected != 0)
+				list->SetAttribute("value", std::to_string(m_selected));
+			else
+				list->RemoveAttribute("value");
+		}
+		if (Rml::Element* button = tab->QuerySelector("#mixer-snapshot-recall"))
+		{
+			setText(*button, m_selected != 0 ? "Recall Snapshot " + std::to_string(m_selected) : "Recall Snapshot");
+			setDisabled(*button, m_selected == 0);
+		}
+		if (auto* notes = dynamic_cast<Rml::ElementFormControl*>(tab->QuerySelector(".mixer-snapshot-notes")))
+		{
+			setDisabled(*notes, m_selected == 0);
+			if (!focused(*notes))
+				notes->SetValue(
+					m_selected != 0 ? m_snapshots.at(m_selected - 1).value("notes", std::string()) : std::string());
+		}
+	}
+
+	void MixerSnapshots::select(int number)
+	{
+		m_selected = number;
+		show();
+	}
+
+	void MixerSnapshots::recall(int number)
+	{
+		Json parameters = {{"snapshot", number}};
+		for (const char* what : g_recalled)
+			parameters[what] = m_recall->value(what, true);
+		if (m_recall->value("selectedOnly", false))
+			parameters["channels"] = m_channels ? m_channels() : std::vector<uint64_t>();
+		m_binding.send("mixer.recallSnapshot", std::move(parameters));
+	}
+
+	void MixerSnapshots::openRecallSettings(const Rml::Element& from)
+	{
+		Rml::Context* context = from.GetContext();
+		if (m_dialog || context == nullptr)
+			return;
+		const std::string path = std::filesystem::u8path(from.GetOwnerDocument()->GetSourceURL())
+									 .replace_filename("mixer-snapshot-recall.rml")
+									 .generic_u8string();
+		Rml::ElementDocument* dialog = context->LoadDocument(path);
+		if (dialog == nullptr)
+			return;
+		m_dialog = dialog->GetObserverPtr();
+		Rml::ElementList boxes;
+		dialog->QuerySelectorAll(boxes, "[recall]");
+		for (Rml::Element* box : boxes)
+		{
+			const std::string what = text(*box, "recall");
+			if (m_recall->value(what, what != "selectedOnly"))
+				box->SetAttribute("checked", "");
+			else
+				box->RemoveAttribute("checked");
+		}
+		dialog->AddEventListener(g_dialogCloseEvent, this);
+		dialog->Show(Rml::ModalFlag::Modal);
+	}
+
+	void MixerSnapshots::closeRecallSettings(const Rml::Event& event)
+	{
+		Rml::Element* dialog = m_dialog.get();
+		dialog->RemoveEventListener(g_dialogCloseEvent, this);
+		m_dialog.reset();
+		if (event.GetParameter<Rml::String>("result", "") != "ok")
+			return;
+		Rml::ElementList boxes;
+		dialog->QuerySelectorAll(boxes, "[recall]");
+		for (const Rml::Element* box : boxes)
+			(*m_recall)[text(*box, "recall")] = box->HasAttribute("checked");
+	}
+
+	void MixerSnapshots::rename(int number)
+	{
+		finishRename(true);
+		Rml::Element* list = m_tab ? m_tab->QuerySelector(".mixer-snapshots") : nullptr;
+		if (list == nullptr || number < 1 || number > list->GetNumChildren())
+			return;
+		Rml::Element* row = list->GetChild(number - 1);
+		auto* field = dynamic_cast<Rml::ElementFormControlInput*>(row->QuerySelector(".mixer-snapshot-field"));
+		if (field == nullptr)
+			return;
+		m_renaming = number;
+		row->SetClass("renaming", true); // the field shows instead of the name
+		field->SetValue(m_snapshots.at(number - 1).at("name").get<std::string>());
+		field->Focus();
+		field->Select(); // typing replaces the name
+	}
+
+	void MixerSnapshots::finishRename(bool keep)
+	{
+		const int number = std::exchange(m_renaming, 0);
+		Rml::Element* list = m_tab ? m_tab->QuerySelector(".mixer-snapshots") : nullptr;
+		if (number == 0 || list == nullptr || number > list->GetNumChildren())
+			return;
+		Rml::Element* row = list->GetChild(number - 1);
+		row->SetClass("renaming", false);
+		const auto* field = dynamic_cast<Rml::ElementFormControl*>(row->QuerySelector(".mixer-snapshot-field"));
+		if (keep && field != nullptr && number <= static_cast<int>(m_snapshots.size()) && !field->GetValue().empty() &&
+			field->GetValue() != m_snapshots.at(number - 1).at("name"))
+			m_binding.send("mixer.setSnapshot", {{"snapshot", number}, {"name", field->GetValue()}});
+	}
+
+	void MixerSnapshots::endRename(bool keep)
+	{
+		finishRename(keep);
+		if (Rml::Element* list = m_tab ? m_tab->QuerySelector(".mixer-snapshots") : nullptr)
+			list->Focus(); // the keys go on selecting snapshots
+	}
+
+	void MixerSnapshots::leaveNotes()
+	{
+		if (Rml::Element* notes = m_tab ? m_tab->QuerySelector(".mixer-snapshot-notes") : nullptr;
+			notes && focused(*notes))
+			notes->Blur();
+	}
+
+	void MixerSnapshots::ProcessEvent(Rml::Event& event)
+	{
+		if (m_dialog && event.GetCurrentElement() == m_dialog.get())
+		{
+			if (event.GetType() == g_dialogCloseEvent)
+				closeRecallSettings(event);
+			return;
+		}
+		Rml::Element* target = event.GetTargetElement();
+		if (target == nullptr)
+			return;
+		switch (event.GetId())
+		{
+		case Rml::EventId::Click:
+			if (target->HasAttribute("disabled"))
+				break;
+			if (target->GetId() == "mixer-save-snapshot" ||
+				(target->GetParentNode() != nullptr && target->GetParentNode()->GetId() == "mixer-save-snapshot"))
+				// Save Mixer Snapshot (p. 451): the new snapshot is the selected one.
+				m_binding.send("mixer.saveSnapshot", Json::object(),
+					[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+					{
+						if (!alive.expired() && result.ok())
+							select(result.value.at("snapshot").get<int>());
+					});
+			else if (target->GetId() == "mixer-snapshot-recall")
+				recall(m_selected);
+			else if (target->HasAttribute("snapshot-recall"))
+				recall(number(*target, "snapshot-recall"));
+			else if (text(*target, "snapshot-function") == "update" && m_selected != 0)
+				m_binding.send("mixer.updateSnapshot", {{"snapshot", m_selected}});
+			else if (text(*target, "snapshot-function") == "settings")
+				openRecallSettings(*target);
+			break;
+		case Rml::EventId::Change:
+			if (target->GetTagName() == "listview")
+			{
+				const std::string value = event.GetParameter<Rml::String>("value", "");
+				select(value.empty() ? 0 : std::stoi(value));
+			}
+			else if (target->IsClassSet("mixer-snapshot-field") && event.GetParameter<bool>("linebreak", false))
+				endRename(true);
+			break;
+		case Rml::EventId::Dblclick:
+			for (const Rml::Element* up = target; up != nullptr && up != m_tab.get(); up = up->GetParentNode())
+				if (up->GetTagName() == "listitem")
+				{
+					rename(number(*up, "value"));
+					break;
+				}
+			break;
+		case Rml::EventId::Keydown:
+			if (target->IsClassSet("mixer-snapshot-field") &&
+				event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN) == Rml::Input::KI_ESCAPE)
+			{
+				endRename(false);
+				event.StopPropagation();
+			}
+			break;
+		case Rml::EventId::Blur:
+			if (target->IsClassSet("mixer-snapshot-field") && m_renaming != 0)
+				finishRename(true);
+			else if (const auto* notes = dynamic_cast<Rml::ElementFormControl*>(target); notes != nullptr &&
+				target->IsClassSet("mixer-snapshot-notes") && m_selected != 0 &&
+				notes->GetValue() != m_snapshots.at(m_selected - 1).value("notes", std::string()))
+				m_binding.send("mixer.setSnapshot", {{"snapshot", m_selected}, {"notes", notes->GetValue()}});
+			break;
+		default:
+			break;
+		}
+	}
+}
