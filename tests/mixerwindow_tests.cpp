@@ -103,6 +103,15 @@ namespace
 		FAIL("no " << direction << " bus");
 	}
 
+	Json busJson(test::UiApp& app, uint64_t id)
+	{
+		const Json project = app.call("project.get");
+		for (const Json& item : project.at("busses"))
+			if (item.at("id") == id)
+				return item;
+		FAIL("no bus " << id);
+	}
+
 	Json channelJson(test::UiApp& app, uint64_t id)
 	{
 		const Json project = app.call("project.get");
@@ -3080,4 +3089,108 @@ TEST_CASE(
 	click(app, window, "#mixer-functions");
 	click(app, window, "#mixer-functions-menu menuitem[function=audioConnections]");
 	REQUIRE(app.waitUntil([&] { return elements(app, window, "#audio-connections").size() == 1; }));
+}
+
+TEST_CASE("bus strip sections send bus.set and follow engine values", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added audio = addTrack(app, "audio", "Audio");
+	const Added midi = addTrack(app, "midi", "MIDI");
+	const Added vca = addTrack(app, "vca", "VCA");
+	const Json unchanged = channelJson(app, audio.channel);
+	const uint64_t input = bus(app, "input");
+	const uint64_t output = bus(app, "output");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 5; }));
+	click(app, window, "#mixer-layout");
+	// Leave room for all three processing sections in the small mixer window.
+	click(app, window, "#mixer-layout-pane [setup-section=fader]");
+	for (const char* section : {"pre", "eq", "strip"})
+	{
+		CHECK(has(element(app, window, strip(input) + " [section=" + section + "]"), "hidden"));
+		click(app, window, "#mixer-layout-pane [setup-section=" + std::string(section) + "]");
+		REQUIRE(app.waitUntil(
+			[&] { return !has(element(app, window, strip(input) + " [section=" + section + "]"), "hidden"); }));
+		for (const uint64_t id : {midi.channel, vca.channel})
+			CHECK(elements(app, window, strip(id) + " [section=" + section + "] [param]").empty());
+	}
+	app.ui().key(window, "Escape");
+	for (const uint64_t id : {input, output})
+	{
+		const auto control = [&](const std::string& param) { return strip(id) + " [param=\"" + param + "\"]"; };
+		for (const char* param : {"pre.gain", "pre.phase", "pre.lowCut.frequency", "pre.lowCut.slope",
+				 "pre.highCut.frequency", "eq.bands.1.type", "eq.bands.4.type", "eq.bands.3.gain",
+				 "strip.gate.threshold", "strip.compressor.ratio", "strip.limiter.threshold"})
+			REQUIRE(elements(app, window, control(param)).size() == 1);
+		CHECK(elements(app, window, strip(id) + " .mixer-sends [param]").empty());
+		CHECK(elements(app, window, strip(id) + " .mixer-panner").empty());
+		for (const char* param : {"pre.phase", "pre.lowCut.on", "pre.highCut.on", "eq.bands.3.on", "eq.bypass",
+				 "strip.gate.on", "strip.compressor.on", "strip.limiter.on"})
+			click(app, window, control(param));
+		REQUIRE(app.waitUntil([&] { return busJson(app, id).at("strip").at("limiter").at("on") == true; }));
+		const Json toggled = busJson(app, id);
+		CHECK(toggled.at("pre").at("phase") == true);
+		CHECK(toggled.at("pre").at("lowCut").at("on") == true);
+		CHECK(toggled.at("pre").at("highCut").at("on") == true);
+		CHECK(toggled.at("eq").at("bands")[2].at("on") == true);
+		CHECK(toggled.at("eq").at("bypass") == true);
+		CHECK(toggled.at("strip").at("gate").at("on") == true);
+		CHECK(toggled.at("strip").at("compressor").at("on") == true);
+		for (const char* param : {"pre.lowCut.slope", "pre.highCut.slope", "eq.bands.1.type", "eq.bands.4.type"})
+		{
+			click(app, window, control(param));
+			app.ui().key(window, "Down");
+			click(app, window, control(param));
+		}
+		REQUIRE(app.waitUntil([&] { return busJson(app, id).at("eq").at("bands")[3].at("type") == "highCut"; }));
+		const Json picked = busJson(app, id);
+		CHECK(picked.at("pre").at("lowCut").at("slope") == 24);
+		CHECK(picked.at("pre").at("highCut").at("slope") == 24);
+		CHECK(picked.at("eq").at("bands")[0].at("type") == "lowCut");
+		app.ui().wheel(window, {control("pre.lowCut.frequency"), 0, std::nullopt}, 0.0F, -5.0F);
+		REQUIRE(app.waitUntil([&] { return busJson(app, id).at("pre").at("lowCut").at("frequency") > 20.0; }));
+		app.call("bus.set",
+			{{"bus", id}, {"pre", {{"gain", 6.5}, {"phase", false}}},
+				{"eq", {{"bands", {{{"band", 1}, {"type", "bell"}, {"frequency", 250.0}}}}}}});
+		REQUIRE(app.waitUntil(
+			[&] { return element(app, window, control("pre.gain")).at("attributes").value("value", "") == "6.5"; }));
+		CHECK(!has(element(app, window, control("pre.phase")), "checked"));
+		CHECK(element(app, window, control("eq.bands.1.type")).at("attributes").at("value") == "bell");
+		CHECK(element(app, window, control("eq.bands.1.frequency")).at("attributes").at("value") == "250");
+		app.call("history.undo");
+		REQUIRE(app.waitUntil([&] { return has(element(app, window, control("pre.phase")), "checked"); }));
+	}
+	CHECK(channelJson(app, audio.channel) == unchanged);
+}
+
+TEST_CASE("bus strip section gestures keep one undo step without full project reads", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	addTrack(app, "audio", "Audio");
+	const uint64_t input = bus(app, "input");
+	const uint64_t output = bus(app, "output");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 3; }));
+	click(app, window, "#mixer-layout");
+	for (const char* section : {"pre", "eq", "strip"})
+		click(app, window, "#mixer-layout-pane [setup-section=" + std::string(section) + "]");
+	app.ui().key(window, "Escape");
+	for (const uint64_t id : {input, output})
+		for (const char* param : {"pre.gain", "eq.bands.3.gain", "strip.compressor.threshold"})
+		{
+			const std::string selector = strip(id) + " [param=\"" + param + "\"]";
+			REQUIRE(elements(app, window, selector).size() == 1);
+			const double before = valueOf(app, window, selector);
+			const int64_t position = historyPosition(app);
+			const Drag moved = drag(app, window, selector, 4);
+			CHECK(moved.reads == 0);
+			CHECK(moved.value != before);
+			CHECK(historyPosition(app) == position + 1);
+			app.call("history.undo");
+			REQUIRE(app.waitUntil([&] { return valueOf(app, window, selector) == Catch::Approx(before); }));
+			app.call("history.redo");
+			REQUIRE(app.waitUntil([&] { return valueOf(app, window, selector) == Catch::Approx(moved.value); }));
+		}
 }
