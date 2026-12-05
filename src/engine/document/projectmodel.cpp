@@ -2894,10 +2894,17 @@ namespace gnubase::engine
 				Json children = Json::array();
 				for (const Bus& child : project.busses)
 					if (child.parent == bus.id)
-						children.push_back({{"name", child.name}, {"format", formatName(child.format)},
-							{"parentChannels", child.parentChannels}, {"volume", child.volume}});
+					{
+						Json entry = {{"name", child.name}, {"format", formatName(child.format)},
+							{"parentChannels", child.parentChannels}, {"volume", child.volume}};
+						if (!(child.sections == ChannelSections{}))
+							entry.update(toJson(child.sections));
+						children.push_back(std::move(entry));
+					}
 				Json entry = {{"name", bus.name}, {"format", formatName(bus.format)}, {"ports", bus.ports},
 					{"children", std::move(children)}, {"volume", bus.volume}};
+				if (!(bus.sections == ChannelSections{}))
+					entry.update(toJson(bus.sections));
 				if (mainMix)
 					entry["mainMix"] = bus.mainMix;
 				busses.push_back(std::move(entry));
@@ -2980,14 +2987,20 @@ namespace gnubase::engine
 					const ObjectId parent = project.newId();
 					created.push_back({parent, item.at("name").get<std::string>(), direction, format(item),
 						item.value("ports", std::vector<std::string>()), 0, {}, false,
-						std::clamp(item.value("volume", 0.0), g_minChannelVolume, project.maxVolume)});
+						std::clamp(item.value("volume", 0.0), g_minChannelVolume, project.maxVolume),
+						sectionsFromJson(item)});
 					for (const Json& child : item.value("children", Json::array()))
 						created.push_back({project.newId(), child.at("name").get<std::string>(), direction,
 							format(child), {}, parent, parentChannelsFromJson(child.at("parentChannels")), false,
-							std::clamp(child.value("volume", 0.0), g_minChannelVolume, project.maxVolume)});
+							std::clamp(child.value("volume", 0.0), g_minChannelVolume, project.maxVolume),
+							sectionsFromJson(child)});
 				}
 			}
 			catch (const Json::exception& error)
+			{
+				throw CommandError(std::string("the preset is invalid: ") + error.what());
+			}
+			catch (const std::invalid_argument& error)
 			{
 				throw CommandError(std::string("the preset is invalid: ") + error.what());
 			}
@@ -5345,7 +5358,8 @@ namespace gnubase::engine
 			{"bus.applyPreset", 1,
 				"Replaces the project's busses of a direction with a preset's (see bus.presets). Channels that used "
 				"the old busses move to the new bus at the same place, or to none (inputs) or the main mix "
-				"(outputs). Returns the new busses.",
+				"(outputs). Restores saved Pre, EQ and Strip sections; old presets have them off. Returns the new "
+				"busses.",
 				presetName,
 				{{"type", "object"}, {"properties", {{"busses", {{"type", "array"}}}}}, {"required", {"busses"}}},
 				false},
@@ -5353,7 +5367,8 @@ namespace gnubase::engine
 		addControl(engine,
 			{"bus.savePreset", 1,
 				"Saves the project's busses of a direction as a user preset, for every project (the user setting "
-				"audio.busPresets), replacing one of the same name. A preset named Default is applied to new projects.",
+				"audio.busPresets), replacing one of the same name. Includes parent and child Pre, EQ and Strip "
+				"settings. A preset named Default is applied to new projects.",
 				presetName, noResult, false},
 			[this, &engine](CommandContext& context)
 			{
