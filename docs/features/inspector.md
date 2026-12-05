@@ -16,6 +16,9 @@ Layout and Mod+I show and hide ([docking.md](docking.md)). It follows the event 
 #info-line.info-line          .empty without a selection, .multiple with more than one selected
   .info-empty                 "No Object Selected"
   .info-field[info-field=…]   a label and its control, a section of the set infoLine (section=…)
+    span.info-color           the event's color, its own or else its track's, as background-color and in its
+                              attribute color, neither for the default color; only the default theme shows it
+                              (#1316, themes.md)
     textdisplay[field=name]   a MIDI part's name; an audio event's clip name, disabled
     textdisplay[field=start], [field=end], [field=length]   in the ruler's time format
     select[field=topTrack], [field=bottomTrack]             a selection range's top and bottom track

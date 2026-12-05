@@ -46,6 +46,12 @@
 			st.document:GetElementById("instrument-program"):SetAttribute("value", selected)
 			st.updating = false
 		end
+		local function pasteState(st)
+			local paste = st.document:GetElementById("instrument-paste")
+			local copied = panels.clipboard
+			if copied and copied.instrument == st.channel.instrument then paste:RemoveAttribute("disabled")
+			else paste:SetAttribute("disabled", "") end
+		end
 		local function parameters(st)
 			st.instrument = nil
 			for _, instrument in ipairs(gnubase.processor.list().processors) do
@@ -83,19 +89,26 @@
 				programs[#programs + 1] = '<option value="' .. escape(program.name) .. '">' .. escape(program.name) .. '</option>'
 			end
 			st.document:GetElementById("instrument-program").inner_rml = table.concat(programs)
+			local copy = st.document:GetElementById("instrument-copy")
+			if #st.parameters > 0 then copy:RemoveAttribute("disabled") else copy:SetAttribute("disabled", "") end
+			pasteState(st)
 			title(st)
 			values(st)
 		end
 		local function automation(st)
 			st.lanes = {}
-			local reading = true
+			local reading, writing = true, false
 			for _, lane in ipairs(gnubase.automationLane.list{track = st.track}.lanes) do
 				if lane.target.type == "instrument" then
 					st.lanes[#st.lanes + 1] = lane
 					reading = reading and lane.read
+					writing = writing or lane.write
 				end
 			end
 			checked(st.document:GetElementById("instrument-read"), #st.lanes > 0 and reading)
+			local write = st.document:GetElementById("instrument-write")
+			checked(write, writing)
+			if #st.lanes > 0 then write:RemoveAttribute("disabled") else write:SetAttribute("disabled", "") end
 		end
 		function panels.change(document, element, event)
 			local st = state(document)
@@ -113,16 +126,44 @@
 			local program = element:GetAttribute("value")
 			if program ~= "" then call(st, gnubase.instrument.loadProgram, {channel = st.channel.id, program = program}) end
 		end
-		function panels.read(document)
+		function panels.automation(document, flag)
 			local st = state(document)
-			local on = document:GetElementById("instrument-read"):HasAttribute("checked")
+			local on = document:GetElementById("instrument-" .. flag):HasAttribute("checked")
 			local commands = {}
 			for _, lane in ipairs(st.lanes) do
-				commands[#commands + 1] = {command = "automationLane.set", parameters = {lane = lane.id, read = not on}}
+				commands[#commands + 1] = {command = "automationLane.set",
+					parameters = {lane = lane.id, [flag] = not on}}
 			end
 			if #commands > 0 then
 				call(st, gnubase.history.transaction, {description = "Instrument Automation", commands = commands})
 			end
+		end
+		function panels.copy(document)
+			local st = state(document)
+			local copied = {instrument = st.channel.instrument, values = {}}
+			local ok, result = call(st, gnubase.parameter.list, {channel = st.channel.id})
+			if not ok then return end
+			for _, parameter in ipairs(result.parameters) do
+				if parameter.target.type == "instrument" then
+					copied.values[#copied.values + 1] = {target = parameter.target, value = parameter.value}
+				end
+			end
+			if #copied.values == 0 then return end
+			panels.clipboard = copied
+			for _, opened in pairs(panels) do
+				if type(opened) == "table" and opened.document then pasteState(opened) end
+			end
+		end
+		function panels.paste(document)
+			local st, copied = state(document), panels.clipboard
+			if not copied or copied.instrument ~= st.channel.instrument then return end
+			local commands = {}
+			for _, parameter in ipairs(copied.values) do
+				commands[#commands + 1] = {command = "parameter.set", parameters = {channel = st.channel.id,
+					target = parameter.target, value = parameter.value}}
+			end
+			call(st, gnubase.history.transaction,
+				{description = "Paste Instrument Parameter Settings", commands = commands})
 		end
 		function panels.open(document)
 			local key = document:GetAttribute("window")
@@ -164,13 +205,22 @@
 		end
 	</script>
 </head>
-<body id="instrument-panel" onshow="InstrumentPanels.open(document)" onunload="InstrumentPanels.close(document)">
+<body id="instrument-panel" contextmenu="instrument-settings-menu" onshow="InstrumentPanels.open(document)"
+	onunload="InstrumentPanels.close(document)">
 	<h3 id="instrument-title"/>
 	<div class="toolbar">
-		<button id="instrument-read" onclick="InstrumentPanels.read(document)">Read</button>
+		<button id="instrument-read" onclick="InstrumentPanels.automation(document, 'read')">Read</button>
+		<button id="instrument-write" disabled title="Write enable for existing instrument automation lanes"
+			onclick="InstrumentPanels.automation(document, 'write')">Write</button>
+		<button id="instrument-functions" menu="instrument-settings-menu">Functions</button>
 		<select id="instrument-program" onchange="InstrumentPanels.program(document, element)"/>
 	</div>
 	<div id="instrument-parameters"/>
 	<p id="instrument-message"/>
+	<menu id="instrument-settings-menu">
+		<menuitem id="instrument-copy" onclick="InstrumentPanels.copy(document)">Copy Parameter Settings</menuitem>
+		<menuitem id="instrument-paste" disabled onclick="InstrumentPanels.paste(document)">
+			Paste Parameter Settings</menuitem>
+	</menu>
 </body>
 </rml>

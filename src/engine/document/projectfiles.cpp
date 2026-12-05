@@ -501,6 +501,119 @@ namespace gnubase::engine
 				return listRecent();
 			});
 
+		// The project file that project.renameFile and project.deleteFile change: a .dawproject file, but not the open
+		// project's. The recent projects that name it follow: to renamed, or out of the list without it.
+		const auto projectFile = [this](CommandContext& context, const char* openProblem)
+		{
+			const fs::path file = fs::u8path(context.parameters().at("file").get<std::string>());
+			std::error_code error;
+			require(foldedName(file.extension()) == g_extension && fs::is_regular_file(file, error),
+				"there is no project file " + file.u8string());
+			require(m_file.empty() || !fs::equivalent(file, fs::u8path(m_file), error), openProblem);
+			return file;
+		};
+		// Bookkeeping, as in remember: the file was renamed or deleted already.
+		const auto followRecent = [this](const fs::path& file, const std::optional<fs::path>& renamed)
+		{
+			try
+			{
+				m_recent->modify(g_recentKey,
+					[&file, &renamed](const Json& value)
+					{
+						Json files = Json::array();
+						for (const Json& other : value)
+							if (fs::u8path(other.get<std::string>()).lexically_normal() != file.lexically_normal())
+								files.push_back(other);
+							else if (renamed)
+								files.push_back(renamed->u8string());
+						return files;
+					});
+			}
+			catch (const settings::SettingsError& error)
+			{
+				logging::warning("Cannot update the recent projects for {}: {}", file.u8string(), error.what());
+			}
+		};
+		addControl(engine,
+			{"project.renameFile", 1,
+				"Renames the project file file (a .dawproject file, not the open project's) to name, a file name "
+				"without the extension, in its folder, where no other file may have it; the recent projects follow "
+				"(see project.recent). Its folder and media stay as they are. Returns the new file.",
+				objectSchema({{"file", stringSchema}, {"name", stringSchema}}, {"file", "name"}), fileResult, false},
+			[projectFile, followRecent](CommandContext& context)
+			{
+				const fs::path file = projectFile(context, "the project is open: save it under another name instead");
+				const std::string name = context.parameters().at("name").get<std::string>();
+				const std::string problem = fileNameProblem(name);
+				require(problem.empty(), problem);
+				const fs::path renamed = file.parent_path() / fs::u8path(name + g_extension);
+				std::error_code error;
+				// A name that differs only in case is the same file where the file system folds case.
+				require(!fs::exists(renamed, error) || fs::equivalent(file, renamed, error),
+					"there is a file " + renamed.filename().u8string() + " already");
+				fs::rename(file, renamed, error);
+				require(!error, "cannot rename the project file: " + error.message());
+				followRecent(file, renamed);
+				return Json{{"file", renamed.u8string()}};
+			});
+		addControl(engine,
+			{"project.deleteFile", 1,
+				"Deletes the project file file (a .dawproject file, not the open project's), and takes it out of the "
+				"recent projects (see project.recent). Its folder and the media in it stay. Returns the file "
+				"deleted.",
+				objectSchema({{"file", stringSchema}}, {"file"}), fileResult, false},
+			[projectFile, followRecent](CommandContext& context)
+			{
+				const fs::path file = projectFile(context, "the project is open: close it before deleting its file");
+				std::error_code error;
+				fs::remove(file, error);
+				require(!error, "cannot delete the project file: " + error.message());
+				followRecent(file, std::nullopt);
+				return Json{{"file", file.u8string()}};
+			});
+
+		addControl(engine,
+			{"project.inLocations", 1,
+				"The projects in the hub's user locations (the user setting hub.userLocations), which the start screen "
+				"lists: the .dawproject files in each location and in the folders directly in it, as projects have "
+				"folders of their own, by location in the setting's order and then by file. Each has its file, its "
+				"name as project.recent names it, and its location. A location that isn't there has none.",
+				objectSchema({}),
+				objectSchema({{"projects",
+								 {{"type", "array"},
+									 {"items",
+										 objectSchema({{"file", stringSchema}, {"name", stringSchema},
+														  {"location", stringSchema}},
+											 {"file", "name", "location"})}}}},
+					{"projects"}),
+				true},
+			[](CommandContext& context)
+			{
+				const auto isProject = [](const fs::directory_entry& entry)
+				{
+					std::error_code error;
+					return foldedName(entry.path().extension()) == g_extension && entry.is_regular_file(error);
+				};
+				Json projects = Json::array();
+				for (const Json& location : userSetting(context, "hub.userLocations"))
+				{
+					std::vector<fs::path> files;
+					std::error_code error;
+					for (const fs::directory_entry& entry :
+						fs::directory_iterator(fs::u8path(location.get<std::string>()), error))
+						if (isProject(entry))
+							files.push_back(entry.path());
+						else if (entry.is_directory(error))
+							for (const fs::directory_entry& inner : fs::directory_iterator(entry.path(), error))
+								if (isProject(inner))
+									files.push_back(inner.path());
+					std::sort(files.begin(), files.end());
+					for (const fs::path& file : files)
+						projects.push_back(
+							{{"file", file.u8string()}, {"name", projectFileStem(file)}, {"location", location}});
+				}
+				return Json{{"projects", std::move(projects)}};
+			});
 		addControl(engine,
 			{"project.templates", 1,
 				"The project templates, which project.new starts new projects from, sorted by name: each a name and "
