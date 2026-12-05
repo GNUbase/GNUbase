@@ -7,7 +7,12 @@ Functions that edit MIDI parts as a whole (#133, #838).
   `midi.deleteControllers`, `midi.deleteContinuousControllers`, `midi.deleteNotes`, `midi.restrictPolyphony`,
   `midi.thinOut`, `midi.reverse`, `midi.invert` and `midi.strum` (#1856: spreads the notes of each chord of the
   selection in time, so that a block chord sounds strummed — the notes' starts move by their rank in the chord times a
-  spacing and their ends stay, so the chord still ends together). Each takes `parts` and, where notes matter, the
+  spacing and their ends stay, so the chord still ends together) and `midi.stretch` (#1856: stretches the selected
+  notes as a whole, their span from the first one's start to the last one's end in project ticks over several parts,
+  to a `length` or by a `factor`, from its start or with `anchor: end` from its end; their expression points and the
+  given `controllers` in the span, or without `notes` every controller, move with them; `curve`, -1 to 1, bends it,
+  each time x of the span going to x + curve x (x - 1) of the new one: above 0 a ritardando, below 0 an accelerando;
+  it refuses to move a note before its part's start, a GNUbase addition the reference doesn't have). Each takes `parts` and, where notes matter, the
   selected `notes` (all of them if left out), since the selection is not in the document. Notes on different MIDI
   channels are separate voices: they never shorten, delete or limit each other. Variance lowers each note by a random
   part that comes from the ids of its part and itself, so it is the same every time. The functions are plain functions
@@ -128,7 +133,9 @@ Functions that edit MIDI parts as a whole (#133, #838).
   spreads each chord of the notes by the user settings `editing.strumSpacing` (the spacing between successive notes, in
   ticks of 480 to a quarter note), `editing.strumDirection` (up from the lowest note of each chord, down from the
   highest, or alternating per chord) and `editing.strumRandom` (up to this part of the spacing added to each note's
-  offset at random); Velocity... (Type with Amount, Ratio in percent, Lower and Upper, or Variance in percent;
+  offset at random); Stretch (`midi.functionsStretch`) stretches the notes from their start by `editing.stretchFactor`
+  (default 2) and `editing.stretchCurve` (default 0, linear); the parts' controllers move with the notes when no
+  note is selected, an editor's selected controller events only with the key editor's gesture; Velocity... (Type with Amount, Ratio in percent, Lower and Upper, or Variance in percent;
   velocities in MIDI 1.0 values, which it converts as playback does (`velocityFromMidi1`), so 64 less 1 is 63;
   out-of-range values are refused in the dialog's units), Delete Notes... (Minimum Length in ticks of 480 to a quarter
   note, Minimum Velocity, Remove when under with both; p. 1140) and Restrict Polyphony... ask first. Transpose Setup...
@@ -144,7 +151,9 @@ Functions that edit MIDI parts as a whole (#133, #838).
 ## Checks
 `tests/midifunctions_tests.cpp` has a test for each function — strum's spreads a C major chord up, down and alternating
 with the expected starts and unchanged ends, leaves single notes, notes on another channel and notes outside the chord
-window alone, keeps the minimum length, and gives the same random variation for a fixed seed — including `playingTracks`
+window alone, keeps the minimum length, and gives the same random variation for a fixed seed; stretch's scales notes, their expression and the given
+controllers linearly, as a ritardando and as an accelerando, and `midi.stretch` over two parts from either end, refusing
+a note before its part, undone and redone exactly — including `playingTracks`
 with solo, mute, a muted group channel and a disabled track, merge with and without `includeInserts`, merge with the
 MIDI insert effects (an arpeggio in time, a second insert on what the first played, after the modifiers; slots above the
 divider, off, bypassed or unknown left out; the same every time), merge through a transformer insert and a send keeping

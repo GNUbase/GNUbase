@@ -45,7 +45,7 @@ namespace
 			ObjectId id, Ticks position, Ticks length, int pitch, int channel = 0, uint16_t velocity = g_velocity)
 		{
 			part.notes[id] = Note{id, position, length, static_cast<uint8_t>(pitch), velocity,
-				static_cast<uint8_t>(channel), g_defaultReleaseVelocity, std::nullopt, 1.0, 0.0, {}, {}, {}};
+				static_cast<uint8_t>(channel), g_defaultReleaseVelocity, std::nullopt, 1.0, 0.0, false, {}, {}, {}};
 			return *this;
 		}
 
@@ -788,6 +788,63 @@ TEST_CASE("strum spreads the notes of each chord in time, keeping their ends", "
 		strum(first, NoteSelection(), settings);
 		strum(second, NoteSelection(), settings);
 		CHECK(notesOf(first) == notesOf(second));
+	}
+}
+
+TEST_CASE("stretch scales notes, their expression and the given controllers, linear or with a curve", "[unit]")
+{
+	// Notes at 0, 1 and 3 quarters; the first two are selected, with a controller at 1 quarter.
+	PartBuilder builder;
+	builder.note(1, 0, g_quarter, 60).note(2, g_quarter, g_quarter, 62).note(3, 3 * g_quarter, g_quarter, 64);
+	builder.cc(10, g_quarter, 1, 64).cc(11, g_quarter, 7, 64);
+	builder.part.notes.at(1).expressions = {{gnubase::plugin::NoteExpression::Tuning, g_quarter / 2, 0.75}};
+	const MidiPart original = builder.part;
+	const NoteSelection selected(std::set<ObjectId>{1, 2});
+
+	SECTION("linear: everything in the span scales by one factor, the rest stays")
+	{
+		MidiPart part = original;
+		stretch(part, 0, selected, {10}, StretchSpan{0, 2 * g_quarter, 0, 4 * g_quarter, 0.0});
+		CHECK(start(part, 1) == 0);
+		CHECK(length(part, 1) == 2 * g_quarter);
+		CHECK(part.notes.at(1).expressions.at(0).position == g_quarter);
+		CHECK(start(part, 2) == 2 * g_quarter);
+		CHECK(length(part, 2) == 2 * g_quarter);
+		CHECK(part.notes.at(3) == original.notes.at(3));
+		CHECK(part.controllers.at(10).position == 2 * g_quarter);
+		CHECK(part.controllers.at(11).position == g_quarter); // not given
+	}
+
+	// Four notes a quarter apart, the span kept at four quarters: only the curve moves them.
+	const MidiPart even = PartBuilder()
+							  .note(1, 0, g_quarter, 60)
+							  .note(2, g_quarter, g_quarter, 62)
+							  .note(3, 2 * g_quarter, g_quarter, 64)
+							  .note(4, 3 * g_quarter, g_quarter, 65)
+							  .part;
+	const auto starts = [](const MidiPart& part)
+	{ return std::vector<Ticks>{start(part, 1), start(part, 2), start(part, 3), start(part, 4)}; };
+	SECTION("ritardando: the notes come gradually further apart, each ending where the next starts")
+	{
+		MidiPart part = even;
+		stretch(part, 0, NoteSelection(), {}, StretchSpan{0, 4 * g_quarter, 0, 4 * g_quarter, 0.5});
+		CHECK(starts(part) == std::vector<Ticks>{0, 5 * g_quarter / 8, 3 * g_quarter / 2, 21 * g_quarter / 8});
+		CHECK(length(part, 1) == 5 * g_quarter / 8);
+		CHECK(start(part, 4) + length(part, 4) == 4 * g_quarter);
+	}
+	SECTION("accelerando: the notes come gradually closer together")
+	{
+		MidiPart part = even;
+		stretch(part, 0, NoteSelection(), {}, StretchSpan{0, 4 * g_quarter, 0, 4 * g_quarter, -0.5});
+		CHECK(starts(part) == std::vector<Ticks>{0, 11 * g_quarter / 8, 5 * g_quarter / 2, 27 * g_quarter / 8});
+		CHECK(length(part, 4) == 5 * g_quarter / 8);
+	}
+	SECTION("a part that starts later maps the span in project ticks")
+	{
+		MidiPart part = even;
+		stretch(part, g_quarter, NoteSelection(), {},
+			StretchSpan{g_quarter, 5 * g_quarter, 2 * g_quarter, 4 * g_quarter, 0.0});
+		CHECK(starts(part) == std::vector<Ticks>{g_quarter, 3 * g_quarter / 2, 2 * g_quarter, 5 * g_quarter / 2});
 	}
 }
 
@@ -2161,6 +2218,7 @@ TEST_CASE("every MIDI function is a command that records an undo step", "[integr
 		{"midi.invert", {{"parts", parts}}},
 		{"midi.strum",
 			{{"parts", parts}, {"spacing", "1/16"}, {"direction", "alternating"}, {"random", 0.5}, {"seed", 7}}},
+		{"midi.stretch", {{"parts", parts}, {"factor", 1.5}, {"curve", 0.3}}},
 		{"midi.dissolve", {{"parts", parts}, {"by", "pitch"}}},
 		{"midi.dissolve", {{"parts", parts}, {"by", "pitch"}, {"to", "lanes"}}},
 		{"midi.bounce", {{"parts", parts}}},
@@ -2288,6 +2346,108 @@ TEST_CASE("MIDI function commands change parts, announce them and check their pa
 	const Json notes = fixture.partJson().at("notes");
 	CHECK(notes[0].at("length") == g_quarter);
 	CHECK(notes[1].at("length") == 30);
+}
+
+TEST_CASE("midi.stretch stretches the selected notes with their expression and controllers over parts", "[integration]")
+{
+	Engine engine;
+	Client client{engine};
+	const ObjectId track = run(client, "track.add", {{"type", "midi"}}).at("track").at("id").get<ObjectId>();
+	const auto addPart = [&](Ticks position)
+	{
+		return run(client, "midiPart.add", {{"track", track}, {"position", position}, {"length", 8 * g_quarter}})
+			.at("part")
+			.at("id")
+			.get<ObjectId>();
+	};
+	const auto addNote = [&](ObjectId part, Ticks position)
+	{
+		const Json expressions = {{{"type", "tuning"}, {"position", g_quarter / 2}, {"value", 1.0}}};
+		return run(client, "note.add",
+			{{"part", part},
+				{"notes",
+					{{{"position", position}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5},
+						{"expressions", expressions}}}}})
+			.at("notes")
+			.at(0)
+			.at("id")
+			.get<ObjectId>();
+	};
+	// Notes at 1 and 2 quarters in the first part, at 3 (1 in its part) in the second, which starts at 2; a note at 6
+	// quarters that isn't selected and a controller at 2 quarters.
+	const ObjectId first = addPart(0);
+	const ObjectId second = addPart(2 * g_quarter);
+	const std::vector<ObjectId> notes = {
+		addNote(first, g_quarter), addNote(first, 2 * g_quarter), addNote(second, g_quarter)};
+	const ObjectId outside = addNote(first, 6 * g_quarter);
+	const ObjectId controller = run(client, "controller.add",
+		{{"part", first}, {"controllers", {{{"position", 2 * g_quarter}, {"number", 1}, {"value", 0.5}}}}})
+									.at("controllers")
+									.at(0)
+									.at("id")
+									.get<ObjectId>();
+	const Json before = run(client, "project.get");
+	const auto noteOf = [&](ObjectId id)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& part : project.at("midiParts"))
+			for (const Json& note : part.at("notes"))
+				if (note.at("id") == id)
+					return note;
+		return Json();
+	};
+	const auto position = [&](ObjectId id) { return noteOf(id).at("position").get<Ticks>(); };
+	const Json selection = {{"parts", {first, second}}, {"notes", notes}, {"controllers", {controller}}};
+
+	// The span from 1 to 4 quarters, doubled from its start: notes, expression and the controller scale by 2.
+	Json parameters = selection;
+	parameters["factor"] = 2.0;
+	CHECK(run(client, "midi.stretch", parameters).at("parts") == Json{first, second});
+	CHECK(position(notes[0]) == g_quarter);
+	CHECK(position(notes[1]) == 3 * g_quarter);
+	CHECK(position(notes[2]) == 3 * g_quarter); // 5 quarters in the project
+	CHECK(noteOf(notes[2]).at("length") == 2 * g_quarter);
+	CHECK(noteOf(notes[0]).at("expressions").at(0).at("position") == g_quarter);
+	CHECK(run(client, "project.get").at("midiParts").at(0).at("controllers").at(0).at("position") == 3 * g_quarter);
+	CHECK(position(outside) == 6 * g_quarter);
+	CHECK(run(client, "history.get").at("steps").back().at("action") == "Stretch");
+
+	// Undo and redo restore every note exactly.
+	const Json after = run(client, "project.get");
+	run(client, "history.undo");
+	CHECK(run(client, "project.get") == before);
+	run(client, "history.redo");
+	CHECK(run(client, "project.get") == after);
+	run(client, "history.undo");
+
+	// From its end to 2 quarters long, with a ritardando: the end stays, the notes in between come later.
+	parameters = selection;
+	parameters["length"] = 2 * g_quarter;
+	parameters["anchor"] = "end";
+	parameters["curve"] = 1.0;
+	run(client, "midi.stretch", parameters);
+	CHECK(position(notes[0]) == 2 * g_quarter);
+	CHECK(position(notes[1]) == (2 * g_quarter) + (2 * g_quarter / 9)); // x = 1/3: 2 quarters * 1/9
+	CHECK(position(notes[2]) + (2 * g_quarter) + noteOf(notes[2]).at("length").get<Ticks>() == 4 * g_quarter);
+	run(client, "history.undo");
+
+	// Nothing moves before its part's start, and the parameters are checked.
+	parameters = selection;
+	parameters["length"] = 6 * g_quarter;
+	parameters["anchor"] = "end";
+	CHECK_THAT(reject(client, "midi.stretch", parameters), ContainsSubstring("before its part"));
+	CHECK(run(client, "project.get") == before);
+	CHECK_THAT(reject(client, "midi.stretch", selection), ContainsSubstring("factor or length"));
+	parameters = selection;
+	parameters["factor"] = 0.0;
+	CHECK_THAT(reject(client, "midi.stretch", parameters), ContainsSubstring("factor must be positive"));
+	parameters["factor"] = 1.0;
+	parameters["curve"] = 1.5;
+	CHECK_THAT(reject(client, "midi.stretch", parameters), ContainsSubstring("curve must be -1 to 1"));
+	parameters = selection;
+	parameters["factor"] = 1.0;
+	parameters["controllers"] = {12345};
+	CHECK_THAT(reject(client, "midi.stretch", parameters), ContainsSubstring("no controller 12345"));
 }
 
 TEST_CASE("merge, dissolve and bounce commands return and announce the parts and tracks they make", "[integration]")

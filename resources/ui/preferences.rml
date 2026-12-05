@@ -317,7 +317,9 @@
 				{key = "editing.strumSpacing", label = "Strum Spacing", unit = "Ticks"},
 				{key = "editing.strumDirection", label = "Strum Direction", choices = {
 					{"up", "Up"}, {"down", "Down"}, {"alternating", "Alternating"}}},
-				{key = "editing.strumRandom", label = "Strum Random Variation"}}},
+				{key = "editing.strumRandom", label = "Strum Random Variation"},
+				{key = "editing.stretchFactor", label = "Stretch Factor"},
+				{key = "editing.stretchCurve", label = "Stretch Curve"}}},
 			{id = "editing-tool-modifiers", parent = "Editing", name = "Tool Modifiers", custom = "toolModifiers",
 				keys = {"ui.toolModifiers"}},
 			{id = "editing-tools", parent = "Editing", name = "Tools", items = {
@@ -339,6 +341,7 @@
 				{key = "ui.smallestTrackHeightForData", label = "Smallest Track Height to Show Data", unit = "dp"},
 				{key = "ui.smallestTrackHeightForName", label = "Smallest Track Height to Show Name", unit = "dp"}}},
 			{id = "event-display-audio", parent = "Event Display", name = "Audio", items = {
+				{key = "ui.appendClipName", label = "Append Clip Name to Event Name"},
 				{key = "ui.waveformBrightness", label = "Waveform Brightness", unit = "%"}}},
 			{id = "event-display-folders", parent = "Event Display", name = "Folders", items = {
 				{key = "ui.folderData", label = "Show Data on Folder Tracks", choices = {

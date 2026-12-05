@@ -815,14 +815,15 @@ namespace gnubase::engine
 
 	Json toJson(const AudioEvent& event)
 	{
-		Json json = {{"id", event.id}, {"track", event.track}, {"clip", event.clip}, {"position", event.position.value},
-			{"offset", event.offset}, {"length", event.length}, {"volume", event.volume}, {"mute", event.mute},
-			{"lock", event.lock}, {"invertPhase", event.invertPhase}, {"fadeIn", toJson(event.fadeIn)},
-			{"fadeOut", toJson(event.fadeOut)}, {"crossfade", toJson(event.crossfade)},
-			{"snapPoint", event.snapPoint ? Json(*event.snapPoint) : Json()}, {"color", colorJson(event.color)},
-			{"part", event.part}, {"lane", event.lane}, {"volumeCurve", toJson(event.volumeCurve)},
-			{"front", event.front}, {"rank", event.rank}, {"rootKey", rootKeyName(event.rootKey)},
-			{"globalTranspose", event.independent ? "independent" : "follow"}, {"transpose", event.transpose}};
+		Json json = {{"id", event.id}, {"track", event.track}, {"clip", event.clip}, {"name", event.name},
+			{"position", event.position.value}, {"offset", event.offset}, {"length", event.length},
+			{"volume", event.volume}, {"mute", event.mute}, {"lock", event.lock}, {"invertPhase", event.invertPhase},
+			{"fadeIn", toJson(event.fadeIn)}, {"fadeOut", toJson(event.fadeOut)},
+			{"crossfade", toJson(event.crossfade)}, {"snapPoint", event.snapPoint ? Json(*event.snapPoint) : Json()},
+			{"color", colorJson(event.color)}, {"part", event.part}, {"lane", event.lane},
+			{"volumeCurve", toJson(event.volumeCurve)}, {"front", event.front}, {"rank", event.rank},
+			{"rootKey", rootKeyName(event.rootKey)}, {"globalTranspose", event.independent ? "independent" : "follow"},
+			{"transpose", event.transpose}};
 		// Only an origin in the event's time base still counts (#145): one from before the track's time base changed
 		// is gone, as the event isn't where quantizing put it.
 		if (const auto& origin = event.quantizeOrigin; origin &&
@@ -858,6 +859,8 @@ namespace gnubase::engine
 			json["probability"] = note.probability;
 		if (note.velocityVariance != 0.0)
 			json["velocityVariance"] = note.velocityVariance;
+		if (note.mute)
+			json["mute"] = true;
 		if (!note.articulations.empty())
 			json["articulations"] = note.articulations;
 		if (!note.mutedArticulations.empty())
@@ -2482,6 +2485,36 @@ namespace gnubase::engine
 					channel.output = 0;
 			}
 		}
+
+		// A MIDI part's note as toJson(Note) writes it.
+		Note noteFromJson(const Json& n, ObjectId part)
+		{
+			Note note;
+			note.id = n.at("id").get<ObjectId>();
+			note.position = n.at("position").get<time::Ticks>();
+			note.length = n.at("length").get<time::Ticks>();
+			// Checked as the DAWproject import does: drum maps and the editors take a pitch as an index (#882).
+			const std::string noteName = "note " + std::to_string(note.id) + " of MIDI part " + std::to_string(part);
+			note.pitch = static_cast<uint8_t>(checkedNumber(n.at("pitch"), 0.0, 127.0, noteName + " pitch"));
+			note.velocity = velocityFrom(n.at("velocity"));
+			note.channel = static_cast<uint8_t>(checkedNumber(n.at("channel"), 0.0, 15.0, noteName + " channel"));
+			if (n.contains("releaseVelocity")) // projects saved before #137 don't have it
+				note.releaseVelocity =
+					static_cast<uint16_t>(std::lround(n.at("releaseVelocity").get<double>() * g_maxVelocity));
+			if (n.contains("origin"))
+				note.origin = QuantizeOrigin{
+					timingFrom(n.at("origin").at("original")), timingFrom(n.at("origin").at("quantized"))};
+			note.probability = std::clamp(n.value("probability", 1.0), 0.0, 1.0);
+			note.velocityVariance = std::clamp(n.value("velocityVariance", 0.0), -1.0, 1.0);
+			note.mute = n.value("mute", false);
+			note.articulations = n.value("articulations", std::vector<std::string>()); // before #175 none
+			// Only the note's own attributes, each once, as note.add and note.set take them (#1684, #1762).
+			note.mutedArticulations = n.value("mutedArticulations", std::vector<std::string>());
+			note.mutedArticulations = mutedArticulationsFrom(Json::object(), note, noteName);
+			note.expressions = expressionsFromJson(n.value("expressions", Json::array()), noteName + " expressions",
+				std::numeric_limits<time::Ticks>::max(), true);
+			return note;
+		}
 	}
 
 	Project projectFromJson(const Json& json)
@@ -2891,6 +2924,7 @@ namespace gnubase::engine
 			event.track = item.at("track").get<ObjectId>();
 			event.position = {base(event.track), item.at("position").get<int64_t>()};
 			event.clip = item.at("clip").get<ObjectId>();
+			event.name = item.value("name", std::string()); // files from before #1313 have only their clip's
 			event.offset = item.at("offset").get<time::Samples>();
 			event.length = item.at("length").get<time::Samples>();
 			event.volume = item.value("volume", 0.0); // files from before event volume and mute
@@ -2926,10 +2960,7 @@ namespace gnubase::engine
 			return event;
 		};
 		for (const Json& item : json.at("audioEvents"))
-		{
-			const AudioEvent event = readAudioEvent(item);
-			project.audioEvents[event.id] = event;
-		}
+			project.audioEvents.insert_or_assign(item.at("id").get<ObjectId>(), readAudioEvent(item));
 		const auto readAudioPart = [&base](const Json& item)
 		{
 			AudioPart part;
@@ -2980,31 +3011,8 @@ namespace gnubase::engine
 			part.patternOffset = item.value("patternOffset", time::Ticks{0}); // nor from before #1040
 			for (const Json& n : item.at("notes"))
 			{
-				Note note;
-				note.id = n.at("id").get<ObjectId>();
-				note.position = n.at("position").get<time::Ticks>();
-				note.length = n.at("length").get<time::Ticks>();
-				// Checked as the DAWproject import does: drum maps and the editors take a pitch as an index (#882).
-				const std::string noteName =
-					"note " + std::to_string(note.id) + " of MIDI part " + std::to_string(part.id);
-				note.pitch = static_cast<uint8_t>(checkedNumber(n.at("pitch"), 0.0, 127.0, noteName + " pitch"));
-				note.velocity = velocityFrom(n.at("velocity"));
-				note.channel = static_cast<uint8_t>(checkedNumber(n.at("channel"), 0.0, 15.0, noteName + " channel"));
-				if (n.contains("releaseVelocity")) // projects saved before #137 don't have it
-					note.releaseVelocity =
-						static_cast<uint16_t>(std::lround(n.at("releaseVelocity").get<double>() * g_maxVelocity));
-				if (n.contains("origin"))
-					note.origin = QuantizeOrigin{
-						timingFrom(n.at("origin").at("original")), timingFrom(n.at("origin").at("quantized"))};
-				note.probability = std::clamp(n.value("probability", 1.0), 0.0, 1.0);
-				note.velocityVariance = std::clamp(n.value("velocityVariance", 0.0), -1.0, 1.0);
-				note.articulations = n.value("articulations", std::vector<std::string>()); // before #175 none
-				// Only the note's own attributes, each once, as note.add and note.set take them (#1684, #1762).
-				note.mutedArticulations = n.value("mutedArticulations", std::vector<std::string>());
-				note.mutedArticulations = mutedArticulationsFrom(Json::object(), note, noteName);
-				note.expressions = expressionsFromJson(n.value("expressions", Json::array()), noteName + " expressions",
-					std::numeric_limits<time::Ticks>::max(), true);
-				part.notes[note.id] = note;
+				Note note = noteFromJson(n, part.id);
+				part.notes[note.id] = std::move(note);
 			}
 			for (const Json& c : item.at("controllers"))
 			{
