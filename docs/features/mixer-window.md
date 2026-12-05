@@ -236,9 +236,10 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 
 ## Not yet
 
-The Zones tab (locking channels to the left and right), the History and Snapshots tabs and the right zone; the channel
-overview, the meter bridge, the inserts section (#113) and the channel meters' colors (the +3 dB digital scale's color
-handles, pp. 467-468, [metering.md](metering.md)); channel visibility configurations, linking mixers
+The Zones tab (locking channels to the left and right), the History tab, the Snapshots tab and the toolbar's snapshot
+buttons (the snapshots themselves are in the engine: [mixer-snapshots.md](mixer-snapshots.md)) and the right zone; the
+channel overview, the meter bridge, the inserts section (#113) and the channel meters' colors (the +3 dB digital scale's
+color handles, pp. 467-468, [metering.md](metering.md)); channel visibility configurations, linking mixers
 ([link-groups.md](link-groups.md) links channels), the zoom palette's Set Number of Channels and the transport buttons
 of the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and
 the Functions menu's other items (pp. 461-462): Scroll to Selected Channel, Link Sections to Configurations, Control

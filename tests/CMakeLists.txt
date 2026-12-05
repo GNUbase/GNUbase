@@ -147,6 +147,7 @@ add_executable(gnubase-tests
 	mixdown_tests.cpp
 	mixdown_ui_tests.cpp
 	mixer_tests.cpp
+	mixersnapshots_tests.cpp
 	mixerviews_tests.cpp
 	mixerwindow_tests.cpp
 	monitoring_tests.cpp
