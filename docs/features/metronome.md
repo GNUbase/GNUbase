@@ -158,7 +158,8 @@ entries. Click Patterns UI tests cover count and accent edits, mute, escaped pre
 Cancel, signature creation, renaming and deletion, invalid drafts, drafts across signatures, live audition and
 preserving remote edits to other signatures. Transport pattern tests run at 1024x600 and 1024x684, checking cursor
 following, count/accent/mute edits that change engine state, invalid counts, saved and loaded presets, preserved
-sounds/history/transport, project replacement and the panel editor.
+sounds/history/transport, project replacement and the panel editor. Optional-section centring is checked with Click
+Pattern hidden and shown at widths of 800, 900 and 1000 pixels.
 
 ## Processing
 - The metronome is a built-in processor (`Metronome`), added to the graph as its last node, so that the switch turns the click on without a rebuild. Its mono output goes to the chosen output busses, its events to the destination instrument channel, so busses sum it in their fixed order like every other input.

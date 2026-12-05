@@ -115,6 +115,36 @@ namespace
 	}
 }
 
+TEST_CASE("optional click patterns keep the transport sections centred when hidden or shown", "[ui]")
+{
+	test::UiApp app({GENERATE(800, 900, 1000), 600});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "transportBar", true);
+	for (const char* section : {"locators", "locatorRange", "punchPoints", "transportControls", "timeDisplays"})
+		app.appUi().docking().setSectionHidden("project", "transport", section, true);
+	for (const bool shown : {false, true, false})
+	{
+		app.appUi().docking().setSectionHidden("project", "transport", "clickPattern", !shown);
+		REQUIRE(app.waitUntil([&app, shown] { return element(app, "#click-pattern").at("visible") == shown; }));
+		app.shell().step(std::chrono::milliseconds(0));
+		const Json bar = element(app, "#transport-bar").at("box");
+		int first = bar.at("x").get<int>() + bar.at("width").get<int>();
+		int last = bar.at("x").get<int>();
+		for (const Json& section : elements(app, "#transport-bar [section]"))
+			if (section.at("visible").get<bool>())
+			{
+				const Json& box = section.at("box");
+				first = std::min(first, box.at("x").get<int>());
+				last = std::max(last, box.at("x").get<int>() + box.at("width").get<int>());
+			}
+		const int leftGap = first - bar.at("x").get<int>();
+		const int rightGap = bar.at("x").get<int>() + bar.at("width").get<int>() - last;
+		REQUIRE(first < last);
+		CHECK(std::abs(leftGap - rightGap) <= 2);
+	}
+}
+
 TEST_CASE("transport click patterns follow the cursor and edit the current signature in a compact editor", "[ui]")
 {
 	test::UiApp app({1024, GENERATE(600, 684)});
