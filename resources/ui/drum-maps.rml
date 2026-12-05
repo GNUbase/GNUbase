@@ -5,9 +5,11 @@
      undo step: New Map, New Copy and Remove run drumMap.add and drumMap.remove; Save chooses a file for the map
      (gnubase.ui.saveDrumMap) and Load runs drumMap.load. The map's name and its sounds' settings, in the map's order,
      go to drumMap.set as they change, text fields with Enter or when they lose the focus: the name, the snap as a note
-     value, mute, the I-note and O-note as a name such as C1 or a number, the channel as 1-16 or Any and the output,
-     Default for the track's. A change the engine refuses shows its message and the field as it was. It follows
-     drumMap.added, changed and removed and project.reset, so that it shows the maps as they are after a load, an undo
+     value, mute, the I-note and O-note as a name such as C1 or a number, the channel as 1-16 or Any and the output as a
+     pop-up of the MIDI output ports (Default for the track's). A change the engine refuses shows its message and the
+     field as it was. A click on a sound's pitch auditions it (drumMap.audition), on the sound's own output or, for a
+     Default sound, on the Output pop-up in the lower left corner (p. 1236). It follows drumMap.added, changed and
+     removed, midi.changed and project.reset, so that it shows the maps and the ports as they are after a load, an undo
      or a change through MCP or Lua; it selects a map that comes. -->
 <rml>
 <head>
@@ -63,7 +65,7 @@
 			overflow-y: auto;
 		}
 
-		.sound-row input.text, .sound-row span, .sound-row input.checkbox
+		.sound-row input.text, .sound-row span, .sound-row input.checkbox, .sound-row select
 		{
 			margin-right: 4dp;
 		}
@@ -71,6 +73,16 @@
 		.sound-row .pitch
 		{
 			width: 44dp;
+		}
+
+		.maps .map-row .label
+		{
+			width: 40dp;
+		}
+
+		.maps .map-row select
+		{
+			width: 140dp;
 		}
 
 		.sound-row .name
@@ -122,6 +134,9 @@
 
 		local maps = {}
 		local selected = 1
+		local outputPorts = {} -- the MIDI output ports of midi.ports: {key, name}, as a chooser lists them
+		local auditionOutput = "" -- the Output pop-up's port, for a Default sound auditioned here (p. 1236)
+		local sounding = nil -- {map, pitch, output} of the auditioned note that is on, or nil
 
 		local function escape(text)
 			return (tostring(text):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;"))
@@ -166,8 +181,6 @@
 				return pitchName(sound[key])
 			elseif key == "channel" then
 				return sound.channel == nil and "Any" or tostring(sound.channel + 1)
-			elseif key == "output" then
-				return sound.output == "" and "Default" or sound.output
 			end
 			return tostring(sound[key])
 		end
@@ -176,6 +189,59 @@
 			return '<input type="text" class="text ' .. class .. '" pitch="' .. pitch .. '" key="' .. key ..
 				'" value="' .. escape(value) .. '" onchange="DrumMaps.change(document, event)"' ..
 				' onblur="DrumMaps.change(document, event)"/>'
+		end
+
+		-- The sound's Output as a pop-up of the MIDI output ports (p. 1238): Default for the track's, the ports, and
+		-- one that isn't there now last, as unavailable.
+		local function outputSelect(pitch, value)
+			local options = {'<option value=""' .. (value == "" and " selected" or "") .. ">Default</option>"}
+			local found = value == ""
+			for _, port in ipairs(outputPorts) do
+				options[#options + 1] = '<option value="' .. escape(port[1]) .. '"' ..
+					(port[1] == value and " selected" or "") .. ">" .. escape(port[2]) .. "</option>"
+				found = found or port[1] == value
+			end
+			if not found and value ~= "" then
+				options[#options + 1] = '<option value="' .. escape(value) .. '" selected>' .. escape(value) ..
+					" (unavailable)</option>"
+			end
+			return '<select class="output" pitch="' .. pitch ..
+				'" key="output" onchange="DrumMaps.change(document, event)">' .. table.concat(options) .. "</select>"
+		end
+
+		-- The MIDI output ports, for the sounds' Output choosers and the setup's Output pop-up.
+		local function readPorts()
+			outputPorts = {}
+			local ok, result = pcall(gnubase.midi.ports)
+			if ok and type(result) == "table" and result.ports ~= nil then
+				for _, port in ipairs(result.ports) do
+					if not port.input and port.visible ~= false and port.present ~= false then
+						outputPorts[#outputPorts + 1] = {port.backend .. "/out/" .. port.id, port.showAs or port.id}
+					end
+				end
+			end
+		end
+
+		-- The Output pop-up in the lower left corner (p. 1236), which a Default sound auditioned here plays on. It
+		-- starts on the editor's active track's MIDI output port when there is one, else on the first port.
+		local function fillAuditionOutput(document)
+			local select = document:GetElementById("drum-map-output")
+			local kept = false
+			for _, port in ipairs(outputPorts) do
+				if port[1] == auditionOutput then
+					kept = true
+				end
+			end
+			if not kept and #outputPorts > 0 then
+				auditionOutput = outputPorts[1][1]
+			end
+			local options = {}
+			for _, port in ipairs(outputPorts) do
+				options[#options + 1] = '<option value="' .. escape(port[1]) .. '"' ..
+					(port[1] == auditionOutput and " selected" or "") .. ">" .. escape(port[2]) .. "</option>"
+			end
+			select.inner_rml = table.concat(options)
+			select:SetAttribute("value", auditionOutput)
 		end
 
 		-- While rows are written, their check boxes announce changes that aren't the user's.
@@ -195,11 +261,14 @@
 				return
 			end
 			document:GetElementById("drum-map-name"):SetAttribute("value", map.name)
+			fillAuditionOutput(document)
 			-- The sounds in the map's order, from the top (pp. 1236-1237).
 			local rows = {}
 			for _, pitch in ipairs(map.order) do
 				local sound = map.sounds[pitch + 1]
-				rows[#rows + 1] = '<div class="map-row sound-row" pitch="' .. pitch .. '"><span class="pitch">' ..
+				rows[#rows + 1] = '<div class="map-row sound-row" pitch="' .. pitch ..
+					'"><span class="pitch" pitch="' .. pitch ..
+					'" title="Audition" onclick="DrumMaps.audition(document, event)">' ..
 					pitchName(pitch) .. "</span>" .. field(pitch, "name", sound.name, "name") ..
 					field(pitch, "snap", sound.snap, "note") ..
 					'<input type="checkbox" class="checkbox mute" pitch="' .. pitch .. '" key="mute"' ..
@@ -207,7 +276,7 @@
 					field(pitch, "iNote", shown(sound, "iNote"), "note") ..
 					field(pitch, "oNote", shown(sound, "oNote"), "note") ..
 					field(pitch, "channel", shown(sound, "channel"), "note") ..
-					field(pitch, "output", shown(sound, "output"), "output") .. "</div>"
+					outputSelect(pitch, sound.output) .. "</div>"
 			end
 			filling = true
 			document:GetElementById("drum-map-sounds").inner_rml = table.concat(rows)
@@ -250,6 +319,9 @@
 			if busy or document == nil then
 				return
 			end
+			if event.name == "midi.changed" then
+				readPorts()
+			end
 			local added = event.name == "drumMap.added" and type(event.data.map) == "table"
 			reload()
 			for index, map in ipairs(maps) do
@@ -260,17 +332,26 @@
 			dialog.show(document)
 		end
 
-		-- The map of the editor's active track: the editor window's, else the lower zone's.
-		local function editorMap(project)
+		-- The editor's active track: the editor window's, else the lower zone's.
+		local function editorTrack(project)
 			for _, name in ipairs({"window", "lower"}) do
 				local ok, view = pcall(gnubase.editor.get, {editor = name})
 				if ok and view.open and view.activeTrack ~= 0 then
 					for _, track in ipairs(project.tracks or {}) do
-						if track.id == view.activeTrack and (track.drumMap or 0) ~= 0 then
-							return track.drumMap
+						if track.id == view.activeTrack then
+							return track
 						end
 					end
 				end
+			end
+			return nil
+		end
+
+		-- The map of the editor's active track.
+		local function editorMap(project)
+			local track = editorTrack(project)
+			if track ~= nil and (track.drumMap or 0) ~= 0 then
+				return track.drumMap
 			end
 			return nil
 		end
@@ -279,14 +360,30 @@
 			dialog.document = document
 			if not dialog.subscribed then
 				dialog.subscribed = true
-				for _, name in ipairs({"drumMap.added", "drumMap.changed", "drumMap.removed", "project.reset"}) do
+				for _, name in ipairs({"drumMap.added", "drumMap.changed", "drumMap.removed", "midi.changed",
+					"project.reset"}) do
 					gnubase.on(name, follow)
 				end
 			end
-			local id = editorMap(reload())
+			readPorts()
+			local project = reload()
+			local id = editorMap(project)
 			for index, map in ipairs(maps) do
 				if map.id == id then
 					selected = index
+				end
+			end
+			-- The Output pop-up starts on the active track's MIDI output port when it has one (p. 1236).
+			local track = editorTrack(project)
+			if track ~= nil then
+				for _, channel in ipairs(project.channels or {}) do
+					if channel.id == track.channel and type(channel.midiPort) == "string" then
+						for _, port in ipairs(outputPorts) do
+							if port[1] == channel.midiPort then
+								auditionOutput = channel.midiPort
+							end
+						end
+					end
 				end
 			end
 			message(document, "")
@@ -331,12 +428,14 @@
 				local channel = math.tointeger(tonumber(text))
 				return channel ~= nil and channel - 1 or nil
 			elseif key == "output" then
-				return text == "Default" and "" or text
+				-- The chooser's value: "" for Default, else the port's key (p. 1238).
+				return text
 			end
 			return text
 		end
 
-		-- A sound's field or mute changed; text fields change with Enter or when they lose the focus.
+		-- A sound's field or mute changed; text fields change with Enter or when they lose the focus, the Output
+		-- chooser with its choice.
 		function dialog.change(document, event)
 			if filling then
 				return
@@ -350,12 +449,13 @@
 			end
 			local sound = map.sounds[pitch + 1]
 			local text = ""
+			local select = element.tag_name == "select"
 			if key ~= "mute" then
-				if event.type == "change" and not event.parameters.linebreak then
+				if event.type == "change" and not select and not event.parameters.linebreak then
 					return
 				end
 				text = element:GetAttribute("value") or ""
-				if text == shown(sound, key) then
+				if text == (key == "output" and sound.output or shown(sound, key)) then
 					return
 				end
 			end
@@ -365,11 +465,63 @@
 			if value == nil then
 				message(document, key .. " can't be " .. text)
 			end
-			if not ok and key ~= "mute" then
+			if select then
+				-- The chooser shows what the map has now. Setting its value fires another change, and rebuilding
+				-- the rows here would take the options out from under the select while it dispatches this change, so
+				-- the drumMap.changed event shows them again.
+				filling = true
+				element:SetAttribute("value", ok and current().sounds[pitch + 1].output or sound.output)
+				filling = false
+			elseif not ok and key ~= "mute" then
 				element:SetAttribute("value", shown(sound, key))
 			elseif ok and key ~= "mute" then
 				element:SetAttribute("value", shown(current().sounds[pitch + 1], key))
 			end
+		end
+
+		-- A click on a sound's pitch auditions it (p. 1236): on the sound's own output, or, for a Default sound, on
+		-- the Output pop-up's port; the note that sounded before ends.
+		function dialog.audition(document, event)
+			local element = event.target_element
+			local pitch = tonumber(element:GetAttribute("pitch") or "")
+			local map = current()
+			if map == nil or pitch == nil then
+				return
+			end
+			dialog.endAudition()
+			local sound = map.sounds[pitch + 1]
+			local parameters = {map = map.id, pitch = pitch, on = true, velocity = 100}
+			if sound.output == "" then
+				parameters.output = auditionOutput
+			end
+			local ok, failure = pcall(gnubase.drumMap.audition, parameters)
+			if ok then
+				sounding = {map.id, pitch, sound.output == "" and auditionOutput or nil}
+			else
+				message(document, failure)
+			end
+		end
+
+		-- Ends the auditioned note, if one sounds.
+		function dialog.endAudition()
+			if sounding == nil then
+				return
+			end
+			local off = {map = sounding[1], pitch = sounding[2], on = false}
+			if sounding[3] ~= nil then
+				off.output = sounding[3]
+			end
+			pcall(gnubase.drumMap.audition, off)
+			sounding = nil
+		end
+
+		function dialog.auditionOutput(document, event)
+			auditionOutput = event.target_element:GetAttribute("value") or ""
+		end
+
+		function dialog.unload(document)
+			dialog.endAudition()
+			dialog.document = nil
 		end
 
 		-- New Map and New Copy (p. 1236): the new map is selected.
@@ -403,12 +555,17 @@
 		end
 	</script>
 </head>
-<body onshow="DrumMaps.open(document)" onunload="DrumMaps.document = nil">
+<body onshow="DrumMaps.open(document)" onunload="DrumMaps.unload(document)">
 	<dialog id="drum-maps-dialog">
 		<div class="dialog-titlebar">Drum Map Setup</div>
 		<div class="content">
 			<div class="maps">
 				<listview id="drum-maps" onchange="DrumMaps.select(document)"/>
+				<div class="map-row">
+					<span class="label">Output</span>
+					<select id="drum-map-output" title="Output for auditioning Default sounds"
+						onchange="DrumMaps.auditionOutput(document, event)"/>
+				</div>
 			</div>
 			<div class="map" id="drum-map">
 				<div class="map-row">

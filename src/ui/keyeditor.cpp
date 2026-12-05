@@ -12,7 +12,9 @@
 #include "ui/controllerlanes.h"
 #include "ui/cursors.h"
 #include "ui/docking.h"
+#include "ui/mixer.h"
 #include "ui/timeformat.h"
+#include "ui/widgetutils.h"
 
 #include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
@@ -547,7 +549,45 @@ namespace gnubase::ui
 				m_toolboxOnRightClick = result.value.at("value").get<bool>();
 				showToolbox();
 			});
+		m_subscriptions.push_back(m_binding.on("midi.changed", [this](const engine::Event&) { askPorts(); }));
+		// The drum sound list follows the drum maps as they change from anywhere (MCP, Lua, the setup): the events
+		// carry the map, so the list shows a change without waiting for a project read.
+		for (const char* name : {"drumMap.added", "drumMap.changed", "drumMap.removed"})
+			m_subscriptions.push_back(m_binding.on(name,
+				[this, removed = std::string(name) == "drumMap.removed"](const engine::Event& event)
+				{
+					const auto maps = m_project.find("drumMaps");
+					if (maps == m_project.end() || !maps->is_array())
+						return;
+					const Json& changed = event.data.at("map");
+					const uint64_t id =
+						changed.is_object() ? changed.at("id").get<uint64_t>() : changed.get<uint64_t>();
+					Json updated = Json::array();
+					for (const Json& map : *maps)
+						if (map.at("id") != id)
+							updated.push_back(map);
+					if (!removed)
+						updated.push_back(changed);
+					m_project["drumMaps"] = std::move(updated);
+					if (m_drum)
+						show(m_project, m_view, m_read);
+				}));
 		showToolbox();
+	}
+
+	// The MIDI output ports for the drum sound list's Output chooser (p. 1238), as the inspector's lists them.
+	void KeyEditor::askPorts()
+	{
+		m_portsAsked = true;
+		m_binding.send("midi.ports", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				m_ports = result.value;
+				if (m_drum)
+					show(m_project, m_view, m_read); // fills the Output choosers
+			});
 	}
 
 	void KeyEditor::showSchemeColors(const Json& colors)
@@ -1161,7 +1201,11 @@ namespace gnubase::ui
 		placeItems();
 
 		if (m_drum)
+		{
+			if (!m_portsAsked)
+				askPorts();
 			renderDrumMap();
+		}
 		// The keys of selected notes are lit (p. 1204), and the drum sounds of selected notes.
 		Rml::ElementList keys;
 		root->QuerySelectorAll(keys, ".key-editor-key");
@@ -3547,8 +3591,8 @@ namespace gnubase::ui
 	}
 
 	// The drum sound list (pp. 1233-1234): a row per sound in the map's order with its pitch, and with a map its name,
-	// mute button, snap, I-note, O-note, channel and output, which a double click edits; without a map only the
-	// pitches.
+	// mute button, snap, I-note, O-note, channel and output, which a double click edits, the output as a pop-up of
+	// the MIDI output ports (p. 1238); without a map only the pitches.
 	std::string KeyEditor::soundsRml() const
 	{
 		const Json* map = activeMap();
@@ -3567,7 +3611,8 @@ namespace gnubase::ui
 			{
 				const Json& sound = map->at("sounds").at(static_cast<size_t>(pitch));
 				const Json& channel = sound.at("channel");
-				const std::string output = sound.at("output").get<std::string>();
+				const std::string channelText =
+					channel.is_null() ? std::string("Any") : std::to_string(channel.get<int>() + 1);
 				rml += std::string(R"(<button class="drum-sound-mute)") +
 					(sound.at("mute").get<bool>() ? " checked" : "") + R"(" title="Mute">M</button>)" +
 					R"(<textdisplay class="drum-sound-name" sound-field="name" title="Drum Sound" value=")" +
@@ -3575,9 +3620,9 @@ namespace gnubase::ui
 					field("snap", "Snap", sound.at("snap").get<std::string>()) +
 					field("iNote", "I-Note", engine::midi::pitchName(sound.at("iNote").get<int>())) +
 					field("oNote", "O-Note", engine::midi::pitchName(sound.at("oNote").get<int>())) +
-					field("channel", "Channel",
-						channel.is_null() ? std::string("Any") : std::to_string(channel.get<int>() + 1)) +
-					field("output", "Output", output.empty() ? std::string("Default") : output);
+					field("channel", "Channel", channelText) +
+					R"(<select class="drum-sound-field drum-sound-output" sound-field="output" title="Output" pitch=")" +
+					std::to_string(pitch) + R"("></select>)";
 			}
 			else if (const std::string& name = names.at(static_cast<size_t>(pitch)); !name.empty())
 			{
@@ -3602,11 +3647,26 @@ namespace gnubase::ui
 			rows->SetInnerRML(rml);
 		}
 		if (Rml::Element* keys = root->QuerySelector(".key-editor-keys"))
+		{
 			if (std::string rml = soundsRml(); rml != m_soundsRml)
 			{
 				keys->SetInnerRML(rml);
 				m_soundsRml = std::move(rml);
 			}
+			// Each sound's Output as a pop-up of the MIDI output ports (p. 1238): Default, the ports, and one that
+			// isn't there now last, as unavailable.
+			Rml::ElementList outputs;
+			keys->QuerySelectorAll(outputs, "select[sound-field=output]");
+			for (Rml::Element* select : outputs)
+			{
+				const Json& sound = map->at("sounds").at(static_cast<size_t>(std::stoi(attribute(*select, "pitch"))));
+				const std::string output = sound.at("output").get<std::string>();
+				widgets::Options choices{{"", "Default"}};
+				widgets::Options ports = midiOutputPortChoices(m_ports, output);
+				choices.insert(choices.end(), ports.begin(), ports.end());
+				widgets::fill(*select, choices, output);
+			}
+		}
 		setInner(root->QuerySelector("#drum-map"),
 			map != nullptr ? Rml::StringUtilities::EncodeRml(map->at("name").get<std::string>()) : "No Drum Map");
 		// The Map menu (p. 1234): No Drum Map and the project's maps, the track's checked, then the Drum Map Setup's
@@ -3689,7 +3749,13 @@ namespace gnubase::ui
 		}
 		else if (field == "output")
 		{
-			sound["output"] = text == "Default" ? std::string() : text;
+			// The Output chooser's value: "" or "Default" for the track's output, else the port's key (p. 1238).
+			const std::string output = text.empty() || text == "Default" ? std::string() : text;
+			// Filling the chooser after the map changed elsewhere sends a change too, with the value the map has:
+			// not a choice, and sending it back would only announce the same map again.
+			if (output == map->at("sounds").at(static_cast<size_t>(pitch)).at("output").get<std::string>())
+				return;
+			sound["output"] = output;
 		}
 		else if (field == "channel")
 		{

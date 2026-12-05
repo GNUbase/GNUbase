@@ -440,9 +440,15 @@
 	width: 40dp;
 }
 
-.drum-sound textdisplay.drum-sound-output
+/* The Output column: a pop-up of the MIDI output ports (p. 1238), not a typed key. */
+.drum-sound select.drum-sound-field
 {
+	flex: 0 0 auto;
 	width: 56dp;
+	min-width: 0;
+	height: 14dp;
+	padding: 0;
+	font-size: 9dp;
 }
 
 .key-note.drum-note

@@ -329,6 +329,9 @@ namespace gnubase::ui
 		void renderDrumMap();
 		void drumMapMenu(Rml::Element& target);
 		void editSound(int pitch, const std::string& field, const std::string& text);
+		// Asks midi.ports once, and again when the ports change (midi.changed), for the drum sound list's Output
+		// chooser.
+		void askPorts();
 		void place(Rml::Element& element, int64_t start, int64_t length, int pitch) const;
 		std::string partsRml() const;
 		void showSchemeColors(const engine::Json& colors); // ui.eventColors, and the notes in them
@@ -405,9 +408,11 @@ namespace gnubase::ui
 		bool m_drum = false;
 		std::function<void()> m_drumMapSetup;
 		KeyTool m_tool = KeyTool::ObjectSelection;
-		std::vector<int> m_order;          // the pitches of the rows, from the top
-		std::vector<int> m_rowOf;          // each pitch's row, -1 for one the drum sound list doesn't show
-		std::string m_soundsRml;           // the drum sound list as last set
+		std::vector<int> m_order;                      // the pitches of the rows, from the top
+		std::vector<int> m_rowOf;                      // each pitch's row, -1 for one the drum sound list doesn't show
+		std::string m_soundsRml;                       // the drum sound list as last set
+		engine::Json m_ports = engine::Json::object(); // the midi.ports answer, for the Output chooser
+		bool m_portsAsked = false;
 		engine::Json m_keyNames;           // the view's soundNames that the key editor's keys show
 		std::string m_mapMenuRml;          // the Map menu as last set
 		std::string m_articulationMenuRml; // the info line's attributes menu as last set

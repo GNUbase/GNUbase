@@ -497,6 +497,22 @@ namespace gnubase::ui
 		return options;
 	}
 
+	widgets::Options midiOutputPortChoices(const Json& ports, const std::string& selected)
+	{
+		widgets::Options options;
+		const auto listed = ports.find("ports");
+		if (listed != ports.end())
+			for (const Json& port : *listed)
+				if (!port.at("input").get<bool>() && port.value("visible", true) && port.value("present", true))
+					options.emplace_back(
+						port.at("backend").get<std::string>() + "/out/" + port.at("id").get<std::string>(),
+						port.value("showAs", port.at("id").get<std::string>()));
+		if (!selected.empty() &&
+			std::none_of(options.begin(), options.end(), [&](const auto& choice) { return choice.first == selected; }))
+			options.emplace_back(selected, selected + " (unavailable)");
+		return options;
+	}
+
 	bool routesTo(const Json& project, uint64_t from, uint64_t to)
 	{
 		if (from == 0 || to == 0)
