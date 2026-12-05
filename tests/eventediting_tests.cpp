@@ -820,10 +820,10 @@ namespace
 
 TEST_CASE("a test that fails while a command is held ends at once", "[unit]")
 {
-	// A failing REQUIRE throws, as this does, while a run of test.hold holds the engine's command thread.
-	auto failed = std::chrono::steady_clock::now();
+	// A failing REQUIRE throws, as this does, while a run of test.hold holds the engine's command thread. hold() waits
+	// for its release however long that takes, so if the holds went after the fixture's engine, this would never end.
 	CHECK_THROWS_AS(
-		[&failed]
+		[]
 		{
 			test::CommandHolds holds;
 			Fixture f;
@@ -832,12 +832,9 @@ TEST_CASE("a test that fails while a command is held ends at once", "[unit]")
 			engine::Client holder(f.engine, "holder");
 			holder.send("test.hold");
 			REQUIRE(holds.waitEntered(1));
-			failed = std::chrono::steady_clock::now();
 			throw std::runtime_error("a failing check");
 		}(),
 		std::runtime_error);
-	// Well below hold()'s 30 s, which the fixture's engine would wait if the holds went after it.
-	CHECK(std::chrono::steady_clock::now() - failed < std::chrono::seconds(10));
 }
 
 TEST_CASE("a second resize release can precede the first release's project", "[unit]")
