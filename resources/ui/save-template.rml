@@ -1,8 +1,10 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- Saves the project as a template (docs/features/project-files.md, reference manual pp. 126-127): ui::ProjectFiles
      opens it with File > Save as Template and, when it closes with OK, saves the template under the name in
-     #template-name (project.saveTemplate). The start screen's Rename opens it too, titled Rename Template, with the
-     template's name in #template-name, and renames the template to the name on OK (project.renameTemplate). -->
+     #template-name (project.saveTemplate). The start screen's Rename... opens it too, with the name of the template or
+     project file in #template-name: titled Rename Template, with #template-name-label Template Name, it renames the
+     template to the name on OK (project.renameTemplate); titled Rename Project, with #template-name-label Project
+     Name, the project file (project.renameFile). -->
 <rml>
 <head>
 	<title>Save as Template</title>
@@ -44,7 +46,7 @@
 	<dialog id="save-template-dialog">
 		<div class="dialog-titlebar">Save as Template</div>
 		<div class="row">
-			<label for="template-name">Template Name</label>
+			<label for="template-name" id="template-name-label">Template Name</label>
 			<input type="text" id="template-name" autofocus="autofocus"/>
 		</div>
 		<div class="row buttons">

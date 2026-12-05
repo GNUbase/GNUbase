@@ -147,8 +147,7 @@ How it plays:
 
 Not yet: warped (time-stretched) playback with sync to the tempo (and the formant settings, p. 719), transient, grid and
 manual slicing and the slices' MIDI phrase, the envelope editors in the panel (the nodes are parameters, but the panel
-shows no node editor yet), Trim Sample's own selection range in the display (the panel trims to Start and End), Hot
-Swap Preview Sample that restores the sample before, the sampler panel's
+shows no node editor yet), Hot Swap Preview Sample that restores the sample before, the sampler panel's
 own undo history, loading a MIDI part dragged onto the panel (rendered through its instrument, p. 711) and an audio
 event dragged onto the panel in a window of its own, and transferring the sample to another instrument, which needs a
 plugin wrapper extension for samples. The toolbar's Write Automation (with the write modes, #122) and preset section, and the Add Track dialog's
@@ -175,8 +174,8 @@ root `.sampler-panel` has the class `.empty`):
   B settings play, which runs `sampler.switchSettings`, the event received indicator (`#sampler-received`), Snap to Zero
   Crossing (`#sampler-zero`), Import Audio File (`#sampler-import`, a file dialog, then `sampler.load` with `path`), the
   clip's name (`#sampler-file`), the Normalization Level (`#sampler-level`, -96 to 0 dBFS, p. 735), Normalize Sample
-  (`#sampler-normalize`, `sampler.normalize` with that `level`), Trim Sample (`#sampler-trim`, to Start and End)
-  and Revert to Full Sample (`#sampler-full`, also disabled while the sample is whole), which run `sampler.trim` and
+  (`#sampler-normalize`, `sampler.normalize` with that `level`), Trim Sample (`#sampler-trim`, to the range selected in the
+  display, else to Start and End) and Revert to Full Sample (`#sampler-full`, also disabled while the sample is whole), which run `sampler.trim` and
   are both disabled in Slice playback mode, where it refuses them (p. 715), Lock Parameter Settings (`#sampler-lock`), which loads
   keep the settings with (`keepSettings`), and MIDI Reset (`#sampler-midi-reset`). The lock, the level, Snap
   to Zero Crossing and the ruler's format are the user setting `ui.samplerPanel` (`lockParameters`, `normalizeLevel`,
@@ -213,6 +212,12 @@ root `.sampler-panel` has the class `.empty`):
   `.off` with the loop) that the themes show on hover: dragging it moves both markers by as far as the mouse went,
   keeping their distance, and stops at the sample's ends, both parameters in one step and one undo step
   per drag (p. 717).
+- **Selection range** (p. 715, #1122): a drag elsewhere in the display (the display is a drag element) selects a
+  range of the sample (`.sampler-selection`, `.off` without one), shares of it from its start whether Reverse is on or
+  not, so it stays on the waveform it covers. Trim Sample trims to it, sending `sampler.trim` its ends counted from
+  the sample's end while Reverse is on, as Start and End are, and with Snap to Zero Crossing first moved where the
+  sample crosses zero (`sampler.zeroCrossings`); without one, to Start and End. A click in the display, another
+  track, another sample or another trim takes the range away. It is the panel's own and no undo step.
 - **Ruler and zoom** (p. 717, #1122): above the display a ruler (`.sampler-ruler`) shows the part of the sample shown,
   from the sample's start and at its own rate, in the format that the arrow button at its right picks
   (`#sampler-ruler-format`: Bars+Beats at the project's tempo and signatures, Seconds, the default, or Samples). Beside
@@ -309,4 +314,5 @@ would alias while passing 1 kHz, Vintage's 12 bits and lower rate at each turnta
 #1122 then added Trim Sample: to `tests/sampler_tests.cpp` a trimmed sampler playing its part forwards and reversed,
 and `sampler.trim` to Start and End, to a range and back to the full sample, reversed, in A and B, with Normalize
 Sample and Snap to Zero Crossing on the trimmed sample and undo; `tests/sampler_ui_tests.cpp` trims and reverts from
-the toolbar, the display showing the part played.
+the toolbar, the display showing the part played. Then `tests/sampler_ui_tests.cpp` got the display's selection
+range, which a click takes away and Trim Sample trims to, reversed and with Snap to Zero Crossing too.

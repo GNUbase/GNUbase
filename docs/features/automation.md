@@ -42,11 +42,15 @@ MIDI part moves the points in its range with it and replaces the points where it
 has them). A MIDI track routed to an instrument track or a rack return (`channel.set` `output`) has `instrument` lanes
 for that instrument's parameters, which `automationLane.targets` lists under the instrument's name. They play on the
 instrument's channel as the instrument track's own lanes do, whatever the MIDI track's MIDI channel; while the MIDI
-track is silent (muted, soloed out or disabled) they play nothing, so that it doesn't change the instrument that other
-tracks play, and once it is heard they play again. A lane of a parameter that a lane of the instrument track plays too
-doesn't play, and of two MIDI tracks' lanes of one parameter the older lane plays. Routed elsewhere, or to a frozen
-instrument track, the lanes stay and play nothing, like those of an instrument that changed; routed back, they play
-again. Copying and pasting them works as between instrument tracks: onto a track that plays the same instrument.
+track is silent (muted by its button, soloed out or disabled) they play nothing, so that it doesn't change the
+instrument that other tracks play, and once it is heard they play again. A mute lane that plays overrides the mute
+button, and gates them with its curve: in the range where the curve mutes the track they play nothing there, so the
+instrument keeps its static value, or the next lane's value, and outside that range they play again (#2329). A lane of a
+parameter that a lane of the instrument track plays too doesn't play, and of two MIDI tracks' lanes of one parameter the
+older lane plays, except where its track's mute curve mutes it, where the younger lane takes over. Routed elsewhere, or
+to a frozen instrument track, the lanes stay and play nothing, like those of an instrument that changed; routed back,
+they play again. Copying and pasting them works as between instrument tracks: onto a track that plays the same
+instrument.
 
 ## Writing
 
@@ -134,7 +138,10 @@ its button unmutes in a locate's block gets the locate's chase once. A poly pres
 the track's MIDI channel; `tests/automation_tests.cpp` checks its targets and saves and loads it.
 - `tests/automation_tests.cpp`: a MIDI track routed to an instrument lists, adds, saves and plays lanes of the
 instrument's parameters, and has none while routed nowhere; `tests/automationtracks_tests.cpp`: its parameter selector
-follows a new instrument on the instrument track.
+follows a new instrument on the instrument track. The same file checks that a track's instrument lanes play while it is
+heard and routed, the instrument track's own lane before them and the older of two MIDI tracks' lanes, that a muted,
+soloed-out or disabled one plays nothing, and that a mute lane gates them where it mutes: there the instrument keeps its
+static value, or the younger track's lane's value, and outside the range the lane plays (#2329).
 - `tests/monitoring_tests.cpp`: a directly
 monitored track with mute automation that mutes is silent.
 - `tests/dawproject_tests.cpp`: poly pressure lanes round-trip through `project.xml`; mute lanes round-trip

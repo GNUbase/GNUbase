@@ -802,6 +802,74 @@ TEST_CASE("saved and opened projects are recent projects, newest first, until fo
 	CHECK(recent(client).empty());
 }
 
+TEST_CASE(
+	"project.inLocations lists the projects in the hub's user locations and their project folders", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	CHECK(run(client, "project.inLocations").at("projects").empty());
+
+	const fs::path first = dir.path() / "Sessions";
+	const fs::path second = dir.path() / "Archive";
+	fs::create_directories(first / "Song" / "Deeper");
+	fs::create_directories(second);
+	for (const fs::path& file : {first / "Loose.dawproject", first / "Song" / "Song.dawproject",
+			 first / "Song" / "notes.txt", first / "Song" / "Deeper" / "Lost.dawproject", second / "Old.dawproject"})
+		std::ofstream(file) << "x";
+	// The setting's order, then by file in each; a location that isn't there has none, and deeper folders aren't
+	// project folders.
+	run(client, "settings.set",
+		{{"key", "hub.userLocations"}, {"value", Json::array({utf8(second), utf8(dir.path() / "Gone"), utf8(first)})}});
+	const Json projects = run(client, "project.inLocations").at("projects");
+	REQUIRE(projects.size() == 3);
+	CHECK(projects[0] == Json{{"file", utf8(second / "Old.dawproject")}, {"name", "Old"}, {"location", utf8(second)}});
+	CHECK(projects[1].at("file") == utf8(first / "Loose.dawproject"));
+	CHECK(projects[2] ==
+		Json{{"file", utf8(first / "Song" / "Song.dawproject")}, {"name", "Song"}, {"location", utf8(first)}});
+}
+
+TEST_CASE("project files are renamed and deleted, and the recent projects follow, but not the open project's",
+	"[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const fs::path song = dir.path() / "Song.dawproject";
+	const fs::path other = dir.path() / "Other.dawproject";
+	run(client, "project.save", {{"path", utf8(other)}});
+	run(client, "project.save", {{"path", utf8(song)}});
+	CHECK_THAT(reject(client, "project.renameFile", {{"file", utf8(song)}, {"name", "Tune"}}),
+		ContainsSubstring("another name"));
+	CHECK_THAT(reject(client, "project.deleteFile", {{"file", utf8(song)}}), ContainsSubstring("close it"));
+	run(client, "project.new");
+
+	// Renamed in its folder, under a file name that no other file there has; the recent project follows.
+	CHECK_THAT(
+		reject(client, "project.renameFile", {{"file", utf8(song)}, {"name", "Other"}}), ContainsSubstring("already"));
+	CHECK_THAT(
+		reject(client, "project.renameFile", {{"file", utf8(song)}, {"name", "a/b"}}), ContainsSubstring("name"));
+	const fs::path tune = dir.path() / "Tune.dawproject";
+	CHECK(run(client, "project.renameFile", {{"file", utf8(song)}, {"name", "Tune"}}).at("file") == utf8(tune));
+	CHECK(fs::is_regular_file(tune));
+	CHECK(!fs::exists(song));
+	CHECK(recent(client) == std::vector<std::string>{utf8(tune), utf8(other)});
+
+	// A name that differs only in case is the same file, also where the file system folds case.
+	const fs::path upper = dir.path() / "TUNE.dawproject";
+	CHECK(run(client, "project.renameFile", {{"file", utf8(tune)}, {"name", "TUNE"}}).at("file") == utf8(upper));
+	CHECK(fs::is_regular_file(upper));
+	CHECK(recent(client) == std::vector<std::string>{utf8(upper), utf8(other)});
+
+	// Deleted, and out of the recent projects; only project files.
+	std::ofstream(dir.path() / "notes.txt") << "x";
+	CHECK_THAT(reject(client, "project.deleteFile", {{"file", utf8(dir.path() / "notes.txt")}}),
+		ContainsSubstring("no project file"));
+	run(client, "project.deleteFile", {{"file", utf8(upper)}});
+	CHECK(!fs::exists(upper));
+	CHECK(recent(client) == std::vector<std::string>{utf8(other)});
+}
+
 TEST_CASE("save and load succeed when the recent projects can't be written", "[integration]")
 {
 	const test::TempDir dir;
@@ -2541,6 +2609,107 @@ TEST_CASE("the Hub Settings dialog and the start screen's Project Location set t
 	click(app, "#hub-settings-dialog button[result=cancel]");
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
 	CHECK(setting("hub.showProjectLocation") == true);
+	click(app, "#start-screen button[result=cancel]");
+}
+
+TEST_CASE("Hub Settings adds, removes and moves user locations, and the start screen opens, renames and deletes their "
+		  "projects",
+	"[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	std::vector<fs::path> opened;
+	app.appUi().openExternallyWith([&opened](const fs::path& path, bool) { opened.push_back(path); });
+	const test::TempDir dir;
+	const fs::path a = dir.path() / "A";
+	const fs::path b = dir.path() / "B";
+	const fs::path c = dir.path() / "C";
+	for (const fs::path& folder : {a, b / "Take", c})
+		fs::create_directories(folder);
+	const fs::path take = b / "Take" / "Take.dawproject";
+	app.call("track.add", {{"type", "audio"}});
+	app.call("project.save", {{"path", utf8(take)}});
+	app.call("project.saveTemplate", {{"name", "Band"}});
+	app.call("project.new");
+	app.call("settings.set", {{"key", "hub.userLocations"}, {"value", Json::array({utf8(c)})}});
+	const auto texts = [&app](const std::string& selector)
+	{
+		std::vector<std::string> found;
+		for (const Json& element : elements(app, selector))
+			found.push_back(element.at("text").get<std::string>());
+		return found;
+	};
+	const auto locations = [&texts] { return texts("#hub-locations listitem"); };
+	const auto rightClick = [&app](const std::string& selector)
+	{
+		REQUIRE(app.waitUntil([&app, &selector] { return shown(app, selector); }));
+		app.ui().click(std::nullopt, {selector, 0, std::nullopt}, gnubase::ui::MouseButton::Right, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// Add User Location asks for a folder and selects it; Move Up and Move Down move the selected location, Remove User
+	// Location takes it away (reference manual p. 124).
+	app.appUi().openStartScreen();
+	click(app, "#hub-settings");
+	REQUIRE(app.waitUntil([&] { return locations() == std::vector<std::string>{utf8(c)}; }));
+	for (const fs::path& folder : {a, b, a}) // one that is there already stays once
+	{
+		click(app, "#hub-add-location");
+		CHECK(answer(app, {folder}).kind == gnubase::ui::FileDialogKind::Folder);
+	}
+	REQUIRE(app.waitUntil([&] { return locations() == std::vector<std::string>{utf8(c), utf8(a), utf8(b)}; }));
+	click(app, "#hub-locations listitem[value=0]");
+	click(app, "#hub-move-down");
+	click(app, "#hub-move-down");
+	click(app, "#hub-move-down"); // at the end already
+	CHECK(locations() == std::vector<std::string>{utf8(a), utf8(b), utf8(c)});
+	click(app, "#hub-move-up");
+	CHECK(locations() == std::vector<std::string>{utf8(a), utf8(c), utf8(b)});
+	click(app, "#hub-remove-location");
+	CHECK(locations() == std::vector<std::string>{utf8(a), utf8(b)});
+	click(app, "#hub-settings-ok");
+	REQUIRE(app.waitUntil([&texts] { return texts("#start-locations listitem") == std::vector<std::string>{"Take"}; }));
+	CHECK(app.call("settings.get", {{"key", "hub.userLocations"}}).at("value") == Json::array({utf8(a), utf8(b)}));
+
+	// Show in File Explorer opens the folder of a project or template, and the start screen stays open.
+	rightClick("#start-locations listitem");
+	click(app, "#reveal-location");
+	rightClick("#start-recent listitem[value=0]");
+	click(app, "#reveal-recent");
+	rightClick("#start-templates listitem");
+	click(app, "#reveal-template");
+	const fs::path templates =
+		fs::u8path(app.call("project.templates").at("templates").at(0).at("file").get<std::string>()).parent_path();
+	REQUIRE(app.waitUntil([&opened] { return opened.size() == 3; }));
+	CHECK(opened == std::vector<fs::path>{take.parent_path(), take.parent_path(), templates});
+	CHECK(shown(app, "#start-screen"));
+
+	// A double click opens a project of the user locations.
+	click(app, "#start-locations listitem", 2);
+	REQUIRE(app.waitUntil([&app, &take] { return location(app) == utf8(fs::absolute(take)); }));
+	CHECK(!shown(app, "#start-screen"));
+
+	// Rename... and Delete... in the menus of the user locations and the recent projects act on the project's file,
+	// and the start screen opens again with the lists as they are then.
+	app.call("project.new");
+	app.appUi().openStartScreen();
+	rightClick("#start-locations listitem");
+	click(app, "#rename-location");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#template-name"); }));
+	CHECK(elements(app, "#template-name").at(0).at("attributes").at("value") == "Take");
+	CHECK(texts("#template-name-label") == std::vector<std::string>{"Project Name"});
+	app.ui().text(std::nullopt, "Live");
+	click(app, "#save-template-dialog button.primary");
+	REQUIRE(app.waitUntil([&texts] { return texts("#start-locations listitem") == std::vector<std::string>{"Live"}; }));
+	CHECK(fs::is_regular_file(b / "Take" / "Live.dawproject"));
+	CHECK(texts("#start-recent listitem").at(0) == "Live");
+	rightClick("#start-recent listitem[value=0]");
+	click(app, "#delete-recent");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#delete-template-dialog"); }));
+	click(app, "#delete-template-confirm");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+	REQUIRE(app.waitUntil([&texts] { return texts("#start-locations listitem").empty(); }));
+	CHECK(!fs::exists(b / "Take" / "Live.dawproject"));
 	click(app, "#start-screen button[result=cancel]");
 }
 

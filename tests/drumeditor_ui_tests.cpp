@@ -492,6 +492,40 @@ TEST_CASE("with Show Note Length the object selection tool and the drumstick res
 	REQUIRE(f.app.waitUntil([&] { return f.partNotes().empty(); }));
 }
 
+TEST_CASE("with Sizing Applies Time Stretch the drumstick still resizes each selected note", "[ui]")
+{
+	// Time stretch is the object selection tool's sizing (pp. 266, 1214, #1856); the drumstick resizes the selected
+	// notes at their ends with Show Note Length (p. 1242), each by as much, and moves none.
+	Fixture f;
+	const Json added = f.app.call("note.add",
+		{{"part", f.part},
+			{"notes",
+				{{{"position", 0}, {"length", g_quarter}, {"pitch", 36}, {"velocity", 0.5}},
+					{{"position", 2 * g_quarter}, {"length", g_quarter}, {"pitch", 36}, {"velocity", 0.5}}}}});
+	f.click(of(".key-input[setting=showNoteLength]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".drum-note").empty() && f.elements(".key-note").size() == 2; }));
+	f.scroll(36);
+	f.click(of(".key-tool[key-tool=objectSelection]"));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements("#key-select-menu menuitem[sizing=timeStretch]").at(0).at("visible") == true; }));
+	f.click(of("#key-select-menu menuitem[sizing=timeStretch]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-editor[sizing=timeStretch]").size() == 1; }));
+	Json selection = Json::array();
+	for (const Json& note : added.at("notes"))
+		selection.push_back({{"part", f.part}, {"note", note.at("id")}});
+	f.app.call("editor.set", {{"editor", "window"}, {"selection", selection}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note.selected").size() == 2; }));
+	f.click(of(".key-tool[key-tool=draw]"));
+
+	// The first note's end from 4 to 6 sixteenths.
+	f.resize(f.at(3.95, 36), f.at(6.0, 36));
+	const Json notes = f.partNotes();
+	CHECK(notes[0].at("position") == 0);
+	CHECK(notes[0].at("length") == 6 * g_sixteenth);
+	CHECK(notes[1].at("position") == 2 * g_quarter);
+	CHECK(notes[1].at("length") == 6 * g_sixteenth);
+}
+
 TEST_CASE("the drumstick's delete drag over notes of two parts has the undo step's name of one part's", "[ui]")
 {
 	// #2014: one part's notes go as a lone note.remove, two parts' in a history.transaction of the same name.

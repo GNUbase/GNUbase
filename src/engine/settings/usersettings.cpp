@@ -1081,6 +1081,10 @@ namespace gnubase::engine::settings
 					"Show Project Location on Projects' Page: the start screen shows hub.useDefaultLocation, "
 					"hub.defaultLocation and hub.projectFolderName.",
 					Json{{"type", "boolean"}}, false},
+				{"hub.userLocations",
+					"The user locations: folders where the user keeps projects, in the order the start screen lists "
+					"their projects (project.inLocations).",
+					Json{{"type", "array"}, {"items", {{"type", "string"}}}}, Json::array()},
 				{"project.autoSave",
 					"Saves a copy of a project with unsaved changes every project.autoSaveInterval minutes into the "
 					"folder Auto Saves of its project folder (see project.autoSave).",

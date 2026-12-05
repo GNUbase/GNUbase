@@ -424,7 +424,7 @@ namespace gnubase::engine
 		// processed here, with silent inputs.
 		void render(uint64_t frames, const std::function<void(uint32_t)>& rendered = {});
 		void cue(time::Samples position, bool playing, time::Samples window, bool wait, time::Samples enter = -1,
-			time::Samples playsOn = -1);
+			time::Samples playsOn = -1, bool starting = false);
 		// Command thread, before it cues a start from stop exactly, a play or a recording, and sends the request:
 		// from then on, until the audio thread has applied that request, the cue thread cues there too, as for a
 		// playing transport that starts there, and not where the cursor is.

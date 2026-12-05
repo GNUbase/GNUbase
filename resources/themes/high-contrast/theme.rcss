@@ -1072,6 +1072,15 @@
 	{
 		background-color: #ffff0066;
 	}
+	.key-note.muted
+	{
+		background-color: #747474;
+		border-color: #c8c8c8;
+	}
+	.key-note.muted.selected
+	{
+		background-color: #82dbdb;
+	}
 	.key-editor-velocity
 	{
 		color: #ffffff;
@@ -1262,7 +1271,7 @@
 	{
 		background-color: #ffffff1a;
 	}
-	.se-overview-selection, .se-selection
+	.se-overview-selection, .se-selection, .sampler-selection
 	{
 		background-color: #ffffff33;
 	}
@@ -2081,6 +2090,12 @@
 	{
 	}
 	.info-line .info-field textdisplay
+	{
+	}
+	.info-line .info-color[color]
+	{
+	}
+	.info-line textdisplay[field=name]
 	{
 	}
 	.info-line .info-field, .status-line .status-field
