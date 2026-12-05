@@ -539,8 +539,21 @@ namespace gnubase::engine
 			pending.push_back(found->output);
 			for (const Send& send : found->sends)
 				pending.push_back(send.destination);
+			// A slot's split output plays into its two destinations, as a send's does (#638).
+			for (const ObjectId slotId : found->slots)
+				if (const auto slot = project.slots.find(slotId); slot != project.slots.end())
+				{
+					pending.push_back(slot->second.splitLeft);
+					pending.push_back(slot->second.splitRight);
+				}
 		}
 		return false;
+	}
+
+	bool isSplitDestination(const Project& project, ObjectId channel)
+	{
+		return std::any_of(project.slots.begin(), project.slots.end(), [channel](const auto& entry)
+			{ return entry.second.splitLeft == channel || entry.second.splitRight == channel; });
 	}
 
 	std::vector<ExpressionPoint> expressionsFrom(const std::vector<ExpressionPoint>& points, time::Ticks from)
