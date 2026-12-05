@@ -1956,7 +1956,9 @@ namespace gnubase::ui
 			content->SetAttribute("contextmenu", ownMenu);
 		}
 		else if (const Rml::Element* menu = document.GetElementById("strip-menu"))
+		{
 			content->SetAttribute("contextmenu", menu->GetId());
+		}
 		if (attached != m_windows.end())
 		{
 			// The sections the strip's create made there, in the user's order and hidden as ui.layout says.
@@ -2170,9 +2172,13 @@ namespace gnubase::ui
 			break;
 		case Rml::EventId::Dragend:
 			if (target->GetTagName() == "splitter" && target->HasAttribute("for"))
+			{
 				save();
+			}
 			else if (target->GetTagName() == "tab" || target->HasAttribute("setup-section"))
+			{
 				setPointer(*target, "");
+			}
 			else if (Rml::Element* drop = target->IsClassSet("strip-grip") && !window.empty()
 					? target->GetOwnerDocument()->QuerySelector(".strip-drop")
 					: nullptr;

@@ -1591,7 +1591,7 @@ TEST_CASE(
 	REQUIRE(info != nullptr);
 	REQUIRE(status != nullptr);
 	// The movable strips get a grip at their start and the state class .movable; the toolbar, which isn't, neither.
-	for (Rml::Element* movable : {info, status})
+	for (const Rml::Element* movable : {info, status})
 	{
 		REQUIRE(movable->GetFirstChild() != nullptr);
 		CHECK(movable->GetFirstChild()->IsClassSet("strip-grip"));
