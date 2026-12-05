@@ -3482,6 +3482,25 @@ namespace gnubase::app
 			},
 			[this] { m_shell.post([this] { openArranger(); }); });
 		m_inspector = inspector;
+		inspector->setAddEffectTrack(
+			[this](Rml::Element& from, const std::vector<uint64_t>& selected, int send)
+			{
+				if (selected.empty())
+					return;
+				std::string tracks;
+				for (const uint64_t track : selected)
+					tracks += (tracks.empty() ? "" : ",") + std::to_string(track);
+				for (const ui::Window* window : m_shell.windows())
+					if (&window->context() == from.GetContext())
+						m_shell.post(
+							[this, id = window->id(), tracks, send, below = selected.front()]
+							{
+								if (ui::Window* found = m_shell.find(id))
+									openOnce(*found, "add-track.rml", m_addTrack,
+										{{"type", "effect"}, {"tracks", tracks}, {"send", std::to_string(send)},
+											{"below", std::to_string(below)}});
+							});
+			});
 		inspector->setInputAssignmentFile([this](uint64_t track, bool save) { chooseInputAssignment(track, save); });
 		// Freeze Channel in the inspector (reference manual pp. 220, 991-993): the track list opens the freeze or
 		// unfreeze options for the shown track in the project window, later in the step.

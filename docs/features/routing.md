@@ -134,6 +134,14 @@ The track list's context menu has Group Track to Selected Tracks and Effect Trac
 and its Add Track passes the selected tracks as `tracks`. The group and effect pages have Add to Project 'Group' or
 'FX' Folder (`projectFolder`).
 
+The inspector's Sends section offers the eight audio sends on audio, instrument, group and effect channels and folders
+with a group channel. Each slot has a qualified destination list, On, Pre and a level field. The lists exclude feedback
+through outputs, off sends and recording inputs, using the cached project. Level gestures are one undo step and keep
+their displayed value while the engine answers; level-only edits add no project reads. Ctrl/Cmd-click uses the current
+default send level. The field covers -144 dB through the project's maximum volume. The slot's context menu moves it to
+pre- or post-fader (p. 556) or opens Add Effect Track to Send for the selected tracks (pp. 553-554). The destination
+list also offers that action. MIDI and VCA tracks have no audio Sends section.
+
 ## Audio Connections
 
 Studio > Audio Connections and F4 open the Audio Connections dialog (`resources/ui/audio-connections.rml`,
@@ -186,12 +194,15 @@ are one transaction and one undo step. The connection and Add Bus styles are sco
 
 ## Not yet
 
-External devices and Control Room (pp. 35–53); direct routing, an output with several destinations of which one or a sum
-plays (pp. 492–494); send panners and Link Panners (p. 556); automation of the sends; the sends in the inspector, and
-Add Effect Track to Send in a send slot's context menu, where the reference has it.
+External devices and Control Room (pp. 35-53); direct routing, an output with several destinations of which one or a sum
+plays (pp. 492-494); send panners and their link to the channel panner (p. 556); send automation. The mixers and channel
+settings still need send-slot context menus; their destination lists already offer Add Effect Track to Send.
 
 ## Checks
 
+- `tests/inspector_tests.cpp`: audio sends, child destination labels and feedback exclusion, On and pre/post edits with
+  undo, the configured default send level, delayed level gestures with no project reads, selected-track effect creation
+  and the section unavailable on MIDI tracks.
 - `tests/audioconnections_ui_tests.cpp`: opening with F4 and the Studio menu without changing the busses; adding and
   renaming an output bus, Main Mix, removing a bus, undo and reopening; editing speaker ports, resolving automatic
   ports, keeping hidden and missing assignments, following renamed ports and showing child ports as inherited; saving,
