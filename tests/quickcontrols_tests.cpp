@@ -15,6 +15,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -339,4 +341,96 @@ TEST_CASE("duplicating a track remaps its quick controls' plugin targets to the 
 	};
 	CHECK(valueOf(copiedSlot) == -6.0);
 	CHECK(valueOf(pluginSlot) == 0.0);
+}
+
+TEST_CASE("quick control presets: saved from a track to the settings folder, loaded onto another in one undo step",
+	"[integration]")
+{
+	const gnubase::test::TempDir dir;
+	// A plugin target names its insert by position in a preset (0 the top one), since slot ids are the project's.
+	const Json gain = {{"type", "plugin"}, {"insert", 1}, {"parameter", processors::GainPan::Gain}};
+	const Json mix = Json::array({{{"type", "volume"}}, gain, {{"type", "mute"}}, nullptr, nullptr, nullptr, nullptr,
+		{{"type", "strip"}, {"parameter", 0}}});
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		const Json listed = run(client, "quickControl.presets");
+		CHECK(listed.at("presets").empty());
+		CHECK(listed.at("file").is_string());
+		const auto insert = [&client](ObjectId channelId)
+		{
+			return run(client, "plugin.insert", {{"channel", channelId}, {"plugin", "builtin:gainPan"}})
+				.at("slot")
+				.at("id")
+				.get<ObjectId>();
+		};
+		const TestTrack audio = addTrack(client, "audio");
+		insert(audio.channel);
+		const ObjectId second = insert(audio.channel);
+		assign(client, audio.track, 0, {{"type", "volume"}});
+		assign(
+			client, audio.track, 1, {{"type", "plugin"}, {"slot", second}, {"parameter", processors::GainPan::Gain}});
+		assign(client, audio.track, 2, {{"type", "mute"}});
+		assign(client, audio.track, 7, {{"type", "strip"}, {"parameter", 0}});
+		CHECK(run(client, "quickControl.savePreset", {{"track", audio.track}, {"name", "Mix"}}).at("preset") ==
+			Json{{"name", "Mix"}, {"factory", false}, {"quickControls", mix}});
+		CHECK(run(client, "quickControl.presets").at("presets") ==
+			Json::array({{{"name", "Mix"}, {"factory", false}, {"quickControls", mix}}}));
+
+		// Loading gives another track the assignments its channel has, in one undo step: with one insert only, the
+		// plugin's slot stays empty; with two, it names the track's own second slot.
+		const TestTrack other = addTrack(client, "audio");
+		insert(other.channel);
+		assign(client, other.track, 3, {{"type", "pan"}});
+		Json slots =
+			run(client, "quickControl.loadPreset", {{"track", other.track}, {"name", "Mix"}}).at("quickControls");
+		CHECK(slot(slots, 0).at("target") == Json{{"type", "volume"}});
+		CHECK(slot(slots, 1).at("target").is_null());
+		CHECK(slot(slots, 2).at("target") == Json{{"type", "mute"}});
+		CHECK(slot(slots, 3).at("target").is_null());
+		CHECK(slot(slots, 7).at("name") == slot(list(client, audio.track), 7).at("name"));
+		run(client, "history.undo");
+		CHECK(slot(list(client, other.track), 0).at("target").is_null());
+		CHECK(slot(list(client, other.track), 3).at("target") == Json{{"type", "pan"}});
+		const ObjectId otherSecond = insert(other.channel);
+		slots = run(client, "quickControl.loadPreset", {{"track", other.track}, {"name", "Mix"}}).at("quickControls");
+		CHECK(slot(slots, 1).at("target") ==
+			Json{{"type", "plugin"}, {"slot", otherSecond}, {"parameter", processors::GainPan::Gain}});
+		CHECK(slot(slots, 1).at("name") == "Gain");
+
+		// A MIDI track's channel has mute only.
+		const TestTrack midi = addTrack(client, "midi");
+		slots = run(client, "quickControl.loadPreset", {{"track", midi.track}, {"name", "Mix"}}).at("quickControls");
+		for (int index = 0; index < 8; ++index)
+			CHECK(slot(slots, index).at("target") == (index == 2 ? Json{{"type", "mute"}} : Json()));
+
+		// A target whose plugin is gone is saved as an empty slot.
+		run(client, "plugin.remove", {{"slot", second}});
+		run(client, "quickControl.savePreset", {{"track", audio.track}, {"name", "Gone"}});
+		CHECK(run(client, "quickControl.presets").at("presets").at(1).at("quickControls").at(1).is_null());
+		run(client, "quickControl.removePreset", {{"name", "Gone"}});
+
+		CHECK_THAT(reject(client, "quickControl.loadPreset", {{"track", other.track}, {"name", "Gone"}}),
+			ContainsSubstring("no quick control preset Gone"));
+		CHECK_THAT(reject(client, "quickControl.removePreset", {{"name", "Gone"}}),
+			ContainsSubstring("no quick control preset Gone"));
+		CHECK_THAT(reject(client, "quickControl.savePreset", {{"track", audio.track}, {"name", ""}}),
+			ContainsSubstring("name"));
+		CHECK_THAT(
+			reject(client, "quickControl.savePreset", {{"track", 9999}, {"name", "Mix"}}), ContainsSubstring("9999"));
+	}
+
+	// They come back when GNUbase starts again; a preset this build can't read is skipped and stays in the file.
+	const std::filesystem::path file = dir.path() / "quick-control-presets.json";
+	Json document = Json::parse(std::ifstream(file));
+	Json future = mix;
+	future.at(0) = {{"type", "futureTarget"}};
+	document["values"]["quickControl.presets"].push_back({{"name", "Future"}, {"quickControls", future}});
+	std::ofstream(file) << document.dump();
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const Json listed = run(client, "quickControl.presets");
+	CHECK(listed.at("presets") == Json::array({{{"name", "Mix"}, {"factory", false}, {"quickControls", mix}}}));
+	REQUIRE(listed.at("problems").size() == 1);
+	CHECK_THAT(listed.at("problems").at(0).get<std::string>(), ContainsSubstring("skipped preset 2"));
 }

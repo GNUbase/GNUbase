@@ -17,11 +17,15 @@
 #include "engine/processors/builtin.h"
 #include "engine/processors/builtinplugin.h"
 #include "engine/processors/midieffects.h"
+#include "engine/rulepresets.h"
+#include "engine/settings/store.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -660,6 +664,111 @@ namespace gnubase::engine
 			}
 			return quickControlSlots(project, track);
 		}
+
+		// A quick control preset (reference manual pp. 1011, 243-244): the 8 slots' targets or nulls, as the user's
+		// own presets keep them in the settings folder. A plugin target names its insert by position on the channel
+		// (insert, 0 the top one) instead of the slot's id, which only fits the project it came from.
+		struct QuickControlPreset
+		{
+			std::string name;
+			Json rules;
+		};
+
+		const settings::Format& quickControlPresetsFormat()
+		{
+			static const settings::Format format{"quick-control-presets", 1,
+				{{"quickControl.presets", "The user's quick control presets.", Json{{"type", "array"}}, Json::array()}},
+				{}};
+			return format;
+		}
+
+		// A preset's plugin target, insert for slot, as target() takes it with the slot id that insert has on the
+		// channel, or 0 if the channel has no such insert.
+		Json presetTarget(Json item, const Channel* channel)
+		{
+			if (item.is_object() && item.contains("insert"))
+			{
+				const Json insert = item.at("insert");
+				item.erase("insert");
+				item["slot"] = insert;
+				if (channel != nullptr && insert.is_number_unsigned())
+				{
+					const auto index = insert.get<size_t>();
+					item["slot"] = index < channel->slots.size() ? channel->slots.at(index) : ObjectId{0};
+				}
+			}
+			return item;
+		}
+
+		// A preset's slots as the file and quickControl.presets have them, checked: 8 entries, each null or a target
+		// as quickControl.assign takes it, with insert for a plugin target's slot.
+		Json presetSlotsFromJson(const Json& slots)
+		{
+			if (!slots.is_array() || slots.size() != g_maxQuickControls)
+				throw std::invalid_argument("quickControls must be 8 targets or nulls");
+			for (const Json& item : slots)
+			{
+				if (item.is_null())
+					continue;
+				if (item.is_object() && item.contains("slot"))
+					throw std::invalid_argument("a preset's plugin target names its insert, not its slot");
+				try
+				{
+					target(presetTarget(item, nullptr));
+				}
+				catch (const CommandError& error)
+				{
+					throw std::invalid_argument(error.what());
+				}
+			}
+			return slots;
+		}
+
+		// The track's assignments as a preset has them. A plugin target whose slot is no longer on the channel is
+		// saved as an empty slot.
+		Json presetSlots(const Project& project, const Track& track)
+		{
+			const Channel& channel = project.channels.at(track.channel);
+			Json slots = Json::array();
+			for (const std::optional<AutomationTarget>& assigned : track.quickControls)
+			{
+				Json item;
+				if (assigned.has_value())
+					item = toJson(*assigned);
+				if (assigned.has_value() && assigned->type == AutomationTargetType::Plugin)
+				{
+					const auto insert = std::find(channel.slots.begin(), channel.slots.end(), assigned->slot);
+					item.erase("slot");
+					item["insert"] = static_cast<size_t>(insert - channel.slots.begin());
+					if (insert == channel.slots.end())
+						item = nullptr;
+				}
+				slots.push_back(std::move(item));
+			}
+			return slots;
+		}
+
+		// Loads a preset's assignments into all 8 slots: those of the parameters the track's channel has; the others
+		// are left empty.
+		Json loadQuickControlPreset(Project& project, CommandContext& context, const Json& slots)
+		{
+			Track& track = quickControlTrack(project, context.parameters());
+			const Channel& channel = project.channels.at(track.channel);
+			const std::vector<ChannelParameter> available = channelParameters(project, channel);
+			for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
+			{
+				std::optional<AutomationTarget>& assigned = track.quickControls.at(slot);
+				assigned = std::nullopt;
+				if (slots.at(slot).is_null())
+					continue;
+				const AutomationTarget wanted = target(presetTarget(slots.at(slot), &channel));
+				if (std::any_of(available.begin(), available.end(),
+						[&wanted](const ChannelParameter& parameter) { return parameter.target == wanted; }))
+					assigned = wanted;
+			}
+			context.emit("track.changed", {{"track", toJson(track)}});
+			return quickControlSlots(project, track);
+		}
 	}
 
 	void ProjectModel::registerParameterCommands(Engine& engine)
@@ -821,5 +930,70 @@ namespace gnubase::engine
 				"does.",
 				objectSchema({{"track", idSchema}}, {"track"}), slotsResult, false},
 			clearQuickControls);
+
+		static const std::vector<QuickControlPreset> none;
+		const auto presets = std::make_shared<RulePresets<QuickControlPreset>>(
+			RulePresetKind<QuickControlPreset>{"quickControl.presets", &quickControlPresetsFormat(),
+				"quick control preset", "quickControl.presetsChanged", &none, [](const Json& slots) { return slots; },
+				presetSlotsFromJson, "quickControls"},
+			engine.settingsDirectory());
+		const Json nameSchema = {{"type", "string"}};
+		const Json presetResult = objectSchema({{"preset", {{"type", "object"}}}}, {"preset"});
+		engine.registerCommand(
+			{"quickControl.presets", 1,
+				"The user's quick control presets (reference manual pp. 1011, 243-244), each with its name, factory "
+				"(false: they are all the user's) and quickControls: the 8 slots' targets as quickControl.list has "
+				"them, or null, except that a plugin target names its insert by position on the channel (insert, 0 "
+				"the top one) instead of the slot. They are kept in the settings folder, not in the project, so they "
+				"come back when GNUbase starts again: file is where (null if they are kept in memory only), readOnly "
+				"whether changes are saved, and problems what was wrong with it, such as presets that this GNUbase "
+				"can't read and skips; they stay in the file.",
+				objectSchema(Json::object()),
+				objectSchema({{"presets", {{"type", "array"}}}, {"file", {{"type", {"string", "null"}}}},
+								 {"readOnly", {{"type", "boolean"}}}, {"problems", {{"type", "array"}}}},
+					{"presets", "file", "readOnly", "problems"}),
+				true},
+			[presets](CommandContext&) { return presets->toJson(); });
+		addControl(engine,
+			{"quickControl.savePreset", 1,
+				"Saves a track's quick control assignments as the quick control preset named name, replacing the one "
+				"of that name (Presets > Save Preset, reference manual p. 1011). A plugin target is saved with its "
+				"insert's position, and one whose plugin is gone as an empty slot. No change to the project. "
+				"quickControl.presetsChanged announces the presets' names.",
+				objectSchema({{"track", idSchema}, {"name", nameSchema}}, {"track", "name"}), presetResult, false},
+			[this, presets](CommandContext& context)
+			{
+				const Track& track = quickControlTrack(m_project, context.parameters());
+				const QuickControlPreset preset{
+					context.parameters().at("name").get<std::string>(), presetSlots(m_project, track)};
+				presets->save(preset);
+				presets->announce(context);
+				return Json{{"preset", presets->presetJson(preset, false)}};
+			});
+		addEdit(engine,
+			{"quickControl.loadPreset", 1,
+				"Loads a quick control preset (quickControl.presets) into a track's 8 slots (Presets, reference manual "
+				"p. 1011), replacing their assignments: a slot gets the preset's target if the track's channel has "
+				"that parameter, a plugin target the slot at the preset's insert position, and is left empty "
+				"otherwise. One undo step. Emits track.changed. Returns the track's quick controls as "
+				"quickControl.list does.",
+				objectSchema({{"track", idSchema}, {"name", nameSchema}}, {"track", "name"}), slotsResult, false},
+			"Load quick control preset",
+			[presets](Project& project, CommandContext& context)
+			{
+				const Json& slots = presets->rulesOf(context.parameters().at("name").get<std::string>());
+				return loadQuickControlPreset(project, context, slots);
+			});
+		engine.registerCommand(
+			{"quickControl.removePreset", 1,
+				"Removes the quick control preset named name, and those of that name that this GNUbase can't read "
+				"(see quickControl.presets). quickControl.presetsChanged announces the presets' names.",
+				objectSchema({{"name", nameSchema}}, {"name"}), objectSchema(Json::object()), false},
+			[presets](CommandContext& context)
+			{
+				presets->remove(context.parameters().at("name").get<std::string>());
+				presets->announce(context);
+				return Json::object();
+			});
 	}
 }
