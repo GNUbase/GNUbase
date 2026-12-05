@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/document/mixerviews.h"
 
+#include "engine/document/mixersnapshots.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/document/trackvisibility.h"
@@ -374,5 +375,6 @@ namespace gnubase::engine
 			});
 		registerTrackVisibilityCommands(model, engine);
 		registerTrackLayoutCommands(model, engine);
+		registerMixerSnapshotCommands(model, engine);
 	}
 }

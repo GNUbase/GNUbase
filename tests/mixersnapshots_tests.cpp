@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Mixer snapshots (#542, docs/features/mixer-snapshots.md, reference manual pp. 444, 451-454): saving, renaming,
+// updating and recalling the settings of the audio-related channels and busses.
+#include "engine/engine.h"
+#include "testutils/testutils.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <algorithm>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
+
+using Catch::Matchers::ContainsSubstring;
+using namespace gnubase;
+using engine::Json;
+using engine::ObjectId;
+
+namespace
+{
+	struct Fixture
+	{
+		Json call(const std::string& command, Json parameters = Json::object())
+		{
+			const engine::Result result = client.call(command, std::move(parameters));
+			INFO(command << " failed: " << result.error);
+			REQUIRE(result.ok());
+			return result.value;
+		}
+
+		std::string fails(const std::string& command, Json parameters)
+		{
+			const engine::Result result = client.call(command, std::move(parameters));
+			REQUIRE(!result.ok());
+			return result.error;
+		}
+
+		ObjectId channel(const std::string& type)
+		{
+			return call("track.add", {{"type", type}}).at("channel").at("id").get<ObjectId>();
+		}
+
+		Json find(const char* list, ObjectId id)
+		{
+			const Json project = call("project.get");
+			for (const Json& item : project.at(list))
+				if (item.at("id") == id)
+					return item;
+			FAIL("no " << list << " entry " << id);
+		}
+
+		std::vector<std::string> plugins(ObjectId id)
+		{
+			std::vector<std::string> result;
+			const Json list = call("plugin.list", {{"channel", id}});
+			for (const Json& slot : list.at("slots"))
+				result.push_back(slot.at("plugin").get<std::string>());
+			return result;
+		}
+
+		engine::Engine engine;
+		engine::Client client{engine};
+	};
+}
+
+TEST_CASE("a mixer snapshot recalls the channels' and busses' settings in one undo step", "[unit]")
+{
+	Fixture f;
+	const ObjectId audio = f.channel("audio");
+	const ObjectId effect = f.channel("effect");
+	const ObjectId vca = f.channel("vca");
+	const ObjectId midi = f.channel("midi");
+	const ObjectId output = f.call("project.get").at("busses").at(1).at("id").get<ObjectId>();
+	REQUIRE(f.find("busses", output).at("direction") == "output");
+	f.call("channel.set",
+		{{"channel", audio}, {"volume", -6.0}, {"pan", -0.5}, {"pre", {{"gain", 3.0}}},
+			{"eq", {{"bands", {{{"band", 1}, {"on", true}, {"gain", 4.0}}}}}},
+			{"sends", {{{"send", 1}, {"destination", effect}, {"on", true}, {"level", -10.0}}}}});
+	f.call("plugin.insert", {{"channel", audio}, {"plugin", "builtin:eq"}});
+	f.call("channel.set", {{"channel", vca}, {"volume", -3.0}});
+	f.call("channel.set", {{"channel", midi}, {"midiVolume", 90}});
+	f.call("bus.set", {{"bus", output}, {"volume", -2.0}});
+
+	std::mutex mutex;
+	std::vector<Json> changes;
+	const engine::Listener listener(f.engine,
+		[&](const engine::Event& event)
+		{
+			if (event.name == "mixer.snapshots.changed")
+			{
+				const std::scoped_lock lock(mutex);
+				changes.push_back(event.data);
+			}
+		});
+	const Json saved = f.call("mixer.saveSnapshot");
+	CHECK(saved == Json{{"snapshot", 1}, {"name", "Snapshot 1"}, {"notes", ""}});
+	{
+		const std::scoped_lock lock(mutex);
+		REQUIRE(changes.size() == 1);
+		CHECK(changes.back() == Json{{"snapshots", {saved}}});
+	}
+
+	// Everything changes after the save.
+	const ObjectId audioSlot = f.call("plugin.list", {{"channel", audio}}).at("slots").at(0).at("id").get<ObjectId>();
+	f.call("channel.set",
+		{{"channel", audio}, {"volume", 0.0}, {"pan", 0.5}, {"pre", {{"gain", 0.0}}},
+			{"eq", {{"bands", {{{"band", 1}, {"gain", -4.0}}}}}}, {"sends", {{{"send", 1}, {"level", 0.0}}}}});
+	f.call("plugin.insert", {{"channel", audio}, {"plugin", "builtin:limiter"}});
+	f.call("plugin.insert", {{"channel", effect}, {"plugin", "builtin:gainPan"}});
+	f.call("channel.set", {{"channel", vca}, {"volume", 0.0}});
+	f.call("channel.set", {{"channel", midi}, {"midiVolume", 100}});
+	f.call("bus.set", {{"bus", output}, {"volume", 0.0}});
+
+	CHECK(f.call("mixer.recallSnapshot", {{"snapshot", 1}}).at("channels").size() >= 4);
+	Json channel = f.find("channels", audio);
+	CHECK(channel.at("volume") == -6.0);
+	CHECK(channel.at("pan") == -0.5);
+	CHECK(channel.at("pre").at("gain") == 3.0);
+	CHECK(channel.at("eq").at("bands").at(0).at("gain") == 4.0);
+	CHECK(channel.at("sends").at(0).at("level") == -10.0);
+	CHECK(channel.at("sends").at(0).at("destination") == effect);
+	CHECK(f.plugins(audio) == std::vector<std::string>{"builtin:eq"});
+	CHECK(f.plugins(effect).empty());
+	CHECK(f.find("channels", vca).at("volume") == -3.0);
+	CHECK(f.find("busses", output).at("volume") == -2.0);
+	// MIDI channels aren't in snapshots.
+	CHECK(f.find("channels", midi).at("midiVolume") == 100);
+
+	// One undo step takes it back.
+	f.call("history.undo");
+	CHECK(f.find("channels", audio).at("volume") == 0.0);
+	CHECK(f.plugins(audio) == std::vector<std::string>{"builtin:eq", "builtin:limiter"});
+	CHECK(f.find("busses", output).at("volume") == 0.0);
+
+	// A channel whose inserts are as saved keeps them, with their ids (and so their automation).
+	f.call("plugin.remove", {{"slot", f.call("plugin.list", {{"channel", audio}}).at("slots").at(1).at("id")}});
+	f.call("mixer.recallSnapshot", {{"snapshot", 1}});
+	CHECK(f.call("plugin.list", {{"channel", audio}}).at("slots").at(0).at("id") == audioSlot);
+
+	CHECK_THAT(f.fails("mixer.recallSnapshot", {{"snapshot", 2}}), ContainsSubstring("no snapshot 2"));
+	CHECK_THAT(f.fails("mixer.recallSnapshot", {{"snapshot", 1}, {"channels", {12345}}}),
+		ContainsSubstring("no channel or bus 12345"));
+}
+
+TEST_CASE("the recall settings and the selected channels limit what a snapshot recalls", "[unit]")
+{
+	Fixture f;
+	const ObjectId first = f.channel("audio");
+	const ObjectId second = f.channel("audio");
+	for (const ObjectId id : {first, second})
+		f.call("channel.set", {{"channel", id}, {"volume", -6.0}, {"pan", -0.5}, {"pre", {{"gain", 3.0}}}});
+	f.call("plugin.insert", {{"channel", first}, {"plugin", "builtin:eq"}});
+	f.call("mixer.saveSnapshot");
+	for (const ObjectId id : {first, second})
+		f.call("channel.set", {{"channel", id}, {"volume", 0.0}, {"pan", 0.5}, {"pre", {{"gain", 0.0}}}});
+	f.call("plugin.insert", {{"channel", first}, {"plugin", "builtin:limiter"}});
+
+	// Only the volume, and only of the first channel.
+	CHECK(f.call("mixer.recallSnapshot",
+			  {{"snapshot", 1}, {"pre", false}, {"inserts", false}, {"eq", false}, {"strip", false}, {"sends", false},
+				  {"pan", false}, {"channels", {first}}}) == Json{{"channels", {first}}});
+	CHECK(f.find("channels", first).at("volume") == -6.0);
+	CHECK(f.find("channels", first).at("pan") == 0.5);
+	CHECK(f.find("channels", first).at("pre").at("gain") == 0.0);
+	CHECK(f.plugins(first) == std::vector<std::string>{"builtin:eq", "builtin:limiter"});
+	CHECK(f.find("channels", second).at("volume") == 0.0);
+
+	// The pre section and the pan of both, not their volume.
+	f.call("channel.set", {{"channel", first}, {"volume", 0.0}});
+	f.call("mixer.recallSnapshot", {{"snapshot", 1}, {"volume", false}, {"inserts", false}});
+	for (const ObjectId id : {first, second})
+	{
+		CHECK(f.find("channels", id).at("volume") == 0.0);
+		CHECK(f.find("channels", id).at("pan") == -0.5);
+		CHECK(f.find("channels", id).at("pre").at("gain") == 3.0);
+	}
+	CHECK(f.plugins(first) == std::vector<std::string>{"builtin:eq", "builtin:limiter"});
+
+	// A channel added after the save stays as it is; one removed since is left out.
+	const ObjectId later = f.channel("audio");
+	f.call("channel.set", {{"channel", later}, {"volume", -20.0}});
+	f.call("track.remove", {{"track", f.find("channels", second).at("track")}});
+	const Json recalled = f.call("mixer.recallSnapshot", {{"snapshot", 1}}).at("channels");
+	CHECK(std::count(recalled.begin(), recalled.end(), Json(first)) == 1);
+	CHECK(std::count(recalled.begin(), recalled.end(), Json(second)) == 0);
+	CHECK(std::count(recalled.begin(), recalled.end(), Json(later)) == 0);
+	CHECK(f.find("channels", later).at("volume") == -20.0);
+	CHECK(f.plugins(first) == std::vector<std::string>{"builtin:eq"});
+}
+
+TEST_CASE("mixer snapshots are named, updated, at most ten and saved with the project", "[unit]")
+{
+	Fixture f;
+	const ObjectId audio = f.channel("audio");
+	f.call("channel.set", {{"channel", audio}, {"volume", -6.0}});
+	f.call("mixer.saveSnapshot", {{"name", "Verse"}, {"notes", "drier"}});
+	CHECK(f.call("mixer.saveSnapshot").at("name") == "Snapshot 2");
+
+	CHECK(f.call("mixer.setSnapshot", {{"snapshot", 2}, {"name", "Chorus"}}) ==
+		Json{{"snapshot", 2}, {"name", "Chorus"}, {"notes", ""}});
+	CHECK(f.call("mixer.setSnapshot", {{"snapshot", 2}, {"notes", "louder"}}).at("name") == "Chorus");
+	CHECK_THAT(f.fails("mixer.setSnapshot", {{"snapshot", 3}, {"name", "x"}}), ContainsSubstring("no snapshot 3"));
+
+	// Update takes the settings of now, keeping the name and notes.
+	f.call("channel.set", {{"channel", audio}, {"volume", -12.0}});
+	CHECK(f.call("mixer.updateSnapshot", {{"snapshot", 2}}).at("notes") == "louder");
+	f.call("channel.set", {{"channel", audio}, {"volume", 0.0}});
+	f.call("mixer.recallSnapshot", {{"snapshot", 2}});
+	CHECK(f.find("channels", audio).at("volume") == -12.0);
+	f.call("mixer.recallSnapshot", {{"snapshot", 1}});
+	CHECK(f.find("channels", audio).at("volume") == -6.0);
+
+	// Saving, renaming and updating are settings saved with the project, not undo steps: undo takes back the recalls
+	// and the faders, and leaves the snapshots.
+	const size_t steps = f.call("history.get").at("steps").size();
+	f.call("mixer.setSnapshot", {{"snapshot", 1}, {"notes", "drier still"}});
+	f.call("mixer.updateSnapshot", {{"snapshot", 1}});
+	f.call("mixer.saveSnapshot");
+	CHECK(f.call("history.get").at("steps").size() == steps);
+	f.call("history.undo", {{"steps", 3}});
+	CHECK(f.call("mixer.snapshots").at("snapshots").size() == 3);
+	CHECK(f.call("mixer.snapshots").at("snapshots").at(0).at("notes") == "drier still");
+	f.call("history.redo", {{"steps", 3}});
+
+	// Up to ten.
+	for (int n = 4; n <= 10; ++n)
+		f.call("mixer.saveSnapshot");
+	CHECK_THAT(f.fails("mixer.saveSnapshot", Json::object()), ContainsSubstring("10 snapshots"));
+
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "snapshots.dawproject").u8string();
+	const Json before = f.call("mixer.snapshots");
+	f.call("project.save", {{"path", file}});
+	f.call("project.new");
+	CHECK(f.call("mixer.snapshots").at("snapshots").empty());
+	f.call("project.load", {{"path", file}});
+	CHECK(f.call("mixer.snapshots") == before);
+	f.call("channel.set", {{"channel", audio}, {"volume", 0.0}});
+	f.call("mixer.recallSnapshot", {{"snapshot", 1}});
+	CHECK(f.find("channels", audio).at("volume") == -6.0);
+}
