@@ -114,6 +114,118 @@ namespace
 	}
 }
 
+TEST_CASE("Click Sounds saves and loads sound presets as drafts and protects factory sounds", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.setDpRatio(0.65F);
+	app.appUi().showProject();
+	const Json before = app.call("metronome.get");
+	const std::string name = "Soft & <bright>";
+	sounds(app);
+	type(app, "#click-audio-level", "-9");
+	type(app, "#click-frequency-1", "789.25");
+	type(app, "#click-midi-channel", "11");
+	type(app, "#click-preset-name", name);
+	click(app, "#click-preset-save");
+	REQUIRE(app.waitUntil([&app] { return app.call("metronome.soundPresets").at("presets").size() == 2; }));
+	CHECK(app.call("metronome.get") == before);
+	click(app, "#metronome-cancel");
+	REQUIRE(closed(app));
+	sounds(app);
+	type(app, "#click-midi-channel", "8");
+	choose(app, "#click-sound-preset", name);
+	REQUIRE(app.waitUntil([&app] { return std::stod(value(app, "#click-audio-level")) == -9; }));
+	CHECK(value(app, "#click-frequency-1") == "789.25");
+	CHECK(value(app, "#click-midi-channel") == "8");
+	// An edit back to the original value overrides the loaded preset too.
+	type(app, "#click-audio-level", "0");
+	click(app, "#metronome-ok");
+	REQUIRE(closed(app));
+	CHECK(app.call("metronome.get").at("audio").at("level") == 0);
+	CHECK(app.call("metronome.get").at("audio").at("beeps")[0].at("frequency") == 789.25);
+	sounds(app);
+	choose(app, "#click-sound-preset", "Default Sounds");
+	REQUIRE(app.waitUntil([&app] { return std::stod(value(app, "#click-frequency-1")) == 1500; }));
+	CHECK(element(app, "#click-preset-delete").at("attributes").contains("disabled"));
+	click(app, "#click-preset-save");
+	REQUIRE(app.waitUntil([&app] { return !element(app, "#metronome-message").value("text", "").empty(); }));
+	choose(app, "#click-sound-preset", name);
+	click(app, "#click-preset-delete");
+	REQUIRE(app.waitUntil([&app] { return app.call("metronome.soundPresets").at("presets").size() == 1; }));
+	CHECK(value(app, "#click-frequency-1") == "789.25");
+	click(app, "#metronome-cancel");
+	REQUIRE(closed(app));
+}
+
+TEST_CASE("Click Sounds presets retain custom samples and can clear them with factory sounds", "[ui]")
+{
+	const test::TempDir dir;
+	const auto path = dir.path() / "accent.wav";
+	test::Audio audio;
+	audio.samples.assign(100, 0.1f);
+	test::writeWav(path, audio);
+	test::UiApp app({1024, 700});
+	app.setDpRatio(0.65F);
+	app.appUi().showProject();
+	sounds(app);
+	click(app, "#click-custom-sounds");
+	type(app, "#click-sample-1", path.u8string());
+	type(app, "#click-sample-level-1", "-4.5");
+	type(app, "#click-preset-name", "Samples");
+	click(app, "#click-preset-save");
+	REQUIRE(app.waitUntil([&app] { return app.call("metronome.soundPresets").at("presets").size() == 2; }));
+	const Json saved = app.call("metronome.soundPresets").at("presets")[1].at("settings");
+	CHECK(saved.at("sounds") == "samples");
+	CHECK(saved.at("samples")[0].at("path") == path.u8string());
+	CHECK(saved.at("samples")[0].at("level") == -4.5);
+	click(app, "#metronome-cancel");
+	REQUIRE(closed(app));
+	sounds(app);
+	choose(app, "#click-sound-preset", "Samples");
+	REQUIRE(app.waitUntil([&app] { return checked(app, "#click-custom-sounds"); }));
+	CHECK(value(app, "#click-sample-1") == path.u8string());
+	click(app, "#metronome-ok");
+	REQUIRE(closed(app));
+	CHECK(app.call("metronome.get").at("audio").at("samples")[0].at("path") == path.u8string());
+	sounds(app);
+	choose(app, "#click-sound-preset", "Default Sounds");
+	REQUIRE(app.waitUntil([&app] { return checked(app, "#click-default-sounds"); }));
+	click(app, "#click-custom-sounds"); // clearing belongs to the preset even after another source edit
+	CHECK(value(app, "#click-sample-1").empty());
+	click(app, "#metronome-ok");
+	REQUIRE(closed(app));
+	CHECK(app.call("metronome.get").at("audio").at("samples")[0].at("path").is_null());
+}
+
+TEST_CASE("Click Sounds auditions loaded presets without changing the project or restarting the clock", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.setDpRatio(0.65F);
+	app.appUi().showProject();
+	app.call("audio.setDevice", {{"sampleRate", 48000}, {"blockSize", 128}, {"captureSeconds", 1}});
+	app.call("metronome.saveSoundPreset", {{"name", "Quiet"}, {"settings", {{"level", -12}}}});
+	app.call("metronome.setPattern", {{"numerator", 4}, {"denominator", 4}, {"accents", {1, 1, 1, 1}}});
+	sounds(app);
+	const Json before = app.call("metronome.set", {{"audio", {{"level", -3}}}});
+	choose(app, "#click-sound-preset", "Quiet");
+	click(app, "#click-audition");
+	REQUIRE(app.waitUntil([&app] { return app.call("metronome.auditionStatus").at("enabled") == true; }));
+	app.call("audio.render", {{"frames", 128}});
+	choose(app, "#click-sound-preset", "Default Sounds");
+	auditionLevel(app, 0);
+	app.call("audio.render", {{"frames", 24000}});
+	const auto samples = app.call("audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 24128}})
+							 .at("samples")
+							 .get<std::vector<float>>();
+	const float first = *std::max_element(samples.begin(), samples.begin() + 128);
+	const float second = *std::max_element(samples.begin() + 24000, samples.end());
+	REQUIRE(first > 0.01f);
+	CHECK(std::abs((second / first) - std::pow(10.0, 12.0 / 20.0)) < 0.001);
+	CHECK(app.call("metronome.get") == before);
+	click(app, "#metronome-cancel");
+	REQUIRE(closed(app));
+}
+
 TEST_CASE("Click Sounds auditions the draft and stops on Stop or closing setup", "[ui]")
 {
 	test::UiApp app({1024, 700});
