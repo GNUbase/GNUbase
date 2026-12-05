@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Saved export jobs (#115, reference manual pp. 1490-1494); rendering the queue follows in a separate slice.
+// Saved export definitions (#115, reference manual pp. 1490-1494); execution is in audio/exportqueue.cpp.
 #include "engine/document/exportqueue.h"
 
 #include "engine/audio/mixdown.h"
