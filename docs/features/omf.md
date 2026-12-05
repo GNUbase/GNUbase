@@ -63,10 +63,10 @@ track at the project's sample rate, whose clips refer to a master mob for each p
 its media file's source mob. Mob IDs are a random major number for each export and the mob's number, since an ID names a
 mob across files. A source mob's media descriptor (`WAVD` or `AIFD`) holds in its Summary the media file's header up to
 the samples, which readers take the media's format from; a media file in another format gets a WAV header of its sample
-rate, channels and sample format, and is referenced. Embedded media are copied into the file in chunks when it is saved;
-the 32-bit offsets of the container limit a file to 4 GiB. A header object lists the mobs and the media data. The
-import's tests write their files with the same writer, in both byte orders and with references in the object and in a
-reference list.
+rate, channels and sample format, and is referenced. Its IsOMFI says whether the samples are in the OMF file (embedded)
+or behind its locator (referenced). Embedded media are copied into the file in chunks when it is saved; the 32-bit
+offsets of the container limit a file to 4 GiB. A header object lists the mobs and the media data. The import's tests
+write their files with the same writer, in both byte orders and with references in the object and in a reference list.
 
 The reader was written from the format's description and checked against files built by the tests (both byte orders,
 references in the object and in a reference list, a table of contents in 1 KiB blocks, clips in an effect and in a

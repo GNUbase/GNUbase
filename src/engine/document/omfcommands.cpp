@@ -378,7 +378,10 @@ namespace gnubase::engine
 				omf.set(description, asAiff ? "OMFI:AIFD:Summary" : "OMFI:WAVD:Summary", "omfi:DataValue",
 					std::move(summary));
 				omf.reference(source, "OMFI:SMOB:MediaDescription", description);
-				if (embed && own)
+				const bool embedded = embed && own;
+				// Whether the samples are in the OMF file or behind the locator.
+				omf.set(description, "OMFI:MDFL:IsOMFI", "omfi:Boolean", {static_cast<uint8_t>(embedded ? 1 : 0)});
+				if (embedded)
 				{
 					const uint32_t data = omf.add(asAiff ? "AIFC" : "WAVE");
 					omf.uid(data, "OMFI:MDAT:MobID", major, id);

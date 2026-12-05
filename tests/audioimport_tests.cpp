@@ -1179,6 +1179,9 @@ TEST_CASE(
 	};
 	CHECK(contains(headerOf(fileBytes(f.dir.path() / "kick.wav"), "data")));
 	CHECK(contains(headerOf(snare, "SSND")));
+	// So does whether the media are in the file (IsOMFI), embedded or not.
+	const std::string isOmfi = "OMFI:MDFL:IsOMFI";
+	CHECK(contains({isOmfi.begin(), isOmfi.end()}));
 
 	// Mob IDs are each export's own: a second export of the same project differs.
 	run(f.client, "omfFile.export", {{"file", utf8(f.dir.path() / "again.omf")}, {"embedMedia", false}});
@@ -1187,6 +1190,8 @@ TEST_CASE(
 	// Embedded, the AIFF file comes back as it was; the FLAC file is referenced.
 	const fs::path embedded = f.dir.path() / "embedded.omf";
 	run(f.client, "omfFile.export", {{"file", utf8(embedded)}});
+	const std::vector<uint8_t> embeddedBytes = fileBytes(embedded);
+	CHECK(std::search(embeddedBytes.begin(), embeddedBytes.end(), isOmfi.begin(), isOmfi.end()) != embeddedBytes.end());
 	fs::remove(f.dir.path() / "snare.aif");
 	const Json result = run(f.reader, "omfFile.import", {{"file", utf8(embedded)}});
 	const Json project = run(f.reader, "project.get");
