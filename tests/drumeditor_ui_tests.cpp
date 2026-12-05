@@ -209,7 +209,9 @@ namespace
 			const int index = static_cast<int>(std::distance(options.begin(), found));
 			click(of(selector));
 			Rml::Element* option = nullptr;
-			ui::Window* foundWindow = app.shell().find(*window);
+			ui::Window* foundWindow = nullptr;
+			if (window.has_value())
+				foundWindow = app.shell().find(*window);
 			REQUIRE(foundWindow != nullptr);
 			Rml::Context& context = foundWindow->context();
 			for (int i = 0; i < context.GetNumDocuments(); ++i)
