@@ -3117,6 +3117,12 @@ TEST_CASE("bus strip sections send bus.set and follow engine values", "[ui]")
 			CHECK(elements(app, window, strip(id) + " [section=" + section + "] [param]").empty());
 	}
 	app.ui().key(window, "Escape");
+	const auto toggleEq = [&]
+	{
+		click(app, window, "#mixer-layout");
+		click(app, window, "#mixer-layout-pane [setup-section=eq]");
+		app.ui().key(window, "Escape");
+	};
 	for (const uint64_t id : {input, output})
 	{
 		const auto control = [&](const std::string& param) { return strip(id) + " [param=\"" + param + "\"]"; };
@@ -3126,8 +3132,11 @@ TEST_CASE("bus strip sections send bus.set and follow engine values", "[ui]")
 			REQUIRE(elements(app, window, control(param)).size() == 1);
 		CHECK(elements(app, window, strip(id) + " .mixer-sends [param]").empty());
 		CHECK(elements(app, window, strip(id) + " .mixer-panner").empty());
-		for (const char* param : {"pre.phase", "pre.lowCut.on", "pre.highCut.on", "eq.bands.3.on", "eq.bypass",
-				 "strip.gate.on", "strip.compressor.on", "strip.limiter.on"})
+		for (const char* param : {"pre.phase", "pre.lowCut.on", "pre.highCut.on", "eq.bands.3.on", "eq.bypass"})
+			click(app, window, control(param));
+		// Hide EQ while using the dynamics, so the limiter fits without clipping.
+		toggleEq();
+		for (const char* param : {"strip.gate.on", "strip.compressor.on", "strip.limiter.on"})
 			click(app, window, control(param));
 		REQUIRE(app.waitUntil([&] { return busJson(app, id).at("strip").at("limiter").at("on") == true; }));
 		const Json toggled = busJson(app, id);
@@ -3138,6 +3147,7 @@ TEST_CASE("bus strip sections send bus.set and follow engine values", "[ui]")
 		CHECK(toggled.at("eq").at("bypass") == true);
 		CHECK(toggled.at("strip").at("gate").at("on") == true);
 		CHECK(toggled.at("strip").at("compressor").at("on") == true);
+		toggleEq();
 		for (const char* param : {"pre.lowCut.slope", "pre.highCut.slope", "eq.bands.1.type", "eq.bands.4.type"})
 		{
 			click(app, window, control(param));
