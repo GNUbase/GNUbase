@@ -19,9 +19,12 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 using namespace gnubase::engine;
@@ -162,6 +165,135 @@ namespace
 	{
 		importTempo(session.client, dir, {{0, 240.0}}, {{0, 4, 4}, {1920, 3, 4}, {3360, 4, 4}});
 	}
+}
+
+TEST_CASE("metronome sound presets store four audio accents without editing the project", "[integration]")
+{
+	const test::TempDir dir;
+	test::Audio audio;
+	audio.samples.assign(100, 0.1f);
+	const auto path = dir.path() / "click.wav";
+	test::writeWav(path, audio);
+	Engine engine;
+	Client client(engine);
+	const Json project = run(client, "project.get");
+	const Json transport = run(client, "transport.get");
+	const Json history = run(client, "history.get");
+	const Json factory = run(client, "metronome.soundPresets").at("presets");
+	const auto lastEvent = [&client]()
+	{
+		Json names;
+		for (;;)
+		{
+			const auto message = client.poll();
+			if (!message.has_value())
+				break;
+			if (const auto* event = std::get_if<Event>(&message.value());
+				event != nullptr && event->name == "metronome.soundPresetsChanged")
+				names = event->data;
+		}
+		return names;
+	};
+	REQUIRE(factory.size() == 1);
+	CHECK(factory[0].at("name") == "Default Sounds");
+	CHECK(factory[0].at("factory") == true);
+	CHECK(!factory[0].at("settings").contains("enabled"));
+	CHECK(!factory[0].at("settings").contains("outputs"));
+	const Json saved = run(client, "metronome.saveSoundPreset",
+		{{"name", "Soft & bright"},
+			{"settings",
+				{{"sounds", "samples"}, {"level", -9}, {"beeps", {{{"frequency", 789.123456789}, {"level", -3}}}},
+					{"samples", {{{"path", path.u8string()}, {"level", -4.5}}}}}}})
+						   .at("preset");
+	const Json sounds = saved.at("settings");
+	CHECK(lastEvent() == Json{{"presets", {"Soft & bright"}}});
+	CHECK(sounds.at("beeps").size() == 4);
+	CHECK(sounds.at("samples").size() == 4);
+	CHECK(sounds.at("beeps")[0].at("frequency") == 789.123456789);
+	CHECK(sounds.at("samples")[0].at("path") == path.u8string());
+	CHECK(sounds.at("samples")[1].at("path").is_null());
+	CHECK(run(client, "project.get") == project);
+	CHECK(run(client, "transport.get") == transport);
+	CHECK(run(client, "history.get") == history);
+	for (const Json& invalid :
+		{Json{{"level", 7}}, Json{{"enabled", false}}, Json{{"outputs", {1}}}, Json{{"beeps", {{{"frequency", 0}}}}}})
+	{
+		reject(client, "metronome.saveSoundPreset", {{"name", "Soft & bright"}, {"settings", invalid}});
+	}
+	CHECK_THAT(
+		reject(client, "metronome.saveSoundPreset",
+			{{"name", "Missing"}, {"settings", {{"samples", {{{"path", (dir.path() / "missing.wav").u8string()}}}}}}}),
+		ContainsSubstring("can't open"));
+	CHECK_THAT(
+		reject(client, "metronome.saveSoundPreset", {{"name", ""}, {"settings", sounds}}), ContainsSubstring("name"));
+	CHECK_THAT(reject(client, "metronome.saveSoundPreset", {{"name", "Default Sounds"}, {"settings", sounds}}),
+		ContainsSubstring("factory"));
+	CHECK_THAT(
+		reject(client, "metronome.removeSoundPreset", {{"name", "Default Sounds"}}), ContainsSubstring("factory"));
+	CHECK(lastEvent().is_null());
+	CHECK(run(client, "metronome.soundPresets").at("presets") == Json::array({factory[0], saved}));
+	// Loading through the existing settings command changes sounds, keeping destinations and other options.
+	run(client, "metronome.set", {{"audio", sounds}});
+	CHECK(run(client, "metronome.get").at("audio").at("enabled") == true);
+	CHECK(run(client, "metronome.get").at("midi") == project.at("metronome").at("midi"));
+	run(client, "metronome.saveSoundPreset", {{"name", "Soft & bright"}, {"settings", {{"level", -6}}}});
+	CHECK(run(client, "metronome.soundPresets").at("presets").size() == 2);
+	run(client, "metronome.removeSoundPreset", {{"name", "Soft & bright"}});
+	CHECK(run(client, "metronome.soundPresets").at("presets") == factory);
+	CHECK(lastEvent() == Json{{"presets", Json::array()}});
+	CHECK_THAT(reject(client, "metronome.removeSoundPreset", {{"name", "Soft & bright"}}),
+		ContainsSubstring("no click sound preset"));
+}
+
+TEST_CASE("metronome sound presets survive restart and preserve concurrent and unreadable entries", "[integration]")
+{
+	const test::TempDir dir;
+	const auto file = dir.path() / "metronome-sound-presets.json";
+	const Json future = {{"name", "Future"}, {"settings", {{"future", true}}}};
+	{
+		std::ofstream stream(file);
+		stream << Json{{"version", 1}, {"values", {{"metronome.soundPresets", Json::array({future})}}}};
+	}
+	{
+		Engine first(gnubase::audio::makeBackends(), dir.path());
+		Client a(first);
+		Engine second(gnubase::audio::makeBackends(), dir.path());
+		Client b(second);
+		const Json listed = run(a, "metronome.soundPresets");
+		CHECK(listed.at("file") == file.u8string());
+		CHECK(listed.at("readOnly") == false);
+		CHECK(listed.at("problems").size() == 1);
+		run(a, "metronome.saveSoundPreset", {{"name", "One"}, {"settings", {{"level", -3}}}});
+		run(b, "metronome.saveSoundPreset", {{"name", "Two"}, {"settings", {{"level", -6}}}});
+		run(a, "metronome.saveSoundPreset", {{"name", "Three"}, {"settings", {{"level", -9}}}});
+		CHECK(run(a, "metronome.soundPresets").at("presets").size() == 4);
+		run(a, "project.new");
+		CHECK(run(a, "metronome.soundPresets").at("presets").size() == 4);
+	}
+	Engine restarted(gnubase::audio::makeBackends(), dir.path());
+	Client client(restarted);
+	CHECK(run(client, "metronome.soundPresets").at("presets").size() == 4);
+	const Json disk = Json::parse(test::readText(file));
+	CHECK(disk.at("values").at("metronome.soundPresets")[0] == future);
+	run(client, "metronome.removeSoundPreset", {{"name", "Future"}});
+	CHECK(Json::parse(test::readText(file)).at("values").at("metronome.soundPresets").size() == 3);
+}
+
+TEST_CASE("newer metronome sound preset libraries stay read only", "[integration]")
+{
+	const test::TempDir dir;
+	const auto file = dir.path() / "metronome-sound-presets.json";
+	const Json future = {{"version", 99}, {"values", {{"metronome.soundPresets", Json::array()}}}};
+	{
+		std::ofstream stream(file);
+		stream << future;
+	}
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	CHECK(run(client, "metronome.soundPresets").at("readOnly") == true);
+	run(client, "metronome.saveSoundPreset", {{"name", "Memory"}, {"settings", Json::object()}});
+	CHECK(run(client, "metronome.soundPresets").at("presets").size() == 2);
+	CHECK(Json::parse(test::readText(file)) == future);
 }
 
 TEST_CASE("click audition plays a draft without editing the project or transport", "[integration]")
