@@ -1000,8 +1000,12 @@ namespace gnubase::ui
 			return;
 		case Rml::EventId::Keydown:
 		{
-			// Alt going down while the mouse rests changes the drag pointer of a held pad (#1857).
+			// Alt going down while the mouse rests changes the drag pointer of a held pad (#1857). A key the
+			// document hears, anywhere in the window, only moves the pointer there: the key commands below are
+			// for when the zone has the focus, which the root's listener tells.
 			showDragPointer(heldModifiers(event).alt);
+			if (event.GetCurrentElement() == m_document.get())
+				return;
 			// With step input, Left and Right Arrow move the step input cursor by a bar wherever the focus is in the
 			// zone, such as on the Step Input button just turned on (reference manual p. 1369), except in the fields
 			// and menus, which take them. With a modifier they are other key commands, such as Cmd+Left and Cmd+Right
