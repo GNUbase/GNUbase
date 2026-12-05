@@ -59,3 +59,23 @@
 	box-sizing: border-box;
 	width: 100%;
 }
+
+#instrument-rack .instrument-quick-control
+{
+	display: flex;
+	align-items: center;
+	gap: 4dp;
+	margin-top: 4dp;
+}
+
+#instrument-rack .instrument-quick-control span
+{
+	flex: 1;
+	word-break: break-all;
+}
+
+#instrument-rack .instrument-quick-value
+{
+	width: 80dp;
+	flex-shrink: 0;
+}

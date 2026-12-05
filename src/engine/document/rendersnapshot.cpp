@@ -973,18 +973,18 @@ namespace gnubase::engine
 			// A standalone return uses the same instrument processor path, without the track's own MIDI source.
 			render.type = track.type == TrackType::RackInstrument ? TrackType::Instrument : track.type;
 			render.format = channel.format;
-			render.instrument = channel.instrument;
+			render.instrument = channel.instrumentActive ? channel.instrument : std::string();
 			render.instrumentParameters = channel.instrumentParameters;
 			const auto path = [&project](ObjectId id)
 			{
 				const auto clip = project.clips.find(id);
 				return clip != project.clips.end() ? project.media.at(clip->second.media).path : std::string();
 			};
-			if (channel.instrument == "sampler")
+			if (render.instrument == "sampler")
 			{
 				render.samples = {path(channel.sample)};
 			}
-			else if (channel.instrument == "drumMachine")
+			else if (render.instrument == "drumMachine")
 			{
 				render.samples.resize(processors::g_drumPads);
 				for (const auto& [pad, drum] : channel.pads)

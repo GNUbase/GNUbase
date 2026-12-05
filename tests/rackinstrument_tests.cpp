@@ -44,13 +44,17 @@ namespace
 				{"notes", {{{"position", 0}, {"length", 860160}, {"pitch", pitch}, {"velocity", 1.0}}}}});
 	}
 
-	std::vector<float> render(const std::string& type, bool automated)
+	std::vector<float> render(const std::string& type, bool automated, bool active = true, bool reactivate = false)
 	{
 		Engine engine;
 		Client client(engine);
 		run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
 		const Json synth = run(client, "track.add", {{"type", type}, {"instrument", "testSynth"}});
 		const auto channel = synth.at("channel").at("id").get<ObjectId>();
+		if (!active)
+			run(client, "instrument.setActive", {{"channel", channel}, {"active", false}});
+		if (reactivate)
+			run(client, "instrument.setActive", {{"channel", channel}, {"active", true}});
 		addNotes(client, channel, 60);
 		addNotes(client, channel, 67);
 		if (automated)
@@ -216,4 +220,73 @@ TEST_CASE("standalone rack instruments play routed MIDI and instrument automatio
 	CHECK(rack == render("instrument", false));
 	const std::vector<float> automated = render("rackInstrument", true);
 	CHECK(std::all_of(automated.begin(), automated.end(), [](float sample) { return sample == 0.0F; }));
+}
+
+TEST_CASE("instrument activation and A/B banks are undoable and persistent", "[unit]")
+{
+	for (const char* type : {"instrument", "rackInstrument"})
+	{
+		INFO(type);
+		Engine engine;
+		Client client(engine);
+		const Json synth = run(client, "track.add", {{"type", type}, {"instrument", "testSynth"}});
+		const Json channel = synth.at("channel").at("id");
+		const auto level = [&]
+		{
+			return run(client, "parameter.get", {{"channel", channel}, {"target", instrumentTarget()}})
+				.at("parameter")
+				.at("value");
+		};
+		run(client, "parameter.set", {{"channel", channel}, {"target", instrumentTarget()}, {"value", 0.4}});
+		run(client, "instrument.switchSettings", {{"channel", channel}});
+		CHECK(level() == 0.4); // B starts as a copy of A
+		run(client, "parameter.set", {{"channel", channel}, {"target", instrumentTarget()}, {"value", 0.7}});
+		run(client, "instrument.switchSettings", {{"channel", channel}});
+		CHECK(level() == 0.4);
+		run(client, "instrument.copySettingsToOther", {{"channel", channel}});
+		const Json copied = run(client, "project.get");
+		run(client, "history.undo");
+		CHECK(run(client, "project.get") != copied);
+		run(client, "history.redo");
+		CHECK(run(client, "project.get") == copied);
+		run(client, "instrument.switchSettings", {{"channel", channel}});
+		CHECK(level() == 0.4); // Copy A to B did not switch banks
+		run(client, "parameter.set", {{"channel", channel}, {"target", instrumentTarget()}, {"value", 0.6}});
+		const Json before = run(client, "project.get");
+		run(client, "instrument.setActive", {{"channel", channel}, {"active", false}});
+		const Json saved = run(client, "project.get");
+		CHECK(saved.at("channels")[0].at("instrument") == "testSynth");
+		CHECK(!saved.at("channels")[0].at("instrumentActive").get<bool>());
+		CHECK(saved.at("channels")[0].at("settingsB") == true);
+		run(client, "history.undo");
+		CHECK(run(client, "project.get") == before);
+		run(client, "history.redo");
+		CHECK(run(client, "project.get") == saved);
+		CHECK(toJson(projectFromJson(saved)).at("channels") == saved.at("channels"));
+		Json older = saved;
+		older["channels"][0].erase("instrumentActive");
+		CHECK(toJson(projectFromJson(older)).at("channels")[0].at("instrumentActive") == true);
+		const gnubase::test::TempDir dir;
+		const std::string file = (dir.path() / "instrument-banks.dawproject").u8string();
+		run(client, "project.save", {{"path", file}});
+		run(client, "project.new");
+		run(client, "project.load", {{"path", file}});
+		CHECK(run(client, "project.get") == saved);
+		run(client, "instrument.switchSettings", {{"channel", channel}});
+		CHECK(level() == 0.4);
+		run(client, "history.undo");
+		CHECK(level() == 0.6);
+		const Json audio = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id");
+		CHECK(!client.call("instrument.setActive", {{"channel", audio}, {"active", false}}).ok());
+		CHECK(!client.call("instrument.switchSettings", {{"channel", audio}}).ok());
+		CHECK(!client.call("instrument.copySettingsToOther", {{"channel", audio}}).ok());
+	}
+}
+
+TEST_CASE("inactive rack instruments stop their source and reactivate with their settings", "[integration]")
+{
+	const std::vector<float> active = render("rackInstrument", false);
+	const std::vector<float> inactive = render("rackInstrument", false, false);
+	CHECK(std::all_of(inactive.begin(), inactive.end(), [](float value) { return value == 0.0F; }));
+	CHECK(active == render("rackInstrument", false, false, true));
 }
