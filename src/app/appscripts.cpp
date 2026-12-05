@@ -156,6 +156,8 @@ namespace gnubase::app
 			if (!SDL_OpenURL(fileUrl(path).c_str()))
 				logging::warning("Can't open {}: {}", path.u8string(), SDL_GetError());
 		};
+		// The start screen's Show in File Explorer, through m_openExternally as it is when asked, which tests replace.
+		m_files.revealWith([this](const std::filesystem::path& folder) { m_openExternally(folder, false); });
 		// A runaway script asks whether it goes on (#930), but can't with the windows hidden, e.g. in tests.
 		m_keepScriptRunning = [this](const std::string& script)
 		{

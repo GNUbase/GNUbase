@@ -69,6 +69,11 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   they were refused still opens. `project.renameTemplate` renames a template to another file name that no other
   template has (one that differs only in case is the same template where the file system folds case), and
   `project.deleteTemplate` deletes its file; both find templates as `project.new` does.
+- **User locations.** The user setting `hub.userLocations` lists the folders where the user keeps projects (reference
+  manual pp. 123-124). `project.inLocations` lists their projects: the `.dawproject` files in each location and in the
+  folders directly in it, since each project has a folder of its own, by location in the setting's order and then by
+  file, each with the name `project.recent` gives it and its location. Deeper folders aren't searched, and a location
+  that isn't there has none.
 - **Auto save.** `project.autoSave` saves a copy of a project that changed since it was last saved or auto saved into
   the folder `Auto Saves` of its project folder as `<name>-01.bak`, `<name>-02.bak` and so on, up to the user setting
   `project.autoSaveFiles` (5), after which the oldest is overwritten. The name is the one versions take: `Song` for
@@ -159,7 +164,11 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   recent projects (`project.forgetRecent`), Rename... and Delete... for the templates. Rename asks for the new name in
   the Save as Template dialog, titled Rename Template, and Delete asks first (`delete-template.rml`), as its file is
   gone for good. The items for a row are disabled when the click was on no row. Each item closes the start screen, which
-  opens again once the item is done, also after Cancel or an error, but not when quitting closed the dialog.
+  opens again once the item is done, also after Cancel or an error, but not when quitting closed the dialog. Show in
+  File Explorer (Show in Finder on macOS, Show in File Manager on Linux), in every list's menu, opens the folder of the
+  row's file with the OS (`AppUi::openExternallyWith`, as the script console's folders do) and leaves the start
+  screen open; it doesn't select the file in the folder. The third list, User Locations, has the projects of
+  `project.inLocations`, which Open, a double click or Enter open as the recent projects do.
 - **Project location** (reference manual pp. 120, 122, 124). Create and Create Empty Project ask for the project's
   folder in a folder dialog (Select Project Folder) and make it, unless the user setting `hub.useDefaultLocation` is on:
   then the project goes into `hub.projectFolderName`, or `Untitled` without one, in `hub.defaultLocation` without
@@ -173,7 +182,10 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   (none of them preferences): Use Default Location, Default Location (Browse... asks for it in a folder dialog), Project
   Folder Name, Display File Paths (`hub.showFilePaths`: the recent projects show their file under their name) and Show
   Project Location on Projects' Page (`hub.showProjectLocation`: the start screen shows the three Project Location
-  fields too, and what they hold becomes the settings as it closes, before it creates the project). OK sets them,
+  fields too, and what they hold becomes the settings as it closes, before it creates the project), and under Projects
+  and User Locations the list of `hub.userLocations`: Add User Location... asks for a folder in a folder dialog and
+  adds it at the end, unless it is in the list already, and Remove User Location, Move Up and Move Down act on the
+  selected location (p. 124). OK sets them,
   Cancel keeps them; either opens the start screen again. Show Web Content has nothing to show, and Open Hub When
   Closing Projects waits for Close.
 - **File dialogs** are the OS's (`Shell::showFileDialog`). UI tests switch them off (`Shell::showOsFileDialogs`) and
@@ -226,9 +238,10 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 
 ## Not yet
 
-The reference's hub beyond the start screen and its project location (audio settings, user locations and the Hub
-Settings' Move Up/Move Down, sorting, project previews, web content); the context menus' Show in File Explorer/Finder,
-and renaming and deleting recent projects' files; templates' descriptions and categories; Recent Projects in the File
+The reference's hub beyond the start screen, its project location and user locations (audio settings, Move Up/Move
+Down for the recent projects and templates, sorting, project previews, web content); renaming and deleting the files
+of recent projects and of the user locations' projects from the context menus; Show in File Explorer selecting the
+file in its folder; templates' descriptions and categories; Recent Projects in the File
 menu; asking whether to keep audio recorded since the last save on Revert; Close and several open projects with Activate
 Project; the time of the last edit in auto save names; Run Setup on Create New Project and Open Last Project on Startup.
 
@@ -262,7 +275,9 @@ more requests while the question is open asking one question (the same document 
 answer, a question asked in a panel's own window that closes with it leaving the next quit request to ask again, the
 start screen's buttons and double clicks, creating a project in the folder a dialog chose or in the default location and
 Save proposing it there, an error for a project folder that can't be made, the Hub Settings dialog and the start
-screen's Project Location fields, hidden until Show Project Location is on, setting the hub's settings, its context
+screen's Project Location fields, hidden until Show Project Location is on, setting the hub's settings, the Hub
+Settings' user locations added, moved and removed and their projects opened from the start screen (with
+`project.inLocations` on its own), Show in File Explorer in the three lists' menus, its context
 menus removing recent projects and renaming and deleting templates (with the engine's `project.renameTemplate` and
 `project.deleteTemplate` on their own), a failed rename's error opening before the start screen again and quitting while
 they ask not opening it again, Save as Template and Back up Project, and the error dialog for a failed save and backup,
