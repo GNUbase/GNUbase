@@ -123,6 +123,12 @@ TEST_CASE("the mixer's toolbar saves snapshots, and its Snapshot Functions menu 
 	REQUIRE(app.waitUntil([&] { return volume(app, mixer.guitar) == -3.0; }));
 	app.call("history.undo");
 	CHECK(volume(app, mixer.guitar) == -12.0);
+
+	// Up to ten snapshots; then Save Mixer Snapshot is disabled (p. 451).
+	CHECK(!disabled(app, mixer.window, "#mixer-save-snapshot"));
+	for (int i = 2; i <= 10; ++i)
+		app.call("mixer.saveSnapshot");
+	REQUIRE(app.waitUntil([&] { return disabled(app, mixer.window, "#mixer-save-snapshot"); }));
 }
 
 TEST_CASE("the Snapshots tab lists the snapshots, renames them, keeps their notes and recalls them", "[ui]")
@@ -174,12 +180,50 @@ TEST_CASE("the Snapshots tab lists the snapshots, renames them, keeps their note
 			return element(app, mixer.window, list + " listitem[value=\"1\"] .mixer-snapshot-name").at("text") ==
 				"Intro";
 		}));
+	// A typed name is also kept when the field loses the focus to a click elsewhere.
+	click(app, mixer.window, list + " listitem[value=\"2\"] .mixer-snapshot-name", 2);
+	REQUIRE(app.waitUntil([&] { return !elements(app, mixer.window, list + " listitem.renaming").empty(); }));
+	app.ui().text(mixer.window, "Bridge");
+	click(app, mixer.window, list + " listitem[value=\"1\"]");
+	REQUIRE(app.waitUntil([&] { return snapshots(app).at(1).at("name") == "Bridge"; }));
+	CHECK(elements(app, mixer.window, list + " listitem.renaming").empty());
+
+	// A right click selects the snapshot under it, and the context menu's Update Selected Snapshot updates that one
+	// (p. 451), not the one selected before.
+	const std::string update = "#mixer-snapshot-menu menuitem[snapshot-function=update]";
+	app.call("channel.set", {{"channel", mixer.guitar}, {"volume", -9.0}});
+	app.ui().click(mixer.window, {list + " listitem[value=\"2\"]", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return !elements(app, mixer.window, "#mixer-snapshot-menu.open").empty(); }));
+	CHECK(element(app, mixer.window, update).at("text") == "Update Selected Snapshot: Bridge");
+	CHECK(element(app, mixer.window, "#mixer-snapshot-recall").at("text") == "Recall Snapshot 2");
+	click(app, mixer.window, update);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			app.call("channel.set", {{"channel", mixer.guitar}, {"volume", -12.0}});
+			app.call("mixer.recallSnapshot", {{"snapshot", 2}});
+			return volume(app, mixer.guitar) == -9.0;
+		}));
+	app.call("mixer.recallSnapshot", {{"snapshot", 1}});
+	CHECK(volume(app, mixer.guitar) == 0.0);
+	app.call("channel.set", {{"channel", mixer.guitar}, {"volume", -6.0}});
 
 	// Recall Snapshot x (p. 452).
 	click(app, mixer.window, list + " listitem[value=\"1\"]");
 	REQUIRE(app.waitUntil([&] { return !disabled(app, mixer.window, "#mixer-snapshot-recall"); }));
 	click(app, mixer.window, "#mixer-snapshot-recall");
 	REQUIRE(app.waitUntil([&] { return volume(app, mixer.guitar) == 0.0; }));
+
+	// In a window of its own, the tab's list has the context menu too.
+	app.appUi().docking().setFloating("mixer1Snapshots", true);
+	REQUIRE(app.waitUntil([&] { return app.appUi().docking().windowOf("mixer1Snapshots") != nullptr; }));
+	const Window tab = app.appUi().docking().windowOf("mixer1Snapshots")->id();
+	REQUIRE(app.waitUntil([&] { return elements(app, tab, list + " listitem").size() == 2; }));
+	app.ui().click(tab, {list + " listitem[value=\"2\"]", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return !elements(app, tab, "#mixer-snapshot-menu.open").empty(); }));
+	CHECK(element(app, tab, update).at("text") == "Update Selected Snapshot: Bridge");
 }
 
 TEST_CASE("the snapshot recall settings choose what a recall gives back, and to which channels", "[ui]")
@@ -211,12 +255,16 @@ TEST_CASE("the snapshot recall settings choose what a recall gives back, and to 
 	CHECK(volume(app, mixer.guitar) == -6.0);
 	CHECK(volume(app, mixer.bass) == -6.0);
 
-	// The settings are the app's, which another mixer window uses too, and the dialog shows them again.
-	click(app, mixer.window, "#mixer-snapshot-functions");
-	click(app, mixer.window, "#mixer-snapshot-menu menuitem[snapshot-function=settings]");
-	REQUIRE(app.waitUntil([&] { return elements(app, mixer.window, dialog).size() == 1; }));
-	CHECK(!element(app, mixer.window, dialog + " [recall=volume]").at("attributes").contains("checked"));
-	CHECK(element(app, mixer.window, dialog + " [recall=selectedOnly]").at("attributes").contains("checked"));
-	click(app, mixer.window, dialog + " button[result=cancel]");
-	REQUIRE(app.waitUntil([&] { return elements(app, mixer.window, dialog).empty(); }));
+	// The settings are the app's: mixer window 2's dialog shows them too.
+	app.keys().run("window.mixer2", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(2) != nullptr; }));
+	const Window second = app.appUi().mixerWindow(2);
+	REQUIRE(app.waitUntil([&] { return elements(app, second, "#mixer-snapshot-functions").size() == 1; }));
+	click(app, second, "#mixer-snapshot-functions");
+	click(app, second, "#mixer-snapshot-menu menuitem[snapshot-function=settings]");
+	REQUIRE(app.waitUntil([&] { return elements(app, second, dialog).size() == 1; }));
+	CHECK(!element(app, second, dialog + " [recall=volume]").at("attributes").contains("checked"));
+	CHECK(element(app, second, dialog + " [recall=selectedOnly]").at("attributes").contains("checked"));
+	click(app, second, dialog + " button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return elements(app, second, dialog).empty(); }));
 }

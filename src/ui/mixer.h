@@ -111,7 +111,8 @@ namespace gnubase::ui
 		std::function<void(const Rml::Element& from)> openAudioConnections;
 		// The channel settings window went to another track's channel by itself (previous, next, Go to Output).
 		std::function<void(uint64_t track)> wentTo;
-		// The snapshots' recall settings, which every mixer shares (MixerSnapshots); null for the mixer's own.
+		// The snapshots' recall settings, which every mixer shares (MixerSnapshots); null: the mixer keeps settings of
+		// its own.
 		std::shared_ptr<engine::Json> snapshotRecall;
 	};
 
@@ -346,7 +347,7 @@ namespace gnubase::ui
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it went
 		bool m_routeAll = false;       // Shift+Alt at the input event, before a routing drop-down emits its change
 		bool m_routeIncrement = false; // Shift without Alt at that input event
-		// The toolbar's snapshot buttons and the Snapshots tab (#542), but in the channel settings window.
+		// The toolbar's snapshot buttons and the Snapshots tab (#542), except in the channel settings window.
 		std::unique_ptr<MixerSnapshots> m_snapshots;
 	};
 }

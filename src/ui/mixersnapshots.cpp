@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/mixersnapshots.h"
 
+#include "engine/document/document.h"
 #include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
@@ -55,6 +56,36 @@ namespace gnubase::ui
 			Rml::Context* context = element.GetContext();
 			return context != nullptr && context->GetFocusElement() == &element;
 		}
+
+		// The Snapshot Functions menu, into the document's body, so that no zone clips it.
+		Rml::ObserverPtr<Rml::Element> addMenu(Rml::ElementDocument& document, Rml::EventListener& listener)
+		{
+			const Rml::ElementPtr holder = document.CreateElement("div");
+			holder->SetInnerRML(R"(<menu id="mixer-snapshot-menu"></menu>)");
+			Rml::Element* menu = document.AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+			menu->AddEventListener(Rml::EventId::Click, &listener);
+			return menu->GetObserverPtr();
+		}
+
+		void removeMenu(Rml::ObserverPtr<Rml::Element>& observer, Rml::EventListener& listener)
+		{
+			if (Rml::Element* menu = observer.get())
+			{
+				menu->RemoveEventListener(Rml::EventId::Click, &listener);
+				if (Rml::Element* parent = menu->GetParentNode())
+					parent->RemoveChild(menu);
+			}
+			observer.reset();
+		}
+
+		// The number of the snapshot whose row the element is in, or 0.
+		int rowOf(const Rml::Element* element, const Rml::Element* tab)
+		{
+			for (; element != nullptr && element != tab; element = element->GetParentNode())
+				if (element->GetTagName() == "listitem")
+					return number(*element, "value");
+			return 0;
+		}
 	}
 
 	MixerSnapshots::MixerSnapshots(EngineBinding& binding, Rml::Element& toolbar,
@@ -63,13 +94,7 @@ namespace gnubase::ui
 		  m_recall(recall ? std::move(recall) : std::make_shared<Json>(Json::object())),
 		  m_toolbar(toolbar.GetObserverPtr())
 	{
-		// The menu goes into the body, so that no zone clips it.
-		Rml::ElementDocument* document = toolbar.GetOwnerDocument();
-		const Rml::ElementPtr holder = document->CreateElement("div");
-		holder->SetInnerRML(R"(<menu id="mixer-snapshot-menu"></menu>)");
-		Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
-		m_menu = menu->GetObserverPtr();
-		menu->AddEventListener(Rml::EventId::Click, this);
+		m_menu = addMenu(*toolbar.GetOwnerDocument(), *this);
 		toolbar.AddEventListener(Rml::EventId::Click, this);
 		m_subscriptions.push_back(m_binding.on("mixer.snapshots.changed",
 			[this](const engine::Event& event)
@@ -99,14 +124,10 @@ namespace gnubase::ui
 			toolbar->RemoveEventListener(Rml::EventId::Click, this);
 		if (Rml::Element* tab = m_tab.get())
 			for (const Rml::EventId id : {Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Dblclick,
-					 Rml::EventId::Keydown, Rml::EventId::Blur})
+					 Rml::EventId::Mousedown, Rml::EventId::Keydown, Rml::EventId::Blur})
 				tab->RemoveEventListener(id, this, id == Rml::EventId::Blur || id == Rml::EventId::Keydown);
-		if (Rml::Element* menu = m_menu.get())
-		{
-			menu->RemoveEventListener(Rml::EventId::Click, this);
-			if (Rml::Element* parent = menu->GetParentNode())
-				parent->RemoveChild(menu);
-		}
+		removeMenu(m_menu, *this);
+		removeMenu(m_tabMenu, *this);
 	}
 
 	std::string MixerSnapshots::toolbarRml()
@@ -120,6 +141,11 @@ namespace gnubase::ui
 	void MixerSnapshots::showTab(Rml::Element& element)
 	{
 		m_tab = element.GetObserverPtr();
+		// The list's context menu: in a window of its own, the tab's document has a copy of the toolbar's.
+		removeMenu(m_tabMenu, *this);
+		if (Rml::ElementDocument* document = element.GetOwnerDocument();
+			document != nullptr && (!m_toolbar || m_toolbar->GetOwnerDocument() != document))
+			m_tabMenu = addMenu(*document, *this);
 		element.SetInnerRML(R"(<div class="toolbar mixer-snapshots-toolbar">)"
 							R"(<button id="mixer-snapshot-recall" disabled="">Recall Snapshot</button></div>)"
 							R"(<listview class="mixer-snapshots" contextmenu="mixer-snapshot-menu"/>)"
@@ -128,6 +154,7 @@ namespace gnubase::ui
 		element.AddEventListener(Rml::EventId::Click, this);
 		element.AddEventListener(Rml::EventId::Change, this);
 		element.AddEventListener(Rml::EventId::Dblclick, this);
+		element.AddEventListener(Rml::EventId::Mousedown, this);
 		element.AddEventListener(Rml::EventId::Keydown, this, true); // before the field takes Escape
 		element.AddEventListener(Rml::EventId::Blur, this, true);    // which doesn't bubble
 		show();
@@ -151,22 +178,23 @@ namespace gnubase::ui
 		if (m_selected > static_cast<int>(m_snapshots.size()))
 			m_selected = 0;
 		const auto name = [this](int number) { return m_snapshots.at(number - 1).at("name").get<std::string>(); };
-		if (Rml::Element* menu = m_menu.get())
-		{
-			std::string rml = m_selected != 0
-				? R"(<menuitem snapshot-function="update">Update Selected Snapshot: )" +
-					Rml::StringUtilities::EncodeRml(name(m_selected)) + "</menuitem>"
-				: std::string(
-					  R"(<menuitem snapshot-function="update" disabled="">Update Selected Snapshot</menuitem>)");
-			rml += "<menuseparator/>";
-			for (int i = 1; i <= static_cast<int>(m_snapshots.size()); ++i)
-				rml += R"(<menuitem snapshot-recall=")" + std::to_string(i) + R"(">)" +
-					Rml::StringUtilities::EncodeRml(name(i)) + "</menuitem>";
-			if (!m_snapshots.empty())
-				rml += "<menuseparator/>";
-			rml += R"(<menuitem snapshot-function="settings">Mixer Snapshot Recall Settings...</menuitem>)";
-			menu->SetInnerRML(rml);
-		}
+		// Save Mixer Snapshot: up to ten, then Update Selected Snapshot (p. 451).
+		if (Rml::Element* save = m_toolbar ? m_toolbar->QuerySelector("#mixer-save-snapshot") : nullptr)
+			setDisabled(*save, m_snapshots.size() >= engine::g_maxMixerSnapshots);
+		std::string menuRml = m_selected != 0
+			? R"(<menuitem snapshot-function="update">Update Selected Snapshot: )" +
+				Rml::StringUtilities::EncodeRml(name(m_selected)) + "</menuitem>"
+			: std::string(R"(<menuitem snapshot-function="update" disabled="">Update Selected Snapshot</menuitem>)");
+		menuRml += "<menuseparator/>";
+		for (int i = 1; i <= static_cast<int>(m_snapshots.size()); ++i)
+			menuRml += R"(<menuitem snapshot-recall=")" + std::to_string(i) + R"(">)" +
+				Rml::StringUtilities::EncodeRml(name(i)) + "</menuitem>";
+		if (!m_snapshots.empty())
+			menuRml += "<menuseparator/>";
+		menuRml += R"(<menuitem snapshot-function="settings">Mixer Snapshot Recall Settings...</menuitem>)";
+		for (Rml::Element* menu : {m_menu.get(), m_tabMenu.get()})
+			if (menu != nullptr)
+				menu->SetInnerRML(menuRml);
 		Rml::Element* tab = m_tab.get();
 		if (tab == nullptr)
 			return;
@@ -318,10 +346,12 @@ namespace gnubase::ui
 		switch (event.GetId())
 		{
 		case Rml::EventId::Click:
+			if (Rml::Element* parent = target->GetParentNode();
+				parent != nullptr && parent->GetId() == "mixer-save-snapshot")
+				target = parent; // from its icon
 			if (target->HasAttribute("disabled"))
 				break;
-			if (target->GetId() == "mixer-save-snapshot" ||
-				(target->GetParentNode() != nullptr && target->GetParentNode()->GetId() == "mixer-save-snapshot"))
+			if (target->GetId() == "mixer-save-snapshot")
 				// Save Mixer Snapshot (p. 451): the new snapshot is the selected one.
 				m_binding.send("mixer.saveSnapshot", Json::object(),
 					[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
@@ -350,12 +380,13 @@ namespace gnubase::ui
 			}
 			break;
 		case Rml::EventId::Dblclick:
-			for (const Rml::Element* up = target; up != nullptr && up != m_tab.get(); up = up->GetParentNode())
-				if (up->GetTagName() == "listitem")
-				{
-					rename(number(*up, "value"));
-					break;
-				}
+			if (const int row = rowOf(target, m_tab.get()); row != 0)
+				rename(row);
+			break;
+		case Rml::EventId::Mousedown:
+			// A right click selects the snapshot under it, for the context menu's Update Selected Snapshot (p. 451).
+			if (const int row = rowOf(target, m_tab.get()); row != 0 && event.GetParameter<int>("button", 0) == 1)
+				select(row);
 			break;
 		case Rml::EventId::Keydown:
 			if (target->IsClassSet("mixer-snapshot-field") &&
