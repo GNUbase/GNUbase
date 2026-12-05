@@ -90,10 +90,10 @@ namespace
 
 		void step() { ui.shell.step(milliseconds(0)); }
 
-		// Steps the shell until done() holds; false after five seconds.
+		// Steps the shell until done() holds; false after test::g_waitTimeout.
 		bool waitUntil(const std::function<bool()>& done)
 		{
-			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
 			while (!done())
 			{
 				if (std::chrono::steady_clock::now() >= deadline)
@@ -517,7 +517,7 @@ namespace
 		return file;
 	}
 
-	// Whether there are count waveforms, all of them in color, within five seconds.
+	// Whether there are count waveforms, all of them in color, within test::g_waitTimeout.
 	bool waveformsIn(Fixture& fixture, size_t count, uint32_t color)
 	{
 		return fixture.waitUntil(

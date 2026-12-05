@@ -70,7 +70,7 @@ namespace
 		// Steps until done() is true, as the app's event loop does.
 		bool waitUntil(const std::function<bool()>& done)
 		{
-			const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			const auto end = std::chrono::steady_clock::now() + test::g_waitTimeout;
 			while (!done())
 			{
 				if (std::chrono::steady_clock::now() > end)
