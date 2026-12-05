@@ -2120,6 +2120,192 @@ TEST_CASE("the display line's Edit Link Group Settings and a modifier double cli
 	CHECK(group().at("selection") == true);
 }
 
+TEST_CASE("the toolbar's Link links the selected channels through the Link Group Settings dialog and unlinks them; "
+		  "Edit Link Group Settings edits the selected channel's group",
+	"[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added bass = addTrack(app, "audio", "Bass");
+	addTrack(app, "audio", "Keys");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 5; }));
+	const auto groups = [&] { return app.call("project.get").at("linkGroups"); };
+	const auto name = [](const Added& track) { return strip(track.channel) + " .mixer-channel-name"; };
+	const auto disabled = [&](const std::string& selector)
+	{ return element(app, window, selector).at("attributes").contains("disabled"); };
+	const std::string link = "#mixer-link-channels";
+	const std::string edit = "#mixer-link-settings";
+	const std::string dialog = "#link-group-settings-dialog";
+	const auto field = [&](const std::string& item) { return element(app, window, dialog + " [link=" + item + "]"); };
+	const auto checked = [&](const std::string& item) { return field(item).at("attributes").contains("checked"); };
+
+	// Without a selection there is nothing to link or edit.
+	CHECK(disabled(link));
+	CHECK(disabled(edit));
+
+	// Link opens the Link Group Settings dialog for the selected channels (reference manual p. 459), with what a new
+	// group links by default: the volume, the sends, the routing and the selection (p. 458).
+	click(app, window, name(guitar));
+	app.ui().click(window, {name(bass), 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!disabled(link));
+	CHECK(disabled(edit)); // neither is linked yet
+	click(app, window, link);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).size() == 1; }));
+	CHECK(field("name").at("attributes").value("value", "").empty());
+	CHECK(checked("volume"));
+	CHECK(checked("sends"));
+	CHECK(checked("routing"));
+	CHECK(checked("selection"));
+	CHECK(!checked("pan"));
+	CHECK(!checked("vca"));
+	CHECK(field("vca").at("attributes").contains("disabled")); // no VCA fader to pick
+	click(app, window, dialog + " [link=pan]");
+	click(app, window, dialog + " [link=name]");
+	app.ui().text(window, "Rhythm");
+	click(app, window, dialog + " button[result=ok]");
+	REQUIRE(app.waitUntil([&] { return groups().size() == 1; }));
+	const Json group = groups().at(0);
+	CHECK(group.at("name") == "Rhythm");
+	CHECK(group.at("channels") == Json::array({guitar.channel, bass.channel}));
+	CHECK(group.at("pan") == true);
+	CHECK(group.at("volume") == true);
+	CHECK(group.at("selection") == true);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return element(app, window, strip(bass.channel) + " .mixer-link").at("attributes").value("value", "") ==
+				"1 Rhythm";
+		}));
+
+	// Edit Link Group Settings opens the dialog for the selected channel's group (p. 460); Cancel sends nothing.
+	CHECK(!disabled(edit));
+	click(app, window, edit);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).size() == 1; }));
+	CHECK(field("name").at("attributes").at("value") == "Rhythm");
+	CHECK(checked("pan"));
+	click(app, window, dialog + " button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).empty(); }));
+
+	// Link with a linked channel selected unlinks its group (p. 460).
+	click(app, window, link);
+	REQUIRE(app.waitUntil([&] { return groups().empty(); }));
+}
+
+TEST_CASE(
+	"selecting a channel of a link group selects the group's channels while the group links the selection", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added bass = addTrack(app, "audio", "Bass");
+	const Added keys = addTrack(app, "audio", "Keys");
+	const Added pads = addTrack(app, "audio", "Pads");
+	app.call("linkGroup.add", {{"channels", {guitar.channel, bass.channel}}, {"name", "Rhythm"}});
+	app.call("linkGroup.add", {{"channels", {keys.channel, pads.channel}}, {"name", "Chords"}, {"selection", false}});
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 6; }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return element(app, window, strip(pads.channel) + " .mixer-link").at("attributes").value("value", "") ==
+				"2 Chords";
+		}));
+	const auto name = [](const Added& track) { return strip(track.channel) + " .mixer-channel-name"; };
+	const auto selected = [&]
+	{
+		std::vector<uint64_t> ids;
+		for (const Json& each : elements(app, window, ".mixer-channel.selected"))
+			ids.push_back(std::stoull(each.at("attributes").at("channel").get<std::string>()));
+		return ids;
+	};
+
+	// Selection is on by default (reference manual pp. 458, 460): the group comes along, also out of the selection.
+	click(app, window, name(bass));
+	CHECK(selected() == std::vector<uint64_t>{guitar.channel, bass.channel});
+	app.ui().click(window, {name(guitar), 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(selected().empty());
+	// Without it, a channel is selected alone.
+	click(app, window, name(keys));
+	CHECK(selected() == std::vector<uint64_t>{keys.channel});
+}
+
+TEST_CASE("a strip's context menu links the selected channels and adds a VCA track for them", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added bass = addTrack(app, "audio", "Bass");
+	const Added keys = addTrack(app, "audio", "Keys");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 5; }));
+	const auto groups = [&] { return app.call("project.get").at("linkGroups"); };
+	const auto name = [](const Added& track) { return strip(track.channel) + " .mixer-channel-name"; };
+	const std::string dialog = "#link-group-settings-dialog";
+	const std::string menu = "#mixer-channel-menu";
+
+	// Link Selected Channels opens the Link Group Settings dialog for them (reference manual p. 459); without a name
+	// the engine names the group.
+	click(app, window, name(guitar));
+	app.ui().click(window, {name(bass), 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	app.shell().step(std::chrono::milliseconds(0));
+	app.ui().click(window, {name(bass), 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, menu), "open"); }));
+	click(app, window, menu + " menuitem[link-selected=new]");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).size() == 1; }));
+	click(app, window, dialog + " button[result=ok]");
+	REQUIRE(app.waitUntil([&] { return groups().size() == 1; }));
+	CHECK(groups().at(0).at("name") == "Link Group 1");
+	CHECK(groups().at(0).at("channels") == Json::array({guitar.channel, bass.channel}));
+
+	// Add VCA Track to Selected Tracks (p. 517) links them in a new group that a new VCA fader controls; with a VCA
+	// fader the group doesn't link the selection.
+	click(app, window, name(keys));
+	app.ui().click(window, {name(keys), 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, menu), "open"); }));
+	click(app, window, menu + " menuitem[link-selected=vca]");
+	REQUIRE(app.waitUntil([&] { return groups().size() == 2; }));
+	const Json group = groups().at(1);
+	CHECK(group.at("channels") == Json::array({keys.channel}));
+	CHECK(group.at("vca") != 0);
+	CHECK(group.at("selection") == false);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, ".mixer-channel[type=vca]").size() == 1; }));
+}
+
+TEST_CASE("Sus on the mixer's toolbar changes a linked channel alone", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added bass = addTrack(app, "audio", "Bass");
+	app.call("linkGroup.add", {{"channels", {guitar.channel, bass.channel}}, {"mute", true}});
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 4; }));
+	const std::string sus = "#mixer-link-suspend";
+
+	// While Sus is on, the strip's changes don't go on to the linked channels (reference manual p. 460).
+	click(app, window, sus);
+	CHECK(has(element(app, window, sus), "checked"));
+	app.ui().drag(window, {strip(guitar.channel) + " .fader-cap", 0, std::nullopt},
+		{strip(guitar.channel) + " .mixer-volume", 0, std::nullopt});
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("volume").get<double>() < -30.0; }));
+	CHECK(channelJson(app, bass.channel).at("volume") == 0.0);
+	click(app, window, strip(guitar.channel) + " button[control=mute]");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("mute") == true; }));
+	CHECK(channelJson(app, bass.channel).at("mute") == false);
+
+	// Off again, they do.
+	click(app, window, sus);
+	CHECK(!has(element(app, window, sus), "checked"));
+	click(app, window, strip(guitar.channel) + " button[control=mute]");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("mute") == false; }));
+	click(app, window, strip(bass.channel) + " button[control=mute]");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("mute") == true; }));
+}
+
 TEST_CASE("a mixer step the engine refuses shows the engine's value again and leaves no undo step", "[ui]")
 {
 	test::UiApp app({1024, 600});

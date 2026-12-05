@@ -10,9 +10,10 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
   monitor and record enable, and an automation lane for its volume (`parameter.list` lists only that). New ones are
   called VCA 01, VCA 02 and so on. With `tracks` (Add VCA Track to Selected Tracks, p. 517), the tracks' channels go
   into a new link group that the new VCA fader controls, in the same undo step; tracks without a channel, such as
-  folders without a group channel, are left out. The reference turns that group's Selection off, which link groups
-  don't link yet. `projectFolder` puts it into the project's VCA folder (Add to Project 'VCA' Folder, p. 154), as it
-  does group and effect tracks into theirs ([routing.md](routing.md)).
+  folders without a group channel, are left out. The group links only the sends and the routing, as a group with a
+  VCA fader does, so not the selection, which the reference turns off for such a group (p. 517). `projectFolder`
+  puts it into the project's VCA folder (Add to Project 'VCA' Folder, p. 154), as it does group and effect tracks
+  into theirs ([routing.md](routing.md)).
 - **Link groups** (`Project::linkGroups`, `LinkGroup` in `src/engine/document/document.h`, in `project.get` as
   `linkGroups`): a name, the linked `channels`, what they link and the `vca` that controls them, 0 for none. A channel
   is in one group at most and a VCA fader controls one group at most: a group that takes a channel or a VCA fader
@@ -79,18 +80,29 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
 - The mixer's strips (`ui::Mixer`) have the display line (`textdisplay.mixer-link`, p. 458) under the name while the
   project has a link group (`.mixer-channels.link-groups`): the number and name of the channel's link group, empty for
   none. A click opens its menu (`#mixer-link-menu`, p. 459), filled for the channel as it opens: Unlink Selected
-  Channels (`linkGroup.remove` of the line's group, as the mixer has no channel selection yet), Edit Link Group
+  Channels (`linkGroup.remove` of the line's group), Edit Link Group
   Settings (below), Included in Link Group with None and the groups, which moves the channel into the group chosen with
   `linkGroup.set` `channels` or takes it out of its group (pp. 460-461; a group goes with its last channel), and Linked
   Channels, the names of the group's channels. A double click types the group's name, which `linkGroup.set` `name`
   takes; the number the field starts with is left out. A double click with a modifier key (Ctrl, Cmd, Alt or Shift)
   opens the Link Group Settings dialog instead.
+- The mixer's toolbar has the link group options (p. 460) for the selected channels (busses aren't linked): Link
+  (`#mixer-link-channels`, off while nothing is selected) unlinks the group of the first selected channel that is in
+  one (`linkGroup.remove`), or else opens the Link Group Settings dialog for a new group of them; Edit Link Group
+  Settings (`#mixer-link-settings`, off unless a selected channel is in a group or controls one as a VCA fader) opens
+  it for that group; and Sus (`#mixer-link-suspend`, `.checked` while on) makes the strips' changes, which go out as
+  `channel.set` (the fader, the pan, the sections, the sends, the buttons and the routing), change their channel alone
+  with `linked` false. A strip's context menu has Link Selected Channels, which opens the dialog for a new group of the
+  selected channels, and Add VCA Track to Selected Tracks (p. 517), `track.add` `vca` with their `tracks`.
+- Selecting a channel in the mixer selects the channels of its group too, and taking it out of the selection takes
+  them out, while the group links the `selection` (p. 460).
 - The **Link Group Settings dialog** (`resources/ui/link-group-settings.rml`, pp. 457-458) for the line's group shows
   its name, Use VCA Fader with Select VCA Fader (the VCA faders not in the group) and what it links: Volume, Pan, EQ,
   Dynamics, Sends, Inserts, Mute/Solo/Listen, Automation Read/Write, Routing, Selection and Record Enable/Monitor. Use
   VCA Fader turns the links but the sends and the routing off and disables them, as a group with a VCA fader only links
   those (p. 458), and turning it off again turns Volume back on (p. 517). OK sends one `linkGroup.set` with what the
-  dialog shows, Cancel and Escape nothing.
+  dialog shows, Cancel and Escape nothing. For a new group it starts without a name, which the engine then gives,
+  and with Volume, Sends, Routing and Selection on (p. 458), and OK sends `linkGroup.add` with the channels.
 - A VCA strip (`type` `vca`) has a fader with its meter, M, S and L, and instead of the panner a drop-down
   list `.mixer-vca-group` (VCA Channel Controls Link Group, p. 515) with None and the link groups, which sends
   `linkGroup.set`. Beside it, the VCA fader's pop-up menu `.mixer-vca-menu` (p. 516) has Edit Link Group Settings,
@@ -105,10 +117,9 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
 
 ## Not yet
 
-The Link Group Settings dialog for new groups and the mixer toolbar's Link, Edit Link Group Settings, Q-Link, Sus
-and Abs buttons (with Abs, value changes go on as the values given instead of by as much as they moved, p. 460),
-which need channels selected in the mixer; Add VCA Track to Selected Tracks for channels selected in the mixer
-(p. 517); Combine Automation of VCA and Linked Channels, and the channels' automation tracks showing the combined
+The mixer toolbar's Q-Link and Abs buttons (with Abs, value changes go on as the values given instead of by as much as
+they moved, p. 460), Sus with Alt held, and creating a new VCA fader from the Link Group Settings dialog (p. 517);
+Combine Automation of VCA and Linked Channels, and the channels' automation tracks showing the combined
 curve (pp. 516, 519); VCA mute automation.
 
 ## Checks
@@ -142,7 +153,11 @@ curve (pp. 516, 519); VCA mute automation.
   click with Ctrl, showing the group's settings including Inserts, Automation Read/Write, Routing and Selection, Use
   VCA Fader turning the links but the sends and the routing off, OK sending the settings and Cancel
   nothing; the VCA fader's pop-up menu with Edit Link Group Settings off without a group, and with one Linked Channels
-  and the group's dialog; Add VCA Track in the fader section's context menu.
+  and the group's dialog; Add VCA Track in the fader section's context menu; the toolbar's Link opening the dialog for
+  the selected channels with the default links and OK linking them, Edit Link Group Settings for their group and Link
+  again unlinking it; selecting a channel selecting its group while the group links the selection, also out of it;
+  a strip's context menu's Link Selected Channels and Add VCA Track to Selected Tracks; Sus keeping the fader and the
+  mute to their channel.
 - `tests/dawproject_tests.cpp`: VCA fader loops in a file are left out; groups whose VCA fader is an audio channel, a
   channel that isn't there or one that controls an earlier group lose it and link the volume again; another
   application's VCA channel loses its pan, sends and destination, and one in a hand-edited GNUbase entry its audio
