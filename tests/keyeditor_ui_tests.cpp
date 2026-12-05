@@ -979,6 +979,83 @@ TEST_CASE("with Sizing Applies Time Stretch a resize stretches the selected note
 	REQUIRE(f.app.waitUntil([&] { return f.partNotes() == before; }));
 }
 
+TEST_CASE("with Sizing Applies Time Stretch a start resize moves the span's start, shown while dragging, and nothing "
+		  "before a part's start",
+	"[ui]")
+{
+	// Reference manual pp. 266, 1214 (#1856): the selection's notes of two parts, from 2 to 12 sixteenths.
+	Fixture f;
+	const std::vector<uint64_t> ids =
+		f.add({{2 * g_sixteenth, 60, 4 * g_sixteenth}, {6 * g_sixteenth, 62, 4 * g_sixteenth}});
+	const uint64_t track = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t second =
+		f.app.call("midiPart.add", {{"track", track}, {"position", 8 * g_sixteenth}, {"length", 8 * g_sixteenth}})
+			.at("part")
+			.at("id")
+			.get<uint64_t>();
+	const uint64_t other =
+		f.app
+			.call("note.add",
+				{{"part", second},
+					{"notes", {{{"position", 0}, {"length", 4 * g_sixteenth}, {"pitch", 64}, {"velocity", 0.5}}}}})
+			.at("notes")
+			.at(0)
+			.at("id")
+			.get<uint64_t>();
+	f.app.call("editor.open", {{"editor", "window"}, {"parts", {f.part, second}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 3; }));
+	f.scroll(62);
+	f.app.call("editor.set",
+		{{"editor", "window"},
+			{"selection",
+				{{{"part", f.part}, {"note", ids[0]}}, {{"part", f.part}, {"note", ids[1]}},
+					{{"part", second}, {"note", other}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note.selected").size() == 3; }));
+	f.click(of(".key-tool[key-tool=objectSelection]"));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements("#key-select-menu menuitem[sizing=timeStretch]").at(0).at("visible") == true; }));
+	f.click(of("#key-select-menu menuitem[sizing=timeStretch]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-editor[sizing=timeStretch]").size() == 1; }));
+	const auto otherNote = [&]
+	{
+		for (const Json& part : f.app.call("project.get").at("midiParts"))
+			if (part.at("id") == second)
+				return part.at("notes").at(0);
+		return Json();
+	};
+
+	// The span's start to 0 would put the second part's note at 7.2 sixteenths, before its part: nothing moves.
+	f.drag(f.at(2.05, 60), f.at(0.1, 60));
+	f.settle();
+	CHECK(f.note(ids[0]).at("position") == 2 * g_sixteenth);
+	CHECK(otherNote().at("position") == 0);
+
+	// To 4: the span gets 0.8 times as long. While dragging the notes show where the release puts them.
+	f.app.ui().press(f.window, f.at(2.05, 60), ui::MouseButton::Left);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.ui().move(f.window, f.at(3, 60));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.ui().move(f.window, f.at(4, 60));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const auto shownAt = [&](uint64_t id, double sixteenths)
+	{
+		const Json grid = f.box(".key-editor-grid");
+		const double x = grid.at("x").get<double>() + (sixteenths / 16.0 * grid.at("width").get<double>());
+		return std::abs(f.box(noteSelector(id)).at("x").get<double>() - x) <= 1.5;
+	};
+	REQUIRE(f.app.waitUntil([&] { return shownAt(ids[0], 4.0) && shownAt(ids[1], 7.2) && shownAt(other, 8.8); }));
+	f.app.ui().release(f.window, f.at(4, 60), ui::MouseButton::Left);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.note(ids[0]).at("position") == 4 * g_sixteenth; }));
+	// Each end goes where the start of a note touching it goes: lengths of 3.2 sixteenths.
+	const int64_t length = 16 * g_sixteenth / 5;
+	CHECK(f.note(ids[0]).at("length") == length);
+	CHECK(f.note(ids[1]).at("position") == 4 * g_sixteenth + length);
+	CHECK(f.note(ids[1]).at("length") == length);
+	CHECK(otherNote().at("position") == 4 * g_sixteenth / 5);
+	CHECK(otherNote().at("length") == length);
+}
+
 TEST_CASE("the selection rectangle selects only the notes the note display shows", "[ui]")
 {
 	// The grid holds all rows inside the scrolled note display: a rectangle dragged past its top ends there, and a note

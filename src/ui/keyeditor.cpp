@@ -2835,13 +2835,22 @@ namespace gnubase::ui
 			m_view.value("acousticFeedback", false) && m_gesture == Gesture::Move && to >= 0 && m_sounding)
 			if (const int now = landed(*m_pressed, m_pressed->start + dt, to); m_sounding->second != now)
 				sound(now);
+		// With Sizing Applies Time Stretch the notes show where the release puts them.
+		const TimeStretch span =
+			stretching(m_gesture) ? timeStretch(m_gesture == Gesture::ResizeEnd, dt) : TimeStretch{};
 		for (int i = 0; i < notes->GetNumChildren(); ++i)
 		{
 			Rml::Element* element = notes->GetChild(i);
 			const Note* shown = noteOf(element);
 			if (shown == nullptr || !selected(*shown))
 				continue;
-			if (m_gesture == Gesture::Move)
+			if (stretching(m_gesture))
+			{
+				const auto [start, length] =
+					span.none() ? std::make_pair(shown->start, shown->length) : span.place(*shown);
+				place(*element, start, length, landed(*shown, start, shown->pitch));
+			}
+			else if (m_gesture == Gesture::Move)
 			{
 				const int to = shifted(shown->pitch, rows);
 				place(*element, shown->start + dt, shown->length,
@@ -3206,7 +3215,7 @@ namespace gnubase::ui
 		const int64_t dt = delta(gesture, ticks, rows);
 		if (dt == 0 && rows == 0)
 			return;
-		if (m_stretch && gesture != Gesture::Move)
+		if (stretching(gesture))
 		{
 			stretch(end, dt);
 			return;
@@ -3256,25 +3265,52 @@ namespace gnubase::ui
 		edit("Change notes", std::move(commands));
 	}
 
-	void KeyEditor::stretch(bool end, int64_t dt)
+	int64_t KeyEditor::TimeStretch::scaled(int64_t ticks) const
+	{
+		return static_cast<int64_t>(std::llround(
+			static_cast<double>(ticks) * static_cast<double>(newTo - newFrom) / static_cast<double>(to - from)));
+	}
+
+	std::pair<int64_t, int64_t> KeyEditor::TimeStretch::place(const Note& note) const
+	{
+		const int64_t start = at(note.start);
+		return {start, std::max<int64_t>(at(note.start + note.length) - start, 1)};
+	}
+
+	KeyEditor::TimeStretch KeyEditor::timeStretch(bool end, int64_t dt) const
 	{
 		// The selection's span, in project ticks, and the span it gets: the resized edge moves by dt.
 		const std::vector<const Note*> notes = selectedNotes();
-		int64_t from = std::numeric_limits<int64_t>::max();
-		int64_t to = std::numeric_limits<int64_t>::min();
+		if (notes.empty())
+			return {};
+		TimeStretch span{std::numeric_limits<int64_t>::max(), std::numeric_limits<int64_t>::min(), 0, 0};
 		for (const Note* note : notes)
 		{
-			from = std::min(from, note->start);
-			to = std::max(to, note->start + note->length);
+			span.from = std::min(span.from, note->start);
+			span.to = std::max(span.to, note->start + note->length);
 		}
-		const int64_t newFrom = end ? from : std::min(from + dt, to - 1);
-		const int64_t newTo = end ? std::max(to + dt, from + 1) : to;
-		if (notes.empty() || (newFrom == from && newTo == to))
+		span.newFrom = end ? span.from : std::min(span.from + dt, span.to - 1);
+		span.newTo = end ? std::max(span.to + dt, span.from + 1) : span.to;
+		for (const Note* note : notes)
+			for (const Part& part : m_parts)
+				if (part.id == note->part && span.at(note->start) < part.start)
+					return {}; // nothing moves before its part
+		return span;
+	}
+
+	bool KeyEditor::stretching(Gesture gesture) const
+	{
+		// Only the object selection tool's resizes: the drumstick resizes with Show Note Length too (p. 1242).
+		return m_stretch && m_tool == KeyTool::ObjectSelection &&
+			(gesture == Gesture::ResizeStart || gesture == Gesture::ResizeEnd);
+	}
+
+	void KeyEditor::stretch(bool end, int64_t dt)
+	{
+		const TimeStretch span = timeStretch(end, dt);
+		if (span.none())
 			return;
-		const double factor = static_cast<double>(newTo - newFrom) / static_cast<double>(to - from);
-		const auto scaled = [&](int64_t ticks)
-		{ return static_cast<int64_t>(std::llround(static_cast<double>(ticks) * factor)); };
-		const auto at = [&](int64_t position) { return newFrom + scaled(position - from); };
+		const std::vector<const Note*> notes = selectedNotes();
 		std::map<uint64_t, int64_t> partStarts;
 		for (const Part& part : m_parts)
 			partStarts[part.id] = part.start;
@@ -3283,15 +3319,13 @@ namespace gnubase::ui
 		std::map<uint64_t, Json> changes;
 		for (const Note* note : notes)
 		{
-			const int64_t partStart = partStarts[note->part];
-			if (at(note->start) < partStart)
-				return; // nothing moves before its part
+			const auto [start, length] = span.place(*note);
 			Json expressions = note->expressions;
 			for (Json& point : expressions)
-				point["position"] = scaled(point.at("position").get<int64_t>());
+				point["position"] = span.scaled(point.at("position").get<int64_t>());
 			Json change = noteChange(note->id);
-			change["position"] = at(note->start) - partStart;
-			change["length"] = std::max<int64_t>(scaled(note->length), 1);
+			change["position"] = start - partStarts[note->part];
+			change["length"] = length;
 			change["expressions"] = std::move(expressions);
 			changes[note->part].push_back(std::move(change));
 		}
@@ -3307,9 +3341,10 @@ namespace gnubase::ui
 					{
 						const int64_t partStart = partStarts[part.at("id").get<uint64_t>()];
 						const int64_t position = partStart + controller.at("position").get<int64_t>();
-						if (controller.at("id") == selected.at("controller") && position >= from && position <= to)
+						if (controller.at("id") == selected.at("controller") && position >= span.from &&
+							position <= span.to)
 							controllers[part.at("id").get<uint64_t>()].push_back({{"id", controller.at("id")},
-								{"position", std::max<int64_t>(at(position) - partStart, 0)}});
+								{"position", std::max<int64_t>(span.at(position) - partStart, 0)}});
 					}
 		for (auto& [part, items] : controllers)
 			commands.push_back(

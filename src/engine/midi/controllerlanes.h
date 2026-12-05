@@ -51,12 +51,15 @@ namespace gnubase::engine::midi
 		double at(time::Ticks position) const;
 	};
 
-	// Whether a note of a part plays, by its play probability, and the velocity it plays with, by its velocity
-	// variance. Both are the same on every playback and for any number of threads, so rendering stays deterministic,
-	// and note.apply makes permanent what plays: a number from 0 to 1 that the part's and the note's ids fix.
+	// Whether a note of a part plays: notePlays if it isn't muted and its play probability draws it,
+	// probabilityPlays by the probability alone. And the velocity it plays with, by its velocity variance. The draws
+	// are the same on every playback and for any number of threads, so rendering stays deterministic, and note.apply
+	// makes permanent what the probability plays, keeping muted notes and their mute: a number from 0 to 1 that the
+	// part's and the note's ids fix.
 	// ponytail: the same choice on every pass of a cycle; a seed per pass would vary it, at the cost of state on the
 	// audio thread.
 	bool notePlays(const Note& note, ObjectId part);
+	bool probabilityPlays(const Note& note, ObjectId part);
 	uint16_t playedVelocity(const Note& note, ObjectId part);
 
 	// The notes of a part by key, for its poly pressure: find gives the note whose key a poly pressure event presses,

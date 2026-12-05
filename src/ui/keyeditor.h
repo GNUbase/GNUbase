@@ -263,7 +263,24 @@ namespace gnubase::ui
 		void selectRectangle(const Rml::Event& event);
 		// A resize with Sizing Applies Time Stretch (pp. 266, 1214): the selected notes' span gets its end (or its
 		// start) dt ticks later, and the notes, their expression and the selected controller events in it scale with
-		// it.
+		// it. TimeStretch maps the span [from, to) in project ticks to [newFrom, newTo); timeStretch gives it for the
+		// selection, the same as no change when nothing is selected or a note would land before its part's start.
+		struct TimeStretch
+		{
+			int64_t from = 0;
+			int64_t to = 0;
+			int64_t newFrom = 0;
+			int64_t newTo = 0;
+			bool none() const { return newFrom == from && newTo == to; }
+			// A length or an offset, scaled.
+			int64_t scaled(int64_t ticks) const;
+			// Where a project time in the span goes.
+			int64_t at(int64_t position) const { return newFrom + scaled(position - from); }
+			// A note's new start and length: its end goes where at puts it too, so that notes that touch still do.
+			std::pair<int64_t, int64_t> place(const Note& note) const;
+		};
+		TimeStretch timeStretch(bool end, int64_t dt) const;
+		bool stretching(Gesture gesture) const;
 		void stretch(bool end, int64_t dt);
 		// Mutes the unmuted notes and unmutes the muted ones, in one undo step (the mute tool, p. 1139).
 		void toggleMute(const std::vector<const Note*>& notes);

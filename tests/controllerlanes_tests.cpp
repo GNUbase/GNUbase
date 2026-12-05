@@ -283,6 +283,17 @@ TEST_CASE("note.apply makes play probability and velocity variance permanent as 
 	CHECK_THAT(f.fails("note.apply", {{"part", f.part}, {"what", "pitch"}}), ContainsSubstring("what"));
 }
 
+TEST_CASE("note.apply keeps a muted note that its probability plays, still muted (#679)", "[unit]")
+{
+	// Reference manual p. 1173: Apply MIDI Play Probability removes only the notes whose probability is below 100%.
+	Fixture f;
+	const std::vector<uint64_t> muted = f.notes({0}, {{"mute", true}});
+	const Json result = f.call("note.apply", {{"part", f.part}, {"what", "probability"}});
+	CHECK(result.at("removed").empty());
+	REQUIRE(f.midiPart().at("notes").size() == 1);
+	CHECK(f.note(muted[0]).at("mute") == true);
+}
+
 TEST_CASE("note.apply in a shared copy applies that copy's choice to every copy", "[unit]")
 {
 	Fixture f;
