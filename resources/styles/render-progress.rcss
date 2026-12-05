@@ -7,8 +7,7 @@
 
 #render-progress-dialog .row
 {
-	display: flex;
-	align-items: center;
+	display: block;
 	margin: 8dp 12dp 0 12dp;
 	white-space: normal;
 	word-break: break-word;
@@ -16,10 +15,11 @@
 
 #render-progress-dialog #render-progress
 {
-	flex: 1;
+	width: 100%;
 }
 
 #render-progress-dialog .buttons
 {
+	display: flex;
 	justify-content: flex-end;
 }

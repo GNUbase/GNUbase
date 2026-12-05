@@ -540,7 +540,6 @@ TEST_CASE("queue export through the dialog shows progress and ETA and cancels wi
 	CHECK(!open(app));
 	CHECK(element(app, "#render-progress-dialog").at("box").at("width").get<int>() > 300);
 	CHECK(element(app, "#render-progress-dialog").at("box").at("height").get<int>() > 100);
-	app.screenshot("export-queue-progress", {1024, 600});
 	CHECK_THAT(element(app, "#render-progress-time").value("text", std::string()), ContainsSubstring("Estimating"));
 	clock->advance(10);
 	app.engine().broadcast("job.progress",
@@ -552,6 +551,9 @@ TEST_CASE("queue export through the dialog shows progress and ETA and cancels wi
 			return element(app, "#render-progress-time").value("text", std::string()).find("30 s") != std::string::npos;
 		}));
 	CHECK_THAT(element(app, "#render-progress-file").value("text", std::string()), ContainsSubstring("0 remaining"));
+	CHECK(element(app, "#render-progress-time").at("box").at("height").get<int>() >= 14);
+	CHECK(element(app, "#render-progress-file").at("box").at("height").get<int>() >= 14);
+	app.screenshot("export-queue-progress", {1024, 600});
 	clock->freeze(false);
 	click(app, "#render-progress-dialog button[result=cancel]");
 	REQUIRE(app.waitUntil(
