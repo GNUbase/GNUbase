@@ -346,8 +346,11 @@ namespace gnubase::ui
 			m_drag = Drag::Comp;
 			return true;
 		case Tool::Draw:
-			// Volume curve points on audio events (reference manual p. 399); off a point, the event volume control
+			// A smart control of the volume curve editor, if it shows at x and y (reference manual pp. 400-401), before
+			// the curve points: volume curve points on audio events (p. 399); off a point, the event volume control
 			// (p. 401) as with the object selection tool.
+			if (shown != nullptr && curveEditorDown(x, y))
+				return true;
 			if (shown != nullptr &&
 				((!curvePointAt(*shown, x, y) && volumeDown(*shown, x, y)) || curveDown(*shown, x, y)))
 				return true;
@@ -473,6 +476,9 @@ namespace gnubase::ui
 		}
 		case Drag::VolumePoint:
 			curveMove(x, y);
+			break;
+		case Drag::CurveEditor:
+			curveEditorMove(x, y);
 			break;
 		case Drag::Play:
 			if (m_playMode == PlayMode::Scrub)
@@ -690,6 +696,9 @@ namespace gnubase::ui
 		}
 		case Drag::VolumePoint:
 			curveUp(x, y);
+			break;
+		case Drag::CurveEditor:
+			curveEditorUp(x, y);
 			break;
 		case Drag::TimeWarp:
 			timeWarpUp(x);

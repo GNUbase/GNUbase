@@ -92,6 +92,25 @@ event-lanes, waveform, curve, ruler
 	display: block;
 }
 
+/* The fade display (ui/widgets.h): documents give it its size, code draws the curve and its points in two <curve>
+   elements over it, which leave the mouse to it. */
+fadedisplay
+{
+	display: block;
+	position: relative;
+	drag: drag;
+}
+
+fadedisplay curve
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
 /* Buttons, also with an icon, and the small toggle buttons of tracks and channels (mute, solo, record, monitor). */
 button
 {
@@ -911,6 +930,21 @@ meter .meter-peak
 }
 
 .event-display .automation-editor.shown
+{
+	display: block;
+}
+
+/* The volume curve editor around the selected curve points (docs/features/volume-curves.md, reference manual p. 400).
+   Code sets where it is and the state class .shown. */
+.event-display .volume-curve-editor
+{
+	position: absolute;
+	display: none;
+	box-sizing: border-box;
+	pointer-events: none;
+}
+
+.event-display .volume-curve-editor.shown
 {
 	display: block;
 }
@@ -2585,6 +2619,45 @@ splitter.column .splitter-grip-horizontal
 .docking .strip
 {
 	height: 24dp;
+}
+
+/* A movable strip's grip in its left padding, which a drag moves the strip by, and the drop indicator at the window's
+   top or bottom edge that shows where it goes (docs/features/docking.md, #1322). Both are out of the flow, so the
+   strip's content keeps its place. */
+.docking .movable
+{
+	position: relative;
+}
+
+.docking .strip-grip
+{
+	position: absolute;
+	left: 1dp;
+	top: 6dp;
+	bottom: 6dp;
+	width: 3dp;
+	drag: drag;
+	cursor: move;
+}
+
+.docking .strip-drop
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	height: 4dp;
+	z-index: 20;
+	pointer-events: none;
+}
+
+.docking .strip-drop.top
+{
+	top: 0;
+}
+
+.docking .strip-drop.bottom
+{
+	bottom: 0;
 }
 
 .docking [zone] tabset

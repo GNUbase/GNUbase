@@ -794,6 +794,7 @@ namespace gnubase::engine
 			right.pattern = part.pattern;
 			right.patternOffset = part.pattern != 0 ? part.patternOffset + offset : 0; // it continues the pattern
 			right.independent = part.independent;
+			right.fromHitpoints = part.fromHitpoints;
 			for (auto it = part.notes.begin(); it != part.notes.end();)
 			{
 				Note& note = it->second;
@@ -2280,6 +2281,109 @@ namespace gnubase::engine
 						++lane;
 					}
 			return Json::object();
+		}
+
+		// automation.fillGaps (Fill Gaps on Selected Tracks and Fill Gaps with Current Value, reference manual
+		// p. 889): each gap between two sections of a lane's curve, from a terminator point to the next point, gets
+		// the value before it, or with currentValue the control's current value, written across it up to one
+		// millisecond before the next section, from where the curve ramps to it. Lanes of MIDI controllers, pitch
+		// bend and pressure have no control of their own and keep the value before the gap, but for a MIDI channel's
+		// volume and pan.
+		Json fillAutomationGaps(Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			std::vector<ObjectId> tracks = project.trackOrder();
+			if (parameters.contains("tracks"))
+			{
+				tracks = parameters.at("tracks").get<std::vector<ObjectId>>();
+				for (const ObjectId id : tracks)
+					require(project.trackById.count(id) != 0, "no track " + std::to_string(id));
+			}
+			const bool currentValue = parameters.value("currentValue", false);
+			int gaps = 0;
+			for (auto& [laneId, lane] : project.automation)
+			{
+				if (!contains(tracks, lane.track))
+					continue;
+				std::vector<AutomationPoint*> sorted;
+				sorted.reserve(lane.points.size());
+				for (auto& [id, point] : lane.points)
+					sorted.push_back(&point);
+				std::stable_sort(sorted.begin(), sorted.end(), [](const AutomationPoint* a, const AutomationPoint* b)
+					{ return a->position.value < b->position.value; });
+				// The parameter's static value, and whether its curve is steps (mute and stepped parameters).
+				std::optional<double> current;
+				bool stepped = lane.target.type == AutomationTargetType::Mute;
+				const bool controller = lane.target.type == AutomationTargetType::Controller;
+				if (controller && currentValue && (lane.target.number == 7 || lane.target.number == 10))
+				{
+					// A MIDI channel's volume and pan (channel.set) are the static values of the CC 7 and CC 10 lanes
+					// that play on its MIDI channel, the track's if it has one (rendersnapshot), 0 to 1 as
+					// channelAutomation() plays them in their gaps.
+					const auto channel = project.channels.find(project.trackById.at(lane.track).channel);
+					if (channel != project.channels.end() &&
+						midi::trackMidiChannel(project, lane.track).value_or(lane.target.channel) ==
+							channel->second.midiChannel.value_or(0))
+						if (const std::optional<int> value =
+								lane.target.number == 7 ? channel->second.midiVolume : channel->second.midiPan)
+							current = static_cast<double>(midi::controllerFromMidi1(static_cast<uint8_t>(*value))) /
+								4294967295.0;
+				}
+				else if (!controller && lane.target.type != AutomationTargetType::PitchBend &&
+					lane.target.type != AutomationTargetType::ChannelPressure &&
+					lane.target.type != AutomationTargetType::PolyPressure)
+				{
+					const Json targets = context.call("automationLane.targets", {{"track", lane.track}});
+					for (const Json& target : targets.at("targets"))
+						if (target.at("target") == toJson(lane.target))
+						{
+							if (currentValue)
+								current = target.at("value").get<double>();
+							stepped = stepped || target.at("stepped").get<bool>();
+						}
+				}
+				const time::TimeBase base = project.trackById.at(lane.track).timeBase;
+				std::vector<AutomationPoint> added;
+				bool filled = false;
+				for (size_t index = 0; index + 1 < sorted.size(); ++index)
+				{
+					AutomationPoint& end = *sorted[index];
+					const AutomationPoint& next = *sorted[index + 1];
+					// The last point at its position ends the curve there, when it is a terminator.
+					if (!end.terminator || next.position.value == end.position.value)
+						continue;
+					end.terminator = false;
+					filled = true;
+					++gaps;
+					const double value = current.value_or(end.value);
+					AutomationPoint point;
+					point.value = value;
+					point.shape = stepped ? AutomationShape::Step : AutomationShape::Linear;
+					if (value != end.value)
+					{
+						point.position = end.position;
+						added.push_back(point);
+					}
+					const time::Position nextLinear =
+						time::rebase(next.position, time::TimeBase::Linear, project.tempo, project.sampleRate);
+					point.position = time::rebase(
+						{time::TimeBase::Linear, nextLinear.value - std::llround(project.sampleRate / 1000.0)}, base,
+						project.tempo, project.sampleRate);
+					if (point.position.value > end.position.value)
+						added.push_back(point);
+				}
+				if (!filled)
+					continue;
+				for (AutomationPoint& point : added)
+				{
+					point.id = project.newId();
+					lane.points[point.id] = point;
+				}
+				context.emit("automationLane.changed", {{"lane", toJson(lane)}});
+			}
+			if (gaps == 0)
+				context.markUnchanged(); // no change, so no modified project without an undo step
+			return {{"gaps", gaps}};
 		}
 
 		// The project's tracks in order without the hidden ones (trackVisibility.set), as the project window shows
@@ -4192,6 +4296,26 @@ namespace gnubase::engine
 					{}),
 				Json::object(), false},
 			deleteAutomation);
+
+		addEdit(engine,
+			{"automation.fillGaps", 1,
+				"Fills the gaps in the automation curves of tracks (ids, default every track), the automation panel's "
+				"Fill Gaps on Selected Tracks and Fill Gaps with Current Value (Selected Tracks) (reference manual "
+				"p. 889), one undo step. A gap between two sections of a lane's curve, from a terminator point to the "
+				"next point, gets the value of the terminator, which no longer ends the curve, written across it up to "
+				"one millisecond before the next section's first point, from where the curve ramps to it. With "
+				"currentValue (default false) the gap gets the parameter's current value (its static value, as "
+				"automationLane.targets lists it) instead, the curve jumping to it at the gap's start; a MIDI "
+				"channel's CC 7 and CC 10 lanes that play on its MIDI channel get its midiVolume and midiPan "
+				"(channel.set, 0 to "
+				"1 as the lane's values) when they are set, and other lanes of MIDI controllers, pitch bend and "
+				"pressure, which have no static value, keep the terminator's value. Gaps before a lane's first and "
+				"after its last point (virgin territory, automation.set) stay. Returns how many gaps it filled; with "
+				"none it changes nothing and leaves no undo step.",
+				schema({{"tracks", {{"type", "array"}, {"items", integer()}}}, {"currentValue", {{"type", "boolean"}}}},
+					{}),
+				{{"type", "object"}, {"properties", {{"gaps", integer()}}}, {"required", {"gaps"}}}, false},
+			"Fill Automation Gaps", fillAutomationGaps);
 
 		addEdit(engine,
 			{"range.insertSilence", 1,

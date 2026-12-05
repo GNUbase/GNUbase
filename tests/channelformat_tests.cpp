@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "engine/audio/fades.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/channelformat.h"
 #include "engine/document/rendersnapshot.h"
+#include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/graph/graph.h"
 #include "testutils/heldjob.h"
@@ -649,7 +651,7 @@ TEST_CASE("track.mergeToMultiChannel centers a split stereo track it merges back
 	CHECK(samples[1] == MultiChannel::sample(1, 100));
 }
 
-TEST_CASE("track.mergeToMultiChannel merges the events of each lane, with the topmost one's fades", "[integration]")
+TEST_CASE("track.mergeToMultiChannel merges the events of each lane, keeping the fades they share", "[integration]")
 {
 	MultiChannel song;
 	const Json left = song.track("Vox_L", "mono", song.clip("left", 1));
@@ -659,10 +661,14 @@ TEST_CASE("track.mergeToMultiChannel merges the events of each lane, with the to
 		run(song.client, "audioEvent.add",
 			{{"track", track.at("track").at("id")}, {"clip", song.eventsOn(track.at("track").at("id"))[0].at("clip")},
 				{"position", 4800}, {"offset", 300}, {"length", 500}, {"lane", 1}});
+	// Equal volume envelopes on lane 0 of both tracks: they stay on the new event. Differing ones are calculated into
+	// the new file instead (the test below).
 	const Json first = song.eventsOn(left.at("track").at("id"))[0].at("id");
-	run(song.client, "audioEvent.setFades",
-		{{"event", first}, {"fadeIn", {{"length", 50}, {"shape", "linear"}}},
-			{"fadeOut", {{"length", 70}, {"shape", "sCurve"}}}});
+	const Json other = song.eventsOn(right.at("track").at("id"))[0].at("id");
+	for (const Json& event : {first, other})
+		run(song.client, "audioEvent.setFades",
+			{{"event", event}, {"fadeIn", {{"length", 50}, {"shape", "linear"}}},
+				{"fadeOut", {{"length", 70}, {"shape", "sCurve"}}}});
 
 	const Json result = run(song.client, "track.mergeToMultiChannel",
 		{{"tracks", {left.at("track").at("id"), right.at("track").at("id")}}});
@@ -732,4 +738,238 @@ TEST_CASE("track.splitToMono gives the new tracks audio parts of their own", "[i
 		CHECK(event.at("clip") == stereo);
 		CHECK(event.at("volume") != -3.0);
 	}
+}
+
+TEST_CASE("track.splitToMono routes the new tracks to the child busses of the source's output", "[integration]")
+{
+	MultiChannel song;
+	// A 5.1 output bus with a mono child bus per channel.
+	const Json out =
+		run(song.client, "bus.add", {{"direction", "output"}, {"name", "Out"}, {"format", "5.1"}}).at("bus");
+	std::vector<Json> children;
+	children.reserve(6);
+	for (int c = 0; c < 6; ++c)
+		children.push_back(
+			run(song.client, "bus.add", {{"parent", out.at("id")}, {"format", "mono"}, {"parentChannels", {c}}})
+				.at("bus"));
+	const Json room = song.track("Room", "5.1", song.clip("room", 6));
+	run(song.client, "channel.set", {{"channel", room.at("channel").at("id")}, {"output", out.at("id")}});
+	const Json result = run(song.client, "track.splitToMono", {{"tracks", {room.at("track").at("id")}}});
+	REQUIRE(result.at("tracks").size() == 6);
+	for (size_t c = 0; c < 6; ++c)
+	{
+		INFO(c);
+		const Json channel = song.get("channels", song.get("tracks", result.at("tracks")[c]).at("channel"));
+		CHECK(channel.at("output") == children[c].at("id")); // its channel's child bus
+		CHECK(channel.at("pan") == 0.0);                     // routed, not panned
+	}
+
+	// A stereo track routed to a stereo bus with child busses goes to them, too, not hard left and right.
+	run(song.client, "history.undo");
+	const Json stereoOut =
+		run(song.client, "bus.add", {{"direction", "output"}, {"name", "Stereo Out"}, {"format", "stereo"}}).at("bus");
+	const Json left =
+		run(song.client, "bus.add", {{"parent", stereoOut.at("id")}, {"format", "mono"}, {"parentChannels", {0}}})
+			.at("bus");
+	const Json right =
+		run(song.client, "bus.add", {{"parent", stereoOut.at("id")}, {"format", "mono"}, {"parentChannels", {1}}})
+			.at("bus");
+	const Json guitar = song.track("Guitar", "stereo", song.clip("guitar", 2));
+	run(song.client, "channel.set", {{"channel", guitar.at("channel").at("id")}, {"output", stereoOut.at("id")}});
+	const Json split = run(song.client, "track.splitToMono", {{"tracks", {guitar.at("track").at("id")}}});
+	REQUIRE(split.at("tracks").size() == 2);
+	CHECK(song.get("channels", song.get("tracks", split.at("tracks")[0]).at("channel")).at("output") == left.at("id"));
+	CHECK(song.get("channels", song.get("tracks", split.at("tracks")[1]).at("channel")).at("output") == right.at("id"));
+}
+
+TEST_CASE("track.splitToMono pans the copies on a stereo child bus to their sides", "[integration]")
+{
+	MultiChannel song;
+	// A 5.1 output bus with a stereo "Rear" child bus over Ls and Rs.
+	const Json out =
+		run(song.client, "bus.add", {{"direction", "output"}, {"name", "Out"}, {"format", "5.1"}}).at("bus");
+	const Json rear = run(song.client, "bus.add",
+		{{"parent", out.at("id")}, {"name", "Rear"}, {"format", "stereo"},
+			{"parentChannels",
+				{4, 5}}}).at("bus");
+	const Json room = song.track("Room", "5.1", song.clip("room", 6));
+	run(song.client, "channel.set", {{"channel", room.at("channel").at("id")}, {"output", out.at("id")}});
+	const Json result = run(song.client, "track.splitToMono", {{"tracks", {room.at("track").at("id")}}});
+	REQUIRE(result.at("tracks").size() == 6);
+	// Ls and Rs go to Rear, panned hard to their side in it; the other channels have no child bus and keep the
+	// source's output, centered.
+	for (size_t c = 0; c < 6; ++c)
+	{
+		INFO(c);
+		const Json channel = song.get("channels", song.get("tracks", result.at("tracks")[c]).at("channel"));
+		if (c >= 4)
+		{
+			CHECK(channel.at("output") == rear.at("id"));
+			CHECK(channel.at("pan") == (c == 4 ? -1.0 : 1.0));
+		}
+		else
+		{
+			CHECK(channel.at("output") == out.at("id"));
+			CHECK(channel.at("pan") == 0.0);
+		}
+	}
+}
+
+TEST_CASE("track.mergeToMultiChannel gives the merged track the output bus of separate child channels", "[integration]")
+{
+	MultiChannel song;
+	const Json out =
+		run(song.client, "bus.add", {{"direction", "output"}, {"name", "Out"}, {"format", "stereo"}}).at("bus");
+	const Json left =
+		run(song.client, "bus.add", {{"parent", out.at("id")}, {"format", "mono"}, {"parentChannels", {0}}}).at("bus");
+	const Json right =
+		run(song.client, "bus.add", {{"parent", out.at("id")}, {"format", "mono"}, {"parentChannels", {1}}}).at("bus");
+	const Json a = song.track("Vox_L", "mono", song.clip("left", 1));
+	const Json b = song.track("Vox_R", "mono", song.clip("right", 1));
+	run(song.client, "channel.set", {{"channel", a.at("channel").at("id")}, {"output", left.at("id")}});
+	run(song.client, "channel.set", {{"channel", b.at("channel").at("id")}, {"output", right.at("id")}});
+	const Json result = run(song.client, "track.mergeToMultiChannel",
+		{{"tracks", {a.at("track").at("id"), b.at("track").at("id")}}, {"format", "stereo"}});
+	CHECK(song.get("channels", song.get("tracks", result.at("tracks")[0]).at("channel")).at("output") == out.at("id"));
+
+	// Tracks not all on separate channels of one output bus leave the merged track the topmost track's output.
+	run(song.client, "history.undo");
+	run(song.client, "channel.set", {{"channel", b.at("channel").at("id")}, {"output", 0}});
+	const Json plain =
+		run(song.client, "track.mergeToMultiChannel", {{"tracks", {a.at("track").at("id"), b.at("track").at("id")}}});
+	CHECK(song.get("channels", song.get("tracks", plain.at("tracks")[0]).at("channel")).at("output") == left.at("id"));
+}
+
+TEST_CASE("track.mergeToMultiChannel calculates differing volume envelopes into the new file", "[integration]")
+{
+	MultiChannel song;
+	const Json left = song.track("Vox_L", "mono", song.clip("left", 1), 500);
+	const Json right = song.track("Vox_R", "mono", song.clip("right", 1), 500);
+	const Json leftEvent = song.eventsOn(left.at("track").at("id"))[0].at("id");
+	const Json rightEvent = song.eventsOn(right.at("track").at("id"))[0].at("id");
+	const Json pair = {left.at("track").at("id"), right.at("track").at("id")};
+	const double minus6 = std::pow(10.0, -6.0 / 20.0);
+
+	// The left event at -6 dB, the right one at 0: the difference goes into the file, the new event stays at 0 dB.
+	run(song.client, "audioEvent.set", {{"event", leftEvent}, {"volume", -6.0}});
+	Json result = run(song.client, "track.mergeToMultiChannel", {{"tracks", pair}});
+	Json events = song.eventsOn(song.get("tracks", result.at("tracks")[0]).at("id"));
+	REQUIRE(events.size() == 1);
+	CHECK(events[0].at("volume") == 0.0);
+	CHECK(events[0].at("fadeIn").at("length") == 0);
+	std::vector<float> samples = song.read(song.get("clips", events[0].at("clip")).at("media"));
+	REQUIRE(samples.size() == 1000);
+	CHECK(samples[0] == Approx(MultiChannel::sample(0, 100) * minus6).margin(1e-6));
+	CHECK(samples[1] == Approx(MultiChannel::sample(0, 100)).margin(1e-6));
+
+	// A fade on one of them is calculated in as well.
+	run(song.client, "history.undo");
+	run(song.client, "audioEvent.set", {{"event", leftEvent}, {"volume", 0.0}});
+	run(song.client, "audioEvent.setFades",
+		{{"event", rightEvent}, {"fadeIn", {{"length", 100}, {"shape", "linear"}}}});
+	result = run(song.client, "track.mergeToMultiChannel", {{"tracks", pair}});
+	events = song.eventsOn(song.get("tracks", result.at("tracks")[0]).at("id"));
+	REQUIRE(events.size() == 1);
+	CHECK(events[0].at("fadeIn").at("length") == 0); // baked into the file instead
+	samples = song.read(song.get("clips", events[0].at("clip")).at("media"));
+	REQUIRE(samples.size() == 1000);
+	CHECK(samples[1] == Approx(0.0).margin(1e-6)); // the fade in's start is silent
+	CHECK(samples[(2 * 99) + 1] == Approx(MultiChannel::sample(0, 199) * 0.99).margin(1e-5));
+	CHECK(samples[(2 * 100) + 1] == Approx(MultiChannel::sample(0, 200)).margin(1e-6));
+
+	// Equal envelopes stay on the new event, and the file keeps the samples as they are.
+	run(song.client, "history.undo");
+	run(song.client, "audioEvent.setFades", {{"event", rightEvent}, {"fadeIn", {{"length", 0}}}});
+	run(song.client, "audioEvent.set", {{"event", rightEvent}, {"volume", -6.0}});
+	run(song.client, "audioEvent.set", {{"event", leftEvent}, {"volume", -6.0}});
+	result = run(song.client, "track.mergeToMultiChannel", {{"tracks", pair}});
+	events = song.eventsOn(song.get("tracks", result.at("tracks")[0]).at("id"));
+	REQUIRE(events.size() == 1);
+	CHECK(events[0].at("volume") == -6.0);
+	samples = song.read(song.get("clips", events[0].at("clip")).at("media"));
+	CHECK(samples[0] == MultiChannel::sample(0, 100));
+	CHECK(samples[1] == MultiChannel::sample(0, 100));
+}
+
+TEST_CASE("track.mergeToMultiChannel keeps a volume curve and phase the events share", "[integration]")
+{
+	MultiChannel song;
+	const Json left = song.track("Vox_L", "mono", song.clip("left", 1), 500);
+	const Json right = song.track("Vox_R", "mono", song.clip("right", 1), 500);
+	const Json leftEvent = song.eventsOn(left.at("track").at("id"))[0].at("id");
+	const Json rightEvent = song.eventsOn(right.at("track").at("id"))[0].at("id");
+	// Both events start 300 frames into their clips, with the same volume curve (points at the clip's frames 0
+	// and 600) and the phase inverted on both: the new event plays the curve from its offset on, at the same
+	// times as before the merge, and the file keeps the samples as they are. The merged file starts at the
+	// events' offset, so the new event's curve starts at 0 with the curve's value at the offset.
+	run(song.client, "audioEvent.set", {{"event", leftEvent}, {"offset", 300}});
+	run(song.client, "audioEvent.set", {{"event", rightEvent}, {"offset", 300}});
+	const std::vector<VolumePoint> clipPoints = {{0, -12.0, 0.0}, {600, 0.0, 0.0}};
+	const Json points = toJson(clipPoints);
+	run(song.client, "audioEvent.setVolumeCurve", {{"event", leftEvent}, {"points", points}});
+	run(song.client, "audioEvent.setVolumeCurve", {{"event", rightEvent}, {"points", points}});
+	run(song.client, "event.set", {{"events", {leftEvent, rightEvent}}, {"invertPhase", true}});
+	const Json result = run(song.client, "track.mergeToMultiChannel",
+		{{"tracks", {left.at("track").at("id"), right.at("track").at("id")}}});
+	const Json events = song.eventsOn(song.get("tracks", result.at("tracks")[0]).at("id"));
+	REQUIRE(events.size() == 1);
+	CHECK(events[0].at("volume") == 0.0);
+	CHECK(events[0].at("invertPhase") == true);
+	const Json curve = events[0].at("volumeCurve");
+	REQUIRE(curve.size() == 3);
+	CHECK(curve[0].at("position") == 0); // a point at the offset with the curve's value there
+	CHECK(curve[0].at("volume") == Approx(volumeDb(curveGain(gainPoints(clipPoints), 300.0))).margin(1e-9));
+	CHECK(curve[1].at("position") == 300); // the clip's frame 600, shifted back by the offset
+	CHECK(curve[1].at("volume") == 0.0);
+	const std::vector<float> samples = song.read(song.get("clips", events[0].at("clip")).at("media"));
+	REQUIRE(samples.size() == 1000);
+	CHECK(samples[0] == MultiChannel::sample(0, 300)); // not baked into the file: the curve stays on the event
+	CHECK(samples[1] == MultiChannel::sample(0, 300));
+
+	// Curves count as the same from their events' own offsets on: the left one starts at its clip's frame 0 with
+	// a point at 100, the right one at frame 50 with its point at 150. They are not calculated into the file, and
+	// the new event carries the lead's.
+	run(song.client, "history.undo");
+	run(song.client, "audioEvent.set", {{"event", leftEvent}, {"offset", 0}});
+	run(song.client, "audioEvent.set", {{"event", rightEvent}, {"offset", 50}});
+	const Json leftPoints = {{{"position", 100}, {"volume", -6.0}, {"curve", 0.0}}};
+	const Json rightPoints = {{{"position", 150}, {"volume", -6.0}, {"curve", 0.0}}};
+	run(song.client, "audioEvent.setVolumeCurve", {{"event", leftEvent}, {"points", leftPoints}});
+	run(song.client, "audioEvent.setVolumeCurve", {{"event", rightEvent}, {"points", rightPoints}});
+	run(song.client, "event.set", {{"events", {leftEvent, rightEvent}}, {"invertPhase", false}});
+	const Json merged = run(song.client, "track.mergeToMultiChannel",
+		{{"tracks", {left.at("track").at("id"), right.at("track").at("id")}}});
+	const Json mergedEvents = song.eventsOn(song.get("tracks", merged.at("tracks")[0]).at("id"));
+	REQUIRE(mergedEvents.size() == 1);
+	const Json carried = mergedEvents[0].at("volumeCurve");
+	REQUIRE(carried.size() == 3);
+	CHECK(carried[0].at("position") == 0);
+	CHECK(carried[0].at("volume") == Approx(-6.0).margin(1e-9)); // the curve's value at the lead's offset
+	CHECK(carried[1].at("position") == 100);
+	CHECK(carried[1].at("volume") == Approx(-6.0).margin(1e-9));
+	const std::vector<float> raw = song.read(song.get("clips", mergedEvents[0].at("clip")).at("media"));
+	CHECK(raw[0] == MultiChannel::sample(0, 0)); // the curves were equal from the offsets on: not baked
+
+	// Curves that differ only before their offsets are not equal: the left one's point at the clip's frame 50,
+	// the right one's at 100, both -12 dB with 0 dB at 600, and both events start at frame 300. Their values at
+	// the offset differ, so the envelopes are calculated into the file.
+	run(song.client, "history.undo");
+	run(song.client, "audioEvent.set", {{"event", leftEvent}, {"offset", 300}});
+	run(song.client, "audioEvent.set", {{"event", rightEvent}, {"offset", 300}});
+	const std::vector<VolumePoint> leftClipPoints = {{50, -12.0, 0.0}, {600, 0.0, 0.0}};
+	const std::vector<VolumePoint> rightClipPoints = {{100, -12.0, 0.0}, {600, 0.0, 0.0}};
+	run(song.client, "audioEvent.setVolumeCurve", {{"event", leftEvent}, {"points", toJson(leftClipPoints)}});
+	run(song.client, "audioEvent.setVolumeCurve", {{"event", rightEvent}, {"points", toJson(rightClipPoints)}});
+	const Json baked = run(song.client, "track.mergeToMultiChannel",
+		{{"tracks", {left.at("track").at("id"), right.at("track").at("id")}}});
+	const Json bakedEvents = song.eventsOn(song.get("tracks", baked.at("tracks")[0]).at("id"));
+	REQUIRE(bakedEvents.size() == 1);
+	CHECK(bakedEvents[0].at("volume") == 0.0); // baked into the file
+	CHECK(bakedEvents[0].at("volumeCurve").empty());
+	const std::vector<float> bakedSamples = song.read(song.get("clips", bakedEvents[0].at("clip")).at("media"));
+	REQUIRE(bakedSamples.size() == 1000);
+	CHECK(bakedSamples[0] ==
+		Approx(MultiChannel::sample(0, 300) * curveGain(gainPoints(leftClipPoints), 300.0)).margin(1e-6));
+	CHECK(bakedSamples[1] ==
+		Approx(MultiChannel::sample(0, 300) * curveGain(gainPoints(rightClipPoints), 300.0)).margin(1e-6));
 }

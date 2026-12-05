@@ -1219,6 +1219,10 @@ namespace gnubase::ui
 		// A fade handle (reference manual p. 383), or the event volume control (p. 401).
 		if (!add && !toolModifier && (fadeDown(*shown, x, y) || volumeDown(*shown, x, y)))
 			return;
+		// A smart control of the volume curve editor, if it shows at x and y (reference manual pp. 400-401), or a
+		// rectangle onto the volume curve, which selects the curve points in it (p. 400).
+		if (curveEditorDown(x, y) || curveRectangleDown(*shown, x, y))
+			return;
 		if (add && !toolModifier)
 		{
 			// Ctrl or Shift and a click adds an event to the selection or, released without moving, takes it out; a
@@ -1470,7 +1474,7 @@ namespace gnubase::ui
 		}
 		if (drag == Drag::Rectangle || drag == Drag::Range || drag == Drag::RangeMove || drag == Drag::RangeEdge ||
 			drag == Drag::DrawPart || drag == Drag::Comp || drag == Drag::Play || drag == Drag::Click ||
-			drag == Drag::VolumePoint || drag == Drag::TimeWarp)
+			drag == Drag::VolumePoint || drag == Drag::CurveEditor || drag == Drag::TimeWarp)
 		{
 			toolUp(dpFrom(*m_lanes, event.GetParameter<float>("mouse_x", 0.0F)),
 				(event.GetParameter<float>("mouse_y", 0.0F) - m_lanes->GetAbsoluteTop()) / dpRatio());

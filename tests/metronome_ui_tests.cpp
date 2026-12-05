@@ -114,6 +114,113 @@ namespace
 	}
 }
 
+TEST_CASE("Click Patterns edits clicks and accent levels as drafts and keeps saved patterns after Cancel", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.setDpRatio(0.65F);
+	app.appUi().showProject();
+	app.call("metronome.setPattern", {{"numerator", 4}, {"denominator", 4}, {"accents", {1, 0, 3}}});
+	const Json before = app.call("metronome.get");
+	open(app);
+	click(app, "#metronome-patterns-tab");
+	REQUIRE(app.waitUntil([&app] { return value(app, "#pattern-clicks") == "3"; }));
+	type(app, "#pattern-clicks", "5");
+	click(app, "#pattern-name");
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#pattern-beat-5-2").size() == 1; }));
+	click(app, "#pattern-beat-2-4");
+	click(app, "#pattern-beat-4-0");
+	type(app, "#pattern-name", "Odd & <Five>");
+	click(app, "#pattern-save");
+	REQUIRE(app.waitUntil(
+		[&app] { return app.call("metronome.patternLibrary").at("signatures")[0].at("patterns").size() == 2; }));
+	CHECK(app.call("metronome.get") == before);
+	click(app, "#metronome-cancel");
+	REQUIRE(closed(app));
+	open(app);
+	click(app, "#metronome-patterns-tab");
+	choose(app, "#pattern-preset", "Odd & <Five>");
+	REQUIRE(app.waitUntil([&app] { return value(app, "#pattern-clicks") == "5"; }));
+	type(app, "#pattern-clicks", "65");
+	click(app, "#metronome-ok");
+	REQUIRE(app.waitUntil([&app] { return !element(app, "#metronome-message").value("text", "").empty(); }));
+	CHECK(app.call("metronome.get") == before);
+	type(app, "#pattern-clicks", "4");
+	app.call("metronome.setPattern", {{"numerator", 7}, {"denominator", 8}, {"accents", {1, 4}}});
+	click(app, "#metronome-ok");
+	REQUIRE(closed(app));
+	const Json after = app.call("metronome.get");
+	CHECK(after.at("patterns") ==
+		Json::array({{{"numerator", 4}, {"denominator", 4}, {"accents", {1, 4, 3, 0}}},
+			{{"numerator", 7}, {"denominator", 8}, {"accents", {1, 4}}}}));
+	CHECK(after.at("audio") == before.at("audio"));
+	CHECK(after.at("midi") == before.at("midi"));
+}
+
+TEST_CASE("Click Patterns adds signatures and renames and removes patterns without changing the current draft", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.setDpRatio(0.65F);
+	app.appUi().showProject();
+	const Json before = app.call("metronome.get");
+	open(app);
+	click(app, "#metronome-patterns-tab");
+	type(app, "#pattern-numerator", "7");
+	type(app, "#pattern-denominator", "8");
+	click(app, "#pattern-add-signature");
+	REQUIRE(app.waitUntil([&app] { return value(app, "#pattern-signature") == "7/8"; }));
+	choose(app, "#pattern-preset", "Default");
+	REQUIRE(app.waitUntil([&app] { return value(app, "#pattern-name") == "Default"; }));
+	type(app, "#pattern-name", "Seven");
+	click(app, "#pattern-rename");
+	REQUIRE(app.waitUntil([&app] { return value(app, "#pattern-preset") == "Seven"; }));
+	click(app, "#pattern-delete");
+	REQUIRE(app.waitUntil(
+		[&app] { return app.call("metronome.patternLibrary").at("signatures")[1].at("patterns").empty(); }));
+	CHECK(value(app, "#pattern-clicks") == "7");
+	click(app, "#metronome-cancel");
+	REQUIRE(closed(app));
+	CHECK(app.call("metronome.get") == before);
+}
+
+TEST_CASE("Click Patterns keeps drafts across signatures and updates audition with new patterns", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.setDpRatio(0.65F);
+	app.appUi().showProject();
+	const Json before = app.call("metronome.get");
+	sounds(app);
+	click(app, "#click-audition");
+	REQUIRE(app.waitUntil([&app] { return app.call("metronome.auditionStatus").at("enabled") == true; }));
+	click(app, "#metronome-patterns-tab");
+	click(app, "#pattern-new");
+	REQUIRE(app.waitUntil([&app] { return value(app, "#pattern-preset") == "Untitled"; }));
+	click(app, "#pattern-new");
+	REQUIRE(app.waitUntil([&app] { return value(app, "#pattern-preset") == "Untitled 2"; }));
+	click(app, "#pattern-beat-2-0");
+	type(app, "#pattern-numerator", "7");
+	type(app, "#pattern-denominator", "8");
+	click(app, "#pattern-add-signature");
+	REQUIRE(app.waitUntil([&app] { return value(app, "#pattern-signature") == "7/8"; }));
+	choose(app, "#pattern-signature", "4/4");
+	CHECK(checked(app, "#pattern-beat-2-0"));
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json commands = app.call("engine.commandLog").at("commands");
+			return std::any_of(commands.begin(), commands.end(),
+				[](const Json& entry)
+				{
+					return entry.at("command") == "metronome.audition" && entry.at("parameters").contains("settings") &&
+						entry.at("parameters").at("settings").at("patterns") ==
+						Json::array({{{"numerator", 4}, {"denominator", 4}, {"accents", {1, 0, 2, 2}}}});
+				});
+		}));
+	CHECK(app.call("metronome.get") == before);
+	click(app, "#metronome-cancel");
+	REQUIRE(closed(app));
+	CHECK(app.call("metronome.auditionStatus").at("enabled") == false);
+}
+
 TEST_CASE("Click Sounds saves and loads sound presets as drafts and protects factory sounds", "[ui]")
 {
 	test::UiApp app({1024, 700});

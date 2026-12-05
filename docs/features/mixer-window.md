@@ -106,7 +106,9 @@ control's last step answered, its strip shows the engine's value; a refused one 
 - **Selection** (pp. 219, 496). A click on a strip selects its channel (`.selected`), Ctrl/Cmd-click toggles it,
   Shift-click selects the range from the last one clicked, and a click in the fader section outside the strips clears
   the selection. A plain press on a selected channel keeps the selection, so a drag moves them all; a plain click on
-  one selects it alone. A right click on a channel that isn't selected selects it alone, for its context menu.
+  one selects it alone. A right click on a channel that isn't selected selects it alone, for its context menu. A
+  channel of a link group that links the selection takes the group's channels along, into the selection and out of it,
+  and a Shift-click range those of every channel in it (p. 460, [link-groups.md](link-groups.md)).
 - **Visibility and filter** (pp. 442, 454–456). The channel type filter's menu has a check item per type; the agents'
   menu has Show All Channels, Show Only Selected Channels and Hide Selected Channels (disabled while nothing is
   selected), which send `mixer.set` for the hidden set; Show Channels for Tracks with Data, at the Cursor Position and
@@ -171,6 +173,7 @@ control's last step answered, its strip shows the engine's value; a refused one 
   move into itself. A right click on a strip opens its context menu (`#mixer-channel-menu`) with Move Selected Channels:
   To New Folder (`track.add` `folder` with the selected `tracks`), and To Previous, Next, First or Last Available
   Position, which move the selected channels as one block among the tracks that have a channel, in the mixer's order.
+  Its Link Selected Channels and Add VCA Track to Selected Tracks are in [link-groups.md](link-groups.md).
   Any mouse button release in the window ends the drag, also one outside the mixer.
 - **Track colors** (p. 1621). A strip's name shows its track's color, which is user data: code sets it as the name's
   `background-color` (and the `color` attribute), and marks the name `.colored`, and `.bright` where dark text has
@@ -222,7 +225,7 @@ bars, and under it, beside the fader's volume, the Meter Peak Level
 mixers read them through `ui::MeterReader`, the UI's one reader of the meters, which the right zone's meter display
 shares ([metering.md](metering.md)). A VCA fader's meter sums its channels' outputs after their faders and panners,
 whatever `meter.position` says ([link-groups.md](link-groups.md)). The input and output channels' strips, the busses',
-have their bus's meter without a fader, and over it a clipping indicator (`.mixer-clip`, p. 468), which turns
+have their bus's meter, and over it a clipping indicator (`.mixer-clip`, p. 468), which turns
 `.clipped` once the bus's peak maximum reached 0 dBFS and stays so until the meters are reset: a click on it resets
 them as a click on the peak level does.
 
@@ -239,9 +242,8 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 
 ## Not yet
 
-The Zones tab (locking channels to the left and right), the History tab and the right zone; the
-channel overview, the meter bridge, the inserts section (#113) and the channel meters' colors (the +3 dB digital scale's
-color handles, pp. 467-468, [metering.md](metering.md)); channel visibility configurations, linking mixers
+The Zones tab (locking channels to the left and right), the History tab and the right zone; the channel overview, the
+meter bridge and the inserts section (#113); channel visibility configurations, linking mixers
 ([link-groups.md](link-groups.md) links channels), the zoom palette's Set Number of Channels and the transport buttons
 of the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and
 the Functions menu's other items (pp. 461-462): Scroll to Selected Channel, Link Sections to Configurations, Control

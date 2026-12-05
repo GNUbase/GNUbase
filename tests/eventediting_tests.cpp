@@ -25,6 +25,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -820,10 +821,10 @@ namespace
 
 TEST_CASE("a test that fails while a command is held ends at once", "[unit]")
 {
-	// A failing REQUIRE throws, as this does, while a run of test.hold holds the engine's command thread.
-	auto failed = std::chrono::steady_clock::now();
+	// A failing REQUIRE throws, as this does, while a run of test.hold holds the engine's command thread. hold() waits
+	// for its release however long that takes, so if the holds went after the fixture's engine, this would never end.
 	CHECK_THROWS_AS(
-		[&failed]
+		[]
 		{
 			test::CommandHolds holds;
 			Fixture f;
@@ -832,12 +833,9 @@ TEST_CASE("a test that fails while a command is held ends at once", "[unit]")
 			engine::Client holder(f.engine, "holder");
 			holder.send("test.hold");
 			REQUIRE(holds.waitEntered(1));
-			failed = std::chrono::steady_clock::now();
 			throw std::runtime_error("a failing check");
 		}(),
 		std::runtime_error);
-	// Well below hold()'s 30 s, which the fixture's engine would wait if the holds went after it.
-	CHECK(std::chrono::steady_clock::now() - failed < std::chrono::seconds(10));
 }
 
 TEST_CASE("a second resize release can precede the first release's project", "[unit]")
@@ -4960,6 +4958,267 @@ TEST_CASE("Remove Volume Curve removes the selected events' curves, or resets th
 	const Json curve = f.audioEvents()[0].at("volumeCurve");
 	CHECK(curve[2] == Json{{"position", 4800}, {"volume", 0.0}, {"curve", 0.0}});
 	CHECK(curve[3] == Json{{"position", 14400}, {"volume", 0.0}, {"curve", 0.0}});
+}
+
+// Reference manual p. 400: the object selection tool's rectangle onto the event volume curve selects the curve points
+// in it, with Shift adds them, and two or more selected points open the volume curve editor around them.
+TEST_CASE("the object selection tool's rectangle on the volume curve selects the points in it, with Shift adds them",
+	"[unit]")
+{
+	Fixture f;
+	f.call("audioEvent.setVolumeCurve",
+		{{"event", f.event},
+			{"points",
+				{{{"position", 4800}, {"volume", -6.0}, {"curve", 0.0}},
+					{{"position", 9600}, {"volume", -6.0}, {"curve", 0.0}},
+					{{"position", 14400}, {"volume", -6.0}, {"curve", 0.0}}}}});
+	f.display.select({f.event});
+	const auto selected = [&f](std::vector<size_t> points)
+	{
+		return f.waitUntil(
+			[&f, &points]
+			{
+				const std::vector<ui::VolumeLine>& lines = fadeLines(f).lanes()[0].volumes;
+				return lines.size() == 1 && lines[0].points.size() == 3 && lines[0].selected == points;
+			});
+	};
+	REQUIRE(selected({}));
+	Rml::Element* editor = f.document.QuerySelector(".volume-curve-editor");
+	REQUIRE(editor != nullptr);
+	CHECK_FALSE(editor->IsClassSet("shown"));
+	const size_t before = f.call("history.get").at("steps").size();
+	// The points at 0.1, 0.2 and 0.3 seconds into the event from 2 seconds, a quarter up the 40 dp lane, where the line
+	// is at 30 dp. A press near the line starts the rectangle there, not a move of the event.
+	f.drag(205, 28, 225, 34);
+	CHECK(selected({0, 1}));
+	f.drag(240, 30, 225, 20, {"shift"}); // from past the last point back over it: Shift adds it
+	CHECK(selected({0, 1, 2}));
+	f.drag(205, 28, 215, 34); // without Shift in place of them
+	CHECK(selected({0}));
+	CHECK(f.audioEvents()[0].at("volumeCurve").size() == 3);
+	CHECK(f.call("history.get").at("steps").size() == before); // selecting changes nothing
+	CHECK(f.audioEvents()[0].at("position") == 96000);         // the event didn't move
+	// One selected point shows no editor; two or more do, around them (p. 400): from the first to the last selected
+	// point across, 10 dp beyond the highest and the lowest of them up and down, within the lane.
+	f.drag(205, 28, 225, 34);
+	REQUIRE(selected({0, 1}));
+	REQUIRE(f.waitUntil([&] { return editor->IsClassSet("shown"); }));
+	Rml::Element* lanes = f.document.QuerySelector("event-lanes.events");
+	REQUIRE(lanes != nullptr);
+	const Rml::Vector2f origin = editor->GetAbsoluteOffset(Rml::BoxArea::Border);
+	const Rml::Vector2f size = editor->GetBox().GetSize(Rml::BoxArea::Content);
+	CHECK(std::abs(origin.x - (lanes->GetAbsoluteLeft() + 210.0F)) < 1.0F);
+	CHECK(std::abs(origin.x + size.x - (lanes->GetAbsoluteLeft() + 220.0F)) < 1.0F);
+	CHECK(std::abs(origin.y - (lanes->GetAbsoluteTop() + 20.0F)) < 1.0F);
+	CHECK(std::abs(origin.y + size.y - (lanes->GetAbsoluteTop() + 40.0F)) < 1.0F);
+	// A click near the line without a drag selects no point and adds none, as a click on the event does.
+	f.click(212, 27);
+	CHECK(selected({0, 1}));
+	CHECK(f.audioEvents()[0].at("volumeCurve").size() == 3);
+	CHECK(f.call("history.get").at("steps").size() == before);
+}
+
+// Reference manual pp. 400-401: the volume curve editor's smart controls edit the selected curve points: the corners
+// tilt and with Alt compress, the middle of the top scales, the top moves, the center of the right border scales around
+// a center, and the bottom stretches.
+TEST_CASE("the volume curve editor's smart controls edit the selected curve points in one undo step each", "[unit]")
+{
+	Fixture f;
+	// Three points across the event: a tenth in at -12 dB, the middle at 0 dB, and near its end at -12 dB.
+	const Json points = {{{"position", 4800}, {"volume", -12.0}, {"curve", 0.0}},
+		{{"position", 12000}, {"volume", 0.0}, {"curve", 0.0}},
+		{{"position", 21600}, {"volume", -12.0}, {"curve", 0.0}}};
+	f.call("audioEvent.setVolumeCurve", {{"event", f.event}, {"points", points}});
+	f.display.select({f.event});
+	// Zoom onto the event, so that the editor's box is wide enough for its controls apart.
+	f.display.zoomTo(2.0, 2.5);
+	f.step();
+	const ui::TimelineView view = f.display.view();
+	const auto xOf = [&view](int64_t clip)
+	{ return (2.0 + (static_cast<double>(clip) / 48000.0) - view.start) / view.scale; };
+	const auto yOf = [](double db) { return 40.0 - ((std::pow(10.0, db / 20.0) / ui::g_volumeLineTop) * 40.0); };
+	const auto fraction = [](double db) { return std::pow(10.0, db / 20.0) / ui::g_volumeLineTop; };
+	const auto dbAt = [](double at) { return engine::volumeDb(at * ui::g_volumeLineTop); };
+	const double low = fraction(-12.0);
+	const double high = fraction(0.0);
+	const auto volumes = [&f] { return f.audioEvents()[0].at("volumeCurve"); };
+	const auto positions = [&f]
+	{
+		std::vector<int64_t> at;
+		const Json curve = f.audioEvents()[0].at("volumeCurve");
+		for (const Json& point : curve)
+			at.push_back(point.at("position").get<int64_t>());
+		return at;
+	};
+	const auto selected = [&f](std::vector<size_t> wanted)
+	{
+		return f.waitUntil(
+			[&f, &wanted]
+			{
+				const std::vector<ui::VolumeLine>& lines = fadeLines(f).lanes()[0].volumes;
+				return lines.size() == 1 && lines[0].points.size() == 3 && lines[0].selected == wanted;
+			});
+	};
+	Rml::Element* editor = f.document.QuerySelector(".volume-curve-editor");
+	REQUIRE(editor != nullptr);
+	Rml::Element* lanes = f.document.QuerySelector("event-lanes.events");
+	REQUIRE(lanes != nullptr);
+	// Select all three points with the object selection tool's rectangle: a press on the line before the first point,
+	// level with it at -12 dB, dragged over them all. The editor's box around them comes back in dp in the event lanes.
+	const auto selectAll = [&]
+	{
+		f.drag(xOf(4800) / 2.0, yOf(-12.0) + 2.0, xOf(21600) + 20.0, yOf(0.0) - 5.0);
+		REQUIRE(selected({0, 1, 2}));
+		REQUIRE(f.waitUntil([&] { return editor->IsClassSet("shown"); }));
+		const Rml::Vector2f origin = editor->GetAbsoluteOffset(Rml::BoxArea::Border);
+		const Rml::Vector2f size = editor->GetBox().GetSize(Rml::BoxArea::Content);
+		return std::array<double, 4>{
+			origin.x - lanes->GetAbsoluteLeft(), origin.y - lanes->GetAbsoluteTop(), size.x, size.y};
+	};
+	const auto setup = [&]
+	{
+		f.call("audioEvent.setVolumeCurve", {{"event", f.event}, {"points", points}});
+		REQUIRE(f.waitUntil([&f, &points] { return f.audioEvents()[0].at("volumeCurve") == points; }));
+		// The display reads the restored curve before the rectangle goes on.
+		REQUIRE(f.waitUntil(
+			[&f]
+			{
+				const std::vector<ui::VolumeLine>& lines = fadeLines(f).lanes()[0].volumes;
+				return lines.size() == 1 && lines[0].points.size() == 3 && lines[0].points[0].position == 4800 &&
+					lines[0].points[2].position == 21600 &&
+					std::abs(lines[0].points[0].gain - std::pow(10.0, -12.0 / 20.0)) < 0.01 &&
+					std::abs(lines[0].points[1].gain - 1.0) < 0.01;
+			}));
+		return selectAll();
+	};
+	const std::array<double, 4> box = setup();
+	CHECK(std::abs(box[0] - xOf(4800)) < 1.0);
+	CHECK(std::abs(box[0] + box[2] - xOf(21600)) < 1.0);
+	const double left = box[0];
+	const double top = box[1];
+	const double right = box[0] + box[2];
+	const double bottom = box[1] + box[3];
+	const double middle = (left + right) / 2.0;
+	const double vMiddle = (top + bottom) / 2.0;
+	const auto steps = [&f] { return f.call("history.get").at("steps").size(); };
+	const auto reset = [&] { return setup(), steps(); };
+
+	// The upper left corner tilts the left part of the curve: the left point goes down by the drag's fraction, the
+	// middle half as much, the right point stays.
+	{
+		const size_t before = reset();
+		f.drag(left + 2.0, top + 1.0, left + 2.0, top + 5.0);
+		REQUIRE(f.waitUntil([&] { return volumes().size() == 3 && volumes()[0].at("volume") != -12.0; }));
+		CHECK(std::abs(volumes()[0].at("volume").get<double>() - dbAt(low - 0.1)) < 0.05);
+		CHECK(std::abs(volumes()[1].at("volume").get<double>() - dbAt(high - ((0.1 * 9600.0) / 16800.0))) < 0.05);
+		CHECK(std::abs(volumes()[2].at("volume").get<double>() + 12.0) < 0.05);
+		CHECK(selected({0, 1, 2}));   // the points stay selected
+		CHECK(steps() == before + 1); // one undo step
+	}
+	// The middle of the upper border scales the curve vertically from its lowest point: the middle point rises, the
+	// lowest stay.
+	{
+		const size_t before = reset();
+		const double scale = (high + 0.1 - low) / (high - low);
+		f.drag(middle, top + 1.0, middle, top - 3.0);
+		REQUIRE(f.waitUntil([&] { return volumes()[1].at("volume").get<double>() != 0.0; }));
+		CHECK(std::abs(volumes()[1].at("volume").get<double>() - dbAt(low + ((high - low) * scale))) < 0.05);
+		CHECK(std::abs(volumes()[0].at("volume").get<double>() + 12.0) < 0.05);
+		CHECK(std::abs(volumes()[2].at("volume").get<double>() + 12.0) < 0.05);
+		CHECK(steps() == before + 1);
+	}
+	// The upper border elsewhere moves the entire curve vertically.
+	{
+		const size_t before = reset();
+		f.drag(left + ((right - left) / 4.0), top + 1.0, left + ((right - left) / 4.0), top + 5.0);
+		REQUIRE(f.waitUntil([&] { return std::abs(volumes()[1].at("volume").get<double>()) > 0.05; }));
+		CHECK(std::abs(volumes()[1].at("volume").get<double>() - dbAt(high - 0.1)) < 0.05);
+		CHECK(std::abs(volumes()[0].at("volume").get<double>() - dbAt(low - 0.1)) < 0.05);
+		CHECK(steps() == before + 1);
+	}
+	// The upper right corner tilts the right part: the right point goes down, the left stays.
+	{
+		const size_t before = reset();
+		f.drag(right - 2.0, top + 1.0, right - 2.0, top + 5.0);
+		REQUIRE(f.waitUntil([&] { return volumes()[2].at("volume").get<double>() != -12.0; }));
+		CHECK(std::abs(volumes()[2].at("volume").get<double>() - dbAt(low - 0.1)) < 0.05);
+		CHECK(std::abs(volumes()[0].at("volume").get<double>() + 12.0) < 0.05);
+		CHECK(steps() == before + 1);
+	}
+	// Alt and the upper left corner compresses the left part of the curve towards its middle: the two left points move
+	// right by the drag, the right one stays.
+	{
+		const size_t before = reset();
+		const double dt = 50.0 * view.scale * 48000.0; // the drag's 50 dp across, in clip frames
+		const double center = (4800.0 + 21600.0) / 2.0;
+		f.drag(left + 2.0, top + 1.0, left + 52.0, top + 1.0, {"alt"});
+		REQUIRE(f.waitUntil([&] { return positions().size() == 3 && positions()[0] != 4800; }));
+		CHECK(positions()[0] ==
+			std::llround(center + ((4800.0 - center) * ((center - 4800.0 - dt) / (center - 4800.0)))));
+		CHECK(positions()[2] == 21600);
+		CHECK(steps() == before + 1);
+	}
+	// The center of the right border scales the curve around 0 dB, its absolute center: the point at 0 dB stays, the
+	// others move away from it.
+	{
+		const size_t before = reset();
+		const double scale = (high + 0.1 - low) / (high - low);
+		const double absolute = 1.0 / ui::g_volumeLineTop;
+		f.drag(right - 1.0, vMiddle, right - 1.0, vMiddle - 4.0);
+		REQUIRE(f.waitUntil([&] { return volumes()[0].at("volume").get<double>() != -12.0; }));
+		CHECK(std::abs(volumes()[1].at("volume").get<double>()) < 0.05);
+		CHECK(std::abs(volumes()[0].at("volume").get<double>() - dbAt(absolute + ((low - absolute) * scale))) < 0.05);
+		CHECK(steps() == before + 1);
+	}
+	// Alt and the center of the right border scales around the selection's own center.
+	{
+		const size_t before = reset();
+		const double scale = (high + 0.1 - low) / (high - low);
+		const double relative = (low + high) / 2.0;
+		f.drag(right - 1.0, vMiddle, right - 1.0, vMiddle - 4.0, {"alt"});
+		REQUIRE(f.waitUntil([&] { return volumes()[1].at("volume").get<double>() != 0.0; }));
+		CHECK(std::abs(volumes()[1].at("volume").get<double>() - dbAt(relative + ((high - relative) * scale))) < 0.05);
+		CHECK(steps() == before + 1);
+	}
+	// The lower border stretches the curve horizontally from the box's left: the points spread out, the left one stays.
+	{
+		const size_t before = reset();
+		f.drag(middle, bottom - 1.0, middle + 50.0, bottom - 1.0);
+		REQUIRE(f.waitUntil([&] { return positions()[2] > 21600; }));
+		CHECK(positions()[0] == 4800);
+		CHECK(std::abs(volumes()[2].at("volume").get<double>() + 12.0) < 0.05);
+		CHECK(steps() == before + 1);
+	}
+	// The event's volume and position are untouched.
+	CHECK(eventVolume(f.audioEvents()[0]) == 0.0);
+	CHECK(f.audioEvents()[0].at("position") == 96000);
+}
+// Reference manual p. 400: selecting multiple curve points by Shift-clicking them with the draw tool opens the volume
+// curve editor too.
+TEST_CASE("Shift-clicking curve points with the draw tool opens the volume curve editor", "[unit]")
+{
+	Fixture f;
+	f.call("audioEvent.setVolumeCurve",
+		{{"event", f.event},
+			{"points",
+				{{{"position", 4800}, {"volume", -6.0}, {"curve", 0.0}},
+					{{"position", 9600}, {"volume", -6.0}, {"curve", 0.0}}}}});
+	f.display.setTool(ui::Tool::Draw);
+	f.display.select({f.event});
+	REQUIRE(f.waitUntil(
+		[&f]
+		{
+			const std::vector<ui::VolumeLine>& lines = fadeLines(f).lanes()[0].volumes;
+			return lines.size() == 1 && lines[0].points.size() == 2;
+		}));
+	Rml::Element* editor = f.document.QuerySelector(".volume-curve-editor");
+	REQUIRE(editor != nullptr);
+	CHECK_FALSE(editor->IsClassSet("shown"));
+	f.click(210, 30);
+	CHECK_FALSE(editor->IsClassSet("shown")); // one point: no editor
+	f.click(220, 30, {"shift"});
+	REQUIRE(f.waitUntil([&] { return editor->IsClassSet("shown"); }));
+	CHECK(f.audioEvents()[0].at("volumeCurve").size() == 2); // selecting changes nothing
 }
 
 TEST_CASE("lanes show below their track, which shows the take in front; the comp tool brings takes to the front and "

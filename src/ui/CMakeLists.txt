@@ -53,6 +53,7 @@ add_library(gnubase-ui STATIC
 	eventvolume.cpp
 	eventwaveforms.cpp
 	eventwaveforms.h
+	fadewidgets.cpp
 	fileimport.cpp
 	fonts.cpp
 	fonts.h

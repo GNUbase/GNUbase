@@ -170,7 +170,9 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   programs of the track's instrument by name, as `processor.list` lists them, which `instrument.loadProgram` loads
   ([parameters.md](parameters.md)), and on MIDI and instrument tracks `editInPlace` (Edit In-Place, p. 194), which opens
   and closes the track's in-place editor with `editor.inPlace` and is `.checked` once it is open
-  ([in-place-editor.md](in-place-editor.md)). A click sends `channel.set`, `automationLane.set` in one transaction, or
+  ([in-place-editor.md](in-place-editor.md)), and on audio, group and effect tracks `channelConfiguration`
+  (Channel Configuration, p. 209), which shows the channel's count and sends `channel.switchMonoStereo`, disabled on
+  formats other than mono and stereo ([multichannel-tracks.md](multichannel-tracks.md)). A click sends `channel.set`, `automationLane.set` in one transaction, or
   `track.set`. A switch's click, and that of an automation lane's Read, goes from what its button shows and shows what
   it sends at once (`.checked`, solo's `.defeated`), as the inspector's toggles do, and doesn't wait for the project
   read after the command (#1852): the rows keep the button as clicked until a read handed on after the command's answer

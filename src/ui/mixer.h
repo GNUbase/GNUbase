@@ -208,8 +208,21 @@ namespace gnubase::ui
 		// The channel selection (reference manual pp. 449, 496): a click selects a channel, Ctrl/Cmd-click toggles
 		// it, Shift-click selects the range from the anchor; a right click on one that isn't selected selects it
 		// alone, for the context menu. Find Track/Channel selects the channel it finds.
+		// A channel of a link group that links the selection takes the group's channels along (p. 460).
 		void select(uint64_t id, bool additive, bool range);
+		// The strips' selection and the toolbar's link group options.
 		void showSelection();
+		// The selected channels, not busses, in the mixer's order; the link group the first of them that has one is in,
+		// with controlled the one it controls as a VCA fader before the one it is in (nested VCA faders, p. 518).
+		std::vector<uint64_t> selectedChannels() const;
+		const engine::Json* selectedGroup(bool controlled) const;
+		// The link group options for the selected channels (reference manual pp. 459-460, 517): link (the toolbar's
+		// Link: unlinks the group of a selected channel, or opens the Link Group Settings dialog for a new group of
+		// them), new (Link Selected Channels: that dialog), settings (Edit Link Group Settings), suspend (Sus) and vca
+		// (Add VCA Track to Selected Tracks).
+		void linkSelected(const std::string& command);
+		// channel.set's parameters change the channel alone (linked false) while Sus is on (p. 460).
+		void suspendLinks(engine::Json& parameters) const;
 		// Input or Output Routing, with Shift+Alt for one destination on the selection and Shift for consecutive
 		// destinations (p. 471), in one transaction. Each channel must offer its assigned destination in its list.
 		void setRouting(const MixerChannel& source, const std::string& param, uint64_t destination);
@@ -252,9 +265,10 @@ namespace gnubase::ui
 		void scrollToRevealed();
 		void link(const std::string& item);
 		// The Link Group Settings dialog (link-group-settings.rml, reference manual pp. 457-459) for the link group id,
-		// filled from it; OK sends what it shows with linkGroup.set. showLinkSettings enables its fields for Use VCA
+		// filled from it, or with id 0 for a new group of the channels; OK sends what it shows with linkGroup.set, or
+		// linkGroup.add for a new group. showLinkSettings enables its fields for Use VCA
 		// Fader, which turns the volume off and, when vcaChanged, on again without it (p. 517).
-		void openLinkSettings(uint64_t id);
+		void openLinkSettings(uint64_t id, const std::vector<uint64_t>& channels = {});
 		void showLinkSettings(bool vcaChanged);
 		void linkSettingsEvent(Rml::Event& event);
 		// The Channel Latency section and overview (#119, reference manual pp. 498-499): requestLatencies reads
@@ -310,7 +324,9 @@ namespace gnubase::ui
 		bool m_linkVca = false;                    // the VCA fader's menu, for the group the channel controls
 		uint64_t m_revealing = 0;                  // the channel Find Track/Channel picked, until its strip is in view
 		Rml::ObserverPtr<Rml::Element> m_linkDialog; // link-group-settings.rml while open
-		uint64_t m_linkDialogGroup = 0;              // the group it is for
+		uint64_t m_linkDialogGroup = 0;              // the group it is for, 0 for a new one
+		std::vector<uint64_t> m_linkDialogChannels;  // the new group's channels
+		bool m_suspended = false;                    // Sus on the toolbar
 		// The Channel Latency section's values (#119), by channel: each channel's channel.latency entry.
 		std::map<uint64_t, engine::Json> m_latency;
 		Rml::ObserverPtr<Rml::Element> m_latencyDialog; // channel-latency.rml while open

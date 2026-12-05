@@ -22,6 +22,22 @@ control. Assignments are saved with the project.
   plugin parameter whose plugin was removed, lists with its target but no value, and `quickControl.set` refuses it.
   Duplicating a track (`track.duplicate`) gives the copied plugins new slot ids and remaps the quick controls' plugin
   targets to them, as it does the automation lanes'.
+- **Presets.** The user's own quick control presets (pp. 1011, 243–244) keep a track's 8 assignments for any track
+  and project, in `quick-control-presets.json` in the settings folder (`engine::RulePresets`, as the fade and project
+  rule presets), so they come back when GNUbase starts again; factory presets are not there yet (see Not yet).
+  `quickControl.savePreset` saves a track's assignments under a name, replacing a preset of that name, and changes
+  nothing in the project, so it is no undo step; a plugin target names its insert by position on the channel
+  (`insert`, 0 the top one) and its plugin (`plugin`, e.g. `builtin:gainPan`) instead of the slot id, which only fits
+  its own project; an instrument target names its instrument (`instrument`) and a MIDI effect target the effect in
+  its MIDI slot (`effect`), and one whose plugin, instrument or effect is gone is saved as an empty slot.
+  `quickControl.loadPreset` replaces all 8 slots of a track with the preset's in one undo step: a slot gets its target
+  if the track's channel has that parameter, a plugin target the slot at that insert position if it holds the
+  preset's plugin, an instrument target only with the preset's instrument and a MIDI effect target only with the
+  preset's effect in that MIDI slot, and is left empty otherwise (a MIDI track keeps only Mute, a track without that
+  plugin, instrument or effect no parameter of it, since another processor's parameter ids mean other parameters, as
+  when pasting automation). `quickControl.presets` lists them, with the
+  file's problems, such as a preset this build can't read, which is skipped and stays in the file;
+  `quickControl.removePreset` removes one. `quickControl.presetsChanged` announces the presets' names.
 - **Inspector.** The Quick Controls section (`[section=quickControls]`, pp. 1007–1010) shows a row per slot: a
   drop-down list of the track's parameters (No Parameter first) for the assignment — the list has a width of its own,
   so that its selected text shows on one line — and the value, a drop-down list of the options for a stepped parameter
@@ -32,8 +48,10 @@ control. Assignments are saved with the project.
 
 ## Not yet
 
-QC Learn Mode (assign a parameter by moving its control, p. 1009); saving and loading assignments as presets (pp.
-1011, 243–244) and track presets carrying them; assigning another track's automatable parameters (the VST Mixer
+QC Learn Mode (assign a parameter by moving its control, p. 1009); the Presets submenu of the section header's context
+menu, with Save Preset and the presets to load (p. 1011), over `quickControl.savePreset` and `quickControl.loadPreset`;
+factory quick control presets, renaming presets and resetting them to the default assignments (pp. 243–244); track
+presets carrying the assignments (p. 243); assigning another track's automatable parameters (the VST Mixer
 folder, Ctrl+click, p. 1012) and showing automated assignments; the Read/Write buttons in the section (p. 1007);
 assigning effect parameters from a plug-in panel's right click (p. 1009); the automatic assignment to an instrument,
 sampler or drum track's parameters (p. 1007) and Get Default QCs from Plug-in (p. 1010); the Quick Controls section in
@@ -51,7 +69,13 @@ the slots (pp. 1088–1090, saved globally, with pick-up mode), which needs the 
   value); `quickControl.clear` in one undo step; the assignments saved with the project, in `projectFromJson` and
   `project.save`/`project.load`, files from before them and with an unknown target type; and duplicating a track
   remapping a plugin parameter's quick control to the copied slot, which `quickControl.set` then changes on the copy
-  only.
+  only; the presets saved from one track (no undo step, `quickControl.presetsChanged` with the names), with a plugin
+  target by insert position and plugin and one whose plugin is gone as an empty slot, loaded onto another audio track
+  (with one insert, with two, and with another plugin at that insert) and a MIDI track in one undo step, removed, the
+  refusals (unknown preset, empty name, unknown track), and kept in the settings folder for the next
+  start, with a preset this build can't read skipped; an instrument and a MIDI effect target saved with the test
+  synth and the arpeggiator, loaded onto a track with those and left empty on one with the sampler and a transformer,
+  and a file's target that doesn't name its instrument skipped.
 - `tests/quickcontrols_ui_tests.cpp`: the inspector's section assigns Volume and Mute to slots from the drop-down
   lists, the value field and the options list change the parameters (one undo step, undo takes it back), No Parameter
   and Remove All QC Assignments from the section header's context menu clear the slots, the section is unavailable on

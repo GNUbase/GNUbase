@@ -299,6 +299,9 @@ namespace gnubase::ui
 				return control == "timeBase" && type != "folder" && type != "ruler" && type != "signature";
 			if (control == "record" || control == "monitor")
 				return type == "audio" || type == "instrument" || type == "midi";
+			// Channel Configuration (reference manual p. 209): the audio, group and effect channels.
+			if (control == "channelConfiguration")
+				return type == "audio" || type == "group" || type == "effect";
 			// The MIDI channel and Programs, as in the inspector (reference manual pp. 195, 349, 1108); an instrument
 			// track's Programs choose its instrument's programs (p. 194).
 			if (control == "program")
@@ -394,6 +397,7 @@ namespace gnubase::ui
 				{"arrangerMode", {"Activate Arranger Mode", "A"}}, {"arrangerEditor", {"Open Arranger Editor", "E"}},
 				{"addPositionMarker", {"Add Position Marker", "+"}}, {"addCycleMarker", {"Add Cycle Marker", "[+]"}},
 				{"activateMarkerTrack", {"Activate Track", "A"}}, {"groupEditing", {"Group Editing", "G"}},
+				{"channelConfiguration", {"Channel Configuration", "2"}},
 				{"editInPlace", {"Edit In-Place", R"(<svg class="icon" src="../icons/tool-draw.svg"/>)"}}};
 			const auto& [title, content] = looks.at(control);
 			// A click on one leaves the track selection as it is (#1852): selecting the track on a click on its Solo is
@@ -1491,6 +1495,28 @@ namespace gnubase::ui
 				if (name == "setTimeOffset" || name == "addPositionMarker" || name == "addCycleMarker" ||
 					name == "arrangerEditor")
 					continue;
+				// Channel Configuration (reference manual p. 209): shows the channel's count, and only a mono or
+				// stereo channel switches.
+				if (name == "channelConfiguration")
+				{
+					const std::string format = channel != nullptr ? channel->value("format", std::string()) : "";
+					const bool switchable = format == "mono" || format == "stereo";
+					std::string text = format;
+					if (format == "mono")
+						text = "1";
+					else if (format == "stereo")
+						text = "2";
+					if (button->GetInnerRML() != text)
+						button->SetInnerRML(text);
+					if (switchable == button->HasAttribute("disabled"))
+					{
+						if (switchable)
+							button->RemoveAttribute("disabled");
+						else
+							button->SetAttribute("disabled", "");
+					}
+					continue;
+				}
 				if (markerMenu(name))
 				{
 					widgets::fill(*button, markerOptions(markers, row.id, name), "");
@@ -2403,6 +2429,13 @@ namespace gnubase::ui
 		if (name == "setTimeOffset")
 		{
 			m_binding.send("track.set", {{"track", row.id}, {"timeOffset", "cursor"}});
+			return;
+		}
+		// Channel Configuration (reference manual p. 209): switches the channel between mono and stereo.
+		if (name == "channelConfiguration")
+		{
+			if (row.channel != 0)
+				m_binding.send("channel.switchMonoStereo", {{"channel", row.channel}});
 			return;
 		}
 		if (name == "arrangerEditor")

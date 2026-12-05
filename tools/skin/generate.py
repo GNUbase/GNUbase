@@ -1020,6 +1020,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".event-display .automation-editor", {"border-width": f"{widths['hairline']}dp",
                                                "border-color": c["accent2"],
                                                "background-color": c["accent2"] + "1a"}),
+        (".event-display .volume-curve-editor", {"border-width": f"{widths['hairline']}dp",
+                                                  "border-color": c["accent2"],
+                                                  "background-color": c["accent2"] + "1a"}),
         # The mixer (docs/features/mixer-window.md): a line between the channel strips, and a channel's name on its
         # track's color, which code sets as user data and can be any color: white text over it, or black text over a
         # bright one, which gives every color at least WCAG's 4.5:1
@@ -1256,6 +1259,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".docking [zone]", {"background-color": mix(c["background"], c["surface"], .5)}),
         (".docking .zone-frame", {"border-width": f"{widths['focus']}dp", "border-color": c["accent"]}),
         (".docking .strip", {"background-color": c["surface"]}),
+        # A movable strip's grip, and the drop indicator where a dragged strip goes
+        (".docking .strip-grip", {"background-color": c["border"]}),
+        (".docking .strip-grip:hover", {"background-color": c["textMuted"]}),
+        (".docking .strip-drop", {"background-color": c["accent"]}),
         # The status line (docs/features/status-line.md): a sample rate mismatch, a silent and a lost audio device stand
         # out
         (".status-line .status-field", {"color": c["textMuted"], "font-size": f"{sizes['small']}dp"}),

@@ -1,7 +1,8 @@
 # Hitpoints and slices
 
 Where sounds start in a clip (#143, reference manual pp. 636-647): detecting them, filtering and editing them in the
-[sample editor](sample-editor.md), and making slices, events, regions, markers, a groove and MIDI notes of them.
+[sample editor](sample-editor.md), and making slices, events, regions, markers, warp markers, a groove and MIDI notes
+of them.
 
 ## Detection
 
@@ -13,6 +14,10 @@ the job. So do hitpoints inserted, moved, locked, disabled, reset or removed by 
 the job gives `clip.setHitpoints` the hitpoints it `replaces`, those the clip had when it started. An edit that was
 undone again by then doesn't count, nor does the filter, which the detection leaves alone. A `job.cancel` before the
 job sends that command, also after its last read of the file, leaves them as they were.
+
+A detection job's `object` is its clip. When one of the clip open in the sample editor fails, its own or the automatic
+one below, the editor shows why in `#se-process-message`, where its Process jobs show their errors, and that Remove
+All, then Edit Hitpoints, detects the hitpoints again (reference manual p. 638, #2313).
 
 A clip has one detection at a time (#833): while one runs that started from the clip as it is now (the same project,
 file and hitpoints) and isn't being cancelled, `clip.detectHitpoints` returns its job and starts no other one. So Edit
@@ -72,9 +77,17 @@ make such things as part of it (`ProjectModel::runEdit`), so that it is one undo
 - `markers` adds a position marker at each to the active marker track, adding one without ([markers.md](markers.md)).
 - `groove` makes the project's quantize settings a groove of them, as long as the event and starting where it does
   (`quantize.set`, [quantize.md](quantize.md)); Save Preset keeps it.
+- `warpMarkers` adds a warp marker to the clip at each (p. 645, #753), where it changes nothing yet, as the Warp Marker
+  Creation Rules add theirs (`addNeutralMarker`, [audio-quantize.md](audio-quantize.md)): warp quantizing or Free Warp
+  ([warp.md](warp.md)) then moves them. None goes where there is one or where it wouldn't fit between its neighbors;
+  it fails if none goes anywhere.
 - `midiNotes` adds a MIDI part as long as the event with a note at each, to `track` or a new MIDI track named after the
   clip: Convert Hitpoints to MIDI Notes' `velocityMode` (`dynamic`: the loudest hitpoint velocity 1, the others less as
-  their peaks are quieter; `fixed`: `velocity`), `pitch` (default 36) and `length` (ticks, default a sixteenth).
+  their peaks are quieter; `fixed`: `velocity`), `pitch` (default 36) and `length` (ticks, default a sixteenth). Its
+  Destination (p. 647) is First Selected Track, the first MIDI or instrument track selected in the project window, as
+  `track`, or New MIDI Track, the default. The part is marked `fromHitpoints` (saved with the project), and a
+  conversion to a `track` removes the unlocked parts earlier ones made there, as the manual's note on First Selected
+  Track says (#753).
 
 `runEdit` validates the nested command's parameters and result against its registered schemas and refuses commands that
 are not document edits. It synchronizes shared MIDI parts before returning, so another nested edit sees the updated
@@ -141,7 +154,8 @@ disabled ones.
                                        button.se-create[create] per Create button; .se-midi-options (.off until
                                        MIDI Notes): button.se-velocity-mode[velocity-mode] (.checked),
                                        valuefield#se-midi-velocity (1-127), #se-midi-pitch, #se-midi-length
-                                       (sixteenths), #se-midi-ok, #se-midi-cancel
+                                       (sixteenths), button.se-destination[destination] (track, new; .checked),
+                                       #se-midi-ok, #se-midi-cancel
   .se-display .se-hitpoints            .se-hitpoint[hitpoint] per hitpoint (.locked, .disabled) with its
                                        .se-hitpoint-line and .se-hitpoint-handle at the top
 ```
@@ -178,10 +192,9 @@ They are `.event-display .hitpoint` markers with their `.hitpoint-line` and `.hi
 
 ## Not yet
 
-The Beats filter and warp markers, which need the clip's musical definition and warping (#144); the MIDI notes'
-destinations First Selected Track in the UI (the engine takes `track`), which replaces the parts of earlier
-conversions, and Project Clipboard. The detection is checked on synthesized loops only; recorded drum loops with
-hand-annotated onsets (room sound, bleed, flams) are yet to come.
+The Beats filter, which needs the clip's musical definition, and the MIDI notes' destination Project Clipboard. The
+detection is checked on synthesized loops only; recorded drum loops with hand-annotated onsets (room sound, bleed,
+flams) are yet to come.
 
 ## Checks
 
@@ -228,9 +241,10 @@ hand-annotated onsets (room sound, bleed, flams) are yet to come.
   `test::whileHeld` holds the job at its first `job.progress`, and without its file; filtering,
   locking, disabling, resetting, inserting and moving hitpoints with their errors, undo and the project file, inserted
   and moved ones measured where they go, through the last frame the detection measures and relative to the detected
-  ones; `clip.setHitpoints` and its errors; slices, events, regions, markers, the
-  groove and MIDI notes; Delete Overlaps within a part, unchanged offsets, equal starts, part boundaries, selection
-  validation, locked events and undo/redo.
+  ones; `clip.setHitpoints` and its errors; slices, events, regions, markers, warp markers where they change nothing
+  and not twice, the groove and MIDI notes, to a track in place of an earlier conversion's part but not of another,
+  saved with the project; Delete Overlaps within a part, unchanged offsets, equal starts, part
+  boundaries, selection validation, locked events and undo/redo.
 - `tests/hitpoints_tests.cpp`: Close Gaps (Crossfade) preserving starts and offsets, musical warping, selection part and
   lane boundaries, duplicate and empty selections, locked events, insufficient source audio, requested crossfade length,
   its limit to half the next slice's played length, atomic rollback and undo/redo.
@@ -244,16 +258,17 @@ hand-annotated onsets (room sound, bleed, flams) are yet to come.
   off plays nothing.
 - `tests/hitpoints_ui_tests.cpp` drives the sample editor with `ui::Automation`: Edit Hitpoints showing the detected
   hitpoints at their frames, the threshold slider's drag as one undo step, Remove All; Edit Hitpoints off and on during
-  a detection; the handle, Shift, Ctrl and Alt, Alt and the drag, playing a slice without stopping on release; MIDI
-  Notes with its options and Slices.
+  a detection, with the error of the detection that a hitpoint inserted meanwhile failed; the handle, Shift, Ctrl and
+  Alt, Alt and the drag, playing a slice without stopping on release; MIDI Notes with its options, also to the first
+  selected MIDI track in place of the earlier conversion's part, Warp Markers and Slices.
 
 - `tests/hitpoints_tests.cpp`: with `editing.automaticHitpointDetection` on, its default, `audioFile.import` (with
-  events, and `clipsOnly` into the pool) and `recording.add` each start a `clip.detectHitpoints` job whose result
-  sets the new clip's hitpoints to the loop's hits within 5 ms, which the project then has; the detection records no
-  undo step of its own, so the import or recording stays one step and one Undo after the job ended removes it, and
-  the redo history survives the job's result; `clip.detectHitpoints` while the detection runs returns that job and
-  records no undo step, and a hitpoint inserted meanwhile stays and fails the job; with the setting off, no job starts
-  and the clip keeps none.
+  events, and `clipsOnly` into the pool) and `recording.add` each start a `clip.detectHitpoints` job, with the new clip
+  as its `object`, whose result sets the clip's hitpoints to the loop's hits within 5 ms, which the project then has;
+  the detection records no undo step of its own, so the import or recording stays one step and one Undo after the job
+  ended removes it, and the redo history survives the job's result; `clip.detectHitpoints` while the detection runs
+  returns that job and records no undo step, and a hitpoint inserted meanwhile stays and fails the job; with the setting
+  off, no job starts and the clip keeps none.
 
 - `tests/hitpoints_ui_tests.cpp`: the project window shows the selected audio event's hitpoints at where they play
   while the zoom is high enough, none without a selection or while the filter leaves them all out, and only the first

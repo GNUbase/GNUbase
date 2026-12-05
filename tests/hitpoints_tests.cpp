@@ -535,7 +535,7 @@ TEST_CASE("clips have hitpoints, detected, filtered and edited as undo steps and
 	CHECK(f.detect().at("hitpoints") == detected);
 }
 
-TEST_CASE("slices, events, regions, markers, a groove and MIDI notes are made of hitpoints", "[unit]")
+TEST_CASE("slices, events, regions, markers, warp markers, a groove and MIDI notes are made of hitpoints", "[unit]")
 {
 	Fixture f;
 	CHECK_THAT(f.fails("event.fromHitpoints", {{"event", f.event}, {"create", "events"}}),
@@ -598,6 +598,27 @@ TEST_CASE("slices, events, regions, markers, a groove and MIDI notes are made of
 		for (size_t i = 0; i < count; ++i)
 			CHECK(std::abs(markers.at(i).at("positionSamples").get<int64_t>() - (start + frames.at(i))) <= 1);
 	}
+	SECTION("warp markers: one at each, where it changes nothing yet (#753)")
+	{
+		Json expected = Json::array();
+		for (const int64_t frame : frames)
+			if (frame > 0) // none at the clip's start
+				expected.push_back(frame);
+		const Json made =
+			f.call("event.fromHitpoints", {{"event", f.event}, {"create", "warpMarkers"}}).at("warpMarkers");
+		CHECK(made == expected);
+		const Json markers = f.clipJson().at("warp").at("markers");
+		REQUIRE(markers.size() == expected.size());
+		for (size_t i = 0; i < markers.size(); ++i)
+		{
+			CHECK(markers.at(i).at("position") == expected.at(i));
+			CHECK(markers.at(i).at("target") == expected.at(i)); // so the audio plays where it did
+		}
+		CHECK_THAT(f.fails("event.fromHitpoints", {{"event", f.event}, {"create", "warpMarkers"}}),
+			ContainsSubstring("has a warp marker at each"));
+		f.call("history.undo");
+		CHECK(f.clipJson().at("warp").at("markers").empty());
+	}
 	SECTION("groove: the project's quantize settings")
 	{
 		const Json settings =
@@ -637,12 +658,63 @@ TEST_CASE("slices, events, regions, markers, a groove and MIDI notes are made of
 		CHECK(loudest == 1.0);
 		CHECK(part.at("notes").at(g_ghost).at("velocity").get<double>() < 0.3); // the ghost note
 
+		// To a track (First Selected Track, p. 647), the parts of earlier conversions on it go, others stay (#753).
+		const Json own = f.call("midiPart.add", {{"track", made.at("track")}, {"position", 0}, {"length", 1920}})
+							 .at("part")
+							 .at("id");
 		const Json fixed = f.call("event.fromHitpoints",
 			{{"event", f.event}, {"create", "midiNotes"}, {"velocityMode", "fixed"}, {"velocity", 0.5},
 				{"track", made.at("track")}});
 		CHECK(fixed.at("track") == made.at("track"));
+		Json ids = Json::array();
+		const Json converted = f.call("project.get").at("midiParts");
+		for (const Json& each : converted)
+			ids.push_back(each.at("id"));
+		CHECK(ids == Json::array({own, fixed.at("part")}));
+		f.call("history.undo");
+		CHECK(f.call("project.get").at("midiParts").size() == 2); // the first conversion's and the own one
+		f.call("history.redo");
+		const Json toTrack = {{"event", f.event}, {"create", "midiNotes"}, {"track", made.at("track")}};
+		const auto fromHitpoints = [&f]
+		{
+			size_t count = 0;
+			const Json project = f.call("project.get");
+			for (const Json& each : project.at("midiParts"))
+				count += each.value("fromHitpoints", false) ? 1 : 0;
+			return count;
+		};
+
+		// A locked part of an earlier conversion stays.
+		f.call("event.set", {{"events", Json::array({fixed.at("part")})}, {"lock", true}});
+		f.call("event.fromHitpoints", toTrack);
+		CHECK(f.call("project.get").at("midiParts").size() == 3);
+		CHECK(fromHitpoints() == 2);
+		f.call("history.undo");
+		f.call("history.undo");
+
+		// The pieces of a split converted part are from the conversion still, so the next one replaces them.
+		f.call("event.split", {{"events", Json::array({fixed.at("part")})}, {"positions", Json::array({3 * 48000})}});
+		CHECK(f.call("project.get").at("midiParts").size() == 3);
+		CHECK(fromHitpoints() == 2);
+		f.call("event.fromHitpoints", toTrack);
+		CHECK(f.call("project.get").at("midiParts").size() == 2);
+		CHECK(fromHitpoints() == 1);
+		f.call("history.undo");
+		f.call("history.undo");
+		CHECK(f.call("project.get").at("midiParts").size() == 2);
+
 		CHECK_THAT(f.fails("event.fromHitpoints", {{"event", f.event}, {"create", "midiNotes"}, {"track", f.track}}),
 			ContainsSubstring("isn't a MIDI or instrument track"));
+
+		// Which part a conversion made is saved with the project.
+		const std::string file = (f.dir.path() / "converted.dawproject").u8string();
+		f.call("project.save", {{"path", file}, {"embedMedia", false}});
+		f.call("project.new");
+		f.call("project.load", {{"path", file}});
+		const Json loaded = f.call("project.get").at("midiParts");
+		REQUIRE(loaded.size() == 2);
+		CHECK(!loaded.at(0).contains("fromHitpoints"));
+		CHECK(loaded.at(1).at("fromHitpoints") == true);
 	}
 }
 
@@ -1562,6 +1634,7 @@ TEST_CASE("imported and recorded audio gets its hitpoints detected automatically
 		INFO(finished.dump());
 		REQUIRE(finished.at("state") == "done");
 		CHECK(finished.at("result").at("clip") == clip);
+		CHECK(finished.at("object") == clip); // which clip a failed one was for, as the sample editor shows it
 		const Json hitpoints = finished.at("result").at("hitpoints");
 		REQUIRE(hitpoints.size() == loop.hits.size());
 		for (size_t i = 0; i < hitpoints.size(); ++i)

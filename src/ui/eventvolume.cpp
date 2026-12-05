@@ -32,10 +32,15 @@ namespace gnubase::ui
 		constexpr double g_handleSize =
 			8.0; // dp at the bottom of a lane, and around the event volume control, that grab it
 		constexpr double g_faderInset = 16.0; // dp from an event's start to its volume control's middle, past its edge
-		constexpr double g_pointReach = 6.0;  // dp around a curve point that grab it
+		constexpr double g_pointReach = 6.0;  // dp around a curve point or the volume line that grab them
+		constexpr double g_resizeEdge = 6.0;  // dp at an event's edge that resize it, as g_edge in eventediting.cpp
 		constexpr double g_fineVolume = 0.1;  // of the mouse's movement that moves the control with Shift
 		constexpr double g_wheelVolume = 1.0; // dB a line of the mouse wheel
 		constexpr double g_wheelFade = 10.0;  // dp of the display a line of the mouse wheel moves a fade's end
+		constexpr double g_editorEdge = 6.0;  // dp either side of the volume curve editor's borders that grab a control
+		constexpr double g_editorCorner =
+			12.0; // dp at its corners and the middle of its borders, the tilt and scale ones
+		constexpr double g_editorMargin = 10.0; // dp between the editor's box and the points in it
 
 		double gain(double db)
 		{
@@ -282,6 +287,14 @@ namespace gnubase::ui
 	{
 		const AudioFades& fades = m_fades.at(event);
 		std::vector<engine::VolumePoint> curve = fades.curve;
+		// A smart control of the volume curve editor dragged (reference manual pp. 400-401).
+		if (m_drag == Drag::CurveEditor && event == m_dragEvent)
+		{
+			curve = editedCurve(event);
+			std::stable_sort(curve.begin(), curve.end(),
+				[](const engine::VolumePoint& a, const engine::VolumePoint& b) { return a.position < b.position; });
+			return curve;
+		}
 		const auto shown =
 			std::find_if(m_events.begin(), m_events.end(), [event](const Shown& each) { return each.id == event; });
 		if (m_drag != Drag::VolumePoint || event != m_dragEvent || shown == m_events.end() ||
@@ -300,8 +313,9 @@ namespace gnubase::ui
 			}
 			return curve;
 		}
-		if (m_curveRectangle && m_dragMoved)
-			return curve; // it selects points
+		if (m_curveRectangle && (m_dragMoved || m_pressTool == Tool::ObjectSelection))
+			return curve; // a rectangle selects points; the object selection tool's click adds no point, unlike the
+						  // draw tool's
 		const auto pointAt = [this, &fades, &shown](double x, double fraction)
 		{
 			const double seconds = m_view.start + (x * m_view.scale);
@@ -545,6 +559,286 @@ namespace gnubase::ui
 		curve.erase(curve.begin() + static_cast<std::ptrdiff_t>(*point));
 		edit("audioEvent.setVolumeCurve", {{"event", shown.id}, {"points", engine::toJson(curve)}});
 		return true;
+	}
+
+	// The distance from y dp to the event's volume line at x dp, if the line shows there and x is within the event.
+	std::optional<double> EventDisplay::curveLineDistance(const Shown& shown, double x, double y) const
+	{
+		const auto fades = m_fades.find(shown.id);
+		if (fades == m_fades.end() || !(fades->second.rate > 0.0) || !(fades->second.timeRate > 0.0))
+			return std::nullopt;
+		const std::optional<VolumeLine> line = volumeLine(shown);
+		if (!line)
+			return std::nullopt;
+		const double left = (shown.start - m_view.start) / m_view.scale;
+		const double right = (shown.end - m_view.start) / m_view.scale;
+		if (x < left || x > right)
+			return std::nullopt;
+		const double seconds = m_view.start + (x * m_view.scale);
+		const double position =
+			static_cast<double>(fades->second.offset) + ((seconds - shown.start) * fades->second.timeRate);
+		const double fraction =
+			std::clamp(line->gain * engine::curveGain(line->points, position) / g_volumeLineTop, 0.0, 1.0);
+		const double height = m_laneTops[shown.lane + 1] - m_laneTops[shown.lane];
+		const double bottom = m_laneTops[shown.lane + 1] - m_view.top;
+		return height > 0.0 ? std::optional<double>(std::abs(y - (bottom - (fraction * height)))) : std::nullopt;
+	}
+
+	bool EventDisplay::curveRectangleDown(const Shown& shown, double x, double y)
+	{
+		// The object selection tool's rectangle onto the volume curve (reference manual p. 400): only selected events
+		// show their points, so only theirs a rectangle can select; with no keys or Shift held, which adds the points
+		// in it to the selected ones, as the draw tool's rectangle does.
+		if (!m_pressed.empty() && m_pressed != "shift")
+			return false;
+		if (!std::binary_search(m_selection.begin(), m_selection.end(), shown.id))
+			return false;
+		const std::optional<double> onLine = curveLineDistance(shown, x, y);
+		if (!onLine || *onLine > g_pointReach)
+			return false;
+		// At the event's edges a press resizes it, unless it is nearer the volume line than the edge.
+		const double left = (shown.start - m_view.start) / m_view.scale;
+		const double right = (shown.end - m_view.start) / m_view.scale;
+		const double toEdge = std::min(x - left, right - x);
+		if (toEdge <= g_resizeEdge && *onLine >= toEdge)
+			return false;
+		m_dragEvent = shown.id;
+		m_dragPoint.reset();
+		m_dragBend.reset();
+		m_drawnCurve.clear();
+		m_curveRectangle = true;
+		m_dragDx = 0.0;
+		m_dragDy = 0.0;
+		m_drag = Drag::VolumePoint;
+		return true;
+	}
+
+	std::optional<EventDisplay::EditorBox> EventDisplay::curveEditorBox() const
+	{
+		if (m_curveEvent == 0 || !std::binary_search(m_selection.begin(), m_selection.end(), m_curveEvent))
+			return std::nullopt;
+		const auto fades = m_fades.find(m_curveEvent);
+		if (fades == m_fades.end() || !(fades->second.rate > 0.0) || !(fades->second.timeRate > 0.0))
+			return std::nullopt;
+		const auto shown = std::find_if(
+			m_events.begin(), m_events.end(), [this](const Shown& each) { return each.id == m_curveEvent; });
+		if (shown == m_events.end())
+			return std::nullopt;
+		const std::vector<engine::VolumePoint> curve = sentCurve(m_curveEvent, fades->second.curve);
+		const std::vector<size_t> points = selectedCurvePoints(m_curveEvent, curve);
+		if (points.size() < 2)
+			return std::nullopt;
+		double first = 0.0;
+		double last = 0.0;
+		double low = 1.0;
+		double high = 0.0;
+		bool any = false;
+		for (const size_t i : points)
+		{
+			const engine::VolumePoint& point = curve[i];
+			const double seconds =
+				shown->start + (static_cast<double>(point.position - fades->second.offset) / fades->second.timeRate);
+			const double fraction =
+				std::clamp(gain(fades->second.volume) * gain(point.volume) / g_volumeLineTop, 0.0, 1.0);
+			first = any ? std::min(first, seconds) : seconds;
+			last = any ? std::max(last, seconds) : seconds;
+			low = std::min(low, fraction);
+			high = std::max(high, fraction);
+			any = true;
+		}
+		const double laneTop = m_laneTops[shown->lane] - m_view.top;
+		const double laneBottom = m_laneTops[shown->lane + 1] - m_view.top;
+		const double height = m_laneTops[shown->lane + 1] - m_laneTops[shown->lane];
+		const auto yOf = [laneBottom, height](double fraction) { return laneBottom - (fraction * height); };
+		return EditorBox{shown->lane, (first - m_view.start) / m_view.scale,
+			std::max(laneTop, yOf(high) - g_editorMargin), (last - m_view.start) / m_view.scale,
+			std::min(laneBottom, yOf(low) + g_editorMargin)};
+	}
+
+	std::optional<EventDisplay::EditorControl> EventDisplay::curveEditorControlAt(double x, double y, bool alt) const
+	{
+		const std::optional<EditorBox> box = curveEditorBox();
+		if (!box || x < box->left - g_editorEdge || x > box->right + g_editorEdge)
+			return std::nullopt;
+		// The smart controls along the top and the bottom (reference manual pp. 400-401).
+		if (std::abs(y - box->top) <= g_editorEdge)
+		{
+			if (std::abs(x - ((box->left + box->right) / 2.0)) <= g_editorCorner)
+				return EditorControl::ScaleVertically;
+			if (x - box->left <= g_editorCorner)
+				return alt ? EditorControl::CompressLeft : EditorControl::TiltLeft;
+			if (box->right - x <= g_editorCorner)
+				return alt ? EditorControl::CompressRight : EditorControl::TiltRight;
+			return EditorControl::MoveVertically;
+		}
+		if (std::abs(y - box->bottom) <= g_editorEdge)
+			return EditorControl::Stretch;
+		if (std::abs(x - box->right) <= g_editorEdge &&
+			std::abs(y - ((box->top + box->bottom) / 2.0)) <= g_editorCorner)
+			return alt ? EditorControl::ScaleRelativeCenter : EditorControl::ScaleAbsoluteCenter;
+		return std::nullopt;
+	}
+
+	bool EventDisplay::curveEditorDown(double x, double y)
+	{
+		// A click on a smart control, Alt and a click on the compressing and the relative center ones (pp. 400-401).
+		if (!m_pressed.empty() && m_pressed != "alt")
+			return false;
+		const std::optional<EditorControl> control = curveEditorControlAt(x, y, m_pressed == "alt");
+		if (!control)
+			return false;
+		m_dragEvent = m_curveEvent;
+		m_curveControl = *control;
+		m_dragDx = 0.0;
+		m_dragDy = 0.0;
+		m_drag = Drag::CurveEditor;
+		return true;
+	}
+
+	void EventDisplay::curveEditorMove(double x, double y)
+	{
+		m_dragDx = x - m_pressX;
+		m_dragDy = y - m_pressY;
+		showFades(); // the line and the waveform follow the drag
+	}
+
+	void EventDisplay::curveEditorUp(double x, double y)
+	{
+		(void)x;
+		(void)y;
+		const auto fades = m_fades.find(m_dragEvent);
+		if (fades != m_fades.end())
+		{
+			const std::vector<engine::VolumePoint> base = sentCurve(m_dragEvent, fades->second.curve);
+			const std::vector<size_t> points = selectedCurvePoints(m_dragEvent, base);
+			std::vector<engine::VolumePoint> curve = editedCurve(m_dragEvent);
+			if (curve != base && !points.empty())
+			{
+				// The selected points stay selected, at their new values, and the change is one undo step.
+				m_curvePoints.clear();
+				for (const size_t i : points)
+					m_curvePoints.push_back(curve[i]);
+				std::stable_sort(curve.begin(), curve.end(),
+					[](const engine::VolumePoint& a, const engine::VolumePoint& b) { return a.position < b.position; });
+				sendCurve(m_dragEvent, curve);
+			}
+		}
+		m_drag = Drag::None;
+		m_dragDx = 0.0;
+		m_dragDy = 0.0;
+		showFades();
+	}
+
+	std::vector<engine::VolumePoint> EventDisplay::editedCurve(uint64_t event) const
+	{
+		const auto fades = m_fades.find(event);
+		if (fades == m_fades.end())
+			return {};
+		std::vector<engine::VolumePoint> curve = sentCurve(event, fades->second.curve);
+		if (m_drag != Drag::CurveEditor || event != m_dragEvent || !(fades->second.timeRate > 0.0))
+			return curve;
+		const auto shown =
+			std::find_if(m_events.begin(), m_events.end(), [event](const Shown& each) { return each.id == event; });
+		const std::vector<size_t> points = selectedCurvePoints(event, curve);
+		if (shown == m_events.end() || points.empty())
+			return curve;
+		const double height = m_laneTops[shown->lane + 1] - m_laneTops[shown->lane];
+		const double dv = height > 0.0 ? -m_dragDy / height : 0.0; // the drag's dy dp, as a fraction of the line
+		const double dt = m_dragDx * m_view.scale * fades->second.timeRate; // its dx dp, in clip frames
+		const auto fractionOf = [&fades](const engine::VolumePoint& point)
+		{ return std::clamp(gain(fades->second.volume) * gain(point.volume) / g_volumeLineTop, 0.0, 1.0); };
+		double first = 0.0;
+		double last = 0.0;
+		double low = 1.0;
+		double high = 0.0;
+		bool any = false;
+		for (const size_t i : points)
+		{
+			first =
+				any ? std::min(first, static_cast<double>(curve[i].position)) : static_cast<double>(curve[i].position);
+			last =
+				any ? std::max(last, static_cast<double>(curve[i].position)) : static_cast<double>(curve[i].position);
+			low = std::min(low, fractionOf(curve[i]));
+			high = std::max(high, fractionOf(curve[i]));
+			any = true;
+		}
+		const double span = last - first;
+		const double center = (first + last) / 2.0;
+		const double scale = high > low ? (high + dv - low) / (high - low) : 1.0;
+		for (const size_t i : points)
+		{
+			engine::VolumePoint& point = curve[i];
+			double fraction = fractionOf(point);
+			auto position = static_cast<double>(point.position);
+			switch (m_curveControl)
+			{
+			case EditorControl::MoveVertically:
+				fraction += dv;
+				break;
+			case EditorControl::ScaleVertically:
+				// From the lowest selected point up, as the automation event editor scales (reference manual p. 876).
+				fraction = high > low ? low + ((fraction - low) * scale) : fraction + dv;
+				break;
+			case EditorControl::TiltLeft:
+				fraction += span > 0.0 ? dv * (last - position) / span : dv;
+				break;
+			case EditorControl::TiltRight:
+				fraction += span > 0.0 ? dv * (position - first) / span : dv;
+				break;
+			case EditorControl::CompressLeft:
+				if (span > 0.0 && position < center)
+					position = center + ((position - center) * std::max(0.0, (center - first - dt) / (center - first)));
+				break;
+			case EditorControl::CompressRight:
+				if (span > 0.0 && position > center)
+					position = center + ((position - center) * std::max(0.0, (last + dt - center) / (last - center)));
+				break;
+			case EditorControl::Stretch:
+				if (span > 0.0)
+					position = first + ((position - first) * std::max(0.0, span + dt) / span);
+				break;
+			case EditorControl::ScaleAbsoluteCenter:
+			{
+				// Around 0 dB, the line's absolute center (reference manual p. 401).
+				const double around = 1.0 / g_volumeLineTop;
+				fraction = high > low ? around + ((fraction - around) * scale) : fraction + dv;
+				break;
+			}
+			case EditorControl::ScaleRelativeCenter:
+			{
+				// Around the selection's own center.
+				const double around = (low + high) / 2.0;
+				fraction = high > low ? around + ((fraction - around) * scale) : fraction + dv;
+				break;
+			}
+			}
+			fraction = std::clamp(fraction, 0.0, 1.0);
+			position = std::clamp(position, static_cast<double>(fades->second.offset),
+				static_cast<double>(fades->second.offset + fades->second.length));
+			point.position = std::llround(position);
+			point.volume = std::clamp(engine::volumeDb(fraction * g_volumeLineTop) - fades->second.volume,
+				engine::g_minEventVolume, engine::g_maxEventVolume);
+		}
+		return curve;
+	}
+
+	void EventDisplay::placeCurveEditor()
+	{
+		if (!alive() || m_curveEditor == nullptr)
+			return;
+		const std::optional<EditorBox> box = curveEditorBox();
+		m_curveEditor->SetClass("shown", box.has_value());
+		if (box)
+		{
+			const auto left = static_cast<float>(box->left);
+			const auto top = static_cast<float>(box->top);
+			const auto width = static_cast<float>(box->right - box->left);
+			const auto height = static_cast<float>(box->bottom - box->top);
+			m_curveEditor->SetProperty(Rml::PropertyId::Left, Rml::Property(left, Rml::Unit::DP));
+			m_curveEditor->SetProperty(Rml::PropertyId::Top, Rml::Property(top, Rml::Unit::DP));
+			m_curveEditor->SetProperty(Rml::PropertyId::Width, Rml::Property(width, Rml::Unit::DP));
+			m_curveEditor->SetProperty(Rml::PropertyId::Height, Rml::Property(height, Rml::Unit::DP));
+		}
 	}
 
 	std::optional<VolumeLine> EventDisplay::volumeLine(const Shown& shown) const
