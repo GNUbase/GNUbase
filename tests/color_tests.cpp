@@ -507,6 +507,55 @@ TEST_CASE("Tracks and Folder Tracks tint the track list's rows in their tracks' 
 	REQUIRE(window.app.waitUntil([&] { return window.find(row(audio))->IsClassSet("colorized"); }));
 }
 
+TEST_CASE("Tracks and Folder Tracks tint the inspector's name and Basics in the track's color", "[ui]")
+{
+	ProjectWindow window;
+	window.app.appUi().docking().open("inspector");
+	const auto folder = window.app.call("track.add", {{"type", "folder"}, {"color", "#204060"}}).at("track").at("id");
+	const auto audio = window.app.call("track.add", {{"type", "audio"}, {"color", "#ff8000"}}).at("track").at("id");
+	REQUIRE(window.app.waitUntil([&] { return window.elements("#track-list listitem").size() == 2; }));
+	// The background-color code gives the element, the track's color with the strength as its alpha, or none.
+	const auto tint = [&](const std::string& selector) -> std::optional<Rml::Colourb>
+	{
+		window.app.shell().step(std::chrono::milliseconds(0));
+		Rml::Element* found = window.find(".inspector " + selector);
+		if (found == nullptr)
+			return std::nullopt;
+		const Rml::PropertyMap& own = found->GetLocalStyleProperties();
+		const auto color = own.find(Rml::PropertyId::BackgroundColor);
+		return color != own.end() ? std::optional(color->second.Get<Rml::Colourb>()) : std::nullopt;
+	};
+	const auto both = [&](std::optional<Rml::Colourb> expected)
+	{ return tint(".inspector-header") == expected && tint("[section=basics]") == expected; };
+
+	// Off at first (reference manual pp. 1621-1622).
+	window.app.appUi().trackList()->select({audio.get<uint64_t>()});
+	REQUIRE(
+		window.app.waitUntil([&] { return window.find(".inspector .inspector-color[color=\"#ff8000\"]") != nullptr; }));
+	CHECK(both(std::nullopt));
+	// Tracks tints a track's name and Basics, which hold its controls, at the color strength.
+	window.app.call("settings.set", {{"key", "ui.colorizeTracks"}, {"value", true}});
+	REQUIRE(window.app.waitUntil([&] { return both(Rml::Colourb(0xff, 0x80, 0x00, 128)); }));
+	CHECK(window.find(".inspector .inspector-header")->IsClassSet("colorized"));
+	window.app.call("settings.set", {{"key", "ui.colorStrength"}, {"value", 20}});
+	REQUIRE(window.app.waitUntil([&] { return both(Rml::Colourb(0xff, 0x80, 0x00, 51)); }));
+	window.app.call("track.set", {{"track", audio}, {"color", "#00ff00"}});
+	REQUIRE(window.app.waitUntil([&] { return both(Rml::Colourb(0x00, 0xff, 0x00, 51)); }));
+	window.app.call("track.set", {{"track", audio}, {"color", nullptr}});
+	REQUIRE(window.app.waitUntil([&] { return both(std::nullopt); }));
+	CHECK_FALSE(window.find(".inspector .inspector-header")->IsClassSet("colorized"));
+
+	// A folder's only with Folder Tracks.
+	window.app.appUi().trackList()->select({folder.get<uint64_t>()});
+	REQUIRE(
+		window.app.waitUntil([&] { return window.find(".inspector .inspector-color[color=\"#204060\"]") != nullptr; }));
+	CHECK(!tint(".inspector-header").has_value());
+	window.app.call("settings.set", {{"key", "ui.colorizeFolderTracks"}, {"value", true}});
+	REQUIRE(window.app.waitUntil([&] { return tint(".inspector-header") == Rml::Colourb(0x20, 0x40, 0x60, 51); }));
+	window.app.call("settings.set", {{"key", "ui.colorizeFolderTracks"}, {"value", false}});
+	REQUIRE(window.app.waitUntil([&] { return !tint(".inspector-header").has_value(); }));
+}
+
 TEST_CASE("a colorized folder row in the default theme keeps its color strip a bar, its tint showing", "[ui]")
 {
 	ProjectWindow window;
