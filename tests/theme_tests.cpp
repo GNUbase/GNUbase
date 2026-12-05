@@ -543,6 +543,10 @@ TEST_CASE("the default theme's bars, tabs and inspector headers are flat, the ot
 			CHECK(value(last(header), "background-color") == "transparent");
 			CHECK(value(last(header + ":hover"), "background-color").rfind('#', 0) == 0);
 			CHECK(value(last(".info-line .info-field textdisplay"), "decorator") == "none");
+			// The info line's values in the UI font, after a swatch in the selected event's color (#1316).
+			CHECK(value(last(".info-line .info-field textdisplay"), "font-family") ==
+				tokens.at("fontFamilies").at("ui").get<std::string>());
+			CHECK(value(last(".info-line .info-color[color]"), "display") == "block");
 			// The lines only before fields after a shown one, so that the first shown field has none.
 			const std::string divided = ".info-line .info-field:not(.unavailable):not(.hidden) ~ .info-field, "
 										".status-line .status-field:not(.hidden) ~ .status-field";
@@ -661,9 +665,10 @@ TEST_CASE("the default theme's bars, tabs and inspector headers are flat, the ot
 			CHECK(file("dropdown-button-pressed.svg") == file("button-pressed.svg"));
 			CHECK(file("dropdown-button-disabled.svg") == file("button-disabled.svg"));
 			// The primary time display in the displays' size, as before, and no swatch before the inspector's track
-			// name.
+			// name or the info line's event name.
 			CHECK(value(last(".transport .primary-time"), "font-size").empty());
 			CHECK(value(last(".inspector-header .inspector-color[color]"), "display").empty());
+			CHECK(value(last(".info-line .info-color[color]"), "display").empty());
 			// The tempo keeps the displays' skin.
 			CHECK(value(last(".transport .transport-section valuefield"), "decorator") ==
 				value(last(".display, valuefield"), "decorator"));
