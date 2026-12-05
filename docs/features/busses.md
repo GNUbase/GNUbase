@@ -43,8 +43,8 @@ Connections use these commands ([routing.md](routing.md)).
   build doesn't know, leaves the standard busses and a warning in the log, and an output bus whose `mainMix` isn't true
   counts as not being the main mix. A user preset hides a standard or hardware preset of the same name. Section settings
   are kept for both parent and child busses. Default section settings may be omitted; older presets and last used
-  configurations load with unity pre gain and every section off. Invalid section fields are refused with the same
-  validation as `bus.set`.
+  configurations load with unity pre gain and every section off. Saved section values use the same ranges and choices as
+  `bus.set`.
 - **The fader.** Every top-level bus has a volume, shown as its fader in the mixer (p. 440): an output bus's scales what goes to its device ports, an input bus's what the tracks record from it, and both scale what a mixdown render takes from the bus. The audio engine applies it on the bus's node in the graph, gliding to a new value over 5 ms while playing, and measures the bus's meter after it. It is saved with the project and kept in presets and the last used configuration. A step that changes only the volume announces a `bus.volume.changed`, which the UI's views that show no bus name or ports take as a step that needs no project read, as a channel's levels (#1881, [ui-engine-binding.md](ui-engine-binding.md)).
 - **Processing sections.** Input and output busses have Pre, EQ and Strip settings through `bus.set`, with the same
   fields and ranges as `channel.set` ([channel-strip.md](channel-strip.md), #636, reference manual pp. 473–488). They
