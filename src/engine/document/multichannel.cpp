@@ -227,10 +227,32 @@ namespace gnubase::engine
 					{
 						const std::string speaker = speakerName(speakers(format).at(static_cast<size_t>(c)));
 						const auto child = children.find(c);
-						const ObjectId route = child != children.end() ? child->second : 0;
+						ObjectId route = 0;
+						double pan = 0.0;
+						if (child != children.end())
+						{
+							const auto bus = std::find_if(project.busses.begin(), project.busses.end(),
+								[id = child->second](const Bus& b) { return b.id == id; });
+							if (bus != project.busses.end())
+							{
+								const int channels = channelCount(bus->format);
+								if (channels == 1)
+									route = bus->id; // a mono child bus: panned to the center
+								else if (channels == 2)
+								{
+									// A stereo child bus: the copy pans hard to its channel's side in it, left for
+									// the child's first parent channel, right for its second (reference manual
+									// p. 210).
+									route = bus->id;
+									const auto at =
+										std::find(bus->parentChannels.begin(), bus->parentChannels.end(), c);
+									pan = at == bus->parentChannels.begin() ? -1.0 : 1.0;
+								}
+								// A child bus with more channels: the copy stays unrouted.
+							}
+						}
 						// Routed to its child bus, or else panned: a split stereo track's mono tracks hard left
 						// and right (reference manual p. 210), the others to the center.
-						double pan = 0.0;
 						if (route == 0 && format == ChannelFormat::Stereo)
 							pan = c == 0 ? -1.0 : 1.0;
 						const ObjectId copy = copyAs(
@@ -459,11 +481,23 @@ namespace gnubase::engine
 							{{"track", copy}, {"clip", clip.at("clip").at("id")}, {"position", at.value},
 								{"volume", bake ? 0.0 : lead.volume}, {"mute", lead.mute}, {"lane", place.first}},
 							context);
-						if (!bake && (lead.fadeIn.length > 0 || lead.fadeOut.length > 0))
-							model.runEdit("audioEvent.setFades", project,
-								{{"event", event.at("event").at("id")}, {"fadeIn", toJson(lead.fadeIn)},
-									{"fadeOut", toJson(lead.fadeOut)}},
-								context);
+						if (!bake)
+						{
+							// Equal envelopes stay on the new event whole: its fades, and the volume curve and
+							// phase they all share.
+							if (lead.fadeIn.length > 0 || lead.fadeOut.length > 0)
+								model.runEdit("audioEvent.setFades", project,
+									{{"event", event.at("event").at("id")}, {"fadeIn", toJson(lead.fadeIn)},
+										{"fadeOut", toJson(lead.fadeOut)}},
+									context);
+							if (lead.invertPhase)
+								model.runEdit("event.set", project,
+									{{"events", {event.at("event").at("id")}}, {"invertPhase", true}}, context);
+							if (!lead.volumeCurve.empty())
+								model.runEdit("audioEvent.setVolumeCurve", project,
+									{{"event", event.at("event").at("id")}, {"points", toJson(lead.volumeCurve)}},
+									context);
+						}
 					}
 					added.push_back(copy);
 					for (const ObjectId id : group)
@@ -539,7 +573,8 @@ namespace gnubase::engine
 				"copies of the track with its channel settings, events and automation; a split stereo track's are "
 				"panned hard left and right, the others' to the center. When the source track is routed to an output "
 				"bus, a group or an effect channel with child busses, each new track is routed to its channel's child "
-				"bus instead, panned to the center. Each event plays its channel of the file, "
+				"bus instead, panned to the center on a mono child bus and hard to its side on a stereo one; a child "
+				"bus with more channels leaves it unrouted. Each event plays its channel of the file, "
 				"written as a mono WAV file per channel (\"take-L.wav\") into Split. A mono file plays on the first "
 				"two "
 				"tracks as it is; a file with fewer channels than the track has no event on the other tracks." +
@@ -559,7 +594,8 @@ namespace gnubase::engine
 				"the first channel's suffix (\"Vox_L\" or "
 				"\"Vox (L)\" becomes \"Vox\"), or with the format added (\"Vox (stereo)\"). Events of the group at "
 				"the same position on the same lane become one event of a WAV file in Merge with a channel each, as "
-				"long as the longest, on that lane; its volume, mute and fades are the topmost event's. If the events "
+				"long as the longest, on that lane; its volume, mute, fades, volume curve and phase are the topmost "
+				"event's. If the events "
 				"at one position have differing volume envelopes (volume, volume curve, fades), these are calculated "
 				"into the file and the new event plays at 0 dB without fades. If the group's tracks are routed to "
 				"separate channels of one output bus through its child busses, the new track gets that bus as its "

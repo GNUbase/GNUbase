@@ -18,8 +18,10 @@ are in `tests/channelformat_tests.cpp` and `tests/converttracks_ui_tests.cpp`. F
   ("take-L.wav") in `Split` in the project's media folder, once per file, and each clip gets a copy per channel with its
   fades, regions, hitpoints and warp. A mono file plays on the first two tracks as it is (p. 210), and a file with fewer
   channels than the track has no event on the other tracks. When the source track is routed to an output bus, a group or
-  an effect channel that has child busses, each new track is routed to its channel's child bus and panned to the center,
-  instead of the stereo hard left and right or the center pan (p. 210).
+  an effect channel that has child busses, each new track is routed to its channel's child bus instead of the stereo
+  hard left and right or the center pan (p. 210): panned to the center on a mono child bus, hard to its channel's side
+  on a stereo one (left for the child's first parent channel, right for its second), and left on the source's output
+  where the child bus has more channels.
 - **Mono to Multi-Channel** (`track.mergeToMultiChannel`). Mono audio tracks, in the order of the track list, go into
   tracks of `format` (default stereo), as many at a time as it has channels; they must fill it evenly and each group
   must be on one level of the track list. The new track is a copy of the group's topmost track, below the group, so its
@@ -28,13 +30,13 @@ are in `tests/channelformat_tests.cpp` and `tests/converttracks_ui_tests.cpp`. F
   channel suffix ("Vox_L", "Vox L" or "Vox (L)" becomes "Vox") or else adds the format ("Drums (stereo)"). Events of the
   group on the same lane at the same position (in samples) become one event on that lane of a WAV file in `Merge` named
   after the track (made a file name: "Bass DI/Amp" gives "Bass DI_Amp.wav"), with a channel each, from the events'
-  offsets and as long as the longest of them; the volume, mute and fades of the new event are the topmost one's. Events
-  must be outside audio parts and not warped (musical mode or free warp markers), and the files at one position must
-  share a sample rate; a file with several channels gives its first. If the group's tracks are routed to separate
-  channels of one output bus through its child busses, the new track gets that bus as its output (p. 212). If the events
-  at one position have differing volume envelopes (their volume, volume curve and fades), these are calculated into the
-  new file and the new event plays at 0 dB without fades; with them all equal, it carries the topmost one's volume and
-  fades and the file keeps the samples as they are (p. 211).
+  offsets and as long as the longest of them; the volume, mute, fades, volume curve and phase of the new event are the
+  topmost one's. Events must be outside audio parts and not warped (musical mode or free warp markers), and the files at
+  one position must share a sample rate; a file with several channels gives its first. If the group's tracks are routed
+  to separate channels of one output bus through its child busses, the new track gets that bus as its output (p. 212).
+  If the events at one position have differing volume envelopes (their volume, volume curve, phase and fades), these are
+  calculated into the new file and the new event plays at 0 dB without fades; with them all equal, it carries the
+  topmost one's volume, curve, phase and fades and the file keeps the samples as they are (p. 211).
 - Both take the source tracks as `tracks` or, without them, every multichannel (split) or mono (merge) audio track that
   isn't frozen, and `source`: `keep` (default), `mute` or `delete` the source tracks, the dialogs' Keep, Mute and Delete
   Source Tracks. Each is one undo step made of the commands a client would send (`track.duplicate`, `channel.set`,
