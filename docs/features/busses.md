@@ -24,7 +24,27 @@ Connections use these commands ([routing.md](routing.md)).
   change is refused if any child would become as wide as its parent or have a mapped index outside the new format.
   Compatible changes keep every child and mapping; remove incompatible children before changing the parent format.
 - **Renaming several busses** (p. 52): `bus.rename` gives a list of busses one name with an incrementing number or letter. The name ends in a number ("Out 1": "Out 2", "Out 3"; "Out 01": "Out 02") or in a space and a capital letter ("Bus A": "Bus B" up to "Bus Z"). The first bus listed gets the name as given; the others follow in bus order from there, and continue from the top.
-- **Presets** (pp. 43–44): bus configurations of one direction, with their names, formats, ports, child busses and volumes. `bus.presets` lists three kinds: `standard` presets with one bus of a common format (mono, stereo, 5.1, 7.1), on the device's first ports; `hardware` presets made from the device's ports (as many mono busses as it has ports, and stereo busses on pairs of them); and the user's own, which `bus.savePreset` saves from the project and `bus.removePreset` removes. They are kept in the user setting `audio.busPresets`, for every project; saving and removing one changes the presets the settings file has then (`Engine::modifySetting`), so several GNUbase processes on one settings folder keep each other's presets (#452). `bus.applyPreset` replaces the project's busses of that direction with a preset's, one undo step: channels that used the old busses move to the new bus at the same place in the list, or to none (inputs) or the main mix (outputs) if there is none. A user preset named "Default" is applied to every new project (`project.new`), and to the project the engine starts with (#2119, as for the default color set in [colors](colors.md)); one that doesn't work, e.g. edited by hand, leaves the standard busses and a warning in the log. Without one, a new project gets the **last used configuration** (p. 44, #2218): the busses of the project that `project.new` replaces, with their names, formats, ports, child busses, volumes and which output bus is the main mix, which `project.new` keeps in the user setting `audio.lastBusConfiguration` (a New from a template keeps them too, though the template's own busses are what it opens), so that they also hold after a restart and for the project the engine starts with; a configuration that doesn't work, e.g. edited by hand with a format this build doesn't know, leaves the standard busses and a warning in the log, and an output bus whose `mainMix` isn't true counts as not being the main mix. A user preset hides a standard or hardware preset of the same name.
+- **Presets** (pp. 43–44): bus configurations of one direction, with their names, formats, ports, child busses, volumes
+  and Pre/EQ/Strip sections. `bus.presets` lists three kinds: `standard` presets with one bus of a common format (mono,
+  stereo, 5.1, 7.1), on the device's first ports; `hardware` presets made from the device's ports (as many mono busses
+  as it has ports, and stereo busses on pairs of them); and the user's own, which `bus.savePreset` saves from the
+  project and `bus.removePreset` removes. They are kept in the user setting `audio.busPresets`, for every project;
+  saving and removing one changes the presets the settings file has then (`Engine::modifySetting`), so several GNUbase
+  processes on one settings folder keep each other's presets (#452). `bus.applyPreset` replaces the project's busses of
+  that direction with a preset's, one undo step: channels that used the old busses move to the new bus at the same place
+  in the list, or to none (inputs) or the main mix (outputs) if there is none. A user preset named "Default" is applied
+  to every new project (`project.new`), and to the project the engine starts with (#2119, as for the default color set
+  in [colors](colors.md)); one that doesn't work, e.g. edited by hand, leaves the standard busses and a warning in the
+  log. Without one, a new project gets the **last used configuration** (p. 44, #2218): the busses of the project that
+  `project.new` replaces, with their names, formats, ports, child busses, volumes, Pre/EQ/Strip sections and which
+  output bus is the main mix, which `project.new` keeps in the user setting `audio.lastBusConfiguration` (a New from a
+  template keeps them too, though the template's own busses are what it opens), so that they also hold after a restart
+  and for the project the engine starts with; a configuration that doesn't work, e.g. edited by hand with a format this
+  build doesn't know, leaves the standard busses and a warning in the log, and an output bus whose `mainMix` isn't true
+  counts as not being the main mix. A user preset hides a standard or hardware preset of the same name. Section settings
+  are kept for both parent and child busses. Default section settings may be omitted; older presets and last used
+  configurations load with unity pre gain and every section off. Saved section values use the same ranges and choices as
+  `bus.set`.
 - **The fader.** Every top-level bus has a volume, shown as its fader in the mixer (p. 440): an output bus's scales what goes to its device ports, an input bus's what the tracks record from it, and both scale what a mixdown render takes from the bus. The audio engine applies it on the bus's node in the graph, gliding to a new value over 5 ms while playing, and measures the bus's meter after it. It is saved with the project and kept in presets and the last used configuration. A step that changes only the volume announces a `bus.volume.changed`, which the UI's views that show no bus name or ports take as a step that needs no project read, as a channel's levels (#1881, [ui-engine-binding.md](ui-engine-binding.md)).
 - **Processing sections.** Input and output busses have Pre, EQ and Strip settings through `bus.set`, with the same
   fields and ranges as `channel.set` ([channel-strip.md](channel-strip.md), #636, reference manual pp. 473–488). They
@@ -47,3 +67,9 @@ Connections use these commands ([routing.md](routing.md)).
 - **Real time.** The audio engine works out each bus's device channels when it compiles the graph, from the device's
   port names, and hands them to the audio thread with the graph. The audio thread copies and adds samples, and runs the
   bus's processing sections with preallocated DSP state and parameter-event buffers.
+
+## Checks
+
+`tests/bus_tests.cpp` checks that user and Default presets, undo/redo, the last used configuration and a restarted
+engine preserve parent and child Pre/EQ/Strip settings in both directions. It also checks atomic rejection of invalid
+sections and bypass defaults in configurations without section objects.
