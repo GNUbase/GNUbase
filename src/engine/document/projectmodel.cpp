@@ -5347,8 +5347,9 @@ namespace gnubase::engine
 			{"bus.presets", 1,
 				"The bus presets of a direction: standard ones with one bus of a common format, hardware ones made "
 				"from the audio device's ports (all mono, or stereo pairs), and the user's own (bus.savePreset), "
-				"which hide others of their name. Each has a name, a kind and its busses: name, format, ports and "
-				"children (name, format, parentChannels).",
+				"which hide others of their name. Each has a name, a kind and its busses: name, format, ports, volume "
+				"in dB, pre, eq and strip section objects, and children (name, format, parentChannels, volume, pre, "
+				"eq and strip).",
 				objectSchema({{"direction", directions}}, {"direction"}),
 				{{"type", "object"}, {"properties", {{"presets", {{"type", "array"}}}}}, {"required", {"presets"}}},
 				true},
