@@ -1696,6 +1696,20 @@ namespace gnubase::ui
 			return std::find_if(
 				m_channels.begin(), m_channels.end(), [which](const MixerChannel& c) { return c.id == which; });
 		};
+		// A channel of a link group that links the selection takes the group's channels along, into the selection and
+		// out of it (reference manual p. 460).
+		const auto takeAlong = [this](uint64_t channel, bool in)
+		{
+			if (const Json* group = linkGroup(m_project, channel, "channels").first;
+				group != nullptr && group->value("selection", false))
+				for (const Json& linked : group->at("channels"))
+				{
+					if (in)
+						m_selected.insert(linked.get<uint64_t>());
+					else
+						m_selected.erase(linked.get<uint64_t>());
+				}
+		};
 		if (range && m_anchor != 0)
 		{
 			// The channels from the anchor to this one, in the mixer's order (reference manual p. 219).
@@ -1708,6 +1722,8 @@ namespace gnubase::ui
 				m_selected.clear();
 				for (auto channel = lo; channel <= hi; ++channel)
 					m_selected.insert(channel->id);
+				for (auto channel = lo; channel <= hi; ++channel)
+					takeAlong(channel->id, true); // the groups of every channel in the range
 			}
 		}
 		else if (additive)
@@ -1721,18 +1737,8 @@ namespace gnubase::ui
 			m_selected = {id};
 			m_anchor = id;
 		}
-		// A channel of a link group that links the selection takes the group's channels along, into the selection and
-		// out of it (reference manual p. 460).
-		const bool in = m_selected.count(id) != 0;
-		if (const Json* group = linkGroup(m_project, id, "channels").first;
-			group != nullptr && group->value("selection", false))
-			for (const Json& linked : group->at("channels"))
-			{
-				if (in)
-					m_selected.insert(linked.get<uint64_t>());
-				else
-					m_selected.erase(linked.get<uint64_t>());
-			}
+		if (!range || m_anchor == 0)
+			takeAlong(id, m_selected.count(id) != 0);
 		showSelection();
 	}
 
@@ -1769,9 +1775,10 @@ namespace gnubase::ui
 	{
 		for (const uint64_t channel : selectedChannels())
 		{
-			if (const Json* group = linkGroup(m_project, channel, "channels").first)
-				return group;
+			// A VCA fader's group is the one it controls, also when it is in another one (nested, p. 518).
 			if (const Json* group = controlled ? linkGroup(m_project, channel, "vca").first : nullptr)
+				return group;
+			if (const Json* group = linkGroup(m_project, channel, "channels").first)
 				return group;
 		}
 		return nullptr;
@@ -1881,8 +1888,9 @@ namespace gnubase::ui
 			if (std::none_of(
 					choices.begin(), choices.end(), [&value](const auto& choice) { return choice.first == value; }))
 				continue;
-			commands.push_back(
-				{{"command", "channel.set"}, {"parameters", {{"channel", channel.id}, {param, std::stoull(value)}}}});
+			Json parameters = {{"channel", channel.id}, {param, std::stoull(value)}};
+			suspendLinks(parameters);
+			commands.push_back({{"command", "channel.set"}, {"parameters", std::move(parameters)}});
 		}
 		if (!commands.empty())
 			m_binding.send("history.transaction",

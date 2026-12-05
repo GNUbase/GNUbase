@@ -207,7 +207,7 @@ namespace gnubase::ui
 		// The strips' selection and the toolbar's link group options.
 		void showSelection();
 		// The selected channels, not busses, in the mixer's order; the link group the first of them that has one is in,
-		// or with controlled the one it controls as a VCA fader too.
+		// with controlled the one it controls as a VCA fader before the one it is in (nested VCA faders, p. 518).
 		std::vector<uint64_t> selectedChannels() const;
 		const engine::Json* selectedGroup(bool controlled) const;
 		// The link group options for the selected channels (reference manual pp. 459-460, 517): link (the toolbar's

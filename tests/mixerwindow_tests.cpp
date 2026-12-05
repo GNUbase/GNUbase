@@ -2225,6 +2225,12 @@ TEST_CASE(
 	// Selection is on by default (reference manual pp. 458, 460): the group comes along, also out of the selection.
 	click(app, window, name(bass));
 	CHECK(selected() == std::vector<uint64_t>{guitar.channel, bass.channel});
+	// A Shift-click range takes along the groups of every channel in it: Bass to Keys keeps Bass's group mate Guitar.
+	app.ui().click(window, {name(keys), 0, std::nullopt}, ui::MouseButton::Left, 1, {"shift"});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(selected() == std::vector<uint64_t>{guitar.channel, bass.channel, keys.channel});
+	click(app, window, name(bass));
+	CHECK(selected() == std::vector<uint64_t>{guitar.channel, bass.channel});
 	app.ui().click(window, {name(guitar), 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK(selected().empty());
@@ -2304,6 +2310,62 @@ TEST_CASE("Sus on the mixer's toolbar changes a linked channel alone", "[ui]")
 	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("mute") == false; }));
 	click(app, window, strip(bass.channel) + " button[control=mute]");
 	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("mute") == true; }));
+}
+
+TEST_CASE("Sus keeps routing the selection to the selected channels", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added bass = addTrack(app, "audio", "Bass");
+	const Added keys = addTrack(app, "audio", "Keys");
+	app.call("linkGroup.add", {{"channels", {guitar.channel, bass.channel}}, {"routing", true}, {"selection", false}});
+	const uint64_t output = bus(app, "output");
+	const uint64_t destination =
+		app.call("bus.add", {{"direction", "output"}, {"format", "stereo"}}).at("bus").at("id").get<uint64_t>();
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 6; }));
+	showRouting(app, window, guitar.channel);
+	click(app, window, strip(guitar.channel) + " .mixer-channel-name");
+	app.ui().click(
+		window, {strip(keys.channel) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	REQUIRE(selectedChannels(app, window) == std::vector<uint64_t>{guitar.channel, keys.channel});
+
+	// Shift-Alt routing (reference manual p. 471) with Sus on (p. 460) leaves Guitar's group mate Bass alone.
+	click(app, window, "#mixer-link-suspend");
+	pickRoute(app, window, guitar.channel, "output", destination, {"shift", "alt"});
+	CHECK(channelJson(app, guitar.channel).at("output") == destination);
+	CHECK(channelJson(app, keys.channel).at("output") == destination);
+	CHECK(channelJson(app, bass.channel).at("output") == output);
+}
+
+TEST_CASE(
+	"Edit Link Group Settings for a selected VCA fader opens the group it controls, also when it is in another", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added bass = addTrack(app, "audio", "Bass");
+	const Added rhythm = addTrack(app, "vca", "Rhythm VCA");
+	const Added band = addTrack(app, "vca", "Band VCA");
+	// Nested VCA faders (reference manual p. 518): Rhythm VCA controls Rhythm and is in Band, which Band VCA controls.
+	app.call(
+		"linkGroup.add", {{"channels", {guitar.channel, bass.channel}}, {"name", "Rhythm"}, {"vca", rhythm.channel}});
+	app.call("linkGroup.add", {{"channels", {rhythm.channel}}, {"name", "Band"}, {"vca", band.channel}});
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 6; }));
+	const std::string edit = "#mixer-link-settings";
+	const std::string dialog = "#link-group-settings-dialog";
+
+	click(app, window, strip(rhythm.channel) + " .mixer-channel-name");
+	REQUIRE(selectedChannels(app, window) == std::vector<uint64_t>{rhythm.channel});
+	REQUIRE(app.waitUntil([&] { return !element(app, window, edit).at("attributes").contains("disabled"); }));
+	click(app, window, edit);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).size() == 1; }));
+	CHECK(element(app, window, dialog + " [link=name]").at("attributes").at("value") == "Rhythm");
+	CHECK(element(app, window, dialog + " [link=vca]").at("attributes").contains("checked"));
+	click(app, window, dialog + " button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).empty(); }));
 }
 
 TEST_CASE("a mixer step the engine refuses shows the engine's value again and leaves no undo step", "[ui]")
