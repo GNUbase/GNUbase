@@ -351,15 +351,11 @@ namespace gnubase::engine::midi
 					}
 			if (span.from >= span.to)
 				return {{"parts", Json::array()}};
-			Ticks length = 0;
-			if (parameters.contains("factor"))
-			{
-				const double factor = parameters.at("factor").get<double>();
-				require(factor > 0.0, "factor must be positive");
-				length = std::max<Ticks>(std::llround(static_cast<double>(span.to - span.from) * factor), 1);
-			}
-			else
-				length = positiveTicks(parameters, "length");
+			const double factor = parameters.value("factor", 1.0);
+			require(factor > 0.0, "factor must be positive");
+			const Ticks length = parameters.contains("length")
+				? positiveTicks(parameters, "length")
+				: std::max<Ticks>(std::llround(static_cast<double>(span.to - span.from) * factor), 1);
 			const bool end = parameters.value("anchor", std::string("start")) == "end";
 			span.newFrom = end ? span.to - length : span.from;
 			span.newTo = span.newFrom + length;
