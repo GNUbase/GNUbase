@@ -134,6 +134,7 @@ namespace gnubase::ui
 		void auditionClip(int64_t from, std::optional<int64_t> to); // plays the clip, in its frames
 		void scrub(double frame);
 		void sendProcess(const engine::Json& parameters);
+		void sendFromHitpoints(const engine::Json& parameters); // event.fromHitpoints, a failure in the message
 		void cancelQuestion();
 
 		float dpRatio() const;

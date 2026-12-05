@@ -674,6 +674,35 @@ TEST_CASE("slices, events, regions, markers, warp markers, a groove and MIDI not
 		f.call("history.undo");
 		CHECK(f.call("project.get").at("midiParts").size() == 2); // the first conversion's and the own one
 		f.call("history.redo");
+		const Json toTrack = {{"event", f.event}, {"create", "midiNotes"}, {"track", made.at("track")}};
+		const auto fromHitpoints = [&f]
+		{
+			size_t count = 0;
+			const Json project = f.call("project.get");
+			for (const Json& each : project.at("midiParts"))
+				count += each.value("fromHitpoints", false) ? 1 : 0;
+			return count;
+		};
+
+		// A locked part of an earlier conversion stays.
+		f.call("event.set", {{"events", Json::array({fixed.at("part")})}, {"lock", true}});
+		f.call("event.fromHitpoints", toTrack);
+		CHECK(f.call("project.get").at("midiParts").size() == 3);
+		CHECK(fromHitpoints() == 2);
+		f.call("history.undo");
+		f.call("history.undo");
+
+		// The pieces of a split converted part are from the conversion still, so the next one replaces them.
+		f.call("event.split", {{"events", Json::array({fixed.at("part")})}, {"positions", Json::array({3 * 48000})}});
+		CHECK(f.call("project.get").at("midiParts").size() == 3);
+		CHECK(fromHitpoints() == 2);
+		f.call("event.fromHitpoints", toTrack);
+		CHECK(f.call("project.get").at("midiParts").size() == 2);
+		CHECK(fromHitpoints() == 1);
+		f.call("history.undo");
+		f.call("history.undo");
+		CHECK(f.call("project.get").at("midiParts").size() == 2);
+
 		CHECK_THAT(f.fails("event.fromHitpoints", {{"event", f.event}, {"create", "midiNotes"}, {"track", f.track}}),
 			ContainsSubstring("isn't a MIDI or instrument track"));
 

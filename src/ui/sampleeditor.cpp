@@ -315,11 +315,17 @@ namespace gnubase::ui
 				// Hitpoints detect them again (reference manual p. 638).
 				if (job.at("kind") == "clip.detectHitpoints")
 				{
-					if (job.at("state") == "failed" && hasEvent() && job.at("object") == m_view.value("clip", Json(0)))
-						setInner(m_root ? m_root->QuerySelector("#se-process-message") : nullptr,
+					// One that succeeds, such as the one the hint asks for, takes the message away again.
+					Rml::Element* message = m_root ? m_root->QuerySelector("#se-process-message") : nullptr;
+					if (!hasEvent() || job.at("object") != m_view.value("clip", Json(0)))
+						return;
+					if (job.at("state") == "failed")
+						setInner(message,
 							Rml::StringUtilities::EncodeRml(
 								"Hitpoint detection failed: " + job.at("error").get<std::string>() +
 								". Remove All, then Edit Hitpoints, detects the hitpoints again."));
+					else if (job.at("state") == "done")
+						setInner(message, "");
 					return;
 				}
 				if (job.at("id") != m_processJob)
@@ -1509,7 +1515,7 @@ namespace gnubase::ui
 			if (create == "midiNotes")
 				setClass(options, "off", false);
 			else
-				m_binding.send("event.fromHitpoints", {{"event", m_event}, {"create", create}});
+				sendFromHitpoints({{"event", m_event}, {"create", create}});
 			return true;
 		}
 		for (const char* option : {"velocity-mode", "destination"})
@@ -1547,9 +1553,21 @@ namespace gnubase::ui
 				}
 				parameters["track"] = track;
 			}
-			m_binding.send("event.fromHitpoints", parameters);
+			sendFromHitpoints(parameters);
 		}
 		return true;
+	}
+
+	void SampleEditor::sendFromHitpoints(const Json& parameters)
+	{
+		setInner(m_root->QuerySelector("#se-process-message"), "");
+		m_binding.send("event.fromHitpoints", parameters,
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && !result.ok() && m_root)
+					setInner(
+						m_root->QuerySelector("#se-process-message"), Rml::StringUtilities::EncodeRml(result.error));
+			});
 	}
 
 	uint64_t SampleEditor::firstSelectedMidiTrack() const
