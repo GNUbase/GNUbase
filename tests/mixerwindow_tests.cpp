@@ -2223,6 +2223,10 @@ TEST_CASE(
 	};
 
 	// Selection is on by default (reference manual pp. 458, 460): the group comes along, also out of the selection.
+	// A Shift-click with no anchor yet, the first click in the mixer, acts as a plain click and takes the group too.
+	app.ui().click(window, {name(bass), 0, std::nullopt}, ui::MouseButton::Left, 1, {"shift"});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(selected() == std::vector<uint64_t>{guitar.channel, bass.channel});
 	click(app, window, name(bass));
 	CHECK(selected() == std::vector<uint64_t>{guitar.channel, bass.channel});
 	// A Shift-click range takes along the groups of every channel in it: Bass to Keys keeps Bass's group mate Guitar.

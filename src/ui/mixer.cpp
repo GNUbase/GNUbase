@@ -1710,7 +1710,9 @@ namespace gnubase::ui
 						m_selected.erase(linked.get<uint64_t>());
 				}
 		};
-		if (range && m_anchor != 0)
+		// Decided before the branches below set the anchor: a Shift-click without one acts as a plain click.
+		const bool ranged = range && m_anchor != 0;
+		if (ranged)
 		{
 			// The channels from the anchor to this one, in the mixer's order (reference manual p. 219).
 			const auto first = at(m_anchor);
@@ -1737,7 +1739,7 @@ namespace gnubase::ui
 			m_selected = {id};
 			m_anchor = id;
 		}
-		if (!range || m_anchor == 0)
+		if (!ranged)
 			takeAlong(id, m_selected.count(id) != 0);
 		showSelection();
 	}
