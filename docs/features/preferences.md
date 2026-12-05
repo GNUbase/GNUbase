@@ -54,8 +54,8 @@ presets to preferences and clients can tell them from the settings that have a p
   - Event Display: Show Event Names (`ui.showEventNames`), Hide Truncated Event Names (`ui.hideTruncatedEventNames`),
     Highlight Borders of Selected Events (`ui.highlightSelectedEventBorders`), Event Opacity (`ui.eventOpacity`),
     Smallest Track Height to Show Data and to Show Name (`ui.smallestTrackHeightForData`,
-    `ui.smallestTrackHeightForName`; [event-display.md](event-display.md)). Audio: Waveform Brightness
-    (`ui.waveformBrightness`). Folders: Show Data on Folder Tracks (`ui.folderData`), Apply Color of Folder Track
+    `ui.smallestTrackHeightForName`; [event-display.md](event-display.md)). Audio: Append Clip Name to Event Name
+    (`ui.appendClipName`), Waveform Brightness (`ui.waveformBrightness`). Folders: Show Data on Folder Tracks (`ui.folderData`), Apply Color of Folder Track
     Automatically (`editing.applyFolderColor`). MIDI: Part Data Mode (`ui.partDataMode`), Show Controllers
     (`ui.showControllers`), Note Brightness (`ui.noteBrightness`), Controller Brightness
     (`ui.controllerBrightness`). Markers: Show Marker Lines (`ui.markerLines`).

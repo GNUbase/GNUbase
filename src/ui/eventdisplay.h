@@ -1058,6 +1058,7 @@ namespace gnubase::ui
 			int eventOpacity = 100;             // ui.eventOpacity, percent
 			int dataHeight = 20;                // ui.smallestTrackHeightForData, dp
 			int nameHeight = 28;                // ui.smallestTrackHeightForName, dp
+			bool appendClipName = false;        // ui.appendClipName
 			int waveformBrightness = 50;        // ui.waveformBrightness, percent
 			std::string partDataMode = "lines"; // ui.partDataMode
 			bool controllers = true;            // ui.showControllers
@@ -1068,6 +1069,7 @@ namespace gnubase::ui
 		DisplayPreferences m_display;
 		std::set<std::string> m_displayKnown; // those settings.changed gave, which an earlier settings.get doesn't undo
 		size_t m_displayAsked = 0;            // the settings.get answers still to come when the display opens
+		bool m_namesAppended = false;         // whether the names shown have their clips' (ui.appendClipName)
 		Rml::Element* m_crossVertical = nullptr;
 		Rml::Element* m_crossHorizontal = nullptr;
 		Rml::Element* m_cursorLine = nullptr;

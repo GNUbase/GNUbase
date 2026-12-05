@@ -16,7 +16,7 @@ Layout and Mod+I show and hide ([docking.md](docking.md)). It follows the event 
 #info-line.info-line          .empty without a selection, .multiple with more than one selected
   .info-empty                 "No Object Selected"
   .info-field[info-field=…]   a label and its control, a section of the set infoLine (section=…)
-    textdisplay[field=name]   a MIDI part's name; an audio event's clip name, disabled
+    textdisplay[field=name]   the name of a part, or of an audio event: its own, or its clip's while it has none
     textdisplay[field=start], [field=end], [field=length]   in the ruler's time format
     select[field=topTrack], [field=bottomTrack]             a selection range's top and bottom track
     textdisplay[field=pitch]  a note's pitch as a name (an in-place editor's notes, below)
@@ -38,8 +38,8 @@ Layout and Mod+I show and hide ([docking.md](docking.md)). It follows the event 
   A drag, wheel turns or a held arrow key on the volume, transpose or velocity go from each one's value where the
   gesture started, so that one held at its limit on the way keeps its distance to the others on the way back.
   With Ctrl (Cmd) held when Enter takes the value, every one gets the value typed: the same start, end, length or
-  volume, also when it is the first one's own value. Names go to every selected part, audio and MIDI alike
-  (`event.set`), the volume to every selected audio event (`audioEvent.set`, -144 to 6 dB), mute and lock to all
+  volume, also when it is the first one's own value. Names go to every selected part and audio event
+  (`event.set`; an empty one gives an audio event its clip's again), the volume to every selected audio event (`audioEvent.set`, -144 to 6 dB), mute and lock to all
   (`event.set`), and Invert Phase to the audio events among them (`event.set` `invertPhase`, pp. 276-277). Each edit
   is one `history.transaction`, so one undo restores every event; a drag, wheel turns or a held arrow key on the
   volume are one undo step too ([edit-history.md](edit-history.md), gestures).

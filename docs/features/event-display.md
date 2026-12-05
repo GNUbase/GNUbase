@@ -80,27 +80,27 @@ follows `settings.changed`:
 
 | Setting | Default | Shows |
 |---|---|---|
-| `ui.showEventNames` | on | each event's and part's name at its top left (`<event-names>`); an audio event has none of its own and shows its clip's |
+| `ui.showEventNames` | on | each event's and part's name at its top left (`<event-names>`); an audio event without a name of its own (`event.set` `name`) shows its clip's |
 | `ui.hideTruncatedEventNames` | off | names too long for their event are left out instead of cut |
 | `ui.highlightSelectedEventBorders` | off | the class `highlight-selected-borders` on `.event-display`: the themes outline selected events wider, in their signal color |
 | `ui.eventOpacity` | 100 % | how opaque the events' bodies are (`body-opacity` of `event-lanes.events`) |
 | `ui.smallestTrackHeightForData` | 20 dp | lanes lower than this, as high as they are now with vertical zoom, show no waveforms and no part contents |
 | `ui.smallestTrackHeightForName` | 28 dp | lanes lower than this show no names |
+| `ui.appendClipName` | off | Append Clip Name to Event Name (p. 1604): an audio event with a name of its own shows its clip's after it in brackets, "Lead (take)" |
 | `ui.waveformBrightness` | 50 % | the waveforms' `brightness` |
 | `ui.partDataMode` | Lines | MIDI parts show their notes as lines (`<part-contents>`), or nothing with Off |
 | `ui.showControllers` | on | MIDI parts show their controllers, pitch bend and pressure as bars under the notes |
 | `ui.noteBrightness` | 50 % | the notes' `brightness` |
 | `ui.controllerBrightness` | 50 % | the controllers' `controller-brightness` |
-| `editing.useDrumEditor` | on | MIDI parts on tracks with a drum map show their notes as drum symbols, diamonds at their starts, whatever Part Data Mode says (p. 1603) |
+| `editing.useDrumEditor` | on | MIDI parts on tracks with a drum map show their notes as drum symbols, diamonds at their starts, whatever Part Data Mode says (p. 1603), in rows in the drum map's order from the top, as the drum editor has them |
 
 The display keeps the names and contents of each lane in seconds, read with the events from `project.get` (notes and
 controllers at their ticks from the part's start, through the tempo map), and gives the canvases those of the lanes
 high enough for them. Automation lanes show neither. An audio event partly behind another one shows its name at the
 start of each piece of it that shows, as the lane shows those pieces. Event Opacity applies to the bodies of every
 event the display draws: selected and muted ones and folders' data blocks too. A display that opens starts with the
-preferences stored then. Open: Append Clip Name to Event Name (audio events have no names of their own yet), the part
-data mode Scores, which waits for a score editor, and drum symbols in the drum map's order, as the drum editor has
-them, rather than in rows by pitch (#1313); names and notes of dragged, muted and pattern events (#1830).
+preferences stored then. Open: the part data mode Scores, which waits for a score editor's notation (#1313); names and
+notes of dragged, muted and pattern events (#1830).
 
 ## Ruler and time formats
 
@@ -190,7 +190,8 @@ tempo changes, comes with the tempo track (#155).
   line's drag, click and edge; auto-scroll in both modes, suspended and off, while the dummy device plays; zoom
   presets through the user settings; the cross-hair cursor; the time format; the command ids; the names of events
   and parts and MIDI parts' notes and controllers in seconds, as each event display preference and the lanes' heights
-  say, the waveforms' brightness and smallest height, and drum symbols on a track with a drum map (#1313).
+  say, the waveforms' brightness and smallest height, an audio event's own name with and without its clip's, and
+  drum symbols on a track with a drum map in the map's order (#1313).
 - `tests/canvas_tests.cpp`: `<event-names>` at their events' top left, cut, hidden when truncated and only near the
   view; `<part-contents>` over the part's pitch range, clipped to the part, with controllers as bars; a drum part's
   notes as diamonds, inside its box and part at a monitor scale of 2 too; brightness, controller brightness and body

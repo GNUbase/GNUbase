@@ -639,6 +639,7 @@ namespace gnubase::engine
 		ObjectId track = 0;
 		time::Position position; // in the track's time base
 		ObjectId clip = 0;
+		std::string name;         // its own name (#1313), or empty: it shows its clip's
 		time::Samples offset = 0; // where in the clip playback starts, in the clip's sample frames
 		time::Samples length = 0; // in the clip's sample frames
 		double volume = 0.0;      // dB, from g_minEventVolume to g_maxEventVolume
@@ -2126,12 +2127,13 @@ namespace gnubase::engine
 
 	inline bool operator==(const AudioEvent& a, const AudioEvent& b)
 	{
-		return std::tie(a.id, a.track, a.position, a.clip, a.offset, a.length, a.volume, a.mute, a.lock, a.invertPhase,
-				   a.fadeIn, a.fadeOut, a.crossfade, a.snapPoint, a.color, a.part, a.lane, a.volumeCurve, a.front,
-				   a.rank, a.quantizeOrigin, a.sliceOrigin, a.slicedFrom, a.rootKey, a.independent, a.transpose) ==
-			std::tie(b.id, b.track, b.position, b.clip, b.offset, b.length, b.volume, b.mute, b.lock, b.invertPhase,
-				b.fadeIn, b.fadeOut, b.crossfade, b.snapPoint, b.color, b.part, b.lane, b.volumeCurve, b.front, b.rank,
-				b.quantizeOrigin, b.sliceOrigin, b.slicedFrom, b.rootKey, b.independent, b.transpose);
+		return std::tie(a.id, a.track, a.position, a.clip, a.name, a.offset, a.length, a.volume, a.mute, a.lock,
+				   a.invertPhase, a.fadeIn, a.fadeOut, a.crossfade, a.snapPoint, a.color, a.part, a.lane, a.volumeCurve,
+				   a.front, a.rank, a.quantizeOrigin, a.sliceOrigin, a.slicedFrom, a.rootKey, a.independent,
+				   a.transpose) ==
+			std::tie(b.id, b.track, b.position, b.clip, b.name, b.offset, b.length, b.volume, b.mute, b.lock,
+				b.invertPhase, b.fadeIn, b.fadeOut, b.crossfade, b.snapPoint, b.color, b.part, b.lane, b.volumeCurve,
+				b.front, b.rank, b.quantizeOrigin, b.sliceOrigin, b.slicedFrom, b.rootKey, b.independent, b.transpose);
 	}
 
 	inline bool operator==(const AudioPart& a, const AudioPart& b)

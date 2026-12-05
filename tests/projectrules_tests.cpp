@@ -816,7 +816,7 @@ TEST_CASE("project.applyRules removes the active marker track after the other ma
 	}
 }
 
-TEST_CASE("event.set renames parts, not audio events", "[integration]")
+TEST_CASE("event.set renames MIDI parts", "[integration]")
 {
 	Fixture f;
 	run(f.client, "event.set", {{"events", {f.full, f.empty}}, {"name", "Piano"}});

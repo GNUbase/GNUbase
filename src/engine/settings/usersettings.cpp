@@ -1180,6 +1180,9 @@ namespace gnubase::engine::settings
 				{"ui.smallestTrackHeightForName",
 					"The lowest track lane, in dp, that shows the names of its events and parts.",
 					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 400}}, 28, true},
+				{"ui.appendClipName",
+					"Whether audio events with a name of their own show their clip's name after it, in brackets.",
+					Json{{"type", "boolean"}}, false, true},
 				{"ui.waveformBrightness",
 					"The brightness of audio events' waveforms in the event display, in percent: 50 as the theme "
 					"draws them, less dims them, more lightens them.",

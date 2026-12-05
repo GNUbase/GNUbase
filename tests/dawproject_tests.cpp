@@ -113,8 +113,9 @@ namespace
 									   {{"track", idOf(vocals, "track")}, {"clip", clip}, {"position", 12345},
 										   {"offset", 777}, {"length", 20001}, {"volume", -3.5}, {"mute", true}}),
 			"event");
-		// An inverted phase is GNUbase's own: project.xml has no attribute for it (#2178).
-		run(client, "event.set", {{"events", {take}}, {"invertPhase", true}});
+		// An inverted phase is GNUbase's own: project.xml has no attribute for it (#2178). The event's own name is
+		// its clip's there (#1313).
+		run(client, "event.set", {{"events", {take}}, {"invertPhase", true}, {"name", "Lead vocal"}});
 		const ObjectId part = idOf(run(client, "midiPart.add",
 									   {{"track", idOf(piano, "track")}, {"position", 4 * g_ticksPerQuarter},
 										   {"length", 8 * g_ticksPerQuarter}, {"name", "Chords"}}),
@@ -637,6 +638,7 @@ TEST_CASE("without GNUbase's entry, a project is read from project.xml", "[integ
 	CHECK(std::abs(event.at("length").get<int64_t>() - 20001) <= 1);
 	CHECK(event.at("mute") == true); // DAWproject's enable; it has no event volume
 	CHECK(event.at("volume") == 0.0);
+	CHECK(event.at("name") == "Lead vocal");
 	const Json& part = withId(after.at("midiParts"), "name", "Chords");
 	CHECK(part.at("position") == 4 * g_ticksPerQuarter);
 	CHECK(part.at("length") == 8 * g_ticksPerQuarter);
