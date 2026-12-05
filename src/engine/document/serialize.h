@@ -34,7 +34,7 @@ namespace gnubase::engine
 	const char* crossfadeModeName(CrossfadeMode mode);
 	std::optional<CrossfadeMode> crossfadeModeFromName(const std::string& name);
 
-	// The names of every fade shape and crossfade mode, for schemas.
+	// The names of every fade shape, crossfade mode and fade interpolation, for schemas.
 	std::vector<std::string> fadeShapeNames();
 	std::vector<std::string> crossfadeModeNames();
 	std::vector<std::string> fadeInterpolationNames();

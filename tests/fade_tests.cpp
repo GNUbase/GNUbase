@@ -1072,19 +1072,27 @@ TEST_CASE("clip fades apply to every event of the clip, at the clip's start and 
 	Session session(64);
 	const ObjectId track = session.addTrack();
 	const ObjectId clip = session.addClip(writeClip(dir, "one", 1, 4000, one));
+	// The fade in is drawn with points, so playback has to hand on the clip's whole fade, not just its shape.
+	Fade in;
+	in.points = {{0.3, 0.1}, {0.6, 0.8}};
+	in.interpolation = FadeInterpolation::DampedSpline;
+	const Json inPoints = {{{"position", 0.3}, {"gain", 0.1}}, {{"position", 0.6}, {"gain", 0.8}}};
 	run(session.client, "clip.setFades",
-		{{"clip", clip}, {"fadeIn", {{"length", 1000}}}, {"fadeOut", {{"length", 800}, {"shape", "equalPower"}}}});
+		{{"clip", clip}, {"fadeIn", {{"length", 1000}, {"points", inPoints}, {"interpolation", "dampedSpline"}}},
+			{"fadeOut", {{"length", 800}, {"shape", "equalPower"}}}});
 	session.addEvent(track, clip, 0, 2000);
 	session.addEvent(track, clip, 5000, 3500, 500); // from clip frame 500 to the clip's end
+	const auto gainIn = [&in](int64_t at, int64_t start)
+	{ return at < start ? 0.0 : fadeGain(in, static_cast<double>(at - start) / 1000.0); };
 	const auto output = session.render(9000);
 	checkSamples(output[0],
 		[&](int64_t at)
 		{
 			if (at < 2000)
-				return fadeIn("linear", at, 0, 1000);
+				return gainIn(at, 0);
 			if (at < 5000 || at >= 8500)
 				return 0.0;
-			return fadeIn("linear", at, 4500, 1000) * fadeOut("equalPower", at, 8500, 800);
+			return gainIn(at, 4500) * fadeOut("equalPower", at, 8500, 800);
 		});
 }
 
