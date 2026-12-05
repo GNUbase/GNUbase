@@ -59,6 +59,99 @@ namespace gnubase::engine
 
 	namespace
 	{
+		// The knots of a curve drawn with points: (0, 0), the points, (1, 1).
+		FadePoint knot(const std::vector<FadePoint>& points, size_t i) noexcept
+		{
+			if (i == 0)
+				return {0.0, 0.0};
+			return i <= points.size() ? points[i - 1] : FadePoint{1.0, 1.0};
+		}
+
+		double slope(const FadePoint& a, const FadePoint& b) noexcept
+		{
+			return (b.gain - a.gain) / (b.position - a.position);
+		}
+
+		// The slope of the curve at knot i of n.
+		double tangent(const std::vector<FadePoint>& points, size_t i, size_t n, bool damped) noexcept
+		{
+			if (i == 0)
+				return slope(knot(points, 0), knot(points, 1));
+			if (i + 1 == n)
+				return slope(knot(points, i - 1), knot(points, i));
+			const double m = slope(knot(points, i - 1), knot(points, i + 1));
+			if (!damped)
+				return m;
+			const double before = slope(knot(points, i - 1), knot(points, i));
+			const double next = slope(knot(points, i), knot(points, i + 1));
+			if (before * next <= 0.0)
+				return 0.0;
+			const double limit = 3.0 * std::min(std::abs(before), std::abs(next));
+			return std::clamp(m, -limit, limit);
+		}
+
+		double pointsGain(const std::vector<FadePoint>& points, FadeInterpolation interpolation, double x) noexcept
+		{
+			const size_t n = points.size() + 2;
+			// The segment from knot i to knot i + 1 that holds x.
+			const auto next = std::upper_bound(
+				points.begin(), points.end(), x, [](double at, const FadePoint& point) { return at < point.position; });
+			const auto i = static_cast<size_t>(next - points.begin());
+			const FadePoint a = knot(points, i);
+			const FadePoint b = knot(points, i + 1);
+			const double h = b.position - a.position;
+			const double t = (x - a.position) / h;
+			if (interpolation == FadeInterpolation::Linear)
+				return a.gain + ((b.gain - a.gain) * t);
+			// Cubic Hermite from a to b.
+			const bool damped = interpolation == FadeInterpolation::DampedSpline;
+			const double t2 = t * t;
+			const double t3 = t2 * t;
+			const double gain = ((2.0 * t3 - 3.0 * t2 + 1.0) * a.gain) +
+				((t3 - 2.0 * t2 + t) * h * tangent(points, i, n, damped)) + ((-2.0 * t3 + 3.0 * t2) * b.gain) +
+				((t3 - t2) * h * tangent(points, i + 1, n, damped));
+			return std::clamp(gain, 0.0, 1.0);
+		}
+	}
+
+	double fadeGain(const Fade& fade, double x) noexcept
+	{
+		if (fade.points.empty())
+			return fadeGain(fade.shape, x);
+		return pointsGain(fade.points, fade.interpolation, std::clamp(x, 0.0, 1.0));
+	}
+
+	std::vector<FadePoint> mirroredPoints(const std::vector<FadePoint>& points)
+	{
+		std::vector<FadePoint> mirrored;
+		mirrored.reserve(points.size());
+		for (auto point = points.rbegin(); point != points.rend(); ++point)
+			mirrored.push_back({1.0 - point->position, 1.0 - point->gain});
+		return mirrored;
+	}
+
+	bool validFadePoints(const std::vector<FadePoint>& points) noexcept
+	{
+		double previous = 0.0;
+		for (const FadePoint& point : points)
+		{
+			// Written so that NaN fails too.
+			if (!(point.position > previous && point.position < 1.0 && point.gain >= 0.0 && point.gain <= 1.0))
+				return false;
+			previous = point.position;
+		}
+		return points.size() <= g_maxFadePoints;
+	}
+
+	Fade shapedFade(FadeShape shape)
+	{
+		Fade fade;
+		fade.shape = shape;
+		return fade;
+	}
+
+	namespace
+	{
 		// The first point after position.
 		std::vector<GainPoint>::const_iterator after(const std::vector<GainPoint>& points, double position) noexcept
 		{

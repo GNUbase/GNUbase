@@ -37,6 +37,7 @@ namespace gnubase::engine
 	// The names of every fade shape and crossfade mode, for schemas.
 	std::vector<std::string> fadeShapeNames();
 	std::vector<std::string> crossfadeModeNames();
+	std::vector<std::string> fadeInterpolationNames();
 
 	Json toJson(const Fade& fade);
 	Json toJson(const Crossfade& crossfade); // null without one
@@ -44,7 +45,9 @@ namespace gnubase::engine
 	// An audio event's volume curve: [{position, volume, curve}], and back, unchecked.
 	Json toJson(const std::vector<VolumePoint>& curve);
 	std::vector<VolumePoint> volumeCurveFromJson(const Json& json);
-	// The inverses. Missing properties keep the value of fallback; unknown names throw std::invalid_argument.
+	// A fade: {length, shape}, with points [{position, gain}] and interpolation if it has points.
+	// The inverses. Missing properties keep the value of fallback, except that a shape without points drops
+	// fallback's points; unknown names and points that aren't valid (validFadePoints) throw std::invalid_argument.
 	Fade fadeFromJson(const Json& json, const Fade& fallback = {});
 	AutoFades autoFadesFromJson(const Json& json, const AutoFades& fallback = {});
 

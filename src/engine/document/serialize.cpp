@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/document/serialize.h"
 
+#include "engine/audio/fades.h"
 #include "engine/document/chordpads.h"
 #include "engine/document/chordtrack.h"
 #include "engine/document/exportqueue.h"
@@ -87,6 +88,16 @@ namespace gnubase::engine
 			{FadeShape::Logarithmic, "logarithmic"},
 			{FadeShape::SCurve, "sCurve"},
 			{FadeShape::EqualPower, "equalPower"},
+		};
+
+		constexpr struct
+		{
+			FadeInterpolation interpolation;
+			const char* name;
+		} g_fadeInterpolationNames[] = {
+			{FadeInterpolation::Spline, "spline"},
+			{FadeInterpolation::DampedSpline, "dampedSpline"},
+			{FadeInterpolation::Linear, "linear"},
 		};
 
 		constexpr struct
@@ -388,6 +399,14 @@ namespace gnubase::engine
 		return std::nullopt;
 	}
 
+	std::vector<std::string> fadeInterpolationNames()
+	{
+		std::vector<std::string> names;
+		for (const auto& entry : g_fadeInterpolationNames)
+			names.emplace_back(entry.name);
+		return names;
+	}
+
 	const char* crossfadeModeName(CrossfadeMode mode)
 	{
 		for (const auto& entry : g_crossfadeModeNames)
@@ -422,7 +441,17 @@ namespace gnubase::engine
 
 	Json toJson(const Fade& fade)
 	{
-		return {{"length", fade.length}, {"shape", fadeShapeName(fade.shape)}};
+		Json json = {{"length", fade.length}, {"shape", fadeShapeName(fade.shape)}};
+		if (fade.points.empty())
+			return json;
+		Json points = Json::array();
+		for (const FadePoint& point : fade.points)
+			points.push_back({{"position", point.position}, {"gain", point.gain}});
+		json["points"] = std::move(points);
+		for (const auto& entry : g_fadeInterpolationNames)
+			if (entry.interpolation == fade.interpolation)
+				json["interpolation"] = entry.name;
+		return json;
 	}
 
 	Json toJson(const Crossfade& crossfade)
@@ -466,7 +495,31 @@ namespace gnubase::engine
 		if (json.contains("length"))
 			fade.length = json.at("length").get<time::Samples>();
 		if (json.contains("shape"))
+		{
 			fade.shape = shapeFrom(json.at("shape"));
+			fade.points.clear();
+		}
+		if (json.contains("points"))
+		{
+			fade.points.clear();
+			for (const Json& point : json.at("points"))
+				fade.points.push_back({point.at("position").get<double>(), point.at("gain").get<double>()});
+			if (!validFadePoints(fade.points))
+				throw std::invalid_argument("a fade's points need positions rising from above 0 to below 1 and gains "
+											"from 0 to 1, at most " +
+					std::to_string(g_maxFadePoints));
+		}
+		if (json.contains("interpolation"))
+		{
+			const std::string name = json.at("interpolation").get<std::string>();
+			const auto* entry = std::find_if(std::begin(g_fadeInterpolationNames), std::end(g_fadeInterpolationNames),
+				[&name](const auto& item) { return name == item.name; });
+			if (entry == std::end(g_fadeInterpolationNames))
+				throw std::invalid_argument("unknown fade interpolation " + name);
+			fade.interpolation = entry->interpolation;
+		}
+		if (fade.points.empty())
+			fade.interpolation = FadeInterpolation::Spline; // it draws nothing without points
 		return fade;
 	}
 
