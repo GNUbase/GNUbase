@@ -4,6 +4,7 @@
 // menu and Drum-Map Link, Pitch Visibility, Show Note Length, auditioning sounds and the Drum Map Setup.
 // tests/drummaps_tests.cpp checks the engine's side.
 #include "engine/time/tempomap.h"
+#include "platform/midi/dummyport.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
@@ -12,6 +13,7 @@
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Input.h>
 #include <catch2/catch_test_macros.hpp>
 
@@ -45,10 +47,21 @@ namespace
 	}
 
 	// A MIDI track using a copy of the GM Map, with a one-bar part at the project start: Open/Close Editor opens it
-	// in the drum editor.
+	// in the drum editor. The engine takes MIDI from the dummy backend's loopback "Synth", whose output port the
+	// Output choosers list and whose input a test can open to hear what was sent to the port.
 	struct Fixture
 	{
-		explicit Fixture(const std::string& type = "midi")
+		static std::vector<std::unique_ptr<midi::Backend>> loopback(midi::DummyBackend*& ports)
+		{
+			auto dummy = std::make_unique<midi::DummyBackend>();
+			dummy->addLoopback("Synth");
+			ports = dummy.get();
+			std::vector<std::unique_ptr<midi::Backend>> backends;
+			backends.push_back(std::move(dummy));
+			return backends;
+		}
+
+		explicit Fixture(const std::string& type = "midi") : app({1200, 800}, loopback(ports))
 		{
 			track = app.call("track.add", {{"type", type}}).at("track").at("id").get<uint64_t>();
 			const Json project = app.call("project.get");
@@ -186,6 +199,41 @@ namespace
 				}));
 		}
 
+		// Chooses an option of a drop-down list in the editor window by its value, as the inspector tests do.
+		void choose(const std::string& selector, const std::string& value)
+		{
+			const Json options = test::selectOptions(app, selector, window);
+			const auto found = std::find_if(
+				options.begin(), options.end(), [&](const Json& option) { return option.at("value") == value; });
+			REQUIRE(found != options.end());
+			const int index = static_cast<int>(std::distance(options.begin(), found));
+			click(of(selector));
+			// A drop-down's popup is laid out when its window renders (RmlUi does it in OnRender), which a
+			// headless run doesn't do between the clicks: render the window once, so the option has its box
+			// where the popup shows it, and the click lands on the option chosen.
+			app.ui().screenshot(window, {});
+			Rml::Element* option = nullptr;
+			ui::Window* foundWindow = nullptr;
+			if (window.has_value())
+				foundWindow = app.shell().find(*window);
+			REQUIRE(foundWindow != nullptr);
+			Rml::Context& context = foundWindow->context();
+			for (int i = 0; i < context.GetNumDocuments(); ++i)
+				if (Rml::ElementDocument* document = context.GetDocument(i))
+					if (auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(document->QuerySelector(selector)))
+						option = select->GetOption(index);
+			REQUIRE(option != nullptr);
+			const Rml::Vector2f at = option->GetAbsoluteOffset(Rml::BoxArea::Border) +
+				(option->GetBox().GetSize(Rml::BoxArea::Border) / 2.0F);
+			app.ui().click(window,
+				{"", 0, ui::Point{static_cast<int>(std::lround(at.x)), static_cast<int>(std::lround(at.y))}},
+				ui::MouseButton::Left, 1, {});
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		// The options of a drop-down list in the editor window, as the UI tools' DOM has them.
+		Json options(const std::string& selector) { return test::selectOptions(app, selector, window); }
+
 		// Types into a text field of the Drum Map Setup and presses Enter.
 		void write(const std::string& selector, const std::string& text)
 		{
@@ -217,7 +265,8 @@ namespace
 				}));
 		}
 
-		test::UiApp app{{1200, 800}};
+		midi::DummyBackend* ports = nullptr; // the app's MIDI backend, with the loopback "Synth"
+		test::UiApp app;
 		std::optional<ui::WindowId> window;
 		uint64_t track = 0;
 		uint64_t map = 0;
@@ -356,14 +405,32 @@ TEST_CASE("Open Drum Editor opens the selected MIDI parts in the drum editor win
 	CHECK(app.ui().dom(window, ".drum-sound-name", 0).at("elements").empty());
 }
 
-TEST_CASE("the drum sound list types an output, reverses with Pitch Visibility and auditions sounds", "[ui]")
+TEST_CASE(
+	"the drum sound list's Output is a pop-up of the MIDI output ports, and the list reverses with Pitch Visibility "
+	"and auditions sounds",
+	"[ui]")
 {
 	Fixture f("instrument");
 	f.scroll(36);
-	f.type(sound(36) + " textdisplay[sound-field=output]", "Module", "Module");
-	REQUIRE(f.app.waitUntil([&] { return f.drumMap().at("sounds").at(36).at("output") == "Module"; }));
-	f.type(sound(36) + " textdisplay[sound-field=output]", "Default", "Default");
+	// The Output chooser (p. 1238): Default first, then the ports, with the sound's own choice selected.
+	const std::string output = sound(36) + " select[sound-field=output]";
+	REQUIRE(f.app.waitUntil([&] { return f.options(output).size() == 2; })); // Default, Synth
+	CHECK(f.options(output).at(0).at("value") == "");
+	CHECK(f.options(output).at(0).at("text") == "Default");
+	CHECK(f.options(output).at(0).at("selected") == true);
+	CHECK(f.options(output).at(1).at("value") == "dummy/out/Synth");
+	CHECK(f.options(output).at(1).at("text") == "Synth");
+	f.choose(output, "dummy/out/Synth");
+	REQUIRE(f.app.waitUntil([&] { return f.drumMap().at("sounds").at(36).at("output") == "dummy/out/Synth"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.options(output).at(1).at("selected") == true; }));
+	f.choose(output, "");
 	REQUIRE(f.app.waitUntil([&] { return f.drumMap().at("sounds").at(36).at("output").get<std::string>().empty(); }));
+	REQUIRE(f.app.waitUntil([&] { return f.options(output).at(0).at("selected") == true; }));
+	// A port that isn't there now stays in the list, as unavailable, and stays the sound's output.
+	f.app.call("drumMap.set", {{"map", f.map}, {"sounds", {{{"pitch", 36}, {"output", "dummy/out/Gone"}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.options(output).size() == 3; }, std::chrono::seconds(30)));
+	CHECK(f.options(output).at(2).at("value") == "dummy/out/Gone");
+	CHECK(f.options(output).at(2).at("selected") == true);
 
 	// Pitch Visibility's Reverse Drum Sound List (pp. 1223-1224, 1234): the list from the bottom.
 	CHECK(f.elements(".drum-sound").at(0).at("attributes").at("pitch") == "0");
@@ -443,17 +510,25 @@ TEST_CASE("the Drum Map Setup lists the maps, renames them and changes their sou
 	REQUIRE(f.app.waitUntil([&] { return f.drumMap().at("sounds").at(2).at("channel").is_null(); }));
 	f.write(kick + "input[key=channel]", "3");
 	REQUIRE(f.app.waitUntil([&] { return f.drumMap().at("sounds").at(2).at("channel") == 2; }));
-	f.write(kick + "input[key=output]", "Module");
-	REQUIRE(f.app.waitUntil([&] { return f.drumMap().at("sounds").at(2).at("output") == "Module"; }));
+	// The output as a pop-up of the MIDI output ports (p. 1238), not a typed key.
+	f.choose(kick + "select[key=output]", "dummy/out/Synth");
+	REQUIRE(f.app.waitUntil([&] { return f.drumMap().at("sounds").at(2).at("output") == "dummy/out/Synth"; }));
+	f.choose(kick + "select[key=output]", "");
+	REQUIRE(f.app.waitUntil([&] { return f.drumMap().at("sounds").at(2).at("output").get<std::string>().empty(); }));
 	f.write(kick + "input[key=name]", "Kick");
 	REQUIRE(f.app.waitUntil([&] { return f.drumMap().at("sounds").at(2).at("name") == "Kick"; }));
 	f.write(kick + "input[key=snap]", "1/8");
 	REQUIRE(f.app.waitUntil([&] { return f.drumMap().at("sounds").at(2).at("snap") == "1/8"; }));
 	f.click(of(kick + "input[key=mute]"));
 	REQUIRE(f.app.waitUntil([&] { return f.drumMap().at("sounds").at(2).at("mute") == true; }));
+	// Wait until the list shows the muted sound again, so that the next write goes into its field.
+	REQUIRE(
+		f.app.waitUntil([&] { return f.elements(kick + "input[key=mute]").at(0).at("attributes").contains("checked"); },
+			std::chrono::seconds(30)));
 	// A snap that isn't a note value: the engine's message, and the field as it was.
 	f.write(kick + "input[key=snap]", "1/7");
-	REQUIRE(f.app.waitUntil([&] { return !f.elements("#drum-maps-message").at(0).value("text", "").empty(); }));
+	REQUIRE(f.app.waitUntil(
+		[&] { return !f.elements("#drum-maps-message").at(0).value("text", "").empty(); }, std::chrono::seconds(30)));
 	CHECK(f.value(kick + "input[key=snap]") == "1/8");
 
 	// New Map adds a map and shows it; Remove removes it.
@@ -465,6 +540,74 @@ TEST_CASE("the Drum Map Setup lists the maps, renames them and changes their sou
 	// A map added elsewhere shows.
 	f.app.call("drumMap.add", {{"name", "From Lua"}});
 	REQUIRE(f.app.waitUntil([&] { return f.elements("#drum-maps listitem").size() == 3; }));
+}
+
+TEST_CASE("the Drum Map Setup's Output pop-up and auditioning a sound in the setup", "[ui]")
+{
+	Fixture f;
+	// A sound with its own output, its O-note on its channel, and a Default one.
+	f.app.call("drumMap.set",
+		{{"map", f.map},
+			{"sounds",
+				{{{"pitch", 2}, {"oNote", 50}, {"channel", 5}, {"output", "dummy/out/Synth"}},
+					{{"pitch", 3}, {"oNote", 52}, {"channel", nullptr}, {"output", ""}}}}});
+	f.click(of("#drum-map"));
+	f.click(of("#drum-map-menu menuitem[drum-map-action=setup]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#drum-maps listitem").size() == 2; })); // GM Map, Kit
+	// The Output pop-up in the lower left corner lists the MIDI output ports (p. 1236), here Synth.
+	const std::string popUp = "#drum-map-output";
+	REQUIRE(f.app.waitUntil([&] { return f.options(popUp).size() == 1; }));
+	CHECK(f.options(popUp).at(0).at("value") == "dummy/out/Synth");
+	CHECK(f.options(popUp).at(0).at("selected") == true);
+	// Each sound's Output chooser: Default first, the port, the sound's own choice selected.
+	const std::string kick = ".sound-row[pitch=\"2\"] ";
+	const std::string snare = ".sound-row[pitch=\"3\"] ";
+	REQUIRE(f.app.waitUntil([&] { return f.options(kick + "select[key=output]").size() == 2; }));
+	CHECK(f.options(kick + "select[key=output]").at(0).at("text") == "Default");
+	CHECK(f.options(kick + "select[key=output]").at(1).at("selected") == true);  // its own output
+	CHECK(f.options(snare + "select[key=output]").at(0).at("selected") == true); // Default
+
+	// What arrives at the loopback's input when the port is played.
+	std::vector<std::vector<int>> heard;
+	auto input = f.ports->openInput("Synth", [&heard](const audio::MidiMessage& message, HostTime)
+		{ heard.push_back({message.bytes[0], message.bytes[1]}); });
+	// A click on a sound's pitch auditions it in the setup (p. 1236): on its own output, with its O-note and channel.
+	f.click(of(kick + ".pitch"));
+	REQUIRE(f.app.waitUntil([&] { return heard.size() == 1; }));
+	CHECK(heard.at(0) == std::vector<int>({0x95, 50}));
+	// A Default sound plays on the Output pop-up's port.
+	f.click(of(snare + ".pitch"));
+	REQUIRE(f.app.waitUntil([&] { return heard.size() == 3; }));
+	CHECK(heard.at(1) == std::vector<int>({0x85, 50})); // the first sound's note-off
+	CHECK(heard.at(2) == std::vector<int>({0x90, 52})); // channel Any: 1
+	// Closing the setup ends the sounding note there.
+	f.click(of("#drum-maps-close"));
+	REQUIRE(f.app.waitUntil([&] { return heard.size() == 4; }));
+	CHECK(heard.at(3) == std::vector<int>({0x80, 52}));
+}
+
+TEST_CASE("the setup's audition ends the note as it started when its sound changes meanwhile", "[ui]")
+{
+	Fixture f;
+	f.app.call("drumMap.set",
+		{{"map", f.map}, {"sounds", {{{"pitch", 2}, {"oNote", 50}, {"channel", 5}, {"output", "dummy/out/Synth"}}}}});
+	f.click(of("#drum-map"));
+	f.click(of("#drum-map-menu menuitem[drum-map-action=setup]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#drum-maps listitem").size() == 2; })); // GM Map, Kit
+	const std::string kick = ".sound-row[pitch=\"2\"] ";
+	// What arrives at the loopback's input when the port is played.
+	std::vector<std::vector<int>> heard;
+	auto input = f.ports->openInput("Synth", [&heard](const audio::MidiMessage& message, HostTime)
+		{ heard.push_back({message.bytes[0], message.bytes[1]}); });
+	f.click(of(kick + ".pitch"));
+	REQUIRE(f.app.waitUntil([&] { return heard.size() == 1; }));
+	CHECK(heard.at(0) == std::vector<int>({0x95, 50}));
+	// The sound's O-note changes and it is muted; closing the setup still ends the original note, on the
+	// original port and channel.
+	f.app.call("drumMap.set", {{"map", f.map}, {"sounds", {{{"pitch", 2}, {"oNote", 60}, {"mute", true}}}}});
+	f.click(of("#drum-maps-close"));
+	REQUIRE(f.app.waitUntil([&] { return heard.size() == 2; }));
+	CHECK(heard.at(1) == std::vector<int>({0x85, 50}));
 }
 
 TEST_CASE("with Show Note Length the object selection tool and the drumstick resize notes at their ends", "[ui]")

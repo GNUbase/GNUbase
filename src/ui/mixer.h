@@ -65,6 +65,12 @@ namespace gnubase::ui
 	widgets::Options outputChoices(const engine::Json& project, const std::string& type, uint64_t channel);
 	widgets::Options inputChoices(const engine::Json& project, uint64_t channel);
 
+	// The MIDI output ports of a midi.ports answer, as a chooser of them lists them (the inspector's Output
+	// routing, the drum sound list's and the Drum Map Setup's Output): each visible, present output port with its
+	// key (backend/out/id) and the name it shows as. selected, when it isn't among them, is added last as
+	// unavailable, as the inspector's chooser does.
+	widgets::Options midiOutputPortChoices(const engine::Json& ports, const std::string& selected);
+
 	// Click and hold on a solo button switches solo defeat, as Alt-click does (p. 466): a view tells it where the mouse
 	// went down, and asks at the click on a solo button (control="solo") whether the press there was that long.
 	class SoloHold
