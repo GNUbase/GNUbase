@@ -741,6 +741,7 @@ TEST_CASE("track.splitToMono routes the new tracks to the child busses of the so
 	const Json out =
 		run(song.client, "bus.add", {{"direction", "output"}, {"name", "Out"}, {"format", "5.1"}}).at("bus");
 	std::vector<Json> children;
+	children.reserve(6);
 	for (int c = 0; c < 6; ++c)
 		children.push_back(
 			run(song.client, "bus.add", {{"parent", out.at("id")}, {"format", "mono"}, {"parentChannels", {c}}})
@@ -834,8 +835,8 @@ TEST_CASE("track.mergeToMultiChannel calculates differing volume envelopes into 
 	samples = song.read(song.get("clips", events[0].at("clip")).at("media"));
 	REQUIRE(samples.size() == 1000);
 	CHECK(samples[1] == Approx(0.0).margin(1e-6)); // the fade in's start is silent
-	CHECK(samples[2 * 99 + 1] == Approx(MultiChannel::sample(0, 199) * 0.99).margin(1e-5));
-	CHECK(samples[2 * 100 + 1] == Approx(MultiChannel::sample(0, 200)).margin(1e-6));
+	CHECK(samples[(2 * 99) + 1] == Approx(MultiChannel::sample(0, 199) * 0.99).margin(1e-5));
+	CHECK(samples[(2 * 100) + 1] == Approx(MultiChannel::sample(0, 200)).margin(1e-6));
 
 	// Equal envelopes stay on the new event, and the file keeps the samples as they are.
 	run(song.client, "history.undo");

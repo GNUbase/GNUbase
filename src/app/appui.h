@@ -307,6 +307,8 @@ namespace gnubase::app
 		void addInstruments(); // the instrument rack, its window and track creation commands (#118)
 		void openInstrumentPanel(uint64_t channel);
 		void addAudioConnections();
+		// Project > Convert Tracks: the split to mono and merge to multi-channel dialogs (#169).
+		void addConvertTracks();
 		// Metronome Setup and the file picker that edits its custom click sound fields.
 		void addMetronomeSetup();
 		// Once a frame: lets go of the mixer windows the user closed, and the channel settings windows that follow show
