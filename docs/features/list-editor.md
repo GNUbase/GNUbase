@@ -13,7 +13,8 @@ takes it (an open editor keeps its content unless it is given, a closed one open
 `key`. The list editor selects notes and controller events: notes in the view's `selection`, as the key editor does, and
 controller events in `controllerSelection`, each `{part, controller}` of the editable parts. Removed events leave it,
 and closing the editor clears it. Its window layout is the view's `showFilters` and `showValueDisplay`, both true
-at first, and `showStatusLine`, false at first, which closing the editor keeps. Like the rest of a view it is view state: no undo steps, not saved.
+at first, and `showStatusLine`, false at first, which closing the editor keeps. Like the rest of a view it is view
+state: no undo steps, not saved.
 
 Edits are the existing commands: `note.add`, `note.set`, `note.remove`, `controller.add`, `controller.set` and
 `controller.remove` (SysEx with its whole message as `data`). The MIDI SysEx Editor's files are `midiFile.readSysex`,
@@ -183,7 +184,8 @@ in its hexadecimal field instead; the project cursor in the event display (p. 12
 Setup (the transform editor); text, lyrics and SMF events, which the project has no type for; muting events and the mute
 tool (notes have no mute yet); key commands other than Delete and Backspace, such as zooming with H and G; the zoom
 tool's rectangle and the zoom history; the status line's Track Loop Start/End, as there is no independent track loop
-yet; nudging, snap and quantize on the toolbar; and windows of their own for the key and list editors, which share the editor window.
+yet; nudging, snap and quantize on the toolbar; and windows of their own for the key and list editors, which share
+the editor window.
 
 ## Checks
 

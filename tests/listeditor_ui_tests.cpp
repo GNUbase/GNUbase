@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The list editor in the app (#130, docs/features/list-editor.md), driven with ui::Automation as MCP's UI tools drive
 // it: Open List Editor, the event list with every event type, editing values of several events, the MIDI SysEx Editor,
-// the filters bar and the Focus menu, the draw and erase tools, moving events and the value display, and gestures
-// released outside the editor or never released. tests/listeditor_tests.cpp checks the engine's side.
+// the filters bar and the Focus menu, the draw and erase tools, moving events and the value display, the window layout
+// and the status line, and gestures released outside the editor or never released. tests/listeditor_tests.cpp checks
+// the engine's side.
 #include "engine/midi/chords.h"
 #include "engine/midi/midivalues.h"
 #include "engine/time/tempomap.h"

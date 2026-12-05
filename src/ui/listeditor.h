@@ -31,8 +31,9 @@ namespace gnubase::ui
 	// Fills an element of a MidiEditor with the list editor: its toolbar (tools, Insert Event Type, Length Quantize,
 	// Insert Velocity, Event Colors, Show/Hide Value Display, Set up Window Layout), the filters bar, and a row per
 	// event of the editor's parts in playback order: the event list's columns, the event in the event display at its
-	// time and its value as a bar in the value display, the filters bar and the value display as the view's
-	// showFilters and showValueDisplay say.
+	// time and its value as a bar in the value display, and under them the status line (Mouse Time Position, Current
+	// Chord Display); the filters bar, the value display and the status line as the view's showFilters,
+	// showValueDisplay and showStatusLine say.
 	// The ruler over the event display shows the stretch it shows, which the zoom tool, the wheel and a drag in the
 	// ruler zoom and scroll.
 	// show() gives it the project and the engine's editor view whenever they change; the selection is the view's
