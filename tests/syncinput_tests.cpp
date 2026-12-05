@@ -182,6 +182,74 @@ TEST_CASE("the follower locks where the cue is when the cue side answers many bl
 	CHECK(chase.follower.locked());
 }
 
+TEST_CASE("the follower publishes again where a jump back takes the timecode while a target is pending", "[unit]")
+{
+	Chase chase;
+	chase.frames = 256;             // a device's block: 94 of them are the half second the target lies ahead
+	REQUIRE(chase.until(300) >= 0); // the initial lock
+	chase.master = 30 * 48000;      // the master jumps ahead
+	int64_t published = 0;
+	uint64_t publishedSequence = 0;
+	for (int i = 0; i < 40 && published == 0; ++i) // a full timecode frame takes ~15 blocks to come in
+	{
+		chase.step();
+		const auto [target, sequence] = chase.follower.cueTarget();
+		if (sequence != 0)
+		{
+			published = target;
+			publishedSequence = sequence;
+		}
+	}
+	REQUIRE(published != 0);
+	CHECK(published > chase.master);
+	chase.master = 5 * 48000; // and back, away from the published target
+	int64_t republished = 0;
+	for (int i = 0; i < 40 && republished == 0; ++i)
+	{
+		chase.step();
+		const auto [target, sequence] = chase.follower.cueTarget();
+		if (sequence != 0 && sequence != publishedSequence)
+			republished = target;
+	}
+	REQUIRE(republished != 0);
+	CHECK(republished < published); // published at the new place, not where it was
+	CHECK(republished > 5 * 48000);
+	// The follower moves playback within about the horizon — half a second, plus the timecode frame the jump back
+	// takes to come in — of the jump back.
+	const int64_t horizon = ((48000 / 2 + chase.frames - 1) / chase.frames) * chase.frames;
+	const int64_t quarter = 48000 / 100; // one quarter frame at 25 fps
+	const int64_t to = chase.until(300);
+	REQUIRE(to >= 0);
+	CHECK(to == republished);
+	CHECK(to >= 5 * 48000 - chase.frames);
+	CHECK(to - 5 * 48000 <= horizon + 8 * quarter + 8 * chase.frames);
+	CHECK(chase.playing);
+	CHECK(chase.follower.locked());
+}
+
+TEST_CASE(
+	"the follower still locks at the published target when the cue side answers beyond the first horizon", "[unit]")
+{
+	Chase chase;
+	chase.frames = 256;   // a device's block: the first horizon is 94 of them, 24064 frames
+	chase.cueDelay = 100; // the cue side answers 100 blocks — 25600 frames — after the publication
+	CHECK(chase.step() == SyncFollower::g_keep); // nothing came in yet
+	// The first answer comes after the timecode has passed the first published target, so the follower publishes
+	// further ahead; the timecode reaches that target while its answer is on time, and the follower locks there.
+	int64_t published = 0;
+	int64_t to = SyncFollower::g_keep;
+	for (int i = 0; i < 500 && to == SyncFollower::g_keep; ++i)
+	{
+		to = chase.step();
+		const auto [target, sequence] = chase.follower.cueTarget();
+		if (sequence != 0)
+			published = target;
+	}
+	REQUIRE(to >= 0);
+	CHECK(to == published);
+	CHECK(chase.follower.locked());
+}
+
 TEST_CASE("the follower stops after Drop Out Frames without timecode and waits Inhibit Restart before it locks again",
 	"[unit]")
 {

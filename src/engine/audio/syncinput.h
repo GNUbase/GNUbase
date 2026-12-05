@@ -96,6 +96,7 @@ namespace gnubase::engine
 		time::Samples m_target = 0;
 		bool m_pending = false;         // a start or move is published and waits for its cue
 		time::Samples m_publish = 0;    // the published target, fixed while the cue is pending
+		time::Samples m_horizon = 0;    // how far ahead of the timecode the published target is
 		uint64_t m_sequence = 0;        // the last published sequence number, counted up across resets
 		uint64_t m_pendingSequence = 0; // the first sequence of the pending chase
 		CueAck m_ack;                   // the latest acknowledgement the cue side sent

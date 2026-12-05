@@ -62,8 +62,11 @@ half a second ahead of the timecode, a whole number of blocks, kept fixed while 
 or the offline render loop, before each block — cues the streams there and answers once their voices are buffered
 (`acknowledgeCue`). The follower moves playback to the cued target in the block where the timecode reaches it, so that
 block plays from a voice waiting there instead of silence, counted as dropouts; until then the transport goes on as it
-is, and if the answer comes after the timecode has passed the published target, the follower publishes a new one
-further ahead. A stop needs no cue and happens at once.
+is. If the answer comes after the timecode has passed the published target, the follower publishes a new one further
+ahead, doubling the horizon at each late answer up to the cue's two-second window, and resets it once following
+locks — a cue side that is always slower than the last horizon would never be answered in time. If the timecode
+jumps back, away from the published target, the follower publishes at the new place. A stop needs no cue and happens
+at once.
 
 ## Timing
 
@@ -92,7 +95,9 @@ clocks or none for a while; so is a start time or frame rate change for MTC.
 
 `tests/syncinput_tests.cpp`: the follower locked to a `SyncGenerator` master at its exact position at every project
 frame rate, after more Lock Frames, and with a timecode before the start time; it locks where the cue is when the cue
-side answers 50 blocks after the publication; Drop Out Frames and Inhibit Restart; a
+side answers 50 blocks after the publication, and still at the published target when the answer comes beyond the first
+horizon; it publishes again where a jump back takes the timecode while a target is pending, and moves there within
+about the horizon; Drop Out Frames and Inhibit Restart; a
 jump of the master, a stop here and Auto-Detect Frame Rate Changes on and off; and `sync.set` following quarter frames
 sent to a dummy loopback port through the dummy device, until they drop out, again after the device opens anew, and
 not from another input unless `mtcInput` is `all`. With the render loop answering each published chase, an audio track's
