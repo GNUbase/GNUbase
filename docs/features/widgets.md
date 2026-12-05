@@ -262,6 +262,15 @@ code sets a color, since there the color is the user's data: `background-color` 
 allow (`tests/stylerules_tests.cpp` lists the files that may). Dialogs put the
 picker next to their OK and Cancel buttons. Not yet: the reference's context menu to copy, paste and reset colors.
 
+## Fade display
+
+`<fadedisplay>` shows a fade's curve (reference manual pp. 386, 390), from its attributes as `audioEvent.setFades`
+takes a fade: `shape`, `interpolation`, and `points` as `position:gain` pairs separated by spaces, a fade out's
+(`fade="out"`) backwards. A press on a point grabs it, elsewhere it adds a point there; a drag moves it between its
+neighbours, and a release outside the display removes it. Each change sets `points` and sends `change` with them as
+`value`. The curve and the points' handles are two `<curve>` elements over it, which the themes style as they style
+the automation curves, so the widget needs no colors of its own. The fade dialog uses it ([fades.md](fades.md)).
+
 ## Checks
 
 `tests/widgets_tests.cpp` drives each widget in the app's UI (`test::UiApp`, [ui-tests.md](ui-tests.md)) through

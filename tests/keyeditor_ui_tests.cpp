@@ -977,6 +977,17 @@ TEST_CASE("with Sizing Applies Time Stretch a resize stretches the selected note
 	// One undo step restores every note.
 	f.app.call("history.undo");
 	REQUIRE(f.app.waitUntil([&] { return f.partNotes() == before; }));
+
+	// With a Stretch Curve of 1 it is a ritardando (midi.stretch): the second note starts at a quarter of the new
+	// span, the first one ends there, and the second gets the rest.
+	f.settle(); // the notes shown where the undo put them
+	f.app.call("settings.set", {{"key", "editing.stretchCurve"}, {"value", 1.0}});
+	f.app.shell().step(std::chrono::milliseconds(0)); // settings.changed
+	f.drag(f.at(7.95, 62), f.at(12, 62));
+	REQUIRE(f.app.waitUntil([&] { return f.note(ids[1]).at("position") != g_quarter; }));
+	CHECK(f.note(ids[1]).at("position") == 3 * g_quarter / 4);
+	CHECK(f.note(ids[0]).at("length") == 3 * g_quarter / 4);
+	CHECK(f.note(ids[1]).at("length") == 9 * g_quarter / 4);
 }
 
 TEST_CASE("with Sizing Applies Time Stretch a start resize moves the span's start, shown while dragging, and nothing "

@@ -30,12 +30,26 @@ namespace gnubase::engine::metronome
 
 namespace gnubase::engine
 {
+	struct MidiSequence;
+
 	// The events of one kind, in time order, for chasing: a run of an index's events, or of an order vector.
 	struct ChaseLane
 	{
-		uint32_t kind = 0; // channel * 128 + pitch or number; programs and pitch bends follow (MidiSequencer::g_chased)
+		// channel * 128 + pitch or number; programs and pitch bends follow; then the sequence's registered and
+		// assignable parameters, one slot each (ChaseParameter, MidiSequence::parameters)
+		uint32_t kind = 0;
 		uint32_t first = 0;
 		uint32_t last = 0;
+	};
+
+	// A registered or assignable parameter that a sequence's chase keeps: slot i's kind is g_notes + 32 + i
+	// (MidiSequencer::g_chased). Numbered when the chase index is built, on the command thread (makeChaseTrack), so the
+	// sequencer needs a slot per parameter the sequence has, not per MIDI channel and number (#2331).
+	struct ChaseParameter
+	{
+		bool registered = false; // false: assignable
+		uint8_t channel = 0;
+		uint16_t number = 0; // 0 to g_maxParameterNumber
 	};
 
 	// Controller events that can be chased (control changes, program changes and pitch bends), sorted by kind, then
@@ -65,21 +79,22 @@ namespace gnubase::engine
 		std::shared_ptr<const std::atomic<HeardAgain>> heardAgain;
 		// The kinds (ChaseLane::kind) its channel sends again when it is heard again after a move (channelChaseKinds),
 		// before the chase: their latest event is chased whichever track it is on, as at a jump.
-		std::vector<uint16_t> channelKinds;
+		std::vector<uint32_t> channelKinds;
 	};
 
 	// Command thread: the chase index of a track's controller events (sorted by position, each with the index of its
 	// part in parts, or g_soundSlotPart for a sound slot's output events, which go to ChaseTrack::slots) and MIDI parts
-	// (sorted by start).
-	ChaseTrack makeChaseTrack(const std::vector<RenderController>& controllers, const std::vector<RenderPart>& parts);
+	// (sorted by start). The sequence's registered and assignable parameters get their slots in sequence.parameters.
+	ChaseTrack makeChaseTrack(
+		const std::vector<RenderController>& controllers, const std::vector<RenderPart>& parts, MidiSequence& sequence);
 
 	// Command thread: the kinds of controller events (ChaseLane::kind) that a MIDI channel's own values and automation
 	// send (channelAutomation): its program, with bank select if it has a bank, its MIDI volume and pan, and its
 	// controller and pitch bend automation.
-	std::vector<uint16_t> channelChaseKinds(const RenderChannel& channel);
+	std::vector<uint32_t> channelChaseKinds(const RenderChannel& channel);
 
 	// An event of a chase kind (ChaseLane::kind), at offset 0 and without a value.
-	graph::ProcessEvent chaseKindEvent(uint16_t kind) noexcept;
+	graph::ProcessEvent chaseKindEvent(uint32_t kind) noexcept;
 
 	// What a track's sequencer is to the MIDI effects in its slots: their plugin host, which hands the built-in ones
 	// the project's tempo map of the block they process.
@@ -159,6 +174,9 @@ namespace gnubase::engine
 		// tracks routed to it that the mute button doesn't mute, so they are chased by time across them. A MIDI track
 		// routed to an instrument chases its own into its strip (chaseIntoStrip).
 		std::vector<ChaseTrack> chase;
+		// The chase's registered and assignable parameter slots (ChaseParameter): slot i's kind in chase is
+		// g_notes + 32 + i. Filled in by makeChaseTrack, on the command thread.
+		std::vector<ChaseParameter> parameters;
 		// A MIDI track routed to an instrument: its chase goes to stripChase() instead of its output, so its strip
 		// knows which pedals are down, and a mute button keeps the values for unmuting (ChannelStrip).
 		bool chaseIntoStrip = false;
@@ -236,7 +254,9 @@ namespace gnubase::engine
 	// started, with its velocity, until its end, or for a sample if it is an articulation map's key switch that ended
 	// (RenderNote::keySwitch); then the notes that start there. A locate while stopped chases the
 	// controller events alone, up to and including those at the cursor. A chase takes a binary search per kind of
-	// event.
+	// event. A registered or assignable controller is chased by its number, as the four control changes it plays as
+	// (#2331): the last value of each registered and assignable parameter the sequence has, one compact slot each
+	// (ChaseParameter), so a sequencer's chase stays small however many there are.
 	//
 	// A soloed-out or disabled MIDI track's parts aren't in the sequence, nor a disabled instrument track's, so a jump
 	// or playback while it isn't heard doesn't chase or play them. When it is heard again (ChaseTrack::heardAgain),
@@ -265,8 +285,13 @@ namespace gnubase::engine
 		// The parameter ids below it, per effect, whose automated values a new instance of the effect takes (a test
 		// checks that every MIDI effect's are).
 		static constexpr size_t g_automated = 16;
-		// What is chased by itself: a control change per channel and number, a program and a pitch bend per channel.
-		static constexpr size_t g_chased = g_notes + (size_t{16} * 2);
+		// The most parameter slots a sequence's chase can have: a registered or assignable parameter beyond them
+		// isn't chased. What a chase keeps of the parameters, after the pitch bends, one slot each (#2331); a slot
+		// costs 21 bytes of the sequencer, so it stays small enough for the stack.
+		static constexpr size_t g_parameterSlots = 1024;
+		// What is chased by itself: a control change per channel and number, a program and a pitch bend per channel,
+		// and a parameter slot per registered or assignable parameter the sequence has.
+		static constexpr size_t g_chased = g_notes + (size_t{16} * 2) + g_parameterSlots;
 
 		// effects makes the MIDI effects' plugins by "builtin:" and the effect's id; nullptr: the
 		// processors::BuiltinFactory every sequencer shares.
@@ -460,22 +485,21 @@ namespace gnubase::engine
 		// A chase of the tracks heard again in this block, unless a jump chases there anyway.
 		void chaseHeardAgain(const MidiSequence& sequence, int64_t position, uint8_t chase, bool stopped) noexcept;
 		void consider(const ChaseIndex& index, uint16_t track, int64_t position, uint8_t chase, bool stopped) noexcept;
-		bool sendChased(uint32_t offset, graph::EventBuffer& out) noexcept;
+		bool sendChased(const MidiSequence& sequence, uint32_t offset, graph::EventBuffer& out) noexcept;
 		// Starts the notes that sound at a position; false if the buffer was full before it started them all.
 		bool chaseNotes(
 			const MidiSequence& sequence, int64_t position, uint32_t offset, graph::EventBuffer& out) noexcept;
 
-		// A controller event to chase.
+		// A controller event to chase, at the kind it is stored under (m_chased's index): below the parameter slots
+		// its type and channel come from the kind; a parameter slot's come from the sequence's
+		// MidiSequence::parameters.
 		struct Chased
 		{
 			int64_t position = std::numeric_limits<int64_t>::min(); // where it was; the minimum: none of its kind
-			bool played = false; // one of its kind is at the position and plays there: not chased
 			uint32_t value = 0;
-			uint16_t track = 0; // in MidiSequence::chase
-			uint32_t kind = 0;
-			ControllerType type = ControllerType::Control;
-			uint8_t number = 0;
-			uint8_t channel = 0;
+			uint16_t track = 0;  // in MidiSequence::chase
+			uint8_t number = 0;  // the program's, which its kind doesn't hold
+			bool played = false; // one of its kind is at the position and plays there: not chased
 		};
 
 		// The effects' plugin host, which the effects keep: before the sequences and slots that hold them, so it goes
@@ -494,11 +518,17 @@ namespace gnubase::engine
 		int64_t m_cursor = -1;     // while stopped, the position whose controller events were sent last; -1 if unknown
 		bool m_chaseNotes = false; // whether the last jump has yet to chase the notes
 		bool m_resetChase = false; // a reset: do not chase controllers back into the first stopped block
-		// The controller events to chase: while finding, by kind; then the first m_chasedCount in time order, of
-		// which the first m_chasedSent were sent.
+		// The controller events to chase: while finding, by kind (m_chased); then m_chasedOrder's first m_chasedCount
+		// kinds, in time order, of which the first m_chasedSent were sent. While finding, m_chasedOrder's first
+		// m_touchedCount kinds are those m_chased holds, so that a chase finds them without scanning all g_chased.
 		std::array<Chased, g_chased> m_chased{};
+		std::array<uint32_t, g_chased> m_chasedOrder{};
 		size_t m_chasedCount = 0;
 		size_t m_chasedSent = 0;
+		size_t m_touchedCount = 0;
+		// The sequence whose kinds the pending chase holds (findChased set it); the audio thread alone. A parameter
+		// slot of another sequence could name another parameter, so sendChased doesn't send it.
+		size_t m_chasedSerial = 0;
 		std::array<uint32_t, 2 * g_notes> m_chasedNotes{}; // while chasing: the notes to start, as indices into notes
 		std::array<bool, g_chased> m_resent{}; // while chasing tracks heard again: the kinds their channels sent
 		graph::EventBuffer m_input;

@@ -219,7 +219,7 @@ bars, and under it, beside the fader's volume, the Meter Peak Level
 mixers read them through `ui::MeterReader`, the UI's one reader of the meters, which the right zone's meter display
 shares ([metering.md](metering.md)). A VCA fader's meter sums its channels' outputs after their faders and panners,
 whatever `meter.position` says ([link-groups.md](link-groups.md)). The input and output channels' strips, the busses',
-have their bus's meter without a fader, and over it a clipping indicator (`.mixer-clip`, p. 468), which turns
+have their bus's meter, and over it a clipping indicator (`.mixer-clip`, p. 468), which turns
 `.clipped` once the bus's peak maximum reached 0 dBFS and stays so until the meters are reset: a click on it resets
 them as a click on the peak level does.
 
@@ -238,8 +238,7 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 
 The Zones tab (locking channels to the left and right), the History tab, the Snapshots tab and the toolbar's snapshot
 buttons (the snapshots themselves are in the engine: [mixer-snapshots.md](mixer-snapshots.md)) and the right zone; the
-channel overview, the meter bridge, the inserts section (#113) and the channel meters' colors (the +3 dB digital scale's
-color handles, pp. 467-468, [metering.md](metering.md)); channel visibility configurations, linking mixers
+channel overview, the meter bridge and the inserts section (#113); channel visibility configurations, linking mixers
 ([link-groups.md](link-groups.md) links channels), the zoom palette's Set Number of Channels and the transport buttons
 of the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and
 the Functions menu's other items (pp. 461-462): Scroll to Selected Channel, Link Sections to Configurations, Control
