@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <string>
+#include <vector>
+
+// Writes OMF 2.0 files for omfFile.export (#202, docs/features/omf.md): objects of a class with named properties,
+// saved as the Bento container that omf::read() reads. Values go into the file in the order they were set, followed
+// by the table of contents and the label. References are keys into a list of (key, object) pairs that the referencing
+// object holds; with referenceLists that list is an object of its own that the object's first property names. That and
+// bigEndian are layouts that files in the wild use, for the reader's tests; the export writes the default one.
+namespace gnubase::engine::omf
+{
+	class Writer
+	{
+	public:
+		explicit Writer(bool bigEndian = false, bool referenceLists = false)
+			: m_bigEndian(bigEndian), m_referenceLists(referenceLists)
+		{
+		}
+
+		// A new object of a class (4 letters, such as "SCLP"); returns its number.
+		uint32_t add(const char* type);
+		void set(uint32_t object, std::string name, std::string type, std::vector<uint8_t> bytes);
+		// A value that is a whole file, such as embedded media: save() copies it into the OMF file.
+		void setFile(uint32_t object, std::string name, std::string type, std::filesystem::path file);
+		void integer(uint32_t object, std::string name, int64_t value, std::string type = "omfi:Int32");
+		void text(uint32_t object, std::string name, const std::string& value);
+		void rate(uint32_t object, std::string name, uint32_t numerator); // an omfi:Rational of numerator/1
+		void uid(uint32_t object, std::string name, uint32_t major, uint32_t minor = 0); // a mob ID: 7, major, minor
+		void timeStamp(uint32_t object, std::string name, uint32_t seconds);             // since 1970, in GMT
+		void reference(uint32_t object, std::string name, uint32_t target);
+		void references(uint32_t object, std::string name, const std::vector<uint32_t>& targets);
+		// Throws Error (omf.h) when a file can't be read or written or the OMF file would be 4 GiB or more; the
+		// partly written file is removed.
+		void save(const std::filesystem::path& path) const;
+
+	private:
+		struct Property
+		{
+			std::string name;
+			std::string type;
+			std::vector<uint8_t> bytes;
+			std::filesystem::path file; // instead of bytes, if not empty
+		};
+
+		std::vector<uint8_t> number(uint64_t value, size_t size) const;
+		uint32_t key(uint32_t object, uint32_t target);
+
+		bool m_bigEndian;
+		bool m_referenceLists;
+		std::vector<std::vector<Property>> m_objects;
+		std::map<uint32_t, std::map<uint32_t, uint32_t>> m_keys; // by object: target to key
+	};
+}

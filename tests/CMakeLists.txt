@@ -52,6 +52,7 @@ add_executable(gnubase-tests
 	audioquantize_tests.cpp
 	audioquantize_ui_tests.cpp
 	automation_tests.cpp
+	automationtrim_tests.cpp
 	automationpanel_ui_tests.cpp
 	automationtracks_tests.cpp
 	backup_tests.cpp
@@ -70,6 +71,7 @@ add_executable(gnubase-tests
 	comping_tests.cpp
 	controllerlanes_tests.cpp
 	controllerlanes_ui_tests.cpp
+	converttracks_ui_tests.cpp
 	coverage_tests.cpp
 	dawproject_tests.cpp
 	debugreports.cpp

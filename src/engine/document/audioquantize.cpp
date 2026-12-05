@@ -73,26 +73,6 @@ namespace gnubase::engine
 			return std::llround(dsp::warpTarget(map, static_cast<double>(frame)));
 		}
 
-		// Adds a warp marker at the clip frame where it changes nothing, unless there is one or it wouldn't fit
-		// between its neighbors. Returns whether it added one.
-		bool addNeutralMarker(Clip& clip, time::Samples length, time::Samples frame)
-		{
-			std::vector<WarpMarker>& markers = clip.warp.markers;
-			if (frame <= 0 || frame >= length)
-				return false;
-			const auto next = std::find_if(
-				markers.begin(), markers.end(), [frame](const WarpMarker& marker) { return marker.position >= frame; });
-			if (next != markers.end() && next->position == frame)
-				return false;
-			const time::Samples target = markedFrame(markers, length, frame);
-			const time::Samples before = next == markers.begin() ? 0 : std::prev(next)->target;
-			const time::Samples after = next == markers.end() ? length : next->target;
-			if (target <= before || target >= after)
-				return false;
-			markers.insert(next, {frame, target});
-			return true;
-		}
-
 		// Quantizes the warp markers inside one event (positions after its offset and before its end), or inside the
 		// part of it in range (project samples, #1579).
 		void quantizeMarkers(Project& project, const AudioEvent& event, const midi::QuantizeGrid& grid,
@@ -724,6 +704,24 @@ namespace gnubase::engine
 			}
 			return {{"clips", std::move(clips)}};
 		}
+	}
+
+	bool addNeutralMarker(Clip& clip, time::Samples length, time::Samples frame)
+	{
+		std::vector<WarpMarker>& markers = clip.warp.markers;
+		if (frame <= 0 || frame >= length)
+			return false;
+		const auto next = std::find_if(
+			markers.begin(), markers.end(), [frame](const WarpMarker& marker) { return marker.position >= frame; });
+		if (next != markers.end() && next->position == frame)
+			return false;
+		const time::Samples target = markedFrame(markers, length, frame);
+		const time::Samples before = next == markers.begin() ? 0 : std::prev(next)->target;
+		const time::Samples after = next == markers.end() ? length : next->target;
+		if (target <= before || target >= after)
+			return false;
+		markers.insert(next, {frame, target});
+		return true;
 	}
 
 	bool quantizeEventStart(const Project& project, AudioEvent& event, const midi::QuantizeGrid& grid)

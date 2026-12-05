@@ -1,0 +1,156 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The merge mono to multi-channel dialog (reference manual pp. 211-212, docs/features/multichannel-tracks.md):
+     app::AppUi opens it (the UI command project.convertMergeToMultiChannel, Project > Convert Tracks > Mono to
+     Multi-Channel). Its Lua fills the destination formats from track.mergeToMultiChannel's schema, sends it with the
+     selected tracks when Selected Tracks is on, and shows the engine's refusal in the dialog. -->
+<rml>
+<head>
+	<title>Merge Mono to Multi-Channel</title>
+	<style>
+		dialog
+		{
+			width: 380dp;
+		}
+
+		.section
+		{
+			margin: 10dp 12dp 0 12dp;
+		}
+
+		.section .title
+		{
+			margin-bottom: 2dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 3dp 12dp 0 12dp;
+		}
+
+		.row label
+		{
+			margin-left: 6dp;
+		}
+
+		.row select
+		{
+			width: 160dp;
+			margin-left: 6dp;
+		}
+
+		#merge-message
+		{
+			flex: 1;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+	<script>
+		MergeToMultiChannel = {}
+		local dialog = MergeToMultiChannel
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function checked(document, id)
+			local element = document:GetElementById(id)
+			return element ~= nil and element:HasAttribute("checked")
+		end
+
+		function dialog.load(document)
+			-- The destination formats (reference manual p. 212), the multichannel ones of the command's enum.
+			local options = {}
+			for _, command in ipairs(gnubase.engine.commands().commands) do
+				if command.name == "track.mergeToMultiChannel" then
+					for _, name in ipairs(command.parameters.properties.format.enum) do
+						if name ~= "mono" then
+							options[#options + 1] = '<option value="' .. name .. '"' ..
+								(#options == 0 and " selected" or "") .. ">" .. name .. "</option>"
+						end
+					end
+				end
+			end
+			document:GetElementById("destination-format").inner_rml = table.concat(options)
+			-- Selected Tracks waits for a selection in the project window (reference manual p. 212).
+			if #gnubase.ui.projectSelection().tracks == 0 then
+				document:GetElementById("source-selected"):SetAttribute("disabled", "")
+			end
+		end
+
+		-- OK sends track.mergeToMultiChannel with what the dialog chose; a refusal stays in the dialog.
+		function dialog.ok(document)
+			local parameters = {}
+			if checked(document, "source-selected") then
+				parameters.tracks = gnubase.ui.projectSelection().tracks
+				if #parameters.tracks == 0 then
+					document:GetElementById("merge-message").inner_rml = "No tracks are selected."
+					return
+				end
+			end
+			parameters.format = tostring(document:GetElementById("destination-format"):GetAttribute("value") or "stereo")
+			parameters.source = checked(document, "source-mute") and "mute"
+				or checked(document, "source-delete") and "delete" or "keep"
+			local ok, result = pcall(gnubase.track.mergeToMultiChannel, parameters)
+			if not ok then
+				document:GetElementById("merge-message").inner_rml = escape(result)
+			else
+				document:Close()
+			end
+		end
+	</script>
+</head>
+<body onshow="MergeToMultiChannel.load(document)">
+	<dialog id="merge-to-multichannel-dialog">
+		<div class="dialog-titlebar">Merge Mono to Multi-Channel</div>
+		<div class="section">
+			<div class="title">Source Tracks</div>
+			<div class="row">
+				<input type="radio" id="source-all" name="source-tracks" checked=""/>
+				<label for="source-all">All Mono Tracks</label>
+			</div>
+			<div class="row">
+				<input type="radio" id="source-selected" name="source-tracks"/>
+				<label for="source-selected">Selected Tracks</label>
+			</div>
+		</div>
+		<div class="section">
+			<div class="title">Options</div>
+			<div class="row">
+				<input type="radio" id="source-keep" name="source" checked=""/>
+				<label for="source-keep">Keep Source Tracks</label>
+			</div>
+			<div class="row">
+				<input type="radio" id="source-mute" name="source"/>
+				<label for="source-mute">Mute Source Tracks</label>
+			</div>
+			<div class="row">
+				<input type="radio" id="source-delete" name="source"/>
+				<label for="source-delete">Delete Source Tracks</label>
+			</div>
+		</div>
+		<div class="section">
+			<div class="title">Destination Format</div>
+			<div class="row">
+				<select id="destination-format" title="Destination Format"/>
+			</div>
+		</div>
+		<div class="row" id="merge-message"/>
+		<div class="row buttons">
+			<button result="cancel">Cancel</button>
+			<button id="merge-ok" class="primary" onclick="MergeToMultiChannel.ok(document)">OK</button>
+		</div>
+	</dialog>
+</body>
+</rml>
