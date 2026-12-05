@@ -1050,7 +1050,7 @@ TEST_CASE("with Sizing Applies Time Stretch a start resize moves the span's star
 	// Each end goes where the start of a note touching it goes: lengths of 3.2 sixteenths.
 	const int64_t length = 16 * g_sixteenth / 5;
 	CHECK(f.note(ids[0]).at("length") == length);
-	CHECK(f.note(ids[1]).at("position") == 4 * g_sixteenth + length);
+	CHECK(f.note(ids[1]).at("position") == (4 * g_sixteenth) + length);
 	CHECK(f.note(ids[1]).at("length") == length);
 	CHECK(otherNote().at("position") == 4 * g_sixteenth / 5);
 	CHECK(otherNote().at("length") == length);
