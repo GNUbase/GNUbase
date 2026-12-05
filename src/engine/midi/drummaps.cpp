@@ -446,15 +446,19 @@ namespace gnubase::engine::midi
 				"its channel to the MIDI output port of the sound's output or, for a sound set to Default, to "
 				"output, a MIDI output port by its key (backend/out/id), as channel.set midiPort takes it, which "
 				"the setup's Output pop-up menu chooses. velocity (1-127, default 100) is the note-on's. A muted "
-				"sound plays nothing. Changes nothing and records no undo step. Returns the port, channel and "
-				"note sent.",
-				{{"type", "object"}, {"additionalProperties", false}, {"required", {"map", "pitch"}},
+				"sound plays nothing. With on false, port, channel and note may be given instead of map and pitch "
+				"to end exactly what an earlier call returned, without reading the map, so the note ends as it "
+				"started even when the sound or the map has changed meanwhile. Changes nothing and records no undo "
+				"step. Returns the port, channel and note sent.",
+				{{"type", "object"}, {"additionalProperties", false}, {"required", Json::array()},
 					{"properties",
 						{{"map", idSchema},
 							{"pitch", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_drumSounds - 1}}},
 							{"on", {{"type", "boolean"}}},
 							{"velocity", {{"type", "integer"}, {"minimum", 1}, {"maximum", 127}}},
-							{"output", stringSchema}}}},
+							{"output", stringSchema}, {"port", stringSchema},
+							{"channel", {{"type", "integer"}, {"minimum", 0}, {"maximum", 15}}},
+							{"note", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}}}},
 				{{"type", "object"}, {"additionalProperties", false},
 					{"properties", {{"port", stringSchema}, {"channel", idSchema}, {"note", idSchema}}},
 					{"required", {"port", "channel", "note"}}},
@@ -462,26 +466,44 @@ namespace gnubase::engine::midi
 			[&model, &audio](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				const ObjectId mapId = parameters.at("map").get<ObjectId>();
-				const Project& project = model.project();
-				const auto found = project.drumMaps.find(mapId);
-				require(found != project.drumMaps.end(), "no drum map " + std::to_string(mapId));
-				const int pitch = parameters.at("pitch").get<int>();
-				const DrumSound& sound = found->second.sounds.at(static_cast<size_t>(pitch));
-				const std::string port =
-					!sound.output.empty() ? sound.output : parameters.value("output", std::string());
-				require(!port.empty(), "the sound's output is Default: give the output port");
-				require(sound.output.empty() || !parameters.contains("output"),
-					"the sound plays on its own output " + sound.output);
-				const auto channel = static_cast<uint8_t>(sound.channel >= 0 ? sound.channel : 0);
 				const bool on = parameters.value("on", true);
+				std::string port;
+				uint8_t channel = 0;
+				int note = 0;
+				bool muted = false;
+				if (!on && parameters.contains("port") && parameters.contains("channel") && parameters.contains("note"))
+				{
+					// A note-off of exactly what an earlier note-on sent: the map isn't read, so the note ends as
+					// it started even when the sound or the map changed meanwhile.
+					port = parameters.at("port").get<std::string>();
+					channel = parameters.at("channel").get<uint8_t>();
+					note = parameters.at("note").get<int>();
+				}
+				else
+				{
+					require(parameters.contains("map") && parameters.contains("pitch"),
+						"give map and pitch, or port, channel and note for a note-off");
+					const ObjectId mapId = parameters.at("map").get<ObjectId>();
+					const Project& project = model.project();
+					const auto found = project.drumMaps.find(mapId);
+					require(found != project.drumMaps.end(), "no drum map " + std::to_string(mapId));
+					const int pitch = parameters.at("pitch").get<int>();
+					const DrumSound& sound = found->second.sounds.at(static_cast<size_t>(pitch));
+					port = !sound.output.empty() ? sound.output : parameters.value("output", std::string());
+					require(!port.empty(), "the sound's output is Default: give the output port");
+					require(sound.output.empty() || !parameters.contains("output"),
+						"the sound plays on its own output " + sound.output);
+					channel = static_cast<uint8_t>(sound.channel >= 0 ? sound.channel : 0);
+					note = sound.oNote;
+					muted = sound.mute;
+				}
 				audio::MidiMessage message;
 				message.size = 3;
-				message.bytes = {static_cast<uint8_t>((on ? 0x90 : 0x80) | channel), sound.oNote,
+				message.bytes = {static_cast<uint8_t>((on ? 0x90 : 0x80) | channel), static_cast<uint8_t>(note),
 					static_cast<uint8_t>(on ? parameters.value("velocity", 100) : 0)};
-				if (!sound.mute)
+				if (!muted)
 					require(audio.playMidiOutput(port, message), "no MIDI output port " + port);
-				return Json{{"port", port}, {"channel", channel}, {"note", sound.oNote}};
+				return Json{{"port", port}, {"channel", channel}, {"note", note}};
 			});
 	}
 }

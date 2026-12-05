@@ -8,7 +8,8 @@
      value, mute, the I-note and O-note as a name such as C1 or a number, the channel as 1-16 or Any and the output as a
      pop-up of the MIDI output ports (Default for the track's). A change the engine refuses shows its message and the
      field as it was. A click on a sound's pitch auditions it (drumMap.audition), on the sound's own output or, for a
-     Default sound, on the Output pop-up in the lower left corner (p. 1236). It follows drumMap.added, changed and
+     Default sound, on the Output pop-up in the lower left corner (p. 1236); the note that sounds ends as it started,
+     with the port, channel and note the note-on sent. It follows drumMap.added, changed and
      removed, midi.changed and project.reset, so that it shows the maps and the ports as they are after a load, an undo
      or a change through MCP or Lua; it selects a map that comes. -->
 <rml>
@@ -136,7 +137,7 @@
 		local selected = 1
 		local outputPorts = {} -- the MIDI output ports of midi.ports: {key, name}, as a chooser lists them
 		local auditionOutput = "" -- the Output pop-up's port, for a Default sound auditioned here (p. 1236)
-		local sounding = nil -- {map, pitch, output} of the auditioned note that is on, or nil
+		local sounding = nil -- the note-on's result {port, channel, note} of the auditioned note that is on, or nil
 
 		local function escape(text)
 			return (tostring(text):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;"))
@@ -494,24 +495,22 @@
 			if sound.output == "" then
 				parameters.output = auditionOutput
 			end
-			local ok, failure = pcall(gnubase.drumMap.audition, parameters)
+			local ok, result = pcall(gnubase.drumMap.audition, parameters)
 			if ok then
-				sounding = {map.id, pitch, sound.output == "" and auditionOutput or nil}
+				sounding = result -- the {port, channel, note} the note-on sent
 			else
-				message(document, failure)
+				message(document, result)
 			end
 		end
 
-		-- Ends the auditioned note, if one sounds.
+		-- Ends the auditioned note, if one sounds: exactly the port, channel and note the note-on sent, so the
+		-- note ends as it started even when the sound or the map changed meanwhile.
 		function dialog.endAudition()
 			if sounding == nil then
 				return
 			end
-			local off = {map = sounding[1], pitch = sounding[2], on = false}
-			if sounding[3] ~= nil then
-				off.output = sounding[3]
-			end
-			pcall(gnubase.drumMap.audition, off)
+			pcall(gnubase.drumMap.audition,
+				{on = false, port = sounding.port, channel = sounding.channel, note = sounding.note})
 			sounding = nil
 		end
 

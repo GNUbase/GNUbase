@@ -582,6 +582,30 @@ TEST_CASE("the Drum Map Setup's Output pop-up and auditioning a sound in the set
 	CHECK(heard.at(3) == std::vector<int>({0x80, 52}));
 }
 
+TEST_CASE("the setup's audition ends the note as it started when its sound changes meanwhile", "[ui]")
+{
+	Fixture f;
+	f.app.call("drumMap.set",
+		{{"map", f.map}, {"sounds", {{{"pitch", 2}, {"oNote", 50}, {"channel", 5}, {"output", "dummy/out/Synth"}}}}});
+	f.click(of("#drum-map"));
+	f.click(of("#drum-map-menu menuitem[drum-map-action=setup]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#drum-maps listitem").size() == 2; })); // GM Map, Kit
+	const std::string kick = ".sound-row[pitch=\"2\"] ";
+	// What arrives at the loopback's input when the port is played.
+	std::vector<std::vector<int>> heard;
+	auto input = f.ports->openInput("Synth", [&heard](const audio::MidiMessage& message, HostTime)
+		{ heard.push_back({message.bytes[0], message.bytes[1]}); });
+	f.click(of(kick + ".pitch"));
+	REQUIRE(f.app.waitUntil([&] { return heard.size() == 1; }));
+	CHECK(heard.at(0) == std::vector<int>({0x95, 50}));
+	// The sound's O-note changes and it is muted; closing the setup still ends the original note, on the
+	// original port and channel.
+	f.app.call("drumMap.set", {{"map", f.map}, {"sounds", {{{"pitch", 2}, {"oNote", 60}, {"mute", true}}}}});
+	f.click(of("#drum-maps-close"));
+	REQUIRE(f.app.waitUntil([&] { return heard.size() == 2; }));
+	CHECK(heard.at(1) == std::vector<int>({0x85, 50}));
+}
+
 TEST_CASE("with Show Note Length the object selection tool and the drumstick resize notes at their ends", "[ui]")
 {
 	Fixture f;

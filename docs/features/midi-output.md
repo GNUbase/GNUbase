@@ -104,7 +104,9 @@ instrument and a port another sound still uses, live transposed notes, muting ev
 output, MIDI expression points keeping their sound's port after transposition with a shared key and channel, and the
 note-off of a sound that leaves its port, and `drumMap.audition` sending a sound's O-note on its channel to its own
 port, or to the Drum Map Setup's Output pop-up's port for a Default sound (reference manual p. 1236, the setup's
-auditioning), a muted sound playing nothing. `tests/rtcheck_tests.cpp` also covers live drum notes sharing a pitch on
+auditioning), a muted sound playing nothing, and a note-off given the port, channel and note the note-on sent ending
+exactly those without reading the map, so a note ends as it started when its sound changes meanwhile.
+`tests/rtcheck_tests.cpp` also covers live drum notes sharing a pitch on
 separate ports, transposition, graph changes and mute without allocating.
 
 Port send tests in `tests/midioutput_tests.cpp` cover MIDI and instrument tracks, sample timing, Pre, controllers, mute,

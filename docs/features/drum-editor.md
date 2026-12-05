@@ -192,7 +192,8 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
   list of the editor has the same chooser. The setup's Output pop-up in the lower left corner (p. 1236) chooses the
   port that a Default sound auditioned in the setup plays on, starting on the editor's active track's port when it has
   one: a click on a sound's pitch auditions it (`drumMap.audition`), on its own output, or on that port for a Default
-  sound, and the note that sounded before ends. The setup follows `midi.changed` too, so the choosers follow the ports.
+  sound, and the note that sounded before ends as it started, with the port, channel and note the note-on sent. The
+  setup follows `midi.changed` too, so the choosers follow the ports.
 
 `resources/styles/keyeditor.rcss` lays the list and the diamonds out; the themes color the list's rows
 (`tools/skin/generate.py`).
@@ -231,7 +232,8 @@ the pads they play; Create Drum Map from Instrument (p. 1238); reordering the li
   by MIDI modifiers, global or articulation transposition, parts and live input, note-offs kept on the original output
   after a routing edit, including an instrument and a port another sound still uses, muting each output, MIDI inserts
   preserving output metadata, independent chase and stop on two ports, and `drumMap.audition` playing a sound on its
-  own output or on the given port for a Default sound, a muted one playing nothing, with its refusals.
+  own output or on the given port for a Default sound, a muted one playing nothing, a note-off given the port, channel
+  and note the note-on sent ending exactly those without reading the map, with its refusals.
 - `tests/rtcheck_tests.cpp`: live drum notes sharing a pitch on separate ports, transposition, graph changes and mute
   without allocating.
 - `tests/midieffects_tests.cpp`: the sequencer clearing `drumSound` on the notes it maps, so that the inserts below the
@@ -256,7 +258,8 @@ the pads they play; Create Drum Map from Instrument (p. 1238); reordering the li
   changing each setting of a sound with its Output pop-up, refusing a wrong snap, adding and removing maps, following a
   map added elsewhere, and Save... and Load... through the file dialogs; the setup's Output pop-up in the lower left
   listing the ports, and a click on a sound's pitch auditioning it in the setup on its own output or on that port for a
-  Default sound, the note before ending and the last one ending when the setup closes; the MIDI menu's Drum Map Setup
+  Default sound, the note before ending and the last one ending when the setup closes, each with the port, channel
+  and note its note-on sent, also after the sound changed meanwhile; the MIDI menu's Drum Map Setup
   and O-Note Conversion; Show Drum Sounds with Events listing and gridding only the notes' sounds, the notes on their
   rows and the drumstick inserting on
   one, Solo Instrument's button, disabled and unlit without a map, and the Names menu's GM Default naming the list's
