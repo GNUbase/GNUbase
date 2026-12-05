@@ -42,14 +42,6 @@ namespace gnubase::test
 	std::filesystem::path patchedResources(const std::filesystem::path& folder, const std::string& document,
 		const std::string& from, const std::string& to);
 
-	// How long UiApp::waitUntil waits by default: longer in sanitizer builds, which run several times slower (as
-	// engine::g_callTimeout). Waits that expect to time out pass a short timeout of their own.
-#ifdef GNUBASE_SANITIZED
-	inline constexpr std::chrono::milliseconds g_waitTimeout = std::chrono::seconds(30);
-#else
-	inline constexpr std::chrono::milliseconds g_waitTimeout = std::chrono::seconds(5);
-#endif
-
 	// GNUbase's UI as the app shows it (app::AppUi), with the engine on the dummy device and the user settings in a
 	// temporary folder: GNUbase's fonts and themes, the user settings and the engine binding, and the main window,
 	// hidden and drawn with 4x MSAA, which every GPU has with the same sample positions. Tests drive it with

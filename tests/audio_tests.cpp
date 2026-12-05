@@ -787,10 +787,10 @@ TEST_CASE("audio.setPort renames and hides the device's ports, per device", "[un
 
 namespace
 {
-	// Waits until the transport has played past a position; false after five seconds.
+	// Waits until the transport has played past a position; false after test::g_waitTimeout.
 	bool waitForTransport(Client& client, int64_t past)
 	{
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
 		while (run(client, "transport.get").at("position").get<int64_t>() <= past)
 		{
 			if (std::chrono::steady_clock::now() > deadline)

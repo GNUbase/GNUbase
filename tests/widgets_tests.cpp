@@ -1392,8 +1392,7 @@ TEST_CASE("a tooltip that moves inside the window asks for the update that shows
 			const Rml::Vector2f end =
 				tooltip.GetAbsoluteOffset(Rml::BoxArea::Border) + tooltip.GetBox().GetSize(Rml::BoxArea::Border);
 			return end.x <= static_cast<float>(window.width) && end.y <= static_cast<float>(window.height);
-		},
-		std::chrono::seconds(1)));
+		}));
 }
 
 TEST_CASE("a tooltip doesn't outlive the element it belongs to", "[ui][slow]")
@@ -1430,7 +1429,7 @@ TEST_CASE("an element that replaces the one under a resting mouse gets its toolt
 	// new element under the mouse and hide the problem.
 	const auto showsAfterSteps = [&app, &tooltip](const char* title)
 	{
-		const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		const auto end = std::chrono::steady_clock::now() + test::g_waitTimeout;
 		while (std::chrono::steady_clock::now() < end)
 		{
 			app.shell().step(std::chrono::milliseconds(10));

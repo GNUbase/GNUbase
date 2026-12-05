@@ -3,6 +3,7 @@
 // previous pass by the change, keeping its shape.
 #include "engine/document/automationtrim.h"
 #include "engine/engine.h"
+#include "testutils/testutils.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -31,10 +32,10 @@ namespace
 		return result.value;
 	}
 
-	// Waits until the transport has played past a position; false after five seconds.
+	// Waits until the transport has played past a position; false after test::g_waitTimeout.
 	bool waitPast(Client& client, int64_t past)
 	{
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
 		while (run(client, "transport.get").at("position").get<int64_t>() <= past)
 		{
 			if (std::chrono::steady_clock::now() > deadline)
