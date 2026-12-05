@@ -1445,7 +1445,11 @@ namespace gnubase::ui
 		{
 			const std::string format = json.at("format").get<std::string>();
 			const bool switchable = format == "mono" || format == "stereo";
-			const std::string text = format == "mono" ? "1" : format == "stereo" ? "2" : format;
+			std::string text = format;
+			if (format == "mono")
+				text = "1";
+			else if (format == "stereo")
+				text = "2";
 			if (button->GetInnerRML() != text)
 				button->SetInnerRML(text);
 			if (switchable == button->HasAttribute("disabled"))
