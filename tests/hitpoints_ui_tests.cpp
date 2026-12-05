@@ -70,6 +70,8 @@ namespace
 
 		Json box(const std::string& selector) { return elements(selector).at(0).at("box"); }
 
+		std::string text(const std::string& selector) { return elements(selector).at(0).value("text", ""); }
+
 		bool has(const std::string& selector, const std::string& name)
 		{
 			const Json found = elements(selector);
@@ -211,6 +213,19 @@ TEST_CASE("Edit Hitpoints off and on while it detects starts one job, and a hitp
 		}));
 	CHECK(ended.at("state") == "failed");
 	CHECK(f.hitpoints() == inserted);
+	// The sample editor says why, and how to detect them again (#2313).
+	REQUIRE(f.app.waitUntil([&] { return !f.text("#se-process-message").empty(); }));
+	const std::string message = f.text("#se-process-message");
+	CHECK(message.find("Hitpoint detection failed") != std::string::npos);
+	CHECK(message.find("edited meanwhile") != std::string::npos);
+	CHECK(message.find("Remove All") != std::string::npos);
+
+	// Doing so, the message goes once that detection succeeds.
+	f.click(of("#se-remove-hitpoints"));
+	REQUIRE(f.app.waitUntil([&] { return f.hitpoints().empty(); }));
+	f.click(of("#se-edit-hitpoints"));
+	f.edit();
+	REQUIRE(f.app.waitUntil([&] { return f.text("#se-process-message").empty(); }));
 }
 
 TEST_CASE("Edit Hitpoints' gestures lock, disable, reset, insert and move hitpoints and play slices", "[ui]")
@@ -273,7 +288,7 @@ TEST_CASE("Edit Hitpoints' gestures lock, disable, reset, insert and move hitpoi
 		Json{{"clip", f.clip}, {"position", hitpoints.at(0).at("position")}, {"end", hitpoints.at(2).at("position")}});
 }
 
-TEST_CASE("the Hitpoints section's Create section makes MIDI notes and slices", "[ui]")
+TEST_CASE("the Hitpoints section's Create section makes MIDI notes, warp markers and slices", "[ui]")
 {
 	Fixture f;
 	f.edit();
@@ -294,6 +309,48 @@ TEST_CASE("the Hitpoints section's Create section makes MIDI notes and slices", 
 		CHECK(note.at("pitch") == 36);
 		CHECK(std::abs(note.at("velocity").get<double>() - (100.0 / 127.0)) < 1e-4); // as stored
 	}
+
+	// First Selected Track: the notes go to the selected MIDI track, in place of the part an earlier conversion made
+	// there (p. 647, #753).
+	// Without a MIDI or instrument track selected, it says so and makes nothing.
+	const Json converted = f.app.call("project.get").at("midiParts").at(0);
+	f.app.appUi().trackList()->select({f.track});
+	f.click(of(".se-create[create=midiNotes]"));
+	f.click(of(".se-destination[destination=track]"));
+	CHECK(f.has(".se-destination[destination=track]", "checked"));
+	f.click(of("#se-midi-ok"));
+	CHECK(f.text("#se-process-message").find("Select a MIDI or instrument track") != std::string::npos);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.app.call("project.get").at("midiParts") == Json::array({converted}));
+	f.app.appUi().trackList()->select({f.track, converted.at("track").get<uint64_t>()}); // the first MIDI one
+	f.click(of(".se-create[create=midiNotes]"));
+	CHECK(f.has(".se-destination[destination=track]", "checked"));
+	f.click(of("#se-midi-ok"));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json parts = f.app.call("project.get").at("midiParts");
+			return parts.size() == 1 && parts.at(0).at("id") != converted.at("id");
+		}));
+	CHECK(f.app.call("project.get").at("midiParts").at(0).at("track") == converted.at("track"));
+	CHECK(f.app.call("project.get").at("tracks").size() == 2); // no other MIDI track
+	CHECK(f.text("#se-process-message").empty());              // the hint went
+
+	// Warp Markers: one in the clip at each hitpoint (#753).
+	f.click(of(".se-create[create=warpMarkers]"));
+	const auto markers = [&f]
+	{
+		const Json project = f.app.call("project.get");
+		for (const Json& clip : project.at("clips"))
+			if (clip.at("id") == f.clip)
+				return clip.at("warp").at("markers").size();
+		return size_t{0};
+	};
+	REQUIRE(f.app.waitUntil([&] { return markers() == g_bursts.size(); }));
+	// Again, it says that there is nothing to add.
+	f.click(of(".se-create[create=warpMarkers]"));
+	REQUIRE(f.app.waitUntil([&] { return !f.text("#se-process-message").empty(); }));
+	CHECK(f.text("#se-process-message").find("has a warp marker at each hitpoint already") != std::string::npos);
 
 	// Slices: the event in a part of its slices, from its start to the first hitpoint and on.
 	f.click(of(".se-create[create=slices]"));

@@ -1,0 +1,130 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The split multi-channel to mono dialog (reference manual pp. 209-211, docs/features/multichannel-tracks.md):
+     app::AppUi opens it (the UI command project.convertSplitToMono, Project > Convert Tracks > Multi-Channel to
+     Mono). Its Lua sends track.splitToMono, with the selected tracks when Selected Tracks is on, and shows the
+     engine's refusal in the dialog. -->
+<rml>
+<head>
+	<title>Split Multi-Channel to Mono</title>
+	<style>
+		dialog
+		{
+			width: 380dp;
+		}
+
+		.section
+		{
+			margin: 10dp 12dp 0 12dp;
+		}
+
+		.section .title
+		{
+			margin-bottom: 2dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 3dp 12dp 0 12dp;
+		}
+
+		.row label
+		{
+			margin-left: 6dp;
+		}
+
+		#split-message
+		{
+			flex: 1;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+	<script>
+		SplitToMono = {}
+		local dialog = SplitToMono
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function checked(document, id)
+			local element = document:GetElementById(id)
+			return element ~= nil and element:HasAttribute("checked")
+		end
+
+		function dialog.load(document)
+			-- Selected Tracks waits for a selection in the project window (reference manual p. 210).
+			if #gnubase.ui.projectSelection().tracks == 0 then
+				document:GetElementById("source-selected"):SetAttribute("disabled", "")
+			end
+		end
+
+		-- OK sends track.splitToMono with what the dialog chose; a refusal stays in the dialog.
+		function dialog.ok(document)
+			local parameters = {}
+			if checked(document, "source-selected") then
+				parameters.tracks = gnubase.ui.projectSelection().tracks
+				if #parameters.tracks == 0 then
+					document:GetElementById("split-message").inner_rml = "No tracks are selected."
+					return
+				end
+			end
+			parameters.source = checked(document, "source-mute") and "mute"
+				or checked(document, "source-delete") and "delete" or "keep"
+			local ok, result = pcall(gnubase.track.splitToMono, parameters)
+			if not ok then
+				document:GetElementById("split-message").inner_rml = escape(result)
+			else
+				document:Close()
+			end
+		end
+	</script>
+</head>
+<body onshow="SplitToMono.load(document)">
+	<dialog id="split-to-mono-dialog">
+		<div class="dialog-titlebar">Split Multi-Channel to Mono</div>
+		<div class="section">
+			<div class="title">Source Tracks</div>
+			<div class="row">
+				<input type="radio" id="source-all" name="source-tracks" checked=""/>
+				<label for="source-all">All Multichannel Tracks</label>
+			</div>
+			<div class="row">
+				<input type="radio" id="source-selected" name="source-tracks"/>
+				<label for="source-selected">Selected Tracks</label>
+			</div>
+		</div>
+		<div class="section">
+			<div class="title">Options</div>
+			<div class="row">
+				<input type="radio" id="source-keep" name="source" checked=""/>
+				<label for="source-keep">Keep Source Tracks</label>
+			</div>
+			<div class="row">
+				<input type="radio" id="source-mute" name="source"/>
+				<label for="source-mute">Mute Source Tracks</label>
+			</div>
+			<div class="row">
+				<input type="radio" id="source-delete" name="source"/>
+				<label for="source-delete">Delete Source Tracks</label>
+			</div>
+		</div>
+		<div class="row" id="split-message"/>
+		<div class="row buttons">
+			<button result="cancel">Cancel</button>
+			<button id="split-ok" class="primary" onclick="SplitToMono.ok(document)">OK</button>
+		</div>
+	</dialog>
+</body>
+</rml>

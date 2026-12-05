@@ -1259,6 +1259,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".docking [zone]", {"background-color": mix(c["background"], c["surface"], .5)}),
         (".docking .zone-frame", {"border-width": f"{widths['focus']}dp", "border-color": c["accent"]}),
         (".docking .strip", {"background-color": c["surface"]}),
+        # A movable strip's grip, and the drop indicator where a dragged strip goes
+        (".docking .strip-grip", {"background-color": c["border"]}),
+        (".docking .strip-grip:hover", {"background-color": c["textMuted"]}),
+        (".docking .strip-drop", {"background-color": c["accent"]}),
         # The status line (docs/features/status-line.md): a sample rate mismatch, a silent and a lost audio device stand
         # out
         (".status-line .status-field", {"color": c["textMuted"], "font-size": f"{sizes['small']}dp"}),

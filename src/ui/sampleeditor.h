@@ -68,6 +68,9 @@ namespace gnubase::ui
 		{
 			m_regionDrop = std::move(drop);
 		}
+		// The tracks selected in the project window, for Convert Hitpoints to MIDI Notes' First Selected Track (p.
+		// 647).
+		void onSelectedTracks(std::function<std::vector<uint64_t>()> tracks) { m_selectedTracks = std::move(tracks); }
 
 		// The display's view: the clip frame at its left edge and frames per dp.
 		double start() const { return m_start; }
@@ -131,6 +134,7 @@ namespace gnubase::ui
 		void auditionClip(int64_t from, std::optional<int64_t> to); // plays the clip, in its frames
 		void scrub(double frame);
 		void sendProcess(const engine::Json& parameters);
+		void sendFromHitpoints(const engine::Json& parameters); // event.fromHitpoints, a failure in the message
 		void cancelQuestion();
 
 		float dpRatio() const;
@@ -141,6 +145,7 @@ namespace gnubase::ui
 		std::pair<int64_t, int64_t> rangeOrEvent() const; // the selection range, or the event's section
 		const engine::Json* region(uint64_t id) const;
 		const engine::Json* clip() const;
+		uint64_t firstSelectedMidiTrack() const; // 0 for none
 		double sampleRate() const;
 
 		EngineBinding& m_binding;
@@ -215,6 +220,7 @@ namespace gnubase::ui
 		std::string m_regionEdge;
 		engine::Json m_draggedRegion;
 		std::function<void(const engine::Json&, float, float)> m_regionDrop;
+		std::function<std::vector<uint64_t>()> m_selectedTracks;
 		const std::string m_closeEvent;
 	};
 }

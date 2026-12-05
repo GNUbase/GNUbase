@@ -5,6 +5,7 @@
 // step made of the commands a client would send, and the files it wrote stay for redo.
 #include "engine/document/multichannel.h"
 
+#include "engine/audio/fades.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/resampler.h"
 #include "engine/document/channelformat.h"
@@ -44,6 +45,51 @@ namespace gnubase::engine
 		ChannelFormat formatOf(const Project& project, const Track& track)
 		{
 			return track.channel == 0 ? ChannelFormat::None : project.channels.at(track.channel).format;
+		}
+
+		// The child busses of a bus or channel, by the parent channel each of their channels is (reference manual
+		// p. 210): where a split track's mono tracks go when it is routed to one with child busses.
+		std::map<int, ObjectId> childBussesOf(const Project& project, ObjectId destination)
+		{
+			std::map<int, ObjectId> children;
+			if (destination == 0)
+				return children;
+			for (const Bus& bus : project.busses)
+				if (bus.parent == destination)
+					for (const int channel : bus.parentChannels)
+						children.try_emplace(channel, bus.id);
+			return children;
+		}
+
+		// The output bus that a group of mono tracks all play separate channels of, through child busses of it
+		// (reference manual p. 212): 0 when they aren't.
+		ObjectId sharedOutput(const Project& project, const std::vector<ObjectId>& group)
+		{
+			ObjectId parentId = 0;
+			std::set<int> taken; // the parent channels the group's tracks use
+			for (const ObjectId id : group)
+			{
+				const ObjectId output = project.channels.at(project.trackById.at(id).channel).output;
+				const auto child = std::find_if(project.busses.begin(), project.busses.end(),
+					[output](const Bus& bus) { return bus.id == output; });
+				if (child == project.busses.end() || child->direction != BusDirection::Output || child->parent == 0 ||
+					child->parentChannels.empty())
+					return 0; // not routed to a child bus
+				if (parentId == 0)
+					parentId = child->parent;
+				else if (parentId != child->parent)
+					return 0; // not all on children of one bus
+				for (const int channel : child->parentChannels)
+					if (!taken.insert(channel).second)
+						return 0; // two of the tracks on one channel
+			}
+			if (parentId == 0)
+				return 0;
+			const auto parent = std::find_if(project.busses.begin(), project.busses.end(),
+				[parentId](const Bus& bus) { return bus.id == parentId; });
+			if (parent == project.busses.end() || parent->parent != 0 || parent->direction != BusDirection::Output)
+				return 0; // the parent must be a top-level output bus
+			return parentId;
 		}
 
 		// The audio tracks the command works on, from top to bottom: the parameters' tracks, or without them every
@@ -98,10 +144,11 @@ namespace gnubase::engine
 				model.runEdit("track.remove", project, {{"track", track}}, context);
 		}
 
-		// A copy of a track right below it, with its channel settings and events, as the given format, panned to pan.
-		// Its audio parts are its own, not shared copies of the track's, as their events change on their own.
+		// A copy of a track right below it, with its channel settings and events, as the given format, panned to pan,
+		// routed to output when it isn't 0. Its audio parts are its own, not shared copies of the track's, as their
+		// events change on their own.
 		ObjectId copyAs(ProjectModel& model, Project& project, ObjectId track, const std::string& name,
-			ChannelFormat format, double pan, CommandContext& context)
+			ChannelFormat format, double pan, ObjectId output, CommandContext& context)
 		{
 			const auto copy = model.runEdit("track.duplicate", project, {{"track", track}}, context)
 								  .at("track")
@@ -118,6 +165,8 @@ namespace gnubase::engine
 				{"channel", project.trackById.at(copy).channel}, {"format", formatName(format)}, {"pan", pan}};
 			if (format != ChannelFormat::Stereo)
 				parameters["panner"] = "balance"; // the combined panner is a stereo channel's
+			if (output != 0)
+				parameters["output"] = output;
 			model.runEdit("channel.set", project, parameters, context);
 			return copy;
 		}
@@ -168,17 +217,48 @@ namespace gnubase::engine
 					const Track source = project.trackById.at(id);
 					const ChannelFormat format = formatOf(project, source);
 					const int count = channelCount(format);
+					// A track routed to an output bus, group or effect channel with child busses has its mono
+					// tracks routed to their channels (reference manual p. 210).
+					const std::map<int, ObjectId> children =
+						childBussesOf(project, project.channels.at(source.channel).output);
 					std::vector<ObjectId> copies(static_cast<size_t>(count));
 					// Each copy goes right below the source track, the last channel's first.
 					for (int c = count - 1; c >= 0; --c)
 					{
 						const std::string speaker = speakerName(speakers(format).at(static_cast<size_t>(c)));
-						// A split stereo track's mono tracks are panned hard left and right (reference manual p. 210).
+						const auto child = children.find(c);
+						ObjectId route = 0;
 						double pan = 0.0;
-						if (format == ChannelFormat::Stereo)
+						if (child != children.end())
+						{
+							const auto bus = std::find_if(project.busses.begin(), project.busses.end(),
+								[id = child->second](const Bus& b) { return b.id == id; });
+							if (bus != project.busses.end())
+							{
+								const int channels = channelCount(bus->format);
+								if (channels == 1)
+								{
+									route = bus->id; // a mono child bus: panned to the center
+								}
+								else if (channels == 2)
+								{
+									// A stereo child bus: the copy pans hard to its channel's side in it, left for
+									// the child's first parent channel, right for its second (reference manual
+									// p. 210).
+									route = bus->id;
+									const auto at =
+										std::find(bus->parentChannels.begin(), bus->parentChannels.end(), c);
+									pan = at == bus->parentChannels.begin() ? -1.0 : 1.0;
+								}
+								// A child bus with more channels: the copy stays unrouted.
+							}
+						}
+						// Routed to its child bus, or else panned: a split stereo track's mono tracks hard left
+						// and right (reference manual p. 210), the others to the center.
+						if (route == 0 && format == ChannelFormat::Stereo)
 							pan = c == 0 ? -1.0 : 1.0;
-						const ObjectId copy =
-							copyAs(model, project, id, source.name + " " + speaker, ChannelFormat::Mono, pan, context);
+						const ObjectId copy = copyAs(
+							model, project, id, source.name + " " + speaker, ChannelFormat::Mono, pan, route, context);
 						copies[static_cast<size_t>(c)] = copy;
 						std::vector<ObjectId> gone;
 						for (auto& [eventId, event] : project.audioEvents)
@@ -247,24 +327,57 @@ namespace gnubase::engine
 			return name + " (" + formatName(format) + ")";
 		}
 
+		// An event's volume envelope at a frame of the event: its volume, volume curve and fades, as playback applies
+		// them (rendersnapshot.cpp, playback.cpp).
+		double envelopeAt(const AudioEvent& event, const std::vector<GainPoint>& curve, time::Samples frame)
+		{
+			double gain = std::pow(10.0, event.volume / 20.0) * (event.invertPhase ? -1.0 : 1.0);
+			gain *= curveGain(curve, static_cast<double>(event.offset + frame));
+			if (event.fadeIn.length > 0 && frame < event.fadeIn.length)
+				gain *=
+					fadeGain(event.fadeIn.shape, static_cast<double>(frame) / static_cast<double>(event.fadeIn.length));
+			if (event.fadeOut.length > 0 && frame + event.fadeOut.length > event.length)
+				gain *= fadeGain(event.fadeOut.shape,
+					static_cast<double>(event.length - frame) / static_cast<double>(event.fadeOut.length));
+			return gain;
+		}
+
+		// A volume curve from the event's own offset on, shifted to start at 0: a point's position is in its
+		// clip's frames, and the merged file starts at each event's offset, so the new event's curve is the lead's
+		// from there on, cut to frames (the merged event's length) so that curves compare equal whatever the
+		// events' own lengths are. cutVolumeCurve puts a point at the offset with the curve's value there and
+		// drops the earlier points.
+		std::vector<VolumePoint> curveFromOffset(const AudioEvent& event, time::Samples frames)
+		{
+			if (event.volumeCurve.empty())
+				return {};
+			std::vector<VolumePoint> part = cutVolumeCurve(event.volumeCurve, event.offset, event.offset + frames);
+			for (VolumePoint& point : part)
+				point.position -= event.offset;
+			return part;
+		}
+
 		// Writes the events, one per channel (id 0 for none), into a file at path with a channel each, from their
-		// offsets, as long as the longest of them.
-		void mergeFile(
-			const Project& project, const std::vector<AudioEvent>& events, const fs::path& path, double sampleRate)
+		// offsets, as long as the longest of them. With bake, each channel's volume envelope (its volume, volume
+		// curve and fades) is calculated into the file's samples (reference manual p. 211).
+		void mergeFile(const Project& project, const std::vector<AudioEvent>& events, const fs::path& path,
+			double sampleRate, bool bake)
 		{
 			std::vector<std::unique_ptr<AudioFileReader>> readers;
+			std::vector<std::vector<GainPoint>> curves(events.size()); // each event's volume curve as it plays
 			time::Samples frames = 0;
-			for (const AudioEvent& event : events)
+			for (size_t c = 0; c < events.size(); ++c)
 			{
 				readers.emplace_back();
-				if (event.id == 0)
+				if (events[c].id == 0)
 					continue;
-				const MediaFile& media = project.media.at(project.clips.at(event.clip).media);
+				curves[c] = gainPoints(events[c].volumeCurve);
+				const MediaFile& media = project.media.at(project.clips.at(events[c].clip).media);
 				require(
 					media.sampleRate == sampleRate, "the files of events at one position must have one sample rate");
 				readers.back() = AudioFileReader::open(media.path);
-				readers.back()->seek(event.offset);
-				frames = std::max(frames, event.length);
+				readers.back()->seek(events[c].offset);
+				frames = std::max(frames, events[c].length);
 			}
 			WriteOptions options;
 			options.sampleFormat = SampleFormat::Float32;
@@ -288,7 +401,13 @@ namespace gnubase::engine
 					input.resize(wanted * channels);
 					const size_t got = readers[c]->read(input.data(), wanted);
 					for (size_t i = 0; i < got; ++i) // the first channel of a file with more
-						output[(i * events.size()) + c] = input[i * channels];
+					{
+						float sample = input[i * channels];
+						if (bake)
+							sample = static_cast<float>(
+								sample * envelopeAt(events[c], curves[c], at + static_cast<time::Samples>(i)));
+						output[(i * events.size()) + c] = sample;
+					}
 				}
 				writer->write(output.data(), count);
 			}
@@ -335,7 +454,12 @@ namespace gnubase::engine
 						}
 					}
 					const std::string name = mergedName(top.name, format);
-					const ObjectId copy = copyAs(model, project, group.front(), name, format, 0.0, context);
+					const ObjectId copy = copyAs(model, project, group.front(), name, format, 0.0, 0, context);
+					// Mono tracks routed to separate channels of one output bus give the merged track that bus
+					// (reference manual p. 212).
+					if (const ObjectId output = sharedOutput(project, group); output != 0)
+						model.runEdit("channel.set", project,
+							{{"channel", project.trackById.at(copy).channel}, {"output", output}}, context);
 					for (const auto& [id, event] : std::map<ObjectId, AudioEvent>(project.audioEvents))
 						if (event.track == copy)
 							model.runEdit("audioEvent.remove", project, {{"event", id}}, context);
@@ -351,10 +475,25 @@ namespace gnubase::engine
 					{
 						const AudioEvent& lead = *std::find_if(
 							events.begin(), events.end(), [](const AudioEvent& event) { return event.id != 0; });
+						// The merged event is as long as the longest of them.
+						time::Samples longest = 0;
+						for (const AudioEvent& event : events)
+							if (event.id != 0)
+								longest = std::max(longest, event.length);
+						// Differing volume envelopes are calculated into the new file (reference manual p. 211);
+						// with them all equal, the new event carries the topmost one's.
+						const auto envelope = [longest](const AudioEvent& event)
+						{
+							return std::make_tuple(event.volume, event.invertPhase, curveFromOffset(event, longest),
+								event.fadeIn, event.fadeOut);
+						};
+						const bool bake =
+							std::any_of(events.begin(), events.end(), [&lead, &envelope](const AudioEvent& event)
+								{ return event.id != 0 && envelope(event) != envelope(lead); });
 						const double sampleRate = project.media.at(project.clips.at(lead.clip).media).sampleRate;
 						const fs::path path = createFreeFile(folder, fileName, taken);
 						written.push_back(path.u8string());
-						mergeFile(project, events, path, sampleRate);
+						mergeFile(project, events, path, sampleRate, bake);
 						const Json media = model.runEdit("media.add", project, {{"path", path.u8string()}}, context);
 						const Json clip = model.runEdit(
 							"clip.add", project, {{"media", media.at("media").at("id")}, {"name", name}}, context);
@@ -362,13 +501,26 @@ namespace gnubase::engine
 							project.trackById.at(copy).timeBase, project.tempo, project.sampleRate);
 						const Json event = model.runEdit("audioEvent.add", project,
 							{{"track", copy}, {"clip", clip.at("clip").at("id")}, {"position", at.value},
-								{"volume", lead.volume}, {"mute", lead.mute}, {"lane", place.first}},
+								{"volume", bake ? 0.0 : lead.volume}, {"mute", lead.mute}, {"lane", place.first}},
 							context);
-						if (lead.fadeIn.length > 0 || lead.fadeOut.length > 0)
-							model.runEdit("audioEvent.setFades", project,
-								{{"event", event.at("event").at("id")}, {"fadeIn", toJson(lead.fadeIn)},
-									{"fadeOut", toJson(lead.fadeOut)}},
-								context);
+						if (!bake)
+						{
+							// Equal envelopes stay on the new event whole: its fades, and the volume curve and
+							// phase they all share.
+							if (lead.fadeIn.length > 0 || lead.fadeOut.length > 0)
+								model.runEdit("audioEvent.setFades", project,
+									{{"event", event.at("event").at("id")}, {"fadeIn", toJson(lead.fadeIn)},
+										{"fadeOut", toJson(lead.fadeOut)}},
+									context);
+							if (lead.invertPhase)
+								model.runEdit("event.set", project,
+									{{"events", {event.at("event").at("id")}}, {"invertPhase", true}}, context);
+							if (!lead.volumeCurve.empty())
+								model.runEdit("audioEvent.setVolumeCurve", project,
+									{{"event", event.at("event").at("id")},
+										{"points", toJson(curveFromOffset(lead, longest))}},
+									context);
+						}
 					}
 					added.push_back(copy);
 					for (const ObjectId id : group)
@@ -442,7 +594,10 @@ namespace gnubase::engine
 				"on a mono track of its own below it, named after it and the speaker (\"Guitar L\"). tracks are the "
 				"tracks to split; without them, every multichannel audio track that isn't frozen. The new tracks are "
 				"copies of the track with its channel settings, events and automation; a split stereo track's are "
-				"panned hard left and right, the others' to the center. Each event plays its channel of the file, "
+				"panned hard left and right, the others' to the center. When the source track is routed to an output "
+				"bus, a group or an effect channel with child busses, each new track is routed to its channel's child "
+				"bus instead, panned to the center on a mono child bus and hard to its side on a stereo one; a child "
+				"bus with more channels leaves it unrouted. Each event plays its channel of the file, "
 				"written as a mono WAV file per channel (\"take-L.wav\") into Split. A mono file plays on the first "
 				"two "
 				"tracks as it is; a file with fewer channels than the track has no event on the other tracks." +
@@ -462,7 +617,12 @@ namespace gnubase::engine
 				"the first channel's suffix (\"Vox_L\" or "
 				"\"Vox (L)\" becomes \"Vox\"), or with the format added (\"Vox (stereo)\"). Events of the group at "
 				"the same position on the same lane become one event of a WAV file in Merge with a channel each, as "
-				"long as the longest, on that lane; its volume, mute and fades are the topmost event's. Their files "
+				"long as the longest, on that lane; its volume, mute, fades, volume curve and phase are the topmost "
+				"event's. If the events "
+				"at one position have differing volume envelopes (volume, volume curve, fades), these are calculated "
+				"into the file and the new event plays at 0 dB without fades. If the group's tracks are routed to "
+				"separate channels of one output bus through its child busses, the new track gets that bus as its "
+				"output. Their files "
 				"must have one sample rate." +
 					options,
 				schema({{"tracks", tracks}, {"format", formats}, {"source", source}}, {}), result, false},

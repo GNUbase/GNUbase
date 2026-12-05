@@ -1209,6 +1209,11 @@ namespace gnubase::ui
 					std::string(audio || vca
 							? R"(<button class="toggle listen" control="listen" title="Listen">L</button>)"
 							: "") +
+					// Channel Configuration (reference manual p. 209): the audio, group and effect channels.
+					std::string(channel->type == "audio" || channel->type == "group" || channel->type == "effect"
+							? R"(<button class="toggle channel-configuration" control="channelConfiguration" )"
+							  R"(title="Channel Configuration">2</button>)"
+							: "") +
 					"</div>";
 			// Edit Channel Settings (reference manual p. 500).
 			if (channel->channel != nullptr && m_kind != MixerKind::ChannelSettings && m_actions.editChannel)
@@ -1493,6 +1498,27 @@ namespace gnubase::ui
 		for (const char* control : {"mute", "solo", "listen"})
 			if (Rml::Element* button = strip.QuerySelector(std::string("button[control=") + control + "]"))
 				button->SetClass("checked", json.at(control).get<bool>());
+		// Channel Configuration (reference manual p. 209): the channel's count, and only a mono or stereo
+		// channel switches.
+		if (Rml::Element* button = strip.QuerySelector("button[control=channelConfiguration]"))
+		{
+			const std::string format = json.at("format").get<std::string>();
+			const bool switchable = format == "mono" || format == "stereo";
+			std::string text = format;
+			if (format == "mono")
+				text = "1";
+			else if (format == "stereo")
+				text = "2";
+			if (button->GetInnerRML() != text)
+				button->SetInnerRML(text);
+			if (switchable == button->HasAttribute("disabled"))
+			{
+				if (switchable)
+					button->RemoveAttribute("disabled");
+				else
+					button->SetAttribute("disabled", "");
+			}
+		}
 		// Freeze Channel (reference manual pp. 220, 991-993) lights up while the track plays its freeze file.
 		if (Rml::Element* button = strip.QuerySelector("button[control=freeze]"))
 			button->SetClass("checked", channel.frozen);
@@ -2759,9 +2785,16 @@ namespace gnubase::ui
 				if (const MixerChannel* channel = channelOf(target); channel != nullptr && channel->channel != nullptr)
 				{
 					const std::string control = attribute(*target, "control");
+					// Channel Configuration (reference manual p. 209) switches the channel between mono and
+					// stereo; the button is disabled where it can't.
+					if (control == "channelConfiguration")
+					{
+						if (!target->HasAttribute("disabled"))
+							m_binding.send("channel.switchMonoStereo", {{"channel", channel->id}});
+					}
 					// Freeze Channel (reference manual pp. 220, 991-993) goes to the strip's track, through the app's
 					// freeze or unfreeze options.
-					if (control == "freeze")
+					else if (control == "freeze")
 					{
 						if (channel->track != 0 && m_actions.freezeChannel)
 							m_actions.freezeChannel(*target, channel->track);

@@ -71,6 +71,7 @@ add_executable(gnubase-tests
 	comping_tests.cpp
 	controllerlanes_tests.cpp
 	controllerlanes_ui_tests.cpp
+	converttracks_ui_tests.cpp
 	coverage_tests.cpp
 	dawproject_tests.cpp
 	debugreports.cpp

@@ -42,6 +42,7 @@ namespace gnubase::engine
 		std::atomic<bool> cancel{false};
 		std::thread thread;
 		std::string folder; // where it writes, as comparable() makes it; empty for nowhere in particular
+		Json object;        // the id of the project object it works on, or null
 
 		// Guarded by Jobs::m_mutex.
 		Json subject;                  // what it works on while it runs, or null
@@ -118,7 +119,7 @@ namespace gnubase::engine
 	Json Jobs::toJson(const Job& job)
 	{
 		return {{"id", job.id}, {"kind", job.kind}, {"state", job.state}, {"progress", job.progress},
-			{"detail", job.detail}, {"result", job.result},
+			{"detail", job.detail}, {"object", job.object}, {"result", job.result},
 			{"error", job.error.empty() ? Json(nullptr) : Json(job.error)}};
 	}
 
@@ -157,8 +158,9 @@ namespace gnubase::engine
 				{{"id", {{"type", "integer"}}}, {"kind", {{"type", "string"}}},
 					{"state", {{"type", "string"}, {"enum", {"running", "done", "failed", "cancelled"}}}},
 					{"progress", {{"type", "number"}}}, {"detail", {{"type", "string"}}},
-					{"result", {{"type", {"object", "null"}}}}, {"error", {{"type", {"string", "null"}}}}}},
-			{"required", {"id", "kind", "state", "progress", "detail", "result", "error"}}};
+					{"object", {{"type", {"integer", "null"}}}}, {"result", {{"type", {"object", "null"}}}},
+					{"error", {{"type", {"string", "null"}}}}}},
+			{"required", {"id", "kind", "state", "progress", "detail", "object", "result", "error"}}};
 	}
 
 	bool Jobs::runs(const std::string& kind) const
@@ -194,7 +196,8 @@ namespace gnubase::engine
 			});
 	}
 
-	Json Jobs::start(std::string kind, Work work, const std::filesystem::path& folder, const Json& subject)
+	Json Jobs::start(
+		std::string kind, Work work, const std::filesystem::path& folder, const Json& subject, const Json& object)
 	{
 		// Threads of finished jobs end right after announcing it; joined here, they don't pile up.
 		std::vector<std::shared_ptr<Job>> finished;
@@ -210,6 +213,7 @@ namespace gnubase::engine
 			if (!folder.empty())
 				job->folder = comparable(folder);
 			job->subject = subject;
+			job->object = object;
 			m_jobs[job->id] = job;
 			started = toJson(*job);
 		}
@@ -266,7 +270,10 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"job.list", 1,
 				"Every background job since the engine started, such as backups: id, kind, state (running, done, "
-				"failed or cancelled), progress from 0 to 1, what it is doing, and its result or error once it ended.",
+				"failed or cancelled), progress from 0 to 1, what it is doing, the id of the project object it works "
+				"on "
+				"(object, such as the clip of a clip.detectHitpoints job; null for none), and its result or error once "
+				"it ended.",
 				Json{{"type", "object"}, {"additionalProperties", false}},
 				{{"type", "object"}, {"properties", {{"jobs", {{"type", "array"}, {"items", jobSchema}}}}},
 					{"required", {"jobs"}}},

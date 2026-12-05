@@ -156,12 +156,44 @@ namespace gnubase::engine
 			return {{"slot", std::move(described)}};
 		}
 
+		// A channel a slot's split output may be routed to (#638): a mono one with audio, not the slot's own.
+		void requireSplitDestination(const Project& project, ObjectId destination, ObjectId own)
+		{
+			const auto found = project.channels.find(destination);
+			require(found != project.channels.end(), "no channel " + std::to_string(destination));
+			require(destination != own,
+				"splitting a slot's output to its own channel " + std::to_string(own) + " would make a loop");
+			require(found->second.format == ChannelFormat::Mono,
+				"channel " + std::to_string(destination) + " is not a mono channel");
+		}
+
 		Json setPlugin(Project& project, CommandContext& context, const SlotStatus& status)
 		{
 			const Json& parameters = context.parameters();
 			Slot& slot = findSlot(project, parameters);
 			slot.bypass = parameters.value("bypass", slot.bypass);
 			slot.active = parameters.value("active", slot.active);
+			if (parameters.contains("split"))
+			{
+				const Json& split = parameters.at("split");
+				if (split.is_null())
+				{
+					slot.splitLeft = 0;
+					slot.splitRight = 0;
+				}
+				else
+				{
+					const ObjectId left = split.at("left").get<ObjectId>();
+					const ObjectId right = split.at("right").get<ObjectId>();
+					requireSplitDestination(project, left, slot.channel);
+					requireSplitDestination(project, right, slot.channel);
+					slot.splitLeft = left;
+					slot.splitRight = right;
+					require(!routingLoops(project, slot.channel, left) && !routingLoops(project, slot.channel, right),
+						"splitting slot " + std::to_string(slot.id) + "'s output to channel " + std::to_string(left) +
+							" or " + std::to_string(right) + " would make a loop");
+				}
+			}
 			// The inserts link at the slot level (reference manual p. 460): the switches the parameters give go on
 			// to the same slot of the linked channels, whatever plugin is in it; other slots are unaffected.
 			if (parameters.value("linked", true))
@@ -225,7 +257,8 @@ namespace gnubase::engine
 			{"type", "object"}, {"properties", {{"slot", {{"type", "object"}}}}}, {"required", {"slot"}}};
 		const std::string slotText =
 			"A slot has its id, channel, index (0 is the top), plugin, name, bypass, active, the parameters set on its "
-			"plugin (see parameter.list) and the status of its plugin in the audio engine: \"loading\" (being made or "
+			"plugin (see parameter.list), its split (the mono channels its stereo output is routed to, left and right, "
+			"absent when off) and the status of its plugin in the audio engine: \"loading\" (being made or "
 			"activated, while the audio passes it unchanged), \"active\", \"inactive\", \"failed\" (it couldn't be "
 			"made or activated), \"unavailable\" (this build has no such plugin) or \"noDevice\" (no audio device is "
 			"open). A command reports the status as of the command; plugin.changed announces it when it changes.";
@@ -274,13 +307,22 @@ namespace gnubase::engine
 				"Changes a slot: bypass lets the audio pass the plugin unchanged while the plugin keeps processing, so "
 				"switching it doesn't click; the audio is delayed by the plugin's latency, so bypassing never shifts "
 				"timing. active false deactivates the plugin, which stays in its slot, and the audio passes it "
-				"unchanged. On a channel in a link group that links the inserts (linkGroup.add), the switches given go "
-				"on to the same slot of the other channels, whatever plugin is in it, unless linked is false "
-				"(reference manual p. 460). Emits plugin.changed with the slot, and for every slot it passed the "
-				"change "
-				"on to. Returns the slot.",
-				objectSchema({{"slot", idSchema}, {"bypass", {{"type", "boolean"}}}, {"active", {{"type", "boolean"}}},
-								 {"linked", {{"type", "boolean"}}}},
+				"unchanged. split treats the plugin's stereo output as two mono ones (#638): left and right give the "
+				"mono channels its left and right side are routed to, each through a channel-mapped connection into "
+				"that channel before its inserts, so that channel's track has its own effects, routing and pan for "
+				"that side; while it is set, the slot's own channel gets no audio from it, and both sides may go to "
+				"the same channel, which then carries their sum. The destinations must be mono channels with audio, "
+				"and routing to them must not close a loop. split null turns it off, and the slot's own stereo output "
+				"plays on its channel again. On a channel in a link group that links the inserts (linkGroup.add), the "
+				"switches given go on to the same slot of the other channels, whatever plugin is in it, unless linked "
+				"is false (reference manual p. 460); the split stays the slot's own. Emits plugin.changed with the "
+				"slot, and for every slot it passed the change on to. Returns the slot.",
+				objectSchema(
+					{{"slot", idSchema}, {"bypass", {{"type", "boolean"}}}, {"active", {{"type", "boolean"}}},
+						{"linked", {{"type", "boolean"}}},
+						{"split",
+							{{"type", {"object", "null"}}, {"properties", {{"left", idSchema}, {"right", idSchema}}},
+								{"required", {"left", "right"}}, {"additionalProperties", false}}}},
 					{"slot"}),
 				slotResult, false},
 			with(setPlugin));

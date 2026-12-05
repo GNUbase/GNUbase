@@ -700,6 +700,8 @@ namespace gnubase::engine
 			parameters.push_back({{"parameter", parameter}, {"value", value}});
 		Json json = {{"id", slot.id}, {"channel", slot.channel}, {"plugin", slot.plugin}, {"name", slot.name},
 			{"bypass", slot.bypass}, {"active", slot.active}, {"parameters", std::move(parameters)}};
+		if (slot.splitLeft != 0 || slot.splitRight != 0)
+			json["split"] = {{"left", slot.splitLeft}, {"right", slot.splitRight}};
 		if (slot.state)
 			json["state"] = toBase64(*slot.state);
 		return json;
@@ -944,13 +946,16 @@ namespace gnubase::engine
 
 	Json toJson(const MidiPart& part)
 	{
-		return {{"id", part.id}, {"track", part.track}, {"name", part.name}, {"position", part.position.value},
+		Json json = {{"id", part.id}, {"track", part.track}, {"name", part.name}, {"position", part.position.value},
 			{"length", part.length}, {"mute", part.mute}, {"lock", part.lock}, {"shared", part.shared},
 			{"color", colorJson(part.color)}, {"lane", part.lane}, {"transpose", part.transpose},
 			{"velocity", part.velocity}, {"rootKey", rootKeyName(part.rootKey)},
 			{"globalTranspose", part.independent ? "independent" : "follow"}, {"pattern", part.pattern},
 			{"patternOffset", part.patternOffset}, {"notes", toJsonArray(part.notes)},
 			{"controllers", toJsonArray(part.controllers)}};
+		if (part.fromHitpoints)
+			json["fromHitpoints"] = true;
+		return json;
 	}
 
 	Json toJson(const Marker& marker)
@@ -1621,6 +1626,12 @@ namespace gnubase::engine
 			if (builtin != nullptr && builtin->instrument)
 				throw std::invalid_argument(name + ": " + slot.plugin + " is an instrument, not an effect");
 			slot.parameters = slotParametersFromJson(item.value("parameters", Json::array()), slot, name);
+			if (item.contains("split"))
+			{
+				const Json& split = item.at("split");
+				slot.splitLeft = split.value("left", ObjectId{0});
+				slot.splitRight = split.value("right", ObjectId{0});
+			}
 			if (item.contains("state"))
 			{
 				std::optional<std::vector<uint8_t>> state = fromBase64(item.at("state").get<std::string>());
@@ -2833,6 +2844,22 @@ namespace gnubase::engine
 		for (auto& [id, channel] : project.channels)
 			if (!isInputSource(project, channel.input) || routingLoops(project, channel.input, id))
 				channel.input = 0;
+		// A slot's split output to a channel that isn't there or isn't mono, or that would close a loop through the
+		// routing, goes off, like a send's destination.
+		for (auto& [id, slot] : project.slots)
+		{
+			const auto left = project.channels.find(slot.splitLeft);
+			const auto right = project.channels.find(slot.splitRight);
+			const bool ok = slot.splitLeft != 0 && slot.splitRight != 0 && left != project.channels.end() &&
+				right != project.channels.end() && left->second.format == ChannelFormat::Mono &&
+				right->second.format == ChannelFormat::Mono && !routingLoops(project, slot.channel, slot.splitLeft) &&
+				!routingLoops(project, slot.channel, slot.splitRight);
+			if (!ok)
+			{
+				slot.splitLeft = 0;
+				slot.splitRight = 0;
+			}
+		}
 		for (const Json& item : json.at("media"))
 		{
 			const auto id = item.at("id").get<ObjectId>();
@@ -3009,6 +3036,7 @@ namespace gnubase::engine
 			part.independent = item.value("globalTranspose", std::string("follow")) == "independent";
 			part.pattern = item.value("pattern", ObjectId{0});                // files from before #181 have none
 			part.patternOffset = item.value("patternOffset", time::Ticks{0}); // nor from before #1040
+			part.fromHitpoints = item.value("fromHitpoints", false);
 			for (const Json& n : item.at("notes"))
 			{
 				Note note = noteFromJson(n, part.id);

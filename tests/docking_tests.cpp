@@ -1390,8 +1390,9 @@ namespace
 		return {2, "Right", {1920, 0, 2560, 1440}, {1920, 0, 2560, 1400}, 1.0F};
 	}
 
-	// tests/data/ui/strips.rml as the docking window "test", on the fake window system with two monitors (#1322): a
-	// strip above its zones (toolbar) and one below them (statusBar), the latter registered as movable.
+	// tests/data/ui/strips.rml as the docking window "test", on the fake window system with two monitors (#1322): two
+	// strips above its zones (toolbar, infoBar) and one below them (statusBar), the last two registered as movable and
+	// only statusBar with content that floats.
 	struct FakeStrips
 	{
 		explicit FakeStrips(const Json& layout = Json::object(), bool ownMenu = false)
@@ -1409,6 +1410,8 @@ namespace
 					++*alive;
 					return std::shared_ptr<void>(nullptr, [count = alive](void*) { --*count; });
 				}});
+			// The info strip can dock at the top or bottom but has no content to float.
+			docking.addStrip({"infoBar", "test", "Info", {}});
 			document = mainWindow.context().LoadDocument(
 				(std::filesystem::path(GNUBASE_TEST_DATA_DIR) / "ui" / "strips.rml").generic_u8string());
 			REQUIRE(document != nullptr);
@@ -1574,6 +1577,80 @@ TEST_CASE("a strip docks at the top or bottom of its window, floats in a window 
 	CHECK(f.docking.stripPlace("test", "statusBar") == "bottom");
 	CHECK(!status->IsClassSet("hidden"));
 	CHECK(*f.alive == 0);
+}
+
+TEST_CASE(
+	"a movable strip has a grip that drags it to the window's top or bottom, with a drop indicator there", "[unit]")
+{
+	FakeStrips f;
+	REQUIRE(f.laidOut);
+	Rml::Element* zones = f.document->QuerySelector(".zones");
+	Rml::Element* info = f.document->GetElementById("info");
+	Rml::Element* status = f.document->GetElementById("status");
+	REQUIRE(zones != nullptr);
+	REQUIRE(info != nullptr);
+	REQUIRE(status != nullptr);
+	// The movable strips get a grip at their start and the state class .movable; the toolbar, which isn't, neither.
+	for (const Rml::Element* movable : {info, status})
+	{
+		REQUIRE(movable->GetFirstChild() != nullptr);
+		CHECK(movable->GetFirstChild()->IsClassSet("strip-grip"));
+		CHECK(movable->IsClassSet("movable"));
+	}
+	CHECK(f.document->QuerySelector("#toolbar .strip-grip") == nullptr);
+	CHECK(!f.document->GetElementById("toolbar")->IsClassSet("movable"));
+
+	// The info strip's context menu gets Dock at Top and Dock at Bottom before its own items, checked at where it is;
+	// it has no content to float, so no Float in Window, and it doesn't float.
+	Rml::Element* menu = f.document->GetElementById("info-menu");
+	REQUIRE(menu != nullptr);
+	REQUIRE(menu->GetFirstChild() != nullptr);
+	CHECK(menu->GetFirstChild()->GetAttribute<Rml::String>("strip-place", "") == "top");
+	CHECK(f.document->QuerySelector("#info-menu menuitem[strip-place=top]")->HasAttribute("checked"));
+	CHECK(!f.document->QuerySelector("#info-menu menuitem[strip-place=bottom]")->HasAttribute("checked"));
+	CHECK(f.document->QuerySelector("#info-menu menuitem[strip-place=floating]") == nullptr);
+	CHECK(f.document->GetElementById("info-item") != nullptr);
+	// The status strip's menu had its dock items already: none come twice.
+	Rml::ElementList items;
+	f.document->QuerySelectorAll(items, "#status-menu menuitem[strip-place]");
+	CHECK(items.size() == 3);
+	f.docking.setStripPlace("test", "infoBar", "floating");
+	CHECK(f.docking.stripPlace("test", "infoBar") == "top");
+	CHECK(f.docking.stripWindow("infoBar") == nullptr);
+
+	// Drag the info strip's grip: the drop indicator shows at the edge of the window the pointer is nearer, and the
+	// strip docks there once it is dropped.
+	f.ui.shell.step(std::chrono::milliseconds(0));
+	Rml::Context& context = f.mainWindow.context();
+	Rml::Element* grip = info->GetFirstChild();
+	const Rml::Vector2f start = grip->GetAbsoluteOffset(Rml::BoxArea::Border) + (grip->GetBox().GetSize() / 2.0F);
+	const int height = context.GetDimensions().y;
+	context.ProcessMouseMove(static_cast<int>(start.x), static_cast<int>(start.y), 0);
+	context.ProcessMouseButtonDown(0, 0);
+	context.ProcessMouseMove(static_cast<int>(start.x), height - 4, 0);
+	const Rml::Element* drop = f.document->QuerySelector(".strip-drop");
+	REQUIRE(drop != nullptr);
+	CHECK(!drop->IsClassSet("hidden"));
+	CHECK(drop->IsClassSet("bottom"));
+	CHECK(!drop->IsClassSet("top"));
+	context.ProcessMouseMove(static_cast<int>(start.x), 4, 0);
+	CHECK(drop->IsClassSet("top"));
+	CHECK(!drop->IsClassSet("bottom"));
+	context.ProcessMouseMove(static_cast<int>(start.x), height - 4, 0);
+	context.ProcessMouseButtonUp(0, 0);
+	CHECK(drop->IsClassSet("hidden"));
+	REQUIRE(f.waitUntil([&f] { return f.docking.stripPlace("test", "infoBar") == "bottom"; }));
+	CHECK(f.indexOf(*info) > f.indexOf(*zones));
+	CHECK(f.document->QuerySelector("#info-menu menuitem[strip-place=bottom]")->HasAttribute("checked"));
+	REQUIRE(f.waitUntil([&f] { return f.saved() == f.docking.layout(); }));
+	CHECK(f.saved().at("windows").at("test").at("strips").at("infoBar").at("place") == "bottom");
+
+	// Content made again, as the info line's is, gets its grip back before the window draws.
+	info->SetInnerRML("<span>Again</span>");
+	f.mainWindow.requestRender();
+	f.ui.shell.step(std::chrono::milliseconds(0));
+	REQUIRE(info->GetFirstChild() != nullptr);
+	CHECK(info->GetFirstChild()->IsClassSet("strip-grip"));
 }
 
 TEST_CASE("a floating strip whose content makes a context menu of its own keeps it in its window", "[unit]")
@@ -1805,4 +1882,48 @@ TEST_CASE(
 	CHECK(!shown(app, "#transport-bar"));
 	const ui::WindowId again = app.appUi().docking().stripWindow("transportBar")->id();
 	CHECK(element(app, "#strip #start", again).at("visible") == true);
+}
+
+TEST_CASE("the project window's strips dock at its top or bottom by their grips and context menus", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	ui::Docking& docking = app.appUi().docking();
+	for (const char* strip : {"infoLine", "statusLine", "transportBar"})
+		docking.setVisible("project", strip, true);
+	app.shell().step(std::chrono::milliseconds(0));
+	// Every strip but the menu bar has a grip at its start.
+	for (const char* strip : {"#toolbar", "#info-line", "#status-line", "#transport-bar"})
+		CHECK(shown(app, std::string(strip) + " > .strip-grip"));
+	CHECK(elements(app, "#menu-bar .strip-grip").empty());
+
+	// Drag the status line by its grip to the window's top: the drop indicator shows there while it is dragged, and
+	// the status line docks above the zones.
+	app.ui().press(std::nullopt, middle(app, "#status-line > .strip-grip"), ui::MouseButton::Left);
+	app.ui().move(std::nullopt, point(500, 3));
+	CHECK(shown(app, ".strip-drop.top"));
+	app.ui().release(std::nullopt, point(500, 3), ui::MouseButton::Left);
+	REQUIRE(app.waitUntil([&app] { return boxOf(app, "#status-line", "y") < boxOf(app, ".zones", "y"); }));
+	CHECK(docking.stripPlace("project", "statusLine") == "top");
+	CHECK(!shown(app, ".strip-drop"));
+
+	// The toolbar's context menu, its setup pane, docks it at the bottom; it has no Float in Window.
+	app.ui().click(std::nullopt, middle(app, "#toolbar > .strip-grip"), ui::MouseButton::Right, 1, {});
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#toolbar-setup"); }));
+	CHECK(element(app, "#toolbar-setup menuitem[strip-place=top]").at("attributes").contains("checked"));
+	CHECK(elements(app, "#toolbar-setup menuitem[strip-place=floating]").empty());
+	app.ui().click(std::nullopt, at("#toolbar-setup menuitem[strip-place=bottom]"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&app] { return boxOf(app, "#toolbar", "y") > boxOf(app, ".zones", "y"); }));
+	CHECK(docking.stripPlace("project", "toolbar") == "bottom");
+	docking.setStripPlace("project", "toolbar", "floating");
+	CHECK(docking.stripPlace("project", "toolbar") == "bottom");
+	CHECK(docking.stripWindow("toolbar") == nullptr);
+	// Its buttons work at the bottom: Show/Hide Left Zone shows the left zone.
+	app.ui().click(std::nullopt, at("#show-left-zone"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#left-zone"); }));
+
+	// The info line's context menu docks it too.
+	CHECK(elements(app, "#info-line-setup menuitem[strip-place=bottom]").size() == 1);
+	CHECK(elements(app, "#info-line-setup menuitem[strip-place=floating]").empty());
 }
