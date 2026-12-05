@@ -60,6 +60,8 @@ control's last step answered, its strip shows the engine's value; a refused one 
     #mixer-filter            Set Channel Type Filter, menu #mixer-filter-menu; .checked while a type is hidden
     #mixer-agents            Set Channel Visibility Agents, menu #mixer-agents-menu
     #mixer-find              Find Track/Channel, the selector #mixer-find-menu
+    #mixer-save-snapshot     Save Mixer Snapshot, and #mixer-snapshot-functions with its menu #mixer-snapshot-menu
+                             (mixer-snapshots.md)
     button[zoom]             the zoom palette: width-, width+, height-, height+, disabled at the ends
     #mixer-functions         Functions Menu, menu #mixer-functions-menu
     #mixer-left-zone         Show/Hide Left Zone (windows only)
@@ -201,7 +203,8 @@ control's last step answered, its strip shows the engine's value; a refused one 
   with the mixer. `window.mixer` (F3, Studio > Mixer) opens the first one in a window of its own, or closes it;
   `window.mixer2` to `window.mixer4` (Studio > Mixer 2 to 4) the others, each with its own view and layout. Like every
   window, each opens on any monitor and renders at its monitor's scale (architecture.md, "UI shell"). The left zone
-  has the Visibility tab, a panel (`mixer1Visibility` to `mixer4Visibility`) of the docking system; Tab moves the
+  has the Visibility tab, a panel (`mixer1Visibility` to `mixer4Visibility`) of the docking system, and the Snapshots
+  tab (`mixer1Snapshots` to `mixer4Snapshots`, [mixer-snapshots.md](mixer-snapshots.md)); Tab moves the
   focus between the zones (focus zones `left` and `mixer`); in a window of its own, it opens and closes with its mixer
   window. A window the user closes lets go of its mixer.
 - **The lower zone's mixer** (pp. 434–436): the project window's Mixer panel, with the view `lower`.
@@ -239,9 +242,8 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 
 ## Not yet
 
-The Zones tab (locking channels to the left and right), the History tab, the Snapshots tab and the toolbar's snapshot
-buttons (the snapshots themselves are in the engine: [mixer-snapshots.md](mixer-snapshots.md)) and the right zone; the
-channel overview, the meter bridge and the inserts section (#113); channel visibility configurations, linking mixers
+The Zones tab (locking channels to the left and right), the History tab and the right zone; the channel overview, the
+meter bridge and the inserts section (#113); channel visibility configurations, linking mixers
 ([link-groups.md](link-groups.md) links channels), the zoom palette's Set Number of Channels and the transport buttons
 of the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and
 the Functions menu's other items (pp. 461-462): Scroll to Selected Channel, Link Sections to Configurations, Control

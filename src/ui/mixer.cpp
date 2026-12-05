@@ -623,6 +623,8 @@ namespace gnubase::ui
 				   R"(title="Edit Link Group Settings">Edit</button>)"
 				   R"(<button id="mixer-link-suspend" class="toggle" link-selected="suspend" )"
 				   R"(title="Suspend Group Linking">Sus</button>)";
+			// The snapshots (reference manual pp. 444, 451-454).
+			rml += MixerSnapshots::toolbarRml();
 		}
 		rml += R"(<div class="spacer"/>)";
 		if (settings)
@@ -644,6 +646,10 @@ namespace gnubase::ui
 			std::string(settings ? "" : R"( contextmenu="mixer-channels-menu")") +
 			R"("><div class="mixer-drop-line"/></div>)";
 		root.SetInnerRML(rml);
+		if (!settings)
+			m_snapshots = std::make_unique<MixerSnapshots>(
+				m_binding, *root.QuerySelector(".mixer-toolbar"), [this]
+				{ return std::vector<uint64_t>(m_selected.begin(), m_selected.end()); }, m_actions.snapshotRecall);
 		m_strips = root.QuerySelector(".mixer-channels")->GetObserverPtr();
 		m_dropLine = root.QuerySelector(".mixer-drop-line")->GetObserverPtr();
 		if (Rml::Element* filter = root.QuerySelector("#mixer-filter"))
@@ -929,6 +935,12 @@ namespace gnubase::ui
 		element.AddEventListener(Rml::EventId::Change, this);
 		element.AddEventListener(Rml::EventId::Click, this);
 		showVisibilityList();
+	}
+
+	void Mixer::showSnapshots(Rml::Element& element)
+	{
+		if (m_snapshots)
+			m_snapshots->showTab(element);
 	}
 
 	// ponytail: reads the whole project after every change but the channels' (#1881), as the event display does.

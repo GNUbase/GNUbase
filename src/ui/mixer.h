@@ -5,6 +5,7 @@
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
 #include "ui/meterpanel.h"
+#include "ui/mixersnapshots.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/EventListener.h>
@@ -110,6 +111,9 @@ namespace gnubase::ui
 		std::function<void(const Rml::Element& from)> openAudioConnections;
 		// The channel settings window went to another track's channel by itself (previous, next, Go to Output).
 		std::function<void(uint64_t track)> wentTo;
+		// The snapshots' recall settings, which every mixer shares (MixerSnapshots); null: the mixer keeps settings of
+		// its own.
+		std::shared_ptr<engine::Json> snapshotRecall;
 	};
 
 	// Fills an element with a mixer: a toolbar and the fader section, a strip per channel that the mixer shows, which
@@ -155,6 +159,8 @@ namespace gnubase::ui
 		// while the track visibility's sync is this mixer, docs/features/track-visibility.md). It shows nothing more
 		// once the element goes.
 		void showVisibility(Rml::Element& element);
+		// Fills an element with the Snapshots tab (MixerSnapshots::showTab, reference manual p. 444).
+		void showSnapshots(Rml::Element& element);
 
 		// The ids of the channels the strips show, in order.
 		std::vector<uint64_t> shown() const { return m_shown; }
@@ -357,5 +363,7 @@ namespace gnubase::ui
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it went
 		bool m_routeAll = false;       // Shift+Alt at the input event, before a routing drop-down emits its change
 		bool m_routeIncrement = false; // Shift without Alt at that input event
+		// The toolbar's snapshot buttons and the Snapshots tab (#542), except in the channel settings window.
+		std::unique_ptr<MixerSnapshots> m_snapshots;
 	};
 }
