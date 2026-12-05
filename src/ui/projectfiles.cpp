@@ -531,8 +531,8 @@ namespace gnubase::ui
 				{
 					const std::string name = selected(closed, "start-templates", m_templates);
 					if (!name.empty() && result == "rename-template")
-						askRename(
-							window, "Rename Template", name, "project.renameTemplate", {{"name", name}}, "newName");
+						askRename(window, "Rename Template", "Template Name", name, "project.renameTemplate",
+							{{"name", name}}, "newName");
 					else if (!name.empty())
 						askDelete(window, "Delete Template", "Delete the template " + name + "? Its file is deleted.",
 							"project.deleteTemplate", {{"name", name}});
@@ -544,7 +544,8 @@ namespace gnubase::ui
 					const std::string file = selectedFile(closed, recent ? "start-recent" : "start-locations");
 					const std::string name = std::filesystem::u8path(file).stem().u8string();
 					if (!file.empty() && result.rfind("rename", 0) == 0)
-						askRename(window, "Rename Project", name, "project.renameFile", {{"file", file}}, "name");
+						askRename(window, "Rename Project", "Project Name", name, "project.renameFile",
+							{{"file", file}}, "name");
 					else if (!file.empty())
 						askDelete(window, "Delete Project",
 							"Delete the project file " + file + "? Its folder and media stay.", "project.deleteFile",
@@ -569,17 +570,19 @@ namespace gnubase::ui
 			openStartScreen(*window);
 	}
 
-	void ProjectFiles::askRename(Window& window, const char* title, const std::string& name, const char* command,
-		Json parameters, const char* nameKey)
+	void ProjectFiles::askRename(Window& window, const char* title, const char* label, const std::string& name,
+		const char* command, Json parameters, const char* nameKey)
 	{
 		openDialog(
 			window.id(), "save-template.rml",
-			[name, title](Rml::ElementDocument* dialog)
+			[name, title, label](Rml::ElementDocument* dialog)
 			{
 				if (dialog == nullptr)
 					return;
 				if (Rml::Element* titlebar = dialog->QuerySelector(".dialog-titlebar"))
 					titlebar->SetInnerRML(title);
+				if (Rml::Element* caption = dialog->GetElementById("template-name-label"))
+					caption->SetInnerRML(label);
 				if (auto* field = dynamic_cast<Rml::ElementFormControlInput*>(dialog->GetElementById("template-name")))
 				{
 					field->SetValue(name);

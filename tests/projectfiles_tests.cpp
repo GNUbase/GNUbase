@@ -839,9 +839,9 @@ TEST_CASE("project files are renamed and deleted, and the recent projects follow
 	const fs::path other = dir.path() / "Other.dawproject";
 	run(client, "project.save", {{"path", utf8(other)}});
 	run(client, "project.save", {{"path", utf8(song)}});
-	CHECK_THAT(
-		reject(client, "project.renameFile", {{"file", utf8(song)}, {"name", "Tune"}}), ContainsSubstring("open"));
-	CHECK_THAT(reject(client, "project.deleteFile", {{"file", utf8(song)}}), ContainsSubstring("open"));
+	CHECK_THAT(reject(client, "project.renameFile", {{"file", utf8(song)}, {"name", "Tune"}}),
+		ContainsSubstring("another name"));
+	CHECK_THAT(reject(client, "project.deleteFile", {{"file", utf8(song)}}), ContainsSubstring("close it"));
 	run(client, "project.new");
 
 	// Renamed in its folder, under a file name that no other file there has; the recent project follows.
@@ -855,12 +855,18 @@ TEST_CASE("project files are renamed and deleted, and the recent projects follow
 	CHECK(!fs::exists(song));
 	CHECK(recent(client) == std::vector<std::string>{utf8(tune), utf8(other)});
 
+	// A name that differs only in case is the same file, also where the file system folds case.
+	const fs::path upper = dir.path() / "TUNE.dawproject";
+	CHECK(run(client, "project.renameFile", {{"file", utf8(tune)}, {"name", "TUNE"}}).at("file") == utf8(upper));
+	CHECK(fs::is_regular_file(upper));
+	CHECK(recent(client) == std::vector<std::string>{utf8(upper), utf8(other)});
+
 	// Deleted, and out of the recent projects; only project files.
 	std::ofstream(dir.path() / "notes.txt") << "x";
 	CHECK_THAT(reject(client, "project.deleteFile", {{"file", utf8(dir.path() / "notes.txt")}}),
 		ContainsSubstring("no project file"));
-	run(client, "project.deleteFile", {{"file", utf8(tune)}});
-	CHECK(!fs::exists(tune));
+	run(client, "project.deleteFile", {{"file", utf8(upper)}});
+	CHECK(!fs::exists(upper));
 	CHECK(recent(client) == std::vector<std::string>{utf8(other)});
 }
 
@@ -2691,6 +2697,7 @@ TEST_CASE("Hub Settings adds, removes and moves user locations, and the start sc
 	click(app, "#rename-location");
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#template-name"); }));
 	CHECK(elements(app, "#template-name").at(0).at("attributes").at("value") == "Take");
+	CHECK(texts("#template-name-label") == std::vector<std::string>{"Project Name"});
 	app.ui().text(std::nullopt, "Live");
 	click(app, "#save-template-dialog button.primary");
 	REQUIRE(app.waitUntil([&texts] { return texts("#start-locations listitem") == std::vector<std::string>{"Live"}; }));

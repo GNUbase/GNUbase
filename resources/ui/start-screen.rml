@@ -10,9 +10,10 @@
      forget-recent and clear-recent remove the selected or every recent project from the list, rename-template asks
      for the selected template's new name (save-template.rml) and delete-template whether to delete it
      (delete-template.rml); rename-recent and rename-location ask for the selected project file's new name, and
-     delete-recent and delete-location whether to delete it, in the same dialogs. Show in File Explorer (.reveal, Show in Finder on macOS) has no result: it opens the
-     selected row's folder and leaves the start screen open. hub-settings opens the Hub Settings dialog (hub-settings.rml). #start-location has the
-     hub's Project Location fields, under the ids the Hub Settings dialog has them, and shows while the user setting
+     delete-recent and delete-location whether to delete it, in the same dialogs. Show in File Explorer (.reveal; Show
+     in Finder on macOS, Show in File Manager on Linux) has no result: it opens the selected row's folder and leaves the
+     start screen open. hub-settings opens the Hub Settings dialog (hub-settings.rml). #start-location has the hub's
+     Project Location fields, under the ids the Hub Settings dialog has them, and shows while the user setting
      hub.showProjectLocation is on: what they hold is set when the start screen closes, before it acts. Creating a
      project asks for its folder unless they say where it goes. -->
 <rml>

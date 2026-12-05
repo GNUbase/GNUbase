@@ -503,14 +503,13 @@ namespace gnubase::engine
 
 		// The project file that project.renameFile and project.deleteFile change: a .dawproject file, but not the open
 		// project's. The recent projects that name it follow: to renamed, or out of the list without it.
-		const auto projectFile = [this](CommandContext& context)
+		const auto projectFile = [this](CommandContext& context, const char* openProblem)
 		{
 			const fs::path file = fs::u8path(context.parameters().at("file").get<std::string>());
 			std::error_code error;
 			require(foldedName(file.extension()) == g_extension && fs::is_regular_file(file, error),
 				"there is no project file " + file.u8string());
-			require(m_file.empty() || !fs::equivalent(file, fs::u8path(m_file), error),
-				"the project is open: save it under another name instead");
+			require(m_file.empty() || !fs::equivalent(file, fs::u8path(m_file), error), openProblem);
 			return file;
 		};
 		// Bookkeeping, as in remember: the file was renamed or deleted already.
@@ -543,7 +542,7 @@ namespace gnubase::engine
 				objectSchema({{"file", stringSchema}, {"name", stringSchema}}, {"file", "name"}), fileResult, false},
 			[projectFile, followRecent](CommandContext& context)
 			{
-				const fs::path file = projectFile(context);
+				const fs::path file = projectFile(context, "the project is open: save it under another name instead");
 				const std::string name = context.parameters().at("name").get<std::string>();
 				const std::string problem = fileNameProblem(name);
 				require(problem.empty(), problem);
@@ -565,7 +564,7 @@ namespace gnubase::engine
 				objectSchema({{"file", stringSchema}}, {"file"}), fileResult, false},
 			[projectFile, followRecent](CommandContext& context)
 			{
-				const fs::path file = projectFile(context);
+				const fs::path file = projectFile(context, "the project is open: close it before deleting its file");
 				std::error_code error;
 				fs::remove(file, error);
 				require(!error, "cannot delete the project file: " + error.message());
