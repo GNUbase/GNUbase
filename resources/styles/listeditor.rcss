@@ -97,6 +97,13 @@
 	cursor: pointer;
 }
 
+/* An event in the event display, which a drag with Alt (Opt) copies (p. 1255); not at a note's end, where a drag
+   resizes it: code names it in the event's pointer attribute (docs/features/pointers.md). */
+.list-editor .list-event[pointer=copy]
+{
+	cursor: copy;
+}
+
 .list-editor-rows
 {
 	position: relative;

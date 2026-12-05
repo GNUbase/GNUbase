@@ -1185,3 +1185,23 @@ TEST_CASE(
 	window.call("project.new");
 	CHECK(window.app.waitUntil([&] { return window.text("#chord-pads-pattern-info") == "No pattern"; }));
 }
+
+// A key pressed while the focus is outside the chord pads' zone reaches the panel's document listener, which
+// only moves its drag pointer: the pads' key commands run only when the zone has the focus (#1857).
+TEST_CASE("keys pressed outside the chord pads' zone leave the pads alone", "[ui]")
+{
+	Window window;
+	window.open();
+	window.click(Window::pad(0)); // selects the pad
+	REQUIRE(window.app.waitUntil([&] { return window.hasClass(Window::pad(0), "selected"); }));
+	// The focus outside the zone: on a tool button of the project window's toolbar.
+	window.click("button[tool=draw]");
+	const Json before = window.pads();
+	window.app.ui().key(std::nullopt, "Delete");
+	window.app.ui().key(std::nullopt, "Backspace");
+	window.app.ui().key(std::nullopt, "Ctrl+A");
+	window.app.ui().key(std::nullopt, "Enter");
+	window.step();
+	CHECK(window.pads() == before);                        // no assignment removed, nothing selected all
+	CHECK(!window.hasClass("#chord-pads-field", "shown")); // no chord field opened
+}
