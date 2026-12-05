@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "engine/audio/fades.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/channelformat.h"
 #include "engine/document/rendersnapshot.h"
+#include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/graph/graph.h"
 #include "testutils/heldjob.h"
@@ -896,13 +898,14 @@ TEST_CASE("track.mergeToMultiChannel keeps a volume curve and phase the events s
 	const Json right = song.track("Vox_R", "mono", song.clip("right", 1), 500);
 	const Json leftEvent = song.eventsOn(left.at("track").at("id"))[0].at("id");
 	const Json rightEvent = song.eventsOn(right.at("track").at("id"))[0].at("id");
-	// Both events start 300 frames into their clips, with the same volume curve there and the phase inverted on
-	// both: the new event plays them at the same times, and the file keeps the samples as they are. A curve's
-	// points are in the clip's frames, and the merged file starts at the events' offset, so the new event's curve
-	// is the lead's shifted back by that offset.
+	// Both events start 300 frames into their clips, with the same volume curve (points at the clip's frames 0
+	// and 600) and the phase inverted on both: the new event plays the curve from its offset on, at the same
+	// times as before the merge, and the file keeps the samples as they are. The merged file starts at the
+	// events' offset, so the new event's curve starts at 0 with the curve's value at the offset.
 	run(song.client, "audioEvent.set", {{"event", leftEvent}, {"offset", 300}});
 	run(song.client, "audioEvent.set", {{"event", rightEvent}, {"offset", 300}});
-	const Json points = {{{"position", 400}, {"volume", -6.0}, {"curve", 0.0}}};
+	const std::vector<VolumePoint> clipPoints = {{0, -12.0, 0.0}, {600, 0.0, 0.0}};
+	const Json points = toJson(clipPoints);
 	run(song.client, "audioEvent.setVolumeCurve", {{"event", leftEvent}, {"points", points}});
 	run(song.client, "audioEvent.setVolumeCurve", {{"event", rightEvent}, {"points", points}});
 	run(song.client, "event.set", {{"events", {leftEvent, rightEvent}}, {"invertPhase", true}});
@@ -912,16 +915,20 @@ TEST_CASE("track.mergeToMultiChannel keeps a volume curve and phase the events s
 	REQUIRE(events.size() == 1);
 	CHECK(events[0].at("volume") == 0.0);
 	CHECK(events[0].at("invertPhase") == true);
-	const Json shifted = {{{"position", 100}, {"volume", -6.0}, {"curve", 0.0}}};
-	CHECK(events[0].at("volumeCurve") == shifted);
+	const Json curve = events[0].at("volumeCurve");
+	REQUIRE(curve.size() == 3);
+	CHECK(curve[0].at("position") == 0); // a point at the offset with the curve's value there
+	CHECK(curve[0].at("volume") == Approx(volumeDb(curveGain(gainPoints(clipPoints), 300.0))).margin(1e-9));
+	CHECK(curve[1].at("position") == 300); // the clip's frame 600, shifted back by the offset
+	CHECK(curve[1].at("volume") == 0.0);
 	const std::vector<float> samples = song.read(song.get("clips", events[0].at("clip")).at("media"));
 	REQUIRE(samples.size() == 1000);
 	CHECK(samples[0] == MultiChannel::sample(0, 300)); // not baked into the file: the curve stays on the event
 	CHECK(samples[1] == MultiChannel::sample(0, 300));
 
-	// Curves count as the same relative to their events' own offsets: the left one starts at its clip's frame 0
-	// with a point at 100, the right one at frame 50 with its point at 150. They are not calculated into the file,
-	// and the new event carries the lead's, unshifted.
+	// Curves count as the same from their events' own offsets on: the left one starts at its clip's frame 0 with
+	// a point at 100, the right one at frame 50 with its point at 150. They are not calculated into the file, and
+	// the new event carries the lead's.
 	run(song.client, "history.undo");
 	run(song.client, "audioEvent.set", {{"event", leftEvent}, {"offset", 0}});
 	run(song.client, "audioEvent.set", {{"event", rightEvent}, {"offset", 50}});
@@ -934,7 +941,35 @@ TEST_CASE("track.mergeToMultiChannel keeps a volume curve and phase the events s
 		{{"tracks", {left.at("track").at("id"), right.at("track").at("id")}}});
 	const Json mergedEvents = song.eventsOn(song.get("tracks", merged.at("tracks")[0]).at("id"));
 	REQUIRE(mergedEvents.size() == 1);
-	CHECK(mergedEvents[0].at("volumeCurve") == leftPoints);
+	const Json carried = mergedEvents[0].at("volumeCurve");
+	REQUIRE(carried.size() == 3);
+	CHECK(carried[0].at("position") == 0);
+	CHECK(carried[0].at("volume") == Approx(-6.0).margin(1e-9)); // the curve's value at the lead's offset
+	CHECK(carried[1].at("position") == 100);
+	CHECK(carried[1].at("volume") == Approx(-6.0).margin(1e-9));
 	const std::vector<float> raw = song.read(song.get("clips", mergedEvents[0].at("clip")).at("media"));
-	CHECK(raw[0] == MultiChannel::sample(0, 0)); // the curves were equal relative to the offsets: not baked
+	CHECK(raw[0] == MultiChannel::sample(0, 0)); // the curves were equal from the offsets on: not baked
+
+	// Curves that differ only before their offsets are not equal: the left one's point at the clip's frame 50,
+	// the right one's at 100, both -12 dB with 0 dB at 600, and both events start at frame 300. Their values at
+	// the offset differ, so the envelopes are calculated into the file.
+	run(song.client, "history.undo");
+	run(song.client, "audioEvent.set", {{"event", leftEvent}, {"offset", 300}});
+	run(song.client, "audioEvent.set", {{"event", rightEvent}, {"offset", 300}});
+	const std::vector<VolumePoint> leftClipPoints = {{50, -12.0, 0.0}, {600, 0.0, 0.0}};
+	const std::vector<VolumePoint> rightClipPoints = {{100, -12.0, 0.0}, {600, 0.0, 0.0}};
+	run(song.client, "audioEvent.setVolumeCurve", {{"event", leftEvent}, {"points", toJson(leftClipPoints)}});
+	run(song.client, "audioEvent.setVolumeCurve", {{"event", rightEvent}, {"points", toJson(rightClipPoints)}});
+	const Json baked = run(song.client, "track.mergeToMultiChannel",
+		{{"tracks", {left.at("track").at("id"), right.at("track").at("id")}}});
+	const Json bakedEvents = song.eventsOn(song.get("tracks", baked.at("tracks")[0]).at("id"));
+	REQUIRE(bakedEvents.size() == 1);
+	CHECK(bakedEvents[0].at("volume") == 0.0); // baked into the file
+	CHECK(bakedEvents[0].at("volumeCurve").empty());
+	const std::vector<float> bakedSamples = song.read(song.get("clips", bakedEvents[0].at("clip")).at("media"));
+	REQUIRE(bakedSamples.size() == 1000);
+	CHECK(bakedSamples[0] ==
+		Approx(MultiChannel::sample(0, 300) * curveGain(gainPoints(leftClipPoints), 300.0)).margin(1e-6));
+	CHECK(bakedSamples[1] ==
+		Approx(MultiChannel::sample(0, 300) * curveGain(gainPoints(rightClipPoints), 300.0)).margin(1e-6));
 }

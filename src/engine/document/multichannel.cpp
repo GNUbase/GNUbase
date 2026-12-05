@@ -342,16 +342,19 @@ namespace gnubase::engine
 			return gain;
 		}
 
-		// A volume curve relative to the event's own offset: a point's position is in its clip's frames, and the
-		// merged file starts at each event's offset, so the new event's curve is the lead's shifted back by its
-		// offset, and two events' curves count as the same when they match relative to their own offsets.
-		std::vector<VolumePoint> curveFromOffset(const AudioEvent& event)
+		// A volume curve from the event's own offset on, shifted to start at 0: a point's position is in its
+		// clip's frames, and the merged file starts at each event's offset, so the new event's curve is the lead's
+		// from there on, cut to frames (the merged event's length) so that curves compare equal whatever the
+		// events' own lengths are. cutVolumeCurve puts a point at the offset with the curve's value there and
+		// drops the earlier points.
+		std::vector<VolumePoint> curveFromOffset(const AudioEvent& event, time::Samples frames)
 		{
-			std::vector<VolumePoint> curve;
-			curve.reserve(event.volumeCurve.size());
-			for (const VolumePoint& point : event.volumeCurve)
-				curve.push_back({std::max<time::Samples>(0, point.position - event.offset), point.volume, point.curve});
-			return curve;
+			if (event.volumeCurve.empty())
+				return {};
+			std::vector<VolumePoint> part = cutVolumeCurve(event.volumeCurve, event.offset, event.offset + frames);
+			for (VolumePoint& point : part)
+				point.position -= event.offset;
+			return part;
 		}
 
 		// Writes the events, one per channel (id 0 for none), into a file at path with a channel each, from their
@@ -472,12 +475,17 @@ namespace gnubase::engine
 					{
 						const AudioEvent& lead = *std::find_if(
 							events.begin(), events.end(), [](const AudioEvent& event) { return event.id != 0; });
+						// The merged event is as long as the longest of them.
+						time::Samples longest = 0;
+						for (const AudioEvent& event : events)
+							if (event.id != 0)
+								longest = std::max(longest, event.length);
 						// Differing volume envelopes are calculated into the new file (reference manual p. 211);
 						// with them all equal, the new event carries the topmost one's.
-						const auto envelope = [](const AudioEvent& event)
+						const auto envelope = [longest](const AudioEvent& event)
 						{
-							return std::make_tuple(
-								event.volume, event.invertPhase, curveFromOffset(event), event.fadeIn, event.fadeOut);
+							return std::make_tuple(event.volume, event.invertPhase, curveFromOffset(event, longest),
+								event.fadeIn, event.fadeOut);
 						};
 						const bool bake =
 							std::any_of(events.begin(), events.end(), [&lead, &envelope](const AudioEvent& event)
@@ -509,7 +517,8 @@ namespace gnubase::engine
 									{{"events", {event.at("event").at("id")}}, {"invertPhase", true}}, context);
 							if (!lead.volumeCurve.empty())
 								model.runEdit("audioEvent.setVolumeCurve", project,
-									{{"event", event.at("event").at("id")}, {"points", toJson(curveFromOffset(lead))}},
+									{{"event", event.at("event").at("id")},
+										{"points", toJson(curveFromOffset(lead, longest))}},
 									context);
 						}
 					}
