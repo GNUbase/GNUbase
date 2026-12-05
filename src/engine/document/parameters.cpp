@@ -682,34 +682,60 @@ namespace gnubase::engine
 			return format;
 		}
 
-		// A preset's plugin target, insert and plugin for slot, as target() takes it: with a channel, the slot id
-		// that insert has on it if it holds that plugin, or 0 if it doesn't.
-		Json presetTarget(Json item, const Project* project, const Channel* channel)
+		// A preset's target as target() takes it: without what names its processor (a plugin target's insert and
+		// plugin, an instrument target's instrument, a MIDI effect target's effect), and slot 0 for a plugin target.
+		Json withoutProcessor(Json item)
 		{
-			if (item.is_object() && item.contains("insert"))
+			if (!item.is_object() || !item.contains("type") || !item.at("type").is_string())
+				return item;
+			const std::string type = item.at("type").get<std::string>();
+			if (type == "plugin" && item.contains("insert"))
 			{
-				const Json insert = item.at("insert");
-				const Json plugin = item.value("plugin", Json());
+				item["slot"] = ObjectId{0}; // unsigned, as target() takes a slot id
 				item.erase("insert");
 				item.erase("plugin");
-				item["slot"] = insert;
-				if (project != nullptr && channel != nullptr)
-				{
-					ObjectId slot = 0;
-					if (insert.is_number_unsigned() && insert.get<size_t>() < channel->slots.size())
-					{
-						const ObjectId id = channel->slots.at(insert.get<size_t>());
-						if (plugin.is_string() && project->slots.at(id).plugin == plugin.get<std::string>())
-							slot = id;
-					}
-					item["slot"] = slot;
-				}
 			}
+			if (type == "instrument")
+				item.erase("instrument");
+			if (type == "midiEffect")
+				item.erase("effect");
 			return item;
 		}
 
+		// A checked preset target on a channel, if the channel has its processor: a plugin target's that insert's slot
+		// if it holds that plugin, an instrument target's if the channel plays that instrument, a MIDI effect target's
+		// if that MIDI slot holds that effect, since another processor's parameter ids mean other parameters.
+		std::optional<AutomationTarget> presetTarget(const Json& item, const Project& project, const Channel& channel)
+		{
+			AutomationTarget wanted = target(withoutProcessor(item));
+			switch (wanted.type)
+			{
+			case AutomationTargetType::Plugin:
+			{
+				const auto insert = item.at("insert").get<size_t>();
+				if (insert >= channel.slots.size() ||
+					project.slots.at(channel.slots.at(insert)).plugin != item.at("plugin").get<std::string>())
+					return std::nullopt;
+				wanted.slot = channel.slots.at(insert);
+				break;
+			}
+			case AutomationTargetType::Instrument:
+				if (channel.instrument != item.at("instrument").get<std::string>())
+					return std::nullopt;
+				break;
+			case AutomationTargetType::MidiEffect:
+				if (midiEffectSlot(channel, wanted.number).effect != item.at("effect").get<std::string>())
+					return std::nullopt;
+				break;
+			default:
+				break;
+			}
+			return wanted;
+		}
+
 		// A preset's slots as the file and quickControl.presets have them, checked: 8 entries, each null or a target
-		// as quickControl.assign takes it, with insert and plugin for a plugin target's slot.
+		// as quickControl.assign takes it, with insert and plugin for a plugin target's slot, an instrument target's
+		// instrument and a MIDI effect target's effect.
 		Json presetSlotsFromJson(const Json& slots)
 		{
 			if (!slots.is_array() || slots.size() != g_maxQuickControls)
@@ -720,12 +746,19 @@ namespace gnubase::engine
 					continue;
 				if (item.is_object() && item.contains("slot"))
 					throw std::invalid_argument("a preset's plugin target names its insert, not its slot");
-				if (item.is_object() && item.contains("insert") &&
-					!(item.contains("plugin") && item.at("plugin").is_string()))
-					throw std::invalid_argument("a preset's plugin target names its plugin");
+				const auto names = [&item](const char* key)
+				{ return item.is_object() && item.contains(key) && item.at(key).is_string(); };
+				const std::string type = names("type") ? item.at("type").get<std::string>() : std::string();
+				if (type == "plugin" &&
+					!(item.contains("insert") && item.at("insert").is_number_unsigned() && names("plugin")))
+					throw std::invalid_argument("a preset's plugin target names its insert and its plugin");
+				if (type == "instrument" && !names("instrument"))
+					throw std::invalid_argument("a preset's instrument target names its instrument");
+				if (type == "midiEffect" && !names("effect"))
+					throw std::invalid_argument("a preset's MIDI effect target names its effect");
 				try
 				{
-					target(presetTarget(item, nullptr, nullptr));
+					target(withoutProcessor(item));
 				}
 				catch (const CommandError& error)
 				{
@@ -735,8 +768,9 @@ namespace gnubase::engine
 			return slots;
 		}
 
-		// The track's assignments as a preset has them. A plugin target whose slot is no longer on the channel is
-		// saved as an empty slot.
+		// The track's assignments as a preset has them, a target with the processor it belongs to: a plugin target
+		// with its insert and plugin, an instrument target with its instrument, a MIDI effect target with its effect.
+		// One whose processor is no longer on the channel is saved as an empty slot.
 		Json presetSlots(const Project& project, const Track& track)
 		{
 			const Channel& channel = project.channels.at(track.channel);
@@ -756,13 +790,20 @@ namespace gnubase::engine
 					else
 						item["plugin"] = project.slots.at(assigned->slot).plugin;
 				}
+				if (assigned.has_value() && assigned->type == AutomationTargetType::Instrument)
+					item["instrument"] = channel.instrument;
+				if (assigned.has_value() && assigned->type == AutomationTargetType::MidiEffect)
+					item["effect"] = midiEffectSlot(channel, assigned->number).effect;
+				if ((item.contains("instrument") && channel.instrument.empty()) ||
+					(item.contains("effect") && item.at("effect").get<std::string>().empty()))
+					item = nullptr;
 				slots.push_back(std::move(item));
 			}
 			return slots;
 		}
 
-		// Loads a preset's assignments into all 8 slots: those of the parameters the track's channel has, a plugin
-		// target's only if its insert holds that plugin; the others are left empty.
+		// Loads a preset's assignments into all 8 slots: those of the parameters the track's channel has, a plugin,
+		// instrument or MIDI effect target's only if the channel has that processor there; the others are left empty.
 		Json loadQuickControlPreset(Project& project, CommandContext& context, const Json& slots)
 		{
 			Track& track = quickControlTrack(project, context.parameters());
@@ -774,10 +815,13 @@ namespace gnubase::engine
 				assigned = std::nullopt;
 				if (slots.at(slot).is_null())
 					continue;
-				const AutomationTarget wanted = target(presetTarget(slots.at(slot), &project, &channel));
+				const std::optional<AutomationTarget> wanted = presetTarget(slots.at(slot), project, channel);
+				if (!wanted.has_value())
+					continue;
+				const AutomationTarget& found = *wanted;
 				if (std::any_of(available.begin(), available.end(),
-						[&wanted](const ChannelParameter& parameter) { return parameter.target == wanted; }))
-					assigned = wanted;
+						[&found](const ChannelParameter& parameter) { return parameter.target == found; }))
+					assigned = found;
 			}
 			context.emit("track.changed", {{"track", toJson(track)}});
 			return quickControlSlots(project, track);
@@ -957,7 +1001,9 @@ namespace gnubase::engine
 				"The user's quick control presets (reference manual pp. 1011, 243-244), each with its name, factory "
 				"(false: they are all the user's) and quickControls: the 8 slots' targets as quickControl.list has "
 				"them, or null, except that a plugin target names its insert by position on the channel (insert, 0 "
-				"the top one) and its plugin (plugin, as plugin.list has it) instead of the slot. They are kept in the "
+				"the top one) and its plugin (plugin, as plugin.list has it) instead of the slot, an instrument target "
+				"its instrument (instrument, as channel.set takes it) and a MIDI effect target its effect (effect, as "
+				"midiEffect.list has it). They are kept in the "
 				"settings folder, not in the project, so they "
 				"come back when GNUbase starts again: file is where (null if they are kept in memory only), readOnly "
 				"whether changes are saved, and problems what was wrong with it, such as presets that this GNUbase "
@@ -972,7 +1018,8 @@ namespace gnubase::engine
 			{"quickControl.savePreset", 1,
 				"Saves a track's quick control assignments as the quick control preset named name, replacing the one "
 				"of that name (Presets > Save Preset, reference manual p. 1011). A plugin target is saved with its "
-				"insert's position and its plugin, and one whose plugin is gone as an empty slot. No change to the "
+				"insert's position and its plugin, an instrument target with its instrument, a MIDI effect target with "
+				"its effect, and one whose processor is gone as an empty slot. No change to the "
 				"project and no undo step. "
 				"quickControl.presetsChanged announces the presets' names.",
 				objectSchema({{"track", idSchema}, {"name", nameSchema}}, {"track", "name"}), presetResult, false},
@@ -990,7 +1037,9 @@ namespace gnubase::engine
 				"Loads a quick control preset (quickControl.presets) into a track's 8 slots (Presets, reference manual "
 				"p. 1011), replacing their assignments: a slot gets the preset's target if the track's channel has "
 				"that parameter, a plugin target the slot at the preset's insert position if that insert holds "
-				"the preset's plugin, and is left empty otherwise. One undo step. Emits track.changed. Returns the "
+				"the preset's plugin, an instrument target if the channel has the preset's instrument, a MIDI effect "
+				"target if that MIDI slot holds the preset's effect, and is left empty otherwise. One undo step. Emits "
+				"track.changed. Returns the "
 				"track's quick controls as "
 				"quickControl.list does.",
 				objectSchema({{"track", idSchema}, {"name", nameSchema}}, {"track", "name"}), slotsResult, false},

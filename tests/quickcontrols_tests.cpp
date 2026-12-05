@@ -7,6 +7,7 @@
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/processors/gainpan.h"
+#include "engine/processors/midieffects.h"
 #include "engine/processors/testsynth.h"
 #include "testutils/testutils.h"
 
@@ -461,4 +462,64 @@ TEST_CASE("quick control presets: saved from a track to the settings folder, loa
 	CHECK(listed.at("presets") == Json::array({{{"name", "Mix"}, {"factory", false}, {"quickControls", mix}}}));
 	REQUIRE(listed.at("problems").size() == 1);
 	CHECK_THAT(listed.at("problems").at(0).get<std::string>(), ContainsSubstring("skipped preset 2"));
+}
+
+TEST_CASE("quick control presets: an instrument or MIDI effect target loads only onto that instrument or effect",
+	"[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Json saved;
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		const auto setUp = [&client](const char* instrument, const char* effect)
+		{
+			const TestTrack track = addTrack(client, "instrument");
+			run(client, "channel.set",
+				{{"channel", track.channel}, {"instrument", instrument},
+					{"midiInserts", {{"divider", 1}, {"slots", {{{"effect", effect}}}}}}});
+			return track;
+		};
+		// An instrument target is saved with its instrument, a MIDI effect target with the effect in its MIDI slot.
+		const TestTrack synth = setUp("testSynth", "arpeggiator");
+		assign(client, synth.track, 0, {{"type", "instrument"}, {"parameter", processors::TestSynth::Level}});
+		assign(client, synth.track, 1,
+			{{"type", "midiEffect"}, {"number", 0}, {"parameter", processors::Arpeggiator::Mode}});
+		saved = run(client, "quickControl.savePreset", {{"track", synth.track}, {"name", "Synth"}}).at("preset");
+		CHECK(saved.at("quickControls").at(0) ==
+			Json{{"type", "instrument"}, {"instrument", "testSynth"}, {"parameter", processors::TestSynth::Level}});
+		CHECK(saved.at("quickControls").at(1) ==
+			Json{{"type", "midiEffect"}, {"number", 0}, {"effect", "arpeggiator"},
+				{"parameter", processors::Arpeggiator::Mode}});
+
+		// Loaded onto a track with the same instrument and effect, they are assigned.
+		const TestTrack same = setUp("testSynth", "arpeggiator");
+		Json slots =
+			run(client, "quickControl.loadPreset", {{"track", same.track}, {"name", "Synth"}}).at("quickControls");
+		CHECK(slot(slots, 0).at("target") == Json{{"type", "instrument"}, {"parameter", processors::TestSynth::Level}});
+		CHECK(slot(slots, 1).at("target") ==
+			Json{{"type", "midiEffect"}, {"number", 0}, {"parameter", processors::Arpeggiator::Mode}});
+
+		// A sampler's and a transformer's parameter ids mean other parameters (Root key, Condition): the slots stay
+		// empty.
+		const TestTrack other = setUp("sampler", "transformer");
+		slots = run(client, "quickControl.loadPreset", {{"track", other.track}, {"name", "Synth"}}).at("quickControls");
+		CHECK(slot(slots, 0).at("target").is_null());
+		CHECK(slot(slots, 1).at("target").is_null());
+	}
+
+	// The file's targets must name their processor.
+	const std::filesystem::path file = dir.path() / "quick-control-presets.json";
+	Json document = Json::parse(std::ifstream(file));
+	Json nameless = saved.at("quickControls");
+	nameless.at(0).erase("instrument");
+	nameless.at(1).erase("effect");
+	document["values"]["quickControl.presets"] = Json::array({{{"name", "Nameless"}, {"quickControls", nameless}}});
+	std::ofstream(file) << document.dump();
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const Json listed = run(client, "quickControl.presets");
+	CHECK(listed.at("presets").empty());
+	REQUIRE(listed.at("problems").size() == 1);
+	CHECK_THAT(listed.at("problems").at(0).get<std::string>(), ContainsSubstring("names its instrument"));
 }
