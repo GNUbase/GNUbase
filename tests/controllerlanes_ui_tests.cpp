@@ -1632,12 +1632,20 @@ TEST_CASE("the lane context menu cuts, copies, pastes and pastes at origin contr
 	}
 	std::sort(positions.begin(), positions.end());
 	CHECK(positions == std::vector<int64_t>{0, g_quarter, 2 * g_quarter});
-	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(0) + " .controller-step").size() == 3; }));
+	// The lane shows the pasted events, not the cut ones it may still show from before: a count of three would do
+	// for those too, and Select All below sends the engine the ids the lane shows, which it refuses for events
+	// that are gone.
+	REQUIRE(f.app.waitUntil([&] { return f.shows(0); }));
 
 	// Copy leaves the events and records no undo step; Paste at the project cursor lands the first of them there.
 	f.app.call("editor.set", {{"editor", "window"}, {"controllerSelection", Json::array()}});
 	f.choose(".controller-lane-type[lane-menu=\"0\"]", "#controller-lane-menu menuitem[lane-action=selectAll]");
-	REQUIRE(f.app.waitUntil([&] { return f.view().at("controllerSelection").size() == 3; }));
+	const bool selected = f.app.waitUntil([&] { return f.view().at("controllerSelection").size() == 3; });
+	// This timed out once on a sanitizer's CI without a local repro: say which side was behind, the engine's view
+	// or the lane's steps, whose ids Select All sends.
+	INFO("view controllerSelection: " << f.view().value("controllerSelection", Json::array()).dump());
+	INFO("lane steps: " << f.elements(Fixture::area(0) + " .controller-step").dump());
+	REQUIRE(selected);
 	rightClickBelow(0);
 	f.click(contextItem("copy"));
 	CHECK(f.steps() == pasting + 1); // copy changes nothing in the project
