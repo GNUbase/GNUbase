@@ -32,7 +32,8 @@ namespace gnubase::ui
 		constexpr std::array<Rml::EventId, 6> g_events = {Rml::EventId::Dragstart, Rml::EventId::Drag,
 			Rml::EventId::Dragend, Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Mousedown};
 
-		constexpr int64_t g_maxPixels = 65536; // media.peaks' limits
+		constexpr int64_t g_maxPixels = 65536;  // media.peaks' limits
+		constexpr double g_dragThreshold = 3.0; // dp the mouse moves before a press in the display selects a range
 		constexpr int64_t g_maxColumnValues = 262144;
 
 		// The sections and the parameters they show, by processor.list's names (reference manual pp. 718-722, 730).
@@ -711,9 +712,9 @@ namespace gnubase::ui
 		showView();
 	}
 
-	// Places the markers, the loop and the shades outside the start and end, in percent of the part of the sample
-	// shown: geometry from the parameters. Reversed, the sampler counts them from the sample's end
-	// (docs/features/sampler-track.md).
+	// Places the markers, the loop, the shades outside the start and end and the range selected for Trim Sample (off
+	// without one), in percent of the part of the sample shown: geometry from the parameters and the selection.
+	// Reversed, the sampler counts the markers from the sample's end (docs/features/sampler-track.md).
 	void SamplerPanel::showMarkers()
 	{
 		Rml::Element* display = find("sampler-display");
@@ -882,7 +883,7 @@ namespace gnubase::ui
 		const Parameter* dragged = parameter(m_dragged);
 		if (dragged == nullptr)
 			return;
-		const double x = mouseShare(event);
+		const double x = mouseShare(event.GetParameter<float>("mouse_x", 0.0F));
 		double share = value("Reverse") >= 0.5 ? 1.0 - x : x;
 		const double range = std::max(value("End") - value("Start"), 0.0);
 		if (m_dragged == "Fade in")
@@ -897,15 +898,15 @@ namespace gnubase::ui
 		showMarkers();
 	}
 
-	// Where the mouse is over the display, a share of the sample from its start, within the part shown.
-	double SamplerPanel::mouseShare(const Rml::Event& event) const
+	// Where the mouse is over the display, at mouseX in the window, a share of the sample from its start, within the
+	// part shown.
+	double SamplerPanel::mouseShare(float mouseX) const
 	{
 		Rml::Element* display = find("sampler-display");
 		const float width = display == nullptr ? 0.0F : display->GetClientWidth();
 		if (!(width > 0.0F))
 			return m_viewStart;
-		const double x =
-			(event.GetParameter<float>("mouse_x", 0.0F) - display->GetAbsoluteLeft()) / static_cast<double>(width);
+		const double x = (mouseX - display->GetAbsoluteLeft()) / static_cast<double>(width);
 		return m_viewStart + (std::clamp(x, 0.0, 1.0) * m_viewWidth);
 	}
 
@@ -938,7 +939,8 @@ namespace gnubase::ui
 			send({{"track", m_track}, {"start", first}, {"end", last}});
 			return;
 		}
-		m_binding.send("sampler.zeroCrossings", {{"track", m_track}, {"positions", {first, last}}},
+		// What the user does next, e.g. an undo, waits for the trim (sendAwaited).
+		m_binding.sendAwaited("sampler.zeroCrossings", {{"track", m_track}, {"positions", {first, last}}},
 			[this, alive = std::weak_ptr<bool>(m_alive), send, track = m_track, first, last](
 				const engine::Result& result)
 			{
@@ -1181,6 +1183,7 @@ namespace gnubase::ui
 			if (Rml::Element* panel = find("sampler-panel");
 				panel != nullptr && within(target, find("sampler-display")))
 				panel->Focus();
+			m_pressX = event.GetParameter<float>("mouse_x", 0.0F);
 			return;
 		case Rml::EventId::Dragstart:
 			if (m_track == 0)
@@ -1209,19 +1212,25 @@ namespace gnubase::ui
 			}
 			else if (target != nullptr && target->GetId() == "sampler-display" && m_length > 0)
 			{
-				// A drag elsewhere in the display selects a range for Trim Sample (p. 715).
-				m_selecting = mouseShare(event);
-				m_selectedFrom = m_selectedTo = *m_selecting;
-				showMarkers();
+				// A drag elsewhere in the display selects a range for Trim Sample (p. 715), from where it was pressed.
+				m_selecting = mouseShare(m_pressX);
 			}
 			return;
 		case Rml::EventId::Drag:
 			if (m_selecting)
 			{
-				const double x = mouseShare(event);
-				m_selectedFrom = std::min(*m_selecting, x);
-				m_selectedTo = std::max(*m_selecting, x);
-				showMarkers();
+				// Only once the mouse moved a few dp from the press: a press that wobbles less is a click.
+				const auto mouse = event.GetParameter<float>("mouse_x", 0.0F);
+				const Rml::Context* context = m_root.get() == nullptr ? nullptr : m_root->GetContext();
+				const double ratio = context == nullptr ? 1.0 : context->GetDensityIndependentPixelRatio();
+				m_selectMoved = m_selectMoved || std::abs(mouse - m_pressX) >= g_dragThreshold * ratio;
+				if (m_selectMoved)
+				{
+					const double x = mouseShare(mouse);
+					m_selectedFrom = std::min(*m_selecting, x);
+					m_selectedTo = std::max(*m_selecting, x);
+					showMarkers();
+				}
 				return;
 			}
 			if (!m_dragged.empty())
@@ -1233,6 +1242,7 @@ namespace gnubase::ui
 			return;
 		case Rml::EventId::Dragend:
 			m_selecting.reset();
+			m_selectMoved = false;
 			if (m_snapToZero && snapsToZero(m_dragged))
 				snapToZero(m_dragged, m_gesture);
 			else if (m_snapToZero && !m_bar.empty())
@@ -1291,7 +1301,7 @@ namespace gnubase::ui
 					set(root->id, key->GetAttribute<int>("key", 60), 0);
 				show();
 			}
-			else if (!m_selecting && withAttribute(target, "marker") == nullptr &&
+			else if (!m_selectMoved && withAttribute(target, "marker") == nullptr &&
 				withAttribute(target, "bar") == nullptr && within(target, find("sampler-display")))
 			{
 				// A click in the display, not the end of a drag that selects, takes the range away.

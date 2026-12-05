@@ -112,7 +112,7 @@ namespace gnubase::ui
 		void sendLoad(const engine::Json& parameters);
 		double viewed(double position) const;
 		void set(uint32_t id, double value, int gesture);
-		double mouseShare(const Rml::Event& event) const;
+		double mouseShare(float mouseX) const;
 		void drag(const Rml::Event& event);
 		void trim(bool full);
 		void dragKey(const Rml::Event& event);
@@ -155,10 +155,14 @@ namespace gnubase::ui
 		double m_barFrom = 0.0;    // and its markers' values then
 		double m_barTo = 0.0;
 		// The range selected in the display for Trim Sample (p. 715), shares of the sample from its start whether
-		// Reverse is on or not, none while they are equal; and where the drag that selects it began, while it does.
+		// Reverse is on or not, none while they are equal; where the drag that selects it began, while it does, and
+		// whether the mouse moved far enough from the press to select (else the press is a click); and where the last
+		// press in the panel was, in the window.
 		double m_selectedFrom = 0.0;
 		double m_selectedTo = 0.0;
 		std::optional<double> m_selecting;
+		bool m_selectMoved = false;
+		float m_pressX = 0.0F;
 
 		// The part of the sample that the display shows (p. 717), shares of it from its start, and the waveform's gain.
 		double m_viewStart = 0.0;

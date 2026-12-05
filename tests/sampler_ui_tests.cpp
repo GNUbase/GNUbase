@@ -603,6 +603,23 @@ TEST_CASE("Trim Sample trims to the range selected in the display, which a click
 	f.click("#sampler-display");
 	REQUIRE(f.app.waitUntil([&] { return f.has(".sampler-selection", "off"); }));
 
+	// So does a click that wobbles by a pixel, which is no drag that selects.
+	select(0.25, 0.75);
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".sampler-selection", "off"); }));
+	const ui::Point middle = at(0.5);
+	f.app.ui().drag(std::nullopt, {"", 0, middle}, {"", 0, ui::Point{middle.x + 1, middle.y}});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".sampler-selection", "off"); }));
+
+	// And selecting another track.
+	select(0.25, 0.75);
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".sampler-selection", "off"); }));
+	f.select(f.audio);
+	REQUIRE(f.app.waitUntil([&] { return f.has("#sampler-panel", "empty"); }));
+	f.select(f.track);
+	REQUIRE(f.app.waitUntil([&] { return !f.has("#sampler-panel", "empty"); }));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".sampler-selection", "off"); }));
+
 	// Trim Sample trims to the range, and the range is gone with the sample it was a part of.
 	select(0.25, 0.75);
 	REQUIRE(f.app.waitUntil([&] { return !f.has(".sampler-selection", "off"); }));
@@ -643,6 +660,20 @@ TEST_CASE("Trim Sample trims to the range selected in the display, which a click
 		const double period = 20.0 * 3.14159265358979323846;
 		return std::abs(frame - (std::round(frame / period) * period)) <= 1.0;
 	};
+	// An undo right after Trim Sample, in the same step as the click, waits for the zero crossings and undoes the trim.
+	select(0.35, 0.6);
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".sampler-selection", "off"); }));
+	ui::EngineBinding& binding = f.app.appUi().binding();
+	f.app.ui().click(std::nullopt, of("#sampler-trim"), ui::MouseButton::Left, 1, {});
+	f.app.keys().run("history.undo", Json::object(), f.app.main(), nullptr);
+	REQUIRE(binding.settle(std::chrono::seconds(5)));
+	REQUIRE(f.app.waitUntil(
+		[&] { return binding.waiting("sampler.zeroCrossings") == 0 && binding.waiting("sampler.trim") == 0; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK_THAT(f.parameter("Trim start"), WithinAbs(0.0, 1e-9));
+	CHECK_THAT(f.parameter("Trim end"), WithinAbs(1.0, 1e-9));
+	// The panel shows the whole sample again, which takes the range away, before the next one is selected.
+	REQUIRE(f.app.waitUntil([&] { return f.peaksSpanShown() && f.wave()->span().length > 23000.0; }));
 	select(0.35, 0.6);
 	REQUIRE(f.app.waitUntil([&] { return !f.has(".sampler-selection", "off"); }));
 	f.click("#sampler-trim");
