@@ -35,3 +35,20 @@
 	padding: 0 6dp;
 	word-break: break-all;
 }
+
+#instrument-rack .toolbar
+{
+	height: auto;
+	flex-wrap: wrap;
+}
+
+#instrument-rack .instrument-selector
+{
+	width: 100%;
+	margin-bottom: 4dp;
+}
+
+#instrument-rack .instrument-section-title
+{
+	margin-bottom: 8dp;
+}

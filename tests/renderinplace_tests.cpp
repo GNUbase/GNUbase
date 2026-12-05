@@ -2679,3 +2679,44 @@ TEST_CASE("engine shutdown releases running track renders before the sample load
 	const fs::path output = folder.path() / (command == "track.freeze" ? "Freeze" : "Audio");
 	CHECK(fs::directory_iterator(output) == fs::directory_iterator());
 }
+
+TEST_CASE("complete signal path rendering follows child destinations and protects their parents", "[integration]")
+{
+	const bool master = GENERATE(false, true);
+	Session project;
+	const Session::Track source = project.addTrack("Source");
+	const Json group = run(project.client, "track.add", {{"type", "group"}, {"format", "5.1"}}).at("channel").at("id");
+	const Json effect =
+		run(project.client, "track.add", {{"type", "effect"}, {"format", "5.1"}}).at("channel").at("id");
+	const Json rear =
+		run(project.client, "bus.add", {{"parent", group}, {"parentChannels", {4, 5}}}).at("bus").at("id");
+	const Json front = run(project.client, "bus.add", {{"parent", effect}}).at("bus").at("id");
+	run(project.client, "channel.set", {{"channel", group}, {"volume", -6.0}});
+	run(project.client, "channel.set", {{"channel", effect}, {"volume", -9.0}});
+	run(project.client, "channel.set",
+		{{"channel", source.channel}, {"output", rear},
+			{"sends", {{{"send", 1}, {"destination", front}, {"on", true}}}}});
+	run(project.client, "bus.set", {{"bus", rear}, {"volume", -2.0}});
+	run(project.client, "bus.set", {{"bus", mainBus(project)}, {"volume", master ? -3.0 : 0.0}});
+	run(project.client, "audio.render", {{"frames", 4096}});
+	const std::vector<float> expected = project.mainMix();
+	run(project.client, "bus.set", {{"bus", mainBus(project)}, {"volume", -3.0}});
+	Client remote(project.engine, "remote");
+	const Json finished = gnubase::test::whileHeld(project.engine, project.client, "track.renderInPlace",
+		{{"tracks", {source.track}}, {"processing", master ? "completeSignalPathMasterFx" : "completeSignalPath"},
+			{"start", 0}, {"end", 40000}},
+		[&](uint64_t)
+		{
+			for (const Json& channel : {group, effect})
+				CHECK_THAT(reject(remote, "channel.set", {{"channel", channel}, {"volume", -12.0}}),
+					ContainsSubstring("being rendered"));
+		});
+	INFO(finished.dump());
+	REQUIRE(finished.at("state") == "done");
+	const Json& result = finished.at("result");
+	CHECK(firstDifference(samplesOf(mediaPath(project, result.at("media").at(0))), expected) == -1);
+	const Json channels = run(project.client, "project.get").at("channels");
+	for (const Json& channel : channels)
+		if (channel.at("track") == result.at("tracks").at(0))
+			CHECK(channel.at("output") == mainBus(project));
+}

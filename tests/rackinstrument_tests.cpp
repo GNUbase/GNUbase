@@ -99,6 +99,46 @@ TEST_CASE("standalone rack instruments own a return channel without a MIDI part 
 	CHECK(run(client, "project.get") == project);
 }
 
+TEST_CASE("rack instrument creation organises folders and a MIDI source as one persistent undo step", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json before = run(client, "project.get");
+	const Json added = run(client, "instrument.createRack", {{"instrument", "testSynth"}, {"name", "Lead <one>"}});
+	const Json project = run(client, "project.get");
+	REQUIRE(project.at("tracks").size() == 4);
+	CHECK(project.at("tracks")[0].at("name") == "Rack Instruments");
+	CHECK(project.at("tracks")[1].at("name") == "Lead <one>");
+	CHECK(project.at("tracks")[1].at("parent") == project.at("tracks")[0].at("id"));
+	CHECK(added.at("track").at("parent") == project.at("tracks")[1].at("id"));
+	CHECK(added.at("track").at("type") == "rackInstrument");
+	CHECK(project.at("tracks")[3].at("id") == added.at("midiTrack"));
+	CHECK(project.at("tracks")[3].at("parent") == 0);
+	CHECK(project.at("channels")[1].at("output") == added.at("channel").at("id"));
+	run(client, "history.undo");
+	CHECK(run(client, "project.get") == before);
+	run(client, "history.redo");
+	CHECK(run(client, "project.get") == project);
+	const Json second = run(client, "instrument.createRack", {{"instrument", "testSynth"}, {"midiTrack", false}});
+	CHECK(second.at("midiTrack") == 0);
+	CHECK(second.at("track").at("name") == "Test synth");
+	CHECK(second.at("track").at("parent") != added.at("track").at("parent"));
+	const Json saved = run(client, "project.get");
+	CHECK(saved.at("tracks").size() == 6); // reuse the root, add an instance folder and return
+	for (const Json& bad : {Json{{"instrument", "gainPan"}}, Json{{"instrument", ""}},
+			 Json{{"instrument", "testSynth"}, {"output", 999999}}})
+	{
+		CHECK(!client.call("instrument.createRack", bad).ok());
+		CHECK(run(client, "project.get") == saved);
+	}
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "organised-rack.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	CHECK(run(client, "project.get") == saved);
+}
+
 TEST_CASE("standalone rack instruments accept several MIDI tracks and removal disconnects them undoably", "[unit]")
 {
 	Engine engine;
