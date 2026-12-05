@@ -194,12 +194,13 @@ TEST_CASE("the track list shows a row per track, and its controls change the tra
 	CHECK(first.at("y") == elements(tracks.app, "event-lanes.events").at(0).at("box").at("y"));
 
 	// Each type's controls: audio and instrument tracks record and monitor, groups don't, marker tracks have their
-	// own (markertrack_ui_tests.cpp).
-	CHECK(elements(tracks.app, row(audio) + " button[control]").size() == 5);
+	// own (markertrack_ui_tests.cpp). Audio and group tracks also have the Channel Configuration button (#169).
+	CHECK(elements(tracks.app, row(audio) + " button[control]").size() == 6);
 	CHECK(elements(tracks.app, row(instrument) + " button[control]").size() == 5);
 	CHECK(elements(tracks.app, row(instrument) + " button.record").size() == 1);
 	CHECK(elements(tracks.app, row(group) + " button.mute").size() == 1);
 	CHECK(elements(tracks.app, row(group) + " button.record").empty());
+	CHECK(elements(tracks.app, row(group) + " button[control=channelConfiguration]").size() == 1);
 	CHECK(elements(tracks.app, row(marker) + " button[control]").size() == 3);
 	CHECK(elements(tracks.app, row(marker) + " button.mute").empty());
 
