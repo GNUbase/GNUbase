@@ -88,7 +88,7 @@ namespace gnubase::engine::midi
 				Note& note = part.notes.at(id);
 				if (what == "probability")
 				{
-					if (!notePlays(note, part.id))
+					if (!probabilityPlays(note, part.id))
 					{
 						removed.push_back(id);
 					}
@@ -509,6 +509,11 @@ namespace gnubase::engine::midi
 	}
 
 	bool notePlays(const Note& note, ObjectId part)
+	{
+		return !note.mute && probabilityPlays(note, part);
+	}
+
+	bool probabilityPlays(const Note& note, ObjectId part)
 	{
 		return note.probability >= 1.0 || chance(part, note.id, 1) < note.probability;
 	}

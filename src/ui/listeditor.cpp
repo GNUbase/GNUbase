@@ -38,7 +38,9 @@ namespace gnubase::ui
 		constexpr double g_maxController = 4294967295.0;
 		constexpr int64_t g_bendCenter = 8192;
 		constexpr int64_t g_maxBank = 16383; // MIDI's bank select: 14 bits
-		constexpr float g_edge = 6.0F;       // dp at a note's end where the object selection tool resizes it
+		// A registered or assignable controller's number and data entry: 14 bits (p. 1165).
+		constexpr int64_t g_maxParameter = 16383;
+		constexpr float g_edge = 6.0F; // dp at a note's end where the object selection tool resizes it
 		// The event display's zoom (#719, reference manual p. 101), as the project window's: it shows at least a
 		// sixteenth note; a drag in the ruler zooms by 2 per 40 dp, the wheel with Ctrl (Cmd) by 1.25 per line, and
 		// with Shift it scrolls a tenth of what shows per line.
@@ -53,9 +55,11 @@ namespace gnubase::ui
 			Rml::EventId::Mousescroll};
 
 		// The event types, as controller.add names them, with the list's names (p. 1253), in the filters bar's order.
-		constexpr std::array<std::pair<const char*, const char*>, 8> g_types = {{
+		constexpr std::array<std::pair<const char*, const char*>, 10> g_types = {{
 			{"note", "Note"},
 			{"controller", "Controller"},
+			{"registered", "Registered"},
+			{"assignable", "Assignable"},
 			{"program", "Program Change"},
 			{"channelPressure", "Aftertouch"},
 			{"polyPressure", "Poly Pressure"},
@@ -206,6 +210,18 @@ namespace gnubase::ui
 		{
 			return engine::midi::pitchBendFromMidi1(
 					   static_cast<uint16_t>(std::clamp<int64_t>(value + g_bendCenter, 0, (2 * g_bendCenter) - 1))) /
+				g_maxController;
+		}
+
+		// A registered or assignable controller's value as its 14-bit data entry, and back.
+		int64_t toParameter(double value)
+		{
+			return engine::midi::scaleDown(static_cast<uint32_t>(std::llround(value * g_maxController)), 32, 14);
+		}
+
+		double fromParameter(int64_t value)
+		{
+			return engine::midi::scaleUp(static_cast<uint32_t>(std::clamp<int64_t>(value, 0, g_maxParameter)), 14, 32) /
 				g_maxController;
 		}
 
@@ -522,7 +538,8 @@ namespace gnubase::ui
 			return row.channel + 1;
 		if (field == "subtype")
 		{
-			if (type == "note" || type == "polyPressure" || type == "controller" || type == "program")
+			if (type == "note" || type == "polyPressure" || type == "controller" || type == "program" ||
+				type == "registered" || type == "assignable")
 				return row.number;
 			if (type == "channelPressure")
 				return toMidi1(row.value);
@@ -535,6 +552,8 @@ namespace gnubase::ui
 				return std::lround(row.value * g_maxVelocity);
 			if (type == "controller" || type == "polyPressure")
 				return toMidi1(row.value);
+			if (type == "registered" || type == "assignable")
+				return toParameter(row.value);
 			if (type == "program" && row.bank)
 				return *row.bank;
 		}
@@ -1131,12 +1150,16 @@ namespace gnubase::ui
 			else if (field == "value" && type == "note")
 				change["velocity"] =
 					static_cast<double>(std::clamp<int64_t>(value, g_minVelocity, 127)) / g_maxVelocity;
+			else if (field == "value" && (type == "registered" || type == "assignable"))
+				change["value"] = fromParameter(value);
 			else if (field == "value" || type == "channelPressure")
 				change["value"] = fromMidi1(value);
 			else if (type == "pitchBend")
 				change["value"] = fromBend(value);
 			else if (type == "note")
 				change["pitch"] = std::clamp<int64_t>(value, 0, 127);
+			else if (type == "registered" || type == "assignable")
+				change["number"] = std::clamp<int64_t>(value, 0, g_maxParameter);
 			else
 				change["number"] = std::clamp<int64_t>(value, 0, 127);
 			changes[{row->part, row->isNote() ? "note.set" : "controller.set"}].push_back(change);
@@ -1191,17 +1214,34 @@ namespace gnubase::ui
 		}
 		Json controller = {{"position", position}, {"type", m_insertType}};
 		if (m_insertType == "sysEx")
+		{
 			controller["data"] = {0xF0, 0xF7};
+		}
 		else if (m_insertType == "program")
+		{
 			controller["number"] = 0;
+		}
 		else if (m_insertType == "pitchBend")
+		{
 			controller["value"] = 0.5;
+		}
+		else if (m_insertType == "registered" || m_insertType == "assignable")
+		{
+			controller["number"] = 0;
+			controller["value"] = 0.5; // the middle of the data entry's 14 bits
+		}
 		else
+		{
 			controller["value"] = fromMidi1(64);
+		}
 		if (m_insertType == "controller")
+		{
 			controller["number"] = 1;
+		}
 		else if (m_insertType == "polyPressure")
+		{
 			controller["number"] = 60;
+		}
 		m_binding.send("controller.add", {{"part", part->id}, {"controllers", Json::array({controller})}});
 	}
 

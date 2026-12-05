@@ -929,6 +929,136 @@ TEST_CASE(
 	REQUIRE(f.app.waitUntil([&] { return f.selection().empty(); }));
 }
 
+TEST_CASE("with Sizing Applies Time Stretch a resize stretches the selected notes with their expression and selected "
+		  "controllers",
+	"[ui]")
+{
+	// Reference manual pp. 266, 1214 (#1856): the selection's notes are moved and resized to fit its new length.
+	Fixture f;
+	const std::vector<uint64_t> ids =
+		f.add({{0, 60, g_quarter}, {g_quarter, 62, g_quarter}, {3 * g_quarter, 64, g_quarter}});
+	const auto tuning = [](int64_t position, double value)
+	{ return Json{{"type", "tuning"}, {"position", position}, {"value", value}}; };
+	f.app.call("note.set",
+		{{"part", f.part}, {"notes", {{{"id", ids[0]}, {"expressions", {tuning(0, 0.0), tuning(g_sixteenth, 2.0)}}}}}});
+	const Json controller =
+		f.app
+			.call("controller.add",
+				{{"part", f.part}, {"controllers", {{{"position", g_quarter}, {"number", 1}, {"value", 0.5}}}}})
+			.at("controllers")
+			.at(0)
+			.at("id");
+	f.app.call("editor.set",
+		{{"editor", "window"},
+			{"selection", {{{"part", f.part}, {"note", ids[0]}}, {{"part", f.part}, {"note", ids[1]}}}},
+			{"controllerSelection", {{{"part", f.part}, {"controller", controller}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.selection().size() == 2; }));
+	const Json before = f.partNotes();
+
+	// The chosen object selection tool's button opens the menu of its sizing modes.
+	f.click(of(".key-tool[key-tool=objectSelection]"));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements("#key-select-menu menuitem[sizing=timeStretch]").at(0).at("visible") == true; }));
+	f.click(of("#key-select-menu menuitem[sizing=timeStretch]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-editor[sizing=timeStretch]").size() == 1; }));
+
+	// The selection's end from 8 to 12 sixteenths: everything in it gets half as long again.
+	f.drag(f.at(7.95, 62), f.at(12, 62));
+	REQUIRE(f.app.waitUntil([&] { return f.note(ids[1]).at("length") == 3 * g_quarter / 2; }));
+	f.settle();
+	CHECK(f.note(ids[0]).at("position") == 0);
+	CHECK(f.note(ids[0]).at("length") == 3 * g_quarter / 2);
+	CHECK(f.note(ids[0]).at("expressions") == Json::array({tuning(0, 0.0), tuning(3 * g_sixteenth / 2, 2.0)}));
+	CHECK(f.note(ids[1]).at("position") == 3 * g_quarter / 2);
+	CHECK(f.note(ids[2]) == before.at(2)); // not selected: it stays
+	const Json controllers = f.app.call("project.get").at("midiParts").at(0).at("controllers");
+	CHECK(controllers.at(0).at("position") == 3 * g_quarter / 2);
+
+	// One undo step restores every note.
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes() == before; }));
+}
+
+TEST_CASE("with Sizing Applies Time Stretch a start resize moves the span's start, shown while dragging, and nothing "
+		  "before a part's start",
+	"[ui]")
+{
+	// Reference manual pp. 266, 1214 (#1856): the selection's notes of two parts, from 2 to 12 sixteenths.
+	Fixture f;
+	const std::vector<uint64_t> ids =
+		f.add({{2 * g_sixteenth, 60, 4 * g_sixteenth}, {6 * g_sixteenth, 62, 4 * g_sixteenth}});
+	const uint64_t track = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t second =
+		f.app.call("midiPart.add", {{"track", track}, {"position", 8 * g_sixteenth}, {"length", 8 * g_sixteenth}})
+			.at("part")
+			.at("id")
+			.get<uint64_t>();
+	const uint64_t other =
+		f.app
+			.call("note.add",
+				{{"part", second},
+					{"notes", {{{"position", 0}, {"length", 4 * g_sixteenth}, {"pitch", 64}, {"velocity", 0.5}}}}})
+			.at("notes")
+			.at(0)
+			.at("id")
+			.get<uint64_t>();
+	f.app.call("editor.open", {{"editor", "window"}, {"parts", {f.part, second}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 3; }));
+	f.scroll(62);
+	f.app.call("editor.set",
+		{{"editor", "window"},
+			{"selection",
+				{{{"part", f.part}, {"note", ids[0]}}, {{"part", f.part}, {"note", ids[1]}},
+					{{"part", second}, {"note", other}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note.selected").size() == 3; }));
+	f.click(of(".key-tool[key-tool=objectSelection]"));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements("#key-select-menu menuitem[sizing=timeStretch]").at(0).at("visible") == true; }));
+	f.click(of("#key-select-menu menuitem[sizing=timeStretch]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-editor[sizing=timeStretch]").size() == 1; }));
+	const auto otherNote = [&]
+	{
+		const Json project = f.app.call("project.get"); // a range over a temporary's member dangles
+		for (const Json& part : project.at("midiParts"))
+			if (part.at("id") == second)
+				return part.at("notes").at(0);
+		return Json();
+	};
+
+	const auto shownAt = [&](uint64_t id, double sixteenths)
+	{
+		const Json grid = f.box(".key-editor-grid");
+		const double x = grid.at("x").get<double>() + (sixteenths / 16.0 * grid.at("width").get<double>());
+		return std::abs(f.box(noteSelector(id)).at("x").get<double>() - x) <= 1.5;
+	};
+
+	// The span's start to 0 would put the second part's note at 7.2 sixteenths, before its part: nothing moves.
+	// (settle() compares with the first part's notes only.)
+	f.drag(f.at(2.05, 60), f.at(0.1, 60));
+	REQUIRE(f.app.waitUntil([&] { return shownAt(ids[0], 2.0) && shownAt(ids[1], 6.0) && shownAt(other, 8.0); }));
+	CHECK(f.note(ids[0]).at("position") == 2 * g_sixteenth);
+	CHECK(otherNote().at("position") == 0);
+
+	// To 4: the span gets 0.8 times as long. While dragging the notes show where the release puts them.
+	f.app.ui().press(f.window, f.at(2.05, 60), ui::MouseButton::Left);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.ui().move(f.window, f.at(3, 60));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.ui().move(f.window, f.at(4, 60));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return shownAt(ids[0], 4.0) && shownAt(ids[1], 7.2) && shownAt(other, 8.8); }));
+	f.app.ui().release(f.window, f.at(4, 60), ui::MouseButton::Left);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.note(ids[0]).at("position") == 4 * g_sixteenth; }));
+	// Each end goes where the start of a note touching it goes: lengths of 3.2 sixteenths.
+	const int64_t length = 16 * g_sixteenth / 5;
+	CHECK(f.note(ids[0]).at("length") == length);
+	CHECK(f.note(ids[1]).at("position") == (4 * g_sixteenth) + length);
+	CHECK(f.note(ids[1]).at("length") == length);
+	CHECK(otherNote().at("position") == 4 * g_sixteenth / 5);
+	CHECK(otherNote().at("length") == length);
+}
+
 TEST_CASE("the selection rectangle selects only the notes the note display shows", "[ui]")
 {
 	// The grid holds all rows inside the scrolled note display: a rectangle dragged past its top ends there, and a note
@@ -1540,6 +1670,34 @@ TEST_CASE("the erase, trim, split and glue tools", "[ui]")
 	f.settle();
 	CHECK(f.note(ids[2]).at("length") == 6 * g_sixteenth);
 	CHECK(f.note(ids[3]).is_null());
+}
+
+TEST_CASE("the mute tool mutes and unmutes the note clicked or the notes a rectangle encloses", "[ui]")
+{
+	// Reference manual p. 1139: a click or a rectangle mutes notes, and unmutes muted ones; muted notes are dimmed.
+	Fixture f;
+	const std::vector<uint64_t> ids =
+		f.add({{0, 60, g_quarter}, {g_quarter, 62, g_quarter}, {2 * g_quarter, 64, g_quarter}});
+	const auto muted = [&](uint64_t id) { return f.note(id).value("mute", false); };
+	f.tool("mute");
+	f.click(of(noteSelector(ids[0])));
+	REQUIRE(f.app.waitUntil([&] { return muted(ids[0]) && f.has(noteSelector(ids[0]), "muted"); }));
+	f.settle();
+	f.click(of(noteSelector(ids[0])));
+	REQUIRE(f.app.waitUntil([&] { return !muted(ids[0]) && !f.has(noteSelector(ids[0]), "muted"); }));
+	f.settle();
+
+	// The rectangle toggles each note it touches, in one undo step; a muted one in it is unmuted.
+	f.app.call("note.set", {{"part", f.part}, {"notes", {{{"id", ids[2]}, {"mute", true}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(noteSelector(ids[2]), "muted"); }));
+	f.drag(f.at(6, 65), f.at(10, 61));
+	REQUIRE(f.app.waitUntil([&] { return muted(ids[1]); }));
+	f.settle();
+	CHECK_FALSE(muted(ids[0]));
+	CHECK_FALSE(muted(ids[2]));
+	CHECK(f.selection().empty()); // the mute tool selects nothing
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return !muted(ids[1]) && muted(ids[2]); }));
 }
 
 TEST_CASE("the trim tool dragged across several notes trims them along its line, with Ctrl a vertical one", "[ui]")

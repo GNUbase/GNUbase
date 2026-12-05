@@ -1074,6 +1074,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".key-note.inactive", {"background-color": mix(c["surface"], c["textMuted"], .3),
                                 "border-color": c["textMuted"]}),
         (".key-note.drawing", {"background-color": c["accent"] + "66"}),
+        # Muted notes are dimmed (reference manual p. 1139).
+        (".key-note.muted", {"background-color": mix(c["surfaceRaised"], c["textMuted"], .55),
+                             "border-color": c["textMuted"]}),
+        (".key-note.muted.selected", {"background-color": mix(c["accent2"], c["textMuted"], .65)}),
         (".key-editor-velocity", {"color": c["text"]}),
         (".key-editor-grid .tool-rectangle", {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"],
                                               "background-color": c["accent"] + "1a"}),

@@ -1186,6 +1186,35 @@ TEST_CASE("a locate chases a MIDI track whose mute lane doesn't mute where it la
 	CHECK(chasedTo(song, 4000, 7) == std::vector<int>{127});
 }
 
+TEST_CASE("playback that starts after registered and assignable controllers chases them by number, as their four "
+		  "control changes",
+	"[integration]")
+{
+	// #2331: a Pitch Bend Sensitivity (registered parameter 0) at the song's start and an assignable parameter later;
+	// playback that starts after them chases each by number, sent as its four control changes, so the instrument's
+	// bend range is what the event set, not its default.
+	const int blockSize = GENERATE(64, 333);
+	INFO("block size " << blockSize);
+	Song song(blockSize);
+	song.addControllers(1,
+		{{{"position", 0}, {"type", "registered"}, {"number", 0}, {"value", 0.5}},
+			{{"position", ticks(100)}, {"type", "assignable"}, {"number", (2 * 128) + 3}, {"value", 1.0}}});
+	run(song.client, "midi.capture", {{"start", true}});
+	run(song.client, "transport.locate", {{"position", ticks(2000)}});
+	run(song.client, "transport.play");
+	run(song.client, "audio.render", {{"frames", 64}});
+	// In time order of their last event before the position: registered 0 with data entry 8192 (0.5 of 14 bits), then
+	// assignable 259 with 16383 (all of them); a data entry or parameter number alone would set another parameter.
+	ControllerBytes parameters;
+	for (const std::vector<int>& message : controllersPlayed(song.client, false))
+		if (const int number = message[1];
+			number == 101 || number == 100 || number == 99 || number == 98 || number == 6 || number == 38)
+			parameters.push_back(message);
+	CHECK(parameters ==
+		ControllerBytes{{0xB0, 101, 0}, {0xB0, 100, 0}, {0xB0, 6, 64}, {0xB0, 38, 0}, {0xB0, 99, 2}, {0xB0, 98, 3},
+			{0xB0, 6, 127}, {0xB0, 38, 127}});
+}
+
 TEST_CASE("what a MIDI track's mute dropped before a locate doesn't reach its instrument after it", "[integration]")
 {
 	const bool stopped = GENERATE(false, true); // located while playing, or stopped and started again

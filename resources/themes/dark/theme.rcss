@@ -1078,6 +1078,15 @@
 	{
 		background-color: #5ea7b366;
 	}
+	.key-note.muted
+	{
+		background-color: #777b7f;
+		border-color: #b7bbc0;
+	}
+	.key-note.muted.selected
+	{
+		background-color: #a1aebf;
+	}
 	.key-editor-velocity
 	{
 		color: #f3f4f5;

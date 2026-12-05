@@ -48,7 +48,7 @@ namespace gnubase::ui
 		Split,
 		Glue,
 		Line, // in the note display and on the controller lanes, in its mode (#128, #679)
-		Mute, // on the Articulations lane (#1684); notes have no mute yet (#679)
+		Mute, // notes in the note display (#679), attributes on the Articulations lane (#1684)
 	};
 
 	// Fills an element of a MidiEditor with the key editor: its toolbar (tools, the transpose palette, step and MIDI
@@ -155,6 +155,7 @@ namespace gnubase::ui
 			double releaseVelocity = 0.5;
 			int channel = 0;
 			bool editable = false;
+			bool mute = false;                                // muted, dimmed (#679)
 			std::vector<std::string> articulations;           // its attributes (#1112)
 			engine::Json expressions = engine::Json::array(); // its expression points (#176), by position
 		};
@@ -256,9 +257,33 @@ namespace gnubase::ui
 		// The part of the grid the note display shows, its corners in absolute pixels.
 		std::pair<Rml::Vector2f, Rml::Vector2f> shownArea() const;
 		// The selection rectangle from the press to the mouse while it is dragged, and its release: the notes with any
-		// part of their box in it are selected, with Shift at the press added, with Ctrl (Cmd) toggled.
+		// part of their box in it are selected, with Shift at the press added, with Ctrl (Cmd) toggled; the mute tool's
+		// rectangle toggles their mute instead.
 		void dragRectangle(const Rml::Event& event);
 		void selectRectangle(const Rml::Event& event);
+		// A resize with Sizing Applies Time Stretch (pp. 266, 1214): the selected notes' span gets its end (or its
+		// start) dt ticks later, and the notes, their expression and the selected controller events in it scale with
+		// it. TimeStretch maps the span [from, to) in project ticks to [newFrom, newTo); timeStretch gives it for the
+		// selection, the same as no change when nothing is selected or a note would land before its part's start.
+		struct TimeStretch
+		{
+			int64_t from = 0;
+			int64_t to = 0;
+			int64_t newFrom = 0;
+			int64_t newTo = 0;
+			bool none() const { return newFrom == from && newTo == to; }
+			// A length or an offset, scaled.
+			int64_t scaled(int64_t ticks) const;
+			// Where a project time in the span goes.
+			int64_t at(int64_t position) const { return newFrom + scaled(position - from); }
+			// A note's new start and length: its end goes where at puts it too, so that notes that touch still do.
+			std::pair<int64_t, int64_t> place(const Note& note) const;
+		};
+		TimeStretch timeStretch(bool end, int64_t dt) const;
+		bool stretching(Gesture gesture) const;
+		void stretch(bool end, int64_t dt);
+		// Mutes the unmuted notes and unmutes the muted ones, in one undo step (the mute tool, p. 1139).
+		void toggleMute(const std::vector<const Note*>& notes);
 		// The trim tool's line from the press to the mouse, with Ctrl (Cmd) vertical, while it is dragged, and its
 		// release: a click cuts off the note pressed, a drag every note whose row the line crosses, where it crosses
 		// the row's middle; from there on, with Alt up to there (p. 1215).
@@ -465,6 +490,7 @@ namespace gnubase::ui
 		// Options, Grid Type and Names menus
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus;
 		std::string m_lineMode = "line"; // the line tool's (#128)
+		bool m_stretch = false;          // the object selection tool's Sizing Applies Time Stretch (#1856)
 		std::unique_ptr<ControllerLanes> m_lanes;
 		float m_mouseX = 0.0F;         // the last mouse move's x in the window, for showPointer while the mouse rests
 		bool m_expressionOpen = false; // the expression editor (p. 1308)

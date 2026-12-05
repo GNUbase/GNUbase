@@ -453,7 +453,8 @@ namespace gnubase::engine
 				Element element;
 				element.kind = Kind::AudioEvent;
 				element.id = id;
-				element.name = project.clips.at(event.clip).name;
+				// Its own name, or its clip's when it has none, as event.get gives it (#1313).
+				element.name = event.name.empty() ? project.clips.at(event.clip).name : event.name;
 				element.mediaType = "audio";
 				element.container = "event";
 				element.timed = true;
@@ -791,8 +792,8 @@ namespace gnubase::engine
 				double position = element->position;
 				double length = element->length;
 				std::string name = element->name;
-				// Locked parts and events stay as they are, and audio events keep their clip's name.
-				const bool nameable = !element->locked && element->kind != Kind::AudioEvent;
+				// Locked parts and events stay as they are.
+				const bool nameable = !element->locked;
 				std::string color = element->color;
 				Json channel = Json::object();
 				Json track = Json::object();
@@ -1162,8 +1163,8 @@ namespace gnubase::engine
 				"event.set, track.set, channel.set, marker.set). Locked parts and events stay as they are on tracks "
 				"that stay, and so do the events in a locked audio part; an audio part that holds a locked event "
 				"neither goes, moves nor gets shorter, while its other changes apply and the unlocked events found "
-				"in it go or move alone. Audio events keep their clip's name, track operations change tracks "
-				"only. Positions and lengths stop at the longest project. seed makes the random operations "
+				"in it go or move alone. Renamed audio events get a name of their own, track operations change "
+				"tracks only. Positions and lengths stop at the longest project. seed makes the random operations "
 				"repeatable; without it each call gives new random values." +
 					rulesText + " Use project.findByRules for select and deselect. Returns what the filters found.",
 				objectSchema(properties), foundSchema, false},

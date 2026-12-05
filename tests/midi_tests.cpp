@@ -584,10 +584,23 @@ namespace
 		RenderController result;
 		result.position = position;
 		result.type = type;
-		result.number = static_cast<uint8_t>(number);
+		result.number = static_cast<uint16_t>(number);
 		result.value = value;
 		result.channel = static_cast<uint8_t>(channel);
 		return result;
+	}
+
+	// A registered or assignable controller event as the document holds it: a 14-bit number and data entry.
+	RenderController parameter(int64_t position, bool registered, int number, int data, int channel = 0)
+	{
+		return controller(position, registered ? ControllerType::Registered : ControllerType::Assignable, number,
+			midi::scaleUp(static_cast<uint32_t>(data), 14, 32), channel);
+	}
+
+	// The control change a byte goes out as, at MIDI 1.0's resolution scaled up.
+	Heard cc(int64_t frame, int channel, int number, int byte)
+	{
+		return {frame, Type::Controller, channel, number, midi::controllerFromMidi1(static_cast<uint8_t>(byte)), {}};
 	}
 
 	MidiChase chaseAll()
@@ -610,7 +623,7 @@ namespace
 				if (parts[i].start <= c.position && c.position < parts[i].end)
 					c.part = static_cast<int32_t>(i);
 		auto sequence = std::make_unique<MidiSequence>();
-		sequence->chase.push_back(makeChaseTrack(controllers, parts));
+		sequence->chase.push_back(makeChaseTrack(controllers, parts, *sequence));
 		sequence->notes = std::move(notes);
 		sequence->controllers = std::move(controllers);
 		result->setSequence(std::move(sequence));
@@ -740,15 +753,102 @@ TEST_CASE("a jump sends each chased controller's last value before it, in their 
 	CHECK(player.heard == expected);
 }
 
-TEST_CASE("a jump doesn't chase data entry and parameter numbers, which mean something only in their order", "[unit]")
+TEST_CASE("a jump chases each registered and assignable controller's last value by number, as its four control changes",
+	"[unit]")
 {
-	// #177: an RPN or NRPN change plays as these control changes, chased by number they would set another parameter.
-	const std::vector<RenderController> controllers = {control(10, 101, 0), control(10, 100, 0), control(10, 6, 2),
-		control(10, 38, 0), control(10, 99, 1), control(10, 98, 1), control(10, 7, 50)};
+	// #2331: the render flattens an RPN or NRPN change into the parameter number's and data entry's control changes
+	// (101, 100, 6, 38, or 99, 98, 6, 38), which a chase by controller number would leave out, setting whichever
+	// parameter was selected before. Chased by number instead, each parameter's last value goes out as its four
+	// control changes again, so playback that starts after them leaves the instrument at their value.
+	const auto byte = [](int value) { return midi::controllerFromMidi1(static_cast<uint8_t>(value)); };
+	const std::vector<RenderController> controllers = {control(10, 101, byte(0)), control(10, 100, byte(0)),
+		control(10, 6, byte(2)), control(10, 38, byte(0)), control(12, 101, byte(1)), control(12, 100, byte(3)),
+		control(12, 6, byte(64)), control(12, 38, byte(1)), control(14, 99, byte(2)), control(14, 98, byte(5)),
+		control(14, 6, byte(127)), control(14, 38, byte(127)), control(16, 101, byte(0)), control(16, 100, byte(0)),
+		control(16, 6, byte(100)), control(16, 38, byte(0)),
+		controller(18, ControllerType::Control, 7, byte(50), 1), // a CC 7 on channel 1
+		controller(5, ControllerType::Control, 6, byte(9))};     // a data entry alone: not chased
 	Player player(chasing(chaseAll(), {}, controllers), 16);
 	player.locate(20);
 	player.play(16);
-	CHECK(player.heard == std::vector<Heard>{{0, Type::Controller, 0, 7, 50, {}}});
+	// In time order of their last event before the position: registered 131 (at 12), assignable 261 (at 14),
+	// registered 0 again (at 16), the CC 7 on channel 1 (at 18); each parameter as its four control changes.
+	const std::vector<Heard> expected = {cc(0, 0, 101, 1), cc(0, 0, 100, 3), cc(0, 0, 6, 64), cc(0, 0, 38, 1),
+		cc(0, 0, 99, 2), cc(0, 0, 98, 5), cc(0, 0, 6, 127), cc(0, 0, 38, 127), cc(0, 0, 101, 0), cc(0, 0, 100, 0),
+		cc(0, 0, 6, 100), cc(0, 0, 38, 0), cc(0, 1, 7, 50)};
+	CHECK(player.heard == expected);
+}
+
+TEST_CASE("a jump chases registered and assignable controller events by number and channel, or not at all", "[unit]")
+{
+	// The events as the document holds them, on two channels; with controller chasing off, none of them is chased.
+	const std::vector<RenderController> controllers = {parameter(10, true, 0, 256),
+		parameter(12, true, 16383, 16383, 2), parameter(14, false, 5, 8192, 2), parameter(16, true, 0, 0, 2)};
+	Player player(chasing(chaseAll(), {}, controllers), 16);
+	player.locate(20);
+	player.play(16);
+	const std::vector<Heard> expected = {cc(0, 0, 101, 0), cc(0, 0, 100, 0), cc(0, 0, 6, 2), cc(0, 0, 38, 0),
+		cc(0, 2, 101, 127), cc(0, 2, 100, 127), cc(0, 2, 6, 127), cc(0, 2, 38, 127), cc(0, 2, 99, 0), cc(0, 2, 98, 5),
+		cc(0, 2, 6, 64), cc(0, 2, 38, 0), cc(0, 2, 101, 0), cc(0, 2, 100, 0), cc(0, 2, 6, 0), cc(0, 2, 38, 0)};
+	CHECK(player.heard == expected);
+
+	MidiChase chase = chaseAll();
+	chase.controllers = false;
+	Player off(chasing(chase, {}, controllers), 16);
+	off.locate(20);
+	off.play(16);
+	CHECK(off.heard.empty());
+}
+
+TEST_CASE("a sequencer's chase has a compact slot per parameter the sequence has, so it stays small", "[unit]")
+{
+	// #2331: a registered or assignable parameter's kind is a slot numbered when the chase index is built
+	// (MidiSequence::parameters), not one per MIDI channel and number, so a MidiSequencer stays small enough for the
+	// stack (tests construct it there).
+	CHECK(sizeof(MidiSequencer) < 256 * 1024);
+}
+
+TEST_CASE("a parameter on two of a sequence's chase tracks gets one slot, chased once with the latest value", "[unit]")
+{
+	// An instrument track's sequence holds the chase tracks of the MIDI tracks routed to it too, so the same
+	// parameter on two of them keeps one slot and kind: the latest of each kind wins whichever track it is on.
+	auto sequence = std::make_unique<MidiSequence>();
+	sequence->chase.push_back(makeChaseTrack({parameter(10, true, 0, 256)}, {}, *sequence));
+	sequence->chase.push_back(makeChaseTrack({parameter(20, true, 0, 512)}, {}, *sequence));
+	REQUIRE(sequence->parameters.size() == 1);
+	REQUIRE(sequence->chase[0].all.lanes.size() == 1);
+	REQUIRE(sequence->chase[1].all.lanes.size() == 1);
+	CHECK(sequence->chase[0].all.lanes[0].kind == sequence->chase[1].all.lanes[0].kind);
+	auto instrument = std::make_shared<MidiSequencer>();
+	instrument->setSequence(std::move(sequence));
+	instrument->setChase(chaseAll());
+	Player player(instrument, 16);
+	player.locate(100);
+	player.play(16);
+	// Chased once, with the later track's value: data entry 512, as CC 6 = 4 and CC 38 = 0.
+	CHECK(ofType(player.heard, Type::Controller) ==
+		std::vector<Heard>{cc(0, 0, 101, 0), cc(0, 0, 100, 0), cc(0, 0, 6, 4), cc(0, 0, 38, 0)});
+}
+
+TEST_CASE(
+	"a parameter chase still to send when the sequence changes doesn't go out under the new sequence's slot", "[unit]")
+{
+	// The chase found in the old sequence holds its parameter's slot, which in the new sequence names another
+	// parameter; sendChased sees the sequence's serial differs and doesn't send it.
+	auto sequencer = chasing(chaseAll(), {}, {parameter(10, true, 0, 256)});
+	Player player(sequencer, 16);
+	fillInputBut(player, 2); // room for two of the parameter's four control changes in the first block
+	player.locate(100);
+	player.play(16);
+	CHECK(ofType(player.heard, Type::Controller).size() == 2);
+	auto sequence = std::make_unique<MidiSequence>();
+	sequence->chase.push_back(makeChaseTrack({parameter(20, false, 7, 100, 3)}, {}, *sequence));
+	sequencer->setSequence(std::move(sequence));
+	player.play(16);
+	// The rest of the old chase isn't sent, neither under the old parameter nor under the new sequence's slot 0.
+	CHECK(ofType(player.heard, Type::Controller).size() == 2);
+	CHECK(std::none_of(player.heard.begin(), player.heard.end(),
+		[](const Heard& h) { return h.type == Type::Controller && h.channel == 3; }));
 }
 
 TEST_CASE("only the chosen event types are chased", "[unit]")
@@ -962,8 +1062,8 @@ TEST_CASE("an instrument chases its MIDI tracks' controller events with its own,
 	auto sequence = std::make_unique<MidiSequence>();
 	const std::vector<RenderController> own = {control(10, 7, 100), control(40, 1, 1)};
 	const std::vector<RenderController> routed = {control(40, 1, 2), control(50, 7, 30)};
-	sequence->chase.push_back(makeChaseTrack(own, {}));
-	sequence->chase.push_back(makeChaseTrack(routed, {}));
+	sequence->chase.push_back(makeChaseTrack(own, {}, *sequence));
+	sequence->chase.push_back(makeChaseTrack(routed, {}, *sequence));
 	auto instrument = std::make_shared<MidiSequencer>();
 	instrument->setSequence(std::move(sequence));
 	instrument->setChase(chaseAll());
@@ -980,8 +1080,8 @@ TEST_CASE(
 	// and CC 10 alone.
 	auto heardAgain = std::make_shared<std::atomic<HeardAgain>>(HeardAgain::No);
 	auto sequence = std::make_unique<MidiSequence>();
-	sequence->chase.push_back(makeChaseTrack({control(10, 1, 1), control(30, 7, 100)}, {}));
-	ChaseTrack track = makeChaseTrack({control(5, 7, 30), control(20, 1, 2), control(50, 10, 5)}, {});
+	sequence->chase.push_back(makeChaseTrack({control(10, 1, 1), control(30, 7, 100)}, {}, *sequence));
+	ChaseTrack track = makeChaseTrack({control(5, 7, 30), control(20, 1, 2), control(50, 10, 5)}, {}, *sequence);
 	track.heardAgain = heardAgain;
 	sequence->chase.push_back(std::move(track));
 	auto instrument = std::make_shared<MidiSequencer>();
@@ -1013,8 +1113,8 @@ TEST_CASE(
 	SECTION("the kinds its channel sends, whichever track has the latest")
 	{
 		auto withKinds = std::make_unique<MidiSequence>();
-		withKinds->chase.push_back(makeChaseTrack({control(10, 1, 1), control(30, 7, 100)}, {}));
-		ChaseTrack heard = makeChaseTrack({control(5, 7, 30), control(20, 1, 2), control(50, 10, 5)}, {});
+		withKinds->chase.push_back(makeChaseTrack({control(10, 1, 1), control(30, 7, 100)}, {}, *withKinds));
+		ChaseTrack heard = makeChaseTrack({control(5, 7, 30), control(20, 1, 2), control(50, 10, 5)}, {}, *withKinds);
 		heard.heardAgain = heardAgain;
 		heard.channelKinds = {7};
 		withKinds->chase.push_back(std::move(heard));
@@ -1032,8 +1132,8 @@ TEST_CASE(
 	{
 		// Its strip sends its own CC 1 and CC 10, which played into the mute.
 		auto withKinds = std::make_unique<MidiSequence>();
-		withKinds->chase.push_back(makeChaseTrack({control(10, 1, 1), control(30, 7, 100)}, {}));
-		ChaseTrack heard = makeChaseTrack({control(5, 7, 30), control(20, 1, 2), control(50, 10, 5)}, {});
+		withKinds->chase.push_back(makeChaseTrack({control(10, 1, 1), control(30, 7, 100)}, {}, *withKinds));
+		ChaseTrack heard = makeChaseTrack({control(5, 7, 30), control(20, 1, 2), control(50, 10, 5)}, {}, *withKinds);
 		heard.heardAgain = heardAgain;
 		heard.channelKinds = {7};
 		withKinds->chase.push_back(std::move(heard));
@@ -1092,12 +1192,13 @@ TEST_CASE("a bank select chased for a track heard again brings its MIDI channel'
 	CAPTURE(at, lsb);
 	auto heardAgain = std::make_shared<std::atomic<HeardAgain>>(HeardAgain::No);
 	auto sequence = std::make_unique<MidiSequence>();
-	sequence->chase.push_back(makeChaseTrack(
-		{controller(5, ControllerType::Program, 2, 0, 1), controller(at, ControllerType::Program, 4, 0)}, {}));
+	sequence->chase.push_back(
+		makeChaseTrack({controller(5, ControllerType::Program, 2, 0, 1), controller(at, ControllerType::Program, 4, 0)},
+			{}, *sequence));
 	std::vector<RenderController> selects{control(40, 0, 3)};
 	if (lsb)
 		selects.push_back(control(60, 32, 1));
-	ChaseTrack track = makeChaseTrack(selects, {});
+	ChaseTrack track = makeChaseTrack(selects, {}, *sequence);
 	track.heardAgain = heardAgain;
 	sequence->chase.push_back(std::move(track));
 	auto instrument = std::make_shared<MidiSequencer>();
@@ -1122,12 +1223,12 @@ namespace
 	// Chases a track heard again (heard, which this sets up to be told) where another track has a program change on
 	// MIDI channel 0 at program, the heard track first unless heardFirst is false, and returns what the jump into the
 	// block where it is heard again chased.
-	std::vector<Heard> chaseHeard(ChaseTrack heard, int64_t program, HeardAgain how, bool heardFirst = true)
+	std::vector<Heard> chaseHeard(std::unique_ptr<MidiSequence> sequence, ChaseTrack heard, int64_t program,
+		HeardAgain how, bool heardFirst = true)
 	{
 		auto heardAgain = std::make_shared<std::atomic<HeardAgain>>(HeardAgain::No);
 		heard.heardAgain = heardAgain;
-		ChaseTrack other = makeChaseTrack({controller(program, ControllerType::Program, 4, 0)}, {});
-		auto sequence = std::make_unique<MidiSequence>();
+		ChaseTrack other = makeChaseTrack({controller(program, ControllerType::Program, 4, 0)}, {}, *sequence);
 		if (heardFirst)
 		{
 			sequence->chase.push_back(std::move(heard));
@@ -1158,7 +1259,10 @@ TEST_CASE("a bank select's LSB chased alone for a track heard again brings a lat
 	std::vector<Heard> expected{{16, Type::Controller, 0, 32, 1, {}}};
 	if (at > 40)
 		expected.push_back({16, Type::Program, 0, 4, 0, {}});
-	CHECK(chaseHeard(makeChaseTrack({control(40, 32, 1)}, {}), at, HeardAgain::Quiet) == expected);
+	auto sequence = std::make_unique<MidiSequence>();
+	ChaseTrack heard = makeChaseTrack({control(40, 32, 1)}, {}, *sequence);
+	const std::vector<Heard> chased = chaseHeard(std::move(sequence), std::move(heard), at, HeardAgain::Quiet);
+	CHECK(chased == expected);
 }
 
 TEST_CASE("a program change at the position of a bank select chased for a track heard again comes after it if its "
@@ -1171,7 +1275,11 @@ TEST_CASE("a program change at the position of a bank select chased for a track 
 	std::vector<Heard> expected{{16, Type::Controller, 0, 0, 3, {}}};
 	if (heardFirst)
 		expected.push_back({16, Type::Program, 0, 4, 0, {}});
-	CHECK(chaseHeard(makeChaseTrack({control(40, 0, 3)}, {}), 40, HeardAgain::Quiet, heardFirst) == expected);
+	auto sequence = std::make_unique<MidiSequence>();
+	ChaseTrack heard = makeChaseTrack({control(40, 0, 3)}, {}, *sequence);
+	const std::vector<Heard> chased =
+		chaseHeard(std::move(sequence), std::move(heard), 40, HeardAgain::Quiet, heardFirst);
+	CHECK(chased == expected);
 }
 
 TEST_CASE("a track that only its mute button muted, heard again, has the bank select and program of its channel's "
@@ -1186,13 +1294,14 @@ TEST_CASE("a track that only its mute button muted, heard again, has the bank se
 	channel.type = TrackType::Midi;
 	channel.program = 1;
 	channel.bank = 2;
-	ChaseTrack heard = makeChaseTrack({control(20, 1, 5), control(40, 0, 3)}, {});
+	auto sequence = std::make_unique<MidiSequence>();
+	ChaseTrack heard = makeChaseTrack({control(20, 1, 5), control(40, 0, 3)}, {}, *sequence);
 	heard.channelKinds = channelChaseKinds(channel);
 	const std::vector<Heard> program{{16, Type::Program, 0, 4, 0, {}}};
 	const std::vector<Heard> select{{16, Type::Controller, 0, 0, 3, {}}};
 	std::vector<Heard> expected = at < 40 ? program : select;
 	expected.push_back(at < 40 ? select.front() : program.front());
-	const std::vector<Heard> chased = chaseHeard(std::move(heard), at, HeardAgain::Muted);
+	const std::vector<Heard> chased = chaseHeard(std::move(sequence), std::move(heard), at, HeardAgain::Muted);
 	CHECK(chased == expected);
 }
 
@@ -1201,7 +1310,7 @@ TEST_CASE("a routed MIDI track heard again chases into its strip alone, in that 
 	// Its own sequencer: the instrument chases it with the others, the strip learns its pedals from stripChase.
 	auto heardAgain = std::make_shared<std::atomic<HeardAgain>>(HeardAgain::No);
 	auto sequence = std::make_unique<MidiSequence>();
-	ChaseTrack track = makeChaseTrack({control(5, 7, 30), control(20, 64, 127), control(50, 10, 5)}, {});
+	ChaseTrack track = makeChaseTrack({control(5, 7, 30), control(20, 64, 127), control(50, 10, 5)}, {}, *sequence);
 	track.heardAgain = heardAgain;
 	track.channelKinds = {7};
 	sequence->chase.push_back(std::move(track));
@@ -1322,8 +1431,8 @@ TEST_CASE("a routed MIDI track's controller event at the jump position wins over
 	routed->setChase(chaseAll());
 
 	auto instrumentSequence = std::make_unique<MidiSequence>();
-	instrumentSequence->chase.push_back(makeChaseTrack({}, {}));
-	instrumentSequence->chase.push_back(makeChaseTrack(controllers, {}));
+	instrumentSequence->chase.push_back(makeChaseTrack({}, {}, *instrumentSequence));
+	instrumentSequence->chase.push_back(makeChaseTrack(controllers, {}, *instrumentSequence));
 	auto own = std::make_shared<MidiSequencer>();
 	own->setSequence(std::move(instrumentSequence));
 	own->setChase(chaseAll());
