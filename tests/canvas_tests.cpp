@@ -847,14 +847,14 @@ TEST_CASE("part contents build only the parts, notes and controllers around the 
 	std::vector<ui::PartContents::Part> parts;
 	parts.reserve(1000);
 	for (int i = 0; i < 1000; ++i)
-		parts.push_back({i * 1000.0, 900.0, {{i * 1000.0, 100.0, 60}}, {{i * 1000.0, 1.0}}});
+		parts.push_back({i * 1000.0, 900.0, {{i * 1000.0, 100.0, 60}}, {{i * 1000.0, 1.0}}, false, {}});
 	contents.setLanes({{60.0F, parts}});
 	std::vector<Rml::Vertex> vertices = fixture.draw();
 	CHECK(count(vertices, red()) >= 4 * 4);
 	CHECK(count(vertices, red()) <= 4 * 13);
 	CHECK(count(vertices, blue()) <= 4 * 13);
 	// One long part with ten thousand notes and controllers, a note every 100 units.
-	ui::PartContents::Part part{0.0, 1000000.0, {}, {}};
+	ui::PartContents::Part part{0.0, 1000000.0, {}, {}, false, {}};
 	part.notes.reserve(10000);
 	part.controllers.reserve(10000);
 	for (int i = 0; i < 10000; ++i)
@@ -879,7 +879,7 @@ TEST_CASE("part contents show notes as lines over the part's pitch range, contro
 		R"(<part-contents id="contents" scale="10"/>)");
 	auto& contents = fixture.element<ui::PartContents>("contents");
 	ui::PartContents::Part part{
-		1000.0, 2000.0, {{1000.0, 100.0, 64}, {1500.0, 100.0, 60}, {2000.0, 200.0, 62}}, {{1200.0, 0.5}}};
+		1000.0, 2000.0, {{1000.0, 100.0, 64}, {1500.0, 100.0, 60}, {2000.0, 200.0, 62}}, {{1200.0, 0.5}}, false, {}};
 	contents.setLanes({{60.0F, {part}}});
 	std::vector<Rml::Vertex> vertices = fixture.draw();
 	CHECK(count(vertices, red()) == 3 * 4);
@@ -897,15 +897,15 @@ TEST_CASE("part contents show notes as lines over the part's pitch range, contro
 	CHECK(count(vertices, Colour(255, 255, 255, 255)) == 3 * 4);
 
 	// One pitch: its line in the middle of the box, at most a sixth of it high.
-	contents.setLanes({{60.0F, {{1000.0, 2000.0, {{1000.0, 100.0, 60}}, {}}}}});
+	contents.setLanes({{60.0F, {{1000.0, 2000.0, {{1000.0, 100.0, 60}}, {}, false, {}}}}});
 	notes = extent(fixture.draw(), Colour(255, 255, 255, 255));
 	CHECK(notes[1] == 125.0F);
 	CHECK(notes[3] == 135.0F);
 	// A controller at the part's end ends there too.
-	contents.setLanes({{60.0F, {{1000.0, 2000.0, {}, {{2995.0, 1.0}}}}}});
+	contents.setLanes({{60.0F, {{1000.0, 2000.0, {}, {{2995.0, 1.0}}, false, {}}}}});
 	CHECK(extent(fixture.draw(), blue()) == std::vector<float>{699.0F, 145.0F, 700.0F, 160.0F});
 	// Notes outside the part's box don't show past it.
-	contents.setLanes({{60.0F, {{1000.0, 500.0, {{1400.0, 1000.0, 60}}, {}}}}});
+	contents.setLanes({{60.0F, {{1000.0, 500.0, {{1400.0, 1000.0, 60}}, {}, false, {}}}}});
 	notes = extent(fixture.draw(), Colour(255, 255, 255, 255));
 	CHECK(notes[0] == 540.0F);
 	CHECK(notes[2] == 550.0F);
@@ -920,7 +920,7 @@ TEST_CASE("part contents show a drum part's notes as diamonds and controllers at
 		R"(<part-contents id="contents" scale="10"/>)");
 	auto& contents = fixture.element<ui::PartContents>("contents");
 	ui::PartContents::Part part{
-		1000.0, 2000.0, {{1000.0, 100.0, 64}, {1500.0, 100.0, 60}, {2000.0, 200.0, 62}}, {{1200.0, 0.5}}, true};
+		1000.0, 2000.0, {{1000.0, 100.0, 64}, {1500.0, 100.0, 60}, {2000.0, 200.0, 62}}, {{1200.0, 0.5}}, true, {}};
 	contents.setLanes({{60.0F, {part}}});
 	std::vector<Rml::Vertex> vertices = fixture.draw();
 	// Each note a diamond as high as its line would be, centred on its start but inside the part: the first one
@@ -958,7 +958,7 @@ TEST_CASE("part contents keep a drum part's diamonds inside its box, at least 4 
 	auto& contents = fixture.element<ui::PartContents>("contents");
 	// Two dozen pitches share the 40 pixels, a line of 2 each, yet each diamond is 4 dp, 8 pixels, high: the top and
 	// bottom rows' diamonds stay inside the box, the first one inside the part, which starts at 1000.
-	ui::PartContents::Part part{1000.0, 2000.0, {}, {}, true};
+	ui::PartContents::Part part{1000.0, 2000.0, {}, {}, true, {}};
 	for (int pitch = 36; pitch < 60; ++pitch)
 		part.notes.push_back({1000.0 + ((pitch - 36) * 50.0), 50.0, pitch});
 	contents.setLanes({{20.0F, {part}}});
@@ -977,7 +977,7 @@ TEST_CASE("part contents keep a drum part's diamonds inside its box, at least 4 
 	CHECK(corner(1116.0F, 219.0F));
 
 	// A part 4 pixels wide: its diamond no wider than the part, inside it.
-	contents.setLanes({{20.0F, {{4000.0, 20.0, {{4000.0, 10.0, 60}}, {}, true}}}});
+	contents.setLanes({{20.0F, {{4000.0, 20.0, {{4000.0, 10.0, 60}}, {}, true, {}}}}});
 	vertices = fixture.draw();
 	CHECK(count(vertices, red()) == 4);
 	const std::vector<float> narrow = extent(vertices, red());

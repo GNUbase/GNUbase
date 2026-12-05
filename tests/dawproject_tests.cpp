@@ -2035,7 +2035,11 @@ TEST_CASE("track, event and part colors and the color set are saved; the colors 
 	REQUIRE(loaded.at("audioEvents").size() == 2);
 	std::vector<Json> eventColors;
 	for (const Json& item : loaded.at("audioEvents"))
+	{
 		eventColors.push_back(item.at("color"));
+		// Their Clips are named like their file, the pool clip: no names of their own (#1313).
+		CHECK(item.at("name") == "");
+	}
 	CHECK(std::count(eventColors.begin(), eventColors.end(), Json("#c08040")) == 1);
 	CHECK(std::count_if(eventColors.begin(), eventColors.end(), [](const Json& c) { return c.is_null(); }) == 1);
 	REQUIRE(loaded.at("midiParts").size() == 1);
