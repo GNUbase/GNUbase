@@ -1016,6 +1016,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".event-display .automation-editor", {"border-width": f"{widths['hairline']}dp",
                                                "border-color": c["accent2"],
                                                "background-color": c["accent2"] + "1a"}),
+        (".event-display .volume-curve-editor", {"border-width": f"{widths['hairline']}dp",
+                                                  "border-color": c["accent2"],
+                                                  "background-color": c["accent2"] + "1a"}),
         # The mixer (docs/features/mixer-window.md): a line between the channel strips, and a channel's name on its
         # track's color, which code sets as user data and can be any color: white text over it, or black text over a
         # bright one, which gives every color at least WCAG's 4.5:1

@@ -519,6 +519,7 @@ namespace gnubase::ui
 			Crossfade,     // a crossfade's zone, where its events overlap: dragged out of the event, it is removed
 			Volume,        // its event volume control
 			VolumePoint,   // a point of its volume curve, with the draw tool
+			CurveEditor,   // a smart control of its volume curve editor (p. 400)
 			Automation,    // on an automation track (automationtracks.cpp)
 			TimeWarp,      // the time warp tool's, on release (eventtimewarp.cpp)
 			Repeat,        // repeats the selection to the right, m_repeatCount times (#2009)
@@ -554,6 +555,10 @@ namespace gnubase::ui
 			TiltLeft,
 			TiltRight,
 			Stretch,
+			CompressLeft,        // with Alt on the upper left corner (reference manual pp. 400, 876)
+			CompressRight,       // with Alt on the upper right corner
+			ScaleRelativeCenter, // with Alt on the center of the right border: around the selection's own center
+			ScaleAbsoluteCenter, // on the center of the right border: around 0 dB for a volume curve
 		};
 
 		// An audio event or a MIDI part as the display shows it.
@@ -842,6 +847,18 @@ namespace gnubase::ui
 		// Opens a dialog of the display's document folder whose Lua reads the attributes when it shows.
 		void openFadeDialog(const char* file, const std::vector<std::pair<std::string, std::string>>& attributes);
 
+		// An editor's box around selected points, dp in the event lanes (left, top, right, bottom), and its display
+		// lane: the automation event editor's, when two or more points of one lane with a ramp curve are selected, and
+		// the volume curve editor's (p. 400), when two or more curve points of one event are selected.
+		struct EditorBox
+		{
+			size_t lane = 0;
+			double left = 0.0;
+			double top = 0.0;
+			double right = 0.0;
+			double bottom = 0.0;
+		};
+
 		// Event volume and volume curves (eventvolume.cpp). The volume lines go from silence at the bottom of a lane
 		// to g_volumeLineTop at its top; volumeFraction is how far up the event's lane y dp in the event lanes is.
 		void addVolumeActions();
@@ -872,6 +889,24 @@ namespace gnubase::ui
 		std::optional<std::pair<double, double>> curvePointDp(
 			const Shown& shown, const engine::VolumePoint& point) const;
 		bool eraseCurvePoint(const Shown& shown, double x, double y); // the erase tool, on a point
+		// The object selection tool's rectangle onto the event's volume line (reference manual p. 400): starts it when
+		// x and y dp are within reach of the line of a selected audio event, with no keys or Shift held.
+		bool curveRectangleDown(const Shown& shown, double x, double y);
+		// Whether x and y dp are within reach of the shown event's volume line, which only then starts the rectangle.
+		bool curveLineAt(const Shown& shown, double x, double y) const;
+		// The volume curve editor's box around the selected curve points (p. 400), dp in the event lanes, when two or
+		// more of one event are selected.
+		std::optional<EditorBox> curveEditorBox() const;
+		// The smart control of the volume curve editor at x and y dp, if it shows there: a click on it, with alt for
+		// the compressing and the relative center ones (pp. 400-401).
+		std::optional<EditorControl> curveEditorControlAt(double x, double y, bool alt) const;
+		// Starts dragging the smart control at x and y dp, if there is one: with no keys or Alt held.
+		bool curveEditorDown(double x, double y);
+		void curveEditorMove(double x, double y);
+		void curveEditorUp(double x, double y);
+		// The event's curve with the selected points as the editor's drag moves them; unchanged when no drag goes on.
+		std::vector<engine::VolumePoint> editedCurve(uint64_t event) const;
+		void placeCurveEditor(); // the .volume-curve-editor element's box, after the view or the project changed
 		// The bend handle (reference manual p. 400) of the selected event's curve between the two points that x dp lies
 		// between: with y, only within reach of the handle, half way between them on the line.
 		std::optional<size_t> bendAt(const Shown& shown, double x, std::optional<double> y) const;
@@ -981,16 +1016,6 @@ namespace gnubase::ui
 		bool automationDown(double x, double y);
 		void automationMove(double x, double y);
 		void automationUp(double x, double y);
-		// The automation event editor's box around the selected points, dp in the event lanes (left, top, right,
-		// bottom), and its display lane: when two or more points of one lane with a ramp curve are selected.
-		struct EditorBox
-		{
-			size_t lane = 0;
-			double left = 0.0;
-			double top = 0.0;
-			double right = 0.0;
-			double bottom = 0.0;
-		};
 		std::optional<EditorBox> editorBox() const;
 		// The smart control of the automation event editor at x and y dp, if it shows there.
 		std::optional<EditorControl> editorControlAt(double x, double y) const;
@@ -1301,9 +1326,11 @@ namespace gnubase::ui
 		std::map<uint64_t, std::set<uint64_t>> m_selectedPoints;
 		Rml::Element* m_automationArea = nullptr; // the curves, a .automation-lane each
 		Rml::Element* m_editor = nullptr;         // .automation-editor around the selected points
+		Rml::Element* m_curveEditor = nullptr;    // .volume-curve-editor around the selected curve points (p. 400)
 		AutomationGesture m_gesture = AutomationGesture::None;
 		size_t m_gestureLane = 0; // the display lane pressed
 		EditorControl m_control = EditorControl::MoveVertically;
+		EditorControl m_curveControl = EditorControl::MoveVertically; // the curve editor's control dragged
 		std::vector<CurvePoint> m_drawn;                     // the draw tool's path, seconds and display values
 		std::map<uint64_t, std::set<uint64_t>> m_pointsBase; // the selection a rectangle with Ctrl or Shift adds to
 

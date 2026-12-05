@@ -954,6 +954,12 @@
 		border-color: #e12ad8;
 		background-color: #e12ad81a;
 	}
+	.event-display .volume-curve-editor
+	{
+		border-width: 1dp;
+		border-color: #e12ad8;
+		background-color: #e12ad81a;
+	}
 	.mixer-channel
 	{
 		border-right-width: 1dp;
