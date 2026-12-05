@@ -896,9 +896,13 @@ TEST_CASE("track.mergeToMultiChannel keeps a volume curve and phase the events s
 	const Json right = song.track("Vox_R", "mono", song.clip("right", 1), 500);
 	const Json leftEvent = song.eventsOn(left.at("track").at("id"))[0].at("id");
 	const Json rightEvent = song.eventsOn(right.at("track").at("id"))[0].at("id");
-	// The same volume curve on both events, and the phase inverted on both: the new event plays them, and the file
-	// keeps the samples as they are.
-	const Json points = {{{"position", 100}, {"volume", -6.0}, {"curve", 0.0}}};
+	// Both events start 300 frames into their clips, with the same volume curve there and the phase inverted on
+	// both: the new event plays them at the same times, and the file keeps the samples as they are. A curve's
+	// points are in the clip's frames, and the merged file starts at the events' offset, so the new event's curve
+	// is the lead's shifted back by that offset.
+	run(song.client, "audioEvent.set", {{"event", leftEvent}, {"offset", 300}});
+	run(song.client, "audioEvent.set", {{"event", rightEvent}, {"offset", 300}});
+	const Json points = {{{"position", 400}, {"volume", -6.0}, {"curve", 0.0}}};
 	run(song.client, "audioEvent.setVolumeCurve", {{"event", leftEvent}, {"points", points}});
 	run(song.client, "audioEvent.setVolumeCurve", {{"event", rightEvent}, {"points", points}});
 	run(song.client, "event.set", {{"events", {leftEvent, rightEvent}}, {"invertPhase", true}});
@@ -908,9 +912,29 @@ TEST_CASE("track.mergeToMultiChannel keeps a volume curve and phase the events s
 	REQUIRE(events.size() == 1);
 	CHECK(events[0].at("volume") == 0.0);
 	CHECK(events[0].at("invertPhase") == true);
-	CHECK(events[0].at("volumeCurve") == points);
+	const Json shifted = {{{"position", 100}, {"volume", -6.0}, {"curve", 0.0}}};
+	CHECK(events[0].at("volumeCurve") == shifted);
 	const std::vector<float> samples = song.read(song.get("clips", events[0].at("clip")).at("media"));
 	REQUIRE(samples.size() == 1000);
-	CHECK(samples[0] == MultiChannel::sample(0, 100)); // not baked into the file: the curve stays on the event
-	CHECK(samples[1] == MultiChannel::sample(0, 100));
+	CHECK(samples[0] == MultiChannel::sample(0, 300)); // not baked into the file: the curve stays on the event
+	CHECK(samples[1] == MultiChannel::sample(0, 300));
+
+	// Curves count as the same relative to their events' own offsets: the left one starts at its clip's frame 0
+	// with a point at 100, the right one at frame 50 with its point at 150. They are not calculated into the file,
+	// and the new event carries the lead's, unshifted.
+	run(song.client, "history.undo");
+	run(song.client, "audioEvent.set", {{"event", leftEvent}, {"offset", 0}});
+	run(song.client, "audioEvent.set", {{"event", rightEvent}, {"offset", 50}});
+	const Json leftPoints = {{{"position", 100}, {"volume", -6.0}, {"curve", 0.0}}};
+	const Json rightPoints = {{{"position", 150}, {"volume", -6.0}, {"curve", 0.0}}};
+	run(song.client, "audioEvent.setVolumeCurve", {{"event", leftEvent}, {"points", leftPoints}});
+	run(song.client, "audioEvent.setVolumeCurve", {{"event", rightEvent}, {"points", rightPoints}});
+	run(song.client, "event.set", {{"events", {leftEvent, rightEvent}}, {"invertPhase", false}});
+	const Json merged = run(song.client, "track.mergeToMultiChannel",
+		{{"tracks", {left.at("track").at("id"), right.at("track").at("id")}}});
+	const Json mergedEvents = song.eventsOn(song.get("tracks", merged.at("tracks")[0]).at("id"));
+	REQUIRE(mergedEvents.size() == 1);
+	CHECK(mergedEvents[0].at("volumeCurve") == leftPoints);
+	const std::vector<float> raw = song.read(song.get("clips", mergedEvents[0].at("clip")).at("media"));
+	CHECK(raw[0] == MultiChannel::sample(0, 0)); // the curves were equal relative to the offsets: not baked
 }

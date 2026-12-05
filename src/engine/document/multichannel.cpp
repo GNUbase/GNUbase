@@ -342,6 +342,18 @@ namespace gnubase::engine
 			return gain;
 		}
 
+		// A volume curve relative to the event's own offset: a point's position is in its clip's frames, and the
+		// merged file starts at each event's offset, so the new event's curve is the lead's shifted back by its
+		// offset, and two events' curves count as the same when they match relative to their own offsets.
+		std::vector<VolumePoint> curveFromOffset(const AudioEvent& event)
+		{
+			std::vector<VolumePoint> curve;
+			curve.reserve(event.volumeCurve.size());
+			for (const VolumePoint& point : event.volumeCurve)
+				curve.push_back({std::max<time::Samples>(0, point.position - event.offset), point.volume, point.curve});
+			return curve;
+		}
+
 		// Writes the events, one per channel (id 0 for none), into a file at path with a channel each, from their
 		// offsets, as long as the longest of them. With bake, each channel's volume envelope (its volume, volume
 		// curve and fades) is calculated into the file's samples (reference manual p. 211).
@@ -464,8 +476,8 @@ namespace gnubase::engine
 						// with them all equal, the new event carries the topmost one's.
 						const auto envelope = [](const AudioEvent& event)
 						{
-							return std::tie(
-								event.volume, event.invertPhase, event.volumeCurve, event.fadeIn, event.fadeOut);
+							return std::make_tuple(
+								event.volume, event.invertPhase, curveFromOffset(event), event.fadeIn, event.fadeOut);
 						};
 						const bool bake =
 							std::any_of(events.begin(), events.end(), [&lead, &envelope](const AudioEvent& event)
@@ -497,7 +509,7 @@ namespace gnubase::engine
 									{{"events", {event.at("event").at("id")}}, {"invertPhase", true}}, context);
 							if (!lead.volumeCurve.empty())
 								model.runEdit("audioEvent.setVolumeCurve", project,
-									{{"event", event.at("event").at("id")}, {"points", toJson(lead.volumeCurve)}},
+									{{"event", event.at("event").at("id")}, {"points", toJson(curveFromOffset(lead))}},
 									context);
 						}
 					}
