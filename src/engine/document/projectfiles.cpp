@@ -502,6 +502,48 @@ namespace gnubase::engine
 			});
 
 		addControl(engine,
+			{"project.inLocations", 1,
+				"The projects in the hub's user locations (the user setting hub.userLocations), which the start screen "
+				"lists: the .dawproject files in each location and in the folders directly in it, as projects have "
+				"folders of their own, by location in the setting's order and then by file. Each has its file, its "
+				"name as project.recent names it, and its location. A location that isn't there has none.",
+				objectSchema({}),
+				objectSchema({{"projects",
+								 {{"type", "array"},
+									 {"items",
+										 objectSchema({{"file", stringSchema}, {"name", stringSchema},
+														  {"location", stringSchema}},
+											 {"file", "name", "location"})}}}},
+					{"projects"}),
+				true},
+			[](CommandContext& context)
+			{
+				const auto isProject = [](const fs::directory_entry& entry)
+				{
+					std::error_code error;
+					return foldedName(entry.path().extension()) == g_extension && entry.is_regular_file(error);
+				};
+				Json projects = Json::array();
+				for (const Json& location : userSetting(context, "hub.userLocations"))
+				{
+					std::vector<fs::path> files;
+					std::error_code error;
+					for (const fs::directory_entry& entry :
+						fs::directory_iterator(fs::u8path(location.get<std::string>()), error))
+						if (isProject(entry))
+							files.push_back(entry.path());
+						else if (entry.is_directory(error))
+							for (const fs::directory_entry& inner : fs::directory_iterator(entry.path(), error))
+								if (isProject(inner))
+									files.push_back(inner.path());
+					std::sort(files.begin(), files.end());
+					for (const fs::path& file : files)
+						projects.push_back(
+							{{"file", file.u8string()}, {"name", projectFileStem(file)}, {"location", location}});
+				}
+				return Json{{"projects", std::move(projects)}};
+			});
+		addControl(engine,
 			{"project.templates", 1,
 				"The project templates, which project.new starts new projects from, sorted by name: each a name and "
 				"its file in the folder Project Templates in the user settings' folder. None without that folder.",
