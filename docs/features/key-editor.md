@@ -73,13 +73,15 @@ zone's. It shows the project and the editor view as `MidiEditor` hands them on a
 the edits of several parts go in one `history.transaction`.
 
 ```
-.key-editor[tool=objectSelection|draw|line|erase|trim|split|glue|mute]
+.key-editor[tool=objectSelection|draw|line|erase|trim|split|glue|mute][sizing=normal|timeStretch]
   .toolbar.key-editor-toolbar         its sections (.toolbar-section[section]) of the set keyEditorToolbar,
                                       drumEditorToolbar or inPlaceToolbar, context menu #key-toolbar-setup (below);
                                       its items wrap onto three rows at most; the rest is hidden, the last first
                                       (#2169) (the in-place editor's shows them all)
     button.key-tool[key-tool]         the tools; .checked for the current one; the chosen line tool opens
-                                      #key-line-menu with its modes (controller-lanes.md)
+                                      #key-line-menu with its modes (controller-lanes.md), the chosen object
+                                      selection tool #key-select-menu with Normal Sizing and Sizing Applies Time
+                                      Stretch (menuitem[sizing])
     button.key-transpose[semitones]   Move Up, Move Down, Move Up More, Move Down More (+1, -1, +12, -12)
     button.key-input[setting]         Step Input, MIDI Input, Move Insert Mode, Record Pitch, Record Note On and
                                       Note Off Velocity, Keep Existing Notes, Auto Select Controllers, Acoustic
@@ -167,7 +169,7 @@ selected events.
 
 | Tool | Gesture | Reference |
 |---|---|---|
-| Object Selection | A click selects a note, Ctrl (Cmd) or Shift and a click adds or removes it, a click in the empty grid deselects (with step input on, it also moves the step input cursor), and a drag from there draws the selection rectangle, which selects the notes with any part of their box in it, with Shift held at the press adds them to the selection and with Ctrl (Cmd) toggles them within it; a drag on a note moves the selected notes in time and pitch, at a note's ends it resizes them; a double click inserts a note of the length quantize's length, on a note deletes it, or with Double-Click Opens Note Expression Editor opens the expression editor ([note-expression.md](note-expression.md)). | pp. 1211-1214, 1220, 1308 |
+| Object Selection | A click selects a note, Ctrl (Cmd) or Shift and a click adds or removes it, a click in the empty grid deselects (with step input on, it also moves the step input cursor), and a drag from there draws the selection rectangle, which selects the notes with any part of their box in it, with Shift held at the press adds them to the selection and with Ctrl (Cmd) toggles them within it; a drag on a note moves the selected notes in time and pitch, at a note's ends it resizes them; a double click inserts a note of the length quantize's length, on a note deletes it, or with Double-Click Opens Note Expression Editor opens the expression editor ([note-expression.md](note-expression.md)). With Sizing Applies Time Stretch (#1856) a resize stretches the selected notes as a whole instead: the span from the first selected note's start to the last one's end moves its end (or its start) as far as the pressed note's, and the notes' starts and lengths, their expression points and the selected controller events in the span scale with it, in one undo step; nothing else moves, and nothing moves before its part | pp. 266, 1211-1214, 1220, 1308 |
 | Draw | A click draws a note of the length quantize's length, a drag to the right a multiple of it; up or down changes its velocity, from Insert Velocity by one per dp past the drag threshold, shown beside it while dragging, with Alt its pitch instead, and with Shift left or right moves it at its length, snapped (as the drumstick, [drum-editor.md](drum-editor.md)) | p. 1212 |
 | Line | A drag draws a note of the length quantize's length every length quantize step from the snapped press to the mouse (to the left, from the mouse to the press), at the pitches the chosen line mode's shape has between the press's row and the mouse's: Line a straight line, Parabola a curve, Sine, Triangle and Square from the one to the other and back once every quantize grid (as on the controller lanes, `engine::midi::LineShape`, [controller-lanes.md](controller-lanes.md)); with Ctrl (Cmd) at the press's pitch; Paint a note at the row under the mouse at every step it goes over. The notes show while dragged (`.key-note.drawing`) and go into the pressed part at the release in one `note.add`, at Insert Velocity | p. 1213 |
 | Erase | A click deletes the note | p. 1212 |

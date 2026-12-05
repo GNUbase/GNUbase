@@ -929,6 +929,56 @@ TEST_CASE(
 	REQUIRE(f.app.waitUntil([&] { return f.selection().empty(); }));
 }
 
+TEST_CASE("with Sizing Applies Time Stretch a resize stretches the selected notes with their expression and selected "
+		  "controllers",
+	"[ui]")
+{
+	// Reference manual pp. 266, 1214 (#1856): the selection's notes are moved and resized to fit its new length.
+	Fixture f;
+	const std::vector<uint64_t> ids =
+		f.add({{0, 60, g_quarter}, {g_quarter, 62, g_quarter}, {3 * g_quarter, 64, g_quarter}});
+	const auto tuning = [](int64_t position, double value)
+	{ return Json{{"type", "tuning"}, {"position", position}, {"value", value}}; };
+	f.app.call("note.set",
+		{{"part", f.part}, {"notes", {{{"id", ids[0]}, {"expressions", {tuning(0, 0.0), tuning(g_sixteenth, 2.0)}}}}}});
+	const Json controller =
+		f.app
+			.call("controller.add",
+				{{"part", f.part}, {"controllers", {{{"position", g_quarter}, {"number", 1}, {"value", 0.5}}}}})
+			.at("controllers")
+			.at(0)
+			.at("id");
+	f.app.call("editor.set",
+		{{"editor", "window"},
+			{"selection", {{{"part", f.part}, {"note", ids[0]}}, {{"part", f.part}, {"note", ids[1]}}}},
+			{"controllerSelection", {{{"part", f.part}, {"controller", controller}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.selection().size() == 2; }));
+	const Json before = f.partNotes();
+
+	// The chosen object selection tool's button opens the menu of its sizing modes.
+	f.click(of(".key-tool[key-tool=objectSelection]"));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements("#key-select-menu menuitem[sizing=timeStretch]").at(0).at("visible") == true; }));
+	f.click(of("#key-select-menu menuitem[sizing=timeStretch]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-editor[sizing=timeStretch]").size() == 1; }));
+
+	// The selection's end from 8 to 12 sixteenths: everything in it gets half as long again.
+	f.drag(f.at(7.95, 62), f.at(12, 62));
+	REQUIRE(f.app.waitUntil([&] { return f.note(ids[1]).at("length") == 3 * g_quarter / 2; }));
+	f.settle();
+	CHECK(f.note(ids[0]).at("position") == 0);
+	CHECK(f.note(ids[0]).at("length") == 3 * g_quarter / 2);
+	CHECK(f.note(ids[0]).at("expressions") == Json::array({tuning(0, 0.0), tuning(3 * g_sixteenth / 2, 2.0)}));
+	CHECK(f.note(ids[1]).at("position") == 3 * g_quarter / 2);
+	CHECK(f.note(ids[2]) == before.at(2)); // not selected: it stays
+	const Json controllers = f.app.call("project.get").at("midiParts").at(0).at("controllers");
+	CHECK(controllers.at(0).at("position") == 3 * g_quarter / 2);
+
+	// One undo step restores every note.
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes() == before; }));
+}
+
 TEST_CASE("the selection rectangle selects only the notes the note display shows", "[ui]")
 {
 	// The grid holds all rows inside the scrolled note display: a rectangle dragged past its top ends there, and a note

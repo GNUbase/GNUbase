@@ -496,6 +496,10 @@ namespace gnubase::ui
 			// The toolbar's and the info line's setup panes.
 			setupPane("key-toolbar-setup" + m_menuSuffix, kind + "Toolbar") +
 			setupPane("key-info-setup" + m_menuSuffix, kind + "InfoLine") +
+			// The object selection tool's sizing modes (pp. 266, 1214, #1856).
+			R"(<menu id="key-select-menu)" + m_menuSuffix +
+			R"("><menuitem type="toggle" sizing="normal">Normal Sizing</menuitem>)"
+			R"(<menuitem type="toggle" sizing="timeStretch">Sizing Applies Time Stretch</menuitem></menu>)" +
 			// The info line's attributes (renderInfo), the last menu.
 			R"(<menu id="key-articulations-menu)" + m_menuSuffix + R"("/>)");
 		while (holder->HasChildNodes())
@@ -622,9 +626,12 @@ namespace gnubase::ui
 		{
 			const bool chosen = attribute(*button, "key-tool") == keyToolName(tool);
 			setClass(button, "checked", chosen);
-			// The chosen line tool's button opens the menu of its modes (p. 1186).
+			// The chosen line tool's button opens the menu of its modes (p. 1186), the object selection tool's that
+			// of its sizing modes (p. 266).
 			if (chosen && tool == KeyTool::Line)
 				button->SetAttribute("menu", "key-line-menu" + m_menuSuffix);
+			else if (chosen && tool == KeyTool::ObjectSelection)
+				button->SetAttribute("menu", "key-select-menu" + m_menuSuffix);
 			else if (button->HasAttribute("menu"))
 				button->RemoveAttribute("menu");
 		}
@@ -632,14 +639,17 @@ namespace gnubase::ui
 		for (const Rml::ObserverPtr<Rml::Element>& menu : m_menus)
 			if (const Rml::Element* element = menu.get())
 				for (int i = 0; i < element->GetNumChildren(); ++i)
-					if (Rml::Element* item = element->GetChild(i); item->HasAttribute("key-tool"))
+					if (Rml::Element* item = element->GetChild(i);
+						item->HasAttribute("key-tool") || item->HasAttribute("sizing"))
 					{
-						if (attribute(*item, "key-tool") == keyToolName(tool))
+						if (attribute(*item, "key-tool") == keyToolName(tool) ||
+							attribute(*item, "sizing") == (m_stretch ? "timeStretch" : "normal"))
 							item->SetAttribute("checked", "");
 						else
 							item->RemoveAttribute("checked");
 					}
 		root->SetAttribute("tool", keyToolName(tool));
+		root->SetAttribute("sizing", m_stretch ? "timeStretch" : "normal");
 		if (const Rml::Element* menu = m_menus.size() > 1 ? m_menus[1].get() : nullptr)
 			for (int i = 0; i < menu->GetNumChildren(); ++i)
 				if (Rml::Element* item = menu->GetChild(i);
@@ -2196,6 +2206,11 @@ namespace gnubase::ui
 			m_lineMode = attribute(target, "line-mode");
 			setTool(KeyTool::Line);
 		}
+		else if (target.HasAttribute("sizing"))
+		{
+			m_stretch = attribute(target, "sizing") == "timeStretch";
+			setTool(KeyTool::ObjectSelection);
+		}
 		else if (target.HasAttribute("drum-map") || target.HasAttribute("drum-map-action"))
 		{
 			drumMapMenu(target);
@@ -3191,6 +3206,11 @@ namespace gnubase::ui
 		const int64_t dt = delta(gesture, ticks, rows);
 		if (dt == 0 && rows == 0)
 			return;
+		if (m_stretch && gesture != Gesture::Move)
+		{
+			stretch(end, dt);
+			return;
+		}
 		std::map<uint64_t, Json> changes;
 		for (const Note* note : selectedNotes())
 		{
@@ -3233,6 +3253,67 @@ namespace gnubase::ui
 		for (auto& [part, items] : controllers)
 			commands.push_back(
 				{{"command", "controller.set"}, {"parameters", {{"part", part}, {"controllers", items}}}});
+		edit("Change notes", std::move(commands));
+	}
+
+	void KeyEditor::stretch(bool end, int64_t dt)
+	{
+		// The selection's span, in project ticks, and the span it gets: the resized edge moves by dt.
+		const std::vector<const Note*> notes = selectedNotes();
+		int64_t from = std::numeric_limits<int64_t>::max();
+		int64_t to = std::numeric_limits<int64_t>::min();
+		for (const Note* note : notes)
+		{
+			from = std::min(from, note->start);
+			to = std::max(to, note->start + note->length);
+		}
+		const int64_t newFrom = end ? from : std::min(from + dt, to - 1);
+		const int64_t newTo = end ? std::max(to + dt, from + 1) : to;
+		if (notes.empty() || (newFrom == from && newTo == to))
+			return;
+		const double factor = static_cast<double>(newTo - newFrom) / static_cast<double>(to - from);
+		const auto scaled = [&](int64_t ticks)
+		{ return static_cast<int64_t>(std::llround(static_cast<double>(ticks) * factor)); };
+		const auto at = [&](int64_t position) { return newFrom + scaled(position - from); };
+		std::map<uint64_t, int64_t> partStarts;
+		for (const Part& part : m_parts)
+			partStarts[part.id] = part.start;
+		// Starts and lengths, the notes' expression points and the selected controller events in the span scale
+		// together (p. 266), the notes of every part in one undo step.
+		std::map<uint64_t, Json> changes;
+		for (const Note* note : notes)
+		{
+			const int64_t partStart = partStarts[note->part];
+			if (at(note->start) < partStart)
+				return; // nothing moves before its part
+			Json expressions = note->expressions;
+			for (Json& point : expressions)
+				point["position"] = scaled(point.at("position").get<int64_t>());
+			Json change = noteChange(note->id);
+			change["position"] = at(note->start) - partStart;
+			change["length"] = std::max<int64_t>(scaled(note->length), 1);
+			change["expressions"] = std::move(expressions);
+			changes[note->part].push_back(std::move(change));
+		}
+		Json commands = Json::array();
+		for (auto& [part, items] : changes)
+			commands.push_back(
+				{{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", std::move(items)}}}});
+		std::map<uint64_t, Json> controllers;
+		for (const Json& selected : m_view.value("controllerSelection", Json::array()))
+			for (const Json& part : m_project.at("midiParts"))
+				if (part.at("id") == selected.at("part"))
+					for (const Json& controller : part.at("controllers"))
+					{
+						const int64_t partStart = partStarts[part.at("id").get<uint64_t>()];
+						const int64_t position = partStart + controller.at("position").get<int64_t>();
+						if (controller.at("id") == selected.at("controller") && position >= from && position <= to)
+							controllers[part.at("id").get<uint64_t>()].push_back({{"id", controller.at("id")},
+								{"position", std::max<int64_t>(at(position) - partStart, 0)}});
+					}
+		for (auto& [part, items] : controllers)
+			commands.push_back(
+				{{"command", "controller.set"}, {"parameters", {{"part", part}, {"controllers", std::move(items)}}}});
 		edit("Change notes", std::move(commands));
 	}
 

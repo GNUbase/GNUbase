@@ -261,6 +261,10 @@ namespace gnubase::ui
 		// rectangle toggles their mute instead.
 		void dragRectangle(const Rml::Event& event);
 		void selectRectangle(const Rml::Event& event);
+		// A resize with Sizing Applies Time Stretch (pp. 266, 1214): the selected notes' span gets its end (or its
+		// start) dt ticks later, and the notes, their expression and the selected controller events in it scale with
+		// it.
+		void stretch(bool end, int64_t dt);
 		// Mutes the unmuted notes and unmutes the muted ones, in one undo step (the mute tool, p. 1139).
 		void toggleMute(const std::vector<const Note*>& notes);
 		// The trim tool's line from the press to the mouse, with Ctrl (Cmd) vertical, while it is dragged, and its
@@ -469,6 +473,7 @@ namespace gnubase::ui
 		// Options, Grid Type and Names menus
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus;
 		std::string m_lineMode = "line"; // the line tool's (#128)
+		bool m_stretch = false;          // the object selection tool's Sizing Applies Time Stretch (#1856)
 		std::unique_ptr<ControllerLanes> m_lanes;
 		float m_mouseX = 0.0F;         // the last mouse move's x in the window, for showPointer while the mouse rests
 		bool m_expressionOpen = false; // the expression editor (p. 1308)
