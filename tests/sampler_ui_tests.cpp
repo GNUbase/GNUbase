@@ -576,6 +576,82 @@ TEST_CASE("Trim Sample shows the sample from its start to its end, Revert to Ful
 	REQUIRE(f.app.waitUntil([&] { return disabled("#sampler-trim") && disabled("#sampler-full"); }));
 }
 
+TEST_CASE("Trim Sample trims to the range selected in the display, which a click there takes away", "[ui]")
+{
+	// Reference manual p. 715 (#1122): a selected range, else Start and End.
+	Fixture f;
+	f.open();
+	const Json display = f.box("#sampler-display");
+	const double x = display.at("x").get<double>();
+	const double width = display.at("width").get<double>();
+	const int y = static_cast<int>(display.at("y").get<double>() + (display.at("height").get<double>() / 2));
+	const auto at = [&](double share) { return ui::Point{static_cast<int>(x + (share * width)), y}; };
+	const auto select = [&](double from, double to)
+	{
+		f.app.ui().drag(std::nullopt, {"", 0, at(from)}, {"", 0, at(to)});
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	REQUIRE(f.has(".sampler-selection", "off"));
+
+	// A drag over the display selects a range, from right to left too.
+	select(0.75, 0.25);
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".sampler-selection", "off"); }));
+	CHECK_THAT(f.box(".sampler-selection").at("x").get<double>(), WithinAbs(x + (0.25 * width), 2.0));
+	CHECK_THAT(f.box(".sampler-selection").at("width").get<double>(), WithinAbs(0.5 * width, 2.0));
+
+	// A click in the display takes it away.
+	f.click("#sampler-display");
+	REQUIRE(f.app.waitUntil([&] { return f.has(".sampler-selection", "off"); }));
+
+	// Trim Sample trims to the range, and the range is gone with the sample it was a part of.
+	select(0.25, 0.75);
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".sampler-selection", "off"); }));
+	f.click("#sampler-trim");
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Trim start") > 0.0; }));
+	CHECK_THAT(f.parameter("Trim start"), WithinAbs(0.25, 0.01));
+	CHECK_THAT(f.parameter("Trim end"), WithinAbs(0.75, 0.01));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".sampler-selection", "off"); }));
+
+	// Reversed, the range is still the part of the file it shows. (Start and End stayed at the file's 0.25 and 0.75,
+	// where their markers lie.)
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#sampler-full").at(0).at("attributes").contains("disabled"); }));
+	f.click("#sampler-full");
+	// The panel shows the whole sample again, which takes the range away, before the next one is selected.
+	REQUIRE(f.app.waitUntil([&] { return f.peaksSpanShown() && f.wave()->span().length > 23000.0; }));
+	f.set("Reverse", 1.0);
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(f.control("Reverse") + "[checked]").empty(); }));
+	select(0.3, 0.5);
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".sampler-selection", "off"); }));
+	f.click("#sampler-trim");
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Trim start") > 0.0; }));
+	CHECK_THAT(f.parameter("Trim start"), WithinAbs(0.3, 0.01));
+	CHECK_THAT(f.parameter("Trim end"), WithinAbs(0.5, 0.01));
+
+	// With Snap to Zero Crossing its ends go where the sample crosses zero (p. 713).
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#sampler-full").at(0).at("attributes").contains("disabled"); }));
+	f.click("#sampler-full");
+	// The panel shows the whole sample again, which takes the range away, before the next one is selected.
+	REQUIRE(f.app.waitUntil([&] { return f.peaksSpanShown() && f.wave()->span().length > 23000.0; }));
+	f.set("Reverse", 0.0);
+	REQUIRE(f.app.waitUntil([&] { return f.elements(f.control("Reverse") + "[checked]").empty(); }));
+	f.click("#sampler-zero");
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#sampler-zero[checked]").empty(); }));
+	// The fixture's sine, sin(frame * 0.05), crosses zero every 20 pi frames.
+	const auto onCrossing = [](double share)
+	{
+		const double frame = share * 24000.0;
+		const double period = 20.0 * 3.14159265358979323846;
+		return std::abs(frame - (std::round(frame / period) * period)) <= 1.0;
+	};
+	select(0.35, 0.6);
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".sampler-selection", "off"); }));
+	f.click("#sampler-trim");
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Trim start") > 0.0; }));
+	CHECK(std::abs(f.parameter("Trim start") - 0.35) < 0.01);
+	CHECK(onCrossing(f.parameter("Trim start")));
+	CHECK(onCrossing(f.parameter("Trim end")));
+}
+
 TEST_CASE("MIDI Reset sends All Sound Off and Reset All Controllers to the sampler on every channel", "[ui]")
 {
 	Fixture f;

@@ -15,6 +15,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -40,12 +41,12 @@ namespace gnubase::ui
 	// one undo step (EngineBinding::sendStep); a click on a key sets the root key. A file dropped on the panel, or
 	// chosen with Import Audio File, loads into the sampler (sampler.load path), keeping the settings with Lock
 	// Parameter Settings; Normalize Sample runs sampler.normalize with the toolbar's Normalization Level (p. 735), Trim
-	// Sample and Revert to Full Sample sampler.trim (p. 715), and the display shows the part of the file the sampler
-	// plays. Why a load, Normalize Sample, Trim Sample or MIDI Reset failed shows in the toolbar (#1122). A press in
-	// the display gives the panel the keyboard focus, its focus zone sampler, whose key commands zoom the display. Lock
-	// Parameter Settings, the Normalization Level and Snap to Zero Crossing are the user setting ui.samplerPanel, so
-	// they last when the panel is made anew, and so is the ruler's format. Use it on the UI thread; the binding must
-	// outlive it.
+	// Sample and Revert to Full Sample sampler.trim (p. 715), Trim Sample to the range a drag selects in the display
+	// or else to Start and End, and the display shows the part of the file the sampler plays. Why a load, Normalize
+	// Sample, Trim Sample or MIDI Reset failed shows in the toolbar (#1122). A press in the display gives the panel the
+	// keyboard focus, its focus zone sampler, whose key commands zoom the display. Lock Parameter Settings, the
+	// Normalization Level and Snap to Zero Crossing are the user setting ui.samplerPanel, so they last when the panel
+	// is made anew, and so is the ruler's format. Use it on the UI thread; the binding must outlive it.
 	class SamplerPanel final : private Rml::EventListener
 	{
 	public:
@@ -111,7 +112,9 @@ namespace gnubase::ui
 		void sendLoad(const engine::Json& parameters);
 		double viewed(double position) const;
 		void set(uint32_t id, double value, int gesture);
+		double mouseShare(const Rml::Event& event) const;
 		void drag(const Rml::Event& event);
+		void trim(bool full);
 		void dragKey(const Rml::Event& event);
 		void dragBar(const Rml::Event& event);
 		void setBar(const std::string& id, double first, double second, int gesture);
@@ -151,6 +154,11 @@ namespace gnubase::ui
 		float m_barMouse = 0.0F;   // where its drag began
 		double m_barFrom = 0.0;    // and its markers' values then
 		double m_barTo = 0.0;
+		// The range selected in the display for Trim Sample (p. 715), shares of the sample from its start whether
+		// Reverse is on or not, none while they are equal; and where the drag that selects it began, while it does.
+		double m_selectedFrom = 0.0;
+		double m_selectedTo = 0.0;
+		std::optional<double> m_selecting;
 
 		// The part of the sample that the display shows (p. 717), shares of it from its start, and the waveform's gain.
 		double m_viewStart = 0.0;

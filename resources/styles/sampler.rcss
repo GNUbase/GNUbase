@@ -113,10 +113,12 @@
 	gap: 6dp;
 }
 
+/* A drag on the display, away from the markers and bars, selects a range for Trim Sample. */
 .sampler-display
 {
 	position: relative;
 	flex: 1 1 0;
+	drag: drag;
 }
 
 #sampler-vertical-zoom
@@ -152,7 +154,7 @@
 	bottom: 0;
 }
 
-.sampler-outside, .sampler-loop
+.sampler-outside, .sampler-loop, .sampler-selection
 {
 	position: absolute;
 	top: 0;
@@ -165,7 +167,7 @@
 }
 
 /* Markers outside the part of the sample shown (.out-of-view) are out of sight too. */
-.sampler-loop.off, .sampler-marker.off, .sampler-marker.out-of-view
+.sampler-loop.off, .sampler-selection.off, .sampler-marker.off, .sampler-marker.out-of-view
 {
 	display: none;
 }

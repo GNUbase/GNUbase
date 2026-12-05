@@ -175,6 +175,15 @@ namespace gnubase::ui
 			return nullptr;
 		}
 
+		// The element is the ancestor or lies in it.
+		bool within(const Rml::Element* element, const Rml::Element* ancestor)
+		{
+			for (; ancestor != nullptr && element != nullptr; element = element->GetParentNode())
+				if (element == ancestor)
+					return true;
+			return false;
+		}
+
 		const Json* findIn(const Json& project, const char* list, const Json& id)
 		{
 			const auto items = project.find(list);
@@ -238,7 +247,7 @@ namespace gnubase::ui
 			R"(<select id="sampler-ruler-format" class="sampler-ruler-format" title="Ruler Format"/></div>)"
 			R"(<div class="sampler-view"><div class="sampler-display" id="sampler-display"><waveform class="sampler-wave"/>)"
 			R"(<div class="sampler-outside sampler-before"/><div class="sampler-outside sampler-after"/>)"
-			R"(<div class="sampler-loop"/>)" +
+			R"(<div class="sampler-loop"/><div class="sampler-selection off"/>)" +
 			markers +
 			R"(</div><fader id="sampler-vertical-zoom" min="-6" max="0" default="0" step="0.1" title="Vertical Zoom"/>)"
 			R"(</div><div class="sampler-zoom"><slider id="sampler-scroll" min="0" max="1" default="0" step="0.01"/>)"
@@ -395,6 +404,7 @@ namespace gnubase::ui
 			m_viewStart = 0.0;
 			m_viewWidth = 1.0;
 			m_gain = 1.0;
+			m_selectedFrom = m_selectedTo = 0.0; // the range selected was a part of the sample before
 		}
 		m_trimFrom = from;
 		m_length = length;
@@ -464,7 +474,10 @@ namespace gnubase::ui
 		if (channel != nullptr && channel->value("instrument", std::string()) != "sampler")
 			channel = nullptr;
 		if ((channel != nullptr ? track : 0) != m_track)
+		{
 			showMessage(""); // what failed concerned the track shown before
+			m_selectedFrom = m_selectedTo = 0.0;
+		}
 		m_track = channel != nullptr ? track : 0;
 		m_channel = channel != nullptr ? *channel : Json();
 		listen(m_track != 0);
@@ -757,6 +770,13 @@ namespace gnubase::ui
 			loop->SetProperty(Rml::PropertyId::Width, percent(width));
 			setClass(loop, "off", !looping);
 		}
+		if (Rml::Element* selection = display->QuerySelector(".sampler-selection"))
+		{
+			const auto [left, width] = range(m_selectedFrom, m_selectedTo);
+			selection->SetProperty(Rml::PropertyId::Left, percent(left));
+			selection->SetProperty(Rml::PropertyId::Width, percent(width));
+			setClass(selection, "off", !(m_selectedTo > m_selectedFrom));
+		}
 	}
 
 	// Asks media.peaks for the part of the sample shown, a column per pixel of the display, unless it asked for that
@@ -859,16 +879,10 @@ namespace gnubase::ui
 	// the sampler plays.
 	void SamplerPanel::drag(const Rml::Event& event)
 	{
-		Rml::Element* display = find("sampler-display");
 		const Parameter* dragged = parameter(m_dragged);
-		const float width = display == nullptr ? 0.0F : display->GetClientWidth();
-		if (dragged == nullptr || !(width > 0.0F))
+		if (dragged == nullptr)
 			return;
-		const double x = m_viewStart +
-			(std::clamp(
-				 (event.GetParameter<float>("mouse_x", 0.0F) - display->GetAbsoluteLeft()) / static_cast<double>(width),
-				 0.0, 1.0) *
-				m_viewWidth);
+		const double x = mouseShare(event);
 		double share = value("Reverse") >= 0.5 ? 1.0 - x : x;
 		const double range = std::max(value("End") - value("Start"), 0.0);
 		if (m_dragged == "Fade in")
@@ -881,6 +895,58 @@ namespace gnubase::ui
 			share = ordered(m_dragged, share);
 		set(dragged->id, share, m_gesture);
 		showMarkers();
+	}
+
+	// Where the mouse is over the display, a share of the sample from its start, within the part shown.
+	double SamplerPanel::mouseShare(const Rml::Event& event) const
+	{
+		Rml::Element* display = find("sampler-display");
+		const float width = display == nullptr ? 0.0F : display->GetClientWidth();
+		if (!(width > 0.0F))
+			return m_viewStart;
+		const double x =
+			(event.GetParameter<float>("mouse_x", 0.0F) - display->GetAbsoluteLeft()) / static_cast<double>(width);
+		return m_viewStart + (std::clamp(x, 0.0, 1.0) * m_viewWidth);
+	}
+
+	// Trim Sample, to the range selected in the display or else to Start and End, or Revert to Full Sample (p. 715).
+	// The range goes to sampler.trim counted from the sample's end while Reverse is on, as Start and End are, and with
+	// Snap to Zero Crossing its ends where the sample crosses zero (p. 713).
+	void SamplerPanel::trim(bool full)
+	{
+		const auto send = [this, track = m_track, full](const Json& parameters)
+		{
+			m_binding.send("sampler.trim", parameters,
+				[this, alive = std::weak_ptr<bool>(m_alive), track, full](const engine::Result& result)
+				{
+					if (!alive.expired() && track == m_track)
+						showMessage(result.ok() ? ""
+												: (full ? "Revert to Full Sample" : "Trim Sample") +
+									std::string(" failed: ") + result.error);
+				});
+		};
+		if (full || !(m_selectedTo > m_selectedFrom))
+		{
+			send({{"track", m_track}, {"full", full}});
+			return;
+		}
+		const bool reverse = value("Reverse") >= 0.5;
+		const double first = reverse ? 1.0 - m_selectedTo : m_selectedFrom;
+		const double last = reverse ? 1.0 - m_selectedFrom : m_selectedTo;
+		if (!m_snapToZero)
+		{
+			send({{"track", m_track}, {"start", first}, {"end", last}});
+			return;
+		}
+		m_binding.send("sampler.zeroCrossings", {{"track", m_track}, {"positions", {first, last}}},
+			[this, alive = std::weak_ptr<bool>(m_alive), send, track = m_track, first, last](
+				const engine::Result& result)
+			{
+				if (alive.expired() || track != m_track)
+					return;
+				const Json snapped = result.ok() ? result.value.at("positions") : Json{first, last};
+				send({{"track", track}, {"start", snapped.at(0)}, {"end", snapped.at(1)}});
+			});
 	}
 
 	// A position's share kept in order: Start before End, and the loop's start before its end.
@@ -1061,10 +1127,7 @@ namespace gnubase::ui
 
 	bool SamplerPanel::dropEvent(uint64_t event, const Rml::Element& target)
 	{
-		bool over = false;
-		for (const Rml::Element* each = &target; each != nullptr && !over; each = each->GetParentNode())
-			over = each == m_root.get();
-		if (!over || m_track == 0)
+		if (!within(&target, m_root.get()) || m_track == 0)
 			return false;
 		sendLoad({{"track", m_track}, {"event", event}, {"keepSettings", m_lock}});
 		return true;
@@ -1115,14 +1178,9 @@ namespace gnubase::ui
 		{
 		case Rml::EventId::Mousedown:
 			// The keys go to the key commands of the panel's focus zone, which zoom the display (p. 717).
-			if (const Rml::Element* display = find("sampler-display"); display != nullptr)
-				for (const Rml::Element* each = target; each != nullptr; each = each->GetParentNode())
-					if (each == display)
-					{
-						if (Rml::Element* panel = find("sampler-panel"))
-							panel->Focus();
-						break;
-					}
+			if (Rml::Element* panel = find("sampler-panel");
+				panel != nullptr && within(target, find("sampler-display")))
+				panel->Focus();
 			return;
 		case Rml::EventId::Dragstart:
 			if (m_track == 0)
@@ -1149,8 +1207,23 @@ namespace gnubase::ui
 				--m_gesture;
 				show();
 			}
+			else if (target != nullptr && target->GetId() == "sampler-display" && m_length > 0)
+			{
+				// A drag elsewhere in the display selects a range for Trim Sample (p. 715).
+				m_selecting = mouseShare(event);
+				m_selectedFrom = m_selectedTo = *m_selecting;
+				showMarkers();
+			}
 			return;
 		case Rml::EventId::Drag:
+			if (m_selecting)
+			{
+				const double x = mouseShare(event);
+				m_selectedFrom = std::min(*m_selecting, x);
+				m_selectedTo = std::max(*m_selecting, x);
+				showMarkers();
+				return;
+			}
 			if (!m_dragged.empty())
 				drag(event);
 			else if (!m_bar.empty())
@@ -1159,6 +1232,7 @@ namespace gnubase::ui
 				dragKey(event);
 			return;
 		case Rml::EventId::Dragend:
+			m_selecting.reset();
 			if (m_snapToZero && snapsToZero(m_dragged))
 				snapToZero(m_dragged, m_gesture);
 			else if (m_snapToZero && !m_bar.empty())
@@ -1194,15 +1268,7 @@ namespace gnubase::ui
 			}
 			else if (target->GetId() == "sampler-trim" || target->GetId() == "sampler-full")
 			{
-				const bool full = target->GetId() == "sampler-full";
-				m_binding.send("sampler.trim", {{"track", m_track}, {"full", full}},
-					[this, alive = std::weak_ptr<bool>(m_alive), track = m_track, full](const engine::Result& result)
-					{
-						if (!alive.expired() && track == m_track)
-							showMessage(result.ok() ? ""
-													: (full ? "Revert to Full Sample" : "Trim Sample") +
-										std::string(" failed: ") + result.error);
-					});
+				trim(target->GetId() == "sampler-full");
 			}
 			else if (target->GetId() == "sampler-midi-reset")
 			{
@@ -1224,6 +1290,13 @@ namespace gnubase::ui
 				if (const Parameter* root = parameter("Root key"))
 					set(root->id, key->GetAttribute<int>("key", 60), 0);
 				show();
+			}
+			else if (!m_selecting && withAttribute(target, "marker") == nullptr &&
+				withAttribute(target, "bar") == nullptr && within(target, find("sampler-display")))
+			{
+				// A click in the display, not the end of a drag that selects, takes the range away.
+				m_selectedFrom = m_selectedTo = 0.0;
+				showMarkers();
 			}
 			return;
 		}
