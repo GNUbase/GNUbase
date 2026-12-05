@@ -934,6 +934,21 @@ meter .meter-peak
 	display: block;
 }
 
+/* The volume curve editor around the selected curve points (docs/features/volume-curves.md, reference manual p. 400).
+   Code sets where it is and the state class .shown. */
+.event-display .volume-curve-editor
+{
+	position: absolute;
+	display: none;
+	box-sizing: border-box;
+	pointer-events: none;
+}
+
+.event-display .volume-curve-editor.shown
+{
+	display: block;
+}
+
 .event-display .waveforms waveform
 {
 	position: absolute;

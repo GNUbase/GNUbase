@@ -42,11 +42,11 @@ using gnubase::test::ticks;
 namespace
 {
 	// The settings automation.get reports: followsEvents and virginTerritory as given, the default write mode
-	// (latch), no fill option and no writing lane.
+	// (latch) without trim, no fill option and no writing lane.
 	Json expectedSettings(bool followsEvents, bool virginTerritory)
 	{
 		return {{"followsEvents", followsEvents}, {"virginTerritory", virginTerritory}, {"writeMode", "latch"},
-			{"fillToPunch", false}, {"fillToStart", false}, {"fillToEnd", false}, {"fillLoop", false},
+			{"trim", false}, {"fillToPunch", false}, {"fillToStart", false}, {"fillToEnd", false}, {"fillLoop", false},
 			{"fillGaps", false}, {"showDataOnTracks", true}, {"continueOnTransportJump", false},
 			{"revealOnWrite", false}, {"lastTouchedParameter", "off"}, {"returnTime", 0.0}, {"reductionLevel", 50.0},
 			{"spikeDetectionRange", 0.0}, {"freezeTrim", "manually"}, {"writingLanes", Json::array()}};
@@ -3952,10 +3952,10 @@ namespace
 	// automation.set changes, all of them the user's, not the project's, like followsEvents.
 	Json panelDefaults()
 	{
-		return {{"followsEvents", false}, {"virginTerritory", false}, {"writeMode", "latch"}, {"fillToPunch", false},
-			{"fillToStart", false}, {"fillToEnd", false}, {"fillLoop", false}, {"fillGaps", false},
-			{"showDataOnTracks", true}, {"continueOnTransportJump", false}, {"revealOnWrite", false},
-			{"lastTouchedParameter", "off"}, {"returnTime", 0.0}, {"reductionLevel", 50.0},
+		return {{"followsEvents", false}, {"virginTerritory", false}, {"writeMode", "latch"}, {"trim", false},
+			{"fillToPunch", false}, {"fillToStart", false}, {"fillToEnd", false}, {"fillLoop", false},
+			{"fillGaps", false}, {"showDataOnTracks", true}, {"continueOnTransportJump", false},
+			{"revealOnWrite", false}, {"lastTouchedParameter", "off"}, {"returnTime", 0.0}, {"reductionLevel", 50.0},
 			{"spikeDetectionRange", 0.0}, {"freezeTrim", "manually"}, {"writingLanes", Json::array()}};
 	}
 
