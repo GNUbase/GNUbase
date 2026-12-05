@@ -122,9 +122,14 @@ namespace gnubase::ui
 		void click(Rml::Element& target, bool ctrl);
 
 		void render();
-		// The auditioning column's arrow (p. 1251): at the last row shown that starts at the cursor or before it.
-		// Returns whether it moved.
+		// The auditioning column's arrow (p. 1251): at the last row shown that starts at the cursor or before it, and
+		// the status line's chord. Returns whether either changed.
 		bool showCursor();
+		// The status line (p. 1250), while it shows: Current Chord Display, the chord the notes at the cursor make
+		// (returns whether it changed), and Mouse Time Position, where the mouse is in the event display, unsnapped.
+		bool showChord(time::Ticks cursor);
+		void showMouse(const Rml::Event& event);
+		Rml::Element* statusField(const char* name) const;
 		// A transport.changed or transport.get status: the cursor, and while playing the playback position.
 		void followTransport(const engine::Json& status);
 		bool shown(const Row& row, const Row* first) const;

@@ -37,11 +37,23 @@
 	flex: 1 1 0;
 }
 
-/* Set up Window Layout (pp. 1244, 1249): the root gets .no-filters and .no-value-display for what it hides, and the
-   event display takes the value display's room, in the header too, so the ruler stays over it. */
-.list-editor.no-filters .list-editor-filters, .list-editor.no-value-display .list-value-lane
+/* Set up Window Layout (pp. 1244, 1249-1250): the root gets .no-filters, .no-status-line and .no-value-display for
+   what it hides, and the event display takes the value display's room, in the header too, so the ruler stays over
+   it. */
+.list-editor.no-filters .list-editor-filters, .list-editor.no-value-display .list-value-lane,
+.list-editor.no-status-line .list-editor-status
 {
 	display: none;
+}
+
+/* The status line (p. 1250): the themes give its fields the project window's status line's look. */
+.list-editor-status
+{
+	flex-shrink: 0;
+	display: flex;
+	align-items: center;
+	height: 20dp;
+	padding: 0 6dp;
 }
 
 .list-editor-body

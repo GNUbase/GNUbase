@@ -3,6 +3,7 @@
 // it: Open List Editor, the event list with every event type, editing values of several events, the MIDI SysEx Editor,
 // the filters bar and the Focus menu, the draw and erase tools, moving events and the value display, and gestures
 // released outside the editor or never released. tests/listeditor_tests.cpp checks the engine's side.
+#include "engine/midi/chords.h"
 #include "engine/midi/midivalues.h"
 #include "engine/time/tempomap.h"
 #include "testutils/commandholds.h"
@@ -688,6 +689,40 @@ TEST_CASE("Set up Window Layout and Show/Hide Value Display hide the filters bar
 	f.app.call("editor.set", {{"editor", "window"}, {"showFilters", true}, {"showValueDisplay", false}});
 	REQUIRE(f.app.waitUntil([&] { return visible(".list-editor-filters"); }));
 	REQUIRE(f.app.waitUntil([&] { return !visible(row("note", f.low) + " .list-value-lane"); }));
+}
+
+TEST_CASE("the status line shows the mouse's time position and the chord at the project cursor", "[ui]")
+{
+	Fixture f;
+	const auto status = [&](const std::string& field)
+	{
+		const Json found = f.elements(".list-editor-status .status-field[status=" + field + "]");
+		return found.empty() ? std::string() : found.at(0).value("text", "");
+	};
+	// Hidden at first; Set up Window Layout's Status Line shows it (reference manual p. 1250).
+	CHECK(!f.elements(".list-editor-status").at(0).at("visible").get<bool>());
+	f.click(of("#list-layout"));
+	f.click(of("#list-layout-menu menuitem[layout=showStatusLine]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".list-editor-status").at(0).at("visible").get<bool>(); }));
+	CHECK(f.view().at("showStatusLine") == true);
+
+	// Mouse Time Position: where the mouse is in the event display, unsnapped, in the ruler's format.
+	f.app.ui().move(f.window, f.at(".list-filler .list-event-lane", 0.0));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(status("mouse") == f.cell(row("note", f.low), "start"));
+
+	// Current Chord Display: the chord of the notes at the cursor, at the part's start C3 and with these E3 and G3.
+	f.app.call("note.add",
+		{{"part", f.part},
+			{"notes",
+				Json::array({{{"position", 0}, {"length", g_quarter}, {"pitch", 64}, {"velocity", 0.5}},
+					{{"position", 0}, {"length", g_quarter}, {"pitch", 67}, {"velocity", 0.5}}})}});
+	const std::optional<engine::midi::Chord> chord = engine::midi::recognizeChord({60, 64, 67});
+	REQUIRE(chord);
+	REQUIRE(f.app.waitUntil([&] { return status("chord") == chord->name(); }));
+	// Past the notes there is none.
+	f.app.call("transport.locate", {{"position", 10 * 48000}});
+	REQUIRE(f.app.waitUntil([&] { return status("chord").empty(); }));
 }
 
 TEST_CASE("the list editor draws, erases and moves events and edits values in the value display", "[ui]")

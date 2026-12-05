@@ -92,9 +92,11 @@ namespace gnubase::engine
 			bool acousticFeedback = false;        // Acoustic Feedback (pp. 1192, 1259)
 			bool indicateTranspositions = false;  // Indicate Transpositions (pp. 419, 1260)
 			std::string eventColors = "velocity"; // the Event Colors menu (pp. 1133-1134), as eventColorsSchema
-			// The list editor's Set up Window Layout (pp. 1244, 1249): its filters bar and value display.
+			// The list editor's Set up Window Layout (pp. 1244, 1249-1250): its filters bar, value display and status
+			// line.
 			bool showFilters = true;
 			bool showValueDisplay = true;
+			bool showStatusLine = false;
 			std::vector<std::pair<ObjectId, ObjectId>> controllerSelection; // each a part and a controller event of it
 			// The attributes selected of selected notes on the Articulations lane (#1688, p. 1289), by part and note;
 			// a selected note without them has all its attributes selected.
@@ -486,7 +488,7 @@ namespace gnubase::engine
 				{"expressionType", view.expressionType}, {"acousticFeedback", view.acousticFeedback},
 				{"eventColors", view.eventColors}, {"indicateTranspositions", view.indicateTranspositions},
 				{"transpositions", transpositions(project, view)}, {"showFilters", view.showFilters},
-				{"showValueDisplay", view.showValueDisplay}};
+				{"showValueDisplay", view.showValueDisplay}, {"showStatusLine", view.showStatusLine}};
 		}
 
 		// The controller events in the ranges of the selected notes, from a note's start to its end (p. 1188).
@@ -809,7 +811,8 @@ namespace gnubase::engine
 			{"visibleSounds", visibleSoundsSchema}, {"soloInstrument", boolean}, {"showNoteLength", boolean},
 			{"gridType", gridTypeSchema}, {"showExpression", boolean}, {"expressionDoubleClick", boolean},
 			{"expressionType", expressionTypeSchema}, {"acousticFeedback", boolean}, {"eventColors", eventColorsSchema},
-			{"indicateTranspositions", boolean}, {"showFilters", boolean}, {"showValueDisplay", boolean}};
+			{"indicateTranspositions", boolean}, {"showFilters", boolean}, {"showValueDisplay", boolean},
+			{"showStatusLine", boolean}};
 		Json viewSchema = {{"type", "object"},
 			{"properties",
 				{{"editor", editorSchema}, {"open", {{"type", "boolean"}}}, {"parts", idsSchema},
@@ -823,7 +826,7 @@ namespace gnubase::engine
 					"soloInstrument", "showNoteLength", "gridType", "lanes", "showLanes", "soundSlotsLane",
 					"collapsedGroups", "autoSelectControllers", "controllerSelection", "eventSelection",
 					"showExpression", "expressionDoubleClick", "expressionType", "acousticFeedback", "eventColors",
-					"indicateTranspositions", "transpositions", "showFilters", "showValueDisplay"}}};
+					"indicateTranspositions", "transpositions", "showFilters", "showValueDisplay", "showStatusLine"}}};
 		viewSchema["properties"].update(keyEditorSchema);
 		viewSchema["properties"]["soundsInUse"] = {{"type", {"array", "null"}}, {"items", idSchema}};
 		const Json integer = {{"type", "integer"}};
@@ -905,8 +908,8 @@ namespace gnubase::engine
 			"{position, semitones}, from the part's start and where a transpose event changes it, in project ticks: "
 			"the semitones its notes from there on play transposed by, its own transpose, the root key's step and "
 			"the transpose track's (transpose.add) as playback adds them; empty while it is off. The list editor's "
-			"Set up Window Layout (pp. 1244, 1249): showFilters shows its filters bar, showValueDisplay its value "
-			"display. View state: no "
+			"Set up Window Layout (pp. 1244, 1249-1250): showFilters shows its filters bar, showValueDisplay its "
+			"value display (both at first), showStatusLine its status line. View state: no "
 			"undo steps, not saved, and a new or loaded project closes the editors. An edit, undo or redo that "
 			"changes an open editor's parts (removes, adds, brings back or reorders them) or closes it, and a "
 			"project that closes it, emit editor.changed with its view.";
@@ -1025,7 +1028,7 @@ namespace gnubase::engine
 					{"showExpression", boolean}, {"expressionDoubleClick", boolean},
 					{"expressionType", expressionTypeSchema}, {"acousticFeedback", boolean},
 					{"eventColors", eventColorsSchema}, {"indicateTranspositions", boolean}, {"showFilters", boolean},
-					{"showValueDisplay", boolean}}),
+					{"showValueDisplay", boolean}, {"showStatusLine", boolean}}),
 				viewSchema, false},
 			[views, &model, store](CommandContext& context)
 			{
@@ -1223,6 +1226,7 @@ namespace gnubase::engine
 				view.indicateTranspositions = parameters.value("indicateTranspositions", view.indicateTranspositions);
 				view.showFilters = parameters.value("showFilters", view.showFilters);
 				view.showValueDisplay = parameters.value("showValueDisplay", view.showValueDisplay);
+				view.showStatusLine = parameters.value("showStatusLine", view.showStatusLine);
 				const bool autoSelectTurnsOn = parameters.value("autoSelectControllers", view.autoSelectControllers) &&
 					!view.autoSelectControllers;
 				if (parameters.contains("autoSelectControllers"))
