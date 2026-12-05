@@ -1525,7 +1525,9 @@ namespace gnubase::engine
 						return false;
 			}
 			else if (!out.add(chasedEvent(kind, chased.number, chased.value, offset)))
+			{
 				return false;
+			}
 			m_chased[kind] = Chased();
 		}
 		m_chasedCount = 0;

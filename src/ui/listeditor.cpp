@@ -1148,22 +1148,34 @@ namespace gnubase::ui
 		}
 		Json controller = {{"position", position}, {"type", m_insertType}};
 		if (m_insertType == "sysEx")
+		{
 			controller["data"] = {0xF0, 0xF7};
+		}
 		else if (m_insertType == "program")
+		{
 			controller["number"] = 0;
+		}
 		else if (m_insertType == "pitchBend")
+		{
 			controller["value"] = 0.5;
+		}
 		else if (m_insertType == "registered" || m_insertType == "assignable")
 		{
 			controller["number"] = 0;
 			controller["value"] = 0.5; // the middle of the data entry's 14 bits
 		}
 		else
+		{
 			controller["value"] = fromMidi1(64);
+		}
 		if (m_insertType == "controller")
+		{
 			controller["number"] = 1;
+		}
 		else if (m_insertType == "polyPressure")
+		{
 			controller["number"] = 60;
+		}
 		m_binding.send("controller.add", {{"part", part->id}, {"controllers", Json::array({controller})}});
 	}
 
