@@ -61,15 +61,16 @@ namespace gnubase::engine
 		{
 			if (!parameters.contains(key))
 				return current;
-			const Json& item = parameters.at(key);
-			Fade result = current;
-			if (item.contains("length"))
+			Fade result;
+			try
 			{
-				result.length = item.at("length").get<time::Samples>();
-				require(result.length >= 0, std::string(key) + ".length must not be negative");
+				result = fadeFromJson(parameters.at(key), current);
 			}
-			if (item.contains("shape"))
-				result.shape = shape(item.at("shape"));
+			catch (const std::invalid_argument& error)
+			{
+				throw CommandError(std::string(key) + ": " + error.what());
+			}
+			require(result.length >= 0, std::string(key) + ".length must not be negative");
 			return result;
 		}
 
@@ -787,14 +788,24 @@ namespace gnubase::engine
 		};
 		const auto result = [](const char* key)
 		{ return Json{{"type", "object"}, {"properties", {{key, {{"type", "object"}}}}}, {"required", {key}}}; };
-		const Json fade = object({{"length", integer}, {"shape", shapes}}, {});
+		const Json point =
+			object({{"position", {{"type", "number"}}}, {"gain", {{"type", "number"}}}}, {"position", "gain"});
+		const Json fade =
+			object({{"length", integer}, {"shape", shapes}, {"points", {{"type", "array"}, {"items", point}}},
+					   {"interpolation", {{"type", "string"}, {"enum", fadeInterpolationNames()}}}},
+				{});
 
 		add(engine,
 			{"audioEvent.setFades", 1,
 				"Changes an audio event's fade in (from its start) or fade out (up to its end): length in the clip's "
 				"sample frames (0: none) and shape: linear, exponential (slow, then fast), logarithmic (fast, then "
-				"slow), sCurve (half a cosine) or equalPower (a quarter sine). Together they fit into the event (on a "
-				"warped event, into the sample frames it plays for at the clip's sample rate); fades that no longer "
+				"slow), sCurve (half a cosine) or equalPower (a quarter sine). Or a curve drawn with points: from "
+				"silence at the start through points {position, gain} (position rising from above 0 to below 1 "
+				"through the fade, gain from 0 to 1 as for a fade in, at most 64) to full volume at the end, drawn "
+				"with interpolation spline (the default), dampedSpline (never beyond the points on either side) or "
+				"linear; a fade out plays it backwards. A shape without points drops the points; points [] go back to "
+				"the shape. What isn't given stays. Together they fit into the event (on a warped event, into the "
+				"sample frames it plays for at the clip's sample rate); fades that no longer "
 				"fit, as a warped event's after a tempo change or a warp marker move, may still change if they don't "
 				"grow together. A crossfade replaces the fades at the ends it joins while it plays.",
 				object({{"event", id}, {"fadeIn", fade}, {"fadeOut", fade}}, {"event"}), result("event"), false},
@@ -802,7 +813,8 @@ namespace gnubase::engine
 		add(engine,
 			{"clip.setFades", 1,
 				"Changes a clip's fade in or fade out, at its media file's start and end: length in sample frames (0: "
-				"none) and shape, as for audioEvent.setFades. Every event that plays the clip gets them.",
+				"none), shape or points and interpolation, as for audioEvent.setFades. Every event that plays the clip "
+				"gets them.",
 				object({{"clip", id}, {"fadeIn", fade}, {"fadeOut", fade}}, {"clip"}), result("clip"), false},
 			setClipFades);
 		add(engine,
