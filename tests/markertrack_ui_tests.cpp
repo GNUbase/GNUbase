@@ -104,7 +104,7 @@ namespace
 
 		bool waitUntil(const std::function<bool()>& done)
 		{
-			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
 			while (!done())
 			{
 				if (std::chrono::steady_clock::now() >= deadline)

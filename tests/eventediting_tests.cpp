@@ -118,7 +118,7 @@ namespace
 
 		bool waitUntil(const std::function<bool()>& done)
 		{
-			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
 			while (!done())
 			{
 				if (std::chrono::steady_clock::now() >= deadline)
@@ -882,7 +882,7 @@ TEST_CASE("a second resize release can precede the first release's project", "[u
 	holder.send("test.hold");
 	holds.release(1);
 	REQUIRE(holds.waitEntered(2)); // both answers are in the binding's mailbox, and stay out of the display's reach
-	const auto previewDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	const auto previewDeadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
 	while (!bothEnds(3.7))
 	{
 		REQUIRE(std::chrono::steady_clock::now() < previewDeadline);
@@ -898,7 +898,7 @@ TEST_CASE("a second resize release can precede the first release's project", "[u
 		return f.binding.waiting("event.resize") == 0 && f.binding.waiting("project.get") == 0 &&
 			f.display.project().at("midiParts")[0].at("length") == (27 * g_quarter) / 5;
 	};
-	const auto settleDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	const auto settleDeadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
 	while (!settled())
 	{
 		REQUIRE(bothEnds(3.7)); // neither release's project may make the second preview disappear
@@ -927,7 +927,7 @@ TEST_CASE("the project that lands a release during the next drag asks that drag'
 	};
 	const auto stepUntil = [&f](const std::function<bool()>& done)
 	{
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
 		while (!done())
 		{
 			REQUIRE(std::chrono::steady_clock::now() < deadline);
@@ -1444,7 +1444,7 @@ TEST_CASE("the ruler keeps the format it chose until the engine has it", "[unit]
 	const auto settle = [&f, &see, &seen](ui::TimeFormat format, const std::string& name)
 	{
 		seen.clear();
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
 		for (int confirmed = 0; confirmed < 3 && std::chrono::steady_clock::now() < deadline;)
 		{
 			f.ui.shell.step(milliseconds(5));
