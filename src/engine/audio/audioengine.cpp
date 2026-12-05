@@ -1158,7 +1158,8 @@ namespace gnubase::engine
 		std::vector<plugins::SlotInstances::Wanted> wanted;
 		for (const RenderChannel& channel : snapshot.channels)
 			for (const RenderSlot& slot : channel.slots)
-				wanted.push_back({&slot, static_cast<uint32_t>(channelCount(channel.format))});
+				// A split slot's node runs in at least stereo (#638), so its plugin is made for that many channels.
+				wanted.push_back({&slot, static_cast<uint32_t>(channelCount(slotNodeFormat(channel.format, slot)))});
 		const audio::DeviceFormat& format = m_device->format();
 		m_slots->update(wanted, format.sampleRate, format.blockSize);
 		// Latency constraining (the user settings audio.constrainLatency and audio.constrainLatencyThreshold,

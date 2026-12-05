@@ -181,7 +181,24 @@ namespace gnubase::engine
 		bool active = true;
 		std::map<uint32_t, double> parameters;             // the values set on top of its state
 		std::shared_ptr<const std::vector<uint8_t>> state; // its state from a file, or none
+		// A stereo output treated as two mono ones (#638): the indices in RenderSnapshot::channels of the two mono
+		// channels the slot's left and right side are routed to, or -1 for none (the split off).
+		int splitLeft = -1;
+		int splitRight = -1;
 	};
+
+	// Whether a slot's stereo output is split into two mono ones, routed to two channels (#638).
+	inline bool splitOutput(const RenderSlot& slot)
+	{
+		return slot.splitLeft >= 0 && slot.splitRight >= 0;
+	}
+
+	// The format of a slot's node in the graph: with the output split, at least stereo even on a mono channel, so
+	// that both sides of the plugin's output reach their destinations.
+	inline ChannelFormat slotNodeFormat(ChannelFormat channel, const RenderSlot& slot)
+	{
+		return splitOutput(slot) && channel == ChannelFormat::Mono ? ChannelFormat::Stereo : channel;
+	}
 
 	// A send with a destination (graph::NodeKind::Send).
 	struct RenderSend

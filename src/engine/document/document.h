@@ -413,6 +413,12 @@ namespace gnubase::engine
 		// of the project (undo, render snapshots) don't change it.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
 		std::shared_ptr<const std::vector<uint8_t>> state = {};
+		// A stereo output of the plugin treated as two mono ones (#638): the left and right side of its main output
+		// each routed to a mono channel, whose track then has its own inserts, routing and pan for that side. While
+		// both are set, the slot's own channel gets no audio from it. 0 for both: off, the slot's stereo output plays
+		// on its own channel as before.
+		ObjectId splitLeft = 0;
+		ObjectId splitRight = 0;
 	};
 
 	// The fader's range: its bottom is silence, its top the project's maximum volume, at most this.
@@ -2032,12 +2038,16 @@ namespace gnubase::engine
 	// channel is to or is reached from it through the outputs of MIDI sends.
 	bool midiSendLoops(const Project& project, ObjectId channel, ObjectId to);
 
-	// Whether audio from a channel to another one, through an output, a send or an input, would come back to it:
-	// whether channel is to or is reached from it through outputs, the destinations of sends, on or off, and the
-	// inputs of the audio tracks that record a channel or a bus. Routing never closes a loop, so the processing graph
-	// has no feedback. changed: a channel as a command would leave it, which counts in place of the one in the project,
-	// so that an input and an output the same command changes are checked together.
+	// Whether audio from a channel to another one, through an output, a send, a slot's split output or an input, would
+	// come back to it: whether channel is to or is reached from it through outputs, the destinations of sends, on or
+	// off, the destinations of slots' split outputs, and the inputs of the audio tracks that record a channel or a
+	// bus. Routing never closes a loop, so the processing graph has no feedback. changed: a channel as a command would
+	// leave it, which counts in place of the one in the project, so that an input and an output the same command
+	// changes are checked together.
 	bool routingLoops(const Project& project, ObjectId channel, ObjectId to, const Channel* changed = nullptr);
+
+	// Whether a slot's split output is routed to a channel (#638): any slot's splitLeft or splitRight is it.
+	bool isSplitDestination(const Project& project, ObjectId channel);
 
 	// Equality compares every member; the undo history uses it to find what a command changed.
 	inline bool operator==(const ProjectSetup& a, const ProjectSetup& b)
@@ -2073,8 +2083,8 @@ namespace gnubase::engine
 	{
 		const bool sameState = a.state == b.state || (a.state && b.state && *a.state == *b.state);
 		return sameState &&
-			std::tie(a.id, a.channel, a.plugin, a.name, a.bypass, a.active, a.parameters) ==
-			std::tie(b.id, b.channel, b.plugin, b.name, b.bypass, b.active, b.parameters);
+			std::tie(a.id, a.channel, a.plugin, a.name, a.bypass, a.active, a.parameters, a.splitLeft, a.splitRight) ==
+			std::tie(b.id, b.channel, b.plugin, b.name, b.bypass, b.active, b.parameters, b.splitLeft, b.splitRight);
 	}
 
 	inline bool operator==(const MediaFile& a, const MediaFile& b)

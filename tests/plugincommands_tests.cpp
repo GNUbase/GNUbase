@@ -672,7 +672,7 @@ TEST_CASE("a slot's split is saved with the project, and a file's invalid ones a
 	CHECK(run(client, "project.get").at("slots").at(0).at("split") == split);
 
 	// A hand-edited entry's split to a channel that isn't there or isn't mono loses it, like a send's destination.
-	for (const Json destination : {Json(9999), Json(saved.at("channels").at(0).at("id")), Json(left.track)})
+	for (const Json& destination : {Json(9999), Json(saved.at("channels").at(0).at("id")), Json(left.track)})
 	{
 		Json bad = saved;
 		bad["slots"][0]["split"] = {{"left", destination}, {"right", right.channel}};

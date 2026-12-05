@@ -16,6 +16,26 @@ plugins meanwhile. That thread sleeps on a semaphore (`rt::Semaphore`) and check
 (`SlotInstances::wake`): by the audio thread when it starts a newer graph (a semaphore release, which never blocks),
 when the device stops, when another plugin is to leave, and when the slots close. Nothing polls.
 
+## Stereo outputs as two mono ones (#638)
+
+Some plugins offer a stereo output only. `plugin.set` `split` treats such a pair as two mono outputs: `split` gives
+`left` and `right`, the mono channels the slot's left and right side are routed to, and `split: null` turns it off
+(off by default). While it is set, the slot's own channel gets no audio from it; each side reaches its destination
+through a channel-mapped connection into that channel's first graph node, before its inserts, so the destination
+track has its own effects, routing and pan for that side. Both sides may go to the same channel, which then carries
+their sum. Any plugin in a slot works this way, instruments and effects alike.
+
+The destinations must be mono channels with audio, and routing to them must not close a loop: `routingLoops` follows
+the split edges like a send's, so `plugin.set` refuses a split that would make a loop, and so does the routing that
+would complete one through an existing split. A destination that is removed turns the split off (`disconnect`), a
+format change away from mono on a destination is refused, and a copy of the slot (track duplication, pasted channel
+settings) keeps it off. A split slot's node runs in at least stereo even on a mono channel, so both sides of the
+plugin's output survive, and its plugin is made for that many channels; the mono channel feeds it through the usual
+mono to stereo conversion. In the render snapshot the destinations are channel indices (`RenderSlot::splitLeft` and
+`splitRight`), and solo treats them as played into, like a send's destination. The split is saved with the project,
+in the native entry and so in DAWproject's own entry, and a file's split to a missing or non-mono channel, or one
+that would close a loop, is dropped on load.
+
 ## Status and events
 
 A slot reports its plugin's status: `loading`, `active`, `inactive`, `failed`, `unavailable` or, without an open
@@ -43,6 +63,20 @@ the packed slot list when the row is empty past the last plugin, while a loaded 
 one undo step (`plugin.remove` and `plugin.insert` in one `history.transaction`) and offers No Effect to remove it; a
 loaded slot's name or its edit button opens its control panel, whose parameter controls send `parameter.set`. Bypass
 and Activate per slot send `plugin.set`, and a slot's context menu selects an effect for the slot or removes it.
+
+## Checks
+
+- `tests/plugincommands_tests.cpp`: `plugin.set` `split` sets, announces (`plugin.changed` as `plugin.get` describes
+  the slot), undoes and redoes it, and turns off with null; both sides to one channel; refused destinations (unknown,
+  stereo, MIDI, the slot's own channel, a loop through the destination's audio or another slot's split, whichever end
+  is set last), a missing `right`; a removed destination clears the split; a format change away from mono on a
+  destination is refused; the split is saved in the project and in a DAWproject file and loaded back, and a file's
+  invalid ones (missing or non-mono channel, loop) are dropped.
+- `tests/pluginslots_tests.cpp`: rendered through the dummy device, a split slot plays its stereo pair into two mono
+  tracks, one side each, and silences its own channel (which would otherwise add its level where it plays), turning
+  the split off gives the normal stereo back, and in `graph.get` the slot node feeds the two mono channels' nodes by
+  mapped connections and no longer its own channel's; on a mono channel the split slot's node runs in stereo, its
+  plugin is made again for two channels, and both sides of its output reach their tracks.
 
 ## Files
 

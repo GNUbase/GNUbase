@@ -336,6 +336,9 @@ namespace gnubase::engine
 						Slot slot = m_from.slots.at(id);
 						slot.id = m_to.newId();
 						slot.channel = channel.id;
+						// The preset's split output was routed to the source project's channels (#638).
+						slot.splitLeft = 0;
+						slot.splitRight = 0;
 						m_slots[id] = slot.id;
 						channel.slots.push_back(slot.id);
 						m_to.slots[slot.id] = std::move(slot);
