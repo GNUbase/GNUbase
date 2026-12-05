@@ -11,6 +11,7 @@
 #include "engine/midi/modifiers.h"
 #include "engine/time/tempomap.h"
 #include "platform/hosttime.h"
+#include "platform/log.h"
 #include "platform/midi/dummyport.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
@@ -79,8 +80,10 @@ namespace
 	// The project window at a dp ratio of 1 with the info line and the inspector shown.
 	struct Window
 	{
-		explicit Window(int width = 1200, std::vector<std::unique_ptr<midi::Backend>> backends = midi::makeBackends())
-			: app{{width, 600}, std::move(backends)}, display(app.appUi().showProject()), list(*app.appUi().trackList())
+		explicit Window(int width = 1200, std::vector<std::unique_ptr<midi::Backend>> backends = midi::makeBackends(),
+			int height = 600)
+			: app{{width, height}, std::move(backends)}, display(app.appUi().showProject()),
+			  list(*app.appUi().trackList())
 		{
 			app.setDpRatio(1.0F);
 			app.appUi().docking().setVisible("project", "infoLine", true);
@@ -123,6 +126,20 @@ namespace
 		{
 			app.ui().click(std::nullopt, {selector, 0, std::nullopt}, button, count, {});
 			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		void showAudioSends()
+		{
+			for (const char* section : {"basics", "routing"})
+			{
+				const std::string selector = std::string(".inspector [section=") + section + "]";
+				if (!hasClass(app, selector, "collapsed"))
+					click(selector + " .section-header");
+				REQUIRE(hasClass(app, selector, "collapsed"));
+			}
+			if (hasClass(app, ".inspector [section=sends]", "collapsed"))
+				click(".inspector [section=sends] .section-header");
+			REQUIRE(!hasClass(app, ".inspector [section=sends]", "collapsed"));
 		}
 
 		// Double-clicks a display or value field, types into it and presses Enter, or keys such as Ctrl+Enter.
@@ -173,7 +190,9 @@ namespace
 
 TEST_CASE("the inspector audio sends edit routing and levels and offer a send context menu", "[ui]")
 {
-	Window window;
+	const int height = GENERATE(600, 684);
+	CAPTURE(height);
+	Window window(1024, midi::makeBackends(), height);
 	const uint64_t audio = window.addTrack({{"type", "group"}, {"name", "Source"}});
 	const uint64_t effect = window.addTrack({{"type", "effect"}, {"name", "Return <FX>"}, {"format", "5.1"}});
 	const Json effectChannel = window.channel(effect).at("id");
@@ -183,9 +202,7 @@ TEST_CASE("the inspector audio sends edit routing and levels and offer a send co
 	window.list.select({audio});
 	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Source"));
 	REQUIRE(elements(window.app, ".inspector [section=sends] .audio-send").size() == 8);
-	window.click(".inspector [section=basics] .section-header");
-	window.click(".inspector [section=routing] .section-header");
-	window.click(".inspector [section=sends] .section-header");
+	window.showAudioSends();
 	const std::string destination = ".inspector select[control=send-1-destination]";
 	const Json choices = test::selectOptions(window.app, destination);
 	CHECK(std::any_of(choices.begin(), choices.end(), [&child](const Json& option)
@@ -221,11 +238,15 @@ TEST_CASE("the inspector audio sends edit routing and levels and offer a send co
 	window.call(
 		"channel.set", {{"channel", window.channel(audio).at("id")}, {"sends", {{{"send", 1}, {"level", -12}}}}});
 	REQUIRE(window.shows(level, "-12"));
+	window.showAudioSends();
+	// LateDrag uses the control's current coordinates; unlike an automation click, it does not scroll to it.
+	window.app.ui().move(std::nullopt, {level, 0, std::nullopt});
 	const int64_t history = window.historyPosition();
 	const uint64_t reads = window.display.answers();
 	test::LateDrag drag(window.app, std::nullopt, level);
 	const double changed = drag.move(15, 1);
 	drag.release();
+	REQUIRE(changed < -12.0);
 	REQUIRE(window.app.waitUntil(
 		[&] { return window.channel(audio).at("sends").at(0).at("level") == Catch::Approx(changed).margin(1e-5); }));
 	CHECK(window.historyPosition() == history + 1);
@@ -250,6 +271,25 @@ TEST_CASE("the inspector audio sends edit routing and levels and offer a send co
 		[&folderChannel](const Json& option) { return option.at("value") == folderChannel; }));
 }
 
+TEST_CASE("the project window builds its inspector and mixer without malformed markup", "[ui]")
+{
+	const test::TempDir dir;
+	const auto file = dir.path() / "project-markup.log";
+	{
+		const logging::Session session(file);
+		Window window;
+		const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Audio"}});
+		window.list.select({audio});
+		REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Audio"));
+		REQUIRE(window.app.waitUntil(
+			[&] { return elements(window.app, ".inspector [section=sends] .audio-send").size() == 8; }));
+	}
+	const std::string log = test::readText(file);
+	INFO(log);
+	CHECK(log.find("XML parse error") == std::string::npos);
+	CHECK(log.find("mismatched") == std::string::npos);
+}
+
 TEST_CASE("the inspector send context menu adds an effect for the selected tracks", "[ui]")
 {
 	const bool menu = GENERATE(false, true);
@@ -259,9 +299,7 @@ TEST_CASE("the inspector send context menu adds an effect for the selected track
 	window.list.select({first, second});
 	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "First"));
 	REQUIRE(elements(window.app, ".inspector [section=sends] .audio-send").size() == 8);
-	window.click(".inspector [section=basics] .section-header");
-	window.click(".inspector [section=routing] .section-header");
-	window.click(".inspector [section=sends] .section-header");
+	window.showAudioSends();
 	if (menu)
 	{
 		window.click(".inspector select[control=send-1-destination]", ui::MouseButton::Right);

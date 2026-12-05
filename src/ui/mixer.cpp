@@ -633,7 +633,7 @@ namespace gnubase::ui
 			   R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
 			   R"(<div class="mixer-channels")" +
 			std::string(settings ? "" : R"( contextmenu="mixer-channels-menu")") +
-			R"("><div class="mixer-drop-line"/></div>)";
+			R"("><div class="mixer-drop-line"/></div></div>)";
 		root.SetInnerRML(rml);
 		m_strips = root.QuerySelector(".mixer-channels")->GetObserverPtr();
 		m_dropLine = root.QuerySelector(".mixer-drop-line")->GetObserverPtr();

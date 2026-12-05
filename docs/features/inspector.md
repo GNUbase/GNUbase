@@ -224,7 +224,9 @@ no editor is displayed in the lower zone.
   project events. The level field covers -144 dB through the project's maximum volume; Ctrl/Cmd-click uses the
   configured default send level. The section is unavailable on MIDI and VCA tracks. `tests/inspector_tests.cpp` covers
   these edits, default levels, child labels, feedback exclusion, folder channels, effect creation for multiple tracks,
-  undo and no level-only project reads.
+  undo and no level-only project reads. Send level drags run at 1024x600 and 1024x684 with Basics and Routing collapsed,
+  and must move the level. Constructing the project window's inspector and mixer and selecting a track must produce no
+  RML parse errors.
 - **MIDI Modifiers** (pp. 1099–1102, [midi-modifiers.md](midi-modifiers.md)): Bypass, Transpose, Velocity Shift,
   Velocity and Length Compression as numerator and denominator, Random 1 and 2 with their target and minimum and
   maximum, and Range 1 and 2 with their mode and minimum and maximum, sent with `channel.set` `modifiers`. Each control
