@@ -575,7 +575,8 @@ namespace gnubase::ui
 		if (x < left || x > right)
 			return std::nullopt;
 		const double seconds = m_view.start + (x * m_view.scale);
-		const double position = fades->second.offset + ((seconds - shown.start) * fades->second.timeRate);
+		const double position =
+			static_cast<double>(fades->second.offset) + ((seconds - shown.start) * fades->second.timeRate);
 		const double fraction =
 			std::clamp(line->gain * engine::curveGain(line->points, position) / g_volumeLineTop, 0.0, 1.0);
 		const double height = m_laneTops[shown.lane + 1] - m_laneTops[shown.lane];
@@ -635,7 +636,8 @@ namespace gnubase::ui
 		for (const size_t i : points)
 		{
 			const engine::VolumePoint& point = curve[i];
-			const double seconds = shown->start + ((point.position - fades->second.offset) / fades->second.timeRate);
+			const double seconds =
+				shown->start + (static_cast<double>(point.position - fades->second.offset) / fades->second.timeRate);
 			const double fraction =
 				std::clamp(gain(fades->second.volume) * gain(point.volume) / g_volumeLineTop, 0.0, 1.0);
 			first = any ? std::min(first, seconds) : seconds;
@@ -700,8 +702,10 @@ namespace gnubase::ui
 		showFades(); // the line and the waveform follow the drag
 	}
 
-	void EventDisplay::curveEditorUp(double, double)
+	void EventDisplay::curveEditorUp(double x, double y)
 	{
+		(void)x;
+		(void)y;
 		const auto fades = m_fades.find(m_dragEvent);
 		if (fades != m_fades.end())
 		{
@@ -765,7 +769,7 @@ namespace gnubase::ui
 		{
 			engine::VolumePoint& point = curve[i];
 			double fraction = fractionOf(point);
-			double position = static_cast<double>(point.position);
+			auto position = static_cast<double>(point.position);
 			switch (m_curveControl)
 			{
 			case EditorControl::MoveVertically:

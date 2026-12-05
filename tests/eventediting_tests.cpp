@@ -5038,8 +5038,8 @@ TEST_CASE("the volume curve editor's smart controls edit the selected curve poin
 	f.step();
 	const ui::TimelineView view = f.display.view();
 	const auto xOf = [&view](int64_t clip)
-	{ return (2.0 + static_cast<double>(clip) / 48000.0 - view.start) / view.scale; };
-	const auto yOf = [](double db) { return 40.0 - (std::pow(10.0, db / 20.0) / ui::g_volumeLineTop) * 40.0; };
+	{ return (2.0 + (static_cast<double>(clip) / 48000.0) - view.start) / view.scale; };
+	const auto yOf = [](double db) { return 40.0 - ((std::pow(10.0, db / 20.0) / ui::g_volumeLineTop) * 40.0); };
 	const auto fraction = [](double db) { return std::pow(10.0, db / 20.0) / ui::g_volumeLineTop; };
 	const auto dbAt = [](double at) { return engine::volumeDb(at * ui::g_volumeLineTop); };
 	const double low = fraction(-12.0);
@@ -5113,7 +5113,7 @@ TEST_CASE("the volume curve editor's smart controls edit the selected curve poin
 		f.drag(left + 2.0, top + 1.0, left + 2.0, top + 5.0);
 		REQUIRE(f.waitUntil([&] { return volumes().size() == 3 && volumes()[0].at("volume") != -12.0; }));
 		CHECK(std::abs(volumes()[0].at("volume").get<double>() - dbAt(low - 0.1)) < 0.05);
-		CHECK(std::abs(volumes()[1].at("volume").get<double>() - dbAt(high - 0.1 * 9600.0 / 16800.0)) < 0.05);
+		CHECK(std::abs(volumes()[1].at("volume").get<double>() - dbAt(high - ((0.1 * 9600.0) / 16800.0))) < 0.05);
 		CHECK(std::abs(volumes()[2].at("volume").get<double>() + 12.0) < 0.05);
 		CHECK(selected({0, 1, 2}));   // the points stay selected
 		CHECK(steps() == before + 1); // one undo step
@@ -5125,7 +5125,7 @@ TEST_CASE("the volume curve editor's smart controls edit the selected curve poin
 		const double scale = (high + 0.1 - low) / (high - low);
 		f.drag(middle, top + 1.0, middle, top - 3.0);
 		REQUIRE(f.waitUntil([&] { return volumes()[1].at("volume").get<double>() != 0.0; }));
-		CHECK(std::abs(volumes()[1].at("volume").get<double>() - dbAt(low + (high - low) * scale)) < 0.05);
+		CHECK(std::abs(volumes()[1].at("volume").get<double>() - dbAt(low + ((high - low) * scale))) < 0.05);
 		CHECK(std::abs(volumes()[0].at("volume").get<double>() + 12.0) < 0.05);
 		CHECK(std::abs(volumes()[2].at("volume").get<double>() + 12.0) < 0.05);
 		CHECK(steps() == before + 1);
@@ -5133,7 +5133,7 @@ TEST_CASE("the volume curve editor's smart controls edit the selected curve poin
 	// The upper border elsewhere moves the entire curve vertically.
 	{
 		const size_t before = reset();
-		f.drag(left + (right - left) / 4.0, top + 1.0, left + (right - left) / 4.0, top + 5.0);
+		f.drag(left + ((right - left) / 4.0), top + 1.0, left + ((right - left) / 4.0), top + 5.0);
 		REQUIRE(f.waitUntil([&] { return std::abs(volumes()[1].at("volume").get<double>()) > 0.05; }));
 		CHECK(std::abs(volumes()[1].at("volume").get<double>() - dbAt(high - 0.1)) < 0.05);
 		CHECK(std::abs(volumes()[0].at("volume").get<double>() - dbAt(low - 0.1)) < 0.05);
@@ -5156,8 +5156,8 @@ TEST_CASE("the volume curve editor's smart controls edit the selected curve poin
 		const double center = (4800.0 + 21600.0) / 2.0;
 		f.drag(left + 2.0, top + 1.0, left + 52.0, top + 1.0, {"alt"});
 		REQUIRE(f.waitUntil([&] { return positions().size() == 3 && positions()[0] != 4800; }));
-		CHECK(
-			positions()[0] == std::llround(center + (4800.0 - center) * ((center - 4800.0 - dt) / (center - 4800.0))));
+		CHECK(positions()[0] ==
+			std::llround(center + ((4800.0 - center) * ((center - 4800.0 - dt) / (center - 4800.0)))));
 		CHECK(positions()[2] == 21600);
 		CHECK(steps() == before + 1);
 	}
@@ -5170,7 +5170,7 @@ TEST_CASE("the volume curve editor's smart controls edit the selected curve poin
 		f.drag(right - 1.0, vMiddle, right - 1.0, vMiddle - 4.0);
 		REQUIRE(f.waitUntil([&] { return volumes()[0].at("volume").get<double>() != -12.0; }));
 		CHECK(std::abs(volumes()[1].at("volume").get<double>()) < 0.05);
-		CHECK(std::abs(volumes()[0].at("volume").get<double>() - dbAt(absolute + (low - absolute) * scale)) < 0.05);
+		CHECK(std::abs(volumes()[0].at("volume").get<double>() - dbAt(absolute + ((low - absolute) * scale))) < 0.05);
 		CHECK(steps() == before + 1);
 	}
 	// Alt and the center of the right border scales around the selection's own center.
@@ -5180,7 +5180,7 @@ TEST_CASE("the volume curve editor's smart controls edit the selected curve poin
 		const double relative = (low + high) / 2.0;
 		f.drag(right - 1.0, vMiddle, right - 1.0, vMiddle - 4.0, {"alt"});
 		REQUIRE(f.waitUntil([&] { return volumes()[1].at("volume").get<double>() != 0.0; }));
-		CHECK(std::abs(volumes()[1].at("volume").get<double>() - dbAt(relative + (high - relative) * scale)) < 0.05);
+		CHECK(std::abs(volumes()[1].at("volume").get<double>() - dbAt(relative + ((high - relative) * scale))) < 0.05);
 		CHECK(steps() == before + 1);
 	}
 	// The lower border stretches the curve horizontally from the box's left: the points spread out, the left one stays.
