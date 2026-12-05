@@ -934,7 +934,9 @@ namespace gnubase::ui
 		{
 			std::string text = "Estimating remaining time...";
 			if (progress >= 1.0)
+			{
 				text = "Finalizing export...";
+			}
 			else if (progress > 0.0)
 			{
 				const double elapsed =

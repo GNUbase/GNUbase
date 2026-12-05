@@ -2,7 +2,7 @@
 #render-progress-dialog
 {
 	width: 420dp;
-	max-width: 90%;
+	max-width: 90vw;
 }
 
 #render-progress-dialog .row

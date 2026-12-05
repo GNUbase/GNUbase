@@ -538,6 +538,9 @@ TEST_CASE("queue export through the dialog shows progress and ETA and cancels wi
 	click(app, "#mixdown-queue-start");
 	REQUIRE(app.waitUntil([&] { return held.held() && !elements(app, "#render-progress-dialog").empty(); }));
 	CHECK(!open(app));
+	CHECK(element(app, "#render-progress-dialog").at("box").at("width").get<int>() > 300);
+	CHECK(element(app, "#render-progress-dialog").at("box").at("height").get<int>() > 100);
+	app.screenshot("export-queue-progress", {1024, 600});
 	CHECK_THAT(element(app, "#render-progress-time").value("text", std::string()), ContainsSubstring("Estimating"));
 	clock->advance(10);
 	app.engine().broadcast("job.progress",
