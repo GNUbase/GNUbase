@@ -1742,7 +1742,7 @@ namespace gnubase::engine
 				if (bus != snapshot.busses.end() && (bus->volume != 0.0 || !(bus->sections == ChannelSections{})))
 					state->busGraphCapture = true;
 				node.processor = std::make_shared<BusStrip>(state, bus != snapshot.busses.end() ? bus->volume : 0.0,
-					bus != snapshot.busses.end() ? bus->sections : ChannelSections{});
+					bus != snapshot.busses.end() ? bus->sections : ChannelSections{}, m_meterPosition);
 			}
 		for (graph::NodeDesc& node : desc.nodes)
 			if (node.kind == graph::NodeKind::Listen)
