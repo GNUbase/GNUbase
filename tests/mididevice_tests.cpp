@@ -7,6 +7,7 @@
 #include "platform/midi/dummyport.h"
 #include "platform/midi/inputqueue.h"
 #include "platform/midi/port.h"
+#include "testutils/testutils.h"
 #ifdef _WIN32
 #include "platform/midi/winmm.h"
 #endif
@@ -92,10 +93,10 @@ namespace
 			return m_messages;
 		}
 
-		// False if fewer than count messages arrived within a second.
+		// False if fewer than count messages arrived within test::g_waitTimeout.
 		bool waitFor(size_t count)
 		{
-			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+			const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
 			while (messages().size() < count)
 			{
 				if (std::chrono::steady_clock::now() > deadline)
@@ -217,10 +218,10 @@ namespace
 		return std::any_of(ports.begin(), ports.end(), [&name](const PortInfo& port) { return port.name == name; });
 	}
 
-	// False if the condition isn't true within two seconds.
+	// False if the condition isn't true within test::g_waitTimeout.
 	template <typename Condition> bool eventually(Condition condition)
 	{
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+		const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
 		while (!condition())
 		{
 			if (std::chrono::steady_clock::now() > deadline)

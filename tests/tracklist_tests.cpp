@@ -106,7 +106,7 @@ namespace
 		}
 
 		// Waits until the list shows that many rows.
-		void rows(size_t count, std::chrono::milliseconds timeout = std::chrono::seconds(5))
+		void rows(size_t count, std::chrono::milliseconds timeout = test::g_waitTimeout)
 		{
 			REQUIRE(app.waitUntil([&] { return elements(app, "#track-list listitem").size() == count; }, timeout));
 			app.shell().step(std::chrono::milliseconds(0));

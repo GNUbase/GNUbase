@@ -84,11 +84,11 @@ namespace
 			m_blocks.fetch_add(1, std::memory_order_release);
 		}
 
-		// Waits until count more blocks have arrived; false after five seconds.
+		// Waits until count more blocks have arrived; false after test::g_waitTimeout.
 		bool waitFor(size_t count) const
 		{
 			const size_t target = blocks() + count;
-			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
 			while (blocks() < target)
 			{
 				if (std::chrono::steady_clock::now() > deadline)
@@ -556,10 +556,11 @@ namespace
 		return process.wait(std::chrono::seconds(10)) == 0;
 	}
 
-	// True once done() holds, false if it doesn't within five seconds.
+	// True once done() holds, false if it doesn't within test::g_waitTimeout.
 	bool eventually(const std::function<bool()>& done)
 	{
-		for (int i = 0; i < 100 && !done(); ++i)
+		const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+		while (!done() && std::chrono::steady_clock::now() < deadline)
 			std::this_thread::sleep_for(std::chrono::milliseconds(50));
 		return done();
 	}
@@ -1297,10 +1298,11 @@ namespace
 		std::atomic<bool> m_lateFinished{false};
 	};
 
-	// Waits up to two seconds for done().
+	// Waits up to test::g_waitTimeout for done().
 	bool waitUntil(const std::function<bool()>& done)
 	{
-		for (int i = 0; i < 200 && !done(); ++i)
+		const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+		while (!done() && std::chrono::steady_clock::now() < deadline)
 			std::this_thread::sleep_for(std::chrono::milliseconds(10));
 		return done();
 	}
