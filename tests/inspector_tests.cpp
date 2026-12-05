@@ -268,7 +268,9 @@ TEST_CASE("the inspector send context menu adds an effect for the selected track
 		window.click("#inspector-send-menu .send-add-effect");
 	}
 	else
+	{
 		window.choose(".inspector select[control=send-1-destination]", "add");
+	}
 	REQUIRE(window.app.waitUntil([&] { return elements(window.app, "#add-track-dialog").size() == 1; }));
 	window.click("#add-track-confirm");
 	REQUIRE(window.app.waitUntil([&] { return window.channel(first).at("sends").at(0).at("destination") != 0; }));
