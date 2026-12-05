@@ -2587,6 +2587,45 @@ splitter.column .splitter-grip-horizontal
 	height: 24dp;
 }
 
+/* A movable strip's grip in its left padding, which a drag moves the strip by, and the drop indicator at the window's
+   top or bottom edge that shows where it goes (docs/features/docking.md, #1322). Both are out of the flow, so the
+   strip's content keeps its place. */
+.docking .movable
+{
+	position: relative;
+}
+
+.docking .strip-grip
+{
+	position: absolute;
+	left: 1dp;
+	top: 6dp;
+	bottom: 6dp;
+	width: 3dp;
+	drag: drag;
+	cursor: move;
+}
+
+.docking .strip-drop
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	height: 4dp;
+	z-index: 20;
+	pointer-events: none;
+}
+
+.docking .strip-drop.top
+{
+	top: 0;
+}
+
+.docking .strip-drop.bottom
+{
+	bottom: 0;
+}
+
 .docking [zone] tabset
 {
 	position: absolute;

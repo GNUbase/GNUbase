@@ -75,11 +75,14 @@ namespace gnubase::ui
 	//   strip="infoLine"              a strip, such as the info line; hidden gives its default. The body has the
 	//                                 class no-<strip> while it is hidden, for strips that are part of other elements
 	//                                 such as the event display's overview line. A strip registered with addStrip can
-	//                                 also dock at the window's top or bottom or float in a window of its own (#1322):
-	//                                 ui.layout keeps that as its entry's place, and the strip's element moves above or
-	//                                 below the zones as it says
+	//                                 also dock at the window's top or bottom, or float in a window of its own if it
+	//                                 has a create (#1322): ui.layout keeps that as its entry's place, and the strip's
+	//                                 element moves above or below the zones as it says. Such a strip gets the state
+	//                                 class .movable and a grip (.strip-grip) at its start that a drag moves it by,
+	//                                 with a drop indicator (.strip-drop, .top or .bottom) at the window's edge
 	//   strip-place="top|bottom|floating"  a menu item, in a strip's context menu, that docks the strip there or floats
-	//                                 it; checked follows where the strip is
+	//                                 it; checked follows where the strip is. A registered strip's context menu gets
+	//                                 them from the docking system if it has none
 	//   toggle="left|infoLine"        a button or menu item that shows or hides the zone or strip; checked follows it
 	//   hide="lower"                  a button that hides the zone or strip, such as Close Lower Zone
 	//   sections="channel"            a container of sections of that set, such as each of the mixer's channels; its
@@ -154,7 +157,7 @@ namespace gnubase::ui
 		void setVisible(const std::string& window, const std::string& name, bool visible);
 		bool visible(const std::string& window, const std::string& name) const;
 		// Where a strip is: "top" or "bottom" of its window, or "floating" in a window of its own; its place in the
-		// document when ui.layout says nothing. A strip that isn't registered with addStrip docks but never floats.
+		// document when ui.layout says nothing. Only a strip registered with addStrip with a create floats.
 		std::string stripPlace(const std::string& window, const std::string& name) const;
 		// Docks the strip at the window's top or bottom, or floats it in a window of its own: "top", "bottom" or
 		// "floating"; anything else does nothing.
@@ -255,8 +258,9 @@ namespace gnubase::ui
 			Rml::ObserverPtr<Rml::Element> document;
 			std::map<std::string, std::vector<std::string>> tabs; // the tabs each zone's tab group shows, in order
 			std::map<std::string, std::vector<Section>> sections; // each set's, in the document's order
-			std::map<std::string, std::string> stripDefaults; // each strip's place in the document, "top" or "bottom"
-			std::vector<Rml::ObserverPtr<Rml::Element>> fits; // its containers with fit="room"
+			std::map<std::string, std::string> stripDefaults;   // each strip's place in the document, "top" or "bottom"
+			std::vector<Rml::ObserverPtr<Rml::Element>> fits;   // its containers with fit="room"
+			std::vector<Rml::ObserverPtr<Rml::Element>> strips; // its elements with a strip attribute
 		};
 
 		// Where a strip shows while it floats: a window of its own.
@@ -283,6 +287,11 @@ namespace gnubase::ui
 
 		const Panel* panel(const std::string& id) const;
 		const Strip* strip(const std::string& id) const;
+		bool floats(const std::string& id) const; // registered with a create, so that it can float
+		// Gives the movable strips of the docking window the state class .movable, a grip (.strip-grip) at their start
+		// and the dock items in their context menus, where they don't have them yet, e.g. after their content was made
+		// again, and the window a drop indicator (.strip-drop); whether that changed the document.
+		bool prepareStrips(const std::string& window, Attached& attached);
 		// The strip's entry in ui.layout as an object, keeping what a boolean there said about its visibility.
 		engine::Json& stripEntry(const std::string& window, const std::string& name);
 		engine::Json& zone(const std::string& window, const std::string& zone);

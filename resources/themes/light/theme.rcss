@@ -1601,6 +1601,18 @@
 	{
 		background-color: #ffffff;
 	}
+	.docking .strip-grip
+	{
+		background-color: #b9c1cc;
+	}
+	.docking .strip-grip:hover
+	{
+		background-color: #566273;
+	}
+	.docking .strip-drop
+	{
+		background-color: #0969da;
+	}
 	.status-line .status-field
 	{
 		color: #566273;

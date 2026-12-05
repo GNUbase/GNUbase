@@ -32,9 +32,10 @@ namespace gnubase::ui
 		using engine::Json;
 
 		// The events a docking window's document gets, all but focus as they bubble up.
-		constexpr std::array<Rml::EventId, 9> g_events = {Rml::EventId::Change, Rml::EventId::Click,
-			Rml::EventId::Dblclick, Rml::EventId::Dragend, Rml::EventId::Dragdrop, Rml::EventId::Dragmove,
-			Rml::EventId::Keydown, Rml::EventId::Mousedown, Rml::EventId::Tabchange};
+		constexpr std::array<Rml::EventId, 11> g_events = {Rml::EventId::Change, Rml::EventId::Click,
+			Rml::EventId::Dblclick, Rml::EventId::Dragstart, Rml::EventId::Drag, Rml::EventId::Dragend,
+			Rml::EventId::Dragdrop, Rml::EventId::Dragmove, Rml::EventId::Keydown, Rml::EventId::Mousedown,
+			Rml::EventId::Tabchange};
 
 		// The order in which Tab activates the zones (p. 100): the project zone, the Channel zone, then the left, lower
 		// and right zones.
@@ -104,6 +105,30 @@ namespace gnubase::ui
 		std::string attribute(const Rml::Element& element, const char* name)
 		{
 			return element.GetAttribute<Rml::String>(name, "");
+		}
+
+		// Gives a movable strip's context menu the items that dock it at the window's top or bottom and, if it can,
+		// float it in a window of its own (#1322), above the menu's own items and checked at place, unless it has them.
+		void addDockItems(Rml::Element& menu, bool floats, const std::string& place)
+		{
+			Rml::ElementDocument* document = menu.GetOwnerDocument();
+			if (document == nullptr || menu.QuerySelector("menuitem[strip-place]") != nullptr)
+				return;
+			Rml::Element* at = menu.GetFirstChild();
+			for (const auto& [where, label] : {std::pair<std::string, const char*>{"top", "Dock at Top"},
+					 {"bottom", "Dock at Bottom"}, {"floating", "Float in Window"}})
+			{
+				if (where == "floating" && !floats)
+					continue;
+				Rml::ElementPtr item = document->CreateElement("menuitem");
+				item->SetAttribute("type", "toggle");
+				item->SetAttribute("strip-place", where);
+				if (where == place)
+					item->SetAttribute("checked", "");
+				item->SetInnerRML(label);
+				menu.InsertBefore(std::move(item), at);
+			}
+			menu.InsertBefore(document->CreateElement("menuseparator"), at);
 		}
 
 		// The value at the path in json, or null if it isn't there.
@@ -363,7 +388,9 @@ namespace gnubase::ui
 		Attached& attached = m_windows[name];
 		if (Rml::Element* old = attached.document.get())
 			listen(*old, false);
-		attached = Attached{document.GetObserverPtr(), {}, {}, {}, {}};
+		attached = Attached{document.GetObserverPtr(), {}, {}, {}, {}, {}};
+		for (Rml::Element* strip : elements(document, "[strip]"))
+			attached.strips.push_back(strip->GetObserverPtr());
 		for (Rml::Element* container : elements(document, "[fit=room]"))
 			attached.fits.push_back(container->GetObserverPtr());
 		for (Rml::Element* zone : elements(document, "[zone]"))
@@ -499,6 +526,8 @@ namespace gnubase::ui
 			const Rml::Element* document = attached.document.get();
 			if (document == nullptr || document->GetContext() != &context || !document->IsVisible())
 				continue;
+			// A movable strip whose content was made again, such as the info line's, gets its grip back first.
+			changed = prepareStrips(name, attached) || changed;
 			for (const Rml::ObserverPtr<Rml::Element>& container : attached.fits)
 				if (Rml::Element* element = container.get())
 					changed = fit(*element) || changed;
@@ -746,6 +775,53 @@ namespace gnubase::ui
 		return it == m_strips.end() ? nullptr : &*it;
 	}
 
+	bool Docking::floats(const std::string& id) const
+	{
+		const Strip* info = strip(id);
+		return info != nullptr && info->create;
+	}
+
+	bool Docking::prepareStrips(const std::string& window, Attached& attached)
+	{
+		auto* document = dynamic_cast<Rml::ElementDocument*>(attached.document.get());
+		if (document == nullptr)
+			return false;
+		bool changed = false;
+		bool movable = false;
+		for (const Rml::ObserverPtr<Rml::Element>& observed : attached.strips)
+		{
+			Rml::Element* element = observed.get();
+			const Strip* info = element != nullptr ? strip(attribute(*element, "strip")) : nullptr;
+			if (info == nullptr || info->window != window)
+				continue;
+			movable = true;
+			if (!element->IsClassSet("movable"))
+			{
+				element->SetClass("movable", true);
+				changed = true;
+			}
+			if (const Rml::Element* first = element->GetFirstChild();
+				first != nullptr && first->IsClassSet("strip-grip"))
+				continue;
+			Rml::Element* grip = element->InsertBefore(document->CreateElement("div"), element->GetFirstChild());
+			grip->SetClass("strip-grip", true);
+			grip->SetAttribute("title", "Drag to the Top or Bottom");
+			changed = true;
+			// Its context menu, also one that came with the content, such as the transport bar's setup pane.
+			if (const std::string menu = attribute(*element, "contextmenu"); !menu.empty())
+				if (Rml::Element* found = document->GetElementById(menu))
+					addDockItems(*found, info->create != nullptr, stripPlace(window, info->id));
+		}
+		if (movable && document->QuerySelector(".strip-drop") == nullptr)
+		{
+			Rml::Element* drop = document->AppendChild(document->CreateElement("div"));
+			drop->SetClass("strip-drop", true);
+			drop->SetClass("hidden", true);
+			changed = true;
+		}
+		return changed;
+	}
+
 	Json& Docking::stripEntry(const std::string& window, const std::string& name)
 	{
 		Json& strips = m_layout["windows"][window]["strips"];
@@ -773,7 +849,7 @@ namespace gnubase::ui
 			if (const Json* place = find(*entry, {"place"}); place != nullptr && place->is_string())
 			{
 				const std::string value = place->get<std::string>();
-				if (value == "top" || value == "bottom" || value == "floating")
+				if (value == "top" || value == "bottom" || (value == "floating" && floats(name)))
 					return value;
 			}
 		return defaultStripPlace(window, name);
@@ -785,7 +861,7 @@ namespace gnubase::ui
 			return;
 		if (element(window, "[strip=" + name + "]") == nullptr)
 			return;
-		if (place == "floating" && strip(name) == nullptr) // only a registered strip can float
+		if (place == "floating" && !floats(name)) // only a strip registered with content to float
 			return;
 		if (stripPlace(window, name) == place)
 			return;
@@ -1474,7 +1550,7 @@ namespace gnubase::ui
 		{
 			const std::string name = attribute(*stripElement, "strip");
 			const std::string place = stripPlace(window, name);
-			const bool floating = place == "floating" && strip(name) != nullptr;
+			const bool floating = place == "floating";
 			if (!stripElement->IsClassSet("hidden"))
 			{
 				std::string key = window;
@@ -1510,8 +1586,9 @@ namespace gnubase::ui
 				for (Rml::Element* strip : bottoms)
 					after = move(strip, nullptr, after);
 			}
-		// The context menu items that dock a strip or float it check where the strip is, in the docking window's
-		// document and in a floating strip's window of its own (#1322).
+		// The movable strips' grips and dock items, then the context menu items that dock a strip or float it check
+		// where the strip is, in the docking window's document and in a floating strip's window of its own (#1322).
+		prepareStrips(window, attached);
 		const auto checkStripItems = [this, &window](Rml::ElementDocument& doc)
 		{
 			for (Rml::Element* item : elements(doc, "menuitem[strip-place]"))
@@ -1786,8 +1863,8 @@ namespace gnubase::ui
 			// A strip of an app window that is closed, such as a mixer window's, waits for it.
 			const bool closed = std::any_of(m_appWindows.begin(), m_appWindows.end(), [&strip](const AppWindow& window)
 				{ return window.name == strip.window && window.setOpen && !window.open; });
-			const bool alone =
-				stripPlace(strip.window, strip.id) == "floating" && visible(strip.window, strip.id) && !closed;
+			const bool alone = strip.create && stripPlace(strip.window, strip.id) == "floating" &&
+				visible(strip.window, strip.id) && !closed;
 			StripShown& shown = m_stripShown[strip.id];
 			if (!open && !alone && shown.window != 0)
 			{
@@ -1873,8 +1950,11 @@ namespace gnubase::ui
 			shown.content = strip.create(*content);
 		// The strip's own context menu when its content has it, such as the transport bar's setup pane with the dock
 		// items at its top; the window's #strip-menu, which docks the strip, otherwise.
-		if (!ownMenu.empty() && document.GetElementById(ownMenu) != nullptr)
+		if (Rml::Element* own = ownMenu.empty() ? nullptr : document.GetElementById(ownMenu))
+		{
+			addDockItems(*own, true, "floating");
 			content->SetAttribute("contextmenu", ownMenu);
+		}
 		else if (const Rml::Element* menu = document.GetElementById("strip-menu"))
 			content->SetAttribute("contextmenu", menu->GetId());
 		if (attached != m_windows.end())
@@ -2075,11 +2155,35 @@ namespace gnubase::ui
 			else if (target->GetTagName() == "splitter" && target->HasAttribute("for") && !window.empty())
 				size(window, attribute(*target, "for")) = event.GetParameter("value", 0.0F); // saved on dragend
 			break;
+		case Rml::EventId::Dragstart:
+		case Rml::EventId::Drag:
+			// A movable strip dragged by its grip: the drop indicator shows at the window's edge the pointer is nearer,
+			// its top or its bottom (#1322).
+			if (target->IsClassSet("strip-grip") && !window.empty() && target->GetContext() != nullptr)
+				if (Rml::Element* drop = target->GetOwnerDocument()->QuerySelector(".strip-drop"))
+				{
+					const bool top = event.GetParameter("mouse_y", 0) * 2 < target->GetContext()->GetDimensions().y;
+					drop->SetClass("top", top);
+					drop->SetClass("bottom", !top);
+					drop->SetClass("hidden", false);
+				}
+			break;
 		case Rml::EventId::Dragend:
 			if (target->GetTagName() == "splitter" && target->HasAttribute("for"))
 				save();
 			else if (target->GetTagName() == "tab" || target->HasAttribute("setup-section"))
 				setPointer(*target, "");
+			else if (Rml::Element* drop = target->IsClassSet("strip-grip") && !window.empty()
+					? target->GetOwnerDocument()->QuerySelector(".strip-drop")
+					: nullptr;
+				drop != nullptr && !drop->IsClassSet("hidden") && target->GetParentNode() != nullptr)
+			{
+				// Dropped: the strip docks where the indicator showed.
+				drop->SetClass("hidden", true);
+				later([this, window = std::move(window), name = attribute(*target->GetParentNode(), "strip"),
+						  place = std::string(drop->IsClassSet("top") ? "top" : "bottom")]
+					{ setStripPlace(window, name, place); });
+			}
 			break;
 		case Rml::EventId::Dragmove:
 			// A dragged tab or section button shows the not-allowed pointer where its drop does nothing
