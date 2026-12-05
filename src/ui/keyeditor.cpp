@@ -5,6 +5,7 @@
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/chords.h"
 #include "engine/midi/controllerlanes.h"
+#include "engine/midi/functions.h"
 #include "engine/midi/quantizesettings.h"
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
@@ -536,7 +537,15 @@ namespace gnubase::ui
 				}
 				if (const auto colors = values.find("ui.eventColors"); colors != values.end())
 					showSchemeColors(*colors);
+				if (const auto curve = values.find("editing.stretchCurve"); curve != values.end())
+					m_stretchCurve = curve->get<double>();
 			}));
+		m_binding.send("settings.get", {{"key", "editing.stretchCurve"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+					m_stretchCurve = result.value.at("value").get<double>();
+			});
 		m_binding.send("settings.get", {{"key", "ui.eventColors"}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
@@ -2836,8 +2845,8 @@ namespace gnubase::ui
 			if (const int now = landed(*m_pressed, m_pressed->start + dt, to); m_sounding->second != now)
 				sound(now);
 		// With Sizing Applies Time Stretch the notes show where the release puts them.
-		const TimeStretch span =
-			stretching(m_gesture) ? timeStretch(m_gesture == Gesture::ResizeEnd, dt) : TimeStretch{};
+		const engine::midi::StretchSpan span =
+			stretching(m_gesture) ? timeStretch(m_gesture == Gesture::ResizeEnd, dt) : engine::midi::StretchSpan{};
 		for (int i = 0; i < notes->GetNumChildren(); ++i)
 		{
 			Rml::Element* element = notes->GetChild(i);
@@ -2846,8 +2855,10 @@ namespace gnubase::ui
 				continue;
 			if (stretching(m_gesture))
 			{
-				const auto [start, length] =
-					span.none() ? std::make_pair(shown->start, shown->length) : span.place(*shown);
+				const int64_t start = span.unchanged() ? shown->start : span.at(shown->start);
+				const int64_t length = span.unchanged()
+					? shown->length
+					: std::max<int64_t>(span.at(shown->start + shown->length) - start, 1);
 				place(*element, start, length, landed(*shown, start, shown->pitch));
 			}
 			else if (m_gesture == Gesture::Move)
@@ -3265,25 +3276,15 @@ namespace gnubase::ui
 		edit("Change notes", std::move(commands));
 	}
 
-	int64_t KeyEditor::TimeStretch::scaled(int64_t ticks) const
+	engine::midi::StretchSpan KeyEditor::timeStretch(bool end, int64_t dt) const
 	{
-		return static_cast<int64_t>(std::llround(
-			static_cast<double>(ticks) * static_cast<double>(newTo - newFrom) / static_cast<double>(to - from)));
-	}
-
-	std::pair<int64_t, int64_t> KeyEditor::TimeStretch::place(const Note& note) const
-	{
-		const int64_t start = at(note.start);
-		return {start, std::max<int64_t>(at(note.start + note.length) - start, 1)};
-	}
-
-	KeyEditor::TimeStretch KeyEditor::timeStretch(bool end, int64_t dt) const
-	{
-		// The selection's span, in project ticks, and the span it gets: the resized edge moves by dt.
+		// The selection's span, in project ticks, and the span it gets: the resized edge moves by dt, bent by the
+		// Stretch Curve setting.
 		const std::vector<const Note*> notes = selectedNotes();
 		if (notes.empty())
 			return {};
-		TimeStretch span{std::numeric_limits<int64_t>::max(), std::numeric_limits<int64_t>::min(), 0, 0};
+		engine::midi::StretchSpan span{
+			std::numeric_limits<int64_t>::max(), std::numeric_limits<int64_t>::min(), 0, 0, m_stretchCurve};
 		for (const Note* note : notes)
 		{
 			span.from = std::min(span.from, note->start);
@@ -3307,49 +3308,27 @@ namespace gnubase::ui
 
 	void KeyEditor::stretch(bool end, int64_t dt)
 	{
-		const TimeStretch span = timeStretch(end, dt);
-		if (span.none())
+		const engine::midi::StretchSpan span = timeStretch(end, dt);
+		if (span.unchanged())
 			return;
-		const std::vector<const Note*> notes = selectedNotes();
-		std::map<uint64_t, int64_t> partStarts;
-		for (const Part& part : m_parts)
-			partStarts[part.id] = part.start;
-		// Starts and lengths, the notes' expression points and the selected controller events in the span scale
+		// midi.stretch scales the notes, their expression points and the selected controller events in the span
 		// together (p. 266), the notes of every part in one undo step.
-		std::map<uint64_t, Json> changes;
-		for (const Note* note : notes)
+		std::set<uint64_t> parts;
+		Json notes = Json::array();
+		for (const Note* note : selectedNotes())
 		{
-			const auto [start, length] = span.place(*note);
-			Json expressions = note->expressions;
-			for (Json& point : expressions)
-				point["position"] = span.scaled(point.at("position").get<int64_t>());
-			Json change = noteChange(note->id);
-			change["position"] = start - partStarts[note->part];
-			change["length"] = length;
-			change["expressions"] = std::move(expressions);
-			changes[note->part].push_back(std::move(change));
+			parts.insert(note->part);
+			notes.push_back(note->id);
 		}
-		Json commands = Json::array();
-		for (auto& [part, items] : changes)
-			commands.push_back(
-				{{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", std::move(items)}}}});
-		std::map<uint64_t, Json> controllers;
+		Json controllers = Json::array();
 		for (const Json& selected : m_view.value("controllerSelection", Json::array()))
-			for (const Json& part : m_project.at("midiParts"))
-				if (part.at("id") == selected.at("part"))
-					for (const Json& controller : part.at("controllers"))
-					{
-						const int64_t partStart = partStarts[part.at("id").get<uint64_t>()];
-						const int64_t position = partStart + controller.at("position").get<int64_t>();
-						if (controller.at("id") == selected.at("controller") && position >= span.from &&
-							position <= span.to)
-							controllers[part.at("id").get<uint64_t>()].push_back({{"id", controller.at("id")},
-								{"position", std::max<int64_t>(span.at(position) - partStart, 0)}});
-					}
-		for (auto& [part, items] : controllers)
-			commands.push_back(
-				{{"command", "controller.set"}, {"parameters", {{"part", part}, {"controllers", std::move(items)}}}});
-		edit("Change notes", std::move(commands));
+		{
+			parts.insert(selected.at("part").get<uint64_t>());
+			controllers.push_back(selected.at("controller"));
+		}
+		m_binding.send("midi.stretch",
+			{{"parts", parts}, {"notes", std::move(notes)}, {"controllers", std::move(controllers)},
+				{"length", span.newTo - span.newFrom}, {"anchor", end ? "start" : "end"}, {"curve", span.curve}});
 	}
 
 	void KeyEditor::releaseOutside(Rml::Event& event)

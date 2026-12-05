@@ -772,6 +772,37 @@ namespace gnubase::engine::midi
 		}
 	}
 
+	Ticks StretchSpan::at(Ticks position) const
+	{
+		const double length = static_cast<double>(newTo - newFrom);
+		const double x = static_cast<double>(position - from) / static_cast<double>(to - from);
+		const double linear = static_cast<double>(position - from) * length / static_cast<double>(to - from);
+		// x + curve x (x - 1) rises from 0 to 1 for curves of -1 to 1.
+		return newFrom + static_cast<Ticks>(std::llround(linear + (curve * length * x * (x - 1.0))));
+	}
+
+	void stretch(MidiPart& part, Ticks partStart, const NoteSelection& selection, const std::set<ObjectId>& controllers,
+		const StretchSpan& span)
+	{
+		for (auto& [id, note] : part.notes)
+		{
+			if (!selection.contains(id))
+				continue;
+			const Ticks start = partStart + note.position;
+			const Ticks newStart = span.at(start);
+			for (ExpressionPoint& point : note.expressions)
+				point.position = std::max<Ticks>(span.at(start + point.position) - newStart, 0);
+			note.length = std::max<Ticks>(span.at(start + note.length) - newStart, 1);
+			note.position = newStart - partStart;
+		}
+		for (auto& [id, controller] : part.controllers)
+		{
+			const Ticks position = partStart + controller.position;
+			if ((selection.all() || controllers.count(id) != 0) && position >= span.from && position <= span.to)
+				controller.position = std::max<Ticks>(span.at(position) - partStart, 0);
+		}
+	}
+
 	namespace
 	{
 		// What a track does to a note's pitch before its part's transpose, as compilePart in rendersnapshot.cpp plays

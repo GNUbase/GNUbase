@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <set>
 #include <string>
@@ -318,6 +319,69 @@ namespace gnubase::engine::midi
 			settings.seed = parameters.value("seed", uint64_t{0});
 			return [settings](Project&, MidiPart& part, const NoteSelection& selection)
 			{ strum(part, selection, settings); };
+		}
+
+		Json runStretch(Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			const std::vector<MidiPart*> parts = partsOf(project, parameters);
+			const NoteSelection selection = selectionOf(parts, parameters);
+			std::set<ObjectId> controllers;
+			for (const ObjectId id : parameters.value("controllers", std::vector<ObjectId>{}))
+			{
+				require(std::any_of(parts.begin(), parts.end(),
+							[id](const MidiPart* part) { return part->controllers.count(id) != 0; }),
+					"no controller " + std::to_string(id) + " in the MIDI parts");
+				controllers.insert(id);
+			}
+			require(
+				parameters.contains("factor") != parameters.contains("length"), "one of factor or length is required");
+			StretchSpan span{std::numeric_limits<Ticks>::max(), std::numeric_limits<Ticks>::min(), 0, 0,
+				parameters.value("curve", 0.0)};
+			require(span.curve >= -1.0 && span.curve <= 1.0, "curve must be -1 to 1");
+			// The span of the selected notes, in project ticks; pattern events play their pattern, not their notes.
+			const auto startOf = [&project](const MidiPart& part)
+			{ return time::toTicks(part.position, project.tempo, project.sampleRate); };
+			for (const MidiPart* part : parts)
+				for (const auto& [id, note] : part->notes)
+					if (part->pattern == 0 && selection.contains(id))
+					{
+						span.from = std::min(span.from, startOf(*part) + note.position);
+						span.to = std::max(span.to, startOf(*part) + note.position + note.length);
+					}
+			if (span.from >= span.to)
+				return {{"parts", Json::array()}};
+			Ticks length = 0;
+			if (parameters.contains("factor"))
+			{
+				const double factor = parameters.at("factor").get<double>();
+				require(factor > 0.0, "factor must be positive");
+				length = std::max<Ticks>(std::llround(static_cast<double>(span.to - span.from) * factor), 1);
+			}
+			else
+				length = positiveTicks(parameters, "length");
+			const bool end = parameters.value("anchor", std::string("start")) == "end";
+			span.newFrom = end ? span.to - length : span.from;
+			span.newTo = span.newFrom + length;
+			for (const MidiPart* part : parts)
+				for (const auto& [id, note] : part->notes)
+					require(part->pattern != 0 || !selection.contains(id) ||
+							span.at(startOf(*part) + note.position) >= startOf(*part),
+						"the stretch would move note " + std::to_string(id) + " before its part's start");
+			Json changed = Json::array();
+			for (MidiPart* part : parts)
+			{
+				if (part->pattern != 0)
+					continue;
+				const MidiPart before = *part;
+				stretch(*part, startOf(*part), selection, controllers, span);
+				if (part->notes != before.notes || part->controllers != before.controllers)
+				{
+					changed.push_back(part->id);
+					context.emit("midiPart.changed", {{"part", toJson(*part)}});
+				}
+			}
+			return {{"parts", changed}};
 		}
 
 		struct PartCommand
@@ -729,5 +793,24 @@ namespace gnubase::engine::midi
 					{"required", {"parts", "lanes", "changedLanes"}}},
 				false},
 			"Extract MIDI automation", runExtractAutomation);
+		model.addEdit(engine,
+			{"midi.stretch", 1,
+				"Stretches the notes of the MIDI parts in parts, or those in notes, as a whole (Sizing Applies Time "
+				"Stretch and MIDI > Functions > Stretch, #1856): their span, from the first one's start to the last "
+				"one's end in project ticks, gets length ticks or factor (above 0) times as long, from its start or "
+				"with anchor end from its end; one of length and factor is required. The notes' starts and ends, their "
+				"expression points and the controllers in the span move with it: those in controllers, or without "
+				"notes every one of the parts. curve (-1 to 1, default 0: linear) bends the stretch: above 0 a "
+				"ritardando, the events coming gradually further apart, below 0 an accelerando, each time x of the "
+				"span (0 to 1) going to x + curve x (x - 1) of the new one. Notes that touch still do, each keeps one "
+				"tick at least, and the rest stays. It refuses to move a note before its part's start. Results are in "
+				"ticks, whatever the tempo, sample rate or block size. Pattern events (pattern.add) stay as they are. "
+				"Returns the parts it changed.",
+				objectSchema(
+					{{"parts", ids}, {"notes", ids}, {"controllers", ids}, {"factor", numberSchema},
+						{"length", integerSchema}, {"anchor", enumSchema({"start", "end"})}, {"curve", numberSchema}},
+					{"parts"}),
+				partsResult, false},
+			"Stretch", runStretch);
 	}
 }

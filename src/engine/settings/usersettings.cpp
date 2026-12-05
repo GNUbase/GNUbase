@@ -733,6 +733,15 @@ namespace gnubase::engine::settings
 					"Strum's random variation (MIDI > Functions > Strum, #1856): up to this part of the spacing "
 					"added to each note's offset, 0 to 1.",
 					Json{{"type", "number"}, {"minimum", 0}, {"maximum", 1}}, 0.0, true},
+				{"editing.stretchFactor",
+					"Stretch's factor (MIDI > Functions > Stretch, #1856): how many times as long the selected notes' "
+					"span gets, from its start, 0.1 to 10.",
+					Json{{"type", "number"}, {"minimum", 0.1}, {"maximum", 10}}, 2.0, true},
+				{"editing.stretchCurve",
+					"Stretch Curve (#1856): bends MIDI > Functions > Stretch and the key editor's Sizing Applies Time "
+					"Stretch, -1 to 1: 0 is linear, above 0 a ritardando, the notes coming gradually further apart, "
+					"below 0 an accelerando.",
+					Json{{"type", "number"}, {"minimum", -1}, {"maximum", 1}}, 0.0, true},
 				{"editing.onImportAudio",
 					"What importing audio files in the project window does (reference manual p. 357): "
 					"openOptionsDialog opens the Import Options dialog, useSettings imports at once with the "
