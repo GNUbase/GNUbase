@@ -307,6 +307,18 @@ namespace gnubase::ui
 			[this](const engine::Event& event)
 			{
 				const Json& job = event.data.at("job");
+				// A hitpoint detection of the edited clip that failed, its own or the automatic one after an import
+				// or a recording, says why (#2313): hitpoints edited meanwhile stay, and Remove All and Edit
+				// Hitpoints detect them again (reference manual p. 638).
+				if (job.at("kind") == "clip.detectHitpoints")
+				{
+					if (job.at("state") == "failed" && hasEvent() && job.at("object") == m_view.value("clip", Json(0)))
+						setInner(m_root ? m_root->QuerySelector("#se-process-message") : nullptr,
+							Rml::StringUtilities::EncodeRml(
+								"Hitpoint detection failed: " + job.at("error").get<std::string>() +
+								". Remove All, then Edit Hitpoints, detects the hitpoints again."));
+					return;
+				}
 				if (job.at("id") != m_processJob)
 					return;
 				m_processJob = 0;

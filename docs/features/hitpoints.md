@@ -14,6 +14,10 @@ the job gives `clip.setHitpoints` the hitpoints it `replaces`, those the clip ha
 undone again by then doesn't count, nor does the filter, which the detection leaves alone. A `job.cancel` before the
 job sends that command, also after its last read of the file, leaves them as they were.
 
+A detection job's `object` is its clip. When one of the clip open in the sample editor fails, its own or the automatic
+one below, the editor shows why in `#se-process-message`, where its Process jobs show their errors, and that Remove
+All, then Edit Hitpoints, detects the hitpoints again (reference manual p. 638, #2313).
+
 A clip has one detection at a time (#833): while one runs that started from the clip as it is now (the same project,
 file and hitpoints) and isn't being cancelled, `clip.detectHitpoints` returns its job and starts no other one. So Edit
 Hitpoints turned off and on again meanwhile starts one job. `Jobs::running` finds it by the `subject` it was started
@@ -244,16 +248,16 @@ hand-annotated onsets (room sound, bleed, flams) are yet to come.
   off plays nothing.
 - `tests/hitpoints_ui_tests.cpp` drives the sample editor with `ui::Automation`: Edit Hitpoints showing the detected
   hitpoints at their frames, the threshold slider's drag as one undo step, Remove All; Edit Hitpoints off and on during
-  a detection; the handle, Shift, Ctrl and Alt, Alt and the drag, playing a slice without stopping on release; MIDI
-  Notes with its options and Slices.
+  a detection, with the error of the detection that a hitpoint inserted meanwhile failed; the handle, Shift, Ctrl and
+  Alt, Alt and the drag, playing a slice without stopping on release; MIDI Notes with its options and Slices.
 
 - `tests/hitpoints_tests.cpp`: with `editing.automaticHitpointDetection` on, its default, `audioFile.import` (with
-  events, and `clipsOnly` into the pool) and `recording.add` each start a `clip.detectHitpoints` job whose result
-  sets the new clip's hitpoints to the loop's hits within 5 ms, which the project then has; the detection records no
-  undo step of its own, so the import or recording stays one step and one Undo after the job ended removes it, and
-  the redo history survives the job's result; `clip.detectHitpoints` while the detection runs returns that job and
-  records no undo step, and a hitpoint inserted meanwhile stays and fails the job; with the setting off, no job starts
-  and the clip keeps none.
+  events, and `clipsOnly` into the pool) and `recording.add` each start a `clip.detectHitpoints` job, with the new clip
+  as its `object`, whose result sets the clip's hitpoints to the loop's hits within 5 ms, which the project then has;
+  the detection records no undo step of its own, so the import or recording stays one step and one Undo after the job
+  ended removes it, and the redo history survives the job's result; `clip.detectHitpoints` while the detection runs
+  returns that job and records no undo step, and a hitpoint inserted meanwhile stays and fails the job; with the setting
+  off, no job starts and the clip keeps none.
 
 - `tests/hitpoints_ui_tests.cpp`: the project window shows the selected audio event's hitpoints at where they play
   while the zoom is high enough, none without a selection or while the filter leaves them all out, and only the first

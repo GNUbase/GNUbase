@@ -1562,6 +1562,7 @@ TEST_CASE("imported and recorded audio gets its hitpoints detected automatically
 		INFO(finished.dump());
 		REQUIRE(finished.at("state") == "done");
 		CHECK(finished.at("result").at("clip") == clip);
+		CHECK(finished.at("object") == clip); // which clip a failed one was for, as the sample editor shows it
 		const Json hitpoints = finished.at("result").at("hitpoints");
 		REQUIRE(hitpoints.size() == loop.hits.size());
 		for (size_t i = 0; i < hitpoints.size(); ++i)

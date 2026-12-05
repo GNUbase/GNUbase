@@ -70,6 +70,8 @@ namespace
 
 		Json box(const std::string& selector) { return elements(selector).at(0).at("box"); }
 
+		std::string text(const std::string& selector) { return elements(selector).at(0).value("text", ""); }
+
 		bool has(const std::string& selector, const std::string& name)
 		{
 			const Json found = elements(selector);
@@ -211,6 +213,12 @@ TEST_CASE("Edit Hitpoints off and on while it detects starts one job, and a hitp
 		}));
 	CHECK(ended.at("state") == "failed");
 	CHECK(f.hitpoints() == inserted);
+	// The sample editor says why, and how to detect them again (#2313).
+	REQUIRE(f.app.waitUntil([&] { return !f.text("#se-process-message").empty(); }));
+	const std::string message = f.text("#se-process-message");
+	CHECK(message.find("Hitpoint detection failed") != std::string::npos);
+	CHECK(message.find("edited meanwhile") != std::string::npos);
+	CHECK(message.find("Remove All") != std::string::npos);
 }
 
 TEST_CASE("Edit Hitpoints' gestures lock, disable, reset, insert and move hitpoints and play slices", "[ui]")

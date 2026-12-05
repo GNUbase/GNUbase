@@ -672,7 +672,7 @@ namespace gnubase::engine
 					"history.transaction", {{"description", "Detect hitpoints"}, {"commands", Json::array({set})}});
 				return result.at("results").at(0);
 			},
-			{}, subject);
+			{}, subject, clip);
 	}
 
 	void registerHitpointCommands(ProjectModel& model, Engine& engine, Jobs& jobs)
