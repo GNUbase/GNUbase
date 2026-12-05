@@ -3072,7 +3072,7 @@ TEST_CASE("a MIDI track heard again after a move forgets what its mute kept of t
 	chase.controllers = true;
 	chaser->setChase(chase);
 	std::vector<graph::ProcessEvent> kinds;
-	for (const uint16_t kind : channelChaseKinds(channel))
+	for (const uint32_t kind : channelChaseKinds(channel))
 		kinds.push_back(chaseKindEvent(kind));
 	strip.strip().chasedWhenHeard(std::move(kinds), chaser);
 	auto chased = std::make_shared<graph::EventBuffer>(graph::g_maxEventsPerBlock);
@@ -3509,7 +3509,7 @@ TEST_CASE(
 	chase.controllers = true;
 	chaser->setChase(chase);
 	std::vector<graph::ProcessEvent> kinds;
-	for (const uint16_t kind : channelChaseKinds(channel))
+	for (const uint32_t kind : channelChaseKinds(channel))
 		kinds.push_back(chaseKindEvent(kind));
 	strip.strip().chasedWhenHeard(std::move(kinds), chaser);
 	auto chased = std::make_shared<graph::EventBuffer>(graph::g_maxEventsPerBlock);
@@ -3557,7 +3557,7 @@ TEST_CASE("a MIDI track that isn't routed to an instrument, heard again, forgets
 	chase.controllers = chasing;
 	chaser->setChase(chase);
 	std::vector<graph::ProcessEvent> kinds;
-	for (const uint16_t kind : channelChaseKinds(channel))
+	for (const uint32_t kind : channelChaseKinds(channel))
 		kinds.push_back(chaseKindEvent(kind));
 	strip.strip().chasedWhenHeard(std::move(kinds), chaser);
 	strip.setChannel(channel);
@@ -3922,7 +3922,7 @@ TEST_CASE("a MIDI track heard again after a move forgets what its mute kept of i
 	chase.pitchBend = true;
 	chaser->setChase(chase);
 	std::vector<graph::ProcessEvent> kinds;
-	for (const uint16_t kind : channelChaseKinds(channel))
+	for (const uint32_t kind : channelChaseKinds(channel))
 		kinds.push_back(chaseKindEvent(kind));
 	CHECK(kinds.size() == 2);
 	strip.strip().chasedWhenHeard(std::move(kinds), chaser);
