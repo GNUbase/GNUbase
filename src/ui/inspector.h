@@ -74,10 +74,19 @@ namespace gnubase::ui
 		// What the basics section's Freeze Channel button (reference manual pp. 220, 991-993) runs for the track
 		// shown, the active one of the selected tracks (p. 220): opens the freeze or unfreeze options.
 		void setFreezeChannel(std::function<void(uint64_t track)> freeze) { m_freezeChannel = std::move(freeze); }
+		// Opens Add Effect Track to Send for the selected tracks, in the element's window.
+		void setAddEffectTrack(std::function<void(Rml::Element&, const std::vector<uint64_t>&, int)> add)
+		{
+			m_addEffectTrack = std::move(add);
+		}
 
 	private:
 		void ProcessEvent(Rml::Event& event) override;
 		void show();
+		void showSends();
+		void changeSend(Rml::Element& control, const Rml::Event& event);
+		void setSend(
+			uint64_t channel, int number, const std::string& field, const engine::Json& value, int gesture = 0);
 		void change(Rml::Element& control, const Rml::Event& event);
 		// The MIDI Modifiers section (pp. 1099-1102): shows the channel's modifiers, and sends a control's change
 		// (channel.set modifiers).
@@ -169,12 +178,20 @@ namespace gnubase::ui
 		EngineBinding& m_binding;
 		const std::string m_stepOwner; // begins the whats of its steps (EngineBinding::stepOwner)
 		Rml::ObserverPtr<Rml::Element> m_root;
+		const std::string m_arrangerDrop; // custom event name, constructed before teardown removes the listener
 		std::function<void(uint64_t track)> m_editChannel;
 		std::function<void(uint64_t track)> m_setupArticulations;
 		std::function<void(uint64_t track, bool project)> m_openInputTransformer;
 		std::function<void()> m_openArranger;
 		std::function<void(uint64_t track, bool save)> m_inputAssignmentFile;
 		std::function<void(uint64_t track)> m_freezeChannel;
+		std::function<void(Rml::Element&, const std::vector<uint64_t>&, int)> m_addEffectTrack;
+		double m_defaultSendLevel = 0.0;
+		bool m_sendLevelKnown = false;
+		uint64_t m_sendChannel = 0;
+		int m_sendNumber = 0;
+		bool m_sendPre = false; // the explicit position named by the open context menu
+		std::vector<uint64_t> m_sendTracks;
 		uint64_t m_track = 0;
 		std::vector<uint64_t> m_selected; // the tracks the inspector shows, the first one's details
 		uint64_t m_loads = 0;
@@ -232,10 +249,11 @@ namespace gnubase::ui
 		uint64_t m_quickTrack = 0;                  // the track m_quickControls and m_quickParameters were asked for
 		uint64_t m_quickLoads = 0;                  // the project read they were asked at
 		Rml::ObserverPtr<Rml::Element> m_quickMenu; // the Quick Controls section header's context menu
-		bool m_onlyUsed = false;                    // its Show only used Expressions is on (#2120)
-		std::set<std::string> m_usedExpressions;    // the expressions the track's notes have points of
-		Subscription m_activity;                    // midi.activity, for MIDI Learn
-		std::set<std::string> m_notInAllInputs;     // "backend id" of the MIDI inputs that aren't among all MIDI inputs
+		Rml::ObserverPtr<Rml::Element> m_sendMenu;
+		bool m_onlyUsed = false;                 // its Show only used Expressions is on (#2120)
+		std::set<std::string> m_usedExpressions; // the expressions the track's notes have points of
+		Subscription m_activity;                 // midi.activity, for MIDI Learn
+		std::set<std::string> m_notInAllInputs;  // "backend id" of the MIDI inputs that aren't among all MIDI inputs
 		// The visible MIDI inputs, by midi.portSettings key, with the names they show as, for a track's MIDI input
 		// (#641); asked for once a MIDI or instrument track shows.
 		std::vector<std::pair<std::string, std::string>> m_inputPorts;
