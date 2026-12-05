@@ -35,6 +35,11 @@ namespace gnubase::time
 	class TempoMap;
 }
 
+namespace gnubase::engine::midi
+{
+	struct StretchSpan;
+}
+
 // The key editor (#127, reference manual pp. 1189-1220): docs/features/key-editor.md describes it.
 namespace gnubase::ui
 {
@@ -262,24 +267,10 @@ namespace gnubase::ui
 		void dragRectangle(const Rml::Event& event);
 		void selectRectangle(const Rml::Event& event);
 		// A resize with Sizing Applies Time Stretch (pp. 266, 1214): the selected notes' span gets its end (or its
-		// start) dt ticks later, and the notes, their expression and the selected controller events in it scale with
-		// it. TimeStretch maps the span [from, to) in project ticks to [newFrom, newTo); timeStretch gives it for the
-		// selection, the same as no change when nothing is selected or a note would land before its part's start.
-		struct TimeStretch
-		{
-			int64_t from = 0;
-			int64_t to = 0;
-			int64_t newFrom = 0;
-			int64_t newTo = 0;
-			bool none() const { return newFrom == from && newTo == to; }
-			// A length or an offset, scaled.
-			int64_t scaled(int64_t ticks) const;
-			// Where a project time in the span goes.
-			int64_t at(int64_t position) const { return newFrom + scaled(position - from); }
-			// A note's new start and length: its end goes where at puts it too, so that notes that touch still do.
-			std::pair<int64_t, int64_t> place(const Note& note) const;
-		};
-		TimeStretch timeStretch(bool end, int64_t dt) const;
+		// start) dt ticks later, and midi.stretch scales the notes, their expression and the selected controller events
+		// in it with it, bent by the Stretch Curve setting (#1856). timeStretch gives the span for the selection, the
+		// same as no change when nothing is selected or a note would land before its part's start.
+		engine::midi::StretchSpan timeStretch(bool end, int64_t dt) const;
 		bool stretching(Gesture gesture) const;
 		void stretch(bool end, int64_t dt);
 		// Mutes the unmuted notes and unmutes the muted ones, in one undo step (the mute tool, p. 1139).
@@ -491,6 +482,7 @@ namespace gnubase::ui
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus;
 		std::string m_lineMode = "line"; // the line tool's (#128)
 		bool m_stretch = false;          // the object selection tool's Sizing Applies Time Stretch (#1856)
+		double m_stretchCurve = 0.0;     // its accelerando (below 0) or ritardando, editing.stretchCurve
 		std::unique_ptr<ControllerLanes> m_lanes;
 		float m_mouseX = 0.0F;         // the last mouse move's x in the window, for showPointer while the mouse rests
 		bool m_expressionOpen = false; // the expression editor (p. 1308)
