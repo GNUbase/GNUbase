@@ -18,7 +18,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <locale>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -406,6 +408,20 @@ TEST_CASE(
 		return std::abs(point.at("position").get<double>() - position) < 0.02 &&
 			std::abs(point.at("gain").get<double>() - gain) < 0.02;
 	};
+	// The points a display shows, from its points attribute.
+	const auto shown = [&app](const std::string& selector)
+	{
+		std::istringstream in(
+			element(app, selector).value("attributes", Json::object()).value("points", std::string()));
+		in.imbue(std::locale::classic());
+		Json points = Json::array();
+		double position = 0.0;
+		double gain = 0.0;
+		char colon = 0;
+		while (in >> position >> colon >> gain)
+			points.push_back({{"position", position}, {"gain", gain}});
+		return points;
+	};
 
 	// A click adds a point; a fade out's display shows its curve backwards, so its points are the fade in's mirrored
 	// left to right.
@@ -426,6 +442,12 @@ TEST_CASE(
 
 	// A drag moves a point, and a drag out of the display removes it: the fade has its shape again.
 	run(app, "audio.fadeEditor", "#fade-editor");
+	const Json shownIn = shown("#fade-in-display");
+	REQUIRE(shownIn.size() == 1);
+	CHECK(near(shownIn.at(0), 0.5, 0.8));
+	const Json shownOut = shown("#fade-out-display");
+	REQUIRE(shownOut.size() == 1);
+	CHECK(near(shownOut.at(0), 0.75, 0.5));
 	const Json box = element(app, "#fade-editor").at("box");
 	app.ui().drag(std::nullopt, at("#fade-in-display", 0.5, 0.8), at("#fade-in-display", 0.25, 0.6));
 	app.ui().drag(std::nullopt, at("#fade-out-display", 0.25, 0.5), at("#fade-out-display", 0.5, -0.5));

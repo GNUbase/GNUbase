@@ -182,8 +182,8 @@ namespace gnubase::ui
 				{
 					const engine::FadePoint at = shown(fade.points[i]);
 					// Each a terminator: handles only, the line is the other curve's.
-					handles.push_back(
-						{at.position, at.gain, engine::AutomationShape::Linear, 0.0, m_grabbed == i, true});
+					handles.push_back({at.position, at.gain, engine::AutomationShape::Linear, 0.0,
+						m_grabbed == i && !m_outside, true});
 				}
 				std::sort(handles.begin(), handles.end(),
 					[](const CurvePoint& a, const CurvePoint& b) { return a.position < b.position; });
