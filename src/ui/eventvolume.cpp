@@ -830,14 +830,14 @@ namespace gnubase::ui
 		m_curveEditor->SetClass("shown", box.has_value());
 		if (box)
 		{
-			m_curveEditor->SetProperty(
-				Rml::PropertyId::Left, Rml::Property(static_cast<float>(box->left), Rml::Unit::DP));
-			m_curveEditor->SetProperty(
-				Rml::PropertyId::Top, Rml::Property(static_cast<float>(box->top), Rml::Unit::DP));
-			m_curveEditor->SetProperty(
-				Rml::PropertyId::Width, Rml::Property(static_cast<float>(box->right - box->left), Rml::Unit::DP));
-			m_curveEditor->SetProperty(
-				Rml::PropertyId::Height, Rml::Property(static_cast<float>(box->bottom - box->top), Rml::Unit::DP));
+			const auto left = static_cast<float>(box->left);
+			const auto top = static_cast<float>(box->top);
+			const auto width = static_cast<float>(box->right - box->left);
+			const auto height = static_cast<float>(box->bottom - box->top);
+			m_curveEditor->SetProperty(Rml::PropertyId::Left, Rml::Property(left, Rml::Unit::DP));
+			m_curveEditor->SetProperty(Rml::PropertyId::Top, Rml::Property(top, Rml::Unit::DP));
+			m_curveEditor->SetProperty(Rml::PropertyId::Width, Rml::Property(width, Rml::Unit::DP));
+			m_curveEditor->SetProperty(Rml::PropertyId::Height, Rml::Property(height, Rml::Unit::DP));
 		}
 	}
 
