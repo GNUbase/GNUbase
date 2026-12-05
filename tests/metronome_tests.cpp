@@ -205,7 +205,7 @@ TEST_CASE("metronome sound presets store four audio accents without editing the 
 				{{"sounds", "samples"}, {"level", -9}, {"beeps", {{{"frequency", 789.123456789}, {"level", -3}}}},
 					{"samples", {{{"path", path.u8string()}, {"level", -4.5}}}}}}})
 						   .at("preset");
-	const Json sounds = saved.at("settings");
+	const Json& sounds = saved.at("settings");
 	CHECK(lastEvent() == Json{{"presets", {"Soft & bright"}}});
 	CHECK(sounds.at("beeps").size() == 4);
 	CHECK(sounds.at("samples").size() == 4);
