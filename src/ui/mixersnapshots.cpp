@@ -262,7 +262,7 @@ namespace gnubase::ui
 	void MixerSnapshots::rename(int number)
 	{
 		finishRename(true);
-		Rml::Element* list = m_tab ? m_tab->QuerySelector(".mixer-snapshots") : nullptr;
+		const Rml::Element* list = m_tab ? m_tab->QuerySelector(".mixer-snapshots") : nullptr;
 		if (list == nullptr || number < 1 || number > list->GetNumChildren())
 			return;
 		Rml::Element* row = list->GetChild(number - 1);
@@ -279,7 +279,7 @@ namespace gnubase::ui
 	void MixerSnapshots::finishRename(bool keep)
 	{
 		const int number = std::exchange(m_renaming, 0);
-		Rml::Element* list = m_tab ? m_tab->QuerySelector(".mixer-snapshots") : nullptr;
+		const Rml::Element* list = m_tab ? m_tab->QuerySelector(".mixer-snapshots") : nullptr;
 		if (number == 0 || list == nullptr || number > list->GetNumChildren())
 			return;
 		Rml::Element* row = list->GetChild(number - 1);
@@ -300,7 +300,7 @@ namespace gnubase::ui
 	void MixerSnapshots::leaveNotes()
 	{
 		if (Rml::Element* notes = m_tab ? m_tab->QuerySelector(".mixer-snapshot-notes") : nullptr;
-			notes && focused(*notes))
+			notes != nullptr && focused(*notes))
 			notes->Blur();
 	}
 
@@ -341,11 +341,13 @@ namespace gnubase::ui
 		case Rml::EventId::Change:
 			if (target->GetTagName() == "listview")
 			{
-				const std::string value = event.GetParameter<Rml::String>("value", "");
+				const auto value = event.GetParameter<Rml::String>("value", "");
 				select(value.empty() ? 0 : std::stoi(value));
 			}
 			else if (target->IsClassSet("mixer-snapshot-field") && event.GetParameter<bool>("linebreak", false))
+			{
 				endRename(true);
+			}
 			break;
 		case Rml::EventId::Dblclick:
 			for (const Rml::Element* up = target; up != nullptr && up != m_tab.get(); up = up->GetParentNode())

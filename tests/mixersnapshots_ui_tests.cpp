@@ -106,7 +106,15 @@ TEST_CASE("the mixer's toolbar saves snapshots, and its Snapshot Functions menu 
 	app.call("channel.set", {{"channel", mixer.guitar}, {"volume", -3.0}});
 	click(app, mixer.window, "#mixer-snapshot-functions");
 	click(app, mixer.window, menu + " menuitem[snapshot-function=update]");
-	REQUIRE(app.waitUntil([&] { return snapshots(app).size() == 1; }));
+	// Once the update has reached the engine, a recall gives the -3 dB back.
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			app.call("channel.set", {{"channel", mixer.guitar}, {"volume", -12.0}});
+			app.call("mixer.recallSnapshot", {{"snapshot", 1}});
+			return volume(app, mixer.guitar) == -3.0;
+		}));
+	CHECK(snapshots(app).size() == 1);
 
 	// A snapshot picked in the menu is recalled (p. 452), as one undo step.
 	app.call("channel.set", {{"channel", mixer.guitar}, {"volume", -12.0}});
@@ -150,7 +158,7 @@ TEST_CASE("the Snapshots tab lists the snapshots, renames them, keeps their note
 
 	// A double click on a name renames the snapshot (p. 451); Escape keeps the old name.
 	click(app, mixer.window, list + " listitem[value=\"1\"] .mixer-snapshot-name", 2);
-	REQUIRE(app.waitUntil([&] { return element(app, mixer.window, list + " listitem.renaming").size() > 0; }));
+	REQUIRE(app.waitUntil([&] { return !elements(app, mixer.window, list + " listitem.renaming").empty(); }));
 	app.ui().text(mixer.window, "Intro");
 	app.ui().key(mixer.window, "Escape");
 	app.shell().step(std::chrono::milliseconds(0));
