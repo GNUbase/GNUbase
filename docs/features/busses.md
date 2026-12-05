@@ -71,5 +71,5 @@ Connections use these commands ([routing.md](routing.md)).
 ## Checks
 
 `tests/bus_tests.cpp` checks that user and Default presets, undo/redo, the last used configuration and a restarted
-engine preserve parent and child Pre/EQ/Strip settings in both directions. It also checks atomic rejection of invalid sections and
-bypass defaults in configurations without section objects.
+engine preserve parent and child Pre/EQ/Strip settings in both directions. It also checks atomic rejection of invalid
+sections and bypass defaults in configurations without section objects.
