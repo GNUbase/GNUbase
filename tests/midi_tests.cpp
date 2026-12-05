@@ -1218,7 +1218,8 @@ TEST_CASE("a bank select's LSB chased alone for a track heard again brings a lat
 		expected.push_back({16, Type::Program, 0, 4, 0, {}});
 	auto sequence = std::make_unique<MidiSequence>();
 	ChaseTrack heard = makeChaseTrack({control(40, 32, 1)}, {}, *sequence);
-	CHECK(chaseHeard(std::move(sequence), std::move(heard), at, HeardAgain::Quiet) == expected);
+	const std::vector<Heard> chased = chaseHeard(std::move(sequence), std::move(heard), at, HeardAgain::Quiet);
+	CHECK(chased == expected);
 }
 
 TEST_CASE("a program change at the position of a bank select chased for a track heard again comes after it if its "
@@ -1233,7 +1234,9 @@ TEST_CASE("a program change at the position of a bank select chased for a track 
 		expected.push_back({16, Type::Program, 0, 4, 0, {}});
 	auto sequence = std::make_unique<MidiSequence>();
 	ChaseTrack heard = makeChaseTrack({control(40, 0, 3)}, {}, *sequence);
-	CHECK(chaseHeard(std::move(sequence), std::move(heard), 40, HeardAgain::Quiet, heardFirst) == expected);
+	const std::vector<Heard> chased =
+		chaseHeard(std::move(sequence), std::move(heard), 40, HeardAgain::Quiet, heardFirst);
+	CHECK(chased == expected);
 }
 
 TEST_CASE("a track that only its mute button muted, heard again, has the bank select and program of its channel's "
