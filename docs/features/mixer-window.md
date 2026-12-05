@@ -219,7 +219,7 @@ bars, and under it, beside the fader's volume, the Meter Peak Level
 mixers read them through `ui::MeterReader`, the UI's one reader of the meters, which the right zone's meter display
 shares ([metering.md](metering.md)). A VCA fader's meter sums its channels' outputs after their faders and panners,
 whatever `meter.position` says ([link-groups.md](link-groups.md)). The input and output channels' strips, the busses',
-have their bus's meter without a fader, and over it a clipping indicator (`.mixer-clip`, p. 468), which turns
+have their bus's meter, and over it a clipping indicator (`.mixer-clip`, p. 468), which turns
 `.clipped` once the bus's peak maximum reached 0 dBFS and stays so until the meters are reset: a click on it resets
 them as a click on the peak level does.
 

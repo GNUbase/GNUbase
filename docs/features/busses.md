@@ -48,8 +48,9 @@ Connections use these commands ([routing.md](routing.md)).
 - **The fader.** Every top-level bus has a volume, shown as its fader in the mixer (p. 440): an output bus's scales what goes to its device ports, an input bus's what the tracks record from it, and both scale what a mixdown render takes from the bus. The audio engine applies it on the bus's node in the graph, gliding to a new value over 5 ms while playing, and measures the bus's meter after it, or after the bus's pre section where `meter.position` is `input` ([metering.md](metering.md)). It is saved with the project and kept in presets and the last used configuration. A step that changes only the volume announces a `bus.volume.changed`, which the UI's views that show no bus name or ports take as a step that needs no project read, as a channel's levels (#1881, [ui-engine-binding.md](ui-engine-binding.md)).
 - **Processing sections.** Input and output busses have Pre, EQ and Strip settings through `bus.set`, with the same
   fields and ranges as `channel.set` ([channel-strip.md](channel-strip.md), #636, reference manual pp. 473–488). They
-  run before the bus fader and meter and are saved with the project. Tracks record the input bus's processed graph
-  output, so its settings are printed into the file. The graph allocates one recording feed per distinct source node,
+  run before the bus fader and meter, except that with `meter.position` `input` the meter sits after Pre and before
+  EQ and Strip ([metering.md](metering.md)), and are saved with the project. Tracks record the input bus's processed
+  graph output, so its settings are printed into the file. The graph allocates one recording feed per distinct source node,
   shared by tracks recording the same bus or channel. When the graph capture pool is full, input busses that do not fit
   record their mapped device ports without bus processing, with a warning in the log ([recording.md](recording.md));
   they still produce takes.
