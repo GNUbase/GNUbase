@@ -205,6 +205,35 @@ TEST_CASE("playback leaves out notes by their probability and varies velocities,
 	(void)always;
 }
 
+TEST_CASE("muted notes don't play, and their mute is a note field like the others (#679)", "[integration]")
+{
+	// Reference manual p. 1139: muted notes are left out of playback.
+	const test::TempDir dir;
+	Fixture f;
+	const std::vector<uint64_t> muted = f.notes({0}, {{"mute", true}});
+	const std::vector<uint64_t> playing = f.notes({g_sixteenth});
+	CHECK(f.note(muted[0]).at("mute") == true);
+	CHECK_FALSE(f.note(playing[0]).contains("mute")); // the default is left out
+	REQUIRE(f.rendered().size() == 1);
+	CHECK(f.rendered()[0].pitch == 60);
+
+	f.call("note.set", {{"part", f.part}, {"notes", {{{"id", muted[0]}, {"mute", false}}}}});
+	CHECK(f.rendered().size() == 2);
+	f.call("history.undo");
+	CHECK(f.rendered().size() == 1);
+	f.call("note.set", {{"part", f.part}, {"notes", {{{"id", playing[0]}, {"mute", true}}}}});
+	CHECK(f.rendered().empty());
+
+	const std::string file = (dir.path() / "song.dawproject").u8string();
+	f.call("project.save", {{"path", file}});
+	f.call("project.load", {{"path", file}});
+	const Json loaded = f.midiPart();
+	REQUIRE(loaded.at("notes").size() == 2);
+	for (const Json& note : loaded.at("notes"))
+		CHECK(note.at("mute") == true);
+	CHECK(f.rendered().empty());
+}
+
 TEST_CASE("note.apply makes play probability and velocity variance permanent as they play", "[unit]")
 {
 	Fixture f;
@@ -252,6 +281,17 @@ TEST_CASE("note.apply makes play probability and velocity variance permanent as 
 	f.call("history.undo");
 	CHECK(f.midiPart().at("notes").size() == ids.size());
 	CHECK_THAT(f.fails("note.apply", {{"part", f.part}, {"what", "pitch"}}), ContainsSubstring("what"));
+}
+
+TEST_CASE("note.apply keeps a muted note that its probability plays, still muted (#679)", "[unit]")
+{
+	// Reference manual p. 1173: Apply MIDI Play Probability removes only the notes whose probability is below 100%.
+	Fixture f;
+	const std::vector<uint64_t> muted = f.notes({0}, {{"mute", true}});
+	const Json result = f.call("note.apply", {{"part", f.part}, {"what", "probability"}});
+	CHECK(result.at("removed").empty());
+	REQUIRE(f.midiPart().at("notes").size() == 1);
+	CHECK(f.note(muted[0]).at("mute") == true);
 }
 
 TEST_CASE("note.apply in a shared copy applies that copy's choice to every copy", "[unit]")

@@ -34,6 +34,7 @@ test.case("the event display's preferences are settings like any other (#1313)",
 		"ui.eventOpacity must be at most 100")
 	gnubase.settings.set{key = "ui.controllerBrightness", value = 70}
 	test.equal(gnubase.settings.get{key = "ui.controllerBrightness"}.value, 70)
+	test.equal(gnubase.settings.get{key = "ui.appendClipName"}.value, false)
 end)
 
 test.case("reset puts a setting back to its default", function()

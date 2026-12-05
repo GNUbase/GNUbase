@@ -1081,6 +1081,10 @@ namespace gnubase::engine::settings
 					"Show Project Location on Projects' Page: the start screen shows hub.useDefaultLocation, "
 					"hub.defaultLocation and hub.projectFolderName.",
 					Json{{"type", "boolean"}}, false},
+				{"hub.userLocations",
+					"The user locations: folders where the user keeps projects, in the order the start screen lists "
+					"their projects (project.inLocations).",
+					Json{{"type", "array"}, {"items", {{"type", "string"}}}}, Json::array()},
 				{"project.autoSave",
 					"Saves a copy of a project with unsaved changes every project.autoSaveInterval minutes into the "
 					"folder Auto Saves of its project folder (see project.autoSave).",
@@ -1180,6 +1184,9 @@ namespace gnubase::engine::settings
 				{"ui.smallestTrackHeightForName",
 					"The lowest track lane, in dp, that shows the names of its events and parts.",
 					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 400}}, 28, true},
+				{"ui.appendClipName",
+					"Whether audio events with a name of their own show their clip's name after it, in brackets.",
+					Json{{"type", "boolean"}}, false, true},
 				{"ui.waveformBrightness",
 					"The brightness of audio events' waveforms in the event display, in percent: 50 as the theme "
 					"draws them, less dims them, more lightens them.",

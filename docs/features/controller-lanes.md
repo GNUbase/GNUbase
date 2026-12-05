@@ -18,10 +18,11 @@ key editor's tools edit; lane presets, the line tool's modes and Auto Select Con
   gives the others their varied velocity, by a number from 0 to 1 that the part's and the note's ids fix. So the
   choice is the same on every playback and for any number of threads (rendering stays deterministic), and shared
   copies of a part choose apart. It is also the same on every pass of a cycle.
-- **`note.apply`** (pp. 1171, 1173) makes it permanent: `what: probability` removes the notes that don't play and
-  gives the others a probability of 1; `velocityVariance` writes the velocity they play with and a variance of 0. For
-  the notes named, by default all of the part's. One undo step. Shared copies share their notes, so Apply in one copy
-  applies that copy's choice to every copy: the others then play what it played, not their own choice from before.
+- **`note.apply`** (pp. 1171, 1173) makes it permanent: `what: probability` removes the notes that their probability
+  doesn't play and gives the others a probability of 1, muted notes keeping their mute; `velocityVariance` writes the
+  velocity they play with and a variance of 0. For the notes named, by default all of the part's. One undo step. Shared
+  copies share their notes, so Apply in one copy applies that copy's choice to every copy: the others then play what it
+  played, not their own choice from before.
 - **The lane clipboard** (pp. 1160, 1180) holds what was copied last. `controller.copy` and `controller.cut` take
   `copies`, a list of `{part, controllers}` each, and put every part's named events on it, with their positions in
   project ticks as they are now, so that a paste doesn't depend on a source part still existing or staying where it was
@@ -167,9 +168,11 @@ controller events. The drum editor ([drum-editor.md](drum-editor.md)) and the in
 ## Checks
 
 - `tests/controllerlanes_tests.cpp`: play probability and velocity variance on `note.add` and `note.set`, their ranges
-  and undo, saved and loaded; playback leaving out notes of probability 0, about half of those of 0.5 and the same ones
-  each time, velocities varied within the variance up and down; `note.apply` keeping what plays and writing the played
-  velocities, for named notes, with undo; `controller.line`'s line, parabola (and reversed), sine, triangle and square
+  and undo, saved and loaded; muted notes (`mute` on `note.add` and `note.set`) left out of playback, with undo, saved
+  and loaded, and `note.apply` keeping a muted note of probability 1, still muted; playback leaving out notes of
+  probability 0, about half of those of 0.5 and the same ones each time, velocities varied within the variance up and
+  down; `note.apply` keeping what plays and writing the played velocities, for named notes, with undo;
+  `controller.line`'s line, parabola (and reversed), sine, triangle and square
   on a controller lane, replacing only that lane's events in the range, a program change lane, its errors; on note lanes
   for velocities, off velocities, probabilities and variances, named notes and undo; events it draws playing back
   through `midi.capture`; the lane clipboard: `controller.copy`, `controller.cut` and `controller.paste`'s paste at a

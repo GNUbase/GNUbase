@@ -21,7 +21,7 @@ nothing if it fails.
 | `event.previewResize` | What `event.resize` with the same parameters would make of the events, changing nothing | p. 265 |
 | `event.split` | Splits at `positions` (project samples): the events, or every unlocked event a position cuts | pp. 268–269 |
 | `event.glue` | Glues events of one track into the first | p. 269 |
-| `event.set` | Mutes or unmutes, locks or unlocks, and inverts the phase of audio events | pp. 276–277 |
+| `event.set` | Mutes or unmutes, locks or unlocks, renames (an audio event's own name; empty for its clip's, #1313), and inverts the phase of audio events | pp. 276–277 |
 | `event.remove` | Deletes | p. 255 |
 | `event.toRealCopy` | Turns shared copies into real ones: a part's own notes, an audio event's own clip, an audio part out of its group with its events' own clips | p. 272 |
 | `event.get` | Where events are, in project samples and ticks, their name, mute, lock, shared group and inverted phase | p. 72 |

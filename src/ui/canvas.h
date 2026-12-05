@@ -217,7 +217,8 @@ namespace gnubase::ui
 	// notes as bars in stroke-color from the box's bottom, as high as their value of a quarter of the box. The
 	// attribute brightness (0 to 1, 0.5 by default; the event display's Note Brightness) draws the notes brighter or
 	// dimmer (brightened), controller-brightness (Controller Brightness) the controllers. A part with drums shows its
-	// notes as drum symbols: diamonds a line high, at least 4 dp, centred on their starts inside the part's box.
+	// notes as drum symbols: diamonds a line high, at least 4 dp, centred on their starts inside the part's box, in
+	// rows in its drum map's order, as the drum editor has them.
 	class PartContents final : public Canvas
 	{
 	public:
@@ -239,8 +240,15 @@ namespace gnubase::ui
 			std::vector<Note> notes;             // by start
 			std::vector<Controller> controllers; // by position
 			bool drums = false;                  // its notes as drum symbols
+			std::vector<int> drumRows;           // by pitch, its sound's row in the drum map's order, from 0 at the top
 
 			double end() const { return start + length; }
+			// A note's row, the highest at the top: its pitch, or with drums its row in the drum map's order.
+			int row(const Note& note) const
+			{
+				const auto pitch = static_cast<size_t>(note.pitch);
+				return drums && pitch < drumRows.size() ? 127 - drumRows[pitch] : note.pitch;
+			}
 		};
 		struct Lane
 		{

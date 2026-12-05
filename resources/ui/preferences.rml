@@ -339,6 +339,7 @@
 				{key = "ui.smallestTrackHeightForData", label = "Smallest Track Height to Show Data", unit = "dp"},
 				{key = "ui.smallestTrackHeightForName", label = "Smallest Track Height to Show Name", unit = "dp"}}},
 			{id = "event-display-audio", parent = "Event Display", name = "Audio", items = {
+				{key = "ui.appendClipName", label = "Append Clip Name to Event Name"},
 				{key = "ui.waveformBrightness", label = "Waveform Brightness", unit = "%"}}},
 			{id = "event-display-folders", parent = "Event Display", name = "Folders", items = {
 				{key = "ui.folderData", label = "Show Data on Folder Tracks", choices = {

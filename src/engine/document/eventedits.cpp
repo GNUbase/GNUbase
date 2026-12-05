@@ -64,6 +64,7 @@ namespace gnubase::engine
 			bool& lock() const { return pick(&AudioEvent::lock, &AudioPart::lock, &MidiPart::lock); }
 			bool& mute() const { return pick(&AudioEvent::mute, &AudioPart::mute, &MidiPart::mute); }
 			std::string& color() const { return pick(&AudioEvent::color, &AudioPart::color, &MidiPart::color); }
+			std::string& name() const { return pick(&AudioEvent::name, &AudioPart::name, &MidiPart::name); }
 			int& lane() const { return pick(&AudioEvent::lane, &AudioPart::lane, &MidiPart::lane); }
 			bool locked() const { return lock(); }
 			time::Position& position() const
@@ -1403,8 +1404,6 @@ namespace gnubase::engine
 			const std::string color = ownColor ? parameters.at("color").get<std::string>() : std::string();
 			require(!ownColor || isColor(color), "color must be #rrggbb");
 			const bool rename = parameters.contains("name");
-			for (const Item& item : items)
-				require(!rename || item.audio == nullptr, "audio events have their clip's name; name renames parts");
 			// A lock keeps them on their lane too (reference manual p. 276), unless they are unlocked with it; events
 			// the same call locks aren't locked yet.
 			if (const auto lane = parameters.find("lane"); lane != parameters.end())
@@ -1414,8 +1413,7 @@ namespace gnubase::engine
 			for (const Item& item : items)
 			{
 				if (rename)
-					(item.part != nullptr ? item.part->name : item.audioPart->name) =
-						parameters.at("name").get<std::string>();
+					item.name() = parameters.at("name").get<std::string>();
 				item.mute() = parameters.value("mute", item.mute());
 				item.lock() = parameters.value("lock", item.lock());
 				item.lane() = parameters.value("lane", item.lane());
@@ -1549,7 +1547,7 @@ namespace gnubase::engine
 				if (audio)
 				{
 					kind = "audio";
-					name = project.clips.at(item.audio->clip).name;
+					name = item.audio->name.empty() ? project.clips.at(item.audio->clip).name : item.audio->name;
 				}
 				else if (audioPart)
 				{
@@ -1566,7 +1564,8 @@ namespace gnubase::engine
 					{"start", start}, {"end", samples(project, end)}, {"length", samples(project, end) - start},
 					{"startTicks", ticks(project, item.position())}, {"endTicks", ticks(project, end)},
 					{"mute", item.mute()}, {"lock", item.locked()}, {"lane", item.lane()}, {"shared", shared},
-					{"invertPhase", item.audio != nullptr && item.audio->invertPhase}};
+					{"invertPhase", item.audio != nullptr && item.audio->invertPhase},
+					{"color", item.color().empty() ? Json() : Json(item.color())}};
 				result.push_back(std::move(info));
 			}
 			return {{"events", std::move(result)}};
@@ -3957,8 +3956,9 @@ namespace gnubase::engine
 
 		addEdit(engine,
 			{"event.set", 1,
-				"Mutes or unmutes, locks or unlocks, colors and renames (parts only: name) audio events and parts. "
-				"Muted ones don't play; "
+				"Mutes or unmutes, locks or unlocks, colors and renames (name) audio events and parts. An audio "
+				"event's name is its own, shown instead of its clip's; an empty one shows its clip's again. Muted "
+				"ones don't play; "
 				"locked ones can't be moved, resized, split, glued or removed by the event commands. color (#rrggbb) "
 				"is a color of their own; null makes them follow their track's color again. lane puts them on that "
 				"lane of their track, from 0, as cycle recordings put their takes (recording.add); audio events in an "
@@ -4004,8 +4004,8 @@ namespace gnubase::engine
 				"audioPart or midi), track, name (an audio event's clip's), start, end and length in project samples, "
 				"start and end "
 
-				"in ticks, mute, lock, lane, its shared copies' group (0: none) and, for an audio event, whether its "
-				"phase is inverted.",
+				"in ticks, mute, lock, lane, its shared copies' group (0: none), its own color (null: it follows its "
+				"track's) and, for an audio event, whether its phase is inverted.",
 				schema({{"events", events()}}, {"events"}),
 				schema({{"events", {{"type", "array"}, {"items", {{"type", "object"}}}}}}, {"events"}), true},
 			{}, eventInfo);

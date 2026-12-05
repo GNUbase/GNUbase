@@ -661,6 +661,7 @@ namespace gnubase::engine
 		ObjectId track = 0;
 		time::Position position; // in the track's time base
 		ObjectId clip = 0;
+		std::string name;         // its own name (#1313), or empty: it shows its clip's
 		time::Samples offset = 0; // where in the clip playback starts, in the clip's sample frames
 		time::Samples length = 0; // in the clip's sample frames
 		double volume = 0.0;      // dB, from g_minEventVolume to g_maxEventVolume
@@ -851,6 +852,7 @@ namespace gnubase::engine
 		std::optional<QuantizeOrigin> origin;                // set while the note is quantized
 		double probability = 1.0;                            // 0-1, the chance that it plays (#128)
 		double velocityVariance = 0.0; // -1 to 1, how far playback varies the velocity, up or down (#128)
+		bool mute = false;             // doesn't play (#679, reference manual p. 1139)
 		// The attributes of the track's articulation map that the note has, by name (#175)
 		std::vector<std::string> articulations;
 		// Those of its attributes that are muted (#1684, reference manual p. 1289): they select no sound slot.
@@ -2182,12 +2184,13 @@ namespace gnubase::engine
 
 	inline bool operator==(const AudioEvent& a, const AudioEvent& b)
 	{
-		return std::tie(a.id, a.track, a.position, a.clip, a.offset, a.length, a.volume, a.mute, a.lock, a.invertPhase,
-				   a.fadeIn, a.fadeOut, a.crossfade, a.snapPoint, a.color, a.part, a.lane, a.volumeCurve, a.front,
-				   a.rank, a.quantizeOrigin, a.sliceOrigin, a.slicedFrom, a.rootKey, a.independent, a.transpose) ==
-			std::tie(b.id, b.track, b.position, b.clip, b.offset, b.length, b.volume, b.mute, b.lock, b.invertPhase,
-				b.fadeIn, b.fadeOut, b.crossfade, b.snapPoint, b.color, b.part, b.lane, b.volumeCurve, b.front, b.rank,
-				b.quantizeOrigin, b.sliceOrigin, b.slicedFrom, b.rootKey, b.independent, b.transpose);
+		return std::tie(a.id, a.track, a.position, a.clip, a.name, a.offset, a.length, a.volume, a.mute, a.lock,
+				   a.invertPhase, a.fadeIn, a.fadeOut, a.crossfade, a.snapPoint, a.color, a.part, a.lane, a.volumeCurve,
+				   a.front, a.rank, a.quantizeOrigin, a.sliceOrigin, a.slicedFrom, a.rootKey, a.independent,
+				   a.transpose) ==
+			std::tie(b.id, b.track, b.position, b.clip, b.name, b.offset, b.length, b.volume, b.mute, b.lock,
+				b.invertPhase, b.fadeIn, b.fadeOut, b.crossfade, b.snapPoint, b.color, b.part, b.lane, b.volumeCurve,
+				b.front, b.rank, b.quantizeOrigin, b.sliceOrigin, b.slicedFrom, b.rootKey, b.independent, b.transpose);
 	}
 
 	inline bool operator==(const AudioPart& a, const AudioPart& b)
@@ -2209,9 +2212,9 @@ namespace gnubase::engine
 	inline bool operator==(const Note& a, const Note& b)
 	{
 		return std::tie(a.id, a.position, a.length, a.pitch, a.velocity, a.channel, a.releaseVelocity, a.origin,
-				   a.probability, a.velocityVariance, a.articulations, a.mutedArticulations, a.expressions) ==
+				   a.probability, a.velocityVariance, a.mute, a.articulations, a.mutedArticulations, a.expressions) ==
 			std::tie(b.id, b.position, b.length, b.pitch, b.velocity, b.channel, b.releaseVelocity, b.origin,
-				b.probability, b.velocityVariance, b.articulations, b.mutedArticulations, b.expressions);
+				b.probability, b.velocityVariance, b.mute, b.articulations, b.mutedArticulations, b.expressions);
 	}
 
 	inline bool operator==(const Controller& a, const Controller& b)

@@ -182,10 +182,10 @@ The setup panes of the toolbar and the info line (p. 1575), which only the proje
 editors have so far ([docking.md](docking.md)); typing a byte into the MIDI SysEx Editor's main display, which takes it
 in its hexadecimal field instead; the project cursor in the event display (p. 1245); the Focus menu's user presets and
 Setup (the transform editor); text, lyrics and SMF events, which the project has no type for; muting events and the mute
-tool (notes have no mute yet); key commands other than Delete and Backspace, such as zooming with H and G; the zoom
-tool's rectangle and the zoom history; the status line's Track Loop Start/End, as there is no independent track loop
-yet; nudging, snap and quantize on the toolbar; and windows of their own for the key and list editors, which share
-the editor window.
+tool (notes have a mute, `mute`, which only the key and drum editors' mute tool sets so far); key commands other than
+Delete and Backspace, such as zooming with H and G; the zoom tool's rectangle and the zoom history; the status line's
+Track Loop Start/End, as there is no independent track loop yet; nudging, snap and quantize on the toolbar; and windows
+of their own for the key and list editors, which share the editor window.
 
 ## Checks
 
