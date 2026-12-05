@@ -234,6 +234,10 @@ TEST_CASE("the inspector audio sends edit routing and levels and offer a send co
 	REQUIRE(window.app.waitUntil([&] { return attribute(window.app, level, "max") == "12"; }));
 	REQUIRE(window.app.waitUntil([&] { return attribute(window.app, level, "default") == "-72"; }));
 	window.app.ui().click(std::nullopt, {level, 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	// In optimized builds a drag that starts right after the ctrl-click on the same field moves nothing (the field is
+	// still focused from it); a click elsewhere, as a user would make, ends that first.
+	window.app.ui().click(
+		std::nullopt, {".inspector textdisplay.inspector-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("sends").at(0).at("level") == -72; }));
 	window.call(
 		"channel.set", {{"channel", window.channel(audio).at("id")}, {"sends", {{{"send", 1}, {"level", -12}}}}});
@@ -243,8 +247,6 @@ TEST_CASE("the inspector audio sends edit routing and levels and offer a send co
 	window.app.ui().move(std::nullopt, {level, 0, std::nullopt});
 	const int64_t history = window.historyPosition();
 	const uint64_t reads = window.display.answers();
-	INFO("level field before the drag: " << window.app.ui().dom(std::nullopt, level, 0).at("elements").at(0).dump());
-	INFO("inspector: " << window.app.ui().dom(std::nullopt, ".inspector", 0).at("elements").at(0).at("box").dump());
 	test::LateDrag drag(window.app, std::nullopt, level);
 	const double changed = drag.move(15, 1);
 	drag.release();
