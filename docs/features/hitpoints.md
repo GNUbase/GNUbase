@@ -1,7 +1,8 @@
 # Hitpoints and slices
 
 Where sounds start in a clip (#143, reference manual pp. 636-647): detecting them, filtering and editing them in the
-[sample editor](sample-editor.md), and making slices, events, regions, markers, a groove and MIDI notes of them.
+[sample editor](sample-editor.md), and making slices, events, regions, markers, warp markers, a groove and MIDI notes
+of them.
 
 ## Detection
 
@@ -76,6 +77,10 @@ make such things as part of it (`ProjectModel::runEdit`), so that it is one undo
 - `markers` adds a position marker at each to the active marker track, adding one without ([markers.md](markers.md)).
 - `groove` makes the project's quantize settings a groove of them, as long as the event and starting where it does
   (`quantize.set`, [quantize.md](quantize.md)); Save Preset keeps it.
+- `warpMarkers` adds a warp marker to the clip at each (p. 645, #753), where it changes nothing yet, as the Warp Marker
+  Creation Rules add theirs (`addNeutralMarker`, [audio-quantize.md](audio-quantize.md)): warp quantizing or Free Warp
+  ([warp.md](warp.md)) then moves them. None goes where there is one or where it wouldn't fit between its neighbors;
+  it fails if none goes anywhere.
 - `midiNotes` adds a MIDI part as long as the event with a note at each, to `track` or a new MIDI track named after the
   clip: Convert Hitpoints to MIDI Notes' `velocityMode` (`dynamic`: the loudest hitpoint velocity 1, the others less as
   their peaks are quieter; `fixed`: `velocity`), `pitch` (default 36) and `length` (ticks, default a sixteenth).
@@ -182,10 +187,10 @@ They are `.event-display .hitpoint` markers with their `.hitpoint-line` and `.hi
 
 ## Not yet
 
-The Beats filter and warp markers, which need the clip's musical definition and warping (#144); the MIDI notes'
-destinations First Selected Track in the UI (the engine takes `track`), which replaces the parts of earlier
-conversions, and Project Clipboard. The detection is checked on synthesized loops only; recorded drum loops with
-hand-annotated onsets (room sound, bleed, flams) are yet to come.
+The Beats filter, which needs the clip's musical definition; the MIDI notes' destinations First Selected Track in the UI
+(the engine takes `track`), which replaces the parts of earlier conversions, and Project Clipboard. The detection is
+checked on synthesized loops only; recorded drum loops with hand-annotated onsets (room sound, bleed, flams) are yet to
+come.
 
 ## Checks
 
@@ -232,9 +237,9 @@ hand-annotated onsets (room sound, bleed, flams) are yet to come.
   `test::whileHeld` holds the job at its first `job.progress`, and without its file; filtering,
   locking, disabling, resetting, inserting and moving hitpoints with their errors, undo and the project file, inserted
   and moved ones measured where they go, through the last frame the detection measures and relative to the detected
-  ones; `clip.setHitpoints` and its errors; slices, events, regions, markers, the
-  groove and MIDI notes; Delete Overlaps within a part, unchanged offsets, equal starts, part boundaries, selection
-  validation, locked events and undo/redo.
+  ones; `clip.setHitpoints` and its errors; slices, events, regions, markers, warp markers where they change nothing
+  and not twice, the groove and MIDI notes; Delete Overlaps within a part, unchanged offsets, equal starts, part
+  boundaries, selection validation, locked events and undo/redo.
 - `tests/hitpoints_tests.cpp`: Close Gaps (Crossfade) preserving starts and offsets, musical warping, selection part and
   lane boundaries, duplicate and empty selections, locked events, insufficient source audio, requested crossfade length,
   its limit to half the next slice's played length, atomic rollback and undo/redo.
@@ -249,7 +254,8 @@ hand-annotated onsets (room sound, bleed, flams) are yet to come.
 - `tests/hitpoints_ui_tests.cpp` drives the sample editor with `ui::Automation`: Edit Hitpoints showing the detected
   hitpoints at their frames, the threshold slider's drag as one undo step, Remove All; Edit Hitpoints off and on during
   a detection, with the error of the detection that a hitpoint inserted meanwhile failed; the handle, Shift, Ctrl and
-  Alt, Alt and the drag, playing a slice without stopping on release; MIDI Notes with its options and Slices.
+  Alt, Alt and the drag, playing a slice without stopping on release; MIDI Notes with its options, Warp Markers and
+  Slices.
 
 - `tests/hitpoints_tests.cpp`: with `editing.automaticHitpointDetection` on, its default, `audioFile.import` (with
   events, and `clipsOnly` into the pool) and `recording.add` each start a `clip.detectHitpoints` job, with the new clip

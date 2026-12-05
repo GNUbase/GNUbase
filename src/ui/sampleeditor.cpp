@@ -56,12 +56,13 @@ namespace gnubase::ui
 		}};
 
 		// The Hitpoints section's Create section (p. 638), as event.fromHitpoints names them.
-		constexpr std::array<std::pair<const char*, const char*>, 6> g_creates = {{
+		constexpr std::array<std::pair<const char*, const char*>, 7> g_creates = {{
 			{"slices", "Slices"},
 			{"groove", "Groove"},
 			{"markers", "Markers"},
 			{"regions", "Regions"},
 			{"events", "Events"},
+			{"warpMarkers", "Warp Markers"},
 			{"midiNotes", "MIDI Notes"},
 		}};
 

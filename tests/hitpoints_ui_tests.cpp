@@ -281,7 +281,7 @@ TEST_CASE("Edit Hitpoints' gestures lock, disable, reset, insert and move hitpoi
 		Json{{"clip", f.clip}, {"position", hitpoints.at(0).at("position")}, {"end", hitpoints.at(2).at("position")}});
 }
 
-TEST_CASE("the Hitpoints section's Create section makes MIDI notes and slices", "[ui]")
+TEST_CASE("the Hitpoints section's Create section makes MIDI notes, warp markers and slices", "[ui]")
 {
 	Fixture f;
 	f.edit();
@@ -302,6 +302,18 @@ TEST_CASE("the Hitpoints section's Create section makes MIDI notes and slices", 
 		CHECK(note.at("pitch") == 36);
 		CHECK(std::abs(note.at("velocity").get<double>() - (100.0 / 127.0)) < 1e-4); // as stored
 	}
+
+	// Warp Markers: one in the clip at each hitpoint (#753).
+	f.click(of(".se-create[create=warpMarkers]"));
+	const auto markers = [&f]
+	{
+		const Json project = f.app.call("project.get");
+		for (const Json& clip : project.at("clips"))
+			if (clip.at("id") == f.clip)
+				return clip.at("warp").at("markers").size();
+		return size_t{0};
+	};
+	REQUIRE(f.app.waitUntil([&] { return markers() == g_bursts.size(); }));
 
 	// Slices: the event in a part of its slices, from its start to the first hitpoint and on.
 	f.click(of(".se-create[create=slices]"));

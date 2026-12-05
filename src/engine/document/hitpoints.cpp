@@ -10,6 +10,7 @@
 #include "engine/analysis/onsets.h"
 #include "engine/audio/playback.h"
 #include "engine/audiofile/audiofile.h"
+#include "engine/document/audioquantize.h"
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
@@ -916,21 +917,26 @@ namespace gnubase::engine
 				"last to the event's end, returning them in regions; markers adds a position marker at each to the "
 				"active marker track (adding one without), returning them in markers; groove makes the project's "
 				"quantize settings a groove of them, as long as the event and starting where it does "
-				"(quantize.set), returning those settings in quantize; midiNotes adds a MIDI part as long as the "
+				"(quantize.set), returning those settings in quantize; warpMarkers adds a warp marker to the clip at "
+				"each, where it changes nothing yet, for quantizing the audio or Free Warp (p. 645), except where "
+				"there is one or it wouldn't fit between its neighbors, returning their clip frames in warpMarkers; "
+				"midiNotes adds a MIDI part as long as the "
 				"event with a note at each, to track (a MIDI or instrument track, such as the first selected one) or "
 				"to a new MIDI track named after the clip, returning track and part. The notes have pitch (default "
 				"36, C1) and length (ticks, default a sixteenth); velocityMode dynamic (the default) gives the "
 				"loudest hitpoint velocity 1 and the others less as their peaks are quieter, fixed gives every note "
 				"velocity (0-1, default 100/127).",
-				objectSchema({{"event", integer},
-								 {"create",
-									 {{"type", "string"},
-										 {"enum", {"slices", "events", "regions", "markers", "groove", "midiNotes"}}}},
-								 {"velocityMode", {{"type", "string"}, {"enum", {"dynamic", "fixed"}}}},
-								 {"velocity", number}, {"pitch", integer}, {"length", integer}, {"track", integer}},
+				objectSchema(
+					{{"event", integer},
+						{"create",
+							{{"type", "string"},
+								{"enum",
+									{"slices", "events", "regions", "markers", "groove", "warpMarkers", "midiNotes"}}}},
+						{"velocityMode", {{"type", "string"}, {"enum", {"dynamic", "fixed"}}}}, {"velocity", number},
+						{"pitch", integer}, {"length", integer}, {"track", integer}},
 					{"event", "create"}),
 				objectSchema({{"events", ids}, {"regions", ids}, {"markers", ids}, {"quantize", {{"type", "object"}}},
-					{"track", integer}, {"part", integer}}),
+					{"warpMarkers", ids}, {"track", integer}, {"part", integer}}),
 				false},
 			"Create from hitpoints",
 			[&model](Project& project, CommandContext& context)
@@ -1006,6 +1012,20 @@ namespace gnubase::engine
 								.at("marker")
 								.at("id"));
 					return Json{{"markers", markers}};
+				}
+				if (create == "warpMarkers")
+				{
+					Clip& warped = project.clips.at(clip.id);
+					const time::Samples length = project.media.at(warped.media).length;
+					Json added = Json::array();
+					for (const Hitpoint* point : points)
+						if (addNeutralMarker(warped, length, point->position))
+							added.push_back(point->position);
+					require(!added.empty(),
+						"clip " + std::to_string(clip.id) +
+							" has a warp marker at each hitpoint already, or none fits");
+					context.emit("clip.changed", {{"clip", toJson(warped)}});
+					return Json{{"warpMarkers", added}};
 				}
 				const EventSpan span = eventSpan(project, event);
 				const time::Ticks start = ticksOf(project, span.start);

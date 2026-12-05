@@ -535,7 +535,7 @@ TEST_CASE("clips have hitpoints, detected, filtered and edited as undo steps and
 	CHECK(f.detect().at("hitpoints") == detected);
 }
 
-TEST_CASE("slices, events, regions, markers, a groove and MIDI notes are made of hitpoints", "[unit]")
+TEST_CASE("slices, events, regions, markers, warp markers, a groove and MIDI notes are made of hitpoints", "[unit]")
 {
 	Fixture f;
 	CHECK_THAT(f.fails("event.fromHitpoints", {{"event", f.event}, {"create", "events"}}),
@@ -597,6 +597,27 @@ TEST_CASE("slices, events, regions, markers, a groove and MIDI notes are made of
 		REQUIRE(markers.size() == count);
 		for (size_t i = 0; i < count; ++i)
 			CHECK(std::abs(markers.at(i).at("positionSamples").get<int64_t>() - (start + frames.at(i))) <= 1);
+	}
+	SECTION("warp markers: one at each, where it changes nothing yet (#753)")
+	{
+		Json expected = Json::array();
+		for (const int64_t frame : frames)
+			if (frame > 0) // none at the clip's start
+				expected.push_back(frame);
+		const Json made =
+			f.call("event.fromHitpoints", {{"event", f.event}, {"create", "warpMarkers"}}).at("warpMarkers");
+		CHECK(made == expected);
+		const Json markers = f.clipJson().at("warp").at("markers");
+		REQUIRE(markers.size() == expected.size());
+		for (size_t i = 0; i < markers.size(); ++i)
+		{
+			CHECK(markers.at(i).at("position") == expected.at(i));
+			CHECK(markers.at(i).at("target") == expected.at(i)); // so the audio plays where it did
+		}
+		CHECK_THAT(f.fails("event.fromHitpoints", {{"event", f.event}, {"create", "warpMarkers"}}),
+			ContainsSubstring("has a warp marker at each"));
+		f.call("history.undo");
+		CHECK(f.clipJson().at("warp").at("markers").empty());
 	}
 	SECTION("groove: the project's quantize settings")
 	{
