@@ -189,16 +189,16 @@ hand-edited or foreign value can't reach the layout as infinity.
 
 ## Moving strips (#1322)
 
-A strip registered with `Docking::addStrip` — the project window's toolbar, info line, status line and transport bar
-— can dock at its window's top or bottom; one registered with a `create` that fills it, the transport bar, can also
+A strip registered with `Docking::addStrip` â€” the project window's toolbar, info line, status line and transport bar
+â€” can dock at its window's top or bottom; one registered with a `create` that fills it, the transport bar, can also
 float in a window of its own. `Docking::setStripPlace` moves it and `stripPlace` says where it is; both go
 through `ui.layout`, so MCP and Lua move a strip and read where it is with `settings.set` and `settings.get`, as they do
 the zones. Where a strip is in the document is its default place when `ui.layout` says nothing: above the zones "top",
 below them "bottom".
 
 - **Docked.** While it is docked, the strip's element sits before the zones (top) or after them (bottom) in the
-document's flex column, in the document's order among the others there. Its context menu — the transport bar's is its
-setup pane — has Dock at Top, Dock at Bottom and Float in Window (menu items with `strip-place`), checked at where the
+document's flex column, in the document's order among the others there. Its context menu â€” the transport bar's is its
+setup pane â€” has Dock at Top, Dock at Bottom and Float in Window (menu items with `strip-place`), checked at where the
 strip is; the docking system puts them at the top of a movable strip's context menu that has none, without Float in
 Window for a strip that can't float, so the toolbar's and the info line's setup panes have them too. The status line
 has no context menu, so only its grip moves it.

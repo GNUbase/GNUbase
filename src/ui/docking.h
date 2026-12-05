@@ -261,6 +261,7 @@ namespace gnubase::ui
 			std::map<std::string, std::string> stripDefaults;   // each strip's place in the document, "top" or "bottom"
 			std::vector<Rml::ObserverPtr<Rml::Element>> fits;   // its containers with fit="room"
 			std::vector<Rml::ObserverPtr<Rml::Element>> strips; // its elements with a strip attribute
+			Rml::ObserverPtr<Rml::Element> stripDrop;           // the drop indicator of its movable strips (#1322)
 		};
 
 		// Where a strip shows while it floats: a window of its own.

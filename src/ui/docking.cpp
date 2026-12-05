@@ -388,7 +388,7 @@ namespace gnubase::ui
 		Attached& attached = m_windows[name];
 		if (Rml::Element* old = attached.document.get())
 			listen(*old, false);
-		attached = Attached{document.GetObserverPtr(), {}, {}, {}, {}, {}};
+		attached = Attached{document.GetObserverPtr(), {}, {}, {}, {}, {}, {}};
 		for (Rml::Element* strip : elements(document, "[strip]"))
 			attached.strips.push_back(strip->GetObserverPtr());
 		for (Rml::Element* container : elements(document, "[fit=room]"))
@@ -812,11 +812,12 @@ namespace gnubase::ui
 				if (Rml::Element* found = document->GetElementById(menu))
 					addDockItems(*found, info->create != nullptr, stripPlace(window, info->id));
 		}
-		if (movable && document->QuerySelector(".strip-drop") == nullptr)
+		if (movable && attached.stripDrop.get() == nullptr)
 		{
 			Rml::Element* drop = document->AppendChild(document->CreateElement("div"));
 			drop->SetClass("strip-drop", true);
 			drop->SetClass("hidden", true);
+			attached.stripDrop = drop->GetObserverPtr();
 			changed = true;
 		}
 		return changed;
@@ -2129,6 +2130,13 @@ namespace gnubase::ui
 			return;
 		}
 		std::string window = windowOf(*target);
+		// The window's drop indicator for a strip dragged by its grip, null for anything else (#1322).
+		const auto stripDrop = [this, target, &window]() -> Rml::Element*
+		{
+			const auto attached = m_windows.find(window);
+			return target->IsClassSet("strip-grip") && attached != m_windows.end() ? attached->second.stripDrop.get()
+																				   : nullptr;
+		};
 		switch (event.GetId())
 		{
 		case Rml::EventId::Focus:
@@ -2161,8 +2169,8 @@ namespace gnubase::ui
 		case Rml::EventId::Drag:
 			// A movable strip dragged by its grip: the drop indicator shows at the window's edge the pointer is nearer,
 			// its top or its bottom (#1322).
-			if (target->IsClassSet("strip-grip") && !window.empty() && target->GetContext() != nullptr)
-				if (Rml::Element* drop = target->GetOwnerDocument()->QuerySelector(".strip-drop"))
+			if (target->GetContext() != nullptr)
+				if (Rml::Element* drop = stripDrop())
 				{
 					const bool top = event.GetParameter("mouse_y", 0) * 2 < target->GetContext()->GetDimensions().y;
 					drop->SetClass("top", top);
@@ -2179,9 +2187,7 @@ namespace gnubase::ui
 			{
 				setPointer(*target, "");
 			}
-			else if (Rml::Element* drop = target->IsClassSet("strip-grip") && !window.empty()
-					? target->GetOwnerDocument()->QuerySelector(".strip-drop")
-					: nullptr;
+			else if (Rml::Element* drop = stripDrop();
 				drop != nullptr && !drop->IsClassSet("hidden") && target->GetParentNode() != nullptr)
 			{
 				// Dropped: the strip docks where the indicator showed.
