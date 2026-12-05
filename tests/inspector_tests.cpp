@@ -234,8 +234,9 @@ TEST_CASE("the inspector audio sends edit routing and levels and offer a send co
 	REQUIRE(window.app.waitUntil([&] { return attribute(window.app, level, "max") == "12"; }));
 	REQUIRE(window.app.waitUntil([&] { return attribute(window.app, level, "default") == "-72"; }));
 	window.app.ui().click(std::nullopt, {level, 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
-	// In optimized builds a drag that starts right after the ctrl-click on the same field moves nothing (the field is
-	// still focused from it); a click elsewhere, as a user would make, ends that first.
+	// A second press on the field within the double-click time is a double click, which edits it as text, and a field
+	// that is edited can't be dragged: a click elsewhere, as a user would make, ends the click series first. (In a
+	// debug build the steps in between take longer than that, so the drag worked there.)
 	window.app.ui().click(
 		std::nullopt, {".inspector textdisplay.inspector-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("sends").at(0).at("level") == -72; }));
