@@ -161,10 +161,14 @@ TEST_CASE("a mixer window opens with F3 and follows the track list live", "[ui]"
 	CHECK(element(app, window, strip(guitar.channel) + " .mixer-channel-name").at("text") == "Guitar");
 	CHECK(element(app, window, strip(guitar.channel)).at("attributes").at("type") == "audio");
 	CHECK(element(app, window, strip(keys.channel)).at("attributes").at("type") == "midi");
-	// MIDI channels have mute and solo but no fader; busses neither.
+	// MIDI channels have mute and solo but no fader; busses have faders and no channel state buttons.
 	CHECK(elements(app, window, strip(keys.channel) + " fader").empty());
 	CHECK(elements(app, window, strip(keys.channel) + " button[control=mute]").size() == 1);
-	CHECK(elements(app, window, strip(input) + " button").empty());
+	for (const uint64_t id : {input, output})
+	{
+		CHECK(elements(app, window, strip(id) + " fader").size() == 1);
+		CHECK(elements(app, window, strip(id) + " button[control]").empty());
+	}
 
 	// Tracks that come, change, move and go show at once, whichever client changes them.
 	const Added group = addTrack(app, "group", "Drums Bus");
