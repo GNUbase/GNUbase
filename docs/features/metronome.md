@@ -63,8 +63,32 @@ and draft isolation are GNUbase's own choice: the reference manual, pp. 326-327,
 reports whether it is enabled. `metronome.auditionChanged` announces changes. Mixdown uses its own render engine, so an
 audition cannot enter the export or be interrupted by it.
 
-The Click Patterns page, sound presets, the pattern library, the transport's pattern editor, patterns per signature
-event and grid line emphasis from patterns remain for later slices of #101.
+## Click sound presets
+
+Click Sound Presets on Click Sounds (reference manual p. 327) loads the four audio accents into the dialog's draft:
+source, overall level, beep pitches and levels, and sample paths and levels. It keeps audio/MIDI activation, output
+routing, MIDI notes and channel, count-in and patterns. Default Sounds is the protected factory preset, using the
+engine's default beeps. Loading a preset updates a running audition without restarting its clock; OK applies the draft
+and Cancel discards it. After loading, all sound fields belong to the selected preset, including fields left untouched
+in the dialog.
+
+Enter a name and Save to keep the draft sounds for other projects, replacing a user preset of the same name. Save and
+Delete change the library immediately, independently of OK and Cancel. Deleting a preset keeps the current draft. The
+factory preset cannot be overwritten or deleted. Save validates the values and checks that nonempty sample paths can be
+read; samples are referenced, not copied into the library. Loading the library retains paths to unavailable samples so
+that the dialog can repair them; audition and OK validate new paths before applying them.
+
+`metronome.soundPresets` lists factory and user presets with their `settings`, plus the library's `file`, `readOnly` and
+load `problems`. `metronome.saveSoundPreset` takes `name` and audio sound `settings`; omitted settings use defaults.
+`metronome.removeSoundPreset` removes a user preset. Both announce `metronome.soundPresetsChanged` with the user's
+preset names. A headless client loads sounds with `metronome.set` `audio` set to the preset's settings. The library uses
+`RulePresets` and `settings::Store` in `metronome-sound-presets.json` in the user's settings folder: it survives project
+replacement and application restarts, preserves concurrent saves and retains unreadable entries for newer versions. The
+dialog reads the preset list when opened and after library changes; level edits use the cached draft without full
+project reads.
+
+The Click Patterns page, the pattern library, the transport's pattern editor, patterns per signature event and grid line
+emphasis from patterns remain for later slices of #101.
 
 ## Checks
 
@@ -85,7 +109,9 @@ sample rates, preserved project and transport state, invalid drafts, project and
 outputs, and MIDI routing and note release. Mixdown tests check that audition stays out of exports and keeps running.
 `tests/midioutput_tests.cpp` checks draft ports and releasing only owned notes on rerouting and Stop.
 `tests/rtcheck_tests.cpp` checks audition, draft updates and restoration without allocations or locks on the audio
-thread.
+thread. Preset tests cover four-accent normalization, protected factory sounds, value and file validation, replacement
+and deletion, unchanged project/history/transport state, restart and concurrent saves, retained unreadable entries,
+draft loading and edits back to original values, Cancel, escaped names, preserved MIDI settings and live audition.
 
 ## Processing
 - The metronome is a built-in processor (`Metronome`), added to the graph as its last node, so that the switch turns the click on without a rebuild. Its mono output goes to the chosen output busses, its events to the destination instrument channel, so busses sum it in their fixed order like every other input.

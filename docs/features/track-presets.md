@@ -53,6 +53,21 @@ they are.
   DAWproject file rather than the reference's XML, as the project format is DAWproject. Routing to tracks that weren't
   exported doesn't go along. Tracks inside an exported folder that can't be exported yet (VCA tracks) stay behind,
   and the result lists them as `skipped`; listed themselves, they are refused.
+- **Child destinations** ([routing.md](routing.md)). Group/effect children follow copied parents through presets and
+  archives, with new ids and the same formats, mappings, names and clamped volumes. Outputs, sends and recording inputs
+  inside the copy use the copied children. Exporting a subset leaves out children of unexported channels. A route to an
+  existing parent's child matches the parent track first, then the child's name, format and mapping; a same-named child
+  under another parent is never used. Replacing a parent preserves its existing children under the replacement channel,
+  refusing the import if its format cannot fit them. Children matching by name, format and mapping merge into the
+  existing child, keeping its id and settings; imported inputs, outputs and sends use that child. Loading a preset's
+  sound onto existing tracks keeps its existing routing policy. `tests/trackpresets_tests.cpp` checks preset/archive
+  round trips, undo/redo, subset export, qualified matches, replacement without duplicate children, remapped recording
+  inputs, outputs and sends, and refusal of incompatible mappings.
+- **Recording feedback.** Importing tracks or adding tracks from a preset refuses the entire edit if remapped recording
+  inputs would create a routing loop, leaving the project unchanged. Validation runs after all copied channels are
+  connected and again after import destinations replace or merge existing tracks. `tests/trackpresets_tests.cpp` checks
+  feedback through same-named channels, child destinations and output busses, feedback introduced only by replacement,
+  and that the unchanged project still saves and loads without feedback.
 - **The tracks of a file.** `track.importSources` `{path, range, events}` lists the tracks of an archive or a project
   file, with their ids in the file, names, types, folders, whether they can be imported (`importable`), and the sample
   rates of the media files their events play (`mediaSampleRates`, each once, from the lowest, the events of the versions

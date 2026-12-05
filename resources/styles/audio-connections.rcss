@@ -57,7 +57,7 @@
 	white-space: normal;
 }
 
-#audio-connections .bus-name, #audio-connections .group-name, #audio-connections .bus-columns > span:first-child
+#audio-connections .bus-name, #audio-connections .bus-columns > span:first-child
 {
 	width: 220dp;
 }
@@ -77,7 +77,7 @@
 	width: 190dp;
 }
 
-#audio-connections .bus-port, #audio-connections .group-output
+#audio-connections .bus-port
 {
 	width: 360dp;
 }
@@ -121,4 +121,19 @@
 {
 	max-height: 220dp;
 	overflow-y: auto;
+}
+
+#audio-connections .group-name
+{
+	width: 180dp;
+}
+
+#audio-connections .group-output
+{
+	width: 240dp;
+}
+
+#audio-connections .child-channels
+{
+	flex: 1;
 }

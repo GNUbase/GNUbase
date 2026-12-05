@@ -1387,7 +1387,10 @@ TEST_CASE(
 	const ObjectId c = add(96000, 20000);
 	run(client, "crossfade.set", {{"from", a}, {"to", b}, {"mode", "equalPower"}});
 	run(client, "audioEvent.setFades",
-		{{"event", c}, {"fadeIn", {{"length", 4410}, {"shape", "sCurve"}}}, {"fadeOut", {{"length", 2205}}}});
+		{{"event", c}, {"fadeIn", {{"length", 4410}, {"shape", "sCurve"}}},
+			{"fadeOut",
+				{{"length", 2205}, {"points", {{{"position", 0.375}, {"gain", 0.6}}}},
+					{"interpolation", "dampedSpline"}}}});
 	run(client, "clip.setFades", {{"clip", clip}, {"fadeIn", {{"length", 441}, {"shape", "exponential"}}}});
 	// The volume curve is GNUbase-only too (#139).
 	run(client, "audioEvent.setVolumeCurve",

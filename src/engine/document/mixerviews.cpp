@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/document/mixerviews.h"
 
+#include "engine/document/mixersnapshots.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/document/trackvisibility.h"
@@ -129,6 +130,14 @@ namespace gnubase::engine
 				for (const Send& send : channel.sends)
 					edge(id, send.destination);
 			}
+			for (const Bus& bus : project.busses)
+				if (bus.parent != 0)
+				{
+					if (bus.direction == BusDirection::Input)
+						edge(bus.parent, bus.id);
+					else
+						edge(bus.id, bus.parent);
+				}
 			std::set<ObjectId> connected{first};
 			for (const auto* edges : {&to, &from})
 			{
@@ -366,5 +375,6 @@ namespace gnubase::engine
 			});
 		registerTrackVisibilityCommands(model, engine);
 		registerTrackLayoutCommands(model, engine);
+		registerMixerSnapshotCommands(model, engine);
 	}
 }

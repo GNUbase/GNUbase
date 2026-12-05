@@ -1286,7 +1286,12 @@ TEST_CASE("playing fades, crossfades and auto fades passes the RT checker", "[in
 	const auto id = [&events](size_t i) { return events[i].at("event").at("id"); };
 	run("audioEvent.setFades", {{"event", id(0)}, {"fadeIn", {{"length", 300}, {"shape", "sCurve"}}}});
 	run("crossfade.set", {{"from", id(0)}, {"to", id(1)}, {"mode", "equalPower"}});
-	run("clip.setFades", {{"clip", clip.at("clip").at("id")}, {"fadeOut", {{"length", 5000}}}});
+	// Every event plays the clip's first frames, inside its fade in drawn with points.
+	const Json points = {{{"position", 0.25}, {"gain", 0.4}}, {{"position", 0.5}, {"gain", 0.7}}};
+	run("clip.setFades",
+		{{"clip", clip.at("clip").at("id")},
+			{"fadeIn", {{"length", 5000}, {"points", points}, {"interpolation", "dampedSpline"}}},
+			{"fadeOut", {{"length", 5000}}}});
 	run("autoFades.set", {{"fadeIn", true}, {"fadeOut", true}, {"crossfades", true}});
 	run("audio.setDevice", {{"blockSize", 64}, {"captureSeconds", 1}});
 	run("transport.set", {{"left", 500}, {"right", 3500}, {"cycle", true}});

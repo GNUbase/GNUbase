@@ -123,6 +123,12 @@ lists do. The Routing section's Input list offers an audio track an input bus, a
 channel, and leaves out those whose audio would come back to the track (`ui::routesTo`), so that the engine never
 refuses a choice the list makes; the inspector's Input Routing is the same list.
 
+Routing lists in the mixers, inspector, track controls, Add Track and Audio Connections place children immediately after
+their parent and name them as Parent / Child (p. 813). Output, input and send choices follow child-parent edges when
+excluding loops, including off sends and recording inputs. A child can remain a valid input when its downstream parent
+is excluded. These helpers use the cached project; level-only edits add no project reads. The Audio Connections and Add
+Bus layouts remain scoped to their dialog ids.
+
 The track list's context menu has Group Track to Selected Tracks and Effect Track to Selected Tracks
 (`track.addGroupToSelected`, `track.addEffectToSelected`): they open the add track dialog on the group or effect page,
 and its Add Track passes the selected tracks as `tracks`. The group and effect pages have Add to Project 'Group' or
@@ -159,10 +165,13 @@ that are off or an audio track recording an output bus. Track and routing events
 signature ignores changes confined to levels, pan, switches and processing, so channel faders, send levels and bus
 faders cause no whole-project reads here.
 
-Add Child Bus on a top-level surround input or output bus opens Add Bus with that parent (p. 43). Configuration offers
-smaller formats; each child channel chooses a parent channel, starting with the parent's first channels. `bus.add`
-receives the explicit `parentChannels` mapping. The child appears beneath its parent with inherited device ports;
-duplicate parent channels are refused without changing the project. A project reset closes Add Bus.
+Add Child Bus on a surround input/output bus or group/effect channel opens Add Bus with that parent (pp. 43, 811–813).
+Configuration offers smaller formats; each child channel chooses a parent channel, starting with the parent's first
+channels. `bus.add` receives the explicit `parentChannels` mapping. Input/output children show inherited device ports;
+group/effect children appear below their parent with their mapped channel numbers and no hardware-port controls. Return
+renames a child with `bus.set`; Remove removes it with `bus.remove`, with undo restoring its users. The parent's toggle
+and Expand All/Collapse All show or hide group/effect children. Duplicate parent channels are refused without changing
+the project. A project reset closes Add Bus.
 
 The input and output lists support Ctrl/Cmd-click to toggle a bus and Shift-click to select a range (p. 52). Editing a
 selected name with Return uses `bus.rename` for several selected busses: numbers or capital letters increment from the
@@ -177,11 +186,9 @@ are one transaction and one undo step. The connection and Add Bus styles are sco
 
 ## Not yet
 
-Creating and displaying group/effect children in Audio Connections and listing them in routing menus; external devices
-and Control Room (pp. 35–53); direct routing, an output with several destinations of which one or a sum plays (pp.
-492–494); send panners and Link Panners (p. 556); automation of the sends; the sends in the inspector, and Add Effect
-Track to Send in a send slot's context menu, where the reference has it. Channel-parent edges also need integration with
-track preset/archive transfer, related-channel lists and complete-signal-path render in place.
+External devices and Control Room (pp. 35–53); direct routing, an output with several destinations of which one or a sum
+plays (pp. 492–494); send panners and Link Panners (p. 556); automation of the sends; the sends in the inspector, and
+Add Effect Track to Send in a send slot's context menu, where the reference has it.
 
 ## Checks
 
@@ -195,6 +202,11 @@ track preset/archive transfer, related-channel lists and complete-signal-path re
   bus levels; mapped child creation, invalid mappings, project reset and removing selected parents with their children;
   range and toggle selection, numbered and lettered bulk names, context-menu and Backspace removal, and consecutive or
   repeated port assignment, each with undo.
+- `tests/audioconnections_ui_tests.cpp` also checks group/effect child creation and mapping, qualified choices, child
+  rename, collapse, removal and undo, Add Track choices, and input/output feedback through group and hardware children.
+  `tests/mixerwindow_tests.cpp` checks child sends and exclusion through a parent's off sends.
+  `tests/trackpresets_tests.cpp`, `tests/renderinplace_tests.cpp` and `tests/mixerviews_tests.cpp` cover child
+  destinations in file transfer, complete-path rendering and connected-channel lists.
 - `tests/bus_tests.cpp`: group/effect child mappings and invalid parents, graph entry before inserts, nested mapped
   playback and solo, cycle prevention through outputs and off sends, parent removal and subtree duplication with undo,
   project persistence and XML fallback, preserving children when hardware presets change, pasting child sends without

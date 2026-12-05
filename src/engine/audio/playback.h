@@ -30,12 +30,12 @@ namespace gnubase::engine
 	{
 		time::Samples start = 0;
 		time::Samples end = 0;
-		FadeShape shape = FadeShape::Linear;
+		Fade curve; // its shape or points; the length isn't used
 		bool out = false;
 
-		// The gain at a position (fades.h): a fade in at start + n has fadeGain(shape, n / (end - start)), a fade
-		// out at end - n has fadeGain(shape, n / (end - start)). So a fade in and a fade out over the same range,
-		// with mirrored shapes, add up to 1 at every sample.
+		// The gain at a position (fades.h): a fade in at start + n has fadeGain(curve, n / (end - start)), a fade
+		// out at end - n has fadeGain(curve, n / (end - start)). So a fade in and a fade out over the same range,
+		// with mirrored curves, add up to 1 at every sample.
 		double gainAt(time::Samples position) const noexcept;
 	};
 

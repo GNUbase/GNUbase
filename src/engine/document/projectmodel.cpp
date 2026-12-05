@@ -1626,6 +1626,37 @@ namespace gnubase::engine
 			return result;
 		}
 
+		Json createRackInstrument(Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			const std::string instrument = parameters.at("instrument").get<std::string>();
+			const processors::BuiltinInfo* info = processors::findBuiltin(instrument);
+			require(info != nullptr && info->instrument, "select a built-in instrument");
+			const std::string name = parameters.value("name", std::string());
+			const std::string title = name.empty() ? info->name : name;
+			const auto make = [&](const Json& arguments)
+			{
+				CommandContext inner(arguments, &context);
+				return addTrack(project, inner);
+			};
+			const ObjectId root = projectFolder(project, "Rack Instruments", context);
+			const ObjectId folder =
+				make({{"type", "folder"}, {"name", title}, {"parent", root}}).at("track").at("id").get<ObjectId>();
+			Json arguments = {
+				{"type", "rackInstrument"}, {"name", title}, {"instrument", instrument}, {"parent", folder}};
+			if (parameters.contains("output"))
+				arguments["output"] = parameters.at("output");
+			Json result = make(arguments);
+			result["folder"] = folder;
+			result["midiTrack"] = 0;
+			if (parameters.value("midiTrack", true))
+				result["midiTrack"] =
+					make({{"type", "midi"}, {"name", title}, {"output", result.at("channel").at("id")}})
+						.at("track")
+						.at("id");
+			return result;
+		}
+
 		// Disconnects every channel whose input, output or send destination is one of the given objects.
 		void disconnect(Project& project, std::vector<ObjectId> gone, CommandContext& context)
 		{
@@ -2863,10 +2894,17 @@ namespace gnubase::engine
 				Json children = Json::array();
 				for (const Bus& child : project.busses)
 					if (child.parent == bus.id)
-						children.push_back({{"name", child.name}, {"format", formatName(child.format)},
-							{"parentChannels", child.parentChannels}, {"volume", child.volume}});
+					{
+						Json entry = {{"name", child.name}, {"format", formatName(child.format)},
+							{"parentChannels", child.parentChannels}, {"volume", child.volume}};
+						if (!(child.sections == ChannelSections{}))
+							entry.update(toJson(child.sections));
+						children.push_back(std::move(entry));
+					}
 				Json entry = {{"name", bus.name}, {"format", formatName(bus.format)}, {"ports", bus.ports},
 					{"children", std::move(children)}, {"volume", bus.volume}};
+				if (!(bus.sections == ChannelSections{}))
+					entry.update(toJson(bus.sections));
 				if (mainMix)
 					entry["mainMix"] = bus.mainMix;
 				busses.push_back(std::move(entry));
@@ -2949,14 +2987,20 @@ namespace gnubase::engine
 					const ObjectId parent = project.newId();
 					created.push_back({parent, item.at("name").get<std::string>(), direction, format(item),
 						item.value("ports", std::vector<std::string>()), 0, {}, false,
-						std::clamp(item.value("volume", 0.0), g_minChannelVolume, project.maxVolume)});
+						std::clamp(item.value("volume", 0.0), g_minChannelVolume, project.maxVolume),
+						sectionsFromJson(item)});
 					for (const Json& child : item.value("children", Json::array()))
 						created.push_back({project.newId(), child.at("name").get<std::string>(), direction,
 							format(child), {}, parent, parentChannelsFromJson(child.at("parentChannels")), false,
-							std::clamp(child.value("volume", 0.0), g_minChannelVolume, project.maxVolume)});
+							std::clamp(child.value("volume", 0.0), g_minChannelVolume, project.maxVolume),
+							sectionsFromJson(child)});
 				}
 			}
 			catch (const Json::exception& error)
+			{
+				throw CommandError(std::string("the preset is invalid: ") + error.what());
+			}
+			catch (const std::invalid_argument& error)
 			{
 				throw CommandError(std::string("the preset is invalid: ") + error.what());
 			}
@@ -5314,7 +5358,8 @@ namespace gnubase::engine
 			{"bus.applyPreset", 1,
 				"Replaces the project's busses of a direction with a preset's (see bus.presets). Channels that used "
 				"the old busses move to the new bus at the same place, or to none (inputs) or the main mix "
-				"(outputs). Returns the new busses.",
+				"(outputs). Restores saved Pre, EQ and Strip sections; old presets have them off. Returns the new "
+				"busses.",
 				presetName,
 				{{"type", "object"}, {"properties", {{"busses", {{"type", "array"}}}}}, {"required", {"busses"}}},
 				false},
@@ -5322,7 +5367,8 @@ namespace gnubase::engine
 		addControl(engine,
 			{"bus.savePreset", 1,
 				"Saves the project's busses of a direction as a user preset, for every project (the user setting "
-				"audio.busPresets), replacing one of the same name. A preset named Default is applied to new projects.",
+				"audio.busPresets), replacing one of the same name. Includes parent and child Pre, EQ and Strip "
+				"settings. A preset named Default is applied to new projects.",
 				presetName, noResult, false},
 			[this, &engine](CommandContext& context)
 			{
@@ -5370,6 +5416,21 @@ namespace gnubase::engine
 				return Json::object();
 			});
 
+		addEdit(engine,
+			{"instrument.createRack", 1,
+				"Creates a built-in rack instrument in an instance folder under the top-level Rack Instruments folder, "
+				"reusing the first folder of that name or adding it. name defaults to the processor's name. output "
+				"is its audio destination, as in track.add. midiTrack (default true) also creates a MIDI track at the "
+				"top level, named after and routed to the instrument. All additions are one undo step; failure adds "
+				"nothing. Returns the return track and channel, instance folder id and MIDI track id (0 if omitted).",
+				objectSchema({{"instrument", stringSchema}, {"name", stringSchema}, {"output", idSchema},
+								 {"midiTrack", booleanSchema}},
+					{"instrument"}),
+				objectSchema({{"track", {{"type", "object"}}}, {"channel", {{"type", "object"}}}, {"folder", idSchema},
+								 {"midiTrack", idSchema}},
+					{"track", "channel", "folder", "midiTrack"}),
+				false},
+			"Add Rack Instrument", createRackInstrument);
 		add(engine,
 			{"track.add", 1,
 				"Adds a track and its channel. Tracks go into a folder with parent, at index among its tracks "
