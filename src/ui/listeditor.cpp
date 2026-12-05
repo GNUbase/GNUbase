@@ -238,7 +238,12 @@ namespace gnubase::ui
 			R"(title="Insert Event Type"/><button id="list-length-quantize" menu="list-length-menu" )"
 			R"(title="Length Quantize"/><valuefield id="list-insert-velocity" min="1" max="127" default="100" )"
 			R"(step="1" decimals="0" title="Note Insert Velocity"/><span class="separator"/>)"
-			R"(<button id="list-event-colors" menu="list-event-colors-menu" title="Event Colors"/></div>)"
+			R"(<button id="list-event-colors" menu="list-event-colors-menu" title="Event Colors"/>)"
+			// The window zone controls (p. 1249): Show/Hide Value Display and Set up Window Layout.
+			R"(<div class="spacer"/><button id="list-value-display" class="icon-only" layout="showValueDisplay" )"
+			R"(title="Show/Hide Value Display"><svg class="icon" src="../icons/layout-right-zone.svg"/></button>)"
+			R"(<button id="list-layout" class="icon-only" menu="list-layout-menu" title="Set up Window Layout">)"
+			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
 			R"(<div class="toolbar list-editor-filters"><button id="list-focus" menu="list-focus-menu" title="Focus"/>)" +
 			filters + R"(</div><div class="list-editor-header list-row">)" + header +
 			R"(<div class="list-event-lane"><ruler class="list-ruler"/></div><div class="list-value-lane"/></div>)"
@@ -269,6 +274,9 @@ namespace gnubase::ui
 				 R"(<menu id="list-focus-menu">)" + focuses + "</menu>",
 				 R"(<menu id="list-event-colors-menu">)" + schemes +
 					 R"(<menuitem event-colors-setup="">Setup...</menuitem></menu>)",
+				 std::string(R"(<menu id="list-layout-menu"><menuitem type="toggle" layout="showFilters">Filters)"
+							 R"(</menuitem><menuitem type="toggle" layout="showValueDisplay">Value Display</menuitem>)"
+							 R"(</menu>)"),
 				 std::string(R"(<menu id="list-articulations-menu"/>)")})
 		{
 			const Rml::ElementPtr holder = document->CreateElement("div");
@@ -588,6 +596,12 @@ namespace gnubase::ui
 		if (root == nullptr)
 			return;
 		root->SetAttribute("tool", m_tool);
+		// Set up Window Layout (pp. 1244, 1249): the style sheet hides what the view doesn't show.
+		const bool filters = m_view.value("showFilters", true);
+		const bool values = m_view.value("showValueDisplay", true);
+		setClass(root, "no-filters", !filters);
+		setClass(root, "no-value-display", !values);
+		setClass(root->QuerySelector("#list-value-display"), "checked", values);
 		Rml::ElementList buttons;
 		root->QuerySelectorAll(buttons, ".list-tool");
 		for (Rml::Element* button : buttons)
@@ -632,9 +646,11 @@ namespace gnubase::ui
 						}
 						continue;
 					}
+					const std::string layout = attribute(*item, "layout");
 					setChecked(*item,
 						attribute(*item, "insert-type") == m_insertType || attribute(*item, "length") == length ||
-							attribute(*item, "focus") == m_focus || attribute(*item, "event-colors") == colors);
+							attribute(*item, "focus") == m_focus || attribute(*item, "event-colors") == colors ||
+							(layout == "showFilters" && filters) || (layout == "showValueDisplay" && values));
 				}
 			}
 		setAttribute(root->QuerySelector("#list-insert-velocity"), "value",
@@ -1201,6 +1217,14 @@ namespace gnubase::ui
 		if (target.HasAttribute("articulation") && target.GetTagName() == "menuitem")
 		{
 			chooseArticulation(attribute(target, "articulation"));
+			return;
+		}
+		// Set up Window Layout's items and Show/Hide Value Display, whose click can be on its icon.
+		if (const Rml::Element* layout = target.HasAttribute("layout") ? &target : target.GetParentNode();
+			layout != nullptr && layout->HasAttribute("layout"))
+		{
+			const std::string name = attribute(*layout, "layout");
+			setView({{name, !m_view.value(name, true)}});
 			return;
 		}
 		if (target.HasAttribute("list-tool"))

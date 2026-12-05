@@ -635,6 +635,54 @@ TEST_CASE("the filters bar hides event types and the Focus menu shows the select
 	CHECK(f.has(row("controller", f.events[5]), "selected"));
 }
 
+TEST_CASE("Set up Window Layout and Show/Hide Value Display hide the filters bar and the value display", "[ui]")
+{
+	Fixture f;
+	const auto visible = [&](const std::string& selector)
+	{
+		const Json found = f.elements(selector);
+		return !found.empty() && found.at(0).at("visible").get<bool>();
+	};
+	const std::string rowLane = row("note", f.low) + " .list-event-lane";
+	const double wide = f.box(rowLane).at("width").get<double>();
+	CHECK(visible(".list-editor-filters"));
+	CHECK(visible(row("note", f.low) + " .list-value-lane"));
+	CHECK(f.has("#list-value-display", "checked"));
+
+	// Set up Window Layout's Value Display hides it (reference manual pp. 1249, 1252): the event display takes its
+	// room, and the ruler stays over it.
+	f.click(of("#list-layout"));
+	CHECK(f.elements("#list-layout-menu menuitem[layout=showValueDisplay]").at(0).at("attributes").contains("checked"));
+	f.click(of("#list-layout-menu menuitem[layout=showValueDisplay]"));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("showValueDisplay") == false; }));
+	REQUIRE(f.app.waitUntil([&] { return !visible(row("note", f.low) + " .list-value-lane"); }));
+	CHECK(!visible(".list-editor-header .list-value-lane"));
+	CHECK(!f.has("#list-value-display", "checked"));
+	CHECK(f.box(rowLane).at("width").get<double>() > wide);
+	CHECK(f.box(".list-editor-header .list-event-lane").at("x") == f.box(rowLane).at("x"));
+	CHECK(f.box(".list-editor-header .list-event-lane").at("width") == f.box(rowLane).at("width"));
+
+	// Show/Hide Value Display on the toolbar shows it again (p. 1249).
+	f.click(of("#list-value-display"));
+	REQUIRE(f.app.waitUntil([&] { return visible(row("note", f.low) + " .list-value-lane"); }));
+	CHECK(f.view().at("showValueDisplay") == true);
+	CHECK(f.has("#list-value-display", "checked"));
+	CHECK(f.box(rowLane).at("width").get<double>() == wide);
+
+	// Filters hides the filters bar (p. 1250); the rows stay as they were.
+	f.click(of("#list-layout"));
+	f.click(of("#list-layout-menu menuitem[layout=showFilters]"));
+	REQUIRE(f.app.waitUntil([&] { return !visible(".list-editor-filters"); }));
+	CHECK(f.view().at("showFilters") == false);
+	CHECK(f.types().size() == 8);
+	CHECK(!f.elements("#list-layout-menu menuitem[layout=showFilters]").at(0).at("attributes").contains("checked"));
+
+	// What the engine API sets shows too.
+	f.app.call("editor.set", {{"editor", "window"}, {"showFilters", true}, {"showValueDisplay", false}});
+	REQUIRE(f.app.waitUntil([&] { return visible(".list-editor-filters"); }));
+	REQUIRE(f.app.waitUntil([&] { return !visible(row("note", f.low) + " .list-value-lane"); }));
+}
+
 TEST_CASE("the list editor draws, erases and moves events and edits values in the value display", "[ui]")
 {
 	Fixture f;
