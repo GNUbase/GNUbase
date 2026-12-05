@@ -9,7 +9,8 @@
      items close the start screen with their result; ProjectFiles opens it again once it acted on the row:
      forget-recent and clear-recent remove the selected or every recent project from the list, rename-template asks
      for the selected template's new name (save-template.rml) and delete-template whether to delete it
-     (delete-template.rml). Show in File Explorer (.reveal, Show in Finder on macOS) has no result: it opens the
+     (delete-template.rml); rename-recent and rename-location ask for the selected project file's new name, and
+     delete-recent and delete-location whether to delete it, in the same dialogs. Show in File Explorer (.reveal, Show in Finder on macOS) has no result: it opens the
      selected row's folder and leaves the start screen open. hub-settings opens the Hub Settings dialog (hub-settings.rml). #start-location has the
      hub's Project Location fields, under the ids the Hub Settings dialog has them, and shows while the user setting
      hub.showProjectLocation is on: what they hold is set when the start screen closes, before it acts. Creating a
@@ -139,11 +140,15 @@
 		</menu>
 		<menu id="start-recent-menu">
 			<menuitem id="forget-recent" result="forget-recent">Remove from List</menuitem>
-			<menuitem id="clear-recent" result="clear-recent">Clear List</menuitem>
 			<menuitem id="reveal-recent" class="reveal">Show in File Explorer</menuitem>
+			<menuitem id="rename-recent" result="rename-recent">Rename...</menuitem>
+			<menuitem id="delete-recent" result="delete-recent">Delete...</menuitem>
+			<menuitem id="clear-recent" result="clear-recent">Clear List</menuitem>
 		</menu>
 		<menu id="start-locations-menu">
 			<menuitem id="reveal-location" class="reveal">Show in File Explorer</menuitem>
+			<menuitem id="rename-location" result="rename-location">Rename...</menuitem>
+			<menuitem id="delete-location" result="delete-location">Delete...</menuitem>
 		</menu>
 	</dialog>
 </body>

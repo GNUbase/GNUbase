@@ -202,12 +202,16 @@ namespace gnubase::ui
 		// The Hub Settings dialog's Add User Location: asks for a folder and adds it to the dialog's list.
 		void addUserLocation(Rml::ElementDocument& dialog);
 		// The start screen's context menus (reference manual pp. 122-123) close it and act on the row it selected:
-		// renameTemplate asks for the template's new name (save-template.rml), deleteTemplate whether to delete it
-		// (delete-template.rml). Afterwards, also after Cancel or a failure, reopenStartScreen opens the start screen
-		// in the window again, unless quitting closed the dialog or the window went. thenStartScreen is a command's
-		// done that shows its error (reportFailure) and then reopens the start screen.
-		void renameTemplate(Window& window, const std::string& name);
-		void deleteTemplate(Window& window, const std::string& name);
+		// askRename asks for the new name of a template or a project file (save-template.rml under the title, starting
+		// with name) and sends command with the parameters and the new name as nameKey; askDelete asks whether to
+		// delete it (delete-template.rml under the title, with the message) and sends command with the parameters.
+		// Afterwards, also after Cancel or a failure, reopenStartScreen opens the start screen in the window again,
+		// unless quitting closed the dialog or the window went. thenStartScreen is a command's done that shows its
+		// error (reportFailure) and then reopens the start screen.
+		void askRename(Window& window, const char* title, const std::string& name, const char* command,
+			engine::Json parameters, const char* nameKey);
+		void askDelete(Window& window, const char* title, const std::string& message, const char* command,
+			engine::Json parameters);
 		void reopenStartScreen(WindowId id);
 		std::function<void(const engine::Result&)> thenStartScreen(Window& window);
 

@@ -268,8 +268,8 @@ namespace gnubase::ui
 				}
 			};
 			menu("start-templates", {"rename-template", "delete-template", "reveal-template"});
-			menu("start-recent", {"forget-recent", "reveal-recent"});
-			menu("start-locations", {"reveal-location"});
+			menu("start-recent", {"forget-recent", "reveal-recent", "rename-recent", "delete-recent"});
+			menu("start-locations", {"reveal-location", "rename-location", "delete-location"});
 		}
 
 		// Whether a modal document other than own is open in the context, such as the fade editor.
@@ -531,9 +531,24 @@ namespace gnubase::ui
 				{
 					const std::string name = selected(closed, "start-templates", m_templates);
 					if (!name.empty() && result == "rename-template")
-						renameTemplate(window, name);
+						askRename(
+							window, "Rename Template", name, "project.renameTemplate", {{"name", name}}, "newName");
 					else if (!name.empty())
-						deleteTemplate(window, name);
+						askDelete(window, "Delete Template", "Delete the template " + name + "? Its file is deleted.",
+							"project.deleteTemplate", {{"name", name}});
+				}
+				else if (result == "rename-recent" || result == "rename-location" || result == "delete-recent" ||
+					result == "delete-location")
+				{
+					const bool recent = result == "rename-recent" || result == "delete-recent";
+					const std::string file = selectedFile(closed, recent ? "start-recent" : "start-locations");
+					const std::string name = std::filesystem::u8path(file).stem().u8string();
+					if (!file.empty() && result.rfind("rename", 0) == 0)
+						askRename(window, "Rename Project", name, "project.renameFile", {{"file", file}}, "name");
+					else if (!file.empty())
+						askDelete(window, "Delete Project",
+							"Delete the project file " + file + "? Its folder and media stay.", "project.deleteFile",
+							{{"file", file}});
 				}
 			});
 	}
@@ -554,16 +569,17 @@ namespace gnubase::ui
 			openStartScreen(*window);
 	}
 
-	void ProjectFiles::renameTemplate(Window& window, const std::string& name)
+	void ProjectFiles::askRename(Window& window, const char* title, const std::string& name, const char* command,
+		Json parameters, const char* nameKey)
 	{
 		openDialog(
 			window.id(), "save-template.rml",
-			[name](Rml::ElementDocument* dialog)
+			[name, title](Rml::ElementDocument* dialog)
 			{
 				if (dialog == nullptr)
 					return;
-				if (Rml::Element* title = dialog->QuerySelector(".dialog-titlebar"))
-					title->SetInnerRML("Rename Template");
+				if (Rml::Element* titlebar = dialog->QuerySelector(".dialog-titlebar"))
+					titlebar->SetInnerRML(title);
 				if (auto* field = dynamic_cast<Rml::ElementFormControlInput*>(dialog->GetElementById("template-name")))
 				{
 					field->SetValue(name);
@@ -571,34 +587,43 @@ namespace gnubase::ui
 					field->Select(); // typing replaces the name
 				}
 			},
-			[this, name, then = thenStartScreen(window), id = window.id()](
-				Rml::ElementDocument& dialog, const std::string& result)
+			[this, name, command, parameters = std::move(parameters), nameKey, then = thenStartScreen(window),
+				id = window.id()](Rml::ElementDocument& dialog, const std::string& result)
 			{
 				const auto* field = dynamic_cast<Rml::ElementFormControl*>(dialog.GetElementById("template-name"));
 				const std::string newName = field != nullptr ? field->GetValue() : std::string();
 				if (result == "ok" && !newName.empty() && newName != name)
-					m_binding.send("project.renameTemplate", {{"name", name}, {"newName", newName}}, then);
+				{
+					Json request = parameters;
+					request[nameKey] = newName;
+					m_binding.send(command, request, then);
+				}
 				else
+				{
 					reopenStartScreen(id);
+				}
 			});
 	}
 
-	void ProjectFiles::deleteTemplate(Window& window, const std::string& name)
+	void ProjectFiles::askDelete(
+		Window& window, const char* title, const std::string& message, const char* command, Json parameters)
 	{
 		openDialog(
 			window.id(), "delete-template.rml",
-			[name](Rml::ElementDocument* dialog)
+			[title, message](Rml::ElementDocument* dialog)
 			{
-				if (Rml::Element* message =
-						dialog != nullptr ? dialog->GetElementById("delete-template-message") : nullptr)
-					message->SetInnerRML(
-						Rml::StringUtilities::EncodeRml("Delete the template " + name + "? Its file is deleted."));
+				if (dialog == nullptr)
+					return;
+				if (Rml::Element* titlebar = dialog->QuerySelector(".dialog-titlebar"))
+					titlebar->SetInnerRML(title);
+				if (Rml::Element* text = dialog->GetElementById("delete-template-message"))
+					text->SetInnerRML(Rml::StringUtilities::EncodeRml(message));
 			},
-			[this, name, then = thenStartScreen(window), id = window.id()](
+			[this, command, parameters = std::move(parameters), then = thenStartScreen(window), id = window.id()](
 				Rml::ElementDocument&, const std::string& result)
 			{
 				if (result == "ok")
-					m_binding.send("project.deleteTemplate", {{"name", name}}, then);
+					m_binding.send(command, parameters, then);
 				else
 					reopenStartScreen(id);
 			});

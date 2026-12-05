@@ -74,6 +74,12 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   folders directly in it, since each project has a folder of its own, by location in the setting's order and then by
   file, each with the name `project.recent` gives it and its location. Deeper folders aren't searched, and a location
   that isn't there has none.
+- **Renaming and deleting project files.** `project.renameFile` renames a `.dawproject` file in its folder to another
+  file name that no file there has (one that differs only in case is the same file where the file system folds case),
+  and `project.deleteFile` deletes one; the recent projects that name it follow, to the new file or out of the list.
+  The project folder, its media and the `<name> media` folder that a load extracted into stay: the reference manual
+  (p. 122) doesn't say what else goes, and they may be shared with other versions of the project. Both refuse the open
+  project's file, which Save As renames.
 - **Auto save.** `project.autoSave` saves a copy of a project that changed since it was last saved or auto saved into
   the folder `Auto Saves` of its project folder as `<name>-01.bak`, `<name>-02.bak` and so on, up to the user setting
   `project.autoSaveFiles` (5), after which the oldest is overwritten. The name is the one versions take: `Song` for
@@ -168,7 +174,9 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   File Explorer (Show in Finder on macOS, Show in File Manager on Linux), in every list's menu, opens the folder of the
   row's file with the OS (`AppUi::openExternallyWith`, as the script console's folders do) and leaves the start
   screen open; it doesn't select the file in the folder. The third list, User Locations, has the projects of
-  `project.inLocations`, which Open, a double click or Enter open as the recent projects do.
+  `project.inLocations`, which Open, a double click or Enter open as the recent projects do. Rename... and Delete... in
+  the menus of the recent projects and of the user locations ask as the templates' do, under the titles Rename Project
+  and Delete Project, and rename or delete the project's file (`project.renameFile`, `project.deleteFile`).
 - **Project location** (reference manual pp. 120, 122, 124). Create and Create Empty Project ask for the project's
   folder in a folder dialog (Select Project Folder) and make it, unless the user setting `hub.useDefaultLocation` is on:
   then the project goes into `hub.projectFolderName`, or `Untitled` without one, in `hub.defaultLocation` without
@@ -239,9 +247,8 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 ## Not yet
 
 The reference's hub beyond the start screen, its project location and user locations (audio settings, Move Up/Move
-Down for the recent projects and templates, sorting, project previews, web content); renaming and deleting the files
-of recent projects and of the user locations' projects from the context menus; Show in File Explorer selecting the
-file in its folder; templates' descriptions and categories; Recent Projects in the File
+Down for the recent projects and templates, sorting, project previews, web content); Show in File Explorer selecting
+the file in its folder; templates' descriptions and categories; Recent Projects in the File
 menu; asking whether to keep audio recorded since the last save on Revert; Close and several open projects with Activate
 Project; the time of the last edit in auto save names; Run Setup on Create New Project and Open Last Project on Startup.
 
@@ -276,8 +283,9 @@ answer, a question asked in a panel's own window that closes with it leaving the
 start screen's buttons and double clicks, creating a project in the folder a dialog chose or in the default location and
 Save proposing it there, an error for a project folder that can't be made, the Hub Settings dialog and the start
 screen's Project Location fields, hidden until Show Project Location is on, setting the hub's settings, the Hub
-Settings' user locations added, moved and removed and their projects opened from the start screen (with
-`project.inLocations` on its own), Show in File Explorer in the three lists' menus, its context
+Settings' user locations added, moved and removed and their projects opened, renamed and deleted from the start
+screen (with `project.inLocations`, `project.renameFile` and `project.deleteFile` on their own), Show in File Explorer
+in the three lists' menus, its context
 menus removing recent projects and renaming and deleting templates (with the engine's `project.renameTemplate` and
 `project.deleteTemplate` on their own), a failed rename's error opening before the start screen again and quitting while
 they ask not opening it again, Save as Template and Back up Project, and the error dialog for a failed save and backup,

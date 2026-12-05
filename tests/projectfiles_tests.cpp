@@ -829,6 +829,41 @@ TEST_CASE(
 		Json{{"file", utf8(first / "Song" / "Song.dawproject")}, {"name", "Song"}, {"location", utf8(first)}});
 }
 
+TEST_CASE("project files are renamed and deleted, and the recent projects follow, but not the open project's",
+	"[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const fs::path song = dir.path() / "Song.dawproject";
+	const fs::path other = dir.path() / "Other.dawproject";
+	run(client, "project.save", {{"path", utf8(other)}});
+	run(client, "project.save", {{"path", utf8(song)}});
+	CHECK_THAT(
+		reject(client, "project.renameFile", {{"file", utf8(song)}, {"name", "Tune"}}), ContainsSubstring("open"));
+	CHECK_THAT(reject(client, "project.deleteFile", {{"file", utf8(song)}}), ContainsSubstring("open"));
+	run(client, "project.new");
+
+	// Renamed in its folder, under a file name that no other file there has; the recent project follows.
+	CHECK_THAT(
+		reject(client, "project.renameFile", {{"file", utf8(song)}, {"name", "Other"}}), ContainsSubstring("already"));
+	CHECK_THAT(
+		reject(client, "project.renameFile", {{"file", utf8(song)}, {"name", "a/b"}}), ContainsSubstring("name"));
+	const fs::path tune = dir.path() / "Tune.dawproject";
+	CHECK(run(client, "project.renameFile", {{"file", utf8(song)}, {"name", "Tune"}}).at("file") == utf8(tune));
+	CHECK(fs::is_regular_file(tune));
+	CHECK(!fs::exists(song));
+	CHECK(recent(client) == std::vector<std::string>{utf8(tune), utf8(other)});
+
+	// Deleted, and out of the recent projects; only project files.
+	std::ofstream(dir.path() / "notes.txt") << "x";
+	CHECK_THAT(reject(client, "project.deleteFile", {{"file", utf8(dir.path() / "notes.txt")}}),
+		ContainsSubstring("no project file"));
+	run(client, "project.deleteFile", {{"file", utf8(tune)}});
+	CHECK(!fs::exists(tune));
+	CHECK(recent(client) == std::vector<std::string>{utf8(other)});
+}
+
 TEST_CASE("save and load succeed when the recent projects can't be written", "[integration]")
 {
 	const test::TempDir dir;
@@ -2571,8 +2606,9 @@ TEST_CASE("the Hub Settings dialog and the start screen's Project Location set t
 	click(app, "#start-screen button[result=cancel]");
 }
 
-TEST_CASE(
-	"Hub Settings adds, removes and moves user locations, and the start screen opens and shows their projects", "[ui]")
+TEST_CASE("Hub Settings adds, removes and moves user locations, and the start screen opens, renames and deletes their "
+		  "projects",
+	"[ui]")
 {
 	test::UiApp app({900, 640});
 	app.appUi().showProject();
@@ -2646,6 +2682,28 @@ TEST_CASE(
 	click(app, "#start-locations listitem", 2);
 	REQUIRE(app.waitUntil([&app, &take] { return location(app) == utf8(fs::absolute(take)); }));
 	CHECK(!shown(app, "#start-screen"));
+
+	// Rename... and Delete... in the menus of the user locations and the recent projects act on the project's file,
+	// and the start screen opens again with the lists as they are then.
+	app.call("project.new");
+	app.appUi().openStartScreen();
+	rightClick("#start-locations listitem");
+	click(app, "#rename-location");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#template-name"); }));
+	CHECK(elements(app, "#template-name").at(0).at("attributes").at("value") == "Take");
+	app.ui().text(std::nullopt, "Live");
+	click(app, "#save-template-dialog button.primary");
+	REQUIRE(app.waitUntil([&texts] { return texts("#start-locations listitem") == std::vector<std::string>{"Live"}; }));
+	CHECK(fs::is_regular_file(b / "Take" / "Live.dawproject"));
+	CHECK(texts("#start-recent listitem").at(0) == "Live");
+	rightClick("#start-recent listitem[value=0]");
+	click(app, "#delete-recent");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#delete-template-dialog"); }));
+	click(app, "#delete-template-confirm");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+	REQUIRE(app.waitUntil([&texts] { return texts("#start-locations listitem").empty(); }));
+	CHECK(!fs::exists(b / "Take" / "Live.dawproject"));
+	click(app, "#start-screen button[result=cancel]");
 }
 
 TEST_CASE("quitting while the start screen's menu asks about a template doesn't open the start screen again", "[ui]")
