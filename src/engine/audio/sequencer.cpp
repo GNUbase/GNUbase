@@ -1430,7 +1430,8 @@ namespace gnubase::engine
 
 		// The kinds found, in time order; at one position by track, then kind, so a bank select precedes its program.
 		// Per MIDI channel, the earlier bank select (CC 0 or CC 32) chased for tracks heard again, known by the time
-		// its program comes: the controllers' kinds come before the programs'.
+		// its program comes: the controllers' kinds come before the programs', so the touched kinds go in kind order.
+		std::sort(m_chasedOrder.begin(), m_chasedOrder.begin() + static_cast<std::ptrdiff_t>(m_touchedCount));
 		std::array<const Chased*, 16> bank{};
 		for (size_t t = 0; t < m_touchedCount; ++t)
 		{

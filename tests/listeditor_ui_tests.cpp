@@ -399,10 +399,10 @@ TEST_CASE("the list editor shows, filters, draws and edits registered and assign
 	// A typed Subtype and Main Value edit the event, with Ctrl (Cmd) to the value (p. 1254).
 	f.type(reg + " textdisplay[field=subtype]", "259", "Ctrl+Enter");
 	REQUIRE(f.app.waitUntil([&] { return f.event("controllers", registered).at("number") == 259; }));
-	CHECK(f.cell(reg, "subtype") == "259");
+	REQUIRE(f.app.waitUntil([&] { return f.cell(reg, "subtype") == "259"; }));
 	f.type(reg + " textdisplay[field=value]", "16383", "Ctrl+Enter");
 	REQUIRE(f.app.waitUntil([&] { return f.event("controllers", registered).at("value").get<double>() == 1.0; }));
-	CHECK(f.cell(reg, "value") == "16383");
+	REQUIRE(f.app.waitUntil([&] { return f.cell(reg, "value") == "16383"; }));
 }
 
 TEST_CASE("the draw tool shows the pencil over the event display and the erase tool the eraser over the rows", "[ui]")
