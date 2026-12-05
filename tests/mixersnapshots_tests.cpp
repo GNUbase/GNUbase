@@ -202,6 +202,8 @@ TEST_CASE("mixer snapshots are named, updated, at most ten and saved with the pr
 		Json{{"snapshot", 2}, {"name", "Chorus"}, {"notes", ""}});
 	CHECK(f.call("mixer.setSnapshot", {{"snapshot", 2}, {"notes", "louder"}}).at("name") == "Chorus");
 	CHECK_THAT(f.fails("mixer.setSnapshot", {{"snapshot", 3}, {"name", "x"}}), ContainsSubstring("no snapshot 3"));
+	CHECK_THAT(f.fails("mixer.saveSnapshot", {{"name", ""}}), ContainsSubstring("a snapshot needs a name"));
+	CHECK(f.call("mixer.snapshots").at("snapshots").size() == 2);
 
 	// Update takes the settings of now, keeping the name and notes.
 	f.call("channel.set", {{"channel", audio}, {"volume", -12.0}});
@@ -240,4 +242,49 @@ TEST_CASE("mixer snapshots are named, updated, at most ten and saved with the pr
 	f.call("channel.set", {{"channel", audio}, {"volume", 0.0}});
 	f.call("mixer.recallSnapshot", {{"snapshot", 1}});
 	CHECK(f.find("channels", audio).at("volume") == -6.0);
+}
+
+TEST_CASE("a recalled send keeps its destination only where the channel may still send", "[unit]")
+{
+	Fixture f;
+	const ObjectId first = f.channel("effect");
+	const ObjectId second = f.channel("effect");
+	REQUIRE(first < second);
+	const ObjectId audio = f.channel("audio");
+	const ObjectId removed = f.channel("effect");
+	f.call("channel.set", {{"channel", first}, {"sends", {{{"send", 1}, {"destination", second}, {"on", true}}}}});
+	f.call("channel.set", {{"channel", audio}, {"sends", {{{"send", 1}, {"destination", removed}, {"on", true}}}}});
+	f.call("mixer.saveSnapshot");
+
+	// The sends turned around since the save: the recall checks for loops once all recalled channels have their
+	// saved sends, so the older channel's send comes back although the newer one sends to it until then.
+	f.call("channel.set", {{"channel", first}, {"sends", {{{"send", 1}, {"destination", 0}}}}});
+	f.call("channel.set", {{"channel", second}, {"sends", {{{"send", 1}, {"destination", first}, {"on", false}}}}});
+	// A destination removed since the save can't take sends any more.
+	f.call("track.remove", {{"track", f.find("channels", removed).at("track")}});
+	f.call("mixer.recallSnapshot", {{"snapshot", 1}});
+	CHECK(f.find("channels", first).at("sends").at(0).at("destination") == second);
+	CHECK(f.find("channels", second).at("sends").at(0).at("destination") == 0);
+	CHECK(f.find("channels", audio).at("sends").at(0).at("destination") == 0);
+}
+
+TEST_CASE("a recall keeps faders and send levels below a maximum volume lowered since the save", "[unit]")
+{
+	Fixture f;
+	const ObjectId audio = f.channel("audio");
+	const ObjectId effect = f.channel("effect");
+	const ObjectId output = f.call("project.get").at("busses").at(1).at("id").get<ObjectId>();
+	f.call("project.set", {{"maxVolume", 12.0}});
+	f.call("channel.set",
+		{{"channel", audio}, {"volume", 10.0}, {"sends", {{{"send", 1}, {"destination", effect}, {"level", 10.0}}}}});
+	f.call("bus.set", {{"bus", output}, {"volume", 10.0}});
+	f.call("mixer.saveSnapshot");
+	f.call("project.set", {{"maxVolume", 6.0}});
+	f.call("channel.set", {{"channel", audio}, {"volume", 0.0}, {"sends", {{{"send", 1}, {"level", 0.0}}}}});
+	f.call("bus.set", {{"bus", output}, {"volume", 0.0}});
+	f.call("mixer.recallSnapshot", {{"snapshot", 1}});
+	const Json channel = f.find("channels", audio);
+	CHECK(channel.at("volume") == 6.0);
+	CHECK(channel.at("sends").at(0).at("level") == 6.0);
+	CHECK(f.find("busses", output).at("volume") == 6.0);
 }

@@ -134,52 +134,47 @@ namespace gnubase::engine
 				context.emit("bus.volume.changed", {{"bus", toJson(bus)}});
 		}
 
-		// Inserts that are as saved stay, so that their plugins keep their automation. Sends keep their destination
-		// only where the channel may still send, as channel.pasteSettings does.
-		void recallChannel(const ProjectModel& model, Project& project, ObjectId id, const SnapshotChannel& saved,
-			const RecallSettings& what, CommandContext& context)
+		// Inserts that are as saved stay, so that their plugins keep their automation. The sends' destinations are
+		// checked once every recalled channel has its saved sends (keepSendableDestinations). Returns whether the
+		// inserts were replaced.
+		bool recallChannel(Project& project, ObjectId id, const SnapshotChannel& saved, const RecallSettings& what,
+			CommandContext& context)
 		{
 			Channel& channel = project.channels.at(id);
-			const Channel before = channel;
 			if (what.volume)
 				channel.volume = std::clamp(saved.volume, g_minChannelVolume, project.maxVolume);
-			bool replaced = false;
-			if (!isVca(project, channel))
+			if (isVca(project, channel))
+				return false;
+			if (what.pan)
 			{
-				if (what.pan)
-				{
-					channel.pan = saved.pan;
-					channel.panner = saved.panner;
-					channel.panLeft = saved.panLeft;
-					channel.panRight = saved.panRight;
-					channel.panBypass = saved.panBypass;
-				}
-				recallSections(channel.sections, saved.sections, what);
-				if (what.sends)
-				{
-					channel.sends = saved.sends;
-					for (Send& send : channel.sends)
-					{
-						send.level = std::clamp(send.level, g_minChannelVolume, project.maxVolume);
-						if (send.destination != 0 &&
-							(!isSendDestination(project, send.destination) ||
-								routingLoops(project, id, send.destination)))
-							send.destination = 0;
-					}
-				}
-				if (what.inserts && !sameInserts(project, channel, saved.slots))
-				{
-					replaceSlots(project, context, id, saved.slots);
-					replaced = true;
-				}
+				channel.pan = saved.pan;
+				channel.panner = saved.panner;
+				channel.panLeft = saved.panLeft;
+				channel.panRight = saved.panRight;
+				channel.panBypass = saved.panBypass;
 			}
-			const Channel& after = project.channels.at(id);
-			if (after == before)
-				return;
-			context.emit("channel.changed", {{"channel", toJson(after)}});
-			if (replaced)
-				for (const ObjectId slot : after.slots)
-					context.emit("plugin.added", {{"slot", model.describeSlot(project, slot)}});
+			recallSections(channel.sections, saved.sections, what);
+			if (what.sends)
+			{
+				channel.sends = saved.sends;
+				for (Send& send : channel.sends)
+					send.level = std::clamp(send.level, g_minChannelVolume, project.maxVolume);
+			}
+			if (!what.inserts || sameInserts(project, channel, saved.slots))
+				return false;
+			replaceSlots(project, context, id, saved.slots);
+			return true;
+		}
+
+		// A recalled send keeps its destination only where the channel may still send, as channel.pasteSettings
+		// does. Checked against the sends of all recalled channels as saved, so the order of the recall doesn't
+		// matter.
+		void keepSendableDestinations(Project& project, ObjectId id)
+		{
+			for (Send& send : project.channels.at(id).sends)
+				if (send.destination != 0 &&
+					(!isSendDestination(project, send.destination) || routingLoops(project, id, send.destination)))
+					send.destination = 0;
 		}
 
 		Json snapshotJson(const Project& project, size_t index)
@@ -258,6 +253,7 @@ namespace gnubase::engine
 				MixerSnapshot snapshot;
 				snapshot.name =
 					parameters.value("name", "Snapshot " + std::to_string(project.mixerSnapshots.size() + 1));
+				require(!snapshot.name.empty(), "a snapshot needs a name");
 				snapshot.notes = parameters.value("notes", std::string());
 				snapshot.channels = capture(project);
 				project.mixerSnapshots.push_back(std::move(snapshot));
@@ -341,6 +337,7 @@ namespace gnubase::engine
 							"no channel or bus " + std::to_string(id) + " in the project");
 				}
 				Json recalled = Json::array();
+				std::vector<std::pair<Channel, bool>> changed; // each recalled channel before, and if its inserts went
 				for (const SnapshotChannel& saved : snapshot.channels)
 				{
 					if (only && only->count(saved.id) == 0)
@@ -348,12 +345,30 @@ namespace gnubase::engine
 					const auto bus = std::find_if(project.busses.begin(), project.busses.end(),
 						[&saved](const Bus& candidate) { return candidate.id == saved.id; });
 					if (bus != project.busses.end())
+					{
 						recallBus(project, *bus, saved, what, context);
-					else if (project.channels.count(saved.id) != 0)
-						recallChannel(model, project, saved.id, saved, what, context);
-					else
+						recalled.push_back(saved.id);
+					}
+					else if (const auto channel = project.channels.find(saved.id); channel != project.channels.end())
+					{
+						Channel before = channel->second;
+						const bool replaced = recallChannel(project, saved.id, saved, what, context);
+						changed.emplace_back(std::move(before), replaced);
+						recalled.push_back(saved.id);
+					}
+				}
+				if (what.sends)
+					for (const auto& entry : changed)
+						keepSendableDestinations(project, entry.first.id);
+				for (const auto& [before, replaced] : changed)
+				{
+					const Channel& after = project.channels.at(before.id);
+					if (after == before)
 						continue;
-					recalled.push_back(saved.id);
+					context.emit("channel.changed", {{"channel", toJson(after)}});
+					if (replaced)
+						for (const ObjectId slot : after.slots)
+							context.emit("plugin.added", {{"slot", model.describeSlot(project, slot)}});
 				}
 				return Json{{"channels", std::move(recalled)}};
 			});

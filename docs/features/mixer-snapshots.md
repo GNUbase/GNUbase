@@ -16,7 +16,7 @@ pp. 444, 451-454). The mixer itself is in [mixer-window.md](mixer-window.md), th
   - `mixer.saveSnapshot` (Save Mixer Snapshot) saves the settings as they are now, up to 10 snapshots, called
     Snapshot N unless named.
   - `mixer.updateSnapshot` (Update Selected Snapshot) saves them again into a snapshot, keeping its name and notes.
-  - `mixer.setSnapshot` renames a snapshot or changes its notes (p. 453).
+  - `mixer.setSnapshot` renames a snapshot or changes its notes (pp. 451, 453).
   - `mixer.recallSnapshot` gives the channels and busses what the snapshot saved. The recall settings (p. 454) are its
     parameters: `pre`, `inserts`, `eq`, `strip`, `sends`, `pan` and `volume`, all on by default, and `channels`, the
     channels and busses to recall when only the selected ones are (Selected Channels only). Channels and busses added
