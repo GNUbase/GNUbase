@@ -940,9 +940,10 @@ namespace gnubase::engine
 		m_processors.insert(m_processors.begin(), m_source.get());
 	}
 
-	BusStrip::BusStrip(std::shared_ptr<ChannelState> state, double volume, const ChannelSections& sections)
-		: m_state(std::move(state)), m_volume(volume), m_values(sections), m_settings(stripParameters().size()),
-		  m_changes(stripParameters().size())
+	BusStrip::BusStrip(std::shared_ptr<ChannelState> state, double volume, const ChannelSections& sections,
+		MeterPosition meterPosition)
+		: m_state(std::move(state)), m_volume(volume), m_values(sections), m_meterPosition(meterPosition),
+		  m_settings(stripParameters().size()), m_changes(stripParameters().size())
 	{
 		for (const processors::ParameterInfo& parameter : stripParameters())
 		{
@@ -984,6 +985,8 @@ namespace gnubase::engine
 			m_set = true;
 		}
 		m_state->sections.processPre(m_changes, context.audio, context.channels, context.frames);
+		if (m_meterPosition == MeterPosition::Input)
+			m_state->meter.process(context.audio, context.channels, context.frames, m_sampleRate);
 		m_state->sections.processPost(m_changes, m_values.limiter.on, context.audio, context.channels, context.frames);
 		for (uint32_t frame = 0; frame < context.frames; ++frame)
 		{
@@ -991,7 +994,8 @@ namespace gnubase::engine
 			for (int c = 0; c < context.channels; ++c)
 				context.audio[c][frame] *= gain;
 		}
-		m_state->meter.process(context.audio, context.channels, context.frames, m_sampleRate);
+		if (m_meterPosition != MeterPosition::Input)
+			m_state->meter.process(context.audio, context.channels, context.frames, m_sampleRate);
 	}
 
 	void ChannelStrip::prepare(double sampleRate, uint32_t maxFrames)
