@@ -23,6 +23,7 @@
 #include <RmlUi/Core/Types.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -1319,7 +1320,7 @@ TEST_CASE("Shift-Alt routing shares a MIDI output only with the selected MIDI ch
 	const Added a = addTrack(app, "midi", "A");
 	const Added b = addTrack(app, "midi", "B");
 	const Added other = addTrack(app, "midi", "Other");
-	const Added synth = addTrack(app, "instrument", "Synth");
+	const Added synth = addTrack(app, GENERATE("instrument", "rackInstrument"), "Synth");
 	const uint64_t output = bus(app, "output");
 	const Window window = openMixer(app, 1);
 	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 6; }));
@@ -3193,4 +3194,40 @@ TEST_CASE("bus strip section gestures keep one undo step without full project re
 			app.call("history.redo");
 			REQUIRE(app.waitUntil([&] { return valueOf(app, window, selector) == Catch::Approx(moved.value); }));
 		}
+}
+
+TEST_CASE("mixer sends choose group effect children and follow feedback through their parents", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added source = addTrack(app, "audio", "Source");
+	const Added group = addTrack(app, "group", "Group");
+	const Added effect = addTrack(app, "effect", "Effect");
+	app.call("channel.set", {{"channel", group.channel}, {"format", "5.1"}});
+	app.call("channel.set", {{"channel", effect.channel}, {"format", "5.1"}});
+	const Json child = app.call("bus.add", {{"parent", group.channel}, {"name", "Rear"}}).at("bus").at("id");
+	const Json other = app.call("bus.add", {{"parent", effect.channel}, {"name", "Front"}}).at("bus").at("id");
+	const Window window = openMixer(app, 1);
+	const auto select = [&](uint64_t channel)
+	{
+		return dynamic_cast<Rml::ElementFormControlSelect*>(
+			findElement(app, window, strip(channel) + " [param=\"sends.1.destination\"]"));
+	};
+	REQUIRE(app.waitUntil([&] { return select(source.channel) != nullptr; }));
+	const auto contains = [&](uint64_t channel, const Json& id)
+	{
+		auto* control = select(channel);
+		if (control == nullptr)
+			return false;
+		for (int i = 0; i < control->GetNumOptions(); ++i)
+			if (control->GetOption(i)->GetAttribute<Rml::String>("value", "") == std::to_string(id.get<uint64_t>()))
+				return true;
+		return false;
+	};
+	REQUIRE(app.waitUntil([&] { return contains(source.channel, child) && contains(source.channel, other); }));
+	CHECK(!contains(group.channel, child));
+	select(source.channel)->SetValue(std::to_string(child.get<uint64_t>()));
+	REQUIRE(app.waitUntil([&] { return channelJson(app, source.channel).at("sends")[0].at("destination") == child; }));
+	app.call("channel.set", {{"channel", group.channel}, {"sends", {{{"send", 1}, {"destination", effect.channel}}}}});
+	REQUIRE(app.waitUntil([&] { return !contains(effect.channel, child); }));
 }
