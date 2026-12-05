@@ -328,7 +328,7 @@ TEST_CASE("queue-wide filename conflicts stay unique or fail without overwriting
 	if (mode == 1 || mode == 3)
 	{
 		CHECK(job.at("state") == "failed");
-		CHECK(std::filesystem::is_empty(f.exports()));
+		CHECK(std::filesystem::directory_iterator(f.exports()) == std::filesystem::directory_iterator{});
 	}
 	else
 	{
@@ -408,7 +408,7 @@ TEST_CASE("queue overwrite conflicts respect native filename aliases", "[integra
 		if (existing)
 			CHECK(samples(first) == original.samples);
 		else
-			CHECK(std::filesystem::is_empty(f.exports()));
+			CHECK(std::filesystem::directory_iterator(f.exports()) == std::filesystem::directory_iterator{});
 	}
 	else
 	{
