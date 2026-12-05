@@ -761,13 +761,13 @@ TEST_CASE("a jump chases each registered and assignable controller's last value 
 	// parameter was selected before. Chased by number instead, each parameter's last value goes out as its four
 	// control changes again, so playback that starts after them leaves the instrument at their value.
 	const auto byte = [](int value) { return midi::controllerFromMidi1(static_cast<uint8_t>(value)); };
-	const std::vector<RenderController> controllers = {
-		control(10, 101, byte(0)), control(10, 100, byte(0)), control(10, 6, byte(2)), control(10, 38, byte(0)),
-		control(12, 101, byte(1)), control(12, 100, byte(3)), control(12, 6, byte(64)), control(12, 38, byte(1)),
-		control(14, 99, byte(2)), control(14, 98, byte(5)), control(14, 6, byte(127)), control(14, 38, byte(127)),
-		control(16, 101, byte(0)), control(16, 100, byte(0)), control(16, 6, byte(100)), control(16, 38, byte(0)),
+	const std::vector<RenderController> controllers = {control(10, 101, byte(0)), control(10, 100, byte(0)),
+		control(10, 6, byte(2)), control(10, 38, byte(0)), control(12, 101, byte(1)), control(12, 100, byte(3)),
+		control(12, 6, byte(64)), control(12, 38, byte(1)), control(14, 99, byte(2)), control(14, 98, byte(5)),
+		control(14, 6, byte(127)), control(14, 38, byte(127)), control(16, 101, byte(0)), control(16, 100, byte(0)),
+		control(16, 6, byte(100)), control(16, 38, byte(0)),
 		controller(18, ControllerType::Control, 7, byte(50), 1), // a CC 7 on channel 1
-		controller(5, ControllerType::Control, 6, byte(9))};      // a data entry alone: not chased
+		controller(5, ControllerType::Control, 6, byte(9))};     // a data entry alone: not chased
 	Player player(chasing(chaseAll(), {}, controllers), 16);
 	player.locate(20);
 	player.play(16);
@@ -782,15 +782,14 @@ TEST_CASE("a jump chases each registered and assignable controller's last value 
 TEST_CASE("a jump chases registered and assignable controller events by number and channel, or not at all", "[unit]")
 {
 	// The events as the document holds them, on two channels; with controller chasing off, none of them is chased.
-	const std::vector<RenderController> controllers = {parameter(10, true, 0, 256), parameter(12, true, 16383, 16383, 2),
-		parameter(14, false, 5, 8192, 2), parameter(16, true, 0, 0, 2)};
+	const std::vector<RenderController> controllers = {parameter(10, true, 0, 256),
+		parameter(12, true, 16383, 16383, 2), parameter(14, false, 5, 8192, 2), parameter(16, true, 0, 0, 2)};
 	Player player(chasing(chaseAll(), {}, controllers), 16);
 	player.locate(20);
 	player.play(16);
 	const std::vector<Heard> expected = {cc(0, 0, 101, 0), cc(0, 0, 100, 0), cc(0, 0, 6, 2), cc(0, 0, 38, 0),
-		cc(0, 2, 101, 127), cc(0, 2, 100, 127), cc(0, 2, 6, 127), cc(0, 2, 38, 127),
-		cc(0, 2, 99, 0), cc(0, 2, 98, 5), cc(0, 2, 6, 64), cc(0, 2, 38, 0),
-		cc(0, 2, 101, 0), cc(0, 2, 100, 0), cc(0, 2, 6, 0), cc(0, 2, 38, 0)};
+		cc(0, 2, 101, 127), cc(0, 2, 100, 127), cc(0, 2, 6, 127), cc(0, 2, 38, 127), cc(0, 2, 99, 0), cc(0, 2, 98, 5),
+		cc(0, 2, 6, 64), cc(0, 2, 38, 0), cc(0, 2, 101, 0), cc(0, 2, 100, 0), cc(0, 2, 6, 0), cc(0, 2, 38, 0)};
 	CHECK(player.heard == expected);
 
 	MidiChase chase = chaseAll();

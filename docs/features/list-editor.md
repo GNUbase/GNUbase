@@ -104,9 +104,9 @@ doesn't have (#1580).
   another row. A click there moves the cursor to the event's start (`transport.locate`), a double click also starts or
   stops playback (`transport.toggle`); neither selects, draws or erases.
 - **Filters bar** (pp. 1250, 1254). A click on a type hides or shows it; with Ctrl (Cmd) it shows that type alone, and
-  a second time all of them. The Focus menu shows only events of the first selected event's type (Event Types), also
-  of its pitch, controller or parameter number (Event Types and Subtype), or of its channel (Event Channels); SysEx and directions
-  have no channel, so with one of them first Event Channels hides nothing.
+  a second time all of them. The Focus menu shows only events of the first selected event's type (Event Types), also of
+  its pitch, controller or parameter number (Event Types and Subtype), or of its channel (Event Channels); SysEx and
+  directions have no channel, so with one of them first Event Channels hides nothing.
 - **Event display** (pp. 1252, 1254-1255). Object Selection: a click selects as in the list, a drag moves the selected
   events by as far as the event dragged went, snapped to the quantize grid; with Alt (Opt) held at the press it copies
   them there instead, each with all its values, in one undo step; a drag at a note's end (its last 6 dp) gives the

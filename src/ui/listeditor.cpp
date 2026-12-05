@@ -40,7 +40,7 @@ namespace gnubase::ui
 		constexpr int64_t g_maxBank = 16383; // MIDI's bank select: 14 bits
 		// A registered or assignable controller's number and data entry: 14 bits (p. 1165).
 		constexpr int64_t g_maxParameter = 16383;
-		constexpr float g_edge = 6.0F;       // dp at a note's end where the object selection tool resizes it
+		constexpr float g_edge = 6.0F; // dp at a note's end where the object selection tool resizes it
 		// The event display's zoom (#719, reference manual p. 101), as the project window's: it shows at least a
 		// sixteenth note; a drag in the ruler zooms by 2 per 40 dp, the wheel with Ctrl (Cmd) by 1.25 per line, and
 		// with Shift it scrolls a tenth of what shows per line.

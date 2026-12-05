@@ -359,8 +359,9 @@ TEST_CASE("the list editor shows, filters, draws and edits registered and assign
 	const Json added = f.app.call("controller.add",
 		{{"part", f.part},
 			{"controllers",
-				Json::array({{{"position", 0}, {"type", "registered"}, {"number", 16383}, {"value", 0.5}, {"channel", 2}},
-					{{"position", g_quarter}, {"type", "assignable"}, {"number", 5}, {"value", 1.0}}})}});
+				Json::array(
+					{{{"position", 0}, {"type", "registered"}, {"number", 16383}, {"value", 0.5}, {"channel", 2}},
+						{{"position", g_quarter}, {"type", "assignable"}, {"number", 5}, {"value", 1.0}}})}});
 	const uint64_t registered = added.at("controllers").at(0).at("id").get<uint64_t>();
 	const uint64_t assignable = added.at("controllers").at(1).at("id").get<uint64_t>();
 	REQUIRE(f.app.waitUntil([&] { return f.types().size() == 10 && f.app.appUi().binding().waiting() == 0; }));

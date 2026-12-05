@@ -21,10 +21,10 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
   instrument is ready for live playing. The user settings `midi.chaseNotes`, `midi.chaseControllers`,
   `midi.chasePrograms` and `midi.chasePitchBend` (all on) choose what is chased; channel and polyphonic pressure and
   SysEx aren't, nor are data entry (controllers 6 and 38) and the parameter numbers (98-101) on their own, which mean
-  something only in their order; a registered or assignable controller is chased by its number instead, sent as the
-  four control changes it plays as (#2331): the last value of each of a channel's 16384 registered and 16384 assignable
-  parameters. Controller events are chased from
-  the whole track, or with `midi.chaseBeyondParts` off only from the MIDI parts under the position; outside parts, then,
+  something only in their order; a registered or assignable controller is chased by its number instead, sent as the four
+  control changes it plays as (#2331): the last value of each of a channel's 16384 registered and 16384 assignable
+  parameters. Controller events are chased from the whole track, or with `midi.chaseBeyondParts` off only from the MIDI
+  parts under the position; outside parts, then,
   none, except a sound slot's output events, which are the track's and chased all the same
   ([articulation-maps.md](articulation-maps.md), #1521). Each controller event in the render snapshot knows its part
   (`RenderController::part`), so an overlapping part that ended before the position isn't chased. An instrument track

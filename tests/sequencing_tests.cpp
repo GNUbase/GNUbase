@@ -1186,7 +1186,8 @@ TEST_CASE("a locate chases a MIDI track whose mute lane doesn't mute where it la
 	CHECK(chasedTo(song, 4000, 7) == std::vector<int>{127});
 }
 
-TEST_CASE("playback that starts after registered and assignable controllers chases them by number, as their four control changes",
+TEST_CASE("playback that starts after registered and assignable controllers chases them by number, as their four "
+		  "control changes",
 	"[integration]")
 {
 	// #2331: a Pitch Bend Sensitivity (registered parameter 0) at the song's start and an assignable parameter later;
@@ -1206,11 +1207,12 @@ TEST_CASE("playback that starts after registered and assignable controllers chas
 	// assignable 259 with 16383 (all of them); a data entry or parameter number alone would set another parameter.
 	ControllerBytes parameters;
 	for (const std::vector<int>& message : controllersPlayed(song.client, false))
-		if (const int number = message[1]; number == 101 || number == 100 || number == 99 || number == 98 ||
-									  number == 6 || number == 38)
+		if (const int number = message[1];
+			number == 101 || number == 100 || number == 99 || number == 98 || number == 6 || number == 38)
 			parameters.push_back(message);
-	CHECK(parameters == ControllerBytes{{0xB0, 101, 0}, {0xB0, 100, 0}, {0xB0, 6, 64}, {0xB0, 38, 0},
-										{0xB0, 99, 2}, {0xB0, 98, 3}, {0xB0, 6, 127}, {0xB0, 38, 127}});
+	CHECK(parameters ==
+		ControllerBytes{{0xB0, 101, 0}, {0xB0, 100, 0}, {0xB0, 6, 64}, {0xB0, 38, 0}, {0xB0, 99, 2}, {0xB0, 98, 3},
+			{0xB0, 6, 127}, {0xB0, 38, 127}});
 }
 
 TEST_CASE("what a MIDI track's mute dropped before a locate doesn't reach its instrument after it", "[integration]")

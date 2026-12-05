@@ -75,10 +75,10 @@ namespace gnubase::engine
 				// Chased by number, as the four control changes the event plays as (#2331).
 				const size_t parameters = MidiSequencer::g_notes + 32;
 				const size_t base = controller.type == ControllerType::Registered
-										? parameters
-										: parameters + MidiSequencer::g_parameters;
+					? parameters
+					: parameters + MidiSequencer::g_parameters;
 				return static_cast<int>(base + (static_cast<size_t>(channel) * (g_maxParameterNumber + 1)) +
-										(controller.number % (g_maxParameterNumber + 1)));
+					(controller.number % (g_maxParameterNumber + 1)));
 			}
 			case ControllerType::ChannelPressure:
 			case ControllerType::PolyPressure:
@@ -278,50 +278,50 @@ namespace gnubase::engine
 			event.offset = offset;
 			return event;
 		}
-	}
-
-	// The chase's controller events: the render flattens a registered or assignable controller into the four control
-	// changes it plays as (rendersnapshot), so they are grouped back into one event here, of its parameter's kind
-	// (chaseKind), which a chase sends as its four control changes again (#2331). A data entry or a parameter number
-	// that stands alone keeps its own kind: it isn't chased.
-	std::vector<RenderController> parameterEvents(const std::vector<RenderController>& controllers)
-	{
-		std::vector<RenderController> result;
-		result.reserve(controllers.size());
-		for (size_t i = 0; i < controllers.size(); ++i)
+		// The chase's controller events: the render flattens a registered or assignable controller into the four
+		// control changes it plays as (rendersnapshot), so they are grouped back into one event here, of its
+		// parameter's kind (chaseKind), which a chase sends as its four control changes again (#2331). A data entry or
+		// a parameter number that stands alone keeps its own kind: it isn't chased.
+		std::vector<RenderController> parameterEvents(const std::vector<RenderController>& controllers)
 		{
-			const RenderController& msb = controllers[i];
-			const bool numberMsb = msb.type == ControllerType::Control && (msb.number == 101 || msb.number == 99);
-			if (numberMsb && i + 3 < controllers.size())
+			std::vector<RenderController> result;
+			result.reserve(controllers.size());
+			for (size_t i = 0; i < controllers.size(); ++i)
 			{
-				const RenderController& lsb = controllers[i + 1];
-				const RenderController& entryMsb = controllers[i + 2];
-				const RenderController& entryLsb = controllers[i + 3];
-				const int lsbNumber = msb.number == 101 ? 100 : 98;
-				const bool group = lsb.type == ControllerType::Control && lsb.number == lsbNumber &&
-					entryMsb.type == ControllerType::Control && entryMsb.number == 6 &&
-					entryLsb.type == ControllerType::Control && entryLsb.number == 38 &&
-					lsb.position == msb.position && entryMsb.position == msb.position &&
-					entryLsb.position == msb.position && lsb.channel == msb.channel &&
-					entryMsb.channel == msb.channel && entryLsb.channel == msb.channel && lsb.part == msb.part &&
-					entryMsb.part == msb.part && entryLsb.part == msb.part;
-				if (group)
+				const RenderController& msb = controllers[i];
+				const bool numberMsb = msb.type == ControllerType::Control && (msb.number == 101 || msb.number == 99);
+				if (numberMsb && i + 3 < controllers.size())
 				{
-					RenderController grouped = msb;
-					grouped.type = msb.number == 101 ? ControllerType::Registered : ControllerType::Assignable;
-					grouped.number = static_cast<uint16_t>((midi::controllerToMidi1(msb.value) << 7U) |
-														   midi::controllerToMidi1(lsb.value));
-					grouped.value = midi::scaleUp(static_cast<uint32_t>((midi::controllerToMidi1(entryMsb.value) << 7U) |
-																	 midi::controllerToMidi1(entryLsb.value)),
-											  14, 32);
-					result.push_back(grouped);
-					i += 3;
-					continue;
+					const RenderController& lsb = controllers[i + 1];
+					const RenderController& entryMsb = controllers[i + 2];
+					const RenderController& entryLsb = controllers[i + 3];
+					const int lsbNumber = msb.number == 101 ? 100 : 98;
+					const bool group = lsb.type == ControllerType::Control && lsb.number == lsbNumber &&
+						entryMsb.type == ControllerType::Control && entryMsb.number == 6 &&
+						entryLsb.type == ControllerType::Control && entryLsb.number == 38 &&
+						lsb.position == msb.position && entryMsb.position == msb.position &&
+						entryLsb.position == msb.position && lsb.channel == msb.channel &&
+						entryMsb.channel == msb.channel && entryLsb.channel == msb.channel && lsb.part == msb.part &&
+						entryMsb.part == msb.part && entryLsb.part == msb.part;
+					if (group)
+					{
+						RenderController grouped = msb;
+						grouped.type = msb.number == 101 ? ControllerType::Registered : ControllerType::Assignable;
+						grouped.number = static_cast<uint16_t>(
+							(midi::controllerToMidi1(msb.value) << 7U) | midi::controllerToMidi1(lsb.value));
+						grouped.value =
+							midi::scaleUp(static_cast<uint32_t>((midi::controllerToMidi1(entryMsb.value) << 7U) |
+											  midi::controllerToMidi1(entryLsb.value)),
+								14, 32);
+						result.push_back(grouped);
+						i += 3;
+						continue;
+					}
 				}
+				result.push_back(msb);
 			}
-			result.push_back(msb);
+			return result;
 		}
-		return result;
 	}
 
 	ChaseTrack makeChaseTrack(const std::vector<RenderController>& controllers, const std::vector<RenderPart>& parts)
@@ -1501,8 +1501,8 @@ namespace gnubase::engine
 				continue;
 			if (empty && m_touchedCount < m_chasedOrder.size())
 				m_chasedOrder[m_touchedCount++] = lane.kind;
-			chased = {controller.position, controller.value, track, static_cast<uint8_t>(controller.number),
-				chased.played};
+			chased = {
+				controller.position, controller.value, track, static_cast<uint8_t>(controller.number), chased.played};
 		}
 	}
 
