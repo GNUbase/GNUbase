@@ -701,6 +701,100 @@ namespace gnubase::engine
 			return result;
 		}
 
+		// A MIDI track's routed lane (#639): the instrument channel it plays on, and the track whose mute curve
+		// gates it (#2329).
+		struct RoutedLane
+		{
+			size_t channel = 0;
+			ObjectId track = 0;
+			RenderAutomationLane lane;
+		};
+
+		// Whether a track's mute curve, its mute lane's played points, mutes at a position: the curve's value
+		// there is on. Before the curve's first point the lane's static value stands, which with a mute lane
+		// playing is off (RenderChannel::muted). points aren't empty.
+		bool mutedAt(const Points& points, int64_t at)
+		{
+			if (at < points.front().position)
+				return false;
+			return automationValue(points, at) >= 0.5;
+		}
+
+		// What a routed lane plays at a position: its curve's value there, or nothing (a gap, which
+		// channelAutomation gives the target's static value) before its first point and in its gaps.
+		// points aren't empty.
+		std::optional<double> routedValueAt(const Points& points, int64_t at)
+		{
+			const auto after = std::upper_bound(points.begin(), points.end(), at,
+				[](int64_t position, const RenderAutomationPoint& point) { return position < point.position; });
+			if (after == points.begin() || std::prev(after)->gap)
+				return std::nullopt;
+			return automationValue(points, at);
+		}
+
+		// Merges the routed lanes of one instrument parameter into the one lane that plays it, gated with each
+		// track's mute curve (#2329): at every position the oldest lane whose track the curve doesn't mute there
+		// plays, so a younger lane takes over where the older one's track is muted; where all are muted, the
+		// merged lane has a gap and the instrument keeps its static value. Where one lane plays over a stretch,
+		// its own points play there unchanged.
+		RenderAutomationLane mergeRouted(
+			const std::vector<const RoutedLane*>& lanes, const std::map<ObjectId, Points>& muteCurves)
+		{
+			// Every position where a lane has a point or a mute curve turns: the winner can change only there.
+			std::vector<int64_t> positions;
+			for (const RoutedLane* routed : lanes)
+			{
+				for (const RenderAutomationPoint& point : routed->lane.points)
+					positions.push_back(point.position);
+				const auto curve = muteCurves.find(routed->track);
+				if (curve != muteCurves.end())
+					for (const RenderAutomationPoint& point : curve->second)
+						positions.push_back(point.position);
+			}
+			std::sort(positions.begin(), positions.end());
+			positions.erase(std::unique(positions.begin(), positions.end()), positions.end());
+
+			RenderAutomationLane merged;
+			merged.target = lanes.front()->lane.target;
+			size_t winner = lanes.size(); // the lane that plays: none yet
+			bool gap = false;
+			for (const int64_t at : positions)
+			{
+				// The oldest lane whose track isn't muted at the position plays; none where all are muted.
+				size_t plays = lanes.size();
+				for (size_t i = 0; i < lanes.size(); ++i)
+				{
+					const auto curve = muteCurves.find(lanes[i]->track);
+					if (curve == muteCurves.end() || !mutedAt(curve->second, at))
+					{
+						plays = i;
+						break;
+					}
+				}
+				const bool allMuted = plays == lanes.size();
+				const std::optional<double> value =
+					allMuted ? std::nullopt : routedValueAt(lanes[plays]->lane.points, at);
+				const Points& points = lanes[allMuted ? 0 : plays]->lane.points;
+				const auto after = std::upper_bound(points.begin(), points.end(), at,
+					[](int64_t position, const RenderAutomationPoint& point) { return position < point.position; });
+				const bool ownPoint = !allMuted && after != points.begin() && std::prev(after)->position == at;
+				// The winner's own point at the position plays as it is; otherwise a point is needed only where
+				// the winner or the gap changes, with the winner's curve's value and shape there.
+				if (plays != winner || (allMuted || !value) != gap || ownPoint)
+				{
+					if (allMuted || !value)
+						merged.points.push_back({at, 0.0, AutomationShape::Step, 0.0, true});
+					else if (ownPoint)
+						merged.points.push_back(*std::prev(after));
+					else
+						merged.points.push_back({at, *value, std::prev(after)->shape, std::prev(after)->curve, false});
+					winner = plays;
+					gap = allMuted || !value;
+				}
+			}
+			return merged;
+		}
+
 		// VCA faders (docs/features/link-groups.md): each channel's volume, static and automated, times the volume of
 		// every VCA fader that controls it, and the VCA faders with the channels whose sum their meters show.
 		// vcaCurves: the VCA faders' volume automation that plays, by channel.
@@ -1128,9 +1222,12 @@ namespace gnubase::engine
 		}
 
 		std::map<ObjectId, Points> vcaCurves; // by the VCA fader's channel
+		// The mute curve of each MIDI track with a reading mute lane, as the lane plays on its own channel: a
+		// routed lane is gated with its track's curve (#2329).
+		std::map<ObjectId, Points> muteCurves;
 		// A MIDI track's instrument lanes play on the instrument's channel (#639), after that track's own, so that
 		// its own lane of a parameter wins (channelAutomation plays the first lane of a target).
-		std::vector<std::pair<size_t, RenderAutomationLane>> routed;
+		std::vector<RoutedLane> routed;
 		for (const auto& [id, lane] : project.automation)
 		{
 			auto channel = trackChannel.find(lane.track);
@@ -1139,7 +1236,9 @@ namespace gnubase::engine
 			const bool playsElsewhere =
 				track.type == TrackType::Midi && lane.target.type == AutomationTargetType::Instrument;
 			// A silent MIDI track's lanes don't change the instrument that other tracks play
-			// (ChannelAutomation::silent); markSilent has marked it.
+			// (ChannelAutomation::silent); markSilent has marked it. A mute lane that plays overrides the mute
+			// button there, so the lane isn't silent while its curve mutes it: mergeRouted gates it with the
+			// curve below (#2329).
 			if (playsElsewhere && channel != trackChannel.end() &&
 				snapshot->channels[static_cast<size_t>(channel->second)].silent)
 				continue;
@@ -1194,12 +1293,33 @@ namespace gnubase::engine
 			if (vca)
 				vcaCurves[track.channel] = std::move(played.points);
 			else if (playsElsewhere)
-				routed.emplace_back(static_cast<size_t>(channel->second), std::move(played));
+				routed.push_back({static_cast<size_t>(channel->second), lane.track, std::move(played)});
 			else
+			{
+				if (lane.target.type == AutomationTargetType::Mute && track.type == TrackType::Midi)
+					muteCurves.try_emplace(lane.track, played.points);
 				snapshot->channels[static_cast<size_t>(channel->second)].automation.push_back(std::move(played));
+			}
 		}
-		for (auto& [index, lane] : routed)
-			snapshot->channels[index].automation.push_back(std::move(lane));
+		// The routed lanes of one instrument parameter merge into one lane, gated with their tracks' mute curves:
+		// where a track's curve mutes it, its lane plays nothing there and a younger track's lane of the
+		// parameter takes over (#2329). They play after the instrument track's own lanes, so those win.
+		std::vector<std::vector<const RoutedLane*>> groups; // in the order of their first lane's id
+		for (const RoutedLane& entry : routed)
+		{
+			const auto group =
+				std::find_if(groups.begin(), groups.end(), [&entry](const std::vector<const RoutedLane*>& g)
+					{ return g.front()->channel == entry.channel && g.front()->lane.target == entry.lane.target; });
+			if (group == groups.end())
+				groups.push_back({&entry});
+			else
+				group->push_back(&entry);
+		}
+		for (const std::vector<const RoutedLane*>& group : groups)
+		{
+			RenderAutomationLane lane = mergeRouted(group, muteCurves);
+			snapshot->channels[group.front()->channel].automation.push_back(std::move(lane));
+		}
 		applyVcaFaders(project, vcaCurves, *snapshot);
 
 		renderChordTrack(project, *snapshot);

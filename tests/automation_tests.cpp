@@ -893,6 +893,74 @@ TEST_CASE("a MIDI track's instrument lanes play while it is heard and routed, th
 	CHECK(played() == 0.75);
 }
 
+TEST_CASE("a MIDI track's instrument lanes play nothing where its mute lane mutes it, a younger track's lane there",
+	"[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const ObjectId synth = idOf(run(client, "track.add", {{"type", "instrument"}}), "track");
+	const ObjectId synthChannel = channelOf(client, synth);
+	run(client, "channel.set", {{"channel", synthChannel}, {"instrument", "testSynth"}});
+	const Json level = {{"type", "instrument"}, {"parameter", processors::TestSynth::Level}};
+	const ObjectId midi = idOf(run(client, "track.add", {{"type", "midi"}}), "track");
+	run(client, "channel.set", {{"channel", channelOf(client, midi)}, {"output", synthChannel}});
+	const ObjectId lane = idOf(run(client, "automationLane.add", {{"track", midi}, {"target", level}}), "lane");
+	run(client, "automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", 0.9}, {"shape", "step"}},
+					{{"position", ticks(12000)}, {"value", 0.8}, {"shape", "step"}}}}});
+	const ObjectId mute =
+		idOf(run(client, "automationLane.add", {{"track", midi}, {"target", {{"type", "mute"}}}}), "lane");
+	run(client, "automationPoint.add",
+		{{"lane", mute},
+			{"points",
+				{{{"position", 0}, {"value", 0.0}}, {{"position", ticks(6000)}, {"value", 1.0}},
+					{{"position", ticks(12000)}, {"value", 0.0}}}}});
+
+	// The level the instrument's channel plays at a position in samples: its lane's value there, or the
+	// parameter's static value (0.25) where the lane plays nothing.
+	const auto playedAt = [&engine, synth](int64_t at)
+	{
+		const AutomationTarget target{AutomationTargetType::Instrument, processors::TestSynth::Level, 0, 0, 0};
+		for (const RenderChannel& channel : engine.renderSnapshots().acquire().channels)
+			if (channel.track == synth)
+			{
+				const std::unique_ptr<ChannelAutomation> automation = channelAutomation(channel, 6.0);
+				for (const PlayedLane& lane : automation->lanes)
+					if (lane.target == target && !lane.points.empty())
+					{
+						if (at < lane.points.front().position)
+							return lane.staticValue;
+						return automationValue(lane.points, at);
+					}
+			}
+		return -1.0;
+	};
+
+	// Outside the mute the lane plays; where the mute lane mutes the track, the instrument keeps its static value.
+	CHECK(playedAt(3000) == 0.9);
+	CHECK(playedAt(9000) == 0.25);
+	CHECK(playedAt(15000) == 0.8);
+
+	// A younger MIDI track's lane of the parameter takes over where the older one's track is muted, and the older
+	// one plays again outside the mute.
+	const ObjectId younger = idOf(run(client, "track.add", {{"type", "midi"}}), "track");
+	run(client, "channel.set", {{"channel", channelOf(client, younger)}, {"output", synthChannel}});
+	const ObjectId youngerLane =
+		idOf(run(client, "automationLane.add", {{"track", younger}, {"target", level}}), "lane");
+	run(client, "automationPoint.add",
+		{{"lane", youngerLane}, {"points", {{{"position", 0}, {"value", 0.5}, {"shape", "step"}}}}});
+	CHECK(playedAt(3000) == 0.9);
+	CHECK(playedAt(9000) == 0.5);
+	CHECK(playedAt(15000) == 0.8);
+
+	// A mute lane that doesn't read leaves the lane playing over the whole range.
+	run(client, "automationLane.set", {{"lane", mute}, {"read", false}});
+	CHECK(playedAt(9000) == 0.9);
+}
+
 TEST_CASE("automation follows moved events and parts when the setting is on", "[unit]")
 {
 	Engine engine;
