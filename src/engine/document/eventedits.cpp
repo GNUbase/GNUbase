@@ -2286,7 +2286,8 @@ namespace gnubase::engine
 		// p. 889): each gap between two sections of a lane's curve, from a terminator point to the next point, gets
 		// the value before it, or with currentValue the control's current value, written across it up to one
 		// millisecond before the next section, from where the curve ramps to it. Lanes of MIDI controllers, pitch
-		// bend and pressure have no control of their own: they keep the value before the gap.
+		// bend and pressure have no control of their own and keep the value before the gap, but for a MIDI channel's
+		// volume and pan.
 		Json fillAutomationGaps(Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
@@ -2312,8 +2313,20 @@ namespace gnubase::engine
 				// The parameter's static value, and whether its curve is steps (mute and stepped parameters).
 				std::optional<double> current;
 				bool stepped = lane.target.type == AutomationTargetType::Mute;
-				if (lane.target.type != AutomationTargetType::Controller &&
-					lane.target.type != AutomationTargetType::PitchBend &&
+				const bool controller = lane.target.type == AutomationTargetType::Controller;
+				if (controller && currentValue && (lane.target.number == 7 || lane.target.number == 10))
+				{
+					// A MIDI channel's volume and pan (channel.set) are the static values of its CC 7 and CC 10 lanes
+					// on its MIDI channel, 0 to 1 as channelAutomation() plays them in their gaps.
+					const auto channel = project.channels.find(project.trackById.at(lane.track).channel);
+					if (channel != project.channels.end() &&
+						lane.target.channel == channel->second.midiChannel.value_or(0))
+						if (const std::optional<int> value =
+								lane.target.number == 7 ? channel->second.midiVolume : channel->second.midiPan)
+							current = static_cast<double>(midi::controllerFromMidi1(static_cast<uint8_t>(*value))) /
+								4294967295.0;
+				}
+				else if (!controller && lane.target.type != AutomationTargetType::PitchBend &&
 					lane.target.type != AutomationTargetType::ChannelPressure &&
 					lane.target.type != AutomationTargetType::PolyPressure)
 				{
@@ -2365,6 +2378,8 @@ namespace gnubase::engine
 				}
 				context.emit("automationLane.changed", {{"lane", toJson(lane)}});
 			}
+			if (gaps == 0)
+				context.markUnchanged(); // no change, so no modified project without an undo step
 			return {{"gaps", gaps}};
 		}
 
@@ -4287,10 +4302,12 @@ namespace gnubase::engine
 				"next point, gets the value of the terminator, which no longer ends the curve, written across it up to "
 				"one millisecond before the next section's first point, from where the curve ramps to it. With "
 				"currentValue (default false) the gap gets the parameter's current value (its static value, as "
-				"automationLane.targets lists it) instead, the curve jumping to it at the gap's start; lanes of MIDI "
-				"controllers, pitch bend and pressure, which have no static value, keep the terminator's value. Gaps "
-				"before a lane's first and after its last point (virgin territory, automation.set) stay. Returns how "
-				"many gaps it filled; with none it changes nothing and leaves no undo step.",
+				"automationLane.targets lists it) instead, the curve jumping to it at the gap's start; a MIDI "
+				"channel's CC 7 and CC 10 lanes on its MIDI channel get its midiVolume and midiPan (channel.set, 0 to "
+				"1 as the lane's values) when they are set, and other lanes of MIDI controllers, pitch bend and "
+				"pressure, which have no static value, keep the terminator's value. Gaps before a lane's first and "
+				"after its last point (virgin territory, automation.set) stay. Returns how many gaps it filled; with "
+				"none it changes nothing and leaves no undo step.",
 				schema({{"tracks", {{"type", "array"}, {"items", integer()}}}, {"currentValue", {{"type", "boolean"}}}},
 					{}),
 				{{"type", "object"}, {"properties", {{"gaps", integer()}}}, {"required", {"gaps"}}}, false},

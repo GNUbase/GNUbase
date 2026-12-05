@@ -33,15 +33,17 @@ The write modes, fill and suspend options of the top and main sections (pp. 884�
     commands of [copy-automation.md](copy-automation.md) (`track.copyAutomationAll` and so on).
 - **Fill Gaps** (p. 889): **`automation.fillGaps`** fills the gaps of the given tracks' automation curves (default
   every track's), one undo step, with virgin territory or after terminator points
-  ([virgin-territory.md](virgin-territory.md)). A gap between two sections of a lane's curve, from a terminator point
-  to the next point, gets the terminator's value, Fill Gaps on Selected Tracks: the terminator no longer ends the
-  curve, and a point with its value one millisecond before the next section's first point ramps to it. With
-  `currentValue`, Fill Gaps with Current Value (Selected Tracks), the gap gets the parameter's static value, as
-  `automationLane.targets` lists it, the curve jumping to it at the gap's start; lanes of MIDI controllers, pitch bend
-  and pressure have no static value and keep the terminator's value. On mute and stepped parameters' lanes the new
-  points are steps, as on every point of theirs. The gaps before a lane's first and after its
-  last point stay, as there is no section on their other side. The menu's two items come with the project window's
-  menu (see "Not yet").
+  ([virgin-territory.md](virgin-territory.md)). With Fill Gaps on Selected Tracks, a gap between two sections of a
+  lane's curve, from a terminator point to the next point, gets the terminator's value, which no longer ends the
+  curve, and a point with that value one millisecond before the next section's first point ramps to it. With
+  `currentValue`, Fill Gaps with Current Value (Selected Tracks), the gap gets the parameter's static value instead,
+  as `automationLane.targets` lists it, the curve jumping to it at the gap's start. A MIDI channel's CC 7 and CC 10
+  lanes on its MIDI channel get its MIDI volume and pan (`channel.set`'s `midiVolume` and `midiPan`, 0 to 1 as the
+  lane's values) when they are set, as they play in the gaps ([mixer.md](mixer.md)); other lanes of MIDI controllers,
+  pitch bend and pressure have no static value and keep the terminator's value. On mute and stepped parameters' lanes
+  the new points are steps, as on every point of theirs. The gaps before a lane's first and after its last point
+  stay, as there is no section on their other side. With no gap to fill the project stays unchanged. The menu's two
+  items come with the project window's menu (see "Not yet").
 
 ## Settings page
 
@@ -97,9 +99,10 @@ the trim write mode of #122), and the settings being saved with the project inst
   `range.delete` cuts it — the curve's values held at the range's edges, a gap with virgin territory — one undo step,
   with its events, and a range that deletes nothing leaving no step.
 - `tests/lua/automation.lua`: `automation.fillGaps` filling a gap with the value before it and ramping to the next
-  section one millisecond before it, with the current value instead, one undo step that undo takes back, a mute
-  lane's filled gap in steps, leaving the curve's end, the tracks not given and, with nothing to fill, the history as
-  they were.
+  section one millisecond before it, on a linear and a musical track, with the current value instead, a MIDI
+  channel's MIDI volume in its CC 7 lane and a pitch bend lane keeping the terminator's value, one undo step that undo
+  takes back, a mute lane's filled gap in steps, leaving the curve's end, the tracks not given and, with nothing to
+  fill, the history and the project's revision as they were.
 - `tests/automationpanel_ui_tests.cpp`: F6 and the Project menu open the panel in the right zone; the horizontal and
   vertical views and the two pages, kept in `ui.automationPanel`; the Settings page showing and changing the settings,
   a refused value shown as the setting is again, and an engine change showing in the panel; the Automation Functions
