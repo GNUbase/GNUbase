@@ -137,6 +137,9 @@ no editor is displayed in the lower zone.
                                    .midi-effect-panel with [control=midiInserts-0-parameter-rate] etc.
     [section=midiSends]            the same with midiSends-, button[control=midiSends-pre] and per slot
                                    select[control=midiSends-0-output]
+    [section=sends]                eight audio sends: .audio-send[send=1..8], select[control=send-1-destination],
+                                   button[control=send-1-on], button[control=send-1-preFader] and
+                                   valuefield[control=send-1-level]; context menu #inspector-send-menu
     [section=noteExpression]       MIDI and instrument tracks: button[control=noteExpression-bypass], a row per
                                    expression [expression=0..6] (.selected, .unavailable when Show only used
                                    Expressions hides it) with button[control=noteExpression-visible], .expression-in
@@ -211,6 +214,14 @@ no editor is displayed in the lower zone.
   Transformer (pp. 1097, 1393, [midi-rules.md](midi-rules.md)): Off, Project or Track (`channel.set` `inputTransformer`
   `mode`) and, while it isn't off, Open Panel..., which opens the project input transformer or the track's and leaves
   the mode as it was.
+- **Audio Sends** (pp. 552-557, [routing.md](routing.md)): eight send slots on audio channels, with qualified group,
+  effect and child destinations that cannot feed back, On, Pre and level. The section starts collapsed. Its context menu
+  moves a send to pre- or post-fader and opens Add Effect Track to Send for the selected tracks; the destination list
+  offers the latter too. Level gestures are one undo step, keep their values while the engine answers and use cached
+  project events. The level field covers -144 dB through the project's maximum volume; Ctrl/Cmd-click uses the
+  configured default send level. The section is unavailable on MIDI and VCA tracks. `tests/inspector_tests.cpp` covers
+  these edits, default levels, child labels, feedback exclusion, folder channels, effect creation for multiple tracks,
+  undo and no level-only project reads.
 - **MIDI Modifiers** (pp. 1099–1102, [midi-modifiers.md](midi-modifiers.md)): Bypass, Transpose, Velocity Shift,
   Velocity and Length Compression as numerator and denominator, Random 1 and 2 with their target and minimum and
   maximum, and Range 1 and 2 with their mode and minimum and maximum, sent with `channel.set` `modifiers`. Each control
@@ -295,11 +306,12 @@ no editor is displayed in the lower zone.
 
 The info line's other fields (offset, fades, snap point; audio events' global transpose and root key), hiding fields
 from its context menu, and its own modifier setting (Preferences, Editing - Tool Modifiers); the inspector's other
-sections (chords, articulations, equalizer, fader, cue sends, remote controls), sends (#108), the MIDI tracks' MIDI
-volume and pan, the folder track inspector's list of the tracks inside, the editor tab and the tempo, signature and
-marker track inspectors, Expand Sections Exclusively, and the Channel zone's channel strip (#107). Record and monitor on
-instrument and MIDI tracks (pp. 173–176) wait for #97. Set up Sections for the inspector in a window of its own, where
-`#inspector-setup`, which is in the project window's document, doesn't open, waits for #517.
+sections (chords, articulations, equalizer, fader, cue sends, remote controls), send panners and their link to the
+channel panner, send automation (#108), the MIDI tracks' MIDI volume and pan, the folder track inspector's list of the
+tracks inside, the editor tab and the tempo, signature and marker track inspectors, Expand Sections Exclusively, and the
+Channel zone's channel strip (#107). Record and monitor on instrument and MIDI tracks (pp. 173–176) wait for #97. Set up
+Sections for the inspector in a window of its own, where `#inspector-setup`, which is in the project window's document,
+doesn't open, waits for #517.
 
 ## Checks
 

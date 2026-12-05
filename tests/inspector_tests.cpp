@@ -171,6 +171,114 @@ namespace
 	};
 }
 
+TEST_CASE("the inspector audio sends edit routing and levels and offer a send context menu", "[ui]")
+{
+	Window window;
+	const uint64_t audio = window.addTrack({{"type", "group"}, {"name", "Source"}});
+	const uint64_t effect = window.addTrack({{"type", "effect"}, {"name", "Return <FX>"}, {"format", "5.1"}});
+	const Json effectChannel = window.channel(effect).at("id");
+	const Json child = window.call("bus.add", {{"parent", effectChannel}, {"name", "Rear"}, {"parentChannels", {4, 5}}})
+						   .at("bus")
+						   .at("id");
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Source"));
+	REQUIRE(elements(window.app, ".inspector [section=sends] .audio-send").size() == 8);
+	window.click(".inspector [section=basics] .section-header");
+	window.click(".inspector [section=routing] .section-header");
+	window.click(".inspector [section=sends] .section-header");
+	const std::string destination = ".inspector select[control=send-1-destination]";
+	const Json choices = test::selectOptions(window.app, destination);
+	CHECK(std::any_of(choices.begin(), choices.end(), [&child](const Json& option)
+		{ return option.at("value") == child.dump() && option.at("text") == "Return <FX> / Rear"; }));
+	window.choose(destination, child.dump());
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("sends").at(0).at("destination") == child; }));
+	window.click(".inspector button[control=send-1-on]");
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("sends").at(0).at("on") == true; }));
+	window.click(destination, ui::MouseButton::Right);
+	REQUIRE(window.app.waitUntil([&] { return element(window.app, "#inspector-send-menu").at("visible") == true; }));
+	// The menu names an explicit position, even if another client changes it while the menu stays open.
+	window.call(
+		"channel.set", {{"channel", window.channel(audio).at("id")}, {"sends", {{{"send", 1}, {"preFader", true}}}}});
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return element(window.app, ".inspector button[control=send-1-preFader]")
+				.at("attributes")
+				.contains("checked");
+		}));
+	window.click("#inspector-send-menu .send-pre");
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("sends").at(0).at("preFader") == true; }));
+	window.call("history.undo");
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("sends").at(0).at("preFader") == false; }));
+	window.call("settings.set", {{"key", "audio.defaultSendLevel"}, {"value", -72}});
+	const std::string level = ".inspector valuefield[control=send-1-level]";
+	CHECK(attribute(window.app, level, "min") == "-144");
+	window.call("project.set", {{"maxVolume", 12.0}});
+	REQUIRE(window.app.waitUntil([&] { return attribute(window.app, level, "max") == "12"; }));
+	REQUIRE(window.app.waitUntil([&] { return attribute(window.app, level, "default") == "-72"; }));
+	window.app.ui().click(std::nullopt, {level, 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("sends").at(0).at("level") == -72; }));
+	window.call(
+		"channel.set", {{"channel", window.channel(audio).at("id")}, {"sends", {{{"send", 1}, {"level", -12}}}}});
+	REQUIRE(window.shows(level, "-12"));
+	const int64_t history = window.historyPosition();
+	const uint64_t reads = window.display.answers();
+	test::LateDrag drag(window.app, std::nullopt, level);
+	const double changed = drag.move(15, 1);
+	drag.release();
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.channel(audio).at("sends").at(0).at("level") == Catch::Approx(changed).margin(1e-5); }));
+	CHECK(window.historyPosition() == history + 1);
+	CHECK(window.display.answers() == reads);
+	window.call(
+		"channel.set", {{"channel", window.channel(audio).at("id")}, {"sends", {{{"send", 1}, {"destination", 0}}}}});
+	window.call("channel.set", {{"channel", effectChannel}, {"output", window.channel(audio).at("id")}});
+	REQUIRE(window.app.waitUntil([&] { return test::selectOptions(window.app, destination).size() == 2; }));
+	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "MIDI"}});
+	window.list.select({midi});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "MIDI"));
+	CHECK(hasClass(window.app, ".inspector [section=sends]", "unavailable"));
+	const uint64_t folder = window.addTrack({{"type", "folder"}, {"name", "Folder"}, {"groupChannel", true}});
+	window.list.select({folder});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Folder"));
+	CHECK(!hasClass(window.app, ".inspector [section=sends]", "unavailable"));
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Source"));
+	const Json folderChoices = test::selectOptions(window.app, destination);
+	const std::string folderChannel = window.channel(folder).at("id").dump();
+	CHECK(std::any_of(folderChoices.begin(), folderChoices.end(),
+		[&folderChannel](const Json& option) { return option.at("value") == folderChannel; }));
+}
+
+TEST_CASE("the inspector send context menu adds an effect for the selected tracks", "[ui]")
+{
+	const bool menu = GENERATE(false, true);
+	Window window;
+	const uint64_t first = window.addTrack({{"type", "audio"}, {"name", "First"}});
+	const uint64_t second = window.addTrack({{"type", "group"}, {"name", "Second"}});
+	window.list.select({first, second});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "First"));
+	REQUIRE(elements(window.app, ".inspector [section=sends] .audio-send").size() == 8);
+	window.click(".inspector [section=basics] .section-header");
+	window.click(".inspector [section=routing] .section-header");
+	window.click(".inspector [section=sends] .section-header");
+	if (menu)
+	{
+		window.click(".inspector select[control=send-1-destination]", ui::MouseButton::Right);
+		window.click("#inspector-send-menu .send-add-effect");
+	}
+	else
+		window.choose(".inspector select[control=send-1-destination]", "add");
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, "#add-track-dialog").size() == 1; }));
+	window.click("#add-track-confirm");
+	REQUIRE(window.app.waitUntil([&] { return window.channel(first).at("sends").at(0).at("destination") != 0; }));
+	CHECK(window.channel(second).at("sends").at(0).at("destination") ==
+		window.channel(first).at("sends").at(0).at("destination"));
+	window.call("history.undo");
+	CHECK(window.channel(first).at("sends").at(0).at("destination") == 0);
+	CHECK(window.channel(second).at("sends").at(0).at("destination") == 0);
+}
+
 TEST_CASE("the info line shows the first selected part, and its edits change every selected one, undoably", "[ui]")
 {
 	Window window;
