@@ -73,13 +73,15 @@ zone's. It shows the project and the editor view as `MidiEditor` hands them on a
 the edits of several parts go in one `history.transaction`.
 
 ```
-.key-editor[tool=objectSelection|draw|line|erase|trim|split|glue|mute]
+.key-editor[tool=objectSelection|draw|line|erase|trim|split|glue|mute][sizing=normal|timeStretch]
   .toolbar.key-editor-toolbar         its sections (.toolbar-section[section]) of the set keyEditorToolbar,
                                       drumEditorToolbar or inPlaceToolbar, context menu #key-toolbar-setup (below);
                                       its items wrap onto three rows at most; the rest is hidden, the last first
                                       (#2169) (the in-place editor's shows them all)
     button.key-tool[key-tool]         the tools; .checked for the current one; the chosen line tool opens
-                                      #key-line-menu with its modes (controller-lanes.md)
+                                      #key-line-menu with its modes (controller-lanes.md), the chosen object
+                                      selection tool #key-select-menu with Normal Sizing and Sizing Applies Time
+                                      Stretch (menuitem[sizing])
     button.key-transpose[semitones]   Move Up, Move Down, Move Up More, Move Down More (+1, -1, +12, -12)
     button.key-input[setting]         Step Input, MIDI Input, Move Insert Mode, Record Pitch, Record Note On and
                                       Note Off Velocity, Keep Existing Notes, Auto Select Controllers, Acoustic
@@ -106,7 +108,8 @@ the edits of several parts go in one `history.transaction`.
       .key-editor-keys-zoom           the keyboard's left part, where a drag zooms and scrolls (below); the pointer
                                       is the four-point arrow over it
     .key-editor-grid                  128 .key-editor-row (.black); .key-editor-notes with a .key-note[part][note]
-                                      per note (.selected, .inactive outside the part editing mode, .drawing);
+                                      per note (.selected, .inactive outside the part editing mode, .drawing,
+                                      .muted);
                                       .key-editor-step-cursor (.off while step input is off); .tool-rectangle, the
                                       object selection tool's selection rectangle, and .key-editor-trim-line, the
                                       trim tool's line, .shown while dragged
@@ -166,14 +169,14 @@ selected events.
 
 | Tool | Gesture | Reference |
 |---|---|---|
-| Object Selection | A click selects a note, Ctrl (Cmd) or Shift and a click adds or removes it, a click in the empty grid deselects (with step input on, it also moves the step input cursor), and a drag from there draws the selection rectangle, which selects the notes with any part of their box in it, with Shift held at the press adds them to the selection and with Ctrl (Cmd) toggles them within it; a drag on a note moves the selected notes in time and pitch, at a note's ends it resizes them; a double click inserts a note of the length quantize's length, on a note deletes it, or with Double-Click Opens Note Expression Editor opens the expression editor ([note-expression.md](note-expression.md)) | pp. 1211-1214, 1220, 1308 |
+| Object Selection | A click selects a note, Ctrl (Cmd) or Shift and a click adds or removes it, a click in the empty grid deselects (with step input on, it also moves the step input cursor), and a drag from there draws the selection rectangle, which selects the notes with any part of their box in it, with Shift held at the press adds them to the selection and with Ctrl (Cmd) toggles them within it; a drag on a note moves the selected notes in time and pitch, at a note's ends it resizes them; a double click inserts a note of the length quantize's length, on a note deletes it, or with Double-Click Opens Note Expression Editor opens the expression editor ([note-expression.md](note-expression.md)). With Sizing Applies Time Stretch (#1856) a resize stretches the selected notes as a whole instead: the span from the first selected note's start to the last one's end moves its end (or its start) as far as the pressed note's, and the notes' starts and lengths, their expression points and the selected controller events in the span scale with it, in one undo step, shown while dragging; nothing else moves, nothing moves before its part, and each note ends where the stretch puts its end, so notes that touch still do. Only the object selection tool's resizes stretch: the drumstick resizes each note | pp. 266, 1211-1214, 1220, 1308 |
 | Draw | A click draws a note of the length quantize's length, a drag to the right a multiple of it; up or down changes its velocity, from Insert Velocity by one per dp past the drag threshold, shown beside it while dragging, with Alt its pitch instead, and with Shift left or right moves it at its length, snapped (as the drumstick, [drum-editor.md](drum-editor.md)) | p. 1212 |
 | Line | A drag draws a note of the length quantize's length every length quantize step from the snapped press to the mouse (to the left, from the mouse to the press), at the pitches the chosen line mode's shape has between the press's row and the mouse's: Line a straight line, Parabola a curve, Sine, Triangle and Square from the one to the other and back once every quantize grid (as on the controller lanes, `engine::midi::LineShape`, [controller-lanes.md](controller-lanes.md)); with Ctrl (Cmd) at the press's pitch; Paint a note at the row under the mouse at every step it goes over. The notes show while dragged (`.key-note.drawing`) and go into the pressed part at the release in one `note.add`, at Insert Velocity | p. 1213 |
 | Erase | A click deletes the note | p. 1212 |
 | Trim | A click cuts off the note's end from the mouse on, with Alt its start up to the mouse; a drag shows a line from the press to the mouse, with Ctrl (Cmd) a vertical one at the press, and at the release cuts each note on a row the line spans where the line passes the row's middle (within one row, at the release), the notes of several parts in one undo step | p. 1215 |
 | Split | A click splits the note at the snapped position; on a selected note, every selected note there (`note.split`: the rests keep the notes' values and their expression from the cut on; as with the notes that `event.split` cuts with `splitNotes`, both pieces lose their quantize origin, so `quantize.reset` no longer moves them) | p. 1215 |
 | Glue | A click glues the note to the next one of its pitch; the first one's values stay, the next one's expression joins its own (`note.glue`) | p. 1215 |
-| Mute | On the Articulations lane, a click mutes a direction or attribute, or unmutes it ([articulation-maps.md](articulation-maps.md), #1684); in the note display nothing yet, as notes have no mute (#679) | pp. 1193, 1289 |
+| Mute | A click mutes the note, or unmutes a muted one; a drag from the empty grid draws a rectangle, as the object selection tool's, and at the release toggles the mute of each note it touches, the notes of several parts in one undo step; it selects nothing. A muted note (the note field `mute`, which `note.add` and `note.set` take) doesn't play and is dimmed (`.key-note.muted`), without its event color. On the Articulations lane, a click mutes a direction or attribute, or unmutes it ([articulation-maps.md](articulation-maps.md), #1684) | pp. 1139, 1193, 1289 |
 
 - **Undo steps.** A gesture sends each part's `note.*` command, the commands of several parts in one
   `history.transaction` named as the engine names the lone command's step, so that the step has the same name either
@@ -233,8 +236,7 @@ selected events.
 
 ## Not yet
 
-The Mute tool on notes (notes have no mute yet; it mutes the Articulations lane's articulations), the Range Selection,
-Zoom and Time Warp tools; the nudge buttons,
+Edit > Mute and Unmute for notes; the Range Selection, Zoom and Time Warp tools; the nudge buttons,
 Solo Editor, Record in Editor, pitch visibility, the Scale Assistant, the status line and Set up Window Layout;
 horizontal zoom and scrolling; the key at the mouse's pitch lit while the mouse moves in the note display (p. 1204);
 drum map names in the key editor and articulation names; Add to Chord Track, Match with Chord Track, Create Chord
@@ -282,7 +284,11 @@ key editor's context menu.
   again during it; a move's notes at the time under the mouse as the range changes during it; the erase, trim (and with
   Alt), split and glue tools, the trim tool dragged across a chord showing its line and trimming each note where the line
   crosses its row, and with Alt and Ctrl the notes' starts at one time, in one undo step, and the split tool splitting the selected notes of two parts at one position in one undo
-  step; each gesture's undo step named the same over notes of one part and of two, also the drumstick's delete drag
+  step; the mute tool muting and unmuting the note clicked and the notes a rectangle touches, dimmed, in one undo
+  step; Sizing Applies Time Stretch from the object selection tool's menu stretching the selected notes with their
+  expression and selected controllers at the end, in one undo step, and at the start over two parts, shown while
+  dragging, notes that touch still touching, and nothing moving where a note would land before its part's start; each
+  gesture's undo step named the same over notes of one part and of two, also the drumstick's delete drag
   (`tests/drumeditor_ui_tests.cpp`); the transpose palette, Up and Down (with Shift), Delete and Backspace, held Up
   and Down transposing once per key repeat (`tests/midifunctions_ui_tests.cpp`), and Transpose Up bound to another
   key, and typing a pitch and a start before the part's on the info line; step input with

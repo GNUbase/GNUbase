@@ -107,8 +107,8 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
 ```
 .key-editor.drum-editor
   .toolbar.key-editor-toolbar
-    button.key-tool[key-tool]       Object Selection, Drumstick (key-tool draw), Line, Erase, Mute (the key editor's,
-                                    which mutes on the Articulations lane, #1684, #1799)
+    button.key-tool[key-tool]       Object Selection, Drumstick (key-tool draw), Line, Erase, Mute (the key editor's:
+                                    notes, p. 1243, #679, and the Articulations lane, #1684, #1799)
     #key-length-quantize            Insert Length, menu #key-length-menu with Drum-Map Link (length drumMap)
     #drum-map                       the active track's map's name, or No Drum Map; menu #drum-map-menu
     .key-input[setting=pitchVisibility], #drum-pitch-options (menu #drum-pitch-menu with
@@ -234,7 +234,8 @@ reference's own drum map files.
   Drum-Map Link, deleting it and inserting a row of notes with a drag, and deleting a sound's notes with a drag; the Map
   menu adding a map that becomes the track's, removing it and choosing another; the output typed, Pitch Visibility's
   reverse order, auditioning a sound through the map, also one whose I-note an earlier sound has, Show Note Length's
-  boxes, which the object selection tool and the drumstick resize; the drumstick's click deleting only the note clicked,
+  boxes, which the object selection tool and the drumstick resize, the drumstick each selected note also with Sizing
+  Applies Time Stretch; the drumstick's click deleting only the note clicked,
   a drag deleting when released outside the editor, and a drag to the left not deleting the clicked note's doubles; a
   drag changing the velocity, with Alt the pitch, with Shift the position and with Snap off and Show Note Length the
   length, a slip of less than 4 dp keeping the insert velocity, which shows while dragging; with Alt the sound under the

@@ -858,6 +858,8 @@ namespace gnubase::engine
 			json["probability"] = note.probability;
 		if (note.velocityVariance != 0.0)
 			json["velocityVariance"] = note.velocityVariance;
+		if (note.mute)
+			json["mute"] = true;
 		if (!note.articulations.empty())
 			json["articulations"] = note.articulations;
 		if (!note.mutedArticulations.empty())
@@ -2482,6 +2484,36 @@ namespace gnubase::engine
 					channel.output = 0;
 			}
 		}
+
+		// A MIDI part's note as toJson(Note) writes it.
+		Note noteFromJson(const Json& n, ObjectId part)
+		{
+			Note note;
+			note.id = n.at("id").get<ObjectId>();
+			note.position = n.at("position").get<time::Ticks>();
+			note.length = n.at("length").get<time::Ticks>();
+			// Checked as the DAWproject import does: drum maps and the editors take a pitch as an index (#882).
+			const std::string noteName = "note " + std::to_string(note.id) + " of MIDI part " + std::to_string(part);
+			note.pitch = static_cast<uint8_t>(checkedNumber(n.at("pitch"), 0.0, 127.0, noteName + " pitch"));
+			note.velocity = velocityFrom(n.at("velocity"));
+			note.channel = static_cast<uint8_t>(checkedNumber(n.at("channel"), 0.0, 15.0, noteName + " channel"));
+			if (n.contains("releaseVelocity")) // projects saved before #137 don't have it
+				note.releaseVelocity =
+					static_cast<uint16_t>(std::lround(n.at("releaseVelocity").get<double>() * g_maxVelocity));
+			if (n.contains("origin"))
+				note.origin = QuantizeOrigin{
+					timingFrom(n.at("origin").at("original")), timingFrom(n.at("origin").at("quantized"))};
+			note.probability = std::clamp(n.value("probability", 1.0), 0.0, 1.0);
+			note.velocityVariance = std::clamp(n.value("velocityVariance", 0.0), -1.0, 1.0);
+			note.mute = n.value("mute", false);
+			note.articulations = n.value("articulations", std::vector<std::string>()); // before #175 none
+			// Only the note's own attributes, each once, as note.add and note.set take them (#1684, #1762).
+			note.mutedArticulations = n.value("mutedArticulations", std::vector<std::string>());
+			note.mutedArticulations = mutedArticulationsFrom(Json::object(), note, noteName);
+			note.expressions = expressionsFromJson(n.value("expressions", Json::array()), noteName + " expressions",
+				std::numeric_limits<time::Ticks>::max(), true);
+			return note;
+		}
 	}
 
 	Project projectFromJson(const Json& json)
@@ -2980,31 +3012,8 @@ namespace gnubase::engine
 			part.patternOffset = item.value("patternOffset", time::Ticks{0}); // nor from before #1040
 			for (const Json& n : item.at("notes"))
 			{
-				Note note;
-				note.id = n.at("id").get<ObjectId>();
-				note.position = n.at("position").get<time::Ticks>();
-				note.length = n.at("length").get<time::Ticks>();
-				// Checked as the DAWproject import does: drum maps and the editors take a pitch as an index (#882).
-				const std::string noteName =
-					"note " + std::to_string(note.id) + " of MIDI part " + std::to_string(part.id);
-				note.pitch = static_cast<uint8_t>(checkedNumber(n.at("pitch"), 0.0, 127.0, noteName + " pitch"));
-				note.velocity = velocityFrom(n.at("velocity"));
-				note.channel = static_cast<uint8_t>(checkedNumber(n.at("channel"), 0.0, 15.0, noteName + " channel"));
-				if (n.contains("releaseVelocity")) // projects saved before #137 don't have it
-					note.releaseVelocity =
-						static_cast<uint16_t>(std::lround(n.at("releaseVelocity").get<double>() * g_maxVelocity));
-				if (n.contains("origin"))
-					note.origin = QuantizeOrigin{
-						timingFrom(n.at("origin").at("original")), timingFrom(n.at("origin").at("quantized"))};
-				note.probability = std::clamp(n.value("probability", 1.0), 0.0, 1.0);
-				note.velocityVariance = std::clamp(n.value("velocityVariance", 0.0), -1.0, 1.0);
-				note.articulations = n.value("articulations", std::vector<std::string>()); // before #175 none
-				// Only the note's own attributes, each once, as note.add and note.set take them (#1684, #1762).
-				note.mutedArticulations = n.value("mutedArticulations", std::vector<std::string>());
-				note.mutedArticulations = mutedArticulationsFrom(Json::object(), note, noteName);
-				note.expressions = expressionsFromJson(n.value("expressions", Json::array()), noteName + " expressions",
-					std::numeric_limits<time::Ticks>::max(), true);
-				part.notes[note.id] = note;
+				Note note = noteFromJson(n, part.id);
+				part.notes[note.id] = std::move(note);
 			}
 			for (const Json& c : item.at("controllers"))
 			{
