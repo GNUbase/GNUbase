@@ -629,6 +629,58 @@ TEST_CASE("what is played into a track and auditioned goes to its drum sound's M
 	CHECK(bytesOf(setup.waitForDrums(2)) == Messages{{0x90, 38}, {0x80, 38}});
 }
 
+TEST_CASE("drumMap.audition plays a sound on its own output, a Default sound on the given port", "[integration]")
+{
+	Setup setup;
+	const ObjectId channel = setup.midiTrack({}, toSynth());
+	const ObjectId map = drumMap(setup, channel,
+		{{{"pitch", 36}, {"output", ""}}, {{"pitch", 38}, {"oNote", 51}, {"channel", 4}, {"output", "dummy/out/Drums"}},
+			{{"pitch", 40}, {"mute", true}, {"output", "dummy/out/Drums"}}});
+	// A sound with its own output plays there, with its O-note and channel.
+	const Json played = run(setup.client, "drumMap.audition", {{"map", map}, {"pitch", 38}, {"velocity", 77}});
+	CHECK(played.at("port") == "dummy/out/Drums");
+	CHECK(played.at("channel") == 4);
+	CHECK(played.at("note") == 51);
+	run(setup.client, "drumMap.audition", {{"map", map}, {"pitch", 38}, {"on", false}});
+	CHECK(bytesOf(setup.waitForDrums(2)) == Messages{{0x94, 51}, {0x84, 51}});
+	// A Default sound plays on the output the Drum Map Setup's Output pop-up chose (p. 1236).
+	const Json fallback =
+		run(setup.client, "drumMap.audition", {{"map", map}, {"pitch", 36}, {"output", "dummy/out/Synth"}});
+	CHECK(fallback.at("port") == "dummy/out/Synth");
+	CHECK(fallback.at("channel") == 0); // the sound's channel is Any
+	run(setup.client, "drumMap.audition", {{"map", map}, {"pitch", 36}, {"on", false}, {"output", "dummy/out/Synth"}});
+	CHECK(bytesOf(setup.wait(2)) == Messages{{0x90, 36}, {0x80, 36}});
+	// A muted sound plays nothing but succeeds.
+	CHECK(run(setup.client, "drumMap.audition", {{"map", map}, {"pitch", 40}}).at("port") == "dummy/out/Drums");
+	run(setup.client, "drumMap.audition", {{"map", map}, {"pitch", 38}});
+	run(setup.client, "drumMap.audition", {{"map", map}, {"pitch", 38}, {"on", false}});
+	CHECK(bytesOf(setup.waitForDrums(4)) == Messages{{0x94, 51}, {0x84, 51}, {0x94, 51}, {0x84, 51}});
+	// Refusals.
+	CHECK_THAT(reject(setup.client, "drumMap.audition", {{"map", map}, {"pitch", 36}}), ContainsSubstring("Default"));
+	CHECK_THAT(reject(setup.client, "drumMap.audition", {{"map", map}, {"pitch", 38}, {"output", "dummy/out/Synth"}}),
+		ContainsSubstring("its own output"));
+	CHECK_THAT(reject(setup.client, "drumMap.audition", {{"map", 999}, {"pitch", 36}, {"output", "dummy/out/Synth"}}),
+		ContainsSubstring("no drum map 999"));
+	CHECK_THAT(reject(setup.client, "drumMap.audition", {{"map", map}, {"pitch", 36}, {"output", "dummy/out/Nope"}}),
+		ContainsSubstring("no MIDI output port"));
+	CHECK_THAT(reject(setup.client, "drumMap.audition", {{"map", map}, {"pitch", 128}, {"output", "dummy/out/Synth"}}),
+		ContainsSubstring("pitch"));
+	CHECK_THAT(reject(setup.client, "drumMap.audition", Json::object()), ContainsSubstring("map and pitch"));
+	// A note-off given the port, channel and note the note-on returned ends exactly that note, without reading
+	// the map: change the sound's O-note, channel, output and mute, and the off still goes to the original note
+	// on the original port and channel.
+	run(setup.client, "drumMap.audition", {{"map", map}, {"pitch", 38}});
+	run(setup.client, "drumMap.set",
+		{{"map", map}, {"sounds", {{{"pitch", 38}, {"oNote", 60}, {"channel", 9}, {"mute", true}, {"output", ""}}}}});
+	const Json ended = run(
+		setup.client, "drumMap.audition", {{"on", false}, {"port", "dummy/out/Drums"}, {"channel", 4}, {"note", 51}});
+	CHECK(ended.at("port") == "dummy/out/Drums");
+	CHECK(ended.at("channel") == 4);
+	CHECK(ended.at("note") == 51);
+	CHECK(bytesOf(setup.waitForDrums(6)) ==
+		Messages{{0x94, 51}, {0x84, 51}, {0x94, 51}, {0x84, 51}, {0x94, 51}, {0x84, 51}});
+}
+
 TEST_CASE("a drum sound's note ends at its MIDI output when the sound leaves it", "[integration]")
 {
 	Setup setup;

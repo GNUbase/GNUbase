@@ -209,6 +209,29 @@ namespace gnubase::engine
 		return true;
 	}
 
+	bool MidiPorts::playOutput(const std::string& key, const audio::MidiMessage& message)
+	{
+		listOnce();
+		if (std::none_of(m_ports.begin(), m_ports.end(),
+				[&key](const Port& port) { return !port.info.input && port.present && MidiPorts::key(port) == key; }))
+			return false;
+		const int slot = outputSlot(key);
+		const std::scoped_lock lock(m_outputMutex);
+		const std::unique_ptr<gnubase::midi::Output>& open = m_outputs.at(static_cast<size_t>(slot));
+		if (!open)
+			return false;
+		try
+		{
+			open->send(message, hostTime());
+		}
+		catch (const std::exception& error)
+		{
+			logging::warning("A MIDI output didn't take a message: {}", error.what());
+			return false;
+		}
+		return true;
+	}
+
 	void MidiPorts::send(int slot, const graph::EventBuffer& events, HostTime time, double sampleRate, HeldNotes& held,
 		int64_t onlyOutput, bool ownEnds) noexcept
 	{

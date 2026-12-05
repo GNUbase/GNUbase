@@ -113,6 +113,10 @@ namespace gnubase::engine
 		// False if the device has no output.
 		bool sendControl(const Json& parameters);
 
+		// Command thread: plays one MIDI 1.0 message on the output port with this key (backend/out/id) now, as
+		// sendControl does for a device's panel (drumMap.audition). False if no such port is present.
+		bool playOutput(const std::string& key, const audio::MidiMessage& message);
+
 		// The notes a channel started on an output and hasn't ended there, by MIDI channel * 128 + pitch.
 		using HeldNotes = std::bitset<size_t{16} * 128>;
 
