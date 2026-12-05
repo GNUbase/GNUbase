@@ -236,8 +236,12 @@ namespace gnubase::engine
 			std::vector<ObjectId> pending{channel};
 			while (!pending.empty())
 			{
-				const auto found = project.channels.find(pending.back());
+				const ObjectId next = pending.back();
+				const auto found = project.channels.find(next);
 				pending.pop_back();
+				for (const Bus& bus : project.busses)
+					if (bus.id == next && bus.direction == BusDirection::Output && bus.parent != 0)
+						pending.push_back(bus.parent);
 				if (found == project.channels.end() || !path.channels.insert(found->first).second)
 					continue;
 				pending.push_back(found->second.output);
@@ -247,8 +251,19 @@ namespace gnubase::engine
 			}
 			path.channels.erase(channel);
 			ObjectId output = project.channels.at(channel).output;
-			for (size_t hop = 0; hop < project.channels.size() && project.channels.count(output) != 0; ++hop)
-				output = project.channels.at(output).output;
+			for (size_t hop = 0; hop < project.channels.size() + project.busses.size(); ++hop)
+			{
+				if (const auto found = project.channels.find(output); found != project.channels.end())
+				{
+					output = found->second.output;
+					continue;
+				}
+				const auto child = std::find_if(project.busses.begin(), project.busses.end(),
+					[output](const Bus& bus) { return bus.id == output && bus.parent != 0; });
+				if (child == project.busses.end())
+					break;
+				output = child->parent;
+			}
 			if (std::any_of(project.busses.begin(), project.busses.end(),
 					[output](const Bus& bus) { return bus.id == output && bus.direction == BusDirection::Output; }))
 				path.bus = output;
@@ -1134,7 +1149,8 @@ namespace gnubase::engine
 					whole = toJson(project);
 					if (mode != "completeSignalPathMasterFx")
 						for (Json& bus : whole.at("busses"))
-							bus["volume"] = 0.0;
+							if (bus.at("parent") == 0)
+								bus["volume"] = 0.0;
 				}
 				for (size_t i = 0; i < tracks.size(); ++i)
 				{

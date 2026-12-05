@@ -18,8 +18,12 @@
 			gnubase.on("project.reset", dialog.reset)
 			local parent = tonumber(document:GetAttribute("parent"))
 			if parent then
-				for _, bus in ipairs(gnubase.project.get().busses) do
+				local project = gnubase.project.get()
+				for _, bus in ipairs(project.busses) do
 					if bus.id == parent then dialog.parent = bus end
+				end
+				for _, channel in ipairs(project.channels) do
+					if channel.id == parent then dialog.parent = channel end
 				end
 				if not dialog.parent then
 					document:GetElementById("add-bus-message").inner_rml = "The parent bus is no longer available."

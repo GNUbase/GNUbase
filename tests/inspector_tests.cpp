@@ -3984,6 +3984,10 @@ TEST_CASE("the inspector's MIDI Inserts and MIDI Sends sections show and change 
 	REQUIRE(window.app.waitUntil([&] { return sends().at("slots")[0].at("parameters").at("gate") == 75.0; }));
 	choose(".inspector select[control=midiSends-0-output]", 1);
 	REQUIRE(window.app.waitUntil([&] { return sends().at("slots")[0].at("output") == window.channel(bass).at("id"); }));
+	const uint64_t rack = window.addTrack({{"type", "rackInstrument"}, {"name", "Return"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 5; }));
+	choose(".inspector select[control=midiSends-0-output]", 1);
+	REQUIRE(window.app.waitUntil([&] { return sends().at("slots")[0].at("output") == window.channel(rack).at("id"); }));
 	window.click(".inspector button[control=midiSends-pre]");
 	REQUIRE(window.app.waitUntil([&] { return sends().at("pre") == true; }));
 
