@@ -48,6 +48,7 @@ namespace gnubase::engine
 {
 	class CommandContext;
 	class Engine;
+	class MixdownFiles;
 	struct RenderSnapshot;
 
 	namespace plugins
@@ -108,7 +109,8 @@ namespace gnubase::engine
 		bool clickAuditioning() const { return m_clickAudition; }
 		// compileProject renders project, which the live snapshot needn't be (track.renderInPlace's complete signal
 		// path).
-		Jobs::Work mixdownWork(const Json& parameters, const Json& project, bool compileProject = false);
+		Jobs::Work mixdownWork(const Json& parameters, const Json& project, bool compileProject = false,
+			std::shared_ptr<MixdownFiles> batch = {});
 
 		// Command thread: the user setting audio.stopAfterPunchOut, for the transport.
 		void setStopAfterPunchOut(bool stop);
@@ -320,7 +322,7 @@ namespace gnubase::engine
 			uint64_t generation = 0; // the first program that has it
 		};
 
-		Json mixdown(const Json& parameters, const Json& project, JobContext* job);
+		Json mixdown(const Json& parameters, const Json& project, JobContext* job, MixdownFiles* batch = nullptr);
 		void rebuild();
 		// audio.setDevice with these parameters: opens the device, starts it if asked or if the one it replaces ran,
 		// falls back to the backend's default device (audio.fallbackDevice default) or the dummy device and saves the
@@ -394,6 +396,7 @@ namespace gnubase::engine
 		void registerAnalysisCommands(Engine& engine); // analysiscommands.cpp
 		void registerMeterCommands(Engine& engine);    // metercommands.cpp
 		void registerMixdownCommands(Engine& engine);  // mixdown.cpp
+		void registerQueueCommands(Engine& engine);    // exportqueue.cpp
 		void registerMidiTapCommands(Engine& engine);  // miditap.cpp
 		void registerAuditionCommands(Engine& engine); // audition.cpp
 		void setTransport(const Json& parameters);

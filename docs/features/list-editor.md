@@ -12,7 +12,9 @@ takes it (an open editor keeps its content unless it is given, a closed one open
 `editor.set` gave it another content while it was closed) and so does `editor.set`; `editor.close` puts it back to
 `key`. The list editor selects notes and controller events: notes in the view's `selection`, as the key editor does, and
 controller events in `controllerSelection`, each `{part, controller}` of the editable parts. Removed events leave it,
-and closing the editor clears it. Like the rest of a view it is view state: no undo steps, not saved.
+and closing the editor clears it. Its window layout is the view's `showFilters` and `showValueDisplay`, both true
+at first, and `showStatusLine`, false at first, which closing the editor keeps. Like the rest of a view it is view
+state: no undo steps, not saved.
 
 Edits are the existing commands: `note.add`, `note.set`, `note.remove`, `controller.add`, `controller.set` and
 `controller.remove` (SysEx with its whole message as `data`). The MIDI SysEx Editor's files are `midiFile.readSysex`,
@@ -27,7 +29,7 @@ which returns the first message of a .syx file at `path` (from its first F0 to t
 `history.transaction`.
 
 ```
-.list-editor[tool=objectSelection|draw|erase|zoom]
+.list-editor[tool=objectSelection|draw|erase|zoom]   .no-filters, .no-status-line, .no-value-display: hidden
   .toolbar.list-editor-toolbar
     button.list-tool[list-tool]     the tools; .checked for the current one
     #list-insert-type               Insert Event Type, menu #list-insert-type-menu (menuitem[insert-type])
@@ -35,6 +37,11 @@ which returns the first message of a .syx file at `path` (from its first F0 to t
     valuefield#list-insert-velocity Note Insert Velocity, the view's insertVelocity
     #list-event-colors              Event Colors, the view's eventColors, menu #list-event-colors-menu
                                     (menuitem[event-colors], [checked] for the current one; menuitem[event-colors-setup])
+    #list-value-display             Show/Hide Value Display, .checked while it shows
+    #list-layout                    Set up Window Layout, menu #list-layout-menu
+                                    (menuitem[layout=showFilters|showStatusLine|showValueDisplay], [checked]
+                                    while it shows)
+  .status-line.list-editor-status   the status line: span.status-field[status=mouse|chord]
   .toolbar.list-editor-filters
     #list-focus                     the Focus menu #list-focus-menu (menuitem[focus=none|type|subtype|channel])
     button.list-filter[event-type]  the event type options; .checked while the type is hidden
@@ -155,6 +162,16 @@ doesn't have (#1580).
   never comes at all ends without its effect at the next left press anywhere in that document, which the editor hears
   in the capture phase, before anything else; the value display shows the events' values again at once. Other
   buttons don't end a gesture.
+- **Set up Window Layout** (pp. 1243-1244, 1249-1250, 1252, #719). Its menu at the toolbar's right end shows or hides
+  the filters bar (Filters), the status line (Status Line) and the value display (Value Display), and Show/Hide Value
+  Display beside it the value display alone; each sends `editor.set` with `showFilters`, `showStatusLine` or
+  `showValueDisplay`, so the editor window's and the lower zone's list editors have their own. A hidden filters bar
+  keeps its filters; without the value display the event display takes its room, under the ruler too, whose columns
+  are as wide as the rows'.
+- **Status line** (p. 1250, #719), under the toolbar: Mouse Time Position, where the mouse is over the event display or
+  the ruler, unsnapped, in bars and beats as the ruler counts; and Current Chord Display, the chord that the notes of
+  the editor's parts sounding at the project cursor make (`engine::midi::recognizeChord`, as the inspector's Chord
+  Type), empty where they make none, also while playing. It works only while it shows.
 - **Open List Editor** (`editor.openList`, Mod+G in the project window and MIDI > Open List Editor, p. 1243) opens the
   selected MIDI parts in the editor window's list editor. Open in Lower Zone and Open in Separate Window keep the
   content.
@@ -166,8 +183,9 @@ editors have so far ([docking.md](docking.md)); typing a byte into the MIDI SysE
 in its hexadecimal field instead; the project cursor in the event display (p. 1245); the Focus menu's user presets and
 Setup (the transform editor); text, lyrics and SMF events, which the project has no type for; muting events and the mute
 tool (notes have no mute yet); key commands other than Delete and Backspace, such as zooming with H and G; the zoom
-tool's rectangle and the zoom history; Set up Window Layout, the status line, nudging, snap and quantize on the toolbar;
-and windows of their own for the key and list editors, which share the editor window.
+tool's rectangle and the zoom history; the status line's Track Loop Start/End, as there is no independent track loop
+yet; nudging, snap and quantize on the toolbar; and windows of their own for the key and list editors, which share
+the editor window.
 
 ## Checks
 

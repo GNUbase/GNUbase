@@ -101,6 +101,7 @@ add_library(gnubase-engine STATIC
 	audio/audioengine.cpp audio/audioengine.h
 	audio/audition.cpp audio/audition.h
 	audio/automation.cpp audio/automation.h
+	audio/exportqueue.cpp
 	audio/fades.cpp audio/fades.h
 	audio/heardagain.h
 	audio/metercommands.cpp
@@ -109,6 +110,7 @@ add_library(gnubase-engine STATIC
 	audio/miditap.cpp audio/miditap.h
 	audio/mixdown.cpp
 	audio/mixdown.h
+	audio/mixdownfiles.h
 	audio/performance.cpp audio/performance.h
 	audio/playback.cpp audio/playback.h
 	audio/recorder.cpp audio/recorder.h
@@ -148,6 +150,7 @@ add_library(gnubase-engine STATIC
 	document/markers.cpp
 	document/midiedits.cpp
 	document/midifilecommands.cpp
+	document/mixersnapshots.cpp document/mixersnapshots.h
 	document/mixerviews.cpp document/mixerviews.h
 	document/multichannel.cpp document/multichannel.h
 	document/nudge.cpp document/nudge.h
