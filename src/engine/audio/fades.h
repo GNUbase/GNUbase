@@ -25,6 +25,27 @@ namespace gnubase::engine
 	// to 1: linear and sCurve mirror themselves, exponential and logarithmic each other. equalPower has none.
 	bool mirrorShape(FadeShape shape, FadeShape& mirror) noexcept;
 
+	// The gain of a fade in at x, as above: the curve of its shape, or of its points if it has any (Fade). Its curve
+	// goes from (0, 0) through the points to (1, 1), from point to point as its interpolation says:
+	// - linear: straight lines
+	// - spline: a cubic through the points whose slope at each is that from the point before to the one after (at
+	//   the ends, that to the next or from the one before), kept from 0 to 1
+	// - dampedSpline: the same with the slopes limited as a monotone cubic needs them (Fritsch and Carlson): 0 at a
+	//   point higher or lower than both its neighbours, so it never goes beyond the points on either side
+	double fadeGain(const Fade& fade, double x) noexcept;
+
+	// Points mirrored, (position, gain) to (1 - position, 1 - gain), by position again: a fade out with them plays
+	// the mirror image of a fade in with the points, so the two add up to 1 over the same range, whatever the
+	// interpolation.
+	std::vector<FadePoint> mirroredPoints(const std::vector<FadePoint>& points);
+
+	// Whether a fade's points are as Fade has them: positions strictly between 0 and 1, rising, gains from 0 to 1,
+	// at most g_maxFadePoints.
+	bool validFadePoints(const std::vector<FadePoint>& points) noexcept;
+
+	// A fade of a shape, without points.
+	Fade shapedFade(FadeShape shape);
+
 	// A point of a volume curve as it plays: at position, gain (linear), bent by curve on the way to the next point.
 	struct GainPoint
 	{

@@ -1152,7 +1152,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # the list, the snap point, and the selected region's row
         (".se-overview, .se-display", {"background-color": c["surface"]}),
         (".se-overview-event", {"background-color": c["text"] + "1a"}),
-        (".se-overview-selection, .se-selection", {"background-color": c["text"] + "33"}),
+        (".se-overview-selection, .se-selection, .sampler-selection", {"background-color": c["text"] + "33"}),
         (".se-overview-view", {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"]}),
         (".se-overview-snap, .se-snap-point", {"background-color": c["accent2"]}),
         (".se-half-axis", {"background-color": c["textMuted"] + "66"}),

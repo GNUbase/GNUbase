@@ -144,6 +144,8 @@
 			-- What the length fields show, and the lengths they stand for while they show it.
 			dialog.shown = {["fade-in-length"] = {ms(first.event.fadeIn), first.event.fadeIn.length / first.rate},
 				["fade-out-length"] = {ms(first.event.fadeOut), first.event.fadeOut.length / first.rate}}
+			-- The first event's curves drawn with points, which the events get while its shape is shown.
+			dialog.drawn = {["fade-in-shape"] = first.event.fadeIn, ["fade-out-shape"] = first.event.fadeOut}
 			document:GetElementById("fade-editor-fields").inner_rml =
 				field("Fade In", dropDown("fade-in-shape", shapes, first.event.fadeIn.shape)) ..
 				field("Fade In Length (ms)",
@@ -213,6 +215,7 @@
 				document:GetElementById(prefix .. "-length"):SetAttribute("value", string.format("%.1f", ms))
 				dialog.shown[prefix .. "-length"] = {string.format("%.1f", ms), ms}
 			end
+			dialog.drawn = {}
 		end
 
 		function dialog.savePreset(document)
@@ -236,6 +239,17 @@
 			problem(document, ok and "" or tostring(failure))
 		end
 
+		-- The curve shown: the shape, or the first event's curve drawn with points while its shape is shown.
+		local function curve(document, id)
+			local fade = {shape = valueOf(document, id)}
+			local drawn = dialog.drawn[id]
+			if drawn ~= nil and drawn.points ~= nil and drawn.shape == fade.shape then
+				fade.points = drawn.points
+				fade.interpolation = drawn.interpolation
+			end
+			return fade
+		end
+
 		-- Gives every event the fades shown, as one undo step; whether it could.
 		local function apply(document)
 			local applyLength = document:GetElementById("fade-apply-length"):HasAttribute("checked")
@@ -246,8 +260,8 @@
 			end
 			local commands = {}
 			for _, event in ipairs(dialog.events) do
-				local fadeIn = {shape = valueOf(document, "fade-in-shape")}
-				local fadeOut = {shape = valueOf(document, "fade-out-shape")}
+				local fadeIn = curve(document, "fade-in-shape")
+				local fadeOut = curve(document, "fade-out-shape")
 				if applyLength then
 					-- Both fit into the event: the fade in first.
 					fadeIn.length = math.min(event.length, math.floor(inMs * event.rate + 0.5))

@@ -17,6 +17,10 @@ built-in instruments, retains the loaded one if hidden in the manager, and chang
 The rack follows changes from every engine client, including renaming tracks, changing their instruments, removing
 tracks, undo, redo and replacing the project.
 
+Double-click an entry's name to rename its instrument track or return (reference manual p. 987). Enter or leaving the
+field commits through `track.set` in one undo step; Escape cancels. Renaming updates the track list, MIDI routing names
+and an open control panel through the existing track events.
+
 Channel level, send, routing and other control changes and bus-volume steps do not change the rack, so they trigger no
 project read, even while the rack is hidden. `ChannelSteps` settles each step's `channel.changed` events at
 `history.changed`; `takeChannel` updates the cached channels and a read follows only if an instrument changed or a
@@ -41,7 +45,20 @@ changes in one gesture form one undo step. Programs and changes from other clien
 
 Read toggles reading the instrument's existing automation lanes in one undo step, leaves other automation targets and
 write flags unchanged and follows lane changes from other clients. The button shows its enabled state when all
-instrument lanes have Read enabled; with no lanes it is off. The panel does not create automation lanes.
+instrument lanes have Read enabled; with no lanes it is off.
+
+Write only toggles the `write` flags of existing instrument lanes through `automationLane.set`, grouped in one
+`history.transaction`. It shows enabled if any of those lanes have Write on, is disabled when there are none, and leaves
+Read and other automation targets unchanged. Neither button creates lanes. Recording automation points from instrument
+parameter edits remains an engine gap: `parameter.set` still changes static values only. This slice changes no
+automation engine or write-mode state.
+
+The panel's Functions menu, also available by right-clicking its background, offers Copy Parameter Settings and Paste
+Parameter Settings (reference manual p. 988). Copy captures the current static instrument parameter values through
+`parameter.list` in an application clipboard. Paste is available only for instances of the same built-in instrument and
+sends its `parameter.set` commands in one undoable transaction; subsequent source edits do not change the copied values.
+It copies parameter values only, leaving samples, drum-pad assignments, routing and automation lanes alone. The
+clipboard lasts for the application session and can be used after the source panel closes.
 
 Panels follow track renames and instrument replacements, and close when their track or instrument is removed or the
 project is replaced. Each panel reads the project once when opened, then follows channel, track and automation events.
@@ -88,13 +105,14 @@ built-in instrument remain native data, as built-in instruments already do.
 
 ## Remaining work
 
-Instrument automation Write needs engine support for recording points from parameter edits and creating lanes when a
-parameter is first written. The panel leaves Write out until that support is available; parameter edits currently change
-static values only.
+Recording instrument parameter automation needs engine support for writing points from parameter edits and creating
+lanes on first write. The Write control exposes existing lane flags only. The automation engine, its write modes and the
+automation panel are outside this slice.
 
-Third-party instrument selection and native editors, quick controls, activation, A/B settings and the remaining
-per-instrument controls also remain. The rack and generic panels reuse existing instrument-track creation, parameter and
-automation commands.
+Third-party instrument selection and native editors need instrument-hosting and editor commands that the current engine
+does not expose: `channel.set` accepts built-in instruments only, and the slot API accepts effects rather than
+instruments. Activation, A/B settings, quick controls, side-chaining, additional outputs and the remaining
+per-instrument controls also remain.
 
 ## Checks
 
@@ -107,9 +125,9 @@ changes, and checks that an instrument replacement still refreshes the rack.
 
 The panel tests cover opening an existing window again, grouped parameter edits and undo, external value and name
 changes, independent programs and automation controls, instrument replacement, track removal, project replacement and
-closing and reopening a panel. They verify that Write is absent, that the panel creates no automation lanes and that
-Read leaves other automation targets and write flags unchanged, with undo restoring the Read state. An engine command
-hook counts project reads from all clients while a panel is open and channel levels change, checking that none occur.
+closing and reopening a panel. They check that the panel creates no automation lanes and that Read leaves other
+automation targets and write flags unchanged, with undo restoring the Read state. An engine command hook counts project
+reads from all clients while a panel is open and channel levels change, checking that none occur.
 
 `tests/rackinstrument_tests.cpp` covers the standalone return's creation and restrictions, shared MIDI routing,
 parameters and programs, undoable removal, native JSON and project-file round trips, unloading and reloading an
@@ -132,3 +150,9 @@ with regular instrument tracks and standalone returns as destinations.
 The rack section test interleaves track instruments and returns, including an unloaded return, and checks their section
 membership and Track-before-Rack order in both windows. The context-menu test right-clicks an empty list in each window,
 opens Add Rack Instrument from its menu and checks that cancelling leaves the project unchanged.
+
+The additional panel tests cover copying a program's parameter values between a track instrument and a return, clipboard
+isolation from later source edits, one-step paste undo/redo and incompatible instruments. Rename tests exercise both
+instrument types in each rack window, including markup characters, panel-title updates, undo and Escape. Write tests
+cover only existing lane flags, independent Read/other targets, undo/redo, external lane changes and no new lanes or
+points.

@@ -5,10 +5,13 @@
 #include "engine/document/projectmodel.h"
 #include "engine/metronome/metronome.h"
 #include "engine/metronome/metronomesettings.h"
+#include "engine/rulepresets.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <exception>
+#include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -66,6 +69,111 @@ namespace gnubase::engine::metronome
 			context.emit("metronome.changed", result);
 			return result;
 		}
+
+		Json soundSchema()
+		{
+			Json schema = settingsSchema().at("properties").at("audio");
+			schema["properties"].erase("enabled");
+			schema["properties"].erase("outputs");
+			return schema;
+		}
+
+		Json soundSettings(const Json& json)
+		{
+			const std::string problem = validate(json, soundSchema(), "settings");
+			if (!problem.empty())
+				throw std::invalid_argument(problem);
+			MetronomeSettings settings;
+			try
+			{
+				apply(settings, {{"audio", json}}, true);
+			}
+			catch (const CommandError& error)
+			{
+				throw std::invalid_argument(error.what());
+			}
+			Json result = toJson(settings).at("audio");
+			result.erase("enabled");
+			result.erase("outputs");
+			return result;
+		}
+
+		struct SoundPreset
+		{
+			std::string name;
+			Json rules;
+		};
+
+		void registerSoundPresets(Engine& engine)
+		{
+			static const settings::Format format{"metronome-sound-presets", 1,
+				{{"metronome.soundPresets", "The user's click sound presets.", {{"type", "array"}}, Json::array()}},
+				{}};
+			static const std::vector<SoundPreset> factory{{"Default Sounds", soundSettings(Json::object())}};
+			const auto presets = std::make_shared<RulePresets<SoundPreset>>(
+				RulePresetKind<SoundPreset>{"metronome.soundPresets", &format, "click sound preset",
+					"metronome.soundPresetsChanged", &factory, [](const Json& settings) { return settings; },
+					&soundSettings, "settings"},
+				engine.settingsDirectory());
+			const auto object = [](Json properties, Json required = Json::array())
+			{
+				return Json{{"type", "object"}, {"additionalProperties", false}, {"properties", std::move(properties)},
+					{"required", std::move(required)}};
+			};
+			const Json name = {{"type", "string"}, {"minLength", 1}};
+			Json sounds = soundSchema();
+			sounds["required"] = {"sounds", "level", "beeps", "samples"};
+			const Json presetSchema = object({{"name", name}, {"factory", {{"type", "boolean"}}}, {"settings", sounds}},
+				{"name", "factory", "settings"});
+			engine.registerCommand(
+				{"metronome.soundPresets", 1,
+					"Lists click sound presets: protected factory Default Sounds and the user's presets. Each has "
+					"name, "
+					"factory and settings: audio sounds, level, four beeps (frequency/level) and samples (path/level). "
+					"No activation, routing, MIDI, count-in or patterns. Apply with metronome.set audio, or audition a "
+					"draft. file is the library in the settings folder (null in memory), readOnly means changes aren't "
+					"saved, problems reports unreadable entries retained in the file. Sample paths are references.",
+					object(Json::object()),
+					object({{"presets", {{"type", "array"}, {"items", presetSchema}}},
+							   {"file", {{"type", {"string", "null"}}}}, {"readOnly", {{"type", "boolean"}}},
+							   {"problems", {{"type", "array"}, {"items", {{"type", "string"}}}}}},
+						{"presets", "file", "readOnly", "problems"}),
+					true},
+				[presets](CommandContext&) { return presets->toJson(); });
+			engine.registerCommand(
+				{"metronome.saveSoundPreset", 1,
+					"Saves the sound fields of metronome.set audio as name, replacing the user's preset of that name: "
+					"sounds (beeps/samples), level (dB, -144 to 6), four beeps (frequency 20-20000 Hz and level) and "
+					"samples (path or null, level). No enabled or outputs. Omitted sound fields use defaults. Checks "
+					"values and readable nonempty sample paths; stores references, not audio files. "
+					"Factory presets are protected. Changes the library immediately, never the project or transport. "
+					"Emits metronome.soundPresetsChanged with user preset names.",
+					object({{"name", name}, {"settings", soundSchema()}}, {"name", "settings"}),
+					object({{"preset", presetSchema}}, {"preset"}), false},
+				[presets](CommandContext& context)
+				{
+					const SoundPreset preset{context.parameters().at("name").get<std::string>(),
+						soundSettings(context.parameters().at("settings"))};
+					for (const Json& sample : preset.rules.at("samples"))
+						if (!sample.at("path").is_null())
+							SoundLibrary::check(sample.at("path").get<std::string>());
+					presets->save(preset);
+					presets->announce(context);
+					return Json{{"preset", presets->presetJson(preset, false)}};
+				});
+			engine.registerCommand(
+				{"metronome.removeSoundPreset", 1,
+					"Deletes a user click sound preset by name, including unreadable entries of that name. Factory "
+					"presets are protected. Leaves project settings, transport and audition unchanged. Emits "
+					"metronome.soundPresetsChanged with user preset names.",
+					object({{"name", name}}, {"name"}), object(Json::object()), false},
+				[presets](CommandContext& context)
+				{
+					presets->remove(context.parameters().at("name").get<std::string>());
+					presets->announce(context);
+					return Json::object();
+				});
+		}
 	}
 
 	void registerClickAuditionCommands(ProjectModel& model, Engine& engine, AudioEngine& audio)
@@ -108,6 +216,7 @@ namespace gnubase::engine::metronome
 
 	void registerMetronomeCommands(ProjectModel& model, Engine& engine)
 	{
+		registerSoundPresets(engine);
 		const Json integer = {{"type", "integer"}};
 		// What metronome.set takes, all of it: the API references list the fields of audio, midi and countIn.
 		Json settingsResult = settingsSchema();

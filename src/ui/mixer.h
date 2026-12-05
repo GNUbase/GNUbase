@@ -41,6 +41,7 @@ namespace gnubase::ui
 		std::string color;                     // the track's, "#rrggbb", or empty for the theme's
 		double volume = 0.0;                   // a bus's fader, in dB
 		bool frozen = false;                   // the track's, while it plays its freeze file
+		const engine::Json* bus = nullptr;     // the bus's JSON in the project, null for track channels
 	};
 
 	// The channel.set parameters of a click on a channel's solo button (reference manual p. 466), from the channel's

@@ -886,7 +886,9 @@ TEST_CASE("MIDI clock and timecode to MIDI output ports, with cycle jumps and st
 		return result.value;
 	};
 	run("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
-	run("sync.set", {{"sources", {{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Tape"}}}});
+	run("sync.set",
+		{{"sources",
+			{{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Tape"}, {"dropOutFrames", 100}}}});
 	run("audio.render", {{"frames", 64}}); // the new graph
 
 	const std::unique_ptr<gnubase::midi::Output> tape = backend.openOutput("Tape");
@@ -905,15 +907,17 @@ TEST_CASE("MIDI clock and timecode to MIDI output ports, with cycle jumps and st
 
 	const RecordViolations record;
 	sendTimecode(10);
-	run("audio.render", {{"frames", 64}}); // the follower locks and starts playback
+	// The follower publishes a target half a second (375 blocks of 64) ahead, the render loop cues it and answers,
+	// and the timecode reaches it 375 blocks on, where playback starts.
+	run("audio.render", {{"frames", 376 * 64}});
 	CHECK(run("transport.get").at("playing") == true);
 	run("audio.render", {{"frames", 4800}});
 	sendTimecode(20);
-	run("audio.render", {{"frames", 64}}); // the timecode jumps: playback moves with it
+	run("audio.render", {{"frames", 48000}}); // the timecode jumps: the same, at the master's new position
 	const Json transport = run("transport.get");
 	CHECK(transport.at("playing") == true);
-	CHECK(transport.at("position") == 963840 + 128); // 20.08 s, a block before the block that started there
-	run("audio.render", {{"frames", 24000}}); // the timecode drops out: after 10 frames the follower stops playback
+	CHECK(transport.at("position") == 963840 + 24000 + (376 * 64)); // 20.08 s, half a second on, played on from there
+	run("audio.render", {{"frames", 200000}}); // the timecode drops out: after 100 frames the follower stops playback
 	CHECK(run("transport.get").at("playing") == false);
 
 	run("sync.set",
@@ -1286,7 +1290,12 @@ TEST_CASE("playing fades, crossfades and auto fades passes the RT checker", "[in
 	const auto id = [&events](size_t i) { return events[i].at("event").at("id"); };
 	run("audioEvent.setFades", {{"event", id(0)}, {"fadeIn", {{"length", 300}, {"shape", "sCurve"}}}});
 	run("crossfade.set", {{"from", id(0)}, {"to", id(1)}, {"mode", "equalPower"}});
-	run("clip.setFades", {{"clip", clip.at("clip").at("id")}, {"fadeOut", {{"length", 5000}}}});
+	// Every event plays the clip's first frames, inside its fade in drawn with points.
+	const Json points = {{{"position", 0.25}, {"gain", 0.4}}, {{"position", 0.5}, {"gain", 0.7}}};
+	run("clip.setFades",
+		{{"clip", clip.at("clip").at("id")},
+			{"fadeIn", {{"length", 5000}, {"points", points}, {"interpolation", "dampedSpline"}}},
+			{"fadeOut", {{"length", 5000}}}});
 	run("autoFades.set", {{"fadeIn", true}, {"fadeOut", true}, {"crossfades", true}});
 	run("audio.setDevice", {{"blockSize", 64}, {"captureSeconds", 1}});
 	run("transport.set", {{"left", 500}, {"right", 3500}, {"cycle", true}});

@@ -1271,7 +1271,7 @@
 	{
 		background-color: #ffffff1a;
 	}
-	.se-overview-selection, .se-selection
+	.se-overview-selection, .se-selection, .sampler-selection
 	{
 		background-color: #ffffff33;
 	}
