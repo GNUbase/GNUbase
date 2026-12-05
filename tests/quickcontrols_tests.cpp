@@ -17,7 +17,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
+#include <variant>
 #include <vector>
 
 using namespace gnubase::engine;
@@ -347,8 +349,10 @@ TEST_CASE("quick control presets: saved from a track to the settings folder, loa
 	"[integration]")
 {
 	const gnubase::test::TempDir dir;
-	// A plugin target names its insert by position in a preset (0 the top one), since slot ids are the project's.
-	const Json gain = {{"type", "plugin"}, {"insert", 1}, {"parameter", processors::GainPan::Gain}};
+	// A plugin target names its insert by position in a preset (0 the top one), since slot ids are the project's, and
+	// its plugin.
+	const Json gain = {
+		{"type", "plugin"}, {"insert", 1}, {"plugin", "builtin:gainPan"}, {"parameter", processors::GainPan::Gain}};
 	const Json mix = Json::array({{{"type", "volume"}}, gain, {{"type", "mute"}}, nullptr, nullptr, nullptr, nullptr,
 		{{"type", "strip"}, {"parameter", 0}}});
 	{
@@ -357,9 +361,19 @@ TEST_CASE("quick control presets: saved from a track to the settings folder, loa
 		const Json listed = run(client, "quickControl.presets");
 		CHECK(listed.at("presets").empty());
 		CHECK(listed.at("file").is_string());
-		const auto insert = [&client](ObjectId channelId)
+		// The data of the last event of that name that arrived, null if none did.
+		const auto lastEvent = [&client](const std::string& name)
 		{
-			return run(client, "plugin.insert", {{"channel", channelId}, {"plugin", "builtin:gainPan"}})
+			Json data;
+			while (const std::optional<gnubase::engine::Message> message = client.poll())
+				if (const auto* event = std::get_if<gnubase::engine::Event>(&*message);
+					event != nullptr && event->name == name)
+					data = event->data;
+			return data;
+		};
+		const auto insert = [&client](ObjectId channelId, const std::string& plugin = "builtin:gainPan")
+		{
+			return run(client, "plugin.insert", {{"channel", channelId}, {"plugin", plugin}})
 				.at("slot")
 				.at("id")
 				.get<ObjectId>();
@@ -372,8 +386,12 @@ TEST_CASE("quick control presets: saved from a track to the settings folder, loa
 			client, audio.track, 1, {{"type", "plugin"}, {"slot", second}, {"parameter", processors::GainPan::Gain}});
 		assign(client, audio.track, 2, {{"type", "mute"}});
 		assign(client, audio.track, 7, {{"type", "strip"}, {"parameter", 0}});
+		// Saving changes nothing in the project, so it is no undo step.
+		const Json history = run(client, "history.get");
 		CHECK(run(client, "quickControl.savePreset", {{"track", audio.track}, {"name", "Mix"}}).at("preset") ==
 			Json{{"name", "Mix"}, {"factory", false}, {"quickControls", mix}});
+		CHECK(run(client, "history.get") == history);
+		CHECK(lastEvent("quickControl.presetsChanged") == Json{{"presets", Json::array({"Mix"})}});
 		CHECK(run(client, "quickControl.presets").at("presets") ==
 			Json::array({{{"name", "Mix"}, {"factory", false}, {"quickControls", mix}}}));
 
@@ -398,6 +416,14 @@ TEST_CASE("quick control presets: saved from a track to the settings folder, loa
 			Json{{"type", "plugin"}, {"slot", otherSecond}, {"parameter", processors::GainPan::Gain}});
 		CHECK(slot(slots, 1).at("name") == "Gain");
 
+		// A track with another plugin at that insert leaves the slot empty: its parameter ids are the other plugin's.
+		const TestTrack gated = addTrack(client, "audio");
+		insert(gated.channel);
+		insert(gated.channel, "builtin:gate");
+		slots = run(client, "quickControl.loadPreset", {{"track", gated.track}, {"name", "Mix"}}).at("quickControls");
+		CHECK(slot(slots, 0).at("target") == Json{{"type", "volume"}});
+		CHECK(slot(slots, 1).at("target").is_null());
+
 		// A MIDI track's channel has mute only.
 		const TestTrack midi = addTrack(client, "midi");
 		slots = run(client, "quickControl.loadPreset", {{"track", midi.track}, {"name", "Mix"}}).at("quickControls");
@@ -408,7 +434,9 @@ TEST_CASE("quick control presets: saved from a track to the settings folder, loa
 		run(client, "plugin.remove", {{"slot", second}});
 		run(client, "quickControl.savePreset", {{"track", audio.track}, {"name", "Gone"}});
 		CHECK(run(client, "quickControl.presets").at("presets").at(1).at("quickControls").at(1).is_null());
+		CHECK(lastEvent("quickControl.presetsChanged") == Json{{"presets", Json::array({"Mix", "Gone"})}});
 		run(client, "quickControl.removePreset", {{"name", "Gone"}});
+		CHECK(lastEvent("quickControl.presetsChanged") == Json{{"presets", Json::array({"Mix"})}});
 
 		CHECK_THAT(reject(client, "quickControl.loadPreset", {{"track", other.track}, {"name", "Gone"}}),
 			ContainsSubstring("no quick control preset Gone"));

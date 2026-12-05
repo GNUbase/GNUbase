@@ -682,26 +682,34 @@ namespace gnubase::engine
 			return format;
 		}
 
-		// A preset's plugin target, insert for slot, as target() takes it with the slot id that insert has on the
-		// channel, or 0 if the channel has no such insert.
-		Json presetTarget(Json item, const Channel* channel)
+		// A preset's plugin target, insert and plugin for slot, as target() takes it: with a channel, the slot id
+		// that insert has on it if it holds that plugin, or 0 if it doesn't.
+		Json presetTarget(Json item, const Project* project, const Channel* channel)
 		{
 			if (item.is_object() && item.contains("insert"))
 			{
 				const Json insert = item.at("insert");
+				const Json plugin = item.value("plugin", Json());
 				item.erase("insert");
+				item.erase("plugin");
 				item["slot"] = insert;
-				if (channel != nullptr && insert.is_number_unsigned())
+				if (project != nullptr && channel != nullptr)
 				{
-					const auto index = insert.get<size_t>();
-					item["slot"] = index < channel->slots.size() ? channel->slots.at(index) : ObjectId{0};
+					ObjectId slot = 0;
+					if (insert.is_number_unsigned() && insert.get<size_t>() < channel->slots.size())
+					{
+						const ObjectId id = channel->slots.at(insert.get<size_t>());
+						if (plugin.is_string() && project->slots.at(id).plugin == plugin.get<std::string>())
+							slot = id;
+					}
+					item["slot"] = slot;
 				}
 			}
 			return item;
 		}
 
 		// A preset's slots as the file and quickControl.presets have them, checked: 8 entries, each null or a target
-		// as quickControl.assign takes it, with insert for a plugin target's slot.
+		// as quickControl.assign takes it, with insert and plugin for a plugin target's slot.
 		Json presetSlotsFromJson(const Json& slots)
 		{
 			if (!slots.is_array() || slots.size() != g_maxQuickControls)
@@ -712,9 +720,12 @@ namespace gnubase::engine
 					continue;
 				if (item.is_object() && item.contains("slot"))
 					throw std::invalid_argument("a preset's plugin target names its insert, not its slot");
+				if (item.is_object() && item.contains("insert") &&
+					!(item.contains("plugin") && item.at("plugin").is_string()))
+					throw std::invalid_argument("a preset's plugin target names its plugin");
 				try
 				{
-					target(presetTarget(item, nullptr));
+					target(presetTarget(item, nullptr, nullptr));
 				}
 				catch (const CommandError& error)
 				{
@@ -742,14 +753,16 @@ namespace gnubase::engine
 					item["insert"] = static_cast<size_t>(insert - channel.slots.begin());
 					if (insert == channel.slots.end())
 						item = nullptr;
+					else
+						item["plugin"] = project.slots.at(assigned->slot).plugin;
 				}
 				slots.push_back(std::move(item));
 			}
 			return slots;
 		}
 
-		// Loads a preset's assignments into all 8 slots: those of the parameters the track's channel has; the others
-		// are left empty.
+		// Loads a preset's assignments into all 8 slots: those of the parameters the track's channel has, a plugin
+		// target's only if its insert holds that plugin; the others are left empty.
 		Json loadQuickControlPreset(Project& project, CommandContext& context, const Json& slots)
 		{
 			Track& track = quickControlTrack(project, context.parameters());
@@ -761,7 +774,7 @@ namespace gnubase::engine
 				assigned = std::nullopt;
 				if (slots.at(slot).is_null())
 					continue;
-				const AutomationTarget wanted = target(presetTarget(slots.at(slot), &channel));
+				const AutomationTarget wanted = target(presetTarget(slots.at(slot), &project, &channel));
 				if (std::any_of(available.begin(), available.end(),
 						[&wanted](const ChannelParameter& parameter) { return parameter.target == wanted; }))
 					assigned = wanted;
@@ -944,7 +957,8 @@ namespace gnubase::engine
 				"The user's quick control presets (reference manual pp. 1011, 243-244), each with its name, factory "
 				"(false: they are all the user's) and quickControls: the 8 slots' targets as quickControl.list has "
 				"them, or null, except that a plugin target names its insert by position on the channel (insert, 0 "
-				"the top one) instead of the slot. They are kept in the settings folder, not in the project, so they "
+				"the top one) and its plugin (plugin, as plugin.list has it) instead of the slot. They are kept in the "
+				"settings folder, not in the project, so they "
 				"come back when GNUbase starts again: file is where (null if they are kept in memory only), readOnly "
 				"whether changes are saved, and problems what was wrong with it, such as presets that this GNUbase "
 				"can't read and skips; they stay in the file.",
@@ -958,7 +972,8 @@ namespace gnubase::engine
 			{"quickControl.savePreset", 1,
 				"Saves a track's quick control assignments as the quick control preset named name, replacing the one "
 				"of that name (Presets > Save Preset, reference manual p. 1011). A plugin target is saved with its "
-				"insert's position, and one whose plugin is gone as an empty slot. No change to the project. "
+				"insert's position and its plugin, and one whose plugin is gone as an empty slot. No change to the "
+				"project and no undo step. "
 				"quickControl.presetsChanged announces the presets' names.",
 				objectSchema({{"track", idSchema}, {"name", nameSchema}}, {"track", "name"}), presetResult, false},
 			[this, presets](CommandContext& context)
@@ -974,8 +989,9 @@ namespace gnubase::engine
 			{"quickControl.loadPreset", 1,
 				"Loads a quick control preset (quickControl.presets) into a track's 8 slots (Presets, reference manual "
 				"p. 1011), replacing their assignments: a slot gets the preset's target if the track's channel has "
-				"that parameter, a plugin target the slot at the preset's insert position, and is left empty "
-				"otherwise. One undo step. Emits track.changed. Returns the track's quick controls as "
+				"that parameter, a plugin target the slot at the preset's insert position if that insert holds "
+				"the preset's plugin, and is left empty otherwise. One undo step. Emits track.changed. Returns the "
+				"track's quick controls as "
 				"quickControl.list does.",
 				objectSchema({{"track", idSchema}, {"name", nameSchema}}, {"track", "name"}), slotsResult, false},
 			"Load quick control preset",
