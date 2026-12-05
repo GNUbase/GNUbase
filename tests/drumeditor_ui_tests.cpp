@@ -208,6 +208,10 @@ namespace
 			REQUIRE(found != options.end());
 			const int index = static_cast<int>(std::distance(options.begin(), found));
 			click(of(selector));
+			// A drop-down's popup is laid out when its window renders (RmlUi does it in OnRender), which a
+			// headless run doesn't do between the clicks: render the window once, so the option has its box
+			// where the popup shows it, and the click lands on the option chosen.
+			app.ui().screenshot(window, {});
 			Rml::Element* option = nullptr;
 			ui::Window* foundWindow = nullptr;
 			if (window.has_value())
