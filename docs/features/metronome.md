@@ -109,8 +109,26 @@ Cancel. Factory patterns can also be edited, renamed and deleted; an emptied gro
 `metronome-patterns.json` in the user's settings folder, preserving concurrent saves and unreadable entries. The dialog
 caches project settings and reads the library after library changes, without full project reads on level edits.
 
-The transport's pattern editor, selecting library defaults for new projects, patterns per signature event and grid line
-emphasis from patterns remain for later slices of #101.
+## Transport pattern controls
+
+Show Click Pattern in the transport bar or panel's section setup to reveal its optional pattern field (reference manual
+pp. 299, 320-323). It shows the time signature at the project cursor and its number of clicks, following locates,
+playback, signature edits and changes made by another client. Signatures longer than 64 beats show their beat count but
+cannot open the editor, matching the engine's pattern limit.
+
+Click the field to open the compact Click Pattern Editor. Clicks sets 1-64 equal clicks per bar; select accent 1-4 or
+Mute for each click. Changes apply immediately through `metronome.setPattern`, without an undo step, and affect every
+occurrence of that signature. The pattern menu lists the library entries for this signature; selecting one applies it. A
+signature not yet in the library offers its factory Default pattern; an explicitly emptied library group stays empty. A
+signature not yet in the library offers its factory Default pattern; an explicitly emptied library group stays empty.
+Store Pattern saves the current pattern under a unique Untitled name in the shared library. Rename it in Metronome
+Setup's Click Patterns page. Close, Escape or clicking outside dismisses the editor; changing to another signature or
+replacing the project closes it too. Existing click activation, sounds, routing and transport state stay as they were.
+The controls cache metronome settings and use the transport's cached time maps, without full project reads on pattern or
+level edits. The compact layout fits a 1024x600 window and scrolls in shorter windows.
+
+Selecting library defaults for new projects, patterns per signature event and grid line emphasis from patterns remain
+for later slices of #101.
 
 ## Checks
 
@@ -138,7 +156,9 @@ Pattern library tests cover signature groups, accent and count validation, repla
 factory patterns, deletion, unchanged project/history/transport state, restart, concurrent saves and retained unreadable
 entries. Click Patterns UI tests cover count and accent edits, mute, escaped preset names, loading, saving through
 Cancel, signature creation, renaming and deletion, invalid drafts, drafts across signatures, live audition and
-preserving remote edits to other signatures.
+preserving remote edits to other signatures. Transport pattern tests run at 1024x600 and 1024x684, checking cursor
+following, count/accent/mute edits that change engine state, invalid counts, saved and loaded presets, preserved
+sounds/history/transport, project replacement and the panel editor.
 
 ## Processing
 - The metronome is a built-in processor (`Metronome`), added to the graph as its last node, so that the switch turns the click on without a rebuild. Its mono output goes to the chosen output busses, its events to the destination instrument channel, so busses sum it in their fixed order like every other input.

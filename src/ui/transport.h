@@ -66,6 +66,7 @@ namespace gnubase::ui
 	//   field="autoQuantize"         a button that switches the project's auto quantize (quantize.set autoQuantize,
 	//                                reference manual p. 353), checked while it is on (quantize.get, quantize.changed)
 	//   field="countIn"              a button that switches metronome.set countIn.enabled, following metronome.changed
+	//   field="clickPattern"         the signature and click count at the cursor; opens the Click Pattern Editor
 	//   field="tap"                  Tap Tempo: clicks on it in time set the tempo (tempo.tap, by the user setting
 	//                                transport.tapTempoMode) once they stop for two seconds; meanwhile the tempo
 	//                                fields show the tapped tempo, it has the state class .tapping, and each tap shows
@@ -147,6 +148,16 @@ namespace gnubase::ui
 		void requestProject();
 		void requestQuantize();
 		void requestMetronome();
+		time::TimeSignature clickSignature() const;
+		std::vector<int> clickAccents(time::TimeSignature signature) const;
+		bool showClickPattern();
+		void openClickPattern();
+		void closeClickPattern();
+		void requestClickLibrary();
+		void showClickEditor();
+		void clickPatternEvent(Rml::Event& event);
+		void setClickPattern(std::vector<int> accents);
+		void sendClickEdit(const std::string& command, const engine::Json& parameters);
 		void followTransport(const engine::Json& status, engine::RequestId request = 0);
 		void followFormats(const engine::Json& formats);
 		void followTimeDisplay(const engine::Json& options, engine::RequestId request);
@@ -214,8 +225,15 @@ namespace gnubase::ui
 		std::chrono::steady_clock::time_point m_wheeled;
 		std::optional<Subscription> m_wheelPause;
 		bool m_tempoTrackActive = false;
-		bool m_autoQuantize = false;    // quantize.get's autoQuantize
-		bool m_countIn = false;         // metronome.get's countIn.enabled
+		bool m_autoQuantize = false; // quantize.get's autoQuantize
+		bool m_countIn = false;      // metronome.get's countIn.enabled
+		engine::Json m_clickPatterns = engine::Json::array();
+		engine::Json m_clickPresets = engine::Json::array();
+		Rml::ObserverPtr<Rml::Element> m_clickDialog;
+		time::TimeSignature m_clickSignature;
+		std::vector<int> m_clickAccents;
+		size_t m_clickGridSize = 0;
+		bool m_fillingClick = false;
 		std::vector<double> m_taps;     // when Tap was clicked, by RmlUi's clock, in seconds
 		std::string m_tapMode = "auto"; // transport.tapTempoMode
 		std::optional<Subscription> m_tapPause;

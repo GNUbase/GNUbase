@@ -23,6 +23,7 @@ are by attributes, which `TransportControls` follows:
 | Pre-roll & Post-roll | Activate Pre-roll, Pre-roll Amount, Activate Post-roll, Post-roll Amount (p. 318), hidden by default | `transport.toggle` `preRoll`, `postRoll`; `transport.set` `preRollAmount`, `postRollAmount` |
 | Tempo & Time Signature | Activate Tempo Track, tempo, Tap Tempo, Tap Tempo Mode, time signature | `project.set` `tempoTrackActive`, `tempo`, `signature`; `tempo.set`; `tempo.tap`, `transport.tapTempoMode` ([tempo-track.md](tempo-track.md)) |
 | Click & Count-in | Activate Metronome Click, Activate Count-in, Open Metronome Setup | `transport.toggle` `metronome`; `metronome.set` `countIn.enabled`; `window.metronomeSetup` ([metronome.md](metronome.md)) |
+| Click Pattern | optional signature and click-count field at the cursor | opens the compact pattern editor; `metronome.setPattern` and the pattern library ([metronome.md](metronome.md)) |
 
 The sections keep the width of their controls, and are centred in the strip, not packed to its left (#1322). The
 transport bar shows the sections it has room for, as the toolbar does (`fit="room"`, [docking.md](docking.md)): in a
