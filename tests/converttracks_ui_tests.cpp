@@ -50,7 +50,8 @@ namespace
 
 	Json channelOf(test::UiApp& app, uint64_t channel)
 	{
-		for (const Json& item : app.call("project.get").at("channels"))
+		const Json project = app.call("project.get");
+		for (const Json& item : project.at("channels"))
 			if (item.at("id") == channel)
 				return item;
 		FAIL("no channel " << channel);
@@ -59,14 +60,16 @@ namespace
 	std::vector<std::string> trackNames(test::UiApp& app)
 	{
 		std::vector<std::string> names;
-		for (const Json& track : app.call("project.get").at("tracks"))
+		const Json project = app.call("project.get");
+		for (const Json& track : project.at("tracks"))
 			names.push_back(track.at("name").get<std::string>());
 		return names;
 	}
 
 	uint64_t trackNamed(test::UiApp& app, const std::string& name)
 	{
-		for (const Json& track : app.call("project.get").at("tracks"))
+		const Json project = app.call("project.get");
+		for (const Json& track : project.at("tracks"))
 			if (track.at("name") == name)
 				return track.at("id").get<uint64_t>();
 		FAIL("no track " << name);
@@ -90,9 +93,10 @@ TEST_CASE("the Channel Configuration button of the track list switches the chann
 	CHECK(element(app, std::nullopt, button).at("text") == "2");
 	click(app, std::nullopt, button);
 	REQUIRE(app.waitUntil([&] { return channelOf(app, channel).at("format") == "mono"; }));
-	CHECK(element(app, std::nullopt, button).at("text") == "1");
+	REQUIRE(app.waitUntil([&] { return element(app, std::nullopt, button).at("text") == "1"; }));
 	click(app, std::nullopt, button);
 	REQUIRE(app.waitUntil([&] { return channelOf(app, channel).at("format") == "stereo"; }));
+	REQUIRE(app.waitUntil([&] { return element(app, std::nullopt, button).at("text") == "2"; }));
 
 	// A group channel switches, too; a surround one's button is disabled and shows its format.
 	const std::string groupButton =
@@ -123,7 +127,7 @@ TEST_CASE("the Channel Configuration button of the mixer's fader section switche
 	CHECK(element(app, mixer, button).at("text") == "2");
 	click(app, mixer, button);
 	REQUIRE(app.waitUntil([&] { return channelOf(app, channel).at("format") == "mono"; }));
-	CHECK(element(app, mixer, button).at("text") == "1");
+	REQUIRE(app.waitUntil([&] { return element(app, mixer, button).at("text") == "1"; }));
 }
 
 TEST_CASE("Project > Convert Tracks opens the split and merge dialogs, which convert the tracks", "[ui]")
@@ -159,9 +163,13 @@ TEST_CASE("Project > Convert Tracks opens the split and merge dialogs, which con
 		[&] { return trackNames(app) == std::vector<std::string>{"Guitar", "Bass", "Bass L", "Bass R"}; }));
 	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#split-to-mono-dialog").empty(); }));
 
-	// All Multichannel Tracks with Mute Source Tracks splits the rest and mutes them.
+	// Selected Tracks with Mute Source Tracks splits the selected one and mutes its channel.
+	const uint64_t guitarTrack = guitar.at("track").at("id").get<uint64_t>();
+	app.appUi().trackList()->select({guitarTrack});
+	REQUIRE(app.waitUntil([&] { return app.appUi().trackList()->selection() == std::vector<uint64_t>{guitarTrack}; }));
 	app.keys().run("project.convertSplitToMono", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#split-to-mono-dialog").size() == 1; }));
+	click(app, std::nullopt, "#source-selected");
 	click(app, std::nullopt, "#source-mute");
 	click(app, std::nullopt, "#split-ok");
 	REQUIRE(app.waitUntil(

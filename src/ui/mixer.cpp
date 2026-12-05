@@ -1199,7 +1199,7 @@ namespace gnubase::ui
 							: "") +
 					// Channel Configuration (reference manual p. 209): the audio, group and effect channels.
 					std::string(channel->type == "audio" || channel->type == "group" || channel->type == "effect"
-							? R"(<button class="channel-configuration" control="channelConfiguration" )"
+							? R"(<button class="toggle channel-configuration" control="channelConfiguration" )"
 							  R"(title="Channel Configuration">2</button>)"
 							: "") +
 					"</div>";

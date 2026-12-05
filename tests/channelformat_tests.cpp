@@ -649,7 +649,7 @@ TEST_CASE("track.mergeToMultiChannel centers a split stereo track it merges back
 	CHECK(samples[1] == MultiChannel::sample(1, 100));
 }
 
-TEST_CASE("track.mergeToMultiChannel merges the events of each lane, with the topmost one's fades", "[integration]")
+TEST_CASE("track.mergeToMultiChannel merges the events of each lane, keeping the fades they share", "[integration]")
 {
 	MultiChannel song;
 	const Json left = song.track("Vox_L", "mono", song.clip("left", 1));
@@ -659,10 +659,14 @@ TEST_CASE("track.mergeToMultiChannel merges the events of each lane, with the to
 		run(song.client, "audioEvent.add",
 			{{"track", track.at("track").at("id")}, {"clip", song.eventsOn(track.at("track").at("id"))[0].at("clip")},
 				{"position", 4800}, {"offset", 300}, {"length", 500}, {"lane", 1}});
+	// Equal volume envelopes on lane 0 of both tracks: they stay on the new event. Differing ones are calculated into
+	// the new file instead (the test below).
 	const Json first = song.eventsOn(left.at("track").at("id"))[0].at("id");
-	run(song.client, "audioEvent.setFades",
-		{{"event", first}, {"fadeIn", {{"length", 50}, {"shape", "linear"}}},
-			{"fadeOut", {{"length", 70}, {"shape", "sCurve"}}}});
+	const Json other = song.eventsOn(right.at("track").at("id"))[0].at("id");
+	for (const Json& event : {first, other})
+		run(song.client, "audioEvent.setFades",
+			{{"event", event}, {"fadeIn", {{"length", 50}, {"shape", "linear"}}},
+				{"fadeOut", {{"length", 70}, {"shape", "sCurve"}}}});
 
 	const Json result = run(song.client, "track.mergeToMultiChannel",
 		{{"tracks", {left.at("track").at("id"), right.at("track").at("id")}}});
