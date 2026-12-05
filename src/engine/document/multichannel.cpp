@@ -237,7 +237,9 @@ namespace gnubase::engine
 							{
 								const int channels = channelCount(bus->format);
 								if (channels == 1)
+								{
 									route = bus->id; // a mono child bus: panned to the center
+								}
 								else if (channels == 2)
 								{
 									// A stereo child bus: the copy pans hard to its channel's side in it, left for
