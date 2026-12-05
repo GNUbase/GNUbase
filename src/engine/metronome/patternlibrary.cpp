@@ -184,7 +184,7 @@ namespace gnubase::engine::metronome
 						" Changes the persistent user library, never the project or transport. "
 						"Emits metronome.patternLibraryChanged. New-project defaults are not selected here.",
 					object(std::move(fields), std::move(required)), object(Json::object()), false},
-				[library, action](CommandContext& context)
+				[library, action = std::string(action)](CommandContext& context)
 				{
 					const Json& p = context.parameters();
 					library->edit(context,
@@ -208,9 +208,11 @@ namespace gnubase::engine::metronome
 								if (found == list.end())
 									throw CommandError("no click pattern " + name);
 								if (action == "removePatternPreset")
+								{
 									list.erase(std::remove_if(list.begin(), list.end(),
 												   [&](const Json& item) { return named(item, name); }),
 										list.end());
+								}
 								else
 								{
 									const std::string next = p.at("newName").get<std::string>();
