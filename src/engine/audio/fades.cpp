@@ -107,9 +107,12 @@ namespace gnubase::engine
 			const bool damped = interpolation == FadeInterpolation::DampedSpline;
 			const double t2 = t * t;
 			const double t3 = t2 * t;
-			const double gain = ((2.0 * t3 - 3.0 * t2 + 1.0) * a.gain) +
-				((t3 - 2.0 * t2 + t) * h * tangent(points, i, n, damped)) + ((-2.0 * t3 + 3.0 * t2) * b.gain) +
-				((t3 - t2) * h * tangent(points, i + 1, n, damped));
+			const double h00 = (2.0 * t3) - (3.0 * t2) + 1.0;
+			const double h10 = t3 - (2.0 * t2) + t;
+			const double h01 = (3.0 * t2) - (2.0 * t3);
+			const double h11 = t3 - t2;
+			const double gain = (h00 * a.gain) + (h10 * h * tangent(points, i, n, damped)) + (h01 * b.gain) +
+				(h11 * h * tangent(points, i + 1, n, damped));
 			return std::clamp(gain, 0.0, 1.0);
 		}
 	}
@@ -135,8 +138,9 @@ namespace gnubase::engine
 		double previous = 0.0;
 		for (const FadePoint& point : points)
 		{
-			// Written so that NaN fails too.
-			if (!(point.position > previous && point.position < 1.0 && point.gain >= 0.0 && point.gain <= 1.0))
+			const bool inside = point.position > previous && point.position < 1.0 && point.gain >= 0.0 &&
+				point.gain <= 1.0; // false for NaN too
+			if (!inside)
 				return false;
 			previous = point.position;
 		}
