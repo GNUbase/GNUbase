@@ -137,3 +137,22 @@ test.case("Fill Gaps with Current Value gives a MIDI channel's CC 7 lane its MID
 	test.equal(lanes.controller, {{0, 0.25}, {0, 1}, {48000 - ms, 1}, {48000, 0.5}})
 	test.equal(lanes.pitchBend, {{0, 0.25}, {48000 - ms, 0.25}, {48000, 0.5}})
 end)
+
+test.case("Fill Gaps with Current Value gives the MIDI volume to a CC 7 lane on the track's MIDI channel", function()
+	gnubase.project.new()
+	local added = gnubase.track.add{type = "midi"}
+	local track = added.track.id
+	gnubase.track.set{track = track, timeBase = "linear"}
+	-- The track is set to MIDI channel 1 (from 0), so its CC 7 lane on channel 0, as automationLane.targets lists it,
+	-- plays there too.
+	gnubase.channel.set{channel = added.channel.id, midiChannel = 1, midiVolume = 127}
+	local lane = gnubase.automationLane.add{track = track, target = {type = "controller", number = 7, channel = 0}}
+	gnubase.automationPoint.add{lane = lane.lane.id,
+		points = {{position = 0, value = 0.25, terminator = true}, {position = 48000, value = 0.5}}}
+	test.equal(gnubase.automation.fillGaps{tracks = {track}, currentValue = true}.gaps, 1)
+	local list = {}
+	for _, point in ipairs(gnubase.automationLane.list{track = track}.lanes[1].points) do
+		list[#list + 1] = {point.position, point.value}
+	end
+	test.equal(list, {{0, 0.25}, {0, 1}, {48000 - ms, 1}, {48000, 0.5}})
+end)

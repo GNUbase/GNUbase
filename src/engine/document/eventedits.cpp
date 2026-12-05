@@ -2316,11 +2316,13 @@ namespace gnubase::engine
 				const bool controller = lane.target.type == AutomationTargetType::Controller;
 				if (controller && currentValue && (lane.target.number == 7 || lane.target.number == 10))
 				{
-					// A MIDI channel's volume and pan (channel.set) are the static values of its CC 7 and CC 10 lanes
-					// on its MIDI channel, 0 to 1 as channelAutomation() plays them in their gaps.
+					// A MIDI channel's volume and pan (channel.set) are the static values of the CC 7 and CC 10 lanes
+					// that play on its MIDI channel, the track's if it has one (rendersnapshot), 0 to 1 as
+					// channelAutomation() plays them in their gaps.
 					const auto channel = project.channels.find(project.trackById.at(lane.track).channel);
 					if (channel != project.channels.end() &&
-						lane.target.channel == channel->second.midiChannel.value_or(0))
+						midi::trackMidiChannel(project, lane.track).value_or(lane.target.channel) ==
+							channel->second.midiChannel.value_or(0))
 						if (const std::optional<int> value =
 								lane.target.number == 7 ? channel->second.midiVolume : channel->second.midiPan)
 							current = static_cast<double>(midi::controllerFromMidi1(static_cast<uint8_t>(*value))) /
@@ -4303,7 +4305,8 @@ namespace gnubase::engine
 				"one millisecond before the next section's first point, from where the curve ramps to it. With "
 				"currentValue (default false) the gap gets the parameter's current value (its static value, as "
 				"automationLane.targets lists it) instead, the curve jumping to it at the gap's start; a MIDI "
-				"channel's CC 7 and CC 10 lanes on its MIDI channel get its midiVolume and midiPan (channel.set, 0 to "
+				"channel's CC 7 and CC 10 lanes that play on its MIDI channel get its midiVolume and midiPan "
+				"(channel.set, 0 to "
 				"1 as the lane's values) when they are set, and other lanes of MIDI controllers, pitch bend and "
 				"pressure, which have no static value, keep the terminator's value. Gaps before a lane's first and "
 				"after its last point (virgin territory, automation.set) stay. Returns how many gaps it filled; with "
