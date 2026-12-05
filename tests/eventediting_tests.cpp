@@ -3807,6 +3807,18 @@ TEST_CASE("fade handles at the top corners of audio events drag the selected eve
 	CHECK(line.in);
 	CHECK(line.start == 2.0);
 	CHECK(std::abs(line.length - 0.1) < 1e-9);
+	// A fade drawn with points has a line with that curve, and dragging its handle keeps them.
+	f.call("audioEvent.setFades",
+		{{"event", f.event},
+			{"fadeIn", {{"points", {{{"position", 0.5}, {"gain", 0.9}}}}, {"interpolation", "linear"}}}});
+	REQUIRE(f.waitUntil(
+		[&f]
+		{
+			const std::vector<ui::FadeLine>& fades = fadeLines(f).lanes()[0].fades;
+			return fades.size() == 1 && fades[0].curve.points.size() == 1;
+		}));
+	CHECK(fadeLines(f).lanes()[0].fades[0].curve.points[0].gain == 0.9);
+	CHECK(fadeLines(f).lanes()[0].fades[0].curve.interpolation == engine::FadeInterpolation::Linear);
 	// The selected event shows its handles, where its fade in ends and its fade out starts, and its event volume
 	// control at the bottom left, 16 dp in (#139, reference manual p. 401).
 	REQUIRE(fadeLines(f).lanes()[0].handles.size() == 2);
@@ -3822,6 +3834,7 @@ TEST_CASE("fade handles at the top corners of audio events drag the selected eve
 	f.drag(210, 3, 220, 3);
 	REQUIRE(f.waitUntil([&f] { return fadeLength(f.audioEvents()[1], "fadeIn") == 9600; }));
 	CHECK(fadeLength(f.audioEvents()[0], "fadeIn") == 9600);
+	CHECK(f.audioEvents()[0].at("fadeIn").at("points").size() == 1);
 	f.call("history.undo");
 	REQUIRE(f.waitUntil([&f] { return fadeLength(f.audioEvents()[1], "fadeIn") == 0; }));
 	CHECK(fadeLength(f.audioEvents()[0], "fadeIn") == 4800);
