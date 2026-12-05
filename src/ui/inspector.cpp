@@ -41,9 +41,6 @@ namespace gnubase::ui
 	{
 		using engine::Json;
 
-		// Listener removal during teardown must not construct an allocating string.
-		const Rml::String g_inspectorArrangerDrop = g_arrangerDrop;
-
 		// An arranger step's repeat modes (reference manual p. 407), as arranger.setChain takes them.
 		constexpr std::array<std::pair<const char*, const char*>, 3> g_arrangerModes = {{
 			{"normal", "Normal"},
@@ -643,8 +640,9 @@ namespace gnubase::ui
 		std::function<void(uint64_t track)> setupArticulations,
 		std::function<void(uint64_t track, bool project)> openInputTransformer, std::function<void()> openArranger)
 		: m_binding(binding), m_stepOwner(binding.stepOwner("inspector")), m_root(root.GetObserverPtr()),
-		  m_editChannel(std::move(editChannel)), m_setupArticulations(std::move(setupArticulations)),
-		  m_openInputTransformer(std::move(openInputTransformer)), m_openArranger(std::move(openArranger)),
+		  m_arrangerDrop(g_arrangerDrop), m_editChannel(std::move(editChannel)),
+		  m_setupArticulations(std::move(setupArticulations)), m_openInputTransformer(std::move(openInputTransformer)),
+		  m_openArranger(std::move(openArranger)),
 		  // Another project replaces the edits in progress: the ids they were for may be the new project's too.
 		  m_reset(binding.on("project.reset",
 			  [this](const engine::Event&)
@@ -847,7 +845,7 @@ namespace gnubase::ui
 		root.AddEventListener(Rml::EventId::Dblclick, this, true); // before a step name's own (showArranger)
 		root.AddEventListener(Rml::EventId::Blur, this, true);     // blur doesn't bubble
 		root.AddEventListener(Rml::EventId::Keydown, this, true);  // Escape leaves the notepad
-		root.AddEventListener(g_inspectorArrangerDrop, this);      // arranger events dragged from the lane
+		root.AddEventListener(m_arrangerDrop, this);               // arranger events dragged from the lane
 		for (const Rml::EventId id : {Rml::EventId::Dragstart, Rml::EventId::Drag, Rml::EventId::Dragend})
 			root.AddEventListener(id, this); // the MIDI inserts' divider
 
@@ -1032,7 +1030,7 @@ namespace gnubase::ui
 		m_root->RemoveEventListener(Rml::EventId::Dblclick, this, true);
 		m_root->RemoveEventListener(Rml::EventId::Blur, this, true);
 		m_root->RemoveEventListener(Rml::EventId::Keydown, this, true);
-		m_root->RemoveEventListener(g_inspectorArrangerDrop, this);
+		m_root->RemoveEventListener(m_arrangerDrop, this);
 		for (const Rml::EventId id : {Rml::EventId::Dragstart, Rml::EventId::Drag, Rml::EventId::Dragend})
 			m_root->RemoveEventListener(id, this);
 		if (Rml::ElementDocument* document = m_root->GetOwnerDocument())

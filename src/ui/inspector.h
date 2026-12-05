@@ -178,6 +178,7 @@ namespace gnubase::ui
 		EngineBinding& m_binding;
 		const std::string m_stepOwner; // begins the whats of its steps (EngineBinding::stepOwner)
 		Rml::ObserverPtr<Rml::Element> m_root;
+		const std::string m_arrangerDrop; // custom event name, constructed before teardown removes the listener
 		std::function<void(uint64_t track)> m_editChannel;
 		std::function<void(uint64_t track)> m_setupArticulations;
 		std::function<void(uint64_t track, bool project)> m_openInputTransformer;
