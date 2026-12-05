@@ -571,7 +571,7 @@ def flat_rules(theme: dict, skin, on_accent: str) -> list:
         (".track-list .track-controls button[control=record]:not(.checked) svg.icon", {"image-color": record}, {}),
         # The inspector's track name in the titles' font over its sections, not in a display, after a swatch in the
         # track's color, which a track without a color doesn't have (#1316)
-        (".inspector-header .inspector-color[color]", {"display": "block", "border-radius": f"{r['control']}dp"}, {}),
+        (".inspector-header .inspector-color[color]", {"display": "block", "border-radius": f"{r['small']}dp"}, {}),
         (".inspector-header textdisplay", {"decorator": "none", "font-family": theme["fontFamilies"]["ui"],
                                            "font-size": f"{theme['fontSizes']['title']}dp", "font-weight": "600"}, {}),
         # Inspector sections: a bold name after a disclosure arrow, pointing down while the section is open, without a
@@ -606,8 +606,12 @@ def flat_rules(theme: dict, skin, on_accent: str) -> list:
         # The info line's values as plain bright text after their muted labels, and thin lines between the info line's
         # and the status line's fields, before each field after a shown one (#1316). Each line in the middle of the
         # space between two fields, which stays about as wide as without the lines: wider, the info line's last fields
-        # no longer fit a 1024-pixel window
-        (".info-line .info-field textdisplay", {"decorator": "none"}, {}),
+        # no longer fit a 1024-pixel window. The values in the UI font, and the selected event's color as a swatch
+        # before its name, which an event without a color of its own or of its track doesn't have. The swatch takes its
+        # room (10 dp and 6 dp after it, base.rcss) from the name's least width, so the fields stay where they were
+        (".info-line .info-field textdisplay", {"decorator": "none", "font-family": theme["fontFamilies"]["ui"]}, {}),
+        (".info-line .info-color[color]", {"display": "block", "border-radius": f"{r['small']}dp"}, {}),
+        (".info-line textdisplay[field=name]", {"min-width": "104dp"}, {}),
         (".info-line .info-field, .status-line .status-field", {"margin-right": "6dp"}, {}),
         (".info-line .info-field:not(.unavailable):not(.hidden) ~ .info-field, "
          ".status-line .status-field:not(.hidden) ~ .status-field",
