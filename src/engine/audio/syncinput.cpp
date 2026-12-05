@@ -29,7 +29,26 @@ namespace gnubase::engine
 
 	void SyncFollower::reset() noexcept
 	{
-		*this = SyncFollower{};
+		m_nibbles = {};
+		m_piece = -1;
+		m_run = 0;
+		m_known = false;
+		m_quarter = 0;
+		m_code = -1;
+		m_last = 0;
+		m_ignoreUntil = 0;
+		m_block = 0;
+		m_locked = false;
+		m_lockedCode = -1;
+		m_target = 0;
+		m_pending = false;
+		m_pendingSequence = 0;
+		m_ack = CueAck{};
+		publish(0, 0);
+		CueAck ack;
+		while (m_cueAck.tryPop(ack)) // the audio thread is the queue's consumer; answers from before are stale
+		{
+		}
 	}
 
 	void SyncFollower::receive(uint8_t data, int64_t at, time::FrameRate projectRate) noexcept
@@ -68,6 +87,15 @@ namespace gnubase::engine
 		m_code = code;
 	}
 
+	void SyncFollower::clearPending() noexcept
+	{
+		if (m_pending)
+		{
+			m_pending = false;
+			publish(m_target, 0);
+		}
+	}
+
 	time::Samples SyncFollower::follow(const audio::MidiBuffer& timecode, int64_t blockStart, uint32_t frames,
 		uint32_t latency, bool playing, time::Samples position, double sampleRate, time::FrameRate projectRate,
 		double startTime, const FollowOptions& options) noexcept
@@ -75,6 +103,9 @@ namespace gnubase::engine
 		if (blockStart < m_block) // a newly opened device counts its frames from 0 again
 			reset();
 		m_block = blockStart;
+		CueAck ack;
+		while (m_cueAck.tryPop(ack))
+			m_ack = ack;
 		uint32_t offset = 0;
 		bool received = false;
 		for (const audio::MidiMessage& message : timecode)
@@ -108,20 +139,62 @@ namespace gnubase::engine
 				return g_stop;
 			}
 		}
-		if (!received || !m_known)
+		if (!m_known)
+		{
+			clearPending();
 			return g_keep;
-		const int64_t target =
-			std::llround(((static_cast<double>(m_quarter) / quartersPerSecond(rate)) - startTime) * sampleRate) +
-			(frames - offset) + latency;
+		}
+		// Where the timecode is at this block's first frame: from the quarter frames that came in, or one block on
+		// from the last block's, as the timecode runs at the audio clock's speed.
+		if (received)
+			m_target =
+				std::llround(((static_cast<double>(m_quarter) / quartersPerSecond(rate)) - startTime) * sampleRate) +
+				(frames - offset) + latency;
+		else
+			m_target += frames;
+		// Lock, or while locked a jump of the timecode or a drift of more than a frame, moves playback to it.
+		time::Samples to = g_keep;
 		if (!m_locked)
 		{
-			if (m_run < int64_t{4} * options.lockFrames || target < 0)
-				return g_keep;
-			m_locked = true;
-			m_lockedCode = m_code;
-			return target;
+			if (m_run >= int64_t{4} * options.lockFrames && m_target >= 0)
+				to = m_target;
 		}
-		// Locked: a jump of the timecode, or a drift of more than a frame, moves playback to it.
-		return static_cast<double>(std::llabs(target - position)) > 4.0 * perQuarter ? target : g_keep;
+		else if (static_cast<double>(std::llabs(m_target - position)) > 4.0 * perQuarter)
+		{
+			to = m_target;
+		}
+		if (to == g_keep)
+		{
+			clearPending();
+			return g_keep;
+		}
+		if (to < 0) // the timecode went before the project's start time: a stop, which needs no cue
+		{
+			clearPending();
+			return to;
+		}
+		// A start or a move doesn't happen where the audio tracks' disk streams aren't cued yet: publish where the
+		// timecode will be at the next block's first frame, where a chase in that block lands, and wait for the cue
+		// side to cue there and answer. Once its cue is at the target (within a block), the transport moves to where
+		// that cue is, so that the block plays from a voice waiting there, not silence (#2318). Until then it goes
+		// on as it is.
+		if (!m_pending)
+		{
+			m_pending = true;
+			m_pendingSequence = m_sequence + 1;
+		}
+		publish(std::min(to + frames, time::g_maxPosition), ++m_sequence);
+		if (m_ack.sequence >= m_pendingSequence && std::llabs(m_ack.position - to) <= frames)
+		{
+			m_pending = false;
+			publish(to, 0);
+			if (!m_locked)
+			{
+				m_locked = true;
+				m_lockedCode = m_code;
+			}
+			return m_ack.position;
+		}
+		return g_keep;
 	}
 }

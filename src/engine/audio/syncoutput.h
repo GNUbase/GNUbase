@@ -13,6 +13,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 
 namespace gnubase::engine
 {
@@ -95,6 +96,17 @@ namespace gnubase::engine
 		// transport (SyncFollower), latency the device's output latency in frames.
 		void follow(const audio::MidiBuffer& timecode, int64_t blockStart, uint32_t frames, uint32_t latency,
 			Transport& transport, double sampleRate, time::FrameRate rate, double startTime) noexcept;
+
+		// Any thread but the audio thread: the start or move the follower waits on, as {where it will move playback,
+		// the publication's sequence number}, with sequence 0 while it waits for none (#2318). The cue thread and the
+		// offline render loop cue there, so that the audio tracks' disk streams are ready where playback lands.
+		std::pair<time::Samples, uint64_t> cueTarget() const { return m_follower.cueTarget(); }
+		// The cue thread, or the offline render loop, after it cued the published target and its voices are buffered:
+		// tells the follower, which moves playback once the cue covers the target.
+		void acknowledgeCue(uint64_t sequence, time::Samples position, time::Samples window) noexcept
+		{
+			m_follower.acknowledgeCue(sequence, position, window);
+		}
 
 	private:
 		// What the audio thread needs of the settings: the output slots (MidiPorts::outputSlot), the options and

@@ -13,6 +13,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <utility>
@@ -45,7 +46,9 @@ namespace
 		int64_t lastQf = -1; // the device frame the last quarter frame came in at
 		gnubase::audio::MidiBuffer pending{1024};
 
-		// One block: what the follower makes of the quarter frames that came in, as follow returns it.
+		// One block: what the follower makes of the quarter frames that came in, as follow returns it. Afterwards
+		// the cue side answers a published chase: it cues where the follower will move playback, well ahead, and
+		// acknowledges it, as the cue thread and the offline render loop do (#2318).
 		int64_t step()
 		{
 			for (const gnubase::audio::MidiMessage& message : pending)
@@ -77,6 +80,9 @@ namespace
 				master += g_block;
 			}
 			block += g_block;
+			const auto [target, sequence] = follower.cueTarget();
+			if (sequence != 0)
+				follower.acknowledgeCue(sequence, target, 8 * static_cast<int64_t>(g_block));
 			return to;
 		}
 
@@ -121,8 +127,9 @@ TEST_CASE("the follower locks to MIDI timecode at the master's position after Lo
 	SECTION("more Lock Frames wait for more timecode")
 	{
 		chase.options.lockFrames = 6; // 24 quarter frames, a 480 frames each
-		CHECK(chase.until() == 3 * g_block);
-		CHECK(chase.block == 4 * g_block);
+		// The lock is decided one block after the 24th quarter frame, and chased in the block after its cue.
+		CHECK(chase.until() == 4 * g_block);
+		CHECK(chase.block == 5 * g_block);
 	}
 	SECTION("timecode before the project's start time waits for it")
 	{
@@ -230,23 +237,24 @@ TEST_CASE("sync.set follows MIDI timecode that comes in at a MIDI input and stop
 	CHECK(run(client, "transport.get").at("playing") == false);
 
 	sendTimecode(*tape);
-	run(client, "audio.render", {{"frames", g_block}});
+	run(client, "audio.render",
+		{{"frames", 2 * g_block}}); // the first block publishes the lock, the second cues and chases
 	Json transport = run(client, "transport.get");
 	CHECK(transport.at("playing") == true);
 	// The last quarter frame was 10.08 s, a block before the block that started there, which played.
-	CHECK(transport.at("position") == 483840 + (2 * g_block));
-	run(client, "audio.render", {{"frames", 4 * g_block}}); // 16384 frames without timecode: within 10 frames
+	CHECK(transport.at("position") == 483840 + (3 * g_block));
+	run(client, "audio.render", {{"frames", 3 * g_block}}); // 12288 frames without timecode: within 10 frames
 	CHECK(run(client, "transport.get").at("playing") == true);
 	run(client, "audio.render", {{"frames", g_block}});
 	transport = run(client, "transport.get");
 	CHECK(transport.at("playing") == false);
-	CHECK(transport.at("position") == 483840 + (6 * g_block)); // it stopped where the fifth block began
+	CHECK(transport.at("position") == 483840 + (6 * g_block)); // four blocks played from the lock, then it stopped
 
 	// A newly opened device counts its frames from 0 again: the follower locks as before.
 	run(client, "audio.setDevice", {{"blockSize", g_block}, {"inputChannels", 0}});
 	run(client, "audio.render", {{"frames", 64}});
 	sendTimecode(*tape);
-	run(client, "audio.render", {{"frames", g_block}});
+	run(client, "audio.render", {{"frames", 2 * g_block}});
 	CHECK(run(client, "transport.get").at("playing") == true);
 
 	// mtcInput all, the default: timecode at any MIDI input.
@@ -254,6 +262,101 @@ TEST_CASE("sync.set follows MIDI timecode that comes in at a MIDI input and stop
 	run(client, "sync.set", {{"sources", {{"mtcInput", "all"}}}});
 	run(client, "audio.render", {{"frames", g_block}});
 	sendTimecode(*other);
-	run(client, "audio.render", {{"frames", g_block}});
+	run(client, "audio.render", {{"frames", 2 * g_block}});
 	CHECK(run(client, "transport.get").at("playing") == true);
+}
+
+TEST_CASE(
+	"an audio track plays through a lock and a jump of the master without silence or dropouts (#2318)", "[integration]")
+{
+	auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
+	gnubase::midi::DummyBackend& backend = *dummy;
+	backend.addLoopback("Tape");
+	std::vector<std::unique_ptr<gnubase::midi::Backend>> midi;
+	midi.push_back(std::move(dummy));
+	Engine engine(gnubase::audio::makeBackends(), {}, std::move(midi));
+	Client client(engine);
+	constexpr uint32_t block = 512;
+	run(client, "audio.setDevice", {{"blockSize", block}, {"inputChannels", 0}, {"captureSeconds", 1}});
+
+	// A ramp file: every frame's sample is (frame + 1) / 65536, so the output can be checked frame by frame.
+	const gnubase::test::TempDir dir;
+	gnubase::test::Audio file;
+	file.channels = 1;
+	file.sampleRate = 48000;
+	constexpr int64_t fileFrames = int64_t{30} * 48000;
+	for (int64_t f = 0; f < fileFrames; ++f)
+		file.samples.push_back(static_cast<float>(f + 1) / 65536.0f);
+	const std::filesystem::path wav = dir.path() / "ramp.wav";
+	gnubase::test::writeWav(wav, file);
+	const Json track =
+		run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}}).at("track");
+	const Json media = run(client, "media.add", {{"path", wav.u8string()}}).at("media");
+	const Json clip = run(client, "clip.add", {{"media", media.at("id")}}).at("clip");
+	run(client, "audioEvent.add",
+		{{"track", track.at("id")}, {"clip", clip.at("id")}, {"position", 0}, {"offset", 0}, {"length", fileFrames}});
+	run(client, "sync.set",
+		{{"sources",
+			{{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Tape"}, {"dropOutFrames", 100}}}});
+	run(client, "audio.render", {{"frames", 64}}); // the settings reach the audio thread
+
+	const std::unique_ptr<gnubase::midi::Output> tape = backend.openOutput("Tape");
+	const auto sendTimecode = [&tape](int seconds)
+	{
+		const gnubase::HostTime past = gnubase::hostTime() - 1000000000;
+		for (const int data : {0x00, 0x10, 0x20 | (seconds & 0xF), 0x30 | (seconds >> 4), 0x40, 0x50, 0x60, 0x72, 0x02})
+		{
+			gnubase::audio::MidiMessage message;
+			message.size = 2;
+			message.bytes = {0xF1, static_cast<uint8_t>(data), 0};
+			tape->send(message, past);
+		}
+	};
+	const auto ramp = [](int64_t frame) { return static_cast<float>(frame + 1) / 65536.0f; };
+
+	// Renders one block at a time and records where each of its frames played (-1 while stopped).
+	std::vector<int64_t> played;
+	const auto renderBlock = [&]
+	{
+		run(client, "audio.render", {{"frames", block}});
+		const Json status = run(client, "transport.get");
+		const bool playing = status.at("playing").get<bool>();
+		const int64_t position = status.at("position").get<int64_t>();
+		for (int64_t i = 0; i < block; ++i)
+			played.push_back(playing ? position - block + i : -1);
+	};
+
+	for (int i = 0; i < 2; ++i)
+		renderBlock(); // stopped: no timecode yet
+	sendTimecode(10);
+	for (int i = 0; i < 4; ++i)
+		renderBlock(); // the lock: one block publishes it, the next cues there and chases
+	sendTimecode(20);
+	for (int i = 0; i < 4; ++i)
+		renderBlock(); // the jump: one block publishes it, the next cues there and chases
+
+	// Every frame that played is the ramp at its position, and none of them is silent; the frames before the lock
+	// are silent, as the transport stood. No dropouts anywhere. The capture starts after the 64 frames the first
+	// render processed, which the played list doesn't cover.
+	const std::vector<float> output =
+		run(client, "audio.capture", {{"channel", 0}, {"start", 64}, {"frames", static_cast<int64_t>(played.size())}})
+			.at("samples")
+			.get<std::vector<float>>();
+	REQUIRE(output.size() == played.size());
+	size_t wrong = 0;
+	size_t first = 0;
+	size_t silent = 0;
+	for (size_t i = 0; i < played.size(); ++i)
+	{
+		const float expected = played[i] < 0 ? 0.0f : ramp(played[i]);
+		if (output[i] != expected && wrong++ == 0)
+			first = i;
+		if (played[i] >= 0 && output[i] == 0.0f)
+			++silent;
+	}
+	INFO(wrong << " wrong frames, the first at frame " << first << " (position " << played[first]
+			   << "): " << output[first] << " instead of " << (played[first] < 0 ? 0.0f : ramp(played[first])));
+	CHECK(wrong == 0);
+	CHECK(silent == 0);
+	CHECK(run(client, "audio.get").at("playbackDropouts") == 0);
 }

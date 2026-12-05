@@ -905,14 +905,15 @@ TEST_CASE("MIDI clock and timecode to MIDI output ports, with cycle jumps and st
 
 	const RecordViolations record;
 	sendTimecode(10);
-	run("audio.render", {{"frames", 64}}); // the follower locks and starts playback
+	run("audio.render", {{"frames", 2 * 64}}); // the first block publishes the lock, the second cues and chases
 	CHECK(run("transport.get").at("playing") == true);
 	run("audio.render", {{"frames", 4800}});
 	sendTimecode(20);
-	run("audio.render", {{"frames", 64}}); // the timecode jumps: playback moves with it
+	run("audio.render",
+		{{"frames", 2 * 64}}); // the timecode jumps: the first block publishes, the second cues and chases
 	const Json transport = run("transport.get");
 	CHECK(transport.at("playing") == true);
-	CHECK(transport.at("position") == 963840 + 128); // 20.08 s, a block before the block that started there
+	CHECK(transport.at("position") == 963840 + (3 * 64)); // 20.08 s, a block before the block that started there
 	run("audio.render", {{"frames", 24000}}); // the timecode drops out: after 10 frames the follower stops playback
 	CHECK(run("transport.get").at("playing") == false);
 

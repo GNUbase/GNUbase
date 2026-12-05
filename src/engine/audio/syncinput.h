@@ -4,9 +4,12 @@
 #include "engine/time/tempomap.h"
 #include "engine/time/timecode.h"
 #include "platform/audio/device.h"
+#include "platform/rt/seqlockpair.h"
+#include "platform/rt/spscqueue.h"
 
 #include <array>
 #include <cstdint>
+#include <utility>
 
 namespace gnubase::engine
 {
@@ -27,6 +30,15 @@ namespace gnubase::engine
 		static constexpr time::Samples g_keep = -2; // follow(): the transport goes on as it is
 		static constexpr time::Samples g_stop = -1; // follow(): the transport stops
 
+		// What the cue side last answered a published chase with: the publication's sequence number, where it cued,
+		// and how far ahead of that its cue places voices.
+		struct CueAck
+		{
+			uint64_t sequence = 0;
+			time::Samples position = 0;
+			time::Samples window = 0;
+		};
+
 		// Before the transport plays the block that starts at device frame blockStart: timecode has the quarter frames
 		// (F1) that came in, at their offsets. They arrived a block earlier (midi::InputQueue), and the block sounds
 		// latency frames later, so the transport's position at the block's first frame is the timecode's at a quarter
@@ -34,6 +46,10 @@ namespace gnubase::engine
 		// The project's frame rate gives the pull-down of the incoming frame count (MIDI timecode carries 24, 25, 30
 		// drop or 30), and its start time where the timecode is. Returns where the transport has to play from at
 		// that frame (it locks, or follows a jump or drift of more than a frame), g_stop or g_keep.
+		//
+		// A start or a move doesn't happen where the audio tracks' disk streams aren't cued yet: while it waits, the
+		// follower publishes where it will move playback (cueTarget), and moves only once the cue side has cued
+		// there and answered (acknowledgeCue), so that playback doesn't play silence where it lands (#2318).
 		time::Samples follow(const audio::MidiBuffer& timecode, int64_t blockStart, uint32_t frames, uint32_t latency,
 			bool playing, time::Samples position, double sampleRate, time::FrameRate projectRate, double startTime,
 			const FollowOptions& options) noexcept;
@@ -43,9 +59,24 @@ namespace gnubase::engine
 
 		bool locked() const { return m_locked; }
 
+		// Any thread but the audio thread: the chase the follower waits for, as {where it will move playback, the
+		// publication's sequence number}, with sequence 0 while it waits for none. The cue side cues there.
+		std::pair<time::Samples, uint64_t> cueTarget() const { return m_cueTarget.load(); }
+
+		// The cue thread, or the offline render loop, after it cued the published chase target and its voices are
+		// buffered: tells the follower, which moves playback once the cue covers the target.
+		void acknowledgeCue(uint64_t sequence, time::Samples position, time::Samples window) noexcept
+		{
+			m_cueAck.tryPush(CueAck{sequence, position, window});
+		}
+
 	private:
 		// A quarter frame at device frame at, which continues the run, or starts one with piece 0.
 		void receive(uint8_t data, int64_t at, time::FrameRate projectRate) noexcept;
+		// Publishes where the follower will move playback, or clears the publication with sequence 0.
+		void publish(time::Samples target, uint64_t sequence) noexcept { m_cueTarget.store(target, sequence); }
+		// No chase waits for a cue any more.
+		void clearPending() noexcept;
 
 		std::array<uint8_t, 8> m_nibbles{}; // the pieces of the timecode that comes in
 		int m_piece = -1;                   // the last piece in the run, -1 for none
@@ -58,5 +89,17 @@ namespace gnubase::engine
 		int64_t m_block = 0;                // the device frame the last block started at
 		bool m_locked = false;
 		int m_lockedCode = -1;
+
+		// Where the timecode is at the current block's first frame, once it is known (m_known).
+		time::Samples m_target = 0;
+		bool m_pending = false;         // a start or move is published and waits for its cue
+		uint64_t m_sequence = 0;        // the last published sequence number, counted up across resets
+		uint64_t m_pendingSequence = 0; // the first sequence of the pending chase
+		CueAck m_ack;                   // the latest acknowledgement the cue side sent
+		// Audio thread: the published chase, as {where it will move playback, sequence}, 0 while none waits.
+		rt::SeqLockPair<time::Samples, uint64_t> m_cueTarget;
+		// The cue side (the cue thread, or the offline render loop, never both at once) answers here; the audio
+		// thread takes the answers.
+		rt::SpscQueue<CueAck> m_cueAck{64};
 	};
 }
