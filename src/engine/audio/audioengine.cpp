@@ -1200,9 +1200,9 @@ namespace gnubase::engine
 		// A MIDI or instrument track's chase is told by its automation when the track is heard again after playback
 		// moved while it was silent, or ran while it was soloed out or disabled (AutomationPlayer::heardAgain). The
 		// channel's state is there from the graph before, which had the track while it wasn't heard.
-		const auto chaseTrack = [this](const RenderChannel& channel)
+		const auto chaseTrack = [this](const RenderChannel& channel, MidiSequence& sequence)
 		{
-			ChaseTrack track = makeChaseTrack(channel.controllers, channel.midiParts);
+			ChaseTrack track = makeChaseTrack(channel.controllers, channel.midiParts, sequence);
 			if (const auto state = m_channelStates.find(channel.id); state != m_channelStates.end())
 			{
 				track.heardAgain = state->second->automation.heardAgain();
@@ -1270,12 +1270,12 @@ namespace gnubase::engine
 			// (MidiSequence::chaseIntoStrip), which learns its pedals from it and, muted by the button, keeps the
 			// values for unmuting (ChannelStrip::chaseFrom). Both are told when the track is heard again, so that its
 			// strip learns the pedals that the instrument's chase presses then.
-			sequence->chase.push_back(chaseTrack(channel));
+			sequence->chase.push_back(chaseTrack(channel, *sequence));
 			sequence->chaseIntoStrip = routed.count(channel.id) != 0;
 			if (channel.type == TrackType::Instrument)
 				for (const ObjectId source : sources[channel.id])
 					if (!routed.at(source)->muted)
-						sequence->chase.push_back(chaseTrack(*routed.at(source)));
+						sequence->chase.push_back(chaseTrack(*routed.at(source), *sequence));
 			sequencer->setSequence(std::move(sequence));
 			sequencer->setChase(m_chase);
 			sequencers[channel.id] = sequencer;
