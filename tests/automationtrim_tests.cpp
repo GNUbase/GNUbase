@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -48,6 +49,8 @@ namespace
 		int64_t position = 0;
 		double value = 0.0;
 		std::string shape;
+		double curve = 0.0;
+		bool terminator = false;
 	};
 
 	// A write pass in trim mode: the dummy device running, an audio track with a write-enabled volume lane whose
@@ -81,15 +84,18 @@ namespace
 
 		void write(double decibels) { run(client, "channel.set", {{"channel", channel}, {"volume", decibels}}); }
 
-		std::vector<Written> points()
+		std::vector<Written> points() { return pointsOf(lane); }
+
+		std::vector<Written> pointsOf(ObjectId which)
 		{
 			std::vector<Written> list;
 			const Json listed = run(client, "automationLane.list", {{"track", track}});
 			for (const Json& each : listed.at("lanes"))
-				if (each.at("id").get<ObjectId>() == lane)
+				if (each.at("id").get<ObjectId>() == which)
 					for (const Json& point : each.at("points"))
 						list.push_back({point.at("position").get<int64_t>(), point.at("value").get<double>(),
-							point.at("shape").get<std::string>()});
+							point.at("shape").get<std::string>(), point.value("curve", 0.0),
+							point.value("terminator", false)});
 			return list;
 		}
 
@@ -204,6 +210,90 @@ TEST_CASE("trim mode shifts the previous curve by the change while the pass runs
 		CHECK(valueAt(points, 960000) == -18.0);
 	}
 
+	SECTION("the curve outside the pass keeps its points as they are")
+	{
+		// A bent segment before the punch in, a linear last point after the punch out.
+		TrimPass pass(Json::array({{{"position", 0}, {"value", -6.0}, {"shape", "curve"}, {"curve", 0.5}},
+			{{"position", 2400}, {"value", -12.0}, {"shape", "linear"}},
+			{{"position", 960000}, {"value", -18.0}, {"shape", "linear"}}}));
+		REQUIRE(waitPast(pass.client, 4800));
+		pass.write(-3.0);
+		REQUIRE(waitPast(pass.client, 14400));
+		run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
+		const std::vector<Written> points = pass.points();
+		REQUIRE(points.size() >= 3);
+		CHECK(points[0].position == 0);
+		CHECK(points[0].value == -6.0);
+		CHECK(points[0].shape == "curve");
+		CHECK(points[0].curve == 0.5);
+		CHECK(points[1].position == 2400);
+		CHECK(points[1].shape == "linear");
+		CHECK(points.back().position == 960000);
+		CHECK(points.back().value == -18.0);
+		CHECK(points.back().shape == "linear");
+	}
+
+	SECTION("fill loop with the right locator inside the pass: the trim goes on from there")
+	{
+		TrimPass pass(stepCurve());
+		run(pass.client, "transport.set", {{"left", 0}, {"right", 9600}});
+		run(pass.client, "automation.set", {{"fillLoop", true}});
+		REQUIRE(waitPast(pass.client, 4800));
+		pass.write(-3.0); // 3 dB above the step
+		REQUIRE(waitPast(pass.client, 14400));
+		run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
+		const std::vector<Written> points = pass.points();
+		CHECK(valueAt(points, 9600) == -3.0);
+		// Raised by 3 dB from the left locator up to the punch out, where the step itself comes back.
+		REQUIRE(points.size() >= 2);
+		const int64_t punchOut = points[points.size() - 2].position;
+		CHECK(punchOut > 9600);
+		CHECK(valueAt(points, punchOut) == -6.0);
+		for (const Written& point : points)
+			if (point.position > 0 && point.position < punchOut)
+				CHECK(point.value == -3.0);
+	}
+
+	SECTION("fill gaps has no effect in trim mode")
+	{
+		TrimPass pass(Json::array({{{"position", 0}, {"value", -6.0}, {"shape", "step"}},
+			{{"position", 480000}, {"value", -6.0}, {"shape", "step"}, {"terminator", true}},
+			{{"position", 720000}, {"value", -12.0}, {"shape", "step"}}}));
+		run(pass.client, "automation.set", {{"fillGaps", true}});
+		REQUIRE(waitPast(pass.client, 4800));
+		pass.write(-3.0);
+		REQUIRE(waitPast(pass.client, 14400));
+		run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
+		const std::vector<Written> points = pass.points();
+		REQUIRE(points.size() >= 2);
+		const Written& gap = points[points.size() - 2];
+		CHECK(gap.position == 480000);
+		CHECK(gap.value == -6.0);
+		CHECK(gap.terminator); // still a gap, not filled with the change
+		CHECK(points.back().position == 720000);
+		CHECK(points.back().value == -12.0);
+	}
+
+	SECTION("a pan lane writes as usual: trim acts on volume lanes only")
+	{
+		TrimPass pass(stepCurve());
+		const ObjectId pan = run(
+			pass.client, "automationLane.add", {{"track", pass.track}, {"target", {{"type", "pan"}}}, {"write", true}})
+								 .at("lane")
+								 .at("id")
+								 .get<ObjectId>();
+		REQUIRE(waitPast(pass.client, 4800));
+		// Without points a lane in trim mode has nothing to trim; the pan lane writes the value.
+		run(pass.client, "channel.set", {{"channel", pass.channel}, {"pan", 0.5}});
+		REQUIRE(waitPast(pass.client, 9600));
+		run(pass.client, "automation.punchOut", {{"lane", pan}});
+		const std::vector<Written> points = pass.pointsOf(pan);
+		REQUIRE(!points.empty());
+		CHECK(points.front().position > 0);
+		CHECK(points.front().value == 0.5);
+		CHECK(pass.points().size() == 2); // the volume curve untouched
+	}
+
 	SECTION("a lane without a curve has nothing to trim")
 	{
 		TrimPass pass(Json::array());
@@ -273,6 +363,40 @@ TEST_CASE("trimmedCurve adds a trim curve to an automation curve", "[unit]")
 		CHECK(result[9].terminator);
 		CHECK(result[10].position.value == 2000);
 		CHECK(result[10].value == -15.0);
+	}
+
+	SECTION("outside the trim's points the curve keeps its points, and bent segments the trim cuts keep their bend")
+	{
+		AutomationPoint bent = point(0, 0.0, AutomationShape::Curve);
+		bent.curve = 0.5;
+		const auto points = curve({bent, point(1000, -10.0, AutomationShape::Linear)});
+		// Trimmed by 2 from 200 to 600, the trim returning to 0 there.
+		const auto trim = curve({point(200, 2.0, AutomationShape::Step), point(600, 2.0, AutomationShape::Step),
+			point(600, 0.0, AutomationShape::Step)});
+		const std::vector<AutomationPoint> result = trimmedCurve(points, trim, false, -144.0, 6.0);
+		REQUIRE(result.size() >= 4);
+		// Before the trim: the point itself, its bend scaled to the part up to 200, so it plays as before.
+		CHECK(result.front().id == 1);
+		CHECK(result.front().shape == AutomationShape::Curve);
+		CHECK(result.front().curve == Approx(0.1));
+		// After it: the point itself, still linear though it is the last.
+		CHECK(result.back().id == 2);
+		CHECK(result.back().value == -10.0);
+		CHECK(result.back().shape == AutomationShape::Linear);
+		// From 600 on, the rest of the bend.
+		const AutomationPoint& resumed = result[result.size() - 2];
+		CHECK(resumed.position.value == 600);
+		CHECK(resumed.id == 0);
+		CHECK(resumed.shape == AutomationShape::Curve);
+		CHECK(resumed.curve == Approx(0.2));
+		const auto played = [](double from, double to, double bend, double t)
+		{
+			const double k = 6.0 * bend;
+			return from + ((to - from) * (1.0 - std::exp(-k * t)) / (1.0 - std::exp(-k)));
+		};
+		CHECK(resumed.value == Approx(played(0.0, -10.0, 0.5, 0.6)));
+		CHECK(played(resumed.value, -10.0, resumed.curve, 0.5) == Approx(played(0.0, -10.0, 0.5, 0.8)));
+		CHECK(played(0.0, result[1].value, result.front().curve, 0.5) == Approx(played(0.0, -10.0, 0.5, 0.1)));
 	}
 
 	SECTION("with virgin territory nothing is trimmed outside the curve, and values stay in range")

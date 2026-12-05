@@ -100,18 +100,46 @@ namespace gnubase::engine
 		const std::map<ObjectId, AutomationPoint>& trim, bool virginTerritory, double minimum, double maximum)
 	{
 		std::vector<AutomationPoint> result;
-		if (points.empty())
-			return result;
 		const std::vector<const AutomationPoint*> curve = sorted(points);
 		const std::vector<const AutomationPoint*> offsets = sorted(trim);
+		// Outside the trim curve's points the result is the points themselves, shifted by the trim there (0 before
+		// its first point, its last value after its last one): they keep their ids, shapes and bends.
+		const auto copy = [&](const AutomationPoint& point, double offset)
+		{
+			AutomationPoint copied = point;
+			copied.value = std::clamp(point.value + offset, minimum, maximum);
+			result.push_back(copied);
+		};
+		if (curve.empty() || offsets.empty())
+		{
+			for (const AutomationPoint* point : curve)
+				copy(*point, 0.0);
+			return result;
+		}
+		// Where in the segment from a to b position x is, from 0 to 1.
+		const auto fraction = [](const AutomationPoint& a, const AutomationPoint& b, int64_t x)
+		{
+			return static_cast<double>(x - a.position.value) / static_cast<double>(b.position.value - a.position.value);
+		};
+		const int64_t first = offsets.front()->position.value;
+		const int64_t last = offsets.back()->position.value;
+		for (size_t i = 0; i < curve.size() && curve[i]->position.value < first; ++i)
+		{
+			copy(*curve[i], 0.0);
+			// A bent segment the trim starts in keeps its bend up to there: the same curve, scaled to that part.
+			if (i + 1 < curve.size() && curve[i + 1]->position.value > first &&
+				curve[i]->shape == AutomationShape::Curve)
+				result.back().curve *= fraction(*curve[i], *curve[i + 1], first);
+		}
 		const time::TimeBase base = curve.front()->position.base;
 		std::vector<int64_t> positions;
 		for (const std::vector<const AutomationPoint*>* list : {&curve, &offsets})
 			for (const AutomationPoint* point : *list)
-				positions.push_back(point->position.value);
+				if (point->position.value >= first && point->position.value <= last)
+					positions.push_back(point->position.value);
 		std::sort(positions.begin(), positions.end());
 		positions.erase(std::unique(positions.begin(), positions.end()), positions.end());
-		// A bent segment of either curve becomes eight straight pieces.
+		// A bent segment of either curve becomes eight straight pieces where it is trimmed.
 		const size_t corners = positions.size();
 		for (size_t i = 0; i + 1 < corners; ++i)
 		{
@@ -125,12 +153,13 @@ namespace gnubase::engine
 		}
 		std::sort(positions.begin(), positions.end());
 		positions.erase(std::unique(positions.begin(), positions.end()), positions.end());
-		const auto add = [&](int64_t position, double value, AutomationShape shape, bool terminator)
+		const auto add = [&](int64_t position, double value, AutomationShape shape, double bend, bool terminator)
 		{
 			AutomationPoint point;
 			point.position = {base, position};
 			point.value = std::clamp(value, minimum, maximum);
 			point.shape = shape;
+			point.curve = bend;
 			point.terminator = terminator;
 			result.push_back(point);
 		};
@@ -146,11 +175,37 @@ namespace gnubase::engine
 			{
 				const double before = *original.before + offset.before.value_or(0.0);
 				if (before != at)
-					add(position, before, AutomationShape::Step, false);
+					add(position, before, AutomationShape::Step, 0.0, false);
 			}
 			const bool steps = original.shape == AutomationShape::Step && offset.shape == AutomationShape::Step;
-			add(position, at, steps ? AutomationShape::Step : AutomationShape::Linear, original.terminator);
+			AutomationShape shape = steps ? AutomationShape::Step : AutomationShape::Linear;
+			double bend = 0.0;
+			if (position == last)
+			{
+				// From the trim's last point on, the trim is constant: the segment from here keeps its shape, a
+				// point here its own, and a bent segment the rest of its bend.
+				shape = original.shape;
+				const auto next = std::upper_bound(curve.begin(), curve.end(), position,
+					[](int64_t x, const AutomationPoint* point) { return x < point->position.value; });
+				if (next != curve.begin())
+				{
+					const AutomationPoint& from = **std::prev(next);
+					if (from.position.value == position)
+					{
+						shape = from.shape;
+						bend = from.curve;
+					}
+					else if (shape == AutomationShape::Curve)
+					{
+						bend = from.curve * (1.0 - fraction(from, **next, position));
+					}
+				}
+			}
+			add(position, at, shape, bend, original.terminator);
 		}
+		for (const AutomationPoint* point : curve)
+			if (point->position.value > last)
+				copy(*point, offsets.back()->value);
 		return result;
 	}
 }

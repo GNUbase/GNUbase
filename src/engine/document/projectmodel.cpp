@@ -1108,7 +1108,8 @@ namespace gnubase::engine
 			lane.points.clear();
 			for (AutomationPoint point : trimmedCurve(before, trim, project.virginTerritory, range.first, range.second))
 			{
-				point.id = project.newId();
+				if (point.id == 0) // trimmedCurve keeps the ids of the points it leaves as they are
+					point.id = project.newId();
 				lane.points[point.id] = point;
 			}
 		}
@@ -4439,7 +4440,8 @@ namespace gnubase::engine
 				}
 				pointAt(left, found, AutomationShape::Step, false);
 				pointAt(right, found, AutomationShape::Linear, false);
-				if (pass.trim)
+				// A trim ends at the right locator, unless that lies inside the pass, which goes on from there.
+				if (pass.trim && (right <= pass.punchIn || right >= at))
 					addPoint(right, 0.0, AutomationShape::Step, false);
 			}
 		}

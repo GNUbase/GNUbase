@@ -84,8 +84,9 @@ instrument.
   returns to the curve (the change back to 0 there), latch and cross-over keep the last change up to the punch out,
   and cross-over punches out where a written value crosses the curve. The fill options spread the last change over
   their sections, except Fill Gaps, which has no effect in trim mode (p. 891). Trim changes only existing
-  automation: where the lane has no points, or a gap, a pass in trim mode writes nothing, and a gap stays a gap. Bent
-  segments become eight straight pieces where they are trimmed. The pass freezes its trim into the curve at its end,
+  automation: where the lane has no points, or a gap, a pass in trim mode writes nothing, and a gap stays a gap. The
+  curve outside the pass keeps its points as they are; bent segments become eight straight pieces where they are
+  trimmed. The pass freezes its trim into the curve at its end,
   as Freeze Trim's On Pass End setting does (pp. 889, 894); a trim curve kept apart from the curve until it
   is frozen, the other Freeze Trim settings and the Freeze Trim functions come later, and so does trimming the cue
   send levels.
@@ -117,8 +118,11 @@ instrument.
 - `tests/automationtrim_tests.cpp`: write passes in trim mode with the dummy device running: in latch mode a ramp
   keeps its shape, moved by the change from the write to the punch out and itself again after it, touch returns to
   the curve at the punch out, cross-over punches out where the change crosses the curve, Fill to Start trims the curve
-  from the project start, and a lane without points gets none; `trimmedCurve` adds a trim curve's steps to a ramp
-  with jumps where they are, keeps gaps and terminators, cuts a bent segment into eight pieces, trims nothing outside
+  from the project start, the curve outside the pass keeps its points (a bent segment before the punch in, a linear
+  last point after the punch out), Fill Loop with the right locator inside the pass keeps the trim up to the punch out,
+  Fill Gaps has no effect, a pan lane writes as usual, and a lane without points gets none; `trimmedCurve` adds a trim
+  curve's steps to a ramp with jumps where they are, keeps gaps and terminators, cuts a bent segment into eight pieces,
+  keeps the points outside the trim curve with their ids and the bends of the segments it cuts, trims nothing outside
   the curve with virgin territory and clamps to the range.
 
 - `tests/automation_tests.cpp`: mute lanes
