@@ -105,8 +105,28 @@ inside `history.transaction`. Reading the queue and its change event contain onl
 
 Old projects start with an empty queue. Malformed saved entries are ignored, keeping up to 20 valid definitions.
 References to deleted channels stay in the queue when saving, loading or undoing unrelated edits, so a client can repair
-them with Update. Updating rechecks those references. This slice manages saved definitions only; queue execution,
-progress, cancellation cleanup and the dialog controls follow separately.
+them with Update. Updating rechecks those references.
+
+`mixdown.queueExport` starts the saved queue as one cancellable job and returns `{job}`. All entries are checked against
+the current project before starting, with no files written on a refused start. The job captures every entry and the
+starting project audio; later edits, queue updates, clears and project changes do not change it. Saved start/end
+positions are converted from each entry's `projectSampleRate` to the current project rate, preserving their time; an
+out-of-range or collapsed range is refused. The output sample rate stays as saved.
+
+Entries render serially through the same private renderer, conversion, channel modes, normalization and dither as
+`mixdown.export`. The job's result is `{entries: [{index, files}]}`, with zero-based indices into the starting queue and
+the usual export file results. `job.progress` reports overall progress as equal shares per entry. Its detail names the
+entry's position, remaining entries and output name, followed by the renderer's phase or channel name. `job.get` and
+`job.finished` expose the same job status as single exports.
+
+Converted files stay staged until the entire queue is ready. `job.cancel` stops the queue, removes every entry's staging
+and newly reserved output files, and keeps the saved definitions. A failure cleans up in the same way. Existing
+overwrite destinations stay unchanged until publication; regular-file backups allow rollback if publication fails.
+Directory and symlink destinations are refused. Unique naming reserves distinct files across entries and other writers;
+an overwrite entry targeting a destination already used by the queue is refused, including native filename aliases,
+rather than silently replacing another entry. Once final publication begins, the job finishes that commit without
+further cancellation checks. Rendering changes neither the saved queue nor the project's revision, musical undo, live
+graph or transport.
 
 ## In the UI
 
@@ -138,9 +158,9 @@ progress, cancellation cleanup and the dialog controls follow separately.
 - Cycle marker and arranger ranges (p. 1480), and the Effects choices for several channels: dry, and through groups,
   sends and the master (p. 1484).
 - Marker and iXML chunks; the Broadcast Wave chunk in the export dialog.
-- Serial export queue execution, progress, cancellation cleanup and its dialog controls (pp. 1490–1494); file format
-  presets (p. 1501); naming schemes (pp. 1486–1488); Always Ask for conflicts; After Export (create an audio track,
-  insert into the pool, new project).
+- Export queue dialog controls and estimated remaining time (pp. 1490–1494); file format presets (p. 1501); naming
+  schemes (pp. 1486–1488); Always Ask for conflicts; After Export (create an audio track, insert into the pool, new
+  project).
 - Keep Dialog Open; a folder chooser and recent paths; Show in Explorer/Finder; channel search and syncing the
   selection with the mixer.
 - AIFF files with 32- and 64-bit float samples (p. 1497).
@@ -167,6 +187,12 @@ through the automation API.
 and clear, atomic rejection of invalid settings and audio targets, save/load, old and malformed data, missing channel
 references, dirty revisions, no-op updates, bounded change events and survival across unrelated undo. It also checks
 that queue changes leave the audio graph unchanged and cannot join musical history transactions.
+
+`tests/queuerender_tests.cpp` compares serial queue results with individual exports in different formats and channel
+modes, checks monotonic overall progress and stable snapshots during edits, and verifies cancellation before and after
+the first entry. Failure tests cover later-entry I/O errors, unsafe publication targets and duplicate overwrite names,
+with no staging left behind and existing files preserved. Other cases cover preflight of stale references, queue-wide
+unique names and sample-rate changes, including overflowing and collapsed ranges.
 
 The Export as cases in `tests/mixdown_ui_tests.cpp` check all four choices, the default, Cancel and reopening, and
 compare the exported files and samples with the corresponding engine exports on mono, stereo and 5.1 outputs. They cover

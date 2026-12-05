@@ -3,13 +3,17 @@
      GNUbase starts without a project and with File > New Project, fills #start-templates and #start-recent with the
      templates (project.templates) and the recent projects that are still there (project.recent), and acts on the
      result it closes with: empty creates an empty project, template a project from the selected template, recent
-     opens the selected recent project and open asks for a project file. A double click on a row, or Enter on a list,
+     opens the selected recent project, location the selected project of #start-locations, the projects in the user
+     locations (project.inLocations), and open asks for a project file. A double click on a row, or Enter on a list,
      does what its button does. A right click selects the row under the mouse and opens the list's context menu, whose
      items close the start screen with their result; ProjectFiles opens it again once it acted on the row:
      forget-recent and clear-recent remove the selected or every recent project from the list, rename-template asks
      for the selected template's new name (save-template.rml) and delete-template whether to delete it
-     (delete-template.rml). hub-settings opens the Hub Settings dialog (hub-settings.rml). #start-location has the
-     hub's Project Location fields, under the ids the Hub Settings dialog has them, and shows while the user setting
+     (delete-template.rml); rename-recent and rename-location ask for the selected project file's new name, and
+     delete-recent and delete-location whether to delete it, in the same dialogs. Show in File Explorer (.reveal; Show
+     in Finder on macOS, Show in File Manager on Linux) has no result: it opens the selected row's folder and leaves the
+     start screen open. hub-settings opens the Hub Settings dialog (hub-settings.rml). #start-location has the hub's
+     Project Location fields, under the ids the Hub Settings dialog has them, and shows while the user setting
      hub.showProjectLocation is on: what they hold is set when the start screen closes, before it acts. Creating a
      project asks for its folder unless they say where it goes. -->
 <rml>
@@ -18,7 +22,7 @@
 	<style>
 		dialog
 		{
-			width: 560dp;
+			width: 780dp;
 		}
 
 		.columns
@@ -105,6 +109,11 @@
 				<button id="open-recent" result="recent">Open</button>
 				<button id="open-other" result="open">Open Other...</button>
 			</div>
+			<div class="column">
+				<h2>User Locations</h2>
+				<listview id="start-locations" contextmenu="start-locations-menu"/>
+				<button id="open-location" result="location">Open</button>
+			</div>
 		</div>
 		<div id="start-location" class="hidden">
 			<div class="row">
@@ -128,10 +137,19 @@
 		<menu id="start-templates-menu">
 			<menuitem id="rename-template" result="rename-template">Rename...</menuitem>
 			<menuitem id="delete-template" result="delete-template">Delete...</menuitem>
+			<menuitem id="reveal-template" class="reveal">Show in File Explorer</menuitem>
 		</menu>
 		<menu id="start-recent-menu">
 			<menuitem id="forget-recent" result="forget-recent">Remove from List</menuitem>
+			<menuitem id="reveal-recent" class="reveal">Show in File Explorer</menuitem>
+			<menuitem id="rename-recent" result="rename-recent">Rename...</menuitem>
+			<menuitem id="delete-recent" result="delete-recent">Delete...</menuitem>
 			<menuitem id="clear-recent" result="clear-recent">Clear List</menuitem>
+		</menu>
+		<menu id="start-locations-menu">
+			<menuitem id="reveal-location" class="reveal">Show in File Explorer</menuitem>
+			<menuitem id="rename-location" result="rename-location">Rename...</menuitem>
+			<menuitem id="delete-location" result="delete-location">Delete...</menuitem>
 		</menu>
 	</dialog>
 </body>

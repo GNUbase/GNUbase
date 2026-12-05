@@ -352,6 +352,36 @@ TEST_CASE("the fade dialog gives every selected event the fades it shows, as one
 	CHECK(eventOf(app, events.first).at("fadeOut") == Json{{"length", 72000}, {"shape", "linear"}});
 }
 
+TEST_CASE("the fade dialog gives the first event's curve drawn with points while it shows that one's shape", "[ui]")
+{
+	test::UiApp app({900, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const Events events(app);
+	const Json points = {{{"position", 0.25}, {"gain", 0.7}}};
+	app.call("audioEvent.setFades",
+		{{"event", events.first}, {"fadeIn", {{"length", 2400}, {"points", points}, {"interpolation", "linear"}}}});
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
+	display.select({events.first, events.second});
+	run(app, "audio.fadeEditor", "#fade-editor");
+	CHECK(element(app, "#fade-in-shape").at("value") == "linear");
+	click(app, "#fade-editor-ok");
+	closes(app, "#fade-editor");
+	for (const uint64_t id : {events.first, events.second})
+	{
+		const Json fadeIn = eventOf(app, id).at("fadeIn");
+		CHECK(fadeIn.at("points") == points);
+		CHECK(fadeIn.at("interpolation") == "linear");
+	}
+
+	// Another shape is that shape, without the points.
+	run(app, "audio.fadeEditor", "#fade-editor");
+	choose(app, "#fade-in-shape", 3); // sCurve
+	click(app, "#fade-editor-ok");
+	closes(app, "#fade-editor");
+	CHECK(eventOf(app, events.first).at("fadeIn") == Json{{"length", 2400}, {"shape", "sCurve"}});
+	CHECK(eventOf(app, events.second).at("fadeIn") == Json{{"length", 0}, {"shape", "sCurve"}});
+}
+
 TEST_CASE("Apply in the fade dialog leaves it open, and Restore puts back what it showed and the events had", "[ui]")
 {
 	test::UiApp app({900, 700});

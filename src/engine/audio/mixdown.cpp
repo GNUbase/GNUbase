@@ -5,7 +5,9 @@
 // 32-bit float into a part file next to it, then from there into its format, normalized and dithered.
 #include "engine/audio/mixdown.h"
 #include "engine/audio/audioengine.h"
+#include "engine/audio/mixdownfiles.h"
 #include "engine/audiofile/audiofile.h"
+#include "engine/audiofile/file.h"
 #include "engine/audiofile/resampler.h"
 #include "engine/document/channelformat.h"
 #include "engine/document/rendersnapshot.h"
@@ -292,14 +294,15 @@ namespace gnubase::engine
 		// The file for name in folder: with unique, the first of "name.ext", "name (2).ext", ... that doesn't exist and
 		// isn't taken by another file of this export.
 		fs::path claim(const fs::path& folder, const std::string& name, const char* extension, bool overwrite,
-			const std::set<fs::path>& taken)
+			const std::set<fs::path>& taken, const MixdownFiles* batch)
 		{
 			for (int number = 1;; ++number)
 			{
 				const std::string suffix = number == 1 ? "" : " (" + std::to_string(number) + ")";
 				const fs::path path = folder / fs::u8path(fileName(name) + suffix + extension);
 				std::error_code error;
-				if (taken.count(path) == 0 && (overwrite || !fs::exists(path, error)))
+				if (taken.count(path) == 0 && (overwrite || !fs::exists(path, error)) &&
+					(overwrite || batch == nullptr || !batch->contains(path)))
 					return path;
 			}
 		}
@@ -410,14 +413,14 @@ namespace gnubase::engine
 		};
 	}
 
-	Json AudioEngine::mixdown(const Json& parameters, const Json& project, JobContext* job)
+	Json AudioEngine::mixdown(const Json& parameters, const Json& project, JobContext* job, MixdownFiles* batch)
 	{
 		// Renders [start, end) and tail frames more of the targets, which have objects and paths, into their files:
 		// what they output, or with point, what their channel's strip has there (render in place and freeze). The
 		// transport, its settings and the device are as before afterwards.
-		const auto exportRange = [this, job](CommandContext& context, std::vector<Target>& targets, time::Samples start,
-									 time::Samples end, time::Samples tail, const FileFormat& format,
-									 std::optional<RenderPoint> point)
+		const auto exportRange = [this, job, batch](CommandContext& context, std::vector<Target>& targets,
+									 time::Samples start, time::Samples end, time::Samples tail,
+									 const FileFormat& format, std::optional<RenderPoint> point)
 		{
 			require(m_device != nullptr && m_programs, "there is no audio device; set one with audio.setDevice");
 			require(!m_transport.recording() && !m_transport.countingIn(), "stop recording first");
@@ -615,15 +618,27 @@ namespace gnubase::engine
 				}
 				if (job != nullptr)
 					job->checkCancelled();
-				for (const Target& target : targets)
+				if (batch != nullptr)
 				{
-					// Once publication begins this job completes; cancellation is checked before it.
-					if (format.overwrite || target.created)
+					for (Target& target : targets)
 					{
-						std::error_code error;
-						fs::remove(target.path, error);
+						batch->stage(target.path, target.ready, target.created);
+						target.ready.clear();
+						target.created = false;
 					}
-					fs::rename(target.ready, target.path);
+				}
+				else
+				{
+					for (const Target& target : targets)
+					{
+						// Once publication begins this job completes; cancellation is checked before it.
+						if (format.overwrite || target.created)
+						{
+							std::error_code error;
+							fs::remove(target.path, error);
+						}
+						fs::rename(target.ready, target.path);
+					}
 				}
 
 				cleanup.done = true;
@@ -680,7 +695,7 @@ namespace gnubase::engine
 					}
 					target.path = path != parameters.end()
 						? fs::u8path(path->get<std::string>())
-						: claim(folder, stem, extensionOf(format.format), format.overwrite, taken);
+						: claim(folder, stem, extensionOf(format.format), format.overwrite, taken, batch);
 					taken.insert(target.path);
 					targets.push_back(std::move(target));
 				}
@@ -708,13 +723,19 @@ namespace gnubase::engine
 					target.path = createFreeFile(folder, target.path.filename());
 					target.created = true;
 				}
+				else if (batch != nullptr)
+				{
+					// Reserve new overwrite names too, so later entries see native case/normalization aliases.
+					target.created = static_cast<bool>(detail::openFile(target.path.u8string(), "wbx"));
+				}
 			}
 			Json result = exportRange(context, targets, start, end, tail, format, point);
 			reserved.done = true;
 			return result;
 		}
 	}
-	Jobs::Work AudioEngine::mixdownWork(const Json& parameters, const Json& project, bool compileProject)
+	Jobs::Work AudioEngine::mixdownWork(
+		const Json& parameters, const Json& project, bool compileProject, std::shared_ptr<MixdownFiles> batch)
 	{
 		require(m_device != nullptr && m_programs, "there is no audio device; set one with audio.setDevice");
 		require(!m_transport.recording() && !m_transport.countingIn(), "stop recording first");
@@ -815,7 +836,8 @@ namespace gnubase::engine
 		const MidiChase chase = m_chase;
 		const uint32_t blockSize = m_device->format().blockSize;
 		plugins::HostManager* hosts = &m_engine->pluginHosts();
-		return [prepared, blockSize, hosts, samples, lease, sampleWait, chase, factory](JobContext& job)
+		return [prepared, blockSize, hosts, samples, lease, sampleWait, chase, factory, batch = std::move(batch)](
+				   JobContext& job)
 		{
 			(void)lease; // keeps this snapshot's sample reads alive through completion
 			job.checkCancelled();
@@ -843,7 +865,7 @@ namespace gnubase::engine
 			for (const ObjectId slot : prepared->activeSlots)
 				require(renderer.m_slots->status(slot) == "active",
 					"the plugin " + slotName(prepared->project, slot) + " couldn't be made for the render");
-			return renderer.mixdown(prepared->parameters, prepared->project, &job);
+			return renderer.mixdown(prepared->parameters, prepared->project, &job, batch.get());
 		};
 	}
 
@@ -872,6 +894,7 @@ namespace gnubase::engine
 
 	void AudioEngine::registerMixdownCommands(Engine& engine)
 	{
+		registerQueueCommands(engine);
 		engine.registerCommand(
 			{"mixdown.export", 2,
 				"Exports an audio mixdown (reference manual pp. 1479-1502): renders the range from start to end, in "

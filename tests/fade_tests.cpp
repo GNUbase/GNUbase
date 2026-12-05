@@ -244,6 +244,127 @@ TEST_CASE("mirrored fade shapes add up to 1, and equal power fades keep the powe
 	}
 }
 
+TEST_CASE("fades drawn with points go through them as their interpolation draws them", "[unit]")
+{
+	Fade fade = shapedFade(FadeShape::SCurve);
+	fade.points = {{0.25, 0.6}, {0.5, 0.6}, {0.75, 0.9}};
+	for (const FadeInterpolation interpolation :
+		{FadeInterpolation::Spline, FadeInterpolation::DampedSpline, FadeInterpolation::Linear})
+	{
+		INFO(static_cast<int>(interpolation));
+		fade.interpolation = interpolation;
+		// From silence through every point to full volume; the shape doesn't count.
+		CHECK(fadeGain(fade, 0.0) == 0.0);
+		CHECK(fadeGain(fade, -1.0) == 0.0);
+		CHECK_THAT(fadeGain(fade, 1.0), WithinAbs(1.0, 1e-15));
+		CHECK_THAT(fadeGain(fade, 2.0), WithinAbs(1.0, 1e-15));
+		for (const FadePoint& point : fade.points)
+			CHECK_THAT(fadeGain(fade, point.position), WithinAbs(point.gain, 1e-12));
+		// The mirrored points make the fade out that adds up to 1 with it over the same range.
+		Fade mirror = fade;
+		mirror.points = mirroredPoints(fade.points);
+		REQUIRE(validFadePoints(mirror.points));
+		for (int i = 0; i <= 1000; ++i)
+		{
+			const double x = i / 1000.0;
+			const double gain = fadeGain(fade, x);
+			REQUIRE(gain >= 0.0);
+			REQUIRE(gain <= 1.0);
+			REQUIRE_THAT(gain + fadeGain(mirror, 1.0 - x), WithinAbs(1.0, 1e-12));
+		}
+	}
+	// Linear: straight lines from point to point.
+	fade.interpolation = FadeInterpolation::Linear;
+	CHECK_THAT(fadeGain(fade, 0.125), WithinAbs(0.3, 1e-12));
+	CHECK_THAT(fadeGain(fade, 0.375), WithinAbs(0.6, 1e-12));
+	CHECK_THAT(fadeGain(fade, 0.875), WithinAbs(0.95, 1e-12));
+	// Between the two points at 0.6 the spline swings above them; the damped spline stays level.
+	fade.interpolation = FadeInterpolation::Spline;
+	CHECK(fadeGain(fade, 0.4) > 0.6);
+	fade.interpolation = FadeInterpolation::DampedSpline;
+	for (int i = 0; i <= 100; ++i)
+		CHECK_THAT(fadeGain(fade, 0.25 + (0.25 * i / 100.0)), WithinAbs(0.6, 1e-12));
+	// The damped spline never falls where its points rise.
+	double previous = 0.0;
+	for (int i = 1; i <= 1000; ++i)
+	{
+		const double gain = fadeGain(fade, i / 1000.0);
+		REQUIRE(gain >= previous - 1e-12);
+		previous = gain;
+	}
+	// Without points the shape draws the curve.
+	fade.points.clear();
+	CHECK(fadeGain(fade, 0.3) == fadeGain(FadeShape::SCurve, 0.3));
+
+	CHECK(validFadePoints({}));
+	CHECK(!validFadePoints({{0.0, 0.5}}));
+	CHECK(!validFadePoints({{1.0, 0.5}}));
+	CHECK(!validFadePoints({{0.5, 0.5}, {0.5, 0.6}}));
+	CHECK(!validFadePoints({{0.6, 0.5}, {0.5, 0.6}}));
+	CHECK(!validFadePoints({{0.5, 1.5}}));
+	CHECK(!validFadePoints({{0.5, -0.1}}));
+	CHECK(!validFadePoints({{std::nan(""), 0.5}}));
+	std::vector<FadePoint> many;
+	for (size_t i = 1; i <= g_maxFadePoints + 1; ++i)
+		many.push_back({static_cast<double>(i) / static_cast<double>(g_maxFadePoints + 2), 0.5});
+	CHECK(!validFadePoints(many));
+	many.pop_back();
+	CHECK(validFadePoints(many));
+}
+
+TEST_CASE("audioEvent.setFades and clip.setFades take curves drawn with points", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Session session;
+	Client& client = session.client;
+	const ObjectId track = session.addTrack();
+	const ObjectId clip = session.addClip(writeClip(dir, "one", 1, 10000, one));
+	const ObjectId event = session.addEvent(track, clip, 0, 4000);
+	const Json points = {{{"position", 0.25}, {"gain", 0.5}}, {{"position", 0.5}, {"gain", 0.75}}};
+
+	const Json drawn = run(client, "audioEvent.setFades",
+		{{"event", event}, {"fadeIn", {{"length", 1000}, {"points", points}, {"interpolation", "dampedSpline"}}}})
+						   .at("event");
+	CHECK(drawn.at("fadeIn") ==
+		Json{{"length", 1000}, {"shape", "linear"}, {"points", points}, {"interpolation", "dampedSpline"}});
+	// A length alone keeps the points, a shape alone drops them, and points [] go back to the shape.
+	CHECK(run(client, "audioEvent.setFades", {{"event", event}, {"fadeIn", {{"length", 800}}}})
+			  .at("event")
+			  .at("fadeIn") ==
+		Json{{"length", 800}, {"shape", "linear"}, {"points", points}, {"interpolation", "dampedSpline"}});
+	CHECK(run(client, "audioEvent.setFades", {{"event", event}, {"fadeIn", {{"shape", "sCurve"}}}})
+			  .at("event")
+			  .at("fadeIn") == Json{{"length", 800}, {"shape", "sCurve"}});
+	run(client, "audioEvent.setFades", {{"event", event}, {"fadeOut", {{"points", points}}}});
+	// Points alone are an undo step of their own too.
+	run(client, "history.undo");
+	CHECK(run(client, "project.get").at("audioEvents")[0].at("fadeOut") == Json{{"length", 0}, {"shape", "linear"}});
+	run(client, "history.redo");
+	CHECK(run(client, "project.get").at("audioEvents")[0].at("fadeOut").at("points") == points);
+	CHECK(run(client, "audioEvent.setFades", {{"event", event}, {"fadeOut", {{"points", Json::array()}}}})
+			  .at("event")
+			  .at("fadeOut") == Json{{"length", 0}, {"shape", "linear"}});
+
+	const auto refused = [&](const Json& fade)
+	{
+		INFO(fade.dump());
+		CHECK_THAT(
+			reject(client, "audioEvent.setFades", {{"event", event}, {"fadeIn", fade}}), ContainsSubstring("fadeIn"));
+	};
+	refused({{"points", {{{"position", 0.0}, {"gain", 0.5}}}}});
+	refused({{"points", {{{"position", 0.5}, {"gain", 0.5}}, {{"position", 0.4}, {"gain", 0.6}}}}});
+	refused({{"points", {{{"position", 0.5}, {"gain", 1.5}}}}});
+	refused({{"interpolation", "cubic"}});
+	CHECK(run(client, "project.get").at("audioEvents")[0].at("fadeIn") == Json{{"length", 800}, {"shape", "sCurve"}});
+
+	CHECK(run(client, "clip.setFades", {{"clip", clip}, {"fadeOut", {{"length", 500}, {"points", points}}}})
+			  .at("clip")
+			  .at("fadeOut") ==
+		Json{{"length", 500}, {"shape", "linear"}, {"points", points}, {"interpolation", "spline"}});
+	run(client, "history.undo");
+	CHECK(run(client, "project.get").at("clips")[0].at("fadeOut") == Json{{"length", 0}, {"shape", "linear"}});
+}
+
 TEST_CASE("audio events and clips have fades, which the commands check and undo restores", "[unit]")
 {
 	const gnubase::test::TempDir dir;
@@ -851,6 +972,61 @@ TEST_CASE("an event's own fade where it starts or ends on top of another is the 
 		});
 }
 
+TEST_CASE(
+	"fades drawn with points play their curves, and the event behind a crossfade the mirror image", "[integration]")
+{
+	const int blockSize = GENERATE(1, 64);
+	INFO("block size " << blockSize);
+	const gnubase::test::TempDir dir;
+	Session session(blockSize);
+	Client& client = session.client;
+	const ObjectId track = session.addTrack();
+	const ObjectId left =
+		session.addClip(writeClip(dir, "left", 2, 9000, [](int64_t, int c) { return c == 0 ? 1.0f : 0.0f; }));
+	const ObjectId right =
+		session.addClip(writeClip(dir, "right", 2, 9000, [](int64_t, int c) { return c == 1 ? 1.0f : 0.0f; }));
+	Fade in;
+	in.points = {{0.3, 0.1}, {0.6, 0.8}};
+	in.interpolation = FadeInterpolation::Spline;
+	Fade out;
+	out.points = {{0.5, 0.2}};
+	out.interpolation = FadeInterpolation::Linear;
+	const Json inPoints = {{{"position", 0.3}, {"gain", 0.1}}, {{"position", 0.6}, {"gain", 0.8}}};
+	// An event with fades of its own, and one that starts on top of it with a fade in drawn with points: with auto
+	// crossfades on, the first one fades out behind it with the mirror image.
+	const ObjectId first = session.addEvent(track, left, 0, 3000);
+	run(client, "audioEvent.setFades", {{"event", first}, {"fadeIn", {{"length", 1000}, {"points", inPoints}}}});
+	run(client, "autoFades.set", {{"crossfades", true}});
+	const ObjectId second = session.addEvent(track, right, 2000, 3000);
+	run(client, "audioEvent.setFades", {{"event", second}, {"fadeIn", {{"length", 800}, {"points", inPoints}}}});
+	Fade mirror = in;
+	mirror.points = mirroredPoints(in.points);
+	const auto gainIn = [](const Fade& fade, int64_t at, int64_t start, int64_t length)
+	{ return at < start ? 0.0 : fadeGain(fade, static_cast<double>(at - start) / static_cast<double>(length)); };
+	const auto gainOut = [](const Fade& fade, int64_t at, int64_t end, int64_t length)
+	{ return at >= end ? 0.0 : fadeGain(fade, static_cast<double>(end - at) / static_cast<double>(length)); };
+
+	const auto output = session.render(5000);
+	checkSamples(output[0],
+		[&](int64_t at)
+		{
+			if (at >= 3000)
+				return 0.0;
+			// The event behind fades out with the mirror image of the fade in over it, not with its own fade out.
+			const double behind = at < 2000 ? 1.0 : gainOut(mirror, at, 2800, 800);
+			return gainIn(in, at, 0, 1000) * behind;
+		});
+	checkSamples(output[1], [&](int64_t at) { return gainIn(in, at, 2000, 800); });
+	// On its own the first event's fade out plays its points.
+	run(client, "audioEvent.remove", {{"event", second}});
+	run(client, "audioEvent.setFades",
+		{{"event", first},
+			{"fadeOut",
+				{{"length", 600}, {"points", {{{"position", 0.5}, {"gain", 0.2}}}}, {"interpolation", "linear"}}}});
+	const auto alone = session.render(3000);
+	checkSamples(alone[0], [&](int64_t at) { return gainIn(in, at, 0, 1000) * gainOut(out, at, 3000, 600); });
+}
+
 TEST_CASE("renders are bit for bit the same for every block size where several events play at once", "[integration]")
 {
 	// The layers of a track add up in a fixed order, so the float sums don't depend on where blocks start.
@@ -896,19 +1072,27 @@ TEST_CASE("clip fades apply to every event of the clip, at the clip's start and 
 	Session session(64);
 	const ObjectId track = session.addTrack();
 	const ObjectId clip = session.addClip(writeClip(dir, "one", 1, 4000, one));
+	// The fade in is drawn with points, so playback has to hand on the clip's whole fade, not just its shape.
+	Fade in;
+	in.points = {{0.3, 0.1}, {0.6, 0.8}};
+	in.interpolation = FadeInterpolation::DampedSpline;
+	const Json inPoints = {{{"position", 0.3}, {"gain", 0.1}}, {{"position", 0.6}, {"gain", 0.8}}};
 	run(session.client, "clip.setFades",
-		{{"clip", clip}, {"fadeIn", {{"length", 1000}}}, {"fadeOut", {{"length", 800}, {"shape", "equalPower"}}}});
+		{{"clip", clip}, {"fadeIn", {{"length", 1000}, {"points", inPoints}, {"interpolation", "dampedSpline"}}},
+			{"fadeOut", {{"length", 800}, {"shape", "equalPower"}}}});
 	session.addEvent(track, clip, 0, 2000);
 	session.addEvent(track, clip, 5000, 3500, 500); // from clip frame 500 to the clip's end
+	const auto gainIn = [&in](int64_t at, int64_t start)
+	{ return at < start ? 0.0 : fadeGain(in, static_cast<double>(at - start) / 1000.0); };
 	const auto output = session.render(9000);
 	checkSamples(output[0],
 		[&](int64_t at)
 		{
 			if (at < 2000)
-				return fadeIn("linear", at, 0, 1000);
+				return gainIn(at, 0);
 			if (at < 5000 || at >= 8500)
 				return 0.0;
-			return fadeIn("linear", at, 4500, 1000) * fadeOut("equalPower", at, 8500, 800);
+			return gainIn(at, 4500) * fadeOut("equalPower", at, 8500, 800);
 		});
 }
 

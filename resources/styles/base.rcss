@@ -2711,6 +2711,16 @@ splitter.column .splitter-grip-horizontal
 	margin-left: 4dp;
 }
 
+/* The selected event's color swatch before its name (#1316), which only the default theme shows. */
+.info-color
+{
+	display: none;
+	flex-shrink: 0;
+	width: 10dp;
+	height: 10dp;
+	margin-right: 6dp;
+}
+
 .info-line textdisplay[field=name]
 {
 	min-width: 120dp;

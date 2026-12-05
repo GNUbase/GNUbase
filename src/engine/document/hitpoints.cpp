@@ -247,8 +247,8 @@ namespace gnubase::engine
 			const MediaFile& media = project.media.at(source.media);
 			const auto map = warpMap(project, event);
 			const auto edges = warpedClipEdges(source, media.length, map);
-			const GainRamp fadeIn{edges.start, edges.fadeInEnd, source.fadeIn.shape, false};
-			const GainRamp fadeOut{edges.fadeOutStart, edges.end, source.fadeOut.shape, true};
+			const GainRamp fadeIn{edges.start, edges.fadeInEnd, source.fadeIn, false};
+			const GainRamp fadeOut{edges.fadeOutStart, edges.end, source.fadeOut, true};
 			auto reader = AudioFileReader::open(media.path);
 			const auto preset = dsp::stretchPresetFromString(source.warp.preset).value_or(dsp::StretchPreset::Quality);
 			if (warped(source))
