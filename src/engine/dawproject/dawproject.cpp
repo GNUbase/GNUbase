@@ -1070,7 +1070,7 @@ namespace gnubase::engine
 					element.append_attribute("fadeInTime") = fadeIn;
 					element.append_attribute("fadeOutTime") = fadeOut;
 				}
-				element.append_attribute("name") = clip.name.c_str();
+				element.append_attribute("name") = (event.name.empty() ? clip.name : event.name).c_str();
 				if (!event.color.empty())
 					element.append_attribute("color") = event.color.c_str();
 				pugi::xml_node content = element;
@@ -1847,6 +1847,10 @@ namespace gnubase::engine
 						AudioEvent* event = addAudioEvent(lane, start, duration, offset, audio, content);
 						if (event != nullptr && name == "Warps")
 							readWarps(child, *event, {lane.seconds, content.seconds, start, duration, playStart});
+						// The clip's name, where it isn't the pool clip's, is the event's own (#1313).
+						if (const std::string named = node.attribute("name").as_string(""); event != nullptr &&
+							std::string(node.name()) == "Clip" && named != m_project.clips.at(event->clip).name)
+							event->name = named;
 						if (event != nullptr)
 							fitFades(*event);
 					}

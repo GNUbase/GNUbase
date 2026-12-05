@@ -547,7 +547,7 @@ TEST_CASE("Ctrl+Enter in the info line takes the first part's own value for all,
 	CHECK(window.part(second).at("position") == 16 * g_quarter);
 }
 
-TEST_CASE("the info line edits an audio event's volume", "[ui]")
+TEST_CASE("the info line edits an audio event's name and volume", "[ui]")
 {
 	Window window;
 	const uint64_t audio = window.addTrack({{"type", "audio"}, {"timeBase", "linear"}});
@@ -564,7 +564,10 @@ TEST_CASE("the info line edits an audio event's volume", "[ui]")
 	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("audioEvents").size() == 1; }));
 	window.display.select({event});
 	REQUIRE(window.shows("#info-line textdisplay[field=name]", "take"));
-	CHECK(element(window.app, "#info-line textdisplay[field=name]").at("attributes").contains("disabled"));
+	// The name is the event's own (#1313), its clip's while it has none.
+	window.type("#info-line textdisplay[field=name]", "Lead");
+	REQUIRE(window.app.waitUntil([&] { return window.find("audioEvents", event).at("name") == "Lead"; }));
+	CHECK(window.shows("#info-line textdisplay[field=name]", "Lead"));
 	CHECK_FALSE(hasClass(window.app, "#info-line [info-field=volume]", "unavailable"));
 	window.type("#info-line valuefield[field=volume]", "-6");
 	REQUIRE(window.app.waitUntil([&] { return window.find("audioEvents", event).at("volume") == -6.0; }));

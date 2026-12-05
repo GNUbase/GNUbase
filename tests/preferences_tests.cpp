@@ -205,8 +205,9 @@ TEST_CASE("the event display's preferences are user settings with their defaults
 	engine::Client client(engine);
 	const Json defaults = {{"ui.showEventNames", true}, {"ui.hideTruncatedEventNames", false},
 		{"ui.highlightSelectedEventBorders", false}, {"ui.eventOpacity", 100}, {"ui.smallestTrackHeightForData", 20},
-		{"ui.smallestTrackHeightForName", 28}, {"ui.waveformBrightness", 50}, {"ui.partDataMode", "lines"},
-		{"ui.showControllers", true}, {"ui.noteBrightness", 50}, {"ui.controllerBrightness", 50}};
+		{"ui.smallestTrackHeightForName", 28}, {"ui.appendClipName", false}, {"ui.waveformBrightness", 50},
+		{"ui.partDataMode", "lines"}, {"ui.showControllers", true}, {"ui.noteBrightness", 50},
+		{"ui.controllerBrightness", 50}};
 	const Json list = run(client, "settings.list");
 	for (const auto& [key, value] : defaults.items())
 	{
