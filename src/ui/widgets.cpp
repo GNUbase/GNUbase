@@ -147,5 +147,6 @@ namespace gnubase::ui
 		registerPopupWidgets(rmlui);
 		registerViewWidgets(rmlui);
 		registerColorWidgets(rmlui);
+		registerFadeWidgets(rmlui);
 	}
 }
