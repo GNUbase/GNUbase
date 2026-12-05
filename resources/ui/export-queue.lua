@@ -1,0 +1,222 @@
+-- SPDX-License-Identifier: GPL-3.0-or-later
+-- Saved queue controls use only the bounded queue API after the dialog's initial project read.
+local mixdown = ExportMixdown
+local escape, valueOf, checked = mixdown.escape, mixdown.valueOf, mixdown.checked
+mixdown.queueStates = mixdown.queueStates or {}
+local states = mixdown.queueStates
+
+local function stateId(document)
+	return tonumber(tostring(document:GetAttribute("export-queue-state") or ""))
+end
+
+local function state(document) return states[stateId(document)] end
+
+local function set(document, id, value)
+	document:GetElementById(id):SetAttribute("value", tostring(value))
+end
+
+local function check(document, id, value)
+	local control = document:GetElementById(id)
+	if value then control:SetAttribute("checked", "") else control:RemoveAttribute("checked") end
+end
+
+local function enable(document, id, value)
+	local control = document:GetElementById(id)
+	if value then control:RemoveAttribute("disabled") else control:SetAttribute("disabled", "") end
+end
+
+local function message(document, text)
+	document:GetElementById("mixdown-message").inner_rml = escape(text or "")
+end
+
+function mixdown.useLocators(document)
+	local transport = gnubase.transport.get()
+	set(document, "mixdown-start", mixdown.numberText(transport.left))
+	set(document, "mixdown-end", mixdown.numberText(transport.right))
+	mixdown.changed(document)
+end
+
+function mixdown.parameters(document)
+	local st = state(document)
+	local parameters = {}
+	-- Preserve settings not yet offered by the dialog, such as render point and Broadcast Wave metadata.
+	for key, value in pairs(st.base or {}) do parameters[key] = value end
+	for _, key in ipairs({"name", "folder", "format", "channel-mode", "bit-depth"}) do
+		local parameter = ({["channel-mode"] = "channelMode", ["bit-depth"] = "sampleFormat"})[key] or key
+		parameters[parameter] = valueOf(document, "mixdown-" .. key)
+	end
+	parameters.sampleRate = tonumber(valueOf(document, "mixdown-sample-rate"))
+	parameters.dither = checked(document, "mixdown-dither")
+	parameters.normalize = checked(document, "mixdown-normalize") and tonumber(valueOf(document, "mixdown-peak")) or nil
+	parameters.channels = {}
+	for _, id in ipairs(st.channels) do
+		if checked(document, "mixdown-channel-" .. id) then parameters.channels[#parameters.channels + 1] = id end
+	end
+	local start, finish = tonumber(valueOf(document, "mixdown-start")), tonumber(valueOf(document, "mixdown-end"))
+	parameters.start, parameters["end"] = start and math.tointeger(start), finish and math.tointeger(finish)
+	local problem
+	if parameters.name == "" then problem = "Enter a name for the exported file"
+	elseif #parameters.channels == 0 then problem = "Choose a channel to export"
+	elseif not parameters.start or not parameters["end"] or parameters.start < 0 or
+		parameters["end"] <= parameters.start then problem = "Enter a nonempty range in whole project samples" end
+	return parameters, problem
+end
+
+local function same(a, b)
+	if type(a) ~= type(b) then return false end
+	if type(a) ~= "table" then return a == b end
+	for key, value in pairs(a) do if not same(value, b[key]) then return false end end
+	for key in pairs(b) do if a[key] == nil then return false end end
+	return true
+end
+
+local function showQueue(document)
+	local st, rows = state(document), {}
+	st.busy = true
+	for index, entry in ipairs(st.entries) do
+		local settings = entry.settings
+		local details = settings.folder .. " | " .. settings.format .. " | " .. mixdown.numberText(settings.sampleRate) ..
+			" Hz | " .. settings.sampleFormat .. " | " .. settings.channelMode .. " | " .. #settings.channels ..
+			" channel(s) | " .. mixdown.numberText(settings.start) .. " - " .. mixdown.numberText(settings["end"]) ..
+			" samples at " .. mixdown.numberText(entry.projectSampleRate) .. " Hz | " .. settings.point
+		rows[#rows + 1] = '<listitem id="mixdown-job-' .. index .. '" value="' .. index .. '"' ..
+			(st.selected == index and ' selected' or '') .. '>' .. index .. ". " .. escape(settings.name) ..
+			'<div class="queue-details">' .. escape(details) .. '</div></listitem>'
+	end
+	document:GetElementById("mixdown-queue-list").inner_rml = table.concat(rows)
+	document:GetElementById("mixdown-queue-count").inner_rml = #st.entries .. " / 20 jobs"
+	enable(document, "mixdown-queue-add", #st.entries < 20)
+	enable(document, "mixdown-queue-start", #st.entries > 0)
+	enable(document, "mixdown-queue-clear", #st.entries > 0)
+	for _, id in ipairs({"update", "remove"}) do enable(document, "mixdown-queue-" .. id, st.selected ~= nil) end
+	document:GetElementById("mixdown-queue-update"):SetClass("primary", false)
+	st.busy = false
+end
+
+function mixdown.changed(document, event)
+	if event and event.target_element.id == "mixdown-queue-list" then return end
+	local st = state(document)
+	if st and not st.busy and st.selected then
+		document:GetElementById("mixdown-queue-update"):SetClass("primary", true)
+	end
+end
+
+function mixdown.selectJob(document)
+	local st = state(document)
+	if not st or st.busy then return end
+	local index = tonumber(valueOf(document, "mixdown-queue-list"))
+	local entry = index and st.entries[index]
+	if not entry then return end
+	st.busy, st.selected, st.base = true, index, entry.settings
+	local settings = entry.settings
+	for id, key in pairs({name = "name", folder = "folder", format = "format", ["bit-depth"] = "sampleFormat",
+		["channel-mode"] = "channelMode"}) do set(document, "mixdown-" .. id, settings[key]) end
+	-- API-created jobs may use an output rate outside the dialog's standard choices.
+	local select = Element.As.ElementFormControlSelect(document:GetElementById("mixdown-sample-rate"))
+	select:RemoveAll()
+	local found = false
+	for index, rate in ipairs(mixdown.sampleRates) do
+		select:Add(mixdown.numberText(rate) .. " Hz", mixdown.numberText(rate))
+		if rate == settings.sampleRate then select.selection = index; found = true end
+	end
+	if not found then
+		select:Add(mixdown.numberText(settings.sampleRate) .. " Hz", mixdown.numberText(settings.sampleRate))
+		select.selection = #mixdown.sampleRates + 1
+	end
+	check(document, "mixdown-dither", settings.dither)
+	check(document, "mixdown-normalize", settings.normalize ~= nil)
+	set(document, "mixdown-peak", settings.normalize or -0.3)
+	mixdown.bitDepthChanged(document)
+	local wanted = {}
+	for _, id in ipairs(settings.channels) do wanted[id] = true end
+	-- Keep stale references visible and checked so Update cannot silently discard a missing channel.
+	local missing = {}
+	st.channels = {}
+	for _, id in ipairs(st.normalChannels) do st.channels[#st.channels + 1] = id; wanted[id] = nil end
+	for id in pairs(wanted) do
+		st.channels[#st.channels + 1] = id
+		missing[#missing + 1] = '<div class="field channel"><input type="checkbox" id="mixdown-channel-' ..
+			id .. '"/><span>Missing channel ' .. id .. '</span></div>'
+	end
+	document:GetElementById("mixdown-missing-channels").inner_rml = table.concat(missing)
+	wanted = {}
+	for _, id in ipairs(settings.channels) do wanted[id] = true end
+	for _, id in ipairs(st.channels) do check(document, "mixdown-channel-" .. id, wanted[id]) end
+	for _, key in ipairs({"start", "end"}) do
+		set(document, "mixdown-" .. key, mixdown.numberText(math.floor(settings[key] * st.rate /
+			entry.projectSampleRate + 0.5)))
+	end
+	st.busy = false
+	for _, id in ipairs({"update", "remove"}) do enable(document, "mixdown-queue-" .. id, true) end
+	document:GetElementById("mixdown-queue-update"):SetClass("primary", false)
+	message(document, "")
+end
+
+function mixdown.queueAction(document, action)
+	local st = state(document)
+	local parameters, problem = {}, nil
+	if action == "Add" or action == "Update" then
+		parameters.settings, problem = mixdown.parameters(document)
+	end
+	if action == "Update" or action == "Remove" then
+		if not st.selected then return end
+		parameters.index = st.selected - 1
+	end
+	if problem then message(document, problem); return end
+	st.busy = true
+	local ok, result = pcall(gnubase.mixdown["queue" .. action], parameters)
+	st.busy = false
+	if not ok then message(document, result); return end
+	if action == "Export" then document:Close(); return end
+	-- A fresh bounded read also includes concurrent changes from other clients.
+	st.entries = gnubase.mixdown.queueGet().entries
+	if action == "Add" then st.selected = #st.entries
+	elseif action ~= "Update" then st.selected = nil end
+	st.base = st.selected and st.entries[st.selected].settings or nil
+	showQueue(document)
+	message(document, "")
+end
+
+function mixdown.toggleQueue(document)
+	local root = document:GetElementById("export-mixdown-dialog")
+	root:SetClass("queue-open", not root:IsClassSet("queue-open"))
+end
+
+function mixdown.queueDetails(document, expanded)
+	document:GetElementById("export-mixdown-dialog"):SetClass("queue-details-open", expanded)
+end
+
+function mixdown.loadQueue(document, project, channels)
+	local st = {normalChannels = channels, channels = channels, rate = project.sampleRate,
+		entries = gnubase.mixdown.queueGet().entries}
+	mixdown.nextQueueState = (mixdown.nextQueueState or 0) + 1
+	document:SetAttribute("export-queue-state", mixdown.nextQueueState)
+	states[mixdown.nextQueueState] = st
+	mixdown.useLocators(document)
+	st.follow = function(event)
+		if event.name == "project.reset" then document:Close()
+		elseif event.name == "mixdown.queueChanged" then
+			if st.busy then return end
+			local entries = gnubase.mixdown.queueGet().entries
+			if same(st.entries, entries) then return end
+			st.entries, st.selected, st.base = entries, nil, nil
+			showQueue(document)
+		elseif event.data.sampleRate and event.data.sampleRate ~= st.rate then
+			for _, key in ipairs({"start", "end"}) do
+				local value = tonumber(valueOf(document, "mixdown-" .. key))
+				if value then set(document, "mixdown-" .. key, mixdown.numberText(math.floor(value *
+					event.data.sampleRate / st.rate + 0.5))) end
+			end
+			st.rate = event.data.sampleRate
+		end
+	end
+	for _, name in ipairs({"mixdown.queueChanged", "project.changed", "project.reset"}) do gnubase.on(name, st.follow) end
+	showQueue(document)
+end
+
+function mixdown.closeQueue(document)
+	local st = state(document)
+	if not st then return end
+	for _, name in ipairs({"mixdown.queueChanged", "project.changed", "project.reset"}) do gnubase.off(name, st.follow) end
+	states[stateId(document)] = nil
+end

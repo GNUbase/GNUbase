@@ -134,10 +134,11 @@ graph or transport.
   output busses and the audio, instrument, group and effect tracks' channels as checkboxes, with the main mix checked;
   the name (the project file's name, or Mixdown), the path (the project's folder, or the home folder, with `Mixdown` in
   it, as the reference's Mixdown folder, p. 1482), the file type, sample rate (the project's), bit depth (24 bits),
-  Dither (only for 16 and 24 bits, which the engine dithers), and Normalize with the peak. Export Audio sends
-  `mixdown.export` with the checked channels over the locator range; the dialog closes, or stays and shows why the
-  export failed, or that no channel is checked. The render progress appears in a separate, nonmodal dialog with Cancel;
-  editing stays available.
+  Dither (only for 16 and 24 bits, which the engine dithers), and Normalize with the peak. Start and End show whole
+  project samples, initially the locator range; Use Locators reads the current locators again. Export Audio sends
+  `mixdown.export` with the checked channels and displayed range; the dialog closes, or stays and shows why the export
+  failed, or that no channel is checked. The render progress appears in a separate, nonmodal dialog with Cancel; editing
+  stays available.
 - **Export as** (p. 1483) selects `mixdown.export`'s `channelMode`: Interleaved (the default) keeps the output's mono,
   stereo or surround format; Split Channels writes a mono file per speaker; Mono Downmix writes one mono file; L/R
   Channels from Surround writes only the left and right speakers into a stereo file. The choice applies to every checked
@@ -146,6 +147,20 @@ graph or transport.
   the destination folder; changing the mode keeps the other fields ready for another export. Cancel starts no export,
   and reopening the dialog starts with Interleaved. The bit-depth handler is attached after the controls are created, so
   populating its choices cannot call it before Dither exists.
+- **Export Queue** (pp. 1490–1494) expands a section below the settings. Add to Queue validates and saves the displayed
+  settings and explicit range through `mixdown.queueAdd`. The list shows numbered jobs; Expand All shows their path,
+  file format, rate, bit depth, channel mode, channel count, saved sample range and render point, and Collapse All hides
+  these details. Selecting a job restores its settings, converting its range to the current project's sample rate.
+  Settings not yet editable here, including render point, tail, conflict policy and Broadcast Wave metadata, survive
+  Update Job. Missing channels remain checked and identified so an update cannot silently discard them. Edits highlight
+  Update Job, which changes only the selected definition. Remove Job and Remove All use the corresponding queue
+  commands; Add is disabled at 20 jobs and Start Queue Export for an empty queue. The section starts collapsed, and the
+  dialog scrolls when expanded to fit smaller windows. Queue events refresh only the bounded definitions; changing
+  fields never reads the full project. Closing the dialog starts no job and keeps the project-saved queue.
+- **Start Queue Export** calls `mixdown.queueExport` and closes the settings dialog once accepted. The shared render
+  progress shows the current phase/channel and remaining job count from the engine, with Cancel for the entire queue. An
+  elapsed-time estimate uses overall job progress, initially showing that it is estimating, then remaining seconds and
+  finally the publication phase. Cancelling removes staged output through the engine and keeps every saved job.
 - **File > Export > Quick Audio Export...** (`file.quickExport`) asks for a WAV file in the OS's file dialog, adds
   `.wav` to a name without an extension, and sends `mixdown.quickExport`. Its render progress appears as the Export
   Audio Mixdown's does, with Cancel. A refused or failed export shows why in the project error dialog
@@ -158,9 +173,8 @@ graph or transport.
 - Cycle marker and arranger ranges (p. 1480), and the Effects choices for several channels: dry, and through groups,
   sends and the master (p. 1484).
 - Marker and iXML chunks; the Broadcast Wave chunk in the export dialog.
-- Export queue dialog controls and estimated remaining time (pp. 1490–1494); file format presets (p. 1501); naming
-  schemes (pp. 1486–1488); Always Ask for conflicts; After Export (create an audio track, insert into the pool, new
-  project).
+- File format presets (p. 1501); naming schemes (pp. 1486–1488); Always Ask for conflicts; After Export (create an audio
+  track, insert into the pool, new project).
 - Keep Dialog Open; a folder chooser and recent paths; Show in Explorer/Finder; channel search and syncing the
   selection with the mixer.
 - AIFF files with 32- and 64-bit float samples (p. 1497).
@@ -212,3 +226,11 @@ that a private plugin failure fails freeze and render in place without changing 
 an export with a live plugin still loading fails without its private one, naming the plugin and its channel, that the
 private plugins are activated offline and process only offline blocks, and that a held render refuses changes of the
 root key, pan law, tempo and sample rate.
+
+The queue UI cases in `tests/mixdown_ui_tests.cpp` run in 1024×600 and 1024×684 windows. They add jobs with different
+formats, channel modes and ranges; restore, update and remove selected jobs; save and reload the project; expand and
+collapse details; and clear the queue. Other cases verify the 20-job limit, validation without output, external queue
+changes, sample-rate changes, custom output rates, missing channel repair and preservation of advanced settings. A
+command hook checks that field edits make no full project reads. A held queue job and an advanced UI clock check the
+estimate and cancellation without fixed waits, and a completed queue verifies both saved formats and ranges in the
+written audio. A log check covers balanced dialog markup and Lua errors.

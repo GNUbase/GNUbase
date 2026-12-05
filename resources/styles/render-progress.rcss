@@ -1,0 +1,25 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#render-progress-dialog
+{
+	width: 420dp;
+	max-width: 90%;
+}
+
+#render-progress-dialog .row
+{
+	display: flex;
+	align-items: center;
+	margin: 8dp 12dp 0 12dp;
+	white-space: normal;
+	word-break: break-word;
+}
+
+#render-progress-dialog #render-progress
+{
+	flex: 1;
+}
+
+#render-progress-dialog .buttons
+{
+	justify-content: flex-end;
+}

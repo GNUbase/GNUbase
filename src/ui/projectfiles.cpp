@@ -5,14 +5,17 @@
 #include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
+#include <RmlUi/Core/SystemInterface.h>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <initializer_list>
 #include <optional>
@@ -321,7 +324,7 @@ namespace gnubase::ui
 				  const Json job = event.data.at("job");
 				  const std::string kind = job.at("kind").get<std::string>();
 				  if (kind != "track.freeze" && kind != "track.renderInPlace" && kind != "mixdown.export" &&
-					  kind != "mixdown.quickExport")
+					  kind != "mixdown.quickExport" && kind != "mixdown.queueExport")
 					  return;
 				  if (const Window* main = mainWindow())
 					  backupStarted(main->id(), engine::Result{0, {{"job", job}}, {}});
@@ -867,6 +870,7 @@ namespace gnubase::ui
 		Backup& backup = m_backups[id];
 		backup.window = window;
 		backup.rendering = job.at("kind") != "project.backup";
+		backup.started = Rml::GetSystemInterface()->GetElapsedTime();
 		// The progress isn't one of the dialogs that take turns (openDialog): while the backup runs, the other project
 		// dialogs still open, over it, and quitting closes them, not the backup (#1001). Each window shows one backup's
 		// progress at a time, so that a backup asked for in another window meanwhile shows its own (#1109). Closed
@@ -926,6 +930,20 @@ namespace gnubase::ui
 		if (Rml::Element* file =
 				dialog->GetElementById(backup->second.rendering ? "render-progress-file" : "backup-progress-file"))
 			file->SetInnerRML(Rml::StringUtilities::EncodeRml(detail));
+		if (Rml::Element* time = dialog->GetElementById("render-progress-time"))
+		{
+			std::string text = "Estimating remaining time...";
+			if (progress >= 1.0)
+				text = "Finalizing export...";
+			else if (progress > 0.0)
+			{
+				const double elapsed =
+					std::max(0.0, Rml::GetSystemInterface()->GetElapsedTime() - backup->second.started);
+				const double seconds = std::ceil(elapsed * (1.0 - progress) / progress);
+				text = Rml::CreateString("Estimated remaining: %.0f s", seconds);
+			}
+			time->SetInnerRML(text);
+		}
 	}
 
 	void ProjectFiles::backupEnded(const Json& job)
