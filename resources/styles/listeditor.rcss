@@ -178,9 +178,12 @@
 	white-space: nowrap;
 }
 
+/* Border-box, so that the header's and the filler's spans are as wide as the rows' text displays, and the ruler lies
+   over the rows' event display. */
 .list-cell
 {
 	flex: 0 0 44dp;
+	box-sizing: border-box;
 	padding: 0 2dp;
 	overflow: hidden;
 	white-space: nowrap;

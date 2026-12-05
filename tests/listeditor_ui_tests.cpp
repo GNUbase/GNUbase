@@ -648,6 +648,14 @@ TEST_CASE("Set up Window Layout and Show/Hide Value Display hide the filters bar
 	CHECK(visible(".list-editor-filters"));
 	CHECK(visible(row("note", f.low) + " .list-value-lane"));
 	CHECK(f.has("#list-value-display", "checked"));
+	// The ruler lies over the rows' event display: the header's columns are as wide as the rows'.
+	const auto underRuler = [&]
+	{
+		const Json header = f.box(".list-editor-header .list-event-lane");
+		const Json lane = f.box(rowLane);
+		return header.at("x") == lane.at("x") && header.at("width") == lane.at("width");
+	};
+	CHECK(underRuler());
 
 	// Set up Window Layout's Value Display hides it (reference manual pp. 1249, 1252): the event display takes its
 	// room, and the ruler stays over it.
@@ -659,8 +667,7 @@ TEST_CASE("Set up Window Layout and Show/Hide Value Display hide the filters bar
 	CHECK(!visible(".list-editor-header .list-value-lane"));
 	CHECK(!f.has("#list-value-display", "checked"));
 	CHECK(f.box(rowLane).at("width").get<double>() > wide);
-	CHECK(f.box(".list-editor-header .list-event-lane").at("x") == f.box(rowLane).at("x"));
-	CHECK(f.box(".list-editor-header .list-event-lane").at("width") == f.box(rowLane).at("width"));
+	CHECK(underRuler());
 
 	// Show/Hide Value Display on the toolbar shows it again (p. 1249).
 	f.click(of("#list-value-display"));
@@ -1766,10 +1773,13 @@ TEST_CASE(
 	};
 	CHECK(std::abs(eventWidth(f.high) - 0.25) < 0.01);
 
-	// The zoom tool zooms in by 2 around the click, with Alt out again (p. 101).
+	// The zoom tool zooms in by 2 around the click, with Alt out again (p. 101). The click is on a whole pixel: where
+	// it is in the width.
+	const double three = static_cast<double>(std::lround(0.75 * f.box(filler).at("width").get<double>())) /
+		f.box(filler).at("width").get<double>();
 	f.tool("zoom");
 	f.click(f.at(filler, 0.75));
-	REQUIRE(f.app.waitUntil([&] { return shows(1.5, 3.5); }));
+	REQUIRE(f.app.waitUntil([&] { return shows(2.0 * three, (2.0 * three) + 2.0); }));
 	CHECK(std::abs(eventWidth(f.high) - 0.5) < 0.01);
 	f.click(f.at(filler, 0.75), 1, {"alt"});
 	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 4.0); }));
@@ -1838,19 +1848,23 @@ TEST_CASE("the event display's stretch stays in place at the least zoom and with
 	};
 
 	// The zoom tool zooms in by 2 around the click, which stays at three quarters of the width, as far as a sixteenth
-	// note; a further click there leaves the stretch where it is.
+	// note; a further click there leaves the stretch where it is. The click is on a whole pixel: where it is in the
+	// width, of the part's 4 quarter notes shown at first.
+	const double width = f.box(filler).at("width").get<double>();
+	const double three = static_cast<double>(std::lround(0.75 * width)) / width;
 	f.tool("zoom");
 	for (int i = 0; i < 4; ++i)
 		f.click(f.at(filler, 0.75));
-	REQUIRE(f.app.waitUntil([&] { return shows(3.0 - 0.1875, 3.0 + 0.0625); }));
+	const double start = 3.75 * three; // the click stays at 4 * three, three of the sixteenth's width after the start
+	REQUIRE(f.app.waitUntil([&] { return shows(start, start + 0.25); }));
 	f.click(f.at(filler, 0.75));
-	CHECK(shows(3.0 - 0.1875, 3.0 + 0.0625));
+	CHECK(shows(start, start + 0.25));
 
 	// Zoomed in near the part's end, the stretch keeps its length inside the part as it shortens.
 	f.app.ui().wheel(f.window, f.at(filler, 0.5), 0.0F, 20.0F, {"ctrl"});
 	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 4.0); }));
 	f.click(f.at(filler, 0.75));
-	REQUIRE(f.app.waitUntil([&] { return shows(1.5, 3.5); }));
+	REQUIRE(f.app.waitUntil([&] { return shows(2.0 * three, (2.0 * three) + 2.0); }));
 	f.app.call("midiPart.set", {{"part", f.part}, {"length", 3 * g_quarter}});
 	REQUIRE(f.app.waitUntil([&] { return shows(1.0, 3.0); }));
 
