@@ -42,7 +42,7 @@ namespace gnubase::ui
 		const char* const g_rml =
 			R"(<span class="info-empty">No Object Selected</span>)"
 			R"(<div class="info-field" info-field="name" section="name" label="Name">)"
-			R"(<span class="info-label">Name</span>)"
+			R"(<span class="info-label">Name</span><span class="info-color"/>)"
 			R"(<textdisplay class="display" field="name"/></div>)"
 			R"(<div class="info-field" info-field="start" section="start" label="Start">)"
 			R"(<span class="info-label">Start</span>)"
@@ -141,6 +141,23 @@ namespace gnubase::ui
 			setText(root.QuerySelector("[info-field=" + field + "] .info-label"), label);
 			if (Rml::ElementDocument* document = root.GetOwnerDocument())
 				setText(document->QuerySelector("[setup=infoLine] [setup-section=" + field + "]"), label);
+		}
+
+		// The swatch before the name (#1316): the event's color, user data, or none for the default color. Only a
+		// swatch with a color has the attribute, which the themes select, as the inspector's.
+		void setSwatch(Rml::Element& root, const std::string& color)
+		{
+			Rml::Element* swatch = root.QuerySelector(".info-color");
+			if (swatch == nullptr || swatch->GetAttribute<Rml::String>("color", "") == color)
+				return;
+			if (color.empty())
+			{
+				swatch->RemoveAttribute("color");
+				swatch->RemoveProperty("background-color");
+				return;
+			}
+			swatch->SetAttribute("color", color);
+			swatch->SetProperty("background-color", color);
 		}
 
 		void setFlag(Rml::Element& element, const char* name, bool set)
@@ -538,6 +555,7 @@ namespace gnubase::ui
 		setClass(root, "notes", m_showsNotes);
 		setClass(root, "points", m_showsPoints);
 		setClass(root, "range", m_showsRange);
+		setSwatch(root, {}); // only events have one
 		if (m_showsRange)
 		{
 			showRange();
@@ -592,6 +610,14 @@ namespace gnubase::ui
 				setValue(*display, text);
 		if (Rml::Element* name = root.QuerySelector("textdisplay[field=name]"))
 			setFlag(*name, "disabled", audio); // an audio event's name is its clip's
+		// Its own color, or else its track's (reference manual p. 114).
+		std::string color = first.value("color", Json()).is_string() ? first.at("color").get<std::string>() : "";
+		if (color.empty())
+			for (const Json& track : m_display.project().value("tracks", Json::array()))
+				if (track.value("id", uint64_t{0}) == first.at("track").get<uint64_t>() &&
+					track.value("color", Json()).is_string())
+					color = track.at("color").get<std::string>();
+		setSwatch(root, color);
 		if (Rml::Element* volume = root.QuerySelector("[info-field=volume]"))
 			setClass(*volume, "unavailable", !audio);
 		if (Rml::Element* volume = root.QuerySelector("valuefield[field=volume]"); volume != nullptr && audio)

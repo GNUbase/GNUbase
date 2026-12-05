@@ -1262,7 +1262,7 @@
 	{
 		background-color: #17202d1a;
 	}
-	.se-overview-selection, .se-selection
+	.se-overview-selection, .se-selection, .sampler-selection
 	{
 		background-color: #17202d33;
 	}
@@ -2081,6 +2081,12 @@
 	{
 	}
 	.info-line .info-field textdisplay
+	{
+	}
+	.info-line .info-color[color]
+	{
+	}
+	.info-line textdisplay[field=name]
 	{
 	}
 	.info-line .info-field, .status-line .status-field

@@ -1264,7 +1264,7 @@
 	{
 		background-color: #f1f4ff1a;
 	}
-	.se-overview-selection, .se-selection
+	.se-overview-selection, .se-selection, .sampler-selection
 	{
 		background-color: #f1f4ff33;
 	}
@@ -2097,7 +2097,7 @@
 	.inspector-header .inspector-color[color]
 	{
 		display: block;
-		border-radius: 5dp;
+		border-radius: 3dp;
 	}
 	.inspector-header textdisplay
 	{
@@ -2163,6 +2163,16 @@
 	.info-line .info-field textdisplay
 	{
 		decorator: none;
+		font-family: Inter;
+	}
+	.info-line .info-color[color]
+	{
+		display: block;
+		border-radius: 3dp;
+	}
+	.info-line textdisplay[field=name]
+	{
+		min-width: 104dp;
 	}
 	.info-line .info-field, .status-line .status-field
 	{

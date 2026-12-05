@@ -256,8 +256,8 @@ namespace gnubase::engine
 			dsp::StretchPreset preset, const fs::path& path)
 		{
 			const WarpedClipEdges edges = warpedClipEdges(clip, media.length, map);
-			const GainRamp fadeIn{edges.start, edges.fadeInEnd, clip.fadeIn.shape, false};
-			const GainRamp fadeOut{edges.fadeOutStart, edges.end, clip.fadeOut.shape, true};
+			const GainRamp fadeIn{edges.start, edges.fadeInEnd, clip.fadeIn, false};
+			const GainRamp fadeOut{edges.fadeOutStart, edges.end, clip.fadeOut, true};
 			dsp::WarpReader reader(AudioFileReader::open(media.path), std::move(map), preset);
 			const AudioFileInfo& info = reader.info();
 			fs::create_directories(path.parent_path());

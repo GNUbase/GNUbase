@@ -56,6 +56,18 @@ block's first frame where the timecode will be when that frame is heard: sample-
 master sends, as the tests check. Playback starts and stops on the audio thread (`Transport::chase`), and the command
 thread takes it over as it does a stop after a punch out.
 
+A start or a move doesn't happen where the audio tracks' disk streams aren't cued yet (#2318): while the follower has a
+lock or a correction to make, it publishes where it will move playback (`SyncFollower::cueTarget`) — a target about
+half a second ahead of the timecode, a whole number of blocks, kept fixed while the cue is pending. The cue thread —
+or the offline render loop, before each block — cues the streams there and answers once their voices are buffered
+(`acknowledgeCue`). The follower moves playback to the cued target in the block where the timecode reaches it, so that
+block plays from a voice waiting there instead of silence, counted as dropouts; until then the transport goes on as it
+is. If the answer comes after the timecode has passed the published target, the follower publishes a new one further
+ahead, doubling the horizon at each late answer up to the cue's two-second window, and resets it once following
+locks — a cue side that is always slower than the last horizon would never be answered in time. If the timecode
+jumps back, away from the published target, the follower publishes at the new place. A stop needs no cue and happens
+at once.
+
 ## Timing
 
 The audio thread makes the block's messages after the graph (`SyncGenerator`) and queues them for every port of its
@@ -75,7 +87,6 @@ clocks or none for a while; so is a start time or frame rate change for MTC.
   ports don't send yet. With it, external sync sends the transport commands (locate, play, stop, record) to the machine
   control destination and Play waits for the incoming timecode (reference manual p. 1513); here Play still starts
   playback on the internal clock.
-- Audio tracks are silent where following starts or moves playback, until their disk streams are cued (#2318).
 - MIDI Clock Follows Project Position and MIDI Timecode Follows Project Time switched off.
 - The Project Synchronization Setup dialog with its Transport Start/Stop, the transport bar's Sync button and sync
   status, and keeping the settings in the user settings.
@@ -83,10 +94,15 @@ clocks or none for a while; so is a start time or frame rate change for MTC.
 ## Tests
 
 `tests/syncinput_tests.cpp`: the follower locked to a `SyncGenerator` master at its exact position at every project
-frame rate, after more Lock Frames, and with a timecode before the start time; Drop Out Frames and Inhibit Restart; a
+frame rate, after more Lock Frames, and with a timecode before the start time; it locks where the cue is when the cue
+side answers 50 blocks after the publication, and still at the published target when the answer comes beyond the first
+horizon; it publishes again where a jump back takes the timecode while a target is pending, and moves there within
+about the horizon; Drop Out Frames and Inhibit Restart; a
 jump of the master, a stop here and Auto-Detect Frame Rate Changes on and off; and `sync.set` following quarter frames
 sent to a dummy loopback port through the dummy device, until they drop out, again after the device opens anew, and
-not from another input unless `mtcInput` is `all`. `tests/rtcheck_tests.cpp` follows the engine's own timecode through
+not from another input unless `mtcInput` is `all`. With the render loop answering each published chase, an audio track's
+ramp file renders through a lock and a jump of the master frame by frame, without silence where playback runs and
+without dropouts (#2318). `tests/rtcheck_tests.cpp` follows the engine's own timecode through
 a loopback under the RT checker: it locks, follows the cycle's jumps and stops when the timecode drops out.
 `tests/transport_tests.cpp`: a recording that waits for the punch in starts where following moves playback past it.
 

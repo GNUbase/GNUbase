@@ -440,11 +440,33 @@ namespace gnubase::engine
 		EqualPower,  // a quarter sine, -3 dB half way: a fade out and a fade in keep the power constant
 	};
 
-	// A fade in or out. Its length is in the clip's sample frames; 0 means none.
+	// A point drawn into a fade's curve (reference manual p. 386): position from the fade's start (0) to its end (1),
+	// gain from silence (0) to full volume (1), as for a fade in.
+	struct FadePoint
+	{
+		double position = 0.0;
+		double gain = 0.0;
+	};
+	inline constexpr size_t g_maxFadePoints = 64;
+
+	// How a curve drawn with points goes from point to point (the Curve Type buttons, p. 386): a spline through
+	// them, a damped spline that never rises above or falls below the points on either side, or straight lines.
+	enum class FadeInterpolation : uint8_t
+	{
+		Spline,
+		DampedSpline,
+		Linear,
+	};
+
+	// A fade in or out. Its length is in the clip's sample frames; 0 means none. Its curve is its shape, or, with
+	// points (by position, each strictly between 0 and 1), the curve from silence at 0 through the points to full
+	// volume at 1 that interpolation draws.
 	struct Fade
 	{
 		time::Samples length = 0;
 		FadeShape shape = FadeShape::Linear;
+		std::vector<FadePoint> points;
+		FadeInterpolation interpolation = FadeInterpolation::Spline;
 	};
 
 	enum class CrossfadeMode : uint8_t
@@ -2059,9 +2081,15 @@ namespace gnubase::engine
 			std::tie(b.id, b.path, b.sampleRate, b.channels, b.length);
 	}
 
+	inline bool operator==(const FadePoint& a, const FadePoint& b)
+	{
+		return std::tie(a.position, a.gain) == std::tie(b.position, b.gain);
+	}
+
 	inline bool operator==(const Fade& a, const Fade& b)
 	{
-		return std::tie(a.length, a.shape) == std::tie(b.length, b.shape);
+		return std::tie(a.length, a.shape, a.points, a.interpolation) ==
+			std::tie(b.length, b.shape, b.points, b.interpolation);
 	}
 
 	inline bool operator==(const Crossfade& a, const Crossfade& b)

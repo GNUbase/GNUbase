@@ -52,3 +52,10 @@
 {
 	margin-bottom: 8dp;
 }
+
+#instrument-rack .instrument-name
+{
+	display: block;
+	box-sizing: border-box;
+	width: 100%;
+}

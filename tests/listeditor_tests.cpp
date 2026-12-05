@@ -119,6 +119,31 @@ TEST_CASE("the list editor's selected controller events are view state of the ed
 	CHECK(f.call("editor.close", {{"editor", "window"}}).at("controllerSelection").empty());
 }
 
+TEST_CASE(
+	"the list editor's window layout shows or hides the filters bar, the status line and the value display", "[unit]")
+{
+	Fixture f;
+	// Set up Window Layout and Show/Hide Value Display (reference manual pp. 1244, 1249-1250): the filters bar and the
+	// value display show at first, the status line doesn't.
+	const Json view = f.call("editor.open", {{"editor", "window"}, {"parts", {f.part}}, {"content", "list"}});
+	CHECK(view.at("showFilters") == true);
+	CHECK(view.at("showValueDisplay") == true);
+	CHECK(view.at("showStatusLine") == false);
+	CHECK(f.call("editor.set", {{"editor", "window"}, {"showStatusLine", true}}).at("showStatusLine") == true);
+	const Json history = f.call("history.get");
+	const Json hidden =
+		f.call("editor.set", {{"editor", "window"}, {"showFilters", false}, {"showValueDisplay", false}});
+	CHECK(hidden.at("showFilters") == false);
+	CHECK(hidden.at("showValueDisplay") == false);
+	CHECK(f.call("history.get") == history); // view state
+	// Each editor has its own (p. 1250), and closing it keeps them.
+	CHECK(f.call("editor.get", {{"editor", "lower"}}).at("showFilters") == true);
+	CHECK(f.call("editor.close", {{"editor", "window"}}).at("showValueDisplay") == false);
+	CHECK(f.call("editor.set", {{"editor", "window"}, {"showFilters", true}}).at("showFilters") == true);
+	CHECK_THAT(f.fails("editor.set", {{"editor", "window"}, {"showValueDisplay", "on"}}),
+		ContainsSubstring("showValueDisplay"));
+}
+
 TEST_CASE("the MIDI SysEx Editor reads the first message of a .syx file and writes one", "[unit]")
 {
 	Fixture f;
