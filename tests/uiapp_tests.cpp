@@ -421,7 +421,8 @@ TEST_CASE("the project window shows events' names and MIDI parts' notes and cont
 TEST_CASE("the project window shows the notes of parts on tracks with a drum map as drum symbols", "[ui]")
 {
 	// #1313 (reference manual pp. 1603, 1607): with Use Drum Editor when Drum Map is assigned on, the default, parts
-	// on tracks with the project's GM map show diamonds at their notes' starts, in a 20 dp and an 80 dp track.
+	// on tracks with the project's GM map show diamonds at their notes' starts, in a 20 dp and an 80 dp track, in
+	// rows in the map's order as the drum editor has them: the kick at the top, the hi-hat at the bottom.
 	test::UiApp app({800, 300});
 	ui::EventDisplay& display = app.appUi().showProject();
 	app.setDpRatio(1.0F);

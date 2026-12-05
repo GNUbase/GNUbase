@@ -5,6 +5,7 @@
 #include "engine/document/projectmodel.h"
 #include "engine/metronome/metronome.h"
 #include "engine/metronome/metronomesettings.h"
+#include "engine/metronome/patternlibrary.h"
 #include "engine/rulepresets.h"
 
 #include <algorithm>
@@ -217,6 +218,7 @@ namespace gnubase::engine::metronome
 	void registerMetronomeCommands(ProjectModel& model, Engine& engine)
 	{
 		registerSoundPresets(engine);
+		registerPatternLibrary(engine);
 		const Json integer = {{"type", "integer"}};
 		// What metronome.set takes, all of it: the API references list the fields of audio, midi and countIn.
 		Json settingsResult = settingsSchema();

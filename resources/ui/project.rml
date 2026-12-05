@@ -583,6 +583,7 @@
 				<menuitem command="midi.functionsReverse">Reverse</menuitem>
 				<menuitem command="midi.functionsMirror">Mirror</menuitem>
 				<menuitem command="midi.functionsStrum">Strum</menuitem>
+				<menuitem command="midi.functionsStretch">Stretch</menuitem>
 				<menuseparator/>
 				<menuitem command="midi.calculateTempo">Calculate Tempo from MIDI Events...</menuitem>
 			</menu>

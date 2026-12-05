@@ -226,6 +226,30 @@ namespace gnubase::engine::midi
 	// the note's ids when seed is 0, so the same seed gives the same result.
 	void strum(MidiPart& part, const NoteSelection& selection, const StrumSettings& settings);
 
+	// Stretch (#1856): Sizing Applies Time Stretch (reference manual pp. 266, 1214) and MIDI > Functions > Stretch,
+	// with accelerando and ritardando, which the reference doesn't have.
+
+	// Maps the span [from, to) of project ticks onto [newFrom, newTo): linearly with curve 0; with a curve up to 1 the
+	// times move gradually later, so that events come further apart towards the end (ritardando); down to -1 earlier
+	// (accelerando). The span's ends map onto the new ones whatever the curve.
+	struct StretchSpan
+	{
+		time::Ticks from = 0;
+		time::Ticks to = 0;
+		time::Ticks newFrom = 0;
+		time::Ticks newTo = 0;
+		double curve = 0.0;
+
+		bool unchanged() const { return newFrom == from && newTo == to && curve == 0.0; }
+		time::Ticks at(time::Ticks position) const;
+	};
+
+	// Moves the selected notes of a part that starts at partStart (project ticks) to where span.at puts their starts
+	// and ends, so that notes that touch still do (a note keeps one tick at least), with their expression points, and
+	// the controllers in the span that are given, or with every note selected every one.
+	void stretch(MidiPart& part, time::Ticks partStart, const NoteSelection& selection,
+		const std::set<ObjectId>& controllers, const StretchSpan& span);
+
 	// Automation.
 
 	struct AutomationChanges

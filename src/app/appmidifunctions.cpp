@@ -47,7 +47,7 @@ namespace gnubase::app
 			const char* description;
 		};
 
-		constexpr std::array<MidiFunction, 15> g_midiFunctions{{
+		constexpr std::array<MidiFunction, 16> g_midiFunctions{{
 			{"midi.functionsLegato", "midi.legato", nullptr, true,
 				"Extends the selected MIDI notes or parts' notes to the next notes, by Legato Overlap "
 				"(editing.legatoOverlap), or to the next selected notes with editing.legatoBetweenSelected."},
@@ -79,9 +79,31 @@ namespace gnubase::app
 				"Spreads the notes of each chord of the selected MIDI notes or parts in time, so that a block chord "
 				"sounds strummed, by the settings editing.strumSpacing, editing.strumDirection and "
 				"editing.strumRandom."},
+			{"midi.functionsStretch", "midi.stretch", nullptr, true,
+				"Stretches the selected MIDI notes, or the selected parts' notes and controllers, as a whole from "
+				"their start, by the settings editing.stretchFactor and editing.stretchCurve (accelerando or "
+				"ritardando)."},
 			// O-Note Conversion (#882, p. 1240), in the MIDI menu itself.
 			{"midi.convertONotes", "midi.oNoteConversion", nullptr, true,
 				"Gives the selected MIDI notes or parts' notes their drum sounds' O-notes as pitches."},
+		}};
+
+		// The functions that take user settings: the setting, the parameter it gives and whether it is in ticks of
+		// 480 to a quarter note.
+		struct SettingParameter
+		{
+			const char* command;
+			const char* setting;
+			const char* parameter;
+			bool ticks;
+		};
+
+		constexpr std::array<SettingParameter, 5> g_settingParameters{{
+			{"midi.strum", "editing.strumSpacing", "spacing", true},
+			{"midi.strum", "editing.strumDirection", "direction", false},
+			{"midi.strum", "editing.strumRandom", "random", false},
+			{"midi.stretch", "editing.stretchFactor", "factor", false},
+			{"midi.stretch", "editing.stretchCurve", "curve", false},
 		}};
 
 		// Ids as a dialog's attribute: "1,2,3".
@@ -169,27 +191,22 @@ namespace gnubase::app
 						parameters["mode"] = each.mode;
 					if (command == "midi.fixVelocities")
 						parameters["velocity"] = target.insertVelocity;
-					if (command == "midi.strum")
+					if (std::any_of(g_settingParameters.begin(), g_settingParameters.end(),
+							[&command](const SettingParameter& entry) { return command == entry.command; }))
 					{
-						// Strum's settings: the spacing in ticks of 480 to a quarter note, the direction and the
-						// random variation.
 						m_binding.send("settings.list", Json::object(),
-							[this, parameters = parameters](const engine::Result& result) mutable
+							[this, command, parameters = parameters](const engine::Result& result) mutable
 							{
 								if (!result.ok())
 									return;
 								for (const Json& setting : result.value.at("settings"))
-								{
-									const std::string key = setting.at("key").get<std::string>();
-									if (key == "editing.strumSpacing")
-										parameters["spacing"] =
-											setting.at("value").get<int64_t>() * (time::g_ticksPerQuarter / 480);
-									else if (key == "editing.strumDirection")
-										parameters["direction"] = setting.at("value").get<std::string>();
-									else if (key == "editing.strumRandom")
-										parameters["random"] = setting.at("value").get<double>();
-								}
-								m_binding.send("midi.strum", parameters);
+									for (const SettingParameter& entry : g_settingParameters)
+										if (command == entry.command && setting.at("key") == entry.setting)
+											parameters[entry.parameter] = entry.ticks
+												? Json(setting.at("value").get<int64_t>() *
+													  (time::g_ticksPerQuarter / 480))
+												: setting.at("value");
+								m_binding.send(command, parameters);
 							});
 						return;
 					}

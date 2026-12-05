@@ -92,6 +92,25 @@ event-lanes, waveform, curve, ruler
 	display: block;
 }
 
+/* The fade display (ui/widgets.h): documents give it its size, code draws the curve and its points in two <curve>
+   elements over it, which leave the mouse to it. */
+fadedisplay
+{
+	display: block;
+	position: relative;
+	drag: drag;
+}
+
+fadedisplay curve
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
 /* Buttons, also with an icon, and the small toggle buttons of tracks and channels (mute, solo, record, monitor). */
 button
 {

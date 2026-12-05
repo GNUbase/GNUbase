@@ -66,6 +66,8 @@ value bars' width; `listeditor.rcss` lays the columns out and the themes color t
 |---|---|---|---|---|---|
 | Note | pitch (C3) | velocity | release velocity | velocity | |
 | Controller | controller number | value 0-127 | | value | |
+| Registered | parameter number 0-16383 | data entry 0-16383 | | value | |
+| Assignable | parameter number 0-16383 | data entry 0-16383 | | value | |
 | Program Change | program number | bank 0-16383, empty for none (#719) | | program number | |
 | Aftertouch | pressure 0-127 | | | pressure | |
 | Poly Pressure | pitch | pressure | | pressure | |
@@ -109,9 +111,9 @@ doesn't have (#1580).
   another row. A click there moves the cursor to the event's start (`transport.locate`), a double click also starts or
   stops playback (`transport.toggle`); neither selects, draws or erases.
 - **Filters bar** (pp. 1250, 1254). A click on a type hides or shows it; with Ctrl (Cmd) it shows that type alone, and
-  a second time all of them. The Focus menu shows only events of the first selected event's type (Event Types), also
-  of its pitch or controller number (Event Types and Subtype), or of its channel (Event Channels); SysEx and directions
-  have no channel, so with one of them first Event Channels hides nothing.
+  a second time all of them. The Focus menu shows only events of the first selected event's type (Event Types), also of
+  its pitch, controller or parameter number (Event Types and Subtype), or of its channel (Event Channels); SysEx and
+  directions have no channel, so with one of them first Event Channels hides nothing.
 - **Event display** (pp. 1252, 1254-1255). Object Selection: a click selects as in the list, a drag moves the selected
   events by as far as the event dragged went, snapped to the quantize grid; with Alt (Opt) held at the press it copies
   them there instead, each with all its values, in one undo step; a drag at a note's end (its last 6 dp) gives the
@@ -182,10 +184,10 @@ The setup panes of the toolbar and the info line (p. 1575), which only the proje
 editors have so far ([docking.md](docking.md)); typing a byte into the MIDI SysEx Editor's main display, which takes it
 in its hexadecimal field instead; the project cursor in the event display (p. 1245); the Focus menu's user presets and
 Setup (the transform editor); text, lyrics and SMF events, which the project has no type for; muting events and the mute
-tool (notes have no mute yet); key commands other than Delete and Backspace, such as zooming with H and G; the zoom
-tool's rectangle and the zoom history; the status line's Track Loop Start/End, as there is no independent track loop
-yet; nudging, snap and quantize on the toolbar; and windows of their own for the key and list editors, which share
-the editor window.
+tool (notes have a mute, `mute`, which only the key and drum editors' mute tool sets so far); key commands other than
+Delete and Backspace, such as zooming with H and G; the zoom tool's rectangle and the zoom history; the status line's
+Track Loop Start/End, as there is no independent track loop yet; nudging, snap and quantize on the toolbar; and windows
+of their own for the key and list editors, which share the editor window.
 
 ## Checks
 
@@ -197,7 +199,9 @@ the editor window.
   `midiFile.writeSysex` writing a message that it reads back, and refusing one without its F0 and F7.
 - `tests/listeditor_ui_tests.cpp` drives the app with `ui::Automation`: Open List Editor (its key and menu item) lists a
   note and a controller event of each type in playback order, with their columns, the events at their time and the
-  velocity as a bar, and once closed Open/Close Editor opens the key editor; typing values for two selected notes keeps
+  velocity as a bar, and once closed Open/Close Editor opens the key editor; registered and assignable events listed
+  with their parameter number and data entry, hidden by the filters bar, drawn from the Insert Event Type menu and
+  their subtype and value typed; typing values for two selected notes keeps
   their distance, with Ctrl sets the same value, a pitch typed as a name, a start that sorts the list again and a pitch
   bend; the filters hiding a type, Ctrl showing one type and all again, and the Focus menu's subtype and channel; the
   draw tool drawing a controller event and a note, the erase tool, moving a note in the event display and a drag in the
