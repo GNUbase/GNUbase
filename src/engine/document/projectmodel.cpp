@@ -7,6 +7,7 @@
 #include "engine/dawproject/dawproject.h"
 #include "engine/document/audiofunctions.h"
 #include "engine/document/audioquantize.h"
+#include "engine/document/automationtrim.h"
 #include "engine/document/channelsettings.h"
 #include "engine/document/chordpads.h"
 #include "engine/document/chordtrack.h"
@@ -1096,6 +1097,20 @@ namespace gnubase::engine
 				return from->value + ((to->value - from->value) * bent);
 			}
 			return from->value + ((to->value - from->value) * x);
+		}
+
+		// A lane's points: before, the curve a write pass in trim mode started with, trimmed by the pass's trim
+		// curve (reference manual p. 888).
+		void trimLane(Project& project, AutomationLane& lane, const std::map<ObjectId, AutomationPoint>& before,
+			const std::map<ObjectId, AutomationPoint>& trim)
+		{
+			const std::pair<double, double> range = automationRange(project, lane);
+			lane.points.clear();
+			for (AutomationPoint point : trimmedCurve(before, trim, project.virginTerritory, range.first, range.second))
+			{
+				point.id = project.newId();
+				lane.points[point.id] = point;
+			}
 		}
 
 		// Where the project cursor is, in a track's time base.
@@ -4229,6 +4244,13 @@ namespace gnubase::engine
 				punchOutLane(project, context, *lane, pass, transport);
 			return;
 		}
+		// Trim mode (p. 888) writes the change to the curve of a previous pass, on volume lanes. It changes only
+		// existing automation: where the lane has no curve, or a gap, nothing is written.
+		const bool trims =
+			pass.active ? pass.trim : m_automationSettings.trim && lane->target.type == AutomationTargetType::Volume;
+		const std::optional<double> original = curveValueAt(project, pass.active ? pass.before : lane->points, at);
+		if (trims && !original)
+			return;
 		if (!pass.active)
 		{
 			// The pass starts where the control is first touched: the lane's points from there on are replaced as
@@ -4237,9 +4259,12 @@ namespace gnubase::engine
 			pass.before = lane->points;
 			pass.punchIn = at;
 			pass.lastAt = -1; // nothing written yet: the cross-over check starts from the second write
-			if (const std::optional<double> atPunchIn = curveValueAt(project, pass.before, at))
-				pass.lastValue = *atPunchIn;
-			for (auto it = lane->points.begin(); it != lane->points.end();)
+			if (original)
+				pass.lastValue = *original;
+			pass.trim = trims;
+			pass.trimCurve.clear();
+			pass.lastTrim = 0.0;
+			for (auto it = lane->points.begin(); it != lane->points.end() && !trims;)
 			{
 				if (it->second.position.value >= at)
 					it = lane->points.erase(it);
@@ -4254,29 +4279,35 @@ namespace gnubase::engine
 		double written = std::clamp(value, range.first, range.second);
 		if (stepped)
 			written = std::round(written);
-		for (auto it = lane->points.begin(); it != lane->points.end();)
+		// In trim mode the point goes to the trim curve: the change from the previous curve there.
+		std::map<ObjectId, AutomationPoint>& curve = pass.trim ? pass.trimCurve : lane->points;
+		for (auto it = curve.begin(); it != curve.end();)
 		{
 			if (it->second.position.value == at)
-				it = lane->points.erase(it);
+				it = curve.erase(it);
 			else
 				++it;
 		}
 		AutomationPoint point;
 		point.id = project.newId();
 		point.position = {track.timeBase, at};
-		point.value = written;
+		point.value = pass.trim ? written - original.value_or(written) : written;
 		point.shape = stepped ? AutomationShape::Step : AutomationShape::Linear;
-		lane->points[point.id] = point;
+		curve[point.id] = point;
+		if (pass.trim)
+		{
+			pass.lastTrim = point.value;
+			trimLane(project, *lane, pass.before, pass.trimCurve);
+		}
 		// Cross-Over: the pass ends as soon as a re-touched control crosses the previous curve (p. 887). The first
 		// write of a pass never crosses it. On/off switches like the mute always latch, whatever the write mode.
 		const AutomationWriteMode mode = lane->target.type == AutomationTargetType::Mute
 			? AutomationWriteMode::Latch
 			: m_automationSettings.writeMode;
 		bool crossed = false;
-		if (mode == AutomationWriteMode::Crossover && pass.lastAt >= 0 && pass.lastAt < at)
-			if (const std::optional<double> original = curveValueAt(project, pass.before, at))
-				crossed = written != pass.lastValue &&
-					((pass.lastValue - *original) * (written - *original) < 0.0 || written == *original);
+		if (mode == AutomationWriteMode::Crossover && pass.lastAt >= 0 && pass.lastAt < at && original)
+			crossed = written != pass.lastValue &&
+				((pass.lastValue - *original) * (written - *original) < 0.0 || written == *original);
 		pass.lastAt = at;
 		pass.lastValue = written;
 		context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
@@ -4292,30 +4323,39 @@ namespace gnubase::engine
 		pass.active = false;
 		const Track& track = project.trackById.at(lane.track);
 		const int64_t at = cursorInBase(project, track, transport);
-		// The lane's points past the punch out, which the pass had replaced, come back.
-		for (const auto& [id, point] : pass.before)
-			if (point.position.value > at)
-				lane.points[id] = point;
+		// The lane's points past the punch out, which the pass had replaced, come back. A pass in trim mode ends
+		// its trim curve instead, which is 0 where the previous curve is as it was (p. 888).
+		if (!pass.trim)
+			for (const auto& [id, point] : pass.before)
+				if (point.position.value > at)
+					lane.points[id] = point;
+		std::map<ObjectId, AutomationPoint>& curve = pass.trim ? pass.trimCurve : lane.points;
+		const double found = pass.trim ? pass.lastTrim : pass.lastValue;
 		// Where the previous curve is a gap at the punch out, with virgin territory, the pass ends with a
 		// terminator point, so that automation data is found only where a pass wrote it (reference manual p. 881).
-		const std::optional<double> previous = curveValueAt(project, pass.before, at);
+		const std::optional<double> previous =
+			pass.trim ? std::optional<double>{0.0} : curveValueAt(project, pass.before, at);
 		const bool endsInGap = project.virginTerritory && !previous.has_value();
-		const auto pointAt = [&](int64_t position, double value, AutomationShape shape, bool terminator)
+		const auto addPoint = [&](int64_t position, double value, AutomationShape shape, bool terminator)
 		{
-			for (auto it = lane.points.begin(); it != lane.points.end();)
-			{
-				if (it->second.position.value == position)
-					it = lane.points.erase(it);
-				else
-					++it;
-			}
 			AutomationPoint point;
 			point.id = project.newId();
 			point.position = {track.timeBase, position};
 			point.value = value;
 			point.shape = shape;
 			point.terminator = terminator;
-			lane.points[point.id] = point;
+			curve[point.id] = point;
+		};
+		const auto pointAt = [&](int64_t position, double value, AutomationShape shape, bool terminator)
+		{
+			for (auto it = curve.begin(); it != curve.end();)
+			{
+				if (it->second.position.value == position)
+					it = curve.erase(it);
+				else
+					++it;
+			}
+			addPoint(position, value, shape, terminator);
 		};
 		// On/off switches like the mute always latch, whatever the write mode (p. 887).
 		const AutomationWriteMode mode = lane.target.type == AutomationTargetType::Mute
@@ -4332,8 +4372,10 @@ namespace gnubase::engine
 			break;
 		case AutomationWriteMode::Latch:
 		case AutomationWriteMode::Crossover:
-			// The last value is kept until the pass ends (pp. 886-887).
-			pointAt(at, pass.lastValue, AutomationShape::Step, endsInGap);
+			// The last value is kept until the pass ends (pp. 886-887); a trim ends there.
+			pointAt(at, found, AutomationShape::Step, endsInGap);
+			if (pass.trim)
+				addPoint(at, 0.0, AutomationShape::Step, false);
 			break;
 		}
 		// The fill options (pp. 890-891): each writes one value across its section, overwriting what is there.
@@ -4341,41 +4383,41 @@ namespace gnubase::engine
 		{
 			// From the punch out back to where the pass punched in: the found value, the values written while
 			// moving to find it deleted.
-			for (auto it = lane.points.begin(); it != lane.points.end();)
+			for (auto it = curve.begin(); it != curve.end();)
 			{
 				if (it->second.position.value > pass.punchIn && it->second.position.value < at)
-					it = lane.points.erase(it);
+					it = curve.erase(it);
 				else
 					++it;
 			}
-			pointAt(pass.punchIn, pass.lastValue, AutomationShape::Step, false);
+			pointAt(pass.punchIn, found, AutomationShape::Step, false);
 		}
 		if (m_automationSettings.fillToStart)
 		{
 			// From the punch out to the start of the project.
-			for (auto it = lane.points.begin(); it != lane.points.end();)
+			for (auto it = curve.begin(); it != curve.end();)
 			{
 				if (it->second.position.value < at)
-					it = lane.points.erase(it);
+					it = curve.erase(it);
 				else
 					++it;
 			}
-			pointAt(0, pass.lastValue, AutomationShape::Step, false);
+			pointAt(0, found, AutomationShape::Step, false);
 		}
 		if (m_automationSettings.fillToEnd)
 		{
 			// From the punch out to the end of the project the old curve is overwritten with the found value
 			// (pp. 890-891, "the automation curve takes the found value setting, from where you punched out to the
 			// end of the project"), whatever the write mode, so the value holds there even with virgin territory.
-			for (auto it = lane.points.begin(); it != lane.points.end();)
+			for (auto it = curve.begin(); it != curve.end();)
 			{
 				if (it->second.position.value > at)
-					it = lane.points.erase(it);
+					it = curve.erase(it);
 				else
 					++it;
 			}
-			pointAt(at, pass.lastValue, AutomationShape::Step, false);
-			pointAt(longestPosition(project, track.timeBase), pass.lastValue, AutomationShape::Step, false);
+			pointAt(at, found, AutomationShape::Step, false);
+			pointAt(longestPosition(project, track.timeBase), found, AutomationShape::Step, false);
 		}
 		if (m_automationSettings.fillLoop)
 		{
@@ -4388,32 +4430,37 @@ namespace gnubase::engine
 									  .value;
 			if (left < right)
 			{
-				for (auto it = lane.points.begin(); it != lane.points.end();)
+				for (auto it = curve.begin(); it != curve.end();)
 				{
 					if (it->second.position.value > left && it->second.position.value < right)
-						it = lane.points.erase(it);
+						it = curve.erase(it);
 					else
 						++it;
 				}
-				pointAt(left, pass.lastValue, AutomationShape::Step, false);
-				pointAt(right, pass.lastValue, AutomationShape::Linear, false);
+				pointAt(left, found, AutomationShape::Step, false);
+				pointAt(right, found, AutomationShape::Linear, false);
+				if (pass.trim)
+					addPoint(right, 0.0, AutomationShape::Step, false);
 			}
 		}
-		if (m_automationSettings.fillGaps)
+		if (m_automationSettings.fillGaps && !pass.trim)
 		{
-			// Every gap between the lane's points is filled with the last value the pass found (p. 891).
+			// Every gap between the lane's points is filled with the last value the pass found (p. 891). Trim
+			// changes only existing automation: there, it has no effect (p. 891).
 			std::vector<int64_t> gaps;
-			for (const auto& [id, point] : lane.points)
+			for (const auto& [id, point] : curve)
 			{
 				const int64_t gapAt = point.position.value;
 				if (point.terminator &&
-					std::any_of(lane.points.begin(), lane.points.end(),
+					std::any_of(curve.begin(), curve.end(),
 						[gapAt](const auto& other) { return other.second.position.value > gapAt; }))
 					gaps.push_back(gapAt);
 			}
 			for (const int64_t gapAt : gaps)
-				pointAt(gapAt, pass.lastValue, AutomationShape::Step, false);
+				pointAt(gapAt, found, AutomationShape::Step, false);
 		}
+		if (pass.trim)
+			trimLane(project, lane, pass.before, pass.trimCurve);
 		m_automationPasses.erase(lane.id);
 		context.emit("automationLane.changed", {{"lane", toJson(lane)}});
 	}
@@ -6170,40 +6217,42 @@ namespace gnubase::engine
 		// pp. 884-891) and the Settings page's options (pp. 893-894).
 		const Json writeModeSchema = enumSchema({"touch", "latch", "crossover"});
 		const Json settingsProperties = {{"followsEvents", booleanSchema}, {"virginTerritory", booleanSchema},
-			{"writeMode", writeModeSchema}, {"fillToPunch", booleanSchema}, {"fillToStart", booleanSchema},
-			{"fillToEnd", booleanSchema}, {"fillLoop", booleanSchema}, {"fillGaps", booleanSchema},
-			{"showDataOnTracks", booleanSchema}, {"continueOnTransportJump", booleanSchema},
-			{"revealOnWrite", booleanSchema},
+			{"writeMode", writeModeSchema}, {"trim", booleanSchema}, {"fillToPunch", booleanSchema},
+			{"fillToStart", booleanSchema}, {"fillToEnd", booleanSchema}, {"fillLoop", booleanSchema},
+			{"fillGaps", booleanSchema}, {"showDataOnTracks", booleanSchema},
+			{"continueOnTransportJump", booleanSchema}, {"revealOnWrite", booleanSchema},
 			{"lastTouchedParameter", enumSchema({"off", "atTop", "nextAutomationTrack"})},
 			{"returnTime", {{"type", "number"}, {"minimum", 0.0}, {"maximum", 10.0}}},
 			{"reductionLevel", {{"type", "number"}, {"minimum", 0.0}, {"maximum", 100.0}}},
 			{"spikeDetectionRange", {{"type", "number"}, {"minimum", 0.0}, {"maximum", 200.0}}},
 			{"freezeTrim", enumSchema({"manually", "onPassEnd", "onLeavingTrimMode"})}};
 		const Json settings = objectSchema(settingsProperties,
-			{"followsEvents", "virginTerritory", "writeMode", "fillToPunch", "fillToStart", "fillToEnd", "fillLoop",
-				"fillGaps", "showDataOnTracks", "continueOnTransportJump", "revealOnWrite", "lastTouchedParameter",
-				"returnTime", "reductionLevel", "spikeDetectionRange", "freezeTrim"});
+			{"followsEvents", "virginTerritory", "writeMode", "trim", "fillToPunch", "fillToStart", "fillToEnd",
+				"fillLoop", "fillGaps", "showDataOnTracks", "continueOnTransportJump", "revealOnWrite",
+				"lastTouchedParameter", "returnTime", "reductionLevel", "spikeDetectionRange", "freezeTrim"});
 		const Json settingsResult = {{"type", "object"},
 			{"properties",
 				{{"followsEvents", booleanSchema}, {"virginTerritory", booleanSchema}, {"writeMode", writeModeSchema},
-					{"fillToPunch", booleanSchema}, {"fillToStart", booleanSchema}, {"fillToEnd", booleanSchema},
-					{"fillLoop", booleanSchema}, {"fillGaps", booleanSchema}, {"showDataOnTracks", booleanSchema},
-					{"continueOnTransportJump", booleanSchema}, {"revealOnWrite", booleanSchema},
+					{"trim", booleanSchema}, {"fillToPunch", booleanSchema}, {"fillToStart", booleanSchema},
+					{"fillToEnd", booleanSchema}, {"fillLoop", booleanSchema}, {"fillGaps", booleanSchema},
+					{"showDataOnTracks", booleanSchema}, {"continueOnTransportJump", booleanSchema},
+					{"revealOnWrite", booleanSchema},
 					{"lastTouchedParameter", enumSchema({"off", "atTop", "nextAutomationTrack"})},
 					{"returnTime", {{"type", "number"}}}, {"reductionLevel", {{"type", "number"}}},
 					{"spikeDetectionRange", {{"type", "number"}}}, {"freezeTrim", {{"type", "string"}}},
 					{"writingLanes", {{"type", "array"}, {"items", idSchema}}}}},
 			{"required",
-				{"followsEvents", "virginTerritory", "writeMode", "fillToPunch", "fillToStart", "fillToEnd", "fillLoop",
-					"fillGaps", "showDataOnTracks", "continueOnTransportJump", "revealOnWrite", "lastTouchedParameter",
-					"returnTime", "reductionLevel", "spikeDetectionRange", "freezeTrim", "writingLanes"}}};
+				{"followsEvents", "virginTerritory", "writeMode", "trim", "fillToPunch", "fillToStart", "fillToEnd",
+					"fillLoop", "fillGaps", "showDataOnTracks", "continueOnTransportJump", "revealOnWrite",
+					"lastTouchedParameter", "returnTime", "reductionLevel", "spikeDetectionRange", "freezeTrim",
+					"writingLanes"}}};
 		const auto settingsJson = [this]()
 		{
 			const AutomationUserSettings& settings = m_automationSettings;
 			Json result = {{"followsEvents", settings.followsEvents}, {"virginTerritory", m_project.virginTerritory},
-				{"writeMode", automationWriteModeName(settings.writeMode)}, {"fillToPunch", settings.fillToPunch},
-				{"fillToStart", settings.fillToStart}, {"fillToEnd", settings.fillToEnd},
-				{"fillLoop", settings.fillLoop}, {"fillGaps", settings.fillGaps},
+				{"writeMode", automationWriteModeName(settings.writeMode)}, {"trim", settings.trim},
+				{"fillToPunch", settings.fillToPunch}, {"fillToStart", settings.fillToStart},
+				{"fillToEnd", settings.fillToEnd}, {"fillLoop", settings.fillLoop}, {"fillGaps", settings.fillGaps},
 				{"showDataOnTracks", settings.showDataOnTracks},
 				{"continueOnTransportJump", settings.continueOnTransportJump},
 				{"revealOnWrite", settings.revealOnWrite}, {"lastTouchedParameter", settings.lastTouchedParameter},
@@ -6225,7 +6274,13 @@ namespace gnubase::engine
 				"a terminator point and the next one; without it they have initial values, the first point's before "
 				"it and the last point's after it. writeMode (default latch; reference manual pp. 885-887): the "
 				"global automation write mode, touch, latch or crossover, how a write pass ends when the control is "
-				"released or writing is punched out (see automation.punchOut). fillToPunch, fillToStart, fillToEnd, "
+				"released or writing is punched out (see automation.punchOut). trim (default false; p. 888): trim "
+				"mode, in which a write pass on a volume lane changes the curve of a previous pass instead of "
+				"replacing it: the change from that curve where the control is moved raises or lowers the curve from "
+				"there on, keeping its shape, up to the punch out (in touch mode returning to it there, otherwise "
+				"ending there), and the fill options spread the last change over their sections; where the lane has no "
+				"curve, or a gap, a pass in trim mode writes nothing. The pass's trim freezes into the curve at its "
+				"end. fillToPunch, fillToStart, fillToEnd, "
 				"fillLoop and fillGaps (default false; pp. 890-891): the fill options, what a punch out writes across "
 				"their sections of a lane. The rest are the automation panel's Settings page (reference manual "
 				"pp. 893-894), the user's settings: showDataOnTracks (default true), whether audio waveforms or MIDI "
@@ -6270,6 +6325,7 @@ namespace gnubase::engine
 			project.virginTerritory = parameters.value("virginTerritory", project.virginTerritory);
 			if (parameters.contains("writeMode"))
 				settings.writeMode = automationWriteModeFromName(parameters.at("writeMode").get<std::string>());
+			settings.trim = parameters.value("trim", settings.trim);
 			settings.fillToPunch = parameters.value("fillToPunch", settings.fillToPunch);
 			settings.fillToStart = parameters.value("fillToStart", settings.fillToStart);
 			settings.fillToEnd = parameters.value("fillToEnd", settings.fillToEnd);

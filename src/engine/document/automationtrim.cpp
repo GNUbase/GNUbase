@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "engine/document/automationtrim.h"
+
+#include <algorithm>
+#include <cmath>
+#include <iterator>
+#include <optional>
+
+namespace gnubase::engine
+{
+	namespace
+	{
+		// A curve's points in the order it plays them: by position, and at one position in the order they came.
+		std::vector<const AutomationPoint*> sorted(const std::map<ObjectId, AutomationPoint>& points)
+		{
+			std::vector<const AutomationPoint*> list;
+			list.reserve(points.size());
+			for (const auto& [id, point] : points)
+				list.push_back(&point);
+			std::stable_sort(list.begin(), list.end(), [](const AutomationPoint* a, const AutomationPoint* b)
+				{ return a->position.value < b->position.value; });
+			return list;
+		}
+
+		// What a curve does at a position: its value coming from before (nullopt in a gap) and from there on
+		// (nullopt in a gap), and the segment that starts there.
+		struct Sample
+		{
+			std::optional<double> before;
+			std::optional<double> at;
+			AutomationShape shape = AutomationShape::Step; // of the segment from here on
+			bool gapAfter = false;                         // the segment from here on is a gap
+			bool terminator = false;                       // the last point here is a terminator
+		};
+
+		// The value of the segment that starts at points[from], at position x up to the next point.
+		double segmentValue(const std::vector<const AutomationPoint*>& points, size_t from, int64_t x)
+		{
+			const AutomationPoint& a = *points[from];
+			if (a.shape == AutomationShape::Step || from + 1 == points.size())
+				return a.value;
+			const AutomationPoint& b = *points[from + 1];
+			if (b.position.value == a.position.value)
+				return b.value;
+			const double t =
+				static_cast<double>(x - a.position.value) / static_cast<double>(b.position.value - a.position.value);
+			double bent = t;
+			if (a.shape == AutomationShape::Curve && a.curve != 0.0)
+			{
+				// As the automation plays it (curveValueAt): above 0 the value moves fast at first.
+				const double k = 6.0 * a.curve;
+				bent = (1.0 - std::exp(-k * t)) / (1.0 - std::exp(-k));
+			}
+			return a.value + ((b.value - a.value) * bent);
+		}
+
+		// A trim curve is 0 before its first point and has no gaps. An automation curve has the first point's value
+		// before it and the last one's after the last, or gaps there with virgin territory, and a gap after each
+		// terminator.
+		Sample sample(const std::vector<const AutomationPoint*>& points, int64_t x, bool trim, bool virginTerritory)
+		{
+			Sample result;
+			const bool outerGaps = !trim && virginTerritory;
+			const auto gapFrom = [&](size_t from)
+			{ return (!trim && points[from]->terminator) || (outerGaps && from + 1 == points.size()); };
+			const auto firstAt = std::lower_bound(points.begin(), points.end(), x,
+				[](const AutomationPoint* point, int64_t position) { return point->position.value < position; });
+			const auto firstAfter = std::upper_bound(points.begin(), points.end(), x,
+				[](int64_t position, const AutomationPoint* point) { return position < point->position.value; });
+			std::optional<double> outside;
+			if (trim)
+				outside = 0.0;
+			else if (!virginTerritory)
+				outside = points.front()->value;
+			if (firstAt == points.begin())
+				result.before = outside;
+			else if (const auto from = static_cast<size_t>(std::distance(points.begin(), firstAt) - 1); !gapFrom(from))
+				result.before = segmentValue(points, from, x);
+			if (firstAfter == points.begin())
+			{
+				result.at = outside;
+				result.gapAfter = outerGaps;
+				return result;
+			}
+			const auto from = static_cast<size_t>(std::distance(points.begin(), firstAfter) - 1);
+			const AutomationPoint& point = *points[from];
+			const bool here = point.position.value == x;
+			result.terminator = !trim && here && point.terminator;
+			result.gapAfter = gapFrom(from);
+			result.shape = from + 1 == points.size() ? AutomationShape::Step : point.shape;
+			if (here)
+				result.at = point.value;
+			else if (!result.gapAfter)
+				result.at = segmentValue(points, from, x);
+			return result;
+		}
+	}
+
+	std::vector<AutomationPoint> trimmedCurve(const std::map<ObjectId, AutomationPoint>& points,
+		const std::map<ObjectId, AutomationPoint>& trim, bool virginTerritory, double minimum, double maximum)
+	{
+		std::vector<AutomationPoint> result;
+		if (points.empty())
+			return result;
+		const std::vector<const AutomationPoint*> curve = sorted(points);
+		const std::vector<const AutomationPoint*> offsets = sorted(trim);
+		const time::TimeBase base = curve.front()->position.base;
+		std::vector<int64_t> positions;
+		for (const std::vector<const AutomationPoint*>* list : {&curve, &offsets})
+			for (const AutomationPoint* point : *list)
+				positions.push_back(point->position.value);
+		std::sort(positions.begin(), positions.end());
+		positions.erase(std::unique(positions.begin(), positions.end()), positions.end());
+		// A bent segment of either curve becomes eight straight pieces.
+		const size_t corners = positions.size();
+		for (size_t i = 0; i + 1 < corners; ++i)
+		{
+			const int64_t from = positions[i];
+			const int64_t to = positions[i + 1];
+			if (sample(curve, from, false, virginTerritory).shape != AutomationShape::Curve &&
+				sample(offsets, from, true, false).shape != AutomationShape::Curve)
+				continue;
+			for (int64_t piece = 1; piece < 8; ++piece)
+				positions.push_back(from + ((to - from) * piece / 8));
+		}
+		std::sort(positions.begin(), positions.end());
+		positions.erase(std::unique(positions.begin(), positions.end()), positions.end());
+		const auto add = [&](int64_t position, double value, AutomationShape shape, bool terminator)
+		{
+			AutomationPoint point;
+			point.position = {base, position};
+			point.value = std::clamp(value, minimum, maximum);
+			point.shape = shape;
+			point.terminator = terminator;
+			result.push_back(point);
+		};
+		for (const int64_t position : positions)
+		{
+			const Sample original = sample(curve, position, false, virginTerritory);
+			if (!original.at)
+				continue; // in a gap: trim changes only existing automation
+			const Sample offset = sample(offsets, position, true, false);
+			const double at = *original.at + offset.at.value_or(0.0);
+			// Where either curve jumps, the result arrives at the value from before first, unless it holds a step's.
+			if (original.before && (result.empty() || result.back().shape != AutomationShape::Step))
+			{
+				const double before = *original.before + offset.before.value_or(0.0);
+				if (before != at)
+					add(position, before, AutomationShape::Step, false);
+			}
+			const bool steps = original.shape == AutomationShape::Step && offset.shape == AutomationShape::Step;
+			add(position, at, steps ? AutomationShape::Step : AutomationShape::Linear, original.terminator);
+		}
+		return result;
+	}
+}
