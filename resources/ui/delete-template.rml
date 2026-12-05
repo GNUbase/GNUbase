@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- Asks before a project template is deleted (docs/features/project-files.md, reference manual p. 123):
-     ui::ProjectFiles opens it from the start screen's template menu, names the template in the message and deletes it
-     (project.deleteTemplate) only if it closes with Delete (the result ok). -->
+<!-- Asks before a project template or project file is deleted (docs/features/project-files.md, reference manual
+     p. 123): ui::ProjectFiles opens it from the start screen's menus, titled Delete Template or Delete Project, names
+     the template or file in the message and deletes it (project.deleteTemplate, project.deleteFile) only if it closes
+     with Delete (the result ok). -->
 <rml>
 <head>
 	<title>Delete Template</title>
