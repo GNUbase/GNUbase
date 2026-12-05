@@ -128,6 +128,12 @@ namespace gnubase::engine
 		void readMeters(MeterFrame& frame); // metercommands.cpp
 		// Command thread: what the MIDI and instrument tracks chase when playback jumps (MidiSequencer).
 		void setChase(const MidiChase& chase);
+		// Command thread: plays one MIDI 1.0 message on the MIDI output port with this key (backend/out/id) now
+		// (drumMap.audition, MidiPorts::playOutput). False if no such port is present.
+		bool playMidiOutput(const std::string& key, const audio::MidiMessage& message)
+		{
+			return m_midi.playOutput(key, message);
+		}
 		// Command thread: the MIDI preference Reset on Stop.
 		void setMidiResetOnStop(bool on) { m_midiResetOnStop.store(on, std::memory_order_relaxed); }
 		// Any thread: reads the samplers' samples asked for from now on with read (SampleLoader::setRead).

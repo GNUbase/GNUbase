@@ -9,6 +9,7 @@
 
 namespace gnubase::engine
 {
+	class AudioEngine;
 	class Engine;
 	class ProjectModel;
 }
@@ -36,4 +37,7 @@ namespace gnubase::engine::midi
 
 	// Registers drumMap.add, drumMap.set, drumMap.remove, drumMap.export and drumMap.import.
 	void registerDrumMapCommands(ProjectModel& model, Engine& engine);
+	// Registers drumMap.audition, which plays a sound on a MIDI output port right away, so it needs the audio
+	// engine's MIDI ports; call it where the audio engine exists (Engine's constructor).
+	void registerDrumMapAuditionCommand(ProjectModel& model, Engine& engine, AudioEngine& audio);
 }
