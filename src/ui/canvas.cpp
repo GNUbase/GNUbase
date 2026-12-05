@@ -937,7 +937,7 @@ namespace gnubase::ui
 					const auto gain = [&](double x)
 					{
 						const double at = x1 > x0 ? (x - x0) / (x1 - x0) : 1.0;
-						return engine::fadeGain(fade.shape, fade.in ? at : 1.0 - at);
+						return engine::fadeGain(fade.curve, fade.in ? at : 1.0 - at);
 					};
 					Rml::Vector2<double> last{begin, y(gain(begin))};
 					const auto pieces = static_cast<int64_t>(std::ceil((end - begin) / 2.0));

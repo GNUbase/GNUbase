@@ -29,8 +29,11 @@ namespace Rml
 namespace gnubase::ui
 {
 	// Fills an element of a MidiEditor with the list editor: its toolbar (tools, Insert Event Type, Length Quantize,
-	// Insert Velocity, Event Colors), the filters bar, and a row per event of the editor's parts in playback order: the
-	// event list's columns, the event in the event display at its time and its value as a bar in the value display.
+	// Insert Velocity, Event Colors, Show/Hide Value Display, Set up Window Layout), the filters bar, and a row per
+	// event of the editor's parts in playback order: the event list's columns, the event in the event display at its
+	// time and its value as a bar in the value display, and under them the status line (Mouse Time Position, Current
+	// Chord Display); the filters bar, the value display and the status line as the view's showFilters,
+	// showValueDisplay and showStatusLine say.
 	// The ruler over the event display shows the stretch it shows, which the zoom tool, the wheel and a drag in the
 	// ruler zoom and scroll.
 	// show() gives it the project and the engine's editor view whenever they change; the selection is the view's
@@ -120,9 +123,14 @@ namespace gnubase::ui
 		void click(Rml::Element& target, bool ctrl);
 
 		void render();
-		// The auditioning column's arrow (p. 1251): at the last row shown that starts at the cursor or before it.
-		// Returns whether it moved.
+		// The auditioning column's arrow (p. 1251): at the last row shown that starts at the cursor or before it, and
+		// the status line's chord. Returns whether either changed.
 		bool showCursor();
+		// The status line (p. 1250), while it shows: Current Chord Display, the chord the notes at the cursor make
+		// (returns whether it changed), and Mouse Time Position, where the mouse is in the event display, unsnapped.
+		bool showChord(time::Ticks cursor);
+		void showMouse(const Rml::Event& event);
+		Rml::Element* statusField(const char* name) const;
 		// A transport.changed or transport.get status: the cursor, and while playing the playback position.
 		void followTransport(const engine::Json& status);
 		bool shown(const Row& row, const Row* first) const;

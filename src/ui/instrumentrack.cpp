@@ -158,9 +158,10 @@ namespace gnubase::ui
 				const std::string instrumentName = name == m_names.end() ? instrument : name->second;
 				rml += R"(<div class="instrument-entry" id="instrument-)" +
 					std::to_string(entry.at("track").get<uint64_t>()) + R"(" kind=")" +
-					entry.at("kind").get<std::string>() + R"("><div class="instrument-name">)" +
+					entry.at("kind").get<std::string>() + R"("><textdisplay class="display instrument-name" track=")" +
+					std::to_string(entry.at("track").get<uint64_t>()) + R"(" value=")" +
 					Rml::StringUtilities::EncodeRml(entry.at("name").get<std::string>()) +
-					R"(</div><div class="instrument-type">)" +
+					R"("/><div class="instrument-type">)" +
 					Rml::StringUtilities::EncodeRml(instrument.empty() ? "No Instrument" : instrumentName) +
 					R"(</div><select class="instrument-selector" channel=")" +
 					std::to_string(entry.at("channel").get<uint64_t>()) +
@@ -205,6 +206,19 @@ namespace gnubase::ui
 			return;
 		if (event.GetId() == Rml::EventId::Change)
 		{
+			if (const Rml::Element* name = event.GetTargetElement();
+				name != nullptr && name->IsClassSet("instrument-name"))
+			{
+				m_binding.send("track.set",
+					{{"track", name->GetAttribute<uint64_t>("track", 0)},
+						{"name", event.GetParameter<Rml::String>("value", "")}},
+					[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+					{
+						if (!alive.expired())
+							message(result.error);
+					});
+				return;
+			}
 			auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(event.GetTargetElement());
 			if (select != nullptr && select->IsClassSet("instrument-selector"))
 				m_binding.send("channel.set",

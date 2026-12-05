@@ -987,6 +987,59 @@ TEST_CASE("the default theme's inspector shows the selected track's color before
 	CHECK(swatch()->GetComputedValues().display() == Rml::Style::Display::None);
 }
 
+TEST_CASE("the default theme's info line shows the selected event's color before its name", "[ui]")
+{
+	// #1316: a swatch in the event's own color, or else its track's, which are user data; an event on a track without a
+	// color and without one of its own has none, and neither has a marker.
+	Window window;
+	const uint64_t keys = window.addTrack({{"type", "midi"}, {"name", "Keys"}, {"color", "#e12ad8"}});
+	const uint64_t plain = window.addTrack({{"type", "midi"}, {"name", "Plain"}});
+	const uint64_t verse = window.addPart(keys, 0, 4 * g_quarter, "Verse");
+	const uint64_t bridge = window.addPart(plain, 0, 4 * g_quarter, "Bridge");
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("midiParts").size() == 2; }));
+	const std::string selector = "#info-line .info-color";
+	const auto swatch = [&window, &selector]
+	{
+		window.app.shell().step(std::chrono::milliseconds(0));
+		Rml::Context& context = window.app.main().context();
+		Rml::Element* found = nullptr;
+		for (int i = 0; i < context.GetNumDocuments() && found == nullptr; ++i)
+			found = context.GetDocument(i)->QuerySelector(selector);
+		REQUIRE(found != nullptr);
+		return found;
+	};
+	const auto shows = [&](const std::string& color)
+	{ return window.app.waitUntil([&] { return attribute(window.app, selector, "color") == color; }); };
+
+	window.display.select({verse});
+	REQUIRE(window.shows("#info-line textdisplay[field=name]", "Verse"));
+	REQUIRE(shows("#e12ad8"));
+	CHECK(swatch()->GetComputedValues().background_color() == Rml::Colourb(0xe1, 0x2a, 0xd8, 255));
+	CHECK(swatch()->GetComputedValues().display() != Rml::Style::Display::None);
+	CHECK(swatch()->GetBox().GetSize().x > 0.0F);
+
+	// Its own color wins over its track's.
+	window.call("event.set", {{"events", {verse}}, {"color", "#20c040"}});
+	REQUIRE(shows("#20c040"));
+	CHECK(swatch()->GetComputedValues().background_color() == Rml::Colourb(0x20, 0xc0, 0x40, 255));
+
+	window.display.select({bridge});
+	REQUIRE(window.shows("#info-line textdisplay[field=name]", "Bridge"));
+	REQUIRE(shows(""));
+	CHECK(swatch()->GetComputedValues().display() == Rml::Style::Display::None);
+	window.call("event.set", {{"events", {bridge}}, {"color", "#2040c0"}});
+	REQUIRE(shows("#2040c0"));
+
+	// A marker has none.
+	window.addTrack({{"type", "marker"}});
+	const uint64_t marker =
+		window.call("marker.add", {{"position", 0}, {"name", "Intro"}}).at("marker").at("id").get<uint64_t>();
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("markers").size() == 1; }));
+	window.app.appUi().markerLines()->pick({marker});
+	REQUIRE(window.shows("#info-line textdisplay[field=name]", "Intro"));
+	REQUIRE(shows(""));
+}
+
 TEST_CASE("the inspector shows the selected track, and its controls change the track's channel", "[ui]")
 {
 	Window window;

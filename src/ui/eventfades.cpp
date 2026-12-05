@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Fades and crossfades in the event display (#138, reference manual pp. 381-397): the fade lines and handles of audio
 // events, dragging a handle, the Fades menu's commands and the fade dialogs. docs/features/fades.md describes them.
+#include "engine/audio/fades.h"
 #include "engine/document/serialize.h"
 #include "platform/log.h"
 #include "ui/eventdisplay.h"
@@ -27,15 +28,6 @@ namespace gnubase::ui
 
 		constexpr double g_handleSize = 8.0; // dp at the top of a lane, and around a handle, that grab it
 
-		engine::Fade fadeOf(const Json& json)
-		{
-			engine::Fade fade;
-			fade.length = json.value("length", int64_t{0});
-			fade.shape = engine::fadeShapeFromName(json.value("shape", std::string("linear")))
-							 .value_or(engine::FadeShape::Linear);
-			return fade;
-		}
-
 		std::string ids(const std::vector<uint64_t>& events)
 		{
 			std::string text;
@@ -52,13 +44,13 @@ namespace gnubase::ui
 		fades.fadeRoom = event.value("fadeRoom", event.at("length").get<int64_t>());
 		fades.timeRate = timeRate;
 		fades.length = event.at("length").get<int64_t>();
-		fades.in = fadeOf(event.at("fadeIn"));
-		fades.out = fadeOf(event.at("fadeOut"));
+		fades.in = engine::fadeFromJson(event.at("fadeIn"));
+		fades.out = engine::fadeFromJson(event.at("fadeOut"));
 		if (const Json& crossfade = event.at("crossfade"); crossfade.is_object())
 		{
 			fades.crossfade.from = crossfade.at("from").get<uint64_t>();
-			fades.crossfade.shape = fadeOf({{"shape", crossfade.at("shape")}}).shape;
-			fades.crossfade.outShape = fadeOf({{"shape", crossfade.at("outShape")}}).shape;
+			fades.crossfade.shape = engine::fadeFromJson({{"shape", crossfade.at("shape")}}).shape;
+			fades.crossfade.outShape = engine::fadeFromJson({{"shape", crossfade.at("outShape")}}).shape;
 			fades.crossfade.length = crossfade.at("length").get<int64_t>();
 			fades.crossfade.outLength = crossfade.at("outLength").get<int64_t>();
 		}
@@ -262,15 +254,16 @@ namespace gnubase::ui
 				const double outLength = fades.crossfade.outLength > 0
 					? static_cast<double>(fades.crossfade.outLength) / before.rate
 					: overlap;
-				lane.fades.push_back({event->start, inLength, fades.crossfade.shape, true});
-				lane.fades.push_back({from.end - outLength, outLength, fades.crossfade.outShape, false});
+				lane.fades.push_back({event->start, inLength, engine::shapedFade(fades.crossfade.shape), true});
+				lane.fades.push_back(
+					{from.end - outLength, outLength, engine::shapedFade(fades.crossfade.outShape), false});
 			}
 			else if (in > 0.0)
 			{
-				lane.fades.push_back({event->start, in, fades.in.shape, true});
+				lane.fades.push_back({event->start, in, fades.in, true});
 			}
 			if (out > 0.0 && fadesInto.count(id) == 0)
-				lane.fades.push_back({event->end - out, out, fades.out.shape, false});
+				lane.fades.push_back({event->end - out, out, fades.out, false});
 			if (std::binary_search(m_selection.begin(), m_selection.end(), id))
 				lane.handles.insert(lane.handles.end(), {event->start + in, event->end - out});
 			showVolume(lane, *event);

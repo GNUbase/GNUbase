@@ -7,6 +7,7 @@
 	<script>
 		MetronomeSetup = {}
 		local setup = MetronomeSetup
+		local overlay
 		local preview = ' onchange="MetronomeSetup.preview(document, false)"'
 
 		local function escape(text)
@@ -176,12 +177,14 @@
 			setup.document = nil
 			gnubase.off("project.reset", setup.reset)
 			gnubase.off("metronome.auditionChanged", setup.auditionChanged)
+			gnubase.off("metronome.soundPresetsChanged", setup.refreshSoundPresets)
 			if auditioning then gnubase.metronome.audition{enabled = false} end
 		end
 
 		function setup.load(document)
 			setup.document = document
 			setup.initial = {}
+			setup.soundPreset = nil
 			setup.settings = gnubase.metronome.get()
 			setup.active = gnubase.transport.get().metronome
 			local s = setup.settings
@@ -219,6 +222,8 @@
 			setup.auditioning = false
 			gnubase.on("project.reset", setup.reset)
 			gnubase.on("metronome.auditionChanged", setup.auditionChanged)
+			gnubase.on("metronome.soundPresetsChanged", setup.refreshSoundPresets)
+			setup.refreshSoundPresets()
 		end
 
 		-- Build a patch of the fields edited since opening. Untouched fields keep changes from other clients.
@@ -265,6 +270,7 @@
 			end
 			if outputChanged then patch.audio.outputs = outputs end
 			soundChanges(document, patch)
+			if setup.soundPreset then patch.audio = overlay(setup.soundPreset, patch.audio) end
 			for _, key in ipairs{"audio", "midi", "countIn"} do
 				if next(patch[key]) == nil then patch[key] = nil end
 			end
@@ -272,7 +278,7 @@
 		end
 
 		-- Merge the edits into the cached draft, including per-accent fields. Output lists replace the whole list.
-		local function overlay(base, patch)
+		overlay = function(base, patch)
 			local result = {}
 			for key, item in pairs(base) do
 				result[key] = type(item) == "table" and overlay(item, {}) or item
@@ -287,6 +293,78 @@
 			return result
 		end
 
+		local function presetButtons(document)
+			local preset = setup.soundPresets[value(document, "click-sound-preset")]
+			local button = document:GetElementById("click-preset-delete")
+			if preset and not preset.factory then button:RemoveAttribute("disabled")
+			else button:SetAttribute("disabled", "") end
+		end
+
+		function setup.refreshSoundPresets(selected)
+			local document = setup.document
+			if not document then return end
+			if type(selected) ~= "string" then selected = value(document, "click-sound-preset") end
+			local options = {'<option value="">Custom</option>'}
+			setup.soundPresets = {}
+			for _, preset in ipairs(gnubase.metronome.soundPresets().presets) do
+				setup.soundPresets[preset.name] = preset
+				options[#options + 1] = '<option value="' .. escape(preset.name) .. '">' .. escape(preset.name) ..
+					(preset.factory and ' (Factory)' or '') .. '</option>'
+			end
+			setup.refreshingPresets = true
+			local select = document:GetElementById("click-sound-preset")
+			select.inner_rml = table.concat(options)
+			select:SetAttribute("value", setup.soundPresets[selected] and selected or "")
+			setup.refreshingPresets = false
+			presetButtons(document)
+		end
+
+		function setup.chooseSoundPreset(document)
+			if setup.refreshingPresets then return end
+			presetButtons(document)
+			local preset = setup.soundPresets[value(document, "click-sound-preset")]
+			if not preset then return end
+			setup.applyingPreset = true
+			setup.soundPreset = overlay({}, preset.settings)
+			for _, sample in ipairs(setup.soundPreset.samples) do sample.path = sample.path or "" end
+			setup.settings.audio = overlay(setup.settings.audio, setup.soundPreset)
+			local function set(id, item)
+				setup.initial[id] = tostring(item)
+				document:GetElementById(id):SetAttribute("value", tostring(item))
+			end
+			set("click-audio-level", preset.settings.level)
+			for accent = 1, 4 do
+				set("click-frequency-" .. accent, preset.settings.beeps[accent].frequency)
+				set("click-beep-level-" .. accent, preset.settings.beeps[accent].level)
+				set("click-sample-" .. accent, preset.settings.samples[accent].path or "")
+				set("click-sample-level-" .. accent, preset.settings.samples[accent].level)
+			end
+			document:GetElementById("click-default-sounds"):RemoveAttribute("checked")
+			document:GetElementById("click-custom-sounds"):RemoveAttribute("checked")
+			document:GetElementById(preset.settings.sounds == "samples" and "click-custom-sounds" or
+				"click-default-sounds"):SetAttribute("checked", "")
+			document:GetElementById("click-preset-name"):SetAttribute("value", preset.name)
+			setup.applyingPreset = false
+			document:GetElementById("metronome-message").inner_rml = ""
+			setup.source(document)
+		end
+
+		function setup.saveSoundPreset(document, remove)
+			local ok, failure = pcall(function()
+				if remove then
+					gnubase.metronome.removeSoundPreset{name = value(document, "click-sound-preset")}
+				else
+					local audio = overlay(setup.settings, changes(document)).audio
+					for _, sample in ipairs(audio.samples) do sample.path = sample.path or "" end
+					local name = value(document, "click-preset-name")
+					gnubase.metronome.saveSoundPreset{name = name, settings = {sounds = audio.sounds,
+						level = audio.level, beeps = audio.beeps, samples = audio.samples}}
+					setup.refreshSoundPresets(name)
+				end
+			end)
+			document:GetElementById("metronome-message").inner_rml = ok and "" or escape(failure)
+		end
+
 		function setup.auditionChanged(event)
 			setup.auditioning = event.data.enabled
 			if setup.document then
@@ -295,6 +373,7 @@
 		end
 
 		function setup.preview(document, toggle)
+			if setup.applyingPreset then return end
 			if not toggle and not setup.auditioning then return end
 			local ok, failure = pcall(function()
 				if toggle and setup.auditioning then
@@ -344,6 +423,15 @@
 			<tab id="metronome-sounds-tab">Click Sounds</tab>
 			<panel>
 				<div id="metronome-sounds"/>
+				<div class="preset-row">
+					<span>Click Sound Presets</span>
+					<select id="click-sound-preset" title="Click Sound Presets"
+						onchange="MetronomeSetup.chooseSoundPreset(document)"/>
+					<input type="text" id="click-preset-name" title="Preset Name"/>
+					<button id="click-preset-save" onclick="MetronomeSetup.saveSoundPreset(document, false)">Save</button>
+					<button id="click-preset-delete" disabled
+						onclick="MetronomeSetup.saveSoundPreset(document, true)">Delete</button>
+				</div>
 				<div class="audition-row"><button id="click-audition"
 					onclick="MetronomeSetup.preview(document, true)">Start</button></div>
 			</panel>

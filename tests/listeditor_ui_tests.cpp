@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The list editor in the app (#130, docs/features/list-editor.md), driven with ui::Automation as MCP's UI tools drive
 // it: Open List Editor, the event list with every event type, editing values of several events, the MIDI SysEx Editor,
-// the filters bar and the Focus menu, the draw and erase tools, moving events and the value display, and gestures
-// released outside the editor or never released. tests/listeditor_tests.cpp checks the engine's side.
+// the filters bar and the Focus menu, the draw and erase tools, moving events and the value display, the window layout
+// and the status line, and gestures released outside the editor or never released. tests/listeditor_tests.cpp checks
+// the engine's side.
+#include "engine/midi/chords.h"
 #include "engine/midi/midivalues.h"
 #include "engine/time/tempomap.h"
 #include "testutils/commandholds.h"
@@ -633,6 +635,95 @@ TEST_CASE("the filters bar hides event types and the Focus menu shows the select
 	REQUIRE(f.app.waitUntil([&] { return f.elements("#list-focus").at(0).value("text", "") == "Event Channels"; }));
 	CHECK(f.types().size() == 9);
 	CHECK(f.has(row("controller", f.events[5]), "selected"));
+}
+
+TEST_CASE("Set up Window Layout and Show/Hide Value Display hide the filters bar and the value display", "[ui]")
+{
+	Fixture f;
+	const auto visible = [&](const std::string& selector)
+	{
+		const Json found = f.elements(selector);
+		return !found.empty() && found.at(0).at("visible").get<bool>();
+	};
+	const std::string rowLane = row("note", f.low) + " .list-event-lane";
+	const double wide = f.box(rowLane).at("width").get<double>();
+	CHECK(visible(".list-editor-filters"));
+	CHECK(visible(row("note", f.low) + " .list-value-lane"));
+	CHECK(f.has("#list-value-display", "checked"));
+	// The ruler lies over the rows' event display: the header's columns are as wide as the rows'.
+	const auto underRuler = [&]
+	{
+		const Json header = f.box(".list-editor-header .list-event-lane");
+		const Json lane = f.box(rowLane);
+		return header.at("x") == lane.at("x") && header.at("width") == lane.at("width");
+	};
+	CHECK(underRuler());
+
+	// Set up Window Layout's Value Display hides it (reference manual pp. 1249, 1252): the event display takes its
+	// room, and the ruler stays over it.
+	f.click(of("#list-layout"));
+	CHECK(f.elements("#list-layout-menu menuitem[layout=showValueDisplay]").at(0).at("attributes").contains("checked"));
+	f.click(of("#list-layout-menu menuitem[layout=showValueDisplay]"));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("showValueDisplay") == false; }));
+	REQUIRE(f.app.waitUntil([&] { return !visible(row("note", f.low) + " .list-value-lane"); }));
+	CHECK(!visible(".list-editor-header .list-value-lane"));
+	CHECK(!f.has("#list-value-display", "checked"));
+	CHECK(f.box(rowLane).at("width").get<double>() > wide);
+	CHECK(underRuler());
+
+	// Show/Hide Value Display on the toolbar shows it again (p. 1249).
+	f.click(of("#list-value-display"));
+	REQUIRE(f.app.waitUntil([&] { return visible(row("note", f.low) + " .list-value-lane"); }));
+	CHECK(f.view().at("showValueDisplay") == true);
+	CHECK(f.has("#list-value-display", "checked"));
+	CHECK(f.box(rowLane).at("width").get<double>() == wide);
+
+	// Filters hides the filters bar (p. 1250); the rows stay as they were.
+	f.click(of("#list-layout"));
+	f.click(of("#list-layout-menu menuitem[layout=showFilters]"));
+	REQUIRE(f.app.waitUntil([&] { return !visible(".list-editor-filters"); }));
+	CHECK(f.view().at("showFilters") == false);
+	CHECK(f.types().size() == 8);
+	CHECK(!f.elements("#list-layout-menu menuitem[layout=showFilters]").at(0).at("attributes").contains("checked"));
+
+	// What the engine API sets shows too.
+	f.app.call("editor.set", {{"editor", "window"}, {"showFilters", true}, {"showValueDisplay", false}});
+	REQUIRE(f.app.waitUntil([&] { return visible(".list-editor-filters"); }));
+	REQUIRE(f.app.waitUntil([&] { return !visible(row("note", f.low) + " .list-value-lane"); }));
+}
+
+TEST_CASE("the status line shows the mouse's time position and the chord at the project cursor", "[ui]")
+{
+	Fixture f;
+	const auto status = [&](const std::string& field)
+	{
+		const Json found = f.elements(".list-editor-status .status-field[status=" + field + "]");
+		return found.empty() ? std::string() : found.at(0).value("text", "");
+	};
+	// Hidden at first; Set up Window Layout's Status Line shows it (reference manual p. 1250).
+	CHECK(!f.elements(".list-editor-status").at(0).at("visible").get<bool>());
+	f.click(of("#list-layout"));
+	f.click(of("#list-layout-menu menuitem[layout=showStatusLine]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".list-editor-status").at(0).at("visible").get<bool>(); }));
+	CHECK(f.view().at("showStatusLine") == true);
+
+	// Mouse Time Position: where the mouse is in the event display, unsnapped, in the ruler's format.
+	f.app.ui().move(f.window, f.at(".list-filler .list-event-lane", 0.0));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(status("mouse") == f.cell(row("note", f.low), "start"));
+
+	// Current Chord Display: the chord of the notes at the cursor, at the part's start C3 and with these E3 and G3.
+	f.app.call("note.add",
+		{{"part", f.part},
+			{"notes",
+				Json::array({{{"position", 0}, {"length", g_quarter}, {"pitch", 64}, {"velocity", 0.5}},
+					{{"position", 0}, {"length", g_quarter}, {"pitch", 67}, {"velocity", 0.5}}})}});
+	const std::optional<engine::midi::Chord> chord = engine::midi::recognizeChord({60, 64, 67});
+	REQUIRE(chord);
+	REQUIRE(f.app.waitUntil([&] { return status("chord") == chord->name(); }));
+	// Past the notes there is none.
+	f.app.call("transport.locate", {{"position", 10 * 48000}});
+	REQUIRE(f.app.waitUntil([&] { return status("chord").empty(); }));
 }
 
 TEST_CASE("the list editor draws, erases and moves events and edits values in the value display", "[ui]")
@@ -1718,10 +1809,13 @@ TEST_CASE(
 	};
 	CHECK(std::abs(eventWidth(f.high) - 0.25) < 0.01);
 
-	// The zoom tool zooms in by 2 around the click, with Alt out again (p. 101).
+	// The zoom tool zooms in by 2 around the click, with Alt out again (p. 101). The click is on a whole pixel: where
+	// it is in the width.
+	const double three = static_cast<double>(std::lround(0.75 * f.box(filler).at("width").get<double>())) /
+		f.box(filler).at("width").get<double>();
 	f.tool("zoom");
 	f.click(f.at(filler, 0.75));
-	REQUIRE(f.app.waitUntil([&] { return shows(1.5, 3.5); }));
+	REQUIRE(f.app.waitUntil([&] { return shows(2.0 * three, (2.0 * three) + 2.0); }));
 	CHECK(std::abs(eventWidth(f.high) - 0.5) < 0.01);
 	f.click(f.at(filler, 0.75), 1, {"alt"});
 	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 4.0); }));
@@ -1790,19 +1884,23 @@ TEST_CASE("the event display's stretch stays in place at the least zoom and with
 	};
 
 	// The zoom tool zooms in by 2 around the click, which stays at three quarters of the width, as far as a sixteenth
-	// note; a further click there leaves the stretch where it is.
+	// note; a further click there leaves the stretch where it is. The click is on a whole pixel: where it is in the
+	// width, of the part's 4 quarter notes shown at first.
+	const double width = f.box(filler).at("width").get<double>();
+	const double three = static_cast<double>(std::lround(0.75 * width)) / width;
 	f.tool("zoom");
 	for (int i = 0; i < 4; ++i)
 		f.click(f.at(filler, 0.75));
-	REQUIRE(f.app.waitUntil([&] { return shows(3.0 - 0.1875, 3.0 + 0.0625); }));
+	const double start = 3.75 * three; // the click stays at 4 * three, three of the sixteenth's width after the start
+	REQUIRE(f.app.waitUntil([&] { return shows(start, start + 0.25); }));
 	f.click(f.at(filler, 0.75));
-	CHECK(shows(3.0 - 0.1875, 3.0 + 0.0625));
+	CHECK(shows(start, start + 0.25));
 
 	// Zoomed in near the part's end, the stretch keeps its length inside the part as it shortens.
 	f.app.ui().wheel(f.window, f.at(filler, 0.5), 0.0F, 20.0F, {"ctrl"});
 	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 4.0); }));
 	f.click(f.at(filler, 0.75));
-	REQUIRE(f.app.waitUntil([&] { return shows(1.5, 3.5); }));
+	REQUIRE(f.app.waitUntil([&] { return shows(2.0 * three, (2.0 * three) + 2.0); }));
 	f.app.call("midiPart.set", {{"part", f.part}, {"length", 3 * g_quarter}});
 	REQUIRE(f.app.waitUntil([&] { return shows(1.0, 3.0); }));
 

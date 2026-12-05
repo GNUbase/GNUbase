@@ -378,12 +378,12 @@ namespace gnubase::ui
 	};
 
 	// A fade of an audio event (#138): from start over length, rising from the bottom of its lane to the top (a fade
-	// in) or falling (a fade out), with the shape the engine plays (engine/audio/fades.h).
+	// in) or falling (a fade out), with the curve the engine plays (engine/audio/fades.h): its shape or its points.
 	struct FadeLine
 	{
 		double start = 0.0;
 		double length = 0.0;
-		engine::FadeShape shape = engine::FadeShape::Linear;
+		engine::Fade curve; // its length isn't used
 		bool in = true;
 	};
 

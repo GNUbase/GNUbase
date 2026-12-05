@@ -496,10 +496,9 @@ namespace gnubase::engine
 				entry.media = found->id;
 				entry.channels = found->channels;
 				if (clip != nullptr && clip->fadeIn.length > 0)
-					entry.ramps.push_back({0, samples(clip->fadeIn.length), clip->fadeIn.shape, false});
+					entry.ramps.push_back({0, samples(clip->fadeIn.length), clip->fadeIn, false});
 				if (clip != nullptr && clip->fadeOut.length > 0)
-					entry.ramps.push_back(
-						{entry.end - samples(clip->fadeOut.length), entry.end, clip->fadeOut.shape, true});
+					entry.ramps.push_back({entry.end - samples(clip->fadeOut.length), entry.end, clip->fadeOut, true});
 				Playlist playlist;
 				playlist.layers.push_back({entry});
 				result.playback = {found->id, std::make_shared<const Playlist>(std::move(playlist))};

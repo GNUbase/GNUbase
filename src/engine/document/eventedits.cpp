@@ -1564,7 +1564,8 @@ namespace gnubase::engine
 					{"start", start}, {"end", samples(project, end)}, {"length", samples(project, end) - start},
 					{"startTicks", ticks(project, item.position())}, {"endTicks", ticks(project, end)},
 					{"mute", item.mute()}, {"lock", item.locked()}, {"lane", item.lane()}, {"shared", shared},
-					{"invertPhase", item.audio != nullptr && item.audio->invertPhase}};
+					{"invertPhase", item.audio != nullptr && item.audio->invertPhase},
+					{"color", item.color().empty() ? Json() : Json(item.color())}};
 				result.push_back(std::move(info));
 			}
 			return {{"events", std::move(result)}};
@@ -4003,8 +4004,8 @@ namespace gnubase::engine
 				"audioPart or midi), track, name (an audio event's clip's), start, end and length in project samples, "
 				"start and end "
 
-				"in ticks, mute, lock, lane, its shared copies' group (0: none) and, for an audio event, whether its "
-				"phase is inverted.",
+				"in ticks, mute, lock, lane, its shared copies' group (0: none), its own color (null: it follows its "
+				"track's) and, for an audio event, whether its phase is inverted.",
 				schema({{"events", events()}}, {"events"}),
 				schema({{"events", {{"type", "array"}, {"items", {{"type", "object"}}}}}}, {"events"}), true},
 			{}, eventInfo);

@@ -426,8 +426,8 @@ TEST_CASE("instrument control panels have independent programs and automation co
 	CHECK(app.call("parameter.get", {{"channel", b.at("channel").at("id")}, {"target", attack}})
 			  .at("parameter")
 			  .at("value") == Catch::Approx(0.005));
-	CHECK(elements(app, "#instrument-write", first).empty());
-	CHECK(elements(app, "#instrument-write", second).empty());
+	CHECK(elements(app, "#instrument-write", first)[0].at("attributes").contains("disabled"));
+	CHECK(elements(app, "#instrument-write", second)[0].at("attributes").contains("disabled"));
 	CHECK(app.call("automationLane.list").at("lanes").empty());
 	// Read without lanes must not create any, even after program edits.
 	click(app, "#instrument-read", first);
@@ -460,6 +460,120 @@ TEST_CASE("instrument control panels have independent programs and automation co
 	REQUIRE(app.waitUntil([&] { return !panel(app, a.at("channel").at("id")); }));
 	app.call("project.new");
 	REQUIRE(app.waitUntil([&] { return !panel(app, b.at("channel").at("id")); }));
+}
+
+TEST_CASE("instrument settings copy between matching panels in one undo step", "[ui]")
+{
+	test::UiApp app({900, 640});
+	const Json a = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const Json b = app.call("track.add", {{"type", "rackInstrument"}, {"instrument", "testSynth"}});
+	const Json other = app.call("track.add", {{"type", "instrument"}, {"instrument", "noteProbe"}});
+	open(app);
+	const ui::WindowId first = edit(app, a);
+	const ui::WindowId second = edit(app, b);
+	const ui::WindowId different = edit(app, other);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-paste", second).size() == 1; }));
+	CHECK(elements(app, "#instrument-paste", second)[0].at("attributes").contains("disabled"));
+	app.call("instrument.loadProgram", {{"channel", a.at("channel").at("id")}, {"program", "Pad"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-program", first)[0].at("value") == "Pad"; }));
+	const Json before = app.call("parameter.list", {{"channel", b.at("channel").at("id")}});
+	click(app, "#instrument-functions", first);
+	click(app, "#instrument-copy", first);
+	REQUIRE(app.waitUntil(
+		[&] { return !elements(app, "#instrument-paste", second)[0].at("attributes").contains("disabled"); }));
+	CHECK(elements(app, "#instrument-paste", different)[0].at("attributes").contains("disabled"));
+	// Copy captures values; later source edits do not change the clipboard.
+	app.call("instrument.loadProgram", {{"channel", a.at("channel").at("id")}, {"program", "Pluck"}});
+	app.ui().close(first, false);
+	REQUIRE(app.waitUntil([&] { return !panel(app, a.at("channel").at("id")); }));
+	const int position = app.call("history.get").at("position").get<int>();
+	app.ui().click(second, {"#instrument-title", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-paste", second)[0].at("visible") == true; }));
+	click(app, "#instrument-paste", second);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-program", second)[0].at("value") == "Pad"; }));
+	CHECK(app.call("history.get").at("position").get<int>() == position + 1);
+	CHECK(app.call("automationLane.list").at("lanes").empty());
+	app.call("history.undo");
+	CHECK(app.call("parameter.list", {{"channel", b.at("channel").at("id")}}) == before);
+	app.call("history.redo");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-program", second)[0].at("value") == "Pad"; }));
+	app.call("channel.set", {{"channel", b.at("channel").at("id")}, {"instrument", "noteProbe"}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, "#instrument-paste", second)[0].at("attributes").contains("disabled"); }));
+}
+
+TEST_CASE("the rack renames instruments in either window with undo and Escape", "[ui]")
+{
+	test::UiApp app({900, 640});
+	const char* type = GENERATE("instrument", "rackInstrument");
+	const bool floating = GENERATE(false, true);
+	const Json synth = app.call("track.add", {{"type", type}, {"name", "Before"}, {"instrument", "testSynth"}});
+	open(app);
+	const ui::WindowId editor = edit(app, synth);
+	if (floating)
+		app.keys().run("window.instruments", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return (app.appUi().docking().windowOf("instruments") != nullptr) == floating; }));
+	const ui::Window* rackWindow = app.appUi().docking().windowOf("instruments");
+	const std::optional<ui::WindowId> window =
+		rackWindow != nullptr ? std::optional<ui::WindowId>(rackWindow->id()) : std::nullopt;
+	const std::string name = row(synth) + " .instrument-name";
+	REQUIRE(app.waitUntil([&] { return elements(app, name, window).size() == 1; }));
+	const int position = app.call("history.get").at("position").get<int>();
+	app.ui().click(window, {name, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	app.ui().text(window, "Lead <renamed>");
+	app.ui().key(window, "Enter");
+	REQUIRE(app.waitUntil([&] { return elements(app, name, window)[0].at("text") == "Lead <renamed>"; }));
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, "#instrument-title", editor)[0].at("text") == "Lead <renamed> — Test synth"; }));
+	CHECK(app.call("history.get").at("position").get<int>() == position + 1);
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return elements(app, name, window)[0].at("text") == "Before"; }));
+	app.ui().click(window, {name, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	app.ui().text(window, "Cancelled");
+	app.ui().key(window, "Escape");
+	CHECK(app.call("history.get").at("position").get<int>() == position);
+	CHECK(elements(app, name, window)[0].at("text") == "Before");
+}
+
+TEST_CASE("instrument panel Write toggles only existing instrument lane flags", "[ui]")
+{
+	test::UiApp app({900, 640});
+	const char* type = GENERATE("instrument", "rackInstrument");
+	const Json synth = app.call("track.add", {{"type", type}, {"instrument", "testSynth"}});
+	open(app);
+	const ui::WindowId window = edit(app, synth);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-write", window).size() == 1; }));
+	CHECK(elements(app, "#instrument-write", window)[0].at("attributes").contains("disabled"));
+	const Json track = synth.at("track").at("id");
+	app.call("automationLane.add", {{"track", track}, {"target", {{"type", "volume"}}}, {"write", true}});
+	for (const int parameter : {0, 1})
+		app.call("automationLane.add",
+			{{"track", track}, {"target", {{"type", "instrument"}, {"parameter", parameter}}}, {"read", false}});
+	REQUIRE(app.waitUntil(
+		[&] { return !elements(app, "#instrument-write", window)[0].at("attributes").contains("disabled"); }));
+	const int position = app.call("history.get").at("position").get<int>();
+	click(app, "#instrument-write", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-write.checked", window).size() == 1; }));
+	CHECK(app.call("history.get").at("position").get<int>() == position + 1);
+	const Json lanes = app.call("automationLane.list", {{"track", track}}).at("lanes");
+	REQUIRE(lanes.size() == 3);
+	for (const Json& lane : lanes)
+	{
+		CHECK(lane.at("write") == true);
+		CHECK(lane.at("read") == (lane.at("target").at("type") == "volume"));
+		CHECK(lane.at("points").empty());
+	}
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-write.checked", window).empty(); }));
+	app.call("history.redo");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-write.checked", window).size() == 1; }));
+	click(app, "#instrument-write", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-write.checked", window).empty(); }));
+	const Json off = app.call("automationLane.list", {{"track", track}}).at("lanes");
+	for (const Json& lane : off)
+		CHECK(lane.at("write") == (lane.at("target").at("type") == "volume"));
+	app.call("automationLane.set", {{"lane", lanes[1].at("id")}, {"write", true}});
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-write.checked", window).size() == 1; }));
 }
 
 TEST_CASE("an open instrument panel does not add project reads during channel level changes", "[ui]")

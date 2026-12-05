@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/document/serialize.h"
 
+#include "engine/audio/fades.h"
 #include "engine/document/chordpads.h"
 #include "engine/document/chordtrack.h"
 #include "engine/document/exportqueue.h"
@@ -87,6 +88,16 @@ namespace gnubase::engine
 			{FadeShape::Logarithmic, "logarithmic"},
 			{FadeShape::SCurve, "sCurve"},
 			{FadeShape::EqualPower, "equalPower"},
+		};
+
+		constexpr struct
+		{
+			FadeInterpolation interpolation;
+			const char* name;
+		} g_fadeInterpolationNames[] = {
+			{FadeInterpolation::Spline, "spline"},
+			{FadeInterpolation::DampedSpline, "dampedSpline"},
+			{FadeInterpolation::Linear, "linear"},
 		};
 
 		constexpr struct
@@ -388,6 +399,14 @@ namespace gnubase::engine
 		return std::nullopt;
 	}
 
+	std::vector<std::string> fadeInterpolationNames()
+	{
+		std::vector<std::string> names;
+		for (const auto& entry : g_fadeInterpolationNames)
+			names.emplace_back(entry.name);
+		return names;
+	}
+
 	const char* crossfadeModeName(CrossfadeMode mode)
 	{
 		for (const auto& entry : g_crossfadeModeNames)
@@ -422,7 +441,17 @@ namespace gnubase::engine
 
 	Json toJson(const Fade& fade)
 	{
-		return {{"length", fade.length}, {"shape", fadeShapeName(fade.shape)}};
+		Json json = {{"length", fade.length}, {"shape", fadeShapeName(fade.shape)}};
+		if (fade.points.empty())
+			return json;
+		Json points = Json::array();
+		for (const FadePoint& point : fade.points)
+			points.push_back({{"position", point.position}, {"gain", point.gain}});
+		json["points"] = std::move(points);
+		for (const auto& entry : g_fadeInterpolationNames)
+			if (entry.interpolation == fade.interpolation)
+				json["interpolation"] = entry.name;
+		return json;
 	}
 
 	Json toJson(const Crossfade& crossfade)
@@ -466,7 +495,31 @@ namespace gnubase::engine
 		if (json.contains("length"))
 			fade.length = json.at("length").get<time::Samples>();
 		if (json.contains("shape"))
+		{
 			fade.shape = shapeFrom(json.at("shape"));
+			fade.points.clear();
+		}
+		if (json.contains("points"))
+		{
+			fade.points.clear();
+			for (const Json& point : json.at("points"))
+				fade.points.push_back({point.at("position").get<double>(), point.at("gain").get<double>()});
+			if (!validFadePoints(fade.points))
+				throw std::invalid_argument("a fade's points need positions rising from above 0 to below 1 and gains "
+											"from 0 to 1, at most " +
+					std::to_string(g_maxFadePoints));
+		}
+		if (json.contains("interpolation"))
+		{
+			const std::string name = json.at("interpolation").get<std::string>();
+			const auto* entry = std::find_if(std::begin(g_fadeInterpolationNames), std::end(g_fadeInterpolationNames),
+				[&name](const auto& item) { return name == item.name; });
+			if (entry == std::end(g_fadeInterpolationNames))
+				throw std::invalid_argument("unknown fade interpolation " + name);
+			fade.interpolation = entry->interpolation;
+		}
+		if (fade.points.empty())
+			fade.interpolation = FadeInterpolation::Spline; // it draws nothing without points
 		return fade;
 	}
 
@@ -1296,6 +1349,34 @@ namespace gnubase::engine
 				json[name] = toJson(view);
 			return json;
 		}
+
+		// Each snapshot's channels as their id, fader, pan, strip sections, sends and inserts (#542).
+		Json mixerSnapshotsJson(const std::vector<MixerSnapshot>& snapshots)
+		{
+			Json json = Json::array();
+			for (const MixerSnapshot& snapshot : snapshots)
+			{
+				Json channels = Json::array();
+				for (const SnapshotChannel& saved : snapshot.channels)
+				{
+					Json sends = Json::array();
+					for (const Send& send : saved.sends)
+						sends.push_back({{"destination", send.destination}, {"on", send.on}, {"level", send.level},
+							{"preFader", send.preFader}});
+					Json slots = Json::array();
+					for (const Slot& slot : saved.slots)
+						slots.push_back(toJson(slot));
+					Json channel = {{"id", saved.id}, {"volume", saved.volume}, {"pan", saved.pan},
+						{"panner", saved.panner == StereoPanner::Combined ? "combined" : "balance"},
+						{"panLeft", saved.panLeft}, {"panRight", saved.panRight}, {"panBypass", saved.panBypass},
+						{"sends", std::move(sends)}, {"slots", std::move(slots)}};
+					channel.update(toJson(saved.sections));
+					channels.push_back(std::move(channel));
+				}
+				json.push_back({{"name", snapshot.name}, {"notes", snapshot.notes}, {"channels", std::move(channels)}});
+			}
+			return json;
+		}
 	}
 
 	Json toJson(const time::TempoMap& tempo)
@@ -1346,6 +1427,7 @@ namespace gnubase::engine
 			{"autoQuantize", project.autoQuantize}, {"quantizePreset", project.quantizePreset},
 			{"activeMarkerTrack", project.activeMarkerTrack}, {"snap", toJson(project.snap)},
 			{"nudge", toJson(project.nudge)}, {"mixers", mixersJson(project.mixers)},
+			{"mixerSnapshots", mixerSnapshotsJson(project.mixerSnapshots)},
 			{"trackVisibility", toJson(project.trackVisibility)}, {"trackLayout", toJson(project.trackLayout)},
 			{"metronome", metronome::toJson(project.metronome)}, {"workspaces", toJson(project.workspaces)},
 			{"exportQueue", exportQueueJson(project.exportQueue)}};
@@ -1554,6 +1636,50 @@ namespace gnubase::engine
 			if (value < 0 || value > maximum)
 				throw std::invalid_argument(name + "." + key + " must be from 0 to " + std::to_string(maximum));
 			return value;
+		}
+
+		// The mixer snapshots from a file (#542), checked as the channels are; a snapshot may keep channels that are
+		// gone.
+		std::vector<MixerSnapshot> mixerSnapshotsFromJson(const Json& json)
+		{
+			if (json.size() > g_maxMixerSnapshots)
+				throw std::invalid_argument(
+					"there are more than " + std::to_string(g_maxMixerSnapshots) + " mixer snapshots");
+			std::vector<MixerSnapshot> snapshots;
+			for (const Json& item : json)
+			{
+				MixerSnapshot snapshot;
+				snapshot.name = item.at("name").get<std::string>();
+				snapshot.notes = item.value("notes", std::string());
+				const std::string name = "mixer snapshot " + snapshot.name;
+				for (const Json& entry : item.at("channels"))
+				{
+					SnapshotChannel saved;
+					saved.id = entry.at("id").get<ObjectId>();
+					saved.volume = checkedNumber(
+						entry.value("volume", Json(0.0)), g_minChannelVolume, g_maxChannelVolume, name + " volume");
+					saved.pan = checkedNumber(entry.value("pan", Json(0.0)), -1.0, 1.0, name + " pan");
+					saved.panner =
+						entry.value("panner", "balance") == "combined" ? StereoPanner::Combined : StereoPanner::Balance;
+					saved.panLeft = checkedNumber(entry.value("panLeft", Json(-1.0)), -1.0, 1.0, name + " panLeft");
+					saved.panRight = checkedNumber(entry.value("panRight", Json(1.0)), -1.0, 1.0, name + " panRight");
+					saved.panBypass = entry.value("panBypass", false);
+					saved.sections = sectionsFromJson(entry);
+					const Json sends = entry.value("sends", Json::array());
+					for (size_t s = 0; s < std::min(sends.size(), g_maxSends); ++s)
+						saved.sends[s] = {sends[s].value("destination", ObjectId{0}), sends[s].value("on", false),
+							checkedNumber(sends[s].value("level", Json(0.0)), g_minChannelVolume, g_maxChannelVolume,
+								name + " send level"),
+							sends[s].value("preFader", false)};
+					for (const Json& slot : entry.value("slots", Json::array()))
+						saved.slots.push_back(slotFromJson(slot));
+					if (saved.slots.size() > g_maxSlots)
+						throw std::invalid_argument(name + " has more than " + std::to_string(g_maxSlots) + " slots");
+					snapshot.channels.push_back(std::move(saved));
+				}
+				snapshots.push_back(std::move(snapshot));
+			}
+			return snapshots;
 		}
 
 		// An automation lane from a file, checked as far as the automation commands check what they get without
@@ -2340,6 +2466,8 @@ namespace gnubase::engine
 		{
 			project.workspaces = workspacesFromJson(json.value("workspaces", Json::object()));   // before #163: none
 			project.exportQueue = exportQueueFromJson(json.value("exportQueue", Json::array())); // before #115: empty
+			// Files from before #542 have no mixer snapshots.
+			project.mixerSnapshots = mixerSnapshotsFromJson(json.value("mixerSnapshots", Json::array()));
 		}
 
 		void disconnectChildLoops(Project& project)
