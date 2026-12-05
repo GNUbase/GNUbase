@@ -452,13 +452,34 @@ TEST_CASE("project.applyRules transforms and deletes in one undo step", "[integr
 					{action("name", "generateName", "Part ", 1)})}});
 		CHECK(f.object("midiParts", f.full).at("name") == "Chords");
 		CHECK(f.object("midiParts", f.empty).at("name") == "Part 1");
-		// Audio events keep their clip's name: the marker after them has the first number.
-		f.audio(3);
+		// An audio event takes a name of its own (#1313), and the marker after it the next number.
+		const ObjectId event = f.audio(3);
 		run(f.client, "project.applyRules",
 			{{"rules",
 				rules({filter("containerType", "equal", "event")}, "transform",
 					{action("name", "generateName", "Cue ", 7)})}});
-		CHECK(run(f.client, "marker.list", {{"track", f.markers}}).at("markers").at(0).at("name") == "Cue 7");
+		CHECK(f.object("audioEvents", event).at("name") == "Cue 7");
+		CHECK(run(f.client, "marker.list", {{"track", f.markers}}).at("markers").at(0).at("name") == "Cue 8");
+	}
+	SECTION("an audio event is found by its own name and renamed")
+	{
+		// #1313: the name filter sees the name event.get shows, the event's own or else its clip's.
+		const ObjectId named = f.audio(2);
+		const ObjectId plain = f.audio(3);
+		run(f.client, "event.set", {{"events", {named}}, {"name", "Lead"}});
+		CHECK(f.find({{"rules", rules({filter("name", "equal", "Lead")}, "select")}}).at("events") == Json{named});
+		run(f.client, "project.applyRules",
+			{{"rules", rules({filter("name", "equal", "Lead")}, "transform", {action("name", "append", " vocal")})}});
+		CHECK(f.object("audioEvents", named).at("name") == "Lead vocal");
+		CHECK(run(f.client, "event.get", {{"events", {named}}}).at("events").at(0).at("name") == "Lead vocal");
+		CHECK(f.object("audioEvents", plain).at("name") == "");
+		// A locked one keeps its name.
+		run(f.client, "event.set", {{"events", {named}}, {"lock", true}});
+		run(f.client, "project.applyRules",
+			{{"rules",
+				rules({filter("containerType", "equal", "event")}, "transform", {action("name", "replace", "X")})}});
+		CHECK(f.object("audioEvents", named).at("name") == "Lead vocal");
+		CHECK(f.object("audioEvents", plain).at("name") == "X");
 	}
 	SECTION("an audio part that holds a locked event stays, and the found events in it go")
 	{
@@ -816,7 +837,7 @@ TEST_CASE("project.applyRules removes the active marker track after the other ma
 	}
 }
 
-TEST_CASE("event.set renames parts, not audio events", "[integration]")
+TEST_CASE("event.set renames MIDI parts", "[integration]")
 {
 	Fixture f;
 	run(f.client, "event.set", {{"events", {f.full, f.empty}}, {"name", "Piano"}});

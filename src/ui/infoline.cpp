@@ -608,8 +608,6 @@ namespace gnubase::ui
 		for (const auto& [field, text] : texts)
 			if (Rml::Element* display = root.QuerySelector("textdisplay[field=" + field + "]"))
 				setValue(*display, text);
-		if (Rml::Element* name = root.QuerySelector("textdisplay[field=name]"))
-			setFlag(*name, "disabled", audio); // an audio event's name is its clip's
 		// Its own color, or else its track's (reference manual p. 114).
 		std::string color = first.value("color", Json()).is_string() ? first.at("color").get<std::string>() : "";
 		if (color.empty())
@@ -757,8 +755,6 @@ namespace gnubase::ui
 		for (const auto& [field, text] : texts)
 			if (Rml::Element* display = root.QuerySelector("textdisplay[field=" + field + "]"))
 				setValue(*display, text);
-		if (Rml::Element* name = root.QuerySelector("textdisplay[field=name]"))
-			setFlag(*name, "disabled", false);
 		setLabel(root, "name", m_arranger ? "Name" : "Description");
 		setLabel(root, "start", m_arranger ? "Start" : "Position");
 		if (Rml::Element* shown = root.QuerySelector("[info-field=name]"))
@@ -1422,13 +1418,8 @@ namespace gnubase::ui
 		}
 		else if (field == "name")
 		{
-			// MIDI and audio parts have names of their own; audio events show their clip's.
-			Json parts = Json::array();
-			for (const Json& event : m_events)
-				if (event.at("kind") != "audio")
-					parts.push_back(event.at("id"));
-			if (!parts.empty())
-				commands.push_back({{"command", "event.set"}, {"parameters", {{"events", parts}, {"name", text}}}});
+			// Audio events too (#1313): an empty name gives them their clip's again.
+			commands.push_back({{"command", "event.set"}, {"parameters", {{"events", ids}, {"name", text}}}});
 		}
 		else if (field == "volume")
 		{
