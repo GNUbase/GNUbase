@@ -1734,6 +1734,11 @@ namespace gnubase::app
 
 	void AppUi::addStrips()
 	{
+		// The project window's strips dock at its top or bottom (#1322); the transport bar also floats in a window of
+		// its own, its context menu, the setup pane, getting the dock items from the docking system as the others'.
+		m_docking.addStrip({"toolbar", "project", "Toolbar", {}});
+		m_docking.addStrip({"infoLine", "project", "Info Line", {}});
+		m_docking.addStrip({"statusLine", "project", "Status Line", {}});
 		m_docking.addStrip({"transportBar", "project", "Transport Bar", [this](Rml::Element& element)
 			{
 				ui::Window* window = nullptr;
@@ -1919,24 +1924,6 @@ namespace gnubase::app
 			for (int i = root.GetNumChildren() - 1; i >= 0; --i)
 				if (root.GetChild(i)->HasAttribute("divider"))
 					root.RemoveChild(root.GetChild(i));
-		// The transport bar's context menu also docks the bar at the project window's top or bottom, or floats it in
-		// a window of its own (#1322); the panel's doesn't, the panel being a window of its own already.
-		if (fill && root.HasAttribute("fit"))
-			if (Rml::Element* pane = root.QuerySelector("menu#transport-setup"))
-				if (Rml::ElementDocument* document = root.GetOwnerDocument())
-				{
-					Rml::Element* at = pane->GetFirstChild();
-					for (const auto& [place, label] : {std::pair{"floating", "Float in Window"},
-							 {"bottom", "Dock at Bottom"}, {"top", "Dock at Top"}})
-					{
-						Rml::ElementPtr item = document->CreateElement("menuitem");
-						item->SetAttribute("type", "toggle");
-						item->SetAttribute("strip-place", place);
-						item->SetInnerRML(label);
-						pane->InsertBefore(std::move(item), at);
-					}
-					pane->InsertBefore(document->CreateElement("menuseparator"), at);
-				}
 		const ui::WindowId id = window.id();
 		auto controls = std::make_unique<ui::TransportControls>(
 			m_engine, m_binding, root,
