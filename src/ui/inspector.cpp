@@ -41,6 +41,9 @@ namespace gnubase::ui
 	{
 		using engine::Json;
 
+		// Listener removal during teardown must not construct an allocating string.
+		const Rml::String g_inspectorArrangerDrop = g_arrangerDrop;
+
 		// An arranger step's repeat modes (reference manual p. 407), as arranger.setChain takes them.
 		constexpr std::array<std::pair<const char*, const char*>, 3> g_arrangerModes = {{
 			{"normal", "Normal"},
@@ -757,15 +760,19 @@ namespace gnubase::ui
 			for (int number = 1; number <= 8; ++number)
 			{
 				const std::string prefix = "send-" + std::to_string(number) + "-";
-				rml += R"(<div class="audio-send" send=")" + std::to_string(number) +
-					R"(" contextmenu="inspector-send-menu"><div class="inspector-row"><span class="inspector-label">)" +
-					std::to_string(number) + R"(</span><select control=")" + prefix +
-					R"(destination" title="Send Destination"/></div><div class="inspector-row">)";
-				rml += R"(<button type="toggle" class="toggle" control=")" + prefix + R"(on">On</button>)";
-				rml += R"(<button type="toggle" class="toggle" control=")" + prefix +
-					R"(preFader" title="Pre-/Post-Fader">Pre</button><valuefield control=")" + prefix +
-					R"(level" min="-144" max="6" default="0" step="0.5" decimals="1" unit="dB"/>)"
-					R"(</div></div>)";
+				rml.append(R"(<div class="audio-send" send=")").append(std::to_string(number));
+				rml.append(
+					   R"(" contextmenu="inspector-send-menu"><div class="inspector-row"><span class="inspector-label">)")
+					.append(std::to_string(number));
+				rml.append(R"(</span><select control=")").append(prefix);
+				rml += R"(destination" title="Send Destination"/></div><div class="inspector-row">)";
+				rml.append(R"(<button type="toggle" class="toggle" control=")")
+					.append(prefix)
+					.append(R"(on">On</button>)");
+				rml.append(R"(<button type="toggle" class="toggle" control=")").append(prefix);
+				rml.append(R"(preFader" title="Pre-/Post-Fader">Pre</button><valuefield control=")").append(prefix);
+				rml += R"(level" min="-144" max="6" default="0" step="0.5" decimals="1" unit="dB"/>)"
+					   R"(</div></div>)";
 			}
 			section->SetInnerRML(rml + "</div>");
 		}
@@ -840,7 +847,7 @@ namespace gnubase::ui
 		root.AddEventListener(Rml::EventId::Dblclick, this, true); // before a step name's own (showArranger)
 		root.AddEventListener(Rml::EventId::Blur, this, true);     // blur doesn't bubble
 		root.AddEventListener(Rml::EventId::Keydown, this, true);  // Escape leaves the notepad
-		root.AddEventListener(g_arrangerDrop, this);               // arranger events dragged from the lane
+		root.AddEventListener(g_inspectorArrangerDrop, this);      // arranger events dragged from the lane
 		for (const Rml::EventId id : {Rml::EventId::Dragstart, Rml::EventId::Drag, Rml::EventId::Dragend})
 			root.AddEventListener(id, this); // the MIDI inserts' divider
 
@@ -929,7 +936,9 @@ namespace gnubase::ui
 					value = send.at(field).get<bool>() ? "1" : "0";
 				value = fieldValue(stepKey(m_stepOwner, id, name), std::move(value));
 				if (field == "destination")
+				{
 					widgets::fill(*control, destinations, value);
+				}
 				else if (field == "level")
 				{
 					control->SetAttribute("max", widgets::format(m_project->value("maxVolume", 6.0F)));
@@ -939,7 +948,9 @@ namespace gnubase::ui
 					control->SetAttribute("value", value);
 				}
 				else
+				{
 					checked(*control, value == "1");
+				}
 			}
 		}
 	}
@@ -967,12 +978,12 @@ namespace gnubase::ui
 		const int number = row->GetAttribute<int>("send", 0);
 		if (number < 1 || number > 8)
 			return;
-		const std::string name = control.GetAttribute<Rml::String>("control", "");
+		const auto name = control.GetAttribute<Rml::String>("control", "");
 		const std::string field = name.substr(name.find_last_of('-') + 1);
 		Json value;
 		if (field == "destination")
 		{
-			const std::string selected = event.GetParameter<Rml::String>("value", "0");
+			const auto selected = event.GetParameter<Rml::String>("value", "0");
 			if (selected == "add")
 			{
 				if (m_addEffectTrack)
@@ -983,9 +994,13 @@ namespace gnubase::ui
 			value = std::stoull(selected);
 		}
 		else if (field == "level")
+		{
 			value = event.GetParameter<float>("value", 0.0F);
+		}
 		else
+		{
 			value = event.GetParameter<bool>("value", false);
+		}
 		setSend(m_channel.at("id").get<uint64_t>(), number, field, value, event.GetParameter<int>("gesture", 0));
 	}
 
@@ -1017,7 +1032,7 @@ namespace gnubase::ui
 		m_root->RemoveEventListener(Rml::EventId::Dblclick, this, true);
 		m_root->RemoveEventListener(Rml::EventId::Blur, this, true);
 		m_root->RemoveEventListener(Rml::EventId::Keydown, this, true);
-		m_root->RemoveEventListener(g_arrangerDrop, this);
+		m_root->RemoveEventListener(g_inspectorArrangerDrop, this);
 		for (const Rml::EventId id : {Rml::EventId::Dragstart, Rml::EventId::Drag, Rml::EventId::Dragend})
 			m_root->RemoveEventListener(id, this);
 		if (Rml::ElementDocument* document = m_root->GetOwnerDocument())
