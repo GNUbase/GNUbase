@@ -944,13 +944,16 @@ namespace gnubase::engine
 
 	Json toJson(const MidiPart& part)
 	{
-		return {{"id", part.id}, {"track", part.track}, {"name", part.name}, {"position", part.position.value},
+		Json json = {{"id", part.id}, {"track", part.track}, {"name", part.name}, {"position", part.position.value},
 			{"length", part.length}, {"mute", part.mute}, {"lock", part.lock}, {"shared", part.shared},
 			{"color", colorJson(part.color)}, {"lane", part.lane}, {"transpose", part.transpose},
 			{"velocity", part.velocity}, {"rootKey", rootKeyName(part.rootKey)},
 			{"globalTranspose", part.independent ? "independent" : "follow"}, {"pattern", part.pattern},
 			{"patternOffset", part.patternOffset}, {"notes", toJsonArray(part.notes)},
 			{"controllers", toJsonArray(part.controllers)}};
+		if (part.fromHitpoints)
+			json["fromHitpoints"] = true;
+		return json;
 	}
 
 	Json toJson(const Marker& marker)
@@ -3009,6 +3012,7 @@ namespace gnubase::engine
 			part.independent = item.value("globalTranspose", std::string("follow")) == "independent";
 			part.pattern = item.value("pattern", ObjectId{0});                // files from before #181 have none
 			part.patternOffset = item.value("patternOffset", time::Ticks{0}); // nor from before #1040
+			part.fromHitpoints = item.value("fromHitpoints", false);
 			for (const Json& n : item.at("notes"))
 			{
 				Note note = noteFromJson(n, part.id);

@@ -921,8 +921,9 @@ namespace gnubase::engine
 				"each, where it changes nothing yet, for quantizing the audio or Free Warp (p. 645), except where "
 				"there is one or it wouldn't fit between its neighbors, returning their clip frames in warpMarkers; "
 				"midiNotes adds a MIDI part as long as the "
-				"event with a note at each, to track (a MIDI or instrument track, such as the first selected one) or "
-				"to a new MIDI track named after the clip, returning track and part. The notes have pitch (default "
+				"event with a note at each, to track (a MIDI or instrument track, such as the first selected one), "
+				"where it removes the unlocked parts earlier midiNotes made (p. 647), or to a new MIDI track named "
+				"after the clip, returning track and part. The notes have pitch (default "
 				"36, C1) and length (ticks, default a sixteenth); velocityMode dynamic (the default) gives the "
 				"loudest hitpoint velocity 1 and the others less as their peaks are quieter, fixed gives every note "
 				"velocity (0-1, default 100/127).",
@@ -1049,6 +1050,13 @@ namespace gnubase::engine
 					require(target != project.trackById.end() &&
 							(target->second.type == TrackType::Midi || target->second.type == TrackType::Instrument),
 						"track " + std::to_string(track) + " isn't a MIDI or instrument track");
+					// First Selected Track: the parts of earlier conversions there go (p. 647).
+					Json earlier = Json::array();
+					for (const auto& [each, item] : project.midiParts)
+						if (item.track == track && item.fromHitpoints && !item.lock)
+							earlier.push_back(each);
+					if (!earlier.empty())
+						run("event.remove", {{"events", earlier}});
 				}
 				else
 				{
@@ -1080,6 +1088,9 @@ namespace gnubase::engine
 							dynamic ? std::clamp(std::pow(10.0, (point->peak - loudest) / 20.0), 1.0 / 127.0, 1.0)
 									: velocity}});
 				run("note.add", {{"part", part}, {"notes", notes}});
+				MidiPart& converted = project.midiParts.at(part);
+				converted.fromHitpoints = true;
+				context.emit("midiPart.changed", {{"part", toJson(converted)}});
 				return Json{{"track", track}, {"part", part}};
 			});
 

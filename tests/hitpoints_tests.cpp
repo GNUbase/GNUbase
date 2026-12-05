@@ -658,12 +658,34 @@ TEST_CASE("slices, events, regions, markers, warp markers, a groove and MIDI not
 		CHECK(loudest == 1.0);
 		CHECK(part.at("notes").at(g_ghost).at("velocity").get<double>() < 0.3); // the ghost note
 
+		// To a track (First Selected Track, p. 647), the parts of earlier conversions on it go, others stay (#753).
+		const Json own = f.call("midiPart.add", {{"track", made.at("track")}, {"position", 0}, {"length", 1920}})
+							 .at("part")
+							 .at("id");
 		const Json fixed = f.call("event.fromHitpoints",
 			{{"event", f.event}, {"create", "midiNotes"}, {"velocityMode", "fixed"}, {"velocity", 0.5},
 				{"track", made.at("track")}});
 		CHECK(fixed.at("track") == made.at("track"));
+		Json ids = Json::array();
+		const Json converted = f.call("project.get").at("midiParts");
+		for (const Json& each : converted)
+			ids.push_back(each.at("id"));
+		CHECK(ids == Json::array({own, fixed.at("part")}));
+		f.call("history.undo");
+		CHECK(f.call("project.get").at("midiParts").size() == 2); // the first conversion's and the own one
+		f.call("history.redo");
 		CHECK_THAT(f.fails("event.fromHitpoints", {{"event", f.event}, {"create", "midiNotes"}, {"track", f.track}}),
 			ContainsSubstring("isn't a MIDI or instrument track"));
+
+		// Which part a conversion made is saved with the project.
+		const std::string file = (f.dir.path() / "converted.dawproject").u8string();
+		f.call("project.save", {{"path", file}, {"embedMedia", false}});
+		f.call("project.new");
+		f.call("project.load", {{"path", file}});
+		const Json loaded = f.call("project.get").at("midiParts");
+		REQUIRE(loaded.size() == 2);
+		CHECK(!loaded.at(0).contains("fromHitpoints"));
+		CHECK(loaded.at(1).at("fromHitpoints") == true);
 	}
 }
 

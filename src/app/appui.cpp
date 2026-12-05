@@ -3030,6 +3030,8 @@ namespace gnubase::app
 		m_sampleEditor.editor = std::make_unique<ui::SampleEditor>(m_binding, *root);
 		m_sampleEditor.editor->onRegionDrop(
 			[this](const engine::Json& region, float x, float y) { dropSampleRegion(region, x, y); });
+		m_sampleEditor.editor->onSelectedTracks(
+			[this] { return m_trackList ? m_trackList->selection() : std::vector<uint64_t>{}; });
 		// The quantize functions of the sample editor's toolbar (p. 367), on the event it edits (quantizeTarget).
 		if (Rml::Element* quantize = document->GetElementById("toolbar-quantize"))
 			m_sampleEditor.quantize =

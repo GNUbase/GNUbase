@@ -83,7 +83,11 @@ make such things as part of it (`ProjectModel::runEdit`), so that it is one undo
   it fails if none goes anywhere.
 - `midiNotes` adds a MIDI part as long as the event with a note at each, to `track` or a new MIDI track named after the
   clip: Convert Hitpoints to MIDI Notes' `velocityMode` (`dynamic`: the loudest hitpoint velocity 1, the others less as
-  their peaks are quieter; `fixed`: `velocity`), `pitch` (default 36) and `length` (ticks, default a sixteenth).
+  their peaks are quieter; `fixed`: `velocity`), `pitch` (default 36) and `length` (ticks, default a sixteenth). Its
+  Destination (p. 647) is First Selected Track, the first MIDI or instrument track selected in the project window, as
+  `track`, or New MIDI Track, the default. The part is marked `fromHitpoints` (saved with the project), and a
+  conversion to a `track` removes the unlocked parts earlier ones made there, as the manual's note on First Selected
+  Track says (#753).
 
 `runEdit` validates the nested command's parameters and result against its registered schemas and refuses commands that
 are not document edits. It synchronizes shared MIDI parts before returning, so another nested edit sees the updated
@@ -150,7 +154,8 @@ disabled ones.
                                        button.se-create[create] per Create button; .se-midi-options (.off until
                                        MIDI Notes): button.se-velocity-mode[velocity-mode] (.checked),
                                        valuefield#se-midi-velocity (1-127), #se-midi-pitch, #se-midi-length
-                                       (sixteenths), #se-midi-ok, #se-midi-cancel
+                                       (sixteenths), button.se-destination[destination] (track, new; .checked),
+                                       #se-midi-ok, #se-midi-cancel
   .se-display .se-hitpoints            .se-hitpoint[hitpoint] per hitpoint (.locked, .disabled) with its
                                        .se-hitpoint-line and .se-hitpoint-handle at the top
 ```
@@ -187,10 +192,9 @@ They are `.event-display .hitpoint` markers with their `.hitpoint-line` and `.hi
 
 ## Not yet
 
-The Beats filter, which needs the clip's musical definition; the MIDI notes' destinations First Selected Track in the UI
-(the engine takes `track`), which replaces the parts of earlier conversions, and Project Clipboard. The detection is
-checked on synthesized loops only; recorded drum loops with hand-annotated onsets (room sound, bleed, flams) are yet to
-come.
+The Beats filter, which needs the clip's musical definition, and the MIDI notes' destination Project Clipboard. The
+detection is checked on synthesized loops only; recorded drum loops with hand-annotated onsets (room sound, bleed,
+flams) are yet to come.
 
 ## Checks
 
@@ -238,7 +242,8 @@ come.
   locking, disabling, resetting, inserting and moving hitpoints with their errors, undo and the project file, inserted
   and moved ones measured where they go, through the last frame the detection measures and relative to the detected
   ones; `clip.setHitpoints` and its errors; slices, events, regions, markers, warp markers where they change nothing
-  and not twice, the groove and MIDI notes; Delete Overlaps within a part, unchanged offsets, equal starts, part
+  and not twice, the groove and MIDI notes, to a track in place of an earlier conversion's part but not of another,
+  saved with the project; Delete Overlaps within a part, unchanged offsets, equal starts, part
   boundaries, selection validation, locked events and undo/redo.
 - `tests/hitpoints_tests.cpp`: Close Gaps (Crossfade) preserving starts and offsets, musical warping, selection part and
   lane boundaries, duplicate and empty selections, locked events, insufficient source audio, requested crossfade length,
@@ -254,8 +259,8 @@ come.
 - `tests/hitpoints_ui_tests.cpp` drives the sample editor with `ui::Automation`: Edit Hitpoints showing the detected
   hitpoints at their frames, the threshold slider's drag as one undo step, Remove All; Edit Hitpoints off and on during
   a detection, with the error of the detection that a hitpoint inserted meanwhile failed; the handle, Shift, Ctrl and
-  Alt, Alt and the drag, playing a slice without stopping on release; MIDI Notes with its options, Warp Markers and
-  Slices.
+  Alt, Alt and the drag, playing a slice without stopping on release; MIDI Notes with its options, also to the first
+  selected MIDI track in place of the earlier conversion's part, Warp Markers and Slices.
 
 - `tests/hitpoints_tests.cpp`: with `editing.automaticHitpointDetection` on, its default, `audioFile.import` (with
   events, and `clipsOnly` into the pool) and `recording.add` each start a `clip.detectHitpoints` job, with the new clip

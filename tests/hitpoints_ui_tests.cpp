@@ -303,6 +303,23 @@ TEST_CASE("the Hitpoints section's Create section makes MIDI notes, warp markers
 		CHECK(std::abs(note.at("velocity").get<double>() - (100.0 / 127.0)) < 1e-4); // as stored
 	}
 
+	// First Selected Track: the notes go to the selected MIDI track, in place of the part an earlier conversion made
+	// there (p. 647, #753).
+	const Json converted = f.app.call("project.get").at("midiParts").at(0);
+	f.app.appUi().trackList()->select({f.track, converted.at("track").get<uint64_t>()}); // the first MIDI one
+	f.click(of(".se-create[create=midiNotes]"));
+	f.click(of(".se-destination[destination=track]"));
+	CHECK(f.has(".se-destination[destination=track]", "checked"));
+	f.click(of("#se-midi-ok"));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json parts = f.app.call("project.get").at("midiParts");
+			return parts.size() == 1 && parts.at(0).at("id") != converted.at("id");
+		}));
+	CHECK(f.app.call("project.get").at("midiParts").at(0).at("track") == converted.at("track"));
+	CHECK(f.app.call("project.get").at("tracks").size() == 2); // no other MIDI track
+
 	// Warp Markers: one in the clip at each hitpoint (#753).
 	f.click(of(".se-create[create=warpMarkers]"));
 	const auto markers = [&f]

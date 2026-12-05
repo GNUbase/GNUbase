@@ -217,6 +217,8 @@ namespace gnubase::ui
 			R"(min="0" max="127" default="36" value="36" step="1" decimals="0"/></div>)"
 			R"(<div class="se-filter"><span class="se-filter-label">Length</span><valuefield id="se-midi-length" )"
 			R"(min="1" max="64" default="1" value="1" step="1" decimals="0" unit="/16"/></div>)"
+			R"(<button class="se-destination" destination="track">First Selected Track</button>)"
+			R"(<button class="se-destination checked" destination="new">New MIDI Track</button>)"
 			R"(<button id="se-midi-ok">OK</button><button id="se-midi-cancel">Cancel</button></div>)";
 		// The Warp section and the Definition's Auto Adjust and audio tempo (pp. 616, 648-656).
 		const std::string warpSection =
@@ -1510,14 +1512,15 @@ namespace gnubase::ui
 				m_binding.send("event.fromHitpoints", {{"event", m_event}, {"create", create}});
 			return true;
 		}
-		if (const Rml::Element* button = withAttribute(&target, "velocity-mode", root))
-		{
-			Rml::ElementList modes;
-			root->QuerySelectorAll(modes, ".se-velocity-mode");
-			for (Rml::Element* mode : modes)
-				setClass(mode, "checked", mode == button);
-			return true;
-		}
+		for (const char* option : {"velocity-mode", "destination"})
+			if (const Rml::Element* button = withAttribute(&target, option, root))
+			{
+				Rml::ElementList choices;
+				root->QuerySelectorAll(choices, std::string(".se-") + option);
+				for (Rml::Element* choice : choices)
+					setClass(choice, "checked", choice == button);
+				return true;
+			}
 		if (id != "se-midi-ok" && id != "se-midi-cancel")
 			return false;
 		setClass(options, "off", true);
@@ -1529,13 +1532,35 @@ namespace gnubase::ui
 				return field != nullptr ? field->GetAttribute<double>("value", 0.0) : 0.0;
 			};
 			const Rml::Element* mode = root->QuerySelector(".se-velocity-mode.checked");
-			m_binding.send("event.fromHitpoints",
-				{{"event", m_event}, {"create", "midiNotes"},
-					{"velocityMode", mode != nullptr ? attribute(*mode, "velocity-mode") : "dynamic"},
-					{"velocity", number("#se-midi-velocity") / 127.0}, {"pitch", std::lround(number("#se-midi-pitch"))},
-					{"length", std::llround(number("#se-midi-length")) * (time::g_ticksPerQuarter / 4)}});
+			Json parameters = {{"event", m_event}, {"create", "midiNotes"},
+				{"velocityMode", mode != nullptr ? attribute(*mode, "velocity-mode") : "dynamic"},
+				{"velocity", number("#se-midi-velocity") / 127.0}, {"pitch", std::lround(number("#se-midi-pitch"))},
+				{"length", std::llround(number("#se-midi-length")) * (time::g_ticksPerQuarter / 4)}};
+			// First Selected Track (p. 647): the first MIDI or instrument track selected in the project window.
+			if (root->QuerySelector(".se-destination[destination=track].checked") != nullptr)
+			{
+				const uint64_t track = firstSelectedMidiTrack();
+				if (track == 0)
+				{
+					setInner(root->QuerySelector("#se-process-message"), "Select a MIDI or instrument track first.");
+					return true;
+				}
+				parameters["track"] = track;
+			}
+			m_binding.send("event.fromHitpoints", parameters);
 		}
 		return true;
+	}
+
+	uint64_t SampleEditor::firstSelectedMidiTrack() const
+	{
+		if (!m_selectedTracks || !m_project.contains("tracks"))
+			return 0;
+		for (const uint64_t id : m_selectedTracks())
+			for (const Json& track : m_project.at("tracks"))
+				if (track.at("id") == id && (track.at("type") == "midi" || track.at("type") == "instrument"))
+					return id;
+		return 0;
 	}
 
 	// A filter's slider moved: one undo step for each drag (clip.setHitpointFilter), the minimum length from
