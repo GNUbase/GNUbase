@@ -180,8 +180,8 @@ add_executable(gnubase-tests
 	projectrules_ui_tests.cpp
 	projectsetup_tests.cpp
 	quantize_tests.cpp
-	queuerender_tests.cpp
 	quantize_ui_tests.cpp
+	queuerender_tests.cpp
 	rackinstrument_tests.cpp
 	quickcontrols_tests.cpp
 	quickcontrols_ui_tests.cpp
