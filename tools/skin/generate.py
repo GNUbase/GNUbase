@@ -607,9 +607,11 @@ def flat_rules(theme: dict, skin, on_accent: str) -> list:
         # and the status line's fields, before each field after a shown one (#1316). Each line in the middle of the
         # space between two fields, which stays about as wide as without the lines: wider, the info line's last fields
         # no longer fit a 1024-pixel window. The values in the UI font, and the selected event's color as a swatch
-        # before its name, which an event without a color of its own or of its track doesn't have
+        # before its name, which an event without a color of its own or of its track doesn't have. The swatch takes its
+        # room (10 dp and 6 dp after it, base.rcss) from the name's least width, so the fields stay where they were
         (".info-line .info-field textdisplay", {"decorator": "none", "font-family": theme["fontFamilies"]["ui"]}, {}),
         (".info-line .info-color[color]", {"display": "block", "border-radius": f"{r['small']}dp"}, {}),
+        (".info-line textdisplay[field=name]", {"min-width": "104dp"}, {}),
         (".info-line .info-field, .status-line .status-field", {"margin-right": "6dp"}, {}),
         (".info-line .info-field:not(.unavailable):not(.hidden) ~ .info-field, "
          ".status-line .status-field:not(.hidden) ~ .status-field",

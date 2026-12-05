@@ -2170,6 +2170,10 @@
 		display: block;
 		border-radius: 3dp;
 	}
+	.info-line textdisplay[field=name]
+	{
+		min-width: 104dp;
+	}
 	.info-line .info-field, .status-line .status-field
 	{
 		margin-right: 6dp;

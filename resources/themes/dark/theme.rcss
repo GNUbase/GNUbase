@@ -2086,6 +2086,9 @@
 	.info-line .info-color[color]
 	{
 	}
+	.info-line textdisplay[field=name]
+	{
+	}
 	.info-line .info-field, .status-line .status-field
 	{
 	}
