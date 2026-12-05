@@ -4,6 +4,7 @@
 <head>
 	<title>Metronome Setup</title>
 	<link type="text/rcss" href="../styles/metronome-setup.rcss"/>
+	<script src="metronome-patterns.lua"/>
 	<script>
 		MetronomeSetup = {}
 		local setup = MetronomeSetup
@@ -172,6 +173,7 @@
 		end
 
 		function setup.close()
+			MetronomePatterns.close()
 			local auditioning = setup.auditioning
 			setup.auditioning = false
 			setup.document = nil
@@ -224,6 +226,7 @@
 			gnubase.on("metronome.auditionChanged", setup.auditionChanged)
 			gnubase.on("metronome.soundPresetsChanged", setup.refreshSoundPresets)
 			setup.refreshSoundPresets()
+			MetronomePatterns.load(document, setup.settings)
 		end
 
 		-- Build a patch of the fields edited since opening. Untouched fields keep changes from other clients.
@@ -381,6 +384,7 @@
 				else
 					local patch = changes(document)
 					local draft = overlay(setup.settings, patch)
+					draft.patterns = MetronomePatterns.preview(draft.patterns)
 					if patch.midi then
 						if patch.midi.destination then draft.midi.port = "" end
 						if patch.midi.port then draft.midi.destination = 0 end
@@ -397,7 +401,9 @@
 		function setup.ok(document)
 			local ok, failure = pcall(function()
 				local patch = changes(document)
+				local patterns = MetronomePatterns.validate()
 				if next(patch) ~= nil then gnubase.metronome.set(patch) end
+				for _, pattern in ipairs(patterns) do gnubase.metronome.setPattern(pattern) end
 				local active = checked(document, "click-active")
 				if active ~= setup.active then gnubase.transport.set{metronome = active} end
 			end)
@@ -434,6 +440,29 @@
 				</div>
 				<div class="audition-row"><button id="click-audition"
 					onclick="MetronomeSetup.preview(document, true)">Start</button></div>
+			</panel>
+			<tab id="metronome-patterns-tab">Click Patterns</tab>
+			<panel id="metronome-patterns">
+				<div class="pattern-controls">
+					<span>Time Signature</span><select id="pattern-signature" title="Time Signature"
+						onchange="MetronomePatterns.group()"/>
+					<input type="text" id="pattern-numerator" value="4" title="New Signature Numerator"/>
+					<span>/</span><input type="text" id="pattern-denominator" value="4" title="New Signature Denominator"/>
+					<button id="pattern-add-signature" onclick="MetronomePatterns.addSignature()">Add Signature</button>
+				</div>
+				<div class="pattern-controls">
+					<span>Pattern</span><select id="pattern-preset" title="Pattern" onchange="MetronomePatterns.choose()"/>
+					<input type="text" id="pattern-name" title="Pattern Name"/>
+					<button id="pattern-new" onclick="MetronomePatterns.library('new')">New</button>
+					<button id="pattern-save" onclick="MetronomePatterns.library('save')">Save</button>
+					<button id="pattern-rename" onclick="MetronomePatterns.library('rename')">Rename</button>
+					<button id="pattern-delete" onclick="MetronomePatterns.library('delete')">Delete</button>
+				</div>
+				<div class="pattern-controls"><span>Clicks</span><input type="text" id="pattern-clicks" title="Clicks"
+					onchange="MetronomePatterns.resize()"/></div>
+				<div class="pattern-scroll"><table id="pattern-grid"/></div>
+				<p>Accent 1 is strongest; Mute silences a click. OK applies edited patterns to this project.</p>
+				<p>New, Save, Rename and Delete change the shared pattern library immediately.</p>
 			</panel>
 		</tabset>
 		<div class="row">

@@ -87,7 +87,29 @@ replacement and application restarts, preserves concurrent saves and retains unr
 dialog reads the preset list when opened and after library changes; level edits use the cached draft without full
 project reads.
 
-The Click Patterns page, the pattern library, the transport's pattern editor, patterns per signature event and grid line
+## Click Patterns and the pattern library
+
+Click Patterns in Metronome Setup (reference manual pp. 320-323, 329) edits one pattern per time signature. Clicks sets
+1-64 equally spaced clicks per bar; the grid selects accent 1-4 or Mute for each click. Increasing the count adds accent
+2 clicks, and decreasing it removes trailing clicks. Selecting a library pattern copies it into the draft. Switching
+signatures keeps each signature's edits. OK applies edited patterns through `metronome.setPattern`, preserving other
+signatures changed remotely. Cancel discards the project draft. A running Click Sounds audition follows pattern edits
+for its signature without changing the project.
+
+Add Signature creates a library group for numerator 1-64 and denominator 1, 2, 4, 8 or 16. Each new group starts with
+Default: one click per beat, accent 1 followed by accent 2. New adds a uniquely named Untitled pattern with that shape.
+Save stores the current draft under its name, replacing a pattern of that name in this signature. Rename rejects a name
+already used in the signature; Delete keeps the current draft. These library actions take effect immediately and survive
+Cancel. Factory patterns can also be edited, renamed and deleted; an emptied group stays empty after restart.
+
+`metronome.patternLibrary` returns `signatures`, each with `numerator`, `denominator` and named `patterns` containing
+`accents`, plus `file`, `readOnly` and load `problems`. `metronome.addPatternSignature`, `metronome.savePatternPreset`,
+`metronome.renamePatternPreset` and `metronome.removePatternPreset` edit only the library and announce
+`metronome.patternLibraryChanged`. Names are unique within a signature. The library uses `settings::Store` in
+`metronome-patterns.json` in the user's settings folder, preserving concurrent saves and unreadable entries. The dialog
+caches project settings and reads the library after library changes, without full project reads on level edits.
+
+The transport's pattern editor, selecting library defaults for new projects, patterns per signature event and grid line
 emphasis from patterns remain for later slices of #101.
 
 ## Checks
@@ -112,6 +134,11 @@ outputs, and MIDI routing and note release. Mixdown tests check that audition st
 thread. Preset tests cover four-accent normalization, protected factory sounds, value and file validation, replacement
 and deletion, unchanged project/history/transport state, restart and concurrent saves, retained unreadable entries,
 draft loading and edits back to original values, Cancel, escaped names, preserved MIDI settings and live audition.
+Pattern library tests cover signature groups, accent and count validation, replacing and renaming presets, editable
+factory patterns, deletion, unchanged project/history/transport state, restart, concurrent saves and retained unreadable
+entries. Click Patterns UI tests cover count and accent edits, mute, escaped preset names, loading, saving through
+Cancel, signature creation, renaming and deletion, invalid drafts, drafts across signatures, live audition and
+preserving remote edits to other signatures.
 
 ## Processing
 - The metronome is a built-in processor (`Metronome`), added to the graph as its last node, so that the switch turns the click on without a rebuild. Its mono output goes to the chosen output busses, its events to the destination instrument channel, so busses sum it in their fixed order like every other input.
