@@ -187,7 +187,7 @@ TEST_CASE("the follower publishes again where a jump back takes the timecode whi
 	Chase chase;
 	chase.frames = 256;             // a device's block: 94 of them are the half second the target lies ahead
 	REQUIRE(chase.until(300) >= 0); // the initial lock
-	chase.master = 30 * 48000;      // the master jumps ahead
+	chase.master = 1440000;         // the master jumps to 30 s on
 	int64_t published = 0;
 	uint64_t publishedSequence = 0;
 	for (int i = 0; i < 40 && published == 0; ++i) // a full timecode frame takes ~15 blocks to come in
@@ -202,7 +202,7 @@ TEST_CASE("the follower publishes again where a jump back takes the timecode whi
 	}
 	REQUIRE(published != 0);
 	CHECK(published > chase.master);
-	chase.master = 5 * 48000; // and back, away from the published target
+	chase.master = 240000; // and back to 5 s on, away from the published target
 	int64_t republished = 0;
 	for (int i = 0; i < 40 && republished == 0; ++i)
 	{
@@ -213,16 +213,17 @@ TEST_CASE("the follower publishes again where a jump back takes the timecode whi
 	}
 	REQUIRE(republished != 0);
 	CHECK(republished < published); // published at the new place, not where it was
-	CHECK(republished > 5 * 48000);
+	CHECK(republished > 240000);
 	// The follower moves playback within about the horizon — half a second, plus the timecode frame the jump back
 	// takes to come in — of the jump back.
-	const int64_t horizon = ((48000 / 2 + chase.frames - 1) / chase.frames) * chase.frames;
+	const int64_t block = chase.frames;
+	const int64_t horizon = (((48000 / 2) + block - 1) / block) * block;
 	const int64_t quarter = 48000 / 100; // one quarter frame at 25 fps
 	const int64_t to = chase.until(300);
 	REQUIRE(to >= 0);
 	CHECK(to == republished);
-	CHECK(to >= 5 * 48000 - chase.frames);
-	CHECK(to - 5 * 48000 <= horizon + 8 * quarter + 8 * chase.frames);
+	CHECK(to >= 240000 - block);
+	CHECK(to - 240000 <= horizon + 8 * quarter + 8 * block);
 	CHECK(chase.playing);
 	CHECK(chase.follower.locked());
 }
