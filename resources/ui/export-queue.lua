@@ -170,9 +170,10 @@ function mixdown.queueAction(document, action)
 	if action == "Export" then document:Close(); return end
 	-- A fresh bounded read also includes concurrent changes from other clients.
 	st.entries = gnubase.mixdown.queueGet().entries
-	if action == "Add" then st.selected = #st.entries
+	if not same(st.entries, result.entries) then st.selected = nil
+	elseif action == "Add" then st.selected = #st.entries
 	elseif action ~= "Update" then st.selected = nil end
-	st.base = st.selected and st.entries[st.selected].settings or nil
+	st.base = st.selected and st.entries[st.selected] and st.entries[st.selected].settings or nil
 	showQueue(document)
 	message(document, "")
 end
