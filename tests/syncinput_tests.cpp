@@ -223,7 +223,7 @@ TEST_CASE("the follower publishes again where a jump back takes the timecode whi
 	REQUIRE(to >= 0);
 	CHECK(to == republished);
 	CHECK(to >= 240000 - block);
-	CHECK(to - 240000 <= horizon + 8 * quarter + 8 * block);
+	CHECK(to - 240000 <= horizon + (8 * quarter) + (8 * block));
 	CHECK(chase.playing);
 	CHECK(chase.follower.locked());
 }
