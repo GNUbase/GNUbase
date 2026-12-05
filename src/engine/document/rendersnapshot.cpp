@@ -1291,9 +1291,13 @@ namespace gnubase::engine
 					played.points.push_back(gapAt(position));
 			}
 			if (vca)
+			{
 				vcaCurves[track.channel] = std::move(played.points);
+			}
 			else if (playsElsewhere)
+			{
 				routed.push_back({static_cast<size_t>(channel->second), lane.track, std::move(played)});
+			}
 			else
 			{
 				if (lane.target.type == AutomationTargetType::Mute && track.type == TrackType::Midi)
