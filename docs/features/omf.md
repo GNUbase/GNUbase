@@ -24,12 +24,14 @@ folder by the name of that path or of the source, since files often travel in a 
 of another computer means nothing here.
 
 `omfFile.export` writes audio tracks into an OMF 2.0 file (the OMF Export Options dialog, pp. 1551-1553): every audio
-track or those `tracks` names, in track order, each with what it plays. Muted events are left out, events in a part
-are cut to the part, and a muted part's are left out; where events overlap, the one that starts later plays (one that
-an earlier event ends inside of also hides that event's rest). `range` (`start` and `end` in sample frames, the From
-Left to Right Locator option) exports only what lies in it, moved to the file's start. With `embedMedia` (the default,
-Export All to One File) WAV and AIFF media files go into the OMF file as they are; without it (Export Media File
-References), and for media files of other formats, the file refers to them by their path. Not exported yet: Copy
+track or those `tracks` names (an empty list exports none), in track order, each with what it plays as playback plays
+it: events in a part are cut to the part, a muted part's are left out, and where events overlap the one in front of
+the stack plays (`stackKey`, as in `makePlaylist`), so a short event over a long one cuts a gap into it. A muted event
+plays nothing; with `editing.treatMutedAudioLikeDeleted` off it also silences what lies behind it. `range` (`start`
+and `end` in sample frames, the From Left to Right Locator option) exports only what lies in it, moved to the file's
+start. With `embedMedia` (the default, Export All to One File) WAV and AIFF media files go into the OMF file as they
+are; without it (Export Media File References), and for media files of other formats, the file refers to them by
+their path. A media file that can't be read is refused before anything is written. Not exported yet: Copy
 Media and the media destination, Consolidate Events with handles, clip volume, fades, sample size, quantizing to
 frames and OMF 1.0; warped clips are written as if they played unwarped.
 
@@ -57,13 +59,16 @@ embedded when a media data object (`WAVE` or `AIFC`) has its mob ID, and otherwi
 names.
 
 The export (`src/engine/omf/omfwriter.cpp` writes the container) puts a composition mob with a track for each exported
-track at the project's sample rate, whose clips refer to a master mob for each pool clip (named after it), which
-plays its media file's source mob. Embedded media are copied into the file in chunks when it is saved; the 32-bit
-offsets of the container limit a file to 4 GiB. A header object lists the mobs and the media data. The import's
-tests write their files with the same writer, in both byte orders and with references in the object and in a
+track at the project's sample rate, whose clips refer to a master mob for each pool clip (named after it), which plays
+its media file's source mob. Mob IDs are a random major number for each export and the mob's number, since an ID names a
+mob across files. A source mob's media descriptor (`WAVD` or `AIFD`) holds in its Summary the media file's header up to
+the samples, which readers take the media's format from; a media file in another format gets a WAV header of its sample
+rate, channels and sample format, and is referenced. Embedded media are copied into the file in chunks when it is saved;
+the 32-bit offsets of the container limit a file to 4 GiB. A header object lists the mobs and the media data. The
+import's tests write their files with the same writer, in both byte orders and with references in the object and in a
 reference list.
 
 The reader was written from the format's description and checked against files built by the tests (both byte orders,
 references in the object and in a reference list, a table of contents in 1 KiB blocks, clips in an effect and in a
-nested scope), not yet against files from other applications, and neither was the export: a file another reader handles that this
-one doesn't, or an exported file another application can't read, is a bug to report with the file.
+nested scope), not yet against files from other applications, and neither was the export: a file another reader
+handles that this one doesn't, or an exported file another application can't read, is a bug to report with the file.

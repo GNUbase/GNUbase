@@ -77,12 +77,19 @@ namespace gnubase::engine::omf
 		set(object, std::move(name), "omfi:Rational", std::move(bytes));
 	}
 
-	void Writer::uid(uint32_t object, std::string name, uint32_t mob)
+	void Writer::uid(uint32_t object, std::string name, uint32_t major, uint32_t minor)
 	{
 		std::vector<uint8_t> bytes = number(7, 4); // prefix, major, minor
-		append(bytes, number(mob, 4));
-		append(bytes, number(0, 4));
+		append(bytes, number(major, 4));
+		append(bytes, number(minor, 4));
 		set(object, std::move(name), "omfi:UID", std::move(bytes));
+	}
+
+	void Writer::timeStamp(uint32_t object, std::string name, uint32_t seconds)
+	{
+		std::vector<uint8_t> bytes = number(seconds, 4);
+		bytes.push_back(1); // IsGMT
+		set(object, std::move(name), "omfi:TimeStamp", std::move(bytes));
 	}
 
 	void Writer::reference(uint32_t object, std::string name, uint32_t target)

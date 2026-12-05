@@ -1055,6 +1055,156 @@ TEST_CASE("omfFile.export writes audio tracks into an OMF 2.0 file that omfFile.
 
 namespace
 {
+	// An engine with clips of media files in a folder and linear audio tracks, which exports OMF files into it and
+	// imports them into another engine.
+	struct OmfExport
+	{
+		test::TempDir dir;
+		Engine engine{gnubase::audio::makeBackends(), dir.path() / "settings"};
+		Client client{engine};
+		Engine importing{gnubase::audio::makeBackends(), dir.path() / "importing"};
+		Client reader{importing};
+
+		Json clip(const char* file)
+		{
+			const Json media = run(client, "media.add", {{"path", utf8(dir.path() / file)}}).at("media").at("id");
+			return run(client, "clip.add", {{"media", media}, {"name", file}}).at("clip").at("id");
+		}
+
+		Json track()
+		{
+			return run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+		}
+
+		Json event(const Json& on, const Json& of, int64_t position, int64_t offset, int64_t length)
+		{
+			return run(client, "audioEvent.add",
+				{{"track", on}, {"clip", of}, {"position", position}, {"offset", offset}, {"length", length}})
+				.at("event")
+				.at("id");
+		}
+
+		// The events the export of a track plays, as omfFile.import puts them on tracks: [position, offset,
+		// length] each.
+		Json exported(const Json& track)
+		{
+			const fs::path file = dir.path() / "out.omf";
+			run(client, "omfFile.export", {{"file", utf8(file)}, {"tracks", {track}}, {"embedMedia", false}});
+			const Json result = run(reader, "omfFile.import", {{"file", utf8(file)}});
+			const Json project = run(reader, "project.get");
+			Json events = Json::array();
+			for (const Json& id : result.at("events"))
+			{
+				const Json found = byId(project.at("audioEvents"), id);
+				events.push_back({found.at("position"), found.at("offset"), found.at("length")});
+			}
+			return events;
+		}
+	};
+}
+
+TEST_CASE("omfFile.export plays where events overlap what the stack plays, as playback does", "[integration]")
+{
+	OmfExport f;
+	writeFile(f.dir.path() / "long.wav", 96000, 1);
+	const Json clip = f.clip("long.wav");
+
+	// A short event added over a long one cuts a gap into it; the long one plays on after it.
+	const Json over = f.track();
+	f.event(over, clip, 0, 0, 96000);
+	f.event(over, clip, 24000, 0, 24000);
+	CHECK(f.exported(over) == Json::parse("[[0, 0, 24000], [24000, 0, 24000], [48000, 48000, 48000]]"));
+
+	// An earlier-starting event brought to the front plays over a later-starting one.
+	const Json front = f.track();
+	const Json first = f.event(front, clip, 0, 0, 48000);
+	f.event(front, clip, 24000, 0, 48000);
+	run(f.client, "event.toFront", {{"events", {first}}});
+	CHECK(f.exported(front) == Json::parse("[[0, 0, 48000], [48000, 24000, 24000]]"));
+
+	// A muted event in front hides nothing when treated as deleted, else it silences what lies behind it.
+	const Json muted = f.track();
+	f.event(muted, clip, 0, 0, 96000);
+	run(f.client, "audioEvent.set", {{"event", f.event(muted, clip, 24000, 0, 24000)}, {"mute", true}});
+	CHECK(f.exported(muted) == Json::parse("[[0, 0, 96000]]"));
+	run(f.client, "settings.set", {{"key", "editing.treatMutedAudioLikeDeleted"}, {"value", false}});
+	CHECK(f.exported(muted) == Json::parse("[[0, 0, 24000], [48000, 48000, 48000]]"));
+}
+
+TEST_CASE("omfFile.export cuts events to their part, leaves out a muted part's and exports no track for none",
+	"[integration]")
+{
+	OmfExport f;
+	writeFile(f.dir.path() / "long.wav", 96000, 1);
+	const Json clip = f.clip("long.wav");
+	const Json track = f.track();
+	const Json first = f.event(track, clip, 0, 0, 48000);
+	const Json second = f.event(track, clip, 60000, 0, 12000);
+	const Json part = run(f.client, "event.toPart", {{"events", {first, second}}}).at("events").at(0);
+	run(f.client, "event.resize", {{"events", {part}}, {"edge", "start"}, {"delta", 12000}});
+	run(f.client, "event.resize", {{"events", {part}}, {"edge", "end"}, {"delta", -6000}});
+	CHECK(f.exported(track) == Json::parse("[[12000, 12000, 36000], [60000, 0, 6000]]"));
+	run(f.client, "event.set", {{"events", {part}}, {"mute", true}});
+	CHECK(f.exported(track) == Json::array());
+
+	CHECK(run(f.client, "omfFile.export", {{"file", utf8(f.dir.path() / "none.omf")}, {"tracks", Json::array()}}) ==
+		Json{{"tracks", 0}, {"events", 0}});
+	CHECK(run(f.reader, "omfFile.tracks", {{"file", utf8(f.dir.path() / "none.omf")}}).at("tracks").empty());
+}
+
+TEST_CASE(
+	"omfFile.export describes media by their header, embeds AIFF files and refers to other formats", "[integration]")
+{
+	OmfExport f;
+	writeFile(f.dir.path() / "kick.wav", 4800, 1);
+	writeFile(f.dir.path() / "snare.aif", 4800, 2, 48000.0, AudioFormat::Aiff, SampleFormat::Int16);
+	writeFile(f.dir.path() / "hat.flac", 4800, 1, 48000.0, AudioFormat::Flac, SampleFormat::Int16);
+	const Json track = f.track();
+	f.event(track, f.clip("kick.wav"), 0, 0, 4800);
+	f.event(track, f.clip("snare.aif"), 4800, 0, 4800);
+	f.event(track, f.clip("hat.flac"), 9600, 0, 4800);
+	const std::vector<uint8_t> snare = fileBytes(f.dir.path() / "snare.aif");
+
+	// The media descriptors' Summary holds the media file's header up to its samples, also when it is referenced.
+	const fs::path references = f.dir.path() / "references.omf";
+	run(f.client, "omfFile.export", {{"file", utf8(references)}, {"embedMedia", false}});
+	const std::vector<uint8_t> written = fileBytes(references);
+	const auto contains = [&written](const std::vector<uint8_t>& bytes)
+	{ return std::search(written.begin(), written.end(), bytes.begin(), bytes.end()) != written.end(); };
+	const auto headerOf = [](const std::vector<uint8_t>& file, const char* samples)
+	{
+		const auto chunk = std::search(file.begin(), file.end(), samples, samples + 4);
+		REQUIRE(chunk != file.end());
+		return std::vector<uint8_t>(file.begin(), chunk + 8);
+	};
+	CHECK(contains(headerOf(fileBytes(f.dir.path() / "kick.wav"), "data")));
+	CHECK(contains(headerOf(snare, "SSND")));
+
+	// Mob IDs are each export's own: a second export of the same project differs.
+	run(f.client, "omfFile.export", {{"file", utf8(f.dir.path() / "again.omf")}, {"embedMedia", false}});
+	CHECK(fileBytes(f.dir.path() / "again.omf") != written);
+
+	// Embedded, the AIFF file comes back as it was; the FLAC file is referenced.
+	const fs::path embedded = f.dir.path() / "embedded.omf";
+	run(f.client, "omfFile.export", {{"file", utf8(embedded)}});
+	fs::remove(f.dir.path() / "snare.aif");
+	const Json result = run(f.reader, "omfFile.import", {{"file", utf8(embedded)}});
+	const Json project = run(f.reader, "project.get");
+	REQUIRE(result.at("media").size() == 3);
+	const fs::path snarePath =
+		fs::u8path(byId(project.at("media"), result.at("media")[1]).at("path").get<std::string>());
+	CHECK(snarePath.parent_path() == f.dir.path() / "importing" / "Recordings");
+	CHECK(fileBytes(snarePath) == snare);
+	CHECK(byId(project.at("media"), result.at("media")[2]).at("path") == utf8(f.dir.path() / "hat.flac"));
+
+	// An export that fails, as with an embedded media file gone, is refused and leaves no file behind.
+	const fs::path failed = f.dir.path() / "failed.omf";
+	CHECK_THAT(reject(f.client, "omfFile.export", {{"file", utf8(failed)}}), ContainsSubstring("snare"));
+	CHECK(!fs::exists(failed));
+}
+
+namespace
+{
 	namespace cd = gnubase::cd;
 
 	// An audio CD whose every sample tells its frame and channel apart. The first reads of each sector from the disc

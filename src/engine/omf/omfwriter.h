@@ -30,7 +30,8 @@ namespace gnubase::engine::omf
 		void integer(uint32_t object, std::string name, int64_t value, std::string type = "omfi:Int32");
 		void text(uint32_t object, std::string name, const std::string& value);
 		void rate(uint32_t object, std::string name, uint32_t numerator); // an omfi:Rational of numerator/1
-		void uid(uint32_t object, std::string name, uint32_t mob);        // a mob ID: 7, mob, 0
+		void uid(uint32_t object, std::string name, uint32_t major, uint32_t minor = 0); // a mob ID: 7, major, minor
+		void timeStamp(uint32_t object, std::string name, uint32_t seconds);             // since 1970, in GMT
 		void reference(uint32_t object, std::string name, uint32_t target);
 		void references(uint32_t object, std::string name, const std::vector<uint32_t>& targets);
 		// Throws Error (omf.h) when a file can't be read or written or the OMF file would be 4 GiB or more; the
