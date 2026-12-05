@@ -886,7 +886,9 @@ TEST_CASE("MIDI clock and timecode to MIDI output ports, with cycle jumps and st
 		return result.value;
 	};
 	run("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
-	run("sync.set", {{"sources", {{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Tape"}}}});
+	run("sync.set",
+		{{"sources",
+			{{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Tape"}, {"dropOutFrames", 100}}}});
 	run("audio.render", {{"frames", 64}}); // the new graph
 
 	const std::unique_ptr<gnubase::midi::Output> tape = backend.openOutput("Tape");
@@ -905,16 +907,17 @@ TEST_CASE("MIDI clock and timecode to MIDI output ports, with cycle jumps and st
 
 	const RecordViolations record;
 	sendTimecode(10);
-	run("audio.render", {{"frames", 2 * 64}}); // the first block publishes the lock, the second cues and chases
+	// The follower publishes a target half a second (375 blocks of 64) ahead, the render loop cues it and answers,
+	// and the timecode reaches it 375 blocks on, where playback starts.
+	run("audio.render", {{"frames", 376 * 64}});
 	CHECK(run("transport.get").at("playing") == true);
 	run("audio.render", {{"frames", 4800}});
 	sendTimecode(20);
-	run("audio.render",
-		{{"frames", 2 * 64}}); // the timecode jumps: the first block publishes, the second cues and chases
+	run("audio.render", {{"frames", 48000}}); // the timecode jumps: the same, at the master's new position
 	const Json transport = run("transport.get");
 	CHECK(transport.at("playing") == true);
-	CHECK(transport.at("position") == 963840 + (3 * 64)); // 20.08 s, a block before the block that started there
-	run("audio.render", {{"frames", 24000}}); // the timecode drops out: after 10 frames the follower stops playback
+	CHECK(transport.at("position") == 963840 + 24000 + (376 * 64)); // 20.08 s, half a second on, played on from there
+	run("audio.render", {{"frames", 200000}}); // the timecode drops out: after 100 frames the follower stops playback
 	CHECK(run("transport.get").at("playing") == false);
 
 	run("sync.set",

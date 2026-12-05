@@ -102,10 +102,10 @@ namespace gnubase::engine
 		// offline render loop cue there, so that the audio tracks' disk streams are ready where playback lands.
 		std::pair<time::Samples, uint64_t> cueTarget() const { return m_follower.cueTarget(); }
 		// The cue thread, or the offline render loop, after it cued the published target and its voices are buffered:
-		// tells the follower, which moves playback once the cue covers the target.
-		void acknowledgeCue(uint64_t sequence, time::Samples position, time::Samples window) noexcept
+		// tells the follower, which moves playback once the timecode reaches the cued target.
+		void acknowledgeCue(uint64_t sequence, time::Samples position) noexcept
 		{
-			m_follower.acknowledgeCue(sequence, position, window);
+			m_follower.acknowledgeCue(sequence, position);
 		}
 
 	private:

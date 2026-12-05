@@ -30,13 +30,12 @@ namespace gnubase::engine
 		static constexpr time::Samples g_keep = -2; // follow(): the transport goes on as it is
 		static constexpr time::Samples g_stop = -1; // follow(): the transport stops
 
-		// What the cue side last answered a published chase with: the publication's sequence number, where it cued,
-		// and how far ahead of that its cue places voices.
+		// What the cue side last answered a published chase with: the publication's sequence number and where it
+		// cued.
 		struct CueAck
 		{
 			uint64_t sequence = 0;
 			time::Samples position = 0;
-			time::Samples window = 0;
 		};
 
 		// Before the transport plays the block that starts at device frame blockStart: timecode has the quarter frames
@@ -48,8 +47,11 @@ namespace gnubase::engine
 		// that frame (it locks, or follows a jump or drift of more than a frame), g_stop or g_keep.
 		//
 		// A start or a move doesn't happen where the audio tracks' disk streams aren't cued yet: while it waits, the
-		// follower publishes where it will move playback (cueTarget), and moves only once the cue side has cued
-		// there and answered (acknowledgeCue), so that playback doesn't play silence where it lands (#2318).
+		// follower publishes where it will move playback (cueTarget) — a target far enough ahead to cover the cue,
+		// about half a second, kept fixed while the cue is pending — and moves playback to it in the block where the
+		// timecode reaches it, once the cue side has cued there and answered (acknowledgeCue), so that the block
+		// plays from a voice waiting there instead of silence (#2318). If the answer comes after the timecode has
+		// passed the published target, it publishes a new one further ahead.
 		time::Samples follow(const audio::MidiBuffer& timecode, int64_t blockStart, uint32_t frames, uint32_t latency,
 			bool playing, time::Samples position, double sampleRate, time::FrameRate projectRate, double startTime,
 			const FollowOptions& options) noexcept;
@@ -64,10 +66,10 @@ namespace gnubase::engine
 		std::pair<time::Samples, uint64_t> cueTarget() const { return m_cueTarget.load(); }
 
 		// The cue thread, or the offline render loop, after it cued the published chase target and its voices are
-		// buffered: tells the follower, which moves playback once the cue covers the target.
-		void acknowledgeCue(uint64_t sequence, time::Samples position, time::Samples window) noexcept
+		// buffered: tells the follower, which moves playback once the timecode reaches the cued target.
+		void acknowledgeCue(uint64_t sequence, time::Samples position) noexcept
 		{
-			m_cueAck.tryPush(CueAck{sequence, position, window});
+			m_cueAck.tryPush(CueAck{sequence, position});
 		}
 
 	private:
@@ -93,6 +95,7 @@ namespace gnubase::engine
 		// Where the timecode is at the current block's first frame, once it is known (m_known).
 		time::Samples m_target = 0;
 		bool m_pending = false;         // a start or move is published and waits for its cue
+		time::Samples m_publish = 0;    // the published target, fixed while the cue is pending
 		uint64_t m_sequence = 0;        // the last published sequence number, counted up across resets
 		uint64_t m_pendingSequence = 0; // the first sequence of the pending chase
 		CueAck m_ack;                   // the latest acknowledgement the cue side sent

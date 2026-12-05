@@ -42,6 +42,7 @@ namespace gnubase::engine
 		m_lockedCode = -1;
 		m_target = 0;
 		m_pending = false;
+		m_publish = 0;
 		m_pendingSequence = 0;
 		m_ack = CueAck{};
 		publish(0, 0);
@@ -174,17 +175,22 @@ namespace gnubase::engine
 			return to;
 		}
 		// A start or a move doesn't happen where the audio tracks' disk streams aren't cued yet: publish where the
-		// timecode will be at the next block's first frame, where a chase in that block lands, and wait for the cue
-		// side to cue there and answer. Once its cue is at the target (within a block), the transport moves to where
-		// that cue is, so that the block plays from a voice waiting there, not silence (#2318). Until then it goes
-		// on as it is.
+		// timecode will be far enough ahead to cover the cue — about half a second, a whole number of blocks — and
+		// keep that target fixed while the cue is pending. Once the cue side has cued there and answered, move
+		// playback to it in the block where the timecode reaches it, so that the block plays from a voice waiting
+		// there, not silence (#2318). If the answer comes after the timecode has passed the published target, publish
+		// a new one further ahead. Until then the transport goes on as it is.
+		const time::Samples horizon =
+			((std::llround(sampleRate / 2.0) + frames - 1) / frames) * static_cast<time::Samples>(frames);
 		if (!m_pending)
 		{
 			m_pending = true;
-			m_pendingSequence = m_sequence + 1;
+			m_publish = std::min(to + horizon, time::g_maxPosition);
+			m_pendingSequence = ++m_sequence;
+			publish(m_publish, m_pendingSequence);
 		}
-		publish(std::min(to + frames, time::g_maxPosition), ++m_sequence);
-		if (m_ack.sequence >= m_pendingSequence && std::llabs(m_ack.position - to) <= frames)
+		const bool cued = m_ack.sequence >= m_pendingSequence && m_ack.position == m_publish;
+		if (cued && to >= m_publish && to - m_publish <= frames)
 		{
 			m_pending = false;
 			publish(to, 0);
@@ -193,7 +199,13 @@ namespace gnubase::engine
 				m_locked = true;
 				m_lockedCode = m_code;
 			}
-			return m_ack.position;
+			return m_publish;
+		}
+		if (to >= m_publish) // the answer came too late, or the timecode jumped past the target: publish further ahead
+		{
+			m_publish = std::min(to + horizon, time::g_maxPosition);
+			m_pendingSequence = ++m_sequence;
+			publish(m_publish, m_pendingSequence);
 		}
 		return g_keep;
 	}

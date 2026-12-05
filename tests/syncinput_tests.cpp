@@ -13,9 +13,11 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -42,19 +44,24 @@ namespace
 		int64_t master = 0; // the master's position
 		bool playing = false;
 		int64_t position = 0;
-		int64_t block = 0;   // the device frame the next block starts at
-		int64_t lastQf = -1; // the device frame the last quarter frame came in at
+		int64_t block = 0;         // the device frame the next block starts at
+		int64_t lastQf = -1;       // the device frame the last quarter frame came in at
+		uint32_t frames = g_block; // the block size, as on a device
+		int cueDelay = 0;          // blocks the cue side waits before answering a publication
 		gnubase::audio::MidiBuffer pending{1024};
+		// Publications waiting for their answer: where, which sequence, and the block it was published in.
+		std::deque<std::tuple<gnubase::time::Samples, uint64_t, int64_t>> unanswered;
+		uint64_t pushedSequence = 0; // the last publication taken note of
 
 		// One block: what the follower makes of the quarter frames that came in, as follow returns it. Afterwards
-		// the cue side answers a published chase: it cues where the follower will move playback, well ahead, and
-		// acknowledges it, as the cue thread and the offline render loop do (#2318).
+		// the cue side answers a published chase — after cueDelay blocks — as the cue thread and the offline render
+		// loop do: it cues where the follower will move playback and acknowledges it (#2318).
 		int64_t step()
 		{
 			for (const gnubase::audio::MidiMessage& message : pending)
 				lastQf = block + message.offset;
 			const int64_t to =
-				follower.follow(pending, block, g_block, 0, playing, position, 48000.0, rate, startTime, options);
+				follower.follow(pending, block, frames, 0, playing, position, 48000.0, rate, startTime, options);
 			if (to >= 0)
 			{
 				playing = true;
@@ -65,24 +72,32 @@ namespace
 				playing = false;
 			}
 			if (playing)
-				position += g_block;
+				position += frames;
 			pending.clear();
 			if (sending)
 			{
-				std::vector<graph::TransportSegment> segment{{0, g_block, master}};
+				std::vector<graph::TransportSegment> segment{{0, frames, master}};
 				graph::TransportBlock transport;
 				transport.playing = true;
 				transport.segments = segment.data();
 				transport.segmentCount = 1;
-				generator.process(transport, g_block, gnubase::time::TempoMap{120.0}, 48000.0, masterRate, masterStart,
-					SyncOptions{});
+				generator.process(
+					transport, frames, gnubase::time::TempoMap{120.0}, 48000.0, masterRate, masterStart, SyncOptions{});
 				pending = generator.mtc();
-				master += g_block;
+				master += frames;
 			}
-			block += g_block;
+			block += frames;
 			const auto [target, sequence] = follower.cueTarget();
-			if (sequence != 0)
-				follower.acknowledgeCue(sequence, target, 8 * static_cast<int64_t>(g_block));
+			if (sequence != 0 && sequence != pushedSequence)
+			{
+				unanswered.emplace_back(target, sequence, block);
+				pushedSequence = sequence;
+			}
+			while (!unanswered.empty() && block - std::get<2>(unanswered.front()) >= cueDelay)
+			{
+				follower.acknowledgeCue(std::get<1>(unanswered.front()), std::get<0>(unanswered.front()));
+				unanswered.pop_front();
+			}
 			return to;
 		}
 
@@ -115,9 +130,10 @@ TEST_CASE("the follower locks to MIDI timecode at the master's position after Lo
 		chase.rate = rate;
 		chase.masterRate = rate;
 		CHECK(chase.step() == SyncFollower::g_keep); // nothing came in yet
-		// The first full timecode (2 frames) is enough: playback starts where the master is. until() moves the master,
-		// so it runs before the check reads it: the operands of == are unsequenced.
-		const int64_t to = chase.until(3);
+		// The first full timecode (2 frames) is enough: playback starts where the master is, once the timecode has
+		// reached the target the follower published for its cue (about half a second ahead). until() moves the
+		// master, so it runs before the check reads it: the operands of == are unsequenced.
+		const int64_t to = chase.until(10);
 		CHECK(to == chase.master - g_block);
 		CHECK(chase.follower.locked());
 		for (int i = 0; i < 20; ++i)
@@ -127,9 +143,10 @@ TEST_CASE("the follower locks to MIDI timecode at the master's position after Lo
 	SECTION("more Lock Frames wait for more timecode")
 	{
 		chase.options.lockFrames = 6; // 24 quarter frames, a 480 frames each
-		// The lock is decided one block after the 24th quarter frame, and chased in the block after its cue.
-		CHECK(chase.until() == 4 * g_block);
-		CHECK(chase.block == 5 * g_block);
+		// The lock is decided after the 24th quarter frame, published half a second ahead, and chased when the
+		// timecode reaches that.
+		CHECK(chase.until() == 9 * g_block);
+		CHECK(chase.block == 10 * g_block);
 	}
 	SECTION("timecode before the project's start time waits for it")
 	{
@@ -139,6 +156,30 @@ TEST_CASE("the follower locks to MIDI timecode at the master's position after Lo
 		CHECK(to == chase.master - g_block - 48000);
 		CHECK(chase.master - g_block >= 48000);
 	}
+}
+
+TEST_CASE("the follower locks where the cue is when the cue side answers many blocks late", "[unit]")
+{
+	Chase chase;
+	chase.frames = 256;  // a device's block: 50 of them are 267 ms, within the half second the target lies ahead
+	chase.cueDelay = 50; // the cue side answers 50 blocks after the publication
+	CHECK(chase.step() == SyncFollower::g_keep); // nothing came in yet
+	// Where the follower first publishes it will move playback: about half a second ahead of the timecode.
+	int64_t published = 0;
+	for (int i = 0; i < 30 && published == 0; ++i)
+	{
+		chase.step();
+		const auto [target, sequence] = chase.follower.cueTarget();
+		if (sequence != 0)
+			published = target;
+	}
+	REQUIRE(published != 0);
+	// The answer comes 50 blocks after the publication; the timecode reaches the published target later still, and
+	// the follower locks there, where the cue is.
+	const int64_t to = chase.until(300);
+	REQUIRE(to >= 0);
+	CHECK(to == published);
+	CHECK(chase.follower.locked());
 }
 
 TEST_CASE("the follower stops after Drop Out Frames without timecode and waits Inhibit Restart before it locks again",
@@ -171,8 +212,8 @@ TEST_CASE("the follower follows a jump of the timecode and a stop of the transpo
 	SECTION("a jump moves playback to the master's new position")
 	{
 		chase.step();
-		chase.master = 480000; // the master locates 10 s on
-		const int64_t to = chase.until(3);
+		chase.master = 480000;              // the master locates 10 s on
+		const int64_t to = chase.until(50); // published half a second ahead, chased when the timecode reaches it
 		CHECK(to == chase.master - g_block);
 		CHECK(chase.playing);
 	}
@@ -237,24 +278,23 @@ TEST_CASE("sync.set follows MIDI timecode that comes in at a MIDI input and stop
 	CHECK(run(client, "transport.get").at("playing") == false);
 
 	sendTimecode(*tape);
-	run(client, "audio.render",
-		{{"frames", 2 * g_block}}); // the first block publishes the lock, the second cues and chases
+	// The follower publishes a target about half a second ahead, the render loop cues it and answers, and the
+	// timecode reaches it six blocks later, where playback starts.
+	run(client, "audio.render", {{"frames", 7 * g_block}});
 	Json transport = run(client, "transport.get");
 	CHECK(transport.at("playing") == true);
 	// The last quarter frame was 10.08 s, a block before the block that started there, which played.
-	CHECK(transport.at("position") == 483840 + (3 * g_block));
-	run(client, "audio.render", {{"frames", 3 * g_block}}); // 12288 frames without timecode: within 10 frames
-	CHECK(run(client, "transport.get").at("playing") == true);
-	run(client, "audio.render", {{"frames", g_block}});
+	CHECK(transport.at("position") == 483840 + (8 * g_block));
+	run(client, "audio.render", {{"frames", g_block}}); // the timecode dropped out: playback stops
 	transport = run(client, "transport.get");
 	CHECK(transport.at("playing") == false);
-	CHECK(transport.at("position") == 483840 + (6 * g_block)); // four blocks played from the lock, then it stopped
+	CHECK(transport.at("position") == 483840 + (8 * g_block)); // it stopped where the lock had played to
 
 	// A newly opened device counts its frames from 0 again: the follower locks as before.
 	run(client, "audio.setDevice", {{"blockSize", g_block}, {"inputChannels", 0}});
 	run(client, "audio.render", {{"frames", 64}});
 	sendTimecode(*tape);
-	run(client, "audio.render", {{"frames", 2 * g_block}});
+	run(client, "audio.render", {{"frames", 7 * g_block}});
 	CHECK(run(client, "transport.get").at("playing") == true);
 
 	// mtcInput all, the default: timecode at any MIDI input.
@@ -262,7 +302,7 @@ TEST_CASE("sync.set follows MIDI timecode that comes in at a MIDI input and stop
 	run(client, "sync.set", {{"sources", {{"mtcInput", "all"}}}});
 	run(client, "audio.render", {{"frames", g_block}});
 	sendTimecode(*other);
-	run(client, "audio.render", {{"frames", 2 * g_block}});
+	run(client, "audio.render", {{"frames", 7 * g_block}});
 	CHECK(run(client, "transport.get").at("playing") == true);
 }
 
@@ -276,8 +316,8 @@ TEST_CASE(
 	midi.push_back(std::move(dummy));
 	Engine engine(gnubase::audio::makeBackends(), {}, std::move(midi));
 	Client client(engine);
-	constexpr uint32_t block = 512;
-	run(client, "audio.setDevice", {{"blockSize", block}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	constexpr uint32_t block = 2048;
+	run(client, "audio.setDevice", {{"blockSize", block}, {"inputChannels", 0}, {"captureSeconds", 2}});
 
 	// A ramp file: every frame's sample is (frame + 1) / 65536, so the output can be checked frame by frame.
 	const gnubase::test::TempDir dir;
@@ -329,11 +369,12 @@ TEST_CASE(
 	for (int i = 0; i < 2; ++i)
 		renderBlock(); // stopped: no timecode yet
 	sendTimecode(10);
-	for (int i = 0; i < 4; ++i)
-		renderBlock(); // the lock: one block publishes it, the next cues there and chases
+	for (int i = 0; i < 14; ++i)
+		renderBlock(); // the lock: published half a second ahead, cued and answered, chased when the timecode reaches
+					   // it
 	sendTimecode(20);
-	for (int i = 0; i < 4; ++i)
-		renderBlock(); // the jump: one block publishes it, the next cues there and chases
+	for (int i = 0; i < 14; ++i)
+		renderBlock(); // the jump: the same, at the master's new position
 
 	// Every frame that played is the ramp at its position, and none of them is silent; the frames before the lock
 	// are silent, as the transport stood. No dropouts anywhere. The capture starts after the 64 frames the first

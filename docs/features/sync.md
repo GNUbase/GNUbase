@@ -57,10 +57,13 @@ master sends, as the tests check. Playback starts and stops on the audio thread 
 thread takes it over as it does a stop after a punch out.
 
 A start or a move doesn't happen where the audio tracks' disk streams aren't cued yet (#2318): while the follower has a
-lock or a correction to make, it publishes where it will move playback (`SyncFollower::cueTarget`), and the cue thread
-— or the offline render loop, before each block — cues the streams there and answers once their voices are buffered
-(`acknowledgeCue`). Only then does the follower move playback, so the block it lands on plays with voices instead of
-silence, counted as dropouts; until then the transport goes on as it is. A stop needs no cue and happens at once.
+lock or a correction to make, it publishes where it will move playback (`SyncFollower::cueTarget`) — a target about
+half a second ahead of the timecode, a whole number of blocks, kept fixed while the cue is pending. The cue thread —
+or the offline render loop, before each block — cues the streams there and answers once their voices are buffered
+(`acknowledgeCue`). The follower moves playback to the cued target in the block where the timecode reaches it, so that
+block plays from a voice waiting there instead of silence, counted as dropouts; until then the transport goes on as it
+is, and if the answer comes after the timecode has passed the published target, the follower publishes a new one
+further ahead. A stop needs no cue and happens at once.
 
 ## Timing
 
@@ -88,10 +91,11 @@ clocks or none for a while; so is a start time or frame rate change for MTC.
 ## Tests
 
 `tests/syncinput_tests.cpp`: the follower locked to a `SyncGenerator` master at its exact position at every project
-frame rate, after more Lock Frames, and with a timecode before the start time; Drop Out Frames and Inhibit Restart; a
+frame rate, after more Lock Frames, and with a timecode before the start time; it locks where the cue is when the cue
+side answers 50 blocks after the publication; Drop Out Frames and Inhibit Restart; a
 jump of the master, a stop here and Auto-Detect Frame Rate Changes on and off; and `sync.set` following quarter frames
 sent to a dummy loopback port through the dummy device, until they drop out, again after the device opens anew, and
-not from another input unless `mtcInput` is `all`. With the cue side answering each published chase, an audio track's
+not from another input unless `mtcInput` is `all`. With the render loop answering each published chase, an audio track's
 ramp file renders through a lock and a jump of the master frame by frame, without silence where playback runs and
 without dropouts (#2318). `tests/rtcheck_tests.cpp` follows the engine's own timecode through
 a loopback under the RT checker: it locks, follows the cycle's jumps and stops when the timecode drops out.
