@@ -20,14 +20,15 @@ namespace gnubase::test
 		CommandHolds(const CommandHolds&) = delete;
 		CommandHolds& operator=(const CommandHolds&) = delete;
 
-		// The command's handler, on the engine's command thread. It gives up after 30 s, so that an engine that is
-		// stopping can end even if the test never releases it.
+		// The command's handler, on the engine's command thread. It waits for its release however long that takes, so
+		// that a slow machine (e.g. a sanitizer build) can't end a hold the test still counts on; ReleaseHolds lets it
+		// go when the test ends.
 		engine::Json hold()
 		{
 			std::unique_lock lock(mutex);
 			const size_t own = entered++;
 			changed.notify_all();
-			changed.wait_for(lock, std::chrono::seconds(30), [this, own] { return released > own; });
+			changed.wait(lock, [this, own] { return released > own; });
 			return engine::Json::object();
 		}
 
@@ -55,8 +56,8 @@ namespace gnubase::test
 	};
 
 	// Lets every run of holds go when it goes. Declared after the fixture, it goes before the fixture's engine waits
-	// for its command thread to end, so that a test that fails while a run is held ends at once, not after hold()'s
-	// 30 s (#1308). The holds themselves are declared before the fixture: the engine's command thread waits in them.
+	// for its command thread to end, so that a test that fails while a run is held ends at once instead of waiting for
+	// ever (#1308). The holds themselves are declared before the fixture: the engine's command thread waits in them.
 	struct ReleaseHolds
 	{
 		CommandHolds& holds;

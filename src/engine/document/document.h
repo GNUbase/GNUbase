@@ -953,6 +953,8 @@ namespace gnubase::engine
 		// Where in its pattern a pattern event starts, in ticks: how far the pattern went before it, after a split or
 		// a start sized later (earlier: below 0), so that it continues the pattern.
 		time::Ticks patternOffset = 0;
+		// Made by Convert Hitpoints to MIDI Notes, which replaces it when it converts to its track again (#753).
+		bool fromHitpoints = false;
 	};
 
 	// A frozen track's rendered audio (#116, reference manual pp. 219-220): a file of the project's media folder's
@@ -2227,9 +2229,9 @@ namespace gnubase::engine
 	inline bool sameProperties(const MidiPart& a, const MidiPart& b)
 	{
 		return std::tie(a.id, a.track, a.name, a.position, a.length, a.mute, a.lock, a.shared, a.color, a.lane,
-				   a.transpose, a.velocity, a.rootKey, a.independent, a.pattern, a.patternOffset) ==
+				   a.transpose, a.velocity, a.rootKey, a.independent, a.pattern, a.patternOffset, a.fromHitpoints) ==
 			std::tie(b.id, b.track, b.name, b.position, b.length, b.mute, b.lock, b.shared, b.color, b.lane,
-				b.transpose, b.velocity, b.rootKey, b.independent, b.pattern, b.patternOffset);
+				b.transpose, b.velocity, b.rootKey, b.independent, b.pattern, b.patternOffset, b.fromHitpoints);
 	}
 
 	inline bool operator==(const ProjectColor& a, const ProjectColor& b)

@@ -1335,6 +1335,7 @@ namespace gnubase::app
 			"Opens the project rule editor, which finds tracks, parts and events and changes, deletes or selects them.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{ openDialog(window, "rule-editor.rml", {{"target", "projectRules"}}); }});
+		addConvertTracks();
 		m_lua.addFunction("ui.projectSelection",
 			[this](const engine::Json& /*parameters*/)
 			{
@@ -1733,6 +1734,11 @@ namespace gnubase::app
 
 	void AppUi::addStrips()
 	{
+		// The project window's strips dock at its top or bottom (#1322); the transport bar also floats in a window of
+		// its own, its context menu, the setup pane, getting the dock items from the docking system as the others'.
+		m_docking.addStrip({"toolbar", "project", "Toolbar", {}});
+		m_docking.addStrip({"infoLine", "project", "Info Line", {}});
+		m_docking.addStrip({"statusLine", "project", "Status Line", {}});
 		m_docking.addStrip({"transportBar", "project", "Transport Bar", [this](Rml::Element& element)
 			{
 				ui::Window* window = nullptr;
@@ -1918,24 +1924,6 @@ namespace gnubase::app
 			for (int i = root.GetNumChildren() - 1; i >= 0; --i)
 				if (root.GetChild(i)->HasAttribute("divider"))
 					root.RemoveChild(root.GetChild(i));
-		// The transport bar's context menu also docks the bar at the project window's top or bottom, or floats it in
-		// a window of its own (#1322); the panel's doesn't, the panel being a window of its own already.
-		if (fill && root.HasAttribute("fit"))
-			if (Rml::Element* pane = root.QuerySelector("menu#transport-setup"))
-				if (Rml::ElementDocument* document = root.GetOwnerDocument())
-				{
-					Rml::Element* at = pane->GetFirstChild();
-					for (const auto& [place, label] : {std::pair{"floating", "Float in Window"},
-							 {"bottom", "Dock at Bottom"}, {"top", "Dock at Top"}})
-					{
-						Rml::ElementPtr item = document->CreateElement("menuitem");
-						item->SetAttribute("type", "toggle");
-						item->SetAttribute("strip-place", place);
-						item->SetInnerRML(label);
-						pane->InsertBefore(std::move(item), at);
-					}
-					pane->InsertBefore(document->CreateElement("menuseparator"), at);
-				}
 		const ui::WindowId id = window.id();
 		auto controls = std::make_unique<ui::TransportControls>(
 			m_engine, m_binding, root,
@@ -3030,6 +3018,8 @@ namespace gnubase::app
 		m_sampleEditor.editor = std::make_unique<ui::SampleEditor>(m_binding, *root);
 		m_sampleEditor.editor->onRegionDrop(
 			[this](const engine::Json& region, float x, float y) { dropSampleRegion(region, x, y); });
+		m_sampleEditor.editor->onSelectedTracks(
+			[this] { return m_trackList ? m_trackList->selection() : std::vector<uint64_t>{}; });
 		// The quantize functions of the sample editor's toolbar (p. 367), on the event it edits (quantizeTarget).
 		if (Rml::Element* quantize = document->GetElementById("toolbar-quantize"))
 			m_sampleEditor.quantize =
@@ -3770,6 +3760,44 @@ namespace gnubase::app
 			openAudioFunction(file, window.id() == m_sampleEditor.window);
 		}
 		return true;
+	}
+
+	// Project > Convert Tracks (reference manual pp. 209-212, docs/features/multichannel-tracks.md): the two
+	// dialogs that split multichannel tracks into mono ones and merge mono tracks into multichannel ones.
+	void AppUi::addConvertTracks()
+	{
+		m_keys.add(
+			{"project.convertSplitToMono", "Opens the dialog that splits multichannel audio tracks into mono tracks.",
+				[this](ui::Window& window, Rml::Element* /*zone*/)
+				{ openOnce(window, "split-to-mono.rml", m_splitToMono); }});
+		m_keys.add({"project.convertMergeToMultiChannel",
+			"Opens the dialog that merges mono audio tracks into multichannel tracks.",
+			[this](ui::Window& window, Rml::Element* /*zone*/)
+			{ openOnce(window, "merge-to-multichannel.rml", m_mergeToMultiChannel); }});
+		// Each waits for an audio track it can convert: one with more than one channel to split, one mono one to
+		// merge, neither frozen.
+		const auto convertible = [this](bool mono)
+		{
+			if (m_eventDisplay == nullptr || !m_eventDisplay->project().is_object())
+				return false;
+			const engine::Json& project = m_eventDisplay->project();
+			std::map<uint64_t, int> channels; // a channel's count
+			for (const engine::Json& channel : project.at("channels"))
+				channels[channel.at("id").get<uint64_t>()] = channel.at("channels").get<int>();
+			for (const engine::Json& track : project.at("tracks"))
+				if (track.at("type") == "audio" && track.at("channel") != 0 &&
+					track.value("frozen", engine::Json()).is_null())
+				{
+					const auto found = channels.find(track.at("channel").get<uint64_t>());
+					if (found != channels.end() && (mono ? found->second == 1 : found->second > 1))
+						return true;
+				}
+			return false;
+		};
+		m_keys.enableWhen(
+			"project.convertSplitToMono", [convertible](ui::Window&, Rml::Element*) { return convertible(false); });
+		m_keys.enableWhen("project.convertMergeToMultiChannel",
+			[convertible](ui::Window&, Rml::Element*) { return convertible(true); });
 	}
 
 	void AppUi::addAudioFunctions()

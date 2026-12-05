@@ -132,6 +132,7 @@ add_library(gnubase-engine STATIC
 	document/audiofilecommands.cpp
 	document/audiofunctions.cpp document/audiofunctions.h
 	document/audioquantize.cpp document/audioquantize.h
+	document/automationtrim.cpp document/automationtrim.h
 	document/channelformat.cpp document/channelformat.h
 	document/channelsettings.cpp document/channelsettings.h
 	document/chordpads.cpp document/chordpads.h
@@ -226,6 +227,7 @@ add_library(gnubase-engine STATIC
 	midifile/midiconvert.cpp midifile/midiconvert.h
 	midifile/smf.cpp midifile/smf.h
 	omf/omf.cpp omf/omf.h
+	omf/omfwriter.cpp omf/omfwriter.h
 	peaks/peakcache.cpp peaks/peakcache.h
 	peaks/peaks.cpp peaks/peaks.h
 	plugins/hostmanager.cpp plugins/hostmanager.h

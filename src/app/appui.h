@@ -307,6 +307,8 @@ namespace gnubase::app
 		void addInstruments(); // the instrument rack, its window and track creation commands (#118)
 		void openInstrumentPanel(uint64_t channel);
 		void addAudioConnections();
+		// Project > Convert Tracks: the split to mono and merge to multi-channel dialogs (#169).
+		void addConvertTracks();
 		// Metronome Setup and the file picker that edits its custom click sound fields.
 		void addMetronomeSetup();
 		// Once a frame: lets go of the mixer windows the user closed, and the channel settings windows that follow show
@@ -521,24 +523,28 @@ namespace gnubase::app
 		std::map<ui::WindowId, std::unique_ptr<ui::MainMenu>> m_windowMenus;
 		Rml::ObserverPtr<Rml::Element> m_audioConnections;
 		Rml::ObserverPtr<Rml::Element> m_addBus;
-		Rml::ObserverPtr<Rml::Element> m_studioSetup;      // the open studio setup dialog's document
-		Rml::ObserverPtr<Rml::Element> m_midiDevices;      // the open MIDI device manager's document
-		Rml::ObserverPtr<Rml::Element> m_projectSetup;     // the open project setup dialog's document
-		Rml::ObserverPtr<Rml::Element> m_metronomeSetup;   // the open metronome setup dialog's document
-		Rml::ObserverPtr<Rml::Element> m_preferences;      // the open preferences dialog's document
-		std::weak_ptr<ui::PoolPanel> m_pool;               // the docking system owns it while it is there
-		std::weak_ptr<ui::Inspector> m_inspector;          // so too
-		std::weak_ptr<ui::SamplerPanel> m_sampler;         // so too
-		std::weak_ptr<ui::DrumMachinePanel> m_drums;       // so too
-		std::vector<ui::Subscription> m_poolResults;       // what the pool commands did, for the pool
-		std::vector<ui::Subscription> m_lockRecord;        // stops refused while recording is locked
-		Rml::ObserverPtr<Rml::Element> m_lockRecordDialog; // the open lock record dialog's document
-		Rml::ObserverPtr<Rml::Element> m_autoFades;        // the open auto fades dialog's document
-		Rml::ObserverPtr<Rml::Element> m_addTrack;         // the open add track dialog's document
-		Rml::ObserverPtr<Rml::Element> m_addRack;          // the open rack instrument dialog
-		Rml::ObserverPtr<Rml::Element> m_midiFunction;     // the open dialog of the MIDI menu's
-		Rml::ObserverPtr<Rml::Element> m_articulationMaps; // the articulation map setup (openOnce)
-		Rml::ObserverPtr<Rml::Element> m_drumMaps;         // the open drum map setup's document
+
+		Rml::ObserverPtr<Rml::Element> m_studioSetup;         // the open studio setup dialog's document
+		Rml::ObserverPtr<Rml::Element> m_midiDevices;         // the open MIDI device manager's document
+		Rml::ObserverPtr<Rml::Element> m_projectSetup;        // the open project setup dialog's document
+		Rml::ObserverPtr<Rml::Element> m_metronomeSetup;      // the open metronome setup dialog's document
+		Rml::ObserverPtr<Rml::Element> m_preferences;         // the open preferences dialog's document
+		std::weak_ptr<ui::PoolPanel> m_pool;                  // the docking system owns it while it is there
+		std::weak_ptr<ui::Inspector> m_inspector;             // so too
+		std::weak_ptr<ui::SamplerPanel> m_sampler;            // so too
+		std::weak_ptr<ui::DrumMachinePanel> m_drums;          // so too
+		std::vector<ui::Subscription> m_poolResults;          // what the pool commands did, for the pool
+		std::vector<ui::Subscription> m_lockRecord;           // stops refused while recording is locked
+		Rml::ObserverPtr<Rml::Element> m_lockRecordDialog;    // the open lock record dialog's document
+		Rml::ObserverPtr<Rml::Element> m_autoFades;           // the open auto fades dialog's document
+		Rml::ObserverPtr<Rml::Element> m_addTrack;            // the open add track dialog's document
+		Rml::ObserverPtr<Rml::Element> m_splitToMono;         // the open split to mono dialog's document
+		Rml::ObserverPtr<Rml::Element> m_mergeToMultiChannel; // the open merge to multichannel dialog's document
+		Rml::ObserverPtr<Rml::Element> m_addRack;             // the open rack instrument dialog
+		Rml::ObserverPtr<Rml::Element> m_midiFunction;        // the open dialog of the MIDI menu's
+		Rml::ObserverPtr<Rml::Element> m_articulationMaps;    // the articulation map setup (openOnce)
+		Rml::ObserverPtr<Rml::Element> m_drumMaps;            // the open drum map setup's document
+
 		// A mixer window: open while the shell has it; the app lets go of the mixer once the user closed the window.
 		struct MixerWindow
 		{

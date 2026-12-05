@@ -18,8 +18,8 @@ strips above and below a row of zones, where the main zone takes what the others
 | `splitter for="left"` | The splitter that sizes that zone or resizable element; `resize="next"` for one after it. It hides with its zone. |
 | `maincontrol=".track-list listview"` | On a zone: the selector of the control in it (the track list's list view in the project zone) that Tab focuses when the zone has no control that had the focus last. |
 | `resizable="trackList"` | An element inside a zone that a splitter sizes, such as the track list; `size` is its default size in dp, its width, or its height in a flex column. |
-| `strip="infoLine"` | A strip; `default="hidden"` hides it by default, `default="title-bar"` only where the title bar's context menu has Show Menu Bar to show it again, on Windows (#2092). A strip registered with `Docking::addStrip` is movable: it can dock at the window's top or bottom, or float in a window of its own (#1322) |
-| `strip-place="top|bottom|floating"` | A menu item, in a strip's context menu, that docks the strip at the window's top or bottom, or floats it in a window of its own; checked follows where the strip is (#1322) |
+| `strip="infoLine"` | A strip; `default="hidden"` hides it by default, `default="title-bar"` only where the title bar's context menu has Show Menu Bar to show it again, on Windows (#2092). A strip registered with `Docking::addStrip` is movable: it can dock at the window's top or bottom, by its grip or its context menu, and float in a window of its own if it has a `create` (#1322) |
+| `strip-place="top|bottom|floating"` | A menu item, in a strip's context menu, that docks the strip at the window's top or bottom, or floats it in a window of its own; checked follows where the strip is. A movable strip's context menu that has none gets them from the docking system (#1322) |
 | `toggle="left"` | A toggle button or menu item that shows or hides that zone or strip. |
 | `hide="lower"` | A button that hides that zone or strip, such as Close Lower Zone. |
 | `sections="channel"` | A container of the set of sections `channel`, such as each of the mixer's channels. Its children with `section="eq"` are the sections, with a `label` for the setup pane and `default="hidden"` to hide one by default. |
@@ -189,16 +189,25 @@ hand-edited or foreign value can't reach the layout as infinity.
 
 ## Moving strips (#1322)
 
-A strip registered with `Docking::addStrip` — the project window's transport bar is one — can dock at its window's top
-or bottom, or float in a window of its own. `Docking::setStripPlace` moves it and `stripPlace` says where it is; both go
+A strip registered with `Docking::addStrip` â€” the project window's toolbar, info line, status line and transport bar
+â€” can dock at its window's top or bottom; one registered with a `create` that fills it, the transport bar, can also
+float in a window of its own. `Docking::setStripPlace` moves it and `stripPlace` says where it is; both go
 through `ui.layout`, so MCP and Lua move a strip and read where it is with `settings.set` and `settings.get`, as they do
 the zones. Where a strip is in the document is its default place when `ui.layout` says nothing: above the zones "top",
 below them "bottom".
 
 - **Docked.** While it is docked, the strip's element sits before the zones (top) or after them (bottom) in the
-document's flex column, in the document's order among the others there. Its context menu — the transport bar's is its
-setup pane — has Dock at Top, Dock at Bottom and Float in Window (menu items with `strip-place`), checked at where the
-strip is.
+document's flex column, in the document's order among the others there. Its context menu â€” the transport bar's is its
+setup pane â€” has Dock at Top, Dock at Bottom and Float in Window (menu items with `strip-place`), checked at where the
+strip is; the docking system puts them at the top of a movable strip's context menu that has none, without Float in
+Window for a strip that can't float, so the toolbar's and the info line's setup panes have them too. The status line
+has no context menu, so only its grip moves it.
+- **Grip.** A movable strip gets the state class `.movable` and a grip (`.strip-grip`) as its first child, which the
+  style sheet puts in the strip's left padding, out of the flow, so the strip's content keeps its place. A drag on the
+  grip shows the drop indicator (`.strip-drop`, an element the docking system adds to the window's body, hidden until
+  then) at the window's top or bottom edge, whichever the pointer is nearer (classes `.top` and `.bottom`); dropping
+  the grip docks the strip there. A strip whose content is made again, such as the info line's, gets its grip and its
+  dock items back before the window draws next.
 - **Floating.** A floating strip is a top-level window of its own (`resources/ui/strip-window.rml`): the docking system
   gives its document the strip's title, copies the strip element's attributes and classes onto the document's `#strip`
   and fills it with the strip's `create`, as a panel's window does. The strip's element in the docking window hides
@@ -293,9 +302,9 @@ contents (p. 73) with the channel strip (#107), shown as its zone's one tab unti
 bottom, whose active tab has its marker on the side away from the panels; dragging a tab out of its zone to open it in a
 window; and after live reload, what the app fills outside panels (the transport bar and its sections, the event display,
 the mixer, editor and transport panel windows) stays empty until GNUbase opens again. Of the movable strips (#1322):
-dragging a strip by a grip, with a drop indicator at the window's top and bottom edges; the toolbar, the info line and
-the status line as movable strips, which need their fill moved into an addStrip create like the transport bar's; docking
-a strip inside a zone (left, right, lower).
+floating the toolbar, the info line and the status line in windows of their own, which needs their fill moved into an
+addStrip create like the transport bar's; dragging a strip out of its window to float it; docking a strip inside a zone
+(left, right, lower).
 
 ## Checks
 
@@ -335,8 +344,12 @@ or from a channel in a docked panel's content; a setup pane added later gets its
 docked at the top and at the bottom through `Docking::setStripPlace` and through `ui.layout` from the engine, floating
 in a window of its own with its content made there and its docked element hidden, the window's bounds and monitor kept
 in `ui.layout` and restored by a workspace, moved onto a connected monitor when its monitor is gone, docked back by
-closing its window, a strip that isn't registered not floating, and a place the schema refuses; and in the app's project
-window, the transport bar docked at the top, floated in a window of its own and docked back through its context menus,
+closing its window, a strip that isn't registered not floating, and a place the schema refuses; a movable strip's grip,
+`.movable`, its context menu's dock items without Float in Window when it can't float, the drop indicator at the edge
+the pointer is nearer while its grip is dragged, the strip docked there once dropped, and the grip back after its
+content is made again; and in the app's project window, every strip but the menu bar with a grip, the status line
+dragged by it to the top with the indicator there, the toolbar docked at the bottom from its setup pane, which has no
+Float in Window, and its buttons working there, and the transport bar docked at the top, floated in a window of its own and docked back through its context menus,
 its sections centred in the strip, its Start, Stop and time display working wherever it is, and its floating window back
 where it was after a restart.
 `tests/transportbar_tests.cpp` saves a setup pane preset through the Save Preset dialog into `ui.setupPresets`, resets

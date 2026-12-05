@@ -1,18 +1,21 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- A docking window with strips above and below its zones, for tests/docking_tests.cpp (#1322): the toolbar strip
      above the zones and the status strip below them, each with a context menu that docks it at the window's top or
-     bottom, or floats it in a window of its own. -->
+     bottom, or floats it in a window of its own, and the info strip above the zones, whose context menu the docking
+     system gives the items that dock it. The grip's look stands in for the shared style sheet's. -->
 <rml>
 <head>
 	<title>Strips</title>
 	<style>
 		body { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+		.strip-grip { display: block; width: 8dp; height: 8dp; drag: drag; }
 	</style>
 </head>
 <body class="docking">
 	<div id="toolbar" class="strip" strip="toolbar" contextmenu="toolbar-menu">
 		<button id="toolbar-button">Tool</button>
 	</div>
+	<div id="info" class="strip" strip="infoBar" contextmenu="info-menu"><span id="info-text">Info</span></div>
 	<div class="zones">
 		<div id="main-zone" zone="main"/>
 	</div>
@@ -26,6 +29,9 @@
 		<menuitem type="toggle" strip-place="top">Dock at Top</menuitem>
 		<menuitem type="toggle" strip-place="bottom">Dock at Bottom</menuitem>
 		<menuitem type="toggle" strip-place="floating">Float in Window</menuitem>
+	</menu>
+	<menu id="info-menu">
+		<menuitem id="info-item">Info Item</menuitem>
 	</menu>
 </body>
 </rml>

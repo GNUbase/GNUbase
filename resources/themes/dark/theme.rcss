@@ -952,6 +952,12 @@
 		border-color: #7896bd;
 		background-color: #7896bd1a;
 	}
+	.event-display .volume-curve-editor
+	{
+		border-width: 1dp;
+		border-color: #7896bd;
+		background-color: #7896bd1a;
+	}
 	.mixer-channel
 	{
 		border-right-width: 1dp;
@@ -1600,6 +1606,18 @@
 	.docking .strip
 	{
 		background-color: #1e2022;
+	}
+	.docking .strip-grip
+	{
+		background-color: #484c50;
+	}
+	.docking .strip-grip:hover
+	{
+		background-color: #b7bbc0;
+	}
+	.docking .strip-drop
+	{
+		background-color: #5ea7b3;
 	}
 	.status-line .status-field
 	{

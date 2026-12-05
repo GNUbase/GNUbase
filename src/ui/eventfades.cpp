@@ -271,6 +271,7 @@ namespace gnubase::ui
 		m_fadeLines->setLanes(std::move(lanes));
 		showWaveVolumes();
 		showVolumeReadout();
+		placeCurveEditor();
 	}
 
 	bool EventDisplay::openSelectedCrossfade()

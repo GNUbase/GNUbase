@@ -74,9 +74,10 @@ namespace gnubase::engine
 
 		// Starts work as a job of the given kind, e.g. "project.backup", announces it with job.started and returns
 		// the job as job.get shows it. folder, if given, is where the job writes; see writesInto. subject, if given, is
-		// what the job works on; see running. Only the command thread starts jobs.
-		Json start(
-			std::string kind, Work work, const std::filesystem::path& folder = {}, const Json& subject = nullptr);
+		// what the job works on; see running. object, if given, is the id of the project object it works on, which
+		// the job's JSON shows. Only the command thread starts jobs.
+		Json start(std::string kind, Work work, const std::filesystem::path& folder = {}, const Json& subject = nullptr,
+			const Json& object = nullptr);
 
 		// Whether a running job writes into folder, a folder inside it or a folder around it.
 		bool writesInto(const std::filesystem::path& folder) const;

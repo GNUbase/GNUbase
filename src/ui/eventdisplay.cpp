@@ -132,6 +132,7 @@ namespace gnubase::ui
 		m_volumeReadout = &add(*m_area, "div", "volume-readout tooltip");
 		m_automationArea = &add(*m_area, "div", "automation-lanes");
 		m_editor = &add(*m_area, "div", "automation-editor");
+		m_curveEditor = &add(*m_area, "div", "volume-curve-editor");
 		m_rangeElement = &add(*m_area, "div", "range-selection");
 		m_rectangle = &add(*m_area, "div", "tool-rectangle");
 		m_crossVertical = &add(*m_area, "div", "cross-hair-vertical");
@@ -1268,6 +1269,7 @@ namespace gnubase::ui
 		placeStepCursor();
 		showRange();
 		placeAutomation();
+		placeCurveEditor();
 		placePartMarks();
 		placeCuttingPositions();
 		placeHitpoints();
@@ -1783,7 +1785,7 @@ namespace gnubase::ui
 		m_mutedLanes = m_selectedLanes = m_folderLanes = nullptr;
 		m_fadeLines = nullptr;
 		m_partMarks = m_cuts = m_hitpoints = m_volumeReadout = nullptr;
-		m_automationArea = m_editor = nullptr;
+		m_automationArea = m_editor = m_curveEditor = nullptr;
 		m_crossVertical = m_crossHorizontal = m_cursorLine = m_stepCursor = nullptr;
 		m_formatMenu = m_presetsMenu = m_autoScrollButton = m_autoScrollMenu = nullptr;
 		m_combineButton = m_objectMenu = m_lineMenu = m_timeWarpMenu = m_timeWarpToolbarMenu = m_playMenu = nullptr;
@@ -2040,6 +2042,7 @@ namespace gnubase::ui
 		case Drag::Automation:
 		case Drag::Volume:
 		case Drag::VolumePoint:
+		case Drag::CurveEditor:
 		case Drag::TimeWarp:
 		case Drag::Repeat:
 			areaMove(event, dx, dy);

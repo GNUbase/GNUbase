@@ -104,7 +104,9 @@ control's last step answered, its strip shows the engine's value; a refused one 
 - **Selection** (pp. 219, 496). A click on a strip selects its channel (`.selected`), Ctrl/Cmd-click toggles it,
   Shift-click selects the range from the last one clicked, and a click in the fader section outside the strips clears
   the selection. A plain press on a selected channel keeps the selection, so a drag moves them all; a plain click on
-  one selects it alone. A right click on a channel that isn't selected selects it alone, for its context menu.
+  one selects it alone. A right click on a channel that isn't selected selects it alone, for its context menu. A
+  channel of a link group that links the selection takes the group's channels along, into the selection and out of it,
+  and a Shift-click range those of every channel in it (p. 460, [link-groups.md](link-groups.md)).
 - **Visibility and filter** (pp. 442, 454–456). The channel type filter's menu has a check item per type; the agents'
   menu has Show All Channels, Show Only Selected Channels and Hide Selected Channels (disabled while nothing is
   selected), which send `mixer.set` for the hidden set; Show Channels for Tracks with Data, at the Cursor Position and
@@ -169,6 +171,7 @@ control's last step answered, its strip shows the engine's value; a refused one 
   move into itself. A right click on a strip opens its context menu (`#mixer-channel-menu`) with Move Selected Channels:
   To New Folder (`track.add` `folder` with the selected `tracks`), and To Previous, Next, First or Last Available
   Position, which move the selected channels as one block among the tracks that have a channel, in the mixer's order.
+  Its Link Selected Channels and Add VCA Track to Selected Tracks are in [link-groups.md](link-groups.md).
   Any mouse button release in the window ends the drag, also one outside the mixer.
 - **Track colors** (p. 1621). A strip's name shows its track's color, which is user data: code sets it as the name's
   `background-color` (and the `color` attribute), and marks the name `.colored`, and `.bright` where dark text has

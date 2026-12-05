@@ -1397,7 +1397,9 @@ namespace gnubase::engine::settings
 					"program (Programs: on MIDI tracks their channel.set program and bank, by their device's "
 					"patches with one; on instrument tracks their instrument's programs, instrument.loadProgram), "
 					"editInPlace (MIDI and instrument tracks: Edit In-Place, which opens and closes "
-					"the track's in-place editor), on the tempo track tempoTrack (Activate Tempo "
+					"the track's in-place editor), channelConfiguration (audio, group and effect tracks: Channel "
+					"Configuration, which switches the channel between mono and stereo, "
+					"channel.switchMonoStereo), on the tempo track tempoTrack (Activate Tempo "
 					"Track), currentTempo (Current Tempo) and tempoType (Type of New Tempo Points), for marker tracks "
 					"addPositionMarker (Add Position Marker), addCycleMarker (Add Cycle Marker), activateMarkerTrack "
 					"(Activate Track) and the menus markerLocate (Locate), markerCycle (Cycle) and markerZoom (Zoom), "
@@ -1428,11 +1430,13 @@ namespace gnubase::engine::settings
 												"activateMarkerTrack", "markerLocate", "markerCycle", "markerZoom",
 												"groupEditing", "signatureLock", "signatureOptions", "arrangerChain",
 												"arrangerItem", "arrangerRepeat", "arrangerMode", "arrangerEditor",
-												"editInPlace", "program"}}}}}}},
-					Json{{"audio", {"mute", "solo", "record", "monitor", "read"}},
+												"editInPlace", "program", "channelConfiguration"}}}}}}},
+					Json{{"audio", {"mute", "solo", "record", "monitor", "read", "channelConfiguration"}},
 						{"instrument", {"mute", "solo", "record", "monitor", "read"}},
-						{"midi", {"mute", "solo", "record", "monitor", "read"}}, {"group", {"mute", "solo", "read"}},
-						{"effect", {"mute", "solo", "read"}}, {"folder", {"mute", "solo", "read", "groupEditing"}},
+						{"midi", {"mute", "solo", "record", "monitor", "read"}},
+						{"group", {"mute", "solo", "read", "channelConfiguration"}},
+						{"effect", {"mute", "solo", "read", "channelConfiguration"}},
+						{"folder", {"mute", "solo", "read", "groupEditing"}},
 						{"marker",
 							{"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate",
 								"markerCycle", "markerZoom"}},
