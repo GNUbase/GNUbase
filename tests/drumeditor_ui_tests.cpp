@@ -509,7 +509,7 @@ TEST_CASE("with Sizing Applies Time Stretch the drumstick still resizes each sel
 	REQUIRE(f.app.waitUntil(
 		[&] { return f.elements("#key-select-menu menuitem[sizing=timeStretch]").at(0).at("visible") == true; }));
 	f.click(of("#key-select-menu menuitem[sizing=timeStretch]"));
-	REQUIRE(f.app.waitUntil([&] { return f.elements("[sizing=timeStretch]").size() == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-editor[sizing=timeStretch]").size() == 1; }));
 	Json selection = Json::array();
 	for (const Json& note : added.at("notes"))
 		selection.push_back({{"part", f.part}, {"note", note.at("id")}});

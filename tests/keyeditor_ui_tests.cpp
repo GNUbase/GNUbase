@@ -1018,15 +1018,24 @@ TEST_CASE("with Sizing Applies Time Stretch a start resize moves the span's star
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-editor[sizing=timeStretch]").size() == 1; }));
 	const auto otherNote = [&]
 	{
-		for (const Json& part : f.app.call("project.get").at("midiParts"))
+		const Json project = f.app.call("project.get"); // a range over a temporary's member dangles
+		for (const Json& part : project.at("midiParts"))
 			if (part.at("id") == second)
 				return part.at("notes").at(0);
 		return Json();
 	};
 
+	const auto shownAt = [&](uint64_t id, double sixteenths)
+	{
+		const Json grid = f.box(".key-editor-grid");
+		const double x = grid.at("x").get<double>() + (sixteenths / 16.0 * grid.at("width").get<double>());
+		return std::abs(f.box(noteSelector(id)).at("x").get<double>() - x) <= 1.5;
+	};
+
 	// The span's start to 0 would put the second part's note at 7.2 sixteenths, before its part: nothing moves.
+	// (settle() compares with the first part's notes only.)
 	f.drag(f.at(2.05, 60), f.at(0.1, 60));
-	f.settle();
+	REQUIRE(f.app.waitUntil([&] { return shownAt(ids[0], 2.0) && shownAt(ids[1], 6.0) && shownAt(other, 8.0); }));
 	CHECK(f.note(ids[0]).at("position") == 2 * g_sixteenth);
 	CHECK(otherNote().at("position") == 0);
 
@@ -1037,12 +1046,6 @@ TEST_CASE("with Sizing Applies Time Stretch a start resize moves the span's star
 	f.app.shell().step(std::chrono::milliseconds(0));
 	f.app.ui().move(f.window, f.at(4, 60));
 	f.app.shell().step(std::chrono::milliseconds(0));
-	const auto shownAt = [&](uint64_t id, double sixteenths)
-	{
-		const Json grid = f.box(".key-editor-grid");
-		const double x = grid.at("x").get<double>() + (sixteenths / 16.0 * grid.at("width").get<double>());
-		return std::abs(f.box(noteSelector(id)).at("x").get<double>() - x) <= 1.5;
-	};
 	REQUIRE(f.app.waitUntil([&] { return shownAt(ids[0], 4.0) && shownAt(ids[1], 7.2) && shownAt(other, 8.8); }));
 	f.app.ui().release(f.window, f.at(4, 60), ui::MouseButton::Left);
 	f.app.shell().step(std::chrono::milliseconds(0));
