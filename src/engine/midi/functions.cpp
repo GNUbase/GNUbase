@@ -774,7 +774,7 @@ namespace gnubase::engine::midi
 
 	Ticks StretchSpan::at(Ticks position) const
 	{
-		const double length = static_cast<double>(newTo - newFrom);
+		const auto length = static_cast<double>(newTo - newFrom);
 		const double x = static_cast<double>(position - from) / static_cast<double>(to - from);
 		const double linear = static_cast<double>(position - from) * length / static_cast<double>(to - from);
 		// x + curve x (x - 1) rises from 0 to 1 for curves of -1 to 1.

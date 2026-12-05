@@ -2427,8 +2427,8 @@ TEST_CASE("midi.stretch stretches the selected notes with their expression and c
 	parameters["curve"] = 1.0;
 	run(client, "midi.stretch", parameters);
 	CHECK(position(notes[0]) == 2 * g_quarter);
-	CHECK(position(notes[1]) == 2 * g_quarter + (2 * g_quarter / 9)); // x = 1/3: 2 quarters * 1/9
-	CHECK(position(notes[2]) + 2 * g_quarter + noteOf(notes[2]).at("length").get<Ticks>() == 4 * g_quarter);
+	CHECK(position(notes[1]) == (2 * g_quarter) + (2 * g_quarter / 9)); // x = 1/3: 2 quarters * 1/9
+	CHECK(position(notes[2]) + (2 * g_quarter) + noteOf(notes[2]).at("length").get<Ticks>() == 4 * g_quarter);
 	run(client, "history.undo");
 
 	// Nothing moves before its part's start, and the parameters are checked.
