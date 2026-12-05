@@ -1542,6 +1542,34 @@ TEST_CASE("the erase, trim, split and glue tools", "[ui]")
 	CHECK(f.note(ids[3]).is_null());
 }
 
+TEST_CASE("the mute tool mutes and unmutes the note clicked or the notes a rectangle encloses", "[ui]")
+{
+	// Reference manual p. 1139: a click or a rectangle mutes notes, and unmutes muted ones; muted notes are dimmed.
+	Fixture f;
+	const std::vector<uint64_t> ids =
+		f.add({{0, 60, g_quarter}, {g_quarter, 62, g_quarter}, {2 * g_quarter, 64, g_quarter}});
+	const auto muted = [&](uint64_t id) { return f.note(id).value("mute", false); };
+	f.tool("mute");
+	f.click(of(noteSelector(ids[0])));
+	REQUIRE(f.app.waitUntil([&] { return muted(ids[0]) && f.has(noteSelector(ids[0]), "muted"); }));
+	f.settle();
+	f.click(of(noteSelector(ids[0])));
+	REQUIRE(f.app.waitUntil([&] { return !muted(ids[0]) && !f.has(noteSelector(ids[0]), "muted"); }));
+	f.settle();
+
+	// The rectangle toggles each note it touches, in one undo step; a muted one in it is unmuted.
+	f.app.call("note.set", {{"part", f.part}, {"notes", {{{"id", ids[2]}, {"mute", true}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(noteSelector(ids[2]), "muted"); }));
+	f.drag(f.at(6, 65), f.at(10, 61));
+	REQUIRE(f.app.waitUntil([&] { return muted(ids[1]); }));
+	f.settle();
+	CHECK_FALSE(muted(ids[0]));
+	CHECK_FALSE(muted(ids[2]));
+	CHECK(f.selection().empty()); // the mute tool selects nothing
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return !muted(ids[1]) && muted(ids[2]); }));
+}
+
 TEST_CASE("the trim tool dragged across several notes trims them along its line, with Ctrl a vertical one", "[ui]")
 {
 	Fixture f;

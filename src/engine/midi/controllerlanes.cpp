@@ -510,7 +510,7 @@ namespace gnubase::engine::midi
 
 	bool notePlays(const Note& note, ObjectId part)
 	{
-		return note.probability >= 1.0 || chance(part, note.id, 1) < note.probability;
+		return !note.mute && (note.probability >= 1.0 || chance(part, note.id, 1) < note.probability);
 	}
 
 	uint16_t playedVelocity(const Note& note, ObjectId part)

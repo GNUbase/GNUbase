@@ -101,7 +101,7 @@ namespace gnubase::ui
 		}
 
 		// The drum editor's tools (p. 1224): no trim, split or glue; the draw tool is the drumstick. The mute tool
-		// mutes on the Articulations lane, as the key editor's (#1684).
+		// mutes notes (p. 1243) and on the Articulations lane, as the key editor's (#679, #1684).
 		bool drumTool(KeyTool tool)
 		{
 			return tool != KeyTool::Trim && tool != KeyTool::Split && tool != KeyTool::Glue;
@@ -706,7 +706,7 @@ namespace gnubase::ui
 						item.start + note.at("position").get<int64_t>(), note.at("length").get<int64_t>(),
 						note.at("pitch").get<int>(), note.at("velocity").get<double>(),
 						note.at("releaseVelocity").get<double>(), note.at("channel").get<int>(), item.editable,
-						note.value("articulations", std::vector<std::string>()),
+						note.value("mute", false), note.value("articulations", std::vector<std::string>()),
 						note.value("expressions", Json::array())});
 			}
 		// While a selection that select() sent is unanswered, the view can be older than it, such as the editor.changed
@@ -1113,8 +1113,8 @@ namespace gnubase::ui
 			if (!listed(note.pitch))
 				continue;
 			rml += R"(<div class="key-note)" + std::string(diamonds() ? " drum-note" : "") +
-				(note.editable ? "" : " inactive") + R"(" part=")" + std::to_string(note.part) + R"(" note=")" +
-				std::to_string(note.id) + R"(">)";
+				(note.editable ? "" : " inactive") + (note.mute ? " muted" : "") + R"(" part=")" +
+				std::to_string(note.part) + R"(" note=")" + std::to_string(note.id) + R"(">)";
 			if (expression)
 			{
 				// Scan the points only for kinds this note uses, while keeping the expressions' drawing order.
@@ -1141,10 +1141,12 @@ namespace gnubase::ui
 				{
 					Rml::Element* shown = notes->GetChild(i);
 					setClass(shown, "selected", selected(*found));
-					// Selected and inactive notes keep the style sheets' look.
+					// Selected, inactive and muted notes keep the style sheets' look.
 					const auto color = m_noteColors.find({found->part, found->id});
 					const std::string wanted =
-						color == m_noteColors.end() || selected(*found) || !found->editable ? "" : color->second;
+						color == m_noteColors.end() || selected(*found) || !found->editable || found->mute
+						? ""
+						: color->second;
 					if (attribute(*shown, "color") == wanted)
 						continue;
 					if (wanted.empty())
@@ -2491,7 +2493,13 @@ namespace gnubase::ui
 		case KeyTool::Line:
 			startLine(ticks);
 			return;
-		case KeyTool::Mute: // only on the Articulations lane: notes have no mute yet (#679)
+		case KeyTool::Mute:
+			// A click mutes or unmutes the note, a drag from the empty grid the notes its rectangle touches
+			// (p. 1139).
+			if (pressed != nullptr)
+				toggleMute({pressed});
+			else
+				m_gesture = Gesture::Select;
 			return;
 		case KeyTool::Glue:
 		{
@@ -2905,9 +2913,11 @@ namespace gnubase::ui
 		const float x1 = std::max(pressedX, mouseX);
 		const float y0 = std::min(pressedY, mouseY);
 		const float y1 = std::max(pressedY, mouseY);
-		// Shift adds the notes in it to the selection, Ctrl (Cmd) toggles them within it.
+		// Shift adds the notes in it to the selection, Ctrl (Cmd) toggles them within it; the mute tool toggles their
+		// mute.
 		const bool keep = m_pressShift || m_pressCtrl;
 		std::vector<std::pair<uint64_t, uint64_t>> selection = keep ? m_selection : decltype(m_selection){};
+		std::vector<const Note*> touched;
 		for (int i = 0; i < notes->GetNumChildren(); ++i)
 		{
 			Rml::Element* element = notes->GetChild(i);
@@ -2918,13 +2928,32 @@ namespace gnubase::ui
 			const Rml::Vector2f size = element->GetBox().GetSize(Rml::BoxArea::Border);
 			if (corner.x >= x1 || corner.x + size.x <= x0 || corner.y >= y1 || corner.y + size.y <= y0)
 				continue;
+			touched.push_back(note);
 			const auto found = std::find(selection.begin(), selection.end(), std::make_pair(note->part, note->id));
 			if (found == selection.end())
 				selection.emplace_back(note->part, note->id);
 			else if (m_pressCtrl)
 				selection.erase(found);
 		}
-		select(std::move(selection));
+		if (m_tool == KeyTool::Mute)
+			toggleMute(touched);
+		else
+			select(std::move(selection));
+	}
+
+	void KeyEditor::toggleMute(const std::vector<const Note*>& notes)
+	{
+		std::map<uint64_t, Json> changes;
+		for (const Note* note : notes)
+		{
+			Json change = noteChange(note->id);
+			change["mute"] = !note->mute;
+			changes[note->part].push_back(std::move(change));
+		}
+		Json commands = Json::array();
+		for (auto& [part, each] : changes)
+			commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", std::move(each)}}}});
+		edit("Change notes", std::move(commands)); // the name of note.set's step (#2014)
 	}
 
 	void KeyEditor::placeTrimLine(const Rml::Event& event)

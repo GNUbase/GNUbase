@@ -48,7 +48,7 @@ namespace gnubase::ui
 		Split,
 		Glue,
 		Line, // in the note display and on the controller lanes, in its mode (#128, #679)
-		Mute, // on the Articulations lane (#1684); notes have no mute yet (#679)
+		Mute, // notes in the note display (#679), attributes on the Articulations lane (#1684)
 	};
 
 	// Fills an element of a MidiEditor with the key editor: its toolbar (tools, the transpose palette, step and MIDI
@@ -155,6 +155,7 @@ namespace gnubase::ui
 			double releaseVelocity = 0.5;
 			int channel = 0;
 			bool editable = false;
+			bool mute = false;                                // muted, dimmed (#679)
 			std::vector<std::string> articulations;           // its attributes (#1112)
 			engine::Json expressions = engine::Json::array(); // its expression points (#176), by position
 		};
@@ -256,9 +257,12 @@ namespace gnubase::ui
 		// The part of the grid the note display shows, its corners in absolute pixels.
 		std::pair<Rml::Vector2f, Rml::Vector2f> shownArea() const;
 		// The selection rectangle from the press to the mouse while it is dragged, and its release: the notes with any
-		// part of their box in it are selected, with Shift at the press added, with Ctrl (Cmd) toggled.
+		// part of their box in it are selected, with Shift at the press added, with Ctrl (Cmd) toggled; the mute tool's
+		// rectangle toggles their mute instead.
 		void dragRectangle(const Rml::Event& event);
 		void selectRectangle(const Rml::Event& event);
+		// Mutes the unmuted notes and unmutes the muted ones, in one undo step (the mute tool, p. 1139).
+		void toggleMute(const std::vector<const Note*>& notes);
 		// The trim tool's line from the press to the mouse, with Ctrl (Cmd) vertical, while it is dragged, and its
 		// release: a click cuts off the note pressed, a drag every note whose row the line crosses, where it crosses
 		// the row's middle; from there on, with Alt up to there (p. 1215).

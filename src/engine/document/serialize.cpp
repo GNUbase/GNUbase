@@ -805,6 +805,8 @@ namespace gnubase::engine
 			json["probability"] = note.probability;
 		if (note.velocityVariance != 0.0)
 			json["velocityVariance"] = note.velocityVariance;
+		if (note.mute)
+			json["mute"] = true;
 		if (!note.articulations.empty())
 			json["articulations"] = note.articulations;
 		if (!note.mutedArticulations.empty())
@@ -2870,6 +2872,7 @@ namespace gnubase::engine
 						timingFrom(n.at("origin").at("original")), timingFrom(n.at("origin").at("quantized"))};
 				note.probability = std::clamp(n.value("probability", 1.0), 0.0, 1.0);
 				note.velocityVariance = std::clamp(n.value("velocityVariance", 0.0), -1.0, 1.0);
+				note.mute = n.value("mute", false);
 				note.articulations = n.value("articulations", std::vector<std::string>()); // before #175 none
 				// Only the note's own attributes, each once, as note.add and note.set take them (#1684, #1762).
 				note.mutedArticulations = n.value("mutedArticulations", std::vector<std::string>());
