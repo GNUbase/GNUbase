@@ -794,6 +794,7 @@ namespace gnubase::engine
 			right.pattern = part.pattern;
 			right.patternOffset = part.pattern != 0 ? part.patternOffset + offset : 0; // it continues the pattern
 			right.independent = part.independent;
+			right.fromHitpoints = part.fromHitpoints;
 			for (auto it = part.notes.begin(); it != part.notes.end();)
 			{
 				Note& note = it->second;
