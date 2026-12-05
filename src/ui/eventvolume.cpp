@@ -33,6 +33,7 @@ namespace gnubase::ui
 			8.0; // dp at the bottom of a lane, and around the event volume control, that grab it
 		constexpr double g_faderInset = 16.0; // dp from an event's start to its volume control's middle, past its edge
 		constexpr double g_pointReach = 6.0;  // dp around a curve point or the volume line that grab them
+		constexpr double g_resizeEdge = 6.0;  // dp at an event's edge that resize it, as g_edge in eventediting.cpp
 		constexpr double g_fineVolume = 0.1;  // of the mouse's movement that moves the control with Shift
 		constexpr double g_wheelVolume = 1.0; // dB a line of the mouse wheel
 		constexpr double g_wheelFade = 10.0;  // dp of the display a line of the mouse wheel moves a fade's end
@@ -560,25 +561,26 @@ namespace gnubase::ui
 		return true;
 	}
 
-	bool EventDisplay::curveLineAt(const Shown& shown, double x, double y) const
+	// The distance from y dp to the event's volume line at x dp, if the line shows there and x is within the event.
+	std::optional<double> EventDisplay::curveLineDistance(const Shown& shown, double x, double y) const
 	{
 		const auto fades = m_fades.find(shown.id);
 		if (fades == m_fades.end() || !(fades->second.rate > 0.0) || !(fades->second.timeRate > 0.0))
-			return false;
+			return std::nullopt;
 		const std::optional<VolumeLine> line = volumeLine(shown);
 		if (!line)
-			return false;
+			return std::nullopt;
 		const double left = (shown.start - m_view.start) / m_view.scale;
 		const double right = (shown.end - m_view.start) / m_view.scale;
 		if (x < left || x > right)
-			return false;
+			return std::nullopt;
 		const double seconds = m_view.start + (x * m_view.scale);
 		const double position = fades->second.offset + ((seconds - shown.start) * fades->second.timeRate);
 		const double fraction =
 			std::clamp(line->gain * engine::curveGain(line->points, position) / g_volumeLineTop, 0.0, 1.0);
 		const double height = m_laneTops[shown.lane + 1] - m_laneTops[shown.lane];
 		const double bottom = m_laneTops[shown.lane + 1] - m_view.top;
-		return height > 0.0 && std::abs(y - (bottom - (fraction * height))) <= g_pointReach;
+		return height > 0.0 ? std::optional<double>(std::abs(y - (bottom - (fraction * height)))) : std::nullopt;
 	}
 
 	bool EventDisplay::curveRectangleDown(const Shown& shown, double x, double y)
@@ -588,7 +590,16 @@ namespace gnubase::ui
 		// in it to the selected ones, as the draw tool's rectangle does.
 		if (!m_pressed.empty() && m_pressed != "shift")
 			return false;
-		if (!std::binary_search(m_selection.begin(), m_selection.end(), shown.id) || !curveLineAt(shown, x, y))
+		if (!std::binary_search(m_selection.begin(), m_selection.end(), shown.id))
+			return false;
+		const std::optional<double> onLine = curveLineDistance(shown, x, y);
+		if (!onLine || *onLine > g_pointReach)
+			return false;
+		// At the event's edges a press resizes it, unless it is nearer the volume line than the edge.
+		const double left = (shown.start - m_view.start) / m_view.scale;
+		const double right = (shown.end - m_view.start) / m_view.scale;
+		const double toEdge = std::min(x - left, right - x);
+		if (toEdge <= g_resizeEdge && *onLine >= toEdge)
 			return false;
 		m_dragEvent = shown.id;
 		m_dragPoint.reset();

@@ -890,10 +890,11 @@ namespace gnubase::ui
 			const Shown& shown, const engine::VolumePoint& point) const;
 		bool eraseCurvePoint(const Shown& shown, double x, double y); // the erase tool, on a point
 		// The object selection tool's rectangle onto the event's volume line (reference manual p. 400): starts it when
-		// x and y dp are within reach of the line of a selected audio event, with no keys or Shift held.
+		// x and y dp are within reach of the line of a selected audio event, with no keys or Shift held, and, at the
+		// event's edges, nearer the line than the edge.
 		bool curveRectangleDown(const Shown& shown, double x, double y);
-		// Whether x and y dp are within reach of the shown event's volume line, which only then starts the rectangle.
-		bool curveLineAt(const Shown& shown, double x, double y) const;
+		// The distance from y dp to the shown event's volume line at x dp, none outside the event or without a line.
+		std::optional<double> curveLineDistance(const Shown& shown, double x, double y) const;
 		// The volume curve editor's box around the selected curve points (p. 400), dp in the event lanes, when two or
 		// more of one event are selected.
 		std::optional<EditorBox> curveEditorBox() const;
