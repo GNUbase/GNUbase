@@ -8,6 +8,7 @@
 #include "engine/time/tempomap.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
+#include "ui/eventdisplay.h"
 #include "ui/keyeditor.h"
 #include "ui/midieditor.h"
 #include "ui/shell.h"
@@ -461,4 +462,187 @@ TEST_CASE("the status line's record format, which opens Project Setup, shows the
 	app.appUi().docking().setVisible("project", "statusLine", true);
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK(pointerOver(app, middle(app, "#record-format")) == "pointer");
+}
+
+// A drag of an event with the copy tool modifier (Alt) copies it (reference manual p. 270), under the copy pointer;
+// where Alt is also Split Event's, the copy pointer wins over the split one, as a press drags. A drag of a selection
+// range's contents on one of its tracks with Alt copies them (p. 291), also under the copy pointer (#1857).
+TEST_CASE("the event display shows the copy pointer over an event and a range's contents with Alt", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	const Json track = app.call("track.add", {{"type", "midi"}}).at("track");
+	app.call("midiPart.add", {{"track", track.at("id")}, {"position", 0}, {"length", 64 * time::g_ticksPerQuarter}});
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			auto* lanes =
+				dynamic_cast<ui::EventLanes*>(app.main().context().GetDocument(0)->QuerySelector("event-lanes.events"));
+			return lanes != nullptr && !lanes->lanes().empty() && !lanes->lanes()[0].events.empty();
+		}));
+	app.shell().step(std::chrono::milliseconds(0));
+	const Json lanes = app.ui().dom(std::nullopt, "event-lanes.events", 0).at("elements").at(0).at("box");
+	const auto over = [&app, &lanes](int x, int y, const std::vector<std::string>& modifiers = {})
+	{
+		app.ui().move(std::nullopt, point(lanes.at("x").get<int>() + x, lanes.at("y").get<int>() + y), modifiers);
+		return pointer(app);
+	};
+
+	// The object selection tool: a press on the part drags it, and with Alt the drag copies it, under the copy pointer,
+	// not the split one, which the same Alt also is by default. (A move only counts where it goes, so each modifier
+	// move goes a pixel on.)
+	CHECK(over(400, 10).empty());
+	CHECK(over(401, 10, {"alt"}) == "copy");
+	// Alt going down and up while the mouse rests over the event changes the pointer too.
+	Rml::Context& context = app.main().context();
+	context.ProcessKeyDown(Rml::Input::KI_LMENU, Rml::Input::KM_ALT);
+	CHECK(pointer(app) == "copy");
+	context.ProcessKeyUp(Rml::Input::KI_LMENU, 0);
+	CHECK(pointer(app).empty());
+
+	// The range selection tool: a press inside the range on one of its tracks drags its contents, with Alt a copy of
+	// them, under the copy pointer.
+	app.keys().run("tool.rangeSelection", Json::object(), app.main(), nullptr);
+	const ui::Target from = point(lanes.at("x").get<int>() + 100, lanes.at("y").get<int>() + 10);
+	const ui::Target to = point(lanes.at("x").get<int>() + 400, lanes.at("y").get<int>() + 10);
+	app.ui().press(std::nullopt, from, ui::MouseButton::Left);
+	app.ui().move(std::nullopt, to);
+	app.ui().release(std::nullopt, to, ui::MouseButton::Left);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(over(250, 10) == "tool-range");
+	CHECK(over(251, 10, {"alt"}) == "copy");
+	context.ProcessKeyDown(Rml::Input::KI_LMENU, Rml::Input::KM_ALT);
+	CHECK(pointer(app) == "copy");
+	context.ProcessKeyUp(Rml::Input::KI_LMENU, 0);
+	CHECK(pointer(app) == "tool-range");
+}
+
+// An event in the list editor's event display, which a drag with Alt (Opt) copies (reference manual p. 1255), shows the
+// copy pointer; not at a note's end, where a drag resizes it (#1857).
+TEST_CASE("the list editor's events show the copy pointer with Alt, not at a note's end", "[ui]")
+{
+	test::UiApp app({1200, 800});
+	app.setDpRatio(1.0F);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const uint64_t track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t part =
+		app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * time::g_ticksPerQuarter}})
+			.at("part")
+			.at("id")
+			.get<uint64_t>();
+	const uint64_t note = app.call("note.add",
+								 {{"part", part},
+									 {"notes",
+										 Json::array({{{"position", 0}, {"length", 2 * time::g_ticksPerQuarter},
+											 {"pitch", 60}, {"velocity", 0.5}}})}})
+							  .at("notes")
+							  .at(0)
+							  .at("id")
+							  .get<uint64_t>();
+	REQUIRE(app.waitUntil([&] { return display.project().at("midiParts").size() == 1; }));
+	display.select({part});
+	app.shell().step(std::chrono::milliseconds(0));
+	app.keys().run("editor.openList", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&app] { return app.appUi().editorWindow() != nullptr; }));
+	const ui::WindowId window = app.appUi().editorWindowId();
+	const std::string shown = ".list-editor-rows .list-row[note=\"" + std::to_string(note) + "\"] .list-event";
+	REQUIRE(app.waitUntil([&] { return app.ui().dom(window, shown, 0).at("elements").size() == 1; }));
+	app.shell().step(std::chrono::milliseconds(0));
+	const Json box = app.ui().dom(window, shown, 0).at("elements").at(0).at("box");
+	const int y = box.at("y").get<int>() + (box.at("height").get<int>() / 2);
+	const int middle = box.at("x").get<int>() + (box.at("width").get<int>() / 2);
+	const int end = box.at("x").get<int>() + box.at("width").get<int>() - 3;
+	const auto over = [&app, window, y](int x, const std::vector<std::string>& modifiers = {})
+	{
+		app.ui().move(window, point(x, y), modifiers);
+		return pointer(app);
+	};
+	CHECK(over(middle).empty());
+	CHECK(over(middle + 1, {"alt"}) == "copy"); // a move only counts where it goes, so a pixel on
+	// At the note's end a drag resizes it, not copies: no copy pointer there.
+	CHECK(over(end, {"alt"}).empty());
+	// Alt going down and up while the mouse rests over the event changes the pointer too.
+	app.ui().move(window, point(middle, y));
+	Rml::Context& context = app.shell().find(window)->context();
+	context.ProcessKeyDown(Rml::Input::KI_LMENU, Rml::Input::KM_ALT);
+	CHECK(pointer(app) == "copy");
+	context.ProcessKeyUp(Rml::Input::KI_LMENU, 0);
+	CHECK(pointer(app).empty());
+}
+
+// A step of the inspector's Current Arranger Chain list, which a drag with Alt (Opt) copies (reference manual p. 410),
+// shows the copy pointer; not on the step's buttons, where a press runs a command (#1857).
+TEST_CASE("the arranger chain's steps show the copy pointer with Alt, not on their buttons", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	const Json a =
+		app.call("arranger.add", {{"position", 0}, {"end", 8 * time::g_ticksPerQuarter}}).at("event").at("id");
+	const Json b =
+		app.call("arranger.add", {{"position", 8 * time::g_ticksPerQuarter}, {"end", 16 * time::g_ticksPerQuarter}})
+			.at("event")
+			.at("id");
+	app.call("arranger.setChain", {{"steps", Json::array({{{"event", a}}, {{"event", b}}})}});
+	app.call("arranger.setMode", {{"mode", true}}); // the step arrows work, so a press on one runs a command
+	REQUIRE(app.waitUntil([&app]
+		{ return app.ui().dom(std::nullopt, "listitem[type=arranger] .track-name", 0).at("elements").size() == 1; }));
+	app.ui().click(std::nullopt, at("listitem[type=arranger] .track-name"), ui::MouseButton::Left, 1, {});
+	app.appUi().docking().open("inspector");
+	const std::string steps = ".inspector .inspector-arranger-steps ";
+	const std::string row = steps + ".arranger-row[step=\"0\"]";
+	REQUIRE(app.waitUntil(
+		[&] { return app.ui().dom(std::nullopt, steps + ".arranger-row", 0).at("elements").size() == 2; }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = app.ui().dom(std::nullopt, row + " button.arranger-locate", 0).at("elements");
+			return !found.empty() && !found.at(0).at("attributes").contains("disabled");
+		}));
+	app.shell().step(std::chrono::milliseconds(0));
+	const Json name = app.ui().dom(std::nullopt, row + " .name", 0).at("elements").at(0).at("box");
+	const Json arrow = app.ui().dom(std::nullopt, row + " button.arranger-locate", 0).at("elements").at(0).at("box");
+	const auto over = [&app](const Json& box, const std::vector<std::string>& modifiers = {})
+	{
+		app.ui().move(std::nullopt,
+			point(box.at("x").get<int>() + (box.at("width").get<int>() / 2) + (modifiers.empty() ? 0 : 1),
+				box.at("y").get<int>() + (box.at("height").get<int>() / 2)),
+			modifiers);
+		return pointer(app);
+	};
+	CHECK(over(name).empty());
+	CHECK(over(name, {"alt"}) == "copy"); // a move only counts where it goes, so a pixel on
+	// On the step's arrow, a press runs a command, not a drag: no copy pointer there.
+	CHECK(over(arrow, {"alt"}).empty());
+	// Alt going down and up while the mouse rests over the step changes the pointer too.
+	app.ui().move(std::nullopt,
+		point(name.at("x").get<int>() + (name.at("width").get<int>() / 2),
+			name.at("y").get<int>() + (name.at("height").get<int>() / 2)));
+	Rml::Context& context = app.main().context();
+	context.ProcessKeyDown(Rml::Input::KI_LMENU, Rml::Input::KM_ALT);
+	CHECK(pointer(app) == "copy");
+	context.ProcessKeyUp(Rml::Input::KI_LMENU, 0);
+	CHECK(pointer(app).empty());
+}
+
+// Alt going down or up while the mouse rests during a chord pad's drag changes the pointer too: the copy pointer while
+// it is held over another pad, which the drag then copies its chord onto (#1857).
+TEST_CASE("a chord pad's drag pointer follows Alt going down and up while the mouse rests", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	app.keys().run("window.chordPads", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&app] { return app.ui().dom(std::nullopt, ".chord-pad", 0).at("elements").size() == 12; }));
+	const auto pad = [&app](int index) { return middle(app, ".chord-pad[pad=\"" + std::to_string(index) + "\"]"); };
+	app.ui().press(std::nullopt, pad(0), ui::MouseButton::Left);
+	app.ui().move(std::nullopt, pad(1));
+	CHECK(pointer(app).empty()); // a swap
+	Rml::Context& context = app.main().context();
+	context.ProcessKeyDown(Rml::Input::KI_LMENU, Rml::Input::KM_ALT);
+	CHECK(pointer(app) == "copy");
+	context.ProcessKeyUp(Rml::Input::KI_LMENU, 0);
+	CHECK(pointer(app).empty());
+	app.ui().release(std::nullopt, pad(1), ui::MouseButton::Left);
+	CHECK(pointerOver(app, pad(1)).empty());
 }

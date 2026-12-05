@@ -122,6 +122,10 @@ namespace gnubase::ui
 		// each with its arrow, the one playing .current, and the jump mode. A step's name is a disabled textdisplay
 		// that Alt and a double click open (p. 405).
 		void showArranger();
+		// The pointer over a step of the Current Arranger Chain list: a drag with Alt (Opt) copies the steps
+		// (reference manual p. 410), not on a step's buttons, where a press runs a command. The style sheets choose
+		// the pointer by the element's pointer attribute, which this names (docs/features/pointers.md).
+		void showStepPointer(const Rml::Event& event);
 		// Sends a step's repeats or repeat mode typed or chosen in the Current Arranger Chain list (arranger.setChain).
 		void changeStep(Rml::Element& control, const std::string& name, const std::string& value);
 		void followArranger(const engine::Json& status); // transport.get's or transport.changed's arranger
@@ -224,6 +228,10 @@ namespace gnubase::ui
 		// A step or an arranger event pressed in the lists, which a release over the chain list drops there.
 		std::optional<int> m_stepPressed;
 		std::optional<uint64_t> m_eventPressed;
+		// The element in the Arranger Chain list whose pointer attribute is set, and the document that hears the
+		// keys going down and up anywhere in the window while the mouse rests.
+		Rml::ObserverPtr<Rml::Element> m_pointerStep;
+		Rml::ObserverPtr<Rml::Element> m_keyDocument;
 		Subscription m_transportChanged;
 		size_t m_expression = 0; // the Note Expression section's expression selected, by plugin::NoteExpression
 		bool m_learning = false; // its MIDI Learn is on

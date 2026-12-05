@@ -6,6 +6,7 @@
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
 #include "platform/text.h"
+#include "ui/cursors.h"
 #include "ui/midipatches.h"
 #include "ui/transposetrack.h"
 #include "ui/widgets.h"
@@ -805,6 +806,7 @@ namespace gnubase::ui
 		}
 		root.AddEventListener(Rml::EventId::Click, this);
 		root.AddEventListener(Rml::EventId::Mousedown, this); // for click and hold on S
+		root.AddEventListener(Rml::EventId::Mousemove, this); // the pointer over a step of the Arranger Chain list
 		root.AddEventListener(Rml::EventId::Change, this);
 		root.AddEventListener(Rml::EventId::Dblclick, this, true); // before a step name's own (showArranger)
 		root.AddEventListener(Rml::EventId::Blur, this, true);     // blur doesn't bubble
@@ -812,6 +814,14 @@ namespace gnubase::ui
 		root.AddEventListener(g_arrangerDrop, this);               // arranger events dragged from the lane
 		for (const Rml::EventId id : {Rml::EventId::Dragstart, Rml::EventId::Drag, Rml::EventId::Dragend})
 			root.AddEventListener(id, this); // the MIDI inserts' divider
+		// The keys going down and up anywhere in the window, which the document hears wherever the focus is: they
+		// change the pointer while the mouse rests (#1857).
+		if (Rml::ElementDocument* document = root.GetOwnerDocument(); document != nullptr)
+		{
+			document->AddEventListener(Rml::EventId::Keydown, this);
+			document->AddEventListener(Rml::EventId::Keyup, this);
+			m_keyDocument = document->GetObserverPtr();
+		}
 
 		readInPlace(); // the in-place editors open already (reference manual p. 1259)
 		readArrangerPlaying();
@@ -877,6 +887,7 @@ namespace gnubase::ui
 			return;
 		m_root->RemoveEventListener(Rml::EventId::Click, this);
 		m_root->RemoveEventListener(Rml::EventId::Mousedown, this);
+		m_root->RemoveEventListener(Rml::EventId::Mousemove, this);
 		m_root->RemoveEventListener(Rml::EventId::Change, this);
 		m_root->RemoveEventListener(Rml::EventId::Dblclick, this, true);
 		m_root->RemoveEventListener(Rml::EventId::Blur, this, true);
@@ -886,6 +897,11 @@ namespace gnubase::ui
 			m_root->RemoveEventListener(id, this);
 		if (Rml::ElementDocument* document = m_root->GetOwnerDocument())
 			document->RemoveEventListener(Rml::EventId::Mouseup, this);
+		if (Rml::Element* document = m_keyDocument.get())
+		{
+			document->RemoveEventListener(Rml::EventId::Keydown, this);
+			document->RemoveEventListener(Rml::EventId::Keyup, this);
+		}
 	}
 
 	void Inspector::update(const std::vector<uint64_t>& tracks, const Json& project, uint64_t loads, uint64_t read)
@@ -2462,6 +2478,9 @@ namespace gnubase::ui
 			m_shiftAlt = event.GetParameter("shift_key", false) && event.GetParameter("alt_key", false);
 		switch (event.GetId())
 		{
+		case Rml::EventId::Mousemove:
+			showStepPointer(event);
+			break;
 		case Rml::EventId::Mousedown:
 			// Reselecting the current port sends no Change event, but Shift+Alt must still route the other tracks.
 			if (m_shiftAlt && event.GetParameter<int>("button", 0) == 0)
@@ -2779,6 +2798,10 @@ namespace gnubase::ui
 				target->Blur();
 				event.StopPropagation();
 			}
+			showStepPointer(event); // a modifier key may change what a press there does
+			break;
+		case Rml::EventId::Keyup:
+			showStepPointer(event);
 			break;
 		default:
 			break;
@@ -2833,6 +2856,26 @@ namespace gnubase::ui
 			return;
 		}
 		m_binding.send("arranger.setChain", std::move(parameters), whenRefused());
+	}
+
+	void Inspector::showStepPointer(const Rml::Event& event)
+	{
+		const Rml::Element* root = m_root.get();
+		if (root == nullptr)
+			return;
+		Rml::Element* under = event.GetTargetElement();
+		if (event.GetId() == Rml::EventId::Keydown || event.GetId() == Rml::EventId::Keyup)
+			if (Rml::Context* context =
+					root->GetContext()) // the key's target is the focus; the pointer is under the mouse
+				under = context->GetHoverElement();
+		// As at the press (Mousedown): a step's row, not its buttons, where a press runs a command.
+		const bool drags = under != nullptr && under->GetTagName() != "button" && under->GetTagName() != "select" &&
+			under->Closest("select") == nullptr && stepRow(*under) != nullptr;
+		if (Rml::Element* old = m_pointerStep.get(); old != nullptr && old != under)
+			old->RemoveAttribute("pointer");
+		m_pointerStep = drags ? under->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>();
+		if (drags)
+			setPointer(*under, heldModifiers(event).alt ? "copy" : "");
 	}
 
 	void Inspector::showDivider(int gap)

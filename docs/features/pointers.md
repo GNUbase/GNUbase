@@ -27,15 +27,20 @@ tool in [tools.md](tools.md).
 | A warp marker with a modifier key in Free Warp | `tool-erase` | pp. 654, 656 |
 | A dock tab or a setup pane's section button while it is dragged, where its drop does nothing: anywhere but over another tab of its own tab group or another section button of its own pane | `not-allowed` | |
 | A chord pad dragged over another one: with Alt, which copies its chord there; over a locked pad, which takes neither a swap nor a copy, and a locked pad dragged without Alt, which can't be swapped away | `copy`, an arrow with a plus; `not-allowed` | pp. 1361-1362 |
+| An event that the object selection tool's press drags, with the copy tool modifier (Alt) held, which copies the drag; where Alt is also Split Event's, the copy pointer wins over the split one, as a press drags | `copy` | pp. 268, 270 |
+| A selection range's contents, which a press inside the range on one of its tracks drags, with Alt held | `copy` | p. 291 |
+| An event in the list editor's event display, which a drag with Alt copies; not at a note's end, where a drag resizes it | `copy` | p. 1255 |
+| A step of the inspector's Current Arranger Chain list, which a drag with Alt copies; not on a step's buttons, where a press runs a command | `copy` | p. 410 |
 | Things a click opens something from, as a link does: the status line's Record Format, which opens Project Setup, and the list editor's Attributes cells of notes and articulations with the object selection tool, which open the articulations' menu | `pointer` | p. 1291 |
 | The value widgets (knob, fader, slider, value field), dialog title bars and dock tabs | the OS's arrow: a drag there does what the element plainly is for, turning the knob or moving the dialog or the tab, so they get no pointer of their own | |
 
 Where the pointer depends on where the mouse is or on the modifier keys, code names what a press there does in the
 element's `pointer` attribute (`ui::setPointer`), and the style sheets choose the pointer by it: the event lanes'
-`.event-area`, the key editor's `.key-editor-grid`, the pattern editor and the sample editor. Their editors take the
-modifier keys from mouse moves, and from the keys going down and up anywhere in the window while the mouse rests: their
-document hears the keys, and the pointer is for the element under the mouse (`ui::heldModifiers` counts the key itself
-before the event's modifiers say so).
+`.event-area`, the key editor's `.key-editor-grid`, the pattern editor, the sample editor, the list editor's
+`.list-event` and the inspector's Arranger Chain list's rows. Their editors take the modifier keys from mouse moves,
+and from the keys going down and up anywhere in the window while the mouse rests: their document hears the keys, and
+the pointer is for the element under the mouse (`ui::heldModifiers` counts the key itself before the event's modifiers
+say so).
 
 The in-place editors lie in the event lanes, but the project window's tool doesn't choose their pointers: while the
 mouse is over one, the event lanes' `.event-area` has no `pointer`, so where the in-place editor's own tool sets none,
@@ -45,7 +50,8 @@ arrow shows (#2171).
 While RmlUi drags an element with `drag: drag-drop`, the pointer is the dragged element's, not that of the element
 under the mouse: the docking code names `no-drop` in the dragged tab's or section button's `pointer` attribute on
 each move where a drop would do nothing, and removes it when the drag ends. The chord pads aren't such a drag; their
-panel names `copy` or `no-drop` in `.chord-pads`'s `pointer` attribute from the mouse moves while a pad is held.
+panel names `copy` or `no-drop` in `.chord-pads`'s `pointer` attribute from the mouse moves while a pad is held, and
+from the Alt key going down or up anywhere in the window while the mouse rests, which the document hears.
 
 An element that RmlUi drags (`drag: drag`, as splitters, the sampler's markers and the value widgets have) keeps its
 pointer while the drag goes on, also when the mouse leaves it, until the button goes up.
@@ -62,11 +68,11 @@ drumstick, `tests/controllerlanes_ui_tests.cpp` for pitchbend events and the too
 `tests/listeditor_ui_tests.cpp` and `tests/patterneditor_ui_tests.cpp` for those editors' tools and the pattern editor's
 Alt, the list editor's also for its Attributes cells. `tests/pointers_ui_tests.cpp` also drags a dock tab and a setup
 pane's section button over places that take them and places that don't, a chord pad with and without Alt and over a
-locked pad, and hovers the status line's Record Format. `tests/svg_tests.cpp` checks that every `cursor` name in the
-style sheets and documents is one of the OS's pointers or one of GNUbase's with a picture and a hotspot.
+locked pad, also with Alt going down and up while the mouse rests during the drag, hovers an event in the event
+display and a range's contents with Alt, the list editor's events with Alt and the arranger chain's steps with Alt,
+each also with Alt going down and up while the mouse rests, and hovers the status line's Record Format.
+`tests/svg_tests.cpp` checks that every `cursor` name in the style sheets and documents is one of the OS's pointers or
+one of GNUbase's with a picture and a hotspot.
 
-**Not yet** (left in #1857): the copy pointer for the other drags that copy with a modifier: events and a range's
-contents in the event display, where the copy modifier (Alt) is also Split Event's by default, the list editor's
-events and the arranger chain's steps; the chord pads' pointer for Alt going down or up while the mouse rests; the
-pointing hand where the reference shows one and GNUbase doesn't have the gesture yet: the ruler's locator range
-(p. 315) and the segments of the sample editor's pitch editing (p. 674).
+**Not yet** (left in #1857): the pointing hand where the reference shows one and GNUbase doesn't have the
+gesture yet: the ruler's locator range (p. 315) and the segments of the sample editor's pitch editing (p. 674).

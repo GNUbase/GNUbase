@@ -1718,6 +1718,13 @@ meter .meter-peak
 	cursor: pointer;
 }
 
+/* A drag with the copy tool modifier copies what it drags: an event the object selection tool's press drags, and a
+   selection range's contents on one of its tracks (docs/features/tools.md, reference manual pp. 270, 291). */
+.event-display .event-area[pointer=copy]
+{
+	cursor: copy;
+}
+
 /* The name of a tool chosen with a key command, for a moment, at the top of the event lanes; the document gives it
    the tooltip's look. */
 .event-display .tool-notification
@@ -2990,6 +2997,14 @@ menuitem svg.effect-favorite
 	display: flex;
 	align-items: center;
 	height: 22dp;
+}
+
+/* A step of the Current Arranger Chain list, which a drag with Alt (Opt) copies (reference manual p. 410); not on the
+   step's buttons, where a press runs a command: code names it in the element under the mouse's pointer attribute
+   (docs/features/pointers.md). */
+.inspector-arranger-steps [pointer=copy]
+{
+	cursor: copy;
 }
 
 .inspector .arranger-row .name
