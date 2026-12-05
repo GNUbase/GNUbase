@@ -526,6 +526,9 @@ namespace gnubase::engine
 		size_t m_chasedCount = 0;
 		size_t m_chasedSent = 0;
 		size_t m_touchedCount = 0;
+		// The sequence whose kinds the pending chase holds (findChased set it); the audio thread alone. A parameter
+		// slot of another sequence could name another parameter, so sendChased doesn't send it.
+		size_t m_chasedSerial = 0;
 		std::array<uint32_t, 2 * g_notes> m_chasedNotes{}; // while chasing: the notes to start, as indices into notes
 		std::array<bool, g_chased> m_resent{}; // while chasing tracks heard again: the kinds their channels sent
 		graph::EventBuffer m_input;

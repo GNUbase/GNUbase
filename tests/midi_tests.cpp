@@ -808,6 +808,49 @@ TEST_CASE("a sequencer's chase has a compact slot per parameter the sequence has
 	CHECK(sizeof(MidiSequencer) < 256 * 1024);
 }
 
+TEST_CASE("a parameter on two of a sequence's chase tracks gets one slot, chased once with the latest value", "[unit]")
+{
+	// An instrument track's sequence holds the chase tracks of the MIDI tracks routed to it too, so the same
+	// parameter on two of them keeps one slot and kind: the latest of each kind wins whichever track it is on.
+	auto sequence = std::make_unique<MidiSequence>();
+	sequence->chase.push_back(makeChaseTrack({parameter(10, true, 0, 256)}, {}, *sequence));
+	sequence->chase.push_back(makeChaseTrack({parameter(20, true, 0, 512)}, {}, *sequence));
+	REQUIRE(sequence->parameters.size() == 1);
+	REQUIRE(sequence->chase[0].all.lanes.size() == 1);
+	REQUIRE(sequence->chase[1].all.lanes.size() == 1);
+	CHECK(sequence->chase[0].all.lanes[0].kind == sequence->chase[1].all.lanes[0].kind);
+	auto instrument = std::make_shared<MidiSequencer>();
+	instrument->setSequence(std::move(sequence));
+	instrument->setChase(chaseAll());
+	Player player(instrument, 16);
+	player.locate(100);
+	player.play(16);
+	// Chased once, with the later track's value: data entry 512, as CC 6 = 4 and CC 38 = 0.
+	CHECK(ofType(player.heard, Type::Controller) ==
+		std::vector<Heard>{cc(0, 0, 101, 0), cc(0, 0, 100, 0), cc(0, 0, 6, 4), cc(0, 0, 38, 0)});
+}
+
+TEST_CASE(
+	"a parameter chase still to send when the sequence changes doesn't go out under the new sequence's slot", "[unit]")
+{
+	// The chase found in the old sequence holds its parameter's slot, which in the new sequence names another
+	// parameter; sendChased sees the sequence's serial differs and doesn't send it.
+	auto sequencer = chasing(chaseAll(), {}, {parameter(10, true, 0, 256)});
+	Player player(sequencer, 16);
+	fillInputBut(player, 2); // room for two of the parameter's four control changes in the first block
+	player.locate(100);
+	player.play(16);
+	CHECK(ofType(player.heard, Type::Controller).size() == 2);
+	auto sequence = std::make_unique<MidiSequence>();
+	sequence->chase.push_back(makeChaseTrack({parameter(20, false, 7, 100, 3)}, {}, *sequence));
+	sequencer->setSequence(std::move(sequence));
+	player.play(16);
+	// The rest of the old chase isn't sent, neither under the old parameter nor under the new sequence's slot 0.
+	CHECK(ofType(player.heard, Type::Controller).size() == 2);
+	CHECK(std::none_of(player.heard.begin(), player.heard.end(),
+		[](const Heard& h) { return h.type == Type::Controller && h.channel == 3; }));
+}
+
 TEST_CASE("only the chosen event types are chased", "[unit]")
 {
 	const std::vector<RenderController> controllers = {control(10, 7, 50),

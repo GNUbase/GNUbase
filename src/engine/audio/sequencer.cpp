@@ -348,6 +348,11 @@ namespace gnubase::engine
 		// slot per parameter it has, not one per MIDI channel and number (#2331): slot i's kind is g_notes + 32 + i.
 		// One beyond the slots isn't chased.
 		ParameterSlots slots;
+		// The parameters the sequence already has, so one on two of its chase tracks (an instrument's and a routed
+		// track's) keeps its one slot and kind.
+		for (size_t i = 0; i < sequence.parameters.size(); ++i)
+			slots[{sequence.parameters[i].registered, sequence.parameters[i].channel, sequence.parameters[i].number}] =
+				static_cast<uint32_t>(i);
 		const std::vector<RenderController> grouped = parameterEvents(controllers);
 		for (const RenderController& controller : grouped)
 			if (controller.type == ControllerType::Registered || controller.type == ControllerType::Assignable)
@@ -677,9 +682,6 @@ namespace gnubase::engine
 		}
 		sequence->slotsSerial = m_slotsSerial;
 		sequence->serial = ++m_sequenceSerial;
-		// A chase still to send has kinds of the sequence that is gone: its parameter slots could name another
-		// parameter now, so the rest of it goes unsent (as reset does).
-		m_chasedSent = m_chasedCount;
 		m_sequence.publish(std::move(sequence));
 	}
 
@@ -1430,6 +1432,7 @@ namespace gnubase::engine
 	void MidiSequencer::findChased(
 		const MidiSequence& sequence, int64_t position, uint8_t chase, bool stopped, bool heardAgain) noexcept
 	{
+		m_chasedSerial = sequence.serial; // the chase below holds this sequence's kinds (sendChased checks it)
 		for (size_t i = 0; i < m_touchedCount; ++i) // what the last chase left, sent or not: chased again whole
 			m_chased[m_chasedOrder[i]] = Chased();
 		m_touchedCount = 0;
@@ -1555,7 +1558,9 @@ namespace gnubase::engine
 			if (kind >= slots) // a registered or assignable parameter: its four control changes (#2331)
 			{
 				const size_t slot = kind - slots;
-				if (slot >= sequence.parameters.size()) // a slot of a sequence that is gone: not chased
+				// A chase found in another sequence: its parameter slots could name another parameter here, so they
+				// are not sent (the other kinds tell their channel and number themselves).
+				if (sequence.serial != m_chasedSerial || slot >= sequence.parameters.size())
 				{
 					m_chased[kind] = Chased();
 					continue;
