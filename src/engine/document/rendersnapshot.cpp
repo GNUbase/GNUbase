@@ -711,12 +711,10 @@ namespace gnubase::engine
 		};
 
 		// Whether a track's mute curve, its mute lane's played points, mutes at a position: the curve's value
-		// there is on. Before the curve's first point the lane's static value stands, which with a mute lane
-		// playing is off (RenderChannel::muted). points aren't empty.
+		// there is on, also before its first point, where the lane has the first point's value. points aren't
+		// empty.
 		bool mutedAt(const Points& points, int64_t at)
 		{
-			if (at < points.front().position)
-				return false;
 			return automationValue(points, at) >= 0.5;
 		}
 
@@ -774,23 +772,56 @@ namespace gnubase::engine
 				const bool allMuted = plays == lanes.size();
 				const std::optional<double> value =
 					allMuted ? std::nullopt : routedValueAt(lanes[plays]->lane.points, at);
+				const bool gapHere = allMuted || !value;
 				const Points& points = lanes[allMuted ? 0 : plays]->lane.points;
+				const auto first = std::lower_bound(points.begin(), points.end(), at,
+					[](const RenderAutomationPoint& point, int64_t position) { return point.position < position; });
 				const auto after = std::upper_bound(points.begin(), points.end(), at,
 					[](int64_t position, const RenderAutomationPoint& point) { return position < point.position; });
-				const bool ownPoint = !allMuted && after != points.begin() && std::prev(after)->position == at;
-				// The winner's own point at the position plays as it is; otherwise a point is needed only where
-				// the winner or the gap changes, with the winner's curve's value and shape there.
-				if (plays != winner || (allMuted || !value) != gap || ownPoint)
+				// All the winner's points at the position play, in the order added: a terminator with its gap
+				// point, both points of a jump, a leading virgin-territory gap.
+				const bool ownPoints = !allMuted && first != after;
+				const bool changed = plays != winner;
+				if (changed && winner != lanes.size())
 				{
-					if (allMuted || !value)
+					// The winner switches at this position: the old winner's value there comes first, so that
+					// its segment before here runs along its own curve, and the new winner's point at the same
+					// position jumps from it.
+					const std::optional<double> oldValue = routedValueAt(lanes[winner]->lane.points, at);
+					if (!oldValue)
+					{
 						merged.points.push_back({at, 0.0, AutomationShape::Step, 0.0, true});
-					else if (ownPoint)
-						merged.points.push_back(*std::prev(after));
+					}
 					else
-						merged.points.push_back({at, *value, std::prev(after)->shape, std::prev(after)->curve, false});
-					winner = plays;
-					gap = allMuted || !value;
+					{
+						const Points& oldPoints = lanes[winner]->lane.points;
+						const auto oldAfter = std::upper_bound(oldPoints.begin(), oldPoints.end(), at,
+							[](int64_t position, const RenderAutomationPoint& point)
+							{ return position < point.position; });
+						const RenderAutomationPoint& from = *std::prev(oldAfter);
+						merged.points.push_back({at, *oldValue, from.shape, from.curve, false});
+					}
 				}
+				if (ownPoints)
+				{
+					merged.points.insert(merged.points.end(), first, after);
+				}
+				else if (changed || gapHere != gap)
+				{
+					// A point is needed where the winner or the gap changes, with the winner's curve's value
+					// and shape there, or a gap where it plays nothing.
+					if (gapHere)
+					{
+						merged.points.push_back({at, 0.0, AutomationShape::Step, 0.0, true});
+					}
+					else
+					{
+						const RenderAutomationPoint& from = *std::prev(after);
+						merged.points.push_back({at, *value, from.shape, from.curve, false});
+					}
+				}
+				winner = plays;
+				gap = gapHere;
 			}
 			return merged;
 		}
