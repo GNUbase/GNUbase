@@ -3,6 +3,7 @@
 
 #include "ui/automation.h"
 #include "ui/docking.h"
+#include "ui/tracklist.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -847,4 +848,145 @@ TEST_CASE("rack toolbar finds instruments and shows or hides all track quick con
 	app.call("project.new");
 	REQUIRE(app.waitUntil(
 		[&] { return elements(app, "#instrument-quick-all", window)[0].at("attributes").contains("disabled"); }));
+}
+
+TEST_CASE("rack input options select mute and solo only tracks with MIDI routes to that instrument", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	const bool floating = GENERATE(false, true);
+	const char* type = GENERATE("instrument", "rackInstrument");
+	test::UiApp app({1024, height});
+	const Json synth = app.call("track.add", {{"type", type}, {"instrument", "testSynth"}});
+	const Json other = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const Json keys =
+		app.call("track.add", {{"type", "midi"}, {"name", "Keys <one>&"}, {"output", synth.at("channel").at("id")}});
+	const Json rhythm =
+		app.call("track.add", {{"type", "midi"}, {"name", "Rhythm"}, {"output", synth.at("channel").at("id")}});
+	app.call("track.add", {{"type", "midi"}, {"name", "Elsewhere"}, {"output", other.at("channel").at("id")}});
+	open(app);
+	const Json send = {{"effect", "chordGenerator"}, {"on", true}, {"output", synth.at("channel").at("id")}};
+	app.call(
+		"channel.set", {{"channel", other.at("channel").at("id")}, {"midiSends", {{"slots", Json::array({send})}}}});
+	if (floating)
+		app.keys().run("window.instruments", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return (app.appUi().docking().windowOf("instruments") != nullptr) == floating; }));
+	const ui::Window* rackWindow = app.appUi().docking().windowOf("instruments");
+	const std::optional<ui::WindowId> window =
+		rackWindow != nullptr ? std::optional<ui::WindowId>(rackWindow->id()) : std::nullopt;
+	const std::string inputs = row(synth) + " .instrument-inputs";
+	REQUIRE(app.waitUntil([&] { return elements(app, inputs, window).size() == 1; }));
+	const std::string mute = ".instrument-input-mute[channel=" + keys.at("channel").at("id").dump() + "]";
+	const std::string solo = ".instrument-input-solo[channel=" + rhythm.at("channel").at("id").dump() + "]";
+	click(app, inputs, window);
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, "#instrument-input-menu .instrument-input-select", window).size() == 3; }));
+	CHECK(elements(app, mute, window)[0].at("text") == "Mute: Keys <one>&");
+	ui::EngineBinding& binding = app.appUi().binding();
+	REQUIRE(app.waitUntil([&] { return binding.waiting() == 0; }));
+	size_t reads = 0;
+	const ui::Subscription counted = binding.onResult("project.get", [&](const engine::Result&) { ++reads; });
+	const auto flag = [&](const Json& channel, const char* property)
+	{
+		const Json channels = app.call("project.get").at("channels");
+		const auto found = std::find_if(
+			channels.begin(), channels.end(), [&](const Json& value) { return value.at("id") == channel; });
+		REQUIRE(found != channels.end());
+		return found->at(property).get<bool>();
+	};
+	const int position = app.call("history.get").at("position").get<int>();
+	click(app, mute, window);
+	REQUIRE(app.waitUntil([&] { return flag(keys.at("channel").at("id"), "mute") && binding.waiting() == 0; }));
+	CHECK(app.call("history.get").at("position").get<int>() == position + 1);
+	click(app, inputs, window);
+	REQUIRE(app.waitUntil([&] { return elements(app, mute + ".checked", window).size() == 1; }));
+	click(app, solo, window);
+	REQUIRE(app.waitUntil([&] { return flag(rhythm.at("channel").at("id"), "solo") && binding.waiting() == 0; }));
+	CHECK(!flag(keys.at("channel").at("id"), "solo"));
+	CHECK(!flag(synth.at("channel").at("id"), "mute"));
+	CHECK(reads == 0);
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return !flag(rhythm.at("channel").at("id"), "solo") && binding.waiting() == 0; }));
+	click(app, inputs, window);
+	const std::string select = ".instrument-input-select[track=" + keys.at("track").at("id").dump() + "]";
+	click(app, select, window);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return app.appUi().trackList()->selection() ==
+				std::vector<uint64_t>{keys.at("track").at("id").get<uint64_t>()};
+		}));
+	click(app, inputs, window);
+	app.call("track.set", {{"track", keys.at("track").at("id")}, {"name", "Renamed <keys>"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, mute, window)[0].at("text") == "Mute: Renamed <keys>"; }));
+	app.call("channel.set", {{"channel", other.at("channel").at("id")}, {"midiSends", {{"bypass", true}}}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, "#instrument-input-menu .instrument-input-select", window).size() == 2; }));
+	app.call("channel.set", {{"channel", keys.at("channel").at("id")}, {"output", 0}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, "#instrument-input-menu .instrument-input-select", window).size() == 1; }));
+	app.call("track.remove", {{"track", rhythm.at("track").at("id")}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, "#instrument-input-menu .instrument-input-empty", window).size() == 1; }));
+}
+
+TEST_CASE("rack freeze controls use the existing dialogs in their own window for the chosen track only", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	const bool floating = GENERATE(false, true);
+	test::UiApp app({1024, height});
+	app.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	app.call("settings.set", {{"key", "render.freezeTail"}, {"value", 0.0}});
+	const Json synth = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const Json part =
+		app.call("midiPart.add", {{"track", synth.at("track").at("id")}, {"position", 0}, {"length", 430080}});
+	app.call("note.add",
+		{{"part", part.at("part").at("id")},
+			{"notes", {{{"position", 0}, {"length", 430080}, {"pitch", 60}, {"velocity", 0.8}}}}});
+	const Json other = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const Json rack = app.call("track.add", {{"type", "rackInstrument"}, {"instrument", "testSynth"}});
+	const test::TempDir dir;
+	app.call("project.save", {{"path", (dir.path() / "rack-freeze.dawproject").u8string()}});
+	open(app);
+	app.appUi().trackList()->select({other.at("track").at("id").get<uint64_t>()});
+	if (floating)
+		app.keys().run("window.instruments", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return (app.appUi().docking().windowOf("instruments") != nullptr) == floating; }));
+	const ui::Window* rackWindow = app.appUi().docking().windowOf("instruments");
+	const std::optional<ui::WindowId> window =
+		rackWindow != nullptr ? std::optional<ui::WindowId>(rackWindow->id()) : std::nullopt;
+	const std::string freeze = row(synth) + " .instrument-freeze";
+	REQUIRE(app.waitUntil([&] { return elements(app, freeze, window).size() == 1; }));
+	CHECK(elements(app, row(rack) + " .instrument-freeze", window)[0].at("attributes").contains("disabled"));
+	const auto frozen = [&](const Json& track)
+	{
+		const Json tracks = app.call("project.get").at("tracks");
+		const auto found =
+			std::find_if(tracks.begin(), tracks.end(), [&](const Json& value) { return value.at("id") == track; });
+		REQUIRE(found != tracks.end());
+		return found->at("frozen");
+	};
+	const Json position = app.call("history.get").at("position");
+	click(app, freeze, window);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#freeze-options-dialog", window).size() == 1; }));
+	click(app, "#freeze-options-dialog button[result=cancel]", window);
+	CHECK(frozen(synth.at("track").at("id")).is_null());
+	CHECK(app.call("history.get").at("position") == position);
+	click(app, freeze, window);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#freeze-options-dialog", window).size() == 1; }));
+	click(app, "#freeze-inserts", window);
+	bool finished = false;
+	const ui::Subscription done =
+		app.appUi().binding().on("job.finished", [&](const engine::Event&) { finished = true; });
+	click(app, "#freeze-options-ok", window);
+	REQUIRE(app.waitUntil([&] { return finished && !frozen(synth.at("track").at("id")).is_null(); }));
+	REQUIRE(app.waitUntil([&] { return elements(app, freeze + ".checked", window).size() == 1; }));
+	CHECK(frozen(synth.at("track").at("id")).at("inserts") == false);
+	CHECK(frozen(other.at("track").at("id")).is_null());
+	click(app, freeze, window);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#unfreeze-options-dialog", window).size() == 1; }));
+	click(app, "#unfreeze-options-ok", window);
+	REQUIRE(app.waitUntil([&] { return frozen(synth.at("track").at("id")).is_null(); }));
+	REQUIRE(app.waitUntil([&] { return elements(app, freeze + ".checked", window).empty(); }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return elements(app, freeze + ".checked", window).size() == 1; }));
 }
