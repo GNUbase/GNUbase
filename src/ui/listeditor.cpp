@@ -9,6 +9,7 @@
 #include "platform/log.h"
 #include "ui/articulationnames.h"
 #include "ui/canvas.h"
+#include "ui/cursors.h"
 #include "ui/timeformat.h"
 
 #include <RmlUi/Core/Context.h>
@@ -323,6 +324,14 @@ namespace gnubase::ui
 		// Before a text display takes Enter: Ctrl (Cmd) with it sets every selected event to the value (p. 1255).
 		root.AddEventListener(Rml::EventId::Keydown, this, true);
 		root.AddEventListener(Rml::EventId::Dblclick, this);
+		// The keys going down and up anywhere in the window, which the document hears wherever the focus is: they
+		// change the pointer while the mouse rests (#1857).
+		if (Rml::ElementDocument* keys = root.GetOwnerDocument(); keys != nullptr)
+		{
+			keys->AddEventListener(Rml::EventId::Keydown, this);
+			keys->AddEventListener(Rml::EventId::Keyup, this);
+			m_keyDocument = keys->GetObserverPtr();
+		}
 		// The auditioning column follows the project cursor, and while playing the playback position.
 		m_subscriptions.push_back(
 			m_binding.on("transport.changed", [this](const engine::Event& event) { followTransport(event.data); }));
@@ -388,6 +397,11 @@ namespace gnubase::ui
 				root->RemoveEventListener(event, this);
 			root->RemoveEventListener(Rml::EventId::Keydown, this, true);
 			root->RemoveEventListener(Rml::EventId::Dblclick, this);
+		}
+		if (Rml::Element* document = m_keyDocument.get())
+		{
+			document->RemoveEventListener(Rml::EventId::Keydown, this);
+			document->RemoveEventListener(Rml::EventId::Keyup, this);
 		}
 		for (const Rml::ObserverPtr<Rml::Element>& menu : m_menus)
 			if (Rml::Element* element = menu.get())
@@ -862,6 +876,37 @@ namespace gnubase::ui
 			return;
 		const auto ticks = std::max<time::Ticks>(0, std::llround(ticksAt(event, *lane)));
 		setText(field, formatTime(TimeFormat::BarsBeats, m_time.tempo.toSeconds(ticks), m_time));
+	}
+
+	void ListEditor::showPointer(const Rml::Event& event)
+	{
+		const Rml::Element* root = m_root.get();
+		if (root == nullptr)
+			return;
+		Rml::Element* under = event.GetTargetElement();
+		if (event.GetId() == Rml::EventId::Keydown || event.GetId() == Rml::EventId::Keyup)
+			if (Rml::Context* context =
+					root->GetContext()) // the key's target is the focus; the pointer is under the mouse
+				under = context->GetHoverElement();
+		Rml::Element* shown = under != nullptr ? closest(under, "list-event", root) : nullptr;
+		const Row* row = shown != nullptr ? rowOf(shown) : nullptr;
+		bool copy = false;
+		if (shown != nullptr && row != nullptr && m_tool == "objectSelection")
+		{
+			// At a note's end a drag resizes it, not copies (p. 1255): within g_edge of the end, on a note at least
+			// three times as wide, as at the press (begin).
+			const float ratio =
+				root->GetContext() != nullptr ? root->GetContext()->GetDensityIndependentPixelRatio() : 1.0F;
+			const float width = shown->GetBox().GetSize(Rml::BoxArea::Border).x;
+			const float x = m_mouseX - shown->GetAbsoluteOffset(Rml::BoxArea::Border).x;
+			const bool end = row->isNote() && width > 3 * g_edge * ratio && x >= width - (g_edge * ratio);
+			copy = !end && heldModifiers(event).alt;
+		}
+		if (Rml::Element* old = m_pointerEvent.get(); old != nullptr && old != shown)
+			old->RemoveAttribute("pointer");
+		m_pointerEvent = shown != nullptr ? shown->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>();
+		if (shown != nullptr)
+			setPointer(*shown, copy ? "copy" : "");
 	}
 
 	const ListEditor::Row* ListEditor::rowOf(Rml::Element* element) const
@@ -1478,8 +1523,12 @@ namespace gnubase::ui
 				eraseSelected();
 				event.StopPropagation();
 			}
+			showPointer(event); // a modifier key may change what a press there does
 			break;
 		}
+		case Rml::EventId::Keyup:
+			showPointer(event);
+			break;
 		case Rml::EventId::Mousedown:
 			m_doubleClicked = false;
 			if (event.GetParameter("button", 0) == 1 && event.GetCurrentElement() == m_root.get())
@@ -1512,7 +1561,9 @@ namespace gnubase::ui
 			press(event);
 			break;
 		case Rml::EventId::Mousemove:
+			m_mouseX = event.GetParameter("mouse_x", 0.0F);
 			showMouse(event);
+			showPointer(event);
 			drag(event);
 			break;
 		case Rml::EventId::Mouseup:
@@ -1560,6 +1611,7 @@ namespace gnubase::ui
 					attribute(*cell, "field") == "attributes")
 					openSysexEditor(*row);
 			}
+			showPointer(event); // a click that switched the tool changed what a press there does
 			break;
 		case Rml::EventId::Dblclick:
 			if (rowOf(target) != nullptr && closest(target, "list-audition", m_root.get()) != nullptr)

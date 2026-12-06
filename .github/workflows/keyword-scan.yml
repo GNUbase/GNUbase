@@ -6,6 +6,9 @@
 # pull_request_target, unlike pull_request, gives pull requests from forks access to the secret. It runs this workflow
 # and tools/keyword-scan.sh from the base branch; the pull request's commits are only fetched and read by git, never
 # checked out or run. Changes to this workflow or the scan script take effect once they are on main.
+# GitHub blocks pull_request_target in public repositories unless an Actions event policy allows it; since 2026-12-02
+# runs without one end in startup_failure. The repository policy "pull_request_target for review and keyword scan"
+# (Settings, Actions, Policies) allows it and push for review.yml and keyword-scan.yml.
 name: Keyword scan
 
 on:

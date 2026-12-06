@@ -553,7 +553,7 @@ namespace
 		// The panel follows its sections whenever they change, so it fits once it shows what the test set up.
 		if (reopen)
 		{
-			REQUIRE(app.waitUntil(shown, std::chrono::seconds(2)));
+			REQUIRE(app.waitUntil(shown));
 			app.ui().key(std::nullopt, "F2");
 			REQUIRE(app.appUi().transportPanel() == nullptr);
 			app.ui().key(std::nullopt, "F2");
@@ -595,7 +595,7 @@ namespace
 			const float gap = static_cast<float>(panel->pixelSize().width) - last;
 			return inside ? gap <= (16.0F * dpRatio) + 1.0F : app.shell().bounds(panel->id()).width == usable;
 		};
-		app.waitUntil([&] { return shown() && fitted(); }, std::chrono::seconds(2));
+		app.waitUntil([&] { return shown() && fitted(); });
 		CHECK(shown());
 		const auto [last, inside] = measure();
 		const auto width = static_cast<float>(panel->pixelSize().width);
@@ -673,14 +673,14 @@ TEST_CASE("an open transport panel follows the width of its sections until the u
 	// A time format picked later and the locators moved far out: the panel grows where it is.
 	app.call("project.set", {{"timeFormat", "timecode"}});
 	app.call("transport.set", {{"left", int64_t{48000} * 3600}, {"right", int64_t{48000} * 7200}});
-	REQUIRE(app.waitUntil([&] { return panelWidth(app) > narrow; }, std::chrono::seconds(2)));
+	REQUIRE(app.waitUntil([&] { return panelWidth(app) > narrow; }));
 	const int wide = panelWidth(app);
 	CHECK(app.shell().bounds(app.appUi().transportPanel()->id()).x == left);
 	// Closed and opened again, it has the width it had and still follows its sections.
 	app.ui().key(std::nullopt, "F2");
 	REQUIRE(app.appUi().transportPanel() == nullptr);
 	app.ui().key(std::nullopt, "F2");
-	REQUIRE(app.waitUntil([&] { return panelWidth(app) == wide; }, std::chrono::seconds(2)));
+	REQUIRE(app.waitUntil([&] { return panelWidth(app) == wide; }));
 
 	// A section hidden in the setup pane makes it narrower, and shown again wider.
 	const auto hidden = [&app](const Json& sections)
@@ -690,9 +690,9 @@ TEST_CASE("an open transport panel follows the width of its sections until the u
 		app.call("settings.set", {{"key", "ui.layout"}, {"value", layout}});
 	};
 	hidden(Json::array({"click"}));
-	REQUIRE(app.waitUntil([&] { return panelWidth(app) < wide; }, std::chrono::seconds(2)));
+	REQUIRE(app.waitUntil([&] { return panelWidth(app) < wide; }));
 	hidden(Json::array());
-	REQUIRE(app.waitUntil([&] { return panelWidth(app) == wide; }, std::chrono::seconds(2)));
+	REQUIRE(app.waitUntil([&] { return panelWidth(app) == wide; }));
 
 	// Sized by the user, it keeps its width: back in bars and beats it doesn't get narrower, also when it opens again.
 	ui::Rect sized = app.shell().bounds(app.appUi().transportPanel()->id());
@@ -701,8 +701,7 @@ TEST_CASE("an open transport panel follows the width of its sections until the u
 	app.call("project.set", {{"timeFormat", "barsBeats"}});
 	app.call("transport.set", {{"left", 0}, {"right", int64_t{48000} * 8}});
 	REQUIRE(
-		app.waitUntil([&app] { return shows(app, "#left-locator", app.appUi().transportPanel()->id()) == "1.1.1.0"; },
-			std::chrono::seconds(2)));
+		app.waitUntil([&app] { return shows(app, "#left-locator", app.appUi().transportPanel()->id()) == "1.1.1.0"; }));
 	const auto settle = [&app] { app.waitUntil([] { return false; }, std::chrono::milliseconds(300)); };
 	settle();
 	CHECK(panelWidth(app) == wide + 40);
@@ -824,19 +823,23 @@ TEST_CASE("each fit of the transport panel saves the window layout once", "[ui]"
 		});
 	int fits = 0;
 	int last = panelWidth(app);
+	const auto count = [&]
+	{
+		if (const int width = panelWidth(app); width != last)
+		{
+			++fits;
+			last = width;
+		}
+		return false;
+	};
 	wideProject(app);
-	app.waitUntil(
+	REQUIRE(app.waitUntil(
 		[&]
 		{
-			if (const int width = panelWidth(app); width != last)
-			{
-				++fits;
-				last = width;
-			}
-			return false;
-		},
-		std::chrono::seconds(1));
-	REQUIRE(fits > 0);
+			count();
+			return fits > 0;
+		}));
+	app.waitUntil(count, std::chrono::seconds(1)); // counts the fits that follow the first
 	CHECK(saves == fits);
 }
 
@@ -876,10 +879,10 @@ TEST_CASE("Reset All in its setup pane makes a transport panel the user sized fo
 	// As the user does: Reset All in the setup pane that a right click on a section of the panel opens.
 	app.ui().click(id, at("[section=click]"), ui::MouseButton::Right, 1, {});
 	click(app, "#transport-setup [setup-reset]", id);
-	REQUIRE(app.waitUntil([&] { return panelWidth(app) == fitted; }, std::chrono::seconds(2)));
+	REQUIRE(app.waitUntil([&] { return panelWidth(app) == fitted; }));
 	// And it follows from there: wider for a wider project.
 	wideProject(app);
-	REQUIRE(app.waitUntil([&] { return panelWidth(app) > fitted; }, std::chrono::seconds(2)));
+	REQUIRE(app.waitUntil([&] { return panelWidth(app) > fitted; }));
 }
 
 namespace
@@ -2755,7 +2758,7 @@ TEST_CASE(
 	const std::string stopped = value(time);
 	CHECK(!app.lua().run("gnubase.transport.locate{position = 96000}", "locate").has_value());
 	bool shown = false;
-	const auto locateDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	const auto locateDeadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
 	while (!shown && std::chrono::steady_clock::now() < locateDeadline)
 	{
 		const uint64_t mainFrames = app.main().frames();

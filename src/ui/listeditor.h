@@ -130,6 +130,10 @@ namespace gnubase::ui
 		// (returns whether it changed), and Mouse Time Position, where the mouse is in the event display, unsnapped.
 		bool showChord(time::Ticks cursor);
 		void showMouse(const Rml::Event& event);
+		// The pointer over an event in the event display: a drag with Alt (Opt) copies it (reference manual p. 1255),
+		// not at a note's end, where a drag resizes it. The style sheets choose the pointer by the element's pointer
+		// attribute, which this names (docs/features/pointers.md).
+		void showPointer(const Rml::Event& event);
 		Rml::Element* statusField(const char* name) const;
 		// A transport.changed or transport.get status: the cursor, and while playing the playback position.
 		void followTransport(const engine::Json& status);
@@ -236,10 +240,14 @@ namespace gnubase::ui
 		bool m_pressCtrl = false;
 		bool m_pressShift = false;
 		bool m_pressFiller = false;
-		Rml::ObserverPtr<Rml::Element> m_rectangle; // .tool-rectangle in the rows, while a rectangle is dragged
+		Rml::ObserverPtr<Rml::Element> m_rectangle;    // .tool-rectangle in the rows, while a rectangle is dragged
+		Rml::ObserverPtr<Rml::Element> m_pointerEvent; // the .list-event whose pointer attribute is set
+		float m_mouseX = 0.0F;                         // the last mouse move's x, in the window's pixels
 		bool m_dragged = false; // a drag event came since the press: the mouse leaving the window keeps the gesture
 		// The document that a gesture hears the mouseup in, wherever in it the mouse goes up.
 		Rml::ObserverPtr<Rml::Element> m_document;
+		// The same document, which hears the keys going down and up anywhere in the window while the mouse rests.
+		Rml::ObserverPtr<Rml::Element> m_keyDocument;
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus;
 		Rml::ObserverPtr<Rml::Element> m_sysexEditor; // the open MIDI SysEx Editor, which project.reset closes
 		std::optional<std::pair<uint64_t, uint64_t>> m_menuRow; // the part and note or direction of the menu

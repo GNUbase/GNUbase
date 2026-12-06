@@ -120,8 +120,9 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
     .key-editor-keys                the drum sound list: a .key-editor-key.drum-sound[pitch] per sound in the map's
                                     order (.selected for selected notes) with .drum-sound-pitch, without a map and
                                     with GM Default or Pad Names span.drum-sound-name; with a map also
-                                    button.drum-sound-mute (.checked while muted), textdisplay.drum-sound-name and
-                                    textdisplay.drum-sound-field[sound-field=snap|iNote|oNote|channel|output]
+                                    button.drum-sound-mute (.checked while muted), textdisplay.drum-sound-name,
+                                    textdisplay.drum-sound-field[sound-field=snap|iNote|oNote|channel] and
+                                    select.drum-sound-field[sound-field=output] (the Output pop-up, p. 1238)
     .key-editor-grid                a .key-editor-row per sound; the notes .key-note.drum-note, diamonds at their
                                     start on their sound's row, or with Show Note Length .key-note boxes
 #drum-map-menu                      menuitem[drum-map] for No Drum Map (0) and each map, [checked] for the track's;
@@ -130,8 +131,9 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
 
 - **Drum sound list** (pp. 1233-1234). The rows follow the map's order; without a map they go up from pitch 0 and name
   the pitches only. A double click edits a field, which sends `drumMap.set`: the name, the snap as a note value, the
-  I-note and O-note as a name such as C1 or a number, the channel as 1-16 or Any, the output as the port's key
-  (`backend/out/id`) or Default. The mute button mutes the sound. A click on a sound's pitch auditions it (p. 1236): it
+  I-note and O-note as a name such as C1 or a number, the channel as 1-16 or Any; the output is a pop-up of the MIDI
+  output ports with Default first (p. 1238), as the inspector's chooser lists them, a port that isn't there now last
+  as unavailable. The mute button mutes the sound. A click on a sound's pitch auditions it (p. 1236): it
   goes into the track as if played (`midi.inject` with `drumSounds`), so the map plays it on the sound's O-note, channel
   and output while the mouse is down, also when an earlier sound has its I-note. With Pitch Visibility and Reverse Drum
   Sound List the list goes from the bottom of the map's order; with Show Drum Sounds with Events it has only the sounds
@@ -181,22 +183,28 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
   Conversion, p. 1240), which runs `midi.oNoteConversion` on the selected notes or parts.
 - **Drum Map Setup** (pp. 1235-1237, `resources/ui/drum-maps.rml`): the project's maps in a list, the editor's active
   track's first, with the selected map's name field (renaming it) and its sounds in the map's order, each with its
-  pitch, name, snap, mute, I-note, O-note, channel and output, which change with Enter or when a field loses the focus
-  (`drumMap.set`); New Map, New Copy, Remove, Save... (`gnubase.ui.saveDrumMap`, the OS's file dialog for the map) and
-  Load... (`drumMap.load`). A change the engine refuses shows its message in `#drum-maps-message`. It follows
-  `drumMap.added`, `changed` and `removed`, so a map loaded or changed elsewhere shows.
+  pitch, name, snap, mute, I-note, O-note, channel and output, which change with Enter or when a text field loses the
+  focus, the output with its pop-up's choice (`drumMap.set`); New Map, New Copy, Remove, Save...
+  (`gnubase.ui.saveDrumMap`, the OS's file dialog for the map) and Load... (`drumMap.load`). A change the engine refuses
+  shows its message in `#drum-maps-message`. It follows `drumMap.added`, `changed` and `removed`, so a map loaded or
+  changed elsewhere shows. Each sound's Output is a pop-up of the MIDI output ports with Default first (p. 1238), as
+  the inspector's chooser lists them (`midi.ports`), a port that isn't there now last as unavailable; the drum sound
+  list of the editor has the same chooser. The setup's Output pop-up in the lower left corner (p. 1236) chooses the
+  port that a Default sound auditioned in the setup plays on, starting on the editor's active track's port when it has
+  one: a click on a sound's pitch auditions it (`drumMap.audition`), on its own output, or on that port for a Default
+  sound, and the note that sounded before ends as it started, with the port, channel and note the note-on sent. The
+  setup follows `midi.changed` too, so the choosers follow the ports.
 
 `resources/styles/keyeditor.rcss` lays the list and the diamonds out; the themes color the list's rows
 (`tools/skin/generate.py`).
 
 ## Not yet
 
-The setup's Output pop-up and auditioning there (a sound's output plays on a MIDI output port of its own,
-[midi-output.md](midi-output.md), but the setup takes it as the port's key in a text field), and outputs per sound on
-instruments; name lists other than GM Default and the pads' names, such as a MIDI device's; Show Drum Sounds in Use by
-Instrument for plugin instruments, which needs a wrapper extension for the pads they play; Create Drum Map from
-Instrument (p. 1238); reordering the list by dragging; the score settings (Display Note, Noteheads, Voice, Instrument
-Type, Technique); importing the reference's own drum map files.
+Outputs per sound on instruments (a sound's output plays on a MIDI output port of its own,
+[midi-output.md](midi-output.md), not on an instrument); name lists other than GM Default and the pads' names, such as
+a MIDI device's; Show Drum Sounds in Use by Instrument for plugin instruments, which needs a wrapper extension for
+the pads they play; Create Drum Map from Instrument (p. 1238); reordering the list by dragging; the score settings
+(Display Note, Noteheads, Voice, Instrument Type, Technique); importing the reference's own drum map files.
 
 ## Checks
 
@@ -223,7 +231,9 @@ Type, Technique); importing the reference's own drum map files.
 - `tests/midioutput_tests.cpp`: independent sound outputs for equal played notes and channels, notes moved after the map
   by MIDI modifiers, global or articulation transposition, parts and live input, note-offs kept on the original output
   after a routing edit, including an instrument and a port another sound still uses, muting each output, MIDI inserts
-  preserving output metadata, and independent chase and stop on two ports.
+  preserving output metadata, independent chase and stop on two ports, and `drumMap.audition` playing a sound on its
+  own output or on the given port for a Default sound, a muted one playing nothing, a note-off given the port, channel
+  and note the note-on sent ending exactly those without reading the map, with its refusals.
 - `tests/rtcheck_tests.cpp`: live drum notes sharing a pitch on separate ports, transposition, graph changes and mute
   without allocating.
 - `tests/midieffects_tests.cpp`: the sequencer clearing `drumSound` on the notes it maps, so that the inserts below the
@@ -231,10 +241,11 @@ Type, Technique); importing the reference's own drum map files.
 - `tests/drumeditor_ui_tests.cpp` drives the app with `ui::Automation`: the sound list with the map's names, diamonds on
   their sounds' rows, the mute button and typing an O-note, a channel and a name; the drumstick inserting a note with
   Drum-Map Link, deleting it and inserting a row of notes with a drag, and deleting a sound's notes with a drag; the Map
-  menu adding a map that becomes the track's, removing it and choosing another; the output typed, Pitch Visibility's
-  reverse order, auditioning a sound through the map, also one whose I-note an earlier sound has, Show Note Length's
-  boxes, which the object selection tool and the drumstick resize, the drumstick each selected note also with Sizing
-  Applies Time Stretch; the drumstick's click deleting only the note clicked,
+  menu adding a map that becomes the track's, removing it and choosing another; the sound list's Output pop-up listing
+  Default and the MIDI output ports, choosing a port and Default, and a port that isn't there as unavailable; Pitch
+  Visibility's reverse order; auditioning a sound through the map, also one whose I-note an earlier sound has; Show
+  Note Length's boxes, which the object selection tool and the drumstick resize, the drumstick each selected note
+  also with Sizing Applies Time Stretch; the drumstick's click deleting only the note clicked,
   a drag deleting when released outside the editor, and a drag to the left not deleting the clicked note's doubles; a
   drag changing the velocity, with Alt the pitch, with Shift the position and with Snap off and Show Note Length the
   length, a slip of less than 4 dp keeping the insert velocity, which shows while dragging; with Alt the sound under the
@@ -244,9 +255,13 @@ Type, Technique); importing the reference's own drum map files.
   there, a lost one nothing; Use Snap from Drum Map snapping new notes, a moved note and a resized one to their sound's
   snap, a note moved to another sound to that one's, and the step input cursor to the quantize grid; the object
   selection tool's double click and drag inserting and deleting several notes; the Drum Map Setup renaming a map,
-  changing each setting of a sound, refusing a wrong snap, adding and removing maps, following a map added elsewhere,
-  and Save... and Load... through the file dialogs; the MIDI menu's Drum Map Setup and O-Note Conversion; Show Drum
-  Sounds with Events listing and gridding only the notes' sounds, the notes on their rows and the drumstick inserting on
+  changing each setting of a sound with its Output pop-up, refusing a wrong snap, adding and removing maps, following a
+  map added elsewhere, and Save... and Load... through the file dialogs; the setup's Output pop-up in the lower left
+  listing the ports, and a click on a sound's pitch auditioning it in the setup on its own output or on that port for a
+  Default sound, the note before ending and the last one ending when the setup closes, each with the port, channel
+  and note its note-on sent, also after the sound changed meanwhile; the MIDI menu's Drum Map Setup
+  and O-Note Conversion; Show Drum Sounds with Events listing and gridding only the notes' sounds, the notes on their
+  rows and the drumstick inserting on
   one, Solo Instrument's button, disabled and unlit without a map, and the Names menu's GM Default naming the list's
   sounds without a map and the key editor's keys, and its Pad Names naming none without a drum machine; Show Drum Sounds
   in Use by Instrument disabled without a drum machine and listing a drum track's kit, the editor opening scrolled to

@@ -543,3 +543,156 @@ TEST_CASE("plugin.move announces a move as its undo and redo do", "[unit]")
 	run(client, "history.redo");
 	CHECK(eventSequence(client) == moved);
 }
+
+namespace
+{
+	// A mono track of the given type, as an audio track with format mono.
+	TestTrack monoTrack(Client& client, const char* type = "audio")
+	{
+		const Json added = run(client, "track.add", {{"type", type}, {"format", "mono"}});
+		return {added.at("track").at("id").get<ObjectId>(), added.at("channel").at("id").get<ObjectId>()};
+	}
+}
+
+TEST_CASE("plugin.set split routes a slot's stereo output to two mono channels", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const TestTrack audio = addTrack(client, "audio");
+	const TestTrack stereo = addTrack(client, "audio");
+	const TestTrack midi = addTrack(client, "midi");
+	const ObjectId gain = insert(client, audio.channel, "builtin:gainPan");
+	const TestTrack left = monoTrack(client);
+	const TestTrack right = monoTrack(client);
+	events(client);
+
+	// Off by default.
+	CHECK(!run(client, "plugin.get", {{"slot", gain}}).at("slot").contains("split"));
+
+	// The destinations must be mono channels with audio: not unknown, a stereo or a MIDI one, the slot's own channel,
+	// and both of them.
+	CHECK_THAT(reject(client, "plugin.set", {{"slot", gain}, {"split", {{"left", 9999}, {"right", right.channel}}}}),
+		ContainsSubstring("no channel 9999"));
+	CHECK_THAT(
+		reject(client, "plugin.set", {{"slot", gain}, {"split", {{"left", stereo.channel}, {"right", right.channel}}}}),
+		ContainsSubstring("mono"));
+	CHECK_THAT(
+		reject(client, "plugin.set", {{"slot", gain}, {"split", {{"left", midi.channel}, {"right", right.channel}}}}),
+		ContainsSubstring("mono"));
+	CHECK_THAT(
+		reject(client, "plugin.set", {{"slot", gain}, {"split", {{"left", audio.channel}, {"right", right.channel}}}}),
+		ContainsSubstring("loop"));
+	CHECK_THAT(reject(client, "plugin.set", {{"slot", gain}, {"split", {{"left", left.channel}}}}),
+		ContainsSubstring("right"));
+
+	// A destination whose audio would come back to the slot's channel is refused: the source records a mono group
+	// the destination is.
+	const TestTrack group = monoTrack(client, "group");
+	run(client, "channel.set", {{"channel", audio.channel}, {"input", group.channel}});
+	CHECK_THAT(
+		reject(client, "plugin.set", {{"slot", gain}, {"split", {{"left", group.channel}, {"right", right.channel}}}}),
+		ContainsSubstring("loop"));
+	run(client, "channel.set", {{"channel", audio.channel}, {"input", 0}});
+
+	// Set: announced as plugin.get describes the slot, and in the project.
+	run(client, "plugin.set", {{"slot", gain}, {"split", {{"left", left.channel}, {"right", right.channel}}}});
+	const Json split = Json{{"left", left.channel}, {"right", right.channel}};
+	const Json described = run(client, "plugin.get", {{"slot", gain}}).at("slot");
+	CHECK(described.at("split") == split);
+	CHECK(events(client)["plugin.changed"] == std::vector<Json>{Json{{"slot", described}}});
+	CHECK(run(client, "project.get").at("slots").at(0).at("split") == split);
+
+	// Undo and redo.
+	run(client, "history.undo");
+	CHECK(!run(client, "plugin.get", {{"slot", gain}}).at("slot").contains("split"));
+	run(client, "history.redo");
+	CHECK(run(client, "plugin.get", {{"slot", gain}}).at("slot").at("split") == split);
+
+	// Both sides may go to the same channel, which then carries their sum.
+	run(client, "plugin.set", {{"slot", gain}, {"split", {{"left", left.channel}, {"right", left.channel}}}});
+	CHECK(run(client, "plugin.get", {{"slot", gain}}).at("slot").at("split") ==
+		Json{{"left", left.channel}, {"right", left.channel}});
+
+	// Off again with null.
+	run(client, "plugin.set", {{"slot", gain}, {"split", nullptr}});
+	CHECK(!run(client, "plugin.get", {{"slot", gain}}).at("slot").contains("split"));
+
+	// A loop through another slot's split is refused, whichever end is set last: a mono source whose slot splits to a
+	// mono group that plays into an effect channel whose own slot splits back to the source.
+	const TestTrack source = monoTrack(client);
+	const ObjectId sourceSlot = insert(client, source.channel, "builtin:gainPan");
+	const TestTrack into = monoTrack(client, "group");
+	const TestTrack effect = monoTrack(client, "effect");
+	const ObjectId effectSlot = insert(client, effect.channel, "builtin:gainPan");
+	run(client, "plugin.set", {{"slot", effectSlot}, {"split", {{"left", source.channel}, {"right", source.channel}}}});
+	run(client, "channel.set", {{"channel", into.channel}, {"output", effect.channel}});
+	CHECK_THAT(reject(client, "plugin.set",
+				   {{"slot", sourceSlot}, {"split", {{"left", into.channel}, {"right", into.channel}}}}),
+		ContainsSubstring("loop"));
+	// The other end, whichever is set last: the source's output into the group, whose audio the effect channel's slot
+	// splits back to it.
+	CHECK_THAT(reject(client, "channel.set", {{"channel", source.channel}, {"output", into.channel}}),
+		ContainsSubstring("loop"));
+
+	// A destination that goes clears the split; a format change away from mono on a destination is refused.
+	run(client, "plugin.set", {{"slot", gain}, {"split", {{"left", left.channel}, {"right", right.channel}}}});
+	CHECK_THAT(
+		reject(client, "channel.set", {{"channel", left.channel}, {"format", "stereo"}}), ContainsSubstring("split"));
+	events(client);
+	run(client, "track.remove", {{"track", right.track}});
+	const Json cleared = run(client, "plugin.get", {{"slot", gain}}).at("slot");
+	CHECK(!cleared.contains("split"));
+	const std::map<std::string, std::vector<Json>> announced = events(client);
+	REQUIRE(announced.count("plugin.changed") == 1);
+	CHECK(announced.at("plugin.changed").at(0).at("slot").at("id") == gain);
+	CHECK(!announced.at("plugin.changed").at(0).at("slot").contains("split"));
+	run(client, "history.undo"); // the removal
+	CHECK(run(client, "plugin.get", {{"slot", gain}}).at("slot").at("split") == split);
+}
+
+TEST_CASE("a slot's split is saved with the project, and a file's invalid ones are dropped", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const TestTrack audio = addTrack(client, "audio");
+	const ObjectId gain = insert(client, audio.channel, "builtin:gainPan");
+	const TestTrack left = monoTrack(client);
+	const TestTrack right = monoTrack(client);
+	run(client, "plugin.set", {{"slot", gain}, {"split", {{"left", left.channel}, {"right", right.channel}}}});
+	const Json saved = run(client, "project.get");
+	const Json split = saved.at("slots").at(0).at("split");
+	CHECK(toJson(projectFromJson(saved)) == saved);
+
+	// Saved to a file and loaded back, as the project's own entry has it.
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "split.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	CHECK(run(client, "project.get").at("slots").at(0).at("split") == split);
+
+	// A hand-edited entry's split to a channel that isn't there or isn't mono loses it, like a send's destination.
+	for (const Json& destination : {Json(9999), Json(saved.at("channels").at(0).at("id")), Json(left.track)})
+	{
+		Json bad = saved;
+		bad["slots"][0]["split"] = {{"left", destination}, {"right", right.channel}};
+		CHECK(!toJson(projectFromJson(bad)).at("slots").at(0).contains("split"));
+	}
+	// One that would close a loop through another slot's split, too.
+	const TestTrack source = monoTrack(client);
+	insert(client, source.channel, "builtin:gainPan");
+	const TestTrack into = monoTrack(client, "group");
+	const TestTrack effect = monoTrack(client, "effect");
+	const ObjectId effectSlot = insert(client, effect.channel, "builtin:gainPan");
+	run(client, "plugin.set", {{"slot", effectSlot}, {"split", {{"left", source.channel}, {"right", source.channel}}}});
+	run(client, "channel.set", {{"channel", into.channel}, {"output", effect.channel}});
+	Json looped = run(client, "project.get");
+	for (Json& item : looped["slots"])
+		if (item.at("channel") == source.channel)
+			item["split"] = {{"left", into.channel}, {"right", into.channel}};
+	const Project loaded = projectFromJson(looped);
+	for (const auto& [id, slot] : loaded.slots)
+		if (slot.channel == source.channel)
+			CHECK(!toJson(slot).contains("split"));
+	CHECK(toJson(loaded).at("slots").size() == looped.at("slots").size());
+}

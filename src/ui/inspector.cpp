@@ -6,6 +6,7 @@
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
 #include "platform/text.h"
+#include "ui/cursors.h"
 #include "ui/midipatches.h"
 #include "ui/transposetrack.h"
 #include "ui/widgets.h"
@@ -96,6 +97,7 @@ namespace gnubase::ui
 			R"(<div class="inspector-row" row="inputTransformer"><span class="inspector-label">Transformer</span>)"
 			R"(<select control="inputTransformer" title="Input Transformer"/></div>)"
 			R"(</div></div>)"
+			R"(<div class="inspector-section collapsed" section="sends" label="Sends"/>)"
 			R"(<div class="inspector-section" section="modifiers" label="MIDI Modifiers"/>)"
 			R"(<div class="inspector-section" section="midiInserts" label="MIDI Inserts"/>)"
 			R"(<div class="inspector-section" section="midiSends" label="MIDI Sends"/>)"
@@ -639,8 +641,9 @@ namespace gnubase::ui
 		std::function<void(uint64_t track)> setupArticulations,
 		std::function<void(uint64_t track, bool project)> openInputTransformer, std::function<void()> openArranger)
 		: m_binding(binding), m_stepOwner(binding.stepOwner("inspector")), m_root(root.GetObserverPtr()),
-		  m_editChannel(std::move(editChannel)), m_setupArticulations(std::move(setupArticulations)),
-		  m_openInputTransformer(std::move(openInputTransformer)), m_openArranger(std::move(openArranger)),
+		  m_arrangerDrop(g_arrangerDrop), m_editChannel(std::move(editChannel)),
+		  m_setupArticulations(std::move(setupArticulations)), m_openInputTransformer(std::move(openInputTransformer)),
+		  m_openArranger(std::move(openArranger)),
 		  // Another project replaces the edits in progress: the ids they were for may be the new project's too.
 		  m_reset(binding.on("project.reset",
 			  [this](const engine::Event&)
@@ -649,12 +652,19 @@ namespace gnubase::ui
 				  // The in-place editors closed without an editor.changed, and the new project's ids start again.
 				  m_inPlace.clear();
 				  m_openPanels.clear();
+				  m_sendChannel = 0;
 				  readInPlace();
 			  })),
 		  m_devicesChanged(binding.on("settings.changed",
 			  [this](const engine::Event& event)
 			  {
 				  const Json& values = event.data.at("values");
+				  if (const auto level = values.find("audio.defaultSendLevel"); level != values.end())
+				  {
+					  m_defaultSendLevel = level->get<double>();
+					  m_sendLevelKnown = true;
+					  m_stale = true;
+				  }
 				  if (const auto devices = values.find("midi.devices"); devices != values.end())
 				  {
 					  m_devices = *devices;
@@ -743,6 +753,28 @@ namespace gnubase::ui
 		// Set up Sections from an empty area (p. 167), in the project window's document; the controls have none.
 		root.SetAttribute("contextmenu", "inspector-setup");
 		root.SetInnerRML(g_rml);
+		if (Rml::Element* section = root.QuerySelector("[section=sends]"))
+		{
+			std::string rml = R"(<button class="section-header">Sends</button><div class="section-body">)";
+			for (int number = 1; number <= 8; ++number)
+			{
+				const std::string prefix = "send-" + std::to_string(number) + "-";
+				rml.append(R"(<div class="audio-send" send=")").append(std::to_string(number));
+				rml.append(
+					   R"(" contextmenu="inspector-send-menu"><div class="inspector-row"><span class="inspector-label">)")
+					.append(std::to_string(number));
+				rml.append(R"(</span><select control=")").append(prefix);
+				rml += R"(destination" title="Send Destination"/></div><div class="inspector-row">)";
+				rml.append(R"(<button type="toggle" class="toggle" control=")")
+					.append(prefix)
+					.append(R"(on">On</button>)");
+				rml.append(R"(<button type="toggle" class="toggle" control=")").append(prefix);
+				rml.append(R"(preFader" title="Pre-/Post-Fader">Pre</button><valuefield control=")").append(prefix);
+				rml += R"(level" min="-144" max="6" default="0" step="0.5" decimals="1" unit="dB"/>)"
+					   R"(</div></div>)";
+			}
+			section->SetInnerRML(rml + "</div>");
+		}
 		if (Rml::Element* modifiers = root.QuerySelector("[section=modifiers]"))
 			modifiers->SetInnerRML(modifiersRml());
 		for (const bool sends : {false, true})
@@ -762,6 +794,9 @@ namespace gnubase::ui
 		root.QuerySelectorAll(controls, "[section=inserts] [control]");
 		for (Rml::Element* control : controls)
 			control->SetAttribute("contextmenu", "inspector-insert-menu");
+		root.QuerySelectorAll(controls, "[section=sends] [control]");
+		for (Rml::Element* control : controls)
+			control->SetAttribute("contextmenu", "inspector-send-menu");
 		// The Current Arranger Chain list's context menu (p. 409) and the Retrospective Recording pop-up menu
 		// (pp. 354-356), in the body, so that no container clips them.
 		if (Rml::ElementDocument* document = root.GetOwnerDocument())
@@ -793,9 +828,11 @@ namespace gnubase::ui
 				R"(<menuitem class="insert-menu-remove">Remove Insert</menuitem></menu>)"
 				R"(<menu id="inspector-quickcontrols-menu">)"
 				R"(<menuitem class="quickcontrols-remove-all">Remove All QC Assignments</menuitem>)"
-				R"(</menu>)");
-			for (Rml::ObserverPtr<Rml::Element>* kept :
-				{&m_stepMenu, &m_retrospectiveMenu, &m_expressionMenu, &m_effectMenu, &m_insertMenu, &m_quickMenu})
+				R"(</menu><menu id="inspector-send-menu">)"
+				R"(<menuitem class="send-pre">Move to Pre-Fader</menuitem>)"
+				R"(<menuitem class="send-add-effect">Add Effect Track to Send...</menuitem></menu>)");
+			for (Rml::ObserverPtr<Rml::Element>* kept : {&m_stepMenu, &m_retrospectiveMenu, &m_expressionMenu,
+					 &m_effectMenu, &m_insertMenu, &m_quickMenu, &m_sendMenu})
 			{
 				Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 				menu->AddEventListener(Rml::EventId::Click, this);
@@ -805,15 +842,33 @@ namespace gnubase::ui
 		}
 		root.AddEventListener(Rml::EventId::Click, this);
 		root.AddEventListener(Rml::EventId::Mousedown, this); // for click and hold on S
+		root.AddEventListener(Rml::EventId::Mousemove, this); // the pointer over a step of the Arranger Chain list
 		root.AddEventListener(Rml::EventId::Change, this);
 		root.AddEventListener(Rml::EventId::Dblclick, this, true); // before a step name's own (showArranger)
 		root.AddEventListener(Rml::EventId::Blur, this, true);     // blur doesn't bubble
 		root.AddEventListener(Rml::EventId::Keydown, this, true);  // Escape leaves the notepad
-		root.AddEventListener(g_arrangerDrop, this);               // arranger events dragged from the lane
+		root.AddEventListener(m_arrangerDrop, this);               // arranger events dragged from the lane
 		for (const Rml::EventId id : {Rml::EventId::Dragstart, Rml::EventId::Drag, Rml::EventId::Dragend})
 			root.AddEventListener(id, this); // the MIDI inserts' divider
+		// The keys going down and up anywhere in the window, which the document hears wherever the focus is: they
+		// change the pointer while the mouse rests (#1857).
+		if (Rml::ElementDocument* document = root.GetOwnerDocument(); document != nullptr)
+		{
+			document->AddEventListener(Rml::EventId::Keydown, this);
+			document->AddEventListener(Rml::EventId::Keyup, this);
+			m_keyDocument = document->GetObserverPtr();
+		}
 
 		readInPlace(); // the in-place editors open already (reference manual p. 1259)
+		m_binding.send("settings.get", {{"key", "audio.defaultSendLevel"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && !m_sendLevelKnown)
+				{
+					m_defaultSendLevel = result.value.at("value").get<double>();
+					m_stale = true;
+				}
+			});
 		readArrangerPlaying();
 		// The MIDI devices are a user setting (reference manual p. 1109); the next update shows them.
 		m_binding.send("settings.get", {{"key", "midi.devices"}},
@@ -853,6 +908,110 @@ namespace gnubase::ui
 		show();
 	}
 
+	void Inspector::showSends()
+	{
+		const uint64_t id = m_channel.at("id").get<uint64_t>();
+		std::set<uint64_t> parents;
+		for (const Json& track : m_project->at("tracks"))
+			if ((track.at("type") == "group" || track.at("type") == "effect" || track.at("type") == "folder") &&
+				track.at("channel") != 0)
+				parents.insert(track.at("channel").get<uint64_t>());
+		std::set<uint64_t> targets = parents;
+		for (const Json& bus : m_project->at("busses"))
+			if (parents.count(bus.at("parent").get<uint64_t>()) != 0)
+				targets.insert(bus.at("id").get<uint64_t>());
+		widgets::Options destinations{{"0", "No Destination"}};
+		for (const auto& choice : outputChoices(*m_project, "audio", id))
+			if (targets.count(std::stoull(choice.first)) != 0)
+				destinations.push_back(choice);
+		if (m_addEffectTrack)
+			destinations.emplace_back("add", "Add Effect Track to Send");
+		for (int number = 1; number <= 8; ++number)
+		{
+			const Json& send = m_channel.at("sends").at(number - 1);
+			for (const std::string field : {"destination", "on", "preFader", "level"})
+			{
+				const std::string name = "send-" + std::to_string(number) + "-" + field;
+				Rml::Element* control = m_root->QuerySelector("[control=" + name + "]");
+				if (control == nullptr)
+					continue;
+				std::string value;
+				if (field == "destination")
+					value = std::to_string(send.at(field).get<uint64_t>());
+				else if (field == "level")
+					value = widgets::format(send.at(field).get<float>());
+				else
+					value = send.at(field).get<bool>() ? "1" : "0";
+				value = fieldValue(stepKey(m_stepOwner, id, name), std::move(value));
+				if (field == "destination")
+				{
+					widgets::fill(*control, destinations, value);
+				}
+				else if (field == "level")
+				{
+					control->SetAttribute("max", widgets::format(m_project->value("maxVolume", 6.0F)));
+					control->SetAttribute("default",
+						widgets::format(
+							static_cast<float>(std::min(m_defaultSendLevel, m_project->value("maxVolume", 6.0)))));
+					control->SetAttribute("value", value);
+				}
+				else
+				{
+					checked(*control, value == "1");
+				}
+			}
+		}
+	}
+
+	void Inspector::setSend(uint64_t channel, int number, const std::string& field, const Json& value, int gesture)
+	{
+		std::string shown;
+		if (field == "destination")
+			shown = std::to_string(value.get<uint64_t>());
+		else if (field == "level")
+			shown = widgets::format(value.get<float>());
+		else
+			shown = value.get<bool>() ? "1" : "0";
+		const Json step = {{"command", "channel.set"},
+			{"parameters", {{"channel", channel}, {"sends", {{{"send", number}, {field, value}}}}}}};
+		sendControlStep(gesture, stepKey(m_stepOwner, channel, "send-" + std::to_string(number) + "-" + field), shown,
+			"Change Send", Json::array({step}));
+	}
+
+	void Inspector::changeSend(Rml::Element& control, const Rml::Event& event)
+	{
+		const Rml::Element* row = control.Closest(".audio-send");
+		if (row == nullptr || !m_channel.is_object())
+			return;
+		const int number = row->GetAttribute<int>("send", 0);
+		if (number < 1 || number > 8)
+			return;
+		const auto name = control.GetAttribute<Rml::String>("control", "");
+		const std::string field = name.substr(name.find_last_of('-') + 1);
+		Json value;
+		if (field == "destination")
+		{
+			const auto selected = event.GetParameter<Rml::String>("value", "0");
+			if (selected == "add")
+			{
+				if (m_addEffectTrack)
+					m_addEffectTrack(control, m_selected, number);
+				m_stale = true;
+				return;
+			}
+			value = std::stoull(selected);
+		}
+		else if (field == "level")
+		{
+			value = event.GetParameter<float>("value", 0.0F);
+		}
+		else
+		{
+			value = event.GetParameter<bool>("value", false);
+		}
+		setSend(m_channel.at("id").get<uint64_t>(), number, field, value, event.GetParameter<int>("gesture", 0));
+	}
+
 	Inspector::~Inspector()
 	{
 		// MIDI Learn stops listening with the inspector. Sending may throw, which a destructor must not pass on.
@@ -865,7 +1024,7 @@ namespace gnubase::ui
 			logging::warning("The inspector cannot stop listening for MIDI input: {}", error.what());
 		}
 		for (Rml::Element* menu : {m_stepMenu.get(), m_retrospectiveMenu.get(), m_expressionMenu.get(),
-				 m_effectMenu.get(), m_insertMenu.get(), m_quickMenu.get()})
+				 m_effectMenu.get(), m_insertMenu.get(), m_quickMenu.get(), m_sendMenu.get()})
 			if (menu != nullptr)
 			{
 				menu->RemoveEventListener(Rml::EventId::Click, this);
@@ -877,15 +1036,21 @@ namespace gnubase::ui
 			return;
 		m_root->RemoveEventListener(Rml::EventId::Click, this);
 		m_root->RemoveEventListener(Rml::EventId::Mousedown, this);
+		m_root->RemoveEventListener(Rml::EventId::Mousemove, this);
 		m_root->RemoveEventListener(Rml::EventId::Change, this);
 		m_root->RemoveEventListener(Rml::EventId::Dblclick, this, true);
 		m_root->RemoveEventListener(Rml::EventId::Blur, this, true);
 		m_root->RemoveEventListener(Rml::EventId::Keydown, this, true);
-		m_root->RemoveEventListener(g_arrangerDrop, this);
+		m_root->RemoveEventListener(m_arrangerDrop, this);
 		for (const Rml::EventId id : {Rml::EventId::Dragstart, Rml::EventId::Drag, Rml::EventId::Dragend})
 			m_root->RemoveEventListener(id, this);
 		if (Rml::ElementDocument* document = m_root->GetOwnerDocument())
 			document->RemoveEventListener(Rml::EventId::Mouseup, this);
+		if (Rml::Element* document = m_keyDocument.get())
+		{
+			document->RemoveEventListener(Rml::EventId::Keydown, this);
+			document->RemoveEventListener(Rml::EventId::Keyup, this);
+		}
 	}
 
 	void Inspector::update(const std::vector<uint64_t>& tracks, const Json& project, uint64_t loads, uint64_t read)
@@ -1201,6 +1366,7 @@ namespace gnubase::ui
 			available("[section=" + std::string(section) + "]",
 				channel != nullptr && (!vca || std::string(section) != "routing"));
 		available("[section=inserts]", audio);
+		available("[section=sends]", audio);
 		const bool noteTrack = channel != nullptr && (type == "midi" || type == "instrument");
 		available("[section=modifiers]", noteTrack);
 		available("[section=midiInserts]", noteTrack);
@@ -1480,6 +1646,8 @@ namespace gnubase::ui
 				showNoteExpression(channel->at("noteExpression"));
 			}
 			showQuickControls();
+			if (audio)
+				showSends();
 
 			// The inserts: the channel's plugin slots, with their control panels, bypass and deactivate.
 			if (audio)
@@ -2462,6 +2630,9 @@ namespace gnubase::ui
 			m_shiftAlt = event.GetParameter("shift_key", false) && event.GetParameter("alt_key", false);
 		switch (event.GetId())
 		{
+		case Rml::EventId::Mousemove:
+			showStepPointer(event);
+			break;
 		case Rml::EventId::Mousedown:
 			// Reselecting the current port sends no Change event, but Shift+Alt must still route the other tracks.
 			if (m_shiftAlt && event.GetParameter<int>("button", 0) == 0)
@@ -2493,6 +2664,30 @@ namespace gnubase::ui
 			// A right click in the Current Arranger Chain list touches the step it is on, for Remove Touched.
 			if (event.GetParameter<int>("button", 0) == 1)
 			{
+				if (const Rml::Element* row =
+						target->IsClassSet("audio-send") ? target : target->Closest(".audio-send");
+					row != nullptr && m_sendMenu && m_channel.is_object())
+				{
+					m_sendNumber = row->GetAttribute<int>("send", 0);
+					m_sendChannel = m_channel.at("id").get<uint64_t>();
+					m_sendTracks = m_selected;
+					if (m_sendNumber >= 1 && m_sendNumber <= 8)
+					{
+						const bool pre = m_channel.at("sends").at(m_sendNumber - 1).at("preFader").get<bool>();
+						m_sendPre = fieldValue(stepKey(m_stepOwner, m_sendChannel,
+												   "send-" + std::to_string(m_sendNumber) + "-preFader"),
+										pre ? "1" : "0") != "1";
+						if (Rml::Element* item = m_sendMenu->QuerySelector(".send-pre"))
+							item->SetInnerRML(m_sendPre ? "Move to Pre-Fader" : "Move to Post-Fader");
+						if (Rml::Element* item = m_sendMenu->QuerySelector(".send-add-effect"))
+						{
+							if (m_addEffectTrack)
+								item->RemoveAttribute("disabled");
+							else
+								item->SetAttribute("disabled", "");
+						}
+					}
+				}
 				const Rml::Element* row = stepRow(*target);
 				m_touchedStep = row != nullptr ? row->GetAttribute<int>("step", -1) : -1;
 				if (Rml::Element* menu = m_stepMenu.get())
@@ -2523,6 +2718,17 @@ namespace gnubase::ui
 			}
 			break;
 		case Rml::EventId::Click:
+			if (m_sendMenu && target->Closest("menu") == m_sendMenu.get() && !target->HasAttribute("disabled"))
+			{
+				const Json* channel = findIn(m_project, "channels", m_sendChannel);
+				if (channel != nullptr && m_sendNumber >= 1 && m_sendNumber <= 8)
+				{
+					if (target->IsClassSet("send-pre"))
+						setSend(m_sendChannel, m_sendNumber, "preFader", m_sendPre);
+					else if (target->IsClassSet("send-add-effect") && m_addEffectTrack)
+						m_addEffectTrack(*target, m_sendTracks, m_sendNumber);
+				}
+			}
 			// S: Ctrl-click (Cmd on macOS) solos exclusively, Alt-click and click and hold switch solo defeat
 			// (reference manual p. 466); L listens.
 			if (const auto control = target->GetAttribute<Rml::String>("control", "");
@@ -2779,6 +2985,10 @@ namespace gnubase::ui
 				target->Blur();
 				event.StopPropagation();
 			}
+			showStepPointer(event); // a modifier key may change what a press there does
+			break;
+		case Rml::EventId::Keyup:
+			showStepPointer(event);
 			break;
 		default:
 			break;
@@ -2835,6 +3045,26 @@ namespace gnubase::ui
 		m_binding.send("arranger.setChain", std::move(parameters), whenRefused());
 	}
 
+	void Inspector::showStepPointer(const Rml::Event& event)
+	{
+		const Rml::Element* root = m_root.get();
+		if (root == nullptr)
+			return;
+		Rml::Element* under = event.GetTargetElement();
+		if (event.GetId() == Rml::EventId::Keydown || event.GetId() == Rml::EventId::Keyup)
+			if (Rml::Context* context =
+					root->GetContext()) // the key's target is the focus; the pointer is under the mouse
+				under = context->GetHoverElement();
+		// As at the press (Mousedown): a step's row, not its buttons, where a press runs a command.
+		const bool drags = under != nullptr && under->GetTagName() != "button" && under->GetTagName() != "select" &&
+			under->Closest("select") == nullptr && stepRow(*under) != nullptr;
+		if (Rml::Element* old = m_pointerStep.get(); old != nullptr && old != under)
+			old->RemoveAttribute("pointer");
+		m_pointerStep = drags ? under->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>();
+		if (drags)
+			setPointer(*under, heldModifiers(event).alt ? "copy" : "");
+	}
+
 	void Inspector::showDivider(int gap)
 	{
 		Rml::ElementList gaps;
@@ -2883,6 +3113,11 @@ namespace gnubase::ui
 	void Inspector::change(Rml::Element& control, const Rml::Event& event)
 	{
 		const auto name = control.GetAttribute<Rml::String>("control", "");
+		if (name.rfind("send-", 0) == 0)
+		{
+			changeSend(control, event);
+			return;
+		}
 		if (name == "name")
 		{
 			m_binding.send("track.set", {{"track", m_track}, {"name", event.GetParameter<Rml::String>("value", "")}});

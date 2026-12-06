@@ -86,8 +86,17 @@ namespace gnubase::engine::graph
 		}
 
 		// A channel with plugin slots: its source node, then a node per slot, then the channel's node with the fader.
-		// What plays into the channel reaches its source node.
+		// What plays into the channel reaches its source node. A slot whose stereo output is split (#638) feeds the
+		// two mono channels it is routed to instead of its own channel's chain: its node runs in at least stereo, so
+		// both sides of the plugin's output reach them, and the nodes after it in its own channel get no audio from it.
 		std::vector<int> entry(snapshot.channels.size());
+		struct SplitOutput
+		{
+			int node = 0; // the slot's node
+			int left = 0; // the destination channels, as indices into snapshot.channels
+			int right = 0;
+		};
+		std::vector<SplitOutput> splits;
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
 		{
 			const RenderChannel& channel = snapshot.channels[i];
@@ -97,14 +106,47 @@ namespace gnubase::engine::graph
 			int previous = static_cast<int>(graph.nodes.size());
 			graph.nodes.push_back({NodeKind::ChannelSource, channel.id, channel.format, nullptr});
 			entry[i] = previous;
+			bool splitBefore = false; // the slot before this one split its output: this one gets no audio from it
 			for (const RenderSlot& slot : channel.slots)
 			{
 				const int node = static_cast<int>(graph.nodes.size());
-				graph.nodes.push_back({NodeKind::PluginSlot, slot.id, channel.format, nullptr});
-				graph.audio.push_back({previous, node});
+				graph.nodes.push_back({NodeKind::PluginSlot, slot.id, slotNodeFormat(channel.format, slot), nullptr});
+				if (!splitBefore)
+					graph.audio.push_back({previous, node});
+				splitBefore = splitOutput(slot);
 				previous = node;
+				if (splitBefore)
+					splits.push_back({node, slot.splitLeft, slot.splitRight});
 			}
-			graph.audio.push_back({previous, firstChannel + static_cast<int>(i)});
+			if (!splitBefore)
+				graph.audio.push_back({previous, firstChannel + static_cast<int>(i)});
+		}
+		// A split slot's output: each side to its mono destination's first node, mapped channel to channel, so that
+		// the destination's own inserts, fader and routing take that side. Both sides may go to the same channel.
+		for (const SplitOutput& split : splits)
+		{
+			const int channels = channelCount(graph.nodes[static_cast<size_t>(split.node)].format);
+			std::vector<int> left(static_cast<size_t>(channels), -1);
+			std::vector<int> right(static_cast<size_t>(channels), -1);
+			if (channels > 0)
+				left[0] = 0;
+			if (channels > 1)
+				right[1] = 0;
+			const int from = split.node;
+			const int toLeft = entry[static_cast<size_t>(split.left)];
+			const int toRight = entry[static_cast<size_t>(split.right)];
+			if (split.left == split.right)
+			{
+				for (int c = 0; c < channels && c < 2; ++c)
+					left[static_cast<size_t>(c)] = 0;
+				graph.audio.push_back({from, toLeft});
+				graph.channelMaps.push_back({from, toLeft, std::move(left)});
+				continue;
+			}
+			graph.audio.push_back({from, toLeft});
+			graph.channelMaps.push_back({from, toLeft, std::move(left)});
+			graph.audio.push_back({from, toRight});
+			graph.channelMaps.push_back({from, toRight, std::move(right)});
 		}
 		// Group/effect children enter before the parent's inserts, strip and fader. A mixdown of the child alone
 		// can omit its downstream parent, in which case there is no connection to make.

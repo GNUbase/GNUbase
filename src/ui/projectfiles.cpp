@@ -5,14 +5,17 @@
 #include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
+#include <RmlUi/Core/SystemInterface.h>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <initializer_list>
 #include <optional>
@@ -307,13 +310,15 @@ namespace gnubase::ui
 				  autoSaveWorks();
 			  })),
 		  m_reset(binding.on("project.reset",
-			  [this](const engine::Event&)
+			  [this](const engine::Event& event)
 			  {
 				  autoSaveWorks();
 				  // A project that createProject made comes with its own reset, before project.new answers: another one
 				  // has no folder until it is saved.
 				  m_newProjectFolder.clear();
-				  readLocation();
+				  // From the reset itself, not from a project.location sent now: until that answered, Save would go by
+				  // the file of the project before, e.g. send project.save without a path for a new project.
+				  takeLocation(event.data);
 			  })),
 		  m_jobStarted(binding.on("job.started",
 			  [this](const engine::Event& event)
@@ -321,7 +326,7 @@ namespace gnubase::ui
 				  const Json job = event.data.at("job");
 				  const std::string kind = job.at("kind").get<std::string>();
 				  if (kind != "track.freeze" && kind != "track.renderInPlace" && kind != "mixdown.export" &&
-					  kind != "mixdown.quickExport")
+					  kind != "mixdown.quickExport" && kind != "mixdown.queueExport")
 					  return;
 				  if (const Window* main = mainWindow())
 					  backupStarted(main->id(), engine::Result{0, {{"job", job}}, {}});
@@ -867,6 +872,7 @@ namespace gnubase::ui
 		Backup& backup = m_backups[id];
 		backup.window = window;
 		backup.rendering = job.at("kind") != "project.backup";
+		backup.started = Rml::GetSystemInterface()->GetElapsedTime();
 		// The progress isn't one of the dialogs that take turns (openDialog): while the backup runs, the other project
 		// dialogs still open, over it, and quitting closes them, not the backup (#1001). Each window shows one backup's
 		// progress at a time, so that a backup asked for in another window meanwhile shows its own (#1109). Closed
@@ -926,6 +932,22 @@ namespace gnubase::ui
 		if (Rml::Element* file =
 				dialog->GetElementById(backup->second.rendering ? "render-progress-file" : "backup-progress-file"))
 			file->SetInnerRML(Rml::StringUtilities::EncodeRml(detail));
+		if (Rml::Element* time = dialog->GetElementById("render-progress-time"))
+		{
+			std::string text = "Estimating remaining time...";
+			if (progress >= 1.0)
+			{
+				text = "Finalizing export...";
+			}
+			else if (progress > 0.0)
+			{
+				const double elapsed =
+					std::max(0.0, Rml::GetSystemInterface()->GetElapsedTime() - backup->second.started);
+				const double seconds = std::ceil(elapsed * (1.0 - progress) / progress);
+				text = Rml::CreateString("Estimated remaining: %.0f s", seconds);
+			}
+			time->SetInnerRML(text);
+		}
 	}
 
 	void ProjectFiles::backupEnded(const Json& job)
@@ -1159,16 +1181,20 @@ namespace gnubase::ui
 		m_binding.send("project.location", Json::object(),
 			[this](const engine::Result& result)
 			{
-				if (!result.ok())
-					return;
-				const auto field = [&result](const char* key)
-				{
-					const Json& value = result.value.at(key);
-					return value.is_string() ? value.get<std::string>() : std::string();
-				};
-				m_file = field("file");
-				m_autoSaveOf = field("autoSaveOf");
+				if (result.ok())
+					takeLocation(result.value);
 			});
+	}
+
+	void ProjectFiles::takeLocation(const Json& location)
+	{
+		const auto field = [&location](const char* key)
+		{
+			const Json& value = location.at(key);
+			return value.is_string() ? value.get<std::string>() : std::string();
+		};
+		m_file = field("file");
+		m_autoSaveOf = field("autoSaveOf");
 	}
 
 	std::function<void(const engine::Result&)> ProjectFiles::reportFailure(Window& window)

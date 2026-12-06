@@ -1343,6 +1343,9 @@ namespace gnubase::engine
 							Slot slot = project.slots.at(id);
 							slot.id = project.newId();
 							slot.channel = channel.id;
+							// The copied slot's split output stays off: it was routed to another channel (#638).
+							slot.splitLeft = 0;
+							slot.splitRight = 0;
 							channel.slots.push_back(slot.id);
 							slots.push_back(slot.id);
 							project.slots[slot.id] = std::move(slot);

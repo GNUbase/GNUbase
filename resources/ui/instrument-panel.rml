@@ -25,6 +25,8 @@
 		end
 		local function values(st)
 			st.updating = true
+			checked(st.document:GetElementById("instrument-active"), st.channel.instrumentActive)
+			st.document:GetElementById("instrument-ab").inner_rml = st.channel.settingsB and "B" or "A"
 			local current = {}
 			for _, parameter in ipairs(st.parameters) do current[parameter.target.parameter] = parameter.default end
 			for _, parameter in ipairs(st.channel.instrumentParameters) do current[parameter.parameter] = parameter.value end
@@ -120,6 +122,18 @@
 			call(st, gnubase.history.transaction, {description = "Change Instrument Parameter", commands = {command},
 				merge = gesture > 0 and ("instrument " .. st.window .. " " .. id .. " " .. gesture) or nil})
 		end
+		function panels.activate(document)
+			local st = state(document)
+			call(st, gnubase.instrument.setActive, {channel = st.channel.id, active = not st.channel.instrumentActive})
+		end
+		function panels.switchSettings(document)
+			local st = state(document)
+			call(st, gnubase.instrument.switchSettings, {channel = st.channel.id})
+		end
+		function panels.copyBanks(document)
+			local st = state(document)
+			call(st, gnubase.instrument.copySettingsToOther, {channel = st.channel.id})
+		end
 		function panels.program(document, element)
 			local st = state(document)
 			if not st or st.updating then return end
@@ -209,6 +223,9 @@
 	onunload="InstrumentPanels.close(document)">
 	<h3 id="instrument-title"/>
 	<div class="toolbar">
+		<button id="instrument-active" onclick="InstrumentPanels.activate(document)">Active</button>
+		<button id="instrument-ab" title="Switch between A/B settings"
+			onclick="InstrumentPanels.switchSettings(document)">A</button>
 		<button id="instrument-read" onclick="InstrumentPanels.automation(document, 'read')">Read</button>
 		<button id="instrument-write" disabled title="Write enable for existing instrument automation lanes"
 			onclick="InstrumentPanels.automation(document, 'write')">Write</button>
@@ -218,6 +235,8 @@
 	<div id="instrument-parameters"/>
 	<p id="instrument-message"/>
 	<menu id="instrument-settings-menu">
+		<menuitem id="instrument-copy-ab" onclick="InstrumentPanels.copyBanks(document)">
+			Apply Current Settings to A and B</menuitem>
 		<menuitem id="instrument-copy" onclick="InstrumentPanels.copy(document)">Copy Parameter Settings</menuitem>
 		<menuitem id="instrument-paste" disabled onclick="InstrumentPanels.paste(document)">
 			Paste Parameter Settings</menuitem>

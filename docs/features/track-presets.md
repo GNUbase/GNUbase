@@ -59,10 +59,12 @@ they are.
   existing parent's child matches the parent track first, then the child's name, format and mapping; a same-named child
   under another parent is never used. Replacing a parent preserves its existing children under the replacement channel,
   refusing the import if its format cannot fit them. Children matching by name, format and mapping merge into the
-  existing child, keeping its id and settings; imported inputs, outputs and sends use that child. Loading a preset's
-  sound onto existing tracks keeps its existing routing policy. `tests/trackpresets_tests.cpp` checks preset/archive
-  round trips, undo/redo, subset export, qualified matches, replacement without duplicate children, remapped recording
-  inputs, outputs and sends, and refusal of incompatible mappings.
+  existing child, keeping its id and settings; imported inputs, outputs and sends use that child. Only the replacement's
+  incoming children are merged: existing children stay distinct even when their names, formats and mappings coincide.
+  Loading a preset's sound onto existing tracks keeps its existing routing policy. `tests/trackpresets_tests.cpp` checks
+  preset/archive round trips, undo/redo, subset export, qualified matches, replacement without incoming duplicates,
+  preserving identical existing children and their levels, remapped recording inputs, outputs and sends, and refusal of
+  incompatible mappings.
 - **Recording feedback.** Importing tracks or adding tracks from a preset refuses the entire edit if remapped recording
   inputs would create a routing loop, leaving the project unchanged. Validation runs after all copied channels are
   connected and again after import destinations replace or merge existing tracks. `tests/trackpresets_tests.cpp` checks

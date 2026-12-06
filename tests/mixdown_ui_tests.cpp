@@ -10,12 +10,16 @@
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/renderer.h"
+#include "ui/rmlui.h"
+
+#include <RmlUi/Core/Core.h>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -426,5 +430,274 @@ TEST_CASE("the mixdown dialog initializes its bit depth handler without a Lua wa
 	CHECK(!element(app, "#mixdown-dither").at("attributes").contains("disabled"));
 	choose(app, "#mixdown-bit-depth", 1);
 	CHECK(element(app, "#mixdown-dither").at("attributes").contains("disabled"));
+	click(app, "#mixdown-cancel");
+}
+
+TEST_CASE("the export dialog manages the saved queue on small screens", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	const test::TempDir dir;
+	const auto logFile = dir.path() / "queue-ui.log";
+	{
+		const logging::Session log(logFile);
+		test::UiApp app({1024, height});
+		app.setDpRatio(1);
+		const auto show = [&]
+		{
+			app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+			REQUIRE(app.waitUntil([&] { return open(app); }));
+			click(app, "#mixdown-queue-toggle");
+			REQUIRE(element(app, "#mixdown-queue-list").at("visible") == true);
+			const int dialogHeight = element(app, "#export-mixdown-dialog").at("box").at("height").get<int>();
+			CHECK(dialogHeight > 400);
+			CHECK(dialogHeight <= height);
+		};
+		const auto entries = [&] { return app.call("mixdown.queueGet").at("entries"); };
+		app.call("transport.set", {{"left", 100}, {"right", 300}});
+		show();
+		type(app, "#mixdown-name", "First<&>");
+		type(app, "#mixdown-folder", (dir.path() / "out").u8string());
+		click(app, "#mixdown-queue-add");
+		REQUIRE(app.waitUntil([&] { return entries().size() == 1; }));
+		CHECK(entries()[0].at("settings").at("name") == "First<&>");
+		CHECK(entries()[0].at("settings").at("start") == 100);
+		CHECK(entries()[0].at("settings").at("end") == 300);
+		type(app, "#mixdown-name", "Second");
+		type(app, "#mixdown-start", "400");
+		type(app, "#mixdown-end", "900");
+		choose(app, "#mixdown-format", 2);
+		choose(app, "#mixdown-channel-mode", 2);
+		click(app, "#mixdown-queue-add");
+		REQUIRE(app.waitUntil([&] { return entries().size() == 2; }));
+		const Json second = entries()[1];
+		click(app, "#mixdown-job-1");
+		REQUIRE(app.waitUntil([&] { return element(app, "#mixdown-name").at("value") == "First<&>"; }));
+		CHECK(element(app, "#mixdown-format").at("value") == "wav");
+		CHECK(element(app, "#mixdown-channel-mode").at("value") == "interleaved");
+		CHECK(element(app, "#mixdown-start").at("value") == "100");
+		CHECK(elements(app, "#mixdown-queue-update.primary").empty());
+		click(app, "#mixdown-queue-expand");
+		CHECK(element(app, "#mixdown-job-1 .queue-details").at("visible") == true);
+		const Json firstBox = element(app, "#mixdown-job-1").at("box");
+		const Json secondBox = element(app, "#mixdown-job-2").at("box");
+		CHECK(firstBox.at("y").get<int>() + firstBox.at("height").get<int>() <= secondBox.at("y").get<int>());
+		CHECK(firstBox.at("height").get<int>() > 22);
+		app.screenshot("export-queue-" + std::to_string(height), {1024, height});
+		click(app, "#mixdown-queue-collapse");
+		CHECK(!element(app, "#mixdown-job-1 .queue-details").at("visible").get<bool>());
+		type(app, "#mixdown-name", "Updated");
+		click(app, "#mixdown-start");
+		CHECK(!elements(app, "#mixdown-queue-update.primary").empty());
+		click(app, "#mixdown-queue-update");
+		REQUIRE(app.waitUntil([&] { return entries()[0].at("settings").at("name") == "Updated"; }));
+		CHECK(entries()[1] == second);
+		click(app, "#mixdown-queue-remove");
+		REQUIRE(app.waitUntil([&] { return entries().size() == 1; }));
+		CHECK(entries()[0] == second);
+		click(app, "#mixdown-cancel");
+		REQUIRE(app.waitUntil([&] { return !open(app); }));
+		CHECK(app.call("job.list").at("jobs").empty());
+		const auto project = (dir.path() / "queue.dawproject").u8string();
+		app.call("project.save", {{"path", project}});
+		app.call("project.new");
+		app.call("project.load", {{"path", project}});
+		show();
+		click(app, "#mixdown-job-1");
+		REQUIRE(app.waitUntil([&] { return element(app, "#mixdown-format").at("value") == "flac"; }));
+		CHECK(element(app, "#mixdown-name").at("value") == "Second");
+		CHECK(element(app, "#mixdown-start").at("value") == "400");
+		CHECK(element(app, "#mixdown-end").at("value") == "900");
+		click(app, "#mixdown-queue-clear");
+		REQUIRE(app.waitUntil([&] { return entries().empty(); }));
+		CHECK(element(app, "#mixdown-queue-start").at("attributes").contains("disabled"));
+		click(app, "#mixdown-cancel");
+	}
+	const auto log = test::readText(logFile);
+	CHECK(log.find("Closing tag 'body' mismatched") == std::string::npos);
+	CHECK(log.find("stack traceback:") == std::string::npos);
+}
+
+TEST_CASE("queue export through the dialog shows progress and ETA and cancels without clearing jobs", "[ui]")
+{
+	test::UiApp app({1024, 600});
+	app.setDpRatio(1);
+	const test::TempDir dir;
+	addTrack(app, dir);
+	app.call("transport.set", {{"left", 0}, {"right", 4800}});
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	type(app, "#mixdown-folder", (dir.path() / "out").u8string());
+	click(app, "#mixdown-queue-toggle");
+	click(app, "#mixdown-queue-add");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.queueGet").at("entries").size() == 1; }));
+	const Json saved = app.call("mixdown.queueGet");
+	test::HeldJob held(app.engine(), "mixdown.queueExport");
+	auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+	REQUIRE(clock != nullptr);
+	clock->freeze(true);
+	click(app, "#mixdown-queue-start");
+	REQUIRE(app.waitUntil([&] { return held.held() && !elements(app, "#render-progress-dialog").empty(); }));
+	CHECK(!open(app));
+	CHECK(element(app, "#render-progress-dialog").at("box").at("width").get<int>() > 300);
+	CHECK(element(app, "#render-progress-dialog").at("box").at("height").get<int>() > 100);
+	CHECK_THAT(element(app, "#render-progress-time").value("text", std::string()), ContainsSubstring("Estimating"));
+	clock->advance(10);
+	app.engine().broadcast("job.progress",
+		{{"job", held.job()}, {"kind", "mixdown.queueExport"}, {"progress", 0.25},
+			{"detail", "Job 1/1 (0 remaining) - Mixdown: Rendering audio"}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return element(app, "#render-progress-time").value("text", std::string()).find("30 s") != std::string::npos;
+		}));
+	CHECK_THAT(element(app, "#render-progress-file").value("text", std::string()), ContainsSubstring("0 remaining"));
+	CHECK(element(app, "#render-progress-time").at("box").at("height").get<int>() >= 14);
+	CHECK(element(app, "#render-progress-file").at("box").at("height").get<int>() >= 14);
+	app.screenshot("export-queue-progress", {1024, 600});
+	clock->freeze(false);
+	click(app, "#render-progress-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, "#render-progress-dialog").empty() &&
+				app.call("job.get", {{"job", held.job()}}).at("job").at("state") == "running";
+		}));
+	CHECK(held.release());
+	REQUIRE(
+		app.waitUntil([&] { return app.call("job.get", {{"job", held.job()}}).at("job").at("state") == "cancelled"; }));
+	CHECK(app.call("mixdown.queueGet") == saved);
+	CHECK(!std::filesystem::exists(dir.path() / "out"));
+}
+
+TEST_CASE("the queue UI validates settings and exports the saved choices without project reads on field edits", "[ui]")
+{
+	test::UiApp app({1024, 684});
+	app.setDpRatio(1);
+	const test::TempDir dir;
+	addTrack(app, dir);
+	app.call("transport.set", {{"left", 100}, {"right", 2100}});
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	click(app, "#mixdown-queue-toggle");
+	const auto reads = std::make_shared<std::atomic<int>>(0);
+	app.engine().setCommandRanHook(
+		[reads](const std::string& command)
+		{
+			if (command == "project.get")
+				++*reads;
+		});
+	type(app, "#mixdown-folder", (dir.path() / "out").u8string());
+	type(app, "#mixdown-name", "");
+	click(app, "#mixdown-queue-add");
+	CHECK(app.call("mixdown.queueGet").at("entries").empty());
+	CHECK_THAT(element(app, "#mixdown-message").value("text", std::string()), ContainsSubstring("name"));
+	type(app, "#mixdown-name", "First");
+	click(app, "#mixdown-dither");
+	CHECK(element(app, "#mixdown-dither").at("attributes").contains("checked"));
+	CHECK(reads->load() == 0);
+	app.engine().setCommandRanHook({});
+	click(app, "#mixdown-queue-add");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.queueGet").at("entries").size() == 1; }));
+	type(app, "#mixdown-name", "Second");
+	choose(app, "#mixdown-format", 2);
+	click(app, "#mixdown-queue-add");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.queueGet").at("entries").size() == 2; }));
+	click(app, "#mixdown-queue-start");
+	REQUIRE(app.waitUntil([&] { return !open(app); }));
+	Json job;
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json jobs = app.call("job.list").at("jobs");
+			if (jobs.empty())
+				return false;
+			job = jobs.back();
+			return job.at("state") != "running";
+		},
+		std::chrono::seconds(60)));
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	CHECK(job.at("kind") == "mixdown.queueExport");
+	REQUIRE(job.at("result").at("entries").size() == 2);
+	for (const auto& entry : job.at("result").at("entries"))
+	{
+		const auto reader = engine::AudioFileReader::open(entry.at("files")[0].at("path").get<std::string>());
+		CHECK(reader->info().frames == 2000);
+		const auto audio = samples(*reader);
+		CHECK(std::any_of(audio.begin(), audio.end(), [](float value) { return value != 0.0F; }));
+	}
+	CHECK(std::filesystem::exists(dir.path() / "out" / "First.wav"));
+	CHECK(std::filesystem::exists(dir.path() / "out" / "Second.flac"));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#render-progress-dialog").empty(); }));
+}
+
+TEST_CASE("queue selection preserves advanced settings and follows bounded queue changes", "[ui]")
+{
+	test::UiApp app({1024, 600});
+	app.setDpRatio(1);
+	const test::TempDir dir;
+	const auto channel = addTrack(app, dir);
+	const Json settings = {{"folder", (dir.path() / "out").u8string()}, {"name", "Advanced"},
+		{"channels", Json::array({channel})}, {"start", 100}, {"end", 500}, {"sampleRate", 64000}, {"point", "source"},
+		{"tail", 2.0}, {"conflicts", "overwrite"},
+		{"broadcastWave", {{"description", "Saved <metadata>"}, {"author", "Author"}, {"reference", "Reference"}}}};
+	app.call("mixdown.queueAdd", {{"settings", settings}});
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	click(app, "#mixdown-queue-toggle");
+	click(app, "#mixdown-job-1");
+	CHECK(element(app, "#mixdown-name").at("value") == "Advanced");
+	CHECK(element(app, "#mixdown-sample-rate").at("value") == "64000");
+	app.call("project.set", {{"sampleRate", 96000}});
+	REQUIRE(app.waitUntil([&] { return element(app, "#mixdown-start").at("value") == "200"; }));
+	CHECK(element(app, "#mixdown-end").at("value") == "1000");
+	type(app, "#mixdown-name", "Edited");
+	click(app, "#mixdown-queue-update");
+	REQUIRE(app.waitUntil(
+		[&] { return app.call("mixdown.queueGet").at("entries")[0].at("settings").at("name") == "Edited"; }));
+	const Json entry = app.call("mixdown.queueGet").at("entries")[0];
+	for (const std::string key : {"sampleRate", "point", "tail", "conflicts", "broadcastWave"})
+		CHECK(entry.at("settings").at(key) == settings.at(key));
+	CHECK(entry.at("projectSampleRate") == 96000);
+	CHECK(entry.at("settings").at("start") == 200);
+	type(app, "#mixdown-end", "200");
+	click(app, "#mixdown-queue-add");
+	CHECK(app.call("mixdown.queueGet").at("entries").size() == 1);
+	CHECK_THAT(element(app, "#mixdown-message").value("text", std::string()), ContainsSubstring("range"));
+	app.call("transport.set", {{"left", 300}, {"right", 600}});
+	click(app, "#mixdown-use-locators");
+	CHECK(element(app, "#mixdown-start").at("value") == "300");
+	CHECK(element(app, "#mixdown-end").at("value") == "600");
+	for (int i = 1; i < 20; ++i)
+		app.call("mixdown.queueAdd", {{"settings", settings}});
+	REQUIRE(app.waitUntil([&] { return element(app, "#mixdown-queue-add").at("attributes").contains("disabled"); }));
+	CHECK(element(app, "#mixdown-queue-update").at("attributes").contains("disabled"));
+	app.call("mixdown.queueClear");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#mixdown-queue-list listitem").empty(); }));
+	CHECK(app.call("job.list").at("jobs").empty());
+	click(app, "#mixdown-cancel");
+	Json stale = settings;
+	stale["point"] = "output";
+	app.call("mixdown.queueAdd", {{"settings", stale}});
+	const Json track = app.call("project.get").at("tracks")[0].at("id");
+	app.call("track.remove", {{"track", track}});
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	click(app, "#mixdown-queue-toggle");
+	click(app, "#mixdown-job-1");
+	const std::string missing = "#mixdown-channel-" + std::to_string(channel);
+	CHECK(element(app, missing).at("attributes").contains("checked"));
+	click(app, "#mixdown-queue-update");
+	CHECK(app.call("mixdown.queueGet").at("entries")[0].at("settings").at("channels") == stale.at("channels"));
+	CHECK(!element(app, "#mixdown-message").value("text", std::string()).empty());
+	click(app, missing);
+	click(app, "#mixdown-channel-" + std::to_string(mainMixId(app)));
+	click(app, "#mixdown-queue-update");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return app.call("mixdown.queueGet").at("entries")[0].at("settings").at("channels") ==
+				Json::array({mainMixId(app)});
+		}));
 	click(app, "#mixdown-cancel");
 }

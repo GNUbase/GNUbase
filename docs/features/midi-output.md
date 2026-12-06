@@ -102,7 +102,11 @@ outputs for sounds sharing a note and channel in playback and MIDI thru, modifie
 transposition keeping the sound's output, the original output retained when a sounding note's map changes, also on an
 instrument and a port another sound still uses, live transposed notes, muting every output, MIDI inserts preserving the
 output, MIDI expression points keeping their sound's port after transposition with a shared key and channel, and the
-note-off of a sound that leaves its port. `tests/rtcheck_tests.cpp` also covers live drum notes sharing a pitch on
+note-off of a sound that leaves its port, and `drumMap.audition` sending a sound's O-note on its channel to its own
+port, or to the Drum Map Setup's Output pop-up's port for a Default sound (reference manual p. 1236, the setup's
+auditioning), a muted sound playing nothing, and a note-off given the port, channel and note the note-on sent ending
+exactly those without reading the map, so a note ends as it started when its sound changes meanwhile.
+`tests/rtcheck_tests.cpp` also covers live drum notes sharing a pitch on
 separate ports, transposition, graph changes and mute without allocating.
 
 Port send tests in `tests/midioutput_tests.cpp` cover MIDI and instrument tracks, sample timing, Pre, controllers, mute,
@@ -119,7 +123,9 @@ covers the manager's Output chooser, changing devices, external edits, unavailab
 installed and missing devices, device patches, instrument destinations, Not Connected, hot-plugging, Shift+Alt changes
 limited to selected MIDI tracks when the row is selected, using an unselected row with no MIDI track selected or with
 another MIDI track selected, undo as one step, reselecting the current port, keyboard modifiers, quick choices while the
-engine is held, and level-only changes without whole-project reads.
+engine is held, and level-only changes without whole-project reads. The drum sound list's and the Drum Map Setup's
+Output choosers, which `midiOutputPortChoices` in `src/ui/mixer.cpp` fills from the same `midi.ports` answer, are
+covered in `tests/drumeditor_ui_tests.cpp`.
 
 Reset tests in `tests/midioutput_tests.cpp` cover explicit note-offs for held port notes alongside all 32 controller
 resets, both with Reset on Stop and manual reset during playback; held instrument notes on different channels; reset
@@ -132,6 +138,7 @@ the generated bindings. The MIDI effects case in `tests/rtcheck_tests.cpp` also 
 without allocating or locking.
 
 Not yet:
-- The Drum Map Setup's Output pop-up of the ports (it has a text field for the key) and auditioning in the setup.
+- Outputs per sound on instruments: a drum sound's output is a MIDI output port of its own; the reference's Output
+  choices also include instruments (docs/features/drum-editor.md).
 - MIDI effects keep their existing voice matching by channel and pitch. Equal notes on different sound outputs can
   merge inside an effect; separating those effect voices by output is separate work.

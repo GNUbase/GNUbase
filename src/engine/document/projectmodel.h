@@ -372,8 +372,9 @@ namespace gnubase::engine
 		void registerChordPadStepCommands(Engine& engine);
 		void registerChordPadPlayCommands(Engine& engine, const std::shared_ptr<ChordPadRemote>& remote);
 		// After the project was replaced by a new or loaded one (from file, or none): clears the undo history,
-		// announces project.reset, counts as saved and adds the file to the recent projects. An auto save (a .bak in
-		// an Auto Saves folder) opens without a file instead, as unsaved and not a recent project.
+		// announces project.reset with the file and autoSaveOf (as project.location has them), counts as saved and adds
+		// the file to the recent projects. An auto save (a .bak in an Auto Saves folder) opens without a file instead,
+		// as unsaved and not a recent project.
 		void opened(Project project, const std::string& file, CommandContext& context);
 		// After the project was saved as file: it is the project's file now and a recent project. Announces
 		// project.saved.

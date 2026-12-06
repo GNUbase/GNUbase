@@ -173,12 +173,13 @@ that starts off the grid at its distance from it), or with
 the tool modifier Copy (`dragDrop.copy`, Alt by default) a copy of it; the range stays where it went, and a drag that
 came back to the press leaves it where it was, one that came back across only its position. A press within 6 dp inside
 one of its edges, without Shift, drags that edge instead (p. 288), with the pointers `resize` at the start and the end
-and `resizeVertical` at the top and the bottom ([tools.md](tools.md)): the start or the end follows the mouse across,
-snapped, and past the other edge becomes that one; the top or the bottom goes to the track under the mouse, taking the
-tracks it passes in or out, not past the other edge. Only a range wider or higher than 18 dp has those edges. A click
-there selects a range as anywhere. Shift and a drag in the range selects a new range, just the stretch dragged over, and
-Shift and a drag outside it adds to the range (p. 288). A drag released outside the window puts the range back at the
-next press.
+and `resizeVertical` at the top and the bottom, and inside it on one of its tracks with the copy tool modifier (Alt) the
+pointer `copy`, as the drag there copies the range's contents (p. 291) ([tools.md](tools.md)): the start or the end
+follows the mouse across, snapped, and past the other edge becomes that one; the top or the bottom goes to the track
+under the mouse, taking the tracks it passes in or out, not past the other edge. Only a range wider or higher than 18 dp
+has those edges. A click there selects a range as anywhere. Shift and a drag in the range selects a new range, just the
+stretch dragged over, and Shift and a drag outside it adds to the range (p. 288). A drag released outside the window
+puts the range back at the next press.
 
 The main menu's Edit menu has Cut, Copy and Paste, its Functions submenu Paste at Origin and Paste Relative to Cursor
 (p. 270), and the Range submenu

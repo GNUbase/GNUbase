@@ -973,18 +973,18 @@ namespace gnubase::engine
 			// A standalone return uses the same instrument processor path, without the track's own MIDI source.
 			render.type = track.type == TrackType::RackInstrument ? TrackType::Instrument : track.type;
 			render.format = channel.format;
-			render.instrument = channel.instrument;
+			render.instrument = channel.instrumentActive ? channel.instrument : std::string();
 			render.instrumentParameters = channel.instrumentParameters;
 			const auto path = [&project](ObjectId id)
 			{
 				const auto clip = project.clips.find(id);
 				return clip != project.clips.end() ? project.media.at(clip->second.media).path : std::string();
 			};
-			if (channel.instrument == "sampler")
+			if (render.instrument == "sampler")
 			{
 				render.samples = {path(channel.sample)};
 			}
-			else if (channel.instrument == "drumMachine")
+			else if (render.instrument == "drumMachine")
 			{
 				render.samples.resize(processors::g_drumPads);
 				for (const auto& [pad, drum] : channel.pads)
@@ -1142,6 +1142,29 @@ namespace gnubase::engine
 				feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(
 					static_cast<size_t>(destination->second));
 			}
+			// A slot's split output's destinations, as the indices of their channels, now that every channel is
+			// indexed; a destination that went is 0 and the split is off.
+			for (RenderSlot& slot : render.slots)
+			{
+				const Slot& source = project.slots.at(slot.id);
+				const auto left = channelIndex.find(source.splitLeft);
+				const auto right = channelIndex.find(source.splitRight);
+				if (left != channelIndex.end() && right != channelIndex.end())
+				{
+					slot.splitLeft = left->second;
+					slot.splitRight = right->second;
+				}
+			}
+			// A slot's split output plays into its two destinations, as a send's does, so solo keeps them heard
+			// together.
+			for (const RenderSlot& slot : render.slots)
+				if (splitOutput(slot))
+				{
+					feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(
+						static_cast<size_t>(slot.splitLeft));
+					feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(
+						static_cast<size_t>(slot.splitRight));
+				}
 		}
 		// A channel an audio track records from plays into that track: solo keeps the two heard together, as a send's
 		// destination does. An output bus is no channel, so the channels routed to it are heard by their own solo.

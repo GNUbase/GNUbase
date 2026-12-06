@@ -2367,6 +2367,11 @@ TEST_CASE("imported child routes match the parent and mapping and survive parent
 			.at("bus")
 			.at("id");
 	run(client, "bus.set", {{"bus", matching}, {"volume", -3}});
+	const Json identical =
+		run(client, "bus.add", {{"parent", target.channel}, {"name", "Pair"}, {"parentChannels", {4, 5}}})
+			.at("bus")
+			.at("id");
+	run(client, "bus.set", {{"bus", identical}, {"volume", -9}});
 	run(client, "bus.add", {{"parent", target.channel}, {"name", "Pair"}, {"format", "mono"}, {"parentChannels", {4}}});
 	run(client, "bus.add", {{"parent", target.channel}, {"name", "Other"}, {"parentChannels", {4, 5}}});
 	run(client, "track.import", {{"path", file}, {"tracks", {source.track}}});
@@ -2393,7 +2398,9 @@ TEST_CASE("imported child routes match the parent and mapping and survive parent
 	CHECK(find(replaced.at("busses"), matching.get<ObjectId>()).at("parent") == newParent);
 	CHECK(find(replaced.at("busses"), matching.get<ObjectId>()).at("volume") == -3);
 	CHECK(std::count_if(replaced.at("busses").begin(), replaced.at("busses").end(),
-			  [&newParent](const Json& bus) { return bus.at("parent") == newParent; }) == 4);
+			  [&newParent](const Json& bus) { return bus.at("parent") == newParent; }) == 5);
+	CHECK(find(replaced.at("busses"), identical.get<ObjectId>()).at("parent") == newParent);
+	CHECK(find(replaced.at("busses"), identical.get<ObjectId>()).at("volume") == -9);
 	CHECK(channelOf(replaced, "Source").at("output") == matching);
 	const Json newSource = find(replaced.at("channels"),
 		find(replaced.at("tracks"), imported.at("tracks").at(1).get<ObjectId>()).at("channel").get<ObjectId>());

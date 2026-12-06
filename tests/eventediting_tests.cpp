@@ -118,7 +118,7 @@ namespace
 
 		bool waitUntil(const std::function<bool()>& done)
 		{
-			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
 			while (!done())
 			{
 				if (std::chrono::steady_clock::now() >= deadline)
@@ -882,7 +882,7 @@ TEST_CASE("a second resize release can precede the first release's project", "[u
 	holder.send("test.hold");
 	holds.release(1);
 	REQUIRE(holds.waitEntered(2)); // both answers are in the binding's mailbox, and stay out of the display's reach
-	const auto previewDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	const auto previewDeadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
 	while (!bothEnds(3.7))
 	{
 		REQUIRE(std::chrono::steady_clock::now() < previewDeadline);
@@ -898,7 +898,7 @@ TEST_CASE("a second resize release can precede the first release's project", "[u
 		return f.binding.waiting("event.resize") == 0 && f.binding.waiting("project.get") == 0 &&
 			f.display.project().at("midiParts")[0].at("length") == (27 * g_quarter) / 5;
 	};
-	const auto settleDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	const auto settleDeadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
 	while (!settled())
 	{
 		REQUIRE(bothEnds(3.7)); // neither release's project may make the second preview disappear
@@ -927,7 +927,7 @@ TEST_CASE("the project that lands a release during the next drag asks that drag'
 	};
 	const auto stepUntil = [&f](const std::function<bool()>& done)
 	{
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
 		while (!done())
 		{
 			REQUIRE(std::chrono::steady_clock::now() < deadline);
@@ -1444,7 +1444,7 @@ TEST_CASE("the ruler keeps the format it chose until the engine has it", "[unit]
 	const auto settle = [&f, &see, &seen](ui::TimeFormat format, const std::string& name)
 	{
 		seen.clear();
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
 		for (int confirmed = 0; confirmed < 3 && std::chrono::steady_clock::now() < deadline;)
 		{
 			f.ui.shell.step(milliseconds(5));
@@ -1630,9 +1630,11 @@ TEST_CASE("the mouse pointer shows what a press with the modifier keys held does
 
 	// The object selection tool with the tool modifier Split Event (Alt): over an event a click splits it, on an
 	// empty spot of a lane a drag draws a part (reference manual pp. 250, 268). At an edge a drag still resizes.
+	// Where Alt is also the copy modifier's, the copy pointer wins over the split one, as a press drags and the drag
+	// copies the event (p. 270) (#1857).
 	moveTo(200, 60, Rml::Input::KM_ALT);
-	CHECK(pointer() == "split");
-	CHECK(shown() == "tool-split");
+	CHECK(pointer() == "copy");
+	CHECK(shown() == "copy");
 	moveTo(500, 60, Rml::Input::KM_ALT);
 	CHECK(pointer() == "draw");
 	moveTo(102, 60, Rml::Input::KM_ALT);
@@ -1649,8 +1651,8 @@ TEST_CASE("the mouse pointer shows what a press with the modifier keys held does
 	// Alt going down and up while the mouse rests changes it at once.
 	f.automation.key(std::nullopt, "Alt", ui::KeyAction::Down);
 	f.step();
-	CHECK(pointer() == "split");
-	CHECK(shown() == "tool-split");
+	CHECK(pointer() == "copy");
+	CHECK(shown() == "copy");
 	f.automation.key(std::nullopt, "Alt", ui::KeyAction::Up);
 	f.step();
 	CHECK(pointer() == "objectSelection");
@@ -1660,7 +1662,7 @@ TEST_CASE("the mouse pointer shows what a press with the modifier keys held does
 	context.ProcessKeyDown(Rml::Input::KI_RMENU, Rml::Input::KM_ALT);
 	context.ProcessKeyUp(Rml::Input::KI_LMENU, Rml::Input::KM_ALT);
 	f.step();
-	CHECK(pointer() == "split");
+	CHECK(pointer() == "copy");
 	context.ProcessKeyUp(Rml::Input::KI_RMENU, 0);
 	f.step();
 	CHECK(pointer() == "objectSelection");
@@ -1685,17 +1687,18 @@ TEST_CASE("the mouse pointer shows what a press with the modifier keys held does
 	CHECK(pointer() == "objectSelection");
 	context.ProcessKeyUp(Rml::Input::KI_LMETA, 0);
 
-	// The tool modifiers are the user's: with Split Event on Ctrl and Alt, Alt alone splits nothing.
+	// The tool modifiers are the user's: with Split Event on Ctrl and Alt, Alt alone splits nothing, and the drag
+	// copies instead, Alt being the copy modifier's.
 	f.call("settings.set", {{"key", "ui.toolModifiers"}, {"value", {{"select.splitEvent", "ctrl+alt"}}}});
 	REQUIRE(f.waitUntil(
 		[&]
 		{
 			x = x == 200 ? 201 : 200;
 			moveTo(x, 60, Rml::Input::KM_CTRL | Rml::Input::KM_ALT);
-			return pointer() == "split";
+			return pointer() == "copy";
 		}));
 	moveTo(x == 200 ? 201 : 200, 60, Rml::Input::KM_ALT);
-	CHECK(pointer() == "objectSelection");
+	CHECK(pointer() == "copy");
 	// Other tools keep theirs.
 	f.display.setTool(ui::Tool::Draw);
 	moveTo(x, 60, Rml::Input::KM_CTRL | Rml::Input::KM_ALT);

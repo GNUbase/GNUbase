@@ -491,7 +491,7 @@ TEST_CASE("a cue leaves a voice alone that the audio thread starts reading meanw
 	playback.setTracks({{channel, playlist}}, {{media, path}}, 48000.0);
 	constexpr uint32_t blockSize = 4000;
 	Blocks blocks(playlist, channel, playback, blockSize);
-	constexpr auto timeout = std::chrono::seconds(5);
+	constexpr auto timeout = gnubase::test::g_waitTimeout;
 
 	Playback::Cue cue;
 	cue.window = blockSize;
@@ -541,7 +541,7 @@ TEST_CASE("an exact cue while playback runs on elsewhere leaves the voice it rea
 	playback.setTracks({{channel, playlist}}, {{media, path}}, 48000.0);
 	constexpr uint32_t blockSize = 256;
 	Blocks blocks(playlist, channel, playback, blockSize);
-	constexpr auto timeout = std::chrono::seconds(5);
+	constexpr auto timeout = gnubase::test::g_waitTimeout;
 
 	Playback::Cue cue;
 	cue.window = blockSize;
@@ -587,7 +587,7 @@ TEST_CASE("an exact cue while playback runs on elsewhere leaves the voices waiti
 	playback.setTracks({{channel, playlist}}, {{2, first}, {3, second}}, 48000.0);
 	constexpr uint32_t blockSize = 256;
 	Blocks blocks(playlist, channel, playback, blockSize);
-	constexpr auto timeout = std::chrono::seconds(5);
+	constexpr auto timeout = gnubase::test::g_waitTimeout;
 
 	Playback::Cue cue;
 	cue.window = blockSize;
@@ -636,7 +636,7 @@ TEST_CASE("an exact cue with nothing playing on reuses the voice the audio threa
 	playback.setTracks({{channel, playlist}}, {{media, path}}, 48000.0);
 	constexpr uint32_t blockSize = 256;
 	Blocks blocks(playlist, channel, playback, blockSize);
-	constexpr auto timeout = std::chrono::seconds(5);
+	constexpr auto timeout = gnubase::test::g_waitTimeout;
 
 	Playback::Cue cue;
 	cue.window = blockSize;
@@ -682,7 +682,7 @@ TEST_CASE("an exact cue at the frame that playback plays on from gets a voice of
 {
 	// An audition that starts at exactly the frame the one before reads next, or a locate there: the voice there plays
 	// on with the old position until playback goes to the new one, which needs a voice of its own.
-	constexpr auto timeout = std::chrono::seconds(5);
+	constexpr auto timeout = gnubase::test::g_waitTimeout;
 	OneEntry one;
 	Playback::Cue cue;
 	cue.window = 256;
@@ -710,7 +710,7 @@ TEST_CASE(
 {
 	// A locate while the one before still waits for the audio thread: playback plays on until it goes to the first
 	// locate's position, whose voice waits there, so the second locate needs a voice of its own.
-	constexpr auto timeout = std::chrono::seconds(5);
+	constexpr auto timeout = gnubase::test::g_waitTimeout;
 	OneEntry one;
 	Playback::Cue cue;
 	cue.window = 256;
@@ -741,7 +741,7 @@ TEST_CASE(
 	// The cue thread while a count-in ends or a start goes out: it reads where playback starts before the audio
 	// thread plays its first block and the voices after that block. The voice the audio thread started reading must
 	// stay where it reads, not go back to the start, which would leave the second block silent.
-	constexpr auto timeout = std::chrono::seconds(5);
+	constexpr auto timeout = gnubase::test::g_waitTimeout;
 	OneEntry one;
 	Playback::Cue cue;
 	cue.window = 256;
@@ -765,7 +765,7 @@ TEST_CASE("a cue at a start gives an entry there without a voice one at the star
 {
 	// As for a playing transport, but playback hasn't got past the start yet: a voice 0.1 seconds ahead would leave
 	// that much silent.
-	constexpr auto timeout = std::chrono::seconds(5);
+	constexpr auto timeout = gnubase::test::g_waitTimeout;
 	OneEntry one;
 	Playback::Cue cue;
 	cue.playing = true;
@@ -1304,7 +1304,7 @@ TEST_CASE("an audition whose first block plays while the cue thread cues it play
 	RacingAudition audition;
 	audition.play({3, 0, 0}, track, {{1, writeRamp(dir, "mono", 1, 48000)}}, 48000.0, 0, 48000, 1, frames);
 	// play() waits for the streams at most two seconds: a slow disk thread gets more, and is reported as that.
-	REQUIRE(audition.waitUntilBuffered(std::chrono::seconds(5)));
+	REQUIRE(audition.waitUntilBuffered(gnubase::test::g_waitTimeout));
 	std::vector<float> output(size_t{frames} * 2, 0.0f);
 	const auto playBlock = [&audition, &output](size_t block)
 	{
@@ -1315,7 +1315,7 @@ TEST_CASE("an audition whose first block plays while the cue thread cues it play
 	audition.whileCueing = [&playBlock] { playBlock(0); };
 	audition.cue(4800, true);
 	CHECK(!audition.whileCueing); // the first block played in the cue
-	REQUIRE(audition.waitUntilBuffered(std::chrono::milliseconds(5000)));
+	REQUIRE(audition.waitUntilBuffered(gnubase::test::g_waitTimeout));
 	playBlock(1);
 	size_t i = 0;
 	while (i < output.size() && output[i] == ramp(static_cast<int64_t>(i), 0))
@@ -1354,7 +1354,7 @@ TEST_CASE("an audition that starts while another plays keeps the cue thread away
 		audition.process(out.data(), 1, ports, frames);
 	};
 	audition.play({3, 0, 0}, track, paths, 48000.0, 0, 96000, 1, frames);
-	REQUIRE(audition.waitUntilBuffered(std::chrono::seconds(5)));
+	REQUIRE(audition.waitUntilBuffered(gnubase::test::g_waitTimeout));
 	playBlock(0);
 	audition.cue(window, true);
 	REQUIRE(audition.voices() == 2);
@@ -1362,7 +1362,7 @@ TEST_CASE("an audition that starts while another plays keeps the cue thread away
 	audition.whileStarting = [&audition] { audition.cue(window, true); };
 	audition.play({3, 0, 0}, track, paths, 48000.0, 24000, 96000, 1, frames);
 	CHECK(!audition.whileStarting); // the cue came before the second audition was out
-	REQUIRE(audition.waitUntilBuffered(std::chrono::seconds(5)));
+	REQUIRE(audition.waitUntilBuffered(gnubase::test::g_waitTimeout));
 	std::fill(output.begin(), output.end(), 0.0f);
 	playBlock(0);
 	playBlock(1);

@@ -1711,6 +1711,15 @@ namespace gnubase::engine
 				if (input || output || send)
 					context.emit("channel.changed", {{"channel", toJson(channel)}});
 			}
+			// A slot's split output to a channel that goes is turned off, like a send's destination (#638).
+			for (auto& [id, slot] : project.slots)
+				if ((slot.splitLeft != 0 && isGone(slot.splitLeft)) ||
+					(slot.splitRight != 0 && isGone(slot.splitRight)))
+				{
+					slot.splitLeft = 0;
+					slot.splitRight = 0;
+					context.emit("plugin.changed", {{"slot", toJson(slot)}});
+				}
 			removeFromLinkGroups(project, gone, context);
 		}
 
@@ -1864,6 +1873,9 @@ namespace gnubase::engine
 					Slot slot = project.slots.at(slotId);
 					slot.id = project.newId();
 					slot.channel = channel.id;
+					// The copy's split output stays off: it was routed to the source track's destinations (#638).
+					slot.splitLeft = 0;
+					slot.splitRight = 0;
 					slots[slotId] = slot.id;
 					slotId = slot.id;
 					project.slots[slot.id] = std::move(slot);
@@ -2420,6 +2432,7 @@ namespace gnubase::engine
 				require(type != TrackType::Vca, "a VCA channel has no audio channels");
 				changed.format = channelFormat(parameters, channel.format);
 				if (changed.format != channel.format)
+				{
 					for (const Bus& bus : project.busses)
 						if (bus.parent == channel.id)
 						{
@@ -2429,6 +2442,10 @@ namespace gnubase::engine
 										[channels](int index) { return index >= 0 && index < channels; }),
 								"format would invalidate child bus " + idText(bus.id));
 						}
+					// A slot's split output is routed to a mono channel (#638), which this one must stay.
+					require(!isSplitDestination(project, channel.id) || changed.format == ChannelFormat::Mono,
+						"format would invalidate the split output routed to channel " + idText(channel.id));
+				}
 			}
 			require(type != TrackType::Vca ||
 					(!parameters.contains("input") && !parameters.contains("output") &&
@@ -5397,8 +5414,9 @@ namespace gnubase::engine
 			{"bus.presets", 1,
 				"The bus presets of a direction: standard ones with one bus of a common format, hardware ones made "
 				"from the audio device's ports (all mono, or stereo pairs), and the user's own (bus.savePreset), "
-				"which hide others of their name. Each has a name, a kind and its busses: name, format, ports and "
-				"children (name, format, parentChannels).",
+				"which hide others of their name. Each has a name, a kind and its busses: name, format, ports, volume "
+				"in dB, pre, eq and strip section objects, and children (name, format, parentChannels, volume, pre, "
+				"eq and strip).",
 				objectSchema({{"direction", directions}}, {"direction"}),
 				{{"type", "object"}, {"properties", {{"presets", {{"type", "array"}}}}}, {"required", {"presets"}}},
 				true},

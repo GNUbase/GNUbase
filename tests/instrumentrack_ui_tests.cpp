@@ -607,3 +607,114 @@ TEST_CASE("an open instrument panel does not add project reads during channel le
 	REQUIRE(app.waitUntil([&] { return !panel(app, synth.at("channel").at("id")); }));
 	CHECK(edit(app, synth) != window);
 }
+
+TEST_CASE("rack and panel activation and A/B controls follow each other in compact windows", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	const char* type = GENERATE("instrument", "rackInstrument");
+	const bool floating = GENERATE(false, true);
+	test::UiApp app({1024, height});
+	const Json synth = app.call("track.add", {{"type", type}, {"instrument", "testSynth"}});
+	const Json channel = synth.at("channel").at("id");
+	open(app);
+	const ui::WindowId editor = edit(app, synth);
+	if (floating)
+		app.keys().run("window.instruments", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return (app.appUi().docking().windowOf("instruments") != nullptr) == floating; }));
+	const ui::Window* rackWindow = app.appUi().docking().windowOf("instruments");
+	const std::optional<ui::WindowId> window =
+		rackWindow != nullptr ? std::optional<ui::WindowId>(rackWindow->id()) : std::nullopt;
+	REQUIRE(app.waitUntil([&] { return elements(app, row(synth) + " .instrument-active", window).size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-active.checked", editor).size() == 1; }));
+	click(app, row(synth) + " .instrument-active", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-active.checked", editor).empty(); }));
+	CHECK(!app.call("project.get").at("channels")[0].at("instrumentActive").get<bool>());
+	click(app, "#instrument-active", editor);
+	REQUIRE(
+		app.waitUntil([&] { return elements(app, row(synth) + " .instrument-active.checked", window).size() == 1; }));
+	app.call("parameter.set",
+		{{"channel", channel}, {"target", {{"type", "instrument"}, {"parameter", 0}}}, {"value", 0.4}});
+	click(app, row(synth) + " .instrument-ab", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-ab", editor)[0].at("text") == "B"; }));
+	app.call("parameter.set",
+		{{"channel", channel}, {"target", {{"type", "instrument"}, {"parameter", 0}}}, {"value", 0.7}});
+	click(app, "#instrument-ab", editor);
+	REQUIRE(app.waitUntil([&] { return elements(app, row(synth) + " .instrument-ab", window)[0].at("text") == "A"; }));
+	CHECK(app.call("parameter.get", {{"channel", channel}, {"target", {{"type", "instrument"}, {"parameter", 0}}}})
+			  .at("parameter")
+			  .at("value") == 0.4);
+	click(app, "#instrument-functions", editor);
+	click(app, "#instrument-copy-ab", editor);
+	click(app, "#instrument-ab", editor);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-ab", editor)[0].at("text") == "B"; }));
+	CHECK(app.call("parameter.get", {{"channel", channel}, {"target", {{"type", "instrument"}, {"parameter", 0}}}})
+			  .at("parameter")
+			  .at("value") == 0.4);
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-ab", editor)[0].at("text") == "A"; }));
+}
+
+TEST_CASE("rack quick controls edit assigned parameters without project reads in compact windows", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	const bool floating = GENERATE(false, true);
+	const char* type = GENERATE("instrument", "rackInstrument");
+	test::UiApp app({1024, height});
+	const Json synth = app.call("track.add", {{"type", type}, {"instrument", "testSynth"}});
+	const Json track = synth.at("track").at("id");
+	const Json channel = synth.at("channel").at("id");
+	const Json target = {{"type", "instrument"}, {"parameter", 0}};
+	app.call("quickControl.assign", {{"track", track}, {"slot", 0}, {"target", target}});
+	app.call("quickControl.assign", {{"track", track}, {"slot", 1}, {"target", {{"type", "mute"}}}});
+	app.call("quickControl.assign", {{"track", track}, {"slot", 2}, {"target", {{"type", "volume"}}}});
+	open(app);
+	if (floating)
+		app.keys().run("window.instruments", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return (app.appUi().docking().windowOf("instruments") != nullptr) == floating; }));
+	const ui::Window* rackWindow = app.appUi().docking().windowOf("instruments");
+	const std::optional<ui::WindowId> window =
+		rackWindow != nullptr ? std::optional<ui::WindowId>(rackWindow->id()) : std::nullopt;
+	const std::string toggle = row(synth) + " .instrument-quick-toggle";
+	REQUIRE(app.waitUntil([&] { return elements(app, toggle, window).size() == 1; }));
+	CHECK(elements(app, row(synth) + " .instrument-quick-control", window).empty());
+	click(app, toggle, window);
+	const std::string value = row(synth) + " valuefield[slot=0]";
+	REQUIRE(app.waitUntil([&] { return elements(app, value, window).size() == 1; }));
+	CHECK(elements(app, row(synth) + " .instrument-quick-control", window).size() == 8);
+	ui::EngineBinding& binding = app.appUi().binding();
+	REQUIRE(app.waitUntil([&] { return binding.waiting() == 0; }));
+	size_t reads = 0;
+	const ui::Subscription counted = binding.onResult("project.get", [&](const engine::Result&) { ++reads; });
+	const int position = app.call("history.get").at("position").get<int>();
+	app.ui().wheel(window, {value, 0, std::nullopt}, 0.0F, 1.0F);
+	app.ui().wheel(window, {value, 0, std::nullopt}, 0.0F, 1.0F);
+	click(app, row(synth) + " .instrument-name", window);
+	REQUIRE(app.waitUntil([&] { return binding.waiting() == 0; }));
+	CHECK(app.call("parameter.get", {{"channel", channel}, {"target", target}}).at("parameter").at("value") ==
+		Catch::Approx(0.23));
+	CHECK(app.call("history.get").at("position").get<int>() == position + 1);
+	CHECK(reads == 0);
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return elements(app, value, window)[0].at("attributes").at("value") == "0.25"; }));
+	REQUIRE(app.waitUntil([&] { return binding.waiting() == 0; }));
+	reads = 0; // undo may refresh other project views; the next level-only edit must not
+	app.call("channel.set", {{"channel", channel}, {"volume", -6.0}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, row(synth) + " valuefield[slot=2]", window)[0].at("attributes").at("value") == "-6" &&
+				binding.waiting() == 0;
+		}));
+	CHECK(reads == 0);
+	app.call("parameter.set", {{"channel", channel}, {"target", target}, {"value", 0.6}});
+	REQUIRE(app.waitUntil([&] { return elements(app, value, window)[0].at("attributes").at("value") == "0.6"; }));
+	const std::string mute = row(synth) + " select[slot=1]";
+	click(app, mute, window);
+	app.ui().key(window, "Down");
+	click(app, mute, window);
+	REQUIRE(app.waitUntil([&] { return app.call("project.get").at("channels")[0].at("mute") == true; }));
+	app.call("quickControl.assign", {{"track", track}, {"slot", 0}, {"target", nullptr}});
+	REQUIRE(app.waitUntil([&] { return elements(app, value, window).empty(); }));
+	click(app, toggle, window);
+	CHECK(elements(app, row(synth) + " .instrument-quick-control", window).empty());
+}

@@ -19,6 +19,16 @@ namespace gnubase::engine
 
 namespace gnubase::test
 {
+	// How long the tests' waits for a condition wait by default. A wait ends as soon as its condition holds, so this
+	// only guards against a hang: whether a test passes must not depend on the machine's load, and CI runs several
+	// tests at once. Longer in sanitizer builds, which run several times slower (as engine::g_callTimeout). Waits that
+	// expect to time out pass a short timeout of their own.
+#ifdef GNUBASE_SANITIZED
+	inline constexpr std::chrono::milliseconds g_waitTimeout = std::chrono::seconds(120);
+#else
+	inline constexpr std::chrono::milliseconds g_waitTimeout = std::chrono::seconds(60);
+#endif
+
 	// Unique temporary folder, deleted with all its contents when the object goes out of scope.
 	class TempDir
 	{
@@ -122,5 +132,5 @@ namespace gnubase::test
 	// nothing if none came. Takes the client's messages up to that event, also the results and events it skips.
 	std::optional<nlohmann::json> waitForEvent(engine::Client& client, const std::string& name,
 		const std::function<bool(const nlohmann::json&)>& match = nullptr,
-		std::chrono::milliseconds timeout = std::chrono::seconds(5));
+		std::chrono::milliseconds timeout = g_waitTimeout);
 }
