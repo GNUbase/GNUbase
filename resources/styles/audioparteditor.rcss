@@ -31,6 +31,16 @@
 	display: none;
 }
 
+.ape-nudge-buttons
+{
+	flex-shrink: 0;
+}
+
+.ape-nudge-buttons.hidden
+{
+	display: none;
+}
+
 .ape-timeline
 {
 	position: relative;

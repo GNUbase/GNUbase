@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/document/nudge.h"
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
 #include "ui/eventwaveforms.h"
@@ -9,6 +10,7 @@
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -124,6 +126,13 @@ namespace gnubase::ui
 		void renderInfo();
 		void renderRuler();
 		TimeFormat rulerFormat() const;
+		void makeNudgeMenu();
+		void renderNudge();
+		engine::GridFormat nudgeFormat() const;
+		void takeGridSettings(bool nudge, const engine::Json& settings);
+		void changeGridSettings(bool nudge, const engine::Json& settings);
+		void nudgeSetting(Rml::Element& item);
+		void nudge(const std::string& action);
 		std::string partsRml() const;
 		void place(Rml::Element& element, double start, double end, int lane) const;
 		int lanes() const;
@@ -170,6 +179,12 @@ namespace gnubase::ui
 		std::optional<TimeFormat> m_primaryFormat; // project.changed reports primary changes without an undo step
 		std::optional<Subscription> m_projectChanged;
 		Rml::ObserverPtr<Rml::Element> m_formatMenu; // in the document, outside the editor's clipped zone
+		Rml::ObserverPtr<Rml::Element> m_nudgeMenu;
+		std::optional<engine::NudgeSettings> m_nudge;
+		std::optional<engine::SnapSettings> m_nudgeSnap;
+		std::array<int, 2>
+			m_gridSettingsPending{}; // snap.set and nudge.set: keep the latest local choice until answered
+		std::vector<Subscription> m_gridSubscriptions;
 
 		Gesture m_gesture = Gesture::None;
 		// The press as a time in the pressed event's clip, seconds: its offset there and the press's into the event,

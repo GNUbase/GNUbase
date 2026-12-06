@@ -42,6 +42,9 @@ hands them on and sends `event.*`, `audioEvent.set`, `audition.*` and `editor.se
   .toolbar.audio-part-editor-toolbar
     button.ape-tool[ape-tool]       the tools; .checked for the current one
     button.ape-info-toggle          Show/Hide Info; .checked while the info line shows
+    button.ape-nudge-settings       the Nudge Settings menu
+    button.ape-nudge-toggle         the points that show or hide the six nudge buttons
+  .toolbar.ape-nudge-buttons        .hidden until the points show them; button.ape-nudge[ape-nudge]
   .info-line.ape-info               the first selected event: textdisplay[field=start|end|length|volume]; .empty
                                     without, .multiple with several selected
   .editor-parts                     an .editor-part-row[track] per track, its .editor-part[part] at their time
@@ -122,6 +125,14 @@ than it, leaves that selection as it is.
   choice in this menu (`project.setTimeFormat`). The shared ruler element supplies the labels from the project's tempo,
   signatures, start time, bar offset, sample rate and frame rates. Its time axis stays aligned with the lanes beside
   their scrollbar and after a window resize. These display choices add no undo steps.
+- **Nudge** (pp. 695-696): Nudge Settings opens the project's nudge grid menu: Link to Grid (the default), Link to
+  Primary Time Format, or a time format and step of its own. Choosing a time format disables both links. Choosing a step
+  with Link to Grid changes the snap grid; otherwise it changes that format's nudge step (`nudge.set`,
+  [snap.md](snap.md)). The points beside Nudge Settings show or hide Nudge Start Left and Right, Move Left and Right and
+  Nudge End Left and Right. They move or resize the selected editable events by one step, with snap on or off, in one
+  undo step. Musical steps stay in ticks across tempo changes, and Move Left stops the selection at the project start.
+  The buttons are disabled without an editable selection. Settings follow changes from MCP, Lua or the other editor and
+  add no undo step; successive local choices stay shown while their commands are unanswered.
 - **Opening it** (p. 692): a double click on an audio part in the project window and Open/Close Editor (Mod+E,
   Return) with audio parts but no MIDI parts selected open it in the lower zone, or in the editor window with the
   preference Double-click opens Editor in a Window (p. 1603, [midi-editors.md](midi-editors.md)); the Audio menu's Open
@@ -136,11 +147,11 @@ The setup panes of the toolbar and the info line (p. 1575), which only the proje
 editors have so far ([docking.md](docking.md)); Solo Editor, Audition and Audition Loop, auto-scroll and Link Project
 and Lower Zone Editor Cursors; the Combine Selection, Range Selection, Draw (volume curves), Zoom, Comp and Time Warp
 tools; the selection rectangle and resizing events with the mouse; Show Part Borders, Activate Next Part and Previous
-Part and the search field of the Activate Part for Editing menu; nudging, a Snap switch of its own, the snap and grid
-types and Snap to Zero Crossing; quantizing, event colors and the independent track loop; the toolbar's context menu;
-horizontal zoom and scrolling; the toolbox on a right click; shared copies of audio parts (audio parts have none yet).
-The waveforms follow a change of the window's size, not yet one of the lower zone's. Events of clips with real-time
-warping show and move as if unstretched: their length and the press's time in the clip don't follow the warp yet
+Part and the search field of the Activate Part for Editing menu; nudge key commands; a Snap switch of its own, the snap
+and grid types and Snap to Zero Crossing; quantizing, event colors and the independent track loop; the toolbar's context
+menu; horizontal zoom and scrolling; the toolbox on a right click; shared copies of audio parts (audio parts have none
+yet). The waveforms follow a change of the window's size, not yet one of the lower zone's. Events of clips with real-
+time warping show and move as if unstretched: their length and the press's time in the clip don't follow the warp yet
 (#1293).
 
 ## Checks
@@ -186,3 +197,8 @@ warping show and move as if unstretched: their length and the press's time in th
   info-line times in the chosen format, with relative edits of several events and undo; a right click on the ruler and
   Ctrl/Cmd choosing the primary format; hiding and showing the info line, retaining selection and updating hidden
   fields; independent info-line visibility and ruler formats in the editor window and the lower zone.
+
+- `tests/audioparteditor_ui_tests.cpp` also checks revealing the six nudge buttons, disabling them without an editable
+  selection, each button with snap off and undo, independent sample steps, settings changed through the engine, both
+  links and changing the linked snap grid, musical steps across a tempo change and a left move stopping at the project
+  start, and successive settings choices while the engine is held.

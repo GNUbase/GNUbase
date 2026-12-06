@@ -656,6 +656,154 @@ TEST_CASE("the audio part editor's window and lower zone have independent info l
 	CHECK(!lower(".ape-info").at(0).value("visible", true));
 }
 
+TEST_CASE("audio part editor nudge controls reveal six buttons and follow the editable selection", "[ui]")
+{
+	Fixture f;
+	f.open();
+	REQUIRE(f.elements(".ape-nudge-settings").size() == 1);
+	REQUIRE(f.elements(".ape-nudge").size() == 6);
+	CHECK(!f.elements(".ape-nudge").at(0).value("visible", true));
+	f.click(of(".ape-nudge-toggle"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-nudge").at(0).value("visible", false); }));
+	const double infoTop = f.box(".ape-info").at("y").get<double>();
+	for (const Json& button : f.elements(".ape-nudge"))
+		CHECK(button.at("box").at("y").get<double>() + button.at("box").at("height").get<double>() <= infoTop + 1.0);
+	CHECK(f.elements(".ape-nudge[disabled]").size() == 6);
+	f.click(of(eventSelector(f.second)));
+	f.selects({f.second});
+	CHECK(f.elements(".ape-nudge[disabled]").empty());
+	f.addOtherPart();
+	f.openParts({f.part, f.other});
+	f.editOtherPartOnly();
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-nudge[disabled]").size() == 6; }));
+}
+
+TEST_CASE("audio part editor nudge buttons move and resize by the linked grid with snap off", "[ui]")
+{
+	const std::string action = GENERATE("startLeft", "startRight", "left", "right", "endLeft", "endRight");
+	CAPTURE(action);
+	Fixture f;
+	f.app.call("snap.set", {{"format", "seconds"}, {"grid", "100ms"}, {"on", false}});
+	f.open();
+	REQUIRE(f.elements(".ape-nudge-toggle").size() == 1);
+	f.click(of(".ape-nudge-toggle"));
+	f.click(of(eventSelector(f.second)));
+	f.selects({f.second});
+	const size_t before = f.steps();
+	f.click(of(".ape-nudge[ape-nudge=" + action + "]"));
+	f.app.call("engine.version");
+	INFO(f.ran("event.move").dump());
+	INFO(f.ran("event.resize").dump());
+	INFO(f.event(f.second).dump());
+	INFO(f.elements(".ape-nudge[ape-nudge=" + action + "]").dump());
+	const bool left = action == "startLeft" || action == "left" || action == "endLeft";
+	const int64_t delta = left ? -4800 : 4800;
+	const bool start = action == "startLeft" || action == "startRight";
+	const bool end = action == "endLeft" || action == "endRight";
+	const int64_t position = g_second + (end ? 0 : delta);
+	const int64_t length = g_second / 2 + (start ? -delta : end ? delta : 0);
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json event = f.event(f.second);
+			return event.at("position") == position && event.at("length") == length;
+		}));
+	CHECK(f.event(f.second).at("offset") == g_second + (start ? delta : 0));
+	CHECK(f.event(f.first).at("position") == 0);
+	CHECK(f.steps() == before + 1);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.second).at("length") == g_second / 2; }));
+	CHECK(f.event(f.second).at("position") == g_second);
+}
+
+TEST_CASE("audio part editor nudge settings choose an independent step and follow engine changes", "[ui]")
+{
+	Fixture f;
+	f.open();
+	REQUIRE(f.elements(".ape-nudge-settings").size() == 1);
+	const auto choose = [&](const std::string& selector)
+	{
+		f.click(of(".ape-nudge-settings"));
+		REQUIRE(f.app.waitUntil([&] { return f.elements(selector).at(0).value("visible", false); }));
+		f.click(of(selector));
+	};
+	const size_t before = f.steps();
+	choose("menuitem[ape-nudge-format=samples]");
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("nudge.get").at("format") == "samples"; }));
+	choose("menuitem[ape-nudge-grid=10samples]");
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("nudge.get").at("grids").at("samples") == "10samples"; }));
+	CHECK(f.steps() == before);
+	f.click(of(".ape-nudge-toggle"));
+	f.click(of(eventSelector(f.second)));
+	f.selects({f.second});
+	f.click(of(".ape-nudge[ape-nudge=right]"));
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.second).at("position") == g_second + 10; }));
+	f.app.call("nudge.set", {{"grid", "100samples"}});
+	REQUIRE(f.app.waitUntil([&] { return f.has("menuitem[ape-nudge-grid=100samples]", "checked"); }));
+	f.click(of(".ape-nudge[ape-nudge=right]"));
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.second).at("position") == g_second + 110; }));
+	choose("menuitem[ape-nudge-link=primary]");
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("nudge.get").at("linkToPrimaryTimeFormat") == true; }));
+	f.app.call("project.setTimeFormat", {{"timeFormat", "seconds"}});
+	REQUIRE(f.app.waitUntil([&] { return !f.has("menuitem[ape-nudge-grid=100ms]", "hidden"); }));
+	choose("menuitem[ape-nudge-link=grid]");
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("nudge.get").at("linkToGrid") == true; }));
+	choose("menuitem[ape-nudge-grid=10ms]");
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("snap.get").at("grid") == "10ms"; }));
+}
+
+TEST_CASE("audio part editor musical nudges keep tick steps across a tempo change and stop at project start", "[ui]")
+{
+	Fixture f;
+	f.app.call("snap.set", {{"format", "barsBeats"}, {"grid", "beat"}});
+	f.app.call("tempo.add", {{"position", 0}, {"bpm", 60.0}});
+	f.app.call("tempo.add", {{"position", 2 * time::g_ticksPerQuarter}, {"bpm", 120.0}, {"ramp", false}});
+	f.app.call("project.set", {{"tempoTrackActive", true}});
+	f.open();
+	REQUIRE(f.elements(".ape-nudge-toggle").size() == 1);
+	f.click(of(".ape-nudge-toggle"));
+	f.click(of(eventSelector(f.first)));
+	f.click(of(eventSelector(f.second)), 1, {"shift"});
+	f.selects({f.first, f.second});
+	f.click(of(".ape-nudge[ape-nudge=left]"));
+	f.app.call("engine.version");
+	CHECK(f.event(f.first).at("position") == 0);
+	CHECK(f.event(f.second).at("position") == g_second);
+	f.click(of(".ape-nudge[ape-nudge=right]"));
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") == g_second; }));
+	CHECK(f.event(f.second).at("position") == 2 * g_second);
+	f.click(of(".ape-nudge[ape-nudge=right]"));
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") == 2 * g_second; }));
+	CHECK(f.event(f.second).at("position") == 5 * g_second / 2);
+}
+
+TEST_CASE("audio part editor nudge settings keep the latest choice while the engine is held", "[ui]")
+{
+	test::CommandHolds holds;
+	Fixture f;
+	const test::ReleaseHolds releaseHolds{holds};
+	f.app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	engine::Client holder(f.app.engine(), "holder");
+	f.open();
+	f.click(of(".ape-nudge-settings"));
+	f.click(of("menuitem[ape-nudge-format=samples]"));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("nudge.get").at("format") == "samples"; }));
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	for (const char* step : {"10samples", "100samples", "1sample"})
+	{
+		f.click(of(".ape-nudge-settings"));
+		f.click(of(std::string("menuitem[ape-nudge-grid=") + step + "]"));
+		CHECK(f.has(std::string("menuitem[ape-nudge-grid=") + step + "]", "checked"));
+	}
+	holds.release(1);
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().binding().waiting("nudge.set") == 0; }));
+	CHECK(f.has("menuitem[ape-nudge-grid=1sample]", "checked"));
+	CHECK(f.app.call("nudge.get").at("grids").at("samples") == "1sample");
+}
+
 TEST_CASE("an open audio part editor follows the audio parts selected in the project window", "[ui]")
 {
 	Fixture f;

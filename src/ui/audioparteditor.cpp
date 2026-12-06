@@ -41,6 +41,16 @@ namespace gnubase::ui
 			"Object Selection", "Erase", "Split", "Glue", "Mute", "Play", "Scrub"};
 		constexpr std::array<const char*, 7> g_toolLabels = {
 			"Select", "Erase", "Split", "Glue", "Mute", "Play", "Scrub"};
+		constexpr std::array<std::pair<const char*, const char*>, 6> g_nudges = {
+			{{"startLeft", "Nudge Start Left"}, {"startRight", "Nudge Start Right"}, {"left", "Move Left"},
+				{"right", "Move Right"}, {"endLeft", "Nudge End Left"}, {"endRight", "Nudge End Right"}}};
+		constexpr std::array<const char*, 6> g_nudgeLabels = {
+			"Start &lt;", "Start &gt;", "&lt;", "&gt;", "End &lt;", "End &gt;"};
+		constexpr std::array<std::pair<const char*, const char*>, 17> g_nudgeSteps = {{{"bar", "Bar"}, {"beat", "Beat"},
+			{"quantize", "Use Quantize"}, {"1ms", "1 ms"}, {"10ms", "10 ms"}, {"100ms", "100 ms"},
+			{"1000ms", "1000 ms"}, {"subframe", "Subframe"}, {"quarterFrame", "1/4 Frame"}, {"halfFrame", "1/2 Frame"},
+			{"frame", "1 Frame"}, {"twoFrames", "2 Frames"}, {"second", "1 Second"}, {"1sample", "1 Sample"},
+			{"10samples", "10 Samples"}, {"100samples", "100 Samples"}, {"44100samples", "44100 Samples"}}};
 
 		// The root's. What a press that starts a gesture hits is an RmlUi drag element (drag: drag in the style sheet,
 		// by tool): a gesture's mouse moves come as its drag events, and its dragend comes wherever the button goes up,
@@ -125,14 +135,21 @@ namespace gnubase::ui
 			tools += std::string(R"(<button class="ape-tool" ape-tool=")") + g_tools[i].second + R"(" title=")" +
 				g_toolTitles[i] + R"(">)" + g_toolLabels[i] + "</button>";
 		std::string info;
+		std::string nudges;
+		for (size_t i = 0; i < g_nudges.size(); ++i)
+			nudges += std::string(R"(<button class="ape-nudge" ape-nudge=")") + g_nudges[i].first + R"(" title=")" +
+				g_nudges[i].second + R"(">)" + g_nudgeLabels[i] + "</button>";
 		for (const auto& [field, label] : std::vector<std::pair<const char*, const char*>>{
 				 {"start", "Start"}, {"end", "End"}, {"length", "Length"}, {"volume", "Volume"}})
 			info += std::string(R"(<div class="info-field" info-field=")") + field + R"("><span class="info-label">)" +
 				label + R"(</span><textdisplay class="display" field=")" + field + R"("/></div>)";
 		root.SetInnerRML(R"(<div class="toolbar audio-part-editor-toolbar">)" + tools +
+			R"(<button class="ape-nudge-settings" title="Nudge Settings">Nudge Settings</button>)"
+			R"(<button class="ape-nudge-toggle" title="Show Nudge Buttons">...</button>)"
 			R"(<div class="spacer"/><button class="ape-info-toggle" checked="" title="Show/Hide Info">Info</button>)"
-			R"(</div><div class="info-line ape-info empty"><span class="info-empty">No Object Selected</span>)" +
-			info +
+			R"(</div><div class="toolbar ape-nudge-buttons hidden">)" +
+			nudges + R"(</div>)" +
+			R"(<div class="info-line ape-info empty"><span class="info-empty">No Object Selected</span>)" + info +
 			R"(</div><div class="editor-parts"/><div class="ape-timeline"><ruler class="ape-ruler"/>)"
 			R"(<button class="ape-ruler-format ruler-format icon-only" title="Ruler Time Format">)"
 			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
@@ -174,6 +191,14 @@ namespace gnubase::ui
 				if (!m_view.empty())
 					render();
 			}));
+		makeNudgeMenu();
+		for (const bool nudge : {false, true})
+			m_gridSubscriptions.push_back(m_binding.on(nudge ? "nudge.changed" : "snap.changed",
+				[this, nudge](const engine::Event& event)
+				{
+					if (m_gridSettingsPending.at(static_cast<size_t>(nudge)) == 0)
+						takeGridSettings(nudge, event.data);
+				}));
 		setTool(AudioPartTool::ObjectSelection);
 	}
 
@@ -189,6 +214,12 @@ namespace gnubase::ui
 		if (Rml::Element* document = m_document.get())
 			document->RemoveEventListener(Rml::EventId::Resize, this);
 		if (Rml::Element* menu = m_formatMenu.get())
+		{
+			menu->RemoveEventListener(Rml::EventId::Click, this);
+			if (Rml::Element* parent = menu->GetParentNode())
+				parent->RemoveChild(menu);
+		}
+		if (Rml::Element* menu = m_nudgeMenu.get())
 		{
 			menu->RemoveEventListener(Rml::EventId::Click, this);
 			if (Rml::Element* parent = menu->GetParentNode())
@@ -226,6 +257,10 @@ namespace gnubase::ui
 		if (!m_primaryFormat)
 			m_primaryFormat = timeFormatFromName(project.value("timeFormat", std::string("barsBeats")));
 		m_project = project;
+		if (!m_nudge)
+			m_nudge = engine::nudgeSettingsFrom(project.value("nudge", Json::object()), {});
+		if (!m_nudgeSnap)
+			m_nudgeSnap = engine::snapSettingsFrom(project.value("snap", Json::object()), {});
 		m_view = view;
 		m_events.clear();
 		m_parts.clear();
@@ -514,6 +549,7 @@ namespace gnubase::ui
 		}
 		renderInfo();
 		renderRuler();
+		renderNudge();
 		if (Rml::Context* context = root->GetContext())
 			context->RequestNextUpdate(0);
 	}
@@ -594,6 +630,179 @@ namespace gnubase::ui
 	TimeFormat AudioPartEditor::rulerFormat() const
 	{
 		return m_rulerFormat.value_or(m_primaryFormat.value_or(TimeFormat::BarsBeats));
+	}
+
+	void AudioPartEditor::makeNudgeMenu()
+	{
+		Rml::Element* root = m_root.get();
+		Rml::ElementDocument* document = root->GetOwnerDocument();
+		if (document == nullptr)
+			return;
+		const std::string id = "ape-nudge-settings-" + m_name;
+		std::string contents = R"(<menu id=")" + id +
+			R"(">)"
+			R"(<menuitem ape-nudge-link="grid">Link to Grid</menuitem>)"
+			R"(<menuitem ape-nudge-link="primary">Link to Primary Time Format</menuitem><menuseparator/>)";
+		for (const auto& [format, label] :
+			std::vector<std::pair<const char*, const char*>>{{"barsBeats", "Bars+Beats"}, {"seconds", "Seconds"},
+				{"timecode", "Timecode"}, {"samples", "Samples"}, {"userFrames", "fps (User)"}})
+			contents += std::string(R"(<menuitem ape-nudge-format=")") + format + R"(">)" + label + "</menuitem>";
+		contents += "<menuseparator/>";
+		for (const auto& [step, label] : g_nudgeSteps)
+			contents += std::string(R"(<menuitem ape-nudge-grid=")") + step + R"(">)" + label + "</menuitem>";
+		const Rml::ElementPtr holder = document->CreateElement("div");
+		holder->SetInnerRML(contents + "</menu>");
+		Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+		menu->AddEventListener(Rml::EventId::Click, this);
+		m_nudgeMenu = menu->GetObserverPtr();
+		root->QuerySelector(".ape-nudge-settings")->SetAttribute("menu", id);
+	}
+
+	engine::GridFormat AudioPartEditor::nudgeFormat() const
+	{
+		const engine::GridFormat primary =
+			engine::gridFormatFromName(timeFormatName(m_primaryFormat.value_or(TimeFormat::BarsBeats)))
+				.value_or(engine::GridFormat::BarsBeats);
+		return engine::nudgeFormat(
+			m_nudge.value_or(engine::NudgeSettings{}), m_nudgeSnap.value_or(engine::SnapSettings{}), primary);
+	}
+
+	void AudioPartEditor::renderNudge()
+	{
+		if (!m_root || !m_nudge || !m_nudgeSnap)
+			return;
+		const std::vector<const Event*> events = selectedEvents();
+		const bool enabled =
+			std::any_of(events.begin(), events.end(), [](const Event* each) { return each->editable; });
+		Rml::ElementList buttons;
+		m_root->QuerySelectorAll(buttons, ".ape-nudge");
+		for (Rml::Element* button : buttons)
+			if (enabled)
+				button->RemoveAttribute("disabled");
+			else
+				button->SetAttribute("disabled", "");
+		const Rml::Element* menu = m_nudgeMenu.get();
+		if (menu == nullptr)
+			return;
+		const engine::GridFormat format = nudgeFormat();
+		const std::vector<engine::GridType> types = engine::gridTypes(format);
+		const engine::GridType grid = m_nudge->source == engine::NudgeGridSource::SnapGrid
+			? m_nudgeSnap->grid()
+			: m_nudge->grids.at(static_cast<size_t>(format));
+		for (int i = 0; i < menu->GetNumChildren(); ++i)
+		{
+			Rml::Element* item = menu->GetChild(i);
+			bool checked = false;
+			if (item->HasAttribute("ape-nudge-link"))
+				checked = attribute(*item, "ape-nudge-link") == "grid"
+					? m_nudge->source == engine::NudgeGridSource::SnapGrid
+					: m_nudge->source == engine::NudgeGridSource::PrimaryTimeFormat;
+			if (item->HasAttribute("ape-nudge-format"))
+				checked = m_nudge->source == engine::NudgeGridSource::Own &&
+					attribute(*item, "ape-nudge-format") == engine::gridFormatName(format);
+			if (item->HasAttribute("ape-nudge-grid"))
+			{
+				const auto type = engine::gridTypeFromName(attribute(*item, "ape-nudge-grid"));
+				setClass(item, "hidden", !type || std::find(types.begin(), types.end(), *type) == types.end());
+				checked = type == grid;
+			}
+			if (checked)
+				item->SetAttribute("checked", "");
+			else
+				item->RemoveAttribute("checked");
+		}
+	}
+
+	void AudioPartEditor::takeGridSettings(bool nudge, const Json& settings)
+	{
+		if (nudge)
+			m_nudge = engine::nudgeSettingsFrom(settings, m_nudge.value_or(engine::NudgeSettings{}));
+		else
+			m_nudgeSnap = engine::snapSettingsFrom(settings, m_nudgeSnap.value_or(engine::SnapSettings{}));
+		renderNudge();
+	}
+
+	void AudioPartEditor::changeGridSettings(bool nudge, const Json& settings)
+	{
+		takeGridSettings(nudge, settings);
+		++m_gridSettingsPending.at(static_cast<size_t>(nudge));
+		m_binding.send(nudge ? "nudge.set" : "snap.set", settings,
+			[this, nudge, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired())
+					return;
+				if (--m_gridSettingsPending.at(static_cast<size_t>(nudge)) == 0 && result.ok())
+					takeGridSettings(nudge, result.value);
+				if (!result.ok())
+					logging::warning("The audio part editor can't change the nudge grid: {}", result.error);
+			});
+	}
+
+	void AudioPartEditor::nudgeSetting(Rml::Element& item)
+	{
+		if (!m_nudge || !m_nudgeSnap)
+			return;
+		if (item.HasAttribute("ape-nudge-link"))
+		{
+			const bool grid = attribute(item, "ape-nudge-link") == "grid";
+			const bool linked = m_nudge->source ==
+				(grid ? engine::NudgeGridSource::SnapGrid : engine::NudgeGridSource::PrimaryTimeFormat);
+			changeGridSettings(true, {{grid ? "linkToGrid" : "linkToPrimaryTimeFormat", !linked}});
+		}
+		else if (item.HasAttribute("ape-nudge-format"))
+			changeGridSettings(true,
+				{{"linkToGrid", false}, {"linkToPrimaryTimeFormat", false},
+					{"format", attribute(item, "ape-nudge-format")}});
+		else if (item.HasAttribute("ape-nudge-grid"))
+		{
+			const std::string format = engine::gridFormatName(nudgeFormat());
+			const std::string step = attribute(item, "ape-nudge-grid");
+			if (m_nudge->source == engine::NudgeGridSource::SnapGrid)
+				changeGridSettings(false, {{"format", format}, {"grid", step}});
+			else
+				changeGridSettings(true, {{"grids", {{format, step}}}});
+		}
+	}
+
+	void AudioPartEditor::nudge(const std::string& action)
+	{
+		if (!m_nudge || !m_nudgeSnap)
+			return;
+		const std::vector<const Event*> events = selectedEvents();
+		Json ids = Json::array();
+		for (const Event* each : events)
+			if (each->editable)
+				ids.push_back(each->id);
+		if (ids.empty())
+			return;
+		const TimeContext time = projectTime(m_project);
+		engine::SnapGrid grid;
+		grid.tempo = time.tempo;
+		grid.signatures = time.signatures;
+		grid.sampleRate = time.sampleRate;
+		grid.frameRate = nudgeFormat() == engine::GridFormat::UserFrames
+			? time::FrameRate{time.userFramesPerSecond, false, false}
+			: time.frameRate;
+		grid.quantize = engine::midi::quantizeSettingsFromJson(m_project.value("quantize", Json::object()));
+		const engine::GridType type = m_nudge->source == engine::NudgeGridSource::SnapGrid
+			? m_nudgeSnap->grid()
+			: m_nudge->grids.at(static_cast<size_t>(nudgeFormat()));
+		time::Position step = engine::gridStep(type, grid, samples(events.front()->start));
+		const bool left = action == "left" || action == "startLeft" || action == "endLeft";
+		const bool move = action == "left" || action == "right";
+		if (move && left)
+			for (const Event* each : events)
+				if (each->editable)
+					step.value = std::min(step.value,
+						step.base == time::TimeBase::Musical ? time.tempo.toTicks(each->start) : samples(each->start));
+		if (left)
+			step.value = -step.value;
+		if (step.value == 0)
+			return;
+		Json parameters = {{"events", ids}, {step.base == time::TimeBase::Musical ? "ticks" : "delta", step.value}};
+		if (!move)
+			parameters["edge"] = action == "startLeft" || action == "startRight" ? "start" : "end";
+		edit("Nudge", Json::array({{{"command", move ? "event.move" : "event.resize"}, {"parameters", parameters}}}));
 	}
 
 	// The ruler shares the display's seconds and width, including when a scrollbar takes room from the lanes. Only
@@ -823,6 +1032,18 @@ namespace gnubase::ui
 			doubleClick(event);
 			break;
 		case Rml::EventId::Click:
+			if (target->IsClassSet("ape-nudge-toggle"))
+			{
+				Rml::Element* row = m_root->QuerySelector(".ape-nudge-buttons");
+				const bool shown = row->IsClassSet("hidden");
+				row->SetClass("hidden", !shown);
+				setClass(event.GetTargetElement(), "checked", shown);
+				render();
+			}
+			if (target->HasAttribute("ape-nudge"))
+				nudge(attribute(*target, "ape-nudge"));
+			if (event.GetCurrentElement() == m_nudgeMenu.get())
+				nudgeSetting(*event.GetTargetElement());
 			if (target->IsClassSet("ape-info-toggle"))
 			{
 				Rml::Element* root = m_root.get();
