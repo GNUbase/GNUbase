@@ -750,9 +750,11 @@ namespace gnubase::ui
 			changeGridSettings(true, {{grid ? "linkToGrid" : "linkToPrimaryTimeFormat", !linked}});
 		}
 		else if (item.HasAttribute("ape-nudge-format"))
+		{
 			changeGridSettings(true,
 				{{"linkToGrid", false}, {"linkToPrimaryTimeFormat", false},
 					{"format", attribute(item, "ape-nudge-format")}});
+		}
 		else if (item.HasAttribute("ape-nudge-grid"))
 		{
 			const std::string format = engine::gridFormatName(nudgeFormat());

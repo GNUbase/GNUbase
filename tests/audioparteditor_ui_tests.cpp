@@ -701,7 +701,11 @@ TEST_CASE("audio part editor nudge buttons move and resize by the linked grid wi
 	const bool start = action == "startLeft" || action == "startRight";
 	const bool end = action == "endLeft" || action == "endRight";
 	const int64_t position = g_second + (end ? 0 : delta);
-	const int64_t length = g_second / 2 + (start ? -delta : end ? delta : 0);
+	int64_t length = g_second / 2;
+	if (start)
+		length -= delta;
+	else if (end)
+		length += delta;
 	REQUIRE(f.app.waitUntil(
 		[&]
 		{
