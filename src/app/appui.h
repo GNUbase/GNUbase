@@ -352,6 +352,10 @@ namespace gnubase::app
 		// commands and what they quantize.
 		void addPool();
 		void addStrips();
+		// Makes the floating info line's info line for the event display, if both are there.
+		void fillFloatingInfoLine();
+		void updateInfoLines();   // the docked and the floating one, after the selection changed
+		void updateStatusLines(); // their remaining record time, the Max. Record Time window's too
 		void addQuantize();
 		// The commands that quantize what a command run in the window and zone takes: the notes of an editor, by part,
 		// or all notes of each part (none), and the editor's length quantize (empty for the project window).
@@ -509,6 +513,16 @@ namespace gnubase::app
 		std::unique_ptr<ui::InfoLine> m_infoLine;               // and this too
 		std::unique_ptr<ui::QuantizePanel> m_toolbarQuantize;   // the toolbar's quantize section
 		std::weak_ptr<ui::QuantizePanel> m_quantizePanel;       // the quantize panel, while it is open
+		// The info line and the status line floated in windows of their own (#1322), while they float there; the
+		// docking system owns them. The floating info line's element, and its info line while there is an event
+		// display.
+		struct FloatingInfoLine
+		{
+			Rml::ObserverPtr<Rml::Element> element;
+			std::unique_ptr<ui::InfoLine> line;
+		};
+		std::weak_ptr<FloatingInfoLine> m_floatingInfoLine;
+		std::weak_ptr<ui::StatusLine> m_floatingStatusLine;
 		// What the undo history can undo and redo now, for the Edit menu's Undo and Redo.
 		bool m_canUndo = false;
 		bool m_canRedo = false;

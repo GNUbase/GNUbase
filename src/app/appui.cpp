@@ -683,8 +683,7 @@ namespace gnubase::app
 						}
 					}
 				}
-				if (m_infoLine)
-					m_infoLine->update();
+				updateInfoLines();
 				if (m_inPlace)
 					m_inPlace->update();
 				followSelection();
@@ -1573,14 +1572,7 @@ namespace gnubase::app
 
 		watchLockRecord();
 		// The status line's remaining record time changes as the disk fills up, also by other programs.
-		m_shell.every(std::chrono::seconds(1),
-			[this]
-			{
-				if (m_statusLine)
-					m_statusLine->update();
-				if (m_maxRecordTime)
-					m_maxRecordTime->update();
-			});
+		m_shell.every(std::chrono::seconds(1), [this] { updateStatusLines(); });
 
 		// The transport controls' commands (docs/features/transport-bar.md); the engine's transport commands have
 		// their keys in the default key map.
@@ -1734,11 +1726,25 @@ namespace gnubase::app
 
 	void AppUi::addStrips()
 	{
-		// The project window's strips dock at its top or bottom (#1322); the transport bar also floats in a window of
-		// its own, its context menu, the setup pane, getting the dock items from the docking system as the others'.
+		// The project window's strips dock at its top or bottom (#1322); the info line, the status line and the
+		// transport bar also float in windows of their own, their context menus getting the dock items from the docking
+		// system as the toolbar's.
 		m_docking.addStrip({"toolbar", "project", "Toolbar", {}});
-		m_docking.addStrip({"infoLine", "project", "Info Line", {}});
-		m_docking.addStrip({"statusLine", "project", "Status Line", {}});
+		m_docking.addStrip({"infoLine", "project", "Info Line", [this](Rml::Element& element)
+			{
+				auto floating = std::make_shared<FloatingInfoLine>();
+				floating->element = element.GetObserverPtr();
+				m_floatingInfoLine = floating;
+				fillFloatingInfoLine();
+				return floating;
+			}});
+		m_docking.addStrip({"statusLine", "project", "Status Line", [this](Rml::Element& element)
+			{
+				// Its fields, which the docking system copied from the docked status line.
+				auto line = std::make_shared<ui::StatusLine>(m_binding, element);
+				m_floatingStatusLine = line;
+				return line;
+			}});
 		m_docking.addStrip({"transportBar", "project", "Transport Bar", [this](Rml::Element& element)
 			{
 				ui::Window* window = nullptr;
@@ -1750,6 +1756,37 @@ namespace gnubase::app
 				m_floatingTransportBar = controls;
 				return controls;
 			}});
+	}
+
+	void AppUi::updateInfoLines()
+	{
+		if (m_infoLine)
+			m_infoLine->update();
+		if (const std::shared_ptr<FloatingInfoLine> floating = m_floatingInfoLine.lock(); floating && floating->line)
+			floating->line->update();
+	}
+
+	void AppUi::updateStatusLines()
+	{
+		if (m_statusLine)
+			m_statusLine->update();
+		if (const std::shared_ptr<ui::StatusLine> floating = m_floatingStatusLine.lock())
+			floating->update();
+		if (m_maxRecordTime)
+			m_maxRecordTime->update();
+	}
+
+	void AppUi::fillFloatingInfoLine()
+	{
+		const std::shared_ptr<FloatingInfoLine> floating = m_floatingInfoLine.lock();
+		if (!floating || !floating->element || !m_eventDisplay)
+			return;
+		floating->line = std::make_unique<ui::InfoLine>(*m_eventDisplay, m_binding, *floating->element.get());
+		floating->line->followMarkers(
+			[this] { return m_markerLines != nullptr ? m_markerLines->selection() : std::vector<uint64_t>(); });
+		floating->line->followArranger(
+			[this] { return m_arrangerLane != nullptr ? m_arrangerLane->selection() : std::vector<uint64_t>(); });
+		m_docking.arrangeSections(*floating->element.get());
 	}
 
 	void AppUi::addKeyCommandsDialog()
@@ -2175,6 +2212,8 @@ namespace gnubase::app
 		m_colorMenu.reset();
 		m_trackList.reset();
 		m_infoLine.reset();
+		if (const std::shared_ptr<FloatingInfoLine> floating = m_floatingInfoLine.lock())
+			floating->line.reset(); // before the event display it shows goes
 		m_toolbarQuantize.reset();
 		m_eventDisplay = std::make_unique<ui::EventDisplay>(m_engine, m_binding, m_projectReads, *root);
 		// Imports into the project window that the engine refuses say why, as the project file commands do (#1976).
@@ -2250,6 +2289,7 @@ namespace gnubase::app
 		m_rulerLanes = std::make_unique<ui::RulerLanes>(*m_eventDisplay);
 		m_inPlace =
 			std::make_unique<ui::InPlaceEditors>(*m_eventDisplay, m_binding, [this] { return m_trackList.get(); });
+		fillFloatingInfoLine();
 		if (m_infoLine)
 		{
 			m_infoLine->followMarkers(
@@ -3728,6 +3768,10 @@ namespace gnubase::app
 				lua_pop(state, 1);
 				if (document == nullptr || *document == nullptr)
 					continue;
+				// A floating strip's window (#1322), all of them the project window's, is too small for the dialogs
+				// its fields open, such as the status line's Project Setup: they open in the project window.
+				if ((*document)->HasAttribute("strip"))
+					return m_main;
 				for (ui::Window* window : m_shell.windows())
 					if (&window->context() == (*document)->GetContext())
 						return *window;

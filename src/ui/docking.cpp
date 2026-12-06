@@ -511,8 +511,10 @@ namespace gnubase::ui
 		const auto attached = m_windows.find(windowOf(element));
 		if (document == nullptr || attached == m_windows.end())
 			return;
-		if (learnSections(attached->second, element))
-			applySections(attached->first, attached->second, *document); // the set's panes and every container of it
+		// When it learned new sections, the set's panes and every container of it; in a floating strip's window
+		// (#1322), its whole document too, since its setup pane is beside the element and not in it.
+		if (learnSections(attached->second, element) || document != attached->second.document.get())
+			applySections(attached->first, attached->second, *document);
 		else
 			applySections(attached->first, attached->second, element);
 		document->GetContext()->RequestNextUpdate(0);
@@ -1946,11 +1948,26 @@ namespace gnubase::ui
 				content->SetClassNames(docked->GetClassNames());
 				content->SetClass("strip", true);
 				content->SetClass("hidden", false);
+				// Its markup too, without the grip, for a strip whose fields are in the document, such as the status
+				// line's; create can make its content again, as the transport bar's does.
+				content->SetInnerRML(docked->GetInnerRML());
+				if (Rml::Element* grip = content->GetFirstChild(); grip != nullptr && grip->IsClassSet("strip-grip"))
+					content->RemoveChild(grip);
 			}
 		if (strip.create)
 			shown.content = strip.create(*content);
 		// The strip's own context menu when its content has it, such as the transport bar's setup pane with the dock
-		// items at its top; the window's #strip-menu, which docks the strip, otherwise.
+		// items at its top, or a copy of the one in its docking window's document, such as the info line's setup pane;
+		// the window's #strip-menu, which docks the strip, otherwise.
+		if (!ownMenu.empty() && document.GetElementById(ownMenu) == nullptr && attached != m_windows.end())
+			if (const Rml::Element* menu = attached->second.document->QuerySelector("#" + ownMenu))
+			{
+				Rml::ElementPtr copy = document.CreateElement(menu->GetTagName());
+				for (const auto& [name, value] : menu->GetAttributes())
+					copy->SetAttribute(name, value);
+				copy->SetInnerRML(menu->GetInnerRML());
+				document.AppendChild(std::move(copy));
+			}
 		if (Rml::Element* own = ownMenu.empty() ? nullptr : document.GetElementById(ownMenu))
 		{
 			addDockItems(*own, true, "floating");
@@ -2243,7 +2260,14 @@ namespace gnubase::ui
 					[this, document = target->GetOwnerDocument()->GetObserverPtr(), window = std::move(window),
 						set = attribute(*saving, "setup-preset-save")]
 					{
-						if (const Rml::Element* pane = document.get(); pane != nullptr && pane->GetContext() != nullptr)
+						const Rml::Element* pane = document.get();
+						// A floating strip's window (#1322) is only as high as the strip: the dialog opens in its
+						// docking window.
+						if (const auto attached = m_windows.find(window); pane != nullptr &&
+							pane->HasAttribute("strip") && attached != m_windows.end() &&
+							attached->second.document.get() != nullptr)
+							pane = attached->second.document.get();
+						if (pane != nullptr && pane->GetContext() != nullptr)
 							openPresetDialog(*pane->GetContext(), window, set);
 					});
 			}
