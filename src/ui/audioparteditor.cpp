@@ -611,7 +611,7 @@ namespace gnubase::ui
 		ruler->SetAttribute("format", format);
 		ruler->SetAttribute("start", Rml::CreateString("%.17g", m_from));
 		ruler->SetAttribute("end", Rml::CreateString("%.17g", m_to));
-		if (Rml::Element* menu = m_formatMenu.get())
+		if (const Rml::Element* menu = m_formatMenu.get())
 			for (int i = 0; i < menu->GetNumChildren(); ++i)
 			{
 				Rml::Element* choice = menu->GetChild(i);
