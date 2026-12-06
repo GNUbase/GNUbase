@@ -215,7 +215,11 @@ namespace gnubase::engine
 				if (channel.format == ChannelFormat::None && track.type != TrackType::Vca)
 					continue;
 				const std::vector<RenderAutomationPoint> curve = volumeWithVca(project, id, vca.id);
-				channel.volume = decibels(volumeGain(channel.volume) * volumeGain(vca.volume)); // silence stays silent
+				// Summed in dB, exact where the gains' product isn't (-3 and -10 dB give -13, not -12.999...); silence
+				// stays silent.
+				channel.volume = channel.volume <= g_minChannelVolume || vca.volume <= g_minChannelVolume
+					? g_minChannelVolume
+					: std::clamp(channel.volume + vca.volume, g_minChannelVolume, project.maxVolume);
 				context.emit("channel.changed", {{"channel", toJson(channel)}});
 				if (curve.empty())
 					continue;
