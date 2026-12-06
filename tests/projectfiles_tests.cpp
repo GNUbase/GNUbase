@@ -2810,11 +2810,18 @@ TEST_CASE(
 	test::UiApp app({900, 640});
 	app.appUi().showProject();
 	const test::TempDir dir;
-	for (const char* name : {"A", "B"})
+	for (const char* name : {"A", "B", "Gone"})
 		app.call("project.save", {{"path", utf8(dir.path() / (std::string(name) + ".dawproject"))}});
 	for (const char* name : {"Band", "Duo"})
 		app.call("project.saveTemplate", {{"name", name}});
 	app.call("project.new");
+	fs::remove(
+		dir.path() / "Gone.dawproject"); // a recent project whose file is gone isn't listed, as on the start screen
+	const fs::path first = dir.path() / "First";
+	const fs::path second = dir.path() / "Second";
+	for (const fs::path& folder : {first, second})
+		fs::create_directories(folder);
+	app.call("settings.set", {{"key", "hub.userLocations"}, {"value", Json::array({utf8(first)})}});
 	const auto texts = [&app](const std::string& selector)
 	{
 		std::vector<std::string> found;
@@ -2828,8 +2835,12 @@ TEST_CASE(
 	// others without one (reference manual p. 125).
 	app.appUi().openStartScreen();
 	click(app, "#hub-settings");
-	REQUIRE(app.waitUntil([&texts] { return texts("#hub-recent listitem") == Names{"B", "A"}; }));
-	CHECK(texts("#hub-templates listitem") == Names{"Band", "Duo"});
+	REQUIRE(app.waitUntil(
+		[&texts]
+		{
+			return texts("#hub-recent listitem") == Names{"B", "A"} &&
+				texts("#hub-templates listitem") == Names{"Band", "Duo"};
+		}));
 	click(app, "#hub-recent listitem[value=1]");
 	click(app, "#hub-templates listitem[value=0]");
 	click(app, "#hub-move-up"); // at the top already
@@ -2842,11 +2853,32 @@ TEST_CASE(
 	CHECK(texts("#hub-recent listitem") == Names{"A", "B"});
 	CHECK(texts("#hub-templates listitem") == Names{"Duo", "Band"});
 
+	// Add User Location... selects the location it adds, and a key that selects a row in a list does so too: the other
+	// lists are left without one.
+	click(app, "#hub-recent listitem[value=1]");
+	click(app, "#hub-add-location");
+	answer(app, {second});
+	REQUIRE(app.waitUntil([&texts] { return texts("#hub-locations listitem").size() == 2; }));
+	click(app, "#hub-move-up");
+	CHECK(texts("#hub-locations listitem") == Names{utf8(second), utf8(first)});
+	CHECK(texts("#hub-recent listitem") == Names{"A", "B"});
+	click(app, "#hub-recent listitem[value=1]");
+	REQUIRE(app.ui().key(std::nullopt, "Tab").at("focus").value("id", "") == "hub-templates");
+	app.ui().key(std::nullopt, "Down");
+	app.ui().key(std::nullopt, "Down");
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, "#hub-move-up");
+	CHECK(texts("#hub-templates listitem") == Names{"Band", "Duo"});
+	CHECK(texts("#hub-recent listitem") == Names{"A", "B"});
+	CHECK(texts("#hub-locations listitem") == Names{utf8(second), utf8(first)});
+
 	// OK keeps the orders, which the start screen shows.
 	click(app, "#hub-settings-ok");
 	REQUIRE(app.waitUntil([&texts] { return texts("#start-recent listitem") == Names{"A", "B"}; }));
-	CHECK(texts("#start-templates listitem") == Names{"Duo", "Band"});
-	CHECK(app.call("settings.get", {{"key", "hub.templateOrder"}}).at("value") == Json::array({"Duo", "Band"}));
+	CHECK(texts("#start-templates listitem") == Names{"Band", "Duo"});
+	CHECK(app.call("settings.get", {{"key", "hub.templateOrder"}}).at("value") == Json::array({"Band", "Duo"}));
+	CHECK(app.call("settings.get", {{"key", "hub.userLocations"}}).at("value") ==
+		Json::array({utf8(second), utf8(first)}));
 	click(app, "#start-screen button[result=cancel]");
 }
 

@@ -179,10 +179,10 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   freedesktop.org file manager interface (`org.freedesktop.FileManager1.ShowItems` through `dbus-send`) on Linux. Where
   that can't start, the folder opens as the script console's folders do (`AppUi::openExternallyWith`); a Linux desktop
   with `dbus-send` but no file manager of that interface shows nothing. Tests catch it with `AppUi::revealWith`. The
-  third list, User Locations, has the projects of
-  `project.inLocations`, which Open, a double click or Enter open as the recent projects do. Rename... and Delete... in
-  the menus of the recent projects and of the user locations ask as the templates' do, under the titles Rename Project
-  and Delete Project, and rename or delete the project's file (`project.renameFile`, `project.deleteFile`).
+  third list, User Locations, has the projects of `project.inLocations`, which Open, a double click or Enter open as the
+  recent projects do. Rename... and Delete... in the menus of the recent projects and of the user locations ask as the
+  templates' do, under the titles Rename Project and Delete Project, and rename or delete the project's file
+  (`project.renameFile`, `project.deleteFile`).
 - **Project location** (reference manual pp. 120, 122, 124). Create and Create Empty Project ask for the project's
   folder in a folder dialog (Select Project Folder) and make it, unless the user setting `hub.useDefaultLocation` is on:
   then the project goes into `hub.projectFolderName`, or `Untitled` without one, in `hub.defaultLocation` without
@@ -197,10 +197,11 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   Folder Name, Display File Paths (`hub.showFilePaths`: the recent projects show their file under their name) and Show
   Project Location on Projects' Page (`hub.showProjectLocation`: the start screen shows the three Project Location
   fields too, and what they hold becomes the settings as it closes, before it creates the project), and under Projects
-  and User Locations three lists side by side: the recent projects, the templates and `hub.userLocations`. Add User
-  Location... asks for a folder in a folder dialog and adds it at the end, unless it is in the list already, Remove User
-  Location takes the selected location away, and Move Up and Move Down move the selected row of the list that has one,
-  as a row selected in one list leaves the others without one (pp. 124-125). OK sets them, the orders too
+  and User Locations three lists side by side: the recent projects whose files are there, as on the start screen, the
+  templates and `hub.userLocations`. Add User Location... asks for a folder in a folder dialog and adds it at the end,
+  unless it is in the list already, and selects it, Remove User Location takes the selected location away, and Move Up
+  and Move Down move the selected row of the list that has one, as a row selected in one list, with a click, a key or
+  Add User Location..., leaves the others without one (pp. 124-125). OK sets them, the orders too
   (`project.orderRecent`, `hub.templateOrder`), Cancel keeps them; either opens the start screen again. Show Web Content
   has nothing to show, and Open Hub When Closing Projects waits for Close.
 - **File dialogs** are the OS's (`Shell::showFileDialog`). UI tests switch them off (`Shell::showOsFileDialogs`) and

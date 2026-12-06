@@ -475,10 +475,10 @@ namespace gnubase::engine
 		};
 		addControl(engine,
 			{"project.recent", 1,
-				"The recent projects: the project files saved (not auto saved) or opened last, the newest first, at "
-				"most 10, kept in the user settings' folder. name is the file's name without the .dawproject "
-				"extension, as versions are named (see project.saveNewVersion), and exists says whether the file is "
-				"still there.",
+				"The recent projects: the project files saved (not auto saved) or opened last, the newest first unless "
+				"project.orderRecent ordered them, at most 10, kept in the user settings' folder. name is the file's "
+				"name without the .dawproject extension, as versions are named (see project.saveNewVersion), and "
+				"exists says whether the file is still there.",
 				objectSchema({}), recentResult, true},
 			[listRecent](CommandContext&) { return listRecent(); });
 		addControl(engine,
@@ -713,7 +713,8 @@ namespace gnubase::engine
 			require(!m_settingsDirectory.empty() && fs::is_regular_file(file, error), "there is no template " + name);
 			return file;
 		};
-		// hub.templateOrder follows a template renamed to newName, or deleted without it.
+		// hub.templateOrder follows a template renamed to newName, or deleted without it. Bookkeeping, as in remember:
+		// the file was renamed or deleted already.
 		const auto followOrder = [](CommandContext& context, const std::string& name, const std::string& newName)
 		{
 			Json order = Json::array();
@@ -722,7 +723,14 @@ namespace gnubase::engine
 					order.push_back(item);
 				else if (!newName.empty())
 					order.push_back(newName);
-			context.call("settings.set", {{"key", "hub.templateOrder"}, {"value", std::move(order)}});
+			try
+			{
+				context.call("settings.set", {{"key", "hub.templateOrder"}, {"value", std::move(order)}});
+			}
+			catch (const std::exception& error)
+			{
+				logging::warning("Cannot update the template order for {}: {}", name, error.what());
+			}
 		};
 		addControl(engine,
 			{"project.renameTemplate", 1,
@@ -751,8 +759,7 @@ namespace gnubase::engine
 			{"project.deleteTemplate", 1,
 				"Deletes the project template name (see project.templates): its file goes, and new projects can't "
 				"start from it any more, and it leaves hub.templateOrder. The media it refers to stay. Returns the "
-				"file "
-				"deleted.",
+				"file deleted.",
 				objectSchema({{"name", stringSchema}}, {"name"}), fileResult, false},
 			[templateFile, followOrder](CommandContext& context)
 			{

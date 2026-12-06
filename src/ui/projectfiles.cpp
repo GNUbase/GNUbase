@@ -205,6 +205,15 @@ namespace gnubase::ui
 			return titles;
 		}
 
+		// Leaves the Hub Settings' lists other than list without a selected row, so that Move Up and Move Down act on
+		// one list only.
+		void deselectOtherHubLists(Rml::ElementDocument& dialog, std::string_view list)
+		{
+			for (const char* other : g_hubLists)
+				if (Rml::Element* view = dialog.GetElementById(other); view != nullptr && other != list)
+					view->SetAttribute("value", std::string());
+		}
+
 		// Shows the user locations in the Hub Settings dialog, with the one at row selected.
 		void showUserLocations(Rml::ElementDocument& dialog, const std::vector<std::string>& locations,
 			std::optional<size_t> row = std::nullopt)
@@ -214,6 +223,8 @@ namespace gnubase::ui
 				list->SetInnerRML(listItems(locations, locations));
 				list->SetAttribute("value", row ? std::to_string(*row) : std::string());
 			}
+			if (row)
+				deselectOtherHubLists(dialog, "hub-locations");
 		}
 
 		// Remove User Location for the selected user location, and Move Up and Move Down (the button's id) for the
@@ -450,6 +461,7 @@ namespace gnubase::ui
 			dialog->RemoveEventListener(Rml::EventId::Keydown, this);
 			dialog->RemoveEventListener(Rml::EventId::Mousedown, this);
 			dialog->RemoveEventListener(Rml::EventId::Click, this);
+			dialog->RemoveEventListener(Rml::EventId::Change, this);
 			dialog->RemoveEventListener(g_dialogCloseEvent, this);
 			dialog->RemoveEventListener(Rml::EventId::Unload, this);
 		}
@@ -765,6 +777,7 @@ namespace gnubase::ui
 				if (dialog == nullptr)
 					return;
 				dialog->AddEventListener(Rml::EventId::Click, this);
+				dialog->AddEventListener(Rml::EventId::Change, this);
 				const Rml::ObserverPtr<Rml::Element> shown = dialog->GetObserverPtr();
 				m_binding.send("settings.list", Json::object(),
 					[shown](const engine::Result& settings)
@@ -790,6 +803,8 @@ namespace gnubase::ui
 						std::vector<std::string> titles;
 						for (const Json& item : listed.value.at(key))
 						{
+							if (!item.value("exists", true)) // as on the start screen
+								continue;
 							names.push_back(item.at("name").get<std::string>());
 							titles.push_back(item.at(title).get<std::string>());
 						}
@@ -1169,17 +1184,21 @@ namespace gnubase::ui
 			for (const char* button : {"hub-remove-location", "hub-move-up", "hub-move-down"})
 				if (inside(target, button))
 					editHubLists(*dialog, button);
-			// A row selected in one of the Hub Settings' lists leaves the others without one.
-			for (const char* list : g_hubLists)
-				if (inside(target, list))
-					for (const char* other : g_hubLists)
-						if (Rml::Element* view = dialog->GetElementById(other); view != nullptr && other != list)
-							view->SetAttribute("value", std::string());
 			// Show in File Explorer shows the row's file in its folder; the start screen stays open.
 			for (const auto& [item, list] : g_revealItems)
 				if (const std::string file = inside(target, item) ? selectedFile(*dialog, list) : std::string();
 					!file.empty() && m_reveal)
 					m_reveal(std::filesystem::u8path(file));
+			return;
+		}
+		// A row selected in one of the Hub Settings' lists, with a click or a key, leaves the others without one.
+		if (event.GetId() == Rml::EventId::Change)
+		{
+			const Rml::Element* target = event.GetTargetElement();
+			const std::string list = target != nullptr ? target->GetId() : std::string();
+			if (std::find(g_hubLists.begin(), g_hubLists.end(), list) != g_hubLists.end() &&
+				!event.GetParameter<Rml::String>("value", "").empty())
+				deselectOtherHubLists(*dialog, list);
 			return;
 		}
 		if (event.GetId() == Rml::EventId::Mousedown)
@@ -1218,6 +1237,7 @@ namespace gnubase::ui
 		dialog->RemoveEventListener(Rml::EventId::Keydown, this);
 		dialog->RemoveEventListener(Rml::EventId::Mousedown, this);
 		dialog->RemoveEventListener(Rml::EventId::Click, this);
+		dialog->RemoveEventListener(Rml::EventId::Change, this);
 		dialog->RemoveEventListener(g_dialogCloseEvent, this);
 		m_dialog.reset();
 		m_autoSaveErrorOpen = false;

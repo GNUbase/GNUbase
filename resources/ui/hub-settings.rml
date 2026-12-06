@@ -5,8 +5,9 @@
      #hub-recent lists the recent projects (project.recent), #hub-templates the templates (project.templates) and
      #hub-locations the user locations (hub.userLocations), whose projects the start screen lists: Add User Location
      asks for a folder, Remove User Location acts on the selected user location, and Move Up and Move Down on the
-     selected row of the list that has one (a row selected in one list leaves the others without one). OK sets
-     project.orderRecent, hub.templateOrder and hub.userLocations in the lists' order.
+     selected row of the list that has one (a row selected in one list, with a click, a key or Add User Location,
+     leaves the others without one). OK sends project.orderRecent and sets hub.templateOrder and hub.userLocations in
+     the lists' order. The recent projects whose files are gone aren't listed, as on the start screen.
      The start screen has the Project Location fields too, under the same ids. -->
 <rml>
 <head>
