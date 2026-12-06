@@ -24,10 +24,15 @@ permissions:
 
 jobs:
   ui-macos-arm64:
-    # Without a compiler cache every run builds from scratch: 49 and 58 minutes of building on 2026-11-24 (#2063), so the
-    # old 60 min limit cancelled a run before its tests, which take another 15.
-    timeout-minutes: 120
+    # Without a compiler cache every run built from scratch: 49 and 58 minutes on 2026-11-24 (#2063), and 104 minutes on
+    # 2026-12-06, when the tests (another 15 to 30) no longer fitted into 120 min. Like ci.yml, the job now
+    # restores the compiler cache of main's last run and saves its own (about 1 GB, capped by CCACHE_MAXSIZE). The
+    # limit leaves a cold build (no cache yet, or one evicted) time for its tests.
+    timeout-minutes: 150
     runs-on: macos-15
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 1G
     steps:
       - uses: actions/checkout@v7
         with:
@@ -45,14 +50,39 @@ jobs:
 
       - name: Install packages
         timeout-minutes: 15
-        run: brew install ninja
+        run: brew install ninja ccache
 
-      # Only the arm64 slice, and no test plugins, which aren't part of the window tests.
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-ui-macos-arm64-${{ github.sha }}
+          restore-keys: ccache-ui-macos-arm64-
+
+      # Only the arm64 slice, and no test plugins, which aren't part of the window tests. Without precompiled headers,
+      # which ccache can't cache (as in ci.yml).
       - name: Configure
-        run: cmake --preset macos -DCMAKE_OSX_ARCHITECTURES=arm64 -DGNUBASE_TEST_PLUGINS=OFF
+        run: >-
+          cmake --preset macos -DCMAKE_OSX_ARCHITECTURES=arm64 -DGNUBASE_TEST_PLUGINS=OFF
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
+
+      # ccache keeps its statistics in the cache folder: zeroed, they show this build's hits and misses.
+      - name: Zero the compiler cache statistics
+        run: ccache --zero-stats
 
       - name: Build
         run: cmake --build --preset macos --config Release --target gnubase-tests
+
+      - name: Compiler cache statistics
+        run: ccache --show-stats
+
+      # Before the tests, so that a failing test or the next merge's cancel doesn't lose the build's cache.
+      - name: Save the compiler cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-ui-macos-arm64-${{ github.sha }}
 
       - name: Test
         env:
