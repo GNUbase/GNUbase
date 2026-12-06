@@ -820,6 +820,19 @@ TEST_CASE("the crossfade editor's displays draw the fade out's and the fade in's
 	crossfade = eventOf(app, events.second).at("crossfade");
 	CHECK(crossfade.at("points") == crossfade.at("outPoints"));
 	CHECK(crossfade.at("outInterpolation") == "spline");
+
+	// Recall Default shows the default's shapes: the points drawn go, and OK leaves the crossfade without any.
+	run(app, "audio.crossfade", "#crossfade-editor");
+	app.ui().click(std::nullopt, pointIn(app, "#crossfade-in-display", 0.25, 0.6), ui::MouseButton::Left, 1, {});
+	REQUIRE(shownPoints(app, "#crossfade-in-display").size() == 2);
+	click(app, "#crossfade-recall-default");
+	CHECK(shownPoints(app, "#crossfade-in-display").empty());
+	CHECK(shownPoints(app, "#crossfade-out-display").empty());
+	click(app, "#crossfade-ok");
+	closes(app, "#crossfade-editor");
+	crossfade = eventOf(app, events.second).at("crossfade");
+	CHECK_FALSE(crossfade.contains("points"));
+	CHECK_FALSE(crossfade.contains("outPoints"));
 }
 
 TEST_CASE("the crossfade editor's Nudge buttons move the crossfade's area or the audio fading in", "[ui]")
