@@ -37,6 +37,7 @@
 #include "engine/jobs/jobs.h"
 #include "engine/media/backup.h"
 #include "engine/metronome/metronomecommands.h"
+#include "engine/metronome/patternlibrary.h"
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/controllerlanes.h"
 #include "engine/midi/drummaps.h"
@@ -5344,7 +5345,8 @@ namespace gnubase::engine
 				"bus.savePreset), which win over it, and the color set editing.defaultColors, or with template, a copy "
 				"of the project template of that name (see project.templates), and clears the undo history. The "
 				"busses of the project it replaces become the last used bus configuration, also with a template. The "
-				"new project has no file until it is saved.",
+				"new project has no file until it is saved. Empty projects copy the user's per-signature click "
+				"pattern defaults (metronome.setDefaultPattern).",
 				objectSchema({{"template", stringSchema}}), noResult, false},
 			[this, &engine](CommandContext& context)
 			{
@@ -5368,6 +5370,7 @@ namespace gnubase::engine
 					return Json::object();
 				}
 				Project project = newProject();
+				project.metronome.patterns = metronome::patternDefaults(context.call("metronome.patternLibrary"));
 				// The user's default color set (editing.defaultColors), else the factory set.
 				if (const Json colors = context.call("settings.get", {{"key", "editing.defaultColors"}}).at("value");
 					!colors.empty())

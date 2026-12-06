@@ -10,6 +10,7 @@
 #include "engine/media/backup.h"
 #include "engine/media/diskspace.h"
 #include "engine/metronome/metronomecommands.h"
+#include "engine/metronome/patternlibrary.h"
 #include "engine/midi/devices.h"
 #include "engine/midi/drummaps.h"
 #include "engine/peaks/peakcache.h"
@@ -268,7 +269,8 @@ namespace gnubase::engine
 		const Json& busPresets = m_settings->value("audio.busPresets");
 		const auto hasDefault = [&busPresets](const char* direction)
 		{ return busPresets.value(direction, Json::object()).contains("Default"); };
-		if (!m_settings->value("editing.defaultColors").empty() || hasDefault("input") || hasDefault("output"))
+		if (!m_settings->value("editing.defaultColors").empty() || hasDefault("input") || hasDefault("output") ||
+			metronome::hasPatternDefaults(m_settingsDirectory))
 			post("project.new");
 		m_thread = std::thread([this] { run(); });
 		// If the destructor stops the engine meanwhile, the request is queued anyway: harmless, since the command
