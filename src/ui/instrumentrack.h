@@ -11,6 +11,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,9 @@ namespace gnubase::ui
 		void request();
 		void read(const engine::Json& project);
 		void show();
+		void quickControls();
+		void showQuickControls(uint64_t track, const engine::Json& slots);
+		std::string quickControlKey(uint64_t track, int slot) const;
 		void message(const std::string& text);
 
 		EngineBinding& m_binding;
@@ -49,9 +53,12 @@ namespace gnubase::ui
 		engine::Json m_entries = engine::Json::array();
 		std::map<std::string, std::string> m_names;       // processor id to display name, from processor.list
 		std::map<std::string, std::string> m_instruments; // offered instruments for the selector
+		std::set<uint64_t> m_expanded; // quick controls start collapsed, including in compact windows
+		uint64_t m_quickGeneration = 0;
+		std::string m_stepOwner;
 		std::string m_shown;
 		bool m_showing = false;
-		ChannelSteps m_channelSteps; // only an instrument replacement changes the rack on a channel-only step
+		ChannelSteps m_channelSteps; // channel-only steps update controls without full reads unless the slot changes
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 		std::vector<Subscription> m_changed;
 	};

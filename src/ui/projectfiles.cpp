@@ -310,13 +310,15 @@ namespace gnubase::ui
 				  autoSaveWorks();
 			  })),
 		  m_reset(binding.on("project.reset",
-			  [this](const engine::Event&)
+			  [this](const engine::Event& event)
 			  {
 				  autoSaveWorks();
 				  // A project that createProject made comes with its own reset, before project.new answers: another one
 				  // has no folder until it is saved.
 				  m_newProjectFolder.clear();
-				  readLocation();
+				  // From the reset itself, not from a project.location sent now: until that answered, Save would go by
+				  // the file of the project before, e.g. send project.save without a path for a new project.
+				  takeLocation(event.data);
 			  })),
 		  m_jobStarted(binding.on("job.started",
 			  [this](const engine::Event& event)
@@ -1179,16 +1181,20 @@ namespace gnubase::ui
 		m_binding.send("project.location", Json::object(),
 			[this](const engine::Result& result)
 			{
-				if (!result.ok())
-					return;
-				const auto field = [&result](const char* key)
-				{
-					const Json& value = result.value.at(key);
-					return value.is_string() ? value.get<std::string>() : std::string();
-				};
-				m_file = field("file");
-				m_autoSaveOf = field("autoSaveOf");
+				if (result.ok())
+					takeLocation(result.value);
 			});
+	}
+
+	void ProjectFiles::takeLocation(const Json& location)
+	{
+		const auto field = [&location](const char* key)
+		{
+			const Json& value = location.at(key);
+			return value.is_string() ? value.get<std::string>() : std::string();
+		};
+		m_file = field("file");
+		m_autoSaveOf = field("autoSaveOf");
 	}
 
 	std::function<void(const engine::Result&)> ProjectFiles::reportFailure(Window& window)

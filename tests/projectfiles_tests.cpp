@@ -2547,6 +2547,39 @@ TEST_CASE("creating a project asks for its folder, or takes the hub's default lo
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-error-dialog"); }));
 }
 
+TEST_CASE("Save right after a new or opened project goes by the file that comes with its reset", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const fs::path file = dir.path() / "Song.dawproject";
+	app.call("project.save", {{"path", utf8(file)}});
+	app.shell().step(std::chrono::milliseconds(0)); // the UI takes project.saved
+	// File > Save as the UI takes the reset, before any query it sent for it could have answered.
+	const gnubase::ui::Subscription saveOnReset = app.appUi().binding().on(
+		"project.reset", [&app](const Event&) { app.keys().run("file.save", Json::object(), app.main(), nullptr); });
+
+	// A new project has no file, also after one that had: Save asks for one, rather than sending project.save without
+	// a path, which the engine refuses.
+	app.call("project.new");
+	const gnubase::ui::FileDialog save = answer(app, {});
+	CHECK(save.kind == gnubase::ui::FileDialogKind::Save);
+	CHECK(save.location == "Untitled.dawproject");
+
+	// An opened project has its file, also after one that had none: Save saves to it without asking.
+	int saves = 0;
+	const gnubase::ui::Subscription counting = app.appUi().binding().onResult("project.save",
+		[&saves](const Result& result)
+		{
+			if (result.ok())
+				++saves;
+		});
+	app.call("project.load", {{"path", utf8(file)}});
+	REQUIRE(app.waitUntil([&saves] { return saves == 1; }));
+	CHECK(app.shell().fileDialogs().empty());
+	CHECK(!shown(app, "#project-error-dialog"));
+}
+
 TEST_CASE("the Hub Settings dialog and the start screen's Project Location set the hub's settings", "[ui]")
 {
 	test::UiApp app({900, 640});

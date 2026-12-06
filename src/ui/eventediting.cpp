@@ -1274,6 +1274,14 @@ namespace gnubase::ui
 				return "resize";
 			if (edge != RangeEdge::None)
 				return "resizeVertical";
+			// A press inside the range on one of its tracks drags its contents (reference manual p. 291), which the
+			// copy tool modifier copies: the copy pointer.
+			const int64_t at = samples(m_view.start + (x * m_view.scale));
+			if (lane && m_range && m_range->start <= at && at < m_range->end &&
+				std::find(m_range->tracks.begin(), m_range->tracks.end(), m_laneTracks[*lane]) !=
+					m_range->tracks.end() &&
+				(copyKeys(keys) || copyKeys(withoutCtrl(keys))))
+				return "copy";
 		}
 		if (tool != Tool::ObjectSelection)
 			return toolName(tool);
@@ -1292,6 +1300,10 @@ namespace gnubase::ui
 			return toolName(tool);
 		if (edge != 0) // resizes it, unless the press drags a fade
 			return toolModifier || fadeHandleAt(*shown, x, y) == 0 ? "resize" : toolName(tool);
+		// A press drags the event, and with the copy tool modifier the drag copies it (reference manual p. 270): the
+		// copy pointer wins over Split Event's where the same keys are both, as a press drags.
+		if (copyKeys(keys) || copyKeys(withoutCtrl(keys)))
+			return "copy";
 		// A click with the tool modifier Split Event splits the event there (reference manual p. 268).
 		return split ? toolName(Tool::Split) : toolName(tool);
 	}

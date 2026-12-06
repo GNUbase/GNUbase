@@ -433,6 +433,10 @@ namespace gnubase::ui
 		if (Rml::ElementDocument* document = element.GetOwnerDocument(); document != nullptr)
 		{
 			document->AddEventListener(Rml::EventId::Mouseup, this);
+			// The keys going down and up anywhere in the window, which the document hears wherever the focus is:
+			// Alt while a pad is dragged changes the pointer while the mouse rests (#1857).
+			document->AddEventListener(Rml::EventId::Keydown, this);
+			document->AddEventListener(Rml::EventId::Keyup, this);
 			m_document = document->GetObserverPtr();
 		}
 		m_subscriptions.push_back(
@@ -507,7 +511,11 @@ namespace gnubase::ui
 			for (const Rml::EventId id : g_events)
 				root->RemoveEventListener(id, this);
 		if (Rml::Element* document = m_document.get())
+		{
 			document->RemoveEventListener(Rml::EventId::Mouseup, this);
+			document->RemoveEventListener(Rml::EventId::Keydown, this);
+			document->RemoveEventListener(Rml::EventId::Keyup, this);
+		}
 	}
 
 	Rml::Element* ChordPadsPanel::find(const std::string& id) const
@@ -992,6 +1000,12 @@ namespace gnubase::ui
 			return;
 		case Rml::EventId::Keydown:
 		{
+			// Alt going down while the mouse rests changes the drag pointer of a held pad (#1857). A key the
+			// document hears, anywhere in the window, only moves the pointer there: the key commands below are
+			// for when the zone has the focus, which the root's listener tells.
+			showDragPointer(heldModifiers(event).alt);
+			if (event.GetCurrentElement() == m_document.get())
+				return;
 			// With step input, Left and Right Arrow move the step input cursor by a bar wherever the focus is in the
 			// zone, such as on the Step Input button just turned on (reference manual p. 1369), except in the fields
 			// and menus, which take them. With a modifier they are other key commands, such as Cmd+Left and Cmd+Right
@@ -1010,6 +1024,10 @@ namespace gnubase::ui
 			}
 			return;
 		}
+		case Rml::EventId::Keyup:
+			// Alt going up while the mouse rests changes the drag pointer of a held pad back (#1857).
+			showDragPointer(heldModifiers(event).alt);
+			return;
 		case Rml::EventId::Change:
 			change(*target, event);
 			return;

@@ -131,6 +131,8 @@ namespace gnubase::ui
 		void closeDialog(const std::string& result);
 		// Asks the engine for the project's file, and for the file an auto save was made of (project.location).
 		void readLocation();
+		// Takes file and autoSaveOf from project.location's result or project.reset's data.
+		void takeLocation(const engine::Json& location);
 		// A command's done that shows its error in a dialog in the window if it failed (project-error.rml), so that a
 		// failed save isn't taken for done, and which media files a save found missing (missingMedia).
 		std::function<void(const engine::Result&)> reportFailure(Window& window);
