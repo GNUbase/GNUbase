@@ -118,7 +118,8 @@ namespace gnubase::ui
 		// are in the rows.
 		void dragSelect(Rml::Event& event);
 		// Its release: a drag selects the events the rectangle encloses, a click without one what a press in the
-		// event display off the events does.
+		// event display off the events does. With the mute tool a drag toggles the mute of the enclosed events, and a
+		// click without one that of the row's event.
 		void releaseSelect(Rml::Event& event);
 		void release(Rml::Event& event);
 		void click(Rml::Element& target, bool ctrl);

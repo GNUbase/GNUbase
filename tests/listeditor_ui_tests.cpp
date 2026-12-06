@@ -1634,18 +1634,26 @@ TEST_CASE("the mute tool mutes and unmutes notes and directions in the event dis
 	const std::string volume = row("controller", f.events[0]);
 	const auto noteMuted = [&](uint64_t id) { return f.event("notes", id).value("mute", false); };
 	const auto directionMuted = [&] { return f.event("controllers", direction).value("muted", false); };
+	// The Event Colors color of a row's event, empty in the style sheets' look.
+	const auto color = [&](const std::string& selector)
+	{ return f.elements(selector + " .list-event").at(0).value("attributes", Json::object()).value("color", ""); };
+	REQUIRE(f.app.waitUntil([&] { return !color(low).empty(); })); // Velocity colors at first
+	const std::string velocityColor = color(low);
 	f.tool("mute");
 	f.app.ui().move(f.window, f.at(low + " .list-event-lane", 0.7));
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(f.app.ui().windows().at("cursor").get<std::string>() == "tool-mute");
 	const size_t before = f.steps();
 
-	// A click on an event mutes it, and the list shows it muted; another click unmutes it. It selects nothing.
+	// A click on an event mutes it, and the list shows it muted, without its velocity color; another click unmutes it
+	// and the color comes back. It selects nothing.
 	f.click(of(low + " .list-event"));
 	REQUIRE(f.app.waitUntil([&] { return noteMuted(f.low) && f.has(low, "muted"); }));
+	CHECK(color(low).empty());
 	CHECK(f.steps() == before + 1);
 	f.click(of(low + " .list-event"));
 	REQUIRE(f.app.waitUntil([&] { return !noteMuted(f.low) && !f.has(low, "muted"); }));
+	CHECK(color(low) == velocityColor);
 	f.click(of(staccato + " .list-event"));
 	REQUIRE(f.app.waitUntil([&] { return directionMuted() && f.has(staccato, "muted"); }));
 	// A controller event has no mute: a click on it changes nothing.

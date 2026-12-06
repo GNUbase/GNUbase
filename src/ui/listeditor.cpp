@@ -1900,7 +1900,8 @@ namespace gnubase::ui
 	}
 
 	// The selection rectangle's release (p. 1255): a drag selects the events it encloses, a click without one what a
-	// press in the event display off the events does.
+	// press in the event display off the events does. With the mute tool a drag toggles the mute of the enclosed
+	// events, and a click without one that of the row's event.
 	void ListEditor::releaseSelect(Rml::Event& event)
 	{
 		if (Rml::Element* rect = m_rectangle.get())
