@@ -176,7 +176,7 @@ TEST_CASE("the click pattern library groups editable presets by signature withou
 	const Json transport = run(client, "transport.get");
 	const Json initial = run(client, "metronome.patternLibrary");
 	CHECK(initial.at("signatures") ==
-		Json::array({{{"numerator", 4}, {"denominator", 4},
+		Json::array({{{"numerator", 4}, {"denominator", 4}, {"default", "Default"},
 			{"patterns", {{{"name", "Default"}, {"accents", {1, 2, 2, 2}}}}}}}));
 	run(client, "metronome.addPatternSignature", {{"numerator", 7}, {"denominator", 8}});
 	run(client, "metronome.savePatternPreset",

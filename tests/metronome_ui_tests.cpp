@@ -321,6 +321,9 @@ TEST_CASE("Click Patterns selects new-project defaults independently of the proj
 	choose(app, "#pattern-default", "Default");
 	REQUIRE(app.waitUntil(
 		[&app] { return app.call("metronome.patternLibrary").at("signatures")[0].at("default") == "Default"; }));
+	choose(app, "#pattern-default", "");
+	REQUIRE(app.waitUntil(
+		[&app] { return app.call("metronome.patternLibrary").at("signatures")[0].at("default").is_null(); }));
 	click(app, "#metronome-cancel");
 	REQUIRE(closed(app));
 	app.call("project.new");

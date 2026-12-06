@@ -244,7 +244,7 @@ namespace gnubase::engine::metronome
 							if (action == "setDefaultPattern")
 							{
 								const Json& name = p.at("name");
-								const bool reset = name.is_null() || name == "";
+								const bool reset = name.is_null() || name.get_ref<const std::string&>().empty();
 								if (!reset &&
 									!std::any_of(list.begin(), list.end(), [&](const Json& item)
 										{ return validate(item, patternSchema()).empty() && item.at("name") == name; }))
