@@ -142,6 +142,52 @@ namespace
 	}
 }
 
+TEST_CASE("a mixer owns its send menu without document scripts", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	CAPTURE(height);
+	test::UiApp app({1024, height});
+	app.setDpRatio(1.0F);
+	const Added source = addTrack(app, "audio", "Source");
+	Rml::ElementDocument& document = app.show("mixer-send-menu.rml");
+	Rml::Element* root = document.GetElementById("standalone-mixer");
+	REQUIRE(root != nullptr);
+	ui::MeterReader meters(app.engine(), app.appUi().binding());
+	uint64_t effectTrack = 0;
+	int effectSend = 0;
+	ui::MixerActions actions;
+	actions.addEffectTrack = [&](Rml::Element& from, uint64_t track, int send)
+	{
+		CHECK(from.GetOwnerDocument() == &document);
+		effectTrack = track;
+		effectSend = send;
+	};
+	{
+		ui::Mixer mixer(app.appUi().binding(), meters, app.appUi().docking(), *root, "", ui::MixerKind::ChannelSettings,
+			std::move(actions));
+		mixer.showTrack(source.track);
+		REQUIRE(app.waitUntil([&] { return document.QuerySelector("[param=\"sends.1.preFader\"]") != nullptr; }));
+		REQUIRE(document.GetElementById("mixer-send-slot-menu") != nullptr);
+		const auto openMenu = [&]
+		{
+			app.ui().click(
+				std::nullopt, {"[param=\"sends.1.preFader\"]", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+			REQUIRE(app.waitUntil([&] { return document.GetElementById("mixer-send-slot-menu")->IsClassSet("open"); }));
+		};
+		openMenu();
+		click(app, std::nullopt, "#mixer-send-position");
+		REQUIRE(app.waitUntil([&] { return channelJson(app, source.channel).at("sends")[0].at("preFader") == true; }));
+		app.call("history.undo");
+		REQUIRE(app.waitUntil(
+			[&] { return !document.QuerySelector("[param=\"sends.1.preFader\"]")->HasAttribute("checked"); }));
+		openMenu();
+		click(app, std::nullopt, "#mixer-send-add-effect");
+		CHECK(effectTrack == source.track);
+		CHECK(effectSend == 1);
+	}
+	CHECK(document.GetElementById("mixer-send-slot-menu") == nullptr);
+}
+
 TEST_CASE("mixer send context menus set positions and add effects to their own send", "[ui]")
 {
 	const int height = GENERATE(600, 684);

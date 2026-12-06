@@ -311,7 +311,11 @@ namespace gnubase::ui
 				controls += R"(<select param=")" + path + R"(destination" title="Send Destination"/>)";
 				controls += toggle(path + "preFader", "Pre-Fader", "Pre");
 				controls += knob(path + "level", "Send Level", g_sendKnobMin, 6.0, 0.0);
-				sends += row(controls);
+				sends.append(R"(<div class="mixer-row" send=")")
+					.append(std::to_string(send))
+					.append(R"(" contextmenu="mixer-send-slot-menu">)")
+					.append(controls)
+					.append("</div>");
 			}
 			return section("pre", "Pre",
 					   knob("pre.gain", "Pre-Gain", -24.0, 24.0, 0.0) + toggle("pre.phase", "Phase", "Ø") +
@@ -734,6 +738,9 @@ namespace gnubase::ui
 				R"(<menuitem type="toggle" function="follow" checked="">)"
 				R"(Follow Edit Buttons or Selection Changes</menuitem>)"}};
 		menus.emplace_back(R"(<menu id="mixer-link-menu">)", ""); // showLinkMenu fills it
+		menus.emplace_back(R"(<menu id="mixer-send-slot-menu">)",
+			R"(<menuitem id="mixer-send-position">Move to Pre-Fader</menuitem>)"
+			R"(<menuitem id="mixer-send-add-effect">Add Effect Track to Send...</menuitem>)");
 		// The channel meters' Global Meter Settings (reference manual p. 467).
 		menus.emplace_back(R"(<menu id="mixer-meter-menu">)",
 			R"(<menuitem type="toggle" meter="holdPeaks" checked="">Meter Peak - Hold Peaks</menuitem>)"
@@ -773,6 +780,8 @@ namespace gnubase::ui
 			m_subscriptions.push_back(m_binding.on(event,
 				[this, reset = std::string(event) == "project.reset"](const engine::Event& changed)
 				{
+					if (reset)
+						m_sendSource.reset(); // a new project may reuse the same channel ids and rows
 					const std::vector<engine::Event> steps = m_channelSteps.settle(
 						changed, {"channel.changed", "bus.changed", "bus.volume.changed", "bus.sections.changed"});
 					if (changedOnly(
@@ -1278,6 +1287,11 @@ namespace gnubase::ui
 			if (m_kind != MixerKind::ChannelSettings)
 				strip->SetAttribute("contextmenu", "mixer-channel-menu"); // Move Selected Channels (p. 496)
 			strip->SetInnerRML(rml);
+			// Value controls suppress inherited context menus; each send control uses its slot's menu explicitly.
+			Rml::ElementList sendControls;
+			strip->QuerySelectorAll(sendControls, ".mixer-sends [param]");
+			for (Rml::Element* control : sendControls)
+				control->SetAttribute("contextmenu", "mixer-send-slot-menu");
 			m_stripOf[channel->id] = strip;
 		}
 		m_docking.arrangeSections(container);
@@ -1730,6 +1744,47 @@ namespace gnubase::ui
 				if (!alive.expired() && --m_viewSends == 0)
 					requestView();
 			});
+	}
+
+	void Mixer::showSendMenu(Rml::Element& row)
+	{
+		m_sendSource.reset();
+		m_sendNumber = row.GetAttribute<int>("send", 0);
+		if (m_sendNumber < 1 || m_sendNumber > g_sends)
+			return;
+		Rml::Element* slotMenu = menu("mixer-send-slot-menu");
+		if (slotMenu == nullptr)
+			return;
+		const Rml::Element* pre = row.QuerySelector("[param=\"sends." + std::to_string(m_sendNumber) + ".preFader\"]");
+		Rml::Element* item = slotMenu->QuerySelector("#mixer-send-position");
+		if (pre == nullptr || item == nullptr)
+			return;
+		m_sendSource = row.GetObserverPtr();
+		m_sendPre = !pre->HasAttribute("checked");
+		item->SetInnerRML(m_sendPre ? "Move to Pre-Fader" : "Move to Post-Fader");
+	}
+
+	void Mixer::sendMenuClick(bool addEffect)
+	{
+		Rml::Element* row = m_sendSource.get();
+		if (row == nullptr || !m_root || !m_root->Contains(row))
+			return;
+		const MixerChannel* channel = channelOf(row);
+		if (channel == nullptr || channel->channel == nullptr)
+			return;
+		if (addEffect)
+		{
+			if (m_actions.addEffectTrack)
+				m_actions.addEffectTrack(*row, channel->track, m_sendNumber);
+		}
+		else
+		{
+			Json parameters = {
+				{"channel", channel->id}, {"sends", {{{"send", m_sendNumber}, {"preFader", m_sendPre}}}}};
+			suspendLinks(parameters);
+			m_binding.send("channel.set", std::move(parameters));
+		}
+		m_sendSource.reset();
 	}
 
 	const MixerChannel* Mixer::channelOf(Rml::Element* element) const
@@ -2721,7 +2776,11 @@ namespace gnubase::ui
 			}
 			break;
 		case Rml::EventId::Click:
-			if (m_visibility && event.GetCurrentElement() == m_visibility.get())
+			if (target->GetId() == "mixer-send-position" || target->GetId() == "mixer-send-add-effect")
+			{
+				sendMenuClick(target->GetId() == "mixer-send-add-effect");
+			}
+			else if (m_visibility && event.GetCurrentElement() == m_visibility.get())
 			{
 				// Sync Visibility of Project and Mixer (reference manual p. 442): one window at a time.
 				for (const Rml::Element* up = target; up != nullptr; up = up->GetParentNode())
@@ -2865,6 +2924,10 @@ namespace gnubase::ui
 		case Rml::EventId::Mousedown:
 		{
 			const int button = event.GetParameter<int>("button", 0);
+			if (button == 1)
+				if (Rml::Element* row = closest(target, "mixer-row", m_root.get());
+					row != nullptr && row->HasAttribute("send"))
+					showSendMenu(*row);
 			if (Rml::Element* control = target->GetTagName() == "select" ? target : target->Closest("select");
 				button == 0 && control != nullptr &&
 				(attribute(*control, "param") == "input" || attribute(*control, "param") == "output"))

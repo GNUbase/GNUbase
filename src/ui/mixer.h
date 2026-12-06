@@ -193,6 +193,10 @@ namespace gnubase::ui
 		void zoom(const std::string& step);
 		void showZoom();
 		Rml::Element* menu(const std::string& id) const; // one of m_menus
+		// A send slot's menu (reference manual pp. 554, 556), pinned to its row and named pre/post position.
+		// Removing or rebuilding the row, or resetting the project, cancels the remembered action.
+		void showSendMenu(Rml::Element& row);
+		void sendMenuClick(bool addEffect);
 		// The channels Copy and Paste of the Functions menu work on, in the mixer's order: the selected ones, or the
 		// channel settings window's, with settings to copy (not MIDI or VCA channels or busses). showFunctions
 		// disables both while there are none.
@@ -295,6 +299,9 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_visibility;         // the Visibility tab's element
 		Rml::ObserverPtr<Rml::Element> m_window;             // its context's root, which every mouseup reaches
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus; // in the document's body
+		Rml::ObserverPtr<Rml::Element> m_sendSource;         // the send row whose menu opened, while it still exists
+		int m_sendNumber = 0;
+		bool m_sendPre = false; // the position named when the menu opened, even if another client changes the send
 		std::string m_view;
 		MixerKind m_kind = MixerKind::LowerZone;
 		MixerActions m_actions;
