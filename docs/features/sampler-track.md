@@ -16,10 +16,12 @@ sampler is a GNUbase processor and runs inside the engine (architecture rule 3).
 | `sampler.switchSettings` | Switch between A/B Settings: the sampler plays its other settings, all its parameter values, and keeps the ones it played for the next switch; B starts as a copy of A, and the channel's `settingsB` tells which play (its `otherParameters` are the others, null before the first switch). Loading a sample goes back to A with `otherParameters` null, unless `keepSettings` keeps what isn't the sample's in both | p. 713 |
 | `sampler.normalize` | Sets the Sample gain so that the highest peak between start and end (of the trimmed sample) reaches `level` dBFS (default 0); refused for a silent sample or a missing file | pp. 715, 735 |
 | `sampler.trim` | Trim Sample: the sampler plays only the part from `start` to `end` of its sample (shares of it as Start and End are, counted from its end with Reverse; default Start and End); with `full`, Revert to Full Sample plays the whole file again. Start, End and the loop's ends stay where they are in the file, within the new sample, and the fades and the loop crossfade keep their lengths, in A and B. The part is the parameters Trim start and Trim end, shares of the file, which a new sample resets; refused in Slice playback mode | p. 715 |
+| `sampler.slicePhrase` | Drag MIDI Phrase to Project: in Slice playback mode, a MIDI part on `target` (a MIDI or instrument track, default the sampler track) from `position` (ticks, default the cursor) with a note per slice at full velocity, on its key from the root key up, as long as the slice plays at the sample's own rate at the project's tempo there, so it plays the sample from Start to End as it is; slices above key 127 get no note | pp. 720, 735-736 |
 | `sampler.zeroCrossings` | A query for Snap to Zero Crossing: moves `positions`, shares of the sample as Start and End are (counted from its end with Reverse), each to the nearest frame within 50 ms where the sum of its channels changes sign, the frame of the two there that is nearer to zero; a position without one near stays | p. 713 |
 
-Each but the query is one undo step and emits `channel.changed`; `sampler.create` also `track.added`, and with a file
-`media.added`, `clip.added`, `clip.changed` and, for the first one, `poolFolder.added`. Another instrument
+Each but the query is one undo step and emits `channel.changed`, but `sampler.slicePhrase` `midiPart.added` and
+`note.added` instead; `sampler.create` also `track.added`, and with a file `media.added`, `clip.added`, `clip.changed`
+and, for the first one, `poolFolder.added`. Another instrument
 (`channel.set`, or a track preset's in `track.loadPreset`) drops the sample and the B settings. A preset's settings
 are A: `track.savePreset` saves the settings that play as A without the others, so `track.loadPreset` and
 `track.addFromPreset` give a sampler A alone. A sampler's clip counts as used in the pool
@@ -146,7 +148,7 @@ How it plays:
   command thread, or waits there for the loader's read of it.
 
 Not yet: warped (time-stretched) playback with sync to the tempo (and the formant settings, p. 719), transient, grid and
-manual slicing and the slices' MIDI phrase, the envelope editors in the panel (the nodes are parameters, but the panel
+manual slicing (and the phrase's notes at those slices), the envelope editors in the panel (the nodes are parameters, but the panel
 shows no node editor yet), Hot Swap Preview Sample that restores the sample before, the sampler panel's
 own undo history, loading a MIDI part dragged onto the panel (rendered through its instrument, p. 711) and an audio
 event dragged onto the panel in a window of its own, and transferring the sample to another instrument, which needs a
@@ -176,7 +178,8 @@ root `.sampler-panel` has the class `.empty`):
   clip's name (`#sampler-file`), the Normalization Level (`#sampler-level`, -96 to 0 dBFS, p. 735), Normalize Sample
   (`#sampler-normalize`, `sampler.normalize` with that `level`), Trim Sample (`#sampler-trim`, to the range selected in the
   display, else to Start and End) and Revert to Full Sample (`#sampler-full`, also disabled while the sample is whole), which run `sampler.trim` and
-  are both disabled in Slice playback mode, where it refuses them (p. 715), Lock Parameter Settings (`#sampler-lock`), which loads
+  are both disabled in Slice playback mode, where it refuses them (p. 715), Drag MIDI Phrase to Project
+  (`#sampler-phrase`, p. 720), only enabled in Slice playback mode, Lock Parameter Settings (`#sampler-lock`), which loads
   keep the settings with (`keepSettings`), and MIDI Reset (`#sampler-midi-reset`). The lock, the level, Snap
   to Zero Crossing and the ruler's format are the user setting `ui.samplerPanel` (`lockParameters`, `normalizeLevel`,
   `snapToZero`, `rulerFormat`; what later versions add to it is kept), so they stay as they were when the panel is made anew, e.g. in a window of its
@@ -245,6 +248,11 @@ root `.sampler-panel` has the class `.empty`):
   `event`, its section as Start and End; #1122): the event display hands a drag of events that ends outside it to
   `EventDisplay::onDropEvent`, and the events move only when nothing takes them. Both keep the settings with Lock
   Parameter Settings.
+- **Drag MIDI Phrase to Project** (pp. 720, 735-736, #1122): the button is a drag element (`drag: drag-drop`) whose
+  attribute `phrase` names the sampler track while it is enabled. Dropped on a track's lane in the event display, which
+  hears the drop (`dragdrop`), it runs `sampler.slicePhrase` with that track and the time there, so the part plays the
+  slices in their order and its notes can be moved to play them in another. Like an audio event dragged onto the
+  panel, this works while the panel is in the project window's lower zone.
 - **Key commands** (p. 717, #1122): a press in the display gives the panel the keyboard focus. The panel is the focus
   zone `sampler`, where the project window's zoom keys zoom the display instead ([key-commands.md](key-commands.md)):
   H and G (`samplerPanel.zoomIn`, `samplerPanel.zoomOut`) halve and double the part shown around its middle, as far
@@ -316,3 +324,6 @@ and `sampler.trim` to Start and End, to a range and back to the full sample, rev
 Sample and Snap to Zero Crossing on the trimmed sample and undo; `tests/sampler_ui_tests.cpp` trims and reverts from
 the toolbar, the display showing the part played. Then `tests/sampler_ui_tests.cpp` got the display's selection
 range, which a click takes away and Trim Sample trims to, reversed and with Snap to Zero Crossing too.
+#1122 then added `sampler.slicePhrase` to `tests/sampler_tests.cpp`: the slices' notes from Start to End at 120 BPM,
+one undo step, at the cursor onto a MIDI track at another tempo with a trimmed sample, no notes above key 127, and
+what it refuses; `tests/sampler_ui_tests.cpp` drags Drag MIDI Phrase to Project onto the sampler track's lane.

@@ -13,15 +13,26 @@ files' audio tracks; OMF 1.0 files, the File menu's entries and the options dial
   in seconds, not in beats, and with the channels of its first clip's media file. Each clip becomes an audio event at
   its time from the composition's start plus `position` (sample frames from the project start, default 0), playing the
   part of the media file the clip refers to, cut at the file's end. One media file and one clip in the pool serve all
-  the events that play it. The import is one undo step ("Import OMF file") made of the `media.add`, `clip.add`,
-  `track.add` and `audioEvent.add` a client would send.
+  the events that play it. A clip's fades (its FadeInLength and FadeOutLength) become the event's, `equalPower` for a
+  fade of the power (FadeType LinearPower) and `linear` for the others, the fade in first where both don't fit. The
+  import is one undo step ("Import OMF file") made of the `media.add`, `clip.add`, `track.add`, `audioEvent.add` and
+  `audioEvent.setFades` a client would send.
 
 Media files the OMF file contains are written into the project's media folder as the WAV or AIFF files they are,
 named after their source; a project without a file writes them where it records (`unsavedMediaFolder`, as
 `audioFile.import` does with the files it converts). Undo leaves them on disk, as for `audioFile.import`; a failed import
 removes them. Media files the OMF file only refers to are taken from where it says they were, or else from the OMF file's
-folder by the name of that path or of the source, since files often travel in a folder beside the OMF file and the path
-of another computer means nothing here.
+folder or its folder "<OMF file's name> Media" (where the export's Copy Media puts them) by the name of that path or of
+the source, since files often travel in a folder beside the OMF file and the path of another computer means nothing
+here.
+
+`importAllMedia` (Import All Media Files) also adds the file's audio media files that no imported clip plays to the
+pool, each with a clip: those of the tracks not chosen and those no track uses. With an empty `tracks` it imports only
+media.
+
+Not imported yet: transitions (a transition only overlaps its clips, as in the file), clip volume ("Import Clip Gain as
+Automation"), markers for video events, placement at the file's timecode, and a new project for the import. They go
+with the options dialog.
 
 `omfFile.export` writes audio tracks into an OMF 2.0 file (the OMF Export Options dialog, pp. 1551-1553): every audio
 track or those `tracks` names (an empty list exports none), in track order, each with what it plays as playback plays
@@ -31,13 +42,22 @@ plays nothing; with `editing.treatMutedAudioLikeDeleted` off it also silences wh
 and `end` in sample frames, the From Left to Right Locator option) exports only what lies in it, moved to the file's
 start. With `embedMedia` (the default, Export All to One File) WAV and AIFF media files go into the OMF file as they
 are; without it (Export Media File References), and for media files of other formats, the file refers to them by
-their path. A media file that can't be read is refused before anything is written. Not exported yet: Copy
-Media and the media destination, Consolidate Events with handles, clip volume, fades, sample size, quantizing to
-frames and OMF 1.0; warped clips are written as if they played unwarped.
+their path. A media file that can't be read is refused before anything is written.
 
-Not imported yet: fades and transitions (a transition only overlaps its clips, as in the file), clip volume ("Import
-Clip Gain as Automation"), media not used by a clip ("Import All Media Files"), markers for video events, placement at
-the file's timecode, and a new project for the import. They go with the options dialog.
+- `copyMedia` (Copy Media) copies the media files the OMF file refers to into `mediaFolder` (the Media Destination
+  Path), by default the folder "<file's name> Media" next to the OMF file (Subfolder Next to Exported File), each once
+  and under a free name, and refers to the copies. Media it embeds aren't copied. A failed export removes the copies.
+- `fades` (Use Fade Curves, on by default) writes each event's fade in and fade out into the source clip that plays
+  its start or its end (OMFI:SCLP:FadeInLength and FadeInType, and the same for the fade out), in project samples.
+  OMF knows fades of the amplitude, which linear, S-curve and exponential fades come closest to, and of the power, which
+  logarithmic and equal power fades come closest to; drawn curves are left out. Where the export cuts an event, by the
+  range, the stack, its part or quantizing, the cut end has no fade. Crossfades aren't written as transitions yet.
+  Where a crossfade plays, the two events' own fades at its ends are left out, as they don't play.
+- `quantizeToFrames` (Quantize Events to Frames) moves each clip to the nearest frame of the project's frame rate,
+  counted from the file's start; where a clip would then overlap the one before, what overlaps is cut off its start.
+
+Not exported yet: Consolidate Events with handles, clip volume, sample size and OMF 1.0; warped clips are written as if
+they played unwarped.
 
 ## Reading and writing the file
 

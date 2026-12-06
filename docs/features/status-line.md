@@ -2,7 +2,8 @@
 
 The project window's status line (#407, reference manual pp. 26, 71, 129), a strip of the docking window
 ([docking.md](docking.md)) below the zones, hidden by default and shown from the Set up Window Layout menu; a drag on
-its grip docks it at the window's top or bottom (#1322). The code is
+its grip docks it at the window's top or bottom, and `ui.layout` floats it in a window of its own, with a
+`ui::StatusLine` of its own for its copied fields (#1322). The code is
 `ui::StatusLine` (`src/ui/statusline.h`); `app::AppUi::showProject` makes it for `resources/ui/project.rml`.
 
 - **Record format.** `#record-format` shows the project's sample rate and record bit depth, e.g. "Record: 44.1 kHz -

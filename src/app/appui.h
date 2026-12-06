@@ -252,6 +252,11 @@ namespace gnubase::app
 		{
 			m_openExternally = std::move(open);
 		}
+		// What shows a file in its folder with the OS for the start screen's Show in File Explorer: tests catch it.
+		void revealWith(std::function<void(const std::filesystem::path& file)> reveal)
+		{
+			m_files.revealWith(std::move(reveal));
+		}
 		// What asks whether a user script or a line of the console that has run longer than limit goes on (by default
 		// 10 s and a message box, or stop with the windows hidden): tests answer instead.
 		void keepScriptsRunningWith(
@@ -347,6 +352,10 @@ namespace gnubase::app
 		// commands and what they quantize.
 		void addPool();
 		void addStrips();
+		// Makes the floating info line's info line for the event display, if both are there.
+		void fillFloatingInfoLine();
+		void updateInfoLines();   // the docked and the floating one, after the selection changed
+		void updateStatusLines(); // their remaining record time, the Max. Record Time window's too
 		void addQuantize();
 		// The commands that quantize what a command run in the window and zone takes: the notes of an editor, by part,
 		// or all notes of each part (none), and the editor's length quantize (empty for the project window).
@@ -504,6 +513,16 @@ namespace gnubase::app
 		std::unique_ptr<ui::InfoLine> m_infoLine;               // and this too
 		std::unique_ptr<ui::QuantizePanel> m_toolbarQuantize;   // the toolbar's quantize section
 		std::weak_ptr<ui::QuantizePanel> m_quantizePanel;       // the quantize panel, while it is open
+		// The info line and the status line floated in windows of their own (#1322), while they float there; the
+		// docking system owns them. The floating info line's element, and its info line while there is an event
+		// display.
+		struct FloatingInfoLine
+		{
+			Rml::ObserverPtr<Rml::Element> element;
+			std::unique_ptr<ui::InfoLine> line;
+		};
+		std::weak_ptr<FloatingInfoLine> m_floatingInfoLine;
+		std::weak_ptr<ui::StatusLine> m_floatingStatusLine;
 		// What the undo history can undo and redo now, for the Edit menu's Undo and Redo.
 		bool m_canUndo = false;
 		bool m_canRedo = false;
@@ -552,6 +571,8 @@ namespace gnubase::app
 			std::unique_ptr<ui::Mixer> mixer;
 		};
 		std::array<MixerWindow, 4> m_mixers;
+		// The mixer snapshots' recall settings (reference manual p. 454), which every mixer shares.
+		std::shared_ptr<engine::Json> m_snapshotRecall = std::make_shared<engine::Json>(engine::Json::object());
 		MixerWindow m_channelSettings;                    // the first channel settings window
 		std::map<int, MixerWindow> m_moreChannelSettings; // the others, from 2 on, as Edit Channel Settings opened them
 		std::weak_ptr<ui::Mixer> m_lowerMixer;            // the docking system owns it while it is there

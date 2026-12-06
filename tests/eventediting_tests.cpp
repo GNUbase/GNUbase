@@ -3961,6 +3961,35 @@ TEST_CASE("the Fades menu's commands fade to the range, crossfade and remove fad
 				std::count_if(fades.begin(), fades.end(),
 					[](const ui::FadeLine& fade) { return std::abs(fade.start - 2.4) < 1e-9; }) == 2;
 		}));
+	// The crossfade's lines draw its points: an equal gain fade out the fade in's mirrored, a custom one its own.
+	const auto crossfadeLine = [&f](bool in)
+	{
+		for (const ui::FadeLine& fade : fadeLines(f).lanes()[0].fades)
+			if (std::abs(fade.start - 2.4) < 1e-9 && fade.in == in)
+				return fade.curve;
+		return engine::Fade{};
+	};
+	const auto gains = [](const engine::Fade& curve)
+	{
+		std::vector<std::pair<double, double>> points;
+		points.reserve(curve.points.size());
+		for (const engine::FadePoint& point : curve.points)
+			points.emplace_back(point.position, point.gain);
+		return points;
+	};
+	using Points = std::vector<std::pair<double, double>>;
+	const Json points = {{{"position", 0.25}, {"gain", 0.5}}};
+	f.call("crossfade.set", {{"from", f.event}, {"to", second}, {"points", points}, {"interpolation", "dampedSpline"}});
+	REQUIRE(f.waitUntil([&] { return gains(crossfadeLine(true)) == Points{{0.25, 0.5}}; }));
+	CHECK(crossfadeLine(true).interpolation == engine::FadeInterpolation::DampedSpline);
+	CHECK(gains(crossfadeLine(false)) == Points{{0.75, 0.5}});
+	CHECK(crossfadeLine(false).interpolation == engine::FadeInterpolation::DampedSpline);
+	f.call("crossfade.set",
+		{{"from", f.event}, {"to", second}, {"mode", "custom"}, {"outPoints", {{{"position", 0.5}, {"gain", 0.2}}}},
+			{"outInterpolation", "linear"}});
+	REQUIRE(f.waitUntil([&] { return gains(crossfadeLine(false)) == Points{{0.5, 0.2}}; }));
+	CHECK(crossfadeLine(false).interpolation == engine::FadeInterpolation::Linear);
+	CHECK(gains(crossfadeLine(true)) == Points{{0.25, 0.5}});
 
 	// Remove Fade In takes the crossfade into the second event; Remove Fades the first event's fade in too.
 	f.display.select({second});

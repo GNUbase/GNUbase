@@ -7,6 +7,7 @@
 <rml>
 <head>
 	<title>Mixer</title>
+	<script src="mixer-send-menu.lua"/>
 	<style>
 		body
 		{
@@ -27,7 +28,7 @@
 		}
 	</style>
 </head>
-<body class="docking">
+<body class="docking" onload="MixerSendMenu.load(document)">
 	<menubar id="menu-bar" strip="menuBar" default="hidden">
 		<button menu="file-menu">File</button>
 		<button menu="edit-menu">Edit</button>
@@ -65,6 +66,11 @@
 	</menu>
 	<menu id="window-menu">
 		<menuitem command="window.windows">Windows...</menuitem>
+	</menu>
+	<menu id="mixer-send-slot-menu">
+		<menuitem id="mixer-send-position" onclick="MixerSendMenu.position(document)">Move to Pre-Fader</menuitem>
+		<menuitem id="mixer-send-add-effect"
+			onclick="MixerSendMenu.addEffect(document)">Add Effect Track to Send...</menuitem>
 	</menu>
 </body>
 </rml>

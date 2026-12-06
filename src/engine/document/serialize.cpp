@@ -156,20 +156,6 @@ namespace gnubase::engine
 			return *mode;
 		}
 
-		Crossfade crossfadeFrom(const Json& json)
-		{
-			Crossfade crossfade;
-			if (json.is_null())
-				return crossfade;
-			crossfade.from = json.at("from").get<ObjectId>();
-			crossfade.mode = modeFrom(json.at("mode"));
-			crossfade.shape = shapeFrom(json.at("shape"));
-			crossfade.outShape = shapeFrom(json.at("outShape"));
-			crossfade.length = json.at("length").get<time::Samples>();
-			crossfade.outLength = json.at("outLength").get<time::Samples>();
-			return crossfade;
-		}
-
 		Json colorJson(const std::string& color)
 		{
 			return color.empty() ? Json(nullptr) : Json(color);
@@ -218,7 +204,7 @@ namespace gnubase::engine
 			if (!json.is_object())
 				return {{event.position.base, json.get<int64_t>()}, event.offset, event.length, event.crossfade};
 			return {{event.position.base, json.at("position").get<int64_t>()}, json.at("offset").get<time::Samples>(),
-				json.at("length").get<time::Samples>(), crossfadeFrom(json.value("crossfade", Json()))};
+				json.at("length").get<time::Samples>(), crossfadeFromJson(json.value("crossfade", Json()))};
 		}
 
 		constexpr const char* g_base64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -458,9 +444,49 @@ namespace gnubase::engine
 	{
 		if (crossfade.from == 0)
 			return nullptr;
-		return {{"from", crossfade.from}, {"mode", crossfadeModeName(crossfade.mode)},
+		Json json = {{"from", crossfade.from}, {"mode", crossfadeModeName(crossfade.mode)},
 			{"shape", fadeShapeName(crossfade.shape)}, {"outShape", fadeShapeName(crossfade.outShape)},
 			{"length", crossfade.length}, {"outLength", crossfade.outLength}};
+		// Each fade's points and interpolation as a fade has them, only for one with points.
+		for (const bool out : {false, true})
+		{
+			const Json fade = toJson(crossfadeCurve(crossfade, out));
+			if (fade.contains("points"))
+			{
+				json[out ? "outPoints" : "points"] = fade.at("points");
+				json[out ? "outInterpolation" : "interpolation"] = fade.at("interpolation");
+			}
+		}
+		return json;
+	}
+
+	Crossfade crossfadeFromJson(const Json& json)
+	{
+		Crossfade crossfade;
+		if (json.is_null())
+			return crossfade;
+		crossfade.from = json.at("from").get<ObjectId>();
+		crossfade.mode = modeFrom(json.at("mode"));
+		crossfade.shape = shapeFrom(json.at("shape"));
+		crossfade.outShape = shapeFrom(json.at("outShape"));
+		crossfade.length = json.at("length").get<time::Samples>();
+		crossfade.outLength = json.at("outLength").get<time::Samples>();
+		const auto curve = [&json](const char* points, const char* interpolation)
+		{
+			Json fade = Json::object();
+			if (json.contains(points))
+				fade["points"] = json.at(points);
+			if (json.contains(interpolation))
+				fade["interpolation"] = json.at(interpolation);
+			return fadeFromJson(fade);
+		};
+		const Fade in = curve("points", "interpolation");
+		const Fade out = curve("outPoints", "outInterpolation");
+		crossfade.points = in.points;
+		crossfade.interpolation = in.interpolation;
+		crossfade.outPoints = out.points;
+		crossfade.outInterpolation = out.interpolation;
+		return crossfade;
 	}
 
 	Json toJson(const AutoFades& settings)
@@ -623,8 +649,13 @@ namespace gnubase::engine
 			{"articulationMap", track.articulationMap}, {"nameList", track.nameList},
 			{"groupEditing", track.groupEditing}, {"lock", track.lock}};
 		Json quickControls = Json::array();
-		for (const std::optional<AutomationTarget>& slot : track.quickControls)
-			quickControls.push_back(slot ? toJson(*slot) : Json(nullptr));
+		for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
+		{
+			const std::optional<AutomationTarget>& assigned = track.quickControls.at(slot);
+			quickControls.push_back(assigned ? toJson(*assigned) : Json(nullptr));
+			if (assigned && track.quickControlTracks.at(slot) != 0) // another track's parameter (p. 1012)
+				quickControls.back()["track"] = track.quickControlTracks.at(slot);
+		}
 		json["quickControls"] = std::move(quickControls);
 		if (track.frozen)
 			json["frozen"] = {{"path", track.frozen->path}, {"sampleRate", track.frozen->sampleRate},
@@ -2607,7 +2638,12 @@ namespace gnubase::engine
 			// Files from before #195 have no quick controls.
 			if (const Json quickControls = item.value("quickControls", Json::array()); quickControls.is_array())
 				for (size_t slot = 0; slot < track.quickControls.size() && slot < quickControls.size(); ++slot)
+				{
 					track.quickControls[slot] = quickControlTargetFromJson(quickControls.at(slot));
+					if (const Json& entry = quickControls.at(slot);
+						track.quickControls[slot] && entry.contains("track") && entry.at("track").is_number_unsigned())
+						track.quickControlTracks[slot] = entry.at("track").get<ObjectId>();
+				}
 			if (const Json frozen = item.value("frozen", Json()); !frozen.is_null()) // and before #116 none
 			{
 				track.frozen = Freeze{frozen.at("path").get<std::string>(), frozen.at("sampleRate").get<double>(),
@@ -2962,7 +2998,7 @@ namespace gnubase::engine
 			event.invertPhase = item.value("invertPhase", false); // files from before #2178 aren't inverted
 			event.fadeIn = fadeFromJson(item.value("fadeIn", Json::object()));
 			event.fadeOut = fadeFromJson(item.value("fadeOut", Json::object()));
-			event.crossfade = crossfadeFrom(item.value("crossfade", Json()));
+			event.crossfade = crossfadeFromJson(item.value("crossfade", Json()));
 			if (const Json snapPoint = item.value("snapPoint", Json()); !snapPoint.is_null()) // files from before #87
 				event.snapPoint = snapPoint.get<time::Samples>();
 			event.color = eventColorFrom(item);

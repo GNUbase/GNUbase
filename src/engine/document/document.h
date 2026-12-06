@@ -486,7 +486,8 @@ namespace gnubase::engine
 
 	// A crossfade from the event before (from) into this one, where the two overlap. Both play there: from fades out
 	// over outLength up to its end, this event fades in over length from its start. A length of 0 is the whole
-	// overlap, so equal lengths make the crossfade symmetric.
+	// overlap, so equal lengths make the crossfade symmetric. Each fade's curve is its shape, or its points with their
+	// interpolation, as a Fade's: equal power crossfades have no points, equal gain ones mirror the fade in's.
 	struct Crossfade
 	{
 		ObjectId from = 0; // 0: no crossfade
@@ -495,6 +496,10 @@ namespace gnubase::engine
 		FadeShape outShape = FadeShape::Linear; // the fade out; for equal gain and equal power, derived from shape
 		time::Samples length = 0;               // in this event's clip frames
 		time::Samples outLength = 0;            // in from's clip frames
+		std::vector<FadePoint> points;          // the fade in's
+		FadeInterpolation interpolation = FadeInterpolation::Spline;
+		std::vector<FadePoint> outPoints; // the fade out's; for equal gain, mirroredPoints(points)
+		FadeInterpolation outInterpolation = FadeInterpolation::Spline;
 	};
 
 	inline constexpr double g_minAutoFadeLength = 1.0; // milliseconds
@@ -1075,6 +1080,10 @@ namespace gnubase::engine
 		// project. Initialized like picture, so that Track{...} can leave it out.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
 		std::array<std::optional<AutomationTarget>, g_maxQuickControls> quickControls = {};
+		// The track whose channel each slot's parameter is on, 0 for the track's own: a quick control can be assigned
+		// any track's automatable parameter (p. 1012). Initialized like picture.
+		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
+		std::array<ObjectId, g_maxQuickControls> quickControlTracks = {};
 	};
 
 	// Whether tracks of a type have versions: audio, instrument and MIDI tracks.
@@ -2112,8 +2121,10 @@ namespace gnubase::engine
 
 	inline bool operator==(const Crossfade& a, const Crossfade& b)
 	{
-		return std::tie(a.from, a.mode, a.shape, a.outShape, a.length, a.outLength) ==
-			std::tie(b.from, b.mode, b.shape, b.outShape, b.length, b.outLength);
+		return std::tie(a.from, a.mode, a.shape, a.outShape, a.length, a.outLength, a.points, a.interpolation,
+				   a.outPoints, a.outInterpolation) ==
+			std::tie(b.from, b.mode, b.shape, b.outShape, b.length, b.outLength, b.points, b.interpolation, b.outPoints,
+				b.outInterpolation);
 	}
 
 	inline bool operator==(const AutoFades& a, const AutoFades& b)
@@ -2383,10 +2394,12 @@ namespace gnubase::engine
 	{
 		return std::tie(a.id, a.type, a.name, a.color, a.timeBase, a.parent, a.channel, a.children, a.groupEditing,
 				   a.autoFades, a.timeFormat, a.enabled, a.picture, a.timeOffset, a.timeOffsetOn, a.frozen, a.drumMap,
-				   a.articulationMap, a.nameList, a.versions, a.activeVersion, a.lock, a.quickControls) ==
+				   a.articulationMap, a.nameList, a.versions, a.activeVersion, a.lock, a.quickControls,
+				   a.quickControlTracks) ==
 			std::tie(b.id, b.type, b.name, b.color, b.timeBase, b.parent, b.channel, b.children, b.groupEditing,
 				b.autoFades, b.timeFormat, b.enabled, b.picture, b.timeOffset, b.timeOffsetOn, b.frozen, b.drumMap,
-				b.articulationMap, b.nameList, b.versions, b.activeVersion, b.lock, b.quickControls);
+				b.articulationMap, b.nameList, b.versions, b.activeVersion, b.lock, b.quickControls,
+				b.quickControlTracks);
 	}
 	// Where an audio event plays, in the project's samples (fadeedits.cpp).
 	struct EventSpan

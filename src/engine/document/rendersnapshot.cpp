@@ -701,6 +701,37 @@ namespace gnubase::engine
 			return result;
 		}
 
+		// A lane's points as they play, sorted, in samples and with volumes as linear gains, and points with
+		// gapValue where it has gaps (reference manual p. 881): gap points, unless gapsPlay gives them gapValue.
+		Points playedPoints(const Project& project, const AutomationLane& lane, double gapValue, bool gapsPlay)
+		{
+			std::vector<const AutomationPoint*> sorted;
+			sorted.reserve(lane.points.size());
+			for (const auto& [pointId, point] : lane.points)
+				sorted.push_back(&point);
+			std::stable_sort(sorted.begin(), sorted.end(), [](const AutomationPoint* a, const AutomationPoint* b)
+				{ return a->position.value < b->position.value; });
+			const auto gapAt = [gapValue, gapsPlay](time::Samples position)
+			{ return RenderAutomationPoint{position, gapValue, AutomationShape::Step, 0.0, !gapsPlay}; };
+			Points played;
+			for (const AutomationPoint* point : sorted)
+			{
+				const time::Samples position = toSamples(project, point->position);
+				if (project.virginTerritory && played.empty())
+					played.push_back(gapAt(position));
+				// The fader's volume and the pre gain glide in a straight line of their linear gain.
+				double value = point->value;
+				if (lane.target.type == AutomationTargetType::Volume)
+					value = volumeGain(point->value);
+				else if (lane.target == AutomationTarget{AutomationTargetType::Strip, StripParameter::PreGain, 0, 0, 0})
+					value = dsp::dbToGain(point->value);
+				played.push_back({position, value, point->shape, point->curve});
+				if (point->terminator || (project.virginTerritory && point == sorted.back()))
+					played.push_back(gapAt(position));
+			}
+			return played;
+		}
+
 		// A MIDI track's routed lane (#639): the instrument channel it plays on, and the track whose mute curve
 		// gates it (#2329).
 		struct RoutedLane
@@ -889,6 +920,34 @@ namespace gnubase::engine
 	double volumeGain(double decibels)
 	{
 		return decibels <= g_minChannelVolume ? 0.0 : std::pow(10.0, decibels / 20.0);
+	}
+
+	std::vector<RenderAutomationPoint> volumeWithVca(const Project& project, ObjectId channel, ObjectId vca)
+	{
+		std::vector<Points> curves;
+		double factor = 1.0;
+		for (const ObjectId id : {channel, vca})
+		{
+			const Channel& each = project.channels.at(id);
+			const auto lane = std::find_if(project.automation.begin(), project.automation.end(),
+				[&each](const auto& entry)
+				{
+					const AutomationLane& candidate = entry.second;
+					return candidate.track == each.track && candidate.target.type == AutomationTargetType::Volume &&
+						readsAutomation(candidate) && !candidate.points.empty();
+				});
+			if (lane == project.automation.end())
+				factor *= volumeGain(each.volume);
+			else
+				curves.push_back(playedPoints(project, lane->second, volumeGain(each.volume), true));
+		}
+		if (curves.empty())
+			return {};
+		std::vector<const Points*> pointers;
+		pointers.reserve(curves.size());
+		for (const Points& curve : curves)
+			pointers.push_back(&curve);
+		return multiplied(pointers, factor);
 	}
 
 	std::unique_ptr<const RenderSnapshot> compile(
@@ -1306,22 +1365,15 @@ namespace gnubase::engine
 			if (!readsAutomation(lane) || lane.points.empty() || (channel == trackChannel.end() && !vca) ||
 				(track.frozen && !afterFreeze(lane.target, *track.frozen)))
 				continue;
-			std::vector<const AutomationPoint*> sorted;
-			sorted.reserve(lane.points.size());
-			for (const auto& [pointId, point] : lane.points)
-				sorted.push_back(&point);
-			std::stable_sort(sorted.begin(), sorted.end(), [](const AutomationPoint* a, const AutomationPoint* b)
-				{ return a->position.value < b->position.value; });
 			// Gaps (reference manual p. 881) are steps to the static value; a mute lane's is the mute button. A VCA
 			// fader's curve is multiplied into other channels' curves here, so its gaps get its static volume now.
 			const Channel& owner = project.channels.at(track.channel);
 			double gapValue = lane.target.type == AutomationTargetType::Mute && owner.mute ? 1.0 : 0.0;
 			if (vca)
 				gapValue = volumeGain(owner.volume);
-			const auto gapAt = [gapValue, vca](time::Samples position)
-			{ return RenderAutomationPoint{position, gapValue, AutomationShape::Step, 0.0, !vca}; };
 			RenderAutomationLane played;
 			played.target = lane.target;
+			played.points = playedPoints(project, lane, gapValue, vca);
 			// A MIDI track's channel plays its MIDI automation on it too (p. 351), as it does its parts' events; lanes
 			// of one controller on several MIDI channels then play side by side (channelAutomation).
 			const AutomationTargetType type = lane.target.type;
@@ -1329,21 +1381,6 @@ namespace gnubase::engine
 				(type == AutomationTargetType::Controller || type == AutomationTargetType::PitchBend ||
 					type == AutomationTargetType::ChannelPressure || type == AutomationTargetType::PolyPressure))
 				played.target.channel = static_cast<uint8_t>(*on);
-			for (const AutomationPoint* point : sorted)
-			{
-				const time::Samples position = toSamples(project, point->position);
-				if (project.virginTerritory && played.points.empty())
-					played.points.push_back(gapAt(position));
-				// The fader's volume and the pre gain glide in a straight line of their linear gain.
-				double value = point->value;
-				if (lane.target.type == AutomationTargetType::Volume)
-					value = volumeGain(point->value);
-				else if (lane.target == AutomationTarget{AutomationTargetType::Strip, StripParameter::PreGain, 0, 0, 0})
-					value = dsp::dbToGain(point->value);
-				played.points.push_back({position, value, point->shape, point->curve});
-				if (point->terminator || (project.virginTerritory && point == sorted.back()))
-					played.points.push_back(gapAt(position));
-			}
 			if (vca)
 			{
 				vcaCurves[track.channel] = std::move(played.points);

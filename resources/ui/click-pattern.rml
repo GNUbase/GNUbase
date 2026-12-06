@@ -1,0 +1,20 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<rml>
+<head>
+	<title>Click Pattern Editor</title>
+	<link type="text/rcss" href="../styles/click-pattern.rcss"/>
+</head>
+<body id="click-pattern-editor-overlay">
+	<dialog id="click-pattern-editor" class="scrolls">
+		<div class="dialog-titlebar" id="click-pattern-heading">Click Pattern Editor</div>
+		<div class="controls">
+			<span>Pattern</span><select id="click-pattern-preset" title="Pattern"/>
+			<button id="click-pattern-store">Store Pattern</button>
+		</div>
+		<div class="controls"><span>Clicks</span><input type="text" id="click-pattern-count" title="Clicks"/></div>
+		<div class="pattern-scroll"><table id="click-pattern-grid"/></div>
+		<p>Choose an accent for each click. Accent 1 is strongest; Mute silences a click. Changes apply immediately.</p>
+		<div class="controls"><span id="click-pattern-error"/><button id="click-pattern-close">Close</button></div>
+	</dialog>
+</body>
+</rml>

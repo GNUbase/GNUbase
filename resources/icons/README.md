@@ -53,6 +53,7 @@ Documents show an icon with `<svg src="…/icons/transport-play.svg"/>`. It is r
 - `layout-lower-zone.svg` — Show or hide the lower zone.
 - `layout-right-zone.svg` — Show or hide the right zone.
 - `layout-mixer.svg` — Open the mixer layout.
+- `layout-automation.svg` — Open the automation panel (an automation curve with its points).
 - `layout-editor.svg` — Open the piano roll editor.
 - `layout-detach.svg` — Detach the panel into its own window.
 - `general-add.svg` — Add a new item.

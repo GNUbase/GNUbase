@@ -32,6 +32,7 @@
 <rml>
 <head>
 	<title>Project</title>
+	<script src="mixer-send-menu.lua"/>
 	<style>
 		body
 		{
@@ -87,7 +88,7 @@
 		}
 	</style>
 </head>
-<body class="docking" focuszone="project">
+<body class="docking" focuszone="project" onload="MixerSendMenu.load(document)">
 	<!-- The main menus (reference manual p. 55, docs/features/main-menu.md): an item with a command attribute runs that
 	     engine or UI command, with the JSON object in its parameters attribute, and shows its key. -->
 	<menubar id="menu-bar" strip="menuBar">
@@ -119,6 +120,11 @@
 			<button tool="play" tool-menu="play-menu" class="icon-only" title="Play"><svg class="icon" src="../icons/tool-audition.svg"/></button>
 			<button tool="timeWarp" tool-menu="time-warp-toolbar-menu" class="icon-only" title="Time Warp"><svg class="icon" src="../icons/tool-timewarp.svg"/></button>
 			<button tool="color" class="icon-only" title="Color"><svg class="icon" src="../icons/tool-color.svg"/><span class="tool-color"/></button>
+		</div>
+		<!-- The Automation Mode section (reference manual p. 59): Open Automation Panel (p. 882) runs window.automation, as
+		     F6 does (docs/features/automation-panel.md). -->
+		<div class="toolbar-section" section="automationMode" label="Automation Mode" default="hidden">
+			<button id="open-automation-panel" class="icon-only" title="Open Automation Panel" onclick="gnubase.ui.command{command = 'window.automation'}"><svg class="icon" src="../icons/layout-automation.svg"/></button>
 		</div>
 		<div class="toolbar-section" section="autoScroll" label="Auto-Scroll">
 			<button id="auto-scroll" type="toggle" title="Auto-Scroll">Auto-Scroll</button>
@@ -960,5 +966,10 @@
 		<menuitem id="suspend-auto-scroll">Suspend Auto-Scroll when Editing</menuitem>
 	</menu>
 	<menu id="track-visibility-configurations-menu"/>
+	<menu id="mixer-send-slot-menu">
+		<menuitem id="mixer-send-position" onclick="MixerSendMenu.position(document)">Move to Pre-Fader</menuitem>
+		<menuitem id="mixer-send-add-effect"
+			onclick="MixerSendMenu.addEffect(document)">Add Effect Track to Send...</menuitem>
+	</menu>
 </body>
 </rml>

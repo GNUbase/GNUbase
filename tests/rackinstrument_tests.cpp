@@ -290,3 +290,41 @@ TEST_CASE("inactive rack instruments stop their source and reactivate with their
 	CHECK(std::all_of(inactive.begin(), inactive.end(), [](float value) { return value == 0.0F; }));
 	CHECK(active == render("rackInstrument", false, false, true));
 }
+
+TEST_CASE("loading a different instrument activates it while same-instrument edits keep it inactive", "[unit]")
+{
+	for (const char* type : {"instrument", "rackInstrument"})
+	{
+		Engine engine;
+		Client client(engine);
+		const Json synth = run(client, "track.add", {{"type", type}, {"instrument", "testSynth"}});
+		const Json channel = synth.at("channel").at("id");
+		run(client, "instrument.switchSettings", {{"channel", channel}});
+		run(client, "instrument.setActive", {{"channel", channel}, {"active", false}});
+		const Json inactive = run(client, "project.get");
+		const auto active = [&]
+		{ return run(client, "project.get").at("channels")[0].at("instrumentActive").get<bool>(); };
+		run(client, "channel.set", {{"channel", channel}, {"instrument", "testSynth"}});
+		CHECK(run(client, "project.get") == inactive);
+		run(client, "instrument.loadProgram", {{"channel", channel}, {"program", "Pad"}});
+		CHECK(!active());
+		run(client, "history.undo");
+		CHECK(run(client, "project.get") == inactive);
+		CHECK(!client.call("channel.set", {{"channel", channel}, {"instrument", "missingInstrument"}}).ok());
+		CHECK(run(client, "project.get") == inactive);
+		run(client, "channel.set", {{"channel", channel}, {"instrument", "noteProbe"}});
+		const Json replacement = run(client, "project.get");
+		CHECK(active());
+		CHECK(replacement.at("channels")[0].at("settingsB") == false);
+		CHECK(replacement.at("channels")[0].at("otherParameters").is_null());
+		run(client, "history.undo");
+		CHECK(run(client, "project.get") == inactive);
+		run(client, "history.redo");
+		CHECK(run(client, "project.get") == replacement);
+		run(client, "instrument.setActive", {{"channel", channel}, {"active", false}});
+		run(client, "channel.set", {{"channel", channel}, {"instrument", ""}});
+		CHECK(!active());
+		run(client, "channel.set", {{"channel", channel}, {"instrument", "testSynth"}});
+		CHECK(active());
+	}
+}

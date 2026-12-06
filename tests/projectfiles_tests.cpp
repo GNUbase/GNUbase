@@ -802,6 +802,34 @@ TEST_CASE("saved and opened projects are recent projects, newest first, until fo
 	CHECK(recent(client).empty());
 }
 
+TEST_CASE("project.orderRecent puts the recent projects in the order given", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	std::vector<std::string> files;
+	for (const char* name : {"A", "B", "C"})
+	{
+		const fs::path file = fs::absolute(dir.path() / (std::string(name) + ".dawproject"));
+		run(client, "project.save", {{"path", utf8(file)}});
+		files.push_back(utf8(file));
+	}
+	const std::string& a = files[0];
+	const std::string& b = files[1];
+	const std::string& c = files[2];
+	REQUIRE(recent(client) == std::vector<std::string>{c, b, a});
+
+	// The ones given come first, in their order; the others follow as they were, and a file that isn't a recent
+	// project is left out (reference manual p. 125: Move Up and Move Down in the Hub Settings).
+	const Json ordered =
+		run(client, "project.orderRecent", {{"files", Json::array({a, utf8(dir.path() / "Other.dawproject"), c})}});
+	CHECK(ordered.at("projects").size() == 3);
+	CHECK(recent(client) == std::vector<std::string>{a, c, b});
+	// A project saved or opened is the newest again.
+	run(client, "project.load", {{"path", b}});
+	CHECK(recent(client) == std::vector<std::string>{b, a, c});
+}
+
 TEST_CASE(
 	"project.inLocations lists the projects in the hub's user locations and their project folders", "[integration]")
 {
@@ -990,6 +1018,37 @@ TEST_CASE("templates are renamed and deleted by name", "[integration]")
 	CHECK(run(client, "project.templates").at("templates").size() == 1);
 	CHECK_THAT(reject(client, "project.deleteTemplate", {{"name", "DUO"}}), ContainsSubstring("DUO"));
 	CHECK_THAT(reject(client, "project.deleteTemplate", {{"name", "../x"}}), ContainsSubstring("name"));
+}
+
+TEST_CASE("hub.templateOrder orders the templates, and follows their renames and deletes", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	for (const char* name : {"Band", "Duo", "Solo", "Trio"})
+		run(client, "project.saveTemplate", {{"name", name}});
+	const auto names = [&client]
+	{
+		std::vector<std::string> found;
+		const Json templates = run(client, "project.templates").at("templates");
+		for (const Json& item : templates)
+			found.push_back(item.at("name").get<std::string>());
+		return found;
+	};
+	const auto order = [&client] { return run(client, "settings.get", {{"key", "hub.templateOrder"}}).at("value"); };
+
+	// The templates named in the setting come first, in its order (Move Up and Move Down in the Hub Settings,
+	// reference manual p. 125), the others by name after them; a name of no template is passed over.
+	run(client, "settings.set", {{"key", "hub.templateOrder"}, {"value", Json::array({"Trio", "Gone", "Duo"})}});
+	CHECK(names() == std::vector<std::string>{"Trio", "Duo", "Band", "Solo"});
+
+	run(client, "project.renameTemplate", {{"name", "Trio"}, {"newName", "Three"}});
+	CHECK(names() == std::vector<std::string>{"Three", "Duo", "Band", "Solo"});
+	CHECK(order() == Json::array({"Three", "Gone", "Duo"}));
+	run(client, "project.deleteTemplate", {{"name", "Duo"}});
+	CHECK(order() == Json::array({"Three", "Gone"}));
+	run(client, "project.saveTemplate", {{"name", "Duo"}}); // a new template of that name goes in by name
+	CHECK(names() == std::vector<std::string>{"Three", "Band", "Duo", "Solo"});
 }
 
 TEST_CASE("without a settings folder there are no templates, recent projects or untitled auto saves", "[integration]")
@@ -2651,8 +2710,8 @@ TEST_CASE("Hub Settings adds, removes and moves user locations, and the start sc
 {
 	test::UiApp app({900, 640});
 	app.appUi().showProject();
-	std::vector<fs::path> opened;
-	app.appUi().openExternallyWith([&opened](const fs::path& path, bool) { opened.push_back(path); });
+	std::vector<fs::path> revealed;
+	app.appUi().revealWith([&revealed](const fs::path& file) { revealed.push_back(file); });
 	const test::TempDir dir;
 	const fs::path a = dir.path() / "A";
 	const fs::path b = dir.path() / "B";
@@ -2704,17 +2763,16 @@ TEST_CASE("Hub Settings adds, removes and moves user locations, and the start sc
 	REQUIRE(app.waitUntil([&texts] { return texts("#start-locations listitem") == std::vector<std::string>{"Take"}; }));
 	CHECK(app.call("settings.get", {{"key", "hub.userLocations"}}).at("value") == Json::array({utf8(a), utf8(b)}));
 
-	// Show in File Explorer opens the folder of a project or template, and the start screen stays open.
+	// Show in File Explorer shows the file of a project or template in its folder, and the start screen stays open.
 	rightClick("#start-locations listitem");
 	click(app, "#reveal-location");
 	rightClick("#start-recent listitem[value=0]");
 	click(app, "#reveal-recent");
 	rightClick("#start-templates listitem");
 	click(app, "#reveal-template");
-	const fs::path templates =
-		fs::u8path(app.call("project.templates").at("templates").at(0).at("file").get<std::string>()).parent_path();
-	REQUIRE(app.waitUntil([&opened] { return opened.size() == 3; }));
-	CHECK(opened == std::vector<fs::path>{take.parent_path(), take.parent_path(), templates});
+	const fs::path band = fs::u8path(app.call("project.templates").at("templates").at(0).at("file").get<std::string>());
+	REQUIRE(app.waitUntil([&revealed] { return revealed.size() == 3; }));
+	CHECK(revealed == std::vector<fs::path>{take, take, band});
 	CHECK(shown(app, "#start-screen"));
 
 	// A double click opens a project of the user locations.
@@ -2743,6 +2801,84 @@ TEST_CASE("Hub Settings adds, removes and moves user locations, and the start sc
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
 	REQUIRE(app.waitUntil([&texts] { return texts("#start-locations listitem").empty(); }));
 	CHECK(!fs::exists(b / "Take" / "Live.dawproject"));
+	click(app, "#start-screen button[result=cancel]");
+}
+
+TEST_CASE(
+	"Hub Settings moves the recent projects and the templates, and the start screen lists them in that order", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	for (const char* name : {"A", "B", "Gone"})
+		app.call("project.save", {{"path", utf8(dir.path() / (std::string(name) + ".dawproject"))}});
+	for (const char* name : {"Band", "Duo"})
+		app.call("project.saveTemplate", {{"name", name}});
+	app.call("project.new");
+	fs::remove(
+		dir.path() / "Gone.dawproject"); // a recent project whose file is gone isn't listed, as on the start screen
+	const fs::path first = dir.path() / "First";
+	const fs::path second = dir.path() / "Second";
+	for (const fs::path& folder : {first, second})
+		fs::create_directories(folder);
+	app.call("settings.set", {{"key", "hub.userLocations"}, {"value", Json::array({utf8(first)})}});
+	const auto texts = [&app](const std::string& selector)
+	{
+		std::vector<std::string> found;
+		for (const Json& element : elements(app, selector))
+			found.push_back(element.at("text").get<std::string>());
+		return found;
+	};
+	using Names = std::vector<std::string>;
+
+	// Move Up and Move Down act on the selected row of the list that has one: selecting a row in one list leaves the
+	// others without one (reference manual p. 125).
+	app.appUi().openStartScreen();
+	click(app, "#hub-settings");
+	REQUIRE(app.waitUntil(
+		[&texts]
+		{
+			return texts("#hub-recent listitem") == Names{"B", "A"} &&
+				texts("#hub-templates listitem") == Names{"Band", "Duo"};
+		}));
+	click(app, "#hub-recent listitem[value=1]");
+	click(app, "#hub-templates listitem[value=0]");
+	click(app, "#hub-move-up"); // at the top already
+	click(app, "#hub-move-down");
+	CHECK(texts("#hub-templates listitem") == Names{"Duo", "Band"});
+	CHECK(texts("#hub-recent listitem") == Names{"B", "A"});
+	click(app, "#hub-recent listitem[value=1]");
+	click(app, "#hub-move-up");
+	click(app, "#hub-remove-location"); // only for a user location
+	CHECK(texts("#hub-recent listitem") == Names{"A", "B"});
+	CHECK(texts("#hub-templates listitem") == Names{"Duo", "Band"});
+
+	// Add User Location... selects the location it adds, and a key that selects a row in a list does so too: the other
+	// lists are left without one.
+	click(app, "#hub-recent listitem[value=1]");
+	click(app, "#hub-add-location");
+	answer(app, {second});
+	REQUIRE(app.waitUntil([&texts] { return texts("#hub-locations listitem").size() == 2; }));
+	click(app, "#hub-move-up");
+	CHECK(texts("#hub-locations listitem") == Names{utf8(second), utf8(first)});
+	CHECK(texts("#hub-recent listitem") == Names{"A", "B"});
+	click(app, "#hub-recent listitem[value=1]");
+	REQUIRE(app.ui().key(std::nullopt, "Tab").at("focus").value("id", "") == "hub-templates");
+	app.ui().key(std::nullopt, "Down");
+	app.ui().key(std::nullopt, "Down");
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, "#hub-move-up");
+	CHECK(texts("#hub-templates listitem") == Names{"Band", "Duo"});
+	CHECK(texts("#hub-recent listitem") == Names{"A", "B"});
+	CHECK(texts("#hub-locations listitem") == Names{utf8(second), utf8(first)});
+
+	// OK keeps the orders, which the start screen shows.
+	click(app, "#hub-settings-ok");
+	REQUIRE(app.waitUntil([&texts] { return texts("#start-recent listitem") == Names{"A", "B"}; }));
+	CHECK(texts("#start-templates listitem") == Names{"Band", "Duo"});
+	CHECK(app.call("settings.get", {{"key", "hub.templateOrder"}}).at("value") == Json::array({"Band", "Duo"}));
+	CHECK(app.call("settings.get", {{"key", "hub.userLocations"}}).at("value") ==
+		Json::array({utf8(second), utf8(first)}));
 	click(app, "#start-screen button[result=cancel]");
 }
 

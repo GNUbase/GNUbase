@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 using namespace gnubase;
 using engine::Json;
@@ -71,6 +72,23 @@ namespace
 			}));
 		return window;
 	}
+
+	void choose(test::UiApp& app, const std::string& selector, const std::string& value,
+		std::optional<ui::WindowId> window = std::nullopt)
+	{
+		const Json choices = test::selectOptions(app, selector, window);
+		const auto found =
+			std::find_if(choices.begin(), choices.end(), [&](const Json& item) { return item.at("value") == value; });
+		REQUIRE(found != choices.end());
+		const auto selected = std::find_if(
+			choices.begin(), choices.end(), [](const Json& item) { return item.at("selected").get<bool>(); });
+		REQUIRE(selected != choices.end());
+		click(app, selector, window);
+		for (auto option = selected; option != found; option += found > selected ? 1 : -1)
+			app.ui().key(window, found > selected ? "Down" : "Up");
+		app.ui().key(window, "Enter");
+	}
+
 }
 
 TEST_CASE("the instrument rack follows track instruments and project history", "[ui]")
@@ -717,4 +735,116 @@ TEST_CASE("rack quick controls edit assigned parameters without project reads in
 	REQUIRE(app.waitUntil([&] { return elements(app, value, window).empty(); }));
 	click(app, toggle, window);
 	CHECK(elements(app, row(synth) + " .instrument-quick-control", window).empty());
+}
+
+TEST_CASE("rack replacement activates instruments and factory programs follow the panel without activating it", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	const bool floating = GENERATE(false, true);
+	const char* type = GENERATE("instrument", "rackInstrument");
+	test::UiApp app({1024, height});
+	const Json synth = app.call("track.add", {{"type", type}, {"instrument", "testSynth"}});
+	const Json channel = synth.at("channel").at("id");
+	open(app);
+	const ui::WindowId editor = edit(app, synth);
+	if (floating)
+		app.keys().run("window.instruments", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return (app.appUi().docking().windowOf("instruments") != nullptr) == floating; }));
+	const ui::Window* rackWindow = app.appUi().docking().windowOf("instruments");
+	const std::optional<ui::WindowId> window =
+		rackWindow != nullptr ? std::optional<ui::WindowId>(rackWindow->id()) : std::nullopt;
+	const std::string program = row(synth) + " .instrument-program";
+	REQUIRE(app.waitUntil([&] { return elements(app, program, window).size() == 1; }));
+	app.call("instrument.setActive", {{"channel", channel}, {"active", false}});
+	app.call("channel.set", {{"channel", channel}, {"instrument", "noteProbe"}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, row(synth) + " .instrument-type", window)[0].at("text") == "Note probe"; }));
+	CHECK(app.call("project.get").at("channels")[0].at("instrumentActive") == true);
+	CHECK(elements(app, program, window)[0].at("attributes").contains("disabled"));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, row(synth) + " .instrument-type", window)[0].at("text") == "Test synth"; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-active.checked", editor).empty(); }));
+	const int position = app.call("history.get").at("position").get<int>();
+	choose(app, program, "Pluck", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-program", editor)[0].at("value") == "Pluck"; }));
+	CHECK(app.call("project.get").at("channels")[0].at("instrumentActive") == false);
+	CHECK(app.call("history.get").at("position").get<int>() == position + 1);
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return elements(app, program, window)[0].at("value").get<std::string>().empty(); }));
+	app.call("instrument.loadProgram", {{"channel", channel}, {"program", "Pad"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, program, window)[0].at("value") == "Pad"; }));
+	app.call("parameter.set",
+		{{"channel", channel}, {"target", {{"type", "instrument"}, {"parameter", 0}}}, {"value", 0.123}});
+	REQUIRE(app.waitUntil([&] { return elements(app, program, window)[0].at("value").get<std::string>().empty(); }));
+	app.call("channel.set", {{"channel", channel}, {"instrument", ""}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, "#instrument-find", window)[0].at("attributes").contains("disabled"); }));
+}
+
+TEST_CASE("rack toolbar finds instruments and shows or hides all track quick controls in compact windows", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	const bool floating = GENERATE(false, true);
+	test::UiApp app({1024, height});
+	std::vector<Json> synths;
+	synths.reserve(10);
+	for (int i = 0; i < 10; ++i)
+		synths.push_back(app.call("track.add",
+			{{"type", i % 2 == 0 ? "instrument" : "rackInstrument"}, {"instrument", "testSynth"},
+				{"name", "Keys <" + std::to_string(i) + ">&"}}));
+	open(app);
+	if (floating)
+		app.keys().run("window.instruments", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return (app.appUi().docking().windowOf("instruments") != nullptr) == floating; }));
+	const ui::Window* rackWindow = app.appUi().docking().windowOf("instruments");
+	const std::optional<ui::WindowId> window =
+		rackWindow != nullptr ? std::optional<ui::WindowId>(rackWindow->id()) : std::nullopt;
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-find", window).size() == 1; }));
+	ui::EngineBinding& binding = app.appUi().binding();
+	REQUIRE(app.waitUntil([&] { return binding.waiting() == 0; }));
+	size_t reads = 0;
+	const ui::Subscription counted = binding.onResult("project.get", [&](const engine::Result&) { ++reads; });
+	const Json position = app.call("history.get").at("position");
+	const Json target = synths.back().at("track").at("id");
+	choose(app, "#instrument-find", target.dump(), window);
+	REQUIRE(app.waitUntil([&] { return elements(app, row(synths.back()) + ".located", window).size() == 1; }));
+	const Json name = elements(app, row(synths.back()) + " .instrument-name", window)[0].at("box");
+	const Json list = elements(app, "#instrument-rack-list", window)[0].at("box");
+	CHECK(name.at("y").get<double>() >= list.at("y").get<double>());
+	CHECK(name.at("y").get<double>() + name.at("height").get<double>() <=
+		list.at("y").get<double>() + list.at("height").get<double>());
+	click(app, "#instrument-quick-all", window);
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, ".instrument-quick-control", window).size() == 80 && binding.waiting() == 0; }));
+	choose(app, "#instrument-find", synths.front().at("track").at("id").dump(), window);
+	choose(app, "#instrument-find", target.dump(), window);
+	const Json expandedName = elements(app, row(synths.back()) + " .instrument-name", window)[0].at("box");
+	CHECK(expandedName.at("y").get<double>() >= list.at("y").get<double>());
+	CHECK(expandedName.at("y").get<double>() + expandedName.at("height").get<double>() <=
+		list.at("y").get<double>() + list.at("height").get<double>());
+	click(app, row(synths.back()) + " .instrument-quick-toggle", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, ".instrument-quick-control", window).size() == 72; }));
+	CHECK(elements(app, "#instrument-quick-all.checked", window).empty());
+	click(app, "#instrument-quick-all", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, ".instrument-quick-control", window).size() == 80; }));
+	click(app, "#instrument-quick-all", window);
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, ".instrument-quick-control", window).empty() && binding.waiting() == 0; }));
+	CHECK(reads == 0);
+	CHECK(app.call("history.get").at("position") == position);
+	app.call("track.set", {{"track", target}, {"name", "Renamed <keys>"}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json choices = test::selectOptions(app, "#instrument-find", window);
+			return std::any_of(choices.begin(), choices.end(),
+				[&](const Json& item) { return item.at("text") == "Rack: Renamed <keys>"; });
+		}));
+	app.call("track.remove", {{"track", target}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, "#instrument-find", window)[0].at("value").get<std::string>().empty(); }));
+	app.call("project.new");
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, "#instrument-quick-all", window)[0].at("attributes").contains("disabled"); }));
 }

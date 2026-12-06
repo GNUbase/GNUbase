@@ -59,6 +59,9 @@
 	<button id="count-in" class="icon-only" field="countIn" title="Activate Count-in">123</button>
 	<button id="metronome-setup-button" class="icon-only" command="window.metronomeSetup" title="Open Metronome Setup"><svg class="icon" src="../icons/general-settings.svg"/></button>
 </div>
+<div class="transport-section" section="clickPattern" label="Click Pattern" title="Click Pattern" default="hidden">
+	<button id="click-pattern" field="clickPattern" title="Click Pattern at Project Cursor"/>
+</div>
 <menu id="transport-setup" class="setup-pane">
 	<div setup-presets="transport"/>
 	<button setup-preset-save="transport">Save Preset</button>

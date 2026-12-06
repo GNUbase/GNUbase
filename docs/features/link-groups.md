@@ -59,6 +59,15 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
   pieces between their products every 256 frames (`g_productInterval`). The channels' own automation stays as it is.
   Gaps in either curve (virgin territory and terminators, docs/features/virgin-territory.md) play that fader's
   static volume.
+- **Combine Automation of VCA and Linked Channels** (`linkGroup.combineAutomation`, p. 516) moves a group's VCA
+  fader into its channels, which then play as before: each channel with a volume (not a MIDI channel, but a nested
+  VCA fader) adds the VCA fader's static volume to its fader, which its gaps then play, and if it or the VCA fader
+  has volume automation that plays, its volume lane (added if it has none, and read on) takes their product
+  (`volumeWithVca` in `src/engine/document/rendersnapshot.cpp`, the curve the render snapshot plays, in dB and the
+  track's time base) in place of its own curve: the channel's gaps are filled, and where both curves move at once
+  the combined curve has straight pieces every 256 frames, as the reference's linear ramps of varying resolution
+  (p. 516). The VCA fader is then at 0 dB and its volume lane has no points, its static value line. One undo step;
+  a group without a VCA fader is refused.
 - **Meter** (p. 516): a VCA fader's meter shows the summed level of the audio channels it controls, also through
   nested VCA faders. The render snapshot lists them (`RenderSnapshot::vcas`), and the graph gets a node per VCA fader
   with channels (`graph::NodeKind::VcaMeter`, in the main mix's format) that sums their outputs after their faders and
@@ -120,8 +129,9 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
 
 The mixer toolbar's Q-Link and Abs buttons (with Abs, value changes go on as the values given instead of by as much as
 they moved, p. 460), Sus with Alt held, and creating a new VCA fader from the Link Group Settings dialog (p. 517);
-Combine Automation of VCA and Linked Channels, and the channels' automation tracks showing the combined
-curve (pp. 516, 519); VCA mute automation.
+Combine Automation of VCA and Linked Channels in the VCA fader's pop-up menu (the engine has it), keeping the combined
+automation when a VCA fader or a channel leaves a group (pp. 461, 515, 518), and the channels' automation tracks
+showing the combined curve (p. 519); VCA mute automation.
 
 ## Checks
 
@@ -145,8 +155,10 @@ curve (pp. 516, 519); VCA mute automation.
   default names stay unique; a VCA track for tracks controlling a new group of their
   channels, in the project's VCA folder, in one undo step; saving and loading, the new flags too. Rendered through the
   dummy device: the reference manual's nested example (-3, -10 and +4 dB play at -9 dB), a VCA ramp over a static
-  channel fader exactly, and a VCA ramp over the channel's own ramp within 0.001; a VCA fader's meter 6 dB above its
-  two equal channels', also through a nested VCA fader, and none for a VCA fader without channels.
+  channel fader exactly, and a VCA ramp over the channel's own ramp within 0.001, each also after Combine Automation
+  of VCA and Linked Channels, which writes the combined curve and resets the VCA fader in one undo step, moves a
+  channel's own curve by a static VCA fader and leaves a silent channel silent; a VCA fader's meter 6 dB above its two
+  equal channels', also through a nested VCA fader, and none for a VCA fader without channels.
 - `tests/mixerwindow_tests.cpp`: a VCA strip's fader, meter and buttons, its group drop-down list and the display line;
   the display line's menu moving a channel into another group, out of its group and into one again, its own group
   checked and picking it again sending nothing, Linked Channels and Unlink Selected Channels, renaming a group by a

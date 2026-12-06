@@ -104,6 +104,26 @@ namespace gnubase::engine
 				});
 		}
 
+		void rename(const std::string& name, const std::string& newName)
+		{
+			if (newName.empty())
+				throw CommandError("newName must not be empty");
+			if (isFactory(name))
+				throw CommandError("factory presets can't be renamed");
+			if (newName != name && isFactory(newName))
+				throw CommandError(newName + " is a factory preset");
+			change(
+				[this, &name, &newName](Json& list)
+				{
+					const auto mine = std::find_if(list.begin(), list.end(), named(name));
+					if (mine == list.end())
+						throw CommandError("no " + m_kind.what + " " + name);
+					if (newName != name && std::any_of(list.begin(), list.end(), named(newName)))
+						throw CommandError("there is a " + m_kind.what + " " + newName + " already");
+					(*mine)["name"] = newName;
+				});
+		}
+
 		Json presetJson(const Preset& preset, bool factory) const
 		{
 			return {{"name", preset.name}, {"factory", factory}, {m_kind.field, m_kind.toJson(preset.rules)}};

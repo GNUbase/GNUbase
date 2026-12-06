@@ -6,6 +6,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -957,6 +958,15 @@ TEST_CASE("a VCA fader adds its volume to its channels', through nested VCA fade
 	run(mixer.client, "channel.set", {{"channel", nested}, {"volume", -10.0}});
 	run(mixer.client, "channel.set", {{"channel", vca}, {"volume", 4.0}});
 	CHECK(channelJson(mixer.client, mixer.track).at("volume") == -3.0); // the channel's own fader stays
+	// Combine Automation of VCA and Linked Channels (p. 516) on the nested VCA fader moves its -10 dB into the
+	// channel's fader and resets it to 0 dB: the channel still plays at -9 dB.
+	if (GENERATE(false, true))
+	{
+		run(mixer.client, "linkGroup.combineAutomation", {{"group", groups(mixer.client).at(0).at("id")}});
+		CHECK(channelJson(mixer.client, mixer.track).at("volume") == -13.0);
+		CHECK(channelJson(mixer.client, nested).at("volume") == 0.0);
+		CHECK(channelJson(mixer.client, vca).at("volume") == 4.0);
+	}
 	run(mixer.client, "transport.play");
 	checkGain(mixer.render(2000), [](int64_t) { return gain(-9.0); }, 1e-6);
 }
@@ -990,6 +1000,19 @@ TEST_CASE("a VCA fader's meter shows the summed level of its group's channels", 
 
 TEST_CASE("VCA fader automation combines with the channels' own automation", "[integration]")
 {
+	// Combine Automation of VCA and Linked Channels (p. 516) writes the combined curve into the channel's volume
+	// automation and resets the VCA fader: the output stays the same.
+	const bool combine = GENERATE(false, true);
+	const auto combineIf = [combine](Mixer& mixer, ObjectId vca)
+	{
+		if (!combine)
+			return;
+		run(mixer.client, "linkGroup.combineAutomation", {{"group", groups(mixer.client).at(0).at("id")}});
+		CHECK(channelJson(mixer.client, vca).at("volume") == 0.0);
+		const Json lanes = run(mixer.client, "automationLane.list").at("lanes");
+		for (const Json& lane : lanes)
+			CHECK(lane.at("points").empty() == (lane.at("track") == trackOf(mixer.client, vca)));
+	};
 	SECTION("a VCA ramp over a static channel fader")
 	{
 		Mixer mixer;
@@ -999,6 +1022,7 @@ TEST_CASE("VCA fader automation combines with the channels' own automation", "[i
 		mixer.automate(vca,
 			{{{"position", 500}, {"value", 0.0}}, {{"position", 2500}, {"value", -12.0}, {"shape", "step"}},
 				{{"position", 3000}, {"value", 3.0}}});
+		combineIf(mixer, vca);
 		run(mixer.client, "transport.play");
 		checkGain(
 			mixer.render(4000),
@@ -1018,6 +1042,7 @@ TEST_CASE("VCA fader automation combines with the channels' own automation", "[i
 		run(mixer.client, "channel.set", {{"channel", vca}, {"volume", -20.0}}); // automation overrides it
 		mixer.automate(vca, {{{"position", 0}, {"value", 0.0}}, {{"position", 4000}, {"value", -12.0}}});
 		mixer.automate(mixer.track, {{{"position", 1000}, {"value", 0.0}}, {{"position", 3000}, {"value", -20.0}}});
+		combineIf(mixer, vca);
 		run(mixer.client, "transport.play");
 		// Where both move, the product plays in straight pieces: close to the exact one.
 		checkGain(
@@ -1033,6 +1058,7 @@ TEST_CASE("VCA fader automation combines with the channels' own automation", "[i
 		run(mixer.client, "channel.set", {{"channel", vca}, {"volume", -6.0}});
 		mixer.automate(vca, {{{"position", 1000}, {"value", 0.0}}, {{"position", 2000}, {"value", 0.0}}});
 		mixer.automate(mixer.track, {{{"position", 500}, {"value", -3.0}}, {{"position", 3500}, {"value", -3.0}}});
+		combineIf(mixer, vca);
 		run(mixer.client, "transport.play");
 		checkGain(
 			mixer.render(4000),
@@ -1044,4 +1070,94 @@ TEST_CASE("VCA fader automation combines with the channels' own automation", "[i
 			},
 			1e-6);
 	}
+}
+
+TEST_CASE("combining a VCA fader's automation into its channels is one undo step (p. 516)", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId vca = add(client, "vca");
+	const ObjectId a = add(client, "audio");
+	const ObjectId b = add(client, "audio");
+	const ObjectId midi = add(client, "midi");
+	const ObjectId plain = groupOf(run(client, "linkGroup.add", {{"channels", {b}}}));
+	const ObjectId group = groupOf(run(client, "linkGroup.add", {{"channels", {a, midi}}, {"vca", vca}}));
+	CHECK_THAT(reject(client, "linkGroup.combineAutomation", {{"group", plain}}), ContainsSubstring("no VCA fader"));
+	CHECK_THAT(reject(client, "linkGroup.combineAutomation", {{"group", 12345}}), ContainsSubstring("no link group"));
+
+	run(client, "channel.set", {{"channel", a}, {"volume", -6.0}});
+	run(client, "channel.set", {{"channel", vca}, {"volume", 3.0}});
+	const ObjectId lane =
+		run(client, "automationLane.add", {{"track", trackOf(client, vca)}, {"target", {{"type", "volume"}}}})
+			.at("lane")
+			.at("id")
+			.get<ObjectId>();
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -6.0}}, {{"position", 960}, {"value", 0.0}}}}});
+	const Json before = run(client, "project.get");
+	lastEvent(client, "");
+	run(client, "linkGroup.combineAutomation", {{"group", group}});
+
+	// The channel's volume lane takes the combined curve: its fader (-6 dB) plus the VCA fader's curve.
+	CHECK(channelJson(client, vca).at("volume") == 0.0);
+	CHECK(channelJson(client, a).at("volume") == -3.0); // with the VCA fader's static +3 dB, for its gaps
+	const Json added = lastEvent(client, "automationLane.added");
+	REQUIRE(!added.is_null());
+	CHECK(added.at("lane").at("track") == trackOf(client, a));
+	Json combined;
+	const Json lanes = run(client, "automationLane.list").at("lanes");
+	for (const Json& each : lanes)
+		if (each.at("track") == trackOf(client, a))
+			combined = each;
+	REQUIRE(!combined.is_null());
+	CHECK(combined.at("read") == true);
+	REQUIRE(combined.at("points").size() == 2);
+	CHECK(combined.at("points").at(0).at("value").get<double>() == Catch::Approx(-12.0).margin(1e-9));
+	CHECK(combined.at("points").at(1).at("value").get<double>() == Catch::Approx(-6.0).margin(1e-9));
+	CHECK(combined.at("points").at(1).at("position") == 960);
+	// The MIDI channel has no volume, so no lane; the VCA fader's own lane is reset to its static value line.
+	for (const Json& each : run(client, "automationLane.list").at("lanes").get<std::vector<Json>>())
+	{
+		CHECK(each.at("track") != trackOf(client, midi));
+		if (each.at("id") == lane)
+			CHECK(each.at("points").empty());
+	}
+
+	run(client, "history.undo");
+	CHECK(run(client, "project.get") == before);
+}
+
+TEST_CASE(
+	"combining a static VCA fader moves its channels' own volume curves and keeps silent channels silent (p. 516)",
+	"[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId vca = add(client, "vca");
+	const ObjectId a = add(client, "audio");
+	const ObjectId silent = add(client, "audio");
+	const ObjectId group = groupOf(run(client, "linkGroup.add", {{"channels", {a, silent}}, {"vca", vca}}));
+	run(client, "channel.set", {{"channel", silent}, {"volume", g_minChannelVolume}});
+	run(client, "channel.set", {{"channel", vca}, {"volume", 3.0}});
+	const ObjectId lane =
+		run(client, "automationLane.add", {{"track", trackOf(client, a)}, {"target", {{"type", "volume"}}}})
+			.at("lane")
+			.at("id")
+			.get<ObjectId>();
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -6.0}}, {{"position", 960}, {"value", 0.0}}}}});
+	run(client, "linkGroup.combineAutomation", {{"group", group}});
+
+	CHECK(channelJson(client, vca).at("volume") == 0.0);
+	CHECK(channelJson(client, silent).at("volume") == g_minChannelVolume); // not -141 dB
+	Json combined;
+	const Json lanes = run(client, "automationLane.list").at("lanes");
+	for (const Json& each : lanes)
+		if (each.at("id") == lane)
+			combined = each;
+	REQUIRE(!combined.is_null());
+	REQUIRE(combined.at("points").size() == 2);
+	CHECK(combined.at("points").at(0).at("value").get<double>() == Catch::Approx(-3.0).margin(1e-9));
+	CHECK(combined.at("points").at(1).at("value").get<double>() == Catch::Approx(3.0).margin(1e-9));
+	CHECK(combined.at("points").at(1).at("position") == 960);
 }

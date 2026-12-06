@@ -1,0 +1,63 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The Mixer Snapshot Recall Settings dialog (reference manual pp. 453-454, docs/features/mixer-snapshots.md):
+     ui::MixerSnapshots opens it from the Snapshot Functions menu and the Snapshots tab's context menu, checked as the
+     app's recall settings are. Each check box's recall attribute names what it recalls, as mixer.recallSnapshot
+     names it; selectedOnly recalls only the selected channels. OK keeps them for every mixer's next recall. -->
+<rml>
+<head>
+	<title>Mixer Snapshot Recall Settings</title>
+	<style>
+		dialog
+		{
+			width: 300dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row label
+		{
+			flex: 1;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+</head>
+<body>
+	<dialog id="mixer-snapshot-recall-dialog">
+		<div class="dialog-titlebar">Mixer Snapshot Recall Settings</div>
+		<div class="row"><label for="snapshot-recall-pre">Pre (Filters/Gain/Phase)</label>
+			<input type="checkbox" id="snapshot-recall-pre" recall="pre"/></div>
+		<div class="row"><label for="snapshot-recall-inserts">Inserts</label>
+			<input type="checkbox" id="snapshot-recall-inserts" recall="inserts"/></div>
+		<div class="row"><label for="snapshot-recall-eq">EQ</label>
+			<input type="checkbox" id="snapshot-recall-eq" recall="eq"/></div>
+		<div class="row"><label for="snapshot-recall-strip">Channel Strip</label>
+			<input type="checkbox" id="snapshot-recall-strip" recall="strip"/></div>
+		<div class="row"><label for="snapshot-recall-sends">Sends</label>
+			<input type="checkbox" id="snapshot-recall-sends" recall="sends"/></div>
+		<div class="row"><label for="snapshot-recall-pan">Pan</label>
+			<input type="checkbox" id="snapshot-recall-pan" recall="pan"/></div>
+		<div class="row"><label for="snapshot-recall-volume">Volume</label>
+			<input type="checkbox" id="snapshot-recall-volume" recall="volume"/></div>
+		<div class="row"><label for="snapshot-recall-selected">Selected Channels only</label>
+			<input type="checkbox" id="snapshot-recall-selected" recall="selectedOnly"/></div>
+		<div class="row buttons">
+			<button result="cancel">Cancel</button>
+			<button class="primary" result="ok">OK</button>
+		</div>
+	</dialog>
+</body>
+</rml>
