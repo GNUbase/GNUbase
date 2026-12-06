@@ -307,6 +307,20 @@ namespace gnubase::engine
 					return Json{{"preset", presets->presetJson(preset, false)}};
 				});
 			engine.registerCommand(
+				{"mixdown.renameFormatPreset", 1,
+					"Renames a mixdown file format preset from name to newName without changing its settings. "
+					"The new name must be nonempty and unused. No project change. "
+					"Emits mixdown.formatPresetsChanged with the user's preset names.",
+					object({{"name", name}, {"newName", name}}, {"name", "newName"}), object(Json::object()), false},
+				[presets](CommandContext& context)
+				{
+					const Json& parameters = context.parameters();
+					presets->rename(
+						parameters.at("name").get<std::string>(), parameters.at("newName").get<std::string>());
+					presets->announce(context);
+					return Json::object();
+				});
+			engine.registerCommand(
 				{"mixdown.removeFormatPreset", 1,
 					"Removes a mixdown file format preset named name, including unreadable entries of that name. "
 					"No change to the project. Emits mixdown.formatPresetsChanged with the user's preset names.",

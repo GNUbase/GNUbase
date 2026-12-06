@@ -137,12 +137,13 @@ unsupported formats and metadata on a non-WAV format are refused. A preset can b
 settings to an export's name, folder, channels and range. It captures no project references, processing options or
 paths.
 
-`mixdown.saveFormatPreset` saves `{name, settings}`, replacing a preset with the same name; `mixdown.removeFormatPreset`
-removes `{name}`. Both emit `mixdown.formatPresetsChanged` with the user's preset names. They change no project,
-revision, undo history, graph or job. The existing versioned preset store keeps them in `mixdown-format-presets.json` in
-the active profile, or only in memory without a settings folder and with factory settings. Profile duplication,
-switching, import and export include this file. Unreadable preset entries are reported in `problems` and preserved in
-the file; `file` and `readOnly` describe the store as other preset libraries do.
+`mixdown.saveFormatPreset` saves `{name, settings}`, replacing a preset with the same name; `mixdown.renameFormatPreset`
+changes `{name, newName}` without replacing another preset; `mixdown.removeFormatPreset` removes `{name}`. These
+commands emit `mixdown.formatPresetsChanged` with the user's preset names. They change no project, revision, undo
+history, graph or job. The existing versioned preset store keeps them in `mixdown-format-presets.json` in the active
+profile, or only in memory without a settings folder and with factory settings. Profile duplication, switching, import
+and export include this file. Unreadable preset entries are reported in `problems` and preserved in the file; `file` and
+`readOnly` describe the store as other preset libraries do.
 
 ## In the UI
 
@@ -176,8 +177,9 @@ the file; `file` and `readOnly` describe the store as other preset libraries do.
 - **File Format Presets and Options** expands a section below the settings. Save Preset captures the file type, rate,
   bit depth, channel mode and enabled Broadcast Wave strings under Preset Name. Selecting a preset restores those
   fields, keeping the name, folder, channels, range, dither, normalization and conflict policy. Custom output rates are
-  retained. Changing file settings selects Custom Settings; Remove Preset deletes the selected preset. Preset events
-  refresh only their definitions. The section starts collapsed and scrolls with the dialog on smaller windows.
+  retained. Changing file settings selects Custom Settings; Rename uses Preset Name to rename the selected preset, and
+  Remove Preset deletes it. Preset events refresh only their definitions. The section starts collapsed and scrolls with
+  the dialog on smaller windows.
 - **Broadcast Wave** (p. 1496) enables the engine's existing WAV metadata. Description, Author and Reference initially
   show their preferences, read through `settings.get`; edits affect this export and queued jobs without changing the
   preferences. Other file types disable these controls and omit the chunk. Selecting a saved job restores its strings.

@@ -881,6 +881,10 @@ TEST_CASE("mixdown format presets validate settings without changing the project
 	CHECK(run(client, "mixdown.saveFormatPreset", {{"name", "Master"}, {"settings", settings}})
 			  .at("preset")
 			  .at("settings") == settings);
+	run(client, "mixdown.renameFormatPreset", {{"name", "Master"}, {"newName", "Renamed"}});
+	CHECK(run(client, "mixdown.formatPresets").at("presets")[0].at("name") == "Renamed");
+	run(client, "mixdown.renameFormatPreset", {{"name", "Renamed"}, {"newName", "Master"}});
+	CHECK(!reject(client, "mixdown.renameFormatPreset", {{"name", "Master"}, {"newName", ""}}).empty());
 	for (const Json& bad : {Json{{"format", "mp3"}}, Json{{"format", "flac"}}, Json{{"sampleRate", 1}},
 			 Json{{"sampleFormat", "int8"}}, Json{{"channelMode", "unknown"}}, Json{{"folder", "outside"}}})
 	{

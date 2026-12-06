@@ -158,6 +158,7 @@
 				onchange="ExportMixdown.selectFormatPreset(document)"></select></div>
 			<div class="field"><span class="label">Preset Name</span><input type="text" class="text" id="mixdown-preset-name"/>
 				<button id="mixdown-preset-save" onclick="ExportMixdown.saveFormatPreset(document)">Save Preset</button>
+				<button id="mixdown-preset-rename" onclick="ExportMixdown.renameFormatPreset(document)">Rename</button>
 				<button id="mixdown-preset-remove" onclick="ExportMixdown.removeFormatPreset(document)">Remove Preset</button></div>
 			<div class="field"><span class="label">Name Conflicts</span><select id="mixdown-conflicts">
 				<option value="unique" selected>Unique File Names</option>

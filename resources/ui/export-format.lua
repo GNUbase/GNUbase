@@ -80,6 +80,7 @@ function mixdown.refreshFormatPresets(document, selected)
 	if not found then select.selection = 1; st.formatPreset = nil end
 	enable(document, "mixdown-preset-save", not report.readOnly)
 	enable(document, "mixdown-preset-remove", found and not report.readOnly)
+	enable(document, "mixdown-preset-rename", found and not report.readOnly)
 	st.formatFilling = false
 end
 
@@ -93,11 +94,13 @@ function mixdown.selectFormatPreset(document)
 			st.formatPreset = mixdown.fileSettings(document)
 			set(document, "mixdown-preset-name", preset.name)
 			enable(document, "mixdown-preset-remove", not st.formatReadOnly)
+			enable(document, "mixdown-preset-rename", not st.formatReadOnly)
 			mixdown.changed(document)
 			return
 		end
 	end
 	enable(document, "mixdown-preset-remove", false)
+	enable(document, "mixdown-preset-rename", false)
 	st.formatPreset = nil
 end
 
@@ -109,6 +112,13 @@ function mixdown.saveFormatPreset(document)
 		mixdown.refreshFormatPresets(document, name)
 		mixdown.queueState(document).formatPreset = mixdown.fileSettings(document)
 	end
+end
+
+function mixdown.renameFormatPreset(document)
+	local oldName, newName = valueOf(document, "mixdown-format-preset"), valueOf(document, "mixdown-preset-name")
+	local ok, failure = pcall(gnubase.mixdown.renameFormatPreset, {name = oldName, newName = newName})
+	message(document, not ok and failure or "")
+	if ok then mixdown.refreshFormatPresets(document, newName) end
 end
 
 function mixdown.removeFormatPreset(document)

@@ -746,6 +746,9 @@ TEST_CASE("mixdown format presets restore only file settings in small windows", 
 	click(app, "#mixdown-format-options-toggle");
 	choose(app, "#mixdown-format-preset", 1);
 	CHECK(element(app, "#mixdown-format").at("value") == "flac");
+	type(app, "#mixdown-preset-name", "Renamed");
+	click(app, "#mixdown-preset-rename");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.formatPresets").at("presets")[0].at("name") == "Renamed"; }));
 	click(app, "#mixdown-preset-remove");
 	REQUIRE(app.waitUntil([&] { return app.call("mixdown.formatPresets").at("presets").empty(); }));
 	CHECK(app.call("job.list").at("jobs").empty());
