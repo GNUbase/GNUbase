@@ -1094,6 +1094,10 @@ namespace gnubase::engine::settings
 					"The user locations: folders where the user keeps projects, in the order the start screen lists "
 					"their projects (project.inLocations).",
 					Json{{"type", "array"}, {"items", {{"type", "string"}}}}, Json::array()},
+				{"hub.templateOrder",
+					"The project templates by name in the order the start screen lists them (project.templates), "
+					"before the others by name: the Hub Settings' Move Up and Move Down.",
+					Json{{"type", "array"}, {"items", {{"type", "string"}}}}, Json::array()},
 				{"project.autoSave",
 					"Saves a copy of a project with unsaved changes every project.autoSaveInterval minutes into the "
 					"folder Auto Saves of its project folder (see project.autoSave).",

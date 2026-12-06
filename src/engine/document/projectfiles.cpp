@@ -503,6 +503,31 @@ namespace gnubase::engine
 					});
 				return listRecent();
 			});
+		addControl(engine,
+			{"project.orderRecent", 1,
+				"Puts the recent projects (see project.recent) in the order of files: those in files first, in its "
+				"order, then the others as they were. A file that isn't a recent project is passed over. The Hub "
+				"Settings' Move Up and Move Down. Returns the recent projects.",
+				objectSchema({{"files", {{"type", "array"}, {"items", stringSchema}}}}, {"files"}), recentResult,
+				false},
+			[this, listRecent](CommandContext& context)
+			{
+				const Json& order = context.parameters().at("files");
+				m_recent->modify(g_recentKey,
+					[&order](const Json& value)
+					{
+						Json files = Json::array();
+						for (const Json& file : order)
+							if (std::find(value.begin(), value.end(), file) != value.end() &&
+								std::find(files.begin(), files.end(), file) == files.end())
+								files.push_back(file);
+						for (const Json& file : value)
+							if (std::find(files.begin(), files.end(), file) == files.end())
+								files.push_back(file);
+						return files;
+					});
+				return listRecent();
+			});
 
 		// The project file that project.renameFile and project.deleteFile change: a .dawproject file, but not the open
 		// project's. The recent projects that name it follow: to renamed, or out of the list without it.
@@ -619,8 +644,9 @@ namespace gnubase::engine
 			});
 		addControl(engine,
 			{"project.templates", 1,
-				"The project templates, which project.new starts new projects from, sorted by name: each a name and "
-				"its file in the folder Project Templates in the user settings' folder. None without that folder.",
+				"The project templates, which project.new starts new projects from: those named in the user setting "
+				"hub.templateOrder in its order, then the others by name. Each has a name and its file in the folder "
+				"Project Templates in the user settings' folder. None without that folder.",
 				objectSchema({}),
 				objectSchema(
 					{{"templates",
@@ -629,7 +655,7 @@ namespace gnubase::engine
 								objectSchema({{"name", stringSchema}, {"file", stringSchema}}, {"name", "file"})}}}},
 					{"templates"}),
 				true},
-			[this](CommandContext&)
+			[this](CommandContext& context)
 			{
 				std::vector<fs::path> files;
 				std::error_code error;
@@ -638,7 +664,12 @@ namespace gnubase::engine
 						fs::directory_iterator(m_settingsDirectory / g_templates, error))
 						if (entry.path().extension() == g_extension && entry.is_regular_file(error))
 							files.push_back(entry.path());
-				std::sort(files.begin(), files.end());
+				// Those in hub.templateOrder first, in its order, then the others by name.
+				const Json order = userSetting(context, "hub.templateOrder");
+				const auto rank = [&order](const fs::path& file)
+				{ return std::find(order.begin(), order.end(), Json(file.stem().u8string())) - order.begin(); };
+				std::sort(files.begin(), files.end(), [&rank](const fs::path& a, const fs::path& b)
+					{ return std::pair(rank(a), a) < std::pair(rank(b), b); });
 				Json templates = Json::array();
 				for (const fs::path& file : files)
 					templates.push_back({{"name", file.stem().u8string()}, {"file", file.u8string()}});
@@ -682,15 +713,27 @@ namespace gnubase::engine
 			require(!m_settingsDirectory.empty() && fs::is_regular_file(file, error), "there is no template " + name);
 			return file;
 		};
+		// hub.templateOrder follows a template renamed to newName, or deleted without it.
+		const auto followOrder = [](CommandContext& context, const std::string& name, const std::string& newName)
+		{
+			Json order = Json::array();
+			for (const Json& item : userSetting(context, "hub.templateOrder"))
+				if (item != name)
+					order.push_back(item);
+				else if (!newName.empty())
+					order.push_back(newName);
+			context.call("settings.set", {{"key", "hub.templateOrder"}, {"value", std::move(order)}});
+		};
 		addControl(engine,
 			{"project.renameTemplate", 1,
 				"Renames the project template name (see project.templates) to newName, which must be a file name "
-				"that no other template has. Returns the template's new file.",
+				"that no other template has; its place in hub.templateOrder follows. Returns the template's new file.",
 				objectSchema({{"name", stringSchema}, {"newName", stringSchema}}, {"name", "newName"}), fileResult,
 				false},
-			[templateFile](CommandContext& context)
+			[templateFile, followOrder](CommandContext& context)
 			{
-				const fs::path file = templateFile(context.parameters().at("name").get<std::string>());
+				const std::string name = context.parameters().at("name").get<std::string>();
+				const fs::path file = templateFile(name);
 				const std::string newName = context.parameters().at("newName").get<std::string>();
 				const std::string problem = fileNameProblem(newName);
 				require(problem.empty(), problem);
@@ -701,19 +744,24 @@ namespace gnubase::engine
 					"there is a template " + newName + " already");
 				fs::rename(file, renamed, error);
 				require(!error, "cannot rename the template: " + error.message());
+				followOrder(context, name, newName);
 				return Json{{"file", renamed.u8string()}};
 			});
 		addControl(engine,
 			{"project.deleteTemplate", 1,
 				"Deletes the project template name (see project.templates): its file goes, and new projects can't "
-				"start from it any more. The media it refers to stay. Returns the file deleted.",
+				"start from it any more, and it leaves hub.templateOrder. The media it refers to stay. Returns the "
+				"file "
+				"deleted.",
 				objectSchema({{"name", stringSchema}}, {"name"}), fileResult, false},
-			[templateFile](CommandContext& context)
+			[templateFile, followOrder](CommandContext& context)
 			{
-				const fs::path file = templateFile(context.parameters().at("name").get<std::string>());
+				const std::string name = context.parameters().at("name").get<std::string>();
+				const fs::path file = templateFile(name);
 				std::error_code error;
 				fs::remove(file, error);
 				require(!error, "cannot delete the template: " + error.message());
+				followOrder(context, name, {});
 				return Json{{"file", file.u8string()}};
 			});
 	}
