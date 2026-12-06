@@ -29,7 +29,7 @@ namespace gnubase::engine::metronome
 
 		Json patternSchema()
 		{
-			return object({{"name", {{"type", "string"}, {"minLength", 1}}},
+			return object({{"name", {{"type", "string"}, {"minLength", 1}}}, {"default", {{"type", "boolean"}}},
 							  {"accents",
 								  {{"type", "array"}, {"minItems", 1}, {"maxItems", g_maxClicks},
 									  {"items", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_accents}}}}}},
@@ -58,6 +58,22 @@ namespace gnubase::engine::metronome
 		bool named(const Json& item, const std::string& name)
 		{
 			return item.is_object() && item.contains("name") && item.at("name") == name;
+		}
+
+		Json defaultName(const Json& list)
+		{
+			Json fallback = nullptr;
+			for (const Json& item : list)
+			{
+				if (!validate(item, patternSchema()).empty())
+					continue;
+				if (item.value("default", false))
+					return item.at("name");
+				// Libraries written before default selection used the factory pattern named Default.
+				if (!item.contains("default") && named(item, "Default"))
+					fallback = item.at("name");
+			}
+			return fallback;
 		}
 
 		class PatternLibrary
@@ -99,8 +115,9 @@ namespace gnubase::engine::metronome
 						else
 							patterns.push_back(item);
 					}
+					const Json selected = defaultName(patterns);
 					result.push_back({{"numerator", sig.numerator}, {"denominator", sig.denominator},
-						{"patterns", std::move(patterns)}});
+						{"default", selected}, {"patterns", std::move(patterns)}});
 				}
 				std::sort(result.begin(), result.end(),
 					[](const Json& a, const Json& b)
@@ -135,6 +152,29 @@ namespace gnubase::engine::metronome
 		};
 	}
 
+	std::vector<ClickPattern> patternDefaults(const Json& library)
+	{
+		std::vector<ClickPattern> result;
+		for (const Json& group : library.at("signatures"))
+		{
+			const time::TimeSignature sig{group.at("numerator").get<int>(), group.at("denominator").get<int>()};
+			for (const Json& pattern : group.at("patterns"))
+				if (pattern.at("name") == group.at("default"))
+				{
+					const auto accents = pattern.at("accents").get<std::vector<uint8_t>>();
+					if (accents != defaultPattern(sig).accents)
+						result.push_back({sig, accents});
+					break;
+				}
+		}
+		return result;
+	}
+
+	bool hasPatternDefaults(const std::filesystem::path& directory)
+	{
+		return !patternDefaults(PatternLibrary(directory).get()).empty();
+	}
+
 	void registerPatternLibrary(Engine& engine)
 	{
 		const auto library = std::make_shared<PatternLibrary>(engine.settingsDirectory());
@@ -142,14 +182,17 @@ namespace gnubase::engine::metronome
 			{"denominator", {{"type", "integer"}, {"enum", {1, 2, 4, 8, 16}}}}};
 		const Json group =
 			object({{"numerator", sigFields.at("numerator")}, {"denominator", sigFields.at("denominator")},
+					   {"default", {{"type", {"string", "null"}}}},
 					   {"patterns", {{"type", "array"}, {"items", patternSchema()}}}},
-				{"numerator", "denominator", "patterns"});
+				{"numerator", "denominator", "patterns", "default"});
 		engine.registerCommand(
 			{"metronome.patternLibrary", 1,
 				"Lists named click patterns grouped by signature. Each signature starts with factory Default: "
 				"one click per beat, accent 1 then 2. Patterns, including Default, can be edited, renamed and removed. "
 				"An empty group stays empty. Names are unique within each signature. file, readOnly and problems "
-				"describe the user library; unreadable entries stay in the file. This library never edits the project.",
+				"describe the user library; unreadable entries stay in the file. default is the selected new-project "
+				"pattern name, or null for the standard one-click-per-beat fallback. Older libraries use the pattern "
+				"named Default. This library never edits an existing project.",
 				object(Json::object()),
 				object({{"signatures", {{"type", "array"}, {"items", group}}}, {"file", {{"type", {"string", "null"}}}},
 						   {"readOnly", {{"type", "boolean"}}},
@@ -161,7 +204,10 @@ namespace gnubase::engine::metronome
 			{"addPatternSignature", "Adds a signature with a Default pattern."},
 			{"savePatternPreset", "Saves or replaces a named pattern: 1-64 clicks, accents 1-4 or 0 for mute."},
 			{"renamePatternPreset", "Renames a pattern; refuses a name already used in that signature."},
-			{"removePatternPreset", "Removes a named pattern, including unreadable entries; keeps the signature."}};
+			{"removePatternPreset", "Removes a named pattern, including unreadable entries; keeps the signature."},
+			{"setDefaultPattern",
+				"Selects a named pattern for new empty projects. Empty name or null restores the "
+				"standard one-click-per-beat pattern. Existing projects and templates keep their patterns."}};
 		for (const auto& entry : actions)
 		{
 			const std::string& action = entry.first;
@@ -170,6 +216,8 @@ namespace gnubase::engine::metronome
 			if (action != "addPatternSignature")
 			{
 				fields["name"] = patternSchema().at("properties").at("name");
+				if (action == "setDefaultPattern")
+					fields["name"] = {{"type", {"string", "null"}}};
 				required.push_back("name");
 			}
 			if (action == "savePatternPreset" || action == "renamePatternPreset")
@@ -182,7 +230,8 @@ namespace gnubase::engine::metronome
 				{"metronome." + action, 1,
 					entry.second +
 						" Changes the persistent user library, never the project or transport. "
-						"Emits metronome.patternLibraryChanged. New-project defaults are not selected here.",
+						"Emits metronome.patternLibraryChanged. A selected default follows rename and replacement; "
+						"removing it restores the standard one-click-per-beat pattern for new projects.",
 					object(std::move(fields), std::move(required)), object(Json::object()), false},
 				[library, action = std::string(action)](CommandContext& context)
 				{
@@ -192,12 +241,26 @@ namespace gnubase::engine::metronome
 						{
 							if (action == "addPatternSignature")
 								return;
+							if (action == "setDefaultPattern")
+							{
+								const Json& name = p.at("name");
+								const bool reset = name.is_null() || name.get_ref<const std::string&>().empty();
+								if (!reset &&
+									!std::any_of(list.begin(), list.end(), [&](const Json& item)
+										{ return validate(item, patternSchema()).empty() && item.at("name") == name; }))
+									throw CommandError("no readable click pattern " + name.get<std::string>());
+								for (Json& item : list)
+									if (validate(item, patternSchema()).empty())
+										item["default"] = !reset && item.at("name") == name;
+								return;
+							}
 							const std::string name = p.at("name").get<std::string>();
+							const bool selected = defaultName(list) == name;
 							const auto found = std::find_if(
 								list.begin(), list.end(), [&](const Json& item) { return named(item, name); });
 							if (action == "savePatternPreset")
 							{
-								const Json item = {{"name", name}, {"accents", p.at("accents")}};
+								const Json item = {{"name", name}, {"accents", p.at("accents")}, {"default", selected}};
 								if (found == list.end())
 									list.push_back(item);
 								else
@@ -223,6 +286,7 @@ namespace gnubase::engine::metronome
 											[&](const Json& item) { return named(item, next); }))
 										throw CommandError("click pattern name already used");
 									(*found)["name"] = next;
+									(*found)["default"] = selected;
 								}
 							}
 						});
