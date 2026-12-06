@@ -4316,6 +4316,22 @@ namespace
 
 		void write(double decibels) { run(client, "channel.set", {{"channel", channel}, {"volume", decibels}}); }
 
+		int64_t cursor() { return run(client, "transport.get").at("position").get<int64_t>(); }
+
+		void writeAfter(int64_t samples, double decibels)
+		{
+			REQUIRE(waitPast(client, cursor() + samples));
+			write(decibels);
+		}
+
+		std::vector<double> values()
+		{
+			std::vector<double> values;
+			for (const Written& point : writtenPoints(client, track, lane))
+				values.push_back(point.value);
+			return values;
+		}
+
 		void previousCurve()
 		{
 			run(client, "automationPoint.add",
@@ -4917,49 +4933,35 @@ TEST_CASE("a stop with return to start punches out where playback was (p. 885)",
 	CHECK(points[3].position == 96000);
 }
 
-TEST_CASE("punching out applies spike detection in milliseconds and reduction by the parameter's range (p. 894)",
-	"[integration]")
+TEST_CASE("punching out applies spike detection in milliseconds (p. 894)", "[integration][realtime]")
 {
+	// A wall-clock deadline: the first -20 is only a spike if the writes around it land within 200 ms.
 	WritePass pass;
-	const auto cursor = [&pass] { return run(pass.client, "transport.get").at("position").get<int64_t>(); };
-	const auto writeAfter = [&](int64_t samples, double decibels)
-	{
-		REQUIRE(waitPast(pass.client, cursor() + samples));
-		pass.write(decibels);
-	};
-	const auto values = [&pass]
-	{
-		std::vector<double> values;
-		for (const Written& point : writtenPoints(pass.client, pass.track, pass.lane))
-			values.push_back(point.value);
-		return values;
-	};
+	run(pass.client, "automation.set", {{"spikeDetectionRange", 200}}); // 9600 samples at 48 kHz
+	pass.writeAfter(4800, -3.0);
+	pass.writeAfter(128, -20.0); // its neighbours a few blocks apart: a spike
+	pass.writeAfter(128, -3.0);
+	pass.writeAfter(7200, -20.0); // its neighbours more than 14400 samples apart: kept
+	pass.writeAfter(7200, -3.0);
+	REQUIRE(waitPast(pass.client, pass.cursor() + 1200));
+	run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
+	CHECK(pass.values() == std::vector<double>{-3.0, -3.0, -20.0, -3.0, -3.0}); // the last one latches at the punch out
+}
 
-	SECTION("spike detection: 200 ms are 9600 samples at 48 kHz")
-	{
-		run(pass.client, "automation.set", {{"spikeDetectionRange", 200}});
-		writeAfter(4800, -3.0);
-		writeAfter(1200, -20.0); // its neighbours some 2400 samples apart: a spike
-		writeAfter(1200, -3.0);
-		writeAfter(7200, -20.0); // its neighbours more than 9600 samples apart: kept
-		writeAfter(7200, -3.0);
-		REQUIRE(waitPast(pass.client, cursor() + 1200));
-		run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
-		CHECK(values() == std::vector<double>{-3.0, -3.0, -20.0, -3.0, -3.0}); // the last one latches at the punch out
-	}
-	SECTION("reduction: 100 % removes a point within 0.15 dB of the line, 50 % keeps one 0.1 dB off it")
-	{
-		const int level = GENERATE(50, 100);
-		CAPTURE(level);
-		run(pass.client, "automation.set", {{"reductionLevel", level}});
-		writeAfter(4800, -3.0);
-		writeAfter(1200, -3.1);
-		writeAfter(1200, -3.0);
-		REQUIRE(waitPast(pass.client, cursor() + 1200));
-		run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
-		CHECK(values() ==
-			(level == 100 ? std::vector<double>{-3.0, -3.0, -3.0} : std::vector<double>{-3.0, -3.1, -3.0, -3.0}));
-	}
+TEST_CASE("punching out applies reduction by the parameter's range (p. 894)", "[integration]")
+{
+	// 100 % removes a point within 0.15 dB of the line, 50 % keeps one 0.1 dB off it.
+	const int level = GENERATE(50, 100);
+	CAPTURE(level);
+	WritePass pass;
+	run(pass.client, "automation.set", {{"reductionLevel", level}});
+	pass.writeAfter(4800, -3.0);
+	pass.writeAfter(1200, -3.1);
+	pass.writeAfter(1200, -3.0);
+	REQUIRE(waitPast(pass.client, pass.cursor() + 1200));
+	run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
+	CHECK(pass.values() ==
+		(level == 100 ? std::vector<double>{-3.0, -3.0, -3.0} : std::vector<double>{-3.0, -3.1, -3.0, -3.0}));
 }
 
 TEST_CASE("in touch mode the parameter returns to the previous value over the return time (p. 894)", "[integration]")
