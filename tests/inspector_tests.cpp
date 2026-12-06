@@ -1910,8 +1910,8 @@ TEST_CASE("the toolbar's setup pane shows, hides and orders its sections, with p
 	ui::Docking& docking = window.app.appUi().docking();
 	const std::vector<std::string> defaults = docking.sections("project", "toolbar");
 	CHECK(defaults ==
-		std::vector<std::string>{"tools", "autoScroll", "zoomPresets", "snap", "gridType", "quantize", "color", "nudge",
-			"trackVisibility", "states", "rootKey", "zones"});
+		std::vector<std::string>{"tools", "automationMode", "autoScroll", "zoomPresets", "snap", "gridType", "quantize",
+			"color", "nudge", "trackVisibility", "states", "rootKey", "zones"});
 	const auto openPane = [&window]
 	{
 		if (!hasClass(window.app, "#toolbar-setup", "open"))

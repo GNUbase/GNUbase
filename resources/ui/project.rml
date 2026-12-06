@@ -121,6 +121,11 @@
 			<button tool="timeWarp" tool-menu="time-warp-toolbar-menu" class="icon-only" title="Time Warp"><svg class="icon" src="../icons/tool-timewarp.svg"/></button>
 			<button tool="color" class="icon-only" title="Color"><svg class="icon" src="../icons/tool-color.svg"/><span class="tool-color"/></button>
 		</div>
+		<!-- The Automation Mode section (reference manual p. 59): Open Automation Panel (p. 882) runs window.automation, as
+		     F6 does (docs/features/automation-panel.md). -->
+		<div class="toolbar-section" section="automationMode" label="Automation Mode" default="hidden">
+			<button id="open-automation-panel" class="icon-only" title="Open Automation Panel" onclick="gnubase.ui.command{command = 'window.automation'}"><svg class="icon" src="../icons/layout-automation.svg"/></button>
+		</div>
 		<div class="toolbar-section" section="autoScroll" label="Auto-Scroll">
 			<button id="auto-scroll" type="toggle" title="Auto-Scroll">Auto-Scroll</button>
 			<button id="auto-scroll-settings" class="icon-only" menu="auto-scroll-menu" title="Select Auto-Scroll Settings"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
