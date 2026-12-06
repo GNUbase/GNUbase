@@ -74,7 +74,7 @@
 }
 
 /* The tools' pointers (docs/features/pointers.md): the draw tool's over the event display, where it draws, the
-   erase tool's over the rows it deletes. */
+   erase tool's over the rows it deletes, the mute tool's over the event display, where it mutes. */
 .list-editor[tool=draw] .list-editor-body .list-event-lane
 {
 	cursor: tool-draw;
@@ -83,6 +83,11 @@
 .list-editor[tool=erase] .list-editor-rows .list-row:not(.inactive)
 {
 	cursor: tool-erase;
+}
+
+.list-editor[tool=mute] .list-editor-body .list-event-lane
+{
+	cursor: tool-mute;
 }
 
 .list-editor[tool=zoom] .list-editor-body .list-event-lane

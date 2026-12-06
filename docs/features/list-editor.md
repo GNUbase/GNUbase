@@ -29,7 +29,7 @@ which returns the first message of a .syx file at `path` (from its first F0 to t
 `history.transaction`.
 
 ```
-.list-editor[tool=objectSelection|draw|erase|zoom]   .no-filters, .no-status-line, .no-value-display: hidden
+.list-editor[tool=objectSelection|draw|erase|mute|zoom]   .no-filters, .no-status-line, .no-value-display: hidden
   .toolbar.list-editor-toolbar
     button.list-tool[list-tool]     the tools; .checked for the current one
     #list-insert-type               Insert Event Type, menu #list-insert-type-menu (menuitem[insert-type])
@@ -49,7 +49,8 @@ which returns the first message of a .syx file at `path` (from its first F0 to t
                                     end the stretch the event display shows, in quarter notes
   .list-editor-body                 scrolls vertically
     .list-editor-rows               a .list-row[part][note|controller][type] per event shown (.selected, .inactive
-                                    outside the part editing mode, .at-cursor for the auditioning column's arrow):
+                                    outside the part editing mode, .muted for a muted note or direction, .at-cursor
+                                    for the auditioning column's arrow):
                                     span.list-audition with svg.list-audition-arrow, span.list-type,
                                     textdisplay.list-cell[field=start|
                                     end|length|subtype|value|secondary|channel|attributes] (disabled where the type
@@ -126,7 +127,11 @@ doesn't have (#1580).
   snapped position into the editable part there, the active one first: a note on C3 of the length quantize's length (a
   drag a multiple of it) with the insert velocity, a controller event 1 (modulation) or poly pressure on C3 at 64,
   aftertouch at 64, pitch bend in the middle, program 0, an empty SysEx message. Erase: a click deletes the event, also
-  on its row.
+  on its row. Mute (p. 1255, #719): a click on an event mutes it, or unmutes a muted one, as does a click on a row's
+  empty lane, and a drag from off the events draws the rectangle that toggles the mute of each event it encloses (as
+  the object selection tool's selects them), the events of several parts in one undo step; it selects nothing. Notes
+  (`note.set`'s `mute`) and directions (`controller.set`'s `muted`) have a mute, other events don't, so it leaves
+  them. A muted event's row is `.muted`, and its event is dimmed, without its event color.
 - **Delete and Backspace** (pp. 1255, 1258) delete the selected events, those of several parts in one undo step, while
   the list, the event display or the value display has the keyboard focus, as a press there gives it: the list editor
   takes them before the key commands. While a value is typed they edit its text.
@@ -183,8 +188,8 @@ doesn't have (#1580).
 The setup panes of the toolbar and the info line (p. 1575), which only the project window and the key, drum and in-place
 editors have so far ([docking.md](docking.md)); typing a byte into the MIDI SysEx Editor's main display, which takes it
 in its hexadecimal field instead; the project cursor in the event display (p. 1245); the Focus menu's user presets and
-Setup (the transform editor); text, lyrics and SMF events, which the project has no type for; muting events and the mute
-tool (notes have a mute, `mute`, which only the key and drum editors' mute tool sets so far); key commands other than
+Setup (the transform editor); text, lyrics and SMF events, which the project has no type for; muting controller events
+other than directions, which have no mute in the project yet; key commands other than
 Delete and Backspace, such as zooming with H and G; the zoom tool's rectangle and the zoom history; the status line's
 Track Loop Start/End, as there is no independent track loop yet; nudging, snap and quantize on the toolbar; and windows
 of their own for the key and list editors, which share the editor window.
@@ -218,7 +223,10 @@ of their own for the key and list editors, which share the editor window.
   display; Focus on Event Channels with a SysEx event selected; the selection rectangle in the event display selecting
   the events it encloses, a second one replacing the selection, Shift adding to it and Ctrl (Cmd) toggling within it,
   one released past the window's edge selecting there too, and a click without one deselecting in the empty rest of the
-  display and selecting on a row's empty lane; Delete deleting a selected note and controller event in one undo step,
+  display and selecting on a row's empty lane; the mute tool's pointer, a click muting and unmuting a note and muting a
+  direction in one undo step each, a click on a controller event changing nothing, its rectangle toggling the notes and
+  the direction it encloses in one undo step without selecting, a click on a row's empty lane unmuting its note and one
+  in the empty rest of the display changing nothing; Delete deleting a selected note and controller event in one undo step,
   and Backspace a SysEx message, but not while a value is typed; the MIDI SysEx Editor showing a message's bytes and the
   selected byte in its four fields, a value typed into each, a space into the ASCII field, one it refuses, the F7's
   eight bits, Insert, Delete, the F0 and the F7 kept, Export and Import of a .syx file, an Import of a file without a

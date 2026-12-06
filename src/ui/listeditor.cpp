@@ -69,10 +69,11 @@ namespace gnubase::ui
 			{"articulation", "Articulation"}, // directions (#1112, p. 1291), which have no channel
 		}};
 
-		constexpr std::array<std::pair<const char*, const char*>, 4> g_tools = {{
+		constexpr std::array<std::pair<const char*, const char*>, 5> g_tools = {{
 			{"objectSelection", "Object Selection"},
 			{"draw", "Draw"},
 			{"erase", "Erase"},
+			{"mute", "Mute"},
 			{"zoom", "Zoom"},
 		}};
 
@@ -455,6 +456,7 @@ namespace gnubase::ui
 					row.release = note.at("releaseVelocity").get<double>();
 					row.channel = note.at("channel").get<int>();
 					row.articulations = note.value("articulations", std::vector<std::string>());
+					row.muted = note.value("mute", false);
 					row.unknown = unknownArticulations(map, row.articulations, "attribute");
 					row.editable = item.editable;
 					m_rows.push_back(row);
@@ -476,6 +478,7 @@ namespace gnubase::ui
 					row.data = controller.value("data", std::vector<int>());
 					row.articulation = controller.value("articulation", std::string());
 					row.reset = controller.value("reset", false);
+					row.muted = controller.value("muted", false);
 					row.unknown =
 						row.type == "articulation" && unknownArticulations(map, {row.articulation}, "direction");
 					row.editable = item.editable;
@@ -763,14 +766,15 @@ namespace gnubase::ui
 			if (row == nullptr)
 				continue;
 			setClass(element, "selected", selected(*row));
+			setClass(element, "muted", row->muted);
 			for (const auto& [field, name] : g_fields)
 				setAttribute(element->QuerySelector(std::string("textdisplay[field=") + field + "]"), "value",
 					text(*row, field));
 			if (Rml::Element* event = element->QuerySelector(".list-event"))
 			{
-				// The Event Colors menu's color, which is user data (CLAUDE.md, UI conventions); selected events and
-				// those of parts that aren't editable keep the style sheets' look.
-				const std::string color = row->editable && !selected(*row) ? row->color : std::string();
+				// The Event Colors menu's color, which is user data (CLAUDE.md, UI conventions); selected and muted
+				// events and those of parts that aren't editable keep the style sheets' look.
+				const std::string color = row->editable && !selected(*row) && !row->muted ? row->color : std::string();
 				if (attribute(*event, "color") != color)
 				{
 					if (color.empty())
@@ -1298,6 +1302,21 @@ namespace gnubase::ui
 			m_binding.send("controller.remove", {{"part", row.part}, {"controllers", Json::array({row.id})}});
 	}
 
+	void ListEditor::toggleMute(const std::set<std::pair<uint64_t, uint64_t>>& rows)
+	{
+		std::map<std::pair<uint64_t, std::string>, Json> changes;
+		for (const Row& row : m_rows)
+		{
+			if (!row.editable || rows.count(row.key()) == 0)
+				continue;
+			if (row.isNote())
+				changes[{row.part, "note.set"}].push_back({{"id", row.id}, {"mute", !row.muted}});
+			else if (row.type == "articulation")
+				changes[{row.part, "controller.set"}].push_back({{"id", row.id}, {"muted", !row.muted}});
+		}
+		edit(std::move(changes));
+	}
+
 	Json ListEditor::eventJson(const Row& row) const
 	{
 		for (const Json& part : m_project.at("midiParts"))
@@ -1738,11 +1757,12 @@ namespace gnubase::ui
 			}
 			return;
 		}
-		if (m_tool == "objectSelection" && lane != nullptr && closest(target, "list-event", root) == nullptr)
+		if ((m_tool == "objectSelection" || m_tool == "mute") && lane != nullptr &&
+			closest(target, "list-event", root) == nullptr)
 		{
 			// A press in the event display off the events starts the selection rectangle (p. 1255). A release
 			// without a drag does what the press did before: the empty rest deselects, a row's empty lane selects
-			// its event, with Ctrl (Cmd) or Shift toggling it.
+			// its event, with Ctrl (Cmd) or Shift toggling it. The mute tool's rectangle mutes instead.
 			m_gesture = Gesture::Select;
 			m_laneLeft = lane->GetAbsoluteOffset(Rml::BoxArea::Border).x;
 			m_laneWidth = std::max(lane->GetBox().GetSize(Rml::BoxArea::Border).x, 1.0F);
@@ -1763,6 +1783,13 @@ namespace gnubase::ui
 		if (m_tool == "erase")
 		{
 			erase(*row);
+			return;
+		}
+		if (m_tool == "mute")
+		{
+			// A click on an event mutes or unmutes it (p. 1255); the mute tool works in the event display only.
+			if (closest(target, "list-event", root) != nullptr)
+				toggleMute({row->key()});
 			return;
 		}
 		if (const Rml::Element* values = closest(target, "list-value-lane", root); values != nullptr && bar(*row))
@@ -1880,7 +1907,12 @@ namespace gnubase::ui
 			rect->SetClass("shown", false);
 		if (!m_dragged)
 		{
-			if (m_pressed)
+			if (m_tool == "mute")
+			{
+				if (m_pressed)
+					toggleMute({m_pressed->key()});
+			}
+			else if (m_pressed)
 			{
 				const Row& row = *m_pressed;
 				if (m_pressCtrl || m_pressShift)
@@ -1931,6 +1963,11 @@ namespace gnubase::ui
 			{
 				enclosed.insert(row->key());
 			}
+		}
+		if (m_tool == "mute")
+		{
+			toggleMute(enclosed);
+			return;
 		}
 		std::set<std::pair<uint64_t, uint64_t>> selection;
 		if (m_pressCtrl) // Ctrl (Cmd) with the rectangle: the enclosed events toggle within the selection
