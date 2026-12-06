@@ -6,11 +6,11 @@ or without the user's preferences (#163, reference manual pp. 1579–1586). Work
 
 ## Profiles
 
-A profile is the files of the settings folder that belong to a user's way of working
-(`settings::g_profileFiles` in `src/engine/settings/profiles.h`): `settings.json`, the user settings (preferences, key
-commands and macros, global workspaces, toolbars and the other UI settings), and `quantize-presets.json`. The recent
-projects, templates and recordings belong to the computer and stay out, as the reference leaves out the studio setup,
-track presets and templates (p. 1579).
+A profile is the files of the settings folder that belong to a user's way of working (`settings::g_profileFiles` in
+`src/engine/settings/profiles.h`): `settings.json`, the user settings (preferences, key commands and macros, global
+workspaces, toolbars and the other UI settings), `quantize-presets.json` and `mixdown-format-presets.json`
+([mixdown.md](mixdown.md)). The recent projects, templates and recordings belong to the computer and stay out, as the
+reference leaves out the studio setup, track presets and templates (p. 1579).
 
 - **Where.** The active profile's files are in the settings folder, where GNUbase reads them; every other profile has
   its folder `profiles/<name>` with its own. `profiles.json` has the active profile's name (`Default` at first) and

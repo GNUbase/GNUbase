@@ -111,3 +111,19 @@
 	white-space: normal;
 	word-break: break-word;
 }
+
+#export-mixdown-dialog #mixdown-format-options-panel
+{
+	display: none;
+	margin: 8dp 12dp 0 12dp;
+}
+
+#export-mixdown-dialog.format-options-open #mixdown-format-options-panel
+{
+	display: block;
+}
+
+#export-mixdown-dialog #mixdown-format-options-panel button
+{
+	margin-left: 6dp;
+}
