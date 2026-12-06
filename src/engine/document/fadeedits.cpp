@@ -13,6 +13,7 @@
 #include "engine/settings/store.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <map>
@@ -72,6 +73,27 @@ namespace gnubase::engine
 			}
 			require(result.length >= 0, std::string(key) + ".length must not be negative");
 			return result;
+		}
+
+		// The parameters of a crossfade's fade in and, after them, of its fade out.
+		const std::array<std::pair<const char*, const char*>, 3> g_curveKeys = {
+			{{"shape", "outShape"}, {"points", "outPoints"}, {"interpolation", "outInterpolation"}}};
+
+		// A crossfade's fade in or fade out with what the parameters change of its curve.
+		Fade curve(const Json& parameters, bool out, const Fade& current)
+		{
+			Json changes = Json::object();
+			for (const auto& [inKey, outKey] : g_curveKeys)
+				if (parameters.contains(out ? outKey : inKey))
+					changes[inKey] = parameters.at(out ? outKey : inKey);
+			try
+			{
+				return fadeFromJson(changes, current);
+			}
+			catch (const std::invalid_argument& error)
+			{
+				throw CommandError(std::string(out ? "the fade out: " : "the fade in: ") + error.what());
+			}
 		}
 
 		// Fades that no longer fit, as a warped event's after a tempo change, may still change as long as they don't
@@ -207,34 +229,49 @@ namespace gnubase::engine
 					throw CommandError("unknown crossfade mode " + parameters.at("mode").dump());
 				crossfade.mode = *mode;
 			}
-			const bool shaped = parameters.contains("shape") || parameters.contains("outShape");
+			// Each fade's curve: a shape, or points with their interpolation, as a fade's (audioEvent.setFades).
+			const auto given = [&parameters](bool out)
+			{
+				return std::any_of(g_curveKeys.begin(), g_curveKeys.end(),
+					[&](const auto& keys) { return parameters.contains(out ? keys.second : keys.first); });
+			};
+			Fade fadeIn = crossfadeCurve(crossfade, false);
+			Fade fadeOut = crossfadeCurve(crossfade, true);
 			switch (crossfade.mode)
 			{
 			case CrossfadeMode::EqualPower:
-				require(!shaped, "equal power crossfades are quarter sines; shapes are for equal gain and custom ones");
-				crossfade.shape = FadeShape::EqualPower;
-				crossfade.outShape = FadeShape::EqualPower;
+				require(!given(false) && !given(true),
+					"equal power crossfades are quarter sines; curves are for equal gain and custom ones");
+				fadeIn = shapedFade(FadeShape::EqualPower);
+				fadeOut = fadeIn;
 				break;
 			case CrossfadeMode::EqualGain:
-				require(!parameters.contains("outShape"),
-					"an equal gain crossfade's fade out mirrors its fade in; outShape is for custom ones");
-				if (parameters.contains("shape"))
-					crossfade.shape = shape(parameters.at("shape"));
-				if (!mirrorShape(crossfade.shape, crossfade.outShape))
+				require(!given(true),
+					"an equal gain crossfade's fade out mirrors its fade in; outShape, outPoints and outInterpolation "
+					"are for custom ones");
+				fadeIn = curve(parameters, false, fadeIn);
+				fadeOut = shapedFade(FadeShape::Linear);
+				if (!mirrorShape(fadeIn.shape, fadeOut.shape))
 				{
 					require(!parameters.contains("shape"),
 						"an equal gain crossfade is linear, exponential, logarithmic or sCurve");
-					crossfade.shape = FadeShape::Linear;
-					crossfade.outShape = FadeShape::Linear;
+					fadeIn.shape = FadeShape::Linear;
+					fadeOut.shape = FadeShape::Linear;
 				}
+				fadeOut.points = mirroredPoints(fadeIn.points);
+				fadeOut.interpolation = fadeIn.interpolation;
 				break;
 			case CrossfadeMode::Custom:
-				if (parameters.contains("shape"))
-					crossfade.shape = shape(parameters.at("shape"));
-				if (parameters.contains("outShape"))
-					crossfade.outShape = shape(parameters.at("outShape"));
+				fadeIn = curve(parameters, false, fadeIn);
+				fadeOut = curve(parameters, true, fadeOut);
 				break;
 			}
+			crossfade.shape = fadeIn.shape;
+			crossfade.points = fadeIn.points;
+			crossfade.interpolation = fadeIn.interpolation;
+			crossfade.outShape = fadeOut.shape;
+			crossfade.outPoints = fadeOut.points;
+			crossfade.outInterpolation = fadeOut.interpolation;
 
 			// Lengths in each event's clip frames, up to the overlap.
 			const time::Samples overlap = out.end - in.start;
@@ -790,10 +827,10 @@ namespace gnubase::engine
 		{ return Json{{"type", "object"}, {"properties", {{key, {{"type", "object"}}}}}, {"required", {key}}}; };
 		const Json point =
 			object({{"position", {{"type", "number"}}}, {"gain", {{"type", "number"}}}}, {"position", "gain"});
+		const Json points = {{"type", "array"}, {"items", point}};
+		const Json interpolation = {{"type", "string"}, {"enum", fadeInterpolationNames()}};
 		const Json fade =
-			object({{"length", integer}, {"shape", shapes}, {"points", {{"type", "array"}, {"items", point}}},
-					   {"interpolation", {{"type", "string"}, {"enum", fadeInterpolationNames()}}}},
-				{});
+			object({{"length", integer}, {"shape", shapes}, {"points", points}, {"interpolation", interpolation}}, {});
 
 		add(engine,
 			{"audioEvent.setFades", 1,
@@ -825,11 +862,15 @@ namespace gnubase::engine
 				"overlap, so the crossfade is symmetric. A new crossfade without mode is the default crossfade (the "
 				"user setting editing.defaultCrossfade). mode equalGain: the fade out mirrors the fade in "
 				"(shape linear, exponential, logarithmic or sCurve), so their gains add up to 1; equalPower: quarter "
-				"sines whose power adds up to 1; custom: shape and outShape of their own. An event fades out into one "
-				"event only. Changing a crossfade keeps what isn't given. After an edit that moves the events apart, "
-				"the crossfade rests and both play their own fades until they overlap like that again. Returns to.",
+				"sines whose power adds up to 1; custom: shape and outShape of their own. Instead of a shape, the fade "
+				"in's curve can be drawn with points and interpolation, the fade out's with outPoints and "
+				"outInterpolation (custom only; equal gain mirrors the fade in's points), as for "
+				"audioEvent.setFades. An event fades out into one event only. Changing a crossfade keeps what isn't "
+				"given. After an edit that moves the events apart, the crossfade rests and both play their own fades "
+				"until they overlap like that again. Returns to.",
 				object({{"from", id}, {"to", id}, {"mode", modes}, {"shape", shapes}, {"outShape", shapes},
-						   {"length", integer}, {"outLength", integer}},
+						   {"points", points}, {"interpolation", interpolation}, {"outPoints", points},
+						   {"outInterpolation", interpolation}, {"length", integer}, {"outLength", integer}},
 					{"from", "to"}),
 				result("event"), false},
 			setCrossfade);

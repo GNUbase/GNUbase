@@ -46,14 +46,7 @@ namespace gnubase::ui
 		fades.length = event.at("length").get<int64_t>();
 		fades.in = engine::fadeFromJson(event.at("fadeIn"));
 		fades.out = engine::fadeFromJson(event.at("fadeOut"));
-		if (const Json& crossfade = event.at("crossfade"); crossfade.is_object())
-		{
-			fades.crossfade.from = crossfade.at("from").get<uint64_t>();
-			fades.crossfade.shape = engine::fadeFromJson({{"shape", crossfade.at("shape")}}).shape;
-			fades.crossfade.outShape = engine::fadeFromJson({{"shape", crossfade.at("outShape")}}).shape;
-			fades.crossfade.length = crossfade.at("length").get<int64_t>();
-			fades.crossfade.outLength = crossfade.at("outLength").get<int64_t>();
-		}
+		fades.crossfade = engine::crossfadeFromJson(event.at("crossfade"));
 		fades.offset = event.at("offset").get<int64_t>();
 		fades.clip = event.at("clip").get<uint64_t>();
 		fades.volume = event.at("volume").get<double>();
@@ -254,9 +247,9 @@ namespace gnubase::ui
 				const double outLength = fades.crossfade.outLength > 0
 					? static_cast<double>(fades.crossfade.outLength) / before.rate
 					: overlap;
-				lane.fades.push_back({event->start, inLength, engine::shapedFade(fades.crossfade.shape), true});
+				lane.fades.push_back({event->start, inLength, engine::crossfadeCurve(fades.crossfade, false), true});
 				lane.fades.push_back(
-					{from.end - outLength, outLength, engine::shapedFade(fades.crossfade.outShape), false});
+					{from.end - outLength, outLength, engine::crossfadeCurve(fades.crossfade, true), false});
 			}
 			else if (in > 0.0)
 			{

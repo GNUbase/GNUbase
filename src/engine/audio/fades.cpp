@@ -154,6 +154,14 @@ namespace gnubase::engine
 		return fade;
 	}
 
+	Fade crossfadeCurve(const Crossfade& crossfade, bool out)
+	{
+		Fade fade = shapedFade(out ? crossfade.outShape : crossfade.shape);
+		fade.points = out ? crossfade.outPoints : crossfade.points;
+		fade.interpolation = out ? crossfade.outInterpolation : crossfade.interpolation;
+		return fade;
+	}
+
 	namespace
 	{
 		// The first point after position.

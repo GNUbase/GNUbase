@@ -41,6 +41,9 @@ namespace gnubase::engine
 
 	Json toJson(const Fade& fade);
 	Json toJson(const Crossfade& crossfade); // null without one
+	// A crossfade as toJson has it, none for null; unknown names and points that aren't valid throw
+	// std::invalid_argument.
+	Crossfade crossfadeFromJson(const Json& json);
 	Json toJson(const AutoFades& settings);
 	// An audio event's volume curve: [{position, volume, curve}], and back, unchecked.
 	Json toJson(const std::vector<VolumePoint>& curve);

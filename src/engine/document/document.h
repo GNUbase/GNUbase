@@ -486,7 +486,8 @@ namespace gnubase::engine
 
 	// A crossfade from the event before (from) into this one, where the two overlap. Both play there: from fades out
 	// over outLength up to its end, this event fades in over length from its start. A length of 0 is the whole
-	// overlap, so equal lengths make the crossfade symmetric.
+	// overlap, so equal lengths make the crossfade symmetric. Each fade's curve is its shape, or its points with their
+	// interpolation, as a Fade's: equal power crossfades have no points, equal gain ones mirror the fade in's.
 	struct Crossfade
 	{
 		ObjectId from = 0; // 0: no crossfade
@@ -495,6 +496,10 @@ namespace gnubase::engine
 		FadeShape outShape = FadeShape::Linear; // the fade out; for equal gain and equal power, derived from shape
 		time::Samples length = 0;               // in this event's clip frames
 		time::Samples outLength = 0;            // in from's clip frames
+		std::vector<FadePoint> points;          // the fade in's
+		FadeInterpolation interpolation = FadeInterpolation::Spline;
+		std::vector<FadePoint> outPoints; // the fade out's; for equal gain, mirroredPoints(points)
+		FadeInterpolation outInterpolation = FadeInterpolation::Spline;
 	};
 
 	inline constexpr double g_minAutoFadeLength = 1.0; // milliseconds
@@ -2112,8 +2117,10 @@ namespace gnubase::engine
 
 	inline bool operator==(const Crossfade& a, const Crossfade& b)
 	{
-		return std::tie(a.from, a.mode, a.shape, a.outShape, a.length, a.outLength) ==
-			std::tie(b.from, b.mode, b.shape, b.outShape, b.length, b.outLength);
+		return std::tie(a.from, a.mode, a.shape, a.outShape, a.length, a.outLength, a.points, a.interpolation,
+				   a.outPoints, a.outInterpolation) ==
+			std::tie(b.from, b.mode, b.shape, b.outShape, b.length, b.outLength, b.points, b.interpolation, b.outPoints,
+				b.outInterpolation);
 	}
 
 	inline bool operator==(const AutoFades& a, const AutoFades& b)
