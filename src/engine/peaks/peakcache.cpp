@@ -37,6 +37,13 @@ namespace gnubase::engine::peaks
 			std::string file;
 			bool generated = false;
 
+			// Fine queries' reader of the audio file, kept open while they come: closing a file that Windows still
+			// writes back can take 100 ms, so the worker closes it, not the command thread. An entry is in
+			// PeakCache::m_readers exactly while it has one.
+			std::mutex readerMutex; // guards the two below
+			std::unique_ptr<AudioFileReader> reader;
+			std::chrono::steady_clock::time_point readerUsed;
+
 			// Holding mutex.
 			Status status() const
 			{
@@ -60,6 +67,8 @@ namespace gnubase::engine::peaks
 		constexpr int g_progressSteps = 20; // progress events at most every 5 %
 		// A temporary peak file this old was left by a writer that crashed; writing one takes moments.
 		constexpr std::chrono::seconds g_staleTemporaryAge = std::chrono::minutes(10);
+		// How long a fine queries' reader stays open after the last one.
+		constexpr std::chrono::seconds g_readerIdle{1};
 
 		// Throws if columns of these channels would be too many values.
 		void checkSize(size_t pixels, const std::vector<int>& channels, int fileChannels)
@@ -74,10 +83,9 @@ namespace gnubase::engine::peaks
 		// Fine zoom reads only this query's span, in fixed blocks. The pixel limit and <256 frames per pixel
 		// bound the span; no whole-file sample buffer or sample-resolution peak file is needed.
 		Columns sampleColumns(
-			const std::string& path, uint64_t start, uint64_t frames, size_t pixels, const std::vector<int>& picked)
+			AudioFileReader& reader, uint64_t start, uint64_t frames, size_t pixels, const std::vector<int>& picked)
 		{
-			const auto reader = AudioFileReader::open(path);
-			const auto channels = static_cast<size_t>(reader->info().channels);
+			const auto channels = static_cast<size_t>(reader.info().channels);
 			std::vector<int> selected = picked;
 			if (selected.empty())
 				for (size_t channel = 0; channel < channels; ++channel)
@@ -91,10 +99,10 @@ namespace gnubase::engine::peaks
 			result.pixels = pixels;
 			result.min.assign(pixels * selected.size(), 0);
 			result.max.assign(pixels * selected.size(), 0);
-			const auto length = static_cast<uint64_t>(reader->info().frames);
+			const auto length = static_cast<uint64_t>(reader.info().frames);
 			if (start >= length)
 				return result;
-			reader->seek(static_cast<time::Samples>(start));
+			reader.seek(static_cast<time::Samples>(start));
 			constexpr size_t block = 4096;
 			std::vector<float> buffer(block * channels);
 			std::vector<float> low(selected.size());
@@ -117,7 +125,7 @@ namespace gnubase::engine::peaks
 					if (frame >= bufferStart + buffered)
 					{
 						bufferStart += buffered;
-						buffered = reader->read(
+						buffered = reader.read(
 							buffer.data(), static_cast<size_t>(std::min<uint64_t>(block, limit - bufferStart)));
 						if (buffered == 0)
 							return result;
@@ -419,7 +427,20 @@ namespace gnubase::engine::peaks
 			checkSize(pixels, channels, data->channels);
 			if (pixels > 0 && pixels <= g_maxPixels && count / pixels < defaultLevels()[0] &&
 				result.status.state == State::Ready)
-				result.columns = sampleColumns(entry->path, start, count, pixels, channels);
+			{
+				const std::scoped_lock lock(entry->readerMutex);
+				if (!entry->reader)
+				{
+					entry->reader = AudioFileReader::open(entry->path);
+					{
+						const std::scoped_lock cacheLock(m_mutex);
+						m_readers.push_back(entry);
+					}
+					m_wake.notify_one();
+				}
+				entry->readerUsed = std::chrono::steady_clock::now();
+				result.columns = sampleColumns(*entry->reader, start, count, pixels, channels);
+			}
 			else
 				source = columnSource(*data, start, count, pixels, channels);
 		}
@@ -461,17 +482,43 @@ namespace gnubase::engine::peaks
 		for (;;)
 		{
 			Job job;
+			std::vector<std::unique_ptr<AudioFileReader>> unused;
 			{
 				std::unique_lock lock(m_mutex);
 				m_busy = false;
 				m_idle.notify_all();
-				m_wake.wait(lock, [this] { return m_stopping || !m_queue.empty(); });
+				const auto ready = [this] { return m_stopping || !m_queue.empty(); };
+				m_wake.wait(lock, [&] { return ready() || !m_readers.empty(); });
+				if (!ready())
+					m_wake.wait_for(lock, g_readerIdle, ready);
 				if (m_stopping)
 					return;
-				job = std::move(m_queue.front());
-				m_queue.pop_front();
-				m_busy = true;
+				// Readers unused for g_readerIdle. try_lock, since a query takes m_mutex while it holds the reader's
+				// mutex, and a reader in use is not unused.
+				const auto now = std::chrono::steady_clock::now();
+				for (auto it = m_readers.begin(); it != m_readers.end();)
+				{
+					std::unique_lock readerLock((*it)->readerMutex, std::try_to_lock);
+					if (readerLock && now - (*it)->readerUsed >= g_readerIdle)
+					{
+						unused.push_back(std::move((*it)->reader));
+						it = m_readers.erase(it);
+					}
+					else
+					{
+						++it;
+					}
+				}
+				if (!m_queue.empty())
+				{
+					job = std::move(m_queue.front());
+					m_queue.pop_front();
+					m_busy = true;
+				}
 			}
+			unused.clear(); // closes them outside the lock
+			if (!job.entry)
+				continue;
 			// Once there is work, not at startup: a cache that is never used touches no folder.
 			sweep(m_settings.fallbackFolder);
 			try
