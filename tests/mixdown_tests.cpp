@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <utility>
@@ -866,4 +867,103 @@ TEST_CASE("mixdowns apply output bus sections with the same latency as channel s
 	const std::vector<float> actual = exported(busProject, output);
 	CHECK(peakOf(actual) > 0.01F);
 	CHECK(firstDifference(actual, exported(reference, referenceOutput)) == -1);
+}
+
+TEST_CASE("mixdown format presets validate settings without changing the project", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json before = run(client, "project.get");
+	const Json history = run(client, "history.get");
+	const Json settings = {{"format", "wav"}, {"sampleRate", 64000}, {"sampleFormat", "float32"},
+		{"channelMode", "split"}, {"broadcastWave", {{"author", "A <writer>"}}}};
+	CHECK(run(client, "mixdown.formatPresets").at("presets").empty());
+	CHECK(run(client, "mixdown.saveFormatPreset", {{"name", "Master"}, {"settings", settings}})
+			  .at("preset")
+			  .at("settings") == settings);
+	for (const Json& bad : {Json{{"format", "mp3"}}, Json{{"format", "flac"}}, Json{{"sampleRate", 1}},
+			 Json{{"sampleFormat", "int8"}}, Json{{"channelMode", "unknown"}}, Json{{"folder", "outside"}}})
+	{
+		Json changed = settings;
+		changed.update(bad);
+		CHECK(!reject(client, "mixdown.saveFormatPreset", {{"name", "Master"}, {"settings", changed}}).empty());
+		CHECK(run(client, "mixdown.formatPresets").at("presets")[0].at("settings") == settings);
+	}
+	CHECK(!reject(client, "mixdown.saveFormatPreset", {{"name", ""}, {"settings", settings}}).empty());
+	CHECK(!reject(client, "mixdown.saveFormatPreset", {{"name", "Incomplete"}, {"settings", Json::object()}}).empty());
+	const Json replacement = {
+		{"format", "flac"}, {"sampleRate", 44100}, {"sampleFormat", "int16"}, {"channelMode", "mono"}};
+	run(client, "mixdown.saveFormatPreset", {{"name", "Master"}, {"settings", replacement}});
+	const Json listed = run(client, "mixdown.formatPresets").at("presets");
+	REQUIRE(listed.size() == 1);
+	CHECK(listed[0].at("settings") == replacement);
+	CHECK(run(client, "project.get") == before);
+	CHECK(run(client, "history.get") == history);
+	CHECK(run(client, "job.list").at("jobs").empty());
+	run(client, "mixdown.removeFormatPreset", {{"name", "Master"}});
+	CHECK(run(client, "mixdown.formatPresets").at("presets").empty());
+	CHECK(!reject(client, "mixdown.removeFormatPreset", {{"name", "Missing"}}).empty());
+}
+
+TEST_CASE("mixdown format presets persist across projects restarts and profiles", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const Json settings = {
+		{"format", "flac"}, {"sampleRate", 44100}, {"sampleFormat", "int16"}, {"channelMode", "mono"}};
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		run(client, "mixdown.saveFormatPreset", {{"name", "Delivery"}, {"settings", settings}});
+		run(client, "project.new");
+		CHECK(run(client, "mixdown.formatPresets").at("presets")[0].at("settings") == settings);
+		run(client, "profile.duplicate", {{"name", "Default"}, {"newName", "Delivery"}});
+		run(client, "mixdown.removeFormatPreset", {{"name", "Delivery"}});
+		run(client, "profile.activate", {{"name", "Delivery"}});
+	}
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		const Json presets = run(client, "mixdown.formatPresets");
+		REQUIRE(presets.at("presets").size() == 1);
+		CHECK(presets.at("presets")[0].at("settings") == settings);
+		CHECK(presets.at("file").is_string());
+		CHECK(presets.at("problems").empty());
+		CHECK(!presets.at("readOnly").get<bool>());
+	}
+}
+
+TEST_CASE("mixdown format presets preserve unreadable entries and respect factory settings", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const auto file = dir.path() / "mixdown-format-presets.json";
+	const Json settings = {
+		{"format", "wav"}, {"sampleRate", 48000}, {"sampleFormat", "int24"}, {"channelMode", "interleaved"}};
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		run(client, "mixdown.saveFormatPreset", {{"name", "Valid"}, {"settings", settings}});
+	}
+	Json document = Json::parse(std::ifstream(file));
+	const Json future = {{"name", "Future"}, {"settings", {{"format", "future"}}}};
+	document["values"]["mixdown.formatPresets"].push_back(future);
+	std::ofstream(file) << document.dump();
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		const Json listed = run(client, "mixdown.formatPresets");
+		CHECK(listed.at("presets").size() == 1);
+		CHECK(listed.at("problems").size() == 1);
+		run(client, "mixdown.saveFormatPreset", {{"name", "Other"}, {"settings", settings}});
+		const Json saved = Json::parse(std::ifstream(file)).at("values").at("mixdown.formatPresets");
+		CHECK(std::find(saved.begin(), saved.end(), future) != saved.end());
+	}
+	const auto before = gnubase::test::readText(file);
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path(), gnubase::midi::makeBackends(), true);
+		Client client(engine);
+		CHECK(run(client, "mixdown.formatPresets").at("presets").empty());
+		run(client, "mixdown.saveFormatPreset", {{"name", "Temporary"}, {"settings", settings}});
+		CHECK(run(client, "mixdown.formatPresets").at("file").is_null());
+	}
+	CHECK(gnubase::test::readText(file) == before);
 }

@@ -14,9 +14,10 @@ namespace gnubase::engine
 	namespace settings
 	{
 		// The files of the settings folder that a profile holds: the user settings (preferences, key commands, global
-		// workspaces, toolbars and the like) and the quantize presets. Not the recent projects, templates and
-		// recordings.
-		inline constexpr std::array<const char*, 2> g_profileFiles = {"settings.json", "quantize-presets.json"};
+		// workspaces, toolbars and the like), the quantize presets and the mixdown format presets. Not the recent
+		// projects, templates and recordings.
+		inline constexpr std::array<const char*, 3> g_profileFiles = {
+			"settings.json", "quantize-presets.json", "mixdown-format-presets.json"};
 
 		// Before the settings are read at startup: if profile.activate chose another profile, the active profile's
 		// files go into its folder (profiles/<name>) and the chosen one's come into the settings folder. Does nothing

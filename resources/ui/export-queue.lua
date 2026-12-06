@@ -4,12 +4,14 @@ local mixdown = ExportMixdown
 local escape, valueOf, checked = mixdown.escape, mixdown.valueOf, mixdown.checked
 mixdown.queueStates = mixdown.queueStates or {}
 local states = mixdown.queueStates
+local queueEvents = {"mixdown.queueChanged", "mixdown.formatPresetsChanged", "project.changed", "project.reset"}
 
 local function stateId(document)
 	return tonumber(tostring(document:GetAttribute("export-queue-state") or ""))
 end
 
 local function state(document) return states[stateId(document)] end
+mixdown.queueState = state
 
 local function set(document, id, value)
 	document:GetElementById(id):SetAttribute("value", tostring(value))
@@ -48,6 +50,8 @@ function mixdown.parameters(document)
 	parameters.sampleRate = tonumber(valueOf(document, "mixdown-sample-rate"))
 	parameters.dither = checked(document, "mixdown-dither")
 	parameters.normalize = checked(document, "mixdown-normalize") and tonumber(valueOf(document, "mixdown-peak")) or nil
+	parameters.broadcastWave = mixdown.fileSettings(document).broadcastWave
+	parameters.conflicts = valueOf(document, "mixdown-conflicts")
 	parameters.channels = {}
 	for _, id in ipairs(st.channels) do
 		if checked(document, "mixdown-channel-" .. id) then parameters.channels[#parameters.channels + 1] = id end
@@ -96,9 +100,12 @@ end
 function mixdown.changed(document, event)
 	if event and event.target_element.id == "mixdown-queue-list" then return end
 	local st = state(document)
-	if st and not st.busy and st.selected then
-		document:GetElementById("mixdown-queue-update"):SetClass("primary", true)
+	if not st or st.busy or st.formatFilling then return end
+	if st.formatPreset and not same(st.formatPreset, mixdown.fileSettings(document)) then
+		st.formatPreset = nil
+		set(document, "mixdown-format-preset", "")
 	end
+	if st.selected then document:GetElementById("mixdown-queue-update"):SetClass("primary", true) end
 end
 
 function mixdown.selectJob(document)
@@ -109,20 +116,11 @@ function mixdown.selectJob(document)
 	if not entry then return end
 	st.busy, st.selected, st.base = true, index, entry.settings
 	local settings = entry.settings
-	for id, key in pairs({name = "name", folder = "folder", format = "format", ["bit-depth"] = "sampleFormat",
-		["channel-mode"] = "channelMode"}) do set(document, "mixdown-" .. id, settings[key]) end
-	-- API-created jobs may use an output rate outside the dialog's standard choices.
-	local select = Element.As.ElementFormControlSelect(document:GetElementById("mixdown-sample-rate"))
-	select:RemoveAll()
-	local found = false
-	for index, rate in ipairs(mixdown.sampleRates) do
-		select:Add(mixdown.numberText(rate) .. " Hz", mixdown.numberText(rate))
-		if rate == settings.sampleRate then select.selection = index; found = true end
-	end
-	if not found then
-		select:Add(mixdown.numberText(settings.sampleRate) .. " Hz", mixdown.numberText(settings.sampleRate))
-		select.selection = #mixdown.sampleRates + 1
-	end
+	for _, key in ipairs({"name", "folder"}) do set(document, "mixdown-" .. key, settings[key]) end
+	st.formatPreset = nil
+	set(document, "mixdown-format-preset", "")
+	mixdown.applyFormat(document, settings)
+	set(document, "mixdown-conflicts", settings.conflicts or "unique")
 	check(document, "mixdown-dither", settings.dither)
 	check(document, "mixdown-normalize", settings.normalize ~= nil)
 	set(document, "mixdown-peak", settings.normalize or -0.3)
@@ -194,6 +192,7 @@ function mixdown.loadQueue(document, project, channels)
 	document:SetAttribute("export-queue-state", mixdown.nextQueueState)
 	states[mixdown.nextQueueState] = st
 	mixdown.useLocators(document)
+	mixdown.loadFormatOptions(document)
 	st.follow = function(event)
 		if event.name == "project.reset" then document:Close()
 		elseif event.name == "mixdown.queueChanged" then
@@ -202,6 +201,7 @@ function mixdown.loadQueue(document, project, channels)
 			if same(st.entries, entries) then return end
 			st.entries, st.selected, st.base = entries, nil, nil
 			showQueue(document)
+		elseif event.name == "mixdown.formatPresetsChanged" then mixdown.refreshFormatPresets(document)
 		elseif event.data.sampleRate and event.data.sampleRate ~= st.rate then
 			for _, key in ipairs({"start", "end"}) do
 				local value = tonumber(valueOf(document, "mixdown-" .. key))
@@ -211,13 +211,13 @@ function mixdown.loadQueue(document, project, channels)
 			st.rate = event.data.sampleRate
 		end
 	end
-	for _, name in ipairs({"mixdown.queueChanged", "project.changed", "project.reset"}) do gnubase.on(name, st.follow) end
+	for _, name in ipairs(queueEvents) do gnubase.on(name, st.follow) end
 	showQueue(document)
 end
 
 function mixdown.closeQueue(document)
 	local st = state(document)
 	if not st then return end
-	for _, name in ipairs({"mixdown.queueChanged", "project.changed", "project.reset"}) do gnubase.off(name, st.follow) end
+	for _, name in ipairs(queueEvents) do gnubase.off(name, st.follow) end
 	states[stateId(document)] = nil
 end

@@ -6,7 +6,7 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
 
 ## In the engine
 
-`src/engine/audio/mixdown.cpp` registers both commands on the audio engine.
+`src/engine/audio/mixdown.cpp` registers the export and file-format preset commands on the audio engine.
 
 - **`mixdown.export`** renders a range of the project, in project samples (by default from the left to the right
   locator), and writes a file per bus or channel in `channels`: output busses, and audio, instrument, group and effect
@@ -128,6 +128,22 @@ rather than silently replacing another entry. Once final publication begins, the
 further cancellation checks. Rendering changes neither the saved queue nor the project's revision, musical undo, live
 graph or transport.
 
+## File format presets
+
+`mixdown.formatPresets` lists user presets (reference manual pp. 1501–1502), each with `name`, `factory` (false) and
+`settings`: `format`, `sampleRate`, `sampleFormat`, `channelMode` and optional `broadcastWave` strings. All four format
+fields are required. The settings use the export command's schema and format checks, so incompatible bit depths,
+unsupported formats and metadata on a non-WAV format are refused. A preset can be used without the UI by adding its
+settings to an export's name, folder, channels and range. It captures no project references, processing options or
+paths.
+
+`mixdown.saveFormatPreset` saves `{name, settings}`, replacing a preset with the same name; `mixdown.removeFormatPreset`
+removes `{name}`. Both emit `mixdown.formatPresetsChanged` with the user's preset names. They change no project,
+revision, undo history, graph or job. The existing versioned preset store keeps them in `mixdown-format-presets.json` in
+the active profile, or only in memory without a settings folder and with factory settings. Profile duplication,
+switching, import and export include this file. Unreadable preset entries are reported in `problems` and preserved in
+the file; `file` and `readOnly` describe the store as other preset libraries do.
+
 ## In the UI
 
 - **File > Export > Audio Mixdown...** (`file.exportMixdown`) opens `resources/ui/export-mixdown.rml`. Its Lua lists the
@@ -157,6 +173,16 @@ graph or transport.
   commands; Add is disabled at 20 jobs and Start Queue Export for an empty queue. The section starts collapsed, and the
   dialog scrolls when expanded to fit smaller windows. Queue events refresh only the bounded definitions; changing
   fields never reads the full project. Closing the dialog starts no job and keeps the project-saved queue.
+- **File Format Presets and Options** expands a section below the settings. Save Preset captures the file type, rate,
+  bit depth, channel mode and enabled Broadcast Wave strings under Preset Name. Selecting a preset restores those
+  fields, keeping the name, folder, channels, range, dither, normalization and conflict policy. Custom output rates are
+  retained. Changing file settings selects Custom Settings; Remove Preset deletes the selected preset. Preset events
+  refresh only their definitions. The section starts collapsed and scrolls with the dialog on smaller windows.
+- **Broadcast Wave** (p. 1496) enables the engine's existing WAV metadata. Description, Author and Reference initially
+  show their preferences, read through `settings.get`; edits affect this export and queued jobs without changing the
+  preferences. Other file types disable these controls and omit the chunk. Selecting a saved job restores its strings.
+  Name Conflicts offers Unique File Names and Overwrite Existing Files, using the existing engine conflict policy;
+  presets leave this choice alone. Always Ask remains pending.
 - **Start Queue Export** calls `mixdown.queueExport` and closes the settings dialog once accepted. The shared render
   progress shows the current phase/channel and remaining job count from the engine, with Cancel for the entire queue. An
   elapsed-time estimate uses overall job progress, initially showing that it is estimating, then remaining seconds and
@@ -172,11 +198,11 @@ graph or transport.
 - Real-time export (p. 1485), with the meters updating.
 - Cycle marker and arranger ranges (p. 1480), and the Effects choices for several channels: dry, and through groups,
   sends and the master (p. 1484).
-- Marker and iXML chunks; the Broadcast Wave chunk in the export dialog.
-- File format presets (p. 1501); naming schemes (pp. 1486–1488); Always Ask for conflicts; After Export (create an audio
-  track, insert into the pool, new project).
-- Keep Dialog Open; a folder chooser and recent paths; Show in Explorer/Finder; channel search and syncing the
-  selection with the mixer.
+- Marker and iXML chunks.
+- Naming schemes (pp. 1486–1488); Always Ask for conflicts; After Export (create an audio track, insert into the pool,
+  new project).
+- Keep Dialog Open; a folder chooser and recent paths; Show in Explorer/Finder; channel search and syncing the selection
+  with the mixer.
 - AIFF files with 32- and 64-bit float samples (p. 1497).
 - Rendering from before the range, so that the effects of events before it are heard in it (p. 1490).
 
@@ -234,3 +260,10 @@ changes, sample-rate changes, custom output rates, missing channel repair and pr
 command hook checks that field edits make no full project reads. A held queue job and an advanced UI clock check the
 estimate and cancellation without fixed waits, and a completed queue verifies both saved formats and ranges in the
 written audio. A log check covers balanced dialog markup and Lua errors.
+
+The file-format preset cases in `tests/mixdown_tests.cpp` check validation, replacement, removal, persistence across
+projects and restarts, profile inclusion and isolation from project state and jobs. The small-window cases in
+`tests/mixdown_ui_tests.cpp` save and recall a preset, keep unrelated settings, restart and remove it, follow an
+external preset change, restore Broadcast Wave strings from the queue, and verify metadata and overwrite behavior in the
+audio file. They use native text fields and selectors without value-field drag timing dependencies and run in Debug and
+Release.

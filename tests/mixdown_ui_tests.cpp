@@ -701,3 +701,99 @@ TEST_CASE("queue selection preserves advanced settings and follows bounded queue
 		}));
 	click(app, "#mixdown-cancel");
 }
+
+TEST_CASE("mixdown format presets restore only file settings in small windows", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	test::UiApp app({1024, height});
+	app.setDpRatio(1);
+	const test::TempDir dir;
+	app.call("transport.set", {{"left", 100}, {"right", 300}});
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	click(app, "#mixdown-format-options-toggle");
+	type(app, "#mixdown-preset-name", "Delivery <preset>");
+	choose(app, "#mixdown-format", 2);
+	choose(app, "#mixdown-bit-depth", -1);
+	choose(app, "#mixdown-sample-rate", -1);
+	choose(app, "#mixdown-channel-mode", 2);
+	click(app, "#mixdown-preset-save");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.formatPresets").at("presets").size() == 1; }));
+	const Json settings = app.call("mixdown.formatPresets").at("presets")[0].at("settings");
+	CHECK(settings.at("format") == "flac");
+	CHECK(settings.at("sampleFormat") == "int16");
+	CHECK(settings.at("sampleRate") == 44100);
+	CHECK(settings.at("channelMode") == "mono");
+	choose(app, "#mixdown-format", -2);
+	type(app, "#mixdown-name", "Keep this name");
+	type(app, "#mixdown-folder", dir.path().u8string());
+	type(app, "#mixdown-start", "120");
+	click(app, "#mixdown-normalize");
+	CHECK(element(app, "#mixdown-normalize").at("attributes").contains("checked"));
+	choose(app, "#mixdown-conflicts", 1);
+	choose(app, "#mixdown-format-preset", 1);
+	CHECK(element(app, "#mixdown-conflicts").at("value") == "overwrite");
+	CHECK(element(app, "#mixdown-format").at("value") == "flac");
+	CHECK(element(app, "#mixdown-name").at("value") == "Keep this name");
+	CHECK(element(app, "#mixdown-folder").at("value") == dir.path().u8string());
+	CHECK(element(app, "#mixdown-start").at("value") == "120");
+	CHECK(element(app, "#mixdown-normalize").at("attributes").contains("checked"));
+	click(app, "#mixdown-cancel");
+	app.restart();
+	app.setDpRatio(1);
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	click(app, "#mixdown-format-options-toggle");
+	choose(app, "#mixdown-format-preset", 1);
+	CHECK(element(app, "#mixdown-format").at("value") == "flac");
+	click(app, "#mixdown-preset-remove");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.formatPresets").at("presets").empty(); }));
+	CHECK(app.call("job.list").at("jobs").empty());
+	app.call("mixdown.saveFormatPreset", {{"name", "External"}, {"settings", settings}});
+	REQUIRE(app.waitUntil([&] { return element(app, "#mixdown-format-preset").at("options").size() == 2; }));
+	choose(app, "#mixdown-format-preset", 1);
+	CHECK(element(app, "#mixdown-preset-name").at("value") == "External");
+	click(app, "#mixdown-cancel");
+}
+
+TEST_CASE("mixdown Broadcast Wave controls reach saved jobs and exported files", "[ui]")
+{
+	test::UiApp app({1024, 600});
+	app.setDpRatio(1);
+	const test::TempDir dir;
+	addTrack(app, dir);
+	app.call("transport.set", {{"left", 0}, {"right", 1000}});
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	type(app, "#mixdown-folder", (dir.path() / "out").u8string());
+	click(app, "#mixdown-format-options-toggle");
+	click(app, "#mixdown-broadcast-wave");
+	CHECK(element(app, "#mixdown-broadcast-wave").at("attributes").contains("checked"));
+	type(app, "#mixdown-broadcast-description", "Description <&>");
+	type(app, "#mixdown-broadcast-author", "An author");
+	type(app, "#mixdown-broadcast-reference", "Reference");
+	choose(app, "#mixdown-conflicts", 1);
+	click(app, "#mixdown-queue-toggle");
+	click(app, "#mixdown-queue-add");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.queueGet").at("entries").size() == 1; }));
+	CHECK(app.call("mixdown.queueGet").at("entries")[0].at("settings").at("broadcastWave").at("author") == "An author");
+	choose(app, "#mixdown-format", 2);
+	CHECK(element(app, "#mixdown-broadcast-wave").at("attributes").contains("disabled"));
+	click(app, "#mixdown-job-1");
+	CHECK(element(app, "#mixdown-broadcast-author").at("value") == "An author");
+	std::filesystem::create_directories(dir.path() / "out");
+	test::writeWav(dir.path() / "out" / "Mixdown.wav", {std::vector<float>(20, 0), 2, 48000});
+	click(app, "#mixdown-export");
+	REQUIRE(app.waitUntil([&] { return !open(app); }));
+	const Json jobs = app.call("job.list").at("jobs");
+	REQUIRE(jobs.size() == 1);
+	const Json files = exported(app, jobs[0].at("id"));
+	const auto reader = engine::AudioFileReader::open(files[0].at("path").get<std::string>());
+	CHECK(reader->info().frames == 1000);
+	CHECK(std::filesystem::path(files[0].at("path").get<std::string>()).filename() == "Mixdown.wav");
+	const auto& broadcast = reader->info().broadcast;
+	REQUIRE(broadcast.has_value());
+	CHECK(broadcast->originator == "An author");
+	CHECK(broadcast->description == "Description <&>");
+	CHECK(broadcast->originatorReference == "Reference");
+}

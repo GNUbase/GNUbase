@@ -132,6 +132,7 @@
 		end
 	</script>
 	<script src="export-queue.lua"/>
+	<script src="export-format.lua"/>
 </head>
 <body onload="ExportMixdown.load(document)" onunload="ExportMixdown.closeQueue(document)"
 	onchange="ExportMixdown.changed(document, event)">
@@ -147,6 +148,29 @@
 				<button id="mixdown-use-locators" onclick="ExportMixdown.useLocators(document)">Use Locators</button>
 				<div id="mixdown-settings"></div>
 			</div>
+		</div>
+		<div class="row">
+			<button id="mixdown-format-options-toggle"
+				onclick="ExportMixdown.toggleFormatOptions(document)">File Format Presets and Options</button>
+		</div>
+		<div id="mixdown-format-options-panel">
+			<div class="field"><span class="label">Preset</span><select id="mixdown-format-preset"
+				onchange="ExportMixdown.selectFormatPreset(document)"></select></div>
+			<div class="field"><span class="label">Preset Name</span><input type="text" class="text" id="mixdown-preset-name"/>
+				<button id="mixdown-preset-save" onclick="ExportMixdown.saveFormatPreset(document)">Save Preset</button>
+				<button id="mixdown-preset-remove" onclick="ExportMixdown.removeFormatPreset(document)">Remove Preset</button></div>
+			<div class="field"><span class="label">Name Conflicts</span><select id="mixdown-conflicts">
+				<option value="unique" selected>Unique File Names</option>
+				<option value="overwrite">Overwrite Existing Files</option>
+			</select></div>
+			<div class="field"><span class="label">Broadcast Wave</span>
+				<input type="checkbox" id="mixdown-broadcast-wave"/></div>
+			<div class="field"><span class="label">Description</span>
+				<input type="text" class="text" id="mixdown-broadcast-description"/></div>
+			<div class="field"><span class="label">Author</span>
+				<input type="text" class="text" id="mixdown-broadcast-author"/></div>
+			<div class="field"><span class="label">Reference</span>
+				<input type="text" class="text" id="mixdown-broadcast-reference"/></div>
 		</div>
 		<div class="row">
 			<button id="mixdown-queue-toggle" onclick="ExportMixdown.toggleQueue(document)">Export Queue</button>
