@@ -20,6 +20,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -55,8 +56,14 @@ namespace
 	// sixteenths are an eighth of a second.
 	struct Fixture
 	{
-		Fixture() : display(app.appUi().showProject())
+		explicit Fixture(ui::Size size = {1200, 800}) : app(size), display(app.appUi().showProject())
 		{
+			app.engine().setCommandRanHook(
+				[this](const std::string& command)
+				{
+					if (command == "event.previewResize")
+						++resizePreviews;
+				});
 			app.call("snap.set", {{"on", true}});
 			test::Audio sine;
 			for (int64_t frame = 0; frame < 2 * g_second; ++frame)
@@ -266,6 +273,9 @@ namespace
 		{
 			click(of(".ape-tool[ape-tool=" + name + "]"));
 			REQUIRE(has(".ape-tool[ape-tool=" + name + "]", "checked"));
+			// An already active selection tool opens its sizing menu.
+			if (name == "objectSelection")
+				app.ui().key(window, "Escape");
 		}
 
 		// The editor window's context: through it a test presses a button and keeps it down, as a mouseup lost
@@ -410,7 +420,8 @@ namespace
 			return found;
 		}
 
-		test::UiApp app{{1200, 800}};
+		std::atomic<size_t> resizePreviews{0}; // outlives the engine and its command hook
+		test::UiApp app;
 		ui::EventDisplay& display;
 		test::TempDir dir;
 		std::filesystem::path file = dir.path() / "sine.wav";
@@ -423,6 +434,304 @@ namespace
 		uint64_t part = 0;
 		uint64_t other = 0; // addOtherPart()'s
 	};
+}
+
+TEST_CASE("audio part resize corners preview both edges without editing until release", "[ui]")
+{
+	const std::string edge = GENERATE("start", "end");
+	const int height = GENERATE(600, 684);
+	CAPTURE(edge, height);
+	Fixture f({1024, height});
+	f.open();
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.settle();
+	const std::string handle = eventSelector(f.second) + " .ape-resize-handle[edge=" + edge + "]";
+	REQUIRE(f.elements(handle).size() == 1);
+	REQUIRE(f.elements(handle).at(0).value("visible", false));
+	const size_t before = f.steps();
+	const Json original = f.event(f.second);
+	const Json bounds = f.box(eventSelector(f.second));
+	f.press({"", 0, f.middle(handle)});
+	const ui::Target to = f.at(edge == "start" ? 0.75 : 1.75, 0);
+	f.moveTo(to);
+	REQUIRE(f.app.waitUntil([&] { return f.resizePreviews.load() > 0; }));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json now = f.box(eventSelector(f.second));
+			return edge == "start" ? now.at("x").get<double>() < bounds.at("x").get<double>() - 10.0
+								   : now.at("width").get<double>() > bounds.at("width").get<double>() + 10.0;
+		}));
+	CHECK(f.event(f.second) == original);
+	CHECK(f.steps() == before);
+	CHECK(f.resizePreviews.load() > 0);
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.second).at("length") == 3 * g_second / 4; }));
+	CHECK(f.event(f.second).at("position") == (edge == "start" ? 3 * g_second / 4 : g_second));
+	CHECK(f.event(f.second).at("offset") == (edge == "start" ? 3 * g_second / 4 : g_second));
+	CHECK(f.steps() == before + 1);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.second) == original; }));
+}
+
+TEST_CASE("audio part resize corners support sizing that moves contents and off grid sizing", "[ui]")
+{
+	const std::string edge = GENERATE("start", "end");
+	Fixture f({1024, 600});
+	f.open();
+	f.click(of(".ape-tool[ape-tool=objectSelection]"));
+	REQUIRE(f.elements("menuitem[ape-sizing=moveContents]").size() == 1);
+	f.click(of("menuitem[ape-sizing=moveContents]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".audio-part-editor[sizing=moveContents]").size() == 1; }));
+	f.snapOff();
+	const std::string handle = eventSelector(f.second) + " .ape-resize-handle[edge=" + edge + "]";
+	const ui::Point from = f.middle(handle);
+	const double desired = edge == "start" ? 1.19 : 1.69;
+	const ui::Target to = f.at(desired, 0);
+	f.drag({"", 0, from}, to);
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.second).at("length") != g_second / 2; }));
+	const Json result = f.event(f.second);
+	const bool start = edge == "start";
+	const int64_t delta =
+		start ? result.at("position").get<int64_t>() - g_second : result.at("length").get<int64_t>() - (g_second / 2);
+	CHECK(std::abs(delta - std::llround(0.19 * g_second)) < 600);
+	CHECK(result.at("position") == g_second + (start ? delta : 0));
+	CHECK(result.at("length") == (g_second / 2) + (start ? -delta : delta));
+	CHECK(result.at("offset") == g_second - (start ? 0 : delta));
+}
+
+TEST_CASE("audio part resize nudge buttons use the chosen sizing mode", "[ui]")
+{
+	const std::string action = GENERATE("startRight", "endRight");
+	CAPTURE(action);
+	Fixture f({1024, 600});
+	f.app.call("snap.set", {{"format", "seconds"}, {"grid", "100ms"}, {"on", false}});
+	f.open();
+	f.click(of(".ape-tool[ape-tool=objectSelection]"));
+	f.click(of("menuitem[ape-sizing=moveContents]"));
+	f.click(of(".ape-nudge-toggle"));
+	f.click(of(eventSelector(f.second)));
+	f.selects({f.second});
+	f.click(of(".ape-nudge[ape-nudge=" + action + "]"));
+	const bool start = action == "startRight";
+	const int64_t length = (g_second / 2) + (start ? -4800 : 4800);
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.second).at("length") == length; }));
+	CHECK(f.event(f.second).at("position") == g_second + (start ? 4800 : 0));
+	CHECK(f.event(f.second).at("offset") == g_second - (start ? 0 : 4800));
+}
+
+TEST_CASE("audio part resize applies to the selected editable events and clamps to the clip", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.open();
+	f.click(of(eventSelector(f.first)));
+	f.click(of(eventSelector(f.second)), 1, {"shift"});
+	f.selects({f.first, f.second});
+	const size_t before = f.steps();
+	const std::string handle = eventSelector(f.second) + " .ape-resize-handle[edge=end]";
+	REQUIRE(f.elements(handle).at(0).value("visible", false));
+	f.drag({"", 0, f.middle(handle)}, f.at(1.75, 0));
+	const bool resized = f.app.waitUntil([&] { return f.event(f.first).at("length") == 3 * g_second / 4; });
+	INFO(f.events().dump());
+	INFO(f.ran("event.resize").dump());
+	REQUIRE(resized);
+	CHECK(f.event(f.second).at("length") == 3 * g_second / 4);
+	CHECK(f.steps() == before + 1);
+	f.settle();
+	f.click(f.spare());
+	f.click(f.at(1.9, 1));
+	f.click(of(eventSelector(f.second)));
+	f.selects({f.second});
+	f.drag({"", 0, f.middle(handle)}, f.outside());
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.second).at("length") == g_second; }));
+	CHECK(f.event(f.second).at("offset") == g_second);
+}
+
+TEST_CASE("audio part resize cancels with Escape and when a later press replaces a lost release", "[ui]")
+{
+	const bool escape = GENERATE(false, true);
+	Fixture f({1024, 600});
+	f.open();
+	const size_t resizedBefore = f.ran("event.resize").size();
+	const Json original = f.event(f.second);
+	const size_t before = f.steps();
+	const std::string handle = eventSelector(f.second) + " .ape-resize-handle[edge=end]";
+	REQUIRE(f.elements(handle).size() == 1);
+	f.press({"", 0, f.middle(handle)});
+	f.moveTo(f.at(1.75, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.resizePreviews.load() > 0; }));
+	if (escape)
+	{
+		f.app.ui().key(f.window, "Escape");
+		f.release();
+	}
+	else
+	{
+		f.moveTo(f.outside());
+		// A later press has to cancel an unfinished gesture even if no mouseup was delivered.
+		f.press(f.spare());
+		f.release();
+	}
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().binding().waiting("event.previewResize") == 0; }));
+	CHECK(f.event(f.second) == original);
+	CHECK(f.steps() == before);
+	CHECK(f.ran("event.resize").size() == resizedBefore);
+}
+
+TEST_CASE("audio part resize follows external edits and stops when the pressed event is removed", "[ui]")
+{
+	const bool remove = GENERATE(false, true);
+	Fixture f({1024, 600});
+	f.open();
+	const size_t resizedBefore = f.ran("event.resize").size();
+	const std::string handle = eventSelector(f.second) + " .ape-resize-handle[edge=end]";
+	REQUIRE(f.elements(handle).size() == 1);
+	f.press({"", 0, f.middle(handle)});
+	f.moveTo(f.at(1.75, 0));
+	if (remove)
+	{
+		f.app.call("event.remove", {{"events", {f.second}}});
+		REQUIRE(f.app.waitUntil([&] { return f.elements(eventSelector(f.second)).empty(); }));
+	}
+	else
+	{
+		f.app.call("event.move", {{"events", {f.second}}, {"delta", g_second / 8}});
+		f.knows(f.second, [](const Json& event) { return event.at("position") == 9 * g_second / 8; });
+	}
+	f.release();
+	if (remove)
+	{
+		CHECK(f.ran("event.resize").size() == resizedBefore);
+	}
+	else
+	{
+		REQUIRE(f.app.waitUntil([&] { return f.event(f.second).at("length") == 5 * g_second / 8; }));
+		CHECK(f.event(f.second).at("position") == 9 * g_second / 8);
+	}
+}
+
+TEST_CASE("audio part resize coalesces previews and rejects answers to cancelled gestures", "[ui]")
+{
+	const bool cancel = GENERATE(false, true);
+	test::CommandHolds holds;
+	Fixture f({1024, 600});
+	const test::ReleaseHolds releaseHolds{holds};
+	f.app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	engine::Client holder(f.app.engine(), "holder");
+	f.open();
+	const size_t resizedBefore = f.ran("event.resize").size();
+	const ui::EngineBinding& binding = f.app.appUi().binding();
+	REQUIRE(f.app.waitUntil([&] { return binding.waiting("project.get") == 0 && binding.waiting("editor.get") == 0; }));
+	const std::string handle = eventSelector(f.second) + " .ape-resize-handle[edge=end]";
+	REQUIRE(f.elements(handle).size() == 1);
+	f.press({"", 0, f.middle(handle)});
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	for (const double seconds : {1.7, 1.8, 1.9})
+		f.moveTo(f.at(seconds, 0));
+	CHECK(binding.waiting("event.previewResize") == 1);
+	if (cancel)
+		f.app.ui().key(f.window, "Escape");
+	holds.release(1);
+	REQUIRE(f.app.waitUntil([&] { return binding.waiting("event.previewResize") == 0; }));
+	f.release();
+	if (cancel)
+	{
+		CHECK(f.event(f.second).at("length") == g_second / 2);
+		CHECK(f.ran("event.resize").size() == resizedBefore);
+	}
+	else
+	{
+		REQUIRE(f.app.waitUntil([&] { return f.event(f.second).at("length") == 7 * g_second / 8; }));
+		CHECK(f.resizePreviews.load() == 2);
+	}
+}
+
+TEST_CASE("audio part resize previews draw the new waveform span and restore it on cancellation", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.open();
+	const size_t resizedBefore = f.ran("event.resize").size();
+	const std::string handle = eventSelector(f.second) + " .ape-resize-handle[edge=end]";
+	REQUIRE(f.elements(handle).size() == 1);
+	f.press({"", 0, f.middle(handle)});
+	f.moveTo(f.at(1.75, 0));
+	const auto waveEndsAt = [&](double end)
+	{
+		// Secondary windows are not painted automatically under Xvfb; explicitly draw before checking a canvas.
+		f.app.ui().screenshot(f.window, of(".ape-display"));
+		Rml::ElementList waves;
+		f.context().GetDocument(0)->QuerySelectorAll(waves, ".ape-waveforms waveform");
+		return std::any_of(waves.begin(), waves.end(),
+			[&](const Rml::Element* element)
+			{
+				const auto* wave = dynamic_cast<const ui::Waveform*>(element);
+				return wave != nullptr && wave->builds() > 0 && !wave->channels().empty() &&
+					std::abs(wave->span().start - 1.0) < 0.01 && std::abs(wave->span().end() - end) < 0.01;
+			});
+	};
+	REQUIRE(f.app.waitUntil([&] { return waveEndsAt(1.75); }));
+	f.app.ui().key(f.window, "Escape");
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return waveEndsAt(1.5); }));
+	CHECK(f.ran("event.resize").size() == resizedBefore);
+}
+
+TEST_CASE("audio part resize corners stay hidden for locked narrow inactive or clipped events", "[ui]")
+{
+	const std::string state = GENERATE("locked", "narrow", "inactive", "clipped");
+	CAPTURE(state);
+	Fixture f({1024, 600});
+	if (state == "locked")
+		f.app.call("event.set", {{"events", {f.second}}, {"lock", true}});
+	if (state == "narrow")
+		f.app.call("event.resize", {{"events", {f.second}}, {"edge", "end"}, {"delta", 100 - (g_second / 2)}});
+	f.open();
+	if (state == "inactive")
+	{
+		f.addOtherPart();
+		f.openParts({f.part, f.other});
+		f.editOtherPartOnly();
+	}
+	if (state == "clipped")
+	{
+		f.app.call("event.resize", {{"events", {f.part}}, {"edge", "end"}, {"delta", -3 * g_second / 4}});
+		REQUIRE(f.app.waitUntil([&] { return f.has(eventSelector(f.second), "clipped-end"); }));
+	}
+	const std::string handle = eventSelector(f.second) + " .ape-resize-handle[edge=end]";
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json found = f.elements(handle);
+			return found.empty() || !found.at(0).value("visible", true);
+		}));
+}
+
+TEST_CASE("audio part resize also works in the lower zone with an independent sizing mode", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.open();
+	f.click(of(".ape-tool[ape-tool=objectSelection]"));
+	f.click(of("menuitem[ape-sizing=moveContents]"));
+	f.app.keys().run("window.lowerZoneEditor", Json::object(), f.app.main(), nullptr);
+	const std::string handle = "#lower-zone " + eventSelector(f.second) + " .ape-resize-handle[edge=end]";
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json found = f.app.ui().dom(std::nullopt, handle, 0).at("elements");
+			return !found.empty() && found.at(0).value("visible", false);
+		}));
+	const Json display = f.app.ui().dom(std::nullopt, "#lower-zone .ape-display", 0).at("elements").at(0).at("box");
+	const Json corner = f.app.ui().dom(std::nullopt, handle, 0).at("elements").at(0).at("box");
+	const ui::Point to{
+		static_cast<int>(std::lround(display.at("x").get<double>() + (display.at("width").get<double>() * 0.875))),
+		static_cast<int>(std::lround(corner.at("y").get<double>() + (corner.at("height").get<double>() / 2.0)))};
+	f.app.ui().drag(std::nullopt, of(handle), {"", 0, to}, {});
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.second).at("length") == 3 * g_second / 4; }));
+	CHECK(f.event(f.second).at("position") == g_second);
+	CHECK(f.elements(".audio-part-editor[sizing=moveContents]").size() == 1);
 }
 
 TEST_CASE("Open Audio Part Editor opens selected audio parts in the audio part editor", "[ui]")

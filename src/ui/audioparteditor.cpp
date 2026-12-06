@@ -10,6 +10,7 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
@@ -130,6 +131,8 @@ namespace gnubase::ui
 	AudioPartEditor::AudioPartEditor(EngineBinding& binding, Rml::Element& root, std::string view)
 		: m_binding(binding), m_root(root.GetObserverPtr()), m_name(std::move(view))
 	{
+		root.SetId("audio-part-editor-" + m_name);
+		root.SetAttribute("sizing", m_sizingMode);
 		std::string tools;
 		for (size_t i = 0; i < g_tools.size(); ++i)
 			tools += std::string(R"(<button class="ape-tool" ape-tool=")") + g_tools[i].second + R"(" title=")" +
@@ -192,6 +195,7 @@ namespace gnubase::ui
 					render();
 			}));
 		makeNudgeMenu();
+		makeSizingMenu();
 		for (const bool nudge : {false, true})
 			m_gridSubscriptions.push_back(m_binding.on(nudge ? "nudge.changed" : "snap.changed",
 				[this, nudge](const engine::Event& event)
@@ -225,6 +229,12 @@ namespace gnubase::ui
 			if (Rml::Element* parent = menu->GetParentNode())
 				parent->RemoveChild(menu);
 		}
+		if (Rml::Element* menu = m_sizingMenu.get())
+		{
+			menu->RemoveEventListener(Rml::EventId::Click, this);
+			if (Rml::Element* parent = menu->GetParentNode())
+				parent->RemoveChild(menu);
+		}
 		if (m_gesture == Gesture::Audition)
 		{
 			try
@@ -246,12 +256,29 @@ namespace gnubase::ui
 		Rml::ElementList buttons;
 		root->QuerySelectorAll(buttons, ".ape-tool");
 		for (Rml::Element* button : buttons)
+		{
 			setClass(button, "checked", attribute(*button, "ape-tool") == audioPartToolName(tool));
+			if (attribute(*button, "ape-tool") == "objectSelection")
+			{
+				if (tool == AudioPartTool::ObjectSelection && m_sizingMenu)
+					button->SetAttribute("menu", m_sizingMenu->GetId());
+				else
+					button->RemoveAttribute("menu");
+			}
+		}
 		root->SetAttribute("tool", audioPartToolName(tool));
 	}
 
 	void AudioPartEditor::show(const Json& project, const Json& view)
 	{
+		if (project != m_project)
+		{
+			++m_projectVersion;
+			if (m_resizeCommitted)
+				clearResize();
+			else if (resizing())
+				m_resizePreview = Json::object();
+		}
 		// After the initial project, project.changed supplies the primary format: a display choice adds no undo step,
 		// and the framework may hand the cached project on again before it reads that choice.
 		if (!m_primaryFormat)
@@ -331,7 +358,7 @@ namespace gnubase::ui
 			const Event event{audio.at("id").get<uint64_t>(), part->first, track, start, start + length, from, to,
 				std::max(audio.value("lane", 0), 0), audio.value("volume", 0.0), audio.value("mute", false),
 				part->second.editable, outside, audio.at("clip").get<uint64_t>(), audio.at("offset").get<int64_t>(),
-				audio.at("length").get<int64_t>(), rate};
+				audio.at("length").get<int64_t>(), rate, audio.value("lock", false)};
 			m_events.push_back(event);
 			m_waves.push_back({event.id, static_cast<size_t>(event.lane), {from, to - from}, file->first, rate,
 				file->second->at("channels").get<int>(),
@@ -363,7 +390,7 @@ namespace gnubase::ui
 	// ends it without its effect: the event's selection went with it, and so may its drag element (renderEvents()).
 	void AudioPartEditor::updateMove()
 	{
-		if (!moving() || !m_pressed)
+		if ((!moving() && !resizing()) || !m_pressed)
 			return;
 		const auto found =
 			std::find_if(m_events.begin(), m_events.end(), [&](const Event& each) { return each.id == m_pressed->id; });
@@ -534,6 +561,9 @@ namespace gnubase::ui
 					setClass(events->GetChild(i), "selected", selected(*found));
 					setClass(events->GetChild(i), "muted", found->mute);
 					setClass(events->GetChild(i), "outside", found->outside);
+					setClass(events->GetChild(i), "locked", found->locked);
+					setClass(events->GetChild(i), "clipped-start", found->shownStart > found->start);
+					setClass(events->GetChild(i), "clipped-end", found->shownEnd < found->end);
 				}
 		}
 		m_aheadEvents.clear();
@@ -549,7 +579,13 @@ namespace gnubase::ui
 		}
 		renderInfo();
 		renderRuler();
+		Rml::ElementList eventElements;
+		root->QuerySelectorAll(eventElements, ".ape-event");
+		for (Rml::Element* element : eventElements)
+			setClass(element, "narrow", element->GetBox().GetSize(Rml::BoxArea::Border).x < 18.0F * dpRatio());
 		renderNudge();
+		resizeAgain();
+		renderResize();
 		if (Rml::Context* context = root->GetContext())
 			context->RequestNextUpdate(0);
 	}
@@ -571,7 +607,7 @@ namespace gnubase::ui
 
 		Rml::Element* kept = nullptr;
 		uint64_t keptId = 0;
-		if (moving() && m_pressed)
+		if ((moving() || resizing()) && m_pressed)
 		{
 			keptId = m_pressed->id;
 			for (int i = 0; i < events.GetNumChildren() && kept == nullptr; ++i)
@@ -595,6 +631,9 @@ namespace gnubase::ui
 			element->SetClass("inactive", !event.editable);
 			element->SetAttribute("part", std::to_string(event.part));
 			element->SetAttribute("event", std::to_string(event.id));
+			if (event.editable)
+				element->SetInnerRML(R"(<div class="ape-resize-handle" edge="start"/>)"
+									 R"(<div class="ape-resize-handle" edge="end"/>)");
 			if (afterKept)
 				events.AppendChild(std::move(element));
 			else
@@ -630,6 +669,144 @@ namespace gnubase::ui
 	TimeFormat AudioPartEditor::rulerFormat() const
 	{
 		return m_rulerFormat.value_or(m_primaryFormat.value_or(TimeFormat::BarsBeats));
+	}
+
+	bool AudioPartEditor::resizing() const
+	{
+		return m_gesture == Gesture::ResizeStart || m_gesture == Gesture::ResizeEnd;
+	}
+
+	void AudioPartEditor::clearResize()
+	{
+		++m_resizeEpoch;
+		m_resizePending = false;
+		m_resizeCommitted = false;
+		m_resizeWanted = m_resizeAsked = m_resizePreview = Json::object();
+		if (m_waveforms)
+			m_waveforms->setEvents(m_waves);
+	}
+
+	Json AudioPartEditor::resizeParameters(Rml::Vector2f mouse) const
+	{
+		if (!m_pressed)
+			return Json::object();
+		Json ids = Json::array();
+		for (const Event* each : selectedEvents())
+			if (each->editable && !each->locked)
+				ids.push_back(each->id);
+		if (ids.empty())
+			return Json::object();
+		const bool start = m_gesture == Gesture::ResizeStart;
+		const double edge = (start ? m_pressed->start : m_pressed->end) + m_pressedAhead.first;
+		const double target = snap(at(mouse).first - m_resizeGrab);
+		return {{"events", ids}, {"edge", start ? "start" : "end"}, {"mode", m_sizingMode},
+			{"delta", samples(target) - samples(edge)}};
+	}
+
+	void AudioPartEditor::resizeAgain()
+	{
+		if (!resizing() || !m_dragged || !m_pressed)
+			return;
+		if (!selected(*m_pressed))
+		{
+			cancel();
+			return;
+		}
+		if (const Rml::Element* root = m_root.get())
+			if (Rml::ElementDocument* document = root->GetOwnerDocument())
+				document->UpdateDocument();
+		m_resizeWanted = resizeParameters(m_draggedTo);
+		askResize();
+	}
+
+	void AudioPartEditor::askResize()
+	{
+		if (m_resizePending || m_resizeWanted.empty() || !resizing() ||
+			(m_resizeWanted == m_resizeAsked && m_resizeVersion == m_projectVersion))
+			return;
+		m_resizePending = true;
+		m_resizeAsked = m_resizeWanted;
+		m_resizeVersion = m_projectVersion;
+		m_binding.send("event.previewResize", m_resizeAsked,
+			[this, epoch = m_resizeEpoch, version = m_projectVersion, asked = m_resizeAsked,
+				alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || epoch != m_resizeEpoch)
+					return;
+				m_resizePending = false;
+				if (!resizing())
+					return;
+				if (version == m_projectVersion && asked == m_resizeWanted)
+				{
+					m_resizePreview = result.ok() ? result.value : Json::object();
+					render();
+				}
+				askResize(); // intermediate pointer positions coalesce into the newest one
+			});
+	}
+
+	void AudioPartEditor::renderResize()
+	{
+		if (!m_root || !m_resizePreview.contains("audioEvents"))
+			return;
+		const TimeContext time = projectTime(m_project);
+		std::vector<EventWaveforms::Event> waves = m_waves;
+		Rml::ElementList elements;
+		m_root->QuerySelectorAll(elements, ".ape-event");
+		for (const Json& audio : m_resizePreview.at("audioEvents"))
+		{
+			const auto found = std::find_if(
+				m_events.begin(), m_events.end(), [&](const Event& each) { return each.id == audio.at("id"); });
+			if (found == m_events.end())
+				continue;
+			bool linear = false;
+			for (const Json& track : m_project.at("tracks"))
+				if (track.at("id") == found->track)
+					linear = track.value("timeBase", std::string("musical")) == "linear";
+			const auto position = audio.at("position").get<int64_t>();
+			const double start =
+				linear ? static_cast<double>(position) / time.sampleRate : time.tempo.toSeconds(position);
+			const double end = start + (audio.at("length").get<double>() / found->rate);
+			const Part& part = m_parts.at(found->part);
+			double from = std::max(start, part.start);
+			double to = std::min(end, part.end);
+			const bool outside = to <= from;
+			if (outside)
+			{
+				from = start;
+				to = end;
+			}
+			for (Rml::Element* element : elements)
+				if (idAttribute(*element, "event") == found->id)
+				{
+					place(*element, from, to, found->lane);
+					setClass(element, "outside", outside);
+				}
+			for (EventWaveforms::Event& wave : waves)
+				if (wave.id == found->id)
+				{
+					wave.time = {from, to - from};
+					wave.offset = audio.at("offset").get<int64_t>() + std::llround((from - start) * found->rate);
+				}
+		}
+		if (m_waveforms)
+			m_waveforms->setEvents(waves);
+	}
+
+	void AudioPartEditor::makeSizingMenu()
+	{
+		const Rml::Element* root = m_root.get();
+		Rml::ElementDocument* document = root->GetOwnerDocument();
+		if (document == nullptr)
+			return;
+		const Rml::ElementPtr holder = document->CreateElement("div");
+		holder->SetInnerRML(R"(<menu id="ape-sizing-)" + m_name +
+			R"(">)"
+			R"(<menuitem ape-sizing="normal" checked="">Normal Sizing</menuitem>)"
+			R"(<menuitem ape-sizing="moveContents">Sizing Moves Contents</menuitem></menu>)");
+		Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+		menu->AddEventListener(Rml::EventId::Click, this);
+		m_sizingMenu = menu->GetObserverPtr();
 	}
 
 	void AudioPartEditor::makeNudgeMenu()
@@ -803,7 +980,10 @@ namespace gnubase::ui
 			return;
 		Json parameters = {{"events", ids}, {step.base == time::TimeBase::Musical ? "ticks" : "delta", step.value}};
 		if (!move)
+		{
 			parameters["edge"] = action == "startLeft" || action == "startRight" ? "start" : "end";
+			parameters["mode"] = m_sizingMode;
+		}
 		edit("Nudge", Json::array({{{"command", move ? "event.move" : "event.resize"}, {"parameters", parameters}}}));
 	}
 
@@ -1034,6 +1214,24 @@ namespace gnubase::ui
 			doubleClick(event);
 			break;
 		case Rml::EventId::Click:
+			if (target->HasAttribute("ape-sizing"))
+			{
+				const std::string mode = attribute(*target, "ape-sizing");
+				if (mode == "normal" || mode == "moveContents")
+				{
+					m_sizingMode = mode;
+					m_root->SetAttribute("sizing", mode);
+					if (const Rml::Element* menu = m_sizingMenu.get())
+						for (int i = 0; i < menu->GetNumChildren(); ++i)
+						{
+							Rml::Element* item = menu->GetChild(i);
+							if (attribute(*item, "ape-sizing") == mode)
+								item->SetAttribute("checked", "");
+							else
+								item->RemoveAttribute("checked");
+						}
+				}
+			}
 			if (target->IsClassSet("ape-nudge-toggle"))
 			{
 				Rml::Element* row = m_root->QuerySelector(".ape-nudge-buttons");
@@ -1078,7 +1276,18 @@ namespace gnubase::ui
 			break;
 		case Rml::EventId::Scroll:
 			if (target->IsClassSet("ape-body")) // the lanes' scroll; the mouse is over other lanes
+			{
 				moveAgain(false);
+				resizeAgain();
+			}
+			break;
+		case Rml::EventId::Keydown:
+			if (resizing() && event.GetParameter("key_identifier", 0) == Rml::Input::KI_ESCAPE)
+			{
+				cancel();
+				render();
+				event.StopPropagation();
+			}
 			break;
 		default:
 			break;
@@ -1087,6 +1296,11 @@ namespace gnubase::ui
 
 	void AudioPartEditor::press(Rml::Event& event)
 	{
+		if (m_resizeCommitted)
+		{
+			clearResize();
+			render();
+		}
 		// The document's mousedown (ProcessEvent) has ended a gesture whose mouseup never came already.
 		m_gesture = Gesture::None;
 		begin(event);
@@ -1098,9 +1312,12 @@ namespace gnubase::ui
 	{
 		listen(false);
 		const Gesture gesture = std::exchange(m_gesture, Gesture::None);
+		const bool sized = gesture == Gesture::ResizeStart || gesture == Gesture::ResizeEnd;
+		if (sized || m_resizeCommitted)
+			clearResize();
 		if (gesture == Gesture::Audition)
 			m_binding.send("audition.stop");
-		return gesture == Gesture::Move || gesture == Gesture::MoveVertical;
+		return sized || gesture == Gesture::Move || gesture == Gesture::MoveVertical;
 	}
 
 	void AudioPartEditor::listen(bool document)
@@ -1109,6 +1326,7 @@ namespace gnubase::ui
 		{
 			listened->RemoveEventListener(Rml::EventId::Mouseup, this);
 			listened->RemoveEventListener(Rml::EventId::Mousedown, this, true);
+			listened->RemoveEventListener(Rml::EventId::Keydown, this, true);
 		}
 		m_listened.reset();
 		if (const Rml::Element* root = m_root.get(); document && root != nullptr)
@@ -1117,6 +1335,7 @@ namespace gnubase::ui
 				owner->AddEventListener(Rml::EventId::Mouseup, this);
 				// In the capture phase: before the press reaches the root or anything else in the document.
 				owner->AddEventListener(Rml::EventId::Mousedown, this, true);
+				owner->AddEventListener(Rml::EventId::Keydown, this, true);
 				m_listened = owner->GetObserverPtr();
 			}
 	}
@@ -1163,6 +1382,17 @@ namespace gnubase::ui
 			{
 				if (!shift && !ctrl)
 					select({}); // a click in the empty display deselects
+				return;
+			}
+			if (const Rml::Element* handle = withAttribute(target, "edge", root);
+				handle != nullptr && handle->IsClassSet("ape-resize-handle") && !pressed->locked)
+			{
+				clearResize();
+				const bool start = attribute(*handle, "edge") == "start";
+				m_gesture = start ? Gesture::ResizeStart : Gesture::ResizeEnd;
+				m_resizeGrab = seconds - (start ? pressed->start : pressed->end) - m_pressedAhead.first;
+				if (!selected(*pressed))
+					select({pressed->id});
 				return;
 			}
 			if (shift)
@@ -1264,6 +1494,11 @@ namespace gnubase::ui
 		if (!dragged(event) || !m_pressed)
 			return; // a click only selects
 		m_draggedTo = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
+		if (resizing())
+		{
+			resizeAgain();
+			return;
+		}
 		updateMoved();
 		preview();
 	}
@@ -1294,6 +1529,25 @@ namespace gnubase::ui
 
 	void AudioPartEditor::release(Rml::Event& event)
 	{
+		if (resizing())
+		{
+			const Json parameters =
+				resizeParameters({event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)});
+			const bool commit = dragged(event) && !parameters.empty() && parameters.at("delta") != 0;
+			listen(false);
+			m_gesture = Gesture::None;
+			if (commit)
+			{
+				m_resizeCommitted = true;
+				edit("Resize", Json::array({{{"command", "event.resize"}, {"parameters", parameters}}}));
+			}
+			else
+			{
+				clearResize();
+				render();
+			}
+			return;
+		}
 		listen(false);
 		const Gesture gesture = std::exchange(m_gesture, Gesture::None);
 		if (gesture == Gesture::None)
@@ -1353,6 +1607,9 @@ namespace gnubase::ui
 	void AudioPartEditor::doubleClick(Rml::Event& event)
 	{
 		if (m_tool != AudioPartTool::ObjectSelection)
+			return;
+		if (const Rml::Element* handle = withAttribute(event.GetTargetElement(), "edge", m_root.get());
+			handle != nullptr && handle->IsClassSet("ape-resize-handle"))
 			return;
 		cancel(); // the second press's move
 		if (const Event* pressed = eventOf(event.GetTargetElement()); pressed != nullptr)
