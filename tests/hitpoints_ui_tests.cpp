@@ -220,9 +220,11 @@ TEST_CASE("Edit Hitpoints off and on while it detects starts one job, and a hitp
 	CHECK(message.find("edited meanwhile") != std::string::npos);
 	CHECK(message.find("Remove All") != std::string::npos);
 
-	// Doing so, the message goes once that detection succeeds.
+	// Doing so, the message goes once that detection succeeds. Edit Hitpoints detects for a clip the editor shows no
+	// hitpoints of, so the clicks wait until it shows none: the engine has them removed before the editor's project
+	// does.
 	f.click(of("#se-remove-hitpoints"));
-	REQUIRE(f.app.waitUntil([&] { return f.hitpoints().empty(); }));
+	f.shown(0);
 	f.click(of("#se-edit-hitpoints"));
 	f.edit();
 	REQUIRE(f.app.waitUntil([&] { return f.text("#se-process-message").empty(); }));
