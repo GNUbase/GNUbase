@@ -649,8 +649,13 @@ namespace gnubase::engine
 			{"articulationMap", track.articulationMap}, {"nameList", track.nameList},
 			{"groupEditing", track.groupEditing}, {"lock", track.lock}};
 		Json quickControls = Json::array();
-		for (const std::optional<AutomationTarget>& slot : track.quickControls)
-			quickControls.push_back(slot ? toJson(*slot) : Json(nullptr));
+		for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
+		{
+			const std::optional<AutomationTarget>& assigned = track.quickControls.at(slot);
+			quickControls.push_back(assigned ? toJson(*assigned) : Json(nullptr));
+			if (assigned && track.quickControlTracks.at(slot) != 0) // another track's parameter (p. 1012)
+				quickControls.back()["track"] = track.quickControlTracks.at(slot);
+		}
 		json["quickControls"] = std::move(quickControls);
 		if (track.frozen)
 			json["frozen"] = {{"path", track.frozen->path}, {"sampleRate", track.frozen->sampleRate},
@@ -2633,7 +2638,12 @@ namespace gnubase::engine
 			// Files from before #195 have no quick controls.
 			if (const Json quickControls = item.value("quickControls", Json::array()); quickControls.is_array())
 				for (size_t slot = 0; slot < track.quickControls.size() && slot < quickControls.size(); ++slot)
+				{
 					track.quickControls[slot] = quickControlTargetFromJson(quickControls.at(slot));
+					if (const Json& entry = quickControls.at(slot);
+						track.quickControls[slot] && entry.contains("track") && entry.at("track").is_number_unsigned())
+						track.quickControlTracks[slot] = entry.at("track").get<ObjectId>();
+				}
 			if (const Json frozen = item.value("frozen", Json()); !frozen.is_null()) // and before #116 none
 			{
 				track.frozen = Freeze{frozen.at("path").get<std::string>(), frozen.at("sampleRate").get<double>(),
