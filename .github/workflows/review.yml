@@ -8,6 +8,9 @@
 # from the base branch; the pull request's commits are only fetched and read by git, never checked out or run. Changes
 # to this workflow take effect once they are on main. Only authors GitHub already knows (owner, members, collaborators,
 # earlier contributors) get a review, so strangers can't spend the API credits.
+# GitHub blocks pull_request_target in public repositories unless an Actions event policy allows it; since 2026-12-02
+# runs without one end in startup_failure. The repository policy "pull_request_target for review and keyword scan"
+# (Settings, Actions, Policies) allows it and push for review.yml and keyword-scan.yml.
 # A push to a pull request from this repository whose new commits only merge other branches (main, a chained pull
 # request) is not reviewed again. Every push to a pull request from a fork is.
 name: Review
