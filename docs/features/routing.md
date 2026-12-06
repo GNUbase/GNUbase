@@ -123,6 +123,17 @@ lists do. The Routing section's Input list offers an audio track an input bus, a
 channel, and leaves out those whose audio would come back to the track (`ui::routesTo`), so that the engine never
 refuses a choice the list makes; the inspector's Input Routing is the same list.
 
+Right-clicking a send row or any of its controls opens its slot menu in the lower-zone mixer, separate mixer windows and
+channel settings. Move to Pre-Fader or Move to Post-Fader names the position that the action sets (p. 556), even when
+another client changes the send while the menu stays open. Add Effect Track to Send (p. 554) opens the existing
+effect-track dialog for that track and send in the source window. It keeps the destination until a track is added; undo
+restores the previous send. Other sends and tracks stay unchanged, subject to the existing send-link settings.
+
+`resources/ui/mixer-send-menu.lua` forwards these actions through the controls' existing change handlers. The document
+listeners also cover rebuilt strips without project reads. A menu retains its source row; removing or rebuilding that
+row cancels its actions. Project resets clear the remembered source even when channel ids are reused, and unloading the
+document removes its reset listener. The menu uses the shared menu styling and adds no styles to other dialogs.
+
 Routing lists in the mixers, inspector, track controls, Add Track and Audio Connections place children immediately after
 their parent and name them as Parent / Child (p. 813). Output, input and send choices follow child-parent edges when
 excluding loops, including off sends and recording inputs. A child can remain a valid input when its downstream parent
@@ -195,11 +206,18 @@ are one transaction and one undo step. The connection and Add Bus styles are sco
 ## Not yet
 
 External devices and Control Room (pp. 35-53); direct routing, an output with several destinations of which one or a sum
-plays (pp. 492-494); send panners and their link to the channel panner (p. 556); send automation. The mixers and channel
-settings still need send-slot context menus; their destination lists already offer Add Effect Track to Send.
+plays (pp. 492-494); send panners and their link to the channel panner (p. 556); send automation.
+
+Send menus in the lower-zone mixer's undocked panel need the generic panel window's section-setup integration; the
+separate F3 mixer windows use their own document and have the menus described above.
 
 ## Checks
 
+- `tests/mixerwindow_tests.cpp`: send-slot menus on the lower-zone mixer, separate mixer and channel settings at
+  1024x600 and 1024x684, including the eighth send, explicit pre/post positions after another client's change, undo,
+  effect creation in the source window, preserving other sends and channels, cancelling a removed source or a menu from
+  the previous project with reused ids, listener cleanup on closing a window, and no malformed RML. These mouse-driven
+  cases run in Debug and Release.
 - `tests/inspector_tests.cpp`: audio sends, child destination labels and feedback exclusion, On and pre/post edits with
   undo, the configured default send level, delayed level gestures with no project reads, selected-track effect creation
   and the section unavailable on MIDI tracks.

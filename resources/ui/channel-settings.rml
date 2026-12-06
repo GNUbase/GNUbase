@@ -5,6 +5,7 @@
 <rml>
 <head>
 	<title>Channel Settings</title>
+	<script src="mixer-send-menu.lua"/>
 	<style>
 		body
 		{
@@ -25,11 +26,16 @@
 		}
 	</style>
 </head>
-<body class="docking">
+<body class="docking" onload="MixerSendMenu.load(document)">
 	<div class="zones">
 		<div id="main-zone" zone="main" focuszone="mixer">
 			<div id="mixer"/>
 		</div>
 	</div>
+	<menu id="mixer-send-slot-menu">
+		<menuitem id="mixer-send-position" onclick="MixerSendMenu.position(document)">Move to Pre-Fader</menuitem>
+		<menuitem id="mixer-send-add-effect"
+			onclick="MixerSendMenu.addEffect(document)">Add Effect Track to Send...</menuitem>
+	</menu>
 </body>
 </rml>
