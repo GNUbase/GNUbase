@@ -60,6 +60,22 @@ namespace gnubase::engine
 			return found->second;
 		}
 
+		Channel& instrumentChannel(Project& project, CommandContext& context)
+		{
+			Channel& channel = findChannel(project, context.parameters());
+			require(hostsInstrument(project.trackById.at(channel.track).type) &&
+					processors::isInstrument(channel.instrument),
+				"the channel has no loaded instrument");
+			return channel;
+		}
+
+		Json instrumentResult(Channel& channel, CommandContext& context)
+		{
+			Json described = toJson(channel);
+			context.emit("channel.changed", {{"channel", described}});
+			return {{"channel", std::move(described)}};
+		}
+
 		struct ChannelParameter
 		{
 			AutomationTarget target;
@@ -902,6 +918,52 @@ namespace gnubase::engine
 				objectSchema({{"channel", idSchema}, {"program", {{"type", "string"}}}}, {"channel", "program"}),
 				objectSchema(Json::object()), false},
 			loadProgram);
+		const Json instrumentResultSchema = objectSchema({{"channel", {{"type", "object"}}}}, {"channel"});
+		addEdit(engine,
+			{"instrument.setActive", 1,
+				"Activates or deactivates the loaded built-in instrument's live source, keeping its parameters, "
+				"A/B banks and MIDI routing. Applies to instrument tracks and rack returns. One undo step; emits "
+				"channel.changed and returns the channel. The flag is saved in native project data.",
+				objectSchema({{"channel", idSchema}, {"active", {{"type", "boolean"}}}}, {"channel", "active"}),
+				instrumentResultSchema, false},
+			"Activate instrument",
+			[](Project& project, CommandContext& context)
+			{
+				Channel& channel = instrumentChannel(project, context);
+				channel.instrumentActive = context.parameters().at("active").get<bool>();
+				return instrumentResult(channel, context);
+			});
+		addEdit(engine,
+			{"instrument.switchSettings", 1,
+				"Switches the loaded built-in instrument's A/B parameter banks. B starts as a copy of A. "
+				"The active bank is channel.settingsB; instrumentParameters holds its values and otherParameters "
+				"the other bank. Applies to instrument tracks and rack returns, including inactive instruments. "
+				"One undo step; emits channel.changed and returns the channel. Both banks persist in native data.",
+				objectSchema({{"channel", idSchema}}, {"channel"}), instrumentResultSchema, false},
+			"Switch instrument A/B settings",
+			[](Project& project, CommandContext& context)
+			{
+				Channel& channel = instrumentChannel(project, context);
+				auto other = channel.otherParameters.value_or(channel.instrumentParameters);
+				channel.otherParameters = channel.instrumentParameters;
+				channel.instrumentParameters = std::move(other);
+				channel.settingsB = !channel.settingsB;
+				return instrumentResult(channel, context);
+			});
+		addEdit(engine,
+			{"instrument.copySettingsToOther", 1,
+				"Applies the loaded built-in instrument's current parameter settings to its other A/B bank, "
+				"creating that bank if needed, without switching banks. Copies parameter values only; samples, "
+				"routing and automation stay. One undo step; emits channel.changed and returns the channel.",
+				objectSchema({{"channel", idSchema}}, {"channel"}), instrumentResultSchema, false},
+			"Apply instrument settings to both banks",
+			[](Project& project, CommandContext& context)
+			{
+				Channel& channel = instrumentChannel(project, context);
+				channel.otherParameters = channel.instrumentParameters;
+				return instrumentResult(channel, context);
+			});
+
 		// One of automationLane.targets: a parameter as parameter.list describes it, or a MIDI target, with its group
 		// and lane.
 		const Json number = {{"type", "number"}};

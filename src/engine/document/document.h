@@ -352,7 +352,7 @@ namespace gnubase::engine
 		// Sampler tracks, instrument tracks that play the built-in sampler (#180): the pool clip whose media file the
 		// sampler plays, or 0 for none (docs/features/sampler-track.md).
 		ObjectId sample = 0;
-		// Sampler tracks: Switch between A/B Settings (reference manual p. 713). While settingsB, instrumentParameters
+		// Instrument A/B Settings (reference manual pp. 713, 982). While settingsB, instrumentParameters
 		// are the B settings and otherParameters the A ones, else the other way round; none until the first switch,
 		// which starts B as a copy of A.
 		bool settingsB = false;
@@ -390,6 +390,8 @@ namespace gnubase::engine
 		// Audio channels: the sends, in the order of their numbers 1 to 8.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
 		std::array<Send, g_maxSends> sends = {};
+		// The loaded instrument stays in the document while its live source is inactive.
+		bool instrumentActive = true;
 	};
 
 	// A channel has at most this many plugin slots (reference manual p. 544).
@@ -2073,12 +2075,14 @@ namespace gnubase::engine
 				   a.panRight, a.panBypass, a.midiVolume, a.midiPan, a.program, a.bank, a.midiChannel, a.device,
 				   a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
 				   a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
-				   a.midiInput, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.notes, a.sections, a.sends) ==
+				   a.midiInput, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.notes, a.sections, a.sends,
+				   a.instrumentActive) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
 				b.panRight, b.panBypass, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel, b.device,
 				b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
 				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
-				b.midiInput, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.notes, b.sections, b.sends);
+				b.midiInput, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.notes, b.sections, b.sends,
+				b.instrumentActive);
 	}
 
 	inline bool operator==(const Slot& a, const Slot& b)
