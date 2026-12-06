@@ -4894,6 +4894,31 @@ TEST_CASE("punching out leaves out the points a pass repeated", "[integration]")
 	CHECK(points[3].shape == "step");
 }
 
+TEST_CASE("parameter.set writes the parameters of write-enabled lanes, the channel strip's too", "[integration]")
+{
+	WritePass pass;
+	const ObjectId gain =
+		idOf(run(pass.client, "automationLane.add",
+				 {{"track", pass.track}, {"target", {{"type", "strip"}, {"parameter", 0}}}, // pre gain
+					 {"write", true}}),
+			"lane");
+	REQUIRE(waitPast(pass.client, 4800));
+	run(pass.client, "parameter.set",
+		{{"channel", pass.channel}, {"target", {{"type", "strip"}, {"parameter", 0}}}, {"value", 6.0}});
+	run(pass.client, "parameter.set", {{"channel", pass.channel}, {"target", {{"type", "volume"}}}, {"value", -3.0}});
+	CHECK(writing(pass.client, gain));
+	CHECK(writing(pass.client, pass.lane));
+	REQUIRE(waitPast(pass.client, 9600));
+	run(pass.client, "automation.punchOut", {{"track", pass.track}});
+	const std::vector<Written> gains = writtenPoints(pass.client, pass.track, gain);
+	REQUIRE(gains.size() == 2);
+	CHECK(gains[0].value == 6.0);
+	CHECK(gains[1].value == 6.0); // latched
+	CHECK(gains[1].shape == "step");
+	REQUIRE(writtenPoints(pass.client, pass.track, pass.lane).size() == 2);
+	CHECK(writtenPoints(pass.client, pass.track, pass.lane)[0].value == -3.0);
+}
+
 namespace
 {
 	std::vector<AutomationPoint> passPoints(std::initializer_list<std::pair<int64_t, double>> values)

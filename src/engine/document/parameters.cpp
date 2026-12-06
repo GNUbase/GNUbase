@@ -899,7 +899,9 @@ namespace gnubase::engine
 				"section's "
 				"parameters likewise (a switch as it is now), unless linked "
 				"is false; a plugin's parameter in one of its slots goes on to the same slot of the others, by as much "
-				"as it moved, when the group links the inserts; all in the same undo step. Returns the parameter.",
+				"as it moved, when the group links the inserts; all in the same undo step. While playback runs, a "
+				"change of a parameter whose automation lane has write on is written as a point of the lane's write "
+				"pass (see automationLane.set and automation.set). Returns the parameter.",
 				objectSchema({{"channel", idSchema}, {"target", targetSchema}, {"value", {{"type", "number"}}},
 								 {"text", {{"type", "string"}}}, {"linked", {{"type", "boolean"}}}},
 					{"channel", "target"}),
@@ -908,6 +910,17 @@ namespace gnubase::engine
 			{
 				Json result = setParameter(project, context, *this);
 				touchParameter(project, context); // the last touched parameter (automation.touched)
+				// A change on a write-enabled lane while playback runs is written as a point of the lane's write
+				// pass, as channel.set's are (reference manual p. 871): instrument, plugin, strip and MIDI effect
+				// parameters too.
+				const Json& parameters = context.parameters();
+				const Channel& channel = project.channels.at(parameters.at("channel").get<ObjectId>());
+				const bool writes = !m_automationPasses.empty() ||
+					std::any_of(project.automation.begin(), project.automation.end(),
+						[](const auto& lane) { return lane.second.write; });
+				if (writes && project.trackById.count(channel.track) != 0)
+					writeAutomationPoint(project, context, channel.track, target(parameters.at("target")),
+						result.at("parameter").at("value").get<double>(), context.call("transport.get"));
 				return result;
 			});
 		add(engine,

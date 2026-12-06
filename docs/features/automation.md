@@ -56,8 +56,9 @@ instrument.
 
 - **Write passes** (#122, reference manual pp. 870-872, 885-894) record parameter changes while playback runs. A lane's
   `write` flag (`automationLane.add` and `automationLane.set`, saved with the project) is its write enable: with it on,
-  a change of the lane's parameter through `channel.set` (volume, pan, panLeft, panRight or mute) while the transport
-  plays is written as a point of the lane's write pass at the project cursor, in the track's time base; the points join
+  a change of the lane's parameter through `channel.set` (volume, pan, panLeft, panRight or mute) or `parameter.set`
+  (any parameter of `parameter.list`: also those of the instrument, the plugins, the channel strip and the MIDI
+  effects; `channel.set`'s pre, eq and strip keys don't write yet) while the transport plays is written as a point of the lane's write pass at the project cursor, in the track's time base; the points join
   that command's undo step. `automation.get`'s `writingLanes` lists the lanes a write pass of which runs now, which with
   `write` is the write status a W button shows: off, enabled, or writing. The pass starts where the control is first
   touched, replaces the lane's points from there on as it writes them ("if you draw over existing events, a new curve is
@@ -138,7 +139,8 @@ instrument.
   round-tripping through the project file; a locate punching out where playback was and the lane writing again only
   after the release, with `continueOnTransportJump` writing on at the new position, rewind punching out per the write
   mode, the right locator in cycle mode punching out there with and without it, touch returning over the return time,
-  and punching out leaving out a repeated point; `removeSpikes` and `reducePoints` on their own.
+  and punching out leaving out a repeated point; `parameter.set` writing a channel strip parameter and the volume;
+  `removeSpikes` and `reducePoints` on their own.
 - `tests/automationtrim_tests.cpp`: write passes in trim mode with the dummy device running: in latch mode a ramp
   keeps its shape, moved by the change from the write to the punch out and itself again after it, touch returns to
   the curve at the punch out, cross-over punches out where the change crosses the curve, Fill to Start trims the curve
