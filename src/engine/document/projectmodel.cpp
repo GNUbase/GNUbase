@@ -4190,8 +4190,11 @@ namespace gnubase::engine
 	// The write modes (#122): a parameter change on a write-enabled lane while playback runs is written as a point
 	// of the lane's write pass at the project cursor (reference manual p. 871). The pass starts where the control is
 	// first touched, replaces the lane's points from there on as it writes them, and ends at a punch out: the
-	// control released in Touch mode, Write clicked off or the lane's writing suspended, playback stopped
-	// (transportCommandRan), or in Cross-Over mode when the value crosses the previous curve.
+	// control released in Touch mode, Write clicked off or the lane's writing suspended, playback stopped, located,
+	// forwarded or rewound (transportCommandRan), the right locator reached in cycle mode (a lap of transport.get
+	// since the pass's last write), or in Cross-Over mode when the value crosses the previous curve. After a jump
+	// the lane is blocked until the control is released or playback stops, unless Continue Writing on Transport Jump
+	// is on (p. 894).
 
 	void ProjectModel::writeChangedChannelAutomation(Project& project, CommandContext& context, const Json& parameters)
 	{
@@ -4256,11 +4259,12 @@ namespace gnubase::engine
 		const Track& track = project.trackById.at(trackId);
 		const int64_t at = cursorInBase(project, track, transport);
 		const bool playing = transport.at("playing").get<bool>();
-		// The cursor came back before the pass's last write in cycle mode: it reached the right locator, where the
-		// pass punched out (reference manual p. 885). Unless Continue Writing on Transport Jump is on, the lane writes
-		// nothing more until the control is released (p. 894); with it, this write starts a pass in the new lap.
-		if (const auto running = m_automationPasses.find(lane->id); playing && running != m_automationPasses.end() &&
-			running->second.active && transport.at("cycle").get<bool>() && at < running->second.lastAt)
+		// The cycle jumped since the pass's last write: playback reached the right locator, where the pass punched
+		// out (reference manual p. 885). Unless Continue Writing on Transport Jump is on, the lane writes nothing more
+		// until the control is released (p. 894); with it, this write starts a pass in the new lap.
+		const auto laps = transport.at("laps").get<uint64_t>();
+		if (const auto running = m_automationPasses.find(lane->id);
+			playing && running != m_automationPasses.end() && running->second.active && running->second.lap != laps)
 		{
 			punchOutLane(project, context, *lane, running->second, transport);
 			if (!m_automationSettings.continueOnTransportJump)
@@ -4345,6 +4349,7 @@ namespace gnubase::engine
 				((pass.lastValue - *original) * (written - *original) < 0.0 || written == *original);
 		pass.lastAt = at;
 		pass.lastValue = written;
+		pass.lap = laps;
 		context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
 		if (crossed)
 			punchOutLane(project, context, *lane, pass, transport);
@@ -4362,12 +4367,10 @@ namespace gnubase::engine
 			return time::rebase({time::TimeBase::Linear, samples}, track.timeBase, project.tempo, project.sampleRate)
 				.value;
 		};
-		// Where the pass punches out: at the cursor, or at the right locator if the cursor went back past the pass's
-		// last write in cycle mode, as it does there (reference manual p. 885).
-		auto linear = transport.at("position").get<int64_t>();
-		if (const auto right = transport.at("right").get<int64_t>();
-			transport.at("cycle").get<bool>() && inBase(linear) < pass.lastAt && inBase(right) >= pass.lastAt)
-			linear = right;
+		// Where the pass punches out: at the cursor, or at the right locator if the cycle jumped since the pass's
+		// last write, as it punches out there (reference manual p. 885).
+		const auto linear = transport.at("laps").get<uint64_t>() != pass.lap ? transport.at("right").get<int64_t>()
+																			 : transport.at("position").get<int64_t>();
 		const int64_t at = inBase(linear);
 		{
 			// The points the pass wrote lose their spikes and what the curve doesn't need (p. 894). The tolerance

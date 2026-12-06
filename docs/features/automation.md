@@ -70,13 +70,14 @@ instrument.
 
 - **The other punch outs** (p. 885): forward and rewind (`transport.locate` by seconds) and a locate while playing
   (to a position or target) punch the running passes out where playback was, not where it went; so does a stop, also
-  with return to start. The cursor reaching the right locator in cycle mode punches a pass out at the right locator;
-  the engine notices it at the pass's next write, punch out or transport command, when the cursor is back before the
-  pass's last write. After such a punch out the control is still held, and the lane writes nothing until it is released
-  (`automation.punchOut`) or playback stops, as the Settings page's Continue Writing on Transport Jump describes
-  (p. 894). With `automation.set`'s `continueOnTransportJump` a locate doesn't punch out: the pass ends where playback
-  was keeping the last value, without the fill options, and the lane writes on at the new position, so that every lap
-  of a cycle can be a pass of its own; forward and rewind still punch out.
+  with return to start. The cursor reaching the right locator in cycle mode punches a pass out at the right locator:
+  the audio thread counts the cycle's jumps (`transport.get`'s `laps`), a pass keeps the count of its last write, and
+  its next write, punch out or transport command that finds the count changed ends it at the right locator, in
+  whatever lap the cursor is by then. After such a punch out the control is still held, and the lane writes nothing
+  until it is released (`automation.punchOut`) or playback stops, as the Settings page's Continue Writing on Transport
+  Jump describes (p. 894). With `automation.set`'s `continueOnTransportJump` a locate doesn't punch out: the pass ends
+  where playback was keeping the last value, without the fill options, and the lane writes on at the new position, so
+  that every lap of a cycle can be a pass of its own; forward and rewind still punch out.
 
 - **Write modes** (`automation.set`'s `writeMode`, a setting like `followsEvents`, default latch; reference manual pp.
   885-887) say how a pass ends at a punch out: touch returns the parameter to the previously set value (a point at the

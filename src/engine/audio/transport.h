@@ -168,6 +168,10 @@ namespace gnubase::engine
 		// Any thread: counts the blocks and requests after which the audio thread played or recorded differently, or
 		// applied a request: a thread that sees it change has the command thread sync.
 		uint64_t changes() const { return m_changes.load(std::memory_order_acquire); }
+		// Any thread: how often cycle playback jumped from the right locator to the left one so far, counted on. The
+		// audio thread counts a jump before it publishes the cursor after it: read after position(), it is at least
+		// as new.
+		uint64_t laps() const { return m_laps.load(std::memory_order_acquire); }
 
 		// Any thread but the audio thread (the cue thread reads it while a device runs): the cursor, where the last
 		// locate goes until the audio thread has applied it, then as of the last block.
@@ -273,6 +277,7 @@ namespace gnubase::engine
 		std::atomic<time::Samples> m_countInStart{-1};
 		std::atomic<uint8_t> m_state{0};
 		std::atomic<uint64_t> m_changes{0};
+		std::atomic<uint64_t> m_laps{0}; // laps()
 		// Written by the audio thread: m_arranger packed, with the generation of the plan its step and section
 		// indices walk, so a reader never pairs the state with another plan (arrangerAndGeneration()).
 		rt::SeqLockPair<int64_t, int64_t> m_arrangerShared;

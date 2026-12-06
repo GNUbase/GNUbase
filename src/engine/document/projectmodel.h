@@ -468,6 +468,7 @@ namespace gnubase::engine
 			int64_t punchIn = 0;                        // where the pass started, in the lane's track time base
 			int64_t lastAt = -1;                        // where the last value was written, -1 before the first
 			double lastValue = 0.0;                     // the last value written
+			uint64_t lap = 0; // transport.get's laps at the last write: a cycle jump since punched the pass out
 			// Trim mode (p. 888): the pass writes the change to the curve it started with (before) as a trim curve,
 			// and the lane's points are that curve trimmed by it.
 			bool trim = false;
@@ -481,11 +482,14 @@ namespace gnubase::engine
 		// Writes the parameters channel.set changed as points of their lanes' write passes, if the lanes write.
 		void writeChangedChannelAutomation(Project& project, CommandContext& context, const Json& parameters);
 		// Writes one parameter change as a point of its lane's write pass at the project cursor, starting the pass if
-		// none runs; punches out if playback doesn't run. transport is the transport.get result to use.
+		// none runs; punches out if playback doesn't run. A pass the cycle jumped out of since its last write punches
+		// out at the right locator first (reference manual p. 885), and then, as a lane a locate punched out, the lane
+		// writes nothing until the control is released or playback stops, unless Continue Writing on Transport Jump
+		// is on (p. 894). transport is the transport.get result to use.
 		void writeAutomationPoint(Project& project, CommandContext& context, ObjectId track,
 			const AutomationTarget& target, double value, const Json& transport);
 		// Ends a lane's write pass at the project cursor, per the write mode and the fill options, or at the right
-		// locator if the cursor went back past the pass in cycle mode. transport is the transport.get result to take
+		// locator if the cycle jumped since the pass's last write. transport is the transport.get result to take
 		// the cursor and the locators from. held: the control is still held where playback jumped with Continue Writing
 		// on Transport Jump, so the pass ends keeping the last value, without the fill options.
 		void punchOutLane(Project& project, CommandContext& context, AutomationLane& lane, AutomationPass& pass,

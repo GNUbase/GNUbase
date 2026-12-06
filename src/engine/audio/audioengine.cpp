@@ -103,13 +103,13 @@ namespace gnubase::engine
 				"midiRecordMode": {"type": "string", "enum": ["newParts", "merge", "replace"]},
 				"midiCycleRecordMode": {"type": "string",
 					"enum": ["mix", "overwrite", "keepLast", "stacked", "mixStacked"]},
-				"lockRecord": {"type": "boolean"}, "recordWaiting": {"type": "boolean"},
+				"lockRecord": {"type": "boolean"}, "recordWaiting": {"type": "boolean"}, "laps": {"type": "integer"},
 				"arranger": {"type": "object", "properties": {"step": {"type": "integer"},
 					"repeat": {"type": "integer"}, "event": {"type": "integer"}}}},
 			"required": ["playing", "recording", "countingIn", "position", "start", "left", "right", "cycle", "startMode",
 				"returnToStart", "punchIn", "punchOut", "preRoll", "preRollAmount", "postRoll", "postRollAmount",
 				"metronome", "audioRecordMode", "midiRecordMode", "midiCycleRecordMode", "lockRecord", "recordWaiting",
-				"arranger"]})");
+				"laps", "arranger"]})");
 		}
 
 		Json noParameters()
@@ -3865,6 +3865,7 @@ namespace gnubase::engine
 			{"midiRecordMode", g_midiRecordModes.at(static_cast<size_t>(settings.midiRecordMode))},
 			{"midiCycleRecordMode", g_midiCycleRecordModes.at(static_cast<size_t>(settings.midiCycleRecordMode))},
 			{"lockRecord", settings.lockRecord}, {"recordWaiting", m_transport.recordWaits()},
+			{"laps", m_transport.laps()}, // after the position: at least as new (a braced list runs in order)
 			{"arranger", arrangerStatus()}};
 	}
 
@@ -4378,7 +4379,9 @@ namespace gnubase::engine
 				"the metronome counts in before a recording from stop (see transport.record); meanwhile playing is "
 				"true, and recording is whether recording starts where playback starts. recordWaiting: a recording "
 				"waits for where it starts, the end of the pre-roll or the punch in at the left locator; meanwhile "
-				"recording is false, and transport.toggle with record cancels it.",
+				"recording is false, and transport.toggle with record cancels it. laps: how often cycle playback "
+				"jumped from the right locator to the left one so far, counted on: a write pass that sees it change "
+				"has reached the right locator (reference manual p. 885).",
 				noParameters(), transportSchema(), true},
 			[this](CommandContext&) { return transportStatus(); });
 	}
