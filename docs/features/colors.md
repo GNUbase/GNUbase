@@ -110,8 +110,8 @@ its track's.
   events in its event display (`.list-event`): Velocity and Pitch the notes, Channel every event with a channel (all
   but SysEx and directions), Part every event, Grid Match every event by its grid position in the bar or off the
   grid, Sound Slot the notes.
-  Selected events and those of parts that aren't editable keep the style sheets' look; a colored one has the color
-  as `background-color` and in its attribute `color`.
+  Selected and muted events and those of parts that aren't editable keep the style sheets' look; a colored one has
+  the color as `background-color` and in its attribute `color`.
 - **Colorize Tracks and Channels** (pp. 1621-1622): user settings on the preferences' Track & Channel Colors page.
   Tracks (`ui.colorizeTracks`) tints the track list's rows of tracks that aren't folders in their tracks' colors, and
   Folder Tracks (`ui.colorizeFolderTracks`) the folders' rows; Mixer Channels (`ui.colorizeMixerChannels`) tints the

@@ -74,6 +74,7 @@ namespace gnubase::ui
 			std::vector<int> data;                  // SysEx
 			std::string articulation;               // a direction's name (#1112)
 			bool reset = false;                     // a direction that is a reset
+			bool muted = false;                     // a note or a direction that doesn't play (p. 1255)
 			std::vector<std::string> articulations; // a note's attributes
 			bool unknown = false; // attributes or a direction that the track's articulation map doesn't have (#1580)
 			bool editable = false;
@@ -117,7 +118,8 @@ namespace gnubase::ui
 		// are in the rows.
 		void dragSelect(Rml::Event& event);
 		// Its release: a drag selects the events the rectangle encloses, a click without one what a press in the
-		// event display off the events does.
+		// event display off the events does. With the mute tool a drag toggles the mute of the enclosed events, and a
+		// click without one that of the row's event.
 		void releaseSelect(Rml::Event& event);
 		void release(Rml::Event& event);
 		void click(Rml::Element& target, bool ctrl);
@@ -194,6 +196,9 @@ namespace gnubase::ui
 		void editBank(const Row& edited, const std::string& typed);
 		void add(int64_t start, int64_t length);
 		void erase(const Row& row);
+		// The mute tool (p. 1255): mutes the rows' notes and directions, or unmutes the muted ones, in one undo step.
+		// Other events have no mute.
+		void toggleMute(const std::set<std::pair<uint64_t, uint64_t>>& rows);
 		// The row's event as the project has it.
 		engine::Json eventJson(const Row& row) const;
 		// Deletes the selected events: Delete and Backspace (pp. 1255, 1258).

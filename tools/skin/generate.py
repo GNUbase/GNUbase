@@ -1242,7 +1242,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".pattern-lane.selected .pattern-lane-name", {"color": c["accent"]}),
         (".pattern-bar", {"background-color": c["accent"]}),
         # The list editor (docs/features/list-editor.md): lines between the rows, the selected rows lit, those
-        # outside the part editing mode dimmed, the events in the event display and the bars of the value display
+        # outside the part editing mode dimmed, the events in the event display (muted ones dimmed, p. 1255) and the
+        # bars of the value display
         (".list-editor-header", {"color": c["textMuted"], "border-bottom-width": f"{widths['hairline']}px",
                                  "border-bottom-color": c["border"]}),
         (".list-editor-rows .list-row", {"border-bottom-width": f"{widths['hairline']}px",
@@ -1253,6 +1254,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".list-event", {"background-color": mix(c["surfaceRaised"], c["accent"], .6),
                          "border-width": f"{widths['hairline']}px", "border-color": c["accent"]}),
         (".list-row.selected .list-event", {"background-color": c["accent2"], "border-color": c["text"]}),
+        (".list-row.muted .list-event", {"background-color": mix(c["surfaceRaised"], c["textMuted"], .55),
+                                         "border-color": c["textMuted"]}),
+        (".list-row.muted.selected .list-event", {"background-color": mix(c["accent2"], c["textMuted"], .65)}),
         (".list-value", {"background-color": c["accent"]}),
         (".list-row.selected .list-value", {"background-color": c["accent2"]}),
         # Docking windows (docs/features/docking.md): zones, the frame of the zone with the keyboard focus, and strips

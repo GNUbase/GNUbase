@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The list editor in the app (#130, docs/features/list-editor.md), driven with ui::Automation as MCP's UI tools drive
 // it: Open List Editor, the event list with every event type, editing values of several events, the MIDI SysEx Editor,
-// the filters bar and the Focus menu, the draw and erase tools, moving events and the value display, the window layout
-// and the status line, and gestures released outside the editor or never released. tests/listeditor_tests.cpp checks
-// the engine's side.
+// the filters bar and the Focus menu, the draw, erase and mute tools, moving events and the value display, the window
+// layout and the status line, and gestures released outside the editor or never released. tests/listeditor_tests.cpp
+// checks the engine's side.
 #include "engine/midi/chords.h"
 #include "engine/midi/midivalues.h"
 #include "engine/time/tempomap.h"
@@ -1610,6 +1610,80 @@ TEST_CASE("the selection rectangle in the event display selects the events it en
 
 	// Selecting is no edit: no undo step came of it.
 	CHECK(f.steps() == before);
+}
+
+TEST_CASE("the mute tool mutes and unmutes notes and directions in the event display, one or a rectangle's", "[ui]")
+{
+	Fixture f;
+	// A direction a quarter in, after the high note (#719, p. 1255): with notes the events that have a mute.
+	const auto direction =
+		f.app
+			.call("controller.add",
+				{{"part", f.part},
+					{"controllers",
+						Json::array(
+							{{{"position", g_quarter}, {"type", "articulation"}, {"articulation", "Staccato"}}})}})
+			.at("controllers")
+			.at(0)
+			.at("id")
+			.get<uint64_t>();
+	REQUIRE(f.app.waitUntil([&] { return f.types().size() == 9; }));
+	const std::string low = row("note", f.low);
+	const std::string high = row("note", f.high);
+	const std::string staccato = row("controller", direction);
+	const std::string volume = row("controller", f.events[0]);
+	const auto noteMuted = [&](uint64_t id) { return f.event("notes", id).value("mute", false); };
+	const auto directionMuted = [&] { return f.event("controllers", direction).value("muted", false); };
+	// The Event Colors color of a row's event, empty in the style sheets' look.
+	const auto color = [&](const std::string& selector)
+	{ return f.elements(selector + " .list-event").at(0).value("attributes", Json::object()).value("color", ""); };
+	REQUIRE(f.app.waitUntil([&] { return !color(low).empty(); })); // Velocity colors at first
+	const std::string velocityColor = color(low);
+	f.tool("mute");
+	f.app.ui().move(f.window, f.at(low + " .list-event-lane", 0.7));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.app.ui().windows().at("cursor").get<std::string>() == "tool-mute");
+	const size_t before = f.steps();
+
+	// A click on an event mutes it, and the list shows it muted, without its velocity color; another click unmutes it
+	// and the color comes back. It selects nothing.
+	f.click(of(low + " .list-event"));
+	REQUIRE(f.app.waitUntil([&] { return noteMuted(f.low) && f.has(low, "muted"); }));
+	CHECK(color(low).empty());
+	CHECK(f.steps() == before + 1);
+	f.click(of(low + " .list-event"));
+	REQUIRE(f.app.waitUntil([&] { return !noteMuted(f.low) && !f.has(low, "muted"); }));
+	CHECK(color(low) == velocityColor);
+	f.click(of(staccato + " .list-event"));
+	REQUIRE(f.app.waitUntil([&] { return directionMuted() && f.has(staccato, "muted"); }));
+	// A controller event has no mute: a click on it changes nothing.
+	f.click(of(volume + " .list-event"));
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().binding().waiting() == 0; }));
+	CHECK(f.steps() == before + 3);
+	CHECK(f.view().at("selection").empty());
+	CHECK(f.view().at("controllerSelection").empty());
+
+	// A rectangle from off the events toggles the mute of each event it encloses, in one undo step: the notes are
+	// muted, the muted direction is unmuted, and the volume event at the start, outside its time range, stays.
+	f.press(f.xAt(staccato + " .list-event-lane", 0.6), f.middle(staccato + " .list-event-lane"));
+	f.moveTo(f.xAt(low + " .list-event-lane", 0.05), f.middle(low + " .list-event-lane"));
+	CHECK(f.has(".list-editor-rows .tool-rectangle", "shown"));
+	f.context().ProcessMouseButtonUp(0, 0);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(low, "muted") && f.has(high, "muted") && !f.has(staccato, "muted"); }));
+	CHECK(noteMuted(f.low));
+	CHECK(noteMuted(f.high));
+	CHECK(!directionMuted());
+	CHECK(f.steps() == before + 4);
+	CHECK(f.view().at("selection").empty());
+
+	// A click without a rectangle on a row's empty lane toggles its event, in the empty rest of the display nothing.
+	f.click(f.at(high + " .list-event-lane", 0.9));
+	REQUIRE(f.app.waitUntil([&] { return !noteMuted(f.high) && !f.has(high, "muted"); }));
+	f.click(f.at(".list-filler .list-event-lane", 0.5));
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().binding().waiting() == 0; }));
+	CHECK(f.steps() == before + 5);
+	CHECK(noteMuted(f.low));
 }
 
 TEST_CASE("the auditioning column points at the event at the cursor, locates to an event and starts playback", "[ui]")
