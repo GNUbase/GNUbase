@@ -5,9 +5,11 @@
 #include "engine/time/tempomap.h"
 #include "testutils/commandholds.h"
 #include "ui/audioparteditor.h"
+#include "ui/canvas.h"
 #include "ui/enginebinding.h"
 #include "ui/keycommands.h"
 #include "ui/midieditor.h"
+#include "ui/timeformat.h"
 #include "uiapp.h"
 
 #include <RmlUi/Core/Context.h>
@@ -462,6 +464,196 @@ TEST_CASE("Open Audio Part Editor opens selected audio parts in the audio part e
 			const Json shown = f.app.ui().dom(std::nullopt, "#lower-zone .ape-event", 0).at("elements");
 			return shown.size() == 2 && shown[0].at("visible").get<bool>() && shown[1].at("visible").get<bool>();
 		}));
+}
+
+TEST_CASE("the audio part editor's ruler follows the displayed time range and the project format", "[ui]")
+{
+	Fixture f;
+	f.app.call("project.setTimeFormat", {{"timeFormat", "seconds"}});
+	f.open();
+	const auto rangeIs = [&](double from, double to)
+	{
+		const Json found = f.elements(".ape-ruler");
+		if (found.empty())
+			return false;
+		const Json& attributes = found.at(0).at("attributes");
+		return std::abs(std::stod(attributes.value("start", "-1")) - from) < 1e-6 &&
+			std::abs(std::stod(attributes.value("end", "-1")) - to) < 1e-6;
+	};
+	REQUIRE(f.app.waitUntil([&] { return rangeIs(0.0, 2.0); }));
+	CHECK(f.elements(".ape-ruler[format=seconds]").size() == 1);
+	auto* ruler = dynamic_cast<ui::Ruler*>(f.context().GetDocument(0)->QuerySelector(".ape-ruler"));
+	REQUIRE(ruler != nullptr);
+	REQUIRE(f.app.waitUntil([&] { return ruler->builds() > 0; }));
+
+	// An event outside its part extends both the display and the ruler. Undo restores their range.
+	f.app.call("event.move", {{"events", {f.second}}, {"delta", 2 * g_second}});
+	REQUIRE(f.app.waitUntil([&] { return rangeIs(0.0, 3.5); }));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return rangeIs(0.0, 2.0); }));
+	f.app.call("event.move", {{"events", {f.part}}, {"delta", 5 * g_second}});
+	REQUIRE(f.app.waitUntil([&] { return rangeIs(5.0, 7.0); }));
+	f.app.call("project.setTimeFormat", {{"timeFormat", "samples"}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-ruler[format=samples]").size() == 1; }));
+	// The grid already uses the next primary format, so that change emits no snap.changed or history.changed. A
+	// later selection can hand the framework's cached project on again; it mustn't restore the old primary format.
+	f.app.call("snap.set", {{"format", "userFrames"}});
+	REQUIRE(f.app.waitUntil([&] { return f.audioPartEditor()->project().at("snap").at("format") == "userFrames"; }));
+	f.app.call("project.setTimeFormat", {{"timeFormat", "userFrames"}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-ruler[format=userFrames]").size() == 1; }));
+	f.app.call("editor.set", {{"editor", "window"}, {"eventSelection", {f.first}}});
+	f.selects({f.first});
+	CHECK(f.elements(".ape-ruler[format=userFrames]").size() == 1);
+}
+
+TEST_CASE("the audio part editor's ruler stays aligned with the lanes beside a scrollbar and after resizing", "[ui]")
+{
+	Fixture f;
+	f.open();
+	const auto aligned = [&]
+	{
+		const Json rulers = f.elements(".ape-ruler");
+		if (rulers.empty())
+			return false;
+		const Json ruler = rulers.at(0).at("box");
+		const Json display = f.box(".ape-display");
+		return std::abs(ruler.at("x").get<double>() - display.at("x").get<double>()) <= 1.0 &&
+			std::abs(ruler.at("width").get<double>() - display.at("width").get<double>()) <= 1.0;
+	};
+	REQUIRE(f.app.waitUntil(aligned));
+	f.app.call("event.set", {{"events", {f.second}}, {"lane", 30}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-lane").size() == 32; }));
+	REQUIRE(f.app.waitUntil(aligned));
+	const double before = f.box(".ape-ruler").at("width").get<double>();
+	const Rml::Vector2i dimensions = f.context().GetDimensions();
+	f.context().SetDimensions({dimensions.x - 200, dimensions.y});
+	REQUIRE(f.app.waitUntil([&] { return f.box(".ape-ruler").at("width").get<double>() < before - 100; }));
+	REQUIRE(f.app.waitUntil(aligned));
+	f.app.call("event.set", {{"events", {f.second}}, {"lane", 0}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-lane").size() == 2; }));
+	REQUIRE(f.app.waitUntil(aligned));
+}
+
+TEST_CASE("the audio part editor's ruler offers separate time formats without changing the project", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.click(of(eventSelector(f.second)));
+	f.selects({f.second});
+	const size_t steps = f.steps();
+	for (const char* format : {"seconds", "timecode", "samples", "userFrames", "barsBeats"})
+	{
+		INFO(format);
+		f.click(of(".ape-ruler-format"));
+		const std::string choice = std::string("menuitem[ape-format=") + format + "]";
+		REQUIRE(f.app.waitUntil([&] { return f.elements(choice).at(0).value("visible", false); }));
+		f.click(of(choice));
+		REQUIRE(
+			f.app.waitUntil([&] { return f.elements(std::string(".ape-ruler[format=") + format + "]").size() == 1; }));
+		CHECK(f.has(choice, "checked"));
+		const ui::TimeFormat chosen = ui::timeFormatFromName(format).value_or(ui::TimeFormat::BarsBeats);
+		const ui::TimeContext time = ui::projectTime(f.app.call("project.get"));
+		CHECK(f.value("start") == ui::formatTime(chosen, 1.0, time));
+		CHECK(f.value("end") == ui::formatTime(chosen, 1.5, time));
+		CHECK(f.value("length") == ui::formatLength(chosen, 1.0, 1.5, time));
+		CHECK(f.app.call("project.get").at("timeFormat") == "barsBeats");
+	}
+	CHECK(f.steps() == steps);
+	// An unrelated project answer keeps the choice. A new primary format applies to all windows (p. 69).
+	f.app.call("audioEvent.set", {{"event", f.first}, {"volume", -3.0}});
+	REQUIRE(
+		f.app.waitUntil([&] { return f.audioPartEditor()->project().at("audioEvents").at(0).at("volume") == -3.0; }));
+	CHECK(f.elements(".ape-ruler[format=barsBeats]").size() == 1);
+	f.app.call("project.setTimeFormat", {{"timeFormat", "seconds"}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-ruler[format=seconds]").size() == 1; }));
+}
+
+TEST_CASE("the audio part editor's info line reads edits in its ruler format", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.click(of(eventSelector(f.first)));
+	f.click(of(eventSelector(f.second)), 1, {"shift"});
+	f.selects({f.first, f.second});
+	f.click(of(".ape-ruler-format"));
+	f.click(of("menuitem[ape-format=samples]"));
+	REQUIRE(f.app.waitUntil([&] { return f.value("length") == "24000"; }));
+	f.click(of(".ape-info textdisplay[field=start]"), 2);
+	f.app.ui().key(f.window, "Mod+A");
+	f.app.ui().text(f.window, "12000");
+	f.app.ui().key(f.window, "Enter");
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") == 12000; }));
+	CHECK(f.event(f.second).at("position") == 60000);
+	REQUIRE(f.app.waitUntil([&] { return f.value("start") == "12000"; }));
+	f.click(of(".ape-info textdisplay[field=length]"), 2);
+	f.app.ui().key(f.window, "Mod+A");
+	f.app.ui().text(f.window, "30000");
+	f.app.ui().key(f.window, "Enter");
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("length") == 30000; }));
+	CHECK(f.event(f.second).at("length") == 30000);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.value("length") == "24000"; }));
+}
+
+TEST_CASE("the audio part editor's ruler context menu can set the primary time format", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.app.keys().run("window.lowerZoneEditor", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.app.ui().dom(std::nullopt, "#lower-zone .ape-ruler", 0).at("elements").size() == 1; }));
+	f.app.ui().click(f.window, of(".ape-ruler"), ui::MouseButton::Right, 1, {});
+	REQUIRE(f.app.waitUntil([&] { return f.elements("menuitem[ape-format=samples]").at(0).value("visible", false); }));
+	f.click(of("menuitem[ape-format=samples]"), 1, {"ctrl"});
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("project.get").at("timeFormat") == "samples"; }));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return f.app.ui().dom(std::nullopt, "#lower-zone .ape-ruler[format=samples]", 0).at("elements").size() == 1;
+		}));
+	CHECK(f.elements(".ape-ruler[format=samples]").size() == 1);
+}
+
+TEST_CASE("Show Hide Info in the audio part editor keeps its selection and updates the hidden info line", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.click(of(eventSelector(f.first)));
+	f.selects({f.first});
+	const size_t steps = f.steps();
+	REQUIRE(f.elements(".ape-info").at(0).value("visible", false));
+	f.click(of(".ape-info-toggle"));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(".ape-info").at(0).value("visible", true); }));
+	CHECK(!f.has(".ape-info-toggle", "checked"));
+	CHECK(f.steps() == steps);
+	CHECK(f.selection() == std::vector<uint64_t>{f.first});
+	f.app.call("editor.set", {{"editor", "window"}, {"eventSelection", {f.second}}});
+	f.selects({f.second});
+	f.click(of(".ape-info-toggle"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-info").at(0).value("visible", false); }));
+	CHECK(f.has(".ape-info-toggle", "checked"));
+	CHECK(f.value("start") == "1.3.1.0");
+}
+
+TEST_CASE("the audio part editor's window and lower zone have independent info lines and ruler formats", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.click(of(".ape-info-toggle"));
+	f.click(of(".ape-ruler-format"));
+	f.click(of("menuitem[ape-format=seconds]"));
+	f.app.keys().run("window.lowerZoneEditor", Json::object(), f.app.main(), nullptr);
+	const auto lower = [&](const std::string& selector)
+	{ return f.app.ui().dom(std::nullopt, "#lower-zone " + selector, 0).at("elements"); };
+	REQUIRE(f.app.waitUntil([&] { return lower(".ape-ruler[format=barsBeats]").size() == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return lower(".ape-info").at(0).value("visible", false); }));
+	CHECK(!f.elements(".ape-info").at(0).value("visible", true));
+	CHECK(f.elements(".ape-ruler[format=seconds]").size() == 1);
+	f.app.ui().click(std::nullopt, of("#lower-zone .ape-info-toggle"), ui::MouseButton::Left, 1, {});
+	REQUIRE(f.app.waitUntil([&] { return !lower(".ape-info").at(0).value("visible", true); }));
+	f.click(of(".ape-info-toggle"));
+	CHECK(f.elements(".ape-info").at(0).value("visible", false));
+	CHECK(!lower(".ape-info").at(0).value("visible", true));
 }
 
 TEST_CASE("an open audio part editor follows the audio parts selected in the project window", "[ui]")

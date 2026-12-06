@@ -4,6 +4,7 @@
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
 #include "ui/eventwaveforms.h"
+#include "ui/timeformat.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -121,6 +122,8 @@ namespace gnubase::ui
 		void render();
 		void renderEvents(Rml::Element& events);
 		void renderInfo();
+		void renderRuler();
+		TimeFormat rulerFormat() const;
 		std::string partsRml() const;
 		void place(Rml::Element& element, double start, double end, int lane) const;
 		int lanes() const;
@@ -163,6 +166,10 @@ namespace gnubase::ui
 		double m_to = 1.0;
 		std::string m_shownEvents; // what the events' elements were last made from
 		std::unique_ptr<EventWaveforms> m_waveforms;
+		std::optional<TimeFormat> m_rulerFormat;   // no separate choice yet: follows the project's primary format
+		std::optional<TimeFormat> m_primaryFormat; // project.changed reports primary changes without an undo step
+		std::optional<Subscription> m_projectChanged;
+		Rml::ObserverPtr<Rml::Element> m_formatMenu; // in the document, outside the editor's clipped zone
 
 		Gesture m_gesture = Gesture::None;
 		// The press as a time in the pressed event's clip, seconds: its offset there and the press's into the event,

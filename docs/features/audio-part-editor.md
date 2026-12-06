@@ -41,9 +41,13 @@ hands them on and sends `event.*`, `audioEvent.set`, `audition.*` and `editor.se
 .audio-part-editor[tool=objectSelection|erase|split|glue|mute|play|scrub]
   .toolbar.audio-part-editor-toolbar
     button.ape-tool[ape-tool]       the tools; .checked for the current one
+    button.ape-info-toggle          Show/Hide Info; .checked while the info line shows
   .info-line.ape-info               the first selected event: textdisplay[field=start|end|length|volume]; .empty
                                     without, .multiple with several selected
   .editor-parts                     an .editor-part-row[track] per track, its .editor-part[part] at their time
+  .ape-timeline
+    ruler.ape-ruler[format][start][end]  the display's range in seconds, labelled in the chosen time format
+    button.ape-ruler-format         the ruler's time format menu, also opened by a right click on the ruler
   .ape-body                         scrolls vertically
     .ape-display
       .ape-lanes                    an .ape-lane[lane] per lane the events are on, and one more below
@@ -107,9 +111,17 @@ than it, leaves that selection as it is.
 | Play | Auditions the event's track (or the active part's) from the mouse until the release, up to the end of the event's part (or the active part) (`audition.start` with `end`, [audition.md](audition.md)) | pp. 695, 700 |
 | Scrub | A drag scrubs the track (`audition.scrub`) | p. 701 |
 
-- **Info line** (p. 698): start, end and length in bars and beats, and the volume in dB. A start typed moves every
-  selected event by as much as the first one's changes, an end or length resizes their ends, a volume changes theirs
-  by as much.
+- **Info line** (p. 698): start, end and length in the ruler's time format, and the volume in dB. A start typed moves
+  every selected event by as much as the first one's changes, an end or length resizes their ends, a volume changes
+  theirs by as much. Show/Hide Info on the toolbar hides or shows the line without changing the selection. Its on/off
+  status is independent in the editor window and the lower zone, and hidden fields still follow the selection.
+- **Ruler** (p. 698): the display's time range, including events outside their parts, in the project's primary time
+  format. The arrow at its right or a right click opens a menu for an independent format: Bars+Beats, Seconds, Timecode,
+  Samples or fps (User). The info line shows and reads that format too (p. 69). Each editor chooses its own format;
+  unrelated project changes keep it. A change of the primary time format applies to both editors, also by Ctrl/Cmd and a
+  choice in this menu (`project.setTimeFormat`). The shared ruler element supplies the labels from the project's tempo,
+  signatures, start time, bar offset, sample rate and frame rates. Its time axis stays aligned with the lanes beside
+  their scrollbar and after a window resize. These display choices add no undo steps.
 - **Opening it** (p. 692): a double click on an audio part in the project window and Open/Close Editor (Mod+E,
   Return) with audio parts but no MIDI parts selected open it in the lower zone, or in the editor window with the
   preference Double-click opens Editor in a Window (p. 1603, [midi-editors.md](midi-editors.md)); the Audio menu's Open
@@ -125,12 +137,11 @@ editors have so far ([docking.md](docking.md)); Solo Editor, Audition and Auditi
 and Lower Zone Editor Cursors; the Combine Selection, Range Selection, Draw (volume curves), Zoom, Comp and Time Warp
 tools; the selection rectangle and resizing events with the mouse; Show Part Borders, Activate Next Part and Previous
 Part and the search field of the Activate Part for Editing menu; nudging, a Snap switch of its own, the snap and grid
-types and Snap to Zero Crossing; quantizing, event colors and the independent track loop; the ruler and its time format,
-Show/Hide Info and the toolbar's context menu; horizontal zoom and scrolling; the toolbox on a right click; shared
-copies of audio parts (audio parts have none yet). The waveforms follow a change of the window's size, not yet one of
-the lower zone's.
-Events of clips with real-time warping show and move as if unstretched: their length and the press's time in the clip
-don't follow the warp yet (#1293).
+types and Snap to Zero Crossing; quantizing, event colors and the independent track loop; the toolbar's context menu;
+horizontal zoom and scrolling; the toolbox on a right click; shared copies of audio parts (audio parts have none yet).
+The waveforms follow a change of the window's size, not yet one of the lower zone's. Events of clips with real-time
+warping show and move as if unstretched: their length and the press's time in the clip don't follow the warp yet
+(#1293).
 
 ## Checks
 
@@ -169,3 +180,9 @@ don't follow the warp yet (#1293).
   leaves the part editing mode; a view the engine answered before a click leaving the click's selection, and a selection
   from the engine showing once the click's is answered.
 - `tests/eventediting_tests.cpp`: a double click on an audio part opens it in the audio part editor.
+- `tests/audioparteditor_ui_tests.cpp` also checks the ruler's range after an event leaves its part, undo and a move of
+  the part; alignment beside a scrollbar, after a window resize and when the scrollbar goes; following the primary
+  format, choosing each independent format and retaining it across unrelated project answers; showing and reading
+  info-line times in the chosen format, with relative edits of several events and undo; a right click on the ruler and
+  Ctrl/Cmd choosing the primary format; hiding and showing the info line, retaining selection and updating hidden
+  fields; independent info-line visibility and ruler formats in the editor window and the lower zone.
