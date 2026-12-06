@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -27,7 +28,9 @@ namespace gnubase::engine::omf
 		void set(uint32_t object, std::string name, std::string type, std::vector<uint8_t> bytes);
 		// A value that is a whole file, such as embedded media: save() copies it into the OMF file.
 		void setFile(uint32_t object, std::string name, std::string type, std::filesystem::path file);
-		void integer(uint32_t object, std::string name, int64_t value, std::string type = "omfi:Int32");
+		// size bytes: 4, or 2 for types such as omfi:Int16 and omfi:FadeType.
+		void integer(
+			uint32_t object, std::string name, int64_t value, std::string type = "omfi:Int32", size_t size = 4);
 		void text(uint32_t object, std::string name, const std::string& value);
 		void rate(uint32_t object, std::string name, uint32_t numerator); // an omfi:Rational of numerator/1
 		void uid(uint32_t object, std::string name, uint32_t major, uint32_t minor = 0); // a mob ID: 7, major, minor

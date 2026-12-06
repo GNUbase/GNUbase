@@ -58,9 +58,9 @@ namespace gnubase::engine::omf
 		return bytes;
 	}
 
-	void Writer::integer(uint32_t object, std::string name, int64_t value, std::string type)
+	void Writer::integer(uint32_t object, std::string name, int64_t value, std::string type, size_t size)
 	{
-		set(object, std::move(name), std::move(type), number(static_cast<uint64_t>(value), 4));
+		set(object, std::move(name), std::move(type), number(static_cast<uint64_t>(value), size));
 	}
 
 	void Writer::text(uint32_t object, std::string name, const std::string& value)

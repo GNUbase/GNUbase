@@ -13,6 +13,7 @@
 #include "engine/media/backup.h"
 #include "engine/omf/omf.h"
 #include "engine/omf/omfwriter.h"
+#include "engine/time/timecode.h"
 
 #include <algorithm>
 #include <cctype>
@@ -63,18 +64,23 @@ namespace gnubase::engine
 			return slash == std::string::npos ? path : path.substr(slash + 1);
 		}
 
-		// Where a media file that isn't embedded is: where the OMF file says, or else next to the OMF file, by the
-		// name of its path or of the media.
-		std::string locate(const omf::Media& media, const fs::path& folder)
+		// Where a media file that isn't embedded is: where the OMF file says, or else next to the OMF file or in the
+		// folder "<its name> Media" next to it, where the export's Copy Media puts them, by the name of its path or of
+		// the media.
+		std::string locate(const omf::Media& media, const fs::path& omfFile)
 		{
 			std::vector<fs::path> candidates;
-			candidates.reserve((media.paths.size() * 2) + 1);
+			candidates.reserve((media.paths.size() * 3) + 2);
 			for (const std::string& path : media.paths)
 				candidates.push_back(fs::u8path(path));
-			for (const std::string& path : media.paths)
-				candidates.push_back(folder / fs::u8path(fileNameOf(path)));
-			if (!media.name.empty())
-				candidates.push_back(folder / fs::u8path(fileNameOf(media.name)));
+			const fs::path folder = omfFile.parent_path();
+			for (const fs::path& each : {folder, folder / fs::u8path(omfFile.stem().u8string() + " Media")})
+			{
+				for (const std::string& path : media.paths)
+					candidates.push_back(each / fs::u8path(fileNameOf(path)));
+				if (!media.name.empty())
+					candidates.push_back(each / fs::u8path(fileNameOf(media.name)));
+			}
 			std::error_code error;
 			for (const fs::path& candidate : candidates)
 				if (fs::is_regular_file(candidate, error))
@@ -115,7 +121,6 @@ namespace gnubase::engine
 
 			const auto run = [&model, &project, &context](const char* command, const Json& commandParameters)
 			{ return model.runEdit(command, project, commandParameters, context); };
-			const fs::path folder = fs::u8path(path).parent_path();
 			Json tracks = Json::array();
 			Json mediaIds = Json::array();
 			Json events = Json::array();
@@ -155,7 +160,7 @@ namespace gnubase::engine
 					}
 					else
 					{
-						mediaPath = locate(media, folder);
+						mediaPath = locate(media, fs::u8path(path));
 					}
 					Json result = run("media.add", {{"path", mediaPath}}).at("media");
 					mediaIds.push_back(result.at("id"));
@@ -188,13 +193,27 @@ namespace gnubase::engine
 						if (length <= 0)
 							continue; // nothing of the media file left to play
 						const int64_t at = position + std::max<int64_t>(frames(clip.position, project.sampleRate), 0);
-						events.push_back(run("audioEvent.add",
+						const Json event = run("audioEvent.add",
 							{{"track", trackId}, {"clip", media.at("clip")}, {"position", at}, {"offset", offset},
 								{"length", length}})
-								.at("event")
-								.at("id"));
+											   .at("event")
+											   .at("id");
+						events.push_back(event);
+						// The clip's fades in frames of the media, the fade in first where they don't both fit.
+						const int64_t fadeIn = std::clamp<int64_t>(frames(clip.fadeIn, rate), 0, length);
+						const int64_t fadeOut = std::clamp<int64_t>(frames(clip.fadeOut, rate), 0, length - fadeIn);
+						const auto fade = [](int64_t fadeLength, bool power)
+						{ return Json{{"length", fadeLength}, {"shape", power ? "equalPower" : "linear"}}; };
+						if (fadeIn > 0 || fadeOut > 0)
+							run("audioEvent.setFades",
+								{{"event", event}, {"fadeIn", fade(fadeIn, clip.fadeInPower)},
+									{"fadeOut", fade(fadeOut, clip.fadeOutPower)}});
 					}
 				}
+				// Import All Media Files: also those no imported clip plays, into the pool.
+				if (parameters.value("importAllMedia", false))
+					for (size_t index = 0; index < file.media.size(); ++index)
+						mediaFor(index);
 			}
 			catch (...)
 			{
@@ -281,8 +300,10 @@ namespace gnubase::engine
 
 		// Writes the audio tracks of the project into an OMF 2.0 file: a composition with a track for each, whose
 		// clips refer to a master mob for each pool clip, which plays the source mob of its media file. Media are
-		// embedded or referenced by their path. mutedLikeDeleted is editing.treatMutedAudioLikeDeleted.
-		Json exportFile(const Project& project, const Json& parameters, bool mutedLikeDeleted)
+		// embedded or referenced by their path. mutedLikeDeleted is editing.treatMutedAudioLikeDeleted. The copies
+		// of media files that copyMedia makes go into copied, for the caller to remove if the export fails.
+		Json exportFile(
+			const Project& project, const Json& parameters, bool mutedLikeDeleted, std::vector<std::string>& copied)
 		{
 			const bool all = !parameters.contains("tracks");
 			const auto chosen = parameters.value("tracks", std::vector<ObjectId>{});
@@ -302,6 +323,20 @@ namespace gnubase::engine
 				require(start >= 0 && end > start, "range must start at 0 or later and end after its start");
 			}
 			const bool embed = parameters.value("embedMedia", true);
+			const bool fades = parameters.value("fades", true);
+			const bool quantize = parameters.value("quantizeToFrames", false);
+			const fs::path file = fs::u8path(parameters.at("file").get<std::string>());
+			// Copy Media: the media files the OMF file refers to are copied, by default into a folder next to it.
+			fs::path copyFolder;
+			if (parameters.value("copyMedia", false))
+				copyFolder = parameters.contains("mediaFolder")
+					? fs::u8path(parameters.at("mediaFolder").get<std::string>())
+					: file.parent_path() / fs::u8path(file.stem().u8string() + " Media");
+			std::set<std::string> taken;
+			// A frame of the project's frame rate in sample frames, for quantizeToFrames.
+			const time::FrameRate frameRate = project.setup.frameRate;
+			const double frame = project.sampleRate * (frameRate.pullDown ? 1.001 : 1.0) /
+				static_cast<double>(frameRate.framesPerSecond);
 			// A mob ID names a mob across files, so each export's are its own: a random major and the mob's number.
 			const uint32_t major = std::random_device{}();
 			const auto now = static_cast<uint32_t>(std::time(nullptr));
@@ -316,12 +351,31 @@ namespace gnubase::engine
 				omf.integer(object, "OMFI:CPNT:Length", length, "omfi:Length32");
 				return object;
 			};
-			const auto clip = [&](uint32_t mob, int64_t offset, int64_t length)
+			// fadeIn and fadeOut count in clip frames, ratio project samples per clip frame.
+			const auto clip = [&](uint32_t mob, int64_t offset, int64_t length, const Fade* fadeIn = nullptr,
+								  const Fade* fadeOut = nullptr, double ratio = 1.0)
 			{
 				const uint32_t object = component("SCLP", length);
 				omf.uid(object, "OMFI:SCLP:SourceID", major, mob);
 				omf.integer(object, "OMFI:SCLP:SourceTrackID", 1);
 				omf.integer(object, "OMFI:SCLP:StartTime", offset, "omfi:Position32");
+				// Use Fade Curves: OMF knows fades of the amplitude (FadeLinearAmp, 1), which linear, S-curve (-6 dB
+				// half way) and exponential fades come closest to, and of the power (FadeLinearPower, 2, -3 dB half
+				// way), which logarithmic and equal power fades come closest to. The length counts in the track's edit
+				// rate, the project's sample rate.
+				const auto fade = [&](const Fade* each, const char* name)
+				{
+					if (each == nullptr || each->length <= 0)
+						return;
+					const std::string prefix = std::string("OMFI:SCLP:Fade") + name;
+					const bool power = each->shape == FadeShape::Logarithmic || each->shape == FadeShape::EqualPower;
+					omf.integer(object, prefix + "Length",
+						std::llround(std::min(static_cast<double>(each->length) * ratio, static_cast<double>(length))),
+						"omfi:Length32");
+					omf.integer(object, prefix + "Type", power ? 2 : 1, "omfi:FadeType", 2);
+				};
+				fade(fadeIn, "In");
+				fade(fadeOut, "Out");
 				return object;
 			};
 			const auto slot = [&](double rate, int64_t track, const std::string& name, uint32_t segment)
@@ -379,6 +433,24 @@ namespace gnubase::engine
 					std::move(summary));
 				omf.reference(source, "OMFI:SMOB:MediaDescription", description);
 				const bool embedded = embed && own;
+				std::string locatorPath = media.path;
+				if (!embedded && !copyFolder.empty())
+				{
+					try
+					{
+						fs::create_directories(copyFolder);
+						if (taken.empty())
+							taken = takenNames(copyFolder);
+						const fs::path copy = createFreeFile(copyFolder, path.filename(), taken);
+						copied.push_back(copy.u8string());
+						fs::copy_file(path, copy, fs::copy_options::overwrite_existing);
+						locatorPath = copy.u8string();
+					}
+					catch (const std::exception& error)
+					{
+						throw CommandError("can't copy the media file " + media.path + ": " + error.what());
+					}
+				}
 				// Whether the samples are in the OMF file or behind the locator.
 				omf.set(description, "OMFI:MDFL:IsOMFI", "omfi:Boolean", {static_cast<uint8_t>(embedded ? 1 : 0)});
 				if (embedded)
@@ -392,7 +464,7 @@ namespace gnubase::engine
 				{
 					const bool windows = fs::path::preferred_separator == '\\';
 					const uint32_t locator = omf.add(windows ? "DOSL" : "UNXL");
-					omf.text(locator, windows ? "OMFI:DOSL:PathName" : "OMFI:UNXL:PathName", media.path);
+					omf.text(locator, windows ? "OMFI:DOSL:PathName" : "OMFI:UNXL:PathName", locatorPath);
 					omf.references(description, "OMFI:MDES:Locator", {locator});
 				}
 				return sources.emplace(media.id, id).first->second;
@@ -416,6 +488,8 @@ namespace gnubase::engine
 			{
 				const AudioEvent* event = nullptr;
 				time::Samples eventStart = 0; // where the whole event starts
+				time::Samples eventEnd = 0;
+				double ratio = 1.0; // project samples per clip frame
 				time::Samples from = 0;
 				time::Samples to = 0;
 			};
@@ -425,6 +499,12 @@ namespace gnubase::engine
 				time::Samples from = 0;
 				time::Samples to = 0;
 			};
+			// Where a crossfade plays, it replaces the later event's fade in and the earlier one's fade out
+			// (playback.cpp, crossfades), so those aren't written.
+			std::set<ObjectId> crossfadedOut;
+			for (const auto& [eventId, event] : project.audioEvents)
+				if (crossfadeApplies(project, event))
+					crossfadedOut.insert(event.crossfade.from);
 			std::vector<uint32_t> tracks;
 			size_t events = 0;
 			for (const ObjectId id : project.trackOrder())
@@ -454,7 +534,7 @@ namespace gnubase::engine
 								project.sampleRate));
 					}
 					if (to > from)
-						pieces.push_back({&event, span.start, from, to});
+						pieces.push_back({&event, span.start, span.end, span.ratio, from, to});
 				}
 				// From edge to edge of the pieces, the one in front of those there plays.
 				std::sort(pieces.begin(), pieces.end(), [](const Piece& a, const Piece& b) { return a.from < b.from; });
@@ -492,13 +572,29 @@ namespace gnubase::engine
 				for (const Plays& each : plays)
 				{
 					const AudioEvent& event = *each.piece->event;
-					if (each.from - start > at)
-						components.push_back(component("FILL", each.from - start - at));
+					// Quantize Events to Frames moves the clip to the nearest frame, and cuts off what would then
+					// overlap the clip before.
+					time::Samples from = each.from;
+					time::Samples position = from - start;
+					if (quantize)
+						position = std::llround(std::round(static_cast<double>(position) / frame) * frame);
+					if (position < at)
+					{
+						from += at - position;
+						position = at;
+					}
+					const time::Samples length = each.to - from;
+					if (length <= 0)
+						continue;
+					if (position > at)
+						components.push_back(component("FILL", position - at));
 					const int64_t offset = event.offset +
-						std::llround(
-							eventFrames(project, event, static_cast<double>(each.from - each.piece->eventStart)));
-					components.push_back(clip(masterOf(project.clips.at(event.clip)), offset, each.to - each.from));
-					at = each.to - start;
+						std::llround(eventFrames(project, event, static_cast<double>(from - each.piece->eventStart)));
+					const bool fadeIn = fades && from == each.piece->eventStart && !crossfadeApplies(project, event);
+					const bool fadeOut = fades && each.to == each.piece->eventEnd && crossfadedOut.count(event.id) == 0;
+					components.push_back(clip(masterOf(project.clips.at(event.clip)), offset, length,
+						fadeIn ? &event.fadeIn : nullptr, fadeOut ? &event.fadeOut : nullptr, each.piece->ratio));
+					at = position + length;
 					++events;
 				}
 				const uint32_t sequence = component("SEQU", at);
@@ -519,7 +615,7 @@ namespace gnubase::engine
 			omf.references(head, "OMFI:HEAD:DefinitionObjects", {sound});
 			try
 			{
-				omf.save(fs::u8path(parameters.at("file").get<std::string>()));
+				omf.save(file);
 			}
 			catch (const omf::Error& error)
 			{
@@ -572,12 +668,20 @@ namespace gnubase::engine
 				"exports no track. range {start, end} in sample frames (From Left to Right "
 				"Locator) exports only that, moved to the file's start. embedMedia (default true, Export All to One "
 				"File) puts the WAV and AIFF media files into the OMF file; false (Export Media File References), and "
-				"for other formats, the file refers to them by their path. A media file that can't be read is "
-				"refused. Fades, volume, warping and video aren't "
-				"exported. Returns the number of tracks and clips written.",
+				"for other formats, the file refers to them by their path. copyMedia (default false, Copy Media) "
+				"copies the media files the file refers to into mediaFolder (default: the folder <file's name> Media "
+				"next to it), under free names, and refers to the copies. fades (default true, Use Fade Curves) "
+				"writes the events' fades: linear, S-curve and exponential ones as fades of the amplitude, "
+				"logarithmic and equal power ones of the power; an end the export cuts or a crossfade plays has none. "
+				"quantizeToFrames (default false) moves each clip to the nearest frame of "
+				"the project's frame rate from the file's start, cutting off what would overlap the clip before. A "
+				"media file that can't be read or copied is refused. Volume, warping and video aren't exported. "
+				"Returns the number of tracks and clips written.",
 				{{"type", "object"}, {"additionalProperties", false},
 					{"properties",
 						{{"file", file}, {"tracks", ids}, {"embedMedia", {{"type", "boolean"}}},
+							{"copyMedia", {{"type", "boolean"}}}, {"mediaFolder", file},
+							{"fades", {{"type", "boolean"}}}, {"quantizeToFrames", {{"type", "boolean"}}},
 							{"range",
 								{{"type", "object"}, {"additionalProperties", false},
 									{"properties", {{"start", integer}, {"end", integer}}},
@@ -592,7 +696,16 @@ namespace gnubase::engine
 					context.call("settings.get", {{"key", "editing.treatMutedAudioLikeDeleted"}})
 						.at("value")
 						.get<bool>();
-				return exportFile(model.project(), context.parameters(), mutedLikeDeleted);
+				std::vector<std::string> copied;
+				try
+				{
+					return exportFile(model.project(), context.parameters(), mutedLikeDeleted, copied);
+				}
+				catch (...)
+				{
+					removeFiles(copied);
+					throw;
+				}
 			});
 
 		model.addEdit(engine,
@@ -601,13 +714,17 @@ namespace gnubase::engine
 				"each becomes a new linear audio track, named as in the file, with an audio event for each of its "
 				"clips, at its time from the composition's start plus position (sample frames from the project "
 				"start, default 0). tracks chooses them by their index in omfFile.tracks (default: every audio "
-				"track). Media files the OMF file contains are written into the project's media folder (in a "
+				"track). importAllMedia (default false, Import All Media Files) also adds the file's other audio "
+				"media files, with a clip each, to the pool. Media files the OMF file contains are written into the "
+				"project's media folder (in a "
 				"project without a file, into the folder its recordings go to); the others are taken from where the "
-				"OMF file says or, failing that, from its folder. Fades, volume and video tracks aren't imported. "
-				"One undo step. Returns the new tracks, media files and events.",
+				"OMF file says or, failing that, from its folder or its folder <name> Media. The clips' fades become "
+				"the events' (of the power: equalPower, else linear). Transitions, volume and video tracks aren't "
+				"imported. One undo step. Returns the new tracks, media files and events.",
 				{{"type", "object"}, {"additionalProperties", false},
 					{"properties",
 						{{"file", file}, {"position", {{"type", "integer"}, {"minimum", 0}}},
+							{"importAllMedia", {{"type", "boolean"}}},
 							{"tracks", {{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 0}}}}}}},
 					{"required", {"file"}}},
 				{{"type", "object"}, {"properties", {{"tracks", ids}, {"media", ids}, {"events", ids}}},
