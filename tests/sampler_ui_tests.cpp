@@ -1525,7 +1525,7 @@ TEST_CASE("an audio event dragged from the event display onto the panel loads in
 
 TEST_CASE("Drag MIDI Phrase to Project makes a part of the slices where it is dropped", "[ui]")
 {
-	// Reference manual pp. 719, 735 (#1122): the button is there in Slice playback mode; dropped on a track's lane,
+	// Reference manual pp. 720, 735-736 (#1122): the button is there in Slice playback mode; dropped on a track's lane,
 	// sampler.slicePhrase makes the part there.
 	Fixture f;
 	f.app.setDpRatio(1.0F);

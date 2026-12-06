@@ -402,7 +402,8 @@ namespace gnubase::engine
 
 		model.addEdit(engine,
 			{"sampler.slicePhrase", 1,
-				"Drag MIDI Phrase to Project (reference manual pp. 719, 735): a MIDI part that plays the slices of a "
+				"Drag MIDI Phrase to Project (reference manual pp. 720, 735-736): a MIDI part that plays the slices of "
+				"a "
 				"sampler track in Slice playback mode in their order, on target (a MIDI or instrument track, default "
 				"the sampler track) from position (ticks, default the cursor). Each slice is a note at full velocity, "
 				"on its key from the root key up, as long as the slice plays at the sample's own rate at the project's "

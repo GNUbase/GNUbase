@@ -1900,7 +1900,7 @@ namespace gnubase::ui
 			setView(m_view);
 			break;
 		case Rml::EventId::Dragdrop:
-			// The sampler panel's Drag MIDI Phrase to Project (reference manual p. 719): the slices' part where it is
+			// The sampler panel's Drag MIDI Phrase to Project (reference manual p. 720): the slices' part where it is
 			// dropped.
 			if (const auto* dragged =
 					static_cast<const Rml::Element*>(event.GetParameter<void*>("drag_element", nullptr));

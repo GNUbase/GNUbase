@@ -577,7 +577,7 @@ namespace gnubase::ui
 		const bool trimmable = m_media != 0 && value("Playback mode") < 0.5;
 		enable("sampler-trim", trimmable);
 		enable("sampler-full", trimmable && (value("Trim start") > 0.0 || value("Trim end") < 1.0));
-		// Drag MIDI Phrase to Project, only in Slice playback mode (p. 719): the event display makes the part of the
+		// Drag MIDI Phrase to Project, only in Slice playback mode (p. 720): the event display makes the part of the
 		// track its phrase attribute names where it is dropped (sampler.slicePhrase).
 		const bool phrase = m_media != 0 && !trimmable;
 		enable("sampler-phrase", phrase);

@@ -2331,7 +2331,7 @@ TEST_CASE(
 
 TEST_CASE("sampler.slicePhrase makes a MIDI part that plays the slices in their order", "[integration]")
 {
-	// Drag MIDI Phrase to Project (reference manual pp. 719, 735, #1122).
+	// Drag MIDI Phrase to Project (reference manual pp. 720, 735-736, #1122).
 	Session session;
 	Client& client = session.client;
 	const Json created = run(client, "sampler.create", {{"clip", session.clip}});
@@ -2370,6 +2370,15 @@ TEST_CASE("sampler.slicePhrase makes a MIDI part that plays the slices in their 
 	CHECK(run(client, "history.get").at("steps").size() == steps + 1); // one undo step
 	run(client, "history.undo");
 	CHECK(run(client, "project.get").at("midiParts").empty());
+
+	// On a MIDI track in linear time base the part's position and length are in samples: 2 s and 0.75 s at 48 kHz.
+	const auto linear = run(client, "track.add", {{"type", "midi"}, {"timeBase", "linear"}}).at("track").at("id");
+	const Json inSamples =
+		run(client, "sampler.slicePhrase", {{"track", track}, {"target", linear}, {"position", bar}}).at("part");
+	CHECK(inSamples.at("track") == linear);
+	CHECK(inSamples.at("position") == 96000);
+	CHECK(inSamples.at("length") == 36000);
+	run(client, "history.undo");
 
 	// At the cursor, onto another track, at the tempo there: 60 BPM from the second bar, where a slice of 0.125 s is
 	// 1/8 of a quarter note. The trimmed sample's slices are shares of what Trim Sample leaves.

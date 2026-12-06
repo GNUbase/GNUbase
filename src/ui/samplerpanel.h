@@ -30,7 +30,7 @@ namespace gnubase::ui
 	// The sampler panel (#1029, reference manual pp. 710-717, 730, docs/features/sampler-track.md), a panel of the
 	// lower zone that shows the selected sampler track: its toolbar (Read Automation, the event received indicator,
 	// Snap to Zero Crossing, Import Audio File, the sample's file name, Normalize Sample, Trim Sample, Revert to Full
-	// Sample, Drag MIDI Phrase to Project, which the event display hears dropped on a track's lane (p. 719), Lock
+	// Sample, Drag MIDI Phrase to Project, which the event display hears dropped on a track's lane (p. 720), Lock
 	// Parameter Settings and MIDI Reset), the waveform display with the markers of the sample's start and
 	// end, the loop, the fades and the loop crossfade and the bars between start and end and between the loop's ends,
 	// with its ruler and zoom sliders (p. 717), the Playback, Pitch, Filter and Amp sections with a control per sampler
