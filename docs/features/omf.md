@@ -22,8 +22,9 @@ Media files the OMF file contains are written into the project's media folder as
 named after their source; a project without a file writes them where it records (`unsavedMediaFolder`, as
 `audioFile.import` does with the files it converts). Undo leaves them on disk, as for `audioFile.import`; a failed import
 removes them. Media files the OMF file only refers to are taken from where it says they were, or else from the OMF file's
-folder by the name of that path or of the source, since files often travel in a folder beside the OMF file and the path
-of another computer means nothing here.
+folder or its folder "<OMF file's name> Media" (where the export's Copy Media puts them) by the name of that path or of
+the source, since files often travel in a folder beside the OMF file and the path of another computer means nothing
+here.
 
 `importAllMedia` (Import All Media Files) also adds the file's audio media files that no imported clip plays to the
 pool, each with a clip: those of the tracks not chosen and those no track uses. With an empty `tracks` it imports only
@@ -47,10 +48,11 @@ their path. A media file that can't be read is refused before anything is writte
   Path), by default the folder "<file's name> Media" next to the OMF file (Subfolder Next to Exported File), each once
   and under a free name, and refers to the copies. Media it embeds aren't copied. A failed export removes the copies.
 - `fades` (Use Fade Curves, on by default) writes each event's fade in and fade out into the source clip that plays
-  its start or its end (OMFI:SCLP:FadeInLength and FadeInType, and the same for the fade out). OMF knows fades of the
-  amplitude, which a linear fade is, and of the power, which the other shapes come closest to; drawn curves are left
-  out. Where the export cuts an event, by the range, the stack, its part or quantizing, the cut end has no fade.
-  Crossfades aren't written as transitions yet.
+  its start or its end (OMFI:SCLP:FadeInLength and FadeInType, and the same for the fade out), in project samples.
+  OMF knows fades of the amplitude, which linear, S-curve and exponential fades come closest to, and of the power, which
+  logarithmic and equal power fades come closest to; drawn curves are left out. Where the export cuts an event, by the
+  range, the stack, its part or quantizing, the cut end has no fade. Crossfades aren't written as transitions yet.
+  Where a crossfade plays, the two events' own fades at its ends are left out, as they don't play.
 - `quantizeToFrames` (Quantize Events to Frames) moves each clip to the nearest frame of the project's frame rate,
   counted from the file's start; where a clip would then overlap the one before, what overlaps is cut off its start.
 

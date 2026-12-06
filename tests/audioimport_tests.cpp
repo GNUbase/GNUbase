@@ -767,7 +767,8 @@ namespace
 
 	// A composition of three tracks: "Dialog" at 25 frames per second with a filler, an effect on a clip of the
 	// embedded kick through its master mob, a transition and a nested scope with a clip of the snare file next to the
-	// OMF file; a video track; and a track without a name at 48 kHz with a clip longer than the kick.
+	// OMF file; a video track; and a track without a name at 48 kHz with a clip longer than the kick. The hat file next
+	// to the OMF file is one no clip plays.
 	void writeOmf(const fs::path& path, const std::vector<uint8_t>& kick, bool bigEndian, bool referenceLists)
 	{
 		OmfWriter omf(bigEndian, referenceLists);
@@ -831,6 +832,10 @@ namespace
 		const uint32_t locator = omf.add("DOSL");
 		omf.text(locator, "OMFI:DOSL:PathName", R"(D:\Mixes\Audio Files\snare.wav)");
 		omf.references(snare, "OMFI:MDES:Locator", {locator});
+		const uint32_t hat = fileMob(5, "hat", 48000, 4800);
+		const uint32_t hatLocator = omf.add("DOSL");
+		omf.text(hatLocator, "OMFI:DOSL:PathName", R"(D:\Mixes\Audio Files\hat.wav)");
+		omf.references(hat, "OMFI:MDES:Locator", {hatLocator});
 		mob("MMOB", 3, "kick", {slot(48000, 1, nullptr, clip(1, 4800, 43200))});
 
 		// The kick clip is an effect's input (argument -1; the effect's other argument doesn't play), the snare clip
@@ -867,6 +872,7 @@ TEST_CASE("omfFile.import puts the clips of an OMF file's audio tracks on new tr
 	const test::TempDir dir;
 	writeFile(dir.path() / "source" / "kick.wav", 48000, 1);
 	writeFile(dir.path() / "mix" / "snare.wav", 44100, 2, 44100.0);
+	writeFile(dir.path() / "mix" / "hat.wav", 4800, 1);
 	const std::vector<uint8_t> kick = fileBytes(dir.path() / "source" / "kick.wav");
 	const std::string file = utf8(dir.path() / "mix" / "mix.omf");
 	writeOmf(dir.path() / "mix" / "mix.omf", kick, bigEndian, referenceLists);
@@ -925,14 +931,16 @@ TEST_CASE("omfFile.import puts the clips of an OMF file's audio tracks on new tr
 	CHECK(chosen.at("tracks").size() == 1);
 	CHECK(chosen.at("events").size() == 1);
 	CHECK(chosen.at("media").size() == 1);
-	// importAllMedia also puts the snare, which no clip of the track plays, into the pool; with no track, only that.
-	CHECK(
-		run(client, "omfFile.import", {{"file", file}, {"tracks", {2}}, {"importAllMedia", true}}).at("media").size() ==
-		2);
+	// importAllMedia also puts the snare, which no clip of the track plays, and the hat, which no clip plays at all,
+	// into the pool; with no track, only those.
+	const Json all = run(client, "omfFile.import", {{"file", file}, {"tracks", {2}}, {"importAllMedia", true}});
+	REQUIRE(all.at("media").size() == 3);
+	CHECK(byId(run(client, "project.get").at("media"), all.at("media")[2]).at("path") ==
+		utf8(dir.path() / "mix" / "hat.wav"));
 	const Json media =
 		run(client, "omfFile.import", {{"file", file}, {"tracks", Json::array()}, {"importAllMedia", true}});
 	CHECK(media.at("tracks").empty());
-	CHECK(media.at("media").size() == 2);
+	CHECK(media.at("media").size() == 3);
 	CHECK(media.at("events").empty());
 }
 
@@ -1240,11 +1248,21 @@ TEST_CASE("omfFile.export writes the events' fades into its clips and omfFile.im
 	const auto fades = [](const Json& found)
 	{ return Json{found.at("fadeIn").at("length"), found.at("fadeOut").at("length")}; };
 
-	// Use Fade Curves: a linear fade is one of the amplitude, the others are of the power.
+	// Use Fade Curves: a linear fade is one of the amplitude, an equal power one of the power.
 	Json events = f.imported(track);
 	REQUIRE(events.size() == 1);
 	CHECK(events[0].at("fadeIn") == Json{{"length", 4800}, {"shape", "linear"}});
 	CHECK(events[0].at("fadeOut") == Json{{"length", 2400}, {"shape", "equalPower"}});
+	// S-curve (-6 dB half way) and exponential fades come closest to one of the amplitude, logarithmic ones to one of
+	// the power.
+	for (const auto& [shape, comesBack] : std::vector<std::pair<const char*, const char*>>{
+			 {"sCurve", "linear"}, {"exponential", "linear"}, {"logarithmic", "equalPower"}})
+	{
+		INFO(shape);
+		run(f.client, "audioEvent.setFades", {{"event", event}, {"fadeIn", {{"length", 4800}, {"shape", shape}}}});
+		CHECK(f.imported(track).at(0).at("fadeIn").at("shape") == comesBack);
+	}
+	run(f.client, "audioEvent.setFades", {{"event", event}, {"fadeIn", {{"length", 4800}, {"shape", "linear"}}}});
 	// Without it, and where the export cuts the event, the cut end has no fade.
 	events = f.imported(track, {{"fades", false}});
 	CHECK(fades(events.at(0)) == Json{0, 0});
@@ -1257,6 +1275,66 @@ TEST_CASE("omfFile.export writes the events' fades into its clips and omfFile.im
 	CHECK(fades(events[1]) == Json{0, 0});
 }
 
+TEST_CASE("omfFile.export leaves out the fades a crossfade plays instead of", "[integration]")
+{
+	OmfExport f;
+	writeFile(f.dir.path() / "long.wav", 96000, 1);
+	const Json clip = f.clip("long.wav");
+	const auto fades = [](const Json& found)
+	{ return Json{found.at("fadeIn").at("length"), found.at("fadeOut").at("length")}; };
+	const auto setFades = [&f](const Json& event)
+	{
+		run(f.client, "audioEvent.setFades",
+			{{"event", event}, {"fadeIn", {{"length", 2400}, {"shape", "linear"}}},
+				{"fadeOut", {{"length", 1200}, {"shape", "linear"}}}});
+	};
+
+	// The later event in front: its fade in plays until a crossfade from the earlier one replaces it.
+	const Json later = f.track();
+	const Json a = f.event(later, clip, 0, 0, 48000);
+	const Json b = f.event(later, clip, 40000, 0, 24000);
+	setFades(a);
+	setFades(b);
+	CHECK(fades(f.imported(later).at(1)) == Json{2400, 1200});
+	run(f.client, "crossfade.set", {{"from", a}, {"to", b}});
+	Json events = f.imported(later);
+	REQUIRE(events.size() == 2);
+	CHECK(fades(events[0]) == Json{2400, 0}); // cut by b
+	CHECK(fades(events[1]) == Json{0, 1200});
+
+	// The earlier event in front: its fade out plays until a crossfade to the later one replaces it.
+	const Json earlier = f.track();
+	const Json d = f.event(earlier, clip, 40000, 0, 24000);
+	const Json c = f.event(earlier, clip, 0, 0, 48000);
+	setFades(c);
+	setFades(d);
+	CHECK(fades(f.imported(earlier).at(0)) == Json{2400, 1200});
+	run(f.client, "crossfade.set", {{"from", c}, {"to", d}});
+	events = f.imported(earlier);
+	REQUIRE(events.size() == 2);
+	CHECK(fades(events[0]) == Json{2400, 0});
+	CHECK(fades(events[1]) == Json{0, 1200}); // cut by c
+}
+
+TEST_CASE("omfFile.export and omfFile.import keep the fades of media at another sample rate", "[integration]")
+{
+	// The fades count in clip frames, 96 kHz here; the OMF file's in the exporting project's 48 kHz, and the
+	// importing project runs at 44.1 kHz.
+	OmfExport f;
+	writeFile(f.dir.path() / "fast.wav", 96000, 1, 96000.0);
+	const Json track = f.track();
+	const Json event = f.event(track, f.clip("fast.wav"), 0, 0, 96000);
+	run(f.client, "audioEvent.setFades",
+		{{"event", event}, {"fadeIn", {{"length", 9600}, {"shape", "linear"}}},
+			{"fadeOut", {{"length", 4800}, {"shape", "equalPower"}}}});
+	run(f.reader, "project.set", {{"sampleRate", 44100.0}});
+	const Json events = f.imported(track);
+	REQUIRE(events.size() == 1);
+	CHECK(events[0].at("length") == 96000);
+	CHECK(events[0].at("fadeIn") == Json{{"length", 9600}, {"shape", "linear"}});
+	CHECK(events[0].at("fadeOut") == Json{{"length", 4800}, {"shape", "equalPower"}});
+}
+
 TEST_CASE("omfFile.export moves clips to frames with quantizeToFrames", "[integration]")
 {
 	OmfExport f;
@@ -1264,13 +1342,16 @@ TEST_CASE("omfFile.export moves clips to frames with quantizeToFrames", "[integr
 	const Json clip = f.clip("long.wav");
 	const Json track = f.track();
 	f.event(track, clip, 0, 0, 2000);
-	f.event(track, clip, 2000, 0, 1000);
+	const Json cut = f.event(track, clip, 2000, 0, 1000);
 	f.event(track, clip, 5000, 0, 1000);
+	run(f.client, "audioEvent.setFades", {{"event", cut}, {"fadeOut", {{"length", 500}, {"shape", "linear"}}}});
 	CHECK(f.exported(track) == Json::parse("[[0, 0, 2000], [2000, 0, 1000], [5000, 0, 1000]]"));
 	// At 25 frames per second a frame is 1920 sample frames: 5000 moves to 5760. 2000 would move to 1920, into the
 	// clip before, so its start is cut off up to where that clip ends.
 	CHECK(f.exported(track, {{"quantizeToFrames", true}}) ==
 		Json::parse("[[0, 0, 2000], [2000, 80, 920], [5760, 0, 1000]]"));
+	// The cut start loses nothing but its own fade: the fade out stays.
+	CHECK(f.imported(track, {{"quantizeToFrames", true}}).at(1).at("fadeOut").at("length") == 500);
 	run(f.client, "project.set", {{"frameRate", "50"}});
 	CHECK(f.exported(track, {{"quantizeToFrames", true}}) ==
 		Json::parse("[[0, 0, 2000], [2000, 80, 920], [4800, 0, 1000]]"));
@@ -1294,6 +1375,18 @@ TEST_CASE("omfFile.export copies the media it refers to with copyMedia", "[integ
 	const fs::path copies = f.dir.path() / "out" / "mix Media";
 	CHECK(fileBytes(copies / "kick.wav") == fileBytes(f.dir.path() / "a" / "kick.wav"));
 	CHECK(fileBytes(copies / "kick-2.wav") == fileBytes(f.dir.path() / "b" / "kick.wav"));
+	// The OMF file and its media folder travel together: the import finds the copies in the folder next to it. (Moved
+	// before an engine opens the copies, which Windows wouldn't let go.)
+	fs::create_directories(f.dir.path() / "travel");
+	run(f.client, "omfFile.export",
+		{{"file", utf8(f.dir.path() / "travel" / "mix.omf")}, {"embedMedia", false}, {"copyMedia", true}});
+	fs::rename(f.dir.path() / "travel", f.dir.path() / "moved");
+	const fs::path moved = f.dir.path() / "moved" / "mix Media";
+	const Json found = run(f.reader, "omfFile.import", {{"file", utf8(f.dir.path() / "moved" / "mix.omf")}});
+	const Json after = run(f.reader, "project.get");
+	CHECK(byId(after.at("media"), found.at("media")[0]).at("path") == utf8(moved / "kick.wav"));
+	CHECK(byId(after.at("media"), found.at("media")[1]).at("path") == utf8(moved / "kick-2.wav"));
+
 	// The OMF file refers to the copies.
 	fs::remove_all(f.dir.path() / "a");
 	fs::remove_all(f.dir.path() / "b");
