@@ -188,7 +188,9 @@ namespace gnubase::ui
 				{
 					const std::vector<engine::Event> steps = m_channelSteps.settle(
 						changed, {"channel.changed", "bus.volume.changed", "bus.sections.changed"});
-					if (changedOnly(changed, {"channel.changed", "bus.volume.changed", "bus.sections.changed"}))
+					// Before its first read is in, the display has no project to take the channels into: it reads it.
+					if (m_project.is_object() &&
+						changedOnly(changed, {"channel.changed", "bus.volume.changed", "bus.sections.changed"}))
 					{
 						bool channels = false;
 						for (const engine::Event& step : steps)

@@ -3,6 +3,7 @@
 
 #include "ui/automation.h"
 #include "ui/docking.h"
+#include "ui/tracklist.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -117,6 +118,45 @@ TEST_CASE("the instrument rack follows track instruments and project history", "
 	app.call("project.new");
 	REQUIRE(app.waitUntil([&] { return elements(app, ".instrument-entry").empty(); }));
 	CHECK(elements(app, "#instrument-rack-empty")[0].at("visible") == true);
+}
+
+// A step that changed only a channel, such as MIDI sends to an instrument or a mute, before the project window has
+// read its project: the window, the rack, the inspector and the mixer open on it.
+TEST_CASE("the project window opens after a step that changed only a channel", "[ui]")
+{
+	const bool sends = GENERATE(true, false);
+	test::UiApp app({1024, 600});
+	const Json synth = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const Json keys = app.call("track.add", {{"type", "midi"}, {"name", "Keys"}});
+	const Json send = {{"effect", "chordGenerator"}, {"on", true}, {"output", synth.at("channel").at("id")}};
+	app.call("channel.set",
+		sends ? Json{{"channel", keys.at("channel").at("id")}, {"midiSends", {{"slots", Json::array({send})}}}}
+			  : Json{{"channel", keys.at("channel").at("id")}, {"mute", true}});
+	open(app);
+	REQUIRE(app.waitUntil([&] { return elements(app, ".instrument-entry").size() == 1; }));
+	// The toolbar's Deactivate All Mute States lights up with the muted channel.
+	REQUIRE(app.waitUntil([&] { return elements(app, "#toolbar button[deactivate=mute].checked").size() == !sends; }));
+	app.appUi().docking().open("inspector");
+	const uint64_t track = keys.at("track").at("id").get<uint64_t>();
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			app.appUi().trackList()->select({track});
+			return app.appUi().trackList()->selection() == std::vector<uint64_t>{track};
+		}));
+	const std::string output = ".inspector select[control=midiSends-0-output]";
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, output);
+			return found.size() == 1 &&
+				found[0].at("attributes").value("value", std::string()) ==
+				(sends ? synth.at("channel").at("id").dump() : std::string("0"));
+		}));
+	app.keys().run("window.mixer", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(1) != nullptr; }));
+	const std::string strip = ".mixer-channel[channel=" + keys.at("channel").at("id").dump() + "]";
+	REQUIRE(app.waitUntil([&] { return elements(app, strip, app.appUi().mixerWindow(1)).size() == 1; }));
 }
 
 TEST_CASE("the instrument rack separates Track and Rack sections in both windows", "[ui]")
