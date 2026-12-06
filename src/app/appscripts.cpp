@@ -25,6 +25,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #ifdef _WIN32
 #define NOMINMAX
@@ -66,6 +67,24 @@ namespace gnubase::app
 			return url;
 		}
 
+#ifndef _WIN32
+		// Starts a program with its arguments (ending in nullptr) in the background: SDL waits for the process that
+		// starts it, so no exited process stays behind. Returns false if it can't start.
+		bool startInBackground(std::vector<const char*> arguments)
+		{
+			const SDL_PropertiesID properties = SDL_CreateProperties();
+			SDL_SetPointerProperty(
+				properties, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, static_cast<void*>(arguments.data()));
+			SDL_SetBooleanProperty(properties, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+			SDL_Process* process = SDL_CreateProcessWithProperties(properties);
+			SDL_DestroyProperties(properties);
+			if (process == nullptr)
+				return false;
+			SDL_DestroyProcess(process); // it runs on
+			return true;
+		}
+#endif
+
 		// Opens the file in the user's editor: opening a .lua file may run it, where a Lua interpreter is the
 		// application for .lua files. Returns false if this OS has no editor for it, e.g. Linux, where the desktop's
 		// application for Lua files is an editor.
@@ -83,20 +102,36 @@ namespace gnubase::app
 #elif defined(__APPLE__)
 			// The default text editor.
 			const std::string path = file.u8string();
-			const char* arguments[] = {"open", "-t", path.c_str(), nullptr};
-			// In the background: SDL waits for the process that starts it, so no exited process stays behind.
-			const SDL_PropertiesID properties = SDL_CreateProperties();
-			SDL_SetPointerProperty(properties, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, static_cast<void*>(arguments));
-			SDL_SetBooleanProperty(properties, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
-			SDL_Process* process = SDL_CreateProcessWithProperties(properties);
-			SDL_DestroyProperties(properties);
-			if (process != nullptr)
-				SDL_DestroyProcess(process); // it runs on
-			else
+			if (!startInBackground({"open", "-t", path.c_str(), nullptr}))
 				logging::warning("Can't edit {}: {}", path, SDL_GetError());
 			return true;
 #else
 			return false;
+#endif
+		}
+
+		// Shows the file selected in its folder in the OS's file manager (the start screen's Show in File Explorer).
+		// Returns false if it can't, and then the folder opens instead.
+		bool revealFile(const std::filesystem::path& file)
+		{
+#ifdef _WIN32
+			std::error_code error;
+			std::filesystem::path path = std::filesystem::absolute(file, error);
+			if (error)
+				path = file;
+			const std::wstring select = L"/select,\"" + path.make_preferred().wstring() + L"\"";
+			return reinterpret_cast<INT_PTR>(
+					   ShellExecuteW(nullptr, nullptr, L"explorer.exe", select.c_str(), nullptr, SW_SHOWNORMAL)) > 32;
+#elif defined(__APPLE__)
+			const std::string path = file.u8string();
+			return startInBackground({"open", "-R", path.c_str(), nullptr});
+#else
+			// The file manager interface of freedesktop.org, which the common file managers have. ponytail: without
+			// dbus-send the folder opens; with dbus-send but no such file manager, nothing shows.
+			const std::string items = "array:string:" + fileUrl(file);
+			return startInBackground({"dbus-send", "--session", "--type=method_call",
+				"--dest=org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
+				"org.freedesktop.FileManager1.ShowItems", items.c_str(), "string:", nullptr});
 #endif
 		}
 
@@ -156,8 +191,14 @@ namespace gnubase::app
 			if (!SDL_OpenURL(fileUrl(path).c_str()))
 				logging::warning("Can't open {}: {}", path.u8string(), SDL_GetError());
 		};
-		// The start screen's Show in File Explorer, through m_openExternally as it is when asked, which tests replace.
-		m_files.revealWith([this](const std::filesystem::path& folder) { m_openExternally(folder, false); });
+		// The start screen's Show in File Explorer, which opens the file's folder through m_openExternally where it
+		// can't show the file in it (revealWith replaces it).
+		m_files.revealWith(
+			[this](const std::filesystem::path& file)
+			{
+				if (!revealFile(file))
+					m_openExternally(file.parent_path(), false);
+			});
 		// A runaway script asks whether it goes on (#930), but can't with the windows hidden, e.g. in tests.
 		m_keepScriptRunning = [this](const std::string& script)
 		{

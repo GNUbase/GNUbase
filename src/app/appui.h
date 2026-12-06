@@ -252,6 +252,11 @@ namespace gnubase::app
 		{
 			m_openExternally = std::move(open);
 		}
+		// What shows a file in its folder with the OS for the start screen's Show in File Explorer: tests catch it.
+		void revealWith(std::function<void(const std::filesystem::path& file)> reveal)
+		{
+			m_files.revealWith(std::move(reveal));
+		}
 		// What asks whether a user script or a line of the console that has run longer than limit goes on (by default
 		// 10 s and a message box, or stop with the windows hidden): tests answer instead.
 		void keepScriptsRunningWith(
