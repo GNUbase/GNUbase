@@ -74,6 +74,11 @@ pictures and the notepad too with Set up Window Layout, which keeps the window's
   window, it comes to the front as it is instead, one dialog at a time: what was typed stays, and the send keeps its
   destination, which the window's test of Add Effect Track to Send checks too.
 
+The send-slot context menu offers Move to Pre-Fader or Move to Post-Fader (p. 556) and Add Effect Track to Send (p.
+554), as in both mixer views. The position is explicit even if another client changes it while the menu stays open. The
+effect action uses the same dialog path as the destination list. Removing or rebuilding the source row or resetting the
+project cancels a stale menu's actions. See [routing.md](routing.md).
+
 ## Not yet
 
 The channel settings window's left and right zones and their layout as in the reference; the inserts section with the
@@ -86,6 +91,8 @@ from the mixer's Functions menu, which needs channel selection in the mixer.
 
 ## Checks
 
+- `tests/mixerwindow_tests.cpp` drives the send-slot menus in all three views at 1024x600 and 1024x684, in Debug and
+  Release: explicit pre/post edits, undo, effect creation for the clicked send, a removed source and project reset.
 - `tests/channelsettings_tests.cpp`: `channel.copySettings` and `channel.pasteSettings` copy the sections, the sends and
   copies of the inserts, not the fader, in one undo step, paste what was copied rather than what the source is now,
   remove the replaced plugins' automation lanes (`automationLane.removed` before `plugin.removed`), drop a send's
