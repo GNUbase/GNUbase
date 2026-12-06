@@ -1992,6 +1992,19 @@ TEST_CASE("the project window's info line and status line float in windows of th
 	CHECK(element(app, "#info-line-setup menuitem[strip-place=floating]", infoWindow)
 			.at("attributes")
 			.contains("checked"));
+	// Its Save Preset opens the dialog in the project window, as the strip's window is only as high as the strip.
+	app.ui().click(infoWindow, at("#info-line-setup [setup-preset-save]"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&app] { return !elements(app, "#setup-preset-dialog").empty(); }));
+	CHECK(elements(app, "#setup-preset-dialog", infoWindow).empty());
+	app.ui().click(std::nullopt, at("#setup-preset-dialog button[result=cancel]"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#setup-preset-dialog").empty(); }));
+	app.ui().click(infoWindow, at("#strip [info-field=name]"), ui::MouseButton::Right, 1, {});
+	REQUIRE(app.waitUntil(
+		[&app, infoWindow]
+		{
+			const Json menu = elements(app, "#info-line-setup", infoWindow);
+			return menu.size() == 1 && menu[0].at("visible").get<bool>();
+		}));
 	// Dock it back at the top from there.
 	app.ui().click(infoWindow, at("#info-line-setup menuitem[strip-place=top]"), ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("infoLine") == nullptr; }));
@@ -2070,6 +2083,13 @@ TEST_CASE("a workspace keeps a floating info line's window, with its bounds", "[
 	REQUIRE(app.waitUntil([&app] { return app.appUi().docking().stripWindow("infoLine") != nullptr; }));
 	const ui::WindowId restarted = app.appUi().docking().stripWindow("infoLine")->id();
 	CHECK(app.shell().bounds(restarted) == placed);
+	// Its setup pane shows the fields that the info line shows checked.
+	CHECK(app.waitUntil(
+		[&app, restarted]
+		{
+			const Json name = elements(app, "#info-line-setup [setup-section=name]", restarted);
+			return name.size() == 1 && name[0].at("attributes").contains("checked");
+		}));
 	const auto track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
 	const auto part =
 		app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 1920}, {"name", "Chorus"}})

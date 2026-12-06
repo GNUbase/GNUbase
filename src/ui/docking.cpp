@@ -511,8 +511,10 @@ namespace gnubase::ui
 		const auto attached = m_windows.find(windowOf(element));
 		if (document == nullptr || attached == m_windows.end())
 			return;
-		if (learnSections(attached->second, element))
-			applySections(attached->first, attached->second, *document); // the set's panes and every container of it
+		// When it learned new sections, the set's panes and every container of it; in a floating strip's window
+		// (#1322), its whole document too, since its setup pane is beside the element and not in it.
+		if (learnSections(attached->second, element) || document != attached->second.document.get())
+			applySections(attached->first, attached->second, *document);
 		else
 			applySections(attached->first, attached->second, element);
 		document->GetContext()->RequestNextUpdate(0);
@@ -2258,7 +2260,14 @@ namespace gnubase::ui
 					[this, document = target->GetOwnerDocument()->GetObserverPtr(), window = std::move(window),
 						set = attribute(*saving, "setup-preset-save")]
 					{
-						if (const Rml::Element* pane = document.get(); pane != nullptr && pane->GetContext() != nullptr)
+						const Rml::Element* pane = document.get();
+						// A floating strip's window (#1322) is only as high as the strip: the dialog opens in its
+						// docking window.
+						if (const auto attached = m_windows.find(window); pane != nullptr &&
+							pane->HasAttribute("strip") && attached != m_windows.end() &&
+							attached->second.document.get() != nullptr)
+							pane = attached->second.document.get();
+						if (pane != nullptr && pane->GetContext() != nullptr)
 							openPresetDialog(*pane->GetContext(), window, set);
 					});
 			}
