@@ -1730,8 +1730,8 @@ TEST_CASE("a move of the audio part editor pressed on its event's edge keeps the
 	const float ratio = f.app.main().context().GetDensityIndependentPixelRatio();
 	f.app.call("settings.set", {{"key", "ui.scale"}, {"value", scale}});
 	f.open();
-	// Without the menu bar, which shows by default where the title bar can't show it (#2092): its height would move the
-	// display's top off the fifths of a pixel that the lanes below need.
+	// Without the menu bar, which shows by default where the title bar can't show it (#2092), to leave room for the
+	// lanes at the larger scale.
 	if (f.elements("#menu-bar.hidden").empty())
 		f.app.keys().run("window.menuBar", Json::object(), *f.app.shell().find(f.window), nullptr);
 	REQUIRE(f.app.waitUntil(
@@ -1752,6 +1752,11 @@ TEST_CASE("a move of the audio part editor pressed on its event's edge keeps the
 		// The lane a row reads as by the editor's rule for the mouse, in float as it has it (AudioPartEditor::at()).
 		Rml::Element* display = f.context().GetDocument(0)->QuerySelector(".ape-display");
 		REQUIRE(display != nullptr);
+		// Put the display's origin on a device pixel, independently of the toolbar and ruler heights. Then the five
+		// lanes below cover every fifth of a pixel, including a top row whose float division reads the lane above.
+		const float origin = display->GetAbsoluteOffset(Rml::BoxArea::Padding).y;
+		display->SetProperty(Rml::PropertyId::Top, {std::ceil(origin) - origin, Rml::Unit::PX});
+		f.app.shell().step(std::chrono::milliseconds(0));
 		const auto readAs = [&](int y)
 		{
 			const float dp = (static_cast<float>(y) - display->GetAbsoluteOffset(Rml::BoxArea::Padding).y) /
