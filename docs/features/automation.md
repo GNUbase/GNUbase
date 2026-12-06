@@ -67,13 +67,34 @@ instrument.
   transport stopped), or in cross-over mode when a written value crosses the previous curve, which the pass's first
   write never does. `suspendRead` suspends the reading: the lane doesn't play while it is set, whatever `read` says.
 
+- **The other punch outs** (p. 885): forward and rewind (`transport.locate` by seconds) and a locate while playing
+  (to a position or target) punch the running passes out where playback was, not where it went; so does a stop, also
+  with return to start. The cursor reaching the right locator in cycle mode punches a pass out at the right locator;
+  the engine notices it at the pass's next write, punch out or transport command, when the cursor is back before the
+  pass's last write. After such a punch out the control is still held, and the lane writes nothing until it is released
+  (`automation.punchOut`) or playback stops, as the Settings page's Continue Writing on Transport Jump describes
+  (p. 894). With `automation.set`'s `continueOnTransportJump` a locate doesn't punch out: the pass ends where playback
+  was keeping the last value, without the fill options, and the lane writes on at the new position, so that every lap
+  of a cycle can be a pass of its own; forward and rewind still punch out.
+
 - **Write modes** (`automation.set`'s `writeMode`, a setting like `followsEvents`, default latch; reference manual pp.
   885-887) say how a pass ends at a punch out: touch returns the parameter to the previously set value (a point at the
   punch out with the previous curve's value there, or a terminator point where that is a gap, which is the static
   value); latch and cross-over keep the last value (a step point at the punch out). On/off switches like the mute always
-  latch, whatever the write mode (p. 887). With virgin territory, a pass that ends inside a gap ends with a terminator
+  latch, whatever the write mode (p. 887). The point returning to the previous curve has that curve's shape there, so a
+  held step stays a step. With `returnTime` (seconds, p. 894) touch returns over that time: the released value at the
+  punch out ramps to the previous curve's value that much later, where that curve has a value; the previous curve's
+  points in between go. With virgin territory, a pass that ends inside a gap ends with a terminator
   point, so that automation data is found only where a pass wrote it (p. 881,
   [virgin-territory.md](virgin-territory.md)).
+
+- **Reduction and spike detection** (`reductionLevel` and `spikeDetectionRange`, p. 894) clean up the points a pass
+  wrote when it punches out (`src/engine/document/automationwrite.h`), keeping its first and last point. Spike
+  detection removes a point that leaves both its neighbours' values in the same direction while they lie at most the
+  range apart. Reduction removes, of a ramp, the points that a straight line between the points kept around them passes
+  within a tolerance of (Douglas-Peucker): 0 % removes the points on that line, such as repeated values, and 100 % those
+  within a thousandth of the parameter's range, about 0.15 dB of volume; of a step curve, the points that repeat the
+  value before them.
 
 - **Trim** (`automation.set`'s `trim`, a setting like `writeMode`, default off; reference manual p. 888) makes a write
   pass on a volume lane change the curve of a previous pass instead of replacing it ("trim allows you to modify the
@@ -108,13 +129,16 @@ instrument.
 
 ## Checks
 - `tests/automation_tests.cpp`: write passes through the engine API with the dummy device running: gestures per write
-  mode (touch returns to the previously set value at the punch out, latch keeps the last value, cross-over punches out
-  where a written value crosses the previous curve, though never at the pass's first write, and a mute lane always
-  latches whatever the mode), a lane without write recording nothing, turning write off or suspending the writing
+  mode (touch returns to the previously set value at the punch out, as a step where the previous curve holds a step,
+  latch keeps the last value, cross-over punches out where a written value crosses the previous curve, though never at
+  the pass's first write, and a mute lane always latches whatever the mode), a lane without write recording nothing, turning write off or suspending the writing
   punching a running pass out, stopping playback punching it out, a pass that ends in a gap ending with a terminator
   point with virgin territory, the fill options to punch, to start, to end (overwriting the old curve from the punch out
   to the project end, in latch and in touch mode), loop and gaps, a suspended lane not reading, and the lane's flags
-  round-tripping through the project file.
+  round-tripping through the project file; a locate punching out where playback was and the lane writing again only
+  after the release, with `continueOnTransportJump` writing on at the new position, rewind punching out per the write
+  mode, the right locator in cycle mode punching out there with and without it, touch returning over the return time,
+  and punching out leaving out a repeated point; `removeSpikes` and `reducePoints` on their own.
 - `tests/automationtrim_tests.cpp`: write passes in trim mode with the dummy device running: in latch mode a ramp
   keeps its shape, moved by the change from the write to the punch out and itself again after it, touch returns to
   the curve at the punch out, cross-over punches out where the change crosses the curve, Fill to Start trims the curve

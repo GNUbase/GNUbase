@@ -8,6 +8,7 @@
 #include "engine/document/audiofunctions.h"
 #include "engine/document/audioquantize.h"
 #include "engine/document/automationtrim.h"
+#include "engine/document/automationwrite.h"
 #include "engine/document/channelsettings.h"
 #include "engine/document/chordpads.h"
 #include "engine/document/chordtrack.h"
@@ -4254,8 +4255,24 @@ namespace gnubase::engine
 			return;
 		const Track& track = project.trackById.at(trackId);
 		const int64_t at = cursorInBase(project, track, transport);
+		const bool playing = transport.at("playing").get<bool>();
+		// The cursor came back before the pass's last write in cycle mode: it reached the right locator, where the
+		// pass punched out (reference manual p. 885). Unless Continue Writing on Transport Jump is on, the lane writes
+		// nothing more until the control is released (p. 894); with it, this write starts a pass in the new lap.
+		if (const auto running = m_automationPasses.find(lane->id); playing && running != m_automationPasses.end() &&
+			running->second.active && transport.at("cycle").get<bool>() && at < running->second.lastAt)
+		{
+			punchOutLane(project, context, *lane, running->second, transport);
+			if (!m_automationSettings.continueOnTransportJump)
+			{
+				m_automationPasses[lane->id].blocked = true;
+				return;
+			}
+		}
 		AutomationPass& pass = m_automationPasses[lane->id];
-		if (!transport.at("playing").get<bool>())
+		if (pass.blocked)
+			return;
+		if (!playing)
 		{
 			// Playback stopped: a running pass punches out (reference manual p. 885).
 			if (pass.active)
@@ -4333,14 +4350,55 @@ namespace gnubase::engine
 			punchOutLane(project, context, *lane, pass, transport);
 	}
 
-	void ProjectModel::punchOutLane(
-		Project& project, CommandContext& context, AutomationLane& lane, AutomationPass& pass, const Json& transport)
+	void ProjectModel::punchOutLane(Project& project, CommandContext& context, AutomationLane& lane,
+		AutomationPass& pass, const Json& transport, bool held)
 	{
 		if (!pass.active)
 			return;
 		pass.active = false;
 		const Track& track = project.trackById.at(lane.track);
-		const int64_t at = cursorInBase(project, track, transport);
+		const auto inBase = [&](int64_t samples)
+		{
+			return time::rebase({time::TimeBase::Linear, samples}, track.timeBase, project.tempo, project.sampleRate)
+				.value;
+		};
+		// Where the pass punches out: at the cursor, or at the right locator if the cursor went back past the pass's
+		// last write in cycle mode, as it does there (reference manual p. 885).
+		auto linear = transport.at("position").get<int64_t>();
+		if (const auto right = transport.at("right").get<int64_t>();
+			transport.at("cycle").get<bool>() && inBase(linear) < pass.lastAt && inBase(right) >= pass.lastAt)
+			linear = right;
+		const int64_t at = inBase(linear);
+		{
+			// The points the pass wrote lose their spikes and what the curve doesn't need (p. 894). The tolerance
+			// is reductionLevel per mille of the range at 100 %, about 0.15 dB of volume: well below what is heard.
+			// ponytail: the spike range is converted to the time base at the punch out; a tempo change inside the
+			// range would need it per point.
+			std::map<ObjectId, AutomationPoint>& curve = pass.trim ? pass.trimCurve : lane.points;
+			std::vector<AutomationPoint> written;
+			for (auto it = curve.begin(); it != curve.end();)
+			{
+				if (it->second.position.value >= pass.punchIn)
+				{
+					written.push_back(it->second);
+					it = curve.erase(it);
+				}
+				else
+				{
+					++it;
+				}
+			}
+			std::stable_sort(written.begin(), written.end(),
+				[](const AutomationPoint& a, const AutomationPoint& b) { return a.position.value < b.position.value; });
+			const auto range = automationRange(project, lane);
+			removeSpikes(written,
+				inBase(linear + std::llround(m_automationSettings.spikeDetectionRange * project.sampleRate / 1000.0)) -
+					at);
+			reducePoints(written, m_automationSettings.reductionLevel / 100.0 * 0.001 * (range.second - range.first),
+				stepCurve(project, lane));
+			for (const AutomationPoint& point : written)
+				curve[point.id] = point;
+		}
 		// The lane's points past the punch out, which the pass had replaced, come back. A pass in trim mode ends
 		// its trim curve instead, which is 0 where the previous curve is as it was (p. 888).
 		if (!pass.trim)
@@ -4375,19 +4433,52 @@ namespace gnubase::engine
 			}
 			addPoint(position, value, shape, terminator);
 		};
-		// On/off switches like the mute always latch, whatever the write mode (p. 887).
-		const AutomationWriteMode mode = lane.target.type == AutomationTargetType::Mute
+		// On/off switches like the mute always latch, whatever the write mode (p. 887), and so does a control still
+		// held.
+		const AutomationWriteMode mode = lane.target.type == AutomationTargetType::Mute || held
 			? AutomationWriteMode::Latch
 			: m_automationSettings.writeMode;
+		// The shape the previous curve goes on with from a position: a point returning to it there keeps its steps.
+		const auto previousShape = [&](int64_t position)
+		{
+			const AutomationPoint* from = nullptr;
+			for (const auto& [id, point] : pass.before)
+				if (point.position.value <= position &&
+					(from == nullptr || point.position.value >= from->position.value))
+					from = &point;
+			return !pass.trim && (from == nullptr || from->shape == AutomationShape::Step) ? AutomationShape::Step
+																						   : AutomationShape::Linear;
+		};
 		switch (mode)
 		{
 		case AutomationWriteMode::Touch:
-			// On punch out the control returns to the previously set value (p. 886).
-			if (previous)
-				pointAt(at, *previous, AutomationShape::Linear, false);
+		{
+			// On punch out the control returns to the previously set value (p. 886), over the return time (p. 894).
+			const int64_t back = inBase(linear + std::llround(m_automationSettings.returnTime * project.sampleRate));
+			const std::optional<double> returned =
+				pass.trim ? std::optional<double>{0.0} : curveValueAt(project, pass.before, back);
+			if (previous && returned && back > at)
+			{
+				pointAt(at, found, AutomationShape::Linear, false);
+				for (auto it = curve.begin(); it != curve.end();)
+				{
+					if (it->second.position.value > at && it->second.position.value < back)
+						it = curve.erase(it);
+					else
+						++it;
+				}
+				pointAt(back, *returned, previousShape(back), false);
+			}
+			else if (previous)
+			{
+				pointAt(at, *previous, previousShape(at), false);
+			}
 			else
+			{
 				pointAt(at, pass.lastValue, AutomationShape::Step, true);
+			}
 			break;
+		}
 		case AutomationWriteMode::Latch:
 		case AutomationWriteMode::Crossover:
 			// The last value is kept until the pass ends (pp. 886-887); a trim ends there.
@@ -4396,8 +4487,9 @@ namespace gnubase::engine
 				addPoint(at, 0.0, AutomationShape::Step, false);
 			break;
 		}
-		// The fill options (pp. 890-891): each writes one value across its section, overwriting what is there.
-		if (m_automationSettings.fillToPunch)
+		// The fill options (pp. 890-891): each writes one value across its section, overwriting what is there; not
+		// where the control is still held, which is no punch out.
+		if (!held && m_automationSettings.fillToPunch)
 		{
 			// From the punch out back to where the pass punched in: the found value, the values written while
 			// moving to find it deleted.
@@ -4410,7 +4502,7 @@ namespace gnubase::engine
 			}
 			pointAt(pass.punchIn, found, AutomationShape::Step, false);
 		}
-		if (m_automationSettings.fillToStart)
+		if (!held && m_automationSettings.fillToStart)
 		{
 			// From the punch out to the start of the project.
 			for (auto it = curve.begin(); it != curve.end();)
@@ -4422,7 +4514,7 @@ namespace gnubase::engine
 			}
 			pointAt(0, found, AutomationShape::Step, false);
 		}
-		if (m_automationSettings.fillToEnd)
+		if (!held && m_automationSettings.fillToEnd)
 		{
 			// From the punch out to the end of the project the old curve is overwritten with the found value
 			// (pp. 890-891, "the automation curve takes the found value setting, from where you punched out to the
@@ -4437,7 +4529,7 @@ namespace gnubase::engine
 			pointAt(at, found, AutomationShape::Step, false);
 			pointAt(longestPosition(project, track.timeBase), found, AutomationShape::Step, false);
 		}
-		if (m_automationSettings.fillLoop)
+		if (!held && m_automationSettings.fillLoop)
 		{
 			// Within the left and right locators.
 			const int64_t left = time::rebase({time::TimeBase::Linear, transport.at("left").get<int64_t>()},
@@ -4462,7 +4554,7 @@ namespace gnubase::engine
 					addPoint(right, 0.0, AutomationShape::Step, false);
 			}
 		}
-		if (m_automationSettings.fillGaps && !pass.trim)
+		if (!held && m_automationSettings.fillGaps && !pass.trim)
 		{
 			// Every gap between the lane's points is filled with the last value the pass found (p. 891). Trim
 			// changes only existing automation: there, it has no effect (p. 891).
@@ -4484,43 +4576,66 @@ namespace gnubase::engine
 		context.emit("automationLane.changed", {{"lane", toJson(lane)}});
 	}
 
-	bool ProjectModel::punchOutPasses(Project& project, CommandContext& context, const Json& transport)
+	std::vector<ObjectId> ProjectModel::punchOutPasses(
+		Project& project, CommandContext& context, const Json& transport, bool held)
 	{
-		bool ended = false;
 		std::vector<ObjectId> running;
 		for (const auto& [id, pass] : m_automationPasses)
 			if (pass.active)
 				running.push_back(id);
 		for (const ObjectId id : running)
-		{
-			const auto pass = m_automationPasses.find(id); // punchOutLane erases the entry
-			if (pass != m_automationPasses.end())
-			{
-				punchOutLane(project, context, project.automation.at(id), pass->second, transport);
-				ended = true;
-			}
-		}
-		return ended;
+			punchOutLane(project, context, project.automation.at(id), m_automationPasses.at(id), transport, held);
+		return running;
 	}
 
 	void ProjectModel::endPassOfLane(Project& project, CommandContext& context, ObjectId laneId)
 	{
 		const auto pass = m_automationPasses.find(laneId);
-		if (pass == m_automationPasses.end() || !pass->second.active)
+		if (pass == m_automationPasses.end())
 			return;
+		if (!pass->second.active)
+		{
+			m_automationPasses.erase(pass); // the control released: a lane a jump punched out writes again
+			return;
+		}
 		punchOutLane(project, context, project.automation.at(laneId), pass->second, context.call("transport.get"));
 	}
 
-	void ProjectModel::transportCommandRan(CommandContext& context, const Json& transport)
+	void ProjectModel::transportCommandRan(
+		CommandContext& context, const std::string& command, const Json& before, const Json& transport)
 	{
-		if (m_automationPasses.empty() || transport.at("playing").get<bool>())
+		if (m_automationPasses.empty())
 			return;
-		// Playback stopped: every running write pass punches out (reference manual p. 885). The points join this
-		// transport command's undo step.
-		const Project before = m_project;
-		if (punchOutPasses(m_project, context, transport))
+		const bool stopped = !transport.at("playing").get<bool>();
+		const bool jumped = command == "transport.locate" && before.at("playing").get<bool>() && !stopped;
+		if (!stopped && !jumped)
+			return;
+		// Playback stopped, or jumped: every running write pass punches out where playback was, not where the
+		// cursor went (the start position with returnToStart, the locate's target; reference manual p. 885). The
+		// points join this transport command's undo step.
+		Json where = transport;
+		where["position"] = before.at("position");
+		const Project old = m_project;
+		std::vector<ObjectId> ended;
+		if (stopped)
 		{
-			record("Punch out automation write", before, std::nullopt, context);
+			ended = punchOutPasses(m_project, context, where);
+			m_automationPasses.clear(); // a stop releases the controls that jumps punched out
+		}
+		else
+		{
+			// Forward and rewind (a locate by seconds) punch out, and so does a locate, unless Continue Writing on
+			// Transport Jump is on: then the control is still held, and the lane writes on at the new position
+			// (p. 894). Otherwise the lanes write nothing more until the control is released.
+			const bool continues = m_automationSettings.continueOnTransportJump;
+			ended = punchOutPasses(m_project, context, where, continues && !context.parameters().contains("by"));
+			if (!continues)
+				for (const ObjectId id : ended)
+					m_automationPasses[id].blocked = true;
+		}
+		if (!ended.empty())
+		{
+			record("Punch out automation write", old, std::nullopt, context);
 			publish();
 		}
 	}
@@ -6305,18 +6420,22 @@ namespace gnubase::engine
 				"their sections of a lane. The rest are the automation panel's Settings page (reference manual "
 				"pp. 893-894), the user's settings: showDataOnTracks (default true), whether audio waveforms or MIDI "
 				"events show on automation tracks; continueOnTransportJump (default false), whether writing automation "
-				"is blocked when locating; revealOnWrite (default false), whether the automation track of a parameter "
+				"goes on when playback locates (transport.locate to a position or target) instead of punching out and "
+				"waiting for automation.punchOut, the control's release; revealOnWrite (default false), whether the "
+				"automation track of a parameter "
 				"written reveals itself; lastTouchedParameter (default off, also atTop or nextAutomationTrack), how "
 				"the last touched parameter shows, see automation.touched; returnTime (default 0, seconds, up to 10), "
 				"how fast an automated parameter returns to a previously automated value when the control is "
-				"released; reductionLevel (default 50, percent 0 to 100), how much punching out reduces the "
-				"automation points, 0 removing repeated points only; spikeDetectionRange (default 0, milliseconds 0 "
-				"to 200), the period in which sudden changes count as unwanted spikes; freezeTrim (default "
+				"released in touch mode; reductionLevel (default 50, percent 0 to 100), how much punching out reduces "
+				"the points a pass wrote, 0 removing those on a straight line between their neighbours, such as "
+				"repeated values, and up to 100 those within a thousandth of the parameter's range of it; "
+				"spikeDetectionRange (default 0, milliseconds 0 to 200), the period in which a sudden change and back "
+				"counts as an unwanted spike, which punching out removes; freezeTrim (default "
 				"manually, also onPassEnd or onLeavingTrimMode), when a trim curve freezes into the automation curve. "
 				"writingLanes: the lanes a write pass of which is running now, which with their write flag is the "
-				"write status a W button shows (off, enabled, writing). Of the Settings page's options, only "
-				"lastTouchedParameter has an effect so far: the rest are stored until the behavior they belong to "
-				"exists.",
+				"write status a W button shows (off, enabled, writing). Of the Settings page's options, "
+				"showDataOnTracks, revealOnWrite and freezeTrim have no effect yet: they are stored until the behavior "
+				"they belong to exists.",
 				objectSchema({}), settingsResult, true},
 			[settingsJson](CommandContext&) { return settingsJson(); });
 		// Only a change of virginTerritory changes the project (project.revision): the rest are the user's settings.
@@ -6386,8 +6505,11 @@ namespace gnubase::engine
 				"(automation.set): in touch mode the parameter returns to the previously set value, in latch and "
 				"crossover mode the last value is kept, and with virgin territory a pass that ends inside a gap ends "
 				"with a terminator point (reference manual pp. 885-887, 881). This is the control released in touch "
-				"mode, or Write clicked while automation is written (p. 885). One undo step. Returns the lanes that "
-				"were punched out.",
+				"mode, or Write clicked while automation is written (p. 885); it also lets a lane write again that a "
+				"locate or the cycle punched out while its control was held. Passes also punch out when playback "
+				"stops, rewinds or forwards (transport.locate by seconds), locates elsewhere unless "
+				"continueOnTransportJump is on, or reaches the right locator in cycle mode. One undo step. Returns the "
+				"lanes that were punched out.",
 				objectSchema({{"lane", idSchema}, {"track", idSchema}}),
 				{{"type", "object"}, {"properties", {{"lanes", {{"type", "array"}}}}}, {"required", {"lanes"}}}, false},
 			[this](Project& project, CommandContext& context)

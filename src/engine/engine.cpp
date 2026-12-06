@@ -174,9 +174,10 @@ namespace gnubase::engine
 		m_project->setSlotLatency([this](ObjectId slot) { return m_audio->slotLatency(slot); });
 		m_audio->setSlotDescriber(
 			[this](ObjectId slot) { return m_project->describeSlot(m_project->project(), slot); });
-		// A stopped playback punches running automation write passes out (reference manual p. 885).
+		// A stopped or jumping playback punches running automation write passes out (reference manual p. 885).
 		m_audio->setTransportHook(
-			[this](CommandContext& context, const Json& status) { m_project->transportCommandRan(context, status); });
+			[this](CommandContext& context, const std::string& command, const Json& before, const Json& status)
+			{ m_project->transportCommandRan(context, command, before, status); });
 		const auto recordSetup = [this, recordings = unsavedMediaFolder(settingsDirectory)]
 		{
 			// Into the project's media folder, or for an unsaved project a folder of the user's.

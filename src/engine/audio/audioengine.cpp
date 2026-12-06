@@ -4183,16 +4183,17 @@ namespace gnubase::engine
 			engine.registerCommand(
 				{name, 1, description, parameters != nullptr ? Json::parse(parameters) : noParameters(),
 					transportSchema(), false},
-				[this, handle = std::move(handle)](CommandContext& context)
+				[this, command = std::string(name), handle = std::move(handle)](CommandContext& context)
 				{
+					const Json before = m_transportHook ? transportStatus() : Json();
 					handle(context.parameters());
 					if (m_device && m_directMonitoring)
 						routeDirectly(m_snapshots.latest(),
 							devicePorts(m_snapshots.latest().busses, m_inputPorts, m_outputPorts));
 					Json result = transportStatus();
 					context.emit("transport.changed", result);
-					if (m_transportHook)
-						m_transportHook(context, result); // a stopped playback punches running write passes out
+					if (m_transportHook) // a stopped or jumping playback punches running write passes out
+						m_transportHook(context, command, before, result);
 					return result;
 				});
 		};
@@ -4357,6 +4358,7 @@ namespace gnubase::engine
 				noParameters(), transportSchema(), false},
 			[this](CommandContext& context)
 			{
+				const Json before = m_transportHook ? transportStatus() : Json();
 				if (!syncTransport())
 				{
 					context.leaveOutOfLog(); // the engine's own run that changed nothing
@@ -4364,8 +4366,8 @@ namespace gnubase::engine
 				}
 				Json result = transportStatus();
 				context.emit("transport.changed", result);
-				if (m_transportHook)
-					m_transportHook(context, result); // playback that stopped on its own punches write passes out
+				if (m_transportHook) // playback that stopped on its own punches write passes out
+					m_transportHook(context, "transport.update", before, result);
 				return result;
 			});
 		engine.registerCommand(
