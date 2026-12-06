@@ -1387,7 +1387,9 @@ TEST_CASE(
 	const ObjectId a = add(0, 20000);
 	const ObjectId b = add(15000, 20000); // overlaps a from 15000 / 48000 s to 20000 / 44100 s
 	const ObjectId c = add(96000, 20000);
-	run(client, "crossfade.set", {{"from", a}, {"to", b}, {"mode", "equalPower"}});
+	run(client, "crossfade.set",
+		{{"from", a}, {"to", b}, {"mode", "custom"}, {"points", {{{"position", 0.5}, {"gain", 0.25}}}},
+			{"outPoints", {{{"position", 0.25}, {"gain", 0.125}}}}, {"outInterpolation", "linear"}});
 	run(client, "audioEvent.setFades",
 		{{"event", c}, {"fadeIn", {{"length", 4410}, {"shape", "sCurve"}}},
 			{"fadeOut",

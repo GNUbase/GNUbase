@@ -163,9 +163,9 @@ namespace gnubase::engine
 				const auto length = [overlap](time::Samples frames, double ratio)
 				{ return frames > 0 ? std::clamp<time::Samples>(scaled(frames, ratio), 1, overlap) : overlap; };
 				in.fadeIn = GainRamp{
-					in.start, in.start + length(crossfade.length, in.ratio), shapedFade(crossfade.shape), false};
+					in.start, in.start + length(crossfade.length, in.ratio), crossfadeCurve(crossfade, false), false};
 				out.fadeOut = GainRamp{
-					out.end - length(crossfade.outLength, out.ratio), out.end, shapedFade(crossfade.outShape), true};
+					out.end - length(crossfade.outLength, out.ratio), out.end, crossfadeCurve(crossfade, true), true};
 				in.crossfadeIn = true;
 				out.crossfadeOut = true;
 				transitions.push_back({from->second, i, in.start, out.end, std::nullopt, std::nullopt});

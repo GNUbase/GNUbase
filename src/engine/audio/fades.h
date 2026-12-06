@@ -46,6 +46,9 @@ namespace gnubase::engine
 	// A fade of a shape, without points.
 	Fade shapedFade(FadeShape shape);
 
+	// A crossfade's fade in or fade out as a Fade: its curve, without a length.
+	Fade crossfadeCurve(const Crossfade& crossfade, bool out);
+
 	// A point of a volume curve as it plays: at position, gain (linear), bent by curve on the way to the next point.
 	struct GainPoint
 	{
