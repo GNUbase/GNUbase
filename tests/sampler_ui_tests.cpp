@@ -1522,3 +1522,40 @@ TEST_CASE("an audio event dragged from the event display onto the panel loads in
 	CHECK(events[0].at("track") == f.audio);
 	CHECK(events[0].at("position") == 0);
 }
+
+TEST_CASE("Drag MIDI Phrase to Project makes a part of the slices where it is dropped", "[ui]")
+{
+	// Reference manual pp. 719, 735 (#1122): the button is there in Slice playback mode; dropped on a track's lane,
+	// sampler.slicePhrase makes the part there.
+	Fixture f;
+	f.app.setDpRatio(1.0F);
+	f.open();
+	REQUIRE(!f.elements("#sampler-phrase[disabled]").empty());
+	f.set("Playback mode", 1.0);
+	f.set("Slices", 4.0);
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#sampler-phrase[disabled]").empty(); }));
+	ui::EventDisplay& display = *f.display;
+	const auto lane = std::find(display.laneTracks().begin(), display.laneTracks().end(), f.track);
+	REQUIRE(lane != display.laneTracks().end());
+	const auto index = static_cast<size_t>(lane - display.laneTracks().begin());
+	const Json area = f.box(".event-area");
+	const ui::TimelineView& shown = display.view();
+	const Json button = f.box("#sampler-phrase");
+	const ui::Point from{static_cast<int>(button.at("x").get<double>() + (button.at("width").get<double>() / 2)),
+		static_cast<int>(button.at("y").get<double>() + (button.at("height").get<double>() / 2))};
+	const ui::Point to{static_cast<int>(std::lround(area.at("x").get<double>() + ((1.0 - shown.start) / shown.scale))),
+		static_cast<int>(std::lround(area.at("y").get<double>() + display.laneTops().at(index) + 10.0))};
+	f.app.ui().drag(std::nullopt, {"", 0, from}, {"", 0, to});
+	Json parts;
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			parts = f.app.call("project.get").at("midiParts");
+			return parts.size() == 1;
+		}));
+	CHECK(parts[0].at("track") == f.track);
+	CHECK(parts[0].at("notes").size() == 4);
+	// 1 s is two quarter notes at 120 BPM; the drop lies within a pixel of it.
+	const double quarters = 2.0 * shown.scale;
+	CHECK_THAT(parts[0].at("position").get<double>() / 1720320.0, WithinAbs(2.0, quarters));
+}

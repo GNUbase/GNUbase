@@ -242,6 +242,7 @@ namespace gnubase::ui
 			R"(<button id="sampler-normalize" title="Normalize Sample">Normalize</button>)"
 			R"(<button id="sampler-trim" title="Trim Sample">Trim</button>)"
 			R"(<button id="sampler-full" title="Revert to Full Sample">Full</button>)"
+			R"(<button id="sampler-phrase" class="sampler-phrase" title="Drag MIDI Phrase to Project">Phrase</button>)"
 			R"(<button id="sampler-lock" type="toggle" title="Lock Parameter Settings">Lock</button>)"
 			R"(<button id="sampler-midi-reset" title="MIDI Reset">Reset</button>)"
 			R"(</div><div class="sampler-timeline"><ruler class="sampler-ruler"/>)"
@@ -576,6 +577,17 @@ namespace gnubase::ui
 		const bool trimmable = m_media != 0 && value("Playback mode") < 0.5;
 		enable("sampler-trim", trimmable);
 		enable("sampler-full", trimmable && (value("Trim start") > 0.0 || value("Trim end") < 1.0));
+		// Drag MIDI Phrase to Project, only in Slice playback mode (p. 719): the event display makes the part of the
+		// track its phrase attribute names where it is dropped (sampler.slicePhrase).
+		const bool phrase = m_media != 0 && !trimmable;
+		enable("sampler-phrase", phrase);
+		if (Rml::Element* button = find("sampler-phrase"))
+		{
+			if (phrase)
+				button->SetAttribute("phrase", std::to_string(m_track));
+			else if (button->HasAttribute("phrase"))
+				button->RemoveAttribute("phrase");
+		}
 		if (Rml::Element* format = find("sampler-ruler-format"))
 			widgets::fill(
 				*format, {{"barsBeats", "Bars+Beats"}, {"seconds", "Seconds"}, {"samples", "Samples"}}, m_rulerFormat);

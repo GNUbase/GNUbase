@@ -114,6 +114,13 @@
 	gap: 6dp;
 }
 
+/* Drag MIDI Phrase to Project (reference manual p. 719): dropped on a track's lane in the event display, which hears
+   the drop. */
+.sampler-phrase
+{
+	drag: drag-drop;
+}
+
 /* A drag on the display, away from the markers and bars, selects a range for Trim Sample. */
 .sampler-display
 {
