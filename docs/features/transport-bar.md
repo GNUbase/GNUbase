@@ -23,16 +23,18 @@ are by attributes, which `TransportControls` follows:
 | Pre-roll & Post-roll | Activate Pre-roll, Pre-roll Amount, Activate Post-roll, Post-roll Amount (p. 318), hidden by default | `transport.toggle` `preRoll`, `postRoll`; `transport.set` `preRollAmount`, `postRollAmount` |
 | Tempo & Time Signature | Activate Tempo Track, tempo, Tap Tempo, Tap Tempo Mode, time signature | `project.set` `tempoTrackActive`, `tempo`, `signature`; `tempo.set`; `tempo.tap`, `transport.tapTempoMode` ([tempo-track.md](tempo-track.md)) |
 | Click & Count-in | Activate Metronome Click, Activate Count-in, Open Metronome Setup | `transport.toggle` `metronome`; `metronome.set` `countIn.enabled`; `window.metronomeSetup` ([metronome.md](metronome.md)) |
+| Click Pattern | optional signature and click-count field at the cursor | opens the compact pattern editor; `metronome.setPattern` and the pattern library ([metronome.md](metronome.md)) |
 
-The sections keep the width of their controls, and are centred in the strip, not packed to its left (#1322). The
-transport bar shows the sections it has room for, as the toolbar does (`fit="room"`, [docking.md](docking.md)): in a
-project window under about 1240 dp wide the last sections go, the last of the order first, and come back in a wider one.
-The Left and Right Divider (pp. 307, 310, 65), hidden by default, keep the sections outside them shown: those before the
-left divider and those after the right one, which stands before Click; the sections between them go instead. The setup
-pane shows, hides and moves them as sections, and they show as a line. The transport panel takes the width of its
-sections and has no dividers; one sized too narrow for them cuts off the last sections at its right edge instead of
-drawing sections over each other. The locator buttons L, R and Sel take their letters' width rather than a text button's
-64 dp, so all sections fit 1280 dp, a 1920-pixel display at 150 % (#1450).
+The sections keep the width of their controls, and are centred in the strip, not packed to its left (#1322). Equal side
+margins keep the visible sections centred when optional sections at the end are hidden. The transport bar shows the
+sections it has room for, as the toolbar does (`fit="room"`, [docking.md](docking.md)): in a project window under about
+1240 dp wide the last sections go, the last of the order first, and come back in a wider one. The Left and Right Divider
+(pp. 307, 310, 65), hidden by default, keep the sections outside them shown: those before the left divider and those
+after the right one, which stands before Click; the sections between them go instead. The setup pane shows, hides and
+moves them as sections, and they show as a line. The transport panel takes the width of its sections and has no
+dividers; one sized too narrow for them cuts off the last sections at its right edge instead of drawing sections over
+each other. The locator buttons L, R and Sel take their letters' width rather than a text button's 64 dp, so all
+sections fit 1280 dp, a 1920-pixel display at 150 % (#1450).
 
 - **Buttons** have a `command` with `parameters` (JSON), which run as a key would (`KeyCommands::run`): engine
   commands through the UI's engine client, the UI's own commands in `AppUi`. Buttons with `state` are checked, the

@@ -1,0 +1,53 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#click-pattern-editor-overlay
+{
+	position: absolute;
+	left: 0dp;
+	top: 0dp;
+	right: 0dp;
+	bottom: 0dp;
+}
+
+#click-pattern-editor
+{
+	width: 620dp;
+	max-width: 95vw;
+	box-sizing: border-box;
+}
+
+#click-pattern-editor .controls
+{
+	display: flex;
+	align-items: center;
+	gap: 8dp;
+	margin: 8dp 12dp;
+}
+
+#click-pattern-editor #click-pattern-preset, #click-pattern-editor #click-pattern-error
+{
+	flex: 1;
+	min-width: 0dp;
+}
+
+#click-pattern-editor #click-pattern-count
+{
+	width: 48dp;
+}
+
+#click-pattern-editor .pattern-scroll
+{
+	margin: 8dp 12dp;
+	overflow-x: auto;
+}
+
+#click-pattern-editor td, #click-pattern-editor th
+{
+	min-width: 28dp;
+	height: 28dp;
+	text-align: center;
+}
+
+#click-pattern-editor p
+{
+	margin: 8dp 12dp;
+}

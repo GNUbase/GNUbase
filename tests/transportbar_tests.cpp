@@ -396,10 +396,10 @@ TEST_CASE(
 	REQUIRE(bar != nullptr);
 	const float right = bar->GetAbsoluteLeft() + bar->GetOffsetWidth();
 	const std::vector<std::string> order = app.appUi().docking().sections("project", "transport");
-	REQUIRE(order.size() == 11);
+	REQUIRE(order.size() == 12);
 	CHECK(order.front() == "midiAutoQuantize"); // before the left divider, as in the reference manual, p. 306
 	CHECK(order.at(1) == "leftDivider");
-	CHECK(order.at(order.size() - 2) == "rightDivider");
+	CHECK(order.at(order.size() - 3) == "rightDivider");
 	const auto shown = [&app] { return app.shownSections("transport-bar"); };
 	const auto has = [](const std::vector<std::string>& list, const std::string& id)
 	{ return std::find(list.begin(), list.end(), id) != list.end(); };
@@ -477,7 +477,7 @@ TEST_CASE(
 	const ui::WindowId panel = app.appUi().transportPanel()->id();
 	CHECK(app.ui().dom(panel, "[divider]", 0).at("elements").empty());
 	CHECK(app.ui().dom(panel, "[setup-section=leftDivider]", 0).at("elements").empty());
-	CHECK(app.appUi().docking().sections("transportPanel", "transport").size() == 9);
+	CHECK(app.appUi().docking().sections("transportPanel", "transport").size() == 10);
 }
 
 TEST_CASE("a transport set saved before the dividers keeps them hidden in their places, and the bar still hides its "
@@ -501,7 +501,8 @@ TEST_CASE("a transport set saved before the dividers keeps them hidden in their 
 		app.shell().step(std::chrono::milliseconds(0));
 		CHECK(app.appUi().docking().sections("project", "transport") ==
 			std::vector<std::string>{"midiAutoQuantize", "leftDivider", "locators", "locatorRange", "punchPoints",
-				"transportControls", "timeDisplays", "prePostRoll", "tempoSignature", "rightDivider", "click"});
+				"transportControls", "timeDisplays", "prePostRoll", "tempoSignature", "rightDivider", "click",
+				"clickPattern"});
 		const std::vector<std::string> shown = app.shownSections("transport-bar");
 		const auto has = [&shown](const std::string& id)
 		{ return std::find(shown.begin(), shown.end(), id) != shown.end(); };
@@ -530,8 +531,11 @@ TEST_CASE("every control of the default transport bar fits a 1024-pixel window a
 	Rml::ElementList controls;
 	bar->QuerySelectorAll(controls, ".transport-section > *");
 	REQUIRE(!controls.empty());
+	CHECK(!element(app, "#click-pattern").at("visible").get<bool>());
 	for (Rml::Element* control : controls)
 	{
+		if (!control->IsVisible(true))
+			continue;
 		INFO(control->GetId());
 		CHECK(control->GetAbsoluteLeft() + control->GetOffsetWidth() <= right);
 	}
@@ -2484,7 +2488,8 @@ TEST_CASE("setup panes show and hide the transport bar's and the transport panel
 	CHECK(visible(app, "#transport-bar [section=transportControls]"));
 	const Json layout = app.call("settings.get", {{"key", "ui.layout"}}).at("value");
 	CHECK(layout.at("windows").at("project").at("sections").at("transport").at("hidden") ==
-		Json::array({"midiAutoQuantize", "leftDivider", "locators", "punchPoints", "prePostRoll", "rightDivider"}));
+		Json::array({"midiAutoQuantize", "leftDivider", "locators", "punchPoints", "prePostRoll", "rightDivider",
+			"clickPattern"}));
 
 	// The transport panel has sections of its own.
 	app.ui().key(std::nullopt, "F2");
@@ -2568,7 +2573,7 @@ TEST_CASE("setup panes save and recall presets and reset their sections to the d
 	REQUIRE(saved.size() == 1);
 	CHECK(saved.at(0).at("name") == "Compact");
 	CHECK(saved.at(0).at("hidden") ==
-		Json::array({"midiAutoQuantize", "leftDivider", "locators", "prePostRoll", "rightDivider"}));
+		Json::array({"midiAutoQuantize", "leftDivider", "locators", "prePostRoll", "rightDivider", "clickPattern"}));
 	CHECK(saved.at(0).at("order").at(2) == "locators");
 	REQUIRE(app.waitUntil([&exists] { return exists("#transport-setup [setup-preset=Compact]"); }));
 

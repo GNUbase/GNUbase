@@ -6,6 +6,7 @@
 #include "ui/docking.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -112,6 +113,177 @@ namespace
 					});
 			}));
 	}
+}
+
+TEST_CASE("optional click patterns keep the transport sections centred when hidden or shown", "[ui]")
+{
+	test::UiApp app({GENERATE(800, 900, 1000), 600});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "transportBar", true);
+	for (const char* section : {"locators", "locatorRange", "punchPoints", "transportControls", "timeDisplays"})
+		app.appUi().docking().setSectionHidden("project", "transport", section, true);
+	for (const bool shown : {false, true, false})
+	{
+		app.appUi().docking().setSectionHidden("project", "transport", "clickPattern", !shown);
+		REQUIRE(app.waitUntil([&app, shown] { return element(app, "#click-pattern").at("visible") == shown; }));
+		app.shell().step(std::chrono::milliseconds(0));
+		const Json bar = element(app, "#transport-bar").at("box");
+		int first = bar.at("x").get<int>() + bar.at("width").get<int>();
+		int last = bar.at("x").get<int>();
+		for (const Json& section : elements(app, "#transport-bar [section]"))
+			if (section.at("visible").get<bool>())
+			{
+				const Json& box = section.at("box");
+				first = std::min(first, box.at("x").get<int>());
+				last = std::max(last, box.at("x").get<int>() + box.at("width").get<int>());
+			}
+		const int leftGap = first - bar.at("x").get<int>();
+		const int rightGap = bar.at("x").get<int>() + bar.at("width").get<int>() - last;
+		REQUIRE(first < last);
+		CHECK(std::abs(leftGap - rightGap) <= 2);
+	}
+}
+
+TEST_CASE("transport click patterns follow the cursor and edit the current signature in a compact editor", "[ui]")
+{
+	test::UiApp app({1024, GENERATE(600, 684)});
+	app.setDpRatio(GENERATE(1.0F, 2.0F));
+	app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "transportBar", true);
+	for (const char* section : {"locators", "locatorRange", "punchPoints", "transportControls", "timeDisplays"})
+		app.appUi().docking().setSectionHidden("project", "transport", section, true);
+	app.appUi().docking().setSectionHidden("project", "transport", "clickPattern", false);
+	app.call("signature.add", {{"bar", 1}, {"numerator", 7}, {"denominator", 8}});
+	app.call("metronome.setPattern", {{"numerator", 7}, {"denominator", 8}, {"accents", {1, 3}}});
+	REQUIRE(app.waitUntil([&app] { return element(app, "#click-pattern").value("text", "") == "4/4: 4"; }));
+	app.call("transport.locate", {{"position", 96000}});
+	REQUIRE(app.waitUntil([&app] { return element(app, "#click-pattern").value("text", "") == "7/8: 2"; }));
+	const Json before = app.call("metronome.get");
+	const Json history = app.call("history.get");
+	const Json transport = app.call("transport.get");
+	click(app, "#click-pattern");
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#click-pattern-editor").size() == 1; }));
+	REQUIRE(app.waitUntil([&app] { return value(app, "#click-pattern-count") == "2"; }));
+	const auto projectReads = [&app]()
+	{
+		const Json commands = app.call("engine.commandLog").at("commands");
+		return std::count_if(commands.begin(), commands.end(),
+			[](const Json& command) { return command.at("command") == "project.get"; });
+	};
+	const auto reads = projectReads();
+	type(app, "#click-pattern-count", "5");
+	click(app, "#click-pattern-heading");
+	REQUIRE(app.waitUntil(
+		[&app] { return app.call("metronome.get").at("patterns")[0].at("accents") == Json::array({1, 3, 2, 2, 2}); }));
+	click(app, "#click-pattern-beat-2-0");
+	REQUIRE(app.waitUntil(
+		[&app] { return app.call("metronome.get").at("patterns")[0].at("accents") == Json::array({1, 0, 2, 2, 2}); }));
+	const Json edited = app.call("metronome.get");
+	type(app, "#click-pattern-count", "65");
+	click(app, "#click-pattern-heading");
+	REQUIRE(app.waitUntil([&app] { return !element(app, "#click-pattern-error").value("text", "").empty(); }));
+	CHECK(app.call("metronome.get") == edited);
+	CHECK(edited.at("audio") == before.at("audio"));
+	CHECK(edited.at("midi") == before.at("midi"));
+	CHECK(app.call("history.get") == history);
+	CHECK(app.call("transport.get") == transport);
+	CHECK(projectReads() == reads);
+	click(app, "#click-pattern-close");
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#click-pattern-editor").empty(); }));
+	click(app, "#click-pattern");
+	REQUIRE(app.waitUntil([&app] { return value(app, "#click-pattern-count") == "5"; }));
+	app.ui().click(std::nullopt, {"", 0, ui::Point{4, 4}}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#click-pattern-editor").empty(); }));
+	click(app, "#click-pattern");
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#click-pattern-editor").size() == 1; }));
+	app.call("transport.locate", {{"position", 0}});
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#click-pattern-editor").empty(); }));
+	CHECK(element(app, "#click-pattern").value("text", "") == "4/4: 4");
+}
+
+TEST_CASE("transport click patterns load and store library presets and close on project replacement", "[ui]")
+{
+	test::UiApp app({1024, 600});
+	app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "transportBar", true);
+	for (const char* section : {"locators", "locatorRange", "punchPoints", "transportControls", "timeDisplays"})
+		app.appUi().docking().setSectionHidden("project", "transport", section, true);
+	app.appUi().docking().setSectionHidden("project", "transport", "clickPattern", false);
+	REQUIRE(app.waitUntil([&app] { return element(app, "#click-pattern").at("visible").get<bool>(); }));
+	click(app, "#click-pattern");
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#click-pattern-editor").size() == 1; }));
+	click(app, "#click-pattern-beat-2-4");
+	REQUIRE(app.waitUntil(
+		[&app] { return app.call("metronome.get").at("patterns")[0].at("accents") == Json::array({1, 4, 2, 2}); }));
+	REQUIRE(app.waitUntil([&app]
+		{ return !element(app, "#click-pattern-store").value("attributes", Json::object()).contains("disabled"); }));
+	click(app, "#click-pattern-store");
+	REQUIRE(app.waitUntil([&app] { return value(app, "#click-pattern-preset") == "Untitled"; }));
+	CHECK(app.call("metronome.patternLibrary").at("signatures")[0].at("patterns")[1].at("accents") ==
+		Json::array({1, 4, 2, 2}));
+	choose(app, "#click-pattern-preset", "Default");
+	REQUIRE(app.waitUntil(
+		[&app] { return app.call("metronome.get").at("patterns")[0].at("accents") == Json::array({1, 2, 2, 2}); }));
+	REQUIRE(app.waitUntil([&app]
+		{ return !element(app, "#click-pattern-store").value("attributes", Json::object()).contains("disabled"); }));
+	click(app, "#click-pattern-store");
+	REQUIRE(app.waitUntil([&app] { return value(app, "#click-pattern-preset") == "Untitled 2"; }));
+	CHECK(app.call("metronome.patternLibrary").at("signatures")[0].at("patterns").size() == 3);
+	choose(app, "#click-pattern-preset", "Untitled");
+	REQUIRE(app.waitUntil(
+		[&app] { return app.call("metronome.get").at("patterns")[0].at("accents") == Json::array({1, 4, 2, 2}); }));
+	app.call("project.new");
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#click-pattern-editor").empty(); }));
+	app.ui().key(std::nullopt, "F2");
+	REQUIRE(app.appUi().transportPanel() != nullptr);
+	const ui::WindowId panel = app.appUi().transportPanel()->id();
+	app.appUi().docking().setSectionHidden("transportPanel", "transport", "clickPattern", false);
+	for (const char* section : {"locators", "locatorRange", "punchPoints", "transportControls", "timeDisplays"})
+		app.appUi().docking().setSectionHidden("transportPanel", "transport", section, true);
+	REQUIRE(app.waitUntil([&app, panel] { return element(app, "#click-pattern", panel).at("visible").get<bool>(); }));
+	click(app, "#click-pattern", panel);
+	REQUIRE(app.waitUntil([&app, panel] { return elements(app, "#click-pattern-editor", panel).size() == 1; }));
+	CHECK(element(app, "#click-pattern-count", panel).at("attributes").at("value") == "4");
+	// The native transport panel may be only one row high. Its modal scrolls controls into view too.
+	click(app, "#click-pattern-beat-2-3", panel);
+	REQUIRE(app.waitUntil(
+		[&app] { return app.call("metronome.get").at("patterns")[0].at("accents") == Json::array({1, 3, 2, 2}); }));
+	app.ui().key(panel, "Escape");
+	REQUIRE(app.waitUntil([&app, panel] { return elements(app, "#click-pattern-editor", panel).empty(); }));
+}
+
+TEST_CASE("transport click patterns follow signatures during playback and reflect remote pattern changes", "[ui]")
+{
+	test::UiApp app({1024, 600});
+	app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "transportBar", true);
+	for (const char* section : {"locators", "locatorRange", "punchPoints", "transportControls", "timeDisplays"})
+		app.appUi().docking().setSectionHidden("project", "transport", section, true);
+	app.appUi().docking().setSectionHidden("project", "transport", "clickPattern", false);
+	app.call("signature.add", {{"bar", 1}, {"numerator", 7}, {"denominator", 8}});
+	app.call("metronome.setPattern", {{"numerator", 7}, {"denominator", 8}, {"accents", {1, 0}}});
+	REQUIRE(app.waitUntil([&app] { return element(app, "#click-pattern").value("text", "") == "4/4: 4"; }));
+	app.call("transport.play");
+	app.call("audio.render", {{"frames", 96000}});
+	REQUIRE(app.waitUntil([&app] { return element(app, "#click-pattern").value("text", "") == "7/8: 2"; }));
+	app.call("transport.stop");
+	click(app, "#click-pattern");
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#click-pattern-editor").size() == 1; }));
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json options = element(app, "#click-pattern-preset").at("options");
+			return std::any_of(
+				options.begin(), options.end(), [](const Json& option) { return option.at("value") == "Default"; });
+		}));
+	choose(app, "#click-pattern-preset", "Default");
+	REQUIRE(app.waitUntil([&app] { return value(app, "#click-pattern-count") == "7"; }));
+	CHECK(app.call("metronome.get").at("patterns")[0].at("accents") == Json::array({1, 2, 2, 2, 2, 2, 2}));
+	app.call("metronome.setPattern", {{"numerator", 7}, {"denominator", 8}, {"accents", {1, 4, 3}}});
+	REQUIRE(app.waitUntil([&app] { return value(app, "#click-pattern-count") == "3"; }));
+	CHECK(checked(app, "#click-pattern-beat-2-4"));
+	CHECK(element(app, "#click-pattern").value("text", "") == "7/8: 3");
 }
 
 TEST_CASE("Click Patterns edits clicks and accent levels as drafts and keeps saved patterns after Cancel", "[ui]")
