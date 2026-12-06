@@ -190,8 +190,8 @@ hand-edited or foreign value can't reach the layout as infinity.
 ## Moving strips (#1322)
 
 A strip registered with `Docking::addStrip` — the project window's toolbar, info line, status line and transport bar
-— can dock at its window's top or bottom; one registered with a `create` that fills it, the transport bar, can also
-float in a window of its own. `Docking::setStripPlace` moves it and `stripPlace` says where it is; both go
+— can dock at its window's top or bottom; one registered with a `create` that fills it, the info line, the status line
+and the transport bar, can also float in a window of its own. `Docking::setStripPlace` moves it and `stripPlace` says where it is; both go
 through `ui.layout`, so MCP and Lua move a strip and read where it is with `settings.set` and `settings.get`, as they do
 the zones. Where a strip is in the document is its default place when `ui.layout` says nothing: above the zones "top",
 below them "bottom".
@@ -201,7 +201,7 @@ document's flex column, in the document's order among the others there. Its cont
 setup pane — has Dock at Top, Dock at Bottom and Float in Window (menu items with `strip-place`), checked at where the
 strip is; the docking system puts them at the top of a movable strip's context menu that has none, without Float in
 Window for a strip that can't float, so the toolbar's and the info line's setup panes have them too. The status line
-has no context menu, so only its grip moves it.
+has no context menu, so its grip moves it, and `ui.layout` floats it.
 - **Grip.** A movable strip gets the state class `.movable` and a grip (`.strip-grip`) as its first child, which the
   style sheet puts in the strip's left padding, out of the flow, so the strip's content keeps its place. A drag on the
   grip shows the drop indicator (`.strip-drop`, an element the docking system adds to the window's body, hidden until
@@ -209,14 +209,18 @@ has no context menu, so only its grip moves it.
   the grip docks the strip there. A strip whose content is made again, such as the info line's, gets its grip and its
   dock items back before the window draws next.
 - **Floating.** A floating strip is a top-level window of its own (`resources/ui/strip-window.rml`): the docking system
-  gives its document the strip's title, copies the strip element's attributes and classes onto the document's `#strip`
-  and fills it with the strip's `create`, as a panel's window does. The strip's element in the docking window hides
+  gives its document the strip's title, copies the strip element's attributes, classes and markup (without its grip)
+  onto the document's `#strip` and fills it with the strip's `create`, as a panel's window does: the status line's
+  `create` gives the copied fields a `ui::StatusLine` of their own, the info line's and the transport bar's make their
+  content again. The project window makes the floating info line's `ui::InfoLine` again with its event display. The strip's element in the docking window hides
   while it floats and keeps what it shows, so that docking it again needs no refill. The window opens where `ui.layout`
   last kept it, on a connected monitor (moved onto one, as every window, architecture.md "UI shell"), renders at its
   monitor's scale and keeps its width, position and monitor there, checked twice a second and when it closes. Closing
   the window docks the strip where it was docked before. The strip keeps its own context menu when its content has one,
-  such as the transport bar's setup pane, with the same three dock items at its top; the window's `#strip-menu` docks it
-  otherwise. Sections that `ui.layout` changes later and sections dropped for lack of room reach the floating window
+  such as the transport bar's setup pane, or a copy of it from the docking window's document, such as the info line's
+  setup pane, with the same three dock items at its top; the window's `#strip-menu` docks it otherwise, as for the
+  status line. Lua in a floating strip's window, such as the status line's record format opening the project setup,
+  runs its commands in the project window (`AppUi::callingWindow`), whose dialogs don't fit the strip's window. Sections that `ui.layout` changes later and sections dropped for lack of room reach the floating window
   too, as they reach the docking one.
 
 ## The layout and the engine
@@ -302,8 +306,9 @@ contents (p. 73) with the channel strip (#107), shown as its zone's one tab unti
 bottom, whose active tab has its marker on the side away from the panels; dragging a tab out of its zone to open it in a
 window; and after live reload, what the app fills outside panels (the transport bar and its sections, the event display,
 the mixer, editor and transport panel windows) stays empty until GNUbase opens again. Of the movable strips (#1322):
-floating the toolbar, the info line and the status line in windows of their own, which needs their fill moved into an
-addStrip create like the transport bar's; dragging a strip out of its window to float it; docking a strip inside a zone
+floating the toolbar in a window of its own, which needs its controls, found and followed in the project window's
+document by the event display, the quantize panel, the color menu and the track visibility, made for its window too;
+dragging a strip out of its window to float it; docking a strip inside a zone
 (left, right, lower).
 
 ## Checks

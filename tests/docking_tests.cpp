@@ -1675,15 +1675,32 @@ TEST_CASE("a floating strip whose content makes a context menu of its own keeps 
 	CHECK(!topItem->HasAttribute("checked"));
 }
 
-TEST_CASE("a floating strip whose content makes no context menu gets the window's #strip-menu", "[unit]")
+TEST_CASE("a floating strip whose content makes no context menu gets a copy of its docking window's one, or else the "
+		  "window's #strip-menu",
+	"[unit]")
 {
 	FakeStrips f;
 	REQUIRE(f.laidOut);
+	// The status strip's menu#status-menu is in the docking window's document, as the info line's setup pane is.
 	f.docking.setStripPlace("test", "statusBar", "floating");
 	REQUIRE(f.waitUntil([&f] { return f.docking.stripWindow("statusBar") != nullptr; }));
 	Rml::ElementDocument* floating = f.stripDocument();
 	REQUIRE(floating != nullptr);
 	const Rml::Element* content = floating->GetElementById("strip");
+	REQUIRE(content != nullptr);
+	CHECK(content->GetAttribute<Rml::String>("contextmenu", "") == "status-menu");
+	const Rml::Element* floatItem = floating->QuerySelector("menu#status-menu menuitem[strip-place=floating]");
+	REQUIRE(floatItem != nullptr);
+	CHECK(floatItem->HasAttribute("checked"));
+	// Docked again and without a context menu, it gets the window's #strip-menu when it floats.
+	f.docking.setStripPlace("test", "statusBar", "bottom");
+	REQUIRE(f.waitUntil([&f] { return f.docking.stripWindow("statusBar") == nullptr; }));
+	f.document->GetElementById("status")->RemoveAttribute("contextmenu");
+	f.docking.setStripPlace("test", "statusBar", "floating");
+	REQUIRE(f.waitUntil([&f] { return f.docking.stripWindow("statusBar") != nullptr; }));
+	floating = f.stripDocument();
+	REQUIRE(floating != nullptr);
+	content = floating->GetElementById("strip");
 	REQUIRE(content != nullptr);
 	CHECK(content->GetAttribute<Rml::String>("contextmenu", "") == "strip-menu");
 }
@@ -1923,7 +1940,148 @@ TEST_CASE("the project window's strips dock at its top or bottom by their grips 
 	app.ui().click(std::nullopt, at("#show-left-zone"), ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#left-zone"); }));
 
-	// The info line's context menu docks it too.
+	// The info line's context menu docks it too, and floats it.
 	CHECK(elements(app, "#info-line-setup menuitem[strip-place=bottom]").size() == 1);
-	CHECK(elements(app, "#info-line-setup menuitem[strip-place=floating]").empty());
+	CHECK(elements(app, "#info-line-setup menuitem[strip-place=floating]").size() == 1);
+}
+
+TEST_CASE("the project window's info line and status line float in windows of their own and dock back", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.setDpRatio(1.0F);
+	ui::EventDisplay& display = app.appUi().showProject();
+	ui::Docking& docking = app.appUi().docking();
+	for (const char* strip : {"infoLine", "statusLine"})
+		docking.setVisible("project", strip, true);
+	app.shell().step(std::chrono::milliseconds(0));
+	const auto track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const auto part = app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 1920}, {"name", "Verse"}})
+						  .at("part")
+						  .at("id")
+						  .get<uint64_t>();
+	REQUIRE(app.waitUntil([&display] { return display.project().at("midiParts").size() == 1; }));
+	display.select({part});
+
+	// Float the info line from its context menu, its setup pane: the docked one hides, and its window shows the
+	// selected part, whose Mute works there.
+	app.ui().click(std::nullopt, at("#info-line"), ui::MouseButton::Right, 1, {});
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#info-line-setup"); }));
+	app.ui().click(std::nullopt, at("#info-line-setup menuitem[strip-place=floating]"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("infoLine") != nullptr; }));
+	const ui::WindowId infoWindow = docking.stripWindow("infoLine")->id();
+	CHECK(!shown(app, "#info-line"));
+	CHECK(docking.stripPlace("project", "infoLine") == "floating");
+	REQUIRE(app.waitUntil(
+		[&app, infoWindow]
+		{
+			const Json name = elements(app, "#strip textdisplay[field=name]", infoWindow);
+			return name.size() == 1 && name[0].value("text", std::string()) == "Verse";
+		}));
+	app.ui().click(infoWindow, at("#strip button[field=mute]"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&display] { return display.project().at("midiParts")[0].value("mute", false); }));
+	// Its window has its setup pane, with a button per field and the dock items, Float in Window checked.
+	CHECK(element(app, "#strip", infoWindow).at("attributes").at("contextmenu") == "info-line-setup");
+	app.ui().click(infoWindow, at("#strip [info-field=name]"), ui::MouseButton::Right, 1, {});
+	REQUIRE(app.waitUntil(
+		[&app, infoWindow]
+		{
+			const Json menu = elements(app, "#info-line-setup", infoWindow);
+			return menu.size() == 1 && menu[0].at("visible").get<bool>();
+		}));
+	CHECK(elements(app, "#info-line-setup [setup-section]", infoWindow).size() > 0);
+	CHECK(element(app, "#info-line-setup menuitem[strip-place=floating]", infoWindow)
+			.at("attributes")
+			.contains("checked"));
+	// Dock it back at the top from there.
+	app.ui().click(infoWindow, at("#info-line-setup menuitem[strip-place=top]"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("infoLine") == nullptr; }));
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#info-line"); }));
+	CHECK(docking.stripPlace("project", "infoLine") == "top");
+
+	// The status line has no context menu: float it through ui.layout, as MCP and Lua do. Its window shows the record
+	// format, and a click on it opens the project setup in the project window, not in the strip's small window.
+	Json layout = savedLayout(app);
+	layout["windows"]["project"]["strips"]["statusLine"] = {{"visible", true}, {"place", "floating"}};
+	app.call("settings.set", {{"key", "ui.layout"}, {"value", layout}});
+	REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("statusLine") != nullptr; }));
+	const ui::WindowId statusWindow = docking.stripWindow("statusLine")->id();
+	CHECK(!shown(app, "#status-line"));
+	CHECK(elements(app, "#strip .strip-grip", statusWindow).empty());
+	REQUIRE(app.waitUntil(
+		[&app, statusWindow]
+		{
+			const Json format = elements(app, "#strip #record-format", statusWindow);
+			return format.size() == 1 && !format[0].value("text", std::string()).empty();
+		}));
+	app.ui().click(statusWindow, at("#strip #record-format"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&app] { return !elements(app, "#project-setup").empty(); }));
+	CHECK(elements(app, "#project-setup", statusWindow).empty());
+	app.ui().key(std::nullopt, "Escape");
+	// Docked back through ui.layout, its window closes and the docked one shows again.
+	layout = savedLayout(app);
+	layout["windows"]["project"]["strips"]["statusLine"] = {{"visible", true}, {"place", "bottom"}};
+	app.call("settings.set", {{"key", "ui.layout"}, {"value", layout}});
+	REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("statusLine") == nullptr; }));
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#status-line"); }));
+}
+
+TEST_CASE("a workspace keeps a floating info line's window, with its bounds", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	ui::Docking& docking = app.appUi().docking();
+	docking.setVisible("project", "infoLine", true);
+	app.shell().step(std::chrono::milliseconds(0));
+	app.call("workspace.add", {{"name", "Docked"}, {"type", "global"}});
+	docking.setStripPlace("project", "infoLine", "floating");
+	REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("infoLine") != nullptr; }));
+	app.shell().setBounds(docking.stripWindow("infoLine")->id(), {300, 220, 700, 40});
+	const ui::Rect placed = app.shell().bounds(docking.stripWindow("infoLine")->id());
+	docking.saveWindows();
+	REQUIRE(app.waitUntil(
+		[&app, &placed]
+		{
+			const Json entry = app.call("settings.get", {{"key", "ui.layout"}})
+								   .at("value")["windows"]["project"]["strips"]["infoLine"];
+			return entry.is_object() &&
+				entry.value("bounds", Json()) ==
+				Json{{"x", placed.x}, {"y", placed.y}, {"width", placed.width}, {"height", placed.height}};
+		}));
+	app.call("workspace.add", {{"name", "Floating"}, {"type", "global"}});
+
+	app.call("workspace.activate", {{"type", "global"}, {"name", "Docked"}});
+	REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("infoLine") == nullptr; }));
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#info-line"); }));
+	app.call("workspace.activate", {{"type", "global"}, {"name", "Floating"}});
+	REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("infoLine") != nullptr; }));
+	const ui::WindowId again = docking.stripWindow("infoLine")->id();
+	CHECK(app.shell().bounds(again) == placed);
+	CHECK(!shown(app, "#info-line"));
+	CHECK(elements(app, "#strip [info-field=name]", again).size() == 1);
+
+	// After a restart its window opens with the project window, before the event display is there: its info line
+	// comes once the event display does, and shows the selected part.
+	waitUntilSaved(app);
+	app.restart();
+	app.setDpRatio(1.0F);
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&app] { return app.appUi().docking().stripWindow("infoLine") != nullptr; }));
+	const ui::WindowId restarted = app.appUi().docking().stripWindow("infoLine")->id();
+	CHECK(app.shell().bounds(restarted) == placed);
+	const auto track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const auto part =
+		app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 1920}, {"name", "Chorus"}})
+			.at("part")
+			.at("id")
+			.get<uint64_t>();
+	REQUIRE(app.waitUntil([&display] { return display.project().at("midiParts").size() == 1; }));
+	display.select({part});
+	CHECK(app.waitUntil(
+		[&app, restarted]
+		{
+			const Json name = elements(app, "#strip textdisplay[field=name]", restarted);
+			return name.size() == 1 && name[0].value("text", std::string()) == "Chorus";
+		}));
 }
