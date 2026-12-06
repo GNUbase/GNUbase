@@ -85,7 +85,7 @@ jobs:
             # Out of credits, at the usage limit, rate limited or overloaded is no fault of the pull request: the job
             # passes with a warning and a note in its summary, so the pull request shows no failing check (GitHub
             # counts a cancelled check as failing too). Any other refusal fails the job, with the reason.
-            if jq -e '(.error.message | test("credit balance is too low|reached your specified API usage limits")) or
+            if jq -e '(.error.message // "" | test("credit balance is too low|reached your specified API usage limits")) or
               (.error.type | IN("rate_limit_error", "overloaded_error"))' response.json > /dev/null; then
               reason=$(jq -r .error.message response.json)
               echo "::warning::No review: $reason"
