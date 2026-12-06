@@ -18,6 +18,7 @@
 #include "engine/media/backup.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/slotinstances.h"
+#include "engine/rulepresets.h"
 #include "engine/settings/usersettings.h"
 
 #include <algorithm>
@@ -29,6 +30,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -218,6 +220,117 @@ namespace gnubase::engine
 			default:
 				return ".wav";
 			}
+		}
+
+		Json formatPresetSchema()
+		{
+			Json properties = Json::object();
+			const Json exportProperties = mixdownParameters().at("properties");
+			for (const char* key : {"format", "sampleRate", "sampleFormat", "channelMode", "broadcastWave"})
+				properties[key] = exportProperties.at(key);
+			return {{"type", "object"}, {"additionalProperties", false}, {"properties", properties},
+				{"required", {"format", "sampleRate", "sampleFormat", "channelMode"}}};
+		}
+
+		Json formatPresetSettings(const Json& value)
+		{
+			const std::string problem = validate(value, formatPresetSchema());
+			if (!problem.empty())
+				throw std::invalid_argument(problem);
+			try
+			{
+				checkMixdownFormat(value, value.at("sampleRate").get<double>());
+			}
+			catch (const CommandError& error)
+			{
+				throw std::invalid_argument(error.what());
+			}
+			return value;
+		}
+
+		void registerFormatPresets(Engine& engine)
+		{
+			struct FormatPreset
+			{
+				std::string name;
+				Json rules;
+			};
+			static const std::vector<FormatPreset> none;
+			static const settings::Format format{"mixdown-format-presets", 1,
+				{{"mixdown.formatPresets", "The user's audio mixdown file format presets.", {{"type", "array"}},
+					Json::array()}},
+				{}};
+			const auto presets = std::make_shared<RulePresets<FormatPreset>>(
+				RulePresetKind<FormatPreset>{"mixdown.formatPresets", &format, "mixdown format preset",
+					"mixdown.formatPresetsChanged", &none, [](const Json& value) { return value; },
+					formatPresetSettings, "settings"},
+				engine.profileDirectory());
+			const auto object = [](Json properties, Json required = Json::array())
+			{
+				return Json{{"type", "object"}, {"additionalProperties", false}, {"properties", std::move(properties)},
+					{"required", std::move(required)}};
+			};
+			const Json name = {{"type", "string"}, {"minLength", 1}};
+			const Json presetSchema =
+				object({{"name", name}, {"factory", {{"type", "boolean"}}}, {"settings", formatPresetSchema()}},
+					{"name", "factory", "settings"});
+			engine.registerCommand(
+				{"mixdown.formatPresets", 1,
+					"Lists the user's mixdown file format presets (reference manual pp. 1501-1502), each with name, "
+					"factory (false), and settings: format, sampleRate, sampleFormat, channelMode and optional "
+					"broadcastWave metadata as mixdown.export takes them. Apply a preset by passing its settings to "
+					"mixdown.export with the wanted name, folder, channels and range. Presets belong to the user and "
+					"active profile, not to a project. file is their settings file (null in memory), readOnly whether "
+					"it is protected, and problems reports unreadable entries, which stay in the file.",
+					object(Json::object()),
+					object({{"presets", {{"type", "array"}, {"items", presetSchema}}},
+							   {"file", {{"type", {"string", "null"}}}}, {"readOnly", {{"type", "boolean"}}},
+							   {"problems", {{"type", "array"}, {"items", {{"type", "string"}}}}}},
+						{"presets", "file", "readOnly", "problems"}),
+					true},
+				[presets](CommandContext&) { return presets->toJson(); });
+			engine.registerCommand(
+				{"mixdown.saveFormatPreset", 1,
+					"Saves settings as the mixdown file format preset named name, replacing one of that name. "
+					"Requires format, sampleRate, sampleFormat and channelMode; optional broadcastWave metadata is "
+					"WAV-only. Does not capture paths, ranges, channels, normalize or dither and does not change the "
+					"project or start a render. Emits mixdown.formatPresetsChanged with the user's preset names.",
+					object({{"name", name}, {"settings", formatPresetSchema()}}, {"name", "settings"}),
+					object({{"preset", presetSchema}}, {"preset"}), false},
+				[presets](CommandContext& context)
+				{
+					const Json& parameters = context.parameters();
+					const FormatPreset preset{
+						parameters.at("name").get<std::string>(), formatPresetSettings(parameters.at("settings"))};
+					presets->save(preset);
+					presets->announce(context);
+					return Json{{"preset", presets->presetJson(preset, false)}};
+				});
+			engine.registerCommand(
+				{"mixdown.renameFormatPreset", 1,
+					"Renames a mixdown file format preset from name to newName without changing its settings. "
+					"The new name must be nonempty and unused. No project change. "
+					"Emits mixdown.formatPresetsChanged with the user's preset names.",
+					object({{"name", name}, {"newName", name}}, {"name", "newName"}), object(Json::object()), false},
+				[presets](CommandContext& context)
+				{
+					const Json& parameters = context.parameters();
+					presets->rename(
+						parameters.at("name").get<std::string>(), parameters.at("newName").get<std::string>());
+					presets->announce(context);
+					return Json::object();
+				});
+			engine.registerCommand(
+				{"mixdown.removeFormatPreset", 1,
+					"Removes a mixdown file format preset named name, including unreadable entries of that name. "
+					"No change to the project. Emits mixdown.formatPresetsChanged with the user's preset names.",
+					object({{"name", name}}, {"name"}), object(Json::object()), false},
+				[presets](CommandContext& context)
+				{
+					presets->remove(context.parameters().at("name").get<std::string>());
+					presets->announce(context);
+					return Json::object();
+				});
 		}
 
 		FileFormat formatFrom(const Json& parameters, double projectRate)
@@ -894,6 +1007,7 @@ namespace gnubase::engine
 
 	void AudioEngine::registerMixdownCommands(Engine& engine)
 	{
+		registerFormatPresets(engine);
 		registerQueueCommands(engine);
 		engine.registerCommand(
 			{"mixdown.export", 2,
