@@ -13,7 +13,8 @@ they are.
   Presets/<name>.dawproject` in the settings folder: of one track, or of several as a multi-track preset (p. 241).
   Audio, instrument, MIDI, group and effect tracks have presets; other types are refused. The tracks keep the track
   list's order, whatever the order of `tracks`. The file has the tracks with their channels and inserts, without events
-  or automation, and the project's busses, tempo, time signatures and fader top, and the media files of the samples
+  or automation but with their quick control assignments (not those of other tracks' parameters, p. 1012), and the
+  project's busses, tempo, time signatures and fader top, and the media files of the samples
   that a sampler and drum pads play (p. 940), so that it keeps playing them when the project moves or goes; a file
   that is missing is referred to by its absolute path, as `project.save` does, so that the track can still be saved
   (#1567), and the result lists it (`missing`, #1614), which the track preset dialog's Save names (#1736). It isn't an
@@ -31,7 +32,8 @@ they are.
   Paste Channel Settings does), the MIDI modifiers, inserts, sends, volume, pan, program, bank and device, the MIDI
   channel (`channel.set` `midiChannel`; of a preset that keeps only one of them, that one), the instrument with its
   parameters, a sampler's sample, a drum machine's pads with their names and samples, and for MIDI and instrument tracks
-  the color. The samples' files are extracted next to the preset (`Track Presets/<name> media`), as `track.import`
+  the color, and the quick control assignments, a plugin target on the track's copy of its insert
+  ([quick-controls.md](quick-controls.md), p. 243). The samples' files are extracted next to the preset (`Track Presets/<name> media`), as `track.import`
   extracts an archive's: a file there with other content, as after the preset was saved again with another file of the
   same name, stays, as a project may play it, and the new one goes beside it under a numbered name (`2-kick.wav`); one
   with the same content (size and CRC-32) is used as it is, write time included, so that loading the preset again
@@ -226,8 +228,7 @@ exported tracks to tracks that weren't exported; frozen tracks keep their freeze
 they import unfrozen; shared copies of MIDI parts import as parts of their own. Presets: the media browser with
 attributes, previews, the type subfolders, renaming and removing presets, factory presets, instrument plugin presets
 and extracting the sound of an instrument (p. 241), loading only the inserts or the equalizer of a preset (p. 243),
-drum maps and Input Transformer settings in presets, pattern banks, quick control presets
-(pp. 243-244), dragging presets onto tracks, and the inspector's Load Track Preset button.
+drum maps and Input Transformer settings in presets, pattern banks, dragging presets onto tracks, and the inspector's Load Track Preset button.
 
 ## Checks
 

@@ -177,6 +177,19 @@ namespace gnubase::engine
 				}
 				if (track.channel != 0)
 					track.channel = copyChannel(track.channel, track.id);
+				// The quick controls' plugin targets go to the copied inserts; those of inserts that stayed behind and
+				// other tracks' parameters don't come along (reference manual p. 1012).
+				for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
+				{
+					std::optional<AutomationTarget>& control = track.quickControls.at(slot);
+					const auto copied = control ? m_slots.find(control->slot) : m_slots.end();
+					if (track.quickControlTracks.at(slot) != 0 ||
+						(control && control->type == AutomationTargetType::Plugin && copied == m_slots.end()))
+						control.reset();
+					else if (control && control->type == AutomationTargetType::Plugin)
+						control->slot = copied->second;
+					track.quickControlTracks.at(slot) = 0;
+				}
 				m_copies[id] = track.id;
 				if (m_options.events)
 					copyEvents(id, track.id);
@@ -1075,10 +1088,7 @@ namespace gnubase::engine
 			Track& track = project.trackById.at(id);
 			const Track& original = preset.trackById.at(source);
 			if (track.type == TrackType::Midi || track.type == TrackType::Instrument)
-			{
 				track.color = original.color;
-				context.emit("track.changed", {{"track", toJson(track)}});
-			}
 			Channel& channel = project.channels.at(track.channel);
 			const Channel& sound = preset.channels.at(original.channel);
 			channel.sections = sound.sections;
@@ -1132,6 +1142,23 @@ namespace gnubase::engine
 					slots.push_back(preset.slots.at(slot));
 				replaceSlots(project, context, channel.id, slots);
 			}
+			// The preset's quick controls (p. 243), a plugin target on the track's copy of its insert.
+			for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
+			{
+				std::optional<AutomationTarget> control = original.quickControls.at(slot);
+				const auto insert =
+					control ? std::find(sound.slots.begin(), sound.slots.end(), control->slot) : sound.slots.end();
+				if (control && control->type == AutomationTargetType::Plugin)
+				{
+					if (insert == sound.slots.end() || channel.slots.size() != sound.slots.size())
+						control.reset();
+					else
+						control->slot = channel.slots.at(static_cast<size_t>(insert - sound.slots.begin()));
+				}
+				track.quickControls.at(slot) = control;
+				track.quickControlTracks.at(slot) = 0;
+			}
+			context.emit("track.changed", {{"track", toJson(track)}});
 			context.emit("channel.changed", {{"channel", toJson(channel)}});
 			for (const ObjectId slot : channel.slots)
 				context.emit("plugin.added", {{"slot", model.describeSlot(project, slot)}});
@@ -1165,7 +1192,8 @@ namespace gnubase::engine
 				"Audio, instrument, MIDI, group and effect tracks have one: their channel's pre section, equalizer, "
 				"strip, fader, pan and inserts, their MIDI modifiers, inserts, sends, volume, pan, program, bank and "
 				"device, the MIDI channel (channel.set midiChannel), the instrument with its parameters "
-				"and a drum machine's pads, and the color. Presets are DAWproject files in the folder Track "
+				"and a drum machine's pads, the color, and the quick control assignments (quickControl.list, p. 243; "
+				"not those of other tracks' parameters). Presets are DAWproject files in the folder Track "
 				"Presets in the user settings' folder, with the media files of a sampler's and drum pads' samples in "
 				"them; a file that is missing is referred to where it was (missing). keep: of the MIDI tracks' MIDI "
 				"channel and "

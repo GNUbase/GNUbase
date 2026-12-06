@@ -1075,6 +1075,10 @@ namespace gnubase::engine
 		// project. Initialized like picture, so that Track{...} can leave it out.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
 		std::array<std::optional<AutomationTarget>, g_maxQuickControls> quickControls = {};
+		// The track whose channel each slot's parameter is on, 0 for the track's own: a quick control can be assigned
+		// any track's automatable parameter (p. 1012). Initialized like picture.
+		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
+		std::array<ObjectId, g_maxQuickControls> quickControlTracks = {};
 	};
 
 	// Whether tracks of a type have versions: audio, instrument and MIDI tracks.
