@@ -49,14 +49,6 @@ namespace gnubase::engine
 			return found->second;
 		}
 
-		FadeShape shape(const Json& value)
-		{
-			const auto shape = fadeShapeFromName(value.get<std::string>());
-			if (!shape)
-				throw CommandError("unknown fade shape " + value.dump());
-			return *shape;
-		}
-
 		// A fade with what the parameter changes; lengths in sample frames.
 		Fade fade(const Json& parameters, const char* key, const Fade& current)
 		{
@@ -76,7 +68,12 @@ namespace gnubase::engine
 		}
 
 		// The parameters of a crossfade's fade in and, after them, of its fade out.
-		const std::array<std::pair<const char*, const char*>, 3> g_curveKeys = {
+		struct CurveKeys
+		{
+			const char* in;
+			const char* out;
+		};
+		constexpr std::array<CurveKeys, 3> g_curveKeys = {
 			{{"shape", "outShape"}, {"points", "outPoints"}, {"interpolation", "outInterpolation"}}};
 
 		// A crossfade's fade in or fade out with what the parameters change of its curve.
@@ -233,7 +230,7 @@ namespace gnubase::engine
 			const auto given = [&parameters](bool out)
 			{
 				return std::any_of(g_curveKeys.begin(), g_curveKeys.end(),
-					[&](const auto& keys) { return parameters.contains(out ? keys.second : keys.first); });
+					[&](const CurveKeys& keys) { return parameters.contains(out ? keys.out : keys.in); });
 			};
 			Fade fadeIn = crossfadeCurve(crossfade, false);
 			Fade fadeOut = crossfadeCurve(crossfade, true);

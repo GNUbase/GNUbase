@@ -698,10 +698,13 @@ TEST_CASE("equal gain and equal power crossfades keep the gain or the power cons
 		run(session.client, "crossfade.set",
 			{{"from", a}, {"to", b}, {"mode", "equalGain"}, {"points", points}, {"interpolation", "linear"}});
 		auto output = session.render(5000);
-		checkSamples(output[1], [&](int64_t at)
-			{ return at < 2000 ? 0.0
-				  : at < 5000  ? fadeGain(drawn, static_cast<double>(at - 2000) / 1000.0)
-							   : 0.0; });
+		checkSamples(output[1],
+			[&](int64_t at)
+			{
+				if (at < 2000 || at >= 5000)
+					return 0.0;
+				return fadeGain(drawn, static_cast<double>(at - 2000) / 1000.0);
+			});
 		for (size_t i = 0; i < 5000; ++i)
 			REQUIRE_THAT(output[0][i] + output[1][i], WithinAbs(1.0, 1e-6));
 
@@ -709,10 +712,13 @@ TEST_CASE("equal gain and equal power crossfades keep the gain or the power cons
 		run(session.client, "crossfade.set",
 			{{"from", a}, {"to", b}, {"mode", "custom"}, {"outPoints", points}, {"outInterpolation", "linear"}});
 		output = session.render(5000);
-		checkSamples(output[0], [&](int64_t at)
-			{ return at < 2000 ? 1.0
-				  : at < 3000  ? fadeGain(drawn, static_cast<double>(3000 - at) / 1000.0)
-							   : 0.0; });
+		checkSamples(output[0],
+			[&](int64_t at)
+			{
+				if (at < 2000)
+					return 1.0;
+				return at < 3000 ? fadeGain(drawn, static_cast<double>(3000 - at) / 1000.0) : 0.0;
+			});
 	}
 	SECTION("the event in front can be the one fading out")
 	{
