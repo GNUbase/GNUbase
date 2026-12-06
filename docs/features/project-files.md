@@ -227,7 +227,9 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   done (#985), and so does the question before Save As replaces a file, also when Save As was asked for in a window
   that went before its file dialog answered, so that the save the user asked for isn't dropped without a word (#798).
   Only a failed auto save's error doesn't wait, as above.
-- The UI knows the project's file from `project.saved` and, after `project.reset`, from `project.location`.
+- The UI knows the project's file from `project.saved` and `project.reset`, which carry it (`project.reset` also
+  `autoSaveOf`, as `project.location` has them), so that Save right after a new or opened project asks for a file
+  exactly when the project has none, not by the file of the project before.
 - **Dialogs for objects of the project close** when a new or loaded project replaces it (`project.reset`, #1464):
   object ids are per project, so OK would act on whatever has those ids in the new project, or be refused.
   `AppUi::openDialog` keeps the dialogs it opens with ids of tracks, parts or notes in their attributes (Auto Fades
