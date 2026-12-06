@@ -79,3 +79,14 @@
 	width: 80dp;
 	flex-shrink: 0;
 }
+
+#instrument-rack #instrument-find, #instrument-rack .instrument-program
+{
+	width: 100%;
+	margin-bottom: 4dp;
+}
+
+#instrument-rack #instrument-find
+{
+	nav: none;
+}
