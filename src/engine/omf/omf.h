@@ -41,6 +41,12 @@ namespace gnubase::engine::omf
 		double length = 0.0;
 		double offset = 0.0; // into the media
 		size_t media = 0;    // in File::media
+		// Its fades (the source clip's FadeInLength and FadeOutLength), 0 for none, and whether they are fades of
+		// the power (FadeType LinearPower) rather than of the amplitude.
+		double fadeIn = 0.0;
+		double fadeOut = 0.0;
+		bool fadeInPower = false;
+		bool fadeOutPower = false;
 	};
 
 	struct Track
@@ -53,7 +59,7 @@ namespace gnubase::engine::omf
 	struct File
 	{
 		std::vector<Track> tracks; // of every composition in the file, in the order of the file
-		std::vector<Media> media;
+		std::vector<Media> media;  // those the clips play first, then the other audio media files
 	};
 
 	// Throws Error for files that aren't OMF 2.0 files or are damaged.

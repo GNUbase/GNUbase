@@ -103,6 +103,21 @@ namespace gnubase::engine::omf
 						m_file.tracks.push_back(std::move(track));
 					}
 				}
+				// Then the audio media files that no clip plays, for Import All Media Files.
+				for (const auto& [object, properties] : m_objects)
+				{
+					static_cast<void>(properties);
+					if (!is(object, "SMOB"))
+						continue;
+					for (const uint32_t slot : references(object, "OMFI:MOBJ:Slots"))
+						if (text(reference(reference(slot, "OMFI:MSLT:Segment"), "OMFI:CPNT:DataKind"),
+								"OMFI:DDEF:DataKindID")
+								.find("Sound") != std::string::npos)
+						{
+							mediaOf(object);
+							break;
+						}
+				}
 				return std::move(m_file);
 			}
 
@@ -423,7 +438,21 @@ namespace gnubase::engine::omf
 				else if (is(segment, "SCLP"))
 				{
 					if (const std::optional<Source> source = sourceOf(segment, depth + 1); source)
-						clips.push_back({position, duration, source->offset, source->media});
+					{
+						Clip clip{position, duration, source->offset, source->media};
+						const auto fade = [&](const char* name, double& length, bool& power)
+						{
+							const std::string prefix = std::string("OMFI:SCLP:Fade") + name;
+							const int64_t type = integer(segment, prefix + "Type").value_or(1);
+							if (type != 0) // FadeNone
+								length =
+									static_cast<double>(integer(segment, prefix + "Length").value_or(0)) / editRate;
+							power = type == 2; // FadeLinearPower
+						};
+						fade("In", clip.fadeIn, clip.fadeInPower);
+						fade("Out", clip.fadeOut, clip.fadeOutPower);
+						clips.push_back(clip);
+					}
 					position += duration;
 				}
 				else

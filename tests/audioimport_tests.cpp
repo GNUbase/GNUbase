@@ -924,6 +924,16 @@ TEST_CASE("omfFile.import puts the clips of an OMF file's audio tracks on new tr
 	const Json chosen = run(client, "omfFile.import", {{"file", file}, {"tracks", {2}}});
 	CHECK(chosen.at("tracks").size() == 1);
 	CHECK(chosen.at("events").size() == 1);
+	CHECK(chosen.at("media").size() == 1);
+	// importAllMedia also puts the snare, which no clip of the track plays, into the pool; with no track, only that.
+	CHECK(
+		run(client, "omfFile.import", {{"file", file}, {"tracks", {2}}, {"importAllMedia", true}}).at("media").size() ==
+		2);
+	const Json media =
+		run(client, "omfFile.import", {{"file", file}, {"tracks", Json::array()}, {"importAllMedia", true}});
+	CHECK(media.at("tracks").empty());
+	CHECK(media.at("media").size() == 2);
+	CHECK(media.at("events").empty());
 }
 
 TEST_CASE("omfFile.import refuses what it can't import", "[integration]")
@@ -1084,20 +1094,29 @@ namespace
 				.at("id");
 		}
 
-		// The events the export of a track plays, as omfFile.import puts them on tracks: [position, offset,
-		// length] each.
-		Json exported(const Json& track)
+		// The events the export of a track with options plays, as omfFile.import puts them on tracks.
+		Json imported(const Json& track, Json options = Json::object())
 		{
 			const fs::path file = dir.path() / "out.omf";
-			run(client, "omfFile.export", {{"file", utf8(file)}, {"tracks", {track}}, {"embedMedia", false}});
+			options["file"] = utf8(file);
+			options["tracks"] = Json::array({track});
+			if (!options.contains("embedMedia"))
+				options["embedMedia"] = false;
+			run(client, "omfFile.export", options);
 			const Json result = run(reader, "omfFile.import", {{"file", utf8(file)}});
 			const Json project = run(reader, "project.get");
 			Json events = Json::array();
 			for (const Json& id : result.at("events"))
-			{
-				const Json found = byId(project.at("audioEvents"), id);
+				events.push_back(byId(project.at("audioEvents"), id));
+			return events;
+		}
+
+		// The same as [position, offset, length] each.
+		Json exported(const Json& track, const Json& options = Json::object())
+		{
+			Json events = Json::array();
+			for (const Json& found : imported(track, options))
 				events.push_back({found.at("position"), found.at("offset"), found.at("length")});
-			}
 			return events;
 		}
 	};
@@ -1206,6 +1225,96 @@ TEST_CASE(
 	const fs::path failed = f.dir.path() / "failed.omf";
 	CHECK_THAT(reject(f.client, "omfFile.export", {{"file", utf8(failed)}}), ContainsSubstring("snare"));
 	CHECK(!fs::exists(failed));
+}
+
+TEST_CASE("omfFile.export writes the events' fades into its clips and omfFile.import reads them back", "[integration]")
+{
+	OmfExport f;
+	writeFile(f.dir.path() / "long.wav", 96000, 1);
+	const Json clip = f.clip("long.wav");
+	const Json track = f.track();
+	const Json event = f.event(track, clip, 0, 0, 48000);
+	run(f.client, "audioEvent.setFades",
+		{{"event", event}, {"fadeIn", {{"length", 4800}, {"shape", "linear"}}},
+			{"fadeOut", {{"length", 2400}, {"shape", "equalPower"}}}});
+	const auto fades = [](const Json& found)
+	{ return Json{found.at("fadeIn").at("length"), found.at("fadeOut").at("length")}; };
+
+	// Use Fade Curves: a linear fade is one of the amplitude, the others are of the power.
+	Json events = f.imported(track);
+	REQUIRE(events.size() == 1);
+	CHECK(events[0].at("fadeIn") == Json{{"length", 4800}, {"shape", "linear"}});
+	CHECK(events[0].at("fadeOut") == Json{{"length", 2400}, {"shape", "equalPower"}});
+	// Without it, and where the export cuts the event, the cut end has no fade.
+	events = f.imported(track, {{"fades", false}});
+	CHECK(fades(events.at(0)) == Json{0, 0});
+	events = f.imported(track, {{"range", {{"start", 2400}, {"end", 96000}}}});
+	CHECK(fades(events.at(0)) == Json{0, 2400});
+	f.event(track, clip, 40000, 0, 24000); // in front of the first event's end
+	events = f.imported(track);
+	REQUIRE(events.size() == 2);
+	CHECK(fades(events[0]) == Json{4800, 0});
+	CHECK(fades(events[1]) == Json{0, 0});
+}
+
+TEST_CASE("omfFile.export moves clips to frames with quantizeToFrames", "[integration]")
+{
+	OmfExport f;
+	writeFile(f.dir.path() / "long.wav", 96000, 1);
+	const Json clip = f.clip("long.wav");
+	const Json track = f.track();
+	f.event(track, clip, 0, 0, 2000);
+	f.event(track, clip, 2000, 0, 1000);
+	f.event(track, clip, 5000, 0, 1000);
+	CHECK(f.exported(track) == Json::parse("[[0, 0, 2000], [2000, 0, 1000], [5000, 0, 1000]]"));
+	// At 25 frames per second a frame is 1920 sample frames: 5000 moves to 5760. 2000 would move to 1920, into the
+	// clip before, so its start is cut off up to where that clip ends.
+	CHECK(f.exported(track, {{"quantizeToFrames", true}}) ==
+		Json::parse("[[0, 0, 2000], [2000, 80, 920], [5760, 0, 1000]]"));
+	run(f.client, "project.set", {{"frameRate", "50"}});
+	CHECK(f.exported(track, {{"quantizeToFrames", true}}) ==
+		Json::parse("[[0, 0, 2000], [2000, 80, 920], [4800, 0, 1000]]"));
+}
+
+TEST_CASE("omfFile.export copies the media it refers to with copyMedia", "[integration]")
+{
+	OmfExport f;
+	fs::create_directories(f.dir.path() / "a");
+	fs::create_directories(f.dir.path() / "b");
+	writeFile(f.dir.path() / "a" / "kick.wav", 4800, 1);
+	writeFile(f.dir.path() / "b" / "kick.wav", 9600, 1);
+	const Json track = f.track();
+	f.event(track, f.clip("a/kick.wav"), 0, 0, 4800);
+	f.event(track, f.clip("b/kick.wav"), 4800, 0, 9600);
+	fs::create_directories(f.dir.path() / "out");
+	const fs::path file = f.dir.path() / "out" / "mix.omf";
+
+	// By default into a folder next to the OMF file, named after it, each media file once under a free name.
+	run(f.client, "omfFile.export", {{"file", utf8(file)}, {"embedMedia", false}, {"copyMedia", true}});
+	const fs::path copies = f.dir.path() / "out" / "mix Media";
+	CHECK(fileBytes(copies / "kick.wav") == fileBytes(f.dir.path() / "a" / "kick.wav"));
+	CHECK(fileBytes(copies / "kick-2.wav") == fileBytes(f.dir.path() / "b" / "kick.wav"));
+	// The OMF file refers to the copies.
+	fs::remove_all(f.dir.path() / "a");
+	fs::remove_all(f.dir.path() / "b");
+	const Json result = run(f.reader, "omfFile.import", {{"file", utf8(file)}});
+	const Json project = run(f.reader, "project.get");
+	CHECK(byId(project.at("media"), result.at("media")[0]).at("path") == utf8(copies / "kick.wav"));
+	CHECK(byId(project.at("media"), result.at("media")[1]).at("path") == utf8(copies / "kick-2.wav"));
+
+	// Or into mediaFolder, which is created; media the OMF file contains aren't copied.
+	writeFile(f.dir.path() / "snare.wav", 4800, 1);
+	const Json snare = f.track();
+	f.event(snare, f.clip("snare.wav"), 0, 0, 4800);
+	const fs::path chosen = f.dir.path() / "chosen" / "media";
+	run(f.client, "omfFile.export",
+		{{"file", utf8(file)}, {"tracks", {snare}}, {"embedMedia", false}, {"copyMedia", true},
+			{"mediaFolder", utf8(chosen)}});
+	CHECK(fs::exists(chosen / "snare.wav"));
+	const fs::path embedded = f.dir.path() / "embedded";
+	run(f.client, "omfFile.export",
+		{{"file", utf8(file)}, {"tracks", {snare}}, {"copyMedia", true}, {"mediaFolder", utf8(embedded)}});
+	CHECK(!fs::exists(embedded));
 }
 
 namespace
