@@ -2387,10 +2387,12 @@ namespace gnubase::engine
 	{
 		return std::tie(a.id, a.type, a.name, a.color, a.timeBase, a.parent, a.channel, a.children, a.groupEditing,
 				   a.autoFades, a.timeFormat, a.enabled, a.picture, a.timeOffset, a.timeOffsetOn, a.frozen, a.drumMap,
-				   a.articulationMap, a.nameList, a.versions, a.activeVersion, a.lock, a.quickControls) ==
+				   a.articulationMap, a.nameList, a.versions, a.activeVersion, a.lock, a.quickControls,
+				   a.quickControlTracks) ==
 			std::tie(b.id, b.type, b.name, b.color, b.timeBase, b.parent, b.channel, b.children, b.groupEditing,
 				b.autoFades, b.timeFormat, b.enabled, b.picture, b.timeOffset, b.timeOffsetOn, b.frozen, b.drumMap,
-				b.articulationMap, b.nameList, b.versions, b.activeVersion, b.lock, b.quickControls);
+				b.articulationMap, b.nameList, b.versions, b.activeVersion, b.lock, b.quickControls,
+				b.quickControlTracks);
 	}
 	// Where an audio event plays, in the project's samples (fadeedits.cpp).
 	struct EventSpan

@@ -33,9 +33,10 @@ they are.
   channel (`channel.set` `midiChannel`; of a preset that keeps only one of them, that one), the instrument with its
   parameters, a sampler's sample, a drum machine's pads with their names and samples, and for MIDI and instrument tracks
   the color, and the quick control assignments, a plugin target on the track's copy of its insert
-  ([quick-controls.md](quick-controls.md), p. 243). The samples' files are extracted next to the preset (`Track Presets/<name> media`), as `track.import`
-  extracts an archive's: a file there with other content, as after the preset was saved again with another file of the
-  same name, stays, as a project may play it, and the new one goes beside it under a numbered name (`2-kick.wav`); one
+  ([quick-controls.md](quick-controls.md), p. 243). The samples' files are extracted next to the preset
+  (`Track Presets/<name> media`), as `track.import` extracts an archive's: a file there with other content, as after the
+  preset was saved again with another file of the same name, stays, as a project may play it, and the new one goes
+  beside it under a numbered name (`2-kick.wav`); one
   with the same content (size and CRC-32) is used as it is, write time included, so that loading the preset again
   doesn't write over the files the project plays (#1567); `media.cleanup` removes the ones nothing uses any more
   (#1827, [pool.md](pool.md)). Their clips come into the pool (`media.added`, `clip.added`)
@@ -227,8 +228,9 @@ groups; the Export Selected Tracks dialog with Reference Media Files (the engine
 exported tracks to tracks that weren't exported; frozen tracks keep their freeze file only in their own project, so
 they import unfrozen; shared copies of MIDI parts import as parts of their own. Presets: the media browser with
 attributes, previews, the type subfolders, renaming and removing presets, factory presets, instrument plugin presets
-and extracting the sound of an instrument (p. 241), loading only the inserts or the equalizer of a preset (p. 243),
-drum maps and Input Transformer settings in presets, pattern banks, dragging presets onto tracks, and the inspector's Load Track Preset button.
+and extracting the sound of an instrument (p. 241), loading only the inserts or the equalizer of a preset (p. 243), drum
+maps and Input Transformer settings in presets, pattern banks, dragging presets onto tracks, and the inspector's Load
+Track Preset button.
 
 ## Checks
 
