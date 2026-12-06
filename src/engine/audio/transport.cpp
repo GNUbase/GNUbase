@@ -560,6 +560,7 @@ namespace gnubase::engine
 			{
 				m_position = m_settings.left;
 				m_lapAt = m_position;
+				m_laps.store(m_laps.load(std::memory_order_relaxed) + 1, std::memory_order_release);
 				m_inPreRoll = false; // the cycle jumped: playback isn't rolling in anymore
 			}
 		}

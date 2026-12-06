@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audio/automation.h"
 #include "engine/audio/sequencer.h"
+#include "engine/document/automationwrite.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
@@ -4315,6 +4316,22 @@ namespace
 
 		void write(double decibels) { run(client, "channel.set", {{"channel", channel}, {"volume", decibels}}); }
 
+		int64_t cursor() { return run(client, "transport.get").at("position").get<int64_t>(); }
+
+		void writeAfter(int64_t samples, double decibels)
+		{
+			REQUIRE(waitPast(client, cursor() + samples));
+			write(decibels);
+		}
+
+		std::vector<double> values()
+		{
+			std::vector<double> values;
+			for (const Written& point : writtenPoints(client, track, lane))
+				values.push_back(point.value);
+			return values;
+		}
+
 		void previousCurve()
 		{
 			run(client, "automationPoint.add",
@@ -4351,8 +4368,8 @@ TEST_CASE("automation write passes record parameter gestures per write mode", "[
 		CHECK(points[2].position > points[1].position);
 		CHECK(points[2].value == 0.0);
 		CHECK(points[3].position > points[2].position);
-		CHECK(points[3].value == -6.0); // the previously set value: the step from 0 holds it until 96000
-		CHECK(points[3].shape == "linear");
+		CHECK(points[3].value == -6.0);   // the previously set value: the step from 0 holds it until 96000
+		CHECK(points[3].shape == "step"); // as the previous curve goes on from there, not a ramp to -18
 		CHECK(!points[3].terminator);
 		CHECK(points[4].position == 96000); // the point past the punch out comes back
 		CHECK(points[4].value == -18.0);
@@ -4590,8 +4607,8 @@ TEST_CASE("the fill options write the found value across their sections at the p
 		CHECK(points[0].value == -6.0);
 		CHECK(points[1].value == 0.0); // the found value from the punch in, the moved-to values deleted
 		CHECK(points[1].shape == "step");
-		CHECK(points[2].value == -6.0); // the touch return at the punch out
-		CHECK(points[2].shape == "linear");
+		CHECK(points[2].value == -6.0);   // the touch return at the punch out
+		CHECK(points[2].shape == "step"); // as the previous curve goes on from there
 		CHECK(points[3].position == 96000);
 		CHECK(points[3].value == -18.0);
 	}
@@ -4718,6 +4735,354 @@ TEST_CASE("the fill options write the found value across their sections at the p
 		CHECK(points[1].value == -3.0);
 		CHECK(points[3].position == 96000);
 	}
+}
+
+namespace
+{
+	// Waits until the transport's cursor is at from or later and before to; false after test::g_waitTimeout.
+	bool waitIn(Client& client, int64_t from, int64_t to)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+		for (;;)
+		{
+			const auto position = run(client, "transport.get").at("position").get<int64_t>();
+			if (position >= from && position < to)
+				return true;
+			if (std::chrono::steady_clock::now() > deadline)
+				return false;
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		}
+	}
+
+	// Waits until cycle playback has jumped since transport.get's laps were laps; false after test::g_waitTimeout.
+	bool waitLap(Client& client, uint64_t laps)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+		while (run(client, "transport.get").at("laps").get<uint64_t>() == laps)
+		{
+			if (std::chrono::steady_clock::now() > deadline)
+				return false;
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		}
+		return true;
+	}
+
+	// The first point of a lane with this value, or nullptr.
+	const Written* pointWith(const std::vector<Written>& points, double value)
+	{
+		const auto found =
+			std::find_if(points.begin(), points.end(), [value](const Written& point) { return point.value == value; });
+		return found == points.end() ? nullptr : &*found;
+	}
+}
+
+TEST_CASE("a locate, forward and rewind punch a running write pass out (p. 885)", "[integration]")
+{
+	SECTION("a locate punches out where playback was, and the lane writes again once the control is released")
+	{
+		WritePass pass;
+		pass.previousCurve();
+		REQUIRE(waitPast(pass.client, 4800));
+		pass.write(-3.0);
+		REQUIRE(waitPast(pass.client, 9600));
+		run(pass.client, "transport.locate", {{"position", 0}});
+		CHECK(!writing(pass.client, pass.lane));
+		std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
+		REQUIRE(points.size() == 4);
+		CHECK(points[0].position == 0);
+		CHECK(points[0].value == -6.0);
+		CHECK(points[1].value == -3.0);
+		CHECK(points[2].position > 9600); // where playback was, not where it went
+		CHECK(points[2].value == -3.0);   // latched
+		CHECK(points[2].shape == "step");
+		CHECK(points[3].position == 96000);
+		pass.write(-12.0); // the control is still held: writing waits for its release
+		CHECK(!writing(pass.client, pass.lane));
+		CHECK(writtenPoints(pass.client, pass.track, pass.lane).size() == points.size());
+		run(pass.client, "automation.punchOut", {{"lane", pass.lane}}); // released
+		pass.write(-12.0);
+		CHECK(writing(pass.client, pass.lane));
+		CHECK(pointWith(writtenPoints(pass.client, pass.track, pass.lane), -12.0) != nullptr);
+	}
+
+	SECTION("with continueOnTransportJump a locate ends the pass where playback was and writing goes on")
+	{
+		WritePass pass;
+		pass.previousCurve();
+		run(pass.client, "automation.set", {{"writeMode", "touch"}, {"continueOnTransportJump", true}});
+		REQUIRE(waitPast(pass.client, 4800));
+		pass.write(-3.0);
+		REQUIRE(waitPast(pass.client, 9600));
+		run(pass.client, "transport.locate", {{"position", 0}});
+		std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
+		REQUIRE(points.size() == 4);
+		CHECK(points[2].position > 9600);
+		CHECK(points[2].value == -3.0); // the control is still held: no return to the previous value
+		CHECK(points[2].shape == "step");
+		pass.write(-12.0); // a new pass at the new position
+		CHECK(writing(pass.client, pass.lane));
+		CHECK(pointWith(writtenPoints(pass.client, pass.track, pass.lane), -12.0) != nullptr);
+	}
+
+	SECTION("rewind punches out per the write mode, also with continueOnTransportJump")
+	{
+		WritePass pass;
+		pass.previousCurve();
+		run(pass.client, "automation.set", {{"writeMode", "touch"}, {"continueOnTransportJump", true}});
+		REQUIRE(waitPast(pass.client, 4800));
+		pass.write(-3.0);
+		REQUIRE(waitPast(pass.client, 9600));
+		run(pass.client, "transport.locate", {{"by", -0.1}});
+		CHECK(!writing(pass.client, pass.lane));
+		std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
+		REQUIRE(points.size() == 4);
+		CHECK(points[2].position > 9600);
+		CHECK(points[2].value == -6.0);   // touch: back to the previously set value
+		CHECK(points[2].shape == "step"); // as the previous curve goes on
+	}
+}
+
+TEST_CASE(
+	"the cursor reaching the right locator in cycle mode punches a write pass out there (p. 885)", "[integration]")
+{
+	const bool continues = GENERATE(false, true);
+	CAPTURE(continues);
+	WritePass pass;
+	run(pass.client, "automation.set", {{"continueOnTransportJump", continues}});
+	run(pass.client, "transport.set", {{"left", 0}, {"right", 144000}, {"cycle", true}});
+	REQUIRE(waitIn(pass.client, 72000, 96000));
+	pass.write(-3.0);
+	REQUIRE(waitIn(pass.client, 0, 36000)); // the cycle jumped back
+	pass.write(-12.0);
+	if (!continues)
+	{
+		// Punched out at the right locator; the control is still held, so the lane doesn't write yet.
+		CHECK(!writing(pass.client, pass.lane));
+		const std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
+		REQUIRE(points.size() == 2);
+		CHECK(points[0].position >= 72000);
+		CHECK(points[0].value == -3.0);
+		CHECK(points[1].position == 144000);
+		CHECK(points[1].value == -3.0);
+		CHECK(points[1].shape == "step");
+		run(pass.client, "automation.punchOut", {{"lane", pass.lane}}); // released
+		pass.write(-12.0);
+	}
+	CHECK(writing(pass.client, pass.lane)); // a new pass in the new lap
+	REQUIRE(waitIn(pass.client, 36000, 72000));
+	run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
+	const std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
+	REQUIRE(points.size() == 4);
+	CHECK(points[0].value == -12.0);
+	CHECK(points[1].value == -12.0); // the new pass's punch out, which brings the first lap's points back
+	CHECK(points[2].position >= 72000);
+	CHECK(points[2].value == -3.0);
+	CHECK(points[3].position == 144000);
+	CHECK(points[3].value == -3.0);
+}
+
+TEST_CASE("a pass punches out at the right locator once the cycle jumped, wherever the cursor is in the next lap",
+	"[integration]")
+{
+	WritePass pass;
+	pass.previousCurve();
+	run(pass.client, "transport.set", {{"left", 0}, {"right", 48000}, {"cycle", true}});
+	REQUIRE(waitIn(pass.client, 6000, 18000));
+	const auto laps = run(pass.client, "transport.get").at("laps").get<uint64_t>();
+	pass.write(-3.0);
+	REQUIRE(waitLap(pass.client, laps));
+	REQUIRE(waitIn(pass.client, 30000, 46000)); // the next lap, past the written point
+
+	SECTION("a stop there")
+	{
+		run(pass.client, "transport.stop");
+	}
+	SECTION("a write there, which doesn't join the old pass: the control is still held")
+	{
+		pass.write(-12.0);
+		CHECK(!writing(pass.client, pass.lane));
+	}
+
+	CHECK(!writing(pass.client, pass.lane));
+	const std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
+	REQUIRE(points.size() == 4);
+	CHECK(points[0].value == -6.0);
+	CHECK(points[1].position >= 6000);
+	CHECK(points[1].value == -3.0);
+	CHECK(points[2].position == 48000); // the right locator, not where playback was
+	CHECK(points[2].value == -3.0);     // latched
+	CHECK(points[3].position == 96000); // the previous curve from the right locator on
+	CHECK(points[3].value == -18.0);
+}
+
+TEST_CASE("a stop with return to start punches out where playback was (p. 885)", "[integration]")
+{
+	WritePass pass;
+	pass.previousCurve();
+	run(pass.client, "transport.set", {{"returnToStart", true}});
+	REQUIRE(waitPast(pass.client, 4800));
+	pass.write(-3.0);
+	REQUIRE(waitPast(pass.client, 9600));
+	run(pass.client, "transport.stop");
+	REQUIRE(waitIn(pass.client, 0, 1)); // returned to the start once the audio thread applied the stop
+	const std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
+	REQUIRE(points.size() == 4);
+	CHECK(points[1].value == -3.0);
+	CHECK(points[2].position > 9600); // where playback was, not the start
+	CHECK(points[2].value == -3.0);
+	CHECK(points[3].position == 96000);
+}
+
+TEST_CASE("punching out applies spike detection in milliseconds (p. 894)", "[integration][realtime]")
+{
+	// A wall-clock deadline: the first -20 is only a spike if the writes around it land within 200 ms.
+	WritePass pass;
+	run(pass.client, "automation.set", {{"spikeDetectionRange", 200}}); // 9600 samples at 48 kHz
+	pass.writeAfter(4800, -3.0);
+	pass.writeAfter(128, -20.0); // its neighbours a few blocks apart: a spike
+	pass.writeAfter(128, -3.0);
+	pass.writeAfter(7200, -20.0); // its neighbours more than 14400 samples apart: kept
+	pass.writeAfter(7200, -3.0);
+	REQUIRE(waitPast(pass.client, pass.cursor() + 1200));
+	run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
+	CHECK(pass.values() == std::vector<double>{-3.0, -3.0, -20.0, -3.0, -3.0}); // the last one latches at the punch out
+}
+
+TEST_CASE("punching out applies reduction by the parameter's range (p. 894)", "[integration]")
+{
+	// 100 % removes a point within 0.15 dB of the line, 50 % keeps one 0.1 dB off it.
+	const int level = GENERATE(50, 100);
+	CAPTURE(level);
+	WritePass pass;
+	run(pass.client, "automation.set", {{"reductionLevel", level}});
+	pass.writeAfter(4800, -3.0);
+	pass.writeAfter(1200, -3.1);
+	pass.writeAfter(1200, -3.0);
+	REQUIRE(waitPast(pass.client, pass.cursor() + 1200));
+	run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
+	CHECK(pass.values() ==
+		(level == 100 ? std::vector<double>{-3.0, -3.0, -3.0} : std::vector<double>{-3.0, -3.1, -3.0, -3.0}));
+}
+
+TEST_CASE("in touch mode the parameter returns to the previous value over the return time (p. 894)", "[integration]")
+{
+	WritePass pass;
+	pass.previousCurve();
+	run(pass.client, "automation.set", {{"writeMode", "touch"}, {"returnTime", 0.1}});
+	REQUIRE(waitPast(pass.client, 4800));
+	pass.write(-3.0);
+	REQUIRE(waitPast(pass.client, 9600));
+	run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
+	const std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
+	REQUIRE(points.size() == 5);
+	CHECK(points[1].value == -3.0);
+	CHECK(points[2].position > 9600); // the punch out: the value released
+	CHECK(points[2].value == -3.0);
+	CHECK(points[2].shape == "linear");
+	CHECK(points[3].position == points[2].position + 4800); // 0.1 s later, back at the previous curve
+	CHECK(points[3].value == -6.0);
+	CHECK(points[3].shape == "step"); // as the previous curve goes on from there
+	CHECK(points[4].position == 96000);
+}
+
+TEST_CASE("punching out leaves out the points a pass repeated", "[integration]")
+{
+	WritePass pass;
+	pass.previousCurve();
+	REQUIRE(waitPast(pass.client, 4800));
+	pass.write(-3.0);
+	REQUIRE(waitPast(pass.client, 9600));
+	pass.write(-3.0);
+	REQUIRE(waitPast(pass.client, 14400));
+	pass.write(-3.0);
+	REQUIRE(waitPast(pass.client, 19200));
+	run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
+	const std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
+	REQUIRE(points.size() == 5); // the second -3 is gone
+	CHECK(points[1].value == -3.0);
+	CHECK(points[2].position > 14400);
+	CHECK(points[2].value == -3.0);
+	CHECK(points[3].value == -3.0);
+	CHECK(points[3].shape == "step");
+}
+
+TEST_CASE("parameter.set writes the parameters of write-enabled lanes, the channel strip's too", "[integration]")
+{
+	WritePass pass;
+	const ObjectId gain =
+		idOf(run(pass.client, "automationLane.add",
+				 {{"track", pass.track}, {"target", {{"type", "strip"}, {"parameter", 0}}}, // pre gain
+					 {"write", true}}),
+			"lane");
+	REQUIRE(waitPast(pass.client, 4800));
+	run(pass.client, "parameter.set",
+		{{"channel", pass.channel}, {"target", {{"type", "strip"}, {"parameter", 0}}}, {"value", 6.0}});
+	run(pass.client, "parameter.set", {{"channel", pass.channel}, {"target", {{"type", "volume"}}}, {"value", -3.0}});
+	CHECK(writing(pass.client, gain));
+	CHECK(writing(pass.client, pass.lane));
+	REQUIRE(waitPast(pass.client, 9600));
+	run(pass.client, "automation.punchOut", {{"track", pass.track}});
+	const std::vector<Written> gains = writtenPoints(pass.client, pass.track, gain);
+	REQUIRE(gains.size() == 2);
+	CHECK(gains[0].value == 6.0);
+	CHECK(gains[1].value == 6.0); // latched
+	CHECK(gains[1].shape == "step");
+	REQUIRE(writtenPoints(pass.client, pass.track, pass.lane).size() == 2);
+	CHECK(writtenPoints(pass.client, pass.track, pass.lane)[0].value == -3.0);
+}
+
+namespace
+{
+	std::vector<AutomationPoint> passPoints(std::initializer_list<std::pair<int64_t, double>> values)
+	{
+		std::vector<AutomationPoint> points;
+		for (const auto& [position, value] : values)
+		{
+			AutomationPoint point;
+			point.position = {gnubase::time::TimeBase::Linear, position};
+			point.value = value;
+			points.push_back(point);
+		}
+		return points;
+	}
+
+	std::vector<std::pair<int64_t, double>> valuesOf(const std::vector<AutomationPoint>& points)
+	{
+		std::vector<std::pair<int64_t, double>> values;
+		values.reserve(points.size());
+		for (const AutomationPoint& point : points)
+			values.emplace_back(point.position.value, point.value);
+		return values;
+	}
+}
+
+TEST_CASE("reduction keeps the points a pass's curve needs within its tolerance (p. 894)", "[unit]")
+{
+	std::vector<AutomationPoint> points = passPoints({{0, 0.0}, {10, 1.0}, {20, 2.001}, {30, 3.0}, {40, 0.0}});
+	reducePoints(points, 0.0, false);
+	CHECK(points.size() == 5); // nothing lies exactly on a line between its neighbours
+	reducePoints(points, 0.01, false);
+	CHECK(valuesOf(points) == std::vector<std::pair<int64_t, double>>{{0, 0.0}, {30, 3.0}, {40, 0.0}});
+
+	std::vector<AutomationPoint> repeated = passPoints({{0, -3.0}, {10, -3.0}, {20, -3.0}, {30, 0.0}});
+	reducePoints(repeated, 0.0, false);
+	CHECK(valuesOf(repeated) == std::vector<std::pair<int64_t, double>>{{0, -3.0}, {20, -3.0}, {30, 0.0}});
+
+	std::vector<AutomationPoint> steps = passPoints({{0, 0.0}, {10, 1.0}, {20, 1.0}, {30, 0.0}, {40, 0.0}});
+	reducePoints(steps, 0.0, true);
+	CHECK(valuesOf(steps) == std::vector<std::pair<int64_t, double>>{{0, 0.0}, {10, 1.0}, {30, 0.0}, {40, 0.0}});
+}
+
+TEST_CASE("spike detection removes a sudden change and back within its range (p. 894)", "[unit]")
+{
+	std::vector<AutomationPoint> points =
+		passPoints({{0, 0.0}, {100, 0.0}, {150, 6.0}, {200, 0.0}, {1000, 0.0}, {1100, 6.0}, {1600, 0.0}});
+	removeSpikes(points, 200);
+	CHECK(valuesOf(points) ==
+		std::vector<std::pair<int64_t, double>>{
+			{0, 0.0}, {100, 0.0}, {200, 0.0}, {1000, 0.0}, {1100, 6.0}, {1600, 0.0}});
+	removeSpikes(points, 0); // off
+	CHECK(points.size() == 6);
 }
 
 TEST_CASE("a suspended lane does not read, and the lane flags round-trip through the project file", "[integration]")

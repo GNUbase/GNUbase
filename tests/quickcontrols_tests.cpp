@@ -523,3 +523,217 @@ TEST_CASE("quick control presets: an instrument or MIDI effect target loads only
 	REQUIRE(listed.at("problems").size() == 1);
 	CHECK_THAT(listed.at("problems").at(0).get<std::string>(), ContainsSubstring("names its instrument"));
 }
+
+TEST_CASE("quickControl.renamePreset renames a user's quick control preset", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const TestTrack audio = addTrack(client, "audio");
+	assign(client, audio.track, 0, {{"type", "volume"}});
+	run(client, "quickControl.savePreset", {{"track", audio.track}, {"name", "Mix"}});
+	run(client, "quickControl.savePreset", {{"track", audio.track}, {"name", "Other"}});
+	while (client.poll())
+	{
+	}
+
+	// The preset keeps its place and its assignments, and quickControl.presetsChanged announces the new names.
+	run(client, "quickControl.renamePreset", {{"name", "Mix"}, {"newName", "Faders"}});
+	const Json presets = run(client, "quickControl.presets").at("presets");
+	REQUIRE(presets.size() == 2);
+	CHECK(presets.at(0).at("name") == "Faders");
+	CHECK(presets.at(0).at("quickControls").at(0) == Json{{"type", "volume"}});
+	CHECK(presets.at(1).at("name") == "Other");
+	Json announced;
+	while (const std::optional<gnubase::engine::Message> message = client.poll())
+		if (const auto* event = std::get_if<gnubase::engine::Event>(&*message);
+			event != nullptr && event->name == "quickControl.presetsChanged")
+			announced = event->data;
+	CHECK(announced == Json{{"presets", Json::array({"Faders", "Other"})}});
+
+	CHECK_THAT(reject(client, "quickControl.renamePreset", {{"name", "Mix"}, {"newName", "Drums"}}),
+		ContainsSubstring("no quick control preset Mix"));
+	CHECK_THAT(reject(client, "quickControl.renamePreset", {{"name", "Faders"}, {"newName", "Other"}}),
+		ContainsSubstring("Other"));
+	CHECK_THAT(reject(client, "quickControl.renamePreset", {{"name", "Faders"}, {"newName", ""}}),
+		ContainsSubstring("newName"));
+	CHECK(run(client, "quickControl.presets").at("presets") == presets);
+
+	// The new name is in the settings folder for the next start.
+	Engine again(gnubase::audio::makeBackends(), dir.path());
+	Client next(again);
+	CHECK(run(next, "quickControl.presets").at("presets") == presets);
+}
+
+TEST_CASE(
+	"track presets carry the quick control assignments, a plugin target on the copy of its insert", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const auto insert = [&client](ObjectId channelId)
+	{
+		return run(client, "plugin.insert", {{"channel", channelId}, {"plugin", "builtin:gainPan"}})
+			.at("slot")
+			.at("id")
+			.get<ObjectId>();
+	};
+	const TestTrack audio = addTrack(client, "audio");
+	insert(audio.channel);
+	const ObjectId second = insert(audio.channel);
+	assign(client, audio.track, 0, {{"type", "volume"}});
+	assign(client, audio.track, 1, {{"type", "plugin"}, {"slot", second}, {"parameter", processors::GainPan::Gain}});
+	assign(client, audio.track, 7, {{"type", "strip"}, {"parameter", 0}});
+	run(client, "track.savePreset", {{"tracks", {audio.track}}, {"name", "Voice"}});
+
+	// The slots of a track that gets the preset's sound name its own copies of the inserts (p. 243).
+	const auto checkCopied = [&client](const TestTrack& track)
+	{
+		const Json inserts = channel(client, track.channel).at("slots");
+		REQUIRE(inserts.size() == 2);
+		const Json slots = list(client, track.track);
+		CHECK(slot(slots, 0).at("target") == Json{{"type", "volume"}});
+		CHECK(slot(slots, 1).at("target") ==
+			Json{{"type", "plugin"}, {"slot", inserts.at(1)}, {"parameter", processors::GainPan::Gain}});
+		CHECK(slot(slots, 1).at("name") == "Gain");
+		CHECK(slot(slots, 3).at("target").is_null());
+		CHECK(slot(slots, 7).at("target") == Json{{"type", "strip"}, {"parameter", 0}});
+	};
+	const TestTrack other = addTrack(client, "audio");
+	assign(client, other.track, 3, {{"type", "pan"}});
+	run(client, "track.loadPreset", {{"tracks", {other.track}}, {"name", "Voice"}});
+	checkCopied(other);
+	run(client, "history.undo");
+	CHECK(slot(list(client, other.track), 0).at("target").is_null());
+	CHECK(slot(list(client, other.track), 3).at("target") == Json{{"type", "pan"}});
+
+	const Json added = run(client, "track.addFromPreset", {{"name", "Voice"}}).at("tracks");
+	REQUIRE(added.size() == 1);
+	const ObjectId addedTrack = added.at(0).get<ObjectId>();
+	const Json tracks = run(client, "project.get").at("tracks");
+	const auto found =
+		std::find_if(tracks.begin(), tracks.end(), [addedTrack](const Json& t) { return t.at("id") == addedTrack; });
+	REQUIRE(found != tracks.end());
+	checkCopied({addedTrack, found->at("channel").get<ObjectId>()});
+}
+
+TEST_CASE("quickControl.assign takes another track's parameter, which presets leave out", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const TestTrack audio = addTrack(client, "audio");
+	const TestTrack other = addTrack(client, "audio");
+	const Json otherVolume = {{"type", "volume"}, {"track", other.track}};
+
+	// The slot names the other track, and quickControl.set changes that track's channel (reference manual p. 1012).
+	CHECK(slot(assign(client, audio.track, 0, otherVolume), 0).at("target") == otherVolume);
+	CHECK(slot(list(client, audio.track), 0).at("name") == "Volume");
+	run(client, "quickControl.set", {{"track", audio.track}, {"slot", 0}, {"value", -6.0}});
+	CHECK(channel(client, other.channel).at("volume") == -6.0);
+	CHECK(channel(client, audio.channel).at("volume") == 0.0);
+	// The track's own track is its own channel.
+	CHECK(slot(assign(client, audio.track, 1, {{"type", "pan"}, {"track", audio.track}}), 1).at("target") ==
+		Json{{"type", "pan"}});
+
+	CHECK_THAT(reject(client, "quickControl.assign",
+				   {{"track", audio.track}, {"slot", 2}, {"target", {{"type", "volume"}, {"track", 9999}}}}),
+		ContainsSubstring("9999"));
+	const ObjectId marker = run(client, "track.add", {{"type", "marker"}}).at("track").at("id").get<ObjectId>();
+	CHECK_THAT(reject(client, "quickControl.assign",
+				   {{"track", audio.track}, {"slot", 2}, {"target", {{"type", "volume"}, {"track", marker}}}}),
+		ContainsSubstring("has no channel"));
+	CHECK_THAT(reject(client, "quickControl.assign",
+				   {{"track", audio.track}, {"slot", 2},
+					   {"target", {{"type", "instrument"}, {"parameter", 0}, {"track", other.track}}}}),
+		ContainsSubstring("instrument"));
+
+	// Saved with the project.
+	const Json saved = run(client, "project.get");
+	CHECK(projectFromJson(saved).trackById.at(audio.track).quickControlTracks.at(0) == other.track);
+	CHECK(toJson(projectFromJson(saved)) == saved);
+
+	// Quick control presets and track presets leave it out (p. 1012).
+	run(client, "quickControl.savePreset", {{"track", audio.track}, {"name", "Mix"}});
+	const Json preset = run(client, "quickControl.presets").at("presets").at(0).at("quickControls");
+	CHECK(preset.at(0).is_null());
+	CHECK(preset.at(1) == Json{{"type", "pan"}});
+	run(client, "track.savePreset", {{"tracks", {audio.track}}, {"name", "Track"}});
+	const TestTrack third = addTrack(client, "audio");
+	run(client, "track.loadPreset", {{"tracks", {third.track}}, {"name", "Track"}});
+	CHECK(slot(list(client, third.track), 0).at("target").is_null());
+	CHECK(slot(list(client, third.track), 1).at("target") == Json{{"type", "pan"}});
+
+	// With the other track gone the slot keeps its target but has no parameter.
+	run(client, "track.remove", {{"track", other.track}});
+	CHECK(!slot(list(client, audio.track), 0).contains("name"));
+	CHECK_THAT(reject(client, "quickControl.set", {{"track", audio.track}, {"slot", 0}, {"value", 0.0}}),
+		ContainsSubstring(std::to_string(other.track)));
+}
+
+TEST_CASE("moving a slot from the track's own parameter to another track's is one undo step", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const TestTrack audio = addTrack(client, "audio");
+	const TestTrack other = addTrack(client, "audio");
+	const Json otherVolume = {{"type", "volume"}, {"track", other.track}};
+	assign(client, audio.track, 0, {{"type", "volume"}});
+	assign(client, audio.track, 0, otherVolume);
+
+	run(client, "history.undo");
+	CHECK(slot(list(client, audio.track), 0).at("target") == Json{{"type", "volume"}});
+	run(client, "history.redo");
+	CHECK(slot(list(client, audio.track), 0).at("target") == otherVolume);
+}
+
+TEST_CASE("track.import carries the quick controls, a plugin target on the copy of its insert", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const auto insert = [&client](ObjectId channelId)
+	{
+		return run(client, "plugin.insert", {{"channel", channelId}, {"plugin", "builtin:gainPan"}})
+			.at("slot")
+			.at("id")
+			.get<ObjectId>();
+	};
+	const TestTrack audio = addTrack(client, "audio");
+	const TestTrack other = addTrack(client, "audio");
+	insert(audio.channel);
+	const ObjectId second = insert(audio.channel);
+	const Json gain = {{"type", "plugin"}, {"slot", second}, {"parameter", processors::GainPan::Gain}};
+	assign(client, audio.track, 1, gain);
+	assign(client, audio.track, 2, {{"type", "volume"}, {"track", other.track}});
+	const std::string file = (dir.path() / "voice.dawproject").u8string();
+	run(client, "track.export", {{"tracks", {audio.track}}, {"path", file}});
+
+	// The other track's slot comes empty, the plugin target names the imported track's copy of the insert.
+	const auto checkImported = [&client](const TestTrack& track)
+	{
+		const Json inserts = channel(client, track.channel).at("slots");
+		REQUIRE(inserts.size() == 2);
+		const Json slots = list(client, track.track);
+		CHECK(slot(slots, 1).at("target") ==
+			Json{{"type", "plugin"}, {"slot", inserts.at(1)}, {"parameter", processors::GainPan::Gain}});
+		CHECK(slot(slots, 2).at("target").is_null());
+		CHECK(slot(slots, 3).at("target").is_null());
+	};
+	const ObjectId added = run(client, "track.import", {{"path", file}}).at("tracks").at(0).get<ObjectId>();
+	const Json tracks = run(client, "project.get").at("tracks");
+	const auto found =
+		std::find_if(tracks.begin(), tracks.end(), [added](const Json& t) { return t.at("id") == added; });
+	REQUIRE(found != tracks.end());
+	checkImported({added, found->at("channel").get<ObjectId>()});
+
+	// Onto an existing track with its settings, the track takes the copy's assignments as it takes its inserts.
+	const TestTrack target = addTrack(client, "audio");
+	insert(target.channel);
+	assign(client, target.track, 3, {{"type", "pan"}});
+	const Json source = run(client, "track.importSources", {{"path", file}}).at("tracks").at(0).at("id");
+	run(client, "track.import",
+		{{"path", file}, {"tracks", {source}}, {"events", false}, {"automation", false},
+			{"destinations", {{{"source", source}, {"track", target.track}}}}});
+	checkImported(target);
+}
