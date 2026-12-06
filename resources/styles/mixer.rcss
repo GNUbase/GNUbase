@@ -305,9 +305,12 @@ menu input.mixer-find-search
 	margin-bottom: 4dp;
 }
 
-.mixer-buttons button
+/* Four to a strip's 68 dp with the Channel Configuration button, like the track list's 16 dp toggles. */
+.mixer-buttons button.toggle
 {
-	margin: 0 1dp;
+	min-width: 16dp;
+	width: 16dp;
+	margin: 0;
 }
 
 .mixer-edit

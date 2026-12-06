@@ -42,11 +42,15 @@ MIDI part moves the points in its range with it and replaces the points where it
 has them). A MIDI track routed to an instrument track or a rack return (`channel.set` `output`) has `instrument` lanes
 for that instrument's parameters, which `automationLane.targets` lists under the instrument's name. They play on the
 instrument's channel as the instrument track's own lanes do, whatever the MIDI track's MIDI channel; while the MIDI
-track is silent (muted, soloed out or disabled) they play nothing, so that it doesn't change the instrument that other
-tracks play, and once it is heard they play again. A lane of a parameter that a lane of the instrument track plays too
-doesn't play, and of two MIDI tracks' lanes of one parameter the older lane plays. Routed elsewhere, or to a frozen
-instrument track, the lanes stay and play nothing, like those of an instrument that changed; routed back, they play
-again. Copying and pasting them works as between instrument tracks: onto a track that plays the same instrument.
+track is silent (muted by its button, soloed out or disabled) they play nothing, so that it doesn't change the
+instrument that other tracks play, and once it is heard they play again. A mute lane that plays overrides the mute
+button, and gates them with its curve: in the range where the curve mutes the track they play nothing there, so the
+instrument keeps its static value, or the next lane's value, and outside that range they play again (#2329). A lane of a
+parameter that a lane of the instrument track plays too doesn't play, and of two MIDI tracks' lanes of one parameter the
+older lane plays, except where its track's mute curve mutes it, where the younger lane takes over. Routed elsewhere, or
+to a frozen instrument track, the lanes stay and play nothing, like those of an instrument that changed; routed back,
+they play again. Copying and pasting them works as between instrument tracks: onto a track that plays the same
+instrument.
 
 ## Writing
 
@@ -70,6 +74,22 @@ again. Copying and pasting them works as between instrument tracks: onto a track
   latch, whatever the write mode (p. 887). With virgin territory, a pass that ends inside a gap ends with a terminator
   point, so that automation data is found only where a pass wrote it (p. 881,
   [virgin-territory.md](virgin-territory.md)).
+
+- **Trim** (`automation.set`'s `trim`, a setting like `writeMode`, default off; reference manual p. 888) makes a write
+  pass on a volume lane change the curve of a previous pass instead of replacing it ("trim allows you to modify the
+  automation curve from a previous pass"). The pass keeps the curve it started with and writes the changes from it as
+  a trim curve: where the control is moved, the change from the curve there; the lane's points are the curve with the
+  trim curve's values added (`trimmedCurve`, `src/engine/document/automationtrim.h`), so the curve keeps its shape
+  and is raised or lowered as the cursor passes over it. At the punch out the trim ends per the write mode: touch
+  returns to the curve (the change back to 0 there), latch and cross-over keep the last change up to the punch out,
+  and cross-over punches out where a written value crosses the curve. The fill options spread the last change over
+  their sections, except Fill Gaps, which has no effect in trim mode (p. 891). Trim changes only existing
+  automation: where the lane has no points, or a gap, a pass in trim mode writes nothing, and a gap stays a gap. The
+  curve outside the pass keeps its points as they are; bent segments become eight straight pieces where they are
+  trimmed. The pass freezes its trim into the curve at its end,
+  as Freeze Trim's On Pass End setting does (pp. 889, 894); a trim curve kept apart from the curve until it
+  is frozen, the other Freeze Trim settings and the Freeze Trim functions come later, and so does trimming the cue
+  send levels.
 
 - **Fill options** (`automation.set`'s fillToPunch, fillToStart, fillToEnd, fillLoop and fillGaps, settings, default
   false; pp. 890-891) write the last value the pass found across their sections at the punch out, overwriting what is
@@ -95,6 +115,15 @@ again. Copying and pasting them works as between instrument tracks: onto a track
   point with virgin territory, the fill options to punch, to start, to end (overwriting the old curve from the punch out
   to the project end, in latch and in touch mode), loop and gaps, a suspended lane not reading, and the lane's flags
   round-tripping through the project file.
+- `tests/automationtrim_tests.cpp`: write passes in trim mode with the dummy device running: in latch mode a ramp
+  keeps its shape, moved by the change from the write to the punch out and itself again after it, touch returns to
+  the curve at the punch out, cross-over punches out where the change crosses the curve, Fill to Start trims the curve
+  from the project start, the curve outside the pass keeps its points (a bent segment before the punch in, a linear
+  last point after the punch out), Fill Loop with the right locator inside the pass keeps the trim up to the punch out,
+  Fill Gaps has no effect, a pan lane writes as usual, and a lane without points gets none; `trimmedCurve` adds a trim
+  curve's steps to a ramp with jumps where they are, keeps gaps and terminators, cuts a bent segment into eight pieces,
+  keeps the points outside the trim curve with their ids and the bends of the segments it cuts, trims nothing outside
+  the curve with virgin territory and clamps to the range.
 
 - `tests/automation_tests.cpp`: mute lanes
 as step curves that override the button; switching between the button and mute automation lets no audio through at block
@@ -134,7 +163,10 @@ its button unmutes in a locate's block gets the locate's chase once. A poly pres
 the track's MIDI channel; `tests/automation_tests.cpp` checks its targets and saves and loads it.
 - `tests/automation_tests.cpp`: a MIDI track routed to an instrument lists, adds, saves and plays lanes of the
 instrument's parameters, and has none while routed nowhere; `tests/automationtracks_tests.cpp`: its parameter selector
-follows a new instrument on the instrument track.
+follows a new instrument on the instrument track. The same file checks that a track's instrument lanes play while it is
+heard and routed, the instrument track's own lane before them and the older of two MIDI tracks' lanes, that a muted,
+soloed-out or disabled one plays nothing, and that a mute lane gates them where it mutes: there the instrument keeps its
+static value, or the younger track's lane's value, and outside the range the lane plays (#2329).
 - `tests/monitoring_tests.cpp`: a directly
 monitored track with mute automation that mutes is silent.
 - `tests/dawproject_tests.cpp`: poly pressure lanes round-trip through `project.xml`; mute lanes round-trip

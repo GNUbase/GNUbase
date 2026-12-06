@@ -54,10 +54,10 @@ namespace gnubase::ui
 		constexpr double g_overviewEdge = 4.0;         // dp either side of the overview rectangle's edges
 
 		// The event display's preferences (reference manual pp. 1603-1604, 1607; #1313).
-		constexpr std::array<const char*, 12> g_displayKeys = {"ui.showEventNames", "ui.hideTruncatedEventNames",
+		constexpr std::array<const char*, 13> g_displayKeys = {"ui.showEventNames", "ui.hideTruncatedEventNames",
 			"ui.highlightSelectedEventBorders", "ui.eventOpacity", "ui.smallestTrackHeightForData",
-			"ui.smallestTrackHeightForName", "ui.waveformBrightness", "ui.partDataMode", "ui.showControllers",
-			"ui.noteBrightness", "ui.controllerBrightness", "editing.useDrumEditor"};
+			"ui.smallestTrackHeightForName", "ui.appendClipName", "ui.waveformBrightness", "ui.partDataMode",
+			"ui.showControllers", "ui.noteBrightness", "ui.controllerBrightness", "editing.useDrumEditor"};
 
 		// What the display listens to in its root element and in its document.
 		constexpr std::array<Rml::EventId, 6> g_rootEvents = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
@@ -132,6 +132,7 @@ namespace gnubase::ui
 		m_volumeReadout = &add(*m_area, "div", "volume-readout tooltip");
 		m_automationArea = &add(*m_area, "div", "automation-lanes");
 		m_editor = &add(*m_area, "div", "automation-editor");
+		m_curveEditor = &add(*m_area, "div", "volume-curve-editor");
 		m_rangeElement = &add(*m_area, "div", "range-selection");
 		m_rectangle = &add(*m_area, "div", "tool-rectangle");
 		m_crossVertical = &add(*m_area, "div", "cross-hair-vertical");
@@ -580,7 +581,18 @@ namespace gnubase::ui
 		// A lane per track that isn't hidden, in the project's order.
 		std::map<uint64_t, size_t> lanes;
 		std::map<uint64_t, bool> linear;
-		std::set<uint64_t> drumTracks; // with a drum map
+		// The rows of each drum map's sounds by pitch, in its order from the top (the drum editor's), and the tracks
+		// with a drum map.
+		std::map<uint64_t, std::vector<int>> drumRows;
+		for (const Json& map : project.value("drumMaps", Json::array()))
+		{
+			std::vector<int>& rows = drumRows[map.at("id").get<uint64_t>()];
+			rows.assign(128, 0);
+			int row = 0;
+			for (const Json& pitch : map.at("order"))
+				rows.at(pitch.get<size_t>()) = row++;
+		}
+		std::map<uint64_t, uint64_t> drumTracks;
 		std::map<uint64_t, uint64_t> parents;
 		std::set<uint64_t> folded;           // folders whose tracks are hidden
 		std::map<uint64_t, uint32_t> colors; // each track's color, 0 for the default
@@ -614,8 +626,8 @@ namespace gnubase::ui
 		{
 			const auto id = track.at("id").get<uint64_t>();
 			linear[id] = track.at("timeBase") == "linear";
-			if (track.value("drumMap", uint64_t{0}) != 0)
-				drumTracks.insert(id);
+			if (const auto map = track.value("drumMap", uint64_t{0}); map != 0)
+				drumTracks[id] = map;
 			parents[id] = track.at("parent").get<uint64_t>();
 			colors[id] = track.at("color").is_string() ? spanColor(track.at("color").get<std::string>()) : 0;
 			if (m_hidden.count(id) != 0)
@@ -674,15 +686,22 @@ namespace gnubase::ui
 					points.push_back(hitpoint.at("position").get<int64_t>());
 			clipHitpoints[clip.at("id").get<uint64_t>()] = std::move(points);
 		}
-		// The name an event shows: an audio event its clip's, as it has none of its own (#1313).
-		const auto nameOf = [&clipNames](const Json& event)
+		// The name an event shows (#1313): an audio event its own, with Append Clip Name to Event Name followed by
+		// its clip's in brackets, or without one its clip's.
+		m_namesAppended = m_display.appendClipName;
+		const auto nameOf = [&clipNames, append = m_namesAppended](const Json& event)
 		{
+			std::string name = event.value("name", std::string());
 			if (const auto clip = event.find("clip"); clip != event.end())
 			{
 				const auto found = clipNames.find(clip->get<uint64_t>());
-				return found == clipNames.end() ? std::string() : found->second;
+				const std::string ofClip = found == clipNames.end() ? std::string() : found->second;
+				if (name.empty())
+					return ofClip;
+				if (append)
+					name += " (" + ofClip + ")";
 			}
-			return event.value("name", std::string());
+			return name;
 		};
 		m_folderData.assign(m_tracks.size(), {});
 		m_trackNames.assign(m_tracks.size(), {});
@@ -902,7 +921,9 @@ namespace gnubase::ui
 			if (part.value("globalTranspose", std::string()) == "independent")
 				m_independent.insert(part.at("id").get<uint64_t>());
 			// What it holds, in seconds (#1313): notes and the other events at their ticks from the part's start.
-			PartContents::Part contents{start, end - start, {}, {}, drumTracks.count(track) != 0};
+			PartContents::Part contents{start, end - start, {}, {}, drumTracks.count(track) != 0, {}};
+			if (const auto map = drumTracks.find(track); map != drumTracks.end())
+				contents.drumRows = drumRows[map->second];
 			const auto from = m_time.tempo.toTicks(start);
 			if (const auto notes = part.find("notes"); notes != part.end())
 				for (const Json& note : *notes)
@@ -1248,6 +1269,7 @@ namespace gnubase::ui
 		placeStepCursor();
 		showRange();
 		placeAutomation();
+		placeCurveEditor();
 		placePartMarks();
 		placeCuttingPositions();
 		placeHitpoints();
@@ -1518,6 +1540,8 @@ namespace gnubase::ui
 			display.nameHeight = value.get<int>();
 		else if (key == "ui.waveformBrightness")
 			display.waveformBrightness = value.get<int>();
+		else if (key == "ui.appendClipName")
+			display.appendClipName = value.get<bool>();
 		else if (key == "ui.partDataMode")
 			display.partDataMode = value.get<std::string>();
 		else if (key == "ui.showControllers")
@@ -1546,6 +1570,8 @@ namespace gnubase::ui
 		m_contents->SetAttribute("brightness", m_display.noteBrightness / 100.0);
 		m_contents->SetAttribute("controller-brightness", m_display.controllerBrightness / 100.0);
 		m_contentsHeights.clear();
+		if (m_namesAppended != m_display.appendClipName)
+			showProject(); // the names it read
 		setLanes();
 		apply();
 	}
@@ -1759,7 +1785,7 @@ namespace gnubase::ui
 		m_mutedLanes = m_selectedLanes = m_folderLanes = nullptr;
 		m_fadeLines = nullptr;
 		m_partMarks = m_cuts = m_hitpoints = m_volumeReadout = nullptr;
-		m_automationArea = m_editor = nullptr;
+		m_automationArea = m_editor = m_curveEditor = nullptr;
 		m_crossVertical = m_crossHorizontal = m_cursorLine = m_stepCursor = nullptr;
 		m_formatMenu = m_presetsMenu = m_autoScrollButton = m_autoScrollMenu = nullptr;
 		m_combineButton = m_objectMenu = m_lineMenu = m_timeWarpMenu = m_timeWarpToolbarMenu = m_playMenu = nullptr;
@@ -2016,6 +2042,7 @@ namespace gnubase::ui
 		case Drag::Automation:
 		case Drag::Volume:
 		case Drag::VolumePoint:
+		case Drag::CurveEditor:
 		case Drag::TimeWarp:
 		case Drag::Repeat:
 			areaMove(event, dx, dy);

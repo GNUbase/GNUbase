@@ -594,6 +594,8 @@ TEST_CASE("Every item of MIDI > Functions runs its engine function with its sett
 		{"midi.functionsMirror", "midi.invert", Json::object()},
 		// The menu takes the strum settings' defaults: spacing 30 ticks of 480 to a quarter, up, no random.
 		{"midi.functionsStrum", "midi.strum", {{"spacing", 30 * (g_quarter / 480)}}},
+		// And the stretch settings' defaults: twice as long, linear.
+		{"midi.functionsStretch", "midi.stretch", {{"factor", 2.0}}},
 	};
 
 	// Every item of the submenu is here or opens a dialog that a test of its own runs.

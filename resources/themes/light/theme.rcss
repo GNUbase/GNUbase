@@ -952,6 +952,12 @@
 		border-color: #6554c0;
 		background-color: #6554c01a;
 	}
+	.event-display .volume-curve-editor
+	{
+		border-width: 1dp;
+		border-color: #6554c0;
+		background-color: #6554c01a;
+	}
 	.mixer-channel
 	{
 		border-right-width: 1dp;
@@ -1071,6 +1077,15 @@
 	.key-note.drawing
 	{
 		background-color: #0969da66;
+	}
+	.key-note.muted
+	{
+		background-color: #9ea6b1;
+		border-color: #566273;
+	}
+	.key-note.muted.selected
+	{
+		background-color: #5b5d8e;
 	}
 	.key-editor-velocity
 	{
@@ -1262,7 +1277,7 @@
 	{
 		background-color: #17202d1a;
 	}
-	.se-overview-selection, .se-selection
+	.se-overview-selection, .se-selection, .sampler-selection
 	{
 		background-color: #17202d33;
 	}
@@ -1591,6 +1606,18 @@
 	.docking .strip
 	{
 		background-color: #ffffff;
+	}
+	.docking .strip-grip
+	{
+		background-color: #b9c1cc;
+	}
+	.docking .strip-grip:hover
+	{
+		background-color: #566273;
+	}
+	.docking .strip-drop
+	{
+		background-color: #0969da;
 	}
 	.status-line .status-field
 	{
@@ -2081,6 +2108,12 @@
 	{
 	}
 	.info-line .info-field textdisplay
+	{
+	}
+	.info-line .info-color[color]
+	{
+	}
+	.info-line textdisplay[field=name]
 	{
 	}
 	.info-line .info-field, .status-line .status-field

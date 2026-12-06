@@ -1219,6 +1219,10 @@ namespace gnubase::ui
 		// A fade handle (reference manual p. 383), or the event volume control (p. 401).
 		if (!add && !toolModifier && (fadeDown(*shown, x, y) || volumeDown(*shown, x, y)))
 			return;
+		// A smart control of the volume curve editor, if it shows at x and y (reference manual pp. 400-401), or a
+		// rectangle onto the volume curve, which selects the curve points in it (p. 400).
+		if (curveEditorDown(x, y) || curveRectangleDown(*shown, x, y))
+			return;
 		if (add && !toolModifier)
 		{
 			// Ctrl or Shift and a click adds an event to the selection or, released without moving, takes it out; a
@@ -1270,6 +1274,14 @@ namespace gnubase::ui
 				return "resize";
 			if (edge != RangeEdge::None)
 				return "resizeVertical";
+			// A press inside the range on one of its tracks drags its contents (reference manual p. 291), which the
+			// copy tool modifier copies: the copy pointer.
+			const int64_t at = samples(m_view.start + (x * m_view.scale));
+			if (lane && m_range && m_range->start <= at && at < m_range->end &&
+				std::find(m_range->tracks.begin(), m_range->tracks.end(), m_laneTracks[*lane]) !=
+					m_range->tracks.end() &&
+				(copyKeys(keys) || copyKeys(withoutCtrl(keys))))
+				return "copy";
 		}
 		if (tool != Tool::ObjectSelection)
 			return toolName(tool);
@@ -1288,6 +1300,10 @@ namespace gnubase::ui
 			return toolName(tool);
 		if (edge != 0) // resizes it, unless the press drags a fade
 			return toolModifier || fadeHandleAt(*shown, x, y) == 0 ? "resize" : toolName(tool);
+		// A press drags the event, and with the copy tool modifier the drag copies it (reference manual p. 270): the
+		// copy pointer wins over Split Event's where the same keys are both, as a press drags.
+		if (copyKeys(keys) || copyKeys(withoutCtrl(keys)))
+			return "copy";
 		// A click with the tool modifier Split Event splits the event there (reference manual p. 268).
 		return split ? toolName(Tool::Split) : toolName(tool);
 	}
@@ -1470,7 +1486,7 @@ namespace gnubase::ui
 		}
 		if (drag == Drag::Rectangle || drag == Drag::Range || drag == Drag::RangeMove || drag == Drag::RangeEdge ||
 			drag == Drag::DrawPart || drag == Drag::Comp || drag == Drag::Play || drag == Drag::Click ||
-			drag == Drag::VolumePoint || drag == Drag::TimeWarp)
+			drag == Drag::VolumePoint || drag == Drag::CurveEditor || drag == Drag::TimeWarp)
 		{
 			toolUp(dpFrom(*m_lanes, event.GetParameter<float>("mouse_x", 0.0F)),
 				(event.GetParameter<float>("mouse_y", 0.0F) - m_lanes->GetAbsoluteTop()) / dpRatio());

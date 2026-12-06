@@ -497,6 +497,22 @@ namespace gnubase::ui
 		return options;
 	}
 
+	widgets::Options midiOutputPortChoices(const Json& ports, const std::string& selected)
+	{
+		widgets::Options options;
+		const auto listed = ports.find("ports");
+		if (listed != ports.end())
+			for (const Json& port : *listed)
+				if (!port.at("input").get<bool>() && port.value("visible", true) && port.value("present", true))
+					options.emplace_back(
+						port.at("backend").get<std::string>() + "/out/" + port.at("id").get<std::string>(),
+						port.value("showAs", port.at("id").get<std::string>()));
+		if (!selected.empty() &&
+			std::none_of(options.begin(), options.end(), [&](const auto& choice) { return choice.first == selected; }))
+			options.emplace_back(selected, selected + " (unavailable)");
+		return options;
+	}
+
 	bool routesTo(const Json& project, uint64_t from, uint64_t to)
 	{
 		if (from == 0 || to == 0)
@@ -608,6 +624,7 @@ namespace gnubase::ui
 			  R"(<button id="mixer-find" menu="mixer-find-menu" class="icon-only" title="Find Track/Channel">)"
 			  R"(<svg class="icon" src="../icons/general-search.svg"/></button>)";
 		if (!settings)
+		{
 			for (const auto& [state, label] : g_states)
 			{
 				std::string title = state;
@@ -615,6 +632,14 @@ namespace gnubase::ui
 				rml += std::string(R"(<button class="toggle )") + state + R"(" deactivate=")" + state +
 					R"(" title="Deactivate All )" + title + R"( States">)" + label + "</button>";
 			}
+			// The link group options (reference manual pp. 457-460), which work on the selected channels.
+			rml += R"(<button id="mixer-link-channels" link-selected="link" disabled="" )"
+				   R"(title="Link/Unlink Selected Channels">Link</button>)"
+				   R"(<button id="mixer-link-settings" link-selected="settings" disabled="" )"
+				   R"(title="Edit Link Group Settings">Edit</button>)"
+				   R"(<button id="mixer-link-suspend" class="toggle" link-selected="suspend" )"
+				   R"(title="Suspend Group Linking">Sus</button>)";
+		}
 		rml += R"(<div class="spacer"/>)";
 		if (settings)
 			rml += R"(<button id="settings-functions" menu="settings-functions-menu" class="icon-only" )"
@@ -633,7 +658,7 @@ namespace gnubase::ui
 			   R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
 			   R"(<div class="mixer-channels")" +
 			std::string(settings ? "" : R"( contextmenu="mixer-channels-menu")") +
-			R"("><div class="mixer-drop-line"/></div>)";
+			R"("><div class="mixer-drop-line"/></div></div>)";
 		root.SetInnerRML(rml);
 		m_strips = root.QuerySelector(".mixer-channels")->GetObserverPtr();
 		m_dropLine = root.QuerySelector(".mixer-drop-line")->GetObserverPtr();
@@ -677,7 +702,10 @@ namespace gnubase::ui
 				R"(<menuitem move-selected="next">To Next Available Position</menuitem>)"
 				R"(<menuitem move-selected="first">To First Available Position</menuitem>)"
 				R"(<menuitem move-selected="last">To Last Available Position</menuitem>)"
-				R"(</menu></menuitem>)"},
+				R"(</menu></menuitem>)"
+				// Linking them (pp. 459, 517).
+				R"(<menuitem link-selected="new">Link Selected Channels</menuitem>)"
+				R"(<menuitem link-selected="vca">Add VCA Track to Selected Tracks</menuitem>)"},
 			// The Functions menu (reference manual pp. 461-462).
 			{R"(<menu id="mixer-functions-menu">)",
 				R"(<menuitem function="copy">Copy First Selected Channel's Settings</menuitem>)"
@@ -1197,6 +1225,11 @@ namespace gnubase::ui
 					std::string(audio || vca
 							? R"(<button class="toggle listen" control="listen" title="Listen">L</button>)"
 							: "") +
+					// Channel Configuration (reference manual p. 209): the audio, group and effect channels.
+					std::string(channel->type == "audio" || channel->type == "group" || channel->type == "effect"
+							? R"(<button class="toggle channel-configuration" control="channelConfiguration" )"
+							  R"(title="Channel Configuration">2</button>)"
+							: "") +
 					"</div>";
 			// Edit Channel Settings (reference manual p. 500).
 			if (channel->channel != nullptr && m_kind != MixerKind::ChannelSettings && m_actions.editChannel)
@@ -1481,6 +1514,27 @@ namespace gnubase::ui
 		for (const char* control : {"mute", "solo", "listen"})
 			if (Rml::Element* button = strip.QuerySelector(std::string("button[control=") + control + "]"))
 				button->SetClass("checked", json.at(control).get<bool>());
+		// Channel Configuration (reference manual p. 209): the channel's count, and only a mono or stereo
+		// channel switches.
+		if (Rml::Element* button = strip.QuerySelector("button[control=channelConfiguration]"))
+		{
+			const std::string format = json.at("format").get<std::string>();
+			const bool switchable = format == "mono" || format == "stereo";
+			std::string text = format;
+			if (format == "mono")
+				text = "1";
+			else if (format == "stereo")
+				text = "2";
+			if (button->GetInnerRML() != text)
+				button->SetInnerRML(text);
+			if (switchable == button->HasAttribute("disabled"))
+			{
+				if (switchable)
+					button->RemoveAttribute("disabled");
+				else
+					button->SetAttribute("disabled", "");
+			}
+		}
 		// Freeze Channel (reference manual pp. 220, 991-993) lights up while the track plays its freeze file.
 		if (Rml::Element* button = strip.QuerySelector("button[control=freeze]"))
 			button->SetClass("checked", channel.frozen);
@@ -1684,7 +1738,23 @@ namespace gnubase::ui
 			return std::find_if(
 				m_channels.begin(), m_channels.end(), [which](const MixerChannel& c) { return c.id == which; });
 		};
-		if (range && m_anchor != 0)
+		// A channel of a link group that links the selection takes the group's channels along, into the selection and
+		// out of it (reference manual p. 460).
+		const auto takeAlong = [this](uint64_t channel, bool in)
+		{
+			if (const Json* group = linkGroup(m_project, channel, "channels").first;
+				group != nullptr && group->value("selection", false))
+				for (const Json& linked : group->at("channels"))
+				{
+					if (in)
+						m_selected.insert(linked.get<uint64_t>());
+					else
+						m_selected.erase(linked.get<uint64_t>());
+				}
+		};
+		// Decided before the branches below set the anchor: a Shift-click without one acts as a plain click.
+		const bool ranged = range && m_anchor != 0;
+		if (ranged)
 		{
 			// The channels from the anchor to this one, in the mixer's order (reference manual p. 219).
 			const auto first = at(m_anchor);
@@ -1696,6 +1766,8 @@ namespace gnubase::ui
 				m_selected.clear();
 				for (auto channel = lo; channel <= hi; ++channel)
 					m_selected.insert(channel->id);
+				for (auto channel = lo; channel <= hi; ++channel)
+					takeAlong(channel->id, true); // the groups of every channel in the range
 			}
 		}
 		else if (additive)
@@ -1709,6 +1781,8 @@ namespace gnubase::ui
 			m_selected = {id};
 			m_anchor = id;
 		}
+		if (!ranged)
+			takeAlong(id, m_selected.count(id) != 0);
 		showSelection();
 	}
 
@@ -1719,6 +1793,79 @@ namespace gnubase::ui
 			strip->SetClass("selected", m_selected.count(id) != 0);
 			tintStrip(*strip);
 		}
+		// The toolbar's link group options: Link while channels are selected, Edit Link Group Settings while one of
+		// them is in a group or controls one, Sus lit while on.
+		if (Rml::Element* root = m_root.get())
+		{
+			if (Rml::Element* button = root->QuerySelector("#mixer-link-channels"))
+				setEnabled(*button, !selectedChannels().empty());
+			if (Rml::Element* button = root->QuerySelector("#mixer-link-settings"))
+				setEnabled(*button, selectedGroup(true) != nullptr);
+			if (Rml::Element* button = root->QuerySelector("#mixer-link-suspend"))
+				button->SetClass("checked", m_suspended);
+		}
+	}
+
+	std::vector<uint64_t> Mixer::selectedChannels() const
+	{
+		std::vector<uint64_t> channels;
+		for (const MixerChannel& channel : m_channels)
+			if (channel.channel != nullptr && m_selected.count(channel.id) != 0)
+				channels.push_back(channel.id);
+		return channels;
+	}
+
+	const Json* Mixer::selectedGroup(bool controlled) const
+	{
+		for (const uint64_t channel : selectedChannels())
+		{
+			// A VCA fader's group is the one it controls, also when it is in another one (nested, p. 518).
+			if (const Json* group = controlled ? linkGroup(m_project, channel, "vca").first : nullptr)
+				return group;
+			if (const Json* group = linkGroup(m_project, channel, "channels").first)
+				return group;
+		}
+		return nullptr;
+	}
+
+	void Mixer::linkSelected(const std::string& command)
+	{
+		if (command == "suspend")
+		{
+			m_suspended = !m_suspended;
+			showSelection();
+			return;
+		}
+		const std::vector<uint64_t> channels = selectedChannels();
+		if (command == "vca")
+		{
+			// Add VCA Track to Selected Tracks: the engine links their channels in a group the new VCA fader controls.
+			Json tracks = Json::array();
+			for (const MixerChannel& channel : m_channels)
+				if (channel.track != 0 && std::find(channels.begin(), channels.end(), channel.id) != channels.end())
+					tracks.push_back(channel.track);
+			if (!tracks.empty())
+				m_binding.send("track.add", {{"type", "vca"}, {"tracks", tracks}});
+		}
+		else if (command == "settings")
+		{
+			if (const Json* group = selectedGroup(true))
+				openLinkSettings(group->at("id").get<uint64_t>());
+		}
+		else if (const Json* group = command == "link" ? selectedGroup(false) : nullptr)
+		{
+			m_binding.send("linkGroup.remove", {{"group", group->at("id")}}); // Link on a linked channel unlinks
+		}
+		else if (!channels.empty())
+		{
+			openLinkSettings(0, channels);
+		}
+	}
+
+	void Mixer::suspendLinks(Json& parameters) const
+	{
+		if (m_suspended)
+			parameters["linked"] = false;
 	}
 
 	void Mixer::tintStrip(Rml::Element& strip) const
@@ -1749,7 +1896,9 @@ namespace gnubase::ui
 		};
 		if ((!m_routeAll && !m_routeIncrement) || m_selected.count(source.id) == 0)
 		{
-			m_binding.send("channel.set", {{"channel", source.id}, {param, destination}}, answered);
+			Json parameters = {{"channel", source.id}, {param, destination}};
+			suspendLinks(parameters);
+			m_binding.send("channel.set", std::move(parameters), answered);
 			return;
 		}
 		Json commands = Json::array();
@@ -1783,8 +1932,9 @@ namespace gnubase::ui
 			if (std::none_of(
 					choices.begin(), choices.end(), [&value](const auto& choice) { return choice.first == value; }))
 				continue;
-			commands.push_back(
-				{{"command", "channel.set"}, {"parameters", {{"channel", channel.id}, {param, std::stoull(value)}}}});
+			Json parameters = {{"channel", channel.id}, {param, std::stoull(value)}};
+			suspendLinks(parameters);
+			commands.push_back({{"command", "channel.set"}, {"parameters", std::move(parameters)}});
 		}
 		if (!commands.empty())
 			m_binding.send("history.transaction",
@@ -2065,7 +2215,7 @@ namespace gnubase::ui
 		}
 		else
 		{
-			// Unlink Selected Channels unlinks the line's group, as the mixer has no channel selection yet.
+			// Unlink Selected Channels unlinks the line's group (p. 459).
 			if (group != nullptr)
 				rml = R"(<menuitem link="unlink">Unlink Selected Channels</menuitem>)"
 					  R"(<menuitem link="settings">Edit Link Group Settings</menuitem>)";
@@ -2123,13 +2273,19 @@ namespace gnubase::ui
 			}
 	}
 
-	void Mixer::openLinkSettings(uint64_t id)
+	void Mixer::openLinkSettings(uint64_t id, const std::vector<uint64_t>& channels)
 	{
-		const Json groups = m_project.value("linkGroups", Json::array());
+		// A new group starts with what one links by default (reference manual p. 458), and without a name, which the
+		// engine then gives it.
+		Json groups = Json::array({Json{{"id", 0}, {"name", ""}, {"channels", channels}, {"vca", 0}, {"volume", true},
+			{"sends", true}, {"routing", true}, {"selection", true}}});
+		if (id != 0)
+			groups = m_project.value("linkGroups", Json::array());
 		const auto group =
 			std::find_if(groups.begin(), groups.end(), [id](const Json& each) { return each.at("id") == id; });
 		if (m_linkDialog || group == groups.end() || !m_root || m_root->GetContext() == nullptr)
 			return;
+		m_linkDialogChannels = channels;
 		const std::string path = std::filesystem::u8path(m_root->GetOwnerDocument()->GetSourceURL())
 									 .replace_filename("link-group-settings.rml")
 									 .generic_u8string();
@@ -2142,11 +2298,10 @@ namespace gnubase::ui
 		if (auto* name = dynamic_cast<Rml::ElementFormControl*>(field("name")))
 			name->SetValue(group->at("name").get<std::string>());
 		// The VCA faders that can control the group: not those in it (p. 515).
-		const Json& channels = group->at("channels");
+		const Json& linked = group->at("channels");
 		widgets::Options faders;
 		for (const MixerChannel& channel : m_channels)
-			if (channel.type == "vca" &&
-				std::find(channels.begin(), channels.end(), Json(channel.id)) == channels.end())
+			if (channel.type == "vca" && std::find(linked.begin(), linked.end(), Json(channel.id)) == linked.end())
 				faders.emplace_back(std::to_string(channel.id), channel.name);
 		const auto vca = group->at("vca").get<uint64_t>();
 		std::string fader = vca != 0 ? std::to_string(vca) : std::string();
@@ -2366,19 +2521,22 @@ namespace gnubase::ui
 			const Rml::Element* box = field(link);
 			return box != nullptr && box->HasAttribute("checked");
 		};
-		Json parameters = {{"group", m_linkDialogGroup}};
+		// For a new group (m_linkDialogGroup 0) linkGroup.add with the channels it is for.
+		const bool add = m_linkDialogGroup == 0;
+		Json parameters = add ? Json{{"channels", m_linkDialogChannels}} : Json{{"group", m_linkDialogGroup}};
 		if (const auto* name = dynamic_cast<Rml::ElementFormControl*>(field("name"));
 			name != nullptr && !name->GetValue().empty())
 			parameters["name"] = name->GetValue();
 		const auto* fader = dynamic_cast<Rml::ElementFormControl*>(field("vcaFader"));
 		const bool vca = checked("vca") && fader != nullptr && !fader->GetValue().empty();
-		parameters["vca"] = vca ? std::stoull(fader->GetValue()) : 0;
+		if (vca || !add)
+			parameters["vca"] = vca ? std::stoull(fader->GetValue()) : 0;
 		for (const char* link :
 			{"pan", "eq", "dynamics", "sends", "inserts", "mute", "automation", "routing", "selection", "record"})
 			parameters[link] = checked(link);
 		if (!vca)
 			parameters["volume"] = checked("volume");
-		m_binding.send("linkGroup.set", std::move(parameters));
+		m_binding.send(add ? "linkGroup.add" : "linkGroup.set", std::move(parameters));
 	}
 
 	void Mixer::ProcessEvent(Rml::Event& event)
@@ -2485,11 +2643,12 @@ namespace gnubase::ui
 					const std::string what = stepKey(m_stepOwner, channel->id, "volume");
 					// A bus's fader sends bus.set (reference manual p. 440), a channel's channel.set.
 					const bool bus = channel->channel == nullptr;
+					Json parameters = bus ? Json{{"bus", channel->id}, {"volume", volume}}
+										  : Json{{"channel", channel->id}, {"volume", volume}};
+					if (!bus)
+						suspendLinks(parameters);
 					m_binding.sendStep(event.GetParameter("gesture", 0), what, "Change Volume",
-						Json::array({Json{{"command", bus ? "bus.set" : "channel.set"},
-							{"parameters",
-								bus ? Json{{"bus", channel->id}, {"volume", volume}}
-									: Json{{"channel", channel->id}, {"volume", volume}}}}}),
+						Json::array({Json{{"command", bus ? "bus.set" : "channel.set"}, {"parameters", parameters}}}),
 						whenAnswered(what, channel->id));
 				}
 			}
@@ -2530,6 +2689,8 @@ namespace gnubase::ui
 							value = std::stoull(given->Get<Rml::String>("0"));
 						Json parameters = paramChange(param, std::move(value));
 						parameters[bus ? "bus" : "channel"] = channel->id;
+						if (!bus)
+							suspendLinks(parameters);
 						m_binding.send(command, std::move(parameters));
 						break;
 					}
@@ -2538,6 +2699,8 @@ namespace gnubase::ui
 					Json parameters = paramChange(param,
 						param == "midiPan" ? Json(std::lround(given->Get<double>())) : Json(given->Get<double>()));
 					parameters[bus ? "bus" : "channel"] = channel->id;
+					if (!bus)
+						suspendLinks(parameters);
 					const std::string what = stepKey(m_stepOwner, channel->id, param);
 					m_binding.sendStep(event.GetParameter("gesture", 0), what, "Change " + attribute(*target, "title"),
 						Json::array({Json{{"command", command}, {"parameters", std::move(parameters)}}}),
@@ -2573,6 +2736,10 @@ namespace gnubase::ui
 			else if (target->HasAttribute("link"))
 			{
 				link(attribute(*target, "link"));
+			}
+			else if (target->HasAttribute("link-selected") && !target->HasAttribute("disabled"))
+			{
+				linkSelected(attribute(*target, "link-selected"));
 			}
 			else if (target->HasAttribute("add-track"))
 			{
@@ -2634,9 +2801,16 @@ namespace gnubase::ui
 				if (const MixerChannel* channel = channelOf(target); channel != nullptr && channel->channel != nullptr)
 				{
 					const std::string control = attribute(*target, "control");
+					// Channel Configuration (reference manual p. 209) switches the channel between mono and
+					// stereo; the button is disabled where it can't.
+					if (control == "channelConfiguration")
+					{
+						if (!target->HasAttribute("disabled"))
+							m_binding.send("channel.switchMonoStereo", {{"channel", channel->id}});
+					}
 					// Freeze Channel (reference manual pp. 220, 991-993) goes to the strip's track, through the app's
 					// freeze or unfreeze options.
-					if (control == "freeze")
+					else if (control == "freeze")
 					{
 						if (channel->track != 0 && m_actions.freezeChannel)
 							m_actions.freezeChannel(*target, channel->track);
@@ -2650,6 +2824,7 @@ namespace gnubase::ui
 								  held(event, "alt_key") || m_soloHold.held(*target))
 							: Json{{control, !channel->channel->at(control).get<bool>()}};
 						parameters["channel"] = channel->id;
+						suspendLinks(parameters);
 						m_binding.send("channel.set", std::move(parameters));
 					}
 				}
@@ -2726,8 +2901,11 @@ namespace gnubase::ui
 			const MixerChannel* channel =
 				closest(target, "mixer-channel-name", m_root.get()) != nullptr ? channelOf(target) : nullptr;
 			m_dragged = channel != nullptr ? channel->id : 0;
-			if (channel != nullptr && button == 0 && m_selected.count(channel->id) == 0)
-				select(channel->id, false, false); // dragging a channel that isn't selected moves it alone
+			// Dragging a channel that isn't selected moves it alone; a Ctrl/Cmd-click that took it out of the
+			// selection leaves it out.
+			if (channel != nullptr && button == 0 && m_selected.count(channel->id) == 0 && !held(event, "ctrl_key") &&
+				!held(event, "meta_key"))
+				select(channel->id, false, false);
 			m_soloHold.pressed(target);
 			if (target->GetId() == "mixer-find" ||
 				(target->GetParentNode() != nullptr && target->GetParentNode()->GetId() == "mixer-find"))

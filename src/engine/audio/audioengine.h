@@ -48,6 +48,7 @@ namespace gnubase::engine
 {
 	class CommandContext;
 	class Engine;
+	class MixdownFiles;
 	struct RenderSnapshot;
 
 	namespace plugins
@@ -108,7 +109,8 @@ namespace gnubase::engine
 		bool clickAuditioning() const { return m_clickAudition; }
 		// compileProject renders project, which the live snapshot needn't be (track.renderInPlace's complete signal
 		// path).
-		Jobs::Work mixdownWork(const Json& parameters, const Json& project, bool compileProject = false);
+		Jobs::Work mixdownWork(const Json& parameters, const Json& project, bool compileProject = false,
+			std::shared_ptr<MixdownFiles> batch = {});
 
 		// Command thread: the user setting audio.stopAfterPunchOut, for the transport.
 		void setStopAfterPunchOut(bool stop);
@@ -126,6 +128,12 @@ namespace gnubase::engine
 		void readMeters(MeterFrame& frame); // metercommands.cpp
 		// Command thread: what the MIDI and instrument tracks chase when playback jumps (MidiSequencer).
 		void setChase(const MidiChase& chase);
+		// Command thread: plays one MIDI 1.0 message on the MIDI output port with this key (backend/out/id) now
+		// (drumMap.audition, MidiPorts::playOutput). False if no such port is present.
+		bool playMidiOutput(const std::string& key, const audio::MidiMessage& message)
+		{
+			return m_midi.playOutput(key, message);
+		}
 		// Command thread: the MIDI preference Reset on Stop.
 		void setMidiResetOnStop(bool on) { m_midiResetOnStop.store(on, std::memory_order_relaxed); }
 		// Any thread: reads the samplers' samples asked for from now on with read (SampleLoader::setRead).
@@ -320,7 +328,7 @@ namespace gnubase::engine
 			uint64_t generation = 0; // the first program that has it
 		};
 
-		Json mixdown(const Json& parameters, const Json& project, JobContext* job);
+		Json mixdown(const Json& parameters, const Json& project, JobContext* job, MixdownFiles* batch = nullptr);
 		void rebuild();
 		// audio.setDevice with these parameters: opens the device, starts it if asked or if the one it replaces ran,
 		// falls back to the backend's default device (audio.fallbackDevice default) or the dummy device and saves the
@@ -394,6 +402,7 @@ namespace gnubase::engine
 		void registerAnalysisCommands(Engine& engine); // analysiscommands.cpp
 		void registerMeterCommands(Engine& engine);    // metercommands.cpp
 		void registerMixdownCommands(Engine& engine);  // mixdown.cpp
+		void registerQueueCommands(Engine& engine);    // exportqueue.cpp
 		void registerMidiTapCommands(Engine& engine);  // miditap.cpp
 		void registerAuditionCommands(Engine& engine); // audition.cpp
 		void setTransport(const Json& parameters);
@@ -421,7 +430,7 @@ namespace gnubase::engine
 		// processed here, with silent inputs.
 		void render(uint64_t frames, const std::function<void(uint32_t)>& rendered = {});
 		void cue(time::Samples position, bool playing, time::Samples window, bool wait, time::Samples enter = -1,
-			time::Samples playsOn = -1);
+			time::Samples playsOn = -1, bool starting = false);
 		// Command thread, before it cues a start from stop exactly, a play or a recording, and sends the request:
 		// from then on, until the audio thread has applied that request, the cue thread cues there too, as for a
 		// playing transport that starts there, and not where the cursor is.

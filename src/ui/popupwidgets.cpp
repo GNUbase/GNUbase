@@ -836,6 +836,10 @@ namespace gnubase::ui
 		private:
 			void listen(Rml::Event& event)
 			{
+				// Drags of the widgets inside, such as a fader or a fade display, come here too: RmlUi doesn't let
+				// them stop.
+				if (event.GetTargetElement() == nullptr || !event.GetTargetElement()->IsClassSet("dialog-titlebar"))
+					return;
 				const Rml::Vector2f mouse(event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F));
 				switch (event.GetId())
 				{

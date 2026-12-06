@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/document/serialize.h"
 
+#include "engine/audio/fades.h"
 #include "engine/document/chordpads.h"
 #include "engine/document/chordtrack.h"
 #include "engine/document/exportqueue.h"
@@ -87,6 +88,16 @@ namespace gnubase::engine
 			{FadeShape::Logarithmic, "logarithmic"},
 			{FadeShape::SCurve, "sCurve"},
 			{FadeShape::EqualPower, "equalPower"},
+		};
+
+		constexpr struct
+		{
+			FadeInterpolation interpolation;
+			const char* name;
+		} g_fadeInterpolationNames[] = {
+			{FadeInterpolation::Spline, "spline"},
+			{FadeInterpolation::DampedSpline, "dampedSpline"},
+			{FadeInterpolation::Linear, "linear"},
 		};
 
 		constexpr struct
@@ -388,6 +399,14 @@ namespace gnubase::engine
 		return std::nullopt;
 	}
 
+	std::vector<std::string> fadeInterpolationNames()
+	{
+		std::vector<std::string> names;
+		for (const auto& entry : g_fadeInterpolationNames)
+			names.emplace_back(entry.name);
+		return names;
+	}
+
 	const char* crossfadeModeName(CrossfadeMode mode)
 	{
 		for (const auto& entry : g_crossfadeModeNames)
@@ -422,7 +441,17 @@ namespace gnubase::engine
 
 	Json toJson(const Fade& fade)
 	{
-		return {{"length", fade.length}, {"shape", fadeShapeName(fade.shape)}};
+		Json json = {{"length", fade.length}, {"shape", fadeShapeName(fade.shape)}};
+		if (fade.points.empty())
+			return json;
+		Json points = Json::array();
+		for (const FadePoint& point : fade.points)
+			points.push_back({{"position", point.position}, {"gain", point.gain}});
+		json["points"] = std::move(points);
+		for (const auto& entry : g_fadeInterpolationNames)
+			if (entry.interpolation == fade.interpolation)
+				json["interpolation"] = entry.name;
+		return json;
 	}
 
 	Json toJson(const Crossfade& crossfade)
@@ -466,7 +495,31 @@ namespace gnubase::engine
 		if (json.contains("length"))
 			fade.length = json.at("length").get<time::Samples>();
 		if (json.contains("shape"))
+		{
 			fade.shape = shapeFrom(json.at("shape"));
+			fade.points.clear();
+		}
+		if (json.contains("points"))
+		{
+			fade.points.clear();
+			for (const Json& point : json.at("points"))
+				fade.points.push_back({point.at("position").get<double>(), point.at("gain").get<double>()});
+			if (!validFadePoints(fade.points))
+				throw std::invalid_argument("a fade's points need positions rising from above 0 to below 1 and gains "
+											"from 0 to 1, at most " +
+					std::to_string(g_maxFadePoints));
+		}
+		if (json.contains("interpolation"))
+		{
+			const std::string name = json.at("interpolation").get<std::string>();
+			const auto* entry = std::find_if(std::begin(g_fadeInterpolationNames), std::end(g_fadeInterpolationNames),
+				[&name](const auto& item) { return name == item.name; });
+			if (entry == std::end(g_fadeInterpolationNames))
+				throw std::invalid_argument("unknown fade interpolation " + name);
+			fade.interpolation = entry->interpolation;
+		}
+		if (fade.points.empty())
+			fade.interpolation = FadeInterpolation::Spline; // it draws nothing without points
 		return fade;
 	}
 
@@ -607,8 +660,9 @@ namespace gnubase::engine
 		Json parameters = list(channel.instrumentParameters);
 		Json json = {{"id", channel.id}, {"track", channel.track}, {"format", formatName(channel.format)},
 			{"channels", channelCount(channel.format)}, {"input", channel.input}, {"output", channel.output},
-			{"instrument", channel.instrument}, {"instrumentParameters", std::move(parameters)},
-			{"sample", channel.sample}, {"settingsB", channel.settingsB},
+			{"instrument", channel.instrument}, {"instrumentActive", channel.instrumentActive},
+			{"instrumentParameters", std::move(parameters)}, {"sample", channel.sample},
+			{"settingsB", channel.settingsB},
 			{"otherParameters", channel.otherParameters ? list(*channel.otherParameters) : Json(nullptr)},
 			{"volume", channel.volume}, {"pan", channel.pan},
 			{"panner", channel.panner == StereoPanner::Combined ? "combined" : "balance"}, {"panLeft", channel.panLeft},
@@ -647,6 +701,8 @@ namespace gnubase::engine
 			parameters.push_back({{"parameter", parameter}, {"value", value}});
 		Json json = {{"id", slot.id}, {"channel", slot.channel}, {"plugin", slot.plugin}, {"name", slot.name},
 			{"bypass", slot.bypass}, {"active", slot.active}, {"parameters", std::move(parameters)}};
+		if (slot.splitLeft != 0 || slot.splitRight != 0)
+			json["split"] = {{"left", slot.splitLeft}, {"right", slot.splitRight}};
 		if (slot.state)
 			json["state"] = toBase64(*slot.state);
 		return json;
@@ -762,14 +818,15 @@ namespace gnubase::engine
 
 	Json toJson(const AudioEvent& event)
 	{
-		Json json = {{"id", event.id}, {"track", event.track}, {"clip", event.clip}, {"position", event.position.value},
-			{"offset", event.offset}, {"length", event.length}, {"volume", event.volume}, {"mute", event.mute},
-			{"lock", event.lock}, {"invertPhase", event.invertPhase}, {"fadeIn", toJson(event.fadeIn)},
-			{"fadeOut", toJson(event.fadeOut)}, {"crossfade", toJson(event.crossfade)},
-			{"snapPoint", event.snapPoint ? Json(*event.snapPoint) : Json()}, {"color", colorJson(event.color)},
-			{"part", event.part}, {"lane", event.lane}, {"volumeCurve", toJson(event.volumeCurve)},
-			{"front", event.front}, {"rank", event.rank}, {"rootKey", rootKeyName(event.rootKey)},
-			{"globalTranspose", event.independent ? "independent" : "follow"}, {"transpose", event.transpose}};
+		Json json = {{"id", event.id}, {"track", event.track}, {"clip", event.clip}, {"name", event.name},
+			{"position", event.position.value}, {"offset", event.offset}, {"length", event.length},
+			{"volume", event.volume}, {"mute", event.mute}, {"lock", event.lock}, {"invertPhase", event.invertPhase},
+			{"fadeIn", toJson(event.fadeIn)}, {"fadeOut", toJson(event.fadeOut)},
+			{"crossfade", toJson(event.crossfade)}, {"snapPoint", event.snapPoint ? Json(*event.snapPoint) : Json()},
+			{"color", colorJson(event.color)}, {"part", event.part}, {"lane", event.lane},
+			{"volumeCurve", toJson(event.volumeCurve)}, {"front", event.front}, {"rank", event.rank},
+			{"rootKey", rootKeyName(event.rootKey)}, {"globalTranspose", event.independent ? "independent" : "follow"},
+			{"transpose", event.transpose}};
 		// Only an origin in the event's time base still counts (#145): one from before the track's time base changed
 		// is gone, as the event isn't where quantizing put it.
 		if (const auto& origin = event.quantizeOrigin; origin &&
@@ -805,6 +862,8 @@ namespace gnubase::engine
 			json["probability"] = note.probability;
 		if (note.velocityVariance != 0.0)
 			json["velocityVariance"] = note.velocityVariance;
+		if (note.mute)
+			json["mute"] = true;
 		if (!note.articulations.empty())
 			json["articulations"] = note.articulations;
 		if (!note.mutedArticulations.empty())
@@ -888,13 +947,16 @@ namespace gnubase::engine
 
 	Json toJson(const MidiPart& part)
 	{
-		return {{"id", part.id}, {"track", part.track}, {"name", part.name}, {"position", part.position.value},
+		Json json = {{"id", part.id}, {"track", part.track}, {"name", part.name}, {"position", part.position.value},
 			{"length", part.length}, {"mute", part.mute}, {"lock", part.lock}, {"shared", part.shared},
 			{"color", colorJson(part.color)}, {"lane", part.lane}, {"transpose", part.transpose},
 			{"velocity", part.velocity}, {"rootKey", rootKeyName(part.rootKey)},
 			{"globalTranspose", part.independent ? "independent" : "follow"}, {"pattern", part.pattern},
 			{"patternOffset", part.patternOffset}, {"notes", toJsonArray(part.notes)},
 			{"controllers", toJsonArray(part.controllers)}};
+		if (part.fromHitpoints)
+			json["fromHitpoints"] = true;
+		return json;
 	}
 
 	Json toJson(const Marker& marker)
@@ -1295,6 +1357,34 @@ namespace gnubase::engine
 				json[name] = toJson(view);
 			return json;
 		}
+
+		// Each snapshot's channels as their id, fader, pan, strip sections, sends and inserts (#542).
+		Json mixerSnapshotsJson(const std::vector<MixerSnapshot>& snapshots)
+		{
+			Json json = Json::array();
+			for (const MixerSnapshot& snapshot : snapshots)
+			{
+				Json channels = Json::array();
+				for (const SnapshotChannel& saved : snapshot.channels)
+				{
+					Json sends = Json::array();
+					for (const Send& send : saved.sends)
+						sends.push_back({{"destination", send.destination}, {"on", send.on}, {"level", send.level},
+							{"preFader", send.preFader}});
+					Json slots = Json::array();
+					for (const Slot& slot : saved.slots)
+						slots.push_back(toJson(slot));
+					Json channel = {{"id", saved.id}, {"volume", saved.volume}, {"pan", saved.pan},
+						{"panner", saved.panner == StereoPanner::Combined ? "combined" : "balance"},
+						{"panLeft", saved.panLeft}, {"panRight", saved.panRight}, {"panBypass", saved.panBypass},
+						{"sends", std::move(sends)}, {"slots", std::move(slots)}};
+					channel.update(toJson(saved.sections));
+					channels.push_back(std::move(channel));
+				}
+				json.push_back({{"name", snapshot.name}, {"notes", snapshot.notes}, {"channels", std::move(channels)}});
+			}
+			return json;
+		}
 	}
 
 	Json toJson(const time::TempoMap& tempo)
@@ -1345,6 +1435,7 @@ namespace gnubase::engine
 			{"autoQuantize", project.autoQuantize}, {"quantizePreset", project.quantizePreset},
 			{"activeMarkerTrack", project.activeMarkerTrack}, {"snap", toJson(project.snap)},
 			{"nudge", toJson(project.nudge)}, {"mixers", mixersJson(project.mixers)},
+			{"mixerSnapshots", mixerSnapshotsJson(project.mixerSnapshots)},
 			{"trackVisibility", toJson(project.trackVisibility)}, {"trackLayout", toJson(project.trackLayout)},
 			{"metronome", metronome::toJson(project.metronome)}, {"workspaces", toJson(project.workspaces)},
 			{"exportQueue", exportQueueJson(project.exportQueue)}};
@@ -1536,6 +1627,12 @@ namespace gnubase::engine
 			if (builtin != nullptr && builtin->instrument)
 				throw std::invalid_argument(name + ": " + slot.plugin + " is an instrument, not an effect");
 			slot.parameters = slotParametersFromJson(item.value("parameters", Json::array()), slot, name);
+			if (item.contains("split"))
+			{
+				const Json& split = item.at("split");
+				slot.splitLeft = split.value("left", ObjectId{0});
+				slot.splitRight = split.value("right", ObjectId{0});
+			}
 			if (item.contains("state"))
 			{
 				std::optional<std::vector<uint8_t>> state = fromBase64(item.at("state").get<std::string>());
@@ -1553,6 +1650,50 @@ namespace gnubase::engine
 			if (value < 0 || value > maximum)
 				throw std::invalid_argument(name + "." + key + " must be from 0 to " + std::to_string(maximum));
 			return value;
+		}
+
+		// The mixer snapshots from a file (#542), checked as the channels are; a snapshot may keep channels that are
+		// gone.
+		std::vector<MixerSnapshot> mixerSnapshotsFromJson(const Json& json)
+		{
+			if (json.size() > g_maxMixerSnapshots)
+				throw std::invalid_argument(
+					"there are more than " + std::to_string(g_maxMixerSnapshots) + " mixer snapshots");
+			std::vector<MixerSnapshot> snapshots;
+			for (const Json& item : json)
+			{
+				MixerSnapshot snapshot;
+				snapshot.name = item.at("name").get<std::string>();
+				snapshot.notes = item.value("notes", std::string());
+				const std::string name = "mixer snapshot " + snapshot.name;
+				for (const Json& entry : item.at("channels"))
+				{
+					SnapshotChannel saved;
+					saved.id = entry.at("id").get<ObjectId>();
+					saved.volume = checkedNumber(
+						entry.value("volume", Json(0.0)), g_minChannelVolume, g_maxChannelVolume, name + " volume");
+					saved.pan = checkedNumber(entry.value("pan", Json(0.0)), -1.0, 1.0, name + " pan");
+					saved.panner =
+						entry.value("panner", "balance") == "combined" ? StereoPanner::Combined : StereoPanner::Balance;
+					saved.panLeft = checkedNumber(entry.value("panLeft", Json(-1.0)), -1.0, 1.0, name + " panLeft");
+					saved.panRight = checkedNumber(entry.value("panRight", Json(1.0)), -1.0, 1.0, name + " panRight");
+					saved.panBypass = entry.value("panBypass", false);
+					saved.sections = sectionsFromJson(entry);
+					const Json sends = entry.value("sends", Json::array());
+					for (size_t s = 0; s < std::min(sends.size(), g_maxSends); ++s)
+						saved.sends[s] = {sends[s].value("destination", ObjectId{0}), sends[s].value("on", false),
+							checkedNumber(sends[s].value("level", Json(0.0)), g_minChannelVolume, g_maxChannelVolume,
+								name + " send level"),
+							sends[s].value("preFader", false)};
+					for (const Json& slot : entry.value("slots", Json::array()))
+						saved.slots.push_back(slotFromJson(slot));
+					if (saved.slots.size() > g_maxSlots)
+						throw std::invalid_argument(name + " has more than " + std::to_string(g_maxSlots) + " slots");
+					snapshot.channels.push_back(std::move(saved));
+				}
+				snapshots.push_back(std::move(snapshot));
+			}
+			return snapshots;
 		}
 
 		// An automation lane from a file, checked as far as the automation commands check what they get without
@@ -2339,6 +2480,8 @@ namespace gnubase::engine
 		{
 			project.workspaces = workspacesFromJson(json.value("workspaces", Json::object()));   // before #163: none
 			project.exportQueue = exportQueueFromJson(json.value("exportQueue", Json::array())); // before #115: empty
+			// Files from before #542 have no mixer snapshots.
+			project.mixerSnapshots = mixerSnapshotsFromJson(json.value("mixerSnapshots", Json::array()));
 		}
 
 		void disconnectChildLoops(Project& project)
@@ -2353,6 +2496,36 @@ namespace gnubase::engine
 					routingLoops(project, id, child->id))
 					channel.output = 0;
 			}
+		}
+
+		// A MIDI part's note as toJson(Note) writes it.
+		Note noteFromJson(const Json& n, ObjectId part)
+		{
+			Note note;
+			note.id = n.at("id").get<ObjectId>();
+			note.position = n.at("position").get<time::Ticks>();
+			note.length = n.at("length").get<time::Ticks>();
+			// Checked as the DAWproject import does: drum maps and the editors take a pitch as an index (#882).
+			const std::string noteName = "note " + std::to_string(note.id) + " of MIDI part " + std::to_string(part);
+			note.pitch = static_cast<uint8_t>(checkedNumber(n.at("pitch"), 0.0, 127.0, noteName + " pitch"));
+			note.velocity = velocityFrom(n.at("velocity"));
+			note.channel = static_cast<uint8_t>(checkedNumber(n.at("channel"), 0.0, 15.0, noteName + " channel"));
+			if (n.contains("releaseVelocity")) // projects saved before #137 don't have it
+				note.releaseVelocity =
+					static_cast<uint16_t>(std::lround(n.at("releaseVelocity").get<double>() * g_maxVelocity));
+			if (n.contains("origin"))
+				note.origin = QuantizeOrigin{
+					timingFrom(n.at("origin").at("original")), timingFrom(n.at("origin").at("quantized"))};
+			note.probability = std::clamp(n.value("probability", 1.0), 0.0, 1.0);
+			note.velocityVariance = std::clamp(n.value("velocityVariance", 0.0), -1.0, 1.0);
+			note.mute = n.value("mute", false);
+			note.articulations = n.value("articulations", std::vector<std::string>()); // before #175 none
+			// Only the note's own attributes, each once, as note.add and note.set take them (#1684, #1762).
+			note.mutedArticulations = n.value("mutedArticulations", std::vector<std::string>());
+			note.mutedArticulations = mutedArticulationsFrom(Json::object(), note, noteName);
+			note.expressions = expressionsFromJson(n.value("expressions", Json::array()), noteName + " expressions",
+				std::numeric_limits<time::Ticks>::max(), true);
+			return note;
 		}
 	}
 
@@ -2530,11 +2703,12 @@ namespace gnubase::engine
 			// Only the sampler plays a sample; files from before sampler tracks have none. Checked once the clips are
 			// read.
 			channel.sample = channel.instrument == "sampler" ? item.value("sample", ObjectId{0}) : 0;
-			// Only the sampler has A/B settings; files from before them have A alone.
-			channel.settingsB = channel.instrument == "sampler" && item.value("settingsB", false);
+			// Files from before activation and A/B settings have an active instrument and A alone.
+			channel.instrumentActive = item.value("instrumentActive", true);
+			channel.settingsB = !channel.instrument.empty() && item.value("settingsB", false);
 			channel.otherParameters.reset();
 			if (const Json other = item.value("otherParameters", Json());
-				channel.instrument == "sampler" && !other.is_null())
+				!channel.instrument.empty() && !other.is_null())
 				channel.otherParameters = instrumentParametersFromJson(other, channel.instrument, name);
 			// Only the drum machine has pads (#182); their clips too are checked once the clips are read.
 			channel.pads.clear();
@@ -2672,6 +2846,22 @@ namespace gnubase::engine
 		for (auto& [id, channel] : project.channels)
 			if (!isInputSource(project, channel.input) || routingLoops(project, channel.input, id))
 				channel.input = 0;
+		// A slot's split output to a channel that isn't there or isn't mono, or that would close a loop through the
+		// routing, goes off, like a send's destination.
+		for (auto& [id, slot] : project.slots)
+		{
+			const auto left = project.channels.find(slot.splitLeft);
+			const auto right = project.channels.find(slot.splitRight);
+			const bool ok = slot.splitLeft != 0 && slot.splitRight != 0 && left != project.channels.end() &&
+				right != project.channels.end() && left->second.format == ChannelFormat::Mono &&
+				right->second.format == ChannelFormat::Mono && !routingLoops(project, slot.channel, slot.splitLeft) &&
+				!routingLoops(project, slot.channel, slot.splitRight);
+			if (!ok)
+			{
+				slot.splitLeft = 0;
+				slot.splitRight = 0;
+			}
+		}
 		for (const Json& item : json.at("media"))
 		{
 			const auto id = item.at("id").get<ObjectId>();
@@ -2763,6 +2953,7 @@ namespace gnubase::engine
 			event.track = item.at("track").get<ObjectId>();
 			event.position = {base(event.track), item.at("position").get<int64_t>()};
 			event.clip = item.at("clip").get<ObjectId>();
+			event.name = item.value("name", std::string()); // files from before #1313 have only their clip's
 			event.offset = item.at("offset").get<time::Samples>();
 			event.length = item.at("length").get<time::Samples>();
 			event.volume = item.value("volume", 0.0); // files from before event volume and mute
@@ -2798,10 +2989,7 @@ namespace gnubase::engine
 			return event;
 		};
 		for (const Json& item : json.at("audioEvents"))
-		{
-			const AudioEvent event = readAudioEvent(item);
-			project.audioEvents[event.id] = event;
-		}
+			project.audioEvents.insert_or_assign(item.at("id").get<ObjectId>(), readAudioEvent(item));
 		const auto readAudioPart = [&base](const Json& item)
 		{
 			AudioPart part;
@@ -2850,33 +3038,11 @@ namespace gnubase::engine
 			part.independent = item.value("globalTranspose", std::string("follow")) == "independent";
 			part.pattern = item.value("pattern", ObjectId{0});                // files from before #181 have none
 			part.patternOffset = item.value("patternOffset", time::Ticks{0}); // nor from before #1040
+			part.fromHitpoints = item.value("fromHitpoints", false);
 			for (const Json& n : item.at("notes"))
 			{
-				Note note;
-				note.id = n.at("id").get<ObjectId>();
-				note.position = n.at("position").get<time::Ticks>();
-				note.length = n.at("length").get<time::Ticks>();
-				// Checked as the DAWproject import does: drum maps and the editors take a pitch as an index (#882).
-				const std::string noteName =
-					"note " + std::to_string(note.id) + " of MIDI part " + std::to_string(part.id);
-				note.pitch = static_cast<uint8_t>(checkedNumber(n.at("pitch"), 0.0, 127.0, noteName + " pitch"));
-				note.velocity = velocityFrom(n.at("velocity"));
-				note.channel = static_cast<uint8_t>(checkedNumber(n.at("channel"), 0.0, 15.0, noteName + " channel"));
-				if (n.contains("releaseVelocity")) // projects saved before #137 don't have it
-					note.releaseVelocity =
-						static_cast<uint16_t>(std::lround(n.at("releaseVelocity").get<double>() * g_maxVelocity));
-				if (n.contains("origin"))
-					note.origin = QuantizeOrigin{
-						timingFrom(n.at("origin").at("original")), timingFrom(n.at("origin").at("quantized"))};
-				note.probability = std::clamp(n.value("probability", 1.0), 0.0, 1.0);
-				note.velocityVariance = std::clamp(n.value("velocityVariance", 0.0), -1.0, 1.0);
-				note.articulations = n.value("articulations", std::vector<std::string>()); // before #175 none
-				// Only the note's own attributes, each once, as note.add and note.set take them (#1684, #1762).
-				note.mutedArticulations = n.value("mutedArticulations", std::vector<std::string>());
-				note.mutedArticulations = mutedArticulationsFrom(Json::object(), note, noteName);
-				note.expressions = expressionsFromJson(n.value("expressions", Json::array()), noteName + " expressions",
-					std::numeric_limits<time::Ticks>::max(), true);
-				part.notes[note.id] = note;
+				Note note = noteFromJson(n, part.id);
+				part.notes[note.id] = std::move(note);
 			}
 			for (const Json& c : item.at("controllers"))
 			{

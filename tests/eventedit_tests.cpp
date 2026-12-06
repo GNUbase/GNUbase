@@ -816,6 +816,30 @@ TEST_CASE("event.get tells where events and parts are, in samples and ticks", "[
 	CHECK(info[1].at("lock") == false);
 }
 
+TEST_CASE("event.set gives audio events names of their own, and an empty name their clip's again", "[unit]")
+{
+	// Event names for Append Clip Name to Event Name (reference manual p. 1604, #1313).
+	Fixture f;
+	const int64_t event = f.audioEvent(f.track("audio", "linear"));
+	const int64_t part = f.part(f.track("midi"));
+	const auto name = [&f](int64_t id)
+	{ return f.call("event.get", {{"events", {id}}}).at("events").at(0).at("name"); };
+	CHECK(f.object("audioEvents", event).at("name") == "");
+
+	f.call("event.set", {{"events", {event, part}}, {"name", "Lead"}});
+	CHECK(f.object("audioEvents", event).at("name") == "Lead");
+	CHECK(name(event) == "Lead");
+	CHECK(f.object("midiParts", part).at("name") == "Lead");
+	// A copy has it too.
+	const Json copy = f.call("event.copy", {{"events", {event}}, {"delta", 4 * g_second}}).at("events").at(0);
+	CHECK(name(copy.get<int64_t>()) == "Lead");
+
+	f.call("event.set", {{"events", {event}}, {"name", ""}});
+	CHECK(name(event) == "take");
+	f.call("history.undo");
+	CHECK(name(event) == "Lead");
+}
+
 namespace
 {
 	using Spans = std::vector<std::pair<int64_t, int64_t>>;

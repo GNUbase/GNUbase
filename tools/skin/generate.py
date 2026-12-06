@@ -571,7 +571,7 @@ def flat_rules(theme: dict, skin, on_accent: str) -> list:
         (".track-list .track-controls button[control=record]:not(.checked) svg.icon", {"image-color": record}, {}),
         # The inspector's track name in the titles' font over its sections, not in a display, after a swatch in the
         # track's color, which a track without a color doesn't have (#1316)
-        (".inspector-header .inspector-color[color]", {"display": "block", "border-radius": f"{r['control']}dp"}, {}),
+        (".inspector-header .inspector-color[color]", {"display": "block", "border-radius": f"{r['small']}dp"}, {}),
         (".inspector-header textdisplay", {"decorator": "none", "font-family": theme["fontFamilies"]["ui"],
                                            "font-size": f"{theme['fontSizes']['title']}dp", "font-weight": "600"}, {}),
         # Inspector sections: a bold name after a disclosure arrow, pointing down while the section is open, without a
@@ -606,8 +606,12 @@ def flat_rules(theme: dict, skin, on_accent: str) -> list:
         # The info line's values as plain bright text after their muted labels, and thin lines between the info line's
         # and the status line's fields, before each field after a shown one (#1316). Each line in the middle of the
         # space between two fields, which stays about as wide as without the lines: wider, the info line's last fields
-        # no longer fit a 1024-pixel window
-        (".info-line .info-field textdisplay", {"decorator": "none"}, {}),
+        # no longer fit a 1024-pixel window. The values in the UI font, and the selected event's color as a swatch
+        # before its name, which an event without a color of its own or of its track doesn't have. The swatch takes its
+        # room (10 dp and 6 dp after it, base.rcss) from the name's least width, so the fields stay where they were
+        (".info-line .info-field textdisplay", {"decorator": "none", "font-family": theme["fontFamilies"]["ui"]}, {}),
+        (".info-line .info-color[color]", {"display": "block", "border-radius": f"{r['small']}dp"}, {}),
+        (".info-line textdisplay[field=name]", {"min-width": "104dp"}, {}),
         (".info-line .info-field, .status-line .status-field", {"margin-right": "6dp"}, {}),
         (".info-line .info-field:not(.unavailable):not(.hidden) ~ .info-field, "
          ".status-line .status-field:not(.hidden) ~ .status-field",
@@ -1016,6 +1020,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".event-display .automation-editor", {"border-width": f"{widths['hairline']}dp",
                                                "border-color": c["accent2"],
                                                "background-color": c["accent2"] + "1a"}),
+        (".event-display .volume-curve-editor", {"border-width": f"{widths['hairline']}dp",
+                                                  "border-color": c["accent2"],
+                                                  "background-color": c["accent2"] + "1a"}),
         # The mixer (docs/features/mixer-window.md): a line between the channel strips, and a channel's name on its
         # track's color, which code sets as user data and can be any color: white text over it, or black text over a
         # bright one, which gives every color at least WCAG's 4.5:1
@@ -1067,6 +1074,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".key-note.inactive", {"background-color": mix(c["surface"], c["textMuted"], .3),
                                 "border-color": c["textMuted"]}),
         (".key-note.drawing", {"background-color": c["accent"] + "66"}),
+        # Muted notes are dimmed (reference manual p. 1139).
+        (".key-note.muted", {"background-color": mix(c["surfaceRaised"], c["textMuted"], .55),
+                             "border-color": c["textMuted"]}),
+        (".key-note.muted.selected", {"background-color": mix(c["accent2"], c["textMuted"], .65)}),
         (".key-editor-velocity", {"color": c["text"]}),
         (".key-editor-grid .tool-rectangle", {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"],
                                               "background-color": c["accent"] + "1a"}),
@@ -1148,7 +1159,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # the list, the snap point, and the selected region's row
         (".se-overview, .se-display", {"background-color": c["surface"]}),
         (".se-overview-event", {"background-color": c["text"] + "1a"}),
-        (".se-overview-selection, .se-selection", {"background-color": c["text"] + "33"}),
+        (".se-overview-selection, .se-selection, .sampler-selection", {"background-color": c["text"] + "33"}),
         (".se-overview-view", {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"]}),
         (".se-overview-snap, .se-snap-point", {"background-color": c["accent2"]}),
         (".se-half-axis", {"background-color": c["textMuted"] + "66"}),
@@ -1248,6 +1259,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".docking [zone]", {"background-color": mix(c["background"], c["surface"], .5)}),
         (".docking .zone-frame", {"border-width": f"{widths['focus']}dp", "border-color": c["accent"]}),
         (".docking .strip", {"background-color": c["surface"]}),
+        # A movable strip's grip, and the drop indicator where a dragged strip goes
+        (".docking .strip-grip", {"background-color": c["border"]}),
+        (".docking .strip-grip:hover", {"background-color": c["textMuted"]}),
+        (".docking .strip-drop", {"background-color": c["accent"]}),
         # The status line (docs/features/status-line.md): a sample rate mismatch, a silent and a lost audio device stand
         # out
         (".status-line .status-field", {"color": c["textMuted"], "font-size": f"{sizes['small']}dp"}),

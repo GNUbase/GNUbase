@@ -44,4 +44,5 @@ namespace gnubase::ui
 	void registerPopupWidgets(RmlUi& rmlui); // menus, context menus, tooltips, dialogs
 	void registerViewWidgets(RmlUi& rmlui);  // list, tree and table views, splitters
 	void registerColorWidgets(RmlUi& rmlui); // the color picker
+	void registerFadeWidgets(RmlUi& rmlui);  // the fade display
 }

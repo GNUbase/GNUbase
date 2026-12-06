@@ -116,6 +116,7 @@ namespace gnubase::engine
 			copy.independent = part->independent;
 			copy.pattern = part->pattern;
 			copy.patternOffset = part->patternOffset;
+			copy.fromHitpoints = part->fromHitpoints;
 			return copy;
 		}
 
@@ -279,6 +280,7 @@ namespace gnubase::engine
 			part.independent = target->independent;
 			part.pattern = target->pattern;
 			part.patternOffset = target->patternOffset;
+			part.fromHitpoints = target->fromHitpoints;
 			applyObjects(part.notes, partChange.notes, direction);
 			applyObjects(part.controllers, partChange.controllers, direction);
 		}

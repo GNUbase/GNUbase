@@ -1132,3 +1132,124 @@ TEST_CASE("a loaded project's audio slot that names a built-in MIDI effect is un
 	CHECK(run(client, "plugin.get", {{"slot", slot}}).at("slot").at("plugin") == "builtin:chordGenerator");
 	CHECK_THAT(peakDb(client), WithinAbs(-24.0, 0.01));
 }
+
+namespace
+{
+	// The peak levels in dBFS of the device's channels 0 and 1 in the last of three rendered blocks.
+	std::pair<double, double> outputPeaksDb(Client& client)
+	{
+		run(client, "audio.render", {{"frames", 3 * g_block}});
+		const auto captured = run(client, "audio.analyze", {{"channels", {0, 1}}}).at("frames").get<int64_t>();
+		const Json measured =
+			run(client, "audio.analyze", {{"channels", {0, 1}}, {"start", captured - g_block}, {"frames", g_block}});
+		const auto db = [](const Json& channel)
+		{
+			const double peak = channel.at("peak").get<double>();
+			return peak > 0.0 ? 20.0 * std::log10(peak) : -200.0;
+		};
+		return {db(measured.at("channels").at(0)), db(measured.at("channels").at(1))};
+	}
+
+	// A mono audio track with no input, panned to one side of the device's stereo output: with no input there is no
+	// monitoring gate, so it plays what the graph feeds it, as a group channel does.
+	ObjectId monoTrack(Client& client, double pan)
+	{
+		const ObjectId channel =
+			run(client, "track.add", {{"type", "audio"}, {"format", "mono"}}).at("channel").at("id").get<ObjectId>();
+		run(client, "channel.set", {{"channel", channel}, {"pan", pan}, {"input", 0}});
+		return channel;
+	}
+
+	// The index of a graph.get node of a kind and object.
+	size_t nodeAt(const Json& nodes, const char* kind, const Json& object)
+	{
+		const auto found = std::find_if(nodes.begin(), nodes.end(),
+			[kind, &object](const Json& node) { return node.at("kind") == kind && node.at("object") == object; });
+		REQUIRE(found != nodes.end());
+		return static_cast<size_t>(std::distance(nodes.begin(), found));
+	}
+}
+
+TEST_CASE(
+	"a slot's split output plays its stereo pair into two mono tracks and silences its own channel", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	// A stereo track that monitors a sine, with a gain/pan slot panned hard left: the plugin's output is left only.
+	const ObjectId source = monitorSine(client, 500.0, -24.0);
+	const Json slot = insert(client, source, "builtin:gainPan");
+	waitForPlugin(client, slot, "active");
+	setParameter(client, source, slot, 1, -1.0); // Pan
+	// Two mono tracks, the left one on the device's left output, the right one on its right; the source on the right.
+	const ObjectId left = monoTrack(client, -1.0);
+	const ObjectId right = monoTrack(client, 1.0);
+	run(client, "channel.set", {{"channel", source}, {"pan", 1.0}});
+
+	// Split on: the left mono track carries the plugin's left side on the device's left; the right one gets the
+	// plugin's silent right side, and the source's own channel is silent too, though it plays on the right.
+	run(client, "plugin.set", {{"slot", slot}, {"split", {{"left", left}, {"right", right}}}});
+	const auto [leftDb, rightDb] = outputPeaksDb(client);
+	CHECK_THAT(leftDb, WithinAbs(-24.0, 0.1));
+	CHECK_THAT(rightDb, WithinAbs(-200.0, 0.1));
+
+	// In the graph the slot feeds the two mono channels' nodes, by a mapped connection each, and no longer its own
+	// channel's: the slot node passes its input on, and the channel node after it receives nothing.
+	const Json nodes = run(client, "graph.get").at("nodes");
+	const size_t slotNode = nodeAt(nodes, "pluginSlot", slot);
+	CHECK(nodes.at(slotNode).at("audioInputs") ==
+		Json::array({static_cast<int64_t>(nodeAt(nodes, "channelSource", source))}));
+	CHECK(nodes.at(nodeAt(nodes, "channel", source)).at("audioInputs") == Json::array());
+	CHECK(nodes.at(nodeAt(nodes, "channel", left)).at("audioInputs") == Json::array({static_cast<int64_t>(slotNode)}));
+	CHECK(nodes.at(nodeAt(nodes, "channel", right)).at("audioInputs") == Json::array({static_cast<int64_t>(slotNode)}));
+
+	// Split off with the plugin panned center: the mono tracks get nothing, and the source's own stereo output plays
+	// again, panned right.
+	run(client, "plugin.set", {{"slot", slot}, {"split", nullptr}});
+	setParameter(client, source, slot, 1, 0.0); // Pan
+	const auto [offLeftDb, offRightDb] = outputPeaksDb(client);
+	CHECK_THAT(offLeftDb, WithinAbs(-200.0, 0.1));
+	CHECK_THAT(offRightDb, WithinAbs(-24.0, 0.1));
+
+	// Split on again with the plugin panned center: each side reaches its own track, and the source's own output would
+	// add 6 dB where it plays had it not gone silent.
+	run(client, "plugin.set", {{"slot", slot}, {"split", {{"left", left}, {"right", right}}}});
+	setParameter(client, source, slot, 1, 0.0);
+	const auto [centerLeftDb, centerRightDb] = outputPeaksDb(client);
+	CHECK_THAT(centerLeftDb, WithinAbs(-24.0, 0.1));
+	CHECK_THAT(centerRightDb, WithinAbs(-24.0, 0.1));
+}
+
+TEST_CASE("a split slot on a mono channel runs in stereo, so both sides of the plugin's output reach their tracks",
+	"[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	// A mono track that monitors a sine, with a gain/pan slot panned hard left.
+	const ObjectId source =
+		run(client, "track.add", {{"type", "audio"}, {"format", "mono"}}).at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", source}, {"monitor", true}, {"pan", 1.0}});
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000.0}, {"captureSeconds", 60},
+			{"input",
+				{{"processor", "sine"},
+					{"parameters", {{"Frequency", 500.0}, {"Level", std::pow(10.0, -24.0 / 20.0)}}}}}});
+	const Json slot = insert(client, source, "builtin:gainPan");
+	waitForPlugin(client, slot, "active"); // made for one channel
+	const ObjectId left = monoTrack(client, -1.0);
+	const ObjectId right = monoTrack(client, 1.0);
+
+	// Split on: the plugin is made again for two channels, and its node runs in stereo, so its right side survives to
+	// the right track. The mono channel feeds it through the usual mono to stereo conversion, at the pan law's
+	// center gain (unity with the default 0 dB law).
+	run(client, "plugin.set", {{"slot", slot}, {"split", {{"left", left}, {"right", right}}}});
+	waitForPlugin(client, slot, "active");
+	setParameter(client, source, slot, 1, -1.0); // Pan
+	const Json nodes = run(client, "graph.get").at("nodes");
+	const size_t slotNode = nodeAt(nodes, "pluginSlot", slot);
+	CHECK(nodes.at(slotNode).at("format") == "stereo");
+	CHECK(nodes.at(slotNode).at("channels") == 2);
+
+	const auto [leftDb, rightDb] = outputPeaksDb(client);
+	CHECK_THAT(leftDb, WithinAbs(-24.0, 0.1));
+	CHECK_THAT(rightDb, WithinAbs(-200.0, 0.1)); // the plugin's silent right side, and the silent source channel
+}

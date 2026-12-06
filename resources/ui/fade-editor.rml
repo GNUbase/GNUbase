@@ -9,7 +9,10 @@
      As Default (p. 387) makes the shapes and lengths shown the default fades (the user settings
      editing.defaultFadeIn and editing.defaultFadeOut) that Apply Standard Fade In and Out give, and leaves the dialog
      open. The Presets menu (p. 386) shows a preset's fades when it is chosen; Save Preset saves the fades shown as a
-     preset of the name typed (fade.savePreset), Remove Preset removes the one chosen (fade.removePreset). -->
+     preset of the name typed (fade.savePreset), Remove Preset removes the one chosen (fade.removePreset). Each fade's
+     display (pp. 386, 390) shows its curve: a click adds a point, a drag moves it, a drag out of the display removes it,
+     and the Curve Type (spline, damped spline, linear) says how the curve goes through them; a shape, chosen or from a
+     preset, drops them. The events get the points shown. -->
 <rml>
 <head>
 	<title>Fades</title>
@@ -46,6 +49,19 @@
 			margin-left: 6dp;
 		}
 
+		fadedisplay
+		{
+			width: 236dp;
+			height: 120dp;
+		}
+
+		#fade-editor-displays
+		{
+			display: flex;
+			justify-content: space-between;
+			margin: 8dp 12dp 0 12dp;
+		}
+
 		.row
 		{
 			display: flex;
@@ -70,6 +86,7 @@
 
 		local shapes = {{"linear", "Linear"}, {"exponential", "Exponential"}, {"logarithmic", "Logarithmic"},
 			{"sCurve", "S-Curve"}, {"equalPower", "Equal Power"}}
+		local interpolations = {{"spline", "Spline"}, {"dampedSpline", "Damped Spline"}, {"linear", "Linear"}}
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -144,14 +161,65 @@
 			-- What the length fields show, and the lengths they stand for while they show it.
 			dialog.shown = {["fade-in-length"] = {ms(first.event.fadeIn), first.event.fadeIn.length / first.rate},
 				["fade-out-length"] = {ms(first.event.fadeOut), first.event.fadeOut.length / first.rate}}
+			-- The curves shown: the first event's shapes, and its points if it has any, which the events get.
+			dialog.curves = {}
+			for prefix, fade in pairs({["fade-in"] = first.event.fadeIn, ["fade-out"] = first.event.fadeOut}) do
+				dialog.curves[prefix] = {shape = fade.shape, points = fade.points,
+					interpolation = fade.interpolation or "spline"}
+			end
+			local function curveFields(prefix, label)
+				local onchange = "FadeEditor.chooseCurve(document, '" .. prefix .. "')"
+				return field(label, dropDown(prefix .. "-shape", shapes, dialog.curves[prefix].shape, onchange)) ..
+					field(label .. " Curve Type", dropDown(prefix .. "-interpolation", interpolations,
+						dialog.curves[prefix].interpolation, onchange))
+			end
 			document:GetElementById("fade-editor-fields").inner_rml =
-				field("Fade In", dropDown("fade-in-shape", shapes, first.event.fadeIn.shape)) ..
+				curveFields("fade-in", "Fade In") ..
 				field("Fade In Length (ms)",
 					'<input type="text" id="fade-in-length" value="' .. ms(first.event.fadeIn) .. '"/>') ..
-				field("Fade Out", dropDown("fade-out-shape", shapes, first.event.fadeOut.shape)) ..
+				curveFields("fade-out", "Fade Out") ..
 				field("Fade Out Length (ms)",
 					'<input type="text" id="fade-out-length" value="' .. ms(first.event.fadeOut) .. '"/>') ..
 				field("Apply Length", '<input type="checkbox" id="fade-apply-length"/>')
+			dialog.showCurve(document, "fade-in")
+			dialog.showCurve(document, "fade-out")
+		end
+
+		-- Gives the fade's display the curve shown.
+		function dialog.showCurve(document, prefix)
+			local curve = dialog.curves[prefix]
+			local points = {}
+			for _, point in ipairs(curve.points or {}) do
+				points[#points + 1] = string.format("%.17g:%.17g", point.position, point.gain)
+			end
+			local display = document:GetElementById(prefix .. "-display")
+			display:SetAttribute("shape", curve.shape)
+			display:SetAttribute("interpolation", curve.interpolation)
+			display:SetAttribute("points", table.concat(points, " "))
+		end
+
+		-- The shape or Curve Type field changed: another shape is that shape, without points.
+		function dialog.chooseCurve(document, prefix)
+			local curve = dialog.curves[prefix]
+			local shape = valueOf(document, prefix .. "-shape")
+			if shape ~= curve.shape then
+				curve.shape = shape
+				curve.points = nil
+			end
+			local interpolation = document:GetElementById(prefix .. "-interpolation")
+			if interpolation ~= nil then -- not yet while the fields are made
+				curve.interpolation = valueOf(document, prefix .. "-interpolation")
+			end
+			dialog.showCurve(document, prefix)
+		end
+
+		-- The fade's display drew points: the curve goes through them, through none back to the shape.
+		function dialog.draw(document, prefix, event)
+			local points = {}
+			for position, gain in tostring(event.parameters.value or ""):gmatch("([^%s:]+):([^%s:]+)") do
+				points[#points + 1] = {position = tonumber(position), gain = tonumber(gain)}
+			end
+			dialog.curves[prefix].points = #points > 0 and points or nil
 		end
 
 		-- The lengths in milliseconds, nil for one that isn't 0 or more: a length left as shown is the one it stands for.
@@ -209,9 +277,12 @@
 			end
 			for prefix, fade in pairs({["fade-in"] = fades.fadeIn, ["fade-out"] = fades.fadeOut}) do
 				local ms = fade.length * 1000
+				dialog.curves[prefix].shape = fade.shape
+				dialog.curves[prefix].points = nil
 				document:GetElementById(prefix .. "-shape"):SetAttribute("value", fade.shape)
 				document:GetElementById(prefix .. "-length"):SetAttribute("value", string.format("%.1f", ms))
 				dialog.shown[prefix .. "-length"] = {string.format("%.1f", ms), ms}
+				dialog.showCurve(document, prefix)
 			end
 		end
 
@@ -236,6 +307,17 @@
 			problem(document, ok and "" or tostring(failure))
 		end
 
+		-- The curve shown: its shape, with its points and interpolation if it has points.
+		local function curve(prefix)
+			local shown = dialog.curves[prefix]
+			local fade = {shape = shown.shape}
+			if shown.points ~= nil then
+				fade.points = shown.points
+				fade.interpolation = shown.interpolation
+			end
+			return fade
+		end
+
 		-- Gives every event the fades shown, as one undo step; whether it could.
 		local function apply(document)
 			local applyLength = document:GetElementById("fade-apply-length"):HasAttribute("checked")
@@ -246,8 +328,8 @@
 			end
 			local commands = {}
 			for _, event in ipairs(dialog.events) do
-				local fadeIn = {shape = valueOf(document, "fade-in-shape")}
-				local fadeOut = {shape = valueOf(document, "fade-out-shape")}
+				local fadeIn = curve("fade-in")
+				local fadeOut = curve("fade-out")
 				if applyLength then
 					-- Both fit into the event: the fade in first.
 					fadeIn.length = math.min(event.length, math.floor(inMs * event.rate + 0.5))
@@ -306,6 +388,10 @@
 				<input type="text" id="fade-preset-name" value=""/>
 				<button id="fade-preset-save" onclick="FadeEditor.savePreset(document)">Save Preset</button>
 			</div>
+		</div>
+		<div id="fade-editor-displays">
+			<fadedisplay id="fade-in-display" fade="in" onchange="FadeEditor.draw(document, 'fade-in', event)"/>
+			<fadedisplay id="fade-out-display" fade="out" onchange="FadeEditor.draw(document, 'fade-out', event)"/>
 		</div>
 		<div id="fade-editor-fields"/>
 		<div class="row">

@@ -122,6 +122,11 @@ TEST_CASE("audio events and MIDI parts have a color of their own, or their track
 	CHECK(colorOf(client, "audioEvents", event) == "#a0c0e0");
 	CHECK(colorOf(client, "midiParts", part) == "#a0c0e0");
 	CHECK(lastEvent(client, "midiPart.changed").at("part").at("color") == "#a0c0e0");
+	// event.get tells the info line their own color (#1316), null while they follow their track.
+	const auto infoColor = [&client](ObjectId id)
+	{ return run(client, "event.get", {{"events", {id}}}).at("events").at(0).at("color"); };
+	CHECK(infoColor(event) == "#a0c0e0");
+	CHECK(infoColor(part) == "#a0c0e0");
 	// A track's new color leaves them theirs.
 	run(client, "track.set", {{"track", audio}, {"color", "#ffffff"}});
 	CHECK(colorOf(client, "audioEvents", event) == "#a0c0e0");
@@ -134,6 +139,7 @@ TEST_CASE("audio events and MIDI parts have a color of their own, or their track
 	// Null: back to the track's color (p. 115). Undo puts the color back.
 	run(client, "event.set", {{"events", {part}}, {"color", nullptr}});
 	CHECK(colorOf(client, "midiParts", part).is_null());
+	CHECK(infoColor(part).is_null());
 	run(client, "history.undo");
 	CHECK(colorOf(client, "midiParts", part) == "#a0c0e0");
 

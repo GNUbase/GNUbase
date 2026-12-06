@@ -17,11 +17,23 @@ built-in instruments, retains the loaded one if hidden in the manager, and chang
 The rack follows changes from every engine client, including renaming tracks, changing their instruments, removing
 tracks, undo, redo and replacing the project.
 
-Channel level, send, routing and other control changes and bus-volume steps do not change the rack, so they trigger no
-project read, even while the rack is hidden. `ChannelSteps` settles each step's `channel.changed` events at
-`history.changed`; `takeChannel` updates the cached channels and a read follows only if an instrument changed or a
-channel is not cached yet. Other steps still refresh the rack; `project.reset` clears the cached project before the next
-one is read, so reused channel ids cannot keep the previous project's instruments.
+Double-click an entry's name to rename its instrument track or return (reference manual p. 987). Enter or leaving the
+field commits through `track.set` in one undo step; Escape cancels. Renaming updates the track list, MIDI routing names
+and an open control panel through the existing track events.
+
+Channel level, send, routing and other control changes and bus-volume steps do not change its entries, so they trigger
+no project read, even while the rack is hidden. `ChannelSteps` settles each step's `channel.changed` events at
+`history.changed`; `takeChannel` updates the cached channels and a read follows only if an instrument, its activation or
+its A/B selection changed, or a channel is not cached yet. Other steps still refresh the rack; `project.reset` clears
+the cached project before the next one is read, so reused channel ids cannot keep the previous project's instruments.
+
+Track Quick Controls on each slot expands eight existing track quick-control assignments, initially collapsed to keep
+compact rack windows usable. Assign parameters with the inspector or `quickControl.assign`; the rack reads them through
+`quickControl.list` and edits assigned values through `quickControl.set`. Unassigned or unavailable parameters show No
+Parameter. Continuous values use a value field and parameters with named options use a selector. A wheel or drag gesture
+is one undo step. Value replies update controls in place, keeping a gesture ahead of earlier replies. Channel-only steps
+query expanded slots without reading the full project. Closing the section stops these queries. These are track
+assignments, shared with the inspector, rather than a separate bank of global instrument quick controls.
 
 ## Adding tracks
 
@@ -39,9 +51,39 @@ Edit Instrument opens a separate generic control panel for a built-in track inst
 values and the instrument's factory programs. Parameter edits share the engine's undo history; successive wheel or drag
 changes in one gesture form one undo step. Programs and changes from other clients update the displayed controls.
 
+Active in a rack slot or its panel activates or deactivates the loaded instrument's live source (reference manual pp.
+982, 987). Deactivation removes the source processor from the live graph, while keeping the instrument, its parameters,
+MIDI routing and both parameter banks in the document. Reactivation restores the source with the current settings. The
+channel's audio inserts and frozen playback keep their existing behavior. Unloaded slots disable Active and A/B.
+
+A/B in either view switches between two parameter settings. B starts as a copy of A on the first switch. Parameter edits
+and factory programs affect the selected bank; switching restores the other bank's parameter values. Functions > Apply
+Current Settings to A and B copies the current parameters to the other bank without switching. Banks contain parameter
+values; sample references, drum pads, routing and automation are shared. Each operation is one undo step, and the panel
+and rack follow changes from other clients.
+
+The engine commands are `instrument.setActive` (`channel`, `active`), `instrument.switchSettings` (`channel`) and
+`instrument.copySettingsToOther` (`channel`). Each returns the changed `channel` and emits `channel.changed`. They
+require a loaded built-in instrument on an instrument track or standalone return. Native project data saves
+`instrumentActive`, `settingsB` and `otherParameters`; projects without the activation flag load as active, and
+instruments without bank data use A.
+
 Read toggles reading the instrument's existing automation lanes in one undo step, leaves other automation targets and
 write flags unchanged and follows lane changes from other clients. The button shows its enabled state when all
-instrument lanes have Read enabled; with no lanes it is off. The panel does not create automation lanes.
+instrument lanes have Read enabled; with no lanes it is off.
+
+Write only toggles the `write` flags of existing instrument lanes through `automationLane.set`, grouped in one
+`history.transaction`. It shows enabled if any of those lanes have Write on, is disabled when there are none, and leaves
+Read and other automation targets unchanged. Neither button creates lanes. Recording automation points from instrument
+parameter edits remains an engine gap: `parameter.set` still changes static values only. This slice changes no
+automation engine or write-mode state.
+
+The panel's Functions menu, also available by right-clicking its background, offers Copy Parameter Settings and Paste
+Parameter Settings (reference manual p. 988). Copy captures the current static instrument parameter values through
+`parameter.list` in an application clipboard. Paste is available only for instances of the same built-in instrument and
+sends its `parameter.set` commands in one undoable transaction; subsequent source edits do not change the copied values.
+It copies parameter values only, leaving samples, drum-pad assignments, routing and automation lanes alone. The
+clipboard lasts for the application session and can be used after the source panel closes.
 
 Panels follow track renames and instrument replacements, and close when their track or instrument is removed or the
 project is replaced. Each panel reads the project once when opened, then follows channel, track and automation events.
@@ -88,13 +130,15 @@ built-in instrument remain native data, as built-in instruments already do.
 
 ## Remaining work
 
-Instrument automation Write needs engine support for recording points from parameter edits and creating lanes when a
-parameter is first written. The panel leaves Write out until that support is available; parameter edits currently change
-static values only.
+Recording instrument parameter automation needs engine support for writing points from parameter edits and creating
+lanes on first write. The Write control exposes existing lane flags only. The automation engine, its write modes and the
+automation panel are outside this slice.
 
-Third-party instrument selection and native editors, quick controls, activation, A/B settings and the remaining
-per-instrument controls also remain. The rack and generic panels reuse existing instrument-track creation, parameter and
-automation commands.
+Third-party instrument selection and native editors need instrument-hosting and editor commands that the current engine
+does not expose: `channel.set` accepts built-in instruments only, and the slot API accepts effects rather than
+instruments. Rack freeze controls, instrument preset browsing and saving, the input-track mute/solo menu, side-chaining
+and additional outputs also remain. Global quick-control defaults and remote focus remain separate from the track
+assignments exposed in the rack.
 
 ## Checks
 
@@ -107,9 +151,9 @@ changes, and checks that an instrument replacement still refreshes the rack.
 
 The panel tests cover opening an existing window again, grouped parameter edits and undo, external value and name
 changes, independent programs and automation controls, instrument replacement, track removal, project replacement and
-closing and reopening a panel. They verify that Write is absent, that the panel creates no automation lanes and that
-Read leaves other automation targets and write flags unchanged, with undo restoring the Read state. An engine command
-hook counts project reads from all clients while a panel is open and channel levels change, checking that none occur.
+closing and reopening a panel. They check that the panel creates no automation lanes and that Read leaves other
+automation targets and write flags unchanged, with undo restoring the Read state. An engine command hook counts project
+reads from all clients while a panel is open and channel levels change, checking that none occur.
 
 `tests/rackinstrument_tests.cpp` covers the standalone return's creation and restrictions, shared MIDI routing,
 parameters and programs, undoable removal, native JSON and project-file round trips, unloading and reloading an
@@ -132,3 +176,18 @@ with regular instrument tracks and standalone returns as destinations.
 The rack section test interleaves track instruments and returns, including an unloaded return, and checks their section
 membership and Track-before-Rack order in both windows. The context-menu test right-clicks an empty list in each window,
 opens Add Rack Instrument from its menu and checks that cancelling leaves the project unchanged.
+
+The additional panel tests cover copying a program's parameter values between a track instrument and a return, clipboard
+isolation from later source edits, one-step paste undo/redo and incompatible instruments. Rename tests exercise both
+instrument types in each rack window, including markup characters, panel-title updates, undo and Escape. Write tests
+cover only existing lane flags, independent Read/other targets, undo/redo, external lane changes and no new lanes or
+points.
+
+The activation and A/B UI tests cover instrument tracks and returns in both rack windows at 1024×600 and 1024×684,
+mutual panel/rack updates, independent banks, copying the current bank and undo. The engine rack tests check command
+refusals, undo/redo, native JSON and project-file persistence, silent rendering while inactive and restoration of the
+same audio after reactivation.
+
+The rack quick-control tests cover eight slots, initially collapsed sections, continuous and option values, grouped
+wheel edits, undo, external value changes and removed assignments on instrument tracks and returns in docked and
+floating racks at both compact window sizes. They count project reads during gestures and external level-only changes.

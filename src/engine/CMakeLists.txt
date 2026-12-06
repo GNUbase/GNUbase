@@ -101,6 +101,7 @@ add_library(gnubase-engine STATIC
 	audio/audioengine.cpp audio/audioengine.h
 	audio/audition.cpp audio/audition.h
 	audio/automation.cpp audio/automation.h
+	audio/exportqueue.cpp
 	audio/fades.cpp audio/fades.h
 	audio/heardagain.h
 	audio/metercommands.cpp
@@ -109,6 +110,7 @@ add_library(gnubase-engine STATIC
 	audio/miditap.cpp audio/miditap.h
 	audio/mixdown.cpp
 	audio/mixdown.h
+	audio/mixdownfiles.h
 	audio/performance.cpp audio/performance.h
 	audio/playback.cpp audio/playback.h
 	audio/recorder.cpp audio/recorder.h
@@ -130,6 +132,7 @@ add_library(gnubase-engine STATIC
 	document/audiofilecommands.cpp
 	document/audiofunctions.cpp document/audiofunctions.h
 	document/audioquantize.cpp document/audioquantize.h
+	document/automationtrim.cpp document/automationtrim.h
 	document/channelformat.cpp document/channelformat.h
 	document/channelsettings.cpp document/channelsettings.h
 	document/chordpads.cpp document/chordpads.h
@@ -148,6 +151,7 @@ add_library(gnubase-engine STATIC
 	document/markers.cpp
 	document/midiedits.cpp
 	document/midifilecommands.cpp
+	document/mixersnapshots.cpp document/mixersnapshots.h
 	document/mixerviews.cpp document/mixerviews.h
 	document/multichannel.cpp document/multichannel.h
 	document/nudge.cpp document/nudge.h
@@ -197,6 +201,8 @@ add_library(gnubase-engine STATIC
 	metronome/metronome.cpp metronome/metronome.h
 	metronome/metronomecommands.cpp metronome/metronomecommands.h
 	metronome/metronomesettings.cpp metronome/metronomesettings.h
+	metronome/patternlibrary.cpp
+	metronome/patternlibrary.h
 	midi/articulationmaps.cpp midi/articulationmaps.h
 	midi/chords.cpp midi/chords.h
 	midi/controllerlanes.cpp midi/controllerlanes.h
@@ -221,6 +227,7 @@ add_library(gnubase-engine STATIC
 	midifile/midiconvert.cpp midifile/midiconvert.h
 	midifile/smf.cpp midifile/smf.h
 	omf/omf.cpp omf/omf.h
+	omf/omfwriter.cpp omf/omfwriter.h
 	peaks/peakcache.cpp peaks/peakcache.h
 	peaks/peaks.cpp peaks/peaks.h
 	plugins/hostmanager.cpp plugins/hostmanager.h

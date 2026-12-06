@@ -113,8 +113,9 @@ namespace
 									   {{"track", idOf(vocals, "track")}, {"clip", clip}, {"position", 12345},
 										   {"offset", 777}, {"length", 20001}, {"volume", -3.5}, {"mute", true}}),
 			"event");
-		// An inverted phase is GNUbase's own: project.xml has no attribute for it (#2178).
-		run(client, "event.set", {{"events", {take}}, {"invertPhase", true}});
+		// An inverted phase is GNUbase's own: project.xml has no attribute for it (#2178). The event's own name is
+		// its clip's there (#1313).
+		run(client, "event.set", {{"events", {take}}, {"invertPhase", true}, {"name", "Lead vocal"}});
 		const ObjectId part = idOf(run(client, "midiPart.add",
 									   {{"track", idOf(piano, "track")}, {"position", 4 * g_ticksPerQuarter},
 										   {"length", 8 * g_ticksPerQuarter}, {"name", "Chords"}}),
@@ -637,6 +638,7 @@ TEST_CASE("without GNUbase's entry, a project is read from project.xml", "[integ
 	CHECK(std::abs(event.at("length").get<int64_t>() - 20001) <= 1);
 	CHECK(event.at("mute") == true); // DAWproject's enable; it has no event volume
 	CHECK(event.at("volume") == 0.0);
+	CHECK(event.at("name") == "Lead vocal");
 	const Json& part = withId(after.at("midiParts"), "name", "Chords");
 	CHECK(part.at("position") == 4 * g_ticksPerQuarter);
 	CHECK(part.at("length") == 8 * g_ticksPerQuarter);
@@ -1387,7 +1389,10 @@ TEST_CASE(
 	const ObjectId c = add(96000, 20000);
 	run(client, "crossfade.set", {{"from", a}, {"to", b}, {"mode", "equalPower"}});
 	run(client, "audioEvent.setFades",
-		{{"event", c}, {"fadeIn", {{"length", 4410}, {"shape", "sCurve"}}}, {"fadeOut", {{"length", 2205}}}});
+		{{"event", c}, {"fadeIn", {{"length", 4410}, {"shape", "sCurve"}}},
+			{"fadeOut",
+				{{"length", 2205}, {"points", {{{"position", 0.375}, {"gain", 0.6}}}},
+					{"interpolation", "dampedSpline"}}}});
 	run(client, "clip.setFades", {{"clip", clip}, {"fadeIn", {{"length", 441}, {"shape", "exponential"}}}});
 	// The volume curve is GNUbase-only too (#139).
 	run(client, "audioEvent.setVolumeCurve",
@@ -2033,7 +2038,11 @@ TEST_CASE("track, event and part colors and the color set are saved; the colors 
 	REQUIRE(loaded.at("audioEvents").size() == 2);
 	std::vector<Json> eventColors;
 	for (const Json& item : loaded.at("audioEvents"))
+	{
 		eventColors.push_back(item.at("color"));
+		// Their Clips are named like their file, the pool clip: no names of their own (#1313).
+		CHECK(item.at("name") == "");
+	}
 	CHECK(std::count(eventColors.begin(), eventColors.end(), Json("#c08040")) == 1);
 	CHECK(std::count_if(eventColors.begin(), eventColors.end(), [](const Json& c) { return c.is_null(); }) == 1);
 	REQUIRE(loaded.at("midiParts").size() == 1);

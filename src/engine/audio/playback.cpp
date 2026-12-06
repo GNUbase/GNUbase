@@ -116,10 +116,10 @@ namespace gnubase::engine
 												 : mediaStart + scaled(placed.media->length, placed.ratio);
 			if (const time::Samples length = scaled(placed.event->clipFadeIn.length, placed.ratio);
 				length > 0 && clipStart + length > placed.start)
-				addRamp(entry, GainRamp{clipStart, clipStart + length, placed.event->clipFadeIn.shape, false});
+				addRamp(entry, GainRamp{clipStart, clipStart + length, placed.event->clipFadeIn, false});
 			if (const time::Samples length = scaled(placed.event->clipFadeOut.length, placed.ratio);
 				length > 0 && clipEnd - length < placed.end)
-				addRamp(entry, GainRamp{clipEnd - length, clipEnd, placed.event->clipFadeOut.shape, true});
+				addRamp(entry, GainRamp{clipEnd - length, clipEnd, placed.event->clipFadeOut, true});
 			return entry;
 		}
 
@@ -162,9 +162,10 @@ namespace gnubase::engine
 				const time::Samples overlap = out.end - in.start;
 				const auto length = [overlap](time::Samples frames, double ratio)
 				{ return frames > 0 ? std::clamp<time::Samples>(scaled(frames, ratio), 1, overlap) : overlap; };
-				in.fadeIn = GainRamp{in.start, in.start + length(crossfade.length, in.ratio), crossfade.shape, false};
-				out.fadeOut =
-					GainRamp{out.end - length(crossfade.outLength, out.ratio), out.end, crossfade.outShape, true};
+				in.fadeIn = GainRamp{
+					in.start, in.start + length(crossfade.length, in.ratio), shapedFade(crossfade.shape), false};
+				out.fadeOut = GainRamp{
+					out.end - length(crossfade.outLength, out.ratio), out.end, shapedFade(crossfade.outShape), true};
 				in.crossfadeIn = true;
 				out.crossfadeOut = true;
 				transitions.push_back({from->second, i, in.start, out.end, std::nullopt, std::nullopt});
@@ -184,15 +185,18 @@ namespace gnubase::engine
 			const time::Samples n = std::min(whole, scaled(fade.length, placed.ratio));
 			if (n <= cut)
 				return std::nullopt;
-			return out ? GainRamp{placed.end + cut - n, placed.end + cut, fade.shape, true}
-					   : GainRamp{placed.start - cut, placed.start - cut + n, fade.shape, false};
+			return out ? GainRamp{placed.end + cut - n, placed.end + cut, fade, true}
+					   : GainRamp{placed.start - cut, placed.start - cut + n, fade, false};
 		}
 
-		// The mirror image of a fade's shape, which keeps the sum of the two gains at 1; an equal power fade's is
+		// The mirror image of a fade's curve, which keeps the sum of the two gains at 1; an equal power fade's is
 		// one too, which keeps the sum of their power at 1.
-		FadeShape mirrored(FadeShape shape)
+		Fade mirrored(const Fade& fade)
 		{
-			return crossfadeOut(CrossfadeMode::EqualGain, shape);
+			Fade mirror = shapedFade(crossfadeOut(CrossfadeMode::EqualGain, fade.shape));
+			mirror.points = mirroredPoints(fade.points);
+			mirror.interpolation = fade.interpolation;
+			return mirror;
 		}
 
 		// Auto crossfades where the front passes from one event to another one that goes on behind it. Where an
@@ -228,12 +232,13 @@ namespace gnubase::engine
 						in.fadeIn = own;
 						const time::Samples end = std::min(own->end, out.end);
 						transitions.push_back(
-							{a, b, at, end, GainRamp{at, end, mirrored(own->shape), true}, std::nullopt});
+							{a, b, at, end, GainRamp{at, end, mirrored(own->curve), true}, std::nullopt});
 						continue;
 					}
 					const time::Samples n = std::min({length, out.end - at, in.end - at});
-					in.fadeIn = GainRamp{at, at + n, inShape, false};
-					transitions.push_back({a, b, at, at + n, GainRamp{at, at + n, outShape, true}, std::nullopt});
+					in.fadeIn = GainRamp{at, at + n, shapedFade(inShape), false};
+					transitions.push_back(
+						{a, b, at, at + n, GainRamp{at, at + n, shapedFade(outShape), true}, std::nullopt});
 				}
 				else if (out.end == at && in.start < at && !out.crossfadeOut)
 				{
@@ -243,12 +248,13 @@ namespace gnubase::engine
 						out.fadeOut = own;
 						const time::Samples start = std::max(own->start, in.start);
 						transitions.push_back(
-							{a, b, start, at, std::nullopt, GainRamp{start, at, mirrored(own->shape), false}});
+							{a, b, start, at, std::nullopt, GainRamp{start, at, mirrored(own->curve), false}});
 						continue;
 					}
 					const time::Samples n = std::min({length, at - in.start, at - out.start});
-					out.fadeOut = GainRamp{at - n, at, outShape, true};
-					transitions.push_back({a, b, at - n, at, std::nullopt, GainRamp{at - n, at, inShape, false}});
+					out.fadeOut = GainRamp{at - n, at, shapedFade(outShape), true};
+					transitions.push_back(
+						{a, b, at - n, at, std::nullopt, GainRamp{at - n, at, shapedFade(inShape), false}});
 				}
 			}
 		}
@@ -264,15 +270,15 @@ namespace gnubase::engine
 				{
 					placed.fadeIn = ownFade(placed, false);
 					if (!placed.fadeIn && settings.fadeIn)
-						placed.fadeIn = GainRamp{
-							placed.start, placed.start + std::min(length, autoLength), settings.fadeInShape, false};
+						placed.fadeIn = GainRamp{placed.start, placed.start + std::min(length, autoLength),
+							shapedFade(settings.fadeInShape), false};
 				}
 				if (!placed.fadeOut)
 				{
 					placed.fadeOut = ownFade(placed, true);
 					if (!placed.fadeOut && settings.fadeOut)
-						placed.fadeOut = GainRamp{
-							placed.end - std::min(length, autoLength), placed.end, settings.fadeOutShape, true};
+						placed.fadeOut = GainRamp{placed.end - std::min(length, autoLength), placed.end,
+							shapedFade(settings.fadeOutShape), true};
 				}
 			}
 		}
@@ -475,11 +481,11 @@ namespace gnubase::engine
 		{
 			if (position < start)
 				return 0.0;
-			return position >= end ? 1.0 : fadeGain(shape, static_cast<double>(position - start) / length);
+			return position >= end ? 1.0 : fadeGain(curve, static_cast<double>(position - start) / length);
 		}
 		if (position >= end)
 			return 0.0;
-		return position < start ? 1.0 : fadeGain(shape, static_cast<double>(end - position) / length);
+		return position < start ? 1.0 : fadeGain(curve, static_cast<double>(end - position) / length);
 	}
 
 	float PlaylistEntry::gainAt(time::Samples position) const noexcept

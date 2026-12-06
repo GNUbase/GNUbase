@@ -29,8 +29,11 @@ namespace Rml
 namespace gnubase::ui
 {
 	// Fills an element of a MidiEditor with the list editor: its toolbar (tools, Insert Event Type, Length Quantize,
-	// Insert Velocity, Event Colors), the filters bar, and a row per event of the editor's parts in playback order: the
-	// event list's columns, the event in the event display at its time and its value as a bar in the value display.
+	// Insert Velocity, Event Colors, Show/Hide Value Display, Set up Window Layout), the filters bar, and a row per
+	// event of the editor's parts in playback order: the event list's columns, the event in the event display at its
+	// time and its value as a bar in the value display, and under them the status line (Mouse Time Position, Current
+	// Chord Display); the filters bar, the value display and the status line as the view's showFilters,
+	// showValueDisplay and showStatusLine say.
 	// The ruler over the event display shows the stretch it shows, which the zoom tool, the wheel and a drag in the
 	// ruler zoom and scroll.
 	// show() gives it the project and the engine's editor view whenever they change; the selection is the view's
@@ -120,9 +123,18 @@ namespace gnubase::ui
 		void click(Rml::Element& target, bool ctrl);
 
 		void render();
-		// The auditioning column's arrow (p. 1251): at the last row shown that starts at the cursor or before it.
-		// Returns whether it moved.
+		// The auditioning column's arrow (p. 1251): at the last row shown that starts at the cursor or before it, and
+		// the status line's chord. Returns whether either changed.
 		bool showCursor();
+		// The status line (p. 1250), while it shows: Current Chord Display, the chord the notes at the cursor make
+		// (returns whether it changed), and Mouse Time Position, where the mouse is in the event display, unsnapped.
+		bool showChord(time::Ticks cursor);
+		void showMouse(const Rml::Event& event);
+		// The pointer over an event in the event display: a drag with Alt (Opt) copies it (reference manual p. 1255),
+		// not at a note's end, where a drag resizes it. The style sheets choose the pointer by the element's pointer
+		// attribute, which this names (docs/features/pointers.md).
+		void showPointer(const Rml::Event& event);
+		Rml::Element* statusField(const char* name) const;
 		// A transport.changed or transport.get status: the cursor, and while playing the playback position.
 		void followTransport(const engine::Json& status);
 		bool shown(const Row& row, const Row* first) const;
@@ -228,10 +240,14 @@ namespace gnubase::ui
 		bool m_pressCtrl = false;
 		bool m_pressShift = false;
 		bool m_pressFiller = false;
-		Rml::ObserverPtr<Rml::Element> m_rectangle; // .tool-rectangle in the rows, while a rectangle is dragged
+		Rml::ObserverPtr<Rml::Element> m_rectangle;    // .tool-rectangle in the rows, while a rectangle is dragged
+		Rml::ObserverPtr<Rml::Element> m_pointerEvent; // the .list-event whose pointer attribute is set
+		float m_mouseX = 0.0F;                         // the last mouse move's x, in the window's pixels
 		bool m_dragged = false; // a drag event came since the press: the mouse leaving the window keeps the gesture
 		// The document that a gesture hears the mouseup in, wherever in it the mouse goes up.
 		Rml::ObserverPtr<Rml::Element> m_document;
+		// The same document, which hears the keys going down and up anywhere in the window while the mouse rests.
+		Rml::ObserverPtr<Rml::Element> m_keyDocument;
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus;
 		Rml::ObserverPtr<Rml::Element> m_sysexEditor; // the open MIDI SysEx Editor, which project.reset closes
 		std::optional<std::pair<uint64_t, uint64_t>> m_menuRow; // the part and note or direction of the menu

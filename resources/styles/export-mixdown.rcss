@@ -3,6 +3,8 @@
 #export-mixdown-dialog
 {
 	width: 760dp;
+	max-height: 90vh;
+	overflow-y: auto;
 }
 
 #export-mixdown-dialog .content
@@ -70,4 +72,42 @@
 #export-mixdown-dialog .row button
 {
 	margin-left: 6dp;
+}
+
+#export-mixdown-dialog #mixdown-queue-panel,
+#export-mixdown-dialog .queue-details
+{
+	display: none;
+}
+
+#export-mixdown-dialog.queue-open #mixdown-queue-panel,
+#export-mixdown-dialog.queue-details-open .queue-details
+{
+	display: block;
+}
+
+#export-mixdown-dialog #mixdown-queue-list
+{
+	height: 120dp;
+	margin: 8dp 12dp 0 12dp;
+	overflow-y: auto;
+}
+
+#export-mixdown-dialog .queue-details
+{
+	white-space: normal;
+}
+
+#export-mixdown-dialog #mixdown-queue-count
+{
+	margin-left: 12dp;
+	align-self: center;
+}
+
+#export-mixdown-dialog listitem
+{
+	height: auto;
+	min-height: 22dp;
+	white-space: normal;
+	word-break: break-word;
 }

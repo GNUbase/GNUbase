@@ -11,6 +11,7 @@
 #include "engine/media/diskspace.h"
 #include "engine/metronome/metronomecommands.h"
 #include "engine/midi/devices.h"
+#include "engine/midi/drummaps.h"
 #include "engine/peaks/peakcache.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
@@ -167,6 +168,7 @@ namespace gnubase::engine
 			m_project->snapshots(), *m_settings, std::move(backends), std::move(midiBackends));
 		m_audio->registerCommands(*this);
 		metronome::registerClickAuditionCommands(*m_project, *this, *m_audio);
+		midi::registerDrumMapAuditionCommand(*m_project, *this, *m_audio);
 		midi::registerDeviceCommands(*this);
 		m_project->setSlotStatus([this](ObjectId slot) { return m_audio->slotStatus(slot); });
 		m_project->setSlotLatency([this](ObjectId slot) { return m_audio->slotLatency(slot); });

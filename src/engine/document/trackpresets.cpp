@@ -336,6 +336,9 @@ namespace gnubase::engine
 						Slot slot = m_from.slots.at(id);
 						slot.id = m_to.newId();
 						slot.channel = channel.id;
+						// The preset's split output was routed to the source project's channels (#638).
+						slot.splitLeft = 0;
+						slot.splitRight = 0;
 						m_slots[id] = slot.id;
 						channel.slots.push_back(slot.id);
 						m_to.slots[slot.id] = std::move(slot);
@@ -910,14 +913,19 @@ namespace gnubase::engine
 		// Redirect inputs, outputs and sends, preserving existing children and merging matching copies.
 		void reroute(Project& project, ObjectId from, ObjectId to)
 		{
+			std::set<ObjectId> destinationChildren;
+			for (const Bus& bus : project.busses)
+				if (bus.parent == to)
+					destinationChildren.insert(bus.id);
 			std::map<ObjectId, ObjectId> merged;
 			for (Bus& bus : project.busses)
 				if (bus.parent == from)
 				{
 					// Keep the existing child and its settings; route the file's matching child to it.
 					for (const Bus& other : project.busses)
-						if (other.parent == to && other.name == bus.name && other.format == bus.format &&
-							other.parentChannels == bus.parentChannels && merged.count(other.id) == 0)
+						if (destinationChildren.count(other.id) != 0 && other.name == bus.name &&
+							other.format == bus.format && other.parentChannels == bus.parentChannels &&
+							merged.count(other.id) == 0)
 							merged[other.id] = bus.id;
 					bus.parent = to;
 					const std::string problem = busProblem(project, bus);

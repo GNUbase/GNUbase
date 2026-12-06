@@ -35,6 +35,11 @@ namespace gnubase::time
 	class TempoMap;
 }
 
+namespace gnubase::engine::midi
+{
+	struct StretchSpan;
+}
+
 // The key editor (#127, reference manual pp. 1189-1220): docs/features/key-editor.md describes it.
 namespace gnubase::ui
 {
@@ -48,7 +53,7 @@ namespace gnubase::ui
 		Split,
 		Glue,
 		Line, // in the note display and on the controller lanes, in its mode (#128, #679)
-		Mute, // on the Articulations lane (#1684); notes have no mute yet (#679)
+		Mute, // notes in the note display (#679), attributes on the Articulations lane (#1684)
 	};
 
 	// Fills an element of a MidiEditor with the key editor: its toolbar (tools, the transpose palette, step and MIDI
@@ -155,6 +160,7 @@ namespace gnubase::ui
 			double releaseVelocity = 0.5;
 			int channel = 0;
 			bool editable = false;
+			bool mute = false;                                // muted, dimmed (#679)
 			std::vector<std::string> articulations;           // its attributes (#1112)
 			engine::Json expressions = engine::Json::array(); // its expression points (#176), by position
 		};
@@ -256,9 +262,19 @@ namespace gnubase::ui
 		// The part of the grid the note display shows, its corners in absolute pixels.
 		std::pair<Rml::Vector2f, Rml::Vector2f> shownArea() const;
 		// The selection rectangle from the press to the mouse while it is dragged, and its release: the notes with any
-		// part of their box in it are selected, with Shift at the press added, with Ctrl (Cmd) toggled.
+		// part of their box in it are selected, with Shift at the press added, with Ctrl (Cmd) toggled; the mute tool's
+		// rectangle toggles their mute instead.
 		void dragRectangle(const Rml::Event& event);
 		void selectRectangle(const Rml::Event& event);
+		// A resize with Sizing Applies Time Stretch (pp. 266, 1214): the selected notes' span gets its end (or its
+		// start) dt ticks later, and midi.stretch scales the notes, their expression and the selected controller events
+		// in it with it, bent by the Stretch Curve setting (#1856). timeStretch gives the span for the selection, the
+		// same as no change when nothing is selected or a note would land before its part's start.
+		engine::midi::StretchSpan timeStretch(bool end, int64_t dt) const;
+		bool stretching(Gesture gesture) const;
+		void stretch(bool end, int64_t dt);
+		// Mutes the unmuted notes and unmutes the muted ones, in one undo step (the mute tool, p. 1139).
+		void toggleMute(const std::vector<const Note*>& notes);
 		// The trim tool's line from the press to the mouse, with Ctrl (Cmd) vertical, while it is dragged, and its
 		// release: a click cuts off the note pressed, a drag every note whose row the line crosses, where it crosses
 		// the row's middle; from there on, with Alt up to there (p. 1215).
@@ -329,6 +345,9 @@ namespace gnubase::ui
 		void renderDrumMap();
 		void drumMapMenu(Rml::Element& target);
 		void editSound(int pitch, const std::string& field, const std::string& text);
+		// Asks midi.ports once, and again when the ports change (midi.changed), for the drum sound list's Output
+		// chooser.
+		void askPorts();
 		void place(Rml::Element& element, int64_t start, int64_t length, int pitch) const;
 		std::string partsRml() const;
 		void showSchemeColors(const engine::Json& colors); // ui.eventColors, and the notes in them
@@ -405,9 +424,11 @@ namespace gnubase::ui
 		bool m_drum = false;
 		std::function<void()> m_drumMapSetup;
 		KeyTool m_tool = KeyTool::ObjectSelection;
-		std::vector<int> m_order;          // the pitches of the rows, from the top
-		std::vector<int> m_rowOf;          // each pitch's row, -1 for one the drum sound list doesn't show
-		std::string m_soundsRml;           // the drum sound list as last set
+		std::vector<int> m_order;                      // the pitches of the rows, from the top
+		std::vector<int> m_rowOf;                      // each pitch's row, -1 for one the drum sound list doesn't show
+		std::string m_soundsRml;                       // the drum sound list as last set
+		engine::Json m_ports = engine::Json::object(); // the midi.ports answer, for the Output chooser
+		bool m_portsAsked = false;
 		engine::Json m_keyNames;           // the view's soundNames that the key editor's keys show
 		std::string m_mapMenuRml;          // the Map menu as last set
 		std::string m_articulationMenuRml; // the info line's attributes menu as last set
@@ -465,6 +486,8 @@ namespace gnubase::ui
 		// Options, Grid Type and Names menus
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus;
 		std::string m_lineMode = "line"; // the line tool's (#128)
+		bool m_stretch = false;          // the object selection tool's Sizing Applies Time Stretch (#1856)
+		double m_stretchCurve = 0.0;     // its accelerando (below 0) or ritardando, editing.stretchCurve
 		std::unique_ptr<ControllerLanes> m_lanes;
 		float m_mouseX = 0.0F;         // the last mouse move's x in the window, for showPointer while the mouse rests
 		bool m_expressionOpen = false; // the expression editor (p. 1308)

@@ -82,7 +82,7 @@ TEST_CASE("StopAndJoin signals a stop flag before joining on an exception", "[un
 		[&]
 		{
 			// A broken join-before-stop guard must fail this test rather than hang it.
-			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			const auto deadline = std::chrono::steady_clock::now() + g_waitTimeout;
 			while (!stop && std::chrono::steady_clock::now() < deadline)
 				std::this_thread::yield();
 			observedStop = stop.load();

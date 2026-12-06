@@ -16,8 +16,11 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <locale>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -350,6 +353,111 @@ TEST_CASE("the fade dialog gives every selected event the fades it shows, as one
 	click(app, "#fade-editor-ok");
 	closes(app, "#fade-editor");
 	CHECK(eventOf(app, events.first).at("fadeOut") == Json{{"length", 72000}, {"shape", "linear"}});
+}
+
+TEST_CASE("the fade dialog gives the first event's curve drawn with points while it shows that one's shape", "[ui]")
+{
+	test::UiApp app({900, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const Events events(app);
+	const Json points = {{{"position", 0.25}, {"gain", 0.7}}};
+	app.call("audioEvent.setFades",
+		{{"event", events.first}, {"fadeIn", {{"length", 2400}, {"points", points}, {"interpolation", "linear"}}}});
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
+	display.select({events.first, events.second});
+	run(app, "audio.fadeEditor", "#fade-editor");
+	CHECK(element(app, "#fade-in-shape").at("value") == "linear");
+	click(app, "#fade-editor-ok");
+	closes(app, "#fade-editor");
+	for (const uint64_t id : {events.first, events.second})
+	{
+		const Json fadeIn = eventOf(app, id).at("fadeIn");
+		CHECK(fadeIn.at("points") == points);
+		CHECK(fadeIn.at("interpolation") == "linear");
+	}
+
+	// Another shape is that shape, without the points.
+	run(app, "audio.fadeEditor", "#fade-editor");
+	choose(app, "#fade-in-shape", 3); // sCurve
+	click(app, "#fade-editor-ok");
+	closes(app, "#fade-editor");
+	CHECK(eventOf(app, events.first).at("fadeIn") == Json{{"length", 2400}, {"shape", "sCurve"}});
+	CHECK(eventOf(app, events.second).at("fadeIn") == Json{{"length", 0}, {"shape", "sCurve"}});
+}
+
+TEST_CASE(
+	"the fade dialog's displays draw curves with points: a click adds one, a drag moves it or drags it out", "[ui]")
+{
+	// Reference manual pp. 386, 390: the fade display and the Curve Type buttons.
+	test::UiApp app({900, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const Events events(app);
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
+	display.select({events.first});
+	// A point in a display, from 0 to 1 across it left to right and bottom to top.
+	const auto at = [&app](const std::string& selector, double x, double y)
+	{
+		const Json box = element(app, selector).at("box");
+		return ui::Target{"", 0,
+			ui::Point{static_cast<int>(std::lround(box.at("x").get<double>() + (x * box.at("width").get<double>()))),
+				static_cast<int>(
+					std::lround(box.at("y").get<double>() + ((1.0 - y) * box.at("height").get<double>())))}};
+	};
+	const auto near = [](const Json& point, double position, double gain)
+	{
+		return std::abs(point.at("position").get<double>() - position) < 0.02 &&
+			std::abs(point.at("gain").get<double>() - gain) < 0.02;
+	};
+	// The points a display shows, from its points attribute.
+	const auto shown = [&app](const std::string& selector)
+	{
+		std::istringstream in(
+			element(app, selector).value("attributes", Json::object()).value("points", std::string()));
+		in.imbue(std::locale::classic());
+		Json points = Json::array();
+		double position = 0.0;
+		double gain = 0.0;
+		char colon = 0;
+		while (in >> position >> colon >> gain)
+			points.push_back({{"position", position}, {"gain", gain}});
+		return points;
+	};
+
+	// A click adds a point; a fade out's display shows its curve backwards, so its points are the fade in's mirrored
+	// left to right.
+	run(app, "audio.fadeEditor", "#fade-editor");
+	app.ui().click(std::nullopt, at("#fade-in-display", 0.5, 0.8), ui::MouseButton::Left, 1, {});
+	app.ui().click(std::nullopt, at("#fade-out-display", 0.25, 0.5), ui::MouseButton::Left, 1, {});
+	choose(app, "#fade-in-interpolation", 2); // Linear
+	click(app, "#fade-editor-ok");
+	closes(app, "#fade-editor");
+	Json fadeIn = eventOf(app, events.first).at("fadeIn");
+	REQUIRE(fadeIn.at("points").size() == 1);
+	CHECK(near(fadeIn.at("points").at(0), 0.5, 0.8));
+	CHECK(fadeIn.at("interpolation") == "linear");
+	const Json fadeOut = eventOf(app, events.first).at("fadeOut");
+	REQUIRE(fadeOut.at("points").size() == 1);
+	CHECK(near(fadeOut.at("points").at(0), 0.75, 0.5));
+	CHECK(fadeOut.at("interpolation") == "spline");
+
+	// A drag moves a point, and a drag out of the display removes it: the fade has its shape again.
+	run(app, "audio.fadeEditor", "#fade-editor");
+	const Json shownIn = shown("#fade-in-display");
+	REQUIRE(shownIn.size() == 1);
+	CHECK(near(shownIn.at(0), 0.5, 0.8));
+	const Json shownOut = shown("#fade-out-display");
+	REQUIRE(shownOut.size() == 1);
+	CHECK(near(shownOut.at(0), 0.75, 0.5));
+	const Json box = element(app, "#fade-editor").at("box");
+	app.ui().drag(std::nullopt, at("#fade-in-display", 0.5, 0.8), at("#fade-in-display", 0.25, 0.6));
+	app.ui().drag(std::nullopt, at("#fade-out-display", 0.25, 0.5), at("#fade-out-display", 0.5, -0.5));
+	CHECK(element(app, "#fade-editor").at("box") == box); // the drags are the displays', not the dialog's
+	click(app, "#fade-editor-ok");
+	closes(app, "#fade-editor");
+	fadeIn = eventOf(app, events.first).at("fadeIn");
+	REQUIRE(fadeIn.at("points").size() == 1);
+	CHECK(near(fadeIn.at("points").at(0), 0.25, 0.6));
+	CHECK(eventOf(app, events.first).at("fadeOut") == Json{{"length", 0}, {"shape", "linear"}});
 }
 
 TEST_CASE("Apply in the fade dialog leaves it open, and Restore puts back what it showed and the events had", "[ui]")

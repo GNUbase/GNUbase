@@ -11,6 +11,7 @@
 #include "engine/midi/modifiers.h"
 #include "engine/time/tempomap.h"
 #include "platform/hosttime.h"
+#include "platform/log.h"
 #include "platform/midi/dummyport.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
@@ -79,8 +80,10 @@ namespace
 	// The project window at a dp ratio of 1 with the info line and the inspector shown.
 	struct Window
 	{
-		explicit Window(int width = 1200, std::vector<std::unique_ptr<midi::Backend>> backends = midi::makeBackends())
-			: app{{width, 600}, std::move(backends)}, display(app.appUi().showProject()), list(*app.appUi().trackList())
+		explicit Window(int width = 1200, std::vector<std::unique_ptr<midi::Backend>> backends = midi::makeBackends(),
+			int height = 600)
+			: app{{width, height}, std::move(backends)}, display(app.appUi().showProject()),
+			  list(*app.appUi().trackList())
 		{
 			app.setDpRatio(1.0F);
 			app.appUi().docking().setVisible("project", "infoLine", true);
@@ -123,6 +126,20 @@ namespace
 		{
 			app.ui().click(std::nullopt, {selector, 0, std::nullopt}, button, count, {});
 			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		void showAudioSends()
+		{
+			for (const char* section : {"basics", "routing"})
+			{
+				const std::string selector = std::string(".inspector [section=") + section + "]";
+				if (!hasClass(app, selector, "collapsed"))
+					click(selector + " .section-header");
+				REQUIRE(hasClass(app, selector, "collapsed"));
+			}
+			if (hasClass(app, ".inspector [section=sends]", "collapsed"))
+				click(".inspector [section=sends] .section-header");
+			REQUIRE(!hasClass(app, ".inspector [section=sends]", "collapsed"));
 		}
 
 		// Double-clicks a display or value field, types into it and presses Enter, or keys such as Ctrl+Enter.
@@ -169,6 +186,142 @@ namespace
 		ui::EventDisplay& display;
 		ui::TrackList& list;
 	};
+}
+
+TEST_CASE("the inspector audio sends edit routing and levels and offer a send context menu", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	CAPTURE(height);
+	Window window(1024, midi::makeBackends(), height);
+	const uint64_t audio = window.addTrack({{"type", "group"}, {"name", "Source"}});
+	const uint64_t effect = window.addTrack({{"type", "effect"}, {"name", "Return <FX>"}, {"format", "5.1"}});
+	const Json effectChannel = window.channel(effect).at("id");
+	const Json child = window.call("bus.add", {{"parent", effectChannel}, {"name", "Rear"}, {"parentChannels", {4, 5}}})
+						   .at("bus")
+						   .at("id");
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Source"));
+	REQUIRE(elements(window.app, ".inspector [section=sends] .audio-send").size() == 8);
+	window.showAudioSends();
+	const std::string destination = ".inspector select[control=send-1-destination]";
+	const Json choices = test::selectOptions(window.app, destination);
+	CHECK(std::any_of(choices.begin(), choices.end(), [&child](const Json& option)
+		{ return option.at("value") == child.dump() && option.at("text") == "Return <FX> / Rear"; }));
+	window.choose(destination, child.dump());
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("sends").at(0).at("destination") == child; }));
+	window.click(".inspector button[control=send-1-on]");
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("sends").at(0).at("on") == true; }));
+	window.click(destination, ui::MouseButton::Right);
+	REQUIRE(window.app.waitUntil([&] { return element(window.app, "#inspector-send-menu").at("visible") == true; }));
+	// The menu names an explicit position, even if another client changes it while the menu stays open.
+	window.call(
+		"channel.set", {{"channel", window.channel(audio).at("id")}, {"sends", {{{"send", 1}, {"preFader", true}}}}});
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return element(window.app, ".inspector button[control=send-1-preFader]")
+				.at("attributes")
+				.contains("checked");
+		}));
+	window.click("#inspector-send-menu .send-pre");
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("sends").at(0).at("preFader") == true; }));
+	window.call("history.undo");
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("sends").at(0).at("preFader") == false; }));
+	window.call("settings.set", {{"key", "audio.defaultSendLevel"}, {"value", -72}});
+	const std::string level = ".inspector valuefield[control=send-1-level]";
+	CHECK(attribute(window.app, level, "min") == "-144");
+	window.call("project.set", {{"maxVolume", 12.0}});
+	REQUIRE(window.app.waitUntil([&] { return attribute(window.app, level, "max") == "12"; }));
+	REQUIRE(window.app.waitUntil([&] { return attribute(window.app, level, "default") == "-72"; }));
+	window.app.ui().click(std::nullopt, {level, 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	// A second press on the field within the double-click time is a double click, which edits it as text, and a field
+	// that is edited can't be dragged: a click elsewhere, as a user would make, ends the click series first. (In a
+	// debug build the steps in between take longer than that, so the drag worked there.)
+	window.app.ui().click(
+		std::nullopt, {".inspector textdisplay.inspector-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("sends").at(0).at("level") == -72; }));
+	window.call(
+		"channel.set", {{"channel", window.channel(audio).at("id")}, {"sends", {{{"send", 1}, {"level", -12}}}}});
+	REQUIRE(window.shows(level, "-12"));
+	window.showAudioSends();
+	// LateDrag uses the control's current coordinates; unlike an automation click, it does not scroll to it.
+	window.app.ui().move(std::nullopt, {level, 0, std::nullopt});
+	const int64_t history = window.historyPosition();
+	const uint64_t reads = window.display.answers();
+	test::LateDrag drag(window.app, std::nullopt, level);
+	const double changed = drag.move(15, 1);
+	drag.release();
+	REQUIRE(changed < -12.0);
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.channel(audio).at("sends").at(0).at("level") == Catch::Approx(changed).margin(1e-5); }));
+	CHECK(window.historyPosition() == history + 1);
+	CHECK(window.display.answers() == reads);
+	window.call(
+		"channel.set", {{"channel", window.channel(audio).at("id")}, {"sends", {{{"send", 1}, {"destination", 0}}}}});
+	window.call("channel.set", {{"channel", effectChannel}, {"output", window.channel(audio).at("id")}});
+	REQUIRE(window.app.waitUntil([&] { return test::selectOptions(window.app, destination).size() == 2; }));
+	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "MIDI"}});
+	window.list.select({midi});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "MIDI"));
+	CHECK(hasClass(window.app, ".inspector [section=sends]", "unavailable"));
+	const uint64_t folder = window.addTrack({{"type", "folder"}, {"name", "Folder"}, {"groupChannel", true}});
+	window.list.select({folder});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Folder"));
+	CHECK(!hasClass(window.app, ".inspector [section=sends]", "unavailable"));
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Source"));
+	const Json folderChoices = test::selectOptions(window.app, destination);
+	const std::string folderChannel = window.channel(folder).at("id").dump();
+	CHECK(std::any_of(folderChoices.begin(), folderChoices.end(),
+		[&folderChannel](const Json& option) { return option.at("value") == folderChannel; }));
+}
+
+TEST_CASE("the project window builds its inspector and mixer without malformed markup", "[ui]")
+{
+	const test::TempDir dir;
+	const auto file = dir.path() / "project-markup.log";
+	{
+		const logging::Session session(file);
+		Window window;
+		const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Audio"}});
+		window.list.select({audio});
+		REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Audio"));
+		REQUIRE(window.app.waitUntil(
+			[&] { return elements(window.app, ".inspector [section=sends] .audio-send").size() == 8; }));
+	}
+	const std::string log = test::readText(file);
+	INFO(log);
+	CHECK(log.find("XML parse error") == std::string::npos);
+	CHECK(log.find("mismatched") == std::string::npos);
+}
+
+TEST_CASE("the inspector send context menu adds an effect for the selected tracks", "[ui]")
+{
+	const bool menu = GENERATE(false, true);
+	Window window;
+	const uint64_t first = window.addTrack({{"type", "audio"}, {"name", "First"}});
+	const uint64_t second = window.addTrack({{"type", "group"}, {"name", "Second"}});
+	window.list.select({first, second});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "First"));
+	REQUIRE(elements(window.app, ".inspector [section=sends] .audio-send").size() == 8);
+	window.showAudioSends();
+	if (menu)
+	{
+		window.click(".inspector select[control=send-1-destination]", ui::MouseButton::Right);
+		window.click("#inspector-send-menu .send-add-effect");
+	}
+	else
+	{
+		window.choose(".inspector select[control=send-1-destination]", "add");
+	}
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, "#add-track-dialog").size() == 1; }));
+	window.click("#add-track-confirm");
+	REQUIRE(window.app.waitUntil([&] { return window.channel(first).at("sends").at(0).at("destination") != 0; }));
+	CHECK(window.channel(second).at("sends").at(0).at("destination") ==
+		window.channel(first).at("sends").at(0).at("destination"));
+	window.call("history.undo");
+	CHECK(window.channel(first).at("sends").at(0).at("destination") == 0);
+	CHECK(window.channel(second).at("sends").at(0).at("destination") == 0);
 }
 
 TEST_CASE("the info line shows the first selected part, and its edits change every selected one, undoably", "[ui]")
@@ -437,7 +590,7 @@ TEST_CASE("Ctrl+Enter in the info line takes the first part's own value for all,
 	CHECK(window.part(second).at("position") == 16 * g_quarter);
 }
 
-TEST_CASE("the info line edits an audio event's volume", "[ui]")
+TEST_CASE("the info line edits an audio event's name and volume", "[ui]")
 {
 	Window window;
 	const uint64_t audio = window.addTrack({{"type", "audio"}, {"timeBase", "linear"}});
@@ -454,7 +607,10 @@ TEST_CASE("the info line edits an audio event's volume", "[ui]")
 	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("audioEvents").size() == 1; }));
 	window.display.select({event});
 	REQUIRE(window.shows("#info-line textdisplay[field=name]", "take"));
-	CHECK(element(window.app, "#info-line textdisplay[field=name]").at("attributes").contains("disabled"));
+	// The name is the event's own (#1313), its clip's while it has none.
+	window.type("#info-line textdisplay[field=name]", "Lead");
+	REQUIRE(window.app.waitUntil([&] { return window.find("audioEvents", event).at("name") == "Lead"; }));
+	CHECK(window.shows("#info-line textdisplay[field=name]", "Lead"));
 	CHECK_FALSE(hasClass(window.app, "#info-line [info-field=volume]", "unavailable"));
 	window.type("#info-line valuefield[field=volume]", "-6");
 	REQUIRE(window.app.waitUntil([&] { return window.find("audioEvents", event).at("volume") == -6.0; }));
@@ -982,6 +1138,59 @@ TEST_CASE("the default theme's inspector shows the selected track's color before
 	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Plain"));
 	REQUIRE(shows(""));
 	CHECK(swatch()->GetComputedValues().display() == Rml::Style::Display::None);
+}
+
+TEST_CASE("the default theme's info line shows the selected event's color before its name", "[ui]")
+{
+	// #1316: a swatch in the event's own color, or else its track's, which are user data; an event on a track without a
+	// color and without one of its own has none, and neither has a marker.
+	Window window;
+	const uint64_t keys = window.addTrack({{"type", "midi"}, {"name", "Keys"}, {"color", "#e12ad8"}});
+	const uint64_t plain = window.addTrack({{"type", "midi"}, {"name", "Plain"}});
+	const uint64_t verse = window.addPart(keys, 0, 4 * g_quarter, "Verse");
+	const uint64_t bridge = window.addPart(plain, 0, 4 * g_quarter, "Bridge");
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("midiParts").size() == 2; }));
+	const std::string selector = "#info-line .info-color";
+	const auto swatch = [&window, &selector]
+	{
+		window.app.shell().step(std::chrono::milliseconds(0));
+		Rml::Context& context = window.app.main().context();
+		Rml::Element* found = nullptr;
+		for (int i = 0; i < context.GetNumDocuments() && found == nullptr; ++i)
+			found = context.GetDocument(i)->QuerySelector(selector);
+		REQUIRE(found != nullptr);
+		return found;
+	};
+	const auto shows = [&](const std::string& color)
+	{ return window.app.waitUntil([&] { return attribute(window.app, selector, "color") == color; }); };
+
+	window.display.select({verse});
+	REQUIRE(window.shows("#info-line textdisplay[field=name]", "Verse"));
+	REQUIRE(shows("#e12ad8"));
+	CHECK(swatch()->GetComputedValues().background_color() == Rml::Colourb(0xe1, 0x2a, 0xd8, 255));
+	CHECK(swatch()->GetComputedValues().display() != Rml::Style::Display::None);
+	CHECK(swatch()->GetBox().GetSize().x > 0.0F);
+
+	// Its own color wins over its track's.
+	window.call("event.set", {{"events", {verse}}, {"color", "#20c040"}});
+	REQUIRE(shows("#20c040"));
+	CHECK(swatch()->GetComputedValues().background_color() == Rml::Colourb(0x20, 0xc0, 0x40, 255));
+
+	window.display.select({bridge});
+	REQUIRE(window.shows("#info-line textdisplay[field=name]", "Bridge"));
+	REQUIRE(shows(""));
+	CHECK(swatch()->GetComputedValues().display() == Rml::Style::Display::None);
+	window.call("event.set", {{"events", {bridge}}, {"color", "#2040c0"}});
+	REQUIRE(shows("#2040c0"));
+
+	// A marker has none.
+	window.addTrack({{"type", "marker"}});
+	const uint64_t marker =
+		window.call("marker.add", {{"position", 0}, {"name", "Intro"}}).at("marker").at("id").get<uint64_t>();
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("markers").size() == 1; }));
+	window.app.appUi().markerLines()->pick({marker});
+	REQUIRE(window.shows("#info-line textdisplay[field=name]", "Intro"));
+	REQUIRE(shows(""));
 }
 
 TEST_CASE("the inspector shows the selected track, and its controls change the track's channel", "[ui]")

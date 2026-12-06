@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* The list editor (ui/listeditor.h, docs/features/list-editor.md): its toolbar and filters bar, then a row per event
    with the event list's columns, the event display and the value display, and under the rows an empty row that
-   drawing can start in. Code places the events in percent of the event display, which shows the stretch the ruler
-   above it shows, and sets the value bars' width. Rows
-   get .selected and .inactive (outside the part editing mode), the tools and filters .checked; the themes color
-   them. */
+   drawing can start in, and the status line. Set up Window Layout hides the filters bar, the value display and the
+   status line. Code places the events in percent of the event display, which shows the stretch the ruler above it
+   shows, and sets the value bars' width. Rows get .selected and .inactive (outside the part editing mode), the tools
+   and filters .checked; the themes color them. */
 .list-editor
 {
 	flex: 1 1 0;
@@ -30,6 +30,30 @@
 .list-editor-toolbar valuefield
 {
 	width: 40dp;
+}
+
+.list-editor-toolbar .spacer
+{
+	flex: 1 1 0;
+}
+
+/* Set up Window Layout (pp. 1244, 1249-1250): the root gets .no-filters, .no-status-line and .no-value-display for
+   what it hides, and the event display takes the value display's room, in the header too, so the ruler stays over
+   it. */
+.list-editor.no-filters .list-editor-filters, .list-editor.no-value-display .list-value-lane,
+.list-editor.no-status-line .list-editor-status
+{
+	display: none;
+}
+
+/* The status line (p. 1250): the themes give its fields the project window's status line's look. */
+.list-editor-status
+{
+	flex-shrink: 0;
+	display: flex;
+	align-items: center;
+	height: 20dp;
+	padding: 0 6dp;
 }
 
 .list-editor-body
@@ -71,6 +95,13 @@
 .list-editor[tool=objectSelection] .list-cell[menu]
 {
 	cursor: pointer;
+}
+
+/* An event in the event display, which a drag with Alt (Opt) copies (p. 1255); not at a note's end, where a drag
+   resizes it: code names it in the event's pointer attribute (docs/features/pointers.md). */
+.list-editor .list-event[pointer=copy]
+{
+	cursor: copy;
 }
 
 .list-editor-rows
@@ -166,9 +197,12 @@
 	white-space: nowrap;
 }
 
+/* Border-box, so that the header's and the filler's spans are as wide as the rows' text displays, and the ruler lies
+   over the rows' event display. */
 .list-cell
 {
 	flex: 0 0 44dp;
+	box-sizing: border-box;
 	padding: 0 2dp;
 	overflow: hidden;
 	white-space: nowrap;

@@ -92,6 +92,25 @@ event-lanes, waveform, curve, ruler
 	display: block;
 }
 
+/* The fade display (ui/widgets.h): documents give it its size, code draws the curve and its points in two <curve>
+   elements over it, which leave the mouse to it. */
+fadedisplay
+{
+	display: block;
+	position: relative;
+	drag: drag;
+}
+
+fadedisplay curve
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
 /* Buttons, also with an icon, and the small toggle buttons of tracks and channels (mute, solo, record, monitor). */
 button
 {
@@ -915,6 +934,21 @@ meter .meter-peak
 	display: block;
 }
 
+/* The volume curve editor around the selected curve points (docs/features/volume-curves.md, reference manual p. 400).
+   Code sets where it is and the state class .shown. */
+.event-display .volume-curve-editor
+{
+	position: absolute;
+	display: none;
+	box-sizing: border-box;
+	pointer-events: none;
+}
+
+.event-display .volume-curve-editor.shown
+{
+	display: block;
+}
+
 .event-display .waveforms waveform
 {
 	position: absolute;
@@ -1716,6 +1750,13 @@ meter .meter-peak
 .event-display .event-area[pointer=repeat]
 {
 	cursor: pointer;
+}
+
+/* A drag with the copy tool modifier copies what it drags: an event the object selection tool's press drags, and a
+   selection range's contents on one of its tracks (docs/features/tools.md, reference manual pp. 270, 291). */
+.event-display .event-area[pointer=copy]
+{
+	cursor: copy;
 }
 
 /* The name of a tool chosen with a key command, for a moment, at the top of the event lanes; the document gives it
@@ -2587,6 +2628,45 @@ splitter.column .splitter-grip-horizontal
 	height: 24dp;
 }
 
+/* A movable strip's grip in its left padding, which a drag moves the strip by, and the drop indicator at the window's
+   top or bottom edge that shows where it goes (docs/features/docking.md, #1322). Both are out of the flow, so the
+   strip's content keeps its place. */
+.docking .movable
+{
+	position: relative;
+}
+
+.docking .strip-grip
+{
+	position: absolute;
+	left: 1dp;
+	top: 6dp;
+	bottom: 6dp;
+	width: 3dp;
+	drag: drag;
+	cursor: move;
+}
+
+.docking .strip-drop
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	height: 4dp;
+	z-index: 20;
+	pointer-events: none;
+}
+
+.docking .strip-drop.top
+{
+	top: 0;
+}
+
+.docking .strip-drop.bottom
+{
+	bottom: 0;
+}
+
 .docking [zone] tabset
 {
 	position: absolute;
@@ -2694,6 +2774,16 @@ splitter.column .splitter-grip-horizontal
 .info-root-transpose
 {
 	margin-left: 4dp;
+}
+
+/* The selected event's color swatch before its name (#1316), which only the default theme shows. */
+.info-color
+{
+	display: none;
+	flex-shrink: 0;
+	width: 10dp;
+	height: 10dp;
+	margin-right: 6dp;
 }
 
 .info-line textdisplay[field=name]
@@ -2990,6 +3080,14 @@ menuitem svg.effect-favorite
 	display: flex;
 	align-items: center;
 	height: 22dp;
+}
+
+/* A step of the Current Arranger Chain list, which a drag with Alt (Opt) copies (reference manual p. 410); not on the
+   step's buttons, where a press runs a command: code names it in the element under the mouse's pointer attribute
+   (docs/features/pointers.md). */
+.inspector-arranger-steps [pointer=copy]
+{
+	cursor: copy;
 }
 
 .inspector .arranger-row .name

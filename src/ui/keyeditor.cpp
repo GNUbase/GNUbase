@@ -5,6 +5,7 @@
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/chords.h"
 #include "engine/midi/controllerlanes.h"
+#include "engine/midi/functions.h"
 #include "engine/midi/quantizesettings.h"
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
@@ -12,7 +13,9 @@
 #include "ui/controllerlanes.h"
 #include "ui/cursors.h"
 #include "ui/docking.h"
+#include "ui/mixer.h"
 #include "ui/timeformat.h"
+#include "ui/widgetutils.h"
 
 #include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
@@ -101,7 +104,7 @@ namespace gnubase::ui
 		}
 
 		// The drum editor's tools (p. 1224): no trim, split or glue; the draw tool is the drumstick. The mute tool
-		// mutes on the Articulations lane, as the key editor's (#1684).
+		// mutes notes (p. 1243) and on the Articulations lane, as the key editor's (#679, #1684).
 		bool drumTool(KeyTool tool)
 		{
 			return tool != KeyTool::Trim && tool != KeyTool::Split && tool != KeyTool::Glue;
@@ -496,6 +499,10 @@ namespace gnubase::ui
 			// The toolbar's and the info line's setup panes.
 			setupPane("key-toolbar-setup" + m_menuSuffix, kind + "Toolbar") +
 			setupPane("key-info-setup" + m_menuSuffix, kind + "InfoLine") +
+			// The object selection tool's sizing modes (pp. 266, 1214, #1856).
+			R"(<menu id="key-select-menu)" + m_menuSuffix +
+			R"("><menuitem type="toggle" sizing="normal">Normal Sizing</menuitem>)"
+			R"(<menuitem type="toggle" sizing="timeStretch">Sizing Applies Time Stretch</menuitem></menu>)" +
 			// The info line's attributes (renderInfo), the last menu.
 			R"(<menu id="key-articulations-menu)" + m_menuSuffix + R"("/>)");
 		while (holder->HasChildNodes())
@@ -532,7 +539,15 @@ namespace gnubase::ui
 				}
 				if (const auto colors = values.find("ui.eventColors"); colors != values.end())
 					showSchemeColors(*colors);
+				if (const auto curve = values.find("editing.stretchCurve"); curve != values.end())
+					m_stretchCurve = curve->get<double>();
 			}));
+		m_binding.send("settings.get", {{"key", "editing.stretchCurve"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+					m_stretchCurve = result.value.at("value").get<double>();
+			});
 		m_binding.send("settings.get", {{"key", "ui.eventColors"}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
@@ -547,7 +562,45 @@ namespace gnubase::ui
 				m_toolboxOnRightClick = result.value.at("value").get<bool>();
 				showToolbox();
 			});
+		m_subscriptions.push_back(m_binding.on("midi.changed", [this](const engine::Event&) { askPorts(); }));
+		// The drum sound list follows the drum maps as they change from anywhere (MCP, Lua, the setup): the events
+		// carry the map, so the list shows a change without waiting for a project read.
+		for (const char* name : {"drumMap.added", "drumMap.changed", "drumMap.removed"})
+			m_subscriptions.push_back(m_binding.on(name,
+				[this, removed = std::string(name) == "drumMap.removed"](const engine::Event& event)
+				{
+					const auto maps = m_project.find("drumMaps");
+					if (maps == m_project.end() || !maps->is_array())
+						return;
+					const Json& changed = event.data.at("map");
+					const uint64_t id =
+						changed.is_object() ? changed.at("id").get<uint64_t>() : changed.get<uint64_t>();
+					Json updated = Json::array();
+					for (const Json& map : *maps)
+						if (map.at("id") != id)
+							updated.push_back(map);
+					if (!removed)
+						updated.push_back(changed);
+					m_project["drumMaps"] = std::move(updated);
+					if (m_drum)
+						show(m_project, m_view, m_read);
+				}));
 		showToolbox();
+	}
+
+	// The MIDI output ports for the drum sound list's Output chooser (p. 1238), as the inspector's lists them.
+	void KeyEditor::askPorts()
+	{
+		m_portsAsked = true;
+		m_binding.send("midi.ports", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				m_ports = result.value;
+				if (m_drum)
+					show(m_project, m_view, m_read); // fills the Output choosers
+			});
 	}
 
 	void KeyEditor::showSchemeColors(const Json& colors)
@@ -622,9 +675,12 @@ namespace gnubase::ui
 		{
 			const bool chosen = attribute(*button, "key-tool") == keyToolName(tool);
 			setClass(button, "checked", chosen);
-			// The chosen line tool's button opens the menu of its modes (p. 1186).
+			// The chosen line tool's button opens the menu of its modes (p. 1186), the object selection tool's that
+			// of its sizing modes (p. 266).
 			if (chosen && tool == KeyTool::Line)
 				button->SetAttribute("menu", "key-line-menu" + m_menuSuffix);
+			else if (chosen && tool == KeyTool::ObjectSelection)
+				button->SetAttribute("menu", "key-select-menu" + m_menuSuffix);
 			else if (button->HasAttribute("menu"))
 				button->RemoveAttribute("menu");
 		}
@@ -632,14 +688,17 @@ namespace gnubase::ui
 		for (const Rml::ObserverPtr<Rml::Element>& menu : m_menus)
 			if (const Rml::Element* element = menu.get())
 				for (int i = 0; i < element->GetNumChildren(); ++i)
-					if (Rml::Element* item = element->GetChild(i); item->HasAttribute("key-tool"))
+					if (Rml::Element* item = element->GetChild(i);
+						item->HasAttribute("key-tool") || item->HasAttribute("sizing"))
 					{
-						if (attribute(*item, "key-tool") == keyToolName(tool))
+						if (attribute(*item, "key-tool") == keyToolName(tool) ||
+							attribute(*item, "sizing") == (m_stretch ? "timeStretch" : "normal"))
 							item->SetAttribute("checked", "");
 						else
 							item->RemoveAttribute("checked");
 					}
 		root->SetAttribute("tool", keyToolName(tool));
+		root->SetAttribute("sizing", m_stretch ? "timeStretch" : "normal");
 		if (const Rml::Element* menu = m_menus.size() > 1 ? m_menus[1].get() : nullptr)
 			for (int i = 0; i < menu->GetNumChildren(); ++i)
 				if (Rml::Element* item = menu->GetChild(i);
@@ -706,7 +765,7 @@ namespace gnubase::ui
 						item.start + note.at("position").get<int64_t>(), note.at("length").get<int64_t>(),
 						note.at("pitch").get<int>(), note.at("velocity").get<double>(),
 						note.at("releaseVelocity").get<double>(), note.at("channel").get<int>(), item.editable,
-						note.value("articulations", std::vector<std::string>()),
+						note.value("mute", false), note.value("articulations", std::vector<std::string>()),
 						note.value("expressions", Json::array())});
 			}
 		// While a selection that select() sent is unanswered, the view can be older than it, such as the editor.changed
@@ -1113,8 +1172,8 @@ namespace gnubase::ui
 			if (!listed(note.pitch))
 				continue;
 			rml += R"(<div class="key-note)" + std::string(diamonds() ? " drum-note" : "") +
-				(note.editable ? "" : " inactive") + R"(" part=")" + std::to_string(note.part) + R"(" note=")" +
-				std::to_string(note.id) + R"(">)";
+				(note.editable ? "" : " inactive") + (note.mute ? " muted" : "") + R"(" part=")" +
+				std::to_string(note.part) + R"(" note=")" + std::to_string(note.id) + R"(">)";
 			if (expression)
 			{
 				// Scan the points only for kinds this note uses, while keeping the expressions' drawing order.
@@ -1141,10 +1200,12 @@ namespace gnubase::ui
 				{
 					Rml::Element* shown = notes->GetChild(i);
 					setClass(shown, "selected", selected(*found));
-					// Selected and inactive notes keep the style sheets' look.
+					// Selected, inactive and muted notes keep the style sheets' look.
 					const auto color = m_noteColors.find({found->part, found->id});
 					const std::string wanted =
-						color == m_noteColors.end() || selected(*found) || !found->editable ? "" : color->second;
+						color == m_noteColors.end() || selected(*found) || !found->editable || found->mute
+						? ""
+						: color->second;
 					if (attribute(*shown, "color") == wanted)
 						continue;
 					if (wanted.empty())
@@ -1161,7 +1222,11 @@ namespace gnubase::ui
 		placeItems();
 
 		if (m_drum)
+		{
+			if (!m_portsAsked)
+				askPorts();
 			renderDrumMap();
+		}
 		// The keys of selected notes are lit (p. 1204), and the drum sounds of selected notes.
 		Rml::ElementList keys;
 		root->QuerySelectorAll(keys, ".key-editor-key");
@@ -2194,6 +2259,11 @@ namespace gnubase::ui
 			m_lineMode = attribute(target, "line-mode");
 			setTool(KeyTool::Line);
 		}
+		else if (target.HasAttribute("sizing"))
+		{
+			m_stretch = attribute(target, "sizing") == "timeStretch";
+			setTool(KeyTool::ObjectSelection);
+		}
 		else if (target.HasAttribute("drum-map") || target.HasAttribute("drum-map-action"))
 		{
 			drumMapMenu(target);
@@ -2491,7 +2561,13 @@ namespace gnubase::ui
 		case KeyTool::Line:
 			startLine(ticks);
 			return;
-		case KeyTool::Mute: // only on the Articulations lane: notes have no mute yet (#679)
+		case KeyTool::Mute:
+			// A click mutes or unmutes the note, a drag from the empty grid the notes its rectangle touches
+			// (p. 1139).
+			if (pressed != nullptr)
+				toggleMute({pressed});
+			else
+				m_gesture = Gesture::Select;
 			return;
 		case KeyTool::Glue:
 		{
@@ -2812,13 +2888,24 @@ namespace gnubase::ui
 			m_view.value("acousticFeedback", false) && m_gesture == Gesture::Move && to >= 0 && m_sounding)
 			if (const int now = landed(*m_pressed, m_pressed->start + dt, to); m_sounding->second != now)
 				sound(now);
+		// With Sizing Applies Time Stretch the notes show where the release puts them.
+		const engine::midi::StretchSpan span =
+			stretching(m_gesture) ? timeStretch(m_gesture == Gesture::ResizeEnd, dt) : engine::midi::StretchSpan{};
 		for (int i = 0; i < notes->GetNumChildren(); ++i)
 		{
 			Rml::Element* element = notes->GetChild(i);
 			const Note* shown = noteOf(element);
 			if (shown == nullptr || !selected(*shown))
 				continue;
-			if (m_gesture == Gesture::Move)
+			if (stretching(m_gesture))
+			{
+				const int64_t start = span.unchanged() ? shown->start : span.at(shown->start);
+				const int64_t length = span.unchanged()
+					? shown->length
+					: std::max<int64_t>(span.at(shown->start + shown->length) - start, 1);
+				place(*element, start, length, landed(*shown, start, shown->pitch));
+			}
+			else if (m_gesture == Gesture::Move)
 			{
 				const int to = shifted(shown->pitch, rows);
 				place(*element, shown->start + dt, shown->length,
@@ -2905,9 +2992,11 @@ namespace gnubase::ui
 		const float x1 = std::max(pressedX, mouseX);
 		const float y0 = std::min(pressedY, mouseY);
 		const float y1 = std::max(pressedY, mouseY);
-		// Shift adds the notes in it to the selection, Ctrl (Cmd) toggles them within it.
+		// Shift adds the notes in it to the selection, Ctrl (Cmd) toggles them within it; the mute tool toggles their
+		// mute.
 		const bool keep = m_pressShift || m_pressCtrl;
 		std::vector<std::pair<uint64_t, uint64_t>> selection = keep ? m_selection : decltype(m_selection){};
+		std::vector<const Note*> touched;
 		for (int i = 0; i < notes->GetNumChildren(); ++i)
 		{
 			Rml::Element* element = notes->GetChild(i);
@@ -2918,13 +3007,32 @@ namespace gnubase::ui
 			const Rml::Vector2f size = element->GetBox().GetSize(Rml::BoxArea::Border);
 			if (corner.x >= x1 || corner.x + size.x <= x0 || corner.y >= y1 || corner.y + size.y <= y0)
 				continue;
+			touched.push_back(note);
 			const auto found = std::find(selection.begin(), selection.end(), std::make_pair(note->part, note->id));
 			if (found == selection.end())
 				selection.emplace_back(note->part, note->id);
 			else if (m_pressCtrl)
 				selection.erase(found);
 		}
-		select(std::move(selection));
+		if (m_tool == KeyTool::Mute)
+			toggleMute(touched);
+		else
+			select(std::move(selection));
+	}
+
+	void KeyEditor::toggleMute(const std::vector<const Note*>& notes)
+	{
+		std::map<uint64_t, Json> changes;
+		for (const Note* note : notes)
+		{
+			Json change = noteChange(note->id);
+			change["mute"] = !note->mute;
+			changes[note->part].push_back(std::move(change));
+		}
+		Json commands = Json::array();
+		for (auto& [part, each] : changes)
+			commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", std::move(each)}}}});
+		edit("Change notes", std::move(commands)); // the name of note.set's step (#2014)
 	}
 
 	void KeyEditor::placeTrimLine(const Rml::Event& event)
@@ -3162,6 +3270,11 @@ namespace gnubase::ui
 		const int64_t dt = delta(gesture, ticks, rows);
 		if (dt == 0 && rows == 0)
 			return;
+		if (stretching(gesture))
+		{
+			stretch(end, dt);
+			return;
+		}
 		std::map<uint64_t, Json> changes;
 		for (const Note* note : selectedNotes())
 		{
@@ -3205,6 +3318,61 @@ namespace gnubase::ui
 			commands.push_back(
 				{{"command", "controller.set"}, {"parameters", {{"part", part}, {"controllers", items}}}});
 		edit("Change notes", std::move(commands));
+	}
+
+	engine::midi::StretchSpan KeyEditor::timeStretch(bool end, int64_t dt) const
+	{
+		// The selection's span, in project ticks, and the span it gets: the resized edge moves by dt, bent by the
+		// Stretch Curve setting.
+		const std::vector<const Note*> notes = selectedNotes();
+		if (notes.empty())
+			return {};
+		engine::midi::StretchSpan span{
+			std::numeric_limits<int64_t>::max(), std::numeric_limits<int64_t>::min(), 0, 0, m_stretchCurve};
+		for (const Note* note : notes)
+		{
+			span.from = std::min(span.from, note->start);
+			span.to = std::max(span.to, note->start + note->length);
+		}
+		span.newFrom = end ? span.from : std::min(span.from + dt, span.to - 1);
+		span.newTo = end ? std::max(span.to + dt, span.from + 1) : span.to;
+		for (const Note* note : notes)
+			for (const Part& part : m_parts)
+				if (part.id == note->part && span.at(note->start) < part.start)
+					return {}; // nothing moves before its part
+		return span;
+	}
+
+	bool KeyEditor::stretching(Gesture gesture) const
+	{
+		// Only the object selection tool's resizes: the drumstick resizes with Show Note Length too (p. 1242).
+		return m_stretch && m_tool == KeyTool::ObjectSelection &&
+			(gesture == Gesture::ResizeStart || gesture == Gesture::ResizeEnd);
+	}
+
+	void KeyEditor::stretch(bool end, int64_t dt)
+	{
+		const engine::midi::StretchSpan span = timeStretch(end, dt);
+		if (span.unchanged())
+			return;
+		// midi.stretch scales the notes, their expression points and the selected controller events in the span
+		// together (p. 266), the notes of every part in one undo step.
+		std::set<uint64_t> parts;
+		Json notes = Json::array();
+		for (const Note* note : selectedNotes())
+		{
+			parts.insert(note->part);
+			notes.push_back(note->id);
+		}
+		Json controllers = Json::array();
+		for (const Json& selected : m_view.value("controllerSelection", Json::array()))
+		{
+			parts.insert(selected.at("part").get<uint64_t>());
+			controllers.push_back(selected.at("controller"));
+		}
+		m_binding.send("midi.stretch",
+			{{"parts", parts}, {"notes", std::move(notes)}, {"controllers", std::move(controllers)},
+				{"length", span.newTo - span.newFrom}, {"anchor", end ? "start" : "end"}, {"curve", span.curve}});
 	}
 
 	void KeyEditor::releaseOutside(Rml::Event& event)
@@ -3547,8 +3715,8 @@ namespace gnubase::ui
 	}
 
 	// The drum sound list (pp. 1233-1234): a row per sound in the map's order with its pitch, and with a map its name,
-	// mute button, snap, I-note, O-note, channel and output, which a double click edits; without a map only the
-	// pitches.
+	// mute button, snap, I-note, O-note, channel and output, which a double click edits, the output as a pop-up of
+	// the MIDI output ports (p. 1238); without a map only the pitches.
 	std::string KeyEditor::soundsRml() const
 	{
 		const Json* map = activeMap();
@@ -3567,7 +3735,8 @@ namespace gnubase::ui
 			{
 				const Json& sound = map->at("sounds").at(static_cast<size_t>(pitch));
 				const Json& channel = sound.at("channel");
-				const std::string output = sound.at("output").get<std::string>();
+				const std::string channelText =
+					channel.is_null() ? std::string("Any") : std::to_string(channel.get<int>() + 1);
 				rml += std::string(R"(<button class="drum-sound-mute)") +
 					(sound.at("mute").get<bool>() ? " checked" : "") + R"(" title="Mute">M</button>)" +
 					R"(<textdisplay class="drum-sound-name" sound-field="name" title="Drum Sound" value=")" +
@@ -3575,9 +3744,9 @@ namespace gnubase::ui
 					field("snap", "Snap", sound.at("snap").get<std::string>()) +
 					field("iNote", "I-Note", engine::midi::pitchName(sound.at("iNote").get<int>())) +
 					field("oNote", "O-Note", engine::midi::pitchName(sound.at("oNote").get<int>())) +
-					field("channel", "Channel",
-						channel.is_null() ? std::string("Any") : std::to_string(channel.get<int>() + 1)) +
-					field("output", "Output", output.empty() ? std::string("Default") : output);
+					field("channel", "Channel", channelText) +
+					R"(<select class="drum-sound-field drum-sound-output" sound-field="output" title="Output" pitch=")" +
+					std::to_string(pitch) + R"("></select>)";
 			}
 			else if (const std::string& name = names.at(static_cast<size_t>(pitch)); !name.empty())
 			{
@@ -3602,11 +3771,26 @@ namespace gnubase::ui
 			rows->SetInnerRML(rml);
 		}
 		if (Rml::Element* keys = root->QuerySelector(".key-editor-keys"))
+		{
 			if (std::string rml = soundsRml(); rml != m_soundsRml)
 			{
 				keys->SetInnerRML(rml);
 				m_soundsRml = std::move(rml);
 			}
+			// Each sound's Output as a pop-up of the MIDI output ports (p. 1238): Default, the ports, and one that
+			// isn't there now last, as unavailable.
+			Rml::ElementList outputs;
+			keys->QuerySelectorAll(outputs, "select[sound-field=output]");
+			for (Rml::Element* select : outputs)
+			{
+				const Json& sound = map->at("sounds").at(static_cast<size_t>(std::stoi(attribute(*select, "pitch"))));
+				const std::string output = sound.at("output").get<std::string>();
+				widgets::Options choices{{"", "Default"}};
+				widgets::Options ports = midiOutputPortChoices(m_ports, output);
+				choices.insert(choices.end(), ports.begin(), ports.end());
+				widgets::fill(*select, choices, output);
+			}
+		}
 		setInner(root->QuerySelector("#drum-map"),
 			map != nullptr ? Rml::StringUtilities::EncodeRml(map->at("name").get<std::string>()) : "No Drum Map");
 		// The Map menu (p. 1234): No Drum Map and the project's maps, the track's checked, then the Drum Map Setup's
@@ -3689,7 +3873,13 @@ namespace gnubase::ui
 		}
 		else if (field == "output")
 		{
-			sound["output"] = text == "Default" ? std::string() : text;
+			// The Output chooser's value: "" or "Default" for the track's output, else the port's key (p. 1238).
+			const std::string output = text.empty() || text == "Default" ? std::string() : text;
+			// Filling the chooser after the map changed elsewhere sends a change too, with the value the map has:
+			// not a choice, and sending it back would only announce the same map again.
+			if (output == map->at("sounds").at(static_cast<size_t>(pitch)).at("output").get<std::string>())
+				return;
+			sound["output"] = output;
 		}
 		else if (field == "channel")
 		{

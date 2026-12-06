@@ -733,6 +733,15 @@ namespace gnubase::engine::settings
 					"Strum's random variation (MIDI > Functions > Strum, #1856): up to this part of the spacing "
 					"added to each note's offset, 0 to 1.",
 					Json{{"type", "number"}, {"minimum", 0}, {"maximum", 1}}, 0.0, true},
+				{"editing.stretchFactor",
+					"Stretch's factor (MIDI > Functions > Stretch, #1856): how many times as long the selected notes' "
+					"span gets, from its start, 0.1 to 10.",
+					Json{{"type", "number"}, {"minimum", 0.1}, {"maximum", 10}}, 2.0, true},
+				{"editing.stretchCurve",
+					"Stretch Curve (#1856): bends MIDI > Functions > Stretch and the key editor's Sizing Applies Time "
+					"Stretch, -1 to 1: 0 is linear, above 0 a ritardando, the notes coming gradually further apart, "
+					"below 0 an accelerando.",
+					Json{{"type", "number"}, {"minimum", -1}, {"maximum", 1}}, 0.0, true},
 				{"editing.onImportAudio",
 					"What importing audio files in the project window does (reference manual p. 357): "
 					"openOptionsDialog opens the Import Options dialog, useSettings imports at once with the "
@@ -1081,6 +1090,10 @@ namespace gnubase::engine::settings
 					"Show Project Location on Projects' Page: the start screen shows hub.useDefaultLocation, "
 					"hub.defaultLocation and hub.projectFolderName.",
 					Json{{"type", "boolean"}}, false},
+				{"hub.userLocations",
+					"The user locations: folders where the user keeps projects, in the order the start screen lists "
+					"their projects (project.inLocations).",
+					Json{{"type", "array"}, {"items", {{"type", "string"}}}}, Json::array()},
 				{"project.autoSave",
 					"Saves a copy of a project with unsaved changes every project.autoSaveInterval minutes into the "
 					"folder Auto Saves of its project folder (see project.autoSave).",
@@ -1180,6 +1193,9 @@ namespace gnubase::engine::settings
 				{"ui.smallestTrackHeightForName",
 					"The lowest track lane, in dp, that shows the names of its events and parts.",
 					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 400}}, 28, true},
+				{"ui.appendClipName",
+					"Whether audio events with a name of their own show their clip's name after it, in brackets.",
+					Json{{"type", "boolean"}}, false, true},
 				{"ui.waveformBrightness",
 					"The brightness of audio events' waveforms in the event display, in percent: 50 as the theme "
 					"draws them, less dims them, more lightens them.",
@@ -1381,7 +1397,9 @@ namespace gnubase::engine::settings
 					"program (Programs: on MIDI tracks their channel.set program and bank, by their device's "
 					"patches with one; on instrument tracks their instrument's programs, instrument.loadProgram), "
 					"editInPlace (MIDI and instrument tracks: Edit In-Place, which opens and closes "
-					"the track's in-place editor), on the tempo track tempoTrack (Activate Tempo "
+					"the track's in-place editor), channelConfiguration (audio, group and effect tracks: Channel "
+					"Configuration, which switches the channel between mono and stereo, "
+					"channel.switchMonoStereo), on the tempo track tempoTrack (Activate Tempo "
 					"Track), currentTempo (Current Tempo) and tempoType (Type of New Tempo Points), for marker tracks "
 					"addPositionMarker (Add Position Marker), addCycleMarker (Add Cycle Marker), activateMarkerTrack "
 					"(Activate Track) and the menus markerLocate (Locate), markerCycle (Cycle) and markerZoom (Zoom), "
@@ -1412,11 +1430,13 @@ namespace gnubase::engine::settings
 												"activateMarkerTrack", "markerLocate", "markerCycle", "markerZoom",
 												"groupEditing", "signatureLock", "signatureOptions", "arrangerChain",
 												"arrangerItem", "arrangerRepeat", "arrangerMode", "arrangerEditor",
-												"editInPlace", "program"}}}}}}},
-					Json{{"audio", {"mute", "solo", "record", "monitor", "read"}},
+												"editInPlace", "program", "channelConfiguration"}}}}}}},
+					Json{{"audio", {"mute", "solo", "record", "monitor", "read", "channelConfiguration"}},
 						{"instrument", {"mute", "solo", "record", "monitor", "read"}},
-						{"midi", {"mute", "solo", "record", "monitor", "read"}}, {"group", {"mute", "solo", "read"}},
-						{"effect", {"mute", "solo", "read"}}, {"folder", {"mute", "solo", "read", "groupEditing"}},
+						{"midi", {"mute", "solo", "record", "monitor", "read"}},
+						{"group", {"mute", "solo", "read", "channelConfiguration"}},
+						{"effect", {"mute", "solo", "read", "channelConfiguration"}},
+						{"folder", {"mute", "solo", "read", "groupEditing"}},
 						{"marker",
 							{"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate",
 								"markerCycle", "markerZoom"}},

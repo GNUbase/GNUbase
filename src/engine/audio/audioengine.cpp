@@ -42,6 +42,9 @@ namespace gnubase::engine
 		constexpr time::Samples g_maxRollAmount = time::Samples{3600} * 768000; // in transport.set's schema too
 		constexpr auto g_startWait = std::chrono::seconds(2);    // for the streams before playback starts or locates
 		constexpr auto g_offlineWait = std::chrono::seconds(30); // for the streams before an offline block
+		// For the streams where external sync will start or move playback, before the follower lets it go there
+		// (#2318): the cue thread waits for them after cueing a published chase.
+		constexpr auto g_followCueWait = std::chrono::milliseconds(500);
 		// Rounds of the offline wait for the samplers' samples (10 minutes of 30 s) before a render gives up (#1343).
 		constexpr int g_offlineSampleRounds = 20;
 		constexpr size_t g_offlineMidi = 1024;                 // MIDI messages per block another device renders
@@ -265,7 +268,7 @@ namespace gnubase::engine
 	}
 
 	void AudioEngine::cue(time::Samples position, bool playing, time::Samples window, bool wait, time::Samples enter,
-		time::Samples playsOn)
+		time::Samples playsOn, bool starting)
 	{
 		Playback::Cue cue;
 		cue.position = position;
@@ -294,6 +297,7 @@ namespace gnubase::engine
 		}
 		cue.enter = enter;
 		cue.playsOn = playsOn;
+		cue.starting = starting;
 		m_playback.cue(cue);
 		if (wait)
 			m_playback.waitUntilBuffered(g_startWait);
@@ -339,6 +343,8 @@ namespace gnubase::engine
 					}
 					Playback::Cue cue;
 					cue.window = static_cast<time::Samples>(g_cueSeconds * m_device->format().sampleRate);
+					std::pair<uint64_t, time::Samples> chaseAnswer{
+						0, 0}; // the chase cued under the lock, answered after it
 					{
 						// Held while it cues, and taken by cueStart before it announces a start, so that a cue made
 						// before a start doesn't come after its exact cue. The state is only read under m_cueMutex, so
@@ -392,6 +398,25 @@ namespace gnubase::engine
 						// A generation neither kept plan has: skip this pass, the next one catches up (#885).
 						if (plan != nullptr)
 							m_playback.cue(cue);
+						// External sync's start or move (#2318): while the follower waits for its cue, cue
+						// where it will move playback. The wait for the voices and the answer go after the
+						// lock's scope below, so that a start on the command thread doesn't wait for them.
+						const auto [chaseTarget, chaseSequence] = m_sync.cueTarget();
+						if (chaseSequence != 0 && plan != nullptr)
+						{
+							Playback::Cue follow = cue;
+							follow.position = chaseTarget;
+							follow.playing = true;
+							follow.starting = true;
+							follow.enter = chaseTarget;
+							m_playback.cue(follow);
+							chaseAnswer = {chaseSequence, chaseTarget};
+						}
+					}
+					if (chaseAnswer.first != 0)
+					{
+						m_playback.waitUntilBuffered(g_followCueWait);
+						m_sync.acknowledgeCue(chaseAnswer.first, chaseAnswer.second);
 					}
 					m_audition.cue(cue.window, true);
 					std::this_thread::sleep_for(g_cueInterval);
@@ -538,9 +563,16 @@ namespace gnubase::engine
 			const auto block = static_cast<uint32_t>(std::min<uint64_t>(format.blockSize, frames - done));
 			const time::Samples countInStart = m_transport.countInStart(); // playback starts there after it
 			cue(countInStart >= 0 ? countInStart : m_transport.position(), false, block, false);
+			// External sync's start or move (#2318): cue where the follower will move playback, so that the block
+			// it lands on plays with voices, not silence; answer it once they are buffered, before the block.
+			const auto [chaseTarget, chaseSequence] = m_sync.cueTarget();
+			if (chaseSequence != 0)
+				cue(chaseTarget, true, block, false, chaseTarget, -1, true);
 			m_audition.cue(block, false);
 			m_playback.waitUntilBuffered(g_offlineWait);
 			m_audition.waitUntilBuffered(g_offlineWait);
+			if (chaseSequence != 0)
+				m_sync.acknowledgeCue(chaseSequence, chaseTarget);
 			// And for the recorder's disk thread: a recording made offline loses no input (#531).
 			if (!m_recorder.waitForChunks(g_offlineWait))
 				logging::warning("The render didn't wait any longer for the recorder: input to record may be lost");
@@ -1126,7 +1158,8 @@ namespace gnubase::engine
 		std::vector<plugins::SlotInstances::Wanted> wanted;
 		for (const RenderChannel& channel : snapshot.channels)
 			for (const RenderSlot& slot : channel.slots)
-				wanted.push_back({&slot, static_cast<uint32_t>(channelCount(channel.format))});
+				// A split slot's node runs in at least stereo (#638), so its plugin is made for that many channels.
+				wanted.push_back({&slot, static_cast<uint32_t>(channelCount(slotNodeFormat(channel.format, slot)))});
 		const audio::DeviceFormat& format = m_device->format();
 		m_slots->update(wanted, format.sampleRate, format.blockSize);
 		// Latency constraining (the user settings audio.constrainLatency and audio.constrainLatencyThreshold,
@@ -1200,9 +1233,9 @@ namespace gnubase::engine
 		// A MIDI or instrument track's chase is told by its automation when the track is heard again after playback
 		// moved while it was silent, or ran while it was soloed out or disabled (AutomationPlayer::heardAgain). The
 		// channel's state is there from the graph before, which had the track while it wasn't heard.
-		const auto chaseTrack = [this](const RenderChannel& channel)
+		const auto chaseTrack = [this](const RenderChannel& channel, MidiSequence& sequence)
 		{
-			ChaseTrack track = makeChaseTrack(channel.controllers, channel.midiParts);
+			ChaseTrack track = makeChaseTrack(channel.controllers, channel.midiParts, sequence);
 			if (const auto state = m_channelStates.find(channel.id); state != m_channelStates.end())
 			{
 				track.heardAgain = state->second->automation.heardAgain();
@@ -1270,12 +1303,12 @@ namespace gnubase::engine
 			// (MidiSequence::chaseIntoStrip), which learns its pedals from it and, muted by the button, keeps the
 			// values for unmuting (ChannelStrip::chaseFrom). Both are told when the track is heard again, so that its
 			// strip learns the pedals that the instrument's chase presses then.
-			sequence->chase.push_back(chaseTrack(channel));
+			sequence->chase.push_back(chaseTrack(channel, *sequence));
 			sequence->chaseIntoStrip = routed.count(channel.id) != 0;
 			if (channel.type == TrackType::Instrument)
 				for (const ObjectId source : sources[channel.id])
 					if (!routed.at(source)->muted)
-						sequence->chase.push_back(chaseTrack(*routed.at(source)));
+						sequence->chase.push_back(chaseTrack(*routed.at(source), *sequence));
 			sequencer->setSequence(std::move(sequence));
 			sequencer->setChase(m_chase);
 			sequencers[channel.id] = sequencer;
@@ -1612,10 +1645,10 @@ namespace gnubase::engine
 				if (channel.output.kind == RenderTarget::Kind::Channel)
 					sourceStrip->chaseFrom(sequencer->second->stripChase(), channel.muted);
 				// Every sequencer has the same chase settings (setChase).
-				const std::vector<uint16_t> chaseKinds = channelChaseKinds(channel);
+				const std::vector<uint32_t> chaseKinds = channelChaseKinds(channel);
 				std::vector<graph::ProcessEvent> kinds;
 				kinds.reserve(chaseKinds.size());
-				for (const uint16_t kind : chaseKinds)
+				for (const uint32_t kind : chaseKinds)
 					kinds.push_back(chaseKindEvent(kind));
 				sourceStrip->chasedWhenHeard(std::move(kinds), sequencer->second);
 				sourceStrip->playsProject(snapshot.opened);
@@ -1710,7 +1743,7 @@ namespace gnubase::engine
 				if (bus != snapshot.busses.end() && (bus->volume != 0.0 || !(bus->sections == ChannelSections{})))
 					state->busGraphCapture = true;
 				node.processor = std::make_shared<BusStrip>(state, bus != snapshot.busses.end() ? bus->volume : 0.0,
-					bus != snapshot.busses.end() ? bus->sections : ChannelSections{});
+					bus != snapshot.busses.end() ? bus->sections : ChannelSections{}, m_meterPosition);
 			}
 		for (graph::NodeDesc& node : desc.nodes)
 			if (node.kind == graph::NodeKind::Listen)

@@ -10,6 +10,7 @@
 #include "engine/analysis/onsets.h"
 #include "engine/audio/playback.h"
 #include "engine/audiofile/audiofile.h"
+#include "engine/document/audioquantize.h"
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
@@ -247,8 +248,8 @@ namespace gnubase::engine
 			const MediaFile& media = project.media.at(source.media);
 			const auto map = warpMap(project, event);
 			const auto edges = warpedClipEdges(source, media.length, map);
-			const GainRamp fadeIn{edges.start, edges.fadeInEnd, source.fadeIn.shape, false};
-			const GainRamp fadeOut{edges.fadeOutStart, edges.end, source.fadeOut.shape, true};
+			const GainRamp fadeIn{edges.start, edges.fadeInEnd, source.fadeIn, false};
+			const GainRamp fadeOut{edges.fadeOutStart, edges.end, source.fadeOut, true};
 			auto reader = AudioFileReader::open(media.path);
 			const auto preset = dsp::stretchPresetFromString(source.warp.preset).value_or(dsp::StretchPreset::Quality);
 			if (warped(source))
@@ -672,7 +673,7 @@ namespace gnubase::engine
 					"history.transaction", {{"description", "Detect hitpoints"}, {"commands", Json::array({set})}});
 				return result.at("results").at(0);
 			},
-			{}, subject);
+			{}, subject, clip);
 	}
 
 	void registerHitpointCommands(ProjectModel& model, Engine& engine, Jobs& jobs)
@@ -916,21 +917,29 @@ namespace gnubase::engine
 				"last to the event's end, returning them in regions; markers adds a position marker at each to the "
 				"active marker track (adding one without), returning them in markers; groove makes the project's "
 				"quantize settings a groove of them, as long as the event and starting where it does "
-				"(quantize.set), returning those settings in quantize; midiNotes adds a MIDI part as long as the "
-				"event with a note at each, to track (a MIDI or instrument track, such as the first selected one) or "
-				"to a new MIDI track named after the clip, returning track and part. The notes have pitch (default "
+				"(quantize.set), returning those settings in quantize; warpMarkers adds a warp marker to the clip at "
+				"each, where it changes nothing yet, for quantizing the audio or Free Warp (p. 645), except where "
+				"there is one or it wouldn't fit between its neighbors, and fails if it adds none, returning their "
+				"clip "
+				"frames in warpMarkers; "
+				"midiNotes adds a MIDI part as long as the "
+				"event with a note at each, to track (a MIDI or instrument track, such as the first selected one), "
+				"where it removes the unlocked parts earlier midiNotes made (p. 647), or to a new MIDI track named "
+				"after the clip, returning track and part. The notes have pitch (default "
 				"36, C1) and length (ticks, default a sixteenth); velocityMode dynamic (the default) gives the "
 				"loudest hitpoint velocity 1 and the others less as their peaks are quieter, fixed gives every note "
 				"velocity (0-1, default 100/127).",
-				objectSchema({{"event", integer},
-								 {"create",
-									 {{"type", "string"},
-										 {"enum", {"slices", "events", "regions", "markers", "groove", "midiNotes"}}}},
-								 {"velocityMode", {{"type", "string"}, {"enum", {"dynamic", "fixed"}}}},
-								 {"velocity", number}, {"pitch", integer}, {"length", integer}, {"track", integer}},
+				objectSchema(
+					{{"event", integer},
+						{"create",
+							{{"type", "string"},
+								{"enum",
+									{"slices", "events", "regions", "markers", "groove", "warpMarkers", "midiNotes"}}}},
+						{"velocityMode", {{"type", "string"}, {"enum", {"dynamic", "fixed"}}}}, {"velocity", number},
+						{"pitch", integer}, {"length", integer}, {"track", integer}},
 					{"event", "create"}),
 				objectSchema({{"events", ids}, {"regions", ids}, {"markers", ids}, {"quantize", {{"type", "object"}}},
-					{"track", integer}, {"part", integer}}),
+					{"warpMarkers", ids}, {"track", integer}, {"part", integer}}),
 				false},
 			"Create from hitpoints",
 			[&model](Project& project, CommandContext& context)
@@ -1007,6 +1016,20 @@ namespace gnubase::engine
 								.at("id"));
 					return Json{{"markers", markers}};
 				}
+				if (create == "warpMarkers")
+				{
+					Clip& warped = project.clips.at(clip.id);
+					const time::Samples length = project.media.at(warped.media).length;
+					Json added = Json::array();
+					for (const Hitpoint* point : points)
+						if (addNeutralMarker(warped, length, point->position))
+							added.push_back(point->position);
+					require(!added.empty(),
+						"clip " + std::to_string(clip.id) +
+							" has a warp marker at each hitpoint already, or none fits");
+					context.emit("clip.changed", {{"clip", toJson(warped)}});
+					return Json{{"warpMarkers", added}};
+				}
 				const EventSpan span = eventSpan(project, event);
 				const time::Ticks start = ticksOf(project, span.start);
 				const time::Ticks length = std::max<time::Ticks>(1, ticksOf(project, span.end) - start);
@@ -1029,6 +1052,13 @@ namespace gnubase::engine
 					require(target != project.trackById.end() &&
 							(target->second.type == TrackType::Midi || target->second.type == TrackType::Instrument),
 						"track " + std::to_string(track) + " isn't a MIDI or instrument track");
+					// First Selected Track: the parts of earlier conversions there go (p. 647).
+					Json earlier = Json::array();
+					for (const auto& [each, item] : project.midiParts)
+						if (item.track == track && item.fromHitpoints && !item.lock)
+							earlier.push_back(each);
+					if (!earlier.empty())
+						run("event.remove", {{"events", earlier}});
 				}
 				else
 				{
@@ -1060,6 +1090,9 @@ namespace gnubase::engine
 							dynamic ? std::clamp(std::pow(10.0, (point->peak - loudest) / 20.0), 1.0 / 127.0, 1.0)
 									: velocity}});
 				run("note.add", {{"part", part}, {"notes", notes}});
+				MidiPart& converted = project.midiParts.at(part);
+				converted.fromHitpoints = true;
+				context.emit("midiPart.changed", {{"part", toJson(converted)}});
 				return Json{{"track", track}, {"part", part}};
 			});
 

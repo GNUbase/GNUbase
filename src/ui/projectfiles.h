@@ -56,8 +56,9 @@ namespace gnubase::ui
 		ProjectFiles(ProjectFiles&&) = delete;
 		ProjectFiles& operator=(ProjectFiles&&) = delete;
 
-		// Opens the start screen in the window, modal: Create Empty Project, the templates, the recent projects and
-		// Open Other, and the lists' context menus. File > New Project opens it, and the app at its start.
+		// Opens the start screen in the window, modal: Create Empty Project, the templates, the recent projects, the
+		// projects in the user locations and Open Other, and the lists' context menus. File > New Project opens it, and
+		// the app at its start.
 		void openStartScreen(Window& window);
 		// Starts a new empty project unless the user wants to keep unsaved changes, asking in the window, then runs
 		// then (File > Import > MIDI File into a new project, #478). A failure shows its error instead.
@@ -72,6 +73,11 @@ namespace gnubase::ui
 		// Shows a message in the same dialog under another title, for a command that worked but left something out,
 		// such as File > Export > Selected Tracks.
 		void showNotice(WindowId window, const std::string& title, const std::string& message);
+		// What opens a folder with the OS for the start screen's Show in File Explorer (AppUi's openExternallyWith).
+		void revealWith(std::function<void(const std::filesystem::path& folder)> reveal)
+		{
+			m_reveal = std::move(reveal);
+		}
 
 	private:
 		using Closed = std::function<void(Rml::ElementDocument& dialog, const std::string& result)>;
@@ -101,6 +107,7 @@ namespace gnubase::ui
 			WindowId window = 0;
 			Rml::ObserverPtr<Rml::Element> progress;
 			bool rendering = false;
+			double started = 0;
 			// A job.progress came since backupStarted: newer than what the job.get sent there answers, which may come
 			// after it (#2172).
 			bool progressed = false;
@@ -124,6 +131,8 @@ namespace gnubase::ui
 		void closeDialog(const std::string& result);
 		// Asks the engine for the project's file, and for the file an auto save was made of (project.location).
 		void readLocation();
+		// Takes file and autoSaveOf from project.location's result or project.reset's data.
+		void takeLocation(const engine::Json& location);
 		// A command's done that shows its error in a dialog in the window if it failed (project-error.rml), so that a
 		// failed save isn't taken for done, and which media files a save found missing (missingMedia).
 		std::function<void(const engine::Result&)> reportFailure(Window& window);
@@ -184,7 +193,8 @@ namespace gnubase::ui
 		// A backup's progress closed, or unloaded with its window, before the backup ended: cancels the backup, which
 		// then shows nothing more. False if progress isn't a running backup's progress.
 		bool cancelBackupOf(Rml::Element* progress);
-		void showStartScreen(Rml::ElementDocument& dialog, const engine::Json& templates, const engine::Json& recent);
+		void showStartScreen(Rml::ElementDocument& dialog, const engine::Json& templates, const engine::Json& recent,
+			const engine::Json& inLocations);
 		// The hub (reference manual pp. 120-125): createProject runs project.new with the parameters once it knows the
 		// project's folder, from the hub.* settings in m_hub or a folder dialog, and makes the folder; Save proposes it
 		// until the project has a file. openHubSettings opens the Hub Settings dialog, then the start screen again.
@@ -192,13 +202,19 @@ namespace gnubase::ui
 		void createProject(Window& window, const engine::Json& parameters);
 		void openHubSettings(Window& window);
 		void browseDefaultLocation(Rml::ElementDocument& dialog);
+		// The Hub Settings dialog's Add User Location: asks for a folder and adds it to the dialog's list.
+		void addUserLocation(Rml::ElementDocument& dialog);
 		// The start screen's context menus (reference manual pp. 122-123) close it and act on the row it selected:
-		// renameTemplate asks for the template's new name (save-template.rml), deleteTemplate whether to delete it
-		// (delete-template.rml). Afterwards, also after Cancel or a failure, reopenStartScreen opens the start screen
-		// in the window again, unless quitting closed the dialog or the window went. thenStartScreen is a command's
-		// done that shows its error (reportFailure) and then reopens the start screen.
-		void renameTemplate(Window& window, const std::string& name);
-		void deleteTemplate(Window& window, const std::string& name);
+		// askRename asks for the new name of a template or a project file (save-template.rml under the title, its field
+		// under the label, starting with name) and sends command with the parameters and the new name as nameKey;
+		// askDelete asks whether to delete it (delete-template.rml under the title, with the message) and sends command
+		// with the parameters. Afterwards, also after Cancel or a failure, reopenStartScreen opens the start screen in
+		// the window again, unless quitting closed the dialog or the window went. thenStartScreen is a command's done
+		// that shows its error (reportFailure) and then reopens the start screen.
+		void askRename(Window& window, const char* title, const char* label, const std::string& name,
+			const char* command, engine::Json parameters, const char* nameKey);
+		void askDelete(Window& window, const char* title, const std::string& message, const char* command,
+			engine::Json parameters);
 		void reopenStartScreen(WindowId id);
 		std::function<void(const engine::Result&)> thenStartScreen(Window& window);
 
@@ -230,6 +246,7 @@ namespace gnubase::ui
 		std::vector<std::string> m_recent;             // and its recent projects, by file
 		engine::Json m_hub = engine::Json::object();   // the hub.* settings, by key, as the start screen last read them
 		std::filesystem::path m_newProjectFolder;      // the folder createProject made the project in, until a reset
+		std::function<void(const std::filesystem::path&)> m_reveal; // revealWith
 
 		// A failed auto save's error that modal dialogs keep away, and those dialogs, which ProcessEvent hears close.
 		std::optional<WaitingError> m_waitingError;

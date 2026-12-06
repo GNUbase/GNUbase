@@ -9,6 +9,7 @@
 #include "platform/log.h"
 #include "ui/articulationnames.h"
 #include "ui/canvas.h"
+#include "ui/cursors.h"
 #include "ui/timeformat.h"
 
 #include <RmlUi/Core/Context.h>
@@ -38,7 +39,9 @@ namespace gnubase::ui
 		constexpr double g_maxController = 4294967295.0;
 		constexpr int64_t g_bendCenter = 8192;
 		constexpr int64_t g_maxBank = 16383; // MIDI's bank select: 14 bits
-		constexpr float g_edge = 6.0F;       // dp at a note's end where the object selection tool resizes it
+		// A registered or assignable controller's number and data entry: 14 bits (p. 1165).
+		constexpr int64_t g_maxParameter = 16383;
+		constexpr float g_edge = 6.0F; // dp at a note's end where the object selection tool resizes it
 		// The event display's zoom (#719, reference manual p. 101), as the project window's: it shows at least a
 		// sixteenth note; a drag in the ruler zooms by 2 per 40 dp, the wheel with Ctrl (Cmd) by 1.25 per line, and
 		// with Shift it scrolls a tenth of what shows per line.
@@ -53,9 +56,11 @@ namespace gnubase::ui
 			Rml::EventId::Mousescroll};
 
 		// The event types, as controller.add names them, with the list's names (p. 1253), in the filters bar's order.
-		constexpr std::array<std::pair<const char*, const char*>, 8> g_types = {{
+		constexpr std::array<std::pair<const char*, const char*>, 10> g_types = {{
 			{"note", "Note"},
 			{"controller", "Controller"},
+			{"registered", "Registered"},
+			{"assignable", "Assignable"},
 			{"program", "Program Change"},
 			{"channelPressure", "Aftertouch"},
 			{"polyPressure", "Poly Pressure"},
@@ -143,6 +148,16 @@ namespace gnubase::ui
 				element->SetClass(name, set);
 		}
 
+		// Returns whether the text changed.
+		bool setText(Rml::Element* element, const std::string& text)
+		{
+			const std::string rml = Rml::StringUtilities::EncodeRml(text);
+			if (element == nullptr || element->GetInnerRML() == rml)
+				return false;
+			element->SetInnerRML(rml);
+			return true;
+		}
+
 		void setAttribute(Rml::Element* element, const char* name, const std::string& value)
 		{
 			if (element != nullptr && attribute(*element, name) != value)
@@ -199,6 +214,18 @@ namespace gnubase::ui
 				g_maxController;
 		}
 
+		// A registered or assignable controller's value as its 14-bit data entry, and back.
+		int64_t toParameter(double value)
+		{
+			return engine::midi::scaleDown(static_cast<uint32_t>(std::llround(value * g_maxController)), 32, 14);
+		}
+
+		double fromParameter(int64_t value)
+		{
+			return engine::midi::scaleUp(static_cast<uint32_t>(std::clamp<int64_t>(value, 0, g_maxParameter)), 14, 32) /
+				g_maxController;
+		}
+
 		std::string hex(const std::vector<int>& data)
 		{
 			std::string text;
@@ -238,7 +265,16 @@ namespace gnubase::ui
 			R"(title="Insert Event Type"/><button id="list-length-quantize" menu="list-length-menu" )"
 			R"(title="Length Quantize"/><valuefield id="list-insert-velocity" min="1" max="127" default="100" )"
 			R"(step="1" decimals="0" title="Note Insert Velocity"/><span class="separator"/>)"
-			R"(<button id="list-event-colors" menu="list-event-colors-menu" title="Event Colors"/></div>)"
+			R"(<button id="list-event-colors" menu="list-event-colors-menu" title="Event Colors"/>)"
+			// The window zone controls (p. 1249): Show/Hide Value Display and Set up Window Layout.
+			R"(<div class="spacer"/><button id="list-value-display" class="icon-only" layout="showValueDisplay" )"
+			R"(title="Show/Hide Value Display"><svg class="icon" src="../icons/layout-right-zone.svg"/></button>)"
+			R"(<button id="list-layout" class="icon-only" menu="list-layout-menu" title="Set up Window Layout">)"
+			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
+			// The status line (p. 1250): Mouse Time Position and Current Chord Display.
+			R"(<div class="status-line list-editor-status"><span class="status-field" status="mouse" )"
+			R"(title="Mouse Time Position"/><span class="status-field" status="chord" title="Current Chord Display"/>)"
+			R"(</div>)"
 			R"(<div class="toolbar list-editor-filters"><button id="list-focus" menu="list-focus-menu" title="Focus"/>)" +
 			filters + R"(</div><div class="list-editor-header list-row">)" + header +
 			R"(<div class="list-event-lane"><ruler class="list-ruler"/></div><div class="list-value-lane"/></div>)"
@@ -269,6 +305,9 @@ namespace gnubase::ui
 				 R"(<menu id="list-focus-menu">)" + focuses + "</menu>",
 				 R"(<menu id="list-event-colors-menu">)" + schemes +
 					 R"(<menuitem event-colors-setup="">Setup...</menuitem></menu>)",
+				 std::string(R"(<menu id="list-layout-menu"><menuitem type="toggle" layout="showFilters">Filters)"
+							 R"(</menuitem><menuitem type="toggle" layout="showStatusLine">Status Line</menuitem>)"
+							 R"(<menuitem type="toggle" layout="showValueDisplay">Value Display</menuitem></menu>)"),
 				 std::string(R"(<menu id="list-articulations-menu"/>)")})
 		{
 			const Rml::ElementPtr holder = document->CreateElement("div");
@@ -285,6 +324,14 @@ namespace gnubase::ui
 		// Before a text display takes Enter: Ctrl (Cmd) with it sets every selected event to the value (p. 1255).
 		root.AddEventListener(Rml::EventId::Keydown, this, true);
 		root.AddEventListener(Rml::EventId::Dblclick, this);
+		// The keys going down and up anywhere in the window, which the document hears wherever the focus is: they
+		// change the pointer while the mouse rests (#1857).
+		if (Rml::ElementDocument* keys = root.GetOwnerDocument(); keys != nullptr)
+		{
+			keys->AddEventListener(Rml::EventId::Keydown, this);
+			keys->AddEventListener(Rml::EventId::Keyup, this);
+			m_keyDocument = keys->GetObserverPtr();
+		}
 		// The auditioning column follows the project cursor, and while playing the playback position.
 		m_subscriptions.push_back(
 			m_binding.on("transport.changed", [this](const engine::Event& event) { followTransport(event.data); }));
@@ -350,6 +397,11 @@ namespace gnubase::ui
 				root->RemoveEventListener(event, this);
 			root->RemoveEventListener(Rml::EventId::Keydown, this, true);
 			root->RemoveEventListener(Rml::EventId::Dblclick, this);
+		}
+		if (Rml::Element* document = m_keyDocument.get())
+		{
+			document->RemoveEventListener(Rml::EventId::Keydown, this);
+			document->RemoveEventListener(Rml::EventId::Keyup, this);
 		}
 		for (const Rml::ObserverPtr<Rml::Element>& menu : m_menus)
 			if (Rml::Element* element = menu.get())
@@ -500,7 +552,8 @@ namespace gnubase::ui
 			return row.channel + 1;
 		if (field == "subtype")
 		{
-			if (type == "note" || type == "polyPressure" || type == "controller" || type == "program")
+			if (type == "note" || type == "polyPressure" || type == "controller" || type == "program" ||
+				type == "registered" || type == "assignable")
 				return row.number;
 			if (type == "channelPressure")
 				return toMidi1(row.value);
@@ -513,6 +566,8 @@ namespace gnubase::ui
 				return std::lround(row.value * g_maxVelocity);
 			if (type == "controller" || type == "polyPressure")
 				return toMidi1(row.value);
+			if (type == "registered" || type == "assignable")
+				return toParameter(row.value);
 			if (type == "program" && row.bank)
 				return *row.bank;
 		}
@@ -588,6 +643,14 @@ namespace gnubase::ui
 		if (root == nullptr)
 			return;
 		root->SetAttribute("tool", m_tool);
+		// Set up Window Layout (pp. 1244, 1249): the style sheet hides what the view doesn't show.
+		const bool filters = m_view.value("showFilters", true);
+		const bool values = m_view.value("showValueDisplay", true);
+		setClass(root, "no-filters", !filters);
+		setClass(root, "no-value-display", !values);
+		const bool status = m_view.value("showStatusLine", false);
+		setClass(root, "no-status-line", !status);
+		setClass(root->QuerySelector("#list-value-display"), "checked", values);
 		Rml::ElementList buttons;
 		root->QuerySelectorAll(buttons, ".list-tool");
 		for (Rml::Element* button : buttons)
@@ -632,9 +695,12 @@ namespace gnubase::ui
 						}
 						continue;
 					}
+					const std::string layout = attribute(*item, "layout");
 					setChecked(*item,
 						attribute(*item, "insert-type") == m_insertType || attribute(*item, "length") == length ||
-							attribute(*item, "focus") == m_focus || attribute(*item, "event-colors") == colors);
+							attribute(*item, "focus") == m_focus || attribute(*item, "event-colors") == colors ||
+							(layout == "showFilters" && filters) || (layout == "showValueDisplay" && values) ||
+							(layout == "showStatusLine" && status));
 				}
 			}
 		setAttribute(root->QuerySelector("#list-insert-velocity"), "value",
@@ -767,16 +833,80 @@ namespace gnubase::ui
 			return false;
 		// The rows shown are in playback order: the last one that starts at the cursor or before it.
 		const time::Ticks cursor = m_time.tempo.toTicks(m_cursor, m_time.sampleRate);
+		const bool chord = showChord(cursor);
 		const int at =
 			static_cast<int>(std::upper_bound(m_starts.begin(), m_starts.end(), cursor) - m_starts.begin()) - 1;
 		if (at == m_atCursor)
-			return false;
+			return chord;
 		if (Rml::Element* old = rows->GetChild(m_atCursor))
 			old->SetClass("at-cursor", false);
 		if (Rml::Element* row = rows->GetChild(at))
 			row->SetClass("at-cursor", true);
 		m_atCursor = at;
 		return true;
+	}
+
+	Rml::Element* ListEditor::statusField(const char* name) const
+	{
+		Rml::Element* root = m_root.get();
+		if (root == nullptr || !m_view.value("showStatusLine", false))
+			return nullptr;
+		return root->QuerySelector(std::string(".list-editor-status .status-field[status=") + name + "]");
+	}
+
+	bool ListEditor::showChord(time::Ticks cursor)
+	{
+		Rml::Element* field = statusField("chord");
+		if (field == nullptr)
+			return false;
+		// ponytail: every note per cursor move while the status line shows; an index by start if parts get huge.
+		std::vector<int> pitches;
+		for (const Row& row : m_rows)
+			if (row.isNote() && row.start <= cursor && cursor < row.start + row.length)
+				pitches.push_back(row.number);
+		const std::optional<engine::midi::Chord> chord = engine::midi::recognizeChord(pitches);
+		return setText(field, chord ? chord->name() : "");
+	}
+
+	void ListEditor::showMouse(const Rml::Event& event)
+	{
+		Rml::Element* lane = closest(event.GetTargetElement(), "list-event-lane", m_root.get());
+		Rml::Element* field = lane != nullptr ? statusField("mouse") : nullptr;
+		if (field == nullptr)
+			return;
+		const auto ticks = std::max<time::Ticks>(0, std::llround(ticksAt(event, *lane)));
+		setText(field, formatTime(TimeFormat::BarsBeats, m_time.tempo.toSeconds(ticks), m_time));
+	}
+
+	void ListEditor::showPointer(const Rml::Event& event)
+	{
+		const Rml::Element* root = m_root.get();
+		if (root == nullptr)
+			return;
+		Rml::Element* under = event.GetTargetElement();
+		if (event.GetId() == Rml::EventId::Keydown || event.GetId() == Rml::EventId::Keyup)
+			if (Rml::Context* context =
+					root->GetContext()) // the key's target is the focus; the pointer is under the mouse
+				under = context->GetHoverElement();
+		Rml::Element* shown = under != nullptr ? closest(under, "list-event", root) : nullptr;
+		const Row* row = shown != nullptr ? rowOf(shown) : nullptr;
+		bool copy = false;
+		if (shown != nullptr && row != nullptr && m_tool == "objectSelection")
+		{
+			// At a note's end a drag resizes it, not copies (p. 1255): within g_edge of the end, on a note at least
+			// three times as wide, as at the press (begin).
+			const float ratio =
+				root->GetContext() != nullptr ? root->GetContext()->GetDensityIndependentPixelRatio() : 1.0F;
+			const float width = shown->GetBox().GetSize(Rml::BoxArea::Border).x;
+			const float x = m_mouseX - shown->GetAbsoluteOffset(Rml::BoxArea::Border).x;
+			const bool end = row->isNote() && width > 3 * g_edge * ratio && x >= width - (g_edge * ratio);
+			copy = !end && heldModifiers(event).alt;
+		}
+		if (Rml::Element* old = m_pointerEvent.get(); old != nullptr && old != shown)
+			old->RemoveAttribute("pointer");
+		m_pointerEvent = shown != nullptr ? shown->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>();
+		if (shown != nullptr)
+			setPointer(*shown, copy ? "copy" : "");
 	}
 
 	const ListEditor::Row* ListEditor::rowOf(Rml::Element* element) const
@@ -1065,12 +1195,16 @@ namespace gnubase::ui
 			else if (field == "value" && type == "note")
 				change["velocity"] =
 					static_cast<double>(std::clamp<int64_t>(value, g_minVelocity, 127)) / g_maxVelocity;
+			else if (field == "value" && (type == "registered" || type == "assignable"))
+				change["value"] = fromParameter(value);
 			else if (field == "value" || type == "channelPressure")
 				change["value"] = fromMidi1(value);
 			else if (type == "pitchBend")
 				change["value"] = fromBend(value);
 			else if (type == "note")
 				change["pitch"] = std::clamp<int64_t>(value, 0, 127);
+			else if (type == "registered" || type == "assignable")
+				change["number"] = std::clamp<int64_t>(value, 0, g_maxParameter);
 			else
 				change["number"] = std::clamp<int64_t>(value, 0, 127);
 			changes[{row->part, row->isNote() ? "note.set" : "controller.set"}].push_back(change);
@@ -1125,17 +1259,34 @@ namespace gnubase::ui
 		}
 		Json controller = {{"position", position}, {"type", m_insertType}};
 		if (m_insertType == "sysEx")
+		{
 			controller["data"] = {0xF0, 0xF7};
+		}
 		else if (m_insertType == "program")
+		{
 			controller["number"] = 0;
+		}
 		else if (m_insertType == "pitchBend")
+		{
 			controller["value"] = 0.5;
+		}
+		else if (m_insertType == "registered" || m_insertType == "assignable")
+		{
+			controller["number"] = 0;
+			controller["value"] = 0.5; // the middle of the data entry's 14 bits
+		}
 		else
+		{
 			controller["value"] = fromMidi1(64);
+		}
 		if (m_insertType == "controller")
+		{
 			controller["number"] = 1;
+		}
 		else if (m_insertType == "polyPressure")
+		{
 			controller["number"] = 60;
+		}
 		m_binding.send("controller.add", {{"part", part->id}, {"controllers", Json::array({controller})}});
 	}
 
@@ -1201,6 +1352,14 @@ namespace gnubase::ui
 		if (target.HasAttribute("articulation") && target.GetTagName() == "menuitem")
 		{
 			chooseArticulation(attribute(target, "articulation"));
+			return;
+		}
+		// Set up Window Layout's items and Show/Hide Value Display, whose click can be on its icon.
+		if (const Rml::Element* layout = target.HasAttribute("layout") ? &target : target.GetParentNode();
+			layout != nullptr && layout->HasAttribute("layout"))
+		{
+			const std::string name = attribute(*layout, "layout");
+			setView({{name, !m_view.value(name, name != "showStatusLine")}});
 			return;
 		}
 		if (target.HasAttribute("list-tool"))
@@ -1364,8 +1523,12 @@ namespace gnubase::ui
 				eraseSelected();
 				event.StopPropagation();
 			}
+			showPointer(event); // a modifier key may change what a press there does
 			break;
 		}
+		case Rml::EventId::Keyup:
+			showPointer(event);
+			break;
 		case Rml::EventId::Mousedown:
 			m_doubleClicked = false;
 			if (event.GetParameter("button", 0) == 1 && event.GetCurrentElement() == m_root.get())
@@ -1398,6 +1561,9 @@ namespace gnubase::ui
 			press(event);
 			break;
 		case Rml::EventId::Mousemove:
+			m_mouseX = event.GetParameter("mouse_x", 0.0F);
+			showMouse(event);
+			showPointer(event);
 			drag(event);
 			break;
 		case Rml::EventId::Mouseup:
@@ -1445,6 +1611,7 @@ namespace gnubase::ui
 					attribute(*cell, "field") == "attributes")
 					openSysexEditor(*row);
 			}
+			showPointer(event); // a click that switched the tool changed what a press there does
 			break;
 		case Rml::EventId::Dblclick:
 			if (rowOf(target) != nullptr && closest(target, "list-audition", m_root.get()) != nullptr)

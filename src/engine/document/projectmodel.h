@@ -34,7 +34,9 @@ namespace gnubase::engine
 	{
 		bool followsEvents = false;                                 // automation follows moved events and parts
 		AutomationWriteMode writeMode = AutomationWriteMode::Latch; // the global write mode (#122)
-		bool fillToPunch = false;                                   // the fill options (#122)
+		// Trim mode: write passes on volume lanes trim the curve (#122, reference manual p. 888).
+		bool trim = false;
+		bool fillToPunch = false; // the fill options (#122)
 		bool fillToStart = false;
 		bool fillToEnd = false;
 		bool fillLoop = false;
@@ -370,8 +372,9 @@ namespace gnubase::engine
 		void registerChordPadStepCommands(Engine& engine);
 		void registerChordPadPlayCommands(Engine& engine, const std::shared_ptr<ChordPadRemote>& remote);
 		// After the project was replaced by a new or loaded one (from file, or none): clears the undo history,
-		// announces project.reset, counts as saved and adds the file to the recent projects. An auto save (a .bak in
-		// an Auto Saves folder) opens without a file instead, as unsaved and not a recent project.
+		// announces project.reset with the file and autoSaveOf (as project.location has them), counts as saved and adds
+		// the file to the recent projects. An auto save (a .bak in an Auto Saves folder) opens without a file instead,
+		// as unsaved and not a recent project.
 		void opened(Project project, const std::string& file, CommandContext& context);
 		// After the project was saved as file: it is the project's file now and a recent project. Announces
 		// project.saved.
@@ -464,6 +467,11 @@ namespace gnubase::engine
 			int64_t punchIn = 0;                        // where the pass started, in the lane's track time base
 			int64_t lastAt = -1;                        // where the last value was written, -1 before the first
 			double lastValue = 0.0;                     // the last value written
+			// Trim mode (p. 888): the pass writes the change to the curve it started with (before) as a trim curve,
+			// and the lane's points are that curve trimmed by it.
+			bool trim = false;
+			std::map<ObjectId, AutomationPoint> trimCurve;
+			double lastTrim = 0.0; // the last change written
 		};
 		std::map<ObjectId, AutomationPass> m_automationPasses;
 		// Writes the parameters channel.set changed as points of their lanes' write passes, if the lanes write.

@@ -90,10 +90,10 @@ namespace
 
 		void step() { ui.shell.step(milliseconds(0)); }
 
-		// Steps the shell until done() holds; false after five seconds.
+		// Steps the shell until done() holds; false after test::g_waitTimeout.
 		bool waitUntil(const std::function<bool()>& done)
 		{
-			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
 			while (!done())
 			{
 				if (std::chrono::steady_clock::now() >= deadline)
@@ -517,7 +517,7 @@ namespace
 		return file;
 	}
 
-	// Whether there are count waveforms, all of them in color, within five seconds.
+	// Whether there are count waveforms, all of them in color, within test::g_waitTimeout.
 	bool waveformsIn(Fixture& fixture, size_t count, uint32_t color)
 	{
 		return fixture.waitUntil(
@@ -1255,6 +1255,32 @@ TEST_CASE("events show their names and MIDI parts their notes and controllers, a
 	CHECK(lanes.GetAttribute<double>("body-opacity", 0.0) == Approx(1.0));
 }
 
+TEST_CASE("an audio event with a name of its own shows it, with Append Clip Name its clip's after it", "[unit]")
+{
+	// Append Clip Name to Event Name (reference manual p. 1604, #1313).
+	Fixture fixture;
+	fixture.addEvents();
+	const Json project = fixture.call("project.get");
+	const Json event = project.at("audioEvents").at(0).at("id");
+	const std::string clip = project.at("clips").at(0).at("name").get<std::string>();
+	auto* names = dynamic_cast<ui::EventNames*>(&fixture.element(".event-area event-names"));
+	REQUIRE(names != nullptr);
+	const auto shows = [names](const std::string& text)
+	{
+		return names->lanes().size() == 2 && names->lanes()[0].names.size() == 1 &&
+			names->lanes()[0].names[0].text == text;
+	};
+	REQUIRE(fixture.waitUntil([&] { return shows(clip); }));
+	fixture.call("event.set", {{"events", {event}}, {"name", "Lead"}});
+	REQUIRE(fixture.waitUntil([&] { return shows("Lead"); }));
+	fixture.call("settings.set", {{"key", "ui.appendClipName"}, {"value", true}});
+	REQUIRE(fixture.waitUntil([&] { return shows("Lead (" + clip + ")"); }));
+	// Without a name of its own it shows its clip's, once.
+	fixture.call("event.set", {{"events", {event}}, {"name", ""}});
+	REQUIRE(fixture.waitUntil([&] { return shows(clip); }));
+	fixture.call("settings.set", {{"key", "ui.appendClipName"}, {"value", false}});
+}
+
 TEST_CASE("a MIDI part on a track with a drum map shows drum symbols while drum maps open the drum editor", "[unit]")
 {
 	// Use Drum Editor when Drum Map is assigned overrides Part Data Mode for such tracks (reference manual pp. 1603,
@@ -1275,8 +1301,22 @@ TEST_CASE("a MIDI part on a track with a drum map shows drum symbols while drum 
 	};
 	REQUIRE(fixture.waitUntil([&] { return drums(false); }));
 
-	fixture.call("track.set", {{"track", midi}, {"drumMap", project.at("drumMaps").at(0).at("id")}});
+	const Json map = project.at("drumMaps").at(0).at("id");
+	fixture.call("track.set", {{"track", midi}, {"drumMap", map}});
 	REQUIRE(fixture.waitUntil([&] { return drums(true); }));
+	// Its rows are the drum map's order, as the drum editor has them: the GM map's from pitch 0 at the top, so a
+	// higher pitch is lower down, and a reversed order the other way round.
+	const auto row = [contents]
+	{
+		const ui::PartContents::Part& held = contents->lanes()[1].parts[0];
+		return held.row(held.notes[0]);
+	};
+	CHECK(row() == 127 - 36);
+	Json reversed = Json::array();
+	for (int pitch = 127; pitch >= 0; --pitch)
+		reversed.push_back(pitch);
+	fixture.call("drumMap.set", {{"map", map}, {"order", reversed}});
+	REQUIRE(fixture.waitUntil([&] { return drums(true) && row() == 36; }));
 	// Part Data Mode doesn't apply to it: Off leaves its drum symbols (the brightness shows the change arrived).
 	fixture.call("settings.set", {{"values", {{"ui.partDataMode", "off"}, {"ui.noteBrightness", 80}}}});
 	REQUIRE(fixture.waitUntil([&] { return contents->GetAttribute<double>("brightness", 0.0) == Approx(0.8); }));

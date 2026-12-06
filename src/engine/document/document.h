@@ -352,7 +352,7 @@ namespace gnubase::engine
 		// Sampler tracks, instrument tracks that play the built-in sampler (#180): the pool clip whose media file the
 		// sampler plays, or 0 for none (docs/features/sampler-track.md).
 		ObjectId sample = 0;
-		// Sampler tracks: Switch between A/B Settings (reference manual p. 713). While settingsB, instrumentParameters
+		// Instrument A/B Settings (reference manual pp. 713, 982). While settingsB, instrumentParameters
 		// are the B settings and otherParameters the A ones, else the other way round; none until the first switch,
 		// which starts B as a copy of A.
 		bool settingsB = false;
@@ -390,6 +390,8 @@ namespace gnubase::engine
 		// Audio channels: the sends, in the order of their numbers 1 to 8.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
 		std::array<Send, g_maxSends> sends = {};
+		// The loaded instrument stays in the document while its live source is inactive.
+		bool instrumentActive = true;
 	};
 
 	// A channel has at most this many plugin slots (reference manual p. 544).
@@ -413,6 +415,12 @@ namespace gnubase::engine
 		// of the project (undo, render snapshots) don't change it.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
 		std::shared_ptr<const std::vector<uint8_t>> state = {};
+		// A stereo output of the plugin treated as two mono ones (#638): the left and right side of its main output
+		// each routed to a mono channel, whose track then has its own inserts, routing and pan for that side. While
+		// both are set, the slot's own channel gets no audio from it. 0 for both: off, the slot's stereo output plays
+		// on its own channel as before.
+		ObjectId splitLeft = 0;
+		ObjectId splitRight = 0;
 	};
 
 	// The fader's range: its bottom is silence, its top the project's maximum volume, at most this.
@@ -440,11 +448,33 @@ namespace gnubase::engine
 		EqualPower,  // a quarter sine, -3 dB half way: a fade out and a fade in keep the power constant
 	};
 
-	// A fade in or out. Its length is in the clip's sample frames; 0 means none.
+	// A point drawn into a fade's curve (reference manual p. 386): position from the fade's start (0) to its end (1),
+	// gain from silence (0) to full volume (1), as for a fade in.
+	struct FadePoint
+	{
+		double position = 0.0;
+		double gain = 0.0;
+	};
+	inline constexpr size_t g_maxFadePoints = 64;
+
+	// How a curve drawn with points goes from point to point (the Curve Type buttons, p. 386): a spline through
+	// them, a damped spline that never rises above or falls below the points on either side, or straight lines.
+	enum class FadeInterpolation : uint8_t
+	{
+		Spline,
+		DampedSpline,
+		Linear,
+	};
+
+	// A fade in or out. Its length is in the clip's sample frames; 0 means none. Its curve is its shape, or, with
+	// points (by position, each strictly between 0 and 1), the curve from silence at 0 through the points to full
+	// volume at 1 that interpolation draws.
 	struct Fade
 	{
 		time::Samples length = 0;
 		FadeShape shape = FadeShape::Linear;
+		std::vector<FadePoint> points;
+		FadeInterpolation interpolation = FadeInterpolation::Spline;
 	};
 
 	enum class CrossfadeMode : uint8_t
@@ -639,6 +669,7 @@ namespace gnubase::engine
 		ObjectId track = 0;
 		time::Position position; // in the track's time base
 		ObjectId clip = 0;
+		std::string name;         // its own name (#1313), or empty: it shows its clip's
 		time::Samples offset = 0; // where in the clip playback starts, in the clip's sample frames
 		time::Samples length = 0; // in the clip's sample frames
 		double volume = 0.0;      // dB, from g_minEventVolume to g_maxEventVolume
@@ -829,6 +860,7 @@ namespace gnubase::engine
 		std::optional<QuantizeOrigin> origin;                // set while the note is quantized
 		double probability = 1.0;                            // 0-1, the chance that it plays (#128)
 		double velocityVariance = 0.0; // -1 to 1, how far playback varies the velocity, up or down (#128)
+		bool mute = false;             // doesn't play (#679, reference manual p. 1139)
 		// The attributes of the track's articulation map that the note has, by name (#175)
 		std::vector<std::string> articulations;
 		// Those of its attributes that are muted (#1684, reference manual p. 1289): they select no sound slot.
@@ -929,6 +961,8 @@ namespace gnubase::engine
 		// Where in its pattern a pattern event starts, in ticks: how far the pattern went before it, after a split or
 		// a start sized later (earlier: below 0), so that it continues the pattern.
 		time::Ticks patternOffset = 0;
+		// Made by Convert Hitpoints to MIDI Notes, which replaces it when it converts to its track again (#753).
+		bool fromHitpoints = false;
 	};
 
 	// A frozen track's rendered audio (#116, reference manual pp. 219-220): a file of the project's media folder's
@@ -1680,6 +1714,32 @@ namespace gnubase::engine
 		int sectionHeight = g_mixerZoomDefault;
 	};
 
+	// A channel's or bus's settings in a mixer snapshot (#542, docs/features/mixer-snapshots.md): its id, fader, pan,
+	// strip sections, sends and inserts. Busses keep no pan, sends or inserts, VCA channels only their fader.
+	struct SnapshotChannel
+	{
+		ObjectId id = 0;
+		double volume = 0.0;
+		double pan = 0.0;
+		StereoPanner panner = StereoPanner::Balance;
+		double panLeft = -1.0;
+		double panRight = 1.0;
+		bool panBypass = false;
+		ChannelSections sections = {};
+		std::array<Send, g_maxSends> sends = {};
+		std::vector<Slot> slots; // the inserts, from top to bottom, with the ids they had
+	};
+
+	// A mixer snapshot (reference manual pp. 444, 451-454): a name, notes and the settings of the channels and busses.
+	struct MixerSnapshot
+	{
+		std::string name;
+		std::string notes;
+		std::vector<SnapshotChannel> channels;
+	};
+
+	inline constexpr size_t g_maxMixerSnapshots = 10;
+
 	// A track visibility configuration (#166, reference manual p. 58): a name for a set of hidden tracks.
 	struct VisibilityConfiguration
 	{
@@ -1835,6 +1895,8 @@ namespace gnubase::engine
 		// Undo and Redo Visibility Change (reference manual p. 457), by mixer: the views before its last visibility
 		// changes (first) and those it undid (second), the newest last. Not part of undo or the file.
 		std::map<std::string, std::pair<std::vector<MixerView>, std::vector<MixerView>>> mixerHistory;
+		// The mixer snapshots (#542), at most g_maxMixerSnapshots, in the order they were saved.
+		std::vector<MixerSnapshot> mixerSnapshots;
 		// What the track list hides (#166). A setting, not part of undo.
 		TrackVisibility trackVisibility;
 		// The track heights and folded folders (#491). Settings, not part of undo.
@@ -1980,12 +2042,16 @@ namespace gnubase::engine
 	// channel is to or is reached from it through the outputs of MIDI sends.
 	bool midiSendLoops(const Project& project, ObjectId channel, ObjectId to);
 
-	// Whether audio from a channel to another one, through an output, a send or an input, would come back to it:
-	// whether channel is to or is reached from it through outputs, the destinations of sends, on or off, and the
-	// inputs of the audio tracks that record a channel or a bus. Routing never closes a loop, so the processing graph
-	// has no feedback. changed: a channel as a command would leave it, which counts in place of the one in the project,
-	// so that an input and an output the same command changes are checked together.
+	// Whether audio from a channel to another one, through an output, a send, a slot's split output or an input, would
+	// come back to it: whether channel is to or is reached from it through outputs, the destinations of sends, on or
+	// off, the destinations of slots' split outputs, and the inputs of the audio tracks that record a channel or a
+	// bus. Routing never closes a loop, so the processing graph has no feedback. changed: a channel as a command would
+	// leave it, which counts in place of the one in the project, so that an input and an output the same command
+	// changes are checked together.
 	bool routingLoops(const Project& project, ObjectId channel, ObjectId to, const Channel* changed = nullptr);
+
+	// Whether a slot's split output is routed to a channel (#638): any slot's splitLeft or splitRight is it.
+	bool isSplitDestination(const Project& project, ObjectId channel);
 
 	// Equality compares every member; the undo history uses it to find what a command changed.
 	inline bool operator==(const ProjectSetup& a, const ProjectSetup& b)
@@ -2009,20 +2075,22 @@ namespace gnubase::engine
 				   a.panRight, a.panBypass, a.midiVolume, a.midiPan, a.program, a.bank, a.midiChannel, a.device,
 				   a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
 				   a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
-				   a.midiInput, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.notes, a.sections, a.sends) ==
+				   a.midiInput, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.notes, a.sections, a.sends,
+				   a.instrumentActive) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
 				b.panRight, b.panBypass, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel, b.device,
 				b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
 				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
-				b.midiInput, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.notes, b.sections, b.sends);
+				b.midiInput, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.notes, b.sections, b.sends,
+				b.instrumentActive);
 	}
 
 	inline bool operator==(const Slot& a, const Slot& b)
 	{
 		const bool sameState = a.state == b.state || (a.state && b.state && *a.state == *b.state);
 		return sameState &&
-			std::tie(a.id, a.channel, a.plugin, a.name, a.bypass, a.active, a.parameters) ==
-			std::tie(b.id, b.channel, b.plugin, b.name, b.bypass, b.active, b.parameters);
+			std::tie(a.id, a.channel, a.plugin, a.name, a.bypass, a.active, a.parameters, a.splitLeft, a.splitRight) ==
+			std::tie(b.id, b.channel, b.plugin, b.name, b.bypass, b.active, b.parameters, b.splitLeft, b.splitRight);
 	}
 
 	inline bool operator==(const MediaFile& a, const MediaFile& b)
@@ -2031,9 +2099,15 @@ namespace gnubase::engine
 			std::tie(b.id, b.path, b.sampleRate, b.channels, b.length);
 	}
 
+	inline bool operator==(const FadePoint& a, const FadePoint& b)
+	{
+		return std::tie(a.position, a.gain) == std::tie(b.position, b.gain);
+	}
+
 	inline bool operator==(const Fade& a, const Fade& b)
 	{
-		return std::tie(a.length, a.shape) == std::tie(b.length, b.shape);
+		return std::tie(a.length, a.shape, a.points, a.interpolation) ==
+			std::tie(b.length, b.shape, b.points, b.interpolation);
 	}
 
 	inline bool operator==(const Crossfade& a, const Crossfade& b)
@@ -2126,12 +2200,13 @@ namespace gnubase::engine
 
 	inline bool operator==(const AudioEvent& a, const AudioEvent& b)
 	{
-		return std::tie(a.id, a.track, a.position, a.clip, a.offset, a.length, a.volume, a.mute, a.lock, a.invertPhase,
-				   a.fadeIn, a.fadeOut, a.crossfade, a.snapPoint, a.color, a.part, a.lane, a.volumeCurve, a.front,
-				   a.rank, a.quantizeOrigin, a.sliceOrigin, a.slicedFrom, a.rootKey, a.independent, a.transpose) ==
-			std::tie(b.id, b.track, b.position, b.clip, b.offset, b.length, b.volume, b.mute, b.lock, b.invertPhase,
-				b.fadeIn, b.fadeOut, b.crossfade, b.snapPoint, b.color, b.part, b.lane, b.volumeCurve, b.front, b.rank,
-				b.quantizeOrigin, b.sliceOrigin, b.slicedFrom, b.rootKey, b.independent, b.transpose);
+		return std::tie(a.id, a.track, a.position, a.clip, a.name, a.offset, a.length, a.volume, a.mute, a.lock,
+				   a.invertPhase, a.fadeIn, a.fadeOut, a.crossfade, a.snapPoint, a.color, a.part, a.lane, a.volumeCurve,
+				   a.front, a.rank, a.quantizeOrigin, a.sliceOrigin, a.slicedFrom, a.rootKey, a.independent,
+				   a.transpose) ==
+			std::tie(b.id, b.track, b.position, b.clip, b.name, b.offset, b.length, b.volume, b.mute, b.lock,
+				b.invertPhase, b.fadeIn, b.fadeOut, b.crossfade, b.snapPoint, b.color, b.part, b.lane, b.volumeCurve,
+				b.front, b.rank, b.quantizeOrigin, b.sliceOrigin, b.slicedFrom, b.rootKey, b.independent, b.transpose);
 	}
 
 	inline bool operator==(const AudioPart& a, const AudioPart& b)
@@ -2153,9 +2228,9 @@ namespace gnubase::engine
 	inline bool operator==(const Note& a, const Note& b)
 	{
 		return std::tie(a.id, a.position, a.length, a.pitch, a.velocity, a.channel, a.releaseVelocity, a.origin,
-				   a.probability, a.velocityVariance, a.articulations, a.mutedArticulations, a.expressions) ==
+				   a.probability, a.velocityVariance, a.mute, a.articulations, a.mutedArticulations, a.expressions) ==
 			std::tie(b.id, b.position, b.length, b.pitch, b.velocity, b.channel, b.releaseVelocity, b.origin,
-				b.probability, b.velocityVariance, b.articulations, b.mutedArticulations, b.expressions);
+				b.probability, b.velocityVariance, b.mute, b.articulations, b.mutedArticulations, b.expressions);
 	}
 
 	inline bool operator==(const Controller& a, const Controller& b)
@@ -2168,9 +2243,9 @@ namespace gnubase::engine
 	inline bool sameProperties(const MidiPart& a, const MidiPart& b)
 	{
 		return std::tie(a.id, a.track, a.name, a.position, a.length, a.mute, a.lock, a.shared, a.color, a.lane,
-				   a.transpose, a.velocity, a.rootKey, a.independent, a.pattern, a.patternOffset) ==
+				   a.transpose, a.velocity, a.rootKey, a.independent, a.pattern, a.patternOffset, a.fromHitpoints) ==
 			std::tie(b.id, b.track, b.name, b.position, b.length, b.mute, b.lock, b.shared, b.color, b.lane,
-				b.transpose, b.velocity, b.rootKey, b.independent, b.pattern, b.patternOffset);
+				b.transpose, b.velocity, b.rootKey, b.independent, b.pattern, b.patternOffset, b.fromHitpoints);
 	}
 
 	inline bool operator==(const ProjectColor& a, const ProjectColor& b)

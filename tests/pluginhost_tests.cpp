@@ -11,6 +11,7 @@
 #include "plugin/remote/proxy.h"
 #include "pluginhost/testformat.h"
 #include "testutils/stopandjoin.h"
+#include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -291,7 +292,8 @@ namespace
 	}
 
 	// Waits until the condition holds, for up to `timeout`.
-	template <typename Condition> bool eventually(Condition condition, std::chrono::milliseconds timeout = 5000ms)
+	template <typename Condition>
+	bool eventually(Condition condition, std::chrono::milliseconds timeout = test::g_waitTimeout)
 	{
 		const auto deadline = std::chrono::steady_clock::now() + timeout;
 		while (!condition())
@@ -303,7 +305,7 @@ namespace
 		return true;
 	}
 
-	// Renders `input` until the remote graph answers in time with the reference's output, for up to five seconds.
+	// Renders `input` until the remote graph answers in time with the reference's output.
 	// A remote plugin's first blocks carry one-time costs, such as its host's start, its activation and the first
 	// touches of shared memory, which a loaded machine can make miss a tight deadline: tests of deadlines settle the
 	// plugin with this before their first real check.
@@ -406,7 +408,7 @@ namespace
 
 	// Reads until a complete message arrives or the timeout passes.
 	ipc::ReadStatus readMessage(plugin::remote::MessageReader& reader, ipc::Connection& connection,
-		plugin::remote::ControlMessage& message, std::chrono::milliseconds timeout = 5000ms)
+		plugin::remote::ControlMessage& message, std::chrono::milliseconds timeout = test::g_waitTimeout)
 	{
 		const auto deadline = std::chrono::steady_clock::now() + timeout;
 		for (;;)
@@ -1704,7 +1706,7 @@ TEST_CASE("a control message whose sender gave up halfway never puts the stream 
 	// A part without its header breaks the protocol.
 	const uint32_t garbage = 0;
 	REQUIRE(pair.engine.sendControl(static_cast<uint16_t>(plugin::remote::Message::Reply), 1, &garbage, 2));
-	CHECK(readMessage(reader, pair.host, message, 1000ms) == ipc::ReadStatus::Corrupt);
+	CHECK(readMessage(reader, pair.host, message) == ipc::ReadStatus::Corrupt);
 }
 
 TEST_CASE("control messages over the size limit are refused before they are sent", "[unit]")

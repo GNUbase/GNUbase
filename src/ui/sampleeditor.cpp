@@ -56,12 +56,13 @@ namespace gnubase::ui
 		}};
 
 		// The Hitpoints section's Create section (p. 638), as event.fromHitpoints names them.
-		constexpr std::array<std::pair<const char*, const char*>, 6> g_creates = {{
+		constexpr std::array<std::pair<const char*, const char*>, 7> g_creates = {{
 			{"slices", "Slices"},
 			{"groove", "Groove"},
 			{"markers", "Markers"},
 			{"regions", "Regions"},
 			{"events", "Events"},
+			{"warpMarkers", "Warp Markers"},
 			{"midiNotes", "MIDI Notes"},
 		}};
 
@@ -216,6 +217,8 @@ namespace gnubase::ui
 			R"(min="0" max="127" default="36" value="36" step="1" decimals="0"/></div>)"
 			R"(<div class="se-filter"><span class="se-filter-label">Length</span><valuefield id="se-midi-length" )"
 			R"(min="1" max="64" default="1" value="1" step="1" decimals="0" unit="/16"/></div>)"
+			R"(<button class="se-destination" destination="track">First Selected Track</button>)"
+			R"(<button class="se-destination checked" destination="new">New MIDI Track</button>)"
 			R"(<button id="se-midi-ok">OK</button><button id="se-midi-cancel">Cancel</button></div>)";
 		// The Warp section and the Definition's Auto Adjust and audio tempo (pp. 616, 648-656).
 		const std::string warpSection =
@@ -307,6 +310,24 @@ namespace gnubase::ui
 			[this](const engine::Event& event)
 			{
 				const Json& job = event.data.at("job");
+				// A hitpoint detection of the edited clip that failed, its own or the automatic one after an import
+				// or a recording, says why (#2313): hitpoints edited meanwhile stay, and Remove All and Edit
+				// Hitpoints detect them again (reference manual p. 638).
+				if (job.at("kind") == "clip.detectHitpoints")
+				{
+					// One that succeeds, such as the one the hint asks for, takes the message away again.
+					Rml::Element* message = m_root ? m_root->QuerySelector("#se-process-message") : nullptr;
+					if (!hasEvent() || job.at("object") != m_view.value("clip", Json(0)))
+						return;
+					if (job.at("state") == "failed")
+						setInner(message,
+							Rml::StringUtilities::EncodeRml(
+								"Hitpoint detection failed: " + job.at("error").get<std::string>() +
+								". Remove All, then Edit Hitpoints, detects the hitpoints again."));
+					else if (job.at("state") == "done")
+						setInner(message, "");
+					return;
+				}
 				if (job.at("id") != m_processJob)
 					return;
 				m_processJob = 0;
@@ -1494,17 +1515,18 @@ namespace gnubase::ui
 			if (create == "midiNotes")
 				setClass(options, "off", false);
 			else
-				m_binding.send("event.fromHitpoints", {{"event", m_event}, {"create", create}});
+				sendFromHitpoints({{"event", m_event}, {"create", create}});
 			return true;
 		}
-		if (const Rml::Element* button = withAttribute(&target, "velocity-mode", root))
-		{
-			Rml::ElementList modes;
-			root->QuerySelectorAll(modes, ".se-velocity-mode");
-			for (Rml::Element* mode : modes)
-				setClass(mode, "checked", mode == button);
-			return true;
-		}
+		for (const char* option : {"velocity-mode", "destination"})
+			if (const Rml::Element* button = withAttribute(&target, option, root))
+			{
+				Rml::ElementList choices;
+				root->QuerySelectorAll(choices, std::string(".se-") + option);
+				for (Rml::Element* choice : choices)
+					setClass(choice, "checked", choice == button);
+				return true;
+			}
 		if (id != "se-midi-ok" && id != "se-midi-cancel")
 			return false;
 		setClass(options, "off", true);
@@ -1516,13 +1538,47 @@ namespace gnubase::ui
 				return field != nullptr ? field->GetAttribute<double>("value", 0.0) : 0.0;
 			};
 			const Rml::Element* mode = root->QuerySelector(".se-velocity-mode.checked");
-			m_binding.send("event.fromHitpoints",
-				{{"event", m_event}, {"create", "midiNotes"},
-					{"velocityMode", mode != nullptr ? attribute(*mode, "velocity-mode") : "dynamic"},
-					{"velocity", number("#se-midi-velocity") / 127.0}, {"pitch", std::lround(number("#se-midi-pitch"))},
-					{"length", std::llround(number("#se-midi-length")) * (time::g_ticksPerQuarter / 4)}});
+			Json parameters = {{"event", m_event}, {"create", "midiNotes"},
+				{"velocityMode", mode != nullptr ? attribute(*mode, "velocity-mode") : "dynamic"},
+				{"velocity", number("#se-midi-velocity") / 127.0}, {"pitch", std::lround(number("#se-midi-pitch"))},
+				{"length", std::llround(number("#se-midi-length")) * (time::g_ticksPerQuarter / 4)}};
+			// First Selected Track (p. 647): the first MIDI or instrument track selected in the project window.
+			if (root->QuerySelector(".se-destination[destination=track].checked") != nullptr)
+			{
+				const uint64_t track = firstSelectedMidiTrack();
+				if (track == 0)
+				{
+					setInner(root->QuerySelector("#se-process-message"), "Select a MIDI or instrument track first.");
+					return true;
+				}
+				parameters["track"] = track;
+			}
+			sendFromHitpoints(parameters);
 		}
 		return true;
+	}
+
+	void SampleEditor::sendFromHitpoints(const Json& parameters)
+	{
+		setInner(m_root->QuerySelector("#se-process-message"), "");
+		m_binding.send("event.fromHitpoints", parameters,
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && !result.ok() && m_root)
+					setInner(
+						m_root->QuerySelector("#se-process-message"), Rml::StringUtilities::EncodeRml(result.error));
+			});
+	}
+
+	uint64_t SampleEditor::firstSelectedMidiTrack() const
+	{
+		if (!m_selectedTracks || !m_project.contains("tracks"))
+			return 0;
+		for (const uint64_t id : m_selectedTracks())
+			for (const Json& track : m_project.at("tracks"))
+				if (track.at("id") == id && (track.at("type") == "midi" || track.at("type") == "instrument"))
+					return id;
+		return 0;
 	}
 
 	// A filter's slider moved: one undo step for each drag (clip.setHitpointFilter), the minimum length from

@@ -540,8 +540,8 @@ namespace gnubase::ui
 				Range range{127, 0, longestOf(part.notes)};
 				for (const Note& note : part.notes)
 				{
-					range.lowest = std::min(range.lowest, note.pitch);
-					range.highest = std::max(range.highest, note.pitch);
+					range.lowest = std::min(range.lowest, part.row(note));
+					range.highest = std::max(range.highest, part.row(note));
 				}
 				ranges.push_back(range);
 			}
@@ -588,7 +588,8 @@ namespace gnubase::ui
 				const Range& range = m_ranges[lane][static_cast<size_t>(part - parts.begin())];
 				const double left = std::max(part->start, from);
 				const double right = std::min(part->end(), to);
-				// Each pitch a row, the highest at the top: a line a pitch's share of the box high, at most a sixth.
+				// Each pitch a row (part->row), the highest at the top: a line a row's share of the box high, at most a
+				// sixth.
 				const int pitches = range.highest - range.lowest + 1;
 				const float line = std::max(
 					1.0F, std::round(std::min(height / static_cast<float>(std::max(pitches, 1)), height / 6.0F)));
@@ -603,11 +604,10 @@ namespace gnubase::ui
 						if (end <= left)
 							continue;
 						const float top = pitches > 1
-							? std::round(y0 + (step * static_cast<float>(range.highest - note->pitch)))
+							? std::round(y0 + (step * static_cast<float>(range.highest - part->row(*note))))
 							: std::round(y0 + ((height - line) / 2.0F));
 						if (part->drums)
 						{
-							// ponytail: rows by pitch, not in the drum map's order as the drum editor has them.
 							// A line high, at least 4 dp, but inside the box and the part, its corners on whole pixels.
 							const float partLeft = frame.x(part->start);
 							const float partRight = frame.x(part->end());
@@ -937,7 +937,7 @@ namespace gnubase::ui
 					const auto gain = [&](double x)
 					{
 						const double at = x1 > x0 ? (x - x0) / (x1 - x0) : 1.0;
-						return engine::fadeGain(fade.shape, fade.in ? at : 1.0 - at);
+						return engine::fadeGain(fade.curve, fade.in ? at : 1.0 - at);
 					};
 					Rml::Vector2<double> last{begin, y(gain(begin))};
 					const auto pieces = static_cast<int64_t>(std::ceil((end - begin) / 2.0));

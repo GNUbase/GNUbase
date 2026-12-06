@@ -52,6 +52,7 @@ add_executable(gnubase-tests
 	audioquantize_tests.cpp
 	audioquantize_ui_tests.cpp
 	automation_tests.cpp
+	automationtrim_tests.cpp
 	automationpanel_ui_tests.cpp
 	automationtracks_tests.cpp
 	backup_tests.cpp
@@ -70,6 +71,7 @@ add_executable(gnubase-tests
 	comping_tests.cpp
 	controllerlanes_tests.cpp
 	controllerlanes_ui_tests.cpp
+	converttracks_ui_tests.cpp
 	coverage_tests.cpp
 	dawproject_tests.cpp
 	debugreports.cpp
@@ -147,6 +149,7 @@ add_executable(gnubase-tests
 	mixdown_tests.cpp
 	mixdown_ui_tests.cpp
 	mixer_tests.cpp
+	mixersnapshots_tests.cpp
 	mixerviews_tests.cpp
 	mixerwindow_tests.cpp
 	monitoring_tests.cpp
@@ -181,6 +184,7 @@ add_executable(gnubase-tests
 	projectsetup_tests.cpp
 	quantize_tests.cpp
 	quantize_ui_tests.cpp
+	queuerender_tests.cpp
 	rackinstrument_tests.cpp
 	quickcontrols_tests.cpp
 	quickcontrols_ui_tests.cpp

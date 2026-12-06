@@ -12,7 +12,9 @@ takes it (an open editor keeps its content unless it is given, a closed one open
 `editor.set` gave it another content while it was closed) and so does `editor.set`; `editor.close` puts it back to
 `key`. The list editor selects notes and controller events: notes in the view's `selection`, as the key editor does, and
 controller events in `controllerSelection`, each `{part, controller}` of the editable parts. Removed events leave it,
-and closing the editor clears it. Like the rest of a view it is view state: no undo steps, not saved.
+and closing the editor clears it. Its window layout is the view's `showFilters` and `showValueDisplay`, both true
+at first, and `showStatusLine`, false at first, which closing the editor keeps. Like the rest of a view it is view
+state: no undo steps, not saved.
 
 Edits are the existing commands: `note.add`, `note.set`, `note.remove`, `controller.add`, `controller.set` and
 `controller.remove` (SysEx with its whole message as `data`). The MIDI SysEx Editor's files are `midiFile.readSysex`,
@@ -27,7 +29,7 @@ which returns the first message of a .syx file at `path` (from its first F0 to t
 `history.transaction`.
 
 ```
-.list-editor[tool=objectSelection|draw|erase|zoom]
+.list-editor[tool=objectSelection|draw|erase|zoom]   .no-filters, .no-status-line, .no-value-display: hidden
   .toolbar.list-editor-toolbar
     button.list-tool[list-tool]     the tools; .checked for the current one
     #list-insert-type               Insert Event Type, menu #list-insert-type-menu (menuitem[insert-type])
@@ -35,6 +37,11 @@ which returns the first message of a .syx file at `path` (from its first F0 to t
     valuefield#list-insert-velocity Note Insert Velocity, the view's insertVelocity
     #list-event-colors              Event Colors, the view's eventColors, menu #list-event-colors-menu
                                     (menuitem[event-colors], [checked] for the current one; menuitem[event-colors-setup])
+    #list-value-display             Show/Hide Value Display, .checked while it shows
+    #list-layout                    Set up Window Layout, menu #list-layout-menu
+                                    (menuitem[layout=showFilters|showStatusLine|showValueDisplay], [checked]
+                                    while it shows)
+  .status-line.list-editor-status   the status line: span.status-field[status=mouse|chord]
   .toolbar.list-editor-filters
     #list-focus                     the Focus menu #list-focus-menu (menuitem[focus=none|type|subtype|channel])
     button.list-filter[event-type]  the event type options; .checked while the type is hidden
@@ -59,6 +66,8 @@ value bars' width; `listeditor.rcss` lays the columns out and the themes color t
 |---|---|---|---|---|---|
 | Note | pitch (C3) | velocity | release velocity | velocity | |
 | Controller | controller number | value 0-127 | | value | |
+| Registered | parameter number 0-16383 | data entry 0-16383 | | value | |
+| Assignable | parameter number 0-16383 | data entry 0-16383 | | value | |
 | Program Change | program number | bank 0-16383, empty for none (#719) | | program number | |
 | Aftertouch | pressure 0-127 | | | pressure | |
 | Poly Pressure | pitch | pressure | | pressure | |
@@ -102,9 +111,9 @@ doesn't have (#1580).
   another row. A click there moves the cursor to the event's start (`transport.locate`), a double click also starts or
   stops playback (`transport.toggle`); neither selects, draws or erases.
 - **Filters bar** (pp. 1250, 1254). A click on a type hides or shows it; with Ctrl (Cmd) it shows that type alone, and
-  a second time all of them. The Focus menu shows only events of the first selected event's type (Event Types), also
-  of its pitch or controller number (Event Types and Subtype), or of its channel (Event Channels); SysEx and directions
-  have no channel, so with one of them first Event Channels hides nothing.
+  a second time all of them. The Focus menu shows only events of the first selected event's type (Event Types), also of
+  its pitch, controller or parameter number (Event Types and Subtype), or of its channel (Event Channels); SysEx and
+  directions have no channel, so with one of them first Event Channels hides nothing.
 - **Event display** (pp. 1252, 1254-1255). Object Selection: a click selects as in the list, a drag moves the selected
   events by as far as the event dragged went, snapped to the quantize grid; with Alt (Opt) held at the press it copies
   them there instead, each with all its values, in one undo step; a drag at a note's end (its last 6 dp) gives the
@@ -155,6 +164,16 @@ doesn't have (#1580).
   never comes at all ends without its effect at the next left press anywhere in that document, which the editor hears
   in the capture phase, before anything else; the value display shows the events' values again at once. Other
   buttons don't end a gesture.
+- **Set up Window Layout** (pp. 1243-1244, 1249-1250, 1252, #719). Its menu at the toolbar's right end shows or hides
+  the filters bar (Filters), the status line (Status Line) and the value display (Value Display), and Show/Hide Value
+  Display beside it the value display alone; each sends `editor.set` with `showFilters`, `showStatusLine` or
+  `showValueDisplay`, so the editor window's and the lower zone's list editors have their own. A hidden filters bar
+  keeps its filters; without the value display the event display takes its room, under the ruler too, whose columns
+  are as wide as the rows'.
+- **Status line** (p. 1250, #719), under the toolbar: Mouse Time Position, where the mouse is over the event display or
+  the ruler, unsnapped, in bars and beats as the ruler counts; and Current Chord Display, the chord that the notes of
+  the editor's parts sounding at the project cursor make (`engine::midi::recognizeChord`, as the inspector's Chord
+  Type), empty where they make none, also while playing. It works only while it shows.
 - **Open List Editor** (`editor.openList`, Mod+G in the project window and MIDI > Open List Editor, p. 1243) opens the
   selected MIDI parts in the editor window's list editor. Open in Lower Zone and Open in Separate Window keep the
   content.
@@ -165,9 +184,10 @@ The setup panes of the toolbar and the info line (p. 1575), which only the proje
 editors have so far ([docking.md](docking.md)); typing a byte into the MIDI SysEx Editor's main display, which takes it
 in its hexadecimal field instead; the project cursor in the event display (p. 1245); the Focus menu's user presets and
 Setup (the transform editor); text, lyrics and SMF events, which the project has no type for; muting events and the mute
-tool (notes have no mute yet); key commands other than Delete and Backspace, such as zooming with H and G; the zoom
-tool's rectangle and the zoom history; Set up Window Layout, the status line, nudging, snap and quantize on the toolbar;
-and windows of their own for the key and list editors, which share the editor window.
+tool (notes have a mute, `mute`, which only the key and drum editors' mute tool sets so far); key commands other than
+Delete and Backspace, such as zooming with H and G; the zoom tool's rectangle and the zoom history; the status line's
+Track Loop Start/End, as there is no independent track loop yet; nudging, snap and quantize on the toolbar; and windows
+of their own for the key and list editors, which share the editor window.
 
 ## Checks
 
@@ -179,7 +199,9 @@ and windows of their own for the key and list editors, which share the editor wi
   `midiFile.writeSysex` writing a message that it reads back, and refusing one without its F0 and F7.
 - `tests/listeditor_ui_tests.cpp` drives the app with `ui::Automation`: Open List Editor (its key and menu item) lists a
   note and a controller event of each type in playback order, with their columns, the events at their time and the
-  velocity as a bar, and once closed Open/Close Editor opens the key editor; typing values for two selected notes keeps
+  velocity as a bar, and once closed Open/Close Editor opens the key editor; registered and assignable events listed
+  with their parameter number and data entry, hidden by the filters bar, drawn from the Insert Event Type menu and
+  their subtype and value typed; typing values for two selected notes keeps
   their distance, with Ctrl sets the same value, a pitch typed as a name, a start that sorts the list again and a pitch
   bend; the filters hiding a type, Ctrl showing one type and all again, and the Focus menu's subtype and channel; the
   draw tool drawing a controller event and a note, the erase tool, moving a note in the event display and a drag in the

@@ -2,16 +2,16 @@
 <!-- The Export Audio Mixdown dialog (#115, docs/features/mixdown.md, reference manual pp. 1479-1485): app::AppUi opens
      it with File > Export > Audio Mixdown (the UI command file.exportMixdown). Its Lua lists the output busses and the
      audio, instrument, group and effect channels, the main mix checked, and on Export sends mixdown.export for the
-     checked ones over the locator range, with the name, folder, file format and channel mode chosen. The dialog closes
-     unless the export failed, whose reason it shows. The background job shows progress with Cancel while editing
-     remains available. -->
+     checked ones over the displayed sample range, initially the locator range, with the chosen file settings. The
+     queue section saves and restores export definitions through the queue API (reference manual pp. 1490-1494).
+     The background job shows progress with Cancel while editing remains available. -->
 <rml>
 <head>
 	<title>Export Audio Mixdown</title>
 	<link type="text/rcss" href="../styles/export-mixdown.rcss"/>
 	<script>
 		-- The dialog's state, in the UI's Lua: the channels it lists, in their order.
-		ExportMixdown = {}
+		ExportMixdown = ExportMixdown or {}
 		local mixdown = ExportMixdown
 
 		-- The choices of each setting: the engine's name (see mixdown.export) and the text shown.
@@ -53,6 +53,9 @@
 			return document:GetElementById(id):HasAttribute("checked")
 		end
 
+		mixdown.escape, mixdown.numberText = escape, numberText
+		mixdown.valueOf, mixdown.checked, mixdown.sampleRates = valueOf, checked, sampleRates
+
 		-- Lists the channels and fills in the name, the folder and the format.
 		function mixdown.load(document)
 			local project = gnubase.project.get()
@@ -86,7 +89,9 @@
 				field("Name", '<input type="text" class="text" id="mixdown-name" value="' .. escape(name) .. '"/>') ..
 				field("Path", '<input type="text" class="text" id="mixdown-folder" value="' ..
 					escape(folder .. package.config:sub(1, 1) .. "Mixdown") .. '"/>') ..
-				'<div class="section"/>' ..
+				'<div class="section"></div>' ..
+				field("Start (samples)", '<input type="text" class="text" id="mixdown-start"/>') ..
+				field("End (samples)", '<input type="text" class="text" id="mixdown-end"/>') ..
 				field("File Type", dropDown("mixdown-format", fileTypes, "wav")) ..
 				field("Sample Rate", dropDown("mixdown-sample-rate", rates, numberText(project.sampleRate))) ..
 				field("Bit Depth", dropDown("mixdown-bit-depth", bitDepths, "int24")) ..
@@ -98,6 +103,7 @@
 			-- Listen only after all the controls exist: populating a select can dispatch change during parsing.
 			document:GetElementById("mixdown-bit-depth"):SetAttribute("onchange", "ExportMixdown.bitDepthChanged(document)")
 			mixdown.bitDepthChanged(document)
+			mixdown.loadQueue(document, project, mixdown.channels)
 		end
 
 		-- mixdown.export dithers only 16 and 24 bits, so Dither is off for the others.
@@ -113,26 +119,8 @@
 
 		-- Export: mixdown.export with what the dialog shows, then closes, unless it failed.
 		function mixdown.export(document)
-			local channels = {}
-			for _, id in ipairs(mixdown.channels) do
-				if checked(document, "mixdown-channel-" .. id) then
-					channels[#channels + 1] = id
-				end
-			end
-			local parameters = {name = valueOf(document, "mixdown-name"), folder = valueOf(document, "mixdown-folder"),
-				channels = channels, format = valueOf(document, "mixdown-format"),
-				channelMode = valueOf(document, "mixdown-channel-mode"),
-				sampleRate = tonumber(valueOf(document, "mixdown-sample-rate")),
-				sampleFormat = valueOf(document, "mixdown-bit-depth"), dither = checked(document, "mixdown-dither")}
-			if checked(document, "mixdown-normalize") then
-				parameters.normalize = tonumber(valueOf(document, "mixdown-peak")) or 0
-			end
-			local problem
-			if parameters.name == "" then
-				problem = "Enter a name for the exported file"
-			elseif #channels == 0 then
-				problem = "Choose a channel to export"
-			else
+			local parameters, problem = mixdown.parameters(document)
+			if not problem then
 				local ok, failure = pcall(gnubase.mixdown.export, parameters)
 				problem = not ok and tostring(failure) or nil
 			end
@@ -143,22 +131,43 @@
 			end
 		end
 	</script>
+	<script src="export-queue.lua"/>
 </head>
-<body onload="ExportMixdown.load(document)">
+<body onload="ExportMixdown.load(document)" onunload="ExportMixdown.closeQueue(document)"
+	onchange="ExportMixdown.changed(document, event)">
 	<dialog id="export-mixdown-dialog">
 		<div class="dialog-titlebar">Export Audio Mixdown</div>
 		<div class="content">
 			<div class="column">
 				<div>Channel Selection</div>
-				<div id="mixdown-channels"/>
+				<div id="mixdown-channels"></div>
+				<div id="mixdown-missing-channels"></div>
 			</div>
 			<div class="column">
-				<div>From the left to the right locator</div>
-				<div id="mixdown-settings"/>
+				<button id="mixdown-use-locators" onclick="ExportMixdown.useLocators(document)">Use Locators</button>
+				<div id="mixdown-settings"></div>
 			</div>
 		</div>
 		<div class="row">
-			<div id="mixdown-message"/>
+			<button id="mixdown-queue-toggle" onclick="ExportMixdown.toggleQueue(document)">Export Queue</button>
+			<span id="mixdown-queue-count"></span>
+		</div>
+		<div id="mixdown-queue-panel">
+			<div class="row">
+				<button id="mixdown-queue-add" onclick="ExportMixdown.queueAction(document, 'Add')">Add to Queue</button>
+				<button id="mixdown-queue-update" onclick="ExportMixdown.queueAction(document, 'Update')">Update Job</button>
+				<button id="mixdown-queue-remove" onclick="ExportMixdown.queueAction(document, 'Remove')">Remove Job</button>
+				<button id="mixdown-queue-clear" onclick="ExportMixdown.queueAction(document, 'Clear')">Remove All</button>
+			</div>
+			<listview id="mixdown-queue-list" onchange="ExportMixdown.selectJob(document)"></listview>
+			<div class="row">
+				<button id="mixdown-queue-expand" onclick="ExportMixdown.queueDetails(document, true)">Expand All</button>
+				<button id="mixdown-queue-collapse" onclick="ExportMixdown.queueDetails(document, false)">Collapse All</button>
+				<button id="mixdown-queue-start" onclick="ExportMixdown.queueAction(document, 'Export')">Start Queue Export</button>
+			</div>
+		</div>
+		<div class="row">
+			<div id="mixdown-message"></div>
 			<button id="mixdown-cancel" result="cancel">Cancel</button>
 			<button id="mixdown-export" class="primary" onclick="ExportMixdown.export(document)">Export Audio</button>
 		</div>
