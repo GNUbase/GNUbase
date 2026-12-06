@@ -142,6 +142,52 @@ namespace
 	}
 }
 
+TEST_CASE("a mixer owns its send menu without document scripts", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	CAPTURE(height);
+	test::UiApp app({1024, height});
+	app.setDpRatio(1.0F);
+	const Added source = addTrack(app, "audio", "Source");
+	Rml::ElementDocument& document = app.show("mixer-send-menu.rml");
+	Rml::Element* root = document.GetElementById("standalone-mixer");
+	REQUIRE(root != nullptr);
+	ui::MeterReader meters(app.engine(), app.appUi().binding());
+	uint64_t effectTrack = 0;
+	int effectSend = 0;
+	ui::MixerActions actions;
+	actions.addEffectTrack = [&](Rml::Element& from, uint64_t track, int send)
+	{
+		CHECK(from.GetOwnerDocument() == &document);
+		effectTrack = track;
+		effectSend = send;
+	};
+	{
+		ui::Mixer mixer(app.appUi().binding(), meters, app.appUi().docking(), *root, "", ui::MixerKind::ChannelSettings,
+			std::move(actions));
+		mixer.showTrack(source.track);
+		REQUIRE(app.waitUntil([&] { return document.QuerySelector("[param=\"sends.1.preFader\"]") != nullptr; }));
+		REQUIRE(document.GetElementById("mixer-send-slot-menu") != nullptr);
+		const auto openMenu = [&]
+		{
+			app.ui().click(
+				std::nullopt, {"[param=\"sends.1.preFader\"]", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+			REQUIRE(app.waitUntil([&] { return document.GetElementById("mixer-send-slot-menu")->IsClassSet("open"); }));
+		};
+		openMenu();
+		click(app, std::nullopt, "#mixer-send-position");
+		REQUIRE(app.waitUntil([&] { return channelJson(app, source.channel).at("sends")[0].at("preFader") == true; }));
+		app.call("history.undo");
+		REQUIRE(app.waitUntil(
+			[&] { return !document.QuerySelector("[param=\"sends.1.preFader\"]")->HasAttribute("checked"); }));
+		openMenu();
+		click(app, std::nullopt, "#mixer-send-add-effect");
+		CHECK(effectTrack == source.track);
+		CHECK(effectSend == 1);
+	}
+	CHECK(document.GetElementById("mixer-send-slot-menu") == nullptr);
+}
+
 TEST_CASE("mixer send context menus set positions and add effects to their own send", "[ui]")
 {
 	const int height = GENERATE(600, 684);
@@ -2683,7 +2729,12 @@ namespace
 		ui::EngineBinding& binding = app.appUi().binding();
 		const auto settled = [&binding]
 		{ return binding.waiting("history.transaction") == 0 && binding.waiting("project.get") == 0; };
-		REQUIRE(app.waitUntil(settled, std::chrono::seconds(60))); // 64 tracks under sanitizers
+		// Every answer to what the setup's views asked, not only to their reads: a query of theirs answered once the
+		// counting had begun counted as the drag's. The step hands on the events of the setup's last commands, which
+		// reach the binding before their results reach the test, so the views have sent what those events make them
+		// ask (64 tracks under sanitizers).
+		app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(app.waitUntil([&binding] { return binding.waiting() == 0; }, std::chrono::seconds(60)));
 		Drag result;
 		const ui::Subscription reads =
 			binding.onResult("project.get", [&result](const engine::Result&) { ++result.reads; });
@@ -2920,6 +2971,25 @@ TEST_CASE("a fader drag in a project of 64 tracks reports its time per move", "[
 		<< sum / static_cast<double>(times.size()) << " ms per move on average, " << times[times.size() / 2]
 		<< " ms median, " << times[(times.size() * 9) / 10] << " ms at the 90th percentile; " << dragged.reads
 		<< " project reads");
+}
+
+TEST_CASE("a drag counts only the queries sent during it, not those that the setup left out", "[ui]")
+{
+	// drag() waited only for the setup's reads, so the answers to queries that the setup's views sent counted as the
+	// drag's when they came after its start: 4 where the drags above allow 2, on a slow runner. A rename right before
+	// the drag has the inspector and the track list ask whether in-place editors are open, as soon as the UI hands on
+	// its history.changed.
+	test::UiApp app({1024, 600});
+	app.appUi().showProject();
+	app.appUi().docking().open("inspector");
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	app.appUi().trackList()->select({guitar.track});
+	const Window window = openMixer(app, 1);
+	const std::string fader = strip(guitar.channel) + " fader";
+	ui::EngineBinding& binding = app.appUi().binding();
+	REQUIRE(app.waitUntil([&] { return elements(app, window, fader).size() == 1 && binding.waiting() == 0; }));
+	app.call("track.set", {{"track", guitar.track}, {"name", "Lead"}});
+	CHECK(drag(app, window, fader, 4).queries == 0);
 }
 
 TEST_CASE("the mixer's Channel Latency section and overview show a channel's latency (#119)", "[ui]")

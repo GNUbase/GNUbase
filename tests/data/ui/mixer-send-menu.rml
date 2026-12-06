@@ -1,0 +1,11 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- A mixer host without document scripts or menus: the component owns its send menu. -->
+<rml>
+<head>
+	<title>Mixer Send Menu</title>
+	<link type="text/rcss" href="mixer-send-menu.rcss"/>
+</head>
+<body id="mixer-send-menu-host">
+	<div id="standalone-mixer"/>
+</body>
+</rml>

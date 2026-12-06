@@ -34,11 +34,12 @@ local function fill(id, options, selected)
 end
 function p.refresh(keepSignatures)
 	if not p.document then return end
-	p.groups = {}
+	p.groups, p.defaults = {}, {}
 	local signatures = {}
 	for _, group in ipairs(gnubase.metronome.patternLibrary().signatures) do
 		local key = group.numerator .. "/" .. group.denominator
 		p.groups[key] = group.patterns
+		p.defaults[key] = group.default or ""
 		signatures[#signatures + 1] = {key, key}
 	end
 	p.refreshing = true
@@ -50,14 +51,24 @@ function p.refresh(keepSignatures)
 		fill("pattern-signature", signatures, p.key)
 	end
 	local options = {{"", "User Pattern"}}
+	local defaults = {{"", "Standard (one click per beat)"}}
 	local found = false
 	for _, preset in ipairs(p.groups[p.key] or {}) do
 		found = found or preset.name == p.preset
 		options[#options + 1] = {preset.name, preset.name}
+		defaults[#defaults + 1] = {preset.name, preset.name}
 	end
 	if not found then p.preset = "" end
 	fill("pattern-preset", options, p.preset)
+	fill("pattern-default", defaults, p.defaults[p.key] or "")
 	p.refreshing = false
+end
+function p.setDefault()
+	if p.refreshing then return end
+	attempt(function()
+		gnubase.metronome.setDefaultPattern(arguments(value("pattern-default")))
+	end)
+	p.refresh()
 end
 function p.draw()
 	p.document:GetElementById("pattern-clicks"):SetAttribute("value", tostring(#p.current))

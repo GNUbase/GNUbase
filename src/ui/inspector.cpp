@@ -33,6 +33,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -659,6 +660,7 @@ namespace gnubase::ui
 			  [this](const engine::Event& event)
 			  {
 				  const Json& values = event.data.at("values");
+				  readColorSettings(values);
 				  if (const auto level = values.find("audio.defaultSendLevel"); level != values.end())
 				  {
 					  m_defaultSendLevel = level->get<double>();
@@ -905,7 +907,30 @@ namespace gnubase::ui
 					return;
 				m_effectFavorites = result.value.at("value");
 			});
+		for (const char* key : {"ui.colorizeTracks", "ui.colorizeFolderTracks", "ui.colorStrength"})
+			m_binding.send("settings.get", {{"key", key}},
+				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (!alive.expired() && result.ok())
+						readColorSettings(Json{{result.value.at("key").get<std::string>(), result.value.at("value")}});
+				});
 		show();
+	}
+
+	void Inspector::readColorSettings(const Json& values)
+	{
+		for (const auto& [key, flag] : {std::pair{"ui.colorizeTracks", &m_colorizeTracks},
+				 std::pair{"ui.colorizeFolderTracks", &m_colorizeFolders}})
+			if (const auto value = values.find(key); value != values.end() && value->is_boolean())
+			{
+				*flag = value->get<bool>();
+				m_stale = true;
+			}
+		if (const auto value = values.find("ui.colorStrength"); value != values.end() && value->is_number_integer())
+		{
+			m_colorStrength = value->get<int64_t>();
+			m_stale = true;
+		}
 	}
 
 	void Inspector::showSends()
@@ -1361,6 +1386,26 @@ namespace gnubase::ui
 				swatch->RemoveAttribute("color");
 				swatch->RemoveProperty("background-color");
 			}
+		}
+		// Colorize Tracks and Folder Tracks (reference manual pp. 1621-1622): the name and Basics, which holds the
+		// track's controls, in the track's color with the strength as its alpha, marked colorized, as the track list's
+		// rows. A color that isn't #rrggbb, which a project file can have, tints nothing.
+		{
+			const Json color = track->value("color", Json());
+			const bool colorized = color.is_string() && engine::isColor(color.get<std::string>()) &&
+				(type == "folder" ? m_colorizeFolders : m_colorizeTracks);
+			const auto alpha = static_cast<size_t>(std::lround(static_cast<double>(m_colorStrength) * 255.0 / 100.0));
+			const std::string_view digits = "0123456789abcdef";
+			for (const char* selector : {".inspector-header", "[section=basics]"})
+				if (Rml::Element* tinted = element(selector))
+				{
+					setClass(*tinted, "colorized", colorized);
+					if (colorized)
+						tinted->SetProperty("background-color",
+							color.get<std::string>() + digits.at(alpha / 16) + digits.at(alpha % 16));
+					else
+						tinted->RemoveProperty("background-color");
+				}
 		}
 		for (const char* section : {"basics", "routing", "notepad"})
 			available("[section=" + std::string(section) + "]",

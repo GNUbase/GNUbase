@@ -458,11 +458,15 @@
 					<button id="pattern-rename" onclick="MetronomePatterns.library('rename')">Rename</button>
 					<button id="pattern-delete" onclick="MetronomePatterns.library('delete')">Delete</button>
 				</div>
+				<div class="pattern-controls">
+					<span>Default for New Projects</span><select id="pattern-default" title="Default for New Projects"
+						onchange="MetronomePatterns.setDefault()"/>
+				</div>
 				<div class="pattern-controls"><span>Clicks</span><input type="text" id="pattern-clicks" title="Clicks"
 					onchange="MetronomePatterns.resize()"/></div>
 				<div class="pattern-scroll"><table id="pattern-grid"/></div>
 				<p>Accent 1 is strongest; Mute silences a click. OK applies edited patterns to this project.</p>
-				<p>New, Save, Rename and Delete change the shared pattern library immediately.</p>
+				<p>Library actions and default selection take effect immediately, independently of OK and Cancel.</p>
 			</panel>
 		</tabset>
 		<div class="row">

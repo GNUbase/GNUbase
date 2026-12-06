@@ -129,10 +129,12 @@ another client changes the send while the menu stays open. Add Effect Track to S
 effect-track dialog for that track and send in the source window. It keeps the destination until a track is added; undo
 restores the previous send. Other sends and tracks stay unchanged, subject to the existing send-link settings.
 
-`resources/ui/mixer-send-menu.lua` forwards these actions through the controls' existing change handlers. The document
-listeners also cover rebuilt strips without project reads. A menu retains its source row; removing or rebuilding that
-row cancels its actions. Project resets clear the remembered source even when channel ids are reused, and unloading the
-document removes its reset listener. The menu uses the shared menu styling and adds no styles to other dialogs.
+`ui::Mixer` in `src/ui/mixer.cpp` creates the menu and handles its actions in C++, as the inspector does. It sends
+`channel.set` for the named position and calls the existing effect-track dialog callback directly. Each send row and
+control gets its context-menu attribute when the strip is built, without project reads when opening a menu. A menu
+retains an observer of its source row; removing or rebuilding that row cancels its actions. Project resets clear the
+remembered source even when channel ids are reused. The component removes its menu and listeners when destroyed, so
+documents need no send-menu scripts or declarations. The menu uses the shared styling and adds no dialog styles.
 
 Routing lists in the mixers, inspector, track controls, Add Track and Audio Connections place children immediately after
 their parent and name them as Parent / Child (p. 813). Output, input and send choices follow child-parent edges when
@@ -218,6 +220,8 @@ separate F3 mixer windows use their own document and have the menus described ab
   effect creation in the source window, preserving other sends and channels, cancelling a removed source or a menu from
   the previous project with reused ids, listener cleanup on closing a window, and no malformed RML. These mouse-driven
   cases run in Debug and Release.
+- `tests/mixerwindow_tests.cpp` also hosts a mixer without document scripts or menu declarations, operates the send menu
+  and checks its removal with the component, at 1024x600 and 1024x684 in Debug and Release.
 - `tests/inspector_tests.cpp`: audio sends, child destination labels and feedback exclusion, On and pre/post edits with
   undo, the configured default send level, delayed level gestures with no project reads, selected-track effect creation
   and the section unavailable on MIDI tracks.
