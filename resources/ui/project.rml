@@ -32,7 +32,6 @@
 <rml>
 <head>
 	<title>Project</title>
-	<script src="mixer-send-menu.lua"/>
 	<style>
 		body
 		{
@@ -88,7 +87,7 @@
 		}
 	</style>
 </head>
-<body class="docking" focuszone="project" onload="MixerSendMenu.load(document)">
+<body class="docking" focuszone="project">
 	<!-- The main menus (reference manual p. 55, docs/features/main-menu.md): an item with a command attribute runs that
 	     engine or UI command, with the JSON object in its parameters attribute, and shows its key. -->
 	<menubar id="menu-bar" strip="menuBar">
@@ -966,10 +965,5 @@
 		<menuitem id="suspend-auto-scroll">Suspend Auto-Scroll when Editing</menuitem>
 	</menu>
 	<menu id="track-visibility-configurations-menu"/>
-	<menu id="mixer-send-slot-menu">
-		<menuitem id="mixer-send-position" onclick="MixerSendMenu.position(document)">Move to Pre-Fader</menuitem>
-		<menuitem id="mixer-send-add-effect"
-			onclick="MixerSendMenu.addEffect(document)">Add Effect Track to Send...</menuitem>
-	</menu>
 </body>
 </rml>
