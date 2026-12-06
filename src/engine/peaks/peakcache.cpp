@@ -442,7 +442,9 @@ namespace gnubase::engine::peaks
 				result.columns = sampleColumns(*entry->reader, start, count, pixels, channels);
 			}
 			else
+			{
 				source = columnSource(*data, start, count, pixels, channels);
+			}
 		}
 		if (source)
 			result.columns = columns(*source, start, count, pixels);
@@ -498,7 +500,7 @@ namespace gnubase::engine::peaks
 				const auto now = std::chrono::steady_clock::now();
 				for (auto it = m_readers.begin(); it != m_readers.end();)
 				{
-					std::unique_lock readerLock((*it)->readerMutex, std::try_to_lock);
+					const std::unique_lock readerLock((*it)->readerMutex, std::try_to_lock);
 					if (readerLock && now - (*it)->readerUsed >= g_readerIdle)
 					{
 						unused.push_back(std::move((*it)->reader));
