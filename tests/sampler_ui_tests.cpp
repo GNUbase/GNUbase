@@ -1534,7 +1534,7 @@ TEST_CASE("Drag MIDI Phrase to Project makes a part of the slices where it is dr
 	f.set("Playback mode", 1.0);
 	f.set("Slices", 4.0);
 	REQUIRE(f.app.waitUntil([&] { return f.elements("#sampler-phrase[disabled]").empty(); }));
-	ui::EventDisplay& display = *f.display;
+	const ui::EventDisplay& display = *f.display;
 	const auto lane = std::find(display.laneTracks().begin(), display.laneTracks().end(), f.track);
 	REQUIRE(lane != display.laneTracks().end());
 	const auto index = static_cast<size_t>(lane - display.laneTracks().begin());

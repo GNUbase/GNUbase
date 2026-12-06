@@ -2357,7 +2357,7 @@ TEST_CASE("sampler.slicePhrase makes a MIDI part that plays the slices in their 
 	CHECK(part.at("track") == track);
 	CHECK(part.at("position") == bar);
 	CHECK(part.at("length") == 4 * slice);
-	const Json notes = part.at("notes");
+	const Json& notes = part.at("notes");
 	REQUIRE(notes.size() == 4);
 	for (size_t i = 0; i < notes.size(); ++i)
 	{
