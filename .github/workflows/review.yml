@@ -17,7 +17,6 @@ on:
     types: [opened, reopened, ready_for_review, synchronize]
 
 permissions:
-  actions: write # cancels the job's own run when the API account is out of credits or at its usage limit
   issues: read
   pull-requests: read
 
@@ -83,12 +82,15 @@ jobs:
             -H "content-type: application/json" \
             -d @session.json > response.json || {
             cat response.json
-            # Out of credits or at the usage limit is no fault of the pull request: the run ends as cancelled, not
-            # failed. Any other refusal fails the job, with the reason.
-            if jq -e '.error.message | test("credit balance is too low|reached your specified API usage limits")' response.json > /dev/null; then
-              echo "::warning::No review: $(jq -r .error.message response.json)"
-              gh run cancel "$GITHUB_RUN_ID" -R "$REPO"
-              sleep 60 # the cancel ends the job; exiting before it lands would mark the job failed
+            # Out of credits, at the usage limit, rate limited or overloaded is no fault of the pull request: the job
+            # passes with a warning and a note in its summary, so the pull request shows no failing check (GitHub
+            # counts a cancelled check as failing too). Any other refusal fails the job, with the reason.
+            if jq -e '(.error.message | test("credit balance is too low|reached your specified API usage limits")) or
+              (.error.type | IN("rate_limit_error", "overloaded_error"))' response.json > /dev/null; then
+              reason=$(jq -r .error.message response.json)
+              echo "::warning::No review: $reason"
+              echo "No review of #$PR at $SHA: $reason" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
             fi
             exit 1
           }
