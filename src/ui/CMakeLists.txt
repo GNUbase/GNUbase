@@ -93,6 +93,8 @@ add_library(gnubase-ui STATIC
 	midipatches.h
 	mixer.cpp
 	mixer.h
+	mixersnapshots.cpp
+	mixersnapshots.h
 	onscreenkeyboard.cpp
 	onscreenkeyboard.h
 	patterneditor.cpp

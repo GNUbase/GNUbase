@@ -423,6 +423,38 @@ menu input.mixer-find-search
 	text-align: left;
 }
 
+/* The Snapshots tab (docs/features/mixer-snapshots.md): Recall Snapshot, the list, whose row shows a field instead of
+   the name while it is renamed, and the selected snapshot's notes. */
+.mixer-snapshots
+{
+	height: 220dp;
+}
+
+.mixer-snapshots .mixer-snapshot-field,
+.mixer-snapshots listitem.renaming .mixer-snapshot-name
+{
+	display: none;
+}
+
+.mixer-snapshots listitem.renaming .mixer-snapshot-field
+{
+	display: block;
+	height: 18dp;
+}
+
+.mixer-snapshot-notes-label
+{
+	padding: 4dp;
+}
+
+.mixer-snapshot-notes
+{
+	display: block;
+	box-sizing: border-box;
+	width: 100%;
+	height: 120dp;
+}
+
 /* The channel settings window (docs/features/channel-settings.md): one channel, its sections side by side, its name
    in the toolbar. */
 .settings-name
