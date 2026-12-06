@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The automation panel (#123, docs/features/automation-panel.md, reference manual pp. 882-894) in the app's project
-// window, driven with ui::Automation as MCP's UI tools drive it: opening it with F6 and Project > Automation in the
-// right zone, the horizontal and vertical views and the Operations and Settings pages, the Settings page's options,
-// the Automation Functions menu, and the last touched parameters in the parameter selector.
+// window, driven with ui::Automation as MCP's UI tools drive it: opening it with F6, Project > Automation and the
+// toolbar's Open Automation Panel button in the right zone, the horizontal and vertical views and the Operations and
+// Settings pages, the Settings page's options, the Automation Functions menu, and the last touched parameters in the
+// parameter selector.
 #include "uiapp.h"
 
 #include "engine/engine.h"
 #include "ui/automation.h"
+#include "ui/docking.h"
 
 #include <RmlUi/Core/Element.h>
 
@@ -121,6 +123,23 @@ TEST_CASE("the automation panel opens in the right zone and switches between its
 	CHECK(f.app.call("settings.get", {{"key", "ui.automationPanel"}}).at("value").at("page") == "settings");
 	click(f.app, ".automation-tab[page=\"operations\"]");
 	REQUIRE(f.app.waitUntil([&] { return visible(f.app, ".automation-page.operations"); }));
+}
+
+TEST_CASE("the toolbar's Open Automation Panel button opens the automation panel", "[ui]")
+{
+	// Reference manual pp. 59, 882: the toolbar's Automation Mode section, hidden by default as the setup pane shows.
+	test::UiApp app{ui::Size{1200, 700}};
+	app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(!elements(app, "#toolbar [section=automationMode]").empty());
+	CHECK(hasClass(elements(app, "#toolbar [section=automationMode]").at(0), "hidden"));
+	app.appUi().docking().setSectionHidden("project", "toolbar", "automationMode", false);
+	REQUIRE(app.waitUntil([&] { return visible(app, "#open-automation-panel"); }));
+	CHECK(!visible(app, ".automation-panel"));
+
+	click(app, "#open-automation-panel");
+	REQUIRE(app.waitUntil([&] { return visible(app, "#right-zone .automation-panel"); }));
 }
 
 TEST_CASE("the automation panel's Settings page shows and changes the automation settings", "[ui]")

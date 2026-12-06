@@ -10,8 +10,10 @@ The code is `src/ui/automationpanel.{h,cpp}`, registered in `src/app/appui.cpp` 
 
 - **Opening** (p. 882): Project > Automation, or the key command `window.automation` (F6 by default), opens the panel
   as the right zone's active tab, with the zone shown; a panel in a window of its own comes to the front, as
-  [docking.md](docking.md) describes. The tab menu's Open in Separate Window and Dock move it between the zone and a
-  window of its own.
+  [docking.md](docking.md) describes. The toolbar's Open Automation Panel button (`#open-automation-panel`) runs
+  `window.automation` too: it is in the toolbar's Automation Mode section (p. 59), which is hidden by default and
+  shown with the toolbar's setup pane, like the Nudge section. The tab menu's Open in Separate Window and Dock move it
+  between the zone and a window of its own.
 - **Views** (p. 883): the view switch in the panel's tab row switches between the horizontal view, where the pages lay
   their controls out in rows, and the vertical one (the state class `.vertical` on `.automation-panel`), where they
   lay them out in a column. The user setting `ui.automationPanel` keeps the view and the shown page (`view`
@@ -85,9 +87,10 @@ project window reads the list anew with every project read. In the project windo
 The Operations page's write mode, fill options, suspend read/write and show options as its own controls (pp. 884–892;
 the engine's write passes are #122), which also make the Settings page's stored options — Show Data on Tracks,
 Continue Writing on Transport Jump, Reveal Parameter on Write, Return Time, Reduction Level, Spike Detection Range
-and Freeze Trim — act in the panel; the toolbar's Open Automation Panel button (p. 882), the Fill Gaps and Freeze
-Trim items in the Automation Functions menu (p. 889; `automation.fillGaps` fills the gaps already, Freeze Trim needs
-the trim write mode of #122), and the settings being saved with the project instead of the session.
+and Freeze Trim — act in the panel; the Fill Gaps and Freeze Trim items in the Automation Functions menu (p. 889;
+`automation.fillGaps` fills the gaps already, Freeze Trim needs the trim write mode of #122), the toolbar's Automation
+Follows Events and Global Automation Mode controls (p. 59; #2394), and the settings being saved with the project
+instead of the session.
 
 ## Checks
 
@@ -103,9 +106,10 @@ the trim write mode of #122), and the settings being saved with the project inst
   channel's MIDI volume in its CC 7 lane, also on a track set to another MIDI channel, and a pitch bend lane keeping
   the terminator's value, one undo step that undo takes back, a mute lane's filled gap in steps, leaving the curve's
   end, the tracks not given and, with nothing to fill, the history and the project's revision as they were.
-- `tests/automationpanel_ui_tests.cpp`: F6 and the Project menu open the panel in the right zone; the horizontal and
-  vertical views and the two pages, kept in `ui.automationPanel`; the Settings page showing and changing the settings,
-  a refused value shown as the setting is again, and an engine change showing in the panel; the Automation Functions
-  menu deleting all automation in one undo step, undone and redone; the parameter selector's touched parameters at the
-  top, Append Automation Track showing the last touched one with `nextAutomationTrack`, and Show at Top moving the
-  touched parameter's automation track to the top.
+- `tests/automationpanel_ui_tests.cpp`: F6, the Project menu and the toolbar's Open Automation Panel button, in its
+  Automation Mode section hidden by default, open the panel in the right zone; the horizontal and vertical views and the
+  two pages, kept in `ui.automationPanel`; the Settings page showing and changing the settings, a refused value shown as
+  the setting is again, and an engine change showing in the panel; the Automation Functions menu deleting all automation
+  in one undo step, undone and redone; the parameter selector's touched parameters at the top, Append Automation Track
+  showing the last touched one with `nextAutomationTrack`, and Show at Top moving the touched parameter's automation
+  track to the top.
