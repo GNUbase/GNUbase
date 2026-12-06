@@ -484,6 +484,8 @@ TEST_CASE("the audio part editor's ruler follows the displayed time range and th
 	CHECK(f.elements(".ape-ruler[format=seconds]").size() == 1);
 	auto* ruler = dynamic_cast<ui::Ruler*>(f.context().GetDocument(0)->QuerySelector(".ape-ruler"));
 	REQUIRE(ruler != nullptr);
+	// The ruler builds its geometry when a frame is drawn: draw one, as a screenshot does.
+	f.app.ui().screenshot(f.window, {});
 	REQUIRE(f.app.waitUntil([&] { return ruler->builds() > 0; }));
 
 	// An event outside its part extends both the display and the ruler. Undo restores their range.

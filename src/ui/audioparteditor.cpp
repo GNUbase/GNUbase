@@ -1060,7 +1060,7 @@ namespace gnubase::ui
 			if (target->HasAttribute("ape-format"))
 				if (const std::optional<TimeFormat> format = timeFormatFromName(attribute(*target, "ape-format")))
 				{
-					m_rulerFormat = *format;
+					m_rulerFormat = format;
 					if (event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0)
 						m_binding.send("project.setTimeFormat", {{"timeFormat", timeFormatName(*format)}});
 					render();
