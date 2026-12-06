@@ -791,9 +791,12 @@ TEST_CASE("mixdown Broadcast Wave controls reach saved jobs and exported files",
 	const auto reader = engine::AudioFileReader::open(files[0].at("path").get<std::string>());
 	CHECK(reader->info().frames == 1000);
 	CHECK(std::filesystem::path(files[0].at("path").get<std::string>()).filename() == "Mixdown.wav");
-	const auto& broadcast = reader->info().broadcast;
+	const auto broadcast = reader->info().broadcast;
 	REQUIRE(broadcast.has_value());
-	CHECK(broadcast->originator == "An author");
-	CHECK(broadcast->description == "Description <&>");
-	CHECK(broadcast->originatorReference == "Reference");
+	if (broadcast.has_value())
+	{
+		CHECK(broadcast->originator == "An author");
+		CHECK(broadcast->description == "Description <&>");
+		CHECK(broadcast->originatorReference == "Reference");
+	}
 }
