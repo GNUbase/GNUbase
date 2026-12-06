@@ -553,7 +553,7 @@ namespace gnubase::ui
 					});
 			return;
 		}
-		Rml::Element* button = event.GetTargetElement();
+		const Rml::Element* button = event.GetTargetElement();
 		while (button != nullptr && button != m_view.get() && button->GetTagName() != "button" &&
 			button->GetTagName() != "menuitem")
 			button = button->GetParentNode();
