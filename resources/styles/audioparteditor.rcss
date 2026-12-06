@@ -26,6 +26,47 @@
 	padding: 0 6dp;
 }
 
+.audio-part-editor.no-info .ape-info
+{
+	display: none;
+}
+
+.ape-nudge-buttons
+{
+	flex-shrink: 0;
+}
+
+.ape-nudge-buttons.hidden
+{
+	display: none;
+}
+
+.ape-timeline
+{
+	position: relative;
+	flex-shrink: 0;
+	height: 24dp;
+}
+
+/* Code aligns the ruler and its menu button with the display's padding box, beside any lane scrollbar. */
+.ape-ruler
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 0;
+	bottom: 0;
+}
+
+.ape-ruler-format
+{
+	position: absolute;
+	right: 0;
+	top: 0;
+	bottom: 0;
+	width: 24dp;
+}
+
 .audio-part-editor .editor-parts
 {
 	flex-shrink: 0;
