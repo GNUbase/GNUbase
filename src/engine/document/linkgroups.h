@@ -5,8 +5,8 @@
 
 #include <vector>
 
-// Link groups and VCA faders (#110, docs/features/link-groups.md): linkGroup.add, linkGroup.set and
-// linkGroup.remove. channel.set passes changes on to linked channels.
+// Link groups and VCA faders (#110, docs/features/link-groups.md): linkGroup.add, linkGroup.set,
+// linkGroup.combineAutomation and linkGroup.remove. channel.set passes changes on to linked channels.
 namespace gnubase::engine
 {
 	class CommandContext;

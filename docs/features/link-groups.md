@@ -156,8 +156,9 @@ showing the combined curve (p. 519); VCA mute automation.
   channels, in the project's VCA folder, in one undo step; saving and loading, the new flags too. Rendered through the
   dummy device: the reference manual's nested example (-3, -10 and +4 dB play at -9 dB), a VCA ramp over a static
   channel fader exactly, and a VCA ramp over the channel's own ramp within 0.001, each also after Combine Automation
-  of VCA and Linked Channels, which writes the combined curve and resets the VCA fader in one undo step; a VCA fader's meter 6 dB above its
-  two equal channels', also through a nested VCA fader, and none for a VCA fader without channels.
+  of VCA and Linked Channels, which writes the combined curve and resets the VCA fader in one undo step, moves a
+  channel's own curve by a static VCA fader and leaves a silent channel silent; a VCA fader's meter 6 dB above its two
+  equal channels', also through a nested VCA fader, and none for a VCA fader without channels.
 - `tests/mixerwindow_tests.cpp`: a VCA strip's fader, meter and buttons, its group drop-down list and the display line;
   the display line's menu moving a channel into another group, out of its group and into one again, its own group
   checked and picking it again sending nothing, Linked Channels and Unlink Selected Channels, renaming a group by a

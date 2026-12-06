@@ -1101,8 +1101,9 @@ TEST_CASE("combining a VCA fader's automation into its channels is one undo step
 	// The channel's volume lane takes the combined curve: its fader (-6 dB) plus the VCA fader's curve.
 	CHECK(channelJson(client, vca).at("volume") == 0.0);
 	CHECK(channelJson(client, a).at("volume") == -3.0); // with the VCA fader's static +3 dB, for its gaps
-	const Json added = lastEvent(client, "automationLane.changed");
+	const Json added = lastEvent(client, "automationLane.added");
 	REQUIRE(!added.is_null());
+	CHECK(added.at("lane").at("track") == trackOf(client, a));
 	Json combined;
 	const Json lanes = run(client, "automationLane.list").at("lanes");
 	for (const Json& each : lanes)
@@ -1124,4 +1125,39 @@ TEST_CASE("combining a VCA fader's automation into its channels is one undo step
 
 	run(client, "history.undo");
 	CHECK(run(client, "project.get") == before);
+}
+
+TEST_CASE(
+	"combining a static VCA fader moves its channels' own volume curves and keeps silent channels silent (p. 516)",
+	"[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId vca = add(client, "vca");
+	const ObjectId a = add(client, "audio");
+	const ObjectId silent = add(client, "audio");
+	const ObjectId group = groupOf(run(client, "linkGroup.add", {{"channels", {a, silent}}, {"vca", vca}}));
+	run(client, "channel.set", {{"channel", silent}, {"volume", g_minChannelVolume}});
+	run(client, "channel.set", {{"channel", vca}, {"volume", 3.0}});
+	const ObjectId lane =
+		run(client, "automationLane.add", {{"track", trackOf(client, a)}, {"target", {{"type", "volume"}}}})
+			.at("lane")
+			.at("id")
+			.get<ObjectId>();
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -6.0}}, {{"position", 960}, {"value", 0.0}}}}});
+	run(client, "linkGroup.combineAutomation", {{"group", group}});
+
+	CHECK(channelJson(client, vca).at("volume") == 0.0);
+	CHECK(channelJson(client, silent).at("volume") == g_minChannelVolume); // not -141 dB
+	Json combined;
+	const Json lanes = run(client, "automationLane.list").at("lanes");
+	for (const Json& each : lanes)
+		if (each.at("id") == lane)
+			combined = each;
+	REQUIRE(!combined.is_null());
+	REQUIRE(combined.at("points").size() == 2);
+	CHECK(combined.at("points").at(0).at("value").get<double>() == Catch::Approx(-3.0).margin(1e-9));
+	CHECK(combined.at("points").at(1).at("value").get<double>() == Catch::Approx(3.0).margin(1e-9));
+	CHECK(combined.at("points").at(1).at("position") == 960);
 }
