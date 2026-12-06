@@ -251,6 +251,8 @@ TEST_CASE("the click pattern library retains unreadable entries when saving read
 	const Json library = run(client, "metronome.patternLibrary");
 	CHECK(library.at("problems").size() == 1);
 	CHECK(library.at("signatures")[0].at("patterns").empty());
+	reject(client, "metronome.setDefaultPattern", {{"numerator", 4}, {"denominator", 4}, {"name", "Future"}});
+	CHECK(run(client, "metronome.patternLibrary") == library);
 	run(client, "metronome.savePatternPreset",
 		{{"numerator", 4}, {"denominator", 4}, {"name", "Valid"}, {"accents", {1, 4}}});
 	CHECK(Json::parse(test::readText(file)).at("values").at("metronome.patternLibrary").at("4/4")[0] == future);
@@ -258,6 +260,99 @@ TEST_CASE("the click pattern library retains unreadable entries when saving read
 		{{"numerator", 4}, {"denominator", 4}, {"name", "Future"}, {"newName", "Renamed"}});
 	run(client, "metronome.removePatternPreset", {{"numerator", 4}, {"denominator", 4}, {"name", "Future"}});
 	CHECK(run(client, "metronome.patternLibrary").at("problems").empty());
+}
+
+TEST_CASE("new projects copy the chosen click pattern defaults without changing existing projects", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "metronome.savePatternPreset",
+		{{"numerator", 4}, {"denominator", 4}, {"name", "Three"}, {"accents", {1, 4, 0}}});
+	run(client, "metronome.savePatternPreset",
+		{{"numerator", 7}, {"denominator", 8}, {"name", "Seven"}, {"accents", {1, 3}}});
+	const Json project = run(client, "project.get");
+	const Json history = run(client, "history.get");
+	const Json transport = run(client, "transport.get");
+	for (const Json& parameters : {Json{{"numerator", 4}, {"denominator", 4}, {"name", "Three"}},
+			 Json{{"numerator", 7}, {"denominator", 8}, {"name", "Seven"}}})
+		run(client, "metronome.setDefaultPattern", parameters);
+	CHECK(run(client, "project.get") == project);
+	CHECK(run(client, "history.get") == history);
+	CHECK(run(client, "transport.get") == transport);
+	CHECK(run(client, "metronome.patternLibrary").at("signatures")[0].at("default") == "Three");
+	run(client, "project.new");
+	const Json patterns = Json::array({{{"numerator", 4}, {"denominator", 4}, {"accents", {1, 4, 0}}},
+		{{"numerator", 7}, {"denominator", 8}, {"accents", {1, 3}}}});
+	CHECK(run(client, "metronome.get").at("patterns") == patterns);
+	// A later signature change uses the defaults copied at creation, not the current library.
+	run(client, "metronome.savePatternPreset",
+		{{"numerator", 7}, {"denominator", 8}, {"name", "Seven"}, {"accents", {1, 0, 4}}});
+	run(client, "project.set", {{"signature", {{"numerator", 7}, {"denominator", 8}}}});
+	CHECK(run(client, "metronome.get").at("patterns") == patterns);
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "existing.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	CHECK(run(client, "metronome.get").at("patterns")[1].at("accents") == Json::array({1, 0, 4}));
+	run(client, "project.load", {{"path", file}});
+	CHECK(run(client, "metronome.get").at("patterns") == patterns);
+}
+
+TEST_CASE("click pattern defaults follow renaming and replacement and fall back safely after removal", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	CHECK(run(client, "metronome.patternLibrary").at("signatures")[0].at("default") == "Default");
+	run(client, "metronome.setDefaultPattern", {{"numerator", 4}, {"denominator", 4}, {"name", "Default"}});
+	run(client, "metronome.renamePatternPreset",
+		{{"numerator", 4}, {"denominator", 4}, {"name", "Default"}, {"newName", "Renamed"}});
+	CHECK(run(client, "metronome.patternLibrary").at("signatures")[0].at("default") == "Renamed");
+	run(client, "metronome.savePatternPreset",
+		{{"numerator", 4}, {"denominator", 4}, {"name", "Renamed"}, {"accents", {1, 0}}});
+	const Json before = run(client, "metronome.patternLibrary");
+	reject(client, "metronome.setDefaultPattern", {{"numerator", 4}, {"denominator", 4}, {"name", "Missing"}});
+	reject(client, "metronome.setDefaultPattern", {{"numerator", 0}, {"denominator", 4}, {"name", "Renamed"}});
+	CHECK(run(client, "metronome.patternLibrary") == before);
+	run(client, "project.new");
+	CHECK(run(client, "metronome.get").at("patterns")[0].at("accents") == Json::array({1, 0}));
+	run(client, "metronome.setDefaultPattern", {{"numerator", 4}, {"denominator", 4}, {"name", nullptr}});
+	CHECK(run(client, "metronome.patternLibrary").at("signatures")[0].at("default").is_null());
+	run(client, "project.new");
+	CHECK(run(client, "metronome.get").at("patterns").empty());
+	run(client, "metronome.setDefaultPattern", {{"numerator", 4}, {"denominator", 4}, {"name", "Renamed"}});
+	run(client, "metronome.removePatternPreset", {{"numerator", 4}, {"denominator", 4}, {"name", "Renamed"}});
+	CHECK(run(client, "metronome.patternLibrary").at("signatures")[0].at("default").is_null());
+	run(client, "project.new");
+	CHECK(run(client, "metronome.get").at("patterns").empty());
+}
+
+TEST_CASE("click pattern defaults survive restart and concurrent library changes", "[integration]")
+{
+	const test::TempDir dir;
+	{
+		Engine first(gnubase::audio::makeBackends(), dir.path());
+		Client a(first);
+		Engine second(gnubase::audio::makeBackends(), dir.path());
+		Client b(second);
+		run(a, "metronome.setPattern", {{"numerator", 4}, {"denominator", 4}, {"accents", {1, 3, 0, 4}}});
+		run(a, "project.saveTemplate", {{"name", "Own Click"}});
+		run(a, "metronome.savePatternPreset",
+			{{"numerator", 4}, {"denominator", 4}, {"name", "Three"}, {"accents", {1, 0, 4}}});
+		run(b, "metronome.savePatternPreset",
+			{{"numerator", 7}, {"denominator", 8}, {"name", "Two"}, {"accents", {1, 3}}});
+		run(a, "metronome.setDefaultPattern", {{"numerator", 4}, {"denominator", 4}, {"name", "Three"}});
+		run(b, "metronome.setDefaultPattern", {{"numerator", 7}, {"denominator", 8}, {"name", "Two"}});
+	}
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const Json patterns = Json::array({{{"numerator", 4}, {"denominator", 4}, {"accents", {1, 0, 4}}},
+		{{"numerator", 7}, {"denominator", 8}, {"accents", {1, 3}}}});
+	CHECK(run(client, "metronome.get").at("patterns") == patterns);
+	run(client, "project.new", {{"template", "Own Click"}});
+	CHECK(run(client, "metronome.get").at("patterns") ==
+		Json::array({{{"numerator", 4}, {"denominator", 4}, {"accents", {1, 3, 0, 4}}}}));
+	run(client, "project.new");
+	CHECK(run(client, "metronome.get").at("patterns") == patterns);
 }
 
 TEST_CASE("metronome sound presets store four audio accents without editing the project", "[integration]")

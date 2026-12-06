@@ -286,6 +286,47 @@ TEST_CASE("transport click patterns follow signatures during playback and reflec
 	CHECK(element(app, "#click-pattern").value("text", "") == "7/8: 3");
 }
 
+TEST_CASE("Click Patterns selects new-project defaults independently of the project draft", "[ui]")
+{
+	test::UiApp app({1024, GENERATE(600, 684)});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	app.call("metronome.savePatternPreset",
+		{{"numerator", 4}, {"denominator", 4}, {"name", "Three & <Quiet>"}, {"accents", {1, 0, 4}}});
+	const Json before = app.call("project.get");
+	open(app);
+	click(app, "#metronome-patterns-tab");
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#pattern-default").size() == 1; }));
+	CHECK(value(app, "#pattern-default") == "Default");
+	choose(app, "#pattern-default", "Three & <Quiet>");
+	REQUIRE(app.waitUntil([&app]
+		{ return app.call("metronome.patternLibrary").at("signatures")[0].at("default") == "Three & <Quiet>"; }));
+	CHECK(value(app, "#pattern-clicks") == "4");
+	CHECK(app.call("project.get") == before);
+	click(app, "#metronome-cancel");
+	REQUIRE(closed(app));
+	CHECK(app.call("project.get") == before);
+	app.call("project.new");
+	CHECK(app.call("metronome.get").at("patterns")[0].at("accents") == Json::array({1, 0, 4}));
+	open(app);
+	click(app, "#metronome-patterns-tab");
+	REQUIRE(app.waitUntil([&app] { return value(app, "#pattern-default") == "Three & <Quiet>"; }));
+	choose(app, "#pattern-preset", "Three & <Quiet>");
+	type(app, "#pattern-name", "Renamed");
+	click(app, "#pattern-rename");
+	REQUIRE(app.waitUntil([&app] { return value(app, "#pattern-default") == "Renamed"; }));
+	click(app, "#pattern-delete");
+	REQUIRE(app.waitUntil([&app] { return value(app, "#pattern-default").empty(); }));
+	CHECK(value(app, "#pattern-clicks") == "3");
+	choose(app, "#pattern-default", "Default");
+	REQUIRE(app.waitUntil(
+		[&app] { return app.call("metronome.patternLibrary").at("signatures")[0].at("default") == "Default"; }));
+	click(app, "#metronome-cancel");
+	REQUIRE(closed(app));
+	app.call("project.new");
+	CHECK(app.call("metronome.get").at("patterns").empty());
+}
+
 TEST_CASE("Click Patterns edits clicks and accent levels as drafts and keeps saved patterns after Cancel", "[ui]")
 {
 	test::UiApp app({1024, 700});

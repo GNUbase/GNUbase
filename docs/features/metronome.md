@@ -109,6 +109,29 @@ Cancel. Factory patterns can also be edited, renamed and deleted; an emptied gro
 `metronome-patterns.json` in the user's settings folder, preserving concurrent saves and unreadable entries. The dialog
 caches project settings and reads the library after library changes, without full project reads on level edits.
 
+## New-project pattern defaults
+
+In Metronome Setup, Click Patterns > Default for New Projects selects a library pattern for the current time signature
+(reference manual p. 329). This changes the shared library immediately and survives Cancel, without changing the current
+project, its draft patterns, history or transport. Standard (one click per beat) clears the selection and uses accent 1
+on the first beat and accent 2 on the others.
+
+An empty new project copies the selected patterns for all signatures, including signatures added to that project later.
+The engine's first empty project uses them too. Once copied, project patterns are independent of later library changes.
+Opening a saved project or creating one from a template keeps that file's own patterns. No project hub changes are
+required.
+
+Renaming a selected pattern keeps it selected; saving over it changes its sound in future projects. Removing it restores
+the standard one-click-per-beat pattern for future projects. The default selector follows library changes without
+replacing the dialog's current draft. An unreadable pattern cannot become a default, and unreadable entries remain in
+the file.
+
+`metronome.setDefaultPattern` selects `name` for `numerator` and `denominator`; an empty name or null restores the
+standard pattern. It announces `metronome.patternLibraryChanged`. Each signature returned by `metronome.patternLibrary`
+includes `default`, the selected pattern's name or null for the standard fallback. A library from an earlier version
+uses its named Default pattern until a different selection is made. Selection, replacement, rename and deletion use the
+same atomic library update, preserving concurrent edits.
+
 ## Transport pattern controls
 
 Show Click Pattern in the transport bar or panel's section setup to reveal its optional pattern field (reference manual
@@ -119,7 +142,6 @@ cannot open the editor, matching the engine's pattern limit.
 Click the field to open the compact Click Pattern Editor. Clicks sets 1-64 equal clicks per bar; select accent 1-4 or
 Mute for each click. Changes apply immediately through `metronome.setPattern`, without an undo step, and affect every
 occurrence of that signature. The pattern menu lists the library entries for this signature; selecting one applies it. A
-signature not yet in the library offers its factory Default pattern; an explicitly emptied library group stays empty. A
 signature not yet in the library offers its factory Default pattern; an explicitly emptied library group stays empty.
 Store Pattern saves the current pattern under a unique Untitled name in the shared library. Rename it in Metronome
 Setup's Click Patterns page. Close, Escape or clicking outside dismisses the editor; changing to another signature or
@@ -127,8 +149,7 @@ replacing the project closes it too. Existing click activation, sounds, routing 
 The controls cache metronome settings and use the transport's cached time maps, without full project reads on pattern or
 level edits. The compact layout fits a 1024x600 window and scrolls in shorter windows.
 
-Selecting library defaults for new projects, patterns per signature event and grid line emphasis from patterns remain
-for later slices of #101.
+Patterns per signature event and grid line emphasis from patterns remain for later slices of #101.
 
 ## Checks
 
@@ -160,6 +181,11 @@ preserving remote edits to other signatures. Transport pattern tests run at 1024
 following, count/accent/mute edits that change engine state, invalid counts, saved and loaded presets, preserved
 sounds/history/transport, project replacement and the panel editor. Optional-section centring is checked with Click
 Pattern hidden and shown at widths of 800, 900 and 1000 pixels.
+
+Default-pattern tests cover project and transport isolation, snapshotting all signatures, existing project files and
+templates, initial projects after restart, concurrent library changes, invalid selections, rename, replacement, removal
+and the standard fallback. The UI test selects, renames and deletes defaults at 1024x600 and 1024x684 and verifies the
+unchanged draft, persistence through Cancel and the patterns of a new project.
 
 ## Processing
 - The metronome is a built-in processor (`Metronome`), added to the graph as its last node, so that the switch turns the click on without a rebuild. Its mono output goes to the chosen output busses, its events to the destination instrument channel, so busses sum it in their fixed order like every other input.

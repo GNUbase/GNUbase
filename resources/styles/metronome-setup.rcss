@@ -187,6 +187,11 @@
 	overflow-x: auto;
 }
 
+#metronome-setup #pattern-default
+{
+	width: 240dp;
+}
+
 #metronome-setup #pattern-grid td, #metronome-setup #pattern-grid th
 {
 	min-width: 28dp;
