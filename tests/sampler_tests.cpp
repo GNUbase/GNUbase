@@ -2329,6 +2329,74 @@ TEST_CASE(
 	CHECK_THAT(reject(client, "sampler.trim", {{"track", empty}}), ContainsSubstring("no sample"));
 }
 
+TEST_CASE("sampler.slicePhrase makes a MIDI part that plays the slices in their order", "[integration]")
+{
+	// Drag MIDI Phrase to Project (reference manual pp. 719, 735, #1122).
+	Session session;
+	Client& client = session.client;
+	const Json created = run(client, "sampler.create", {{"clip", session.clip}});
+	const auto track = created.at("track").at("id");
+	const auto channel = created.at("channel").at("id");
+	const auto setParameter = [&](uint32_t id, double value)
+	{
+		run(client, "parameter.set",
+			{{"channel", channel}, {"target", {{"type", "instrument"}, {"parameter", id}}}, {"value", value}});
+	};
+	CHECK_THAT(reject(client, "sampler.slicePhrase", {{"track", track}}), ContainsSubstring("Slice"));
+	setParameter(Sampler::PlaybackMode, 1.0);
+	setParameter(Sampler::Slices, 4.0);
+	setParameter(Sampler::Start, 0.25);
+	setParameter(Sampler::RootKey, 48.0);
+
+	// From Start to End, 0.75 s at the sample's rate: four slices of 0.1875 s, 3/8 of a quarter note at 120 BPM.
+	const int64_t quarter = gnubase::time::g_ticksPerQuarter;
+	const int64_t slice = 3 * quarter / 8;
+	const int64_t bar = 4 * quarter;
+	const size_t steps = run(client, "history.get").at("steps").size();
+	const Json part = run(client, "sampler.slicePhrase", {{"track", track}, {"position", bar}}).at("part");
+	CHECK(part.at("track") == track);
+	CHECK(part.at("position") == bar);
+	CHECK(part.at("length") == 4 * slice);
+	const Json notes = part.at("notes");
+	REQUIRE(notes.size() == 4);
+	for (size_t i = 0; i < notes.size(); ++i)
+	{
+		INFO("slice " << i);
+		CHECK(notes[i].at("pitch") == 48 + static_cast<int>(i));
+		CHECK(notes[i].at("position") == static_cast<int64_t>(i) * slice);
+		CHECK(notes[i].at("length") == slice);
+		CHECK(notes[i].at("velocity") == 1.0);
+	}
+	CHECK(run(client, "history.get").at("steps").size() == steps + 1); // one undo step
+	run(client, "history.undo");
+	CHECK(run(client, "project.get").at("midiParts").empty());
+
+	// At the cursor, onto another track, at the tempo there: 60 BPM from the second bar, where a slice of 0.125 s is
+	// 1/8 of a quarter note. The trimmed sample's slices are shares of what Trim Sample leaves.
+	run(client, "project.set", {{"tempoTrackActive", true}});
+	run(client, "tempo.add", {{"position", bar}, {"bpm", 60.0}, {"ramp", false}});
+	run(client, "transport.locate", {{"position", 96000}}); // 2 s: the second bar
+	const auto midi = run(client, "track.add", {{"type", "midi"}}).at("track").at("id");
+	setParameter(Sampler::Start, 0.0);
+	setParameter(processors::g_samplerTrimEnd, 0.5);
+	const Json there = run(client, "sampler.slicePhrase", {{"track", track}, {"target", midi}}).at("part");
+	CHECK(there.at("track") == midi);
+	CHECK(there.at("position") == bar);
+	CHECK(there.at("length") == quarter / 2); // 0.5 s
+	CHECK(there.at("notes").at(3).at("position") == 3 * quarter / 8);
+
+	// Slices above key 127 have no note.
+	setParameter(Sampler::RootKey, 126.0);
+	CHECK(run(client, "sampler.slicePhrase", {{"track", track}}).at("part").at("notes").size() == 2);
+
+	const auto audio = run(client, "track.add", {{"type", "audio"}}).at("track").at("id");
+	CHECK_THAT(reject(client, "sampler.slicePhrase", {{"track", track}, {"target", audio}}),
+		ContainsSubstring("MIDI or instrument track"));
+	CHECK_THAT(reject(client, "sampler.slicePhrase", {{"track", midi}}), ContainsSubstring("no sampler track"));
+	const auto empty = run(client, "sampler.create").at("track").at("id");
+	CHECK_THAT(reject(client, "sampler.slicePhrase", {{"track", empty}}), ContainsSubstring("no sample"));
+}
+
 TEST_CASE("a track preset with another instrument takes the sampler's sample away", "[integration]")
 {
 	const gnubase::test::TempDir settings;

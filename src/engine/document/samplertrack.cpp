@@ -12,6 +12,7 @@
 #include "engine/engine.h"
 #include "engine/processors/builtin.h"
 #include "engine/processors/sampler.h"
+#include "engine/time/tempomap.h"
 
 #include <algorithm>
 #include <cmath>
@@ -397,6 +398,76 @@ namespace gnubase::engine
 				if (channel.otherParameters)
 					retrim(*channel.otherParameters, start, end);
 				return result(project, channel, context);
+			});
+
+		model.addEdit(engine,
+			{"sampler.slicePhrase", 1,
+				"Drag MIDI Phrase to Project (reference manual pp. 719, 735): a MIDI part that plays the slices of a "
+				"sampler track in Slice playback mode in their order, on target (a MIDI or instrument track, default "
+				"the sampler track) from position (ticks, default the cursor). Each slice is a note at full velocity, "
+				"on its key from the root key up, as long as the slice plays at the sample's own rate at the project's "
+				"tempo there, so the part plays the sample from Start to End as it is; slices above key 127 get no "
+				"note. Refused outside Slice playback mode and for a sampler without a sample. Emits midiPart.added "
+				"and "
+				"note.added. Returns the part.",
+				objectSchema({{"track", integer}, {"target", integer}, {"position", integer}}, {"track"}),
+				objectSchema({{"part", {{"type", "object"}}}}, {"part"}), false},
+			"Add MIDI phrase",
+			[&model](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const Channel& channel = samplerChannel(project, parameters.at("track").get<ObjectId>());
+				require(channel.sample != 0, "the sampler has no sample");
+				require(parameter(channel, Sampler::PlaybackMode, 0.0) >= 0.5,
+					"Drag MIDI Phrase to Project needs Slice playback mode");
+				const auto targetId = parameters.value("target", channel.track);
+				const auto found = project.trackById.find(targetId);
+				require(found != project.trackById.end(), "no track " + std::to_string(targetId));
+				const Track& target = found->second;
+				require(target.type == TrackType::Midi || target.type == TrackType::Instrument,
+					"the phrase goes onto a MIDI or instrument track");
+				const time::Ticks at = parameters.contains("position")
+					? parameters.at("position").get<time::Ticks>()
+					: time::toTicks(
+						  {time::TimeBase::Linear, context.call("transport.get").at("position").get<int64_t>()},
+						  project.tempo, project.sampleRate);
+				require(at >= 0, "position must not be before the project start");
+
+				// The slices as the sampler cuts them (processors::Sampler): equal parts from Start to End of the
+				// trimmed sample, at the sample's own rate.
+				const MediaFile& media = project.media.at(project.clips.at(channel.sample).media);
+				const double seconds = static_cast<double>(trimmed(channel, media.length).frames) *
+					std::abs(std::clamp(parameter(channel, Sampler::End, 1.0), 0.0, 1.0) -
+						std::clamp(parameter(channel, Sampler::Start, 0.0), 0.0, 1.0)) /
+					media.sampleRate;
+				const auto slices =
+					static_cast<int>(std::max(std::round(parameter(channel, Sampler::Slices, 16.0)), 1.0));
+				const auto root = static_cast<int>(std::round(parameter(channel, Sampler::RootKey, 60.0)));
+				const double from = project.tempo.toSecondsExact(static_cast<double>(at));
+				const auto tick = [&](int slice)
+				{ return std::llround(project.tempo.toTicksExact(from + (seconds * slice / slices))) - at; };
+				require(tick(slices) > 0, "the slices are too short for a part");
+				const auto inBase = [&project, &target](time::Ticks position)
+				{
+					return time::rebase(
+						{time::TimeBase::Musical, position}, target.timeBase, project.tempo, project.sampleRate)
+						.value;
+				};
+				const auto part = model
+									  .runEdit("midiPart.add", project,
+										  {{"track", targetId}, {"position", inBase(at)},
+											  {"length", inBase(at + tick(slices)) - inBase(at)}},
+										  context)
+									  .at("part")
+									  .at("id")
+									  .get<ObjectId>();
+				Json notes = Json::array();
+				for (int slice = 0; slice < slices && root + slice < 128; ++slice)
+					notes.push_back({{"position", tick(slice)}, {"length", tick(slice + 1) - tick(slice)},
+						{"pitch", root + slice}, {"velocity", 1.0}});
+				if (!notes.empty())
+					model.runEdit("note.add", project, {{"part", part}, {"notes", std::move(notes)}}, context);
+				return Json{{"part", toJson(project.midiParts.at(part))}};
 			});
 
 		const Json numbers = {{"type", "array"}, {"items", number}};
