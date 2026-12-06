@@ -263,9 +263,9 @@ command hook checks that field edits make no full project reads. A held queue jo
 estimate and cancellation without fixed waits, and a completed queue verifies both saved formats and ranges in the
 written audio. A log check covers balanced dialog markup and Lua errors.
 
-The file-format preset cases in `tests/mixdown_tests.cpp` check validation, replacement, removal, persistence across
-projects and restarts, profile inclusion and isolation from project state and jobs. The small-window cases in
-`tests/mixdown_ui_tests.cpp` save and recall a preset, keep unrelated settings, restart and remove it, follow an
+The file-format preset cases in `tests/mixdown_tests.cpp` check validation, replacement, renaming, removal, persistence
+across projects and restarts, profile inclusion and isolation from project state and jobs. The small-window cases in
+`tests/mixdown_ui_tests.cpp` save and recall a preset, keep unrelated settings, restart, rename and remove it, follow an
 external preset change, restore Broadcast Wave strings from the queue, and verify metadata and overwrite behavior in the
 audio file. They use native text fields and selectors without value-field drag timing dependencies and run in Debug and
 Release.
