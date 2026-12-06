@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The automation panel (#123, docs/features/automation-panel.md, reference manual pp. 882-894) in the app's project
-// window, driven with ui::Automation as MCP's UI tools drive it: opening it with F6 and Project > Automation in the
-// right zone, the horizontal and vertical views and the Operations and Settings pages, the Settings page's options,
-// the Automation Functions menu, and the last touched parameters in the parameter selector.
+// window, driven with ui::Automation as MCP's UI tools drive it: opening it with F6, Project > Automation and the
+// toolbar's Open Automation Panel button in the right zone, the horizontal and vertical views and the Operations and
+// Settings pages, the Settings page's options, the Automation Functions menu, and the last touched parameters in the
+// parameter selector.
 #include "uiapp.h"
 
 #include "engine/engine.h"

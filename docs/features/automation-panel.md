@@ -89,8 +89,8 @@ the engine's write passes are #122), which also make the Settings page's stored 
 Continue Writing on Transport Jump, Reveal Parameter on Write, Return Time, Reduction Level, Spike Detection Range
 and Freeze Trim — act in the panel; the Fill Gaps and Freeze Trim items in the Automation Functions menu (p. 889;
 `automation.fillGaps` fills the gaps already, Freeze Trim needs the trim write mode of #122), the toolbar's Automation
-Follows Events and Global Automation Mode controls (p. 59), and the settings being saved with the project instead of
-the session.
+Follows Events and Global Automation Mode controls (p. 59; #2394), and the settings being saved with the project
+instead of the session.
 
 ## Checks
 
