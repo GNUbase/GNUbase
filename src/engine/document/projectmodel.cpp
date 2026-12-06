@@ -1363,12 +1363,14 @@ namespace gnubase::engine
 					require(info != nullptr, "no built-in processor " + changed.instrument);
 					require(info->instrument, changed.instrument + " is not an instrument");
 				}
-				// Another instrument starts with its parameters at their defaults.
+				// Another loaded instrument starts active, with its parameters at their defaults.
 				if (changed.instrument != channel.instrument)
 				{
+					if (!changed.instrument.empty())
+						changed.instrumentActive = true;
 					changed.instrumentParameters.clear();
 					changed.sample = 0;        // only the sampler plays one
-					changed.settingsB = false; // and has A/B settings
+					changed.settingsB = false; // the new instrument starts with bank A
 					changed.otherParameters.reset();
 					changed.pads.clear(); // and only the drum machine has pads (#182)
 				}
@@ -5652,7 +5654,9 @@ namespace gnubase::engine
 				"connect, the others are mixed down (5.1 to stereo: C and LFE into L and R at -3 dB, Ls into L and Rs "
 				"into R at -6 dB; 7.1 to 5.1: Sl and Sr into the front and surround sides at -3 dB) or up (mono to C, "
 				"or to L and R at the pan law's center). instrument is the built-in "
-				"instrument an instrument track or rack return plays (see processor.list), or empty for none. volume "
+				"instrument an instrument track or rack return plays (see processor.list), or empty for none. "
+				"Loading a different nonempty instrument activates it and resets its parameters and A/B banks; "
+				"reselecting the same instrument or unloading preserves its activation. volume "
 				"is the fader in "
 				"dB, from -144 (silence) to the project's maxVolume (default 0); values beyond them stop there. The "
 				"panner depends on the routing: a mono channel on a stereo destination has its position pan, -1 "

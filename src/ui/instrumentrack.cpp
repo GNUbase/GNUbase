@@ -10,6 +10,7 @@
 #include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <utility>
 
@@ -26,6 +27,28 @@ namespace gnubase::ui
 				rml += R"(<div class="instrument-quick-control" slot=")" + std::to_string(slot) + R"("/>)";
 			return rml;
 		}
+
+		std::string programOf(const Json& processor, const Json& channel)
+		{
+			std::map<uint32_t, double> defaults;
+			for (const Json& parameter : processor.at("parameters"))
+				defaults[parameter.at("id").get<uint32_t>()] = parameter.at("default").get<double>();
+			auto current = defaults;
+			for (const Json& parameter : channel.at("instrumentParameters"))
+				current[parameter.at("parameter").get<uint32_t>()] = parameter.at("value").get<double>();
+			std::string selected;
+			for (const Json& program : processor.at("programs"))
+			{
+				auto expected = defaults;
+				for (const Json& parameter : program.at("values"))
+					expected[parameter.at("parameter").get<uint32_t>()] = parameter.at("value").get<double>();
+				if (std::all_of(defaults.begin(), defaults.end(), [&](const auto& parameter)
+						{ return std::abs(current.at(parameter.first) - expected.at(parameter.first)) < 1e-8; }))
+					selected = program.at("name").get<std::string>();
+			}
+			return selected;
+		}
+
 	}
 
 	InstrumentRack::InstrumentRack(EngineBinding& binding, ProjectReads& reads, Rml::Element& element,
@@ -36,7 +59,9 @@ namespace gnubase::ui
 		element.SetInnerRML(R"(<div id="instrument-rack" class="instrument-rack" contextmenu="instrument-rack-menu">)"
 							R"(<div class="toolbar">)"
 							R"(<button id="instrument-add-track">Add Track Instrument</button>)"
-							R"(<button id="instrument-add-rack">Add Rack Instrument</button></div>)"
+							R"(<button id="instrument-add-rack">Add Rack Instrument</button>)"
+							R"(<button id="instrument-quick-all">Show All Track QCs</button>)"
+							R"(<select id="instrument-find" title="Find Instruments"/></div>)"
 							R"(<div id="instrument-rack-list"/><div id="instrument-rack-message"/></div>)");
 		m_view = element.GetFirstChild()->GetObserverPtr();
 		m_view->AddEventListener(Rml::EventId::Click, this);
@@ -60,10 +85,13 @@ namespace gnubase::ui
 					if (changedOnly(changed, {"channel.changed", "bus.volume.changed", "bus.sections.changed"}))
 					{
 						bool instruments = false;
+						bool programs = false;
 						for (const engine::Event& step : steps)
 						{
 							Json before;
 							const Json* channel = takeChannel(m_project, step, &before);
+							programs = programs || channel == nullptr ||
+								before.at("instrumentParameters") != channel->at("instrumentParameters");
 							instruments = instruments || channel == nullptr ||
 								before.at("instrument") != channel->at("instrument") ||
 								before.at("instrumentActive") != channel->at("instrumentActive") ||
@@ -71,6 +99,8 @@ namespace gnubase::ui
 						}
 						if (!instruments)
 						{
+							if (programs)
+								updatePrograms();
 							quickControls(); // assigned values may change, without a full project read
 							return;
 						}
@@ -79,6 +109,7 @@ namespace gnubase::ui
 					{
 						m_project = Json::object(); // the next project may reuse the channels' ids
 						m_expanded.clear();
+						m_located = 0;
 						++m_quickGeneration;
 					}
 					request();
@@ -113,9 +144,11 @@ namespace gnubase::ui
 				if (alive.expired() || !result.ok())
 					return;
 				m_names.clear();
+				m_processorInfo.clear();
 				m_instruments.clear();
 				for (const Json& processor : result.value.at("processors"))
 				{
+					m_processorInfo[processor.at("id").get<std::string>()] = processor;
 					m_names[processor.at("id").get<std::string>()] = processor.at("name").get<std::string>();
 					if (processor.at("instrument") == true && processor.at("offered") == true)
 						m_instruments[processor.at("id").get<std::string>()] = processor.at("name").get<std::string>();
@@ -159,6 +192,9 @@ namespace gnubase::ui
 					{"settingsB", channel->second->at("settingsB")},
 					{"kind", track.at("type") == "rackInstrument" ? "rack" : "track"}});
 		}
+		if (std::none_of(m_entries.begin(), m_entries.end(), [this](const Json& entry)
+				{ return entry.at("track") == m_located && !entry.at("instrument").get<std::string>().empty(); }))
+			m_located = 0;
 		show();
 	}
 
@@ -180,7 +216,8 @@ namespace gnubase::ui
 				const auto instrument = entry.at("instrument").get<std::string>();
 				const auto name = m_names.find(instrument);
 				const std::string instrumentName = name == m_names.end() ? instrument : name->second;
-				rml += R"(<div class="instrument-entry" id="instrument-)" +
+				rml += R"(<div class="instrument-entry)" +
+					std::string(entry.at("track") == m_located ? " located" : "") + R"(" id="instrument-)" +
 					std::to_string(entry.at("track").get<uint64_t>()) + R"(" kind=")" +
 					entry.at("kind").get<std::string>() + R"("><textdisplay class="display instrument-name" track=")" +
 					std::to_string(entry.at("track").get<uint64_t>()) + R"(" value=")" +
@@ -197,7 +234,8 @@ namespace gnubase::ui
 					rml += R"(<option value=")" + Rml::StringUtilities::EncodeRml(id) + R"(")" +
 						(id == instrument ? " selected" : "") + ">" + Rml::StringUtilities::EncodeRml(label) +
 						"</option>";
-				rml += R"(</select><button class="instrument-active")" +
+				rml += R"(</select><select class="instrument-program" channel=")" + entry.at("channel").dump() +
+					R"(" title="Factory Program"/><button class="instrument-active")" +
 					std::string(entry.at("active").get<bool>() ? " checked" : "") +
 					std::string(instrument.empty() ? " disabled" : "") + R"( channel=")" + entry.at("channel").dump() +
 					R"(">Active</button><button class="instrument-ab")" +
@@ -220,6 +258,8 @@ namespace gnubase::ui
 		// Keep the buttons (and their focus) while edits elsewhere leave the rack as it was.
 		if (rml == m_shown)
 		{
+			updateTools();
+			updatePrograms();
 			quickControls();
 			return;
 		}
@@ -228,7 +268,114 @@ namespace gnubase::ui
 		m_view->QuerySelector("#instrument-rack-list")->SetInnerRML(m_shown);
 		m_showing = false;
 		m_view->GetContext()->RequestNextUpdate(0);
+		updateTools();
+		updatePrograms();
 		quickControls();
+	}
+
+	void InstrumentRack::updateTools()
+	{
+		if (!m_view)
+			return;
+		m_showing = true;
+		widgets::Options choices = {{"", "Find Instruments"}};
+		for (const auto& [kind, title] : {std::pair{"track", "Track"}, std::pair{"rack", "Rack"}})
+			for (const Json& entry : m_entries)
+				if (entry.at("kind") == kind && !entry.at("instrument").get<std::string>().empty())
+					choices.emplace_back(
+						entry.at("track").dump(), std::string(title) + ": " + entry.at("name").get<std::string>());
+		Rml::Element* find = m_view->QuerySelector("#instrument-find");
+		widgets::fill(*find, choices, m_located == 0 ? "" : std::to_string(m_located));
+		Rml::Element* all = m_view->QuerySelector("#instrument-quick-all");
+		const bool expanded = !m_entries.empty() &&
+			std::all_of(m_entries.begin(), m_entries.end(),
+				[this](const Json& entry) { return m_expanded.count(entry.at("track").get<uint64_t>()) != 0; });
+		if (expanded)
+			all->SetAttribute("checked", "");
+		else
+			all->RemoveAttribute("checked");
+		all->SetInnerRML(expanded ? "Hide All Track QCs" : "Show All Track QCs");
+		if (choices.size() == 1)
+			find->SetAttribute("disabled", "");
+		else
+			find->RemoveAttribute("disabled");
+		if (m_entries.empty())
+			all->SetAttribute("disabled", "");
+		else
+			all->RemoveAttribute("disabled");
+		m_showing = false;
+	}
+
+	void InstrumentRack::locate(uint64_t track)
+	{
+		if (!m_view)
+			return;
+		if (Rml::Element* previous = m_view->QuerySelector(".instrument-entry.located"))
+			previous->SetClass("located", false);
+		m_located = track;
+		if (Rml::Element* entry = m_view->QuerySelector("#instrument-" + std::to_string(track)))
+		{
+			entry->SetClass("located", true);
+			entry->GetOwnerDocument()->UpdateDocument();
+			Rml::Element* name = entry->QuerySelector(".instrument-name");
+			if (name == nullptr)
+				name = entry;
+			name->ScrollIntoView({Rml::ScrollAlignment::Nearest, Rml::ScrollAlignment::Nearest,
+				Rml::ScrollBehavior::Instant, Rml::ScrollParentage::Closest});
+		}
+	}
+
+	void InstrumentRack::expand(uint64_t track, bool expanded)
+	{
+		if (expanded)
+			m_expanded.insert(track);
+		else
+			m_expanded.erase(track);
+		if (!m_view)
+			return;
+		if (Rml::Element* entry = m_view->QuerySelector("#instrument-" + std::to_string(track)))
+		{
+			Rml::Element* button = entry->QuerySelector(".instrument-quick-toggle");
+			if (expanded)
+				button->SetAttribute("checked", "");
+			else
+				button->RemoveAttribute("checked");
+			// Update the child container, keeping the event's button alive through its default action.
+			entry->QuerySelector(".instrument-quick-controls")->SetInnerRML(expanded ? quickRows() : "");
+		}
+	}
+
+	void InstrumentRack::updatePrograms()
+	{
+		if (!m_view || !m_project.contains("channels"))
+			return;
+		std::map<uint64_t, const Json*> channels;
+		for (const Json& channel : m_project.at("channels"))
+			channels[channel.at("id").get<uint64_t>()] = &channel;
+		m_showing = true;
+		for (const Json& entry : m_entries)
+		{
+			Rml::Element* control =
+				m_view->QuerySelector("#instrument-" + entry.at("track").dump() + " .instrument-program");
+			if (control == nullptr)
+				continue;
+			widgets::Options choices = {{"", "No Program"}};
+			std::string selected;
+			const auto processor = m_processorInfo.find(entry.at("instrument").get<std::string>());
+			const auto channel = channels.find(entry.at("channel").get<uint64_t>());
+			if (processor != m_processorInfo.end() && channel != channels.end())
+			{
+				for (const Json& program : processor->second.at("programs"))
+					choices.emplace_back(program.at("name").get<std::string>(), program.at("name").get<std::string>());
+				selected = programOf(processor->second, *channel->second);
+			}
+			widgets::fill(*control, choices, selected);
+			if (choices.size() == 1)
+				control->SetAttribute("disabled", "");
+			else
+				control->RemoveAttribute("disabled");
+		}
+		m_showing = false;
 	}
 
 	std::string InstrumentRack::quickControlKey(uint64_t track, int slot) const
@@ -377,6 +524,25 @@ namespace gnubase::ui
 				return;
 			}
 			auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(event.GetTargetElement());
+			if (select != nullptr && select->GetId() == "instrument-find")
+			{
+				const auto entry = std::find_if(m_entries.begin(), m_entries.end(),
+					[select](const Json& item) { return item.at("track").dump() == select->GetValue(); });
+				locate(entry == m_entries.end() ? 0 : entry->at("track").get<uint64_t>());
+				return;
+			}
+			if (select != nullptr && select->IsClassSet("instrument-program"))
+			{
+				if (!select->GetValue().empty())
+					m_binding.send("instrument.loadProgram",
+						{{"channel", select->GetAttribute<uint64_t>("channel", 0)}, {"program", select->GetValue()}},
+						[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+						{
+							if (!alive.expired())
+								message(result.error);
+						});
+				return;
+			}
 			if (select != nullptr && select->IsClassSet("instrument-selector"))
 				m_binding.send("channel.set",
 					{{"channel", select->GetAttribute<uint64_t>("channel", 0)}, {"instrument", select->GetValue()}},
@@ -403,22 +569,20 @@ namespace gnubase::ui
 			m_addRack();
 			return;
 		}
+		if (button->GetId() == "instrument-quick-all")
+		{
+			const bool expanded = !button->HasAttribute("checked");
+			for (const Json& entry : m_entries)
+				expand(entry.at("track").get<uint64_t>(), expanded);
+			updateTools();
+			quickControls();
+			return;
+		}
 		if (button->IsClassSet("instrument-quick-toggle"))
 		{
 			const auto track = button->GetAttribute<uint64_t>("track", 0);
-			const bool expanded = m_expanded.erase(track) == 0;
-			if (expanded)
-			{
-				m_expanded.insert(track);
-				button->SetAttribute("checked", "");
-			}
-			else
-			{
-				button->RemoveAttribute("checked");
-			}
-			// Keep the event's button alive until its default action finishes.
-			if (Rml::Element* holder = button->GetParentNode()->QuerySelector(".instrument-quick-controls"))
-				holder->SetInnerRML(expanded ? quickRows() : "");
+			expand(track, m_expanded.count(track) == 0);
+			updateTools();
 			quickControls();
 			return;
 		}

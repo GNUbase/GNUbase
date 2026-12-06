@@ -17,6 +17,18 @@ built-in instruments, retains the loaded one if hidden in the manager, and chang
 The rack follows changes from every engine client, including renaming tracks, changing their instruments, removing
 tracks, undo, redo and replacing the project.
 
+Find Instruments in the toolbar lists loaded instruments in Track-then-Rack order, with their kind and track name.
+Unloaded returns are omitted, and the selector is disabled without a loaded instrument. Choosing one scrolls it into
+view while keeping keyboard focus in the selector, so arrow keys can continue finding entries. Renames update the
+choices; unloading or removing the chosen instrument or replacing the project clears the choice. This navigation is
+local to each rack window and adds no undo step.
+
+Show All Track QCs expands every slot's existing track quick controls; with all expanded it becomes Hide All Track QCs.
+When only some sections are open, Show All opens the others. Both actions keep the toolbar button alive while changing
+the sections, use the existing small quick-control queries and add no project reads or history steps. The control is
+disabled in an empty rack. These remain track assignments; global instrument quick-control defaults and remote focus are
+not exposed by the engine yet.
+
 Double-click an entry's name to rename its instrument track or return (reference manual p. 987). Enter or leaving the
 field commits through `track.set` in one undo step; Escape cancels. Renaming updates the track list, MIDI routing names
 and an open control panel through the existing track events.
@@ -55,6 +67,20 @@ Active in a rack slot or its panel activates or deactivates the loaded instrumen
 982, 987). Deactivation removes the source processor from the live graph, while keeping the instrument, its parameters,
 MIDI routing and both parameter banks in the document. Reactivation restores the source with the current settings. The
 channel's audio inserts and frozen playback keep their existing behavior. Unloaded slots disable Active and A/B.
+
+Loading a different nonempty instrument through `channel.set` activates the new source, including loading into an
+unloaded return. The new instrument already starts with default parameters and bank A; activating it also makes it ready
+to audition. Reselecting the same instrument, changing its parameters or loading a program preserves an intentional
+deactivation. Unloading preserves the flag until another instrument is loaded. Replacement and its activation are one
+undo step, so undo restores the old instrument, its banks and its previous activation. Failed replacements change none
+of them. This resolves the non-blocking activation note from the review of #2382.
+
+Each rack slot also offers its built-in factory programs (reference manual p. 989), using `processor.list` and
+`instrument.loadProgram`, as the generic panel does. The selector shows the program whose values match all current
+static parameters, including defaults for parameters the program omits; edited values show No Program. Selecting that
+placeholder changes nothing. Programs apply to the selected A/B bank in one undo step and keep an inactive instrument
+inactive. The rack and open panel follow program loads, parameter edits and undo from other clients. Instruments without
+factory programs disable the selector. User preset browsing and saving remain separate work.
 
 A/B in either view switches between two parameter settings. B starts as a copy of A on the first switch. Parameter edits
 and factory programs affect the selected bank; switching restores the other bank's parameter values. Functions > Apply
@@ -136,9 +162,9 @@ automation panel are outside this slice.
 
 Third-party instrument selection and native editors need instrument-hosting and editor commands that the current engine
 does not expose: `channel.set` accepts built-in instruments only, and the slot API accepts effects rather than
-instruments. Rack freeze controls, instrument preset browsing and saving, the input-track mute/solo menu, side-chaining
-and additional outputs also remain. Global quick-control defaults and remote focus remain separate from the track
-assignments exposed in the rack.
+instruments. Rack freeze controls, user instrument preset browsing and saving, the input-track mute/solo menu,
+side-chaining and additional outputs also remain. Global quick-control defaults and remote focus remain separate from
+the track assignments exposed in the rack.
 
 ## Checks
 
@@ -191,3 +217,10 @@ same audio after reactivation.
 The rack quick-control tests cover eight slots, initially collapsed sections, continuous and option values, grouped
 wheel edits, undo, external value changes and removed assignments on instrument tracks and returns in docked and
 floating racks at both compact window sizes. They count project reads during gestures and external level-only changes.
+
+The replacement tests check both instrument types: a different loaded instrument reactivates, same-instrument and
+program edits preserve deactivation, invalid replacements are atomic, undo/redo restore the old state and loading after
+unloading activates. Compact-window UI tests cover replacement, factory program selection, bank-independent activation,
+undo and external program/parameter changes. The toolbar tests use an overflowing mixed list at both compact sizes in
+both windows: finding and scrolling to an entry, show/hide all quick controls, partially expanded sections, no new
+project reads or history steps, renamed choices, removal and an empty replacement project.
