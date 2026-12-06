@@ -1588,6 +1588,15 @@
 		background-color: #e12ad8;
 		border-color: #f1f4ff;
 	}
+	.list-row.muted .list-event
+	{
+		background-color: #6a7189;
+		border-color: #aeb7d0;
+	}
+	.list-row.muted.selected .list-event
+	{
+		background-color: #c086d3;
+	}
 	.list-value
 	{
 		background-color: #10dff2;

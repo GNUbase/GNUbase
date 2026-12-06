@@ -128,6 +128,37 @@ namespace
 		return {};
 	}
 
+	// A point in a fade display, from 0 to 1 across it left to right and bottom to top.
+	ui::Target pointIn(test::UiApp& app, const std::string& selector, double x, double y)
+	{
+		const Json box = element(app, selector).at("box");
+		return ui::Target{"", 0,
+			ui::Point{static_cast<int>(std::lround(box.at("x").get<double>() + (x * box.at("width").get<double>()))),
+				static_cast<int>(
+					std::lround(box.at("y").get<double>() + ((1.0 - y) * box.at("height").get<double>())))}};
+	}
+
+	bool near(const Json& point, double position, double gain)
+	{
+		return std::abs(point.at("position").get<double>() - position) < 0.02 &&
+			std::abs(point.at("gain").get<double>() - gain) < 0.02;
+	}
+
+	// The points a fade display shows, from its points attribute.
+	Json shownPoints(test::UiApp& app, const std::string& selector)
+	{
+		std::istringstream in(
+			element(app, selector).value("attributes", Json::object()).value("points", std::string()));
+		in.imbue(std::locale::classic());
+		Json points = Json::array();
+		double position = 0.0;
+		double gain = 0.0;
+		char colon = 0;
+		while (in >> position >> colon >> gain)
+			points.push_back({{"position", position}, {"gain", gain}});
+		return points;
+	}
+
 	// The parameters of every command of that name in the engine's command log, in order.
 	Json commands(test::UiApp& app, const std::string& name)
 	{
@@ -394,34 +425,8 @@ TEST_CASE(
 	const Events events(app);
 	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
 	display.select({events.first});
-	// A point in a display, from 0 to 1 across it left to right and bottom to top.
-	const auto at = [&app](const std::string& selector, double x, double y)
-	{
-		const Json box = element(app, selector).at("box");
-		return ui::Target{"", 0,
-			ui::Point{static_cast<int>(std::lround(box.at("x").get<double>() + (x * box.at("width").get<double>()))),
-				static_cast<int>(
-					std::lround(box.at("y").get<double>() + ((1.0 - y) * box.at("height").get<double>())))}};
-	};
-	const auto near = [](const Json& point, double position, double gain)
-	{
-		return std::abs(point.at("position").get<double>() - position) < 0.02 &&
-			std::abs(point.at("gain").get<double>() - gain) < 0.02;
-	};
-	// The points a display shows, from its points attribute.
-	const auto shown = [&app](const std::string& selector)
-	{
-		std::istringstream in(
-			element(app, selector).value("attributes", Json::object()).value("points", std::string()));
-		in.imbue(std::locale::classic());
-		Json points = Json::array();
-		double position = 0.0;
-		double gain = 0.0;
-		char colon = 0;
-		while (in >> position >> colon >> gain)
-			points.push_back({{"position", position}, {"gain", gain}});
-		return points;
-	};
+	const auto at = [&app](const std::string& selector, double x, double y) { return pointIn(app, selector, x, y); };
+	const auto shown = [&app](const std::string& selector) { return shownPoints(app, selector); };
 
 	// A click adds a point; a fade out's display shows its curve backwards, so its points are the fade in's mirrored
 	// left to right.
@@ -762,6 +767,72 @@ TEST_CASE("Symmetric Fades in the crossfade editor links the fade out's and the 
 	CHECK(crossfade.at("outShape") == "sCurve");
 	CHECK(crossfade.at("length") == 7200);
 	CHECK(crossfade.at("outLength") == 7200);
+}
+
+TEST_CASE("the crossfade editor's displays draw the fade out's and the fade in's curves with points", "[ui]")
+{
+	// Reference manual p. 390: the fade displays and the Curve Type buttons of the crossfade editor.
+	test::UiApp app({900, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const Events events(app);
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
+	app.call("event.crossfade", {{"events", {events.first, events.second}}});
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	display.select({events.first, events.second});
+
+	// Custom: a point in each display; the fade out's shows its curve backwards, as the fade dialog's does.
+	run(app, "audio.crossfade", "#crossfade-editor");
+	choose(app, "#crossfade-mode", 2); // custom
+	app.ui().click(std::nullopt, pointIn(app, "#crossfade-in-display", 0.5, 0.8), ui::MouseButton::Left, 1, {});
+	app.ui().click(std::nullopt, pointIn(app, "#crossfade-out-display", 0.25, 0.5), ui::MouseButton::Left, 1, {});
+	choose(app, "#crossfade-out-interpolation", 2); // Linear
+	click(app, "#crossfade-ok");
+	closes(app, "#crossfade-editor");
+	Json crossfade = eventOf(app, events.second).at("crossfade");
+	REQUIRE(crossfade.at("points").size() == 1);
+	CHECK(near(crossfade.at("points").at(0), 0.5, 0.8));
+	CHECK(crossfade.at("interpolation") == "spline");
+	REQUIRE(crossfade.at("outPoints").size() == 1);
+	CHECK(near(crossfade.at("outPoints").at(0), 0.75, 0.5));
+	CHECK(crossfade.at("outInterpolation") == "linear");
+
+	// It shows them again; another shape is that shape without points.
+	run(app, "audio.crossfade", "#crossfade-editor");
+	REQUIRE(shownPoints(app, "#crossfade-out-display").size() == 1);
+	CHECK(element(app, "#crossfade-out-interpolation").at("value") == "linear");
+	choose(app, "#crossfade-in-shape", 3); // S-curve
+	CHECK(shownPoints(app, "#crossfade-in-display").empty());
+	click(app, "#crossfade-ok");
+	closes(app, "#crossfade-editor");
+	crossfade = eventOf(app, events.second).at("crossfade");
+	CHECK_FALSE(crossfade.contains("points"));
+	CHECK(crossfade.at("shape") == "sCurve");
+	CHECK(crossfade.at("outPoints").size() == 1);
+
+	// With Symmetric Fades on, the points drawn in one display are the other's too (p. 391).
+	run(app, "audio.crossfade", "#crossfade-editor");
+	click(app, "#crossfade-symmetric");
+	app.ui().click(std::nullopt, pointIn(app, "#crossfade-in-display", 0.5, 0.3), ui::MouseButton::Left, 1, {});
+	REQUIRE(shownPoints(app, "#crossfade-out-display").size() == 1);
+	CHECK(near(shownPoints(app, "#crossfade-out-display").at(0), 0.5, 0.3));
+	click(app, "#crossfade-ok");
+	closes(app, "#crossfade-editor");
+	crossfade = eventOf(app, events.second).at("crossfade");
+	CHECK(crossfade.at("points") == crossfade.at("outPoints"));
+	CHECK(crossfade.at("outInterpolation") == "spline");
+
+	// Recall Default shows the default's shapes: the points drawn go, and OK leaves the crossfade without any.
+	run(app, "audio.crossfade", "#crossfade-editor");
+	app.ui().click(std::nullopt, pointIn(app, "#crossfade-in-display", 0.25, 0.6), ui::MouseButton::Left, 1, {});
+	REQUIRE(shownPoints(app, "#crossfade-in-display").size() == 2);
+	click(app, "#crossfade-recall-default");
+	CHECK(shownPoints(app, "#crossfade-in-display").empty());
+	CHECK(shownPoints(app, "#crossfade-out-display").empty());
+	click(app, "#crossfade-ok");
+	closes(app, "#crossfade-editor");
+	crossfade = eventOf(app, events.second).at("crossfade");
+	CHECK_FALSE(crossfade.contains("points"));
+	CHECK_FALSE(crossfade.contains("outPoints"));
 }
 
 TEST_CASE("the crossfade editor's Nudge buttons move the crossfade's area or the audio fading in", "[ui]")

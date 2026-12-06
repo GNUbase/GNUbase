@@ -472,6 +472,70 @@ TEST_CASE("crossfades join overlapping events on a track", "[unit]")
 	CHECK_THAT(reject(client, "crossfade.remove", {{"event", a}}), ContainsSubstring("has no crossfade"));
 }
 
+TEST_CASE("crossfade.set takes curves drawn with points", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Session session;
+	Client& client = session.client;
+	const ObjectId track = session.addTrack();
+	const ObjectId clip = session.addClip(writeClip(dir, "one", 1, 10000, one));
+	const ObjectId a = session.addEvent(track, clip, 0, 3000);
+	const ObjectId b = session.addEvent(track, clip, 2000, 3000);
+	const Json points = {{{"position", 0.25}, {"gain", 0.5}}, {{"position", 0.5}, {"gain", 0.75}}};
+	const Json mirrored = {{{"position", 0.5}, {"gain", 0.25}}, {{"position", 0.75}, {"gain", 0.5}}};
+	const auto crossfadeOf = [&client]() { return run(client, "project.get").at("audioEvents")[1].at("crossfade"); };
+
+	// Equal gain: the fade out mirrors the fade in's points, with its interpolation.
+	CHECK(run(client, "crossfade.set",
+			  {{"from", a}, {"to", b}, {"mode", "equalGain"}, {"points", points}, {"interpolation", "dampedSpline"}})
+			  .at("event")
+			  .at("crossfade") ==
+		Json{{"from", a}, {"mode", "equalGain"}, {"shape", "linear"}, {"outShape", "linear"}, {"length", 0},
+			{"outLength", 0}, {"points", points}, {"interpolation", "dampedSpline"}, {"outPoints", mirrored},
+			{"outInterpolation", "dampedSpline"}});
+	// A length alone keeps them; a shape drops them.
+	CHECK(run(client, "crossfade.set", {{"from", a}, {"to", b}, {"length", 500}})
+			  .at("event")
+			  .at("crossfade")
+			  .at("outPoints") == mirrored);
+	CHECK(run(client, "crossfade.set", {{"from", a}, {"to", b}, {"shape", "sCurve"}}).at("event").at("crossfade") ==
+		Json{{"from", a}, {"mode", "equalGain"}, {"shape", "sCurve"}, {"outShape", "sCurve"}, {"length", 500},
+			{"outLength", 0}});
+	run(client, "history.undo");
+	CHECK(crossfadeOf().at("points") == points);
+
+	// Custom: each fade has points of its own; points [] go back to the shape.
+	const Json custom = run(client, "crossfade.set",
+		{{"from", a}, {"to", b}, {"mode", "custom"}, {"points", points}, {"outPoints", points},
+			{"outInterpolation", "linear"}})
+							.at("event")
+							.at("crossfade");
+	CHECK(custom.at("points") == points);
+	CHECK(custom.at("interpolation") == "dampedSpline"); // kept
+	CHECK(custom.at("outPoints") == points);
+	CHECK(custom.at("outInterpolation") == "linear");
+	CHECK_FALSE(run(client, "crossfade.set", {{"from", a}, {"to", b}, {"outPoints", Json::array()}})
+			.at("event")
+			.at("crossfade")
+			.contains("outPoints"));
+
+	// Equal power has none.
+	CHECK_FALSE(run(client, "crossfade.set", {{"from", a}, {"to", b}, {"mode", "equalPower"}})
+			.at("event")
+			.at("crossfade")
+			.contains("points"));
+	CHECK_THAT(reject(client, "crossfade.set", {{"from", a}, {"to", b}, {"points", points}}),
+		ContainsSubstring("quarter sines"));
+	CHECK_THAT(reject(client, "crossfade.set", {{"from", a}, {"to", b}, {"mode", "equalGain"}, {"outPoints", points}}),
+		ContainsSubstring("custom"));
+	CHECK_THAT(reject(client, "crossfade.set",
+				   {{"from", a}, {"to", b}, {"mode", "custom"}, {"outPoints", {{{"position", 1.0}, {"gain", 0.5}}}}}),
+		ContainsSubstring("fade out"));
+	CHECK_THAT(reject(client, "crossfade.set",
+				   {{"from", a}, {"to", b}, {"mode", "custom"}, {"points", {{{"position", 0.5}, {"gain", 2.0}}}}}),
+		ContainsSubstring("fade in"));
+}
+
 TEST_CASE("crossfade.set makes a new crossfade without a mode the default crossfade", "[unit]")
 {
 	const gnubase::test::TempDir dir;
@@ -624,6 +688,37 @@ TEST_CASE("equal gain and equal power crossfades keep the gain or the power cons
 		const auto output = session.render(5000);
 		checkSamples(output[0], [&](int64_t at) { return fadeOut("logarithmic", at, 3000, 700); });
 		checkSamples(output[1], [&](int64_t at) { return at < 5000 ? fadeIn("sCurve", at, 2000, 400) : 0.0; });
+	}
+	SECTION("equal gain and custom, drawn with points")
+	{
+		const Json points = {{{"position", 0.25}, {"gain", 0.5}}, {{"position", 0.5}, {"gain", 0.75}}};
+		Fade drawn = shapedFade(FadeShape::Linear);
+		drawn.points = {{0.25, 0.5}, {0.5, 0.75}};
+		drawn.interpolation = FadeInterpolation::Linear;
+		run(session.client, "crossfade.set",
+			{{"from", a}, {"to", b}, {"mode", "equalGain"}, {"points", points}, {"interpolation", "linear"}});
+		auto output = session.render(5000);
+		checkSamples(output[1],
+			[&](int64_t at)
+			{
+				if (at < 2000 || at >= 5000)
+					return 0.0;
+				return fadeGain(drawn, static_cast<double>(at - 2000) / 1000.0);
+			});
+		for (size_t i = 0; i < 5000; ++i)
+			REQUIRE_THAT(output[0][i] + output[1][i], WithinAbs(1.0, 1e-6));
+
+		// A custom fade out plays its own points backwards.
+		run(session.client, "crossfade.set",
+			{{"from", a}, {"to", b}, {"mode", "custom"}, {"outPoints", points}, {"outInterpolation", "linear"}});
+		output = session.render(5000);
+		checkSamples(output[0],
+			[&](int64_t at)
+			{
+				if (at < 2000)
+					return 1.0;
+				return at < 3000 ? fadeGain(drawn, static_cast<double>(3000 - at) / 1000.0) : 0.0;
+			});
 	}
 	SECTION("the event in front can be the one fading out")
 	{
