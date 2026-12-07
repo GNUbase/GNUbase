@@ -508,12 +508,13 @@ namespace gnubase::ui
 	{
 		// An element made for the document, or taken out of it, has none (Element::SetParent).
 		Rml::ElementDocument* document = element.GetOwnerDocument();
-		const auto attached = m_windows.find(windowOf(element));
+		const auto attached = m_windows.find(sectionWindowOf(element));
 		if (document == nullptr || attached == m_windows.end())
 			return;
-		// When it learned new sections, the set's panes and every container of it; in a floating strip's window
-		// (#1322), its whole document too, since its setup pane is beside the element and not in it.
-		if (learnSections(attached->second, element) || document != attached->second.document.get())
+		// New sections update every document of the owner. A floating component's setup pane can be outside element.
+		if (learnSections(attached->second, element))
+			applySectionDocuments(attached->first, attached->second);
+		else if (document != attached->second.document.get())
 			applySections(attached->first, attached->second, *document);
 		else
 			applySections(attached->first, attached->second, element);
@@ -761,6 +762,17 @@ namespace gnubase::ui
 		for (const auto& [id, shown] : m_stripShown)
 			if (shown.document.get() == element.GetOwnerDocument())
 				if (const Strip* info = strip(id))
+					return info->window;
+		return {};
+	}
+
+	std::string Docking::sectionWindowOf(const Rml::Element& element) const
+	{
+		if (const std::string window = windowOf(element); !window.empty())
+			return window;
+		for (const auto& [id, shown] : m_shown)
+			if (shown.document.get() == element.GetOwnerDocument())
+				if (const Panel* info = panel(id))
 					return info->window;
 		return {};
 	}
@@ -1625,8 +1637,7 @@ namespace gnubase::ui
 			else
 				toggle->RemoveAttribute("checked");
 		}
-		learnSections(attached, *document); // including from panels that showed for the first time
-		applySections(window, attached, *document);
+		applySectionDocuments(window, attached);
 		// A floating strip's window of this window shows the same sections, with its dock items checked (#1322).
 		for (auto& [id, shown] : m_stripShown)
 		{
@@ -1634,8 +1645,6 @@ namespace gnubase::ui
 			auto* stripDocument = dynamic_cast<Rml::ElementDocument*>(shown.document.get());
 			if (info == nullptr || info->window != window || stripDocument == nullptr)
 				continue;
-			learnSections(attached, *stripDocument);
-			applySections(window, attached, *stripDocument);
 			checkStripItems(*stripDocument);
 			stripDocument->GetContext()->RequestNextUpdate(0);
 		}
@@ -1840,6 +1849,30 @@ namespace gnubase::ui
 		}
 	}
 
+	void Docking::applySectionDocuments(const std::string& window, Attached& attached)
+	{
+		std::vector<Rml::ElementDocument*> documents;
+		if (auto* document = dynamic_cast<Rml::ElementDocument*>(attached.document.get()))
+			documents.push_back(document);
+		for (const auto& [id, shown] : m_shown)
+			if (const Panel* info = panel(id); info != nullptr && info->window == window)
+				if (auto* document = dynamic_cast<Rml::ElementDocument*>(shown.document.get()))
+					documents.push_back(document);
+		for (const auto& [id, shown] : m_stripShown)
+			if (const Strip* info = strip(id); info != nullptr && info->window == window)
+				if (auto* document = dynamic_cast<Rml::ElementDocument*>(shown.document.get()))
+					documents.push_back(document);
+		// The last document may teach a section the first one's pane didn't know yet.
+		for (Rml::ElementDocument* document : documents)
+			learnSections(attached, *document);
+		for (Rml::ElementDocument* document : documents)
+		{
+			learnSections(attached, *document);
+			applySections(window, attached, *document);
+			document->GetContext()->RequestNextUpdate(0);
+		}
+	}
+
 	bool Docking::fillPanelWindow(const Panel& panel, Shown& shown, Rml::ElementDocument& document)
 	{
 		document.SetTitle(panel.title);
@@ -1850,6 +1883,8 @@ namespace gnubase::ui
 		shown.element = content;
 		if (content != nullptr && panel.create)
 			shown.content = panel.create(*content);
+		if (content != nullptr)
+			arrangeSections(*content);
 		return content != nullptr;
 	}
 
@@ -2147,6 +2182,13 @@ namespace gnubase::ui
 			return;
 		}
 		std::string window = windowOf(*target);
+		if (window.empty())
+			for (const char* setup : {"setup", "setup-presets", "setup-preset-save", "setup-all", "setup-reset"})
+				if (closestWith(target, setup) != nullptr)
+				{
+					window = sectionWindowOf(*target);
+					break;
+				}
 		// The window's drop indicator for a strip dragged by its grip, null for anything else (#1322).
 		const auto stripDrop = [this, target, &window]() -> Rml::Element*
 		{

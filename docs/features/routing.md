@@ -123,11 +123,12 @@ lists do. The Routing section's Input list offers an audio track an input bus, a
 channel, and leaves out those whose audio would come back to the track (`ui::routesTo`), so that the engine never
 refuses a choice the list makes; the inspector's Input Routing is the same list.
 
-Right-clicking a send row or any of its controls opens its slot menu in the lower-zone mixer, separate mixer windows and
-channel settings. Move to Pre-Fader or Move to Post-Fader names the position that the action sets (p. 556), even when
-another client changes the send while the menu stays open. Add Effect Track to Send (p. 554) opens the existing
-effect-track dialog for that track and send in the source window. It keeps the destination until a track is added; undo
-restores the previous send. Other sends and tracks stay unchanged, subject to the existing send-link settings.
+Right-clicking a send row or any of its controls opens its slot menu in the lower-zone mixer, docked or in a window of
+its own, separate mixer windows and channel settings. Move to Pre-Fader or Move to Post-Fader names the position that
+the action sets (p. 556), even when another client changes the send while the menu stays open. Add Effect Track to Send
+(p. 554) opens the existing effect-track dialog for that track and send in the source window. It keeps the destination
+until a track is added; undo restores the previous send. Other sends and tracks stay unchanged, subject to the existing
+send-link settings.
 
 `ui::Mixer` in `src/ui/mixer.cpp` creates the menu and handles its actions in C++, as the inspector does. It sends
 `channel.set` for the named position and calls the existing effect-track dialog callback directly. Each send row and
@@ -135,6 +136,13 @@ control gets its context-menu attribute when the strip is built, without project
 retains an observer of its source row; removing or rebuilding that row cancels its actions. Project resets clear the
 remembered source even when channel ids are reused. The component removes its menu and listeners when destroyed, so
 documents need no send-menu scripts or declarations. The menu uses the shared styling and adds no dialog styles.
+
+The lower-zone mixer's floating panel uses the project window's channel section setup. Set up Window Layout can show
+Sends, hide other sections, reorder them and save or recall a preset (pp. 439-440). Section changes reach every
+container of that set in the project window and its floating panels; separate F3 mixer windows retain their own layout.
+The floating panel keeps that setup when channels are added, its document reloads or it docks again. Its send menus use
+the same engine commands and open Add Effect Track to Send in the floating window. Layout edits change user settings and
+add no project undo steps. See [docking.md](docking.md).
 
 Routing lists in the mixers, inspector, track controls, Add Track and Audio Connections place children immediately after
 their parent and name them as Parent / Child (p. 813). Output, input and send choices follow child-parent edges when
@@ -210,9 +218,6 @@ are one transaction and one undo step. The connection and Add Bus styles are sco
 External devices and Control Room (pp. 35-53); direct routing, an output with several destinations of which one or a sum
 plays (pp. 492-494); send panners and their link to the channel panner (p. 556); send automation.
 
-Send menus in the lower-zone mixer's undocked panel need the generic panel window's section-setup integration; the
-separate F3 mixer windows use their own document and have the menus described above.
-
 ## Checks
 
 - `tests/mixerwindow_tests.cpp`: send-slot menus on the lower-zone mixer, separate mixer and channel settings at
@@ -222,6 +227,10 @@ separate F3 mixer windows use their own document and have the menus described ab
   cases run in Debug and Release.
 - `tests/mixerwindow_tests.cpp` also hosts a mixer without document scripts or menu declarations, operates the send menu
   and checks its removal with the component, at 1024x600 and 1024x684 in Debug and Release.
+- `tests/mixerwindow_tests.cpp` covers the lower-zone mixer's floating panel in the send-menu cases, including the
+  eighth send and the source-window effect dialog. Its section setup test covers Show All, Reset All, keyboard reorder,
+  saving and recalling a preset, new channels, live reload, redocking and saved layout, with separate F3 layout
+  unchanged. The tests use 1024x600 and 1024x684 in Debug and Release.
 - `tests/inspector_tests.cpp`: audio sends, child destination labels and feedback exclusion, On and pre/post edits with
   undo, the configured default send level, delayed level gestures with no project reads, selected-track effect creation
   and the section unavailable on MIDI tracks.

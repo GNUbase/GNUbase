@@ -8,6 +8,7 @@
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
 #include "ui/keycommands.h"
+#include "ui/livereload.h"
 #include "ui/mixer.h"
 #include "ui/renderer.h"
 #include "ui/rmlui.h"
@@ -22,6 +23,7 @@
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Property.h>
 #include <RmlUi/Core/Types.h>
+#include <RmlUi/Core/Variant.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -191,7 +193,7 @@ TEST_CASE("a mixer owns its send menu without document scripts", "[ui]")
 TEST_CASE("mixer send context menus set positions and add effects to their own send", "[ui]")
 {
 	const int height = GENERATE(600, 684);
-	const std::string view = GENERATE("project", "mixer", "settings");
+	const std::string view = GENERATE("project", "mixer", "settings", "floating");
 	CAPTURE(height, view);
 	const test::TempDir logs;
 	const auto logFile = logs.path() / "send-menu.log";
@@ -207,7 +209,7 @@ TEST_CASE("mixer send context menus set positions and add effects to their own s
 	const Json original = channelJson(app, source.channel).at("sends");
 	if (view != "settings")
 		// Keep all four send controls on one row without asking for a window wider than CI's screens.
-		app.call("mixer.set", {{"mixer", view == "project" ? "lower" : "window1"}, {"channelWidth", 5}});
+		app.call("mixer.set", {{"mixer", view == "mixer" ? "window1" : "lower"}, {"channelWidth", 5}});
 	Window window;
 	if (view == "mixer")
 	{
@@ -220,6 +222,14 @@ TEST_CASE("mixer send context menus set positions and add effects to their own s
 		app.keys().run("window.channelSettings", Json::object(), app.main(), nullptr);
 		REQUIRE(app.waitUntil([&] { return app.appUi().channelSettings() != nullptr; }));
 		window = app.appUi().channelSettingsWindow();
+	}
+	else if (view == "floating")
+	{
+		app.appUi().docking().setFloating("mixer", true);
+		const ui::Window* detached = app.appUi().docking().windowOf("mixer");
+		REQUIRE(detached != nullptr);
+		window = detached->id();
+		app.shell().setBounds(*window, {0, 0, 1024, height});
 	}
 	else
 	{
@@ -327,8 +337,16 @@ TEST_CASE("mixer send context menus set positions and add effects to their own s
 	CHECK(channelJson(app, other.channel).at("sends")[7].at("preFader") == false);
 	if (window)
 	{
-		REQUIRE(app.waitUntil([&] { return !elements(app, std::nullopt, ".mixer-channel[type=audio]").empty(); }));
-		app.shell().close(*window);
+		if (view == "floating")
+		{
+			click(app, window, "#dock");
+			REQUIRE(app.waitUntil([&] { return app.appUi().docking().windowOf("mixer") == nullptr; }));
+		}
+		else
+		{
+			REQUIRE(app.waitUntil([&] { return !elements(app, std::nullopt, ".mixer-channel[type=audio]").empty(); }));
+			app.shell().close(*window);
+		}
 		app.call("project.new");
 		REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, ".mixer-channel[type=audio]").empty(); }));
 	}
@@ -338,6 +356,115 @@ TEST_CASE("mixer send context menus set positions and add effects to their own s
 	CHECK(log.find("XML parse error") == std::string::npos);
 	CHECK(log.find("mismatched") == std::string::npos);
 	CHECK(log.find("error   RmlUi:") == std::string::npos);
+}
+
+TEST_CASE("a floating mixer keeps its owning window's section setup across reload and redocking", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	CAPTURE(height);
+	test::UiApp app({1024, height});
+	app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	const Added source = addTrack(app, "audio", "Source");
+	ui::Docking& docking = app.appUi().docking();
+	const int64_t history = app.call("history.get").at("position").get<int64_t>();
+	docking.open("mixer");
+	docking.setSize("project", "lower", height - 160);
+	const std::string sends = strip(source.channel) + " [section=sends]";
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, sends).size() == 1; }));
+	const ui::WindowId separate = openMixer(app, 1);
+	app.shell().setBounds(separate, {0, 0, 1024, height});
+	REQUIRE(app.waitUntil([&] { return elements(app, separate, sends).size() == 1; }));
+	CHECK(has(element(app, separate, sends), "hidden"));
+	docking.setFloating("mixer", true);
+	const ui::Window* detached = docking.windowOf("mixer");
+	REQUIRE(detached != nullptr);
+	Window window = detached->id();
+	app.shell().setBounds(*window, {0, 0, 1024, height});
+	app.ui().screenshot(window, {});
+	const std::string pane = "#mixer-layout-pane ";
+	click(app, window, "#mixer-layout");
+	REQUIRE(elements(app, window, pane + "[setup-section=sends]").size() == 1);
+	CHECK(has(element(app, window, sends), "hidden"));
+	click(app, window, pane + "[setup-all=channel]");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, sends), "hidden"); }));
+	CHECK(element(app, window, pane + "[setup-section=sends]").at("attributes").contains("checked"));
+	CHECK(has(element(app, separate, sends), "hidden"));
+	click(app, window, pane + "[setup-reset=channel]");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, sends), "hidden"); }));
+	click(app, window, pane + "[setup-section=sends]");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, sends), "hidden"); }));
+	std::vector<std::string> wanted = docking.sections("project", "channel");
+	const auto send = std::find(wanted.begin(), wanted.end(), "sends");
+	REQUIRE(send != wanted.end());
+	REQUIRE(send != wanted.begin());
+	std::iter_swap(send, send - 1);
+	app.ui().key(window, "Alt+Up");
+	REQUIRE(app.waitUntil([&] { return docking.sections("project", "channel") == wanted; }));
+	const auto sectionOrder = [&](uint64_t channel)
+	{
+		std::vector<std::string> names;
+		for (const Json& section : elements(app, window, strip(channel) + " > [section]"))
+			names.push_back(section.at("attributes").at("section").get<std::string>());
+		return names;
+	};
+	CHECK(sectionOrder(source.channel) == wanted);
+	click(app, window, pane + "[setup-preset-save=channel]");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#setup-preset-dialog").size() == 1; }));
+	CHECK(elements(app, std::nullopt, "#setup-preset-dialog").empty());
+	CHECK(elements(app, separate, "#setup-preset-dialog").empty());
+	click(app, window, "#setup-preset-name");
+	app.ui().text(window, "Send View");
+	click(app, window, "#setup-preset-ok");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#setup-preset-dialog").empty(); }));
+	if (!has(element(app, window, "#mixer-layout-pane"), "open"))
+		click(app, window, "#mixer-layout");
+	click(app, window, pane + "[setup-reset=channel]");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, sends), "hidden"); }));
+	const std::string preset = pane + "[setup-presets=channel] [setup-preset=\"Send View\"]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, preset).size() == 1; }));
+	click(app, window, preset);
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, sends), "hidden"); }));
+	CHECK(sectionOrder(source.channel) == wanted);
+	CHECK(has(element(app, separate, sends), "hidden"));
+	app.ui().key(window, "Escape");
+	const Added next = addTrack(app, "audio", "Next");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, strip(next.channel)).size() == 1; }));
+	CHECK(sectionOrder(next.channel) == wanted);
+	CHECK(!has(element(app, window, strip(next.channel) + " [section=sends]"), "hidden"));
+	CHECK(elements(app, window, pane + "[setup-section=sends]").size() == 1);
+
+	// The native component and the generic host both rebuild on live reload, including in Release tests.
+	const Rml::Element* content = findElement(app, window, "#panel-content");
+	REQUIRE(content != nullptr);
+	Rml::ElementDocument* previous = content->GetOwnerDocument();
+	REQUIRE(previous != nullptr);
+	Rml::ElementDocument* loaded = detached->context().LoadDocument(
+		(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "ui" / "panel-window.rml").generic_u8string());
+	REQUIRE(loaded != nullptr);
+	previous->DispatchEvent(ui::g_documentReloadEvent, {{"document", Rml::Variant(static_cast<void*>(loaded))}});
+	loaded->Show();
+	previous->Close();
+	app.ui().screenshot(window, {});
+	REQUIRE(app.waitUntil([&] { return elements(app, window, strip(source.channel)).size() == 1; }));
+	CHECK(sectionOrder(source.channel) == wanted);
+	CHECK(elements(app, window, "#mixer-send-slot-menu").size() == 1);
+	CHECK(elements(app, window, pane + "[setup-section=sends]").size() == 1);
+	CHECK(!has(element(app, window, sends), "hidden"));
+	click(app, window, "#dock");
+	REQUIRE(app.waitUntil([&] { return docking.windowOf("mixer") == nullptr; }));
+	window.reset();
+	REQUIRE(app.waitUntil([&] { return elements(app, window, sends).size() == 1; }));
+	CHECK(sectionOrder(source.channel) == wanted);
+	CHECK(!has(element(app, window, sends), "hidden"));
+	CHECK(has(element(app, separate, sends), "hidden"));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json saved = app.call("settings.get", {{"key", "ui.layout"}}).at("value");
+			return saved.at("windows").at("project").at("sections").at("channel").at("order") == wanted;
+		}));
+	CHECK(app.call("history.get").at("position") == history + 1); // only adding Next changed the project
 }
 
 TEST_CASE("a mixer window opens with F3 and follows the track list live", "[ui]")

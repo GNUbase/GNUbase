@@ -21,6 +21,7 @@
 #include <RmlUi/Core/Variant.h>
 #include <SDL3/SDL.h>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -1014,6 +1015,96 @@ TEST_CASE("the layout comes back exactly after a restart", "[ui]")
 	ui::Window* mixer = app.appUi().docking().windowOf("mixer");
 	REQUIRE(mixer != nullptr);
 	CHECK(app.shell().bounds(mixer->id()) == bounds);
+}
+
+TEST_CASE("a floating panel learns sections and follows its owning window's setup changes", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	CAPTURE(height);
+	bool added = false;
+	test::UiApp app({1024, height});
+	app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	ui::Docking& docking = app.appUi().docking();
+	const auto fill = [&added](Rml::Element& root)
+	{
+		std::string rml =
+			R"(<div sections="panelRouting"><div id="panel-source" section="source" label="Source">)"
+			R"(Source</div><div id="panel-sends" section="sends" label="Sends" default="hidden">Sends</div>)";
+		if (added)
+			rml += R"(<div id="panel-destination" section="destination" label="Destination" default="hidden">)"
+				   R"(Destination</div>)";
+		rml += R"(</div><button id="panel-local" type="toggle" toggle="left">Local</button>)"
+			   R"(<button id="panel-setup" menu="panel-routing-menu">Set up Routing</button>)"
+			   R"(<menu id="panel-routing-menu" class="setup-pane"><div setup="panelRouting"/></menu>)";
+		root.SetInnerRML(rml);
+		ui::sectionsAdded(root);
+	};
+	docking.add({"routingSource", "Routing", "project", "lower", [fill](Rml::Element& root)
+		{
+			fill(root);
+			return std::shared_ptr<void>();
+		}});
+	const Json history = app.call("history.get").at("position");
+	docking.setFloating("routingSource", true);
+	const ui::Window* detached = docking.windowOf("routingSource");
+	REQUIRE(detached != nullptr);
+	const ui::WindowId window = detached->id();
+	app.shell().setBounds(window, {0, 0, 1024, height});
+	app.ui().screenshot(window, {});
+	const bool left = docking.visible("project", "left");
+	app.ui().click(window, at("#panel-local"), ui::MouseButton::Left, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(docking.visible("project", "left") == left);
+	CHECK(element(app, "#panel-local", window).at("attributes").contains("checked"));
+	CHECK(docking.sections("project", "panelRouting") == Names{"source", "sends"});
+	CHECK(has(element(app, "#panel-sends", window), "hidden"));
+	app.ui().click(window, at("#panel-setup"), ui::MouseButton::Left, 1, {});
+	REQUIRE(elements(app, "#panel-routing-menu [setup-section=sends]", window).size() == 1);
+	app.ui().click(window, at("#panel-routing-menu [setup-section=sends]"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&] { return !has(element(app, "#panel-sends", window), "hidden"); }));
+	docking.add({"routingPeer", "Other Routing", "project", "lower", [fill](Rml::Element& root)
+		{
+			fill(root);
+			return std::shared_ptr<void>();
+		}});
+	docking.setFloating("routingPeer", true);
+	const ui::Window* peer = docking.windowOf("routingPeer");
+	REQUIRE(peer != nullptr);
+	const ui::WindowId peerWindow = peer->id();
+	app.shell().setBounds(peerWindow, {0, 0, 1024, height});
+	CHECK(!has(element(app, "#panel-sends", peerWindow), "hidden"));
+	// An edit outside this document refreshes both its content and the setup button.
+	docking.setSectionHidden("project", "panelRouting", "sends", true);
+	REQUIRE(app.waitUntil([&] { return has(element(app, "#panel-sends", window), "hidden"); }));
+	CHECK(!element(app, "#panel-routing-menu [setup-section=sends]", window).at("attributes").contains("checked"));
+	CHECK(has(element(app, "#panel-sends", peerWindow), "hidden"));
+	CHECK(!element(app, "#panel-routing-menu [setup-section=sends]", peerWindow).at("attributes").contains("checked"));
+	docking.setSectionHidden("project", "panelRouting", "sends", false);
+	REQUIRE(app.waitUntil([&] { return !has(element(app, "#panel-sends", window), "hidden"); }));
+	app.ui().key(window, "Escape");
+	// A rebuilt component can add a section after the floating window was filled.
+	added = true;
+	Rml::Element* content = detached->context().GetDocument(0)->GetElementById("panel-content");
+	REQUIRE(content != nullptr);
+	fill(*content);
+	CHECK(docking.sections("project", "panelRouting") == Names{"source", "sends", "destination"});
+	CHECK(has(element(app, "#panel-destination", window), "hidden"));
+	CHECK(!has(element(app, "#panel-sends", window), "hidden"));
+	CHECK(elements(app, "#panel-routing-menu [setup-section=sends]", window).size() == 1);
+	CHECK(elements(app, "#panel-routing-menu [setup-section=destination]", peerWindow).size() == 1);
+	app.ui().click(window, at("#panel-setup"), ui::MouseButton::Left, 1, {});
+	app.ui().click(window, at("#panel-routing-menu [setup-section=destination]"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&] { return !has(element(app, "#panel-destination", window), "hidden"); }));
+	CHECK(element(app, "#panel-routing-menu [setup-section=destination]", peerWindow)
+			.at("attributes")
+			.contains("checked"));
+	app.ui().key(window, "Escape");
+	app.ui().click(window, at("#dock"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&] { return docking.windowOf("routingSource") == nullptr; }));
+	CHECK(!has(element(app, "#panel-destination"), "hidden"));
+	CHECK(!has(element(app, "#panel-sends"), "hidden"));
+	CHECK(app.call("history.get").at("position") == history);
 }
 
 TEST_CASE("a setup pane shows, hides and reorders a window's sections, as ui.layout does", "[ui]")
