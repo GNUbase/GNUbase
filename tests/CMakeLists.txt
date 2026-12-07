@@ -105,6 +105,7 @@ add_executable(gnubase-tests
 	inplaceeditor_tests.cpp
 	inplaceeditor_ui_tests.cpp
 	inspector_tests.cpp
+	instrumentpresets_tests.cpp
 	instrumentrack_ui_tests.cpp
 	ipc_process_tests.cpp
 	ipc_tests.cpp
