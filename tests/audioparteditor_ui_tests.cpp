@@ -415,8 +415,11 @@ namespace
 
 		bool ownBackground(uint64_t id)
 		{
-			return context().GetDocument(0)->QuerySelector(eventSelector(id))->GetLocalProperty("background-color") !=
-				nullptr;
+			return context()
+				.GetDocument(0)
+				->QuerySelector(eventSelector(id))
+				->GetLocalStyleProperties()
+				.contains(Rml::PropertyId::BackgroundColor);
 		}
 
 		void chooseColor(const std::string& value)
