@@ -157,6 +157,11 @@ moves and on the signature it restores after the changed range; a new event star
 an existing event's signature keeps its pattern. The immutable signature map retains the accent vectors, which the audio
 thread reads without allocation or locking.
 
+MIDI-file imports preserve the patterns and explicit boundaries of native signature events they keep before the import
+position and after the file's end. The signature restored at the file's end takes the pattern in force there. An
+unchanged signature at the import position keeps its pattern, so an import that changes no signature events still works
+while the signature track is locked.
+
 ## Transport pattern controls
 
 Show Click Pattern in the transport bar or panel's section setup to reveal its optional pattern field (reference manual
@@ -219,6 +224,10 @@ resetting and deleting events, preserved project-wide settings, atomic validatio
 files, and Process Bars. Audio tests check deterministic click frames across block sizes and equal-signature events,
 event inheritance, record-start count-ins with pre-roll, project-position count-ins and custom count-ins. The RT checker
 covers event-pattern playback and count-ins.
+
+`tests/midifileimport_tests.cpp` checks event patterns across an import, equal-signature events with different and
+identical patterns, restoration at the file's end, unchanged imports with Lock at and between native events, an import
+ending on a repeated event, a matching non-default signature, and undo/redo.
 
 ## Processing
 - The metronome is a built-in processor (`Metronome`), added to the graph as its last node, so that the switch turns the click on without a rebuild. Its mono output goes to the chosen output busses, its events to the destination instrument channel, so busses sum it in their fixed order like every other input.
