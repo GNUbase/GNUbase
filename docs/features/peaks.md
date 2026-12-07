@@ -17,7 +17,10 @@ minimums and maximums with `level: 1`. Subsample zoom repeats each sample only o
 their requested order, NaNs count as silence when no other sample is present, and columns beyond the file are zero.
 Reads run on the command thread in 4096-frame blocks outside the peak cache's locks. The 65536-column limit bounds each
 fine query to fewer than 16777216 source frames; its buffers hold only a block and the output columns. Coarser queries
-and recordings continue to use the peak levels.
+and recordings continue to use the peak levels. Fine queries share one reader per file, which the peak worker closes
+once none came for a second: on Windows, closing a file that the system still writes back to disk can take 100 ms (a
+file that was just written or copied), which would stall the command thread at every query. CI's Windows runners
+showed such stalls every second or two for many seconds after writing 345 MB.
 
 `tests/peaks_tests.cpp` compares fine columns with direct sample scans, including subsample zoom, partial cached blocks,
 channel selection and the file end. `tests/sampler_ui_tests.cpp` and `tests/sampleeditor_ui_tests.cpp` check waveform

@@ -16,7 +16,7 @@ project or undo.
 | Tool (`tool`) | Click | Drag | Double click | Reference |
 |---|---|---|---|---|
 | Object Selection (`objectSelection`) | Selects ([parts-and-events.md](parts-and-events.md)) | Moves, copies, resizes; from an empty spot a rectangle that selects what it touches (Ctrl or Shift: adds it) | Adds a part on an empty MIDI lane | pp. 253, 256-270 |
-| Range Selection (`rangeSelection`) | A range of no length there | A range from where it started, across the lanes it passes; in the range on its tracks it moves the range's contents, and Alt copies them ([range-editing.md](range-editing.md)) | The range of the event, or of the gap between two events; with Shift added to the range | pp. 285-287 |
+| Range Selection (`rangeSelection`) | A range of no length there; with the Audio Segment Editing modifier, the audio segment there | A range from where it started, across the lanes it passes; in the range on its tracks it moves the range's contents, and Alt copies them; with the Audio Segment Editing modifier the range encompasses whole audio segments ([volume-curves.md](volume-curves.md)); with the modifier, dragging a range's start or end moves it to a segment's start or end ([range-editing.md](range-editing.md)) | The range of the event, or of the gap between two events; with Shift added to the range | pp. 285-288 |
 | Comp (`comp`) | Brings the take to the front; with Shift selects it | On a lane of a track whose lanes show: comps the range ([comping.md](comping.md)) | | p. 228 |
 | Draw (`draw`) | The bar there as an empty part | An empty part from where it started, shown while dragging | | p. 250 |
 | Erase (`erase`) | Deletes the event | | | p. 255 |
@@ -64,7 +64,9 @@ project or undo.
   settles, at most two seconds). A script that draws a range and edits it through the UI has the edit in its undo
   step ([scripts.md](scripts.md), #1086). Choosing the range tool selects no events; choosing another tool selects
   the events in the range instead and ends
-  it (p. 286). The edit commands edit the range ([range-editing.md](range-editing.md)).
+  it (p. 286). The edit commands edit the range ([range-editing.md](range-editing.md)). While the range crosses audio
+  on its tracks, a `.range-volume` handle shows at the top edge's middle of the `.range-selection`; dragging it
+  changes the volume of the audio in the range ([volume-curves.md](volume-curves.md), p. 402).
 - **Combine selection tools** (`setCombineSelectionTools`, p. 253): the object selection tool selects ranges in the
   upper half of a lane at least two rows high and events in its lower half; on lower lanes it selects events only. A
   row is the least height of a track, `g_trackRow` (20 dp), and the lane's height counts with vertical zoom.
@@ -92,9 +94,9 @@ default. A modifier applies when exactly its keys are held. The display reads th
 | `glue.glueAllFollowing` | Alt | The glue tool glues every following event on the track |
 | `erase.deleteLaterEvents` | Alt | The erase tool deletes every later event on the track too |
 | `range.selectFullVertical` | Alt+Shift | A range takes every track |
+| `range.audioSegmentEditing` | Ctrl+Shift | With the range tool, a click or drag encompasses whole audio segments, and dragging a range's start or end moves it to a segment's start or end |
 
-The reference's other modifiers belong to features that come later (slip contents, audio segments, time warp, trim,
-the info line).
+The reference's other modifiers belong to features that come later (slip contents, time warp, trim, the info line).
 
 ## Toolbar and keys
 
@@ -198,7 +200,11 @@ page shows the two settings ([preferences.md](preferences.md)), which `settings.
   display that goes away during a press of the play tool, in either mode and during a resize, ending the audition; ranges by dragging, clicking and double clicking on events and gaps, with Shift, snapped and on
   every track, and the events they select when another tool takes over; range edges at zero crossings with Snap to
   Zero Crossing, for a drag, a click and a double click on an event and on a gap, and an edit right after the release
-  waiting for them, also when a press starts another range before the answer (it edits the first range); the
+  waiting for them, also when a press starts another range before the answer (it edits the first range); ranges that
+  encompass whole audio segments with the Audio Segment Editing modifier, by a click on each segment and by a drag
+  across them, and a range's start or end dragged with the modifier to a segment's start or end; the volume handle at
+  the top of a range over audio, dragged to the volume of the audio in it, with its readout, and hidden on a range
+  over no audio; the
   combined selection tools, and a lane less than two rows high selecting events only, with the object selection
   tool's pointer; the pointer
   per tool, at events' edges and in a combined lane's upper half, also when a tool is chosen while the mouse rests;

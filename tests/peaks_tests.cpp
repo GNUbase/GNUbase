@@ -1135,6 +1135,29 @@ TEST_CASE("media.peaks at fine zoom contains only the samples in each column", "
 	}
 }
 
+TEST_CASE("fine media.peaks queries keep the audio file open only while they come", "[integration]")
+{
+	const test::TempDir dir;
+	const auto file = dir.path() / "fine.wav";
+	writeAudio(file, testSignal(1, 12288, 72), 1);
+	Engine engine;
+	Client client(engine);
+	const Json media = run(client, "media.add", {{"path", file.u8string()}}).at("media").at("id");
+	REQUIRE(test::waitForEvent(client, "media.peaksReady", nullptr, std::chrono::seconds(20)).has_value());
+	// The query reuses one reader, and the peak worker closes it: closing a file that Windows still writes back
+	// can take 100 ms, too long for the command thread. The last round removes the media file, so the reader's entry
+	// is gone from the cache and the worker releases its last reference.
+	for (int round = 0; round < 3; ++round)
+	{
+		for (const uint64_t start : {0, 5000, 100})
+			CHECK(run(client, "media.peaks", {{"media", media}, {"start", start}, {"frames", 1000}, {"pixels", 100}})
+					  .at("level") == 1);
+		if (round == 2)
+			run(client, "media.remove", {{"media", media}});
+		CHECK(test::waitUntilClosed(file, std::chrono::seconds(10)));
+	}
+}
+
 TEST_CASE("media.peaks picks channels and limits pixels times channels", "[integration]")
 {
 	const test::TempDir dir;
@@ -1294,6 +1317,7 @@ TEST_CASE("the waveform of a one-hour file is answered in milliseconds once its 
 	};
 	// Each view's best of three, so a runner that is busy for a moment doesn't count as a slow query.
 	std::chrono::microseconds slowest{0};
+	View slowestView{0, 0};
 	for (const View view : {View{0, hourFrames}, View{hourFrames / 2, hourFrames / 10}, View{1000000, 480000},
 			 View{hourFrames - 48000, 48000}, View{123456789, 2000}})
 	{
@@ -1308,8 +1332,13 @@ TEST_CASE("the waveform of a one-hour file is answered in milliseconds once its 
 			CHECK(result.at("status") == "ready");
 			CHECK(result.at("channels").at(0).at("max").size() == 2000);
 		}
-		slowest = std::max(slowest, best);
+		if (best > slowest)
+		{
+			slowest = best;
+			slowestView = view;
+		}
 	}
-	WARN("the slowest view of a one-hour file took " << slowest.count() << " us");
+	WARN("the slowest view of a one-hour file, " << slowestView.frames << " frames from " << slowestView.start
+												 << ", took " << slowest.count() << " us");
 	CHECK(slowest < std::chrono::milliseconds(100));
 }

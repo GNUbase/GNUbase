@@ -143,9 +143,10 @@ namespace gnubase::engine::settings
 			const Json keys = {{"type", "string"},
 				{"enum", {"", "ctrl", "alt", "shift", "ctrl+alt", "ctrl+shift", "alt+shift", "ctrl+alt+shift"}}};
 			Json properties = Json::object();
-			for (const char* action : {"dragDrop.copy", "dragDrop.sharedCopy", "erase.deleteLaterEvents",
-					 "glue.glueAllFollowing", "range.selectFullVertical", "select.setCursorPosition",
-					 "select.splitEvent", "sizeObjects.disableSnapping", "split.splitRepeated"})
+			for (const char* action :
+				{"dragDrop.copy", "dragDrop.sharedCopy", "erase.deleteLaterEvents", "glue.glueAllFollowing",
+					"range.audioSegmentEditing", "range.selectFullVertical", "select.setCursorPosition",
+					"select.splitEvent", "sizeObjects.disableSnapping", "split.splitRepeated"})
 				properties[action] = keys;
 			return {{"type", "object"}, {"properties", properties}, {"additionalProperties", false}};
 		}
@@ -1382,7 +1383,8 @@ namespace gnubase::engine::settings
 					"The modifier keys of the project window's tools, by action (docs/features/tools.md), each ctrl "
 					"(Cmd on macOS), alt and shift joined with +, or empty for none: dragDrop.copy (default alt), "
 					"dragDrop.sharedCopy (alt+shift), erase.deleteLaterEvents (alt), glue.glueAllFollowing (alt), "
-					"range.selectFullVertical (alt+shift), select.setCursorPosition (alt+shift), select.splitEvent "
+					"range.audioSegmentEditing (ctrl+shift), range.selectFullVertical (alt+shift), "
+					"select.setCursorPosition (alt+shift), select.splitEvent "
 					"(alt), sizeObjects.disableSnapping (ctrl) and split.splitRepeated (alt). What it leaves out has "
 					"its default.",
 					toolModifiersSchema(), Json::object(), true},

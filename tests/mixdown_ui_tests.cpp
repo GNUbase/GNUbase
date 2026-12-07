@@ -989,3 +989,90 @@ TEST_CASE("mixdown opens only existing destination folders from queued jobs", "[
 	CHECK(element(app, "#mixdown-message").value("text", std::string()).empty());
 	click(app, "#mixdown-cancel");
 }
+
+TEST_CASE("mixdown WAV compatibility controls save and restore presets and queued settings", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	test::UiApp app({1024, height});
+	app.setDpRatio(1);
+	const test::TempDir dir;
+	addTrack(app, dir);
+	app.call("transport.set", {{"left", 0}, {"right", 1001}});
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	type(app, "#mixdown-folder", (dir.path() / "out").u8string());
+	click(app, "#mixdown-format-options-toggle");
+	CHECK(!element(app, "#mixdown-no-extensible").at("attributes").contains("checked"));
+	CHECK(!element(app, "#mixdown-no-rf64").at("attributes").contains("checked"));
+	click(app, "#mixdown-no-extensible");
+	click(app, "#mixdown-no-rf64");
+	type(app, "#mixdown-preset-name", "Compatible WAV");
+	click(app, "#mixdown-preset-save");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.formatPresets").at("presets").size() == 1; }));
+	CHECK(app.call("mixdown.formatPresets").at("presets")[0].at("settings").at("rf64") == false);
+	click(app, "#mixdown-queue-toggle");
+	click(app, "#mixdown-queue-add");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.queueGet").at("entries").size() == 1; }));
+	CHECK(app.call("mixdown.queueGet").at("entries")[0].at("settings").at("waveExtensible") == false);
+	click(app, "#mixdown-no-extensible");
+	CHECK(element(app, "#mixdown-format-preset").at("value").get<std::string>().empty());
+	choose(app, "#mixdown-format-preset", 1);
+	CHECK(element(app, "#mixdown-no-extensible").at("attributes").contains("checked"));
+	choose(app, "#mixdown-format", 1);
+	CHECK(element(app, "#mixdown-no-rf64").at("attributes").contains("disabled"));
+	click(app, "#mixdown-queue-add");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.queueGet").at("entries").size() == 2; }));
+	const Json aiff = app.call("mixdown.queueGet").at("entries")[1].at("settings");
+	CHECK(!aiff.contains("waveExtensible"));
+	CHECK(!aiff.contains("rf64"));
+	click(app, "#mixdown-job-1");
+	CHECK(element(app, "#mixdown-format").at("value") == "wav");
+	CHECK(element(app, "#mixdown-no-rf64").at("attributes").contains("checked"));
+	CHECK(!element(app, "#mixdown-no-rf64").at("attributes").contains("disabled"));
+	click(app, "#mixdown-cancel");
+}
+
+TEST_CASE("mixdown FLAC compression controls affect queued jobs and exported files", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	test::UiApp app({1024, height});
+	app.setDpRatio(1);
+	const test::TempDir dir;
+	addTrack(app, dir);
+	app.call("transport.set", {{"left", 0}, {"right", 1001}});
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	type(app, "#mixdown-folder", (dir.path() / "out").u8string());
+	click(app, "#mixdown-format-options-toggle");
+	CHECK(element(app, "#mixdown-flac-compression").at("attributes").contains("disabled"));
+	choose(app, "#mixdown-format", 2);
+	CHECK(!element(app, "#mixdown-flac-compression").at("attributes").contains("disabled"));
+	CHECK(element(app, "#mixdown-flac-compression").at("value") == "5");
+	choose(app, "#mixdown-flac-compression", 3);
+	CHECK(element(app, "#mixdown-flac-compression").at("value") == "8");
+	type(app, "#mixdown-preset-name", "Small FLAC");
+	click(app, "#mixdown-preset-save");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.formatPresets").at("presets").size() == 1; }));
+	CHECK(app.call("mixdown.formatPresets").at("presets")[0].at("settings").at("flacCompression") == 8);
+	click(app, "#mixdown-queue-toggle");
+	click(app, "#mixdown-queue-add");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.queueGet").at("entries").size() == 1; }));
+	const Json settings = app.call("mixdown.queueGet").at("entries")[0].at("settings");
+	CHECK(settings.at("flacCompression") == 8);
+	CHECK(!settings.contains("rf64"));
+	CHECK(!settings.contains("waveExtensible"));
+	choose(app, "#mixdown-flac-compression", -8);
+	click(app, "#mixdown-job-1");
+	CHECK(element(app, "#mixdown-flac-compression").at("value") == "8");
+	click(app, "#mixdown-export");
+	REQUIRE(app.waitUntil([&] { return !open(app); }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json jobs = app.call("job.list").at("jobs");
+			return !jobs.empty() && jobs.back().at("state") != "running";
+		}));
+	CHECK(app.call("job.list").at("jobs").back().at("state") == "done");
+	const auto reader = engine::AudioFileReader::open((dir.path() / "out" / "Mixdown.flac").u8string());
+	CHECK(reader->info().frames == 1001);
+}

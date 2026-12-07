@@ -288,8 +288,8 @@ namespace gnubase::engine
 				const auto channels = static_cast<uint64_t>(m_options.channels);
 				const auto rate = static_cast<uint64_t>(std::lround(m_options.sampleRate));
 				const uint64_t blockAlign = channels * static_cast<uint64_t>(bits / 8);
-				// More than two channels need WAVE_FORMAT_EXTENSIBLE.
-				const bool extensible = m_options.channels > 2;
+				// Multichannel WAV normally uses the extensible header; compatibility export can omit it.
+				const bool extensible = m_options.waveExtensible && m_options.channels > 2;
 				header.text("fmt ");
 				header.integer(extensible ? 40 : 16, 4);
 				uint64_t formatTag = floating ? 3 : 1; // WAVE_FORMAT_IEEE_FLOAT or WAVE_FORMAT_PCM
@@ -440,7 +440,8 @@ namespace gnubase::engine
 				FLAC__stream_encoder_set_bits_per_sample(m_encoder.get(), static_cast<uint32_t>(m_bits));
 				FLAC__stream_encoder_set_sample_rate(
 					m_encoder.get(), static_cast<uint32_t>(std::lround(options.sampleRate)));
-				FLAC__stream_encoder_set_compression_level(m_encoder.get(), 5);
+				FLAC__stream_encoder_set_compression_level(
+					m_encoder.get(), static_cast<uint32_t>(options.flacCompression));
 				// Through callbacks rather than FLAC__stream_encoder_init_FILE, which gives the file a 10 MB buffer on
 				// Windows that a crash would lose (#581).
 				if (FLAC__stream_encoder_init_stream(m_encoder.get(), writeCallback, seekCallback, tellCallback,
@@ -537,6 +538,8 @@ namespace gnubase::engine
 					rejected("float AIFF files; AIFF stores integers");
 				break;
 			case AudioFormat::Flac:
+				if (options.flacCompression < 0 || options.flacCompression > 8)
+					throw AudioFileError("FLAC compression must be from 0 to 8");
 				if (options.sampleFormat != SampleFormat::Int16 && options.sampleFormat != SampleFormat::Int24)
 					rejected("FLAC files with other than 16 or 24 bits");
 				if (options.channels > 8)

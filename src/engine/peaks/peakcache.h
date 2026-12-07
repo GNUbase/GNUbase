@@ -117,7 +117,8 @@ namespace gnubase::engine::peaks
 		std::optional<Status> status(ObjectId media) const;
 
 		// Columns and status: cached peaks, or sample reads below 256 frames per column once ready. Reads use fixed
-		// blocks over the span bounded by g_maxPixels. frames defaults to the rest of the
+		// blocks over the span bounded by g_maxPixels, through a reader the worker closes after a second without
+		// one. frames defaults to the rest of the
 		// file from start; channels to all of them. If its audio file changed since its peaks were made, they are
 		// generated again. Nothing for an unknown media file. Throws std::invalid_argument for a channel the file
 		// doesn't have, or for more than g_maxColumnValues columns times channels.
@@ -177,6 +178,8 @@ namespace gnubase::engine::peaks
 		std::map<ObjectId, Media> m_media;
 		std::map<std::string, std::shared_ptr<Entry>> m_entries; // by audio file path
 		std::deque<Job> m_queue;
+		// Entries whose fine queries' audio file reader is open; the worker closes it once it goes unused.
+		std::vector<std::shared_ptr<Entry>> m_readers;
 		bool m_busy = false;
 		bool m_stopping = false;
 		std::atomic<bool> m_stop{false}; // m_stopping for the worker between chunks

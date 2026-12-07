@@ -276,6 +276,9 @@
 			["dragDrop.sharedCopy"] = {"Drag & Drop", "Shared Copy"},
 			["erase.deleteLaterEvents"] = {"Erase Tool", "Delete later events"},
 			["glue.glueAllFollowing"] = {"Glue Tool", "Glue All Following Events"},
+			-- Audio Segment Editing is listed under the Trim Tool in the reference (p. 1601), which GNUbase has not
+			-- yet; the Range Selection tool uses it (p. 285).
+			["range.audioSegmentEditing"] = {"Trim Tool", "Audio Segment Editing"},
 			["range.selectFullVertical"] = {"Range Tool", "Select Full Vertical"},
 			["select.setCursorPosition"] = {"Select Tool", "Set Cursor Position"},
 			["select.splitEvent"] = {"Select Tool", "Split Event"},
