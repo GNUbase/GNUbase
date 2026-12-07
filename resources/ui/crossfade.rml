@@ -17,7 +17,10 @@
      own: an edit Cancel keeps, which Undo takes back one at a time. Each fade's display (p. 390) shows its curve: a
      click adds a point, a drag moves it, a drag out of the display removes it, and the Curve Type (spline, damped
      spline, linear) says how the curve goes through them; a shape, chosen or from a preset or the default, drops
-     them. OK sends the points shown (crossfade.set's points and outPoints). -->
+     them. OK sends the points shown (crossfade.set's points and outPoints). The mode chosen shows at once (p. 391):
+     Equal Gain mirrors the fade in into the fade out's shape, Curve Type, display and points, so an edit of either
+     curve changes both; Equal Power disables the curve fields and displays, its curves being quarter sines; Custom
+     leaves each fade its own again. -->
 <rml>
 <head>
 	<title>Crossfade</title>
@@ -98,6 +101,10 @@
 			{"sCurve", "S-Curve"}, {"equalPower", "Equal Power"}}
 		local modes = {{"equalGain", "Equal Gain"}, {"equalPower", "Equal Power"}, {"custom", "Custom"}}
 		local interpolations = {{"spline", "Spline"}, {"dampedSpline", "Damped Spline"}, {"linear", "Linear"}}
+		-- The shape an equal gain crossfade's fade out gets for the fade in's (crossfade.set's mirrorShape): a fade
+		-- out plays the fade in's curve backwards. Equal power is no shape such a crossfade can have.
+		local mirroredShapes = {linear = "linear", exponential = "logarithmic", logarithmic = "exponential",
+			sCurve = "sCurve"}
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -173,6 +180,72 @@
 			display:SetAttribute("points", table.concat(points, " "))
 		end
 
+		-- Gives the fade's shape and Curve Type fields the curve shown.
+		local function setCurveFields(document, side)
+			local curve = dialog.curves[side]
+			document:GetElementById("crossfade-" .. side .. "-shape"):SetAttribute("value", curve.shape)
+			document:GetElementById("crossfade-" .. side .. "-interpolation"):SetAttribute("value", curve.interpolation)
+		end
+
+		-- A curve as the other fade of an equal gain crossfade plays it (crossfade.set's mirrorShape and
+		-- mirroredPoints): the shape mirrored, the points at 1 - position and 1 - gain, by position again.
+		local function mirroredCurve(curve)
+			local points = nil
+			if curve.points ~= nil then
+				points = {}
+				for _, point in ipairs(curve.points) do
+					points[#points + 1] = {position = 1.0 - point.position, gain = 1.0 - point.gain}
+				end
+				table.sort(points, function(a, b) return a.position < b.position end)
+			end
+			return {shape = mirroredShapes[curve.shape] or "linear", points = points,
+				interpolation = curve.interpolation}
+		end
+
+		-- An equal gain crossfade's curves mirror each other (p. 391): the side just changed gives the other its
+		-- mirror image and takes the other's again, so that a shape without a mirror (equal power) leaves both
+		-- with linear ones instead of a fade the crossfade can't have.
+		local function mirrorBoth(document, side)
+			local other = side == "in" and "out" or "in"
+			dialog.curves[other] = mirroredCurve(dialog.curves[side])
+			dialog.curves[side] = mirroredCurve(dialog.curves[other])
+			dialog.linking = true
+			setCurveFields(document, "in")
+			setCurveFields(document, "out")
+			dialog.linking = false
+			dialog.showCurve(document, "in")
+			dialog.showCurve(document, "out")
+		end
+
+		-- The mode chosen (p. 391): an equal gain crossfade mirrors its fade in, so the fade out's fields and display
+		-- show its mirror image and an edit of either curve changes both; an equal power crossfade's curves are
+		-- quarter sines, which there is nothing to shape, so its curve fields and displays are disabled; a custom
+		-- crossfade has both curves of its own.
+		function dialog.applyMode(document)
+			if dialog.curves == nil then -- not yet while load makes the fields
+				return
+			end
+			dialog.mode = valueOf(document, "crossfade-mode")
+			local editable = dialog.mode ~= "equalPower"
+			for _, side in ipairs({"in", "out"}) do
+				for _, control in ipairs({"shape", "interpolation", "display"}) do
+					local element = document:GetElementById("crossfade-" .. side .. "-" .. control)
+					if editable then
+						element:RemoveAttribute("disabled")
+					else
+						element:SetAttribute("disabled", "")
+					end
+				end
+			end
+			if dialog.mode == "equalGain" then
+				mirrorBoth(document, "in")
+			end
+		end
+
+		function dialog.chooseMode(document)
+			dialog.applyMode(document)
+		end
+
 		-- With Symmetric Fades on, the other fade gets the curve of the one on side, and its fields show it.
 		local function linkCurve(document, side)
 			local symmetric = document:GetElementById("crossfade-symmetric")
@@ -191,7 +264,8 @@
 
 		-- A fade's shape or Curve Type field changed: another shape is that shape, without points.
 		function dialog.chooseCurve(document, side)
-			if dialog.curves == nil then -- not yet while load makes the fields
+			-- Nothing yet while load makes the fields, and no change the dialog makes itself.
+			if dialog.curves == nil or dialog.linking then
 				return
 			end
 			local curve = dialog.curves[side]
@@ -202,7 +276,11 @@
 			end
 			curve.interpolation = valueOf(document, "crossfade-" .. side .. "-interpolation")
 			dialog.showCurve(document, side)
-			linkCurve(document, side)
+			if dialog.mode == "equalGain" then
+				mirrorBoth(document, side)
+			else
+				linkCurve(document, side)
+			end
 		end
 
 		-- The fade's display drew points: the curve goes through them, through none back to the shape.
@@ -212,7 +290,11 @@
 				points[#points + 1] = {position = tonumber(position), gain = tonumber(gain)}
 			end
 			dialog.curves[side].points = #points > 0 and points or nil
-			linkCurve(document, side)
+			if dialog.mode == "equalGain" then
+				mirrorBoth(document, side)
+			else
+				linkCurve(document, side)
+			end
 		end
 
 		-- Reads the crossfade's area, the overlap of its two events in project samples, and returns the lengths of
@@ -268,7 +350,8 @@
 						onchange, ' class="curve-type" title="' .. label .. ' Curve Type"'))
 			end
 			document:GetElementById("crossfade-fields").inner_rml =
-				field("Mode", dropDown("crossfade-mode", modes, crossfade.mode)) ..
+				field("Mode", dropDown("crossfade-mode", modes, crossfade.mode,
+					"Crossfade.chooseMode(document)")) ..
 				curveFields("out", "Fade Out") ..
 				field("Fade Out Length (ms)", '<input type="text" id="crossfade-out-length" value="' ..
 					milliseconds(outLength) .. '" onchange="' .. linked("out-length", "in-length") .. '"/>') ..
@@ -279,6 +362,7 @@
 			dialog.curves = curves
 			dialog.showCurve(document, "in")
 			dialog.showCurve(document, "out")
+			dialog.applyMode(document)
 			dialog.showPresets(document, "")
 		end
 
@@ -367,6 +451,7 @@
 			document:GetElementById("crossfade-in-length"):SetAttribute("value", length)
 			document:GetElementById("crossfade-out-length"):SetAttribute("value", length)
 			dialog.linking = false
+			dialog.applyMode(document)
 		end
 
 		function dialog.asDefault(document)
