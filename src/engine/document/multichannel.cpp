@@ -287,8 +287,12 @@ namespace gnubase::engine
 						// and right (reference manual p. 210), the others to the center.
 						if (route == 0 && format == ChannelFormat::Stereo)
 							pan = c == 0 ? -1.0 : 1.0;
-						const ObjectId copy = copyAs(model, project, id, source.name + separator + speaker,
-							ChannelFormat::Mono, pan, route, context);
+						// The new track's name: the source's, the separator of nameFormat and the speaker.
+						std::string copyName = source.name;
+						copyName += separator;
+						copyName += speaker;
+						const ObjectId copy =
+							copyAs(model, project, id, copyName, ChannelFormat::Mono, pan, route, context);
 						copies[static_cast<size_t>(c)] = copy;
 						std::vector<ObjectId> gone;
 						for (auto& [eventId, event] : project.audioEvents)
