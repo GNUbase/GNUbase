@@ -89,6 +89,14 @@ again.
 
 ## Setup panes and sections
 
+A floating panel's section setup belongs to its docking window, as a floating strip's does. Its first content and later
+`sectionsadded` events teach the owner the sections there. Layout changes update the owner document and every floating
+panel and strip of that window, including their setup panes. A section learned in one document is offered by the other
+panes of its set too. Rebuilding or reloading a panel applies the saved order and hidden sections to its new content.
+Only section setup uses this ownership: a floating panel's ordinary controls and Tab navigation keep their existing
+context. The lower-zone mixer's Sends section and presets work in its floating panel this way
+([routing.md](routing.md)).
+
 A setup pane shows and hides the parts of a docking window and reorders its sections, as the mixer's Set up Window
 Layout pane does (pp. 439–440: the channel overview, the meter bridge, the left and right zones, and the channel
 sections such as routing, inserts, EQ, sends and the fader). The pane is a `<menu class="setup-pane">` that a button
@@ -372,3 +380,9 @@ any section, and it stays gone while the quantize section shows; narrowing on in
 section before the quantize section goes too, the room checks hold at every step, so the room the toggle frees goes to
 the quantize section only (#1382). `tests/shell_tests.cpp` checks that the shell lays a window out again before drawing
 it when the fit changed it, and fits only windows it draws.
+
+`tests/docking_tests.cpp` checks a floating panel's initial section discovery, setup actions and external layout edits,
+two floating panels sharing a set, a section added by a rebuilt component, redocking, and ordinary controls leaving the
+owner's zones alone. `tests/mixerwindow_tests.cpp` checks the real floating mixer: Send menus, setup actions and
+presets, new strips, live reload, redocking and the F3 window's independent layout. These mouse tests run at 1024x600
+and 1024x684 in Debug and Release. The existing floating-panel Tab test checks ordinary focus navigation.

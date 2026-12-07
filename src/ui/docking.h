@@ -300,7 +300,9 @@ namespace gnubase::ui
 		engine::Json& size(const std::string& window, const std::string& name);
 		Rml::Element* element(const std::string& window, const std::string& selector) const;
 		std::string windowOf(const Rml::Element& element) const; // the docking window it is in
-		std::string windowIn(Window& window) const;              // the docking window shown there
+		// Section setup also belongs to the owner while a panel floats; other panel controls keep their own context.
+		std::string sectionWindowOf(const Rml::Element& element) const;
+		std::string windowIn(Window& window) const; // the docking window shown there
 		std::vector<std::string> tabs(const std::string& window, const std::string& name) const; // in order
 		std::vector<std::string> shownTabs(const std::string& window, const std::string& name) const;
 		// The index of the zone's active tab in shown, its shownTabs: the one ui.layout names, or the first.
@@ -317,6 +319,9 @@ namespace gnubase::ui
 
 		void apply();
 		void applyWindow(const std::string& window, Attached& attached);
+		// Sections belong to the docking window, including in its floating panels and strips. Learn their sets
+		// before applying the layout, so a section added in one document also appears in the other setup panes.
+		void applySectionDocuments(const std::string& window, Attached& attached);
 		void applyTabs(Attached& attached, Rml::Element& zone, const std::string& window, const std::string& zoneName);
 		// Gives a zone or resizable element its size from ui.layout, or its default.
 		static void applySize(Rml::Element& element, const engine::Json* saved);
