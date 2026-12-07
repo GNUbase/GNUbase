@@ -268,7 +268,7 @@ picker next to their OK and Cancel buttons. Not yet: the reference's context men
 takes a fade: `shape`, `interpolation`, and `points` as `position:gain` pairs separated by spaces, a fade out's
 (`fade="out"`) backwards. A press on a point grabs it, elsewhere it adds a point there; a drag moves it between its
 neighbours, and a release outside the display removes it. Each change sets `points` and sends `change` with them as
-`value`. The curve and the points' handles are two `<curve>` elements over it, which the themes style as they style
+`value`. A `disabled` attribute makes it take no edits, as the crossfade editor's Equal Power mode has it. The curve and the points' handles are two `<curve>` elements over it, which the themes style as they style
 the automation curves, so the widget needs no colors of its own. The fade dialog uses it ([fades.md](fades.md)).
 
 ## Checks
