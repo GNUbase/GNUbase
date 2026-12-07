@@ -112,7 +112,9 @@ TEST_CASE("parameter.list returns a channel's parameters with their ranges, valu
 	for (const Json& parameter : parameters)
 		if (parameter.at("target").at("type") != "strip") // see the test of the strip's parameters
 			types.push_back(parameter.at("target").at("type").get<std::string>());
-	CHECK(types == std::vector<std::string>{"volume", "pan", "panLeft", "panRight", "mute"});
+	CHECK(types ==
+		std::vector<std::string>{"volume", "pan", "panLeft", "panRight", "mute", "sendLevel", "sendLevel", "sendLevel",
+			"sendLevel", "sendLevel", "sendLevel", "sendLevel", "sendLevel"});
 
 	const Json& volume = parameters.at(0);
 	CHECK(volume.at("name") == "Volume");
@@ -142,7 +144,7 @@ TEST_CASE("parameter.list returns a channel's parameters with their ranges, valu
 	// An instrument track's channel also has its instrument's parameters, with targets automation lanes take.
 	const TestTrack synth = addSynth(client);
 	const Json synthParameters = run(client, "parameter.list", {{"channel", synth.channel}}).at("parameters");
-	REQUIRE(synthParameters.size() == 8 + g_stripParameterCount);
+	REQUIRE(synthParameters.size() == 8 + g_stripParameterCount + g_maxSends);
 	const Json& level = synthParameters.at(5);
 	CHECK(level.at("target") == instrumentTarget(processors::TestSynth::Level));
 	CHECK(level.at("name") == "Level");
@@ -307,7 +309,7 @@ TEST_CASE("instrument parameters keep their values per channel until the instrum
 	// Another instrument, or the same one again, starts at its defaults.
 	run(client, "channel.set", {{"channel", synth.channel}, {"instrument", ""}});
 	CHECK(run(client, "parameter.list", {{"channel", synth.channel}}).at("parameters").size() ==
-		5 + g_stripParameterCount);
+		5 + g_stripParameterCount + g_maxSends);
 	CHECK_THAT(reject(client, "parameter.get", {{"channel", synth.channel}, {"target", level}}),
 		ContainsSubstring("instrument"));
 	run(client, "channel.set", {{"channel", synth.channel}, {"instrument", "testSynth"}});
@@ -672,7 +674,7 @@ TEST_CASE("automationLane.targets lists what a track's automation tracks can sho
 	CHECK(run(client, "automationLane.targets", {{"track", midi.track}}).at("targets")[10].at("lane") != 0);
 	const TestTrack synth = addSynth(client);
 	CHECK(run(client, "automationLane.targets", {{"track", synth.track}}).at("targets").size() ==
-		8 + g_stripParameterCount + 258);
+		8 + g_stripParameterCount + g_maxSends + 258);
 
 	// Tracks without a channel have none.
 	const Json marker = run(client, "track.add", {{"type", "marker"}}).at("track").at("id");

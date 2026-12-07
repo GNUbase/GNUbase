@@ -1233,6 +1233,12 @@
 		border-width: 2dp;
 		border-color: #0969da;
 	}
+	#audio-part-editor-window .ape-rectangle, #audio-part-editor-lower .ape-rectangle
+	{
+		border-width: 1dp;
+		border-color: #0969da;
+		background-color: #0969da1a;
+	}
 	.ape-display
 	{
 		background-color: #ffffff;

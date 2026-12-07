@@ -3482,6 +3482,7 @@ namespace gnubase::engine
 				break;
 			case AutomationTargetType::Mute:
 			case AutomationTargetType::Strip:
+			case AutomationTargetType::SendLevel:
 				has = channel.format != ChannelFormat::None;
 				break;
 			case AutomationTargetType::Instrument:
