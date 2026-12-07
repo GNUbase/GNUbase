@@ -390,6 +390,9 @@ namespace gnubase::app
 		// quantizeTarget gives, and the dialogs of Transpose Setup, Merge MIDI in Loop, Dissolve Part and Restrict
 		// Polyphony (resources/ui/midi-function.rml).
 		void addMidiFunctions();
+		// The key editor (editor window, lower zone or in-place editor) whose focus zone is this element, null without
+		// one: the key commands keyEditor.* and edit.mute/edit.unmute act on it (appmidifunctions.cpp, #679, #2342).
+		ui::KeyEditor* keyEditorOf(Rml::Element* zone);
 		// File > Import > Tracks, File > Export > Selected Tracks and the track preset commands (#164).
 		void addTrackFileCommands();
 		// gnubase.ui.openProject{path = file}, which opens a project file through the File menu's open path, for
@@ -433,6 +436,13 @@ namespace gnubase::app
 		void addAudioFunctions();
 		bool runAudioFunction(const std::string& command, ui::Window& window, Rml::Element* zone);
 		bool poolAudioTarget(ui::Window& window, Rml::Element* zone);
+		// Runs a project command (g_projectCommands) where it was pressed: an audio function, the sample editor's
+		// process commands, Delete on selected markers, time signature or arranger events, Mute and Unmute on the
+		// focused key editor's selected notes (#2342), the event display's actions otherwise.
+		void runProjectCommand(const std::string& id, ui::Window& window, Rml::Element* zone);
+		// Whether a project command can run where it was pressed: the focused key editor's selection enables Mute and
+		// Unmute for its notes (#2342), the event display's otherwise (EventDisplay::canRun).
+		bool projectCommandEnabled(const std::string& id, ui::Window& window, Rml::Element* zone);
 		void addSamplerKeys();
 		void dropSampleRegion(const engine::Json& region, float x, float y);
 		// Arranger events dragged from the lane and dropped at a point of the project window outside it, on the
