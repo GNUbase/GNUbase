@@ -25,12 +25,21 @@ function mixdown.fileSettings(document)
 			settings.broadcastWave[key] = valueOf(document, "mixdown-broadcast-" .. key)
 		end
 	end
+	if settings.format == "wav" then
+		settings.waveExtensible = not checked(document, "mixdown-no-extensible")
+		settings.rf64 = not checked(document, "mixdown-no-rf64")
+	elseif settings.format == "flac" then
+		settings.flacCompression = tonumber(valueOf(document, "mixdown-flac-compression"))
+	end
 	return settings
 end
 
 function mixdown.formatChanged(document)
 	local wave = valueOf(document, "mixdown-format") == "wav"
 	enable(document, "mixdown-broadcast-wave", wave)
+	enable(document, "mixdown-no-extensible", wave)
+	enable(document, "mixdown-no-rf64", wave)
+	enable(document, "mixdown-flac-compression", valueOf(document, "mixdown-format") == "flac")
 	for _, key in ipairs({"description", "author", "reference"}) do
 		enable(document, "mixdown-broadcast-" .. key, wave and checked(document, "mixdown-broadcast-wave"))
 	end
@@ -53,6 +62,9 @@ function mixdown.applyFormat(document, settings)
 		select:Add(mixdown.numberText(settings.sampleRate) .. " Hz", mixdown.numberText(settings.sampleRate))
 		select.selection = #mixdown.sampleRates + 1
 	end
+	check(document, "mixdown-no-extensible", settings.waveExtensible == false)
+	check(document, "mixdown-no-rf64", settings.rf64 == false)
+	set(document, "mixdown-flac-compression", settings.flacCompression or 5)
 	check(document, "mixdown-broadcast-wave", settings.broadcastWave ~= nil)
 	if settings.broadcastWave then
 		for _, key in ipairs({"description", "author", "reference"}) do

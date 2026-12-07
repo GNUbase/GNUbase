@@ -99,6 +99,15 @@ namespace gnubase::engine
 			settings.emplace("dither", false);
 			settings.emplace("point", "output");
 			settings.emplace("tail", 0);
+			if (settings.at("format") == "wav")
+			{
+				settings.emplace("waveExtensible", true);
+				settings.emplace("rf64", true);
+			}
+			else if (settings.at("format") == "flac")
+			{
+				settings.emplace("flacCompression", 5);
+			}
 			checkMixdownFormat(settings, projectRate);
 			if (snapshot != nullptr)
 				checkChannels(settings, *snapshot);
