@@ -47,6 +47,7 @@ namespace
 
 	struct Written
 	{
+		ObjectId id = 0;
 		int64_t position = 0;
 		double value = 0.0;
 		std::string shape;
@@ -94,9 +95,9 @@ namespace
 			for (const Json& each : listed.at("lanes"))
 				if (each.at("id").get<ObjectId>() == which)
 					for (const Json& point : each.at("points"))
-						list.push_back({point.at("position").get<int64_t>(), point.at("value").get<double>(),
-							point.at("shape").get<std::string>(), point.value("curve", 0.0),
-							point.value("terminator", false)});
+						list.push_back({point.at("id").get<ObjectId>(), point.at("position").get<int64_t>(),
+							point.at("value").get<double>(), point.at("shape").get<std::string>(),
+							point.value("curve", 0.0), point.value("terminator", false)});
 			return list;
 		}
 
@@ -255,6 +256,78 @@ TEST_CASE("trim mode shifts the previous curve by the change while the pass runs
 				CHECK(point.value == -3.0);
 	}
 
+	SECTION("fill loop with the locators before the punch in keeps the curve between them as it is")
+	{
+		// A bent segment between the right locator and the punch in.
+		TrimPass pass(Json::array({{{"position", 0}, {"value", -6.0}, {"shape", "linear"}},
+			{{"position", 3000}, {"value", -12.0}, {"shape", "curve"}, {"curve", 0.5}},
+			{{"position", 4200}, {"value", -16.0}, {"shape", "linear"}},
+			{{"position", 960000}, {"value", -18.0}, {"shape", "linear"}}}));
+		const std::vector<Written> before = pass.points();
+		REQUIRE(before.size() == 4);
+		run(pass.client, "transport.set", {{"left", 0}, {"right", 2400}});
+		run(pass.client, "automation.set", {{"fillLoop", true}});
+		REQUIRE(waitPast(pass.client, 4800));
+		pass.write(-3.0);
+		REQUIRE(waitPast(pass.client, 14400));
+		run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
+		const std::vector<Written> points = pass.points();
+		// Between the right locator and the punch in the trim is 0: the curve there keeps its points as they
+		// are, with their ids, shapes and bends.
+		std::vector<Written> between;
+		for (const Written& point : points)
+			if (point.position > 2400 && point.position < 4800)
+				between.push_back(point);
+		REQUIRE(between.size() == 2);
+		CHECK(between[0].id == before[1].id);
+		CHECK(between[0].position == 3000);
+		CHECK(between[0].value == -12.0);
+		CHECK(between[0].shape == "curve");
+		CHECK(between[0].curve == 0.5);
+		CHECK(between[1].id == before[2].id);
+		CHECK(between[1].position == 4200);
+		CHECK(between[1].value == -16.0);
+		CHECK(between[1].shape == "linear");
+		// The point after the punch out keeps its id too.
+		const auto last =
+			std::find_if(points.begin(), points.end(), [&](const Written& point) { return point.id == before[3].id; });
+		REQUIRE(last != points.end());
+		CHECK(last->position == 960000);
+		CHECK(last->value == -18.0);
+	}
+
+	SECTION("fill loop with the locators after the punch out keeps the curve between the pass and them as it is")
+	{
+		// A bent segment between the punch out and the left locator.
+		TrimPass pass(Json::array({{{"position", 0}, {"value", -6.0}, {"shape", "linear"}},
+			{{"position", 16000}, {"value", -12.0}, {"shape", "curve"}, {"curve", 0.5}},
+			{{"position", 18000}, {"value", -14.0}, {"shape", "linear"}},
+			{{"position", 960000}, {"value", -18.0}, {"shape", "linear"}}}));
+		const std::vector<Written> before = pass.points();
+		REQUIRE(before.size() == 4);
+		run(pass.client, "transport.set", {{"left", 20000}, {"right", 30000}});
+		run(pass.client, "automation.set", {{"fillLoop", true}});
+		REQUIRE(waitPast(pass.client, 4800));
+		pass.write(-3.0);
+		REQUIRE(waitPast(pass.client, 14400));
+		run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
+		const std::vector<Written> points = pass.points();
+		// Between the punch out and the left locator the trim is 0: the bent segment there keeps its point.
+		const auto bent =
+			std::find_if(points.begin(), points.end(), [&](const Written& point) { return point.id == before[1].id; });
+		REQUIRE(bent != points.end());
+		CHECK(bent->position == 16000);
+		CHECK(bent->value == -12.0);
+		CHECK(bent->shape == "curve");
+		CHECK(bent->curve == 0.5);
+		const auto next =
+			std::find_if(points.begin(), points.end(), [&](const Written& point) { return point.id == before[2].id; });
+		REQUIRE(next != points.end());
+		CHECK(next->position == 18000);
+		CHECK(next->value == -14.0);
+		CHECK(next->shape == "linear");
+	}
+
 	SECTION("fill gaps has no effect in trim mode")
 	{
 		TrimPass pass(Json::array({{{"position", 0}, {"value", -6.0}, {"shape", "step"}},
@@ -344,13 +417,13 @@ TEST_CASE("trimmedCurve adds a trim curve to an automation curve", "[unit]")
 		CHECK(result[3].value == Approx(-14.0)); // the trim's last value holds
 	}
 
-	SECTION("gaps stay gaps, and a bent segment becomes eight straight pieces")
+	SECTION("gaps stay gaps, and a bent segment the varying trim cuts becomes eight straight pieces")
 	{
 		AutomationPoint bent = point(0, -6.0, AutomationShape::Curve);
 		bent.curve = 0.5;
 		const auto points = curve(
 			{bent, point(800, -12.0, AutomationShape::Linear, true), point(2000, -20.0, AutomationShape::Linear)});
-		const auto trim = curve({point(0, 1.0, AutomationShape::Step), point(1500, 5.0, AutomationShape::Step)});
+		const auto trim = curve({point(0, 1.0, AutomationShape::Linear), point(1500, 5.0, AutomationShape::Linear)});
 		const std::vector<AutomationPoint> result = trimmedCurve(points, trim, false, -144.0, 6.0);
 		// The trim starts at 0: there the curve arrives from before at its own value, then jumps.
 		REQUIRE(result.size() == 11); // 0 twice, seven pieces, the terminator at 800, 2000; nothing at 1500 in the gap
@@ -360,10 +433,51 @@ TEST_CASE("trimmedCurve adds a trim curve to an automation curve", "[unit]")
 		CHECK(result[2].position.value == 100);
 		CHECK(result[2].shape == AutomationShape::Linear);
 		CHECK(result[9].position.value == 800);
-		CHECK(result[9].value == -11.0);
+		CHECK(result[9].value == Approx(-12.0 + 1.0 + 4.0 * 800.0 / 1500.0)); // the trim there: 1 + 4 * 800/1500
 		CHECK(result[9].terminator);
 		CHECK(result[10].position.value == 2000);
 		CHECK(result[10].value == -15.0);
+	}
+
+	SECTION("where the trim holds one value between its points, the curve keeps its points and bends")
+	{
+		AutomationPoint bent = point(1000, -8.0, AutomationShape::Curve);
+		bent.curve = 0.5;
+		const auto points =
+			curve({point(0, -6.0, AutomationShape::Linear), bent, point(5000, -20.0, AutomationShape::Linear)});
+		// Trimmed by 2 from 500 to 2500, by 0 from 2500 to 3500, then varying from 3500 on.
+		const auto trim = curve({point(500, 2.0, AutomationShape::Step), point(2500, 2.0, AutomationShape::Step),
+			point(2500, 0.0, AutomationShape::Step), point(3500, 4.0, AutomationShape::Linear)});
+		const std::vector<AutomationPoint> result = trimmedCurve(points, trim, false, -144.0, 6.0);
+		REQUIRE(result.size() == 9);
+		CHECK(result[0].id == 1); // before the trim's first point: as it is
+		CHECK(result[0].value == -6.0);
+		// Inside the stretch from 500 to 2500 the bent segment's point keeps its id, shape and value, shifted
+		// by 2, its bend scaled to the part of the segment up to 2500.
+		CHECK(result[3].position.value == 1000);
+		CHECK(result[3].id == 2);
+		CHECK(result[3].value == Approx(-6.0));
+		CHECK(result[3].shape == AutomationShape::Curve);
+		CHECK(result[3].curve == Approx(0.5 * 1500.0 / 4000.0));
+		// The segment the stretch ends in resumes its bend at 2500, and again at the trim's last point.
+		CHECK(result[5].position.value == 2500);
+		CHECK(result[5].shape == AutomationShape::Curve);
+		CHECK(result[5].curve == Approx(0.5 * 2500.0 / 4000.0));
+		CHECK(result[7].position.value == 3500);
+		CHECK(result[7].shape == AutomationShape::Curve);
+		CHECK(result[7].curve == Approx(0.5 * 1500.0 / 4000.0));
+		CHECK(result[8].id == 3); // after the trim's last point: as it is, shifted by its last value
+		CHECK(result[8].position.value == 5000);
+		CHECK(result[8].value == Approx(-16.0));
+		// The kept bend plays the original's part of the segment, shifted by the trim there.
+		const auto played = [](double from, double to, double bend, double t)
+		{
+			const double k = 6.0 * bend;
+			return from + ((to - from) * (1.0 - std::exp(-k * t)) / (1.0 - std::exp(-k)));
+		};
+		CHECK(result[5].value == Approx(played(-8.0, -20.0, 0.5, 1500.0 / 4000.0)));
+		CHECK(played(result[3].value, result[4].value, result[3].curve, 0.5) ==
+			Approx(played(-8.0, -20.0, 0.5, 1500.0 / 4000.0 * 0.5) + 2.0));
 	}
 
 	SECTION("outside the trim's points the curve keeps its points, and bent segments the trim cuts keep their bend")
