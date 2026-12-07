@@ -25,7 +25,6 @@
 #include <optional>
 #include <random>
 #include <string>
-#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -1155,26 +1154,7 @@ TEST_CASE("fine media.peaks queries keep the audio file open only while they com
 					  .at("level") == 1);
 		if (round == 2)
 			run(client, "media.remove", {{"media", media}});
-#ifndef _WIN32
-		// Time for the worker to close the removed file's reader while the sanitizers watch.
-		if (round == 2)
-			std::this_thread::sleep_for(std::chrono::milliseconds(2500));
-#else
-		// Only Windows tells whether a file is open: nobody else may have it open to open it without sharing.
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-		bool closed = false;
-		while (!closed && std::chrono::steady_clock::now() < deadline)
-		{
-			HANDLE handle =
-				CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-			closed = handle != INVALID_HANDLE_VALUE;
-			if (closed)
-				CloseHandle(handle);
-			else
-				std::this_thread::sleep_for(std::chrono::milliseconds(20));
-		}
-		CHECK(closed);
-#endif
+		CHECK(test::waitUntilClosed(file, std::chrono::seconds(10)));
 	}
 }
 
