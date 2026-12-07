@@ -153,9 +153,22 @@ and export include this file. Unreadable preset entries are reported in `problem
   it, as the reference's Mixdown folder, p. 1482), the file type, sample rate (the project's), bit depth (24 bits),
   Dither (only for 16 and 24 bits, which the engine dithers), and Normalize with the peak. Start and End show whole
   project samples, initially the locator range; Use Locators reads the current locators again. Export Audio sends
-  `mixdown.export` with the checked channels and displayed range; the dialog closes, or stays and shows why the export
-  failed, or that no channel is checked. The render progress appears in a separate, nonmodal dialog with Cancel; editing
-  stays available.
+  `mixdown.export` with the checked channels and displayed range. Normally the dialog closes once accepted; Keep Dialog
+  Open leaves it available for the next export (p. 1485), with Export Audio disabled until the job finishes, fails or is
+  cancelled. A refused export keeps the settings and shows its reason. The render progress appears in a separate,
+  nonmodal dialog with Cancel; editing stays available.
+- **File locations** (pp. 1481–1482). The Path field's browse button opens a native folder chooser through
+  `gnubase.ui.chooseMixdownFolder()`, a Lua helper in the calling document's window. Cancelling leaves the path
+  unchanged, and an error appears in the dialog. Recent Paths lists previously browsed folders, newest first, without
+  duplicates or the default Mixdown folder. The user setting `ui.mixdownRecentPaths` persists these paths across
+  projects and restarts; Clear removes them. Selecting a recent path changes the destination without rearranging an open
+  selector. Open Destination Folder uses `gnubase.ui.openFolder{path = folder}` to open only an existing directory
+  through the operating system. A file, missing path or inaccessible destination instead shows its reason in the dialog
+  without invoking the OS opener, including paths restored from queued jobs. A chooser whose dialog has closed cannot
+  change a newly opened project's dialog.
+- **Channel search** (p. 1480) filters the cached channel names without changing which channels are checked. Clearing
+  the search restores the full list, including any missing channel references of a saved job. Searching and changing
+  locations read no full project state.
 - **Export as** (p. 1483) selects `mixdown.export`'s `channelMode`: Interleaved (the default) keeps the output's mono,
   stereo or surround format; Split Channels writes a mono file per speaker; Mono Downmix writes one mono file; L/R
   Channels from Surround writes only the left and right speakers into a stereo file. The choice applies to every checked
@@ -196,15 +209,15 @@ and export include this file. Unreadable preset entries are reported in `problem
 
 ## Not yet
 
-- MP3 and Ogg Vorbis files, which need encoders as new dependencies (pp. 1498, 1500), and 8-bit files.
+- MP3 and Ogg Vorbis files, deferred to #2412 in M19 by the maintainer because they need encoders as new dependencies
+  (pp. 1498, 1500). No encoder libraries are added here. Also pending: 8-bit files.
 - Real-time export (p. 1485), with the meters updating.
 - Cycle marker and arranger ranges (p. 1480), and the Effects choices for several channels: dry, and through groups,
   sends and the master (p. 1484).
 - Marker and iXML chunks.
 - Naming schemes (pp. 1486–1488); Always Ask for conflicts; After Export (create an audio track, insert into the pool,
   new project).
-- Keep Dialog Open; a folder chooser and recent paths; Show in Explorer/Finder; channel search and syncing the selection
-  with the mixer.
+- Syncing the channel selection with the mixer; the project Mixdown and Audio folder shortcuts.
 - AIFF files with 32- and 64-bit float samples (p. 1497).
 - Rendering from before the range, so that the effects of events before it are heard in it (p. 1490).
 
@@ -269,3 +282,11 @@ across projects and restarts, profile inclusion and isolation from project state
 external preset change, restore Broadcast Wave strings from the queue, and verify metadata and overwrite behavior in the
 audio file. They use native text fields and selectors without value-field drag timing dependencies and run in Debug and
 Release.
+
+The general-option cases in `tests/mixdown_ui_tests.cpp` exercise the native folder chooser, cancellation and errors,
+recent-path ordering, deduplication, default-folder exclusion, persistence and clearing, opening the displayed folder,
+and a stale chooser after a project reset, in 1024×600 and 1024×684 windows. Queued-job destinations naming files and
+missing folders never reach the OS opener and explain why; an existing folder opens and clears the error. The chooser is
+absent from the Key Commands list. A held export checks Keep Dialog Open, progress cancellation and another export from
+the retained settings. Channel search preserves visible and hidden selections, including when adding a queued job, and
+makes no full project reads. These cases run in Debug and Release.

@@ -135,11 +135,11 @@ namespace gnubase::app
 #endif
 		}
 
-		std::string pathParameter(const engine::Json& parameters)
+		std::string pathParameter(const engine::Json& parameters, const char* action = "ui.openExternally")
 		{
 			const auto path = parameters.find("path");
 			if (!parameters.is_object() || path == parameters.end() || !path->is_string())
-				throw std::invalid_argument("ui.openExternally needs a table with a path");
+				throw std::invalid_argument(std::string(action) + " needs a table with a path");
 			return path->get<std::string>();
 		}
 	}
@@ -248,6 +248,56 @@ namespace gnubase::app
 				const auto edit = parameters.find("edit");
 				m_openExternally(std::filesystem::u8path(pathParameter(parameters)),
 					edit != parameters.end() && edit->is_boolean() && edit->get<bool>());
+				return engine::Json::object();
+			});
+		// Folder-only actions validate before invoking the OS, including paths restored from project data.
+		m_lua.addFunction("ui.openFolder",
+			[this](const engine::Json& parameters)
+			{
+				const auto path = std::filesystem::u8path(pathParameter(parameters, "ui.openFolder"));
+				std::error_code error;
+				const auto status = std::filesystem::status(path, error);
+				if (status.type() == std::filesystem::file_type::not_found)
+					throw std::runtime_error("The destination folder does not exist: " + path.u8string());
+				if (error)
+					throw std::runtime_error("Cannot access the destination folder: " + error.message());
+				if (!std::filesystem::is_directory(status))
+					throw std::runtime_error("The destination path is not a folder: " + path.u8string());
+				m_openExternally(path, false);
+				return engine::Json::object();
+			});
+		m_lua.addFunction("ui.chooseMixdownFolder",
+			[this](const engine::Json&)
+			{
+				const ui::Window& window = callingWindow();
+				for (int i = 0; i < window.context().GetNumDocuments(); ++i)
+				{
+					Rml::Element* field = window.context().GetDocument(i)->GetElementById("mixdown-folder");
+					if (field == nullptr)
+						continue;
+					ui::FileDialog dialog;
+					dialog.kind = ui::FileDialogKind::Folder;
+					dialog.title = "Mixdown Folder";
+					dialog.parent = window.id();
+					dialog.location = std::filesystem::u8path(field->GetAttribute<Rml::String>("value", ""));
+					m_shell.showFileDialog(dialog,
+						[watched = field->GetObserverPtr()](const ui::FileDialogResult& chosen)
+						{
+							Rml::Element* live = watched.get();
+							if (live == nullptr || live->GetOwnerDocument() == nullptr)
+								return;
+							if (!chosen.error.empty())
+							{
+								live->DispatchEvent("mixdownfolderchosen", {{"error", Rml::Variant(chosen.error)}});
+							}
+							else if (!chosen.files.empty())
+							{
+								live->SetAttribute("value", chosen.files.front().u8string());
+								live->DispatchEvent("mixdownfolderchosen", {});
+							}
+						});
+					return engine::Json::object();
+				}
 				return engine::Json::object();
 			});
 		m_lua.addFunction("ui.luaReference",

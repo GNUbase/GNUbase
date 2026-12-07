@@ -803,3 +803,189 @@ TEST_CASE("mixdown Broadcast Wave controls reach saved jobs and exported files",
 		CHECK(broadcast->originatorReference == "Reference");
 	}
 }
+
+TEST_CASE("mixdown folder controls browse remember and open locations in small windows", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	test::UiApp app({1024, height});
+	app.setDpRatio(1);
+	const test::TempDir dir;
+	std::vector<std::filesystem::path> opened;
+	app.appUi().openExternallyWith([&opened](const std::filesystem::path& path, bool) { opened.push_back(path); });
+	const auto show = [&]
+	{
+		app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+		REQUIRE(app.waitUntil([&] { return open(app); }));
+	};
+	const auto recent = [&] { return app.call("settings.get", {{"key", "ui.mixdownRecentPaths"}}).at("value"); };
+	const auto browse = [&](const std::vector<std::filesystem::path>& paths, const std::string& error = "")
+	{
+		click(app, "#mixdown-browse-folder");
+		REQUIRE(app.waitUntil([&] { return app.shell().fileDialogs().size() == 1; }));
+		CHECK(app.shell().fileDialogs().begin()->second.kind == ui::FileDialogKind::Folder);
+		CHECK(app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, paths, error));
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	show();
+	const std::string initial = element(app, "#mixdown-folder").at("value").get<std::string>();
+	browse({});
+	CHECK(element(app, "#mixdown-folder").at("value") == initial);
+	CHECK(recent().empty());
+	const auto first = dir.path() / "First & spaces";
+	const auto second = dir.path() / "Second";
+	std::filesystem::create_directories(second);
+	browse({first});
+	REQUIRE(app.waitUntil([&] { return recent() == Json::array({first.u8string()}); }));
+	CHECK(element(app, "#mixdown-folder").at("value") == first.u8string());
+	browse({second});
+	REQUIRE(app.waitUntil([&] { return recent() == Json::array({second.u8string(), first.u8string()}); }));
+	browse({first});
+	REQUIRE(app.waitUntil([&] { return recent() == Json::array({first.u8string(), second.u8string()}); }));
+	choose(app, "#mixdown-recent-paths", 2);
+	CHECK(element(app, "#mixdown-folder").at("value") == second.u8string());
+	click(app, "#mixdown-open-folder");
+	REQUIRE(opened.size() == 1);
+	CHECK(opened[0] == second);
+	browse({}, "Folder unavailable");
+	CHECK_THAT(element(app, "#mixdown-message").value("text", std::string()), ContainsSubstring("Folder unavailable"));
+	CHECK(element(app, "#mixdown-folder").at("value") == second.u8string());
+	browse({std::filesystem::u8path(initial)});
+	CHECK(recent().size() == 2); // The default Mixdown folder is never in Recent Paths.
+	click(app, "#mixdown-cancel");
+	app.restart();
+	app.setDpRatio(1);
+	show();
+	CHECK(element(app, "#mixdown-recent-paths").at("options").size() == 3);
+	click(app, "#mixdown-clear-paths");
+	REQUIRE(app.waitUntil([&] { return recent().empty(); }));
+	CHECK(element(app, "#mixdown-recent-paths").at("options").size() == 1);
+	click(app, "#mixdown-browse-folder");
+	REQUIRE(app.waitUntil([&] { return app.shell().fileDialogs().size() == 1; }));
+	const auto pending = app.shell().fileDialogs().begin()->first;
+	app.call("project.new");
+	REQUIRE(app.waitUntil([&] { return !open(app); }));
+	CHECK(app.shell().answerFileDialog(pending, {first}));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(recent().empty()); // An old chooser cannot change another project's dialog.
+	show();
+	CHECK(element(app, "#mixdown-folder").at("value") != first.u8string());
+	click(app, "#mixdown-cancel");
+}
+
+TEST_CASE("mixdown Keep Dialog Open keeps settings editable and progress cancellable", "[ui]")
+{
+	test::UiApp app({1024, 600});
+	app.setDpRatio(1);
+	const test::TempDir dir;
+	addTrack(app, dir);
+	app.call("transport.set", {{"left", 0}, {"right", 1000}});
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	type(app, "#mixdown-folder", (dir.path() / "out").u8string());
+	click(app, "#mixdown-keep-open");
+	CHECK(element(app, "#mixdown-keep-open").at("attributes").contains("checked"));
+	test::HeldJob held(app.engine(), "mixdown.export");
+	click(app, "#mixdown-export");
+	REQUIRE(app.waitUntil([&] { return held.held() && !elements(app, "#render-progress-dialog").empty(); }));
+	CHECK(open(app));
+	click(app, "#render-progress-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#render-progress-dialog").empty(); }));
+	CHECK(held.release());
+	REQUIRE(
+		app.waitUntil([&] { return app.call("job.get", {{"job", held.job()}}).at("job").at("state") == "cancelled"; }));
+	CHECK(open(app));
+	type(app, "#mixdown-name", "Next take");
+	CHECK(element(app, "#mixdown-name").at("value") == "Next take");
+	REQUIRE(app.waitUntil([&] { return !element(app, "#mixdown-export").at("attributes").contains("disabled"); }));
+	click(app, "#mixdown-export");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json jobs = app.call("job.list").at("jobs");
+			return jobs.size() == 2 && jobs.back().at("state") == "done";
+		}));
+	CHECK(open(app));
+	CHECK(std::filesystem::exists(dir.path() / "out" / "Next take.wav"));
+	click(app, "#mixdown-cancel");
+	REQUIRE(app.waitUntil([&] { return !open(app); }));
+}
+
+TEST_CASE("mixdown channel search preserves checked channels without project reads", "[ui]")
+{
+	test::UiApp app({1024, 684});
+	app.setDpRatio(1);
+	const test::TempDir dir;
+	const auto channel = addTrack(app, dir);
+	app.call("transport.set", {{"left", 0}, {"right", 1000}});
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	const auto output = mainMixId(app);
+	const auto reads = std::make_shared<std::atomic<int>>(0);
+	app.engine().setCommandRanHook(
+		[reads](const std::string& command)
+		{
+			if (command == "project.get")
+				++*reads;
+		});
+	type(app, "#mixdown-channel-search", "LEAD");
+	CHECK(element(app, "#mixdown-channel-" + std::to_string(channel)).at("visible") == true);
+	CHECK(!element(app, "#mixdown-channel-" + std::to_string(output)).at("visible").get<bool>());
+	click(app, "#mixdown-channel-" + std::to_string(channel));
+	CHECK(element(app, "#mixdown-channel-" + std::to_string(channel)).at("attributes").contains("checked"));
+	type(app, "#mixdown-channel-search", "No match");
+	CHECK(!element(app, "#mixdown-channel-" + std::to_string(channel)).at("visible").get<bool>());
+	type(app, "#mixdown-channel-search", "");
+	CHECK(element(app, "#mixdown-channel-" + std::to_string(channel)).at("attributes").contains("checked"));
+	CHECK(element(app, "#mixdown-channel-" + std::to_string(output)).at("attributes").contains("checked"));
+	CHECK(reads->load() == 0);
+	app.engine().setCommandRanHook({});
+	type(app, "#mixdown-folder", (dir.path() / "out").u8string());
+	click(app, "#mixdown-queue-toggle");
+	click(app, "#mixdown-queue-add");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.queueGet").at("entries").size() == 1; }));
+	CHECK(app.call("mixdown.queueGet").at("entries")[0].at("settings").at("channels").size() == 2);
+	click(app, "#mixdown-cancel");
+}
+
+TEST_CASE("mixdown opens only existing destination folders from queued jobs", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	test::UiApp app({1024, height});
+	app.setDpRatio(1);
+	const test::TempDir dir;
+	addTrack(app, dir);
+	const Json commands = app.keys().commands();
+	CHECK(std::none_of(commands.begin(), commands.end(),
+		[](const Json& command) { return command.at("command") == "file.chooseMixdownFolder"; }));
+	const auto file = dir.path() / "tone.wav";
+	const auto missing = dir.path() / "Missing & folder";
+	const auto folder = dir.path() / "Existing & folder";
+	std::filesystem::create_directories(folder);
+	const auto channel = mainMixId(app);
+	for (const auto& path : {file, missing, folder})
+		app.call("mixdown.queueAdd",
+			{{"settings",
+				{{"folder", path.u8string()}, {"name", "Export"}, {"channels", Json::array({channel})}, {"start", 0},
+					{"end", 1000}}}});
+	std::vector<std::filesystem::path> opened;
+	app.appUi().openExternallyWith([&opened](const std::filesystem::path& path, bool) { opened.push_back(path); });
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	click(app, "#mixdown-queue-toggle");
+	click(app, "#mixdown-job-1");
+	CHECK(element(app, "#mixdown-folder").at("value") == file.u8string());
+	click(app, "#mixdown-open-folder");
+	CHECK(opened.empty());
+	CHECK_THAT(element(app, "#mixdown-message").value("text", std::string()), ContainsSubstring("not a folder"));
+	click(app, "#mixdown-job-2");
+	CHECK(element(app, "#mixdown-folder").at("value") == missing.u8string());
+	click(app, "#mixdown-open-folder");
+	CHECK(opened.empty());
+	CHECK_THAT(element(app, "#mixdown-message").value("text", std::string()), ContainsSubstring("does not exist"));
+	click(app, "#mixdown-job-3");
+	click(app, "#mixdown-open-folder");
+	REQUIRE(opened.size() == 1);
+	CHECK(opened[0] == folder);
+	CHECK(element(app, "#mixdown-message").value("text", std::string()).empty());
+	click(app, "#mixdown-cancel");
+}
