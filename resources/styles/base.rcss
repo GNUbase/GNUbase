@@ -101,12 +101,6 @@ fadedisplay
 	drag: drag;
 }
 
-/* A disabled fade display takes no edits (ui/fadewidgets.cpp), as a disabled form control. */
-fadedisplay[disabled]
-{
-	cursor: default;
-}
-
 fadedisplay curve
 {
 	position: absolute;
