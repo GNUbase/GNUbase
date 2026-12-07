@@ -15,6 +15,7 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Elements/ElementFormControlTextArea.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Input.h>
@@ -485,7 +486,9 @@ namespace gnubase::ui
 		// The Inserts section (pp. 541-548, #113): one row per slot, whose controls are named after the slot's index
 		// in channel.slots, "inserts-" then the index and the field ("inserts-0-bypass", "inserts-2-active",
 		// "inserts-1-parameter-3"). A slot's name opens the effect selector when the slot is empty, else its control
-		// panel; its edit button opens and closes the panel too; the slot's context menu selects or removes.
+		// panel; its edit button opens and closes the panel too; the slot's context menu selects or removes. A loaded
+		// slot's split row (#638) has the switch that routes its stereo output to two mono tracks, one per side, and
+		// the two destination lists ("inserts-0-split", "inserts-0-split-left", "inserts-0-split-right").
 		std::string insertsRml()
 		{
 			std::string rml = R"(<button class="section-header">Inserts</button><div class="section-body">)";
@@ -503,6 +506,16 @@ namespace gnubase::ui
 				rml += name;
 				rml += R"(-active" title="Activate Effect">A</button>)"
 					   R"(<button class="insert-edit" title="Open/Close Effect Control Panel">e</button></div>)"
+					   R"(<div class="insert-split"><div class="inspector-row">)"
+					   R"(<button type="toggle" class="toggle insert-split-on" control=")";
+				rml += name;
+				rml += R"(-split" title="Split the slot's Stereo Output to Two Mono Tracks">Split</button>)"
+					   R"(<span class="inspector-label">L</span><select control=")";
+				rml += name;
+				rml += R"(-split-left" title="Left Side's Mono Track"/>)"
+					   R"(<span class="inspector-label">R</span><select control=")";
+				rml += name;
+				rml += R"(-split-right" title="Right Side's Mono Track"/></div></div>)"
 					   R"(<div class="insert-panel"/></div>)";
 			}
 			return rml + "</div>";
@@ -561,6 +574,30 @@ namespace gnubase::ui
 			const auto found = std::find_if(processors.begin(), processors.end(), [&](const Json& each)
 				{ return each.at("id") == plugin.substr(prefix.size()) && each.at("instrument") == false; });
 			return found != processors.end() ? &*found : nullptr;
+		}
+
+		// The mono tracks a slot's split output may be routed to (#638): every track whose channel is mono with
+		// audio, except the slot's own channel and the ones whose audio comes back to it (routesTo), which would
+		// close a loop. The engine refuses the rest.
+		widgets::Options splitDestinations(const Json& project, uint64_t own)
+		{
+			widgets::Options options;
+			const Json channels = project.value("channels", Json::array());
+			for (const Json& track : project.at("tracks"))
+			{
+				if (track.at("channel") == 0)
+					continue;
+				const uint64_t id = track.at("channel").get<uint64_t>();
+				if (id == own)
+					continue;
+				const auto channel = std::find_if(
+					channels.begin(), channels.end(), [id](const Json& each) { return each.at("id") == id; });
+				if (channel == channels.end() || channel->at("format") != "mono")
+					continue;
+				if (!routesTo(project, id, own))
+					options.emplace_back(std::to_string(id), track.at("name").get<std::string>());
+			}
+			return options;
 		}
 
 		bool showsTicks(const Json& random)
@@ -2369,6 +2406,9 @@ namespace gnubase::ui
 			return;
 		const auto element = [section](const std::string& selector) { return section->QuerySelector(selector); };
 		const Json& slotIds = channel.value("slots", Json::array());
+		// The mono tracks a slot's split output may go to (#638), asked once for all the slots.
+		const widgets::Options destinations =
+			m_project != nullptr ? splitDestinations(*m_project, channel.at("id").get<uint64_t>()) : widgets::Options();
 		for (size_t index = 0; index < engine::g_maxSlots; ++index)
 		{
 			const std::string name = "inserts-" + std::to_string(index);
@@ -2381,6 +2421,8 @@ namespace gnubase::ui
 			setClass(*box, "bypassed", loaded && slot->at("bypass") == true);
 			setClass(*box, "inactive", loaded && slot->at("active") == false);
 			setClass(*box, "open", loaded && m_openPanels.count(slot->at("id").get<uint64_t>()) != 0);
+			const bool split = loaded && slot->contains("split");
+			setClass(*box, "split", split);
 			if (Rml::Element* nameButton = box->QuerySelector(".insert-name"))
 				nameButton->SetInnerRML(loaded ? Rml::StringUtilities::EncodeRml(slot->at("name").get<std::string>())
 											   : std::to_string(index + 1));
@@ -2390,6 +2432,43 @@ namespace gnubase::ui
 				checked(*active, !loaded || slot->at("active") != false);
 			if (Rml::Element* edit = box->QuerySelector(".insert-edit"))
 				setClass(*edit, "unavailable", !loaded);
+			// The split row (#638): hidden while the slot is empty; while the split is off, its lists are disabled and
+			// show the destinations they would get.
+			if (Rml::Element* splitRow = box->QuerySelector(".insert-split"))
+			{
+				setClass(*splitRow, "unavailable", !loaded);
+				if (Rml::Element* on = box->QuerySelector("button[control=" + name + "-split]"))
+					checked(*on, split);
+				if (loaded)
+				{
+					std::string leftValue;
+					std::string rightValue;
+					if (split)
+					{
+						leftValue = slot->at("split").at("left").dump();
+						rightValue = slot->at("split").at("right").dump();
+					}
+					else if (!destinations.empty())
+					{
+						leftValue = destinations.front().first;
+						rightValue = destinations.size() > 1 ? destinations.at(1).first : destinations.front().first;
+					}
+					for (const bool left : {true, false})
+					{
+						const std::string side = left ? "left" : "right";
+						std::string splitControl = name + "-split-";
+						splitControl += side;
+						if (Rml::Element* select = box->QuerySelector("select[control=" + splitControl + "]"))
+						{
+							widgets::fill(*select, destinations, left ? leftValue : rightValue);
+							if (split)
+								select->RemoveAttribute("disabled");
+							else
+								select->SetAttribute("disabled", "");
+						}
+					}
+				}
+			}
 			// The control panel of the slot's plugin, made again when the plugin changes (p. 563).
 			Rml::Element* panel = box->QuerySelector(".insert-panel");
 			if (panel == nullptr)
@@ -2455,6 +2534,67 @@ namespace gnubase::ui
 			if (current == nullptr || (current->at(field) == on))
 				return;
 			m_binding.send("plugin.set", {{"slot", slot}, {field, on}}, whenRefused());
+			return;
+		}
+		// The split (#638): the switch sends split with the two mono destinations, null turns it off, and a
+		// destination list changes its side and keeps the other. The lists' own values give the destinations,
+		// since the project read may lag behind what they already show.
+		if (field == "split")
+		{
+			const Json* current = findIn(m_project, "slots", slot);
+			const std::string base = path[0] + "-" + path[1];
+			const auto selectValue = [this, &base](const char* side) -> std::string
+			{
+				std::string splitControl = base + "-split-";
+				splitControl += side;
+				if (Rml::Element* select = m_root->QuerySelector("select[control=" + splitControl + "]"))
+					if (const auto* form = rmlui_dynamic_cast<const Rml::ElementFormControlSelect*>(select))
+						return form->GetValue();
+				return {};
+			};
+			if (path.size() == 3)
+			{
+				if (!event.GetParameter<bool>("value", false))
+				{
+					m_binding.send("plugin.set", {{"slot", slot}, {"split", nullptr}}, whenRefused());
+					return;
+				}
+				// Turning it on: the destinations the lists show, which the defaults fill while it was off.
+				std::string left = selectValue("left");
+				std::string right = selectValue("right");
+				if (left.empty() || right.empty())
+				{
+					const widgets::Options destinations = m_project != nullptr
+						? splitDestinations(*m_project, m_channel.at("id").get<uint64_t>())
+						: widgets::Options();
+					if (destinations.empty())
+					{
+						m_stale = true; // no mono track to route to: leave the switch off
+						return;
+					}
+					if (left.empty())
+						left = destinations.front().first;
+					if (right.empty())
+						right = destinations.size() > 1 ? destinations.at(1).first : destinations.front().first;
+				}
+				m_binding.send("plugin.set",
+					{{"slot", slot}, {"split", {{"left", std::stoull(left)}, {"right", std::stoull(right)}}}},
+					whenRefused());
+				return;
+			}
+			if (path.size() == 4 && (path[3] == "left" || path[3] == "right"))
+			{
+				const char* otherSide = path[3] == "left" ? "right" : "left";
+				std::string other = selectValue(otherSide);
+				if (other.empty() && current != nullptr && current->contains("split"))
+					other = current->at("split").at(otherSide).dump();
+				if (other.empty())
+					return;
+				Json split = Json::object();
+				split[path[3]] = std::stoull(event.GetParameter<Rml::String>("value", "0"));
+				split[otherSide] = std::stoull(other);
+				m_binding.send("plugin.set", {{"slot", slot}, {"split", std::move(split)}}, whenRefused());
+			}
 			return;
 		}
 		if (field != "parameter" || path.size() != 4)

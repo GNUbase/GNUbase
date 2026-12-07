@@ -64,6 +64,13 @@ one undo step (`plugin.remove` and `plugin.insert` in one `history.transaction`)
 loaded slot's name or its edit button opens its control panel, whose parameter controls send `parameter.set`. Bypass
 and Activate per slot send `plugin.set`, and a slot's context menu selects an effect for the slot or removes it.
 
+A loaded slot's split row sends `plugin.set` `split` (#638): its Split switch turns the split on with the two mono
+tracks the L and R lists show — the first two of the offered ones while it was off, and the lists show them disabled
+then — and off with `split: null`, and a list changes its side and keeps the other. The lists offer the project's mono
+tracks, except the slot's own channel and the ones whose audio comes back to it (`routesTo` in `src/ui/mixer.cpp`),
+which would close a loop; the engine refuses what is left (a loop through another slot's split, say). The row is
+hidden while the slot is empty, and follows the slot: a removed destination turns the split off and the row with it.
+
 ## Checks
 
 - `tests/plugincommands_tests.cpp`: `plugin.set` `split` sets, announces (`plugin.changed` as `plugin.get` describes
@@ -77,6 +84,10 @@ and Activate per slot send `plugin.set`, and a slot's context menu selects an ef
   the split off gives the normal stereo back, and in `graph.get` the slot node feeds the two mono channels' nodes by
   mapped connections and no longer its own channel's; on a mono channel the split slot's node runs in stereo, its
   plugin is made again for two channels, and both sides of its output reach their tracks.
+- `tests/inspector_tests.cpp`: the inspector's insert rows turn a slot's split on and off with the Split switch and
+  choose the two mono destinations with the L and R lists, which offer the mono tracks only; each change is one undo
+  step, a destination whose audio comes back to the slot's channel leaves the lists, and a removed destination turns
+  the split off in the row too.
 
 ## Files
 
