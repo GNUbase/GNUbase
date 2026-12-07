@@ -287,8 +287,8 @@ namespace gnubase::engine
 						// and right (reference manual p. 210), the others to the center.
 						if (route == 0 && format == ChannelFormat::Stereo)
 							pan = c == 0 ? -1.0 : 1.0;
-						const ObjectId copy = copyAs(
-							model, project, id, source.name + " " + speaker, ChannelFormat::Mono, pan, route, context);
+						const ObjectId copy = copyAs(model, project, id, source.name + separator + speaker,
+							ChannelFormat::Mono, pan, route, context);
 						copies[static_cast<size_t>(c)] = copy;
 						std::vector<ObjectId> gone;
 						for (auto& [eventId, event] : project.audioEvents)
@@ -629,7 +629,8 @@ namespace gnubase::engine
 		model.addEdit(engine,
 			{"track.splitToMono", 1,
 				"Multi-Channel to Mono (reference manual pp. 209-211): puts each channel of multichannel audio tracks "
-				"on a mono track of its own below it, named after it and the speaker (\"Guitar L\"). tracks are the "
+				"on a mono track of its own below it, named after it and the speaker with nameFormat between them "
+				"(\"Guitar-L\" with the default dash). tracks are the "
 				"tracks to split; without them, every multichannel audio track that isn't frozen. The new tracks are "
 				"copies of the track with its channel settings, events and automation; a split stereo track's are "
 				"panned hard left and right, the others' to the center. When the source track is routed to an output "
@@ -637,7 +638,7 @@ namespace gnubase::engine
 				"bus instead, panned to the center on a mono child bus and hard to its side on a stereo one; a child "
 				"bus with more channels leaves it unrouted. Each event plays its channel of the file, "
 				"written as a mono WAV file per channel into Split, named after the file and the channel with "
-				"nameFormat between them: dash (take-L.wav, the default), underscore (take_L.wav), dot "
+				"nameFormat between them as well: dash (take-L.wav, the default), underscore (take_L.wav), dot "
 				"(take.L.wav) or space (take L.wav), as audioFile.import's. A mono file plays on the first two "
 				"tracks as it is; a file with fewer channels than the track has no event on the other tracks." +
 					options,

@@ -430,7 +430,7 @@ TEST_CASE("track.splitToMono puts each channel of a track on a mono track of its
 	run(song.client, "channel.set", {{"channel", guitar.at("channel").at("id")}, {"volume", -6.0}});
 	const Json result = run(song.client, "track.splitToMono", {{"tracks", {guitar.at("track").at("id")}}});
 	REQUIRE(result.at("tracks").size() == 2);
-	CHECK(song.topTracks() == std::vector<Json>{"Guitar", "Guitar L", "Guitar R"});
+	CHECK(song.topTracks() == std::vector<Json>{"Guitar", "Guitar-L", "Guitar-R"});
 
 	// The channel settings go with them, panned hard left and right; each plays its channel of the file, split into
 	// the media folder's Split folder, where the event played the file.
@@ -465,7 +465,7 @@ TEST_CASE("track.splitToMono puts each channel of a track on a mono track of its
 	CHECK(song.get("channels", guitar.at("channel").at("id")).at("mute") == true);
 	run(song.client, "history.undo");
 	run(song.client, "track.splitToMono", {{"tracks", {guitar.at("track").at("id")}}, {"source", "delete"}});
-	CHECK(song.topTracks() == std::vector<Json>{"Guitar L", "Guitar R"});
+	CHECK(song.topTracks() == std::vector<Json>{"Guitar-L", "Guitar-R"});
 }
 
 TEST_CASE("track.splitToMono gives a mono file on a multichannel track to its first two tracks", "[integration]")
@@ -477,7 +477,7 @@ TEST_CASE("track.splitToMono gives a mono file on a multichannel track to its fi
 	const Json result = run(song.client, "track.splitToMono");
 	REQUIRE(result.at("tracks").size() == 6);
 	CHECK(song.topTracks() ==
-		std::vector<Json>{"Room", "Room L", "Room R", "Room C", "Room LFE", "Room Ls", "Room Rs", "Mono"});
+		std::vector<Json>{"Room", "Room-L", "Room-R", "Room-C", "Room-LFE", "Room-Ls", "Room-Rs", "Mono"});
 	const Json clip = song.eventsOn(surround.at("track").at("id"))[0].at("clip");
 	for (size_t c = 0; c < 6; ++c)
 	{
@@ -493,7 +493,7 @@ TEST_CASE("track.splitToMono gives a mono file on a multichannel track to its fi
 		ContainsSubstring("multichannel"));
 }
 
-TEST_CASE("track.splitToMono names the split files as nameFormat says", "[integration]")
+TEST_CASE("track.splitToMono names the split tracks and files as nameFormat says", "[integration]")
 {
 	MultiChannel song;
 	const Json guitar = song.track("Guitar", "stereo", song.clip("guitar", 2));
@@ -511,12 +511,19 @@ TEST_CASE("track.splitToMono names the split files as nameFormat says", "[integr
 		}
 		return paths;
 	};
+	// The chosen format names the new tracks and the split files both (reference manual p. 211): what goes between
+	// the source's name and the speaker.
+	const auto check = [&song, &splitPaths](const Json& result, const std::string& separator)
+	{
+		CHECK(splitPaths(result) ==
+			std::vector<std::string>{(song.media / "Split" / ("guitar" + separator + "L.wav")).u8string(),
+				(song.media / "Split" / ("guitar" + separator + "R.wav")).u8string()});
+		CHECK(song.topTracks() == std::vector<Json>{"Guitar", "Guitar" + separator + "L", "Guitar" + separator + "R"});
+	};
 
-	// The default is dash (take-L.wav), as audioFile.import's Name Format.
+	// The default is dash (Guitar-L, take-L.wav), as audioFile.import's Name Format.
 	Json result = run(song.client, "track.splitToMono", {{"tracks", {track}}});
-	CHECK(splitPaths(result) ==
-		std::vector<std::string>{
-			(song.media / "Split" / "guitar-L.wav").u8string(), (song.media / "Split" / "guitar-R.wav").u8string()});
+	check(result, "-");
 	run(song.client, "history.undo");
 
 	for (const auto& [format, separator] :
@@ -524,9 +531,7 @@ TEST_CASE("track.splitToMono names the split files as nameFormat says", "[integr
 	{
 		INFO(format);
 		result = run(song.client, "track.splitToMono", {{"tracks", {track}}, {"nameFormat", format}});
-		CHECK(splitPaths(result) ==
-			std::vector<std::string>{(song.media / "Split" / ("guitar" + separator + "L.wav")).u8string(),
-				(song.media / "Split" / ("guitar" + separator + "R.wav")).u8string()});
+		check(result, separator);
 		run(song.client, "history.undo");
 	}
 }
@@ -542,7 +547,7 @@ TEST_CASE(
 		run(song.client, "track.splitToMono", {{"tracks", {guitar.at("track").at("id")}}, {"source", "newProject"}});
 	REQUIRE(result.at("tracks").size() == 2);
 	// The new project has only the resulting tracks, and no file.
-	CHECK(song.topTracks() == std::vector<Json>{"Guitar L", "Guitar R"});
+	CHECK(song.topTracks() == std::vector<Json>{"Guitar-L", "Guitar-R"});
 	CHECK(run(song.client, "project.location").at("file").is_null());
 	// The split files are where they were written in the old project's media folder, and the new project plays them.
 	for (size_t c = 0; c < 2; ++c)

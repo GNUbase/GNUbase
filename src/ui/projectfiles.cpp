@@ -1495,6 +1495,12 @@ namespace gnubase::ui
 			});
 	}
 
+	void ProjectFiles::commandUnlessUnsaved(Window& window, const std::string& command, engine::Json parameters)
+	{
+		unlessUnsaved(window, [this, command, parameters = std::move(parameters), done = reportFailure(window)]
+			{ m_binding.send(command, parameters, done); });
+	}
+
 	void ProjectFiles::quit(Window& window)
 	{
 		// SDL follows the main window's close request with its own quit request when that is the last window, and

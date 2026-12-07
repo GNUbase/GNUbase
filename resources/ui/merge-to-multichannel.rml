@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The merge mono to multi-channel dialog (reference manual pp. 211-212, docs/features/multichannel-tracks.md):
      app::AppUi opens it (the UI command project.convertMergeToMultiChannel, Project > Convert Tracks > Mono to
-     Multi-Channel). Its Lua fills the destination formats from track.mergeToMultiChannel's schema, sends it with the
-     selected tracks when Selected Tracks is on and Create New Project as source newProject, and shows the engine's
-     refusal in the dialog. -->
+     Multi-Channel). Its Lua fills the destination formats from track.mergeToMultiChannel's schema and sends it with
+     the selected tracks when Selected Tracks is on; Create New Project (source newProject) goes through
+     ui.commandUnlessUnsaved, which asks about unsaved changes first as File > New Project does. The engine's refusal
+     shows in the dialog. -->
 <rml>
 <head>
 	<title>Merge Mono to Multi-Channel</title>
@@ -104,6 +105,13 @@
 			parameters.source = checked(document, "source-mute") and "mute"
 				or checked(document, "source-delete") and "delete"
 				or checked(document, "source-newproject") and "newProject" or "keep"
+			if parameters.source == "newProject" then
+				-- Create New Project replaces the open project: ask about unsaved changes first, as File > New
+				-- Project does, and send the command only once they are discarded.
+				document:Close()
+				gnubase.ui.commandUnlessUnsaved{command = "track.mergeToMultiChannel", parameters = parameters}
+				return
+			end
 			local ok, result = pcall(gnubase.track.mergeToMultiChannel, parameters)
 			if not ok then
 				document:GetElementById("merge-message").inner_rml = escape(result)
