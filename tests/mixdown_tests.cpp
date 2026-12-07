@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <utility>
@@ -970,4 +971,134 @@ TEST_CASE("mixdown format presets preserve unreadable entries and respect factor
 		CHECK(run(client, "mixdown.formatPresets").at("file").is_null());
 	}
 	CHECK(gnubase::test::readText(file) == before);
+}
+
+TEST_CASE("mixdown WAV compatibility can omit the extensible header without changing samples", "[integration]")
+{
+	const std::string sampleFormat = GENERATE("int24", "float32");
+	Session project;
+	const auto bus = project.addFormatTrack("5.1").second;
+	const auto exportWith = [&](bool extensible)
+	{
+		return project.exportedFile({{"channels", {bus}}, {"start", 0}, {"end", 1001}, {"sampleFormat", sampleFormat},
+			{"waveExtensible", extensible}});
+	};
+	const std::string normal = exportWith(true);
+	const std::string compatible = exportWith(false);
+	const auto formatTag = [](const std::string& path)
+	{
+		std::ifstream input(fs::u8path(path), std::ios::binary);
+		const std::string bytes{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+		const auto at = bytes.find("fmt ");
+		REQUIRE(at != std::string::npos);
+		REQUIRE(bytes.size() > at + 9);
+		return static_cast<unsigned char>(bytes[at + 8]) + (static_cast<unsigned char>(bytes[at + 9]) << 8);
+	};
+	CHECK(formatTag(normal) == 0xfffe);
+	CHECK(formatTag(compatible) == (sampleFormat == "float32" ? 3 : 1));
+	CHECK(readFile(compatible).info.channels == 6);
+	CHECK(firstDifference(readFile(normal).samples, readFile(compatible).samples) == -1);
+}
+
+TEST_CASE("mixdown WAV compatibility refuses oversized files and preserves overwrite destinations", "[integration]")
+{
+	Session project;
+	project.addTrack("Source", 0);
+	const std::string original = project.exportedFile({{"start", 0}, {"end", 6000}});
+	const auto before = readFile(original).samples;
+	struct Limit
+	{
+		Limit() { detail::setFileSizeLimit(2000); }
+		~Limit() { detail::setFileSizeLimit(0); }
+		Limit(const Limit&) = delete;
+		Limit& operator=(const Limit&) = delete;
+		Limit(Limit&&) = delete;
+		Limit& operator=(Limit&&) = delete;
+	} const limit;
+	Json settings = {{"folder", project.folder.path().u8string()}, {"name", "mix"}, {"start", 0}, {"end", 6000},
+		{"rf64", false}, {"conflicts", "overwrite"}};
+	CHECK_THAT(reject(project.client, "mixdown.export", settings), ContainsSubstring("4 GB"));
+	CHECK(readFile(original).samples == before);
+	settings["conflicts"] = "unique";
+	settings["name"] = "Limited";
+	CHECK_THAT(reject(project.client, "mixdown.export", settings), ContainsSubstring("4 GB"));
+	CHECK(std::distance(fs::directory_iterator(project.folder.path()), fs::directory_iterator()) == 1);
+	// The temporary float render exceeds the limit, but the converted 24-bit output still fits.
+	settings["end"] = 300;
+	settings["name"] = "Short";
+	const Json shortFile = run(project.client, "mixdown.export", settings).at("files")[0];
+	CHECK(readFile(shortFile.at("path").get<std::string>()).info.frames == 300);
+	settings["end"] = 6000;
+	settings["rf64"] = true;
+	CHECK(run(project.client, "mixdown.export", settings).at("files").size() == 1);
+}
+
+TEST_CASE("mixdown FLAC compression changes encoded size without changing audio", "[integration]")
+{
+	Session project;
+	project.addTrack("Source", 0);
+	const auto exportLevel = [&](int level)
+	{
+		return project.exportedFile(
+			{{"start", 0}, {"end", 6000}, {"format", "flac"}, {"sampleFormat", "int24"}, {"flacCompression", level}});
+	};
+	const std::string fast = exportLevel(0);
+	const std::string small = exportLevel(8);
+	const auto encodedSize = [](const std::string& path)
+	{
+		std::ifstream input(fs::u8path(path), std::ios::binary);
+		input.seekg(0, std::ios::end);
+		REQUIRE(input.good());
+		return input.tellg();
+	};
+	CHECK(encodedSize(small) < encodedSize(fast));
+	CHECK(firstDifference(readFile(fast).samples, readFile(small).samples) == -1);
+}
+
+TEST_CASE("mixdown format options validate and survive presets saved queues and serial rendering", "[integration]")
+{
+	Session project;
+	project.addTrack("Source", 0);
+	const Json wave = {{"format", "wav"}, {"sampleRate", 48000}, {"sampleFormat", "int24"},
+		{"channelMode", "interleaved"}, {"waveExtensible", false}, {"rf64", false}};
+	const Json flac = {{"format", "flac"}, {"sampleRate", 48000}, {"sampleFormat", "int24"},
+		{"channelMode", "interleaved"}, {"flacCompression", 8}};
+	int index = 0;
+	for (const Json& format : {wave, flac})
+	{
+		const auto name = "Format " + std::to_string(++index);
+		CHECK(run(project.client, "mixdown.saveFormatPreset", {{"name", name}, {"settings", format}})
+				  .at("preset")
+				  .at("settings") == format);
+		Json settings = format;
+		settings.update({{"folder", project.folder.path().u8string()}, {"name", name},
+			{"channels", {project.addTrack("Queued", 0)}}, {"start", 0}, {"end", 1001}});
+		run(project.client, "mixdown.queueAdd", {{"settings", settings}});
+	}
+	const Json entries = run(project.client, "mixdown.queueGet").at("entries");
+	const auto file = project.media.path() / "queue.dawproject";
+	run(project.client, "project.save", {{"path", file.u8string()}});
+	run(project.client, "project.load", {{"path", file.u8string()}});
+	CHECK(run(project.client, "mixdown.queueGet").at("entries") == entries);
+	const Json started = run(project.client, "mixdown.queueExport");
+	const Json job = gnubase::test::waitForJob(project.client, started.at("job").at("id").get<uint64_t>());
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	CHECK(job.at("result").at("entries").size() == 2);
+	for (const Json& bad : {Json{{"format", "aiff"}, {"rf64", false}},
+			 Json{{"format", "flac"}, {"waveExtensible", false}}, Json{{"format", "wav"}, {"flacCompression", 5}},
+			 Json{{"format", "flac"}, {"flacCompression", -1}}, Json{{"format", "flac"}, {"flacCompression", 9}}})
+	{
+		Json settings = wave;
+		settings.erase("waveExtensible");
+		settings.erase("rf64");
+		settings.update(bad);
+		CHECK(
+			!reject(project.client, "mixdown.saveFormatPreset", {{"name", "Invalid"}, {"settings", settings}}).empty());
+		Json exportSettings = settings;
+		exportSettings.update({{"folder", (project.folder.path() / "Invalid").u8string()}, {"name", "Invalid"},
+			{"start", 0}, {"end", 1001}});
+		CHECK(!reject(project.client, "mixdown.export", exportSettings).empty());
+		CHECK(!fs::exists(project.folder.path() / "Invalid"));
+	}
 }

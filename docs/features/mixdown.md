@@ -51,6 +51,14 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   `int16`, `int24` (the default), `int32`, `float32` or `float64`, the names `project.set` uses for the record bit
   depth. AIFF takes the integer ones, FLAC 16 and 24 bits. `sampleRate` converts from the project's rate with the
   same r8brain resampler as imports (`Resampler`), so a file at another rate has `Resampler::outputLength` frames.
+- **WAV compatibility and FLAC compression** (pp. 1484, 1497, 1499–1500). WAV-only `waveExtensible` defaults to true:
+  multichannel files use an extensible header, while false writes a plain PCM or IEEE float header without changing
+  speaker order or samples. WAV-only `rf64` defaults to true, allowing automatic RF64 promotion beyond 4 GB; false
+  refuses a write that would exceed the plain WAV limit. A failed conversion removes its staging and reservations and
+  preserves existing overwrite destinations. FLAC-only `flacCompression` ranges from 0 to 8, defaulting to 5; it trades
+  encoding work for compression and leaves decoded audio unchanged. Other file types refuse these options. The writer
+  uses the existing FLAC encoder, with no new dependency. Quick export, render in place and recording keep their
+  defaults.
 - **Broadcast Wave chunk** (#580, p. 1615). `broadcastWave` gives WAV files a bext chunk. Its `description`, `author`
   and `reference` default to the Broadcast Wave strings of the preferences (`audio.broadcastDescription`,
   `audio.broadcastAuthor`, `audio.broadcastReference`, [recording.md](recording.md)) and are cut to their fields' 256,
@@ -91,9 +99,9 @@ The engine stores up to 20 ordered export definitions with the project (pp. 1490
 DAWproject container. `mixdown.queueGet` returns `{entries}`; each entry has `settings`, using `mixdown.export`'s
 parameters, and `projectSampleRate`, the rate in which its range's sample positions were captured. Adding requires an
 explicit folder, name, channel list, start and end. The folder becomes absolute; omitted format, bit depth, output
-sample rate, channel mode, conflict policy, dither, render point and tail get their current defaults. Enabled Broadcast
-Wave metadata captures missing description, author and reference strings from the preferences. Later locator, preference
-or project sample rate changes leave these saved definitions unchanged.
+sample rate, channel mode, conflict policy, dither, render point, tail and format-specific WAV/FLAC options get their
+current defaults. Enabled Broadcast Wave metadata captures missing description, author and reference strings from the
+preferences. Later locator, preference or project sample rate changes leave these saved definitions unchanged.
 
 `mixdown.queueAdd` appends `{settings}`; `mixdown.queueUpdate` replaces the definition at its zero-based `index` with
 `settings`; `mixdown.queueRemove` erases `index`; `mixdown.queueClear` removes all entries. Each returns `{entries}`.
@@ -131,11 +139,11 @@ graph or transport.
 ## File format presets
 
 `mixdown.formatPresets` lists user presets (reference manual pp. 1501–1502), each with `name`, `factory` (false) and
-`settings`: `format`, `sampleRate`, `sampleFormat`, `channelMode` and optional `broadcastWave` strings. All four format
-fields are required. The settings use the export command's schema and format checks, so incompatible bit depths,
-unsupported formats and metadata on a non-WAV format are refused. A preset can be used without the UI by adding its
-settings to an export's name, folder, channels and range. It captures no project references, processing options or
-paths.
+`settings`: `format`, `sampleRate`, `sampleFormat`, `channelMode`, optional `broadcastWave` strings, WAV compatibility
+flags and FLAC compression. The four core format fields are required. The settings use the export command's schema and
+format checks, so incompatible bit depths, unsupported formats and metadata on a non-WAV format are refused. A preset
+can be used without the UI by adding its settings to an export's name, folder, channels and range. It captures no
+project references, processing options or paths.
 
 `mixdown.saveFormatPreset` saves `{name, settings}`, replacing a preset with the same name; `mixdown.renameFormatPreset`
 changes `{name, newName}` without replacing another preset; `mixdown.removeFormatPreset` removes `{name}`. These
@@ -193,6 +201,11 @@ and export include this file. Unreadable preset entries are reported in `problem
   retained. Changing file settings selects Custom Settings; Rename uses Preset Name to rename the selected preset, and
   Remove Preset deletes it. Preset events refresh only their definitions. The section starts collapsed and scrolls with
   the dialog on smaller windows.
+- **WAV and FLAC Options** in File Format Presets and Options offers Don't Use Wave Extensible Format and Don't Use
+  RF64-Compliant File Format for WAV, and Compression Level (0–8, initially 5) for FLAC. Other file types disable these
+  controls and omit their parameters. Selecting a preset or queued job restores its options, with defaults for older
+  definitions; edits select Custom Settings. Queue updates preserve the displayed options, and changing the file type
+  removes options that no longer apply. The section scrolls with the dialog on smaller windows.
 - **Broadcast Wave** (p. 1496) enables the engine's existing WAV metadata. Description, Author and Reference initially
   show their preferences, read through `settings.get`; edits affect this export and queued jobs without changing the
   preferences. Other file types disable these controls and omit the chunk. Selecting a saved job restores its strings.
@@ -290,3 +303,11 @@ missing folders never reach the OS opener and explain why; an existing folder op
 absent from the Key Commands list. A held export checks Keep Dialog Open, progress cancellation and another export from
 the retained settings. Channel search preserves visible and hidden selections, including when adding a queued job, and
 makes no full project reads. These cases run in Debug and Release.
+
+The WAV compatibility and FLAC compression cases in `tests/mixdown_tests.cpp` inspect integer and float multichannel WAV
+format tags, compare decoded samples, exercise the WAV size limit with cleanup and preservation of overwritten files,
+and compare low/high FLAC compression sizes and decoded audio. They validate format-specific options and ranges,
+round-trip presets and saved queue definitions, and execute a mixed-format serial queue. `tests/exportqueue_tests.cpp`
+checks captured WAV defaults. Separate small-window cases in `tests/mixdown_ui_tests.cpp` test the WAV and FLAC views,
+including disabled controls, preset recall, Custom Settings, queued definitions, switching file types and exported FLAC
+audio, in Debug and Release.
