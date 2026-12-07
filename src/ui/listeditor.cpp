@@ -2000,7 +2000,7 @@ namespace gnubase::ui
 				const Rml::Vector2f origin = rows->GetAbsoluteOffset(Rml::BoxArea::Border);
 				const float high = std::max(rows->GetBox().GetSize(Rml::BoxArea::Border).y, 1.0F);
 				const int count = static_cast<int>(rowIndices.size());
-				const float shown = static_cast<float>(count);
+				const auto shown = static_cast<float>(count);
 				const float from = (m_pressY - origin.y) / high * shown;
 				const float to = (event.GetParameter("mouse_y", 0.0F) - origin.y) / high * shown;
 				const bool vertical = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
