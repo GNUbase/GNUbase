@@ -1,0 +1,10 @@
+{
+	"common.cancel": "Cancel",
+	"common.close": "Close",
+	"common.ok": "OK",
+	"common.save": "Save",
+	"selection.tracks": {
+		"one": "{count} track selected",
+		"other": "{count} tracks selected"
+	}
+}
