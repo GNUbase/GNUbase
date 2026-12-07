@@ -266,10 +266,10 @@ namespace gnubase::ui
 		std::array<char, 48> text{};
 		std::snprintf(text.data(), text.size(), "%.1f dB (%+.1f)", volume, volume - m_rangeVolumeBase);
 		m_volumeReadout->SetInnerRML(text.data());
-		m_volumeReadout->SetProperty(
-			Rml::PropertyId::Left, Rml::Property(static_cast<float>(handle->first + g_handleSize), Rml::Unit::DP));
-		m_volumeReadout->SetProperty(
-			Rml::PropertyId::Top, Rml::Property(static_cast<float>(handle->second - g_handleSize), Rml::Unit::DP));
+		const auto left = static_cast<float>(handle->first + g_handleSize);
+		const auto top = static_cast<float>(handle->second - g_handleSize);
+		m_volumeReadout->SetProperty(Rml::PropertyId::Left, Rml::Property(left, Rml::Unit::DP));
+		m_volumeReadout->SetProperty(Rml::PropertyId::Top, Rml::Property(top, Rml::Unit::DP));
 	}
 
 	void EventDisplay::rangeVolumeUp()
