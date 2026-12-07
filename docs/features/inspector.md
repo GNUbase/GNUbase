@@ -165,9 +165,13 @@ no editor is displayed in the lower zone.
                                    .inspector-version[version] per version (.selected on the active one), and
                                    button.inspector-version-add, -duplicate and -remove
     [section=inserts]              audio tracks: .insert[slot=0..15] (.empty, .bypassed, .inactive, .open with its
-                                   control panel) with button[control=inserts-0-bypass], button.insert-name,
-                                   button[control=inserts-0-active], button.insert-edit and .insert-panel with
-                                   [control=inserts-0-parameter-0] etc.; a slot's context menu
+                                   control panel, .split with its split output on) with
+                                   button[control=inserts-0-bypass], button.insert-name,
+                                   button[control=inserts-0-active], button.insert-edit,
+                                   .insert-split with button[control=inserts-0-split] and
+                                   select[control=inserts-0-split-left] and [control=inserts-0-split-right] (disabled
+                                   while the split is off), and .insert-panel with [control=inserts-0-parameter-0]
+                                   etc.; a slot's context menu
                                    #inspector-insert-menu (.insert-menu-select, .insert-menu-remove), and the
                                    effect selector #inspector-effect-menu with input.insert-search,
                                    menuitem.no-effect (on a loaded slot) and menuitem[effect=builtin:eq]
@@ -288,7 +292,12 @@ no editor is displayed in the lower zone.
   sent with `parameter.set` (a drag, wheel turns or a held arrow key on a value are one undo step). Bypass and
   Activate per slot are `plugin.set` `bypass` and `active`; bypassed and deactivated slots are dimmed. A slot's
   context menu selects an effect for the slot (the same selector, with No Effect when it is loaded) or removes it
-  (`plugin.remove`).
+  (`plugin.remove`). A loaded slot's split row (#638, [plugin-slots.md](plugin-slots.md)) has the Split switch and
+  the L and R destination lists: the switch sends `plugin.set` `split` with the two mono tracks the lists show (the
+  first two of the offered ones while the split was off) or `split: null` to turn it off, and a list sends
+  `plugin.set` `split` for its side, keeping the other; the lists are disabled while the split is off and offer the
+  project's mono tracks except the slot's own channel and the ones whose audio comes back to it, which would close
+  a loop.
 - **Notepad** (p. 168): the channel's notes. What is typed goes to the engine when the field loses the focus, also
   with Escape (`channel.set` `notes`, one undo step). When another track shows while the notepad or the name is being
   edited, the edit is taken first, for the track it started on. When another client replaces the project
