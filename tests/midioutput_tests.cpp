@@ -1288,7 +1288,7 @@ TEST_CASE("a drum sound with an instrument output plays on that instrument, not 
 	run(setup.client, "channel.set", {{"channel", channel}, {"output", own}});
 	// The sound's output names the other instrument by its channel, and one that names the track's own instrument
 	// plays there once, as Default would.
-	Json sounds = {
+	const Json sounds = {
 		{{"pitch", 38}, {"output", std::to_string(other)}}, {{"pitch", 36}, {"output", std::to_string(own)}}};
 	drumMap(setup, channel, sounds);
 	run(setup.client, "audio.render", {{"frames", 64}}); // the new graph

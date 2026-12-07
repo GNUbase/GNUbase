@@ -1359,7 +1359,7 @@ namespace gnubase::engine
 					for (const ObjectId source : instrument.sources)
 						if (from.count(source) == 0)
 							m_releases.push_back({channel.id, source, instrument.channel, m_sequencers.at(source),
-								nullptr, nullptr, 0, generation});
+								nullptr, nullptr, 0, generation, nullptr, 0});
 				}
 				else
 				{
@@ -1471,7 +1471,8 @@ namespace gnubase::engine
 				continue;
 			for (const auto& [key, tap] : old.sends)
 				if (now->second.sends.count(key) == 0)
-					m_releases.push_back({id, key.first, old.channel, nullptr, tap, nullptr, key.second, generation});
+					m_releases.push_back(
+						{id, key.first, old.channel, nullptr, tap, nullptr, key.second, generation, nullptr, 0});
 		}
 
 		// The drum sounds' ways to other instrument tracks, in the order of their nodes (graph::describe). A sound
@@ -1515,7 +1516,8 @@ namespace gnubase::engine
 			for (const auto& [key, tap] : old.soundTaps)
 				if (now->second.soundTaps.count(key) == 0)
 				{
-					PendingRelease release{id, key.first, old.channel, nullptr, nullptr, nullptr, 0, generation};
+					PendingRelease release{
+						id, key.first, old.channel, nullptr, nullptr, nullptr, 0, generation, nullptr, 0};
 					release.departedSound = tap;
 					release.soundOutput = key.second;
 					m_releases.push_back(std::move(release));
@@ -1967,7 +1969,8 @@ namespace gnubase::engine
 		const std::shared_ptr<InstrumentChannel> channel =
 			instrument != m_instruments.end() ? instrument->second.channel : nullptr;
 		if (m_clickChannel && channel != m_clickChannel)
-			m_releases.push_back({m_clickInstrument, 0, m_clickChannel, nullptr, nullptr, m_metronome, 0, generation});
+			m_releases.push_back(
+				{m_clickInstrument, 0, m_clickChannel, nullptr, nullptr, m_metronome, 0, generation, nullptr, 0});
 		m_clickInstrument = channel ? settings.destination : 0;
 		m_clickChannel = channel;
 	}
@@ -2069,7 +2072,8 @@ namespace gnubase::engine
 		result.reserve(m_releases.size());
 		for (const PendingRelease& pending : m_releases)
 		{
-			Release release{pending.channel, pending.departed, pending.departedSend, pending.departedClick, {}, {}, {}};
+			Release release{pending.channel, pending.departed, pending.departedSend, pending.departedClick, {}, {}, {},
+				nullptr, {}};
 			release.departedSound = pending.departedSound;
 			const Instrument& instrument = m_instruments.at(pending.instrument);
 			for (const ObjectId source : instrument.sources)
