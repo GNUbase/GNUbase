@@ -155,8 +155,10 @@ namespace
 			info.name = "Test device";
 			return {info};
 		}
-		std::unique_ptr<gnubase::audio::Device> open(const gnubase::audio::DeviceConfig& /*config*/) override
+		std::unique_ptr<gnubase::audio::Device> open(const gnubase::audio::DeviceConfig& config) override
 		{
+			if (config.device == "gone")
+				throw gnubase::audio::DeviceError("the test backend has no device gone");
 			return std::make_unique<TestDevice>(gnubase::audio::DeviceFormat{}, 0);
 		}
 	};
@@ -2952,6 +2954,157 @@ TEST_CASE("the start screen's audio settings choose the audio driver, and the Co
 	CHECK(app.call("audio.get").at("device").at("backend") == "test");
 	CHECK(app.call("audio.get").at("device").at("id") == "test");
 	CHECK(elements(app, "#hub-audio-driver").at(0).at("attributes").at("value") == "1");
+	click(app, "#start-screen button[result=cancel]");
+}
+
+TEST_CASE("the start screen's Audio Driver select doesn't choose a device when the current one isn't listed", "[ui]")
+{
+	std::vector<std::unique_ptr<gnubase::audio::Backend>> backends;
+	backends.push_back(std::make_unique<gnubase::audio::DummyBackend>());
+	backends.push_back(std::make_unique<TestBackend>());
+	test::UiApp app({900, 640}, gnubase::midi::makeBackends(), std::move(backends));
+	app.appUi().showProject();
+
+	// A device that can't be opened, without a fallback: no device is open, so the current device of audio.get is
+	// null and isn't among the select's options.
+	const Result failed = Client(app.engine()).call("audio.setDevice", {{"backend", "test"}, {"device", "gone"}});
+	REQUIRE(!failed.ok());
+	CHECK(app.call("audio.get").at("device").is_null());
+	const Json backendBefore = app.call("settings.get", {{"key", "audio.backend"}}).at("value");
+	const Json deviceBefore = app.call("settings.get", {{"key", "audio.device"}}).at("value");
+	const auto setDeviceCalls = [&app]
+	{
+		size_t count = 0;
+		const Json log = app.call("engine.commandLog");
+		const Json commands = log.at("commands");
+		for (const Json& entry : commands)
+			if (entry.at("command") == "audio.setDevice")
+				++count;
+		return count;
+	};
+	const size_t before = setDeviceCalls();
+
+	// The select gets an empty option for the unlisted current device, selected, so that the drop-down doesn't
+	// pick the first device on its own; no audio.setDevice goes out.
+	app.appUi().openStartScreen();
+	const auto value = [&app]
+	{ return elements(app, "#hub-audio-driver").at(0).at("attributes").value("value", std::string("unset")); };
+	const auto options = [&app] { return test::selectOptions(app, "#hub-audio-driver").size(); };
+	REQUIRE(app.waitUntil([&] { return options() == 3 && value() == ""; }));
+	for (int i = 0; i < 5; ++i) // let the drop-down update, which picks the first option when none is selected
+		app.shell().step(std::chrono::milliseconds(0));
+	CHECK(value() == "");
+	CHECK(setDeviceCalls() == before);
+	CHECK(app.call("settings.get", {{"key", "audio.backend"}}).at("value") == backendBefore);
+	CHECK(app.call("settings.get", {{"key", "audio.device"}}).at("value") == deviceBefore);
+	click(app, "#start-screen button[result=cancel]");
+}
+
+TEST_CASE("the start screen's user location lists act on the row of the list that was selected", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const fs::path first = dir.path() / "First";
+	const fs::path second = dir.path() / "Second";
+	for (const fs::path& folder : {first, second})
+		fs::create_directories(folder);
+	app.call("track.add", {{"type", "audio"}});
+	app.call("project.save", {{"path", utf8(first / "One.dawproject")}});
+	app.call("project.new");
+	app.call("track.add", {{"type", "audio"}});
+	app.call("project.save", {{"path", utf8(second / "Two.dawproject")}});
+	app.call("project.new");
+	app.call("settings.set", {{"key", "hub.userLocations"}, {"value", Json::array({utf8(first), utf8(second)})}});
+	const auto texts = [&app](const std::string& selector)
+	{
+		std::vector<std::string> found;
+		for (const Json& element : elements(app, selector))
+			found.push_back(element.at("text").get<std::string>());
+		return found;
+	};
+	const auto rightClick = [&app](const std::string& selector)
+	{
+		REQUIRE(app.waitUntil([&app, &selector] { return shown(app, selector); }));
+		app.ui().click(std::nullopt, {selector, 0, std::nullopt}, gnubase::ui::MouseButton::Right, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// A row selected in one location list leaves the other without one, so a double click on a row of the second
+	// opens the second's project, not the first's.
+	app.appUi().openStartScreen();
+	REQUIRE(app.waitUntil(
+		[&texts]
+		{
+			return texts("#start-location-0 listitem") == std::vector<std::string>{"One"} &&
+				texts("#start-location-1 listitem") == std::vector<std::string>{"Two"};
+		}));
+	click(app, "#start-location-0 listitem");
+	click(app, "#start-location-1 listitem", 2); // double click
+	REQUIRE(app.waitUntil([&app, &second] { return location(app) == utf8(fs::absolute(second / "Two.dawproject")); }));
+	CHECK(!shown(app, "#start-screen"));
+
+	// The same for the menu: a right click on a row of the second list and Rename... renames the second's project.
+	app.call("project.new");
+	app.appUi().openStartScreen();
+	REQUIRE(app.waitUntil([&texts] { return texts("#start-location-1 listitem") == std::vector<std::string>{"Two"}; }));
+	click(app, "#start-location-0 listitem");
+	rightClick("#start-location-1 listitem");
+	click(app, "#rename-location");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#template-name"); }));
+	app.ui().text(std::nullopt, "Renamed");
+	click(app, "#save-template-dialog button.primary");
+	REQUIRE(
+		app.waitUntil([&texts] { return texts("#start-location-1 listitem") == std::vector<std::string>{"Renamed"}; }));
+	CHECK(fs::is_regular_file(second / "Renamed.dawproject"));
+	CHECK(!fs::exists(second / "Two.dawproject"));
+	CHECK(fs::is_regular_file(first / "One.dawproject")); // the first list's project is untouched
+	click(app, "#start-screen button[result=cancel]");
+}
+
+TEST_CASE("a location in hub.projectsPageOrder but not in hub.userLocations gets no list of the Projects page", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const fs::path first = dir.path() / "First";
+	const fs::path second = dir.path() / "Second";
+	for (const fs::path& folder : {first, second})
+		fs::create_directories(folder);
+	app.call("settings.set", {{"key", "hub.userLocations"}, {"value", Json::array({utf8(first)})}});
+	// A path removed from hub.userLocations through MCP or Lua stays in hub.projectsPageOrder.
+	app.call("settings.set",
+		{{"key", "hub.projectsPageOrder"}, {"value", Json::array({"recent", utf8(first), utf8(second), "templates"})}});
+	const auto texts = [&app](const std::string& selector)
+	{
+		std::vector<std::string> found;
+		for (const Json& element : elements(app, selector))
+			found.push_back(element.at("text").get<std::string>());
+		return found;
+	};
+
+	// The start screen gives it no column, and the Hub Settings no row, so that OK doesn't make it a user location
+	// again.
+	app.appUi().openStartScreen();
+	REQUIRE(app.waitUntil(
+		[&texts, &first]
+		{
+			return texts("#start-columns .column h2") == std::vector<std::string>{"Recent", utf8(first), "Templates"};
+		}));
+	click(app, "#hub-settings");
+	REQUIRE(app.waitUntil(
+		[&texts, &first]
+		{
+			return texts("#hub-lists listitem") ==
+				std::vector<std::string>{"Recent Projects", utf8(first), "Project Templates"};
+		}));
+	click(app, "#hub-settings-ok");
+	REQUIRE(app.waitUntil(
+		[&texts, &first]
+		{
+			return texts("#start-columns .column h2") == std::vector<std::string>{"Recent", utf8(first), "Templates"};
+		}));
+	CHECK(app.call("settings.get", {{"key", "hub.userLocations"}}).at("value") == Json::array({utf8(first)}));
 	click(app, "#start-screen button[result=cancel]");
 }
 

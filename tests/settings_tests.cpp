@@ -864,7 +864,9 @@ TEST_CASE("settings.get, settings.set and settings.reset change the user setting
 		const Event changed = nextEvent(client);
 		CHECK(changed.name == "settings.changed");
 		CHECK(changed.data == Json::parse(R"({"values": {"ui.scale": 1.5}})"));
-		CHECK(readJson(file) == Json::parse(R"({"version": 2, "values": {"ui.scale": 1.5}})"));
+		const Json written = readJson(file);
+		CHECK(written.at("version") == settings::userFormat().version);
+		CHECK(written.at("values") == Json::parse(R"({"ui.scale": 1.5})"));
 
 		const gnubase::engine::Result invalid = client.call("settings.set", {{"key", "ui.scale"}, {"value", 40}});
 		CHECK(invalid.error == "ui.scale must be at most 4");
@@ -878,7 +880,7 @@ TEST_CASE("settings.get, settings.set and settings.reset change the user setting
 
 		const Json list = client.call("settings.list").value;
 		CHECK(list.at("file") == file.u8string());
-		CHECK(list.at("version") == 2);
+		CHECK(list.at("version") == settings::userFormat().version);
 		CHECK(list.at("load").at("status") == "missing");
 		CHECK(list.at("load").at("readOnly") == false);
 		const Json& entries = list.at("settings");

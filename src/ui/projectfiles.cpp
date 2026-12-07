@@ -9,6 +9,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
 #include <RmlUi/Core/SystemInterface.h>
@@ -200,6 +201,12 @@ namespace gnubase::ui
 		// hub.userLocations.
 		std::vector<std::string> projectsPageOrder(const Json& hub)
 		{
+			// The user locations, which a path in the setting counts for only while it is one of them: a location
+			// removed from hub.userLocations (through MCP or Lua, say) gets no list, whichever setting names it.
+			std::vector<std::string> locations;
+			for (const Json& location : hub.value("hub.userLocations", Json::array()))
+				if (location.is_string())
+					locations.push_back(location.get<std::string>());
 			std::vector<std::string> order;
 			const auto add = [&order](const std::string& key)
 			{
@@ -208,12 +215,16 @@ namespace gnubase::ui
 			};
 			for (const Json& item : hub.value("hub.projectsPageOrder", Json::array()))
 				if (item.is_string())
-					add(item.get<std::string>());
+				{
+					const std::string key = item.get<std::string>();
+					if (key == g_templatesList || key == g_recentList ||
+						std::find(locations.begin(), locations.end(), key) != locations.end())
+						add(key);
+				}
 			add(g_templatesList);
 			add(g_recentList);
-			for (const Json& location : hub.value("hub.userLocations", Json::array()))
-				if (location.is_string())
-					add(location.get<std::string>());
+			for (const std::string& location : locations)
+				add(location);
 			return order;
 		}
 
@@ -315,6 +326,17 @@ namespace gnubase::ui
 			dialog.QuerySelectorAll(lists, "listview.start-location");
 		}
 
+		// Leaves the start screen's other user location lists without a selected row, so that Open, a double click
+		// and the menu's items act on the list whose row was selected, not on another list's.
+		void deselectOtherLocationLists(Rml::ElementDocument& dialog, const Rml::String& list)
+		{
+			Rml::ElementList views;
+			locationLists(dialog, views);
+			for (Rml::Element* view : views)
+				if (view->GetId() != list)
+					view->SetAttribute("value", std::string());
+		}
+
 		// The file of the row that one of the start screen's user location lists selects, which is its title; empty
 		// for none. Without list, whichever of them has a selected row.
 		std::string selectedLocationFile(Rml::ElementDocument& dialog, Rml::Element* list = nullptr)
@@ -373,7 +395,14 @@ namespace gnubase::ui
 			Rml::ElementList views;
 			locationLists(dialog, views);
 			for (const Rml::Element* view : views)
+			{
+				if (!inside(target, view->GetId().c_str()))
+					continue;
 				menu(view->GetId().c_str(), {"reveal-location", "rename-location", "delete-location"});
+				// The menu's items act on the right-clicked row, so no other location list keeps a selected row.
+				if (!value.empty())
+					deselectOtherLocationLists(dialog, view->GetId());
+			}
 		}
 
 		// Whether a modal document other than own is open in the context, such as the fade editor.
@@ -876,13 +905,30 @@ namespace gnubase::ui
 		m_audioDevice = device.is_object()
 			? std::pair{device.value("backend", std::string()), device.value("id", std::string())}
 			: std::pair<std::string, std::string>{};
+		size_t index = m_audioDevices.size();
 		for (size_t i = 0; i < m_audioDevices.size(); ++i)
 			if (m_audioDevices[i] == m_audioDevice)
 			{
-				if (Rml::Element* select = dialog.GetElementById("hub-audio-driver"))
-					select->SetAttribute("value", std::to_string(i));
+				index = i;
 				break;
 			}
+		if (Rml::Element* select = dialog.GetElementById("hub-audio-driver"))
+		{
+			if (index < m_audioDevices.size())
+			{
+				select->SetAttribute("value", std::to_string(index));
+			}
+			else
+			{
+				// The current device isn't listed, because none is open or the driver doesn't list it now: an
+				// empty option stands for it and is selected, so that the drop-down doesn't choose the first
+				// device on its own update. setAudioDriver ignores an empty value.
+				if (auto* control = dynamic_cast<Rml::ElementFormControlSelect*>(select);
+					control != nullptr && control->GetNumOptions() == static_cast<int>(m_audioDevices.size()))
+					control->Add("", "");
+				select->SetAttribute("value", "");
+			}
+		}
 		if (Rml::Element* panel = dialog.GetElementById("hub-control-panel"))
 		{
 			if (device.is_object() && device.value("controlPanel", false))
@@ -1376,12 +1422,17 @@ namespace gnubase::ui
 				}
 			return;
 		}
-		// The start screen's Audio Driver select: audio.setDevice for the device it chose.
+		// The start screen's Audio Driver select: audio.setDevice for the device it chose. A row selected in one of
+		// the user location lists leaves the others without one.
 		if (event.GetId() == Rml::EventId::Change)
 		{
 			const Rml::Element* target = event.GetTargetElement();
-			if (target != nullptr && target->GetId() == "hub-audio-driver")
+			if (target == nullptr)
+				return;
+			if (target->GetId() == "hub-audio-driver")
 				setAudioDriver(*dialog, target);
+			else if (target->IsClassSet("start-location") && !event.GetParameter<Rml::String>("value", "").empty())
+				deselectOtherLocationLists(*dialog, target->GetId());
 			return;
 		}
 		if (event.GetId() == Rml::EventId::Mousedown)
