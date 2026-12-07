@@ -56,6 +56,28 @@ Add MIDI Track on an entry adds a MIDI track with that instrument track's name a
 one `track.add`. Undo removes that MIDI track in one step. The rack shows the engine's error if the track cannot be
 added, for example if another client removed the instrument while the rack was still showing it.
 
+## Input options and freeze
+
+Input Options on a slot lists the source tracks with a direct MIDI output or an enabled MIDI send to that instrument
+(reference manual p. 987). Bypassed sends and routes to other instruments are omitted, and a source appears once even
+when several routes reach the instrument. Select chooses that source in the project track list. Mute and Solo toggle the
+source channel's existing flags through `channel.set`, each in one undo step; they operate on the source track, rather
+than muting only this destination. The menu shows their checked states and follows external changes, renames, routing
+changes and removal. Without sources it shows No MIDI inputs routed. The instrument track's internal MIDI source is
+managed through its own track controls; it is not a separate incoming route in this menu.
+
+The input menu reads the rack's cached project. Channel-only steps update that cache and its menu without another full
+project read. Each rack window owns its menu and removes its event listeners and document elements when it closes.
+Per-instrument MIDI activity indication is still pending.
+
+Freeze on a track-instrument slot opens the existing Freeze Channel Options dialog in that rack's window (reference
+manual pp. 991–993). It targets that instrument independently of the project track-list selection. Tail Size, Include
+Inserts for Instrument Tracks, asynchronous progress/cancellation and the completed job's undo step use the existing
+[freeze workflow](render-in-place.md). The button is checked while the track's engine state is frozen; clicking it then
+opens Unfreeze Channel Options, including Keep/Delete Freeze Files. Cancel changes nothing, and external freeze,
+unfreeze and undo update the button. The current engine freezes audio and instrument tracks only, so standalone rack
+returns show a disabled Freeze button. Freezing those returns remains engine work.
+
 ## Instrument control panels
 
 Edit Instrument opens a separate generic control panel for a built-in track instrument or return (reference manual pp.
@@ -100,9 +122,9 @@ instrument lanes have Read enabled; with no lanes it is off.
 
 Write only toggles the `write` flags of existing instrument lanes through `automationLane.set`, grouped in one
 `history.transaction`. It shows enabled if any of those lanes have Write on, is disabled when there are none, and leaves
-Read and other automation targets unchanged. Neither button creates lanes. Recording automation points from instrument
-parameter edits remains an engine gap: `parameter.set` still changes static values only. This slice changes no
-automation engine or write-mode state.
+Read and other automation targets unchanged. Neither button creates lanes. The current engine already records
+`parameter.set` edits into existing write-enabled instrument lanes while playback runs. This slice changes no automation
+engine or write-mode state.
 
 The panel's Functions menu, also available by right-clicking its background, offers Copy Parameter Settings and Paste
 Parameter Settings (reference manual p. 988). Copy captures the current static instrument parameter values through
@@ -156,13 +178,14 @@ built-in instrument remain native data, as built-in instruments already do.
 
 ## Remaining work
 
-Recording instrument parameter automation needs engine support for writing points from parameter edits and creating
-lanes on first write. The Write control exposes existing lane flags only. The automation engine, its write modes and the
-automation panel are outside this slice.
+The engine now records parameter edits for existing write-enabled lanes. Enabling instrument Write without an existing
+lane and creating lanes on first write remain, as does automation recording through the rack's `quickControl.set`
+controls, which currently set static values. The automation engine, its write modes and the automation panel are outside
+this slice; #122, #123 and #195 remain open with partial work merged.
 
 Third-party instrument selection and native editors need instrument-hosting and editor commands that the current engine
 does not expose: `channel.set` accepts built-in instruments only, and the slot API accepts effects rather than
-instruments. Rack freeze controls, user instrument preset browsing and saving, the input-track mute/solo menu,
+instruments. Standalone-return freeze, user instrument preset browsing and saving, per-instrument MIDI activity,
 side-chaining and additional outputs also remain. Global quick-control defaults and remote focus remain separate from
 the track assignments exposed in the rack.
 
@@ -207,7 +230,7 @@ The additional panel tests cover copying a program's parameter values between a 
 isolation from later source edits, one-step paste undo/redo and incompatible instruments. Rename tests exercise both
 instrument types in each rack window, including markup characters, panel-title updates, undo and Escape. Write tests
 cover only existing lane flags, independent Read/other targets, undo/redo, external lane changes and no new lanes or
-points.
+points while stopped.
 
 The activation and A/B UI tests cover instrument tracks and returns in both rack windows at 1024×600 and 1024×684,
 mutual panel/rack updates, independent banks, copying the current bank and undo. The engine rack tests check command
@@ -224,3 +247,10 @@ unloading activates. Compact-window UI tests cover replacement, factory program 
 undo and external program/parameter changes. The toolbar tests use an overflowing mixed list at both compact sizes in
 both windows: finding and scrolling to an entry, show/hide all quick controls, partially expanded sections, no new
 project reads or history steps, renamed choices, removal and an empty replacement project.
+
+The input-menu tests cover instrument tracks and returns in both rack windows at 1024×600 and 1024×684: direct routes,
+enabled MIDI sends, bypassed sends, escaped names, source selection, mute and solo, one-step undo, cached checked
+states, no added project reads for the channel controls, renamed sources, rerouting and removal. The rack freeze tests
+use both window layouts and sizes, verify the dialog opens in the rack's window, cancel without changing history, freeze
+only the chosen track with inserts excluded, follow completion and checked state, unfreeze, undo and the unsupported
+return's disabled control. Both sets drive the real app's automation API in Debug and Release.

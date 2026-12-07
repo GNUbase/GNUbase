@@ -227,6 +227,10 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   A click opens the same Freeze Channel Options or Unfreeze Channel Options dialog as the menu command, for the one
   track: the inspector's for the shown track, the active one whatever else is selected (p. 220), in the project window,
   and the strip's for its own track in the mixer's window.
+- The instrument rack's Freeze button uses the same dialogs and progress for its track instrument, in the docked or
+  floating rack's window, independently of track-list selection ([instrument-rack.md](instrument-rack.md)). It follows
+  the track's frozen state and undo. Standalone rack returns are not accepted by the engine's freeze command yet.
+
 - Render renders what the event display selects (pp. 1474-1477): the selected audio events, audio parts and MIDI parts
   on audio and instrument tracks (`events`, each on its own track); without them, the selection range on its audio and
   instrument tracks (`start` and `end`); without that, the selected tracks. It is enabled while any of them is
@@ -295,3 +299,6 @@ file in a folder that cannot be searched must fail without changing the existing
 file. The UI regression in `tests/projectfiles_tests.cpp` checks that Save, Save As and Save New Version name media and
 freeze files in the missing-files notice. A MIDI send regression compares separate files and overlapping blocks with
 direct MIDI routing, checking that the send parts get their files and remain audible in a combined block.
+
+`tests/instrumentrack_ui_tests.cpp` checks the rack's freeze and unfreeze entry point at compact window sizes in Debug
+and Release, including cancellation, the inserts option, the target track, dialog ownership and checked state with undo.

@@ -517,7 +517,25 @@ namespace gnubase::app
 						ui::Window* window = m_docking.windowOf("instruments");
 						openOnce(window != nullptr ? *window : m_main, "add-rack-instrument.rml", m_addRack);
 					},
-					[this](uint64_t channel) { m_shell.post([this, channel] { openInstrumentPanel(channel); }); });
+					[this](uint64_t channel) { m_shell.post([this, channel] { openInstrumentPanel(channel); }); },
+					[this](uint64_t track)
+					{
+						m_shell.post(
+							[this, track]
+							{
+								if (m_trackList)
+									m_trackList->select({track});
+							});
+					},
+					[this](Rml::Element& from, uint64_t track)
+					{
+						m_shell.post(
+							[this, from = from.GetObserverPtr(), track]
+							{
+								if (m_trackList && from)
+									m_trackList->freezeChannelSettings(from.get(), track);
+							});
+					});
 			}});
 		// Moving a panel destroys its old view, so do it after the key or menu event has finished.
 		for (const bool floating : {false, true})

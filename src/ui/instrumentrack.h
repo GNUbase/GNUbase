@@ -23,8 +23,8 @@ namespace gnubase::ui
 	{
 	public:
 		InstrumentRack(EngineBinding& binding, ProjectReads& reads, Rml::Element& element,
-			std::function<void()> addTrack, std::function<void()> addRack,
-			std::function<void(uint64_t)> editInstrument);
+			std::function<void()> addTrack, std::function<void()> addRack, std::function<void(uint64_t)> editInstrument,
+			std::function<void(uint64_t)> selectTrack, std::function<void(Rml::Element&, uint64_t)> freezeInstrument);
 		~InstrumentRack() override;
 		InstrumentRack(const InstrumentRack&) = delete;
 		InstrumentRack& operator=(const InstrumentRack&) = delete;
@@ -41,6 +41,7 @@ namespace gnubase::ui
 		void locate(uint64_t track);
 		void expand(uint64_t track, bool expanded);
 		void updatePrograms();
+		void updateInputs();
 		void quickControls();
 		void showQuickControls(uint64_t track, const engine::Json& slots);
 		std::string quickControlKey(uint64_t track, int slot) const;
@@ -51,8 +52,13 @@ namespace gnubase::ui
 		std::function<void()> m_addTrack;
 		std::function<void()> m_addRack;
 		std::function<void(uint64_t)> m_editInstrument;
+		std::function<void(uint64_t)> m_selectTrack;
+		std::function<void(Rml::Element&, uint64_t)> m_freezeInstrument;
 		Rml::ObserverPtr<Rml::Element> m_view;
 		Rml::ObserverPtr<Rml::Element> m_menu;
+		Rml::ObserverPtr<Rml::Element> m_inputsMenu;
+		uint64_t m_inputsFor = 0;
+		std::string m_inputsShown;
 		engine::Json m_project = engine::Json::object();
 		engine::Json m_entries = engine::Json::array();
 		std::map<std::string, std::string> m_names;       // processor id to display name, from processor.list
