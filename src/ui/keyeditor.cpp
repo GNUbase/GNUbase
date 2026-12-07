@@ -3020,7 +3020,7 @@ namespace gnubase::ui
 			select(std::move(selection));
 	}
 
-	void KeyEditor::setNotesMute(const std::vector<const Note*>& notes, std::function<bool(const Note&)> muteFor)
+	void KeyEditor::setNotesMute(const std::vector<const Note*>& notes, const std::function<bool(const Note&)>& muteFor)
 	{
 		std::map<uint64_t, Json> changes;
 		for (const Note* note : notes)
