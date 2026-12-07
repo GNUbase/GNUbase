@@ -1686,6 +1686,78 @@ TEST_CASE("the mute tool mutes and unmutes notes and directions in the event dis
 	CHECK(noteMuted(f.low));
 }
 
+TEST_CASE("the trim tool trims the notes' bars in the event display, one or along a drag's line", "[ui]")
+{
+	Fixture f;
+	// The event display shows the part's whole bar at first (docs/features/list-editor.md): a fraction of a row's
+	// lane is that fraction of the bar. The low note is a quarter long from the start, the high one from a quarter.
+	const std::string low = row("note", f.low);
+	const std::string high = row("note", f.high);
+	const std::string volume = row("controller", f.events[0]);
+	const auto note = [&](uint64_t id) { return f.event("notes", id); };
+	const auto near = [](int64_t value, int64_t expected) { return std::abs(value - expected) <= g_quarter / 8; };
+	f.tool("trim");
+	f.app.ui().move(f.window, f.at(low + " .list-event-lane", 0.7));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.app.ui().windows().at("cursor").get<std::string>() == "tool-split");
+	const size_t before = f.steps();
+
+	// A click on a note's bar cuts off its end from the mouse on (pp. 1215, 1245): the low note at an eighth of the
+	// bar. It selects nothing.
+	f.click(f.at(low + " .list-event-lane", 0.125));
+	REQUIRE(f.app.waitUntil([&] { return near(note(f.low).at("length").get<int64_t>(), g_quarter / 2); }));
+	CHECK(f.steps() == before + 1);
+	CHECK(f.view().at("selection").empty());
+
+	// With Alt (Opt) it cuts off the start up to the mouse, which moves the note in the list (p. 1255): the high note
+	// from three eighths of the bar on, half a quarter long.
+	f.click(f.at(high + " .list-event-lane", 0.375), 1, {"alt"});
+	REQUIRE(f.app.waitUntil([&] { return near(note(f.high).at("position").get<int64_t>(), 3 * g_quarter / 2); }));
+	CHECK(near(note(f.high).at("length").get<int64_t>(), g_quarter / 2));
+	CHECK(f.steps() == before + 2);
+
+	// A click on a controller event, which has no length to trim, and one without a drag off the events in the empty
+	// rest of the display change nothing.
+	f.click(of(volume + " .list-event"));
+	f.click(f.at(".list-filler .list-event-lane", 0.5));
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().binding().waiting() == 0; }));
+	CHECK(f.steps() == before + 2);
+	CHECK(near(note(f.low).at("length").get<int64_t>(), g_quarter / 2));
+
+	// A drag across rows shows a line from the press to the mouse and, at the release, cuts each note whose row the
+	// line spans where it passes the row's middle, within one row at the release (p. 1215): the low note at a tenth
+	// of the bar, the high one where the line was pressed. Both in one undo step.
+	f.press(f.xAt(high + " .list-event-lane", 0.45), f.middle(high + " .list-event-lane"));
+	f.moveTo(f.xAt(low + " .list-event-lane", 0.1), f.middle(low + " .list-event-lane"));
+	CHECK(f.has(".list-editor-rows .list-editor-trim-line", "shown"));
+	f.context().ProcessMouseButtonUp(0, 0);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!f.has(".list-editor-rows .list-editor-trim-line", "shown"));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return near(note(f.low).at("length").get<int64_t>(), g_bar / 10) &&
+				near(note(f.high).at("length").get<int64_t>(), 3 * g_quarter / 10);
+		}));
+	CHECK(f.steps() == before + 3);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return near(note(f.low).at("length").get<int64_t>(), g_quarter / 2) &&
+				near(note(f.high).at("length").get<int64_t>(), g_quarter / 2);
+		}));
+
+	// With Ctrl (Cmd) the line is vertical at the press, cutting every note it crosses at the same time: the high
+	// note at nine twentieths of the bar; the low one's bar doesn't reach there.
+	f.app.ui().drag(f.window, f.point(f.xAt(high + " .list-event-lane", 0.45), f.middle(high + " .list-event-lane")),
+		f.point(f.xAt(low + " .list-event-lane", 0.45), f.middle(low + " .list-event-lane")), {"ctrl"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return near(note(f.high).at("length").get<int64_t>(), 3 * g_quarter / 10); }));
+	CHECK(near(note(f.low).at("length").get<int64_t>(), g_quarter / 2));
+	CHECK(f.steps() == before + 3); // the undo took the drag's step back
+}
+
 TEST_CASE("the auditioning column points at the event at the cursor, locates to an event and starts playback", "[ui]")
 {
 	Fixture f;

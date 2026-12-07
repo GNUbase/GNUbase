@@ -100,6 +100,7 @@ namespace gnubase::ui
 			Draw,
 			Values,
 			Select, // the selection rectangle in the event display
+			Trim,   // the trim tool's click on a note or drag across rows (p. 1215)
 			Zoom,   // a drag in the ruler
 		};
 
@@ -117,6 +118,13 @@ namespace gnubase::ui
 		// The selection rectangle while it is dragged (p. 1255): shows .tool-rectangle where the press and the mouse
 		// are in the rows.
 		void dragSelect(Rml::Event& event);
+		// The trim tool's line from the press to the mouse while it is dragged (p. 1215), with Ctrl (Cmd) vertical
+		// at the press: .list-editor-trim-line in the rows, .shown while it goes on.
+		void dragTrim(Rml::Event& event);
+		// Its release: a click without a drag cuts off the pressed note's end at the press, with Alt (Opt) its start
+		// up to it; a drag cuts each note whose row the line spans where the line passes the row's middle, within one
+		// row at the release.
+		void trim(const Rml::Event& event);
 		// Its release: a drag selects the events the rectangle encloses, a click without one what a press in the
 		// event display off the events does. With the mute tool a drag toggles the mute of the enclosed events, and a
 		// click without one that of the row's event.
@@ -181,6 +189,7 @@ namespace gnubase::ui
 		void wheel(Rml::Event& event);
 		double ticksAt(const Rml::Event& event, Rml::Element& lane) const;
 		double ticksAt(const Rml::Event& event, float left, float width) const;
+		double ticksAt(double x, float left, float width) const;
 		int64_t snap(double ticks) const;
 		int64_t grid() const;
 		int64_t lengthQuantize() const;
@@ -245,7 +254,9 @@ namespace gnubase::ui
 		bool m_pressCtrl = false;
 		bool m_pressShift = false;
 		bool m_pressFiller = false;
-		Rml::ObserverPtr<Rml::Element> m_rectangle;    // .tool-rectangle in the rows, while a rectangle is dragged
+		Rml::ObserverPtr<Rml::Element> m_rectangle; // .tool-rectangle in the rows, while a rectangle is dragged
+		Rml::ObserverPtr<Rml::Element>
+			m_trimLine; // .list-editor-trim-line in the rows, while the trim tool's line is dragged
 		Rml::ObserverPtr<Rml::Element> m_pointerEvent; // the .list-event whose pointer attribute is set
 		float m_mouseX = 0.0F;                         // the last mouse move's x, in the window's pixels
 		bool m_dragged = false; // a drag event came since the press: the mouse leaving the window keeps the gesture

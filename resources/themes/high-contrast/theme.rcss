@@ -883,6 +883,11 @@
 		border-color: #ffff00;
 		background-color: #ffff001a;
 	}
+	.list-editor-rows .list-editor-trim-line
+	{
+		height: 1dp;
+		background-color: #ffff00;
+	}
 	.track-list
 	{
 		background-color: #000000;
