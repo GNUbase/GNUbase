@@ -2850,10 +2850,10 @@ TEST_CASE("Hub Settings moves the lists of the Projects page, and the start scre
 	// adds a user location to and selects (reference manual pp. 124-125); Remove User Location only acts on a user
 	// location.
 	app.appUi().openStartScreen();
-	REQUIRE(app.waitUntil([&texts, &first, &second]
-		{ return texts("#start-columns .column h2") == Names{"Templates", "Recent", utf8(first)}; }));
+	REQUIRE(app.waitUntil(
+		[&texts, &first] { return texts("#start-columns .column h2") == Names{"Templates", "Recent", utf8(first)}; }));
 	click(app, "#hub-settings");
-	REQUIRE(app.waitUntil([&texts, &first, &second]
+	REQUIRE(app.waitUntil([&texts, &first]
 		{ return texts("#hub-lists listitem") == Names{"Project Templates", "Recent Projects", utf8(first)}; }));
 	click(app, "#hub-lists listitem[value=1]"); // Recent Projects
 	click(app, "#hub-move-up");
@@ -2906,13 +2906,6 @@ TEST_CASE("the start screen's audio settings choose the audio driver, and the Co
 	app.call("settings.reset", {{"key", "audio.backend"}});
 	app.call("settings.reset", {{"key", "audio.device"}});
 	app.appUi().openStartScreen();
-	const auto texts = [&app](const std::string& selector)
-	{
-		std::vector<std::string> found;
-		for (const Json& element : elements(app, selector))
-			found.push_back(element.at("text").get<std::string>());
-		return found;
-	};
 
 	// The Audio Driver select lists the devices of audio.devices, one option each, with the current device of
 	// audio.get selected; the Control Panel button is disabled while its driver has no control panel (reference
