@@ -1314,6 +1314,9 @@ namespace gnubase::engine::settings
 					"Whether Remove Selected Tracks asks before it removes tracks that aren't empty: that hold events, "
 					"parts, markers or automation, or are folders with such tracks inside (reference manual p. 213).",
 					Json{{"type", "boolean"}}, true, true},
+				{"ui.mixdownRecentPaths",
+					"Recently browsed mixdown folders, most recent first; excludes the default Mixdown folder.",
+					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},
 				{"ui.scale", "The UI scale, applied on top of each monitor's own scale.",
 					Json{{"type", "number"}, {"minimum", 0.5}, {"maximum", 4}}, 1.0, true},
 				{"ui.selectColorsByName",

@@ -3795,6 +3795,8 @@ namespace gnubase::engine
 		countIn.bpm = snapshot.tempo.bpmAt(at);
 		countIn.numerator = signature.numerator;
 		countIn.denominator = signature.denominator;
+		countIn.eventPattern = settings.countInSignature == metronome::CountInSignature::Start;
+		countIn.patternTick = at;
 		const metronome::ConstantTimeline timeline{countIn.bpm, signature, rate};
 		countIn.length = timeline.toSamples(timeline.barStart(settings.countInBars));
 		return countIn;

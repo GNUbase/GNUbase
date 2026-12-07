@@ -312,10 +312,15 @@ namespace gnubase::engine::metronome
 			const auto at = [&emit, begin](time::Samples position, int accent)
 			{ emit(static_cast<uint32_t>(position - begin), accent); };
 			if (countIn.projectTime)
+			{
 				clicksIn(project, config.patterns, begin, begin + frames, at);
+			}
 			else
-				clicksIn(ConstantTimeline{countIn.bpm, {countIn.numerator, countIn.denominator}, config.sampleRate},
+			{
+				clicksIn(ConstantTimeline{countIn.bpm, {countIn.numerator, countIn.denominator}, config.sampleRate,
+							 countIn.eventPattern ? &config.signatures.clickPatternAt(countIn.patternTick) : nullptr},
 					config.patterns, begin, begin + frames, at);
+			}
 		}
 		// With the metronome switch on, segments click as they play or record.
 		if (config.audition == 0 && transport.playing && transport.click)

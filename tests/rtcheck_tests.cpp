@@ -646,6 +646,45 @@ TEST_CASE("the drum machine plays samples, every synth, groups and its effects w
 	CHECK(g_violations == 0);
 }
 
+TEST_CASE("event-owned click patterns and count-ins pass the RT checker", "[unit]")
+{
+	using namespace gnubase::engine;
+	metronome::Metronome click;
+	metronome::SoundLibrary sounds;
+	metronome::MetronomeSettings settings;
+	settings.midi = true;
+	const gnubase::time::SignatureMap signatures(
+		std::vector<gnubase::time::SignatureChange>{{0, {4, 4}, {1, 0, 4, 0}}, {1, {4, 4}, {4, 0}}});
+	click.setConfig(metronome::compile(settings, gnubase::time::TempoMap{120.0}, signatures, 48000.0, 48000.0, sounds));
+	std::array<float, 256> samples{};
+	float* const channels[] = {samples.data()};
+	const graph::EventBuffer in(64);
+	graph::EventBuffer out(64);
+	const graph::TransportSegment segment{0, 256, 96000};
+	const RecordViolations record;
+	for (const int mode : {0, 1, 2})
+	{
+		click.reset();
+		out.clear();
+		graph::TransportBlock transport;
+		transport.click = true;
+		transport.playing = mode == 0;
+		transport.segments = &segment;
+		transport.segmentCount = mode == 0 ? 1 : 0;
+		transport.countInFrames = mode == 0 ? 0 : 256;
+		transport.countIn.projectTime = mode == 2;
+		transport.countIn.origin = 96000;
+		transport.countIn.eventPattern = mode == 1;
+		transport.countIn.patternTick = signatures.barStart(1);
+		{
+			const ScopedRealtimeContext realtime;
+			click.process({channels, 1, 256, in, out, transport});
+		}
+		CHECK(!out.empty());
+	}
+	CHECK(g_violations == 0);
+}
+
 TEST_CASE("click audition and restoring the normal click pass the RT checker", "[unit]")
 {
 	using namespace gnubase::engine;

@@ -127,3 +127,35 @@
 {
 	margin-left: 6dp;
 }
+
+#export-mixdown-dialog .path-control
+{
+	display: flex;
+	width: 240dp;
+}
+
+#export-mixdown-dialog .path-control input.text,
+#export-mixdown-dialog .path-control select
+{
+	flex: 1;
+	width: 0dp;
+	min-width: 0dp;
+}
+
+#export-mixdown-dialog .path-control button,
+#export-mixdown-dialog .location-actions span
+{
+	margin-left: 6dp;
+}
+
+#export-mixdown-dialog #mixdown-channel-search
+{
+	width: 100%;
+	box-sizing: border-box;
+	margin: 4dp 0;
+}
+
+#export-mixdown-dialog .channel.search-hidden
+{
+	display: none;
+}

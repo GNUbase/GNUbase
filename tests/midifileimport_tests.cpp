@@ -9,6 +9,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -86,6 +87,89 @@ namespace
 		REQUIRE(found != list.end());
 		return *found;
 	}
+}
+
+TEST_CASE("midiFile.import preserves the patterns and boundaries of signature events it keeps", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	const auto signature = [](int64_t bar, Json accents)
+	{
+		Json result = {{"bar", bar}, {"numerator", 4}, {"denominator", 4}};
+		if (!accents.empty())
+			result["clickPattern"] = std::move(accents);
+		return result;
+	};
+	const Json first = signature(0, {1, 0});
+	const Json second = signature(1, {1, 4, 0});
+	const Json after = signature(4, {1, 2, 4, 0});
+	const Json repeated = signature(5, {1, 2, 4, 0});
+	const Json last = signature(6, {4, 0, 1});
+	const Json inherited = signature(7, Json::array());
+	for (const Json& event : {first, second, after, repeated, last, inherited})
+		run(client, "signature.add", event);
+	const Json before = run(client, "project.get").at("signatures");
+	midifile::File file;
+	int startBar = 3;
+	int64_t duration = 960;
+	bool changed = false;
+	SECTION("a changed file restores the old pattern and keeps later equal-signature events")
+	{
+		file.tracks.push_back(track("Tempo", {midifile::metaEvent(0, midifile::g_metaTimeSignature, {2, 2, 24, 8})}));
+		changed = true;
+	}
+	SECTION("an unchanged file imports with the signature track locked, including at a native event")
+	{
+		startBar = GENERATE(0, 1, 3, 4, 7);
+		const Json added = run(client, "track.add", {{"type", "signature"}});
+		run(client, "track.set", {{"track", added.at("track").at("id")}, {"lock", true}});
+	}
+	SECTION("an unchanged file ending on a repeated native event keeps that event while locked")
+	{
+		startBar = 4;
+		duration = 1920;
+		const Json added = run(client, "track.add", {{"type", "signature"}});
+		run(client, "track.set", {{"track", added.at("track").at("id")}, {"lock", true}});
+	}
+	file.tracks.push_back(track("Piano", {note(0, 0, 60, true), note(duration, 0, 60, false)}));
+	const std::string path = save(dir, "patterns.mid", file);
+	run(client, "midiFile.import", {{"path", path}, {"position", startBar * int64_t{96000}}});
+	const Json result = run(client, "project.get").at("signatures");
+	if (changed)
+	{
+		CHECK(result ==
+			Json::array({first, second, {{"bar", 3}, {"numerator", 2}, {"denominator", 4}},
+				signature(4, second.at("clickPattern")), signature(5, after.at("clickPattern")),
+				signature(6, repeated.at("clickPattern")), signature(7, last.at("clickPattern")),
+				signature(8, Json::array())}));
+	}
+	else
+	{
+		CHECK(result == before);
+	}
+	run(client, "history.undo");
+	CHECK(run(client, "project.get").at("signatures") == before);
+	run(client, "history.redo");
+	CHECK(run(client, "project.get").at("signatures") == result);
+}
+
+TEST_CASE("midiFile.import keeps a matching native signature's pattern at the file's start", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	run(client, "signature.add", {{"bar", 0}, {"numerator", 3}, {"denominator", 4}, {"clickPattern", {1, 0}}});
+	run(client, "signature.add", {{"bar", 1}, {"numerator", 3}, {"denominator", 4}, {"clickPattern", {1, 4, 0}}});
+	const Json before = run(client, "project.get").at("signatures");
+	const Json added = run(client, "track.add", {{"type", "signature"}});
+	run(client, "track.set", {{"track", added.at("track").at("id")}, {"lock", true}});
+	midifile::File file;
+	file.tracks.push_back(track("Tempo", {midifile::metaEvent(0, midifile::g_metaTimeSignature, {3, 2, 24, 8})}));
+	file.tracks.push_back(track("Piano", {note(0, 0, 60, true), note(480, 0, 60, false)}));
+	const std::string path = save(dir, "matching.mid", file);
+	run(client, "midiFile.import", {{"path", path}, {"position", 72000}});
+	CHECK(run(client, "project.get").at("signatures") == before);
 }
 
 TEST_CASE("midiFile.import places the file at a position", "[integration]")

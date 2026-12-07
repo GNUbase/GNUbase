@@ -57,6 +57,8 @@
 		<menuitem command="edit.copy">Copy</menuitem>
 		<menuitem command="edit.paste">Paste</menuitem>
 		<menuitem command="edit.delete">Delete</menuitem>
+		<menuitem command="edit.mute">Mute</menuitem>
+		<menuitem command="edit.unmute">Unmute</menuitem>
 		<menuseparator/>
 		<menuitem command="edit.selectAll">Select All</menuitem>
 		<menuitem command="edit.selectNone">Select None</menuitem>

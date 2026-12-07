@@ -565,18 +565,6 @@ namespace gnubase::app
 		// The key editor's keys for its selected notes (#679, reference manual p. 1214), key commands of its focus
 		// zone that the Key Commands dialog binds to other keys: each acts on the editor whose zone the keys were
 		// pressed in, the editor window's, the lower zone's or an in-place editor.
-		const auto keyEditorOf = [this](const Rml::Element* zone) -> ui::KeyEditor*
-		{
-			for (ui::MidiEditor* editor : {editorWindow(), lowerZoneEditor()})
-				if (ui::KeyEditor* keys = editor != nullptr ? editor->keyEditor() : nullptr;
-					keys != nullptr && zone != nullptr && keys->zone() == zone)
-					return keys;
-			if (m_inPlace)
-				for (const uint64_t track : m_inPlace->tracks())
-					if (ui::KeyEditor* keys = m_inPlace->keyEditor(track); keys != nullptr && keys->zone() == zone)
-						return keys;
-			return nullptr;
-		};
 		struct NoteKeys
 		{
 			const char* id;
@@ -595,7 +583,7 @@ namespace gnubase::app
 				NoteKeys{"keyEditor.delete", "Deletes the key editor's selected notes.", 0, "Delete"}})
 		{
 			ui::UiCommand added(command.id, command.description,
-				[keyEditorOf, semitones = command.semitones](ui::Window& /*window*/, Rml::Element* zone)
+				[this, semitones = command.semitones](ui::Window& /*window*/, Rml::Element* zone)
 				{
 					ui::KeyEditor* keys = keyEditorOf(zone);
 					if (keys != nullptr && semitones != 0)
@@ -613,12 +601,12 @@ namespace gnubase::app
 		m_keys.add({"keyEditor.copy",
 			"Copies the key editor's selected notes to the lane clipboard, for pasting on a controller lane as "
 			"modulation.",
-			[keyEditorOf](ui::Window& /*window*/, Rml::Element* zone)
+			[this](ui::Window& /*window*/, Rml::Element* zone)
 			{
 				if (ui::KeyEditor* keys = keyEditorOf(zone))
 					keys->copySelected();
 			}});
-		m_keys.enableWhen("keyEditor.copy", [keyEditorOf](ui::Window& /*window*/, Rml::Element* zone)
+		m_keys.enableWhen("keyEditor.copy", [this](ui::Window& /*window*/, Rml::Element* zone)
 			{ return keyEditorOf(zone) != nullptr && keyEditorOf(zone)->hasSelection(); });
 		m_keys.bind({"Mod+C", "keyEditor.copy", Json::object(), "keyEditor"});
 		// Right and Left Arrow in step input (p. 1220): the step input cursor, or the length of the chord whose keys
@@ -631,7 +619,7 @@ namespace gnubase::app
 					 "Moves the key editor's step input cursor a step left, or makes the chord held a step shorter.",
 					 -1, "Left"}})
 		{
-			m_keys.add({id, description, [this, keyEditorOf, steps = steps](ui::Window& window, Rml::Element* zone)
+			m_keys.add({id, description, [this, steps = steps](ui::Window& window, Rml::Element* zone)
 				{
 					ui::KeyEditor* editor = keyEditorOf(zone);
 					if (editor == nullptr || !editor->step(steps))
@@ -639,5 +627,21 @@ namespace gnubase::app
 				}});
 			m_keys.bind({keys, id, Json::object(), "keyEditor"});
 		}
+	}
+
+	// The key editor whose focus zone is this element: the editor window's or the lower zone's key editor, or an
+	// in-place editor's, null when no editor's zone is it. The key commands keyEditor.* and edit.mute/edit.unmute act
+	// on the editor the keys were pressed in (#679, #2342).
+	ui::KeyEditor* AppUi::keyEditorOf(Rml::Element* zone)
+	{
+		for (ui::MidiEditor* editor : {editorWindow(), lowerZoneEditor()})
+			if (ui::KeyEditor* keys = editor != nullptr ? editor->keyEditor() : nullptr;
+				keys != nullptr && zone != nullptr && keys->zone() == zone)
+				return keys;
+		if (m_inPlace)
+			for (const uint64_t track : m_inPlace->tracks())
+				if (ui::KeyEditor* keys = m_inPlace->keyEditor(track); keys != nullptr && keys->zone() == zone)
+					return keys;
+		return nullptr;
 	}
 }

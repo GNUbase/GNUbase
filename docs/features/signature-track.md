@@ -30,6 +30,13 @@ signature map itself, which converts between ticks and bars and beats, is the ti
   level. It only shows the signatures, which are the project's: removing it keeps them, and its lock goes with it.
   GNUbase's entry keeps the track; `project.xml` has the signatures as its time signature points, as before.
 
+**Click patterns** belong to individual signature events (#101, reference manual pp. 163, 322, 1470). `signature.add`
+and `signature.set` accept `clickPattern`, an array of up to 64 accents, 1-4 or 0 for mute. An empty array resets the
+event to the project-wide pattern; omitting it keeps its current pattern. Nonempty patterns are included with events in
+`project.get`, command results and `signature.changed`, and saved in the native project entry. Editing a pattern is one
+undo step per command and obeys Lock. Moves, removal, undo and Process Bars preserve the ownership; see
+[metronome.md](metronome.md).
+
 ## UI
 
 - **The signature track's lane** (`ui::SignatureLane`, `src/ui/signaturetrack.h`): a `ui::SignatureRow` over the
@@ -68,9 +75,8 @@ signature map itself, which converts between ticks and bars and beats, is the ti
 ## Not yet
 
 The signature track's options for click patterns (pp. 163-164: copying, pasting, applying and resetting them, Show Click
-Patterns and rendering the click between the locators), which need click patterns per time signature event rather
-than per signature ([metronome.md](metronome.md), #101); its Inspector list (p. 183) and signature events in the
-middle of a bar.
+Patterns and rendering the click between the locators), whose engine patterns are now per event
+([metronome.md](metronome.md), #101); its Inspector list (p. 183) and signature events in the middle of a bar.
 
 ## Tests
 

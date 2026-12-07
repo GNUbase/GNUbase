@@ -4,7 +4,8 @@ local mixdown = ExportMixdown
 local escape, valueOf, checked = mixdown.escape, mixdown.valueOf, mixdown.checked
 mixdown.queueStates = mixdown.queueStates or {}
 local states = mixdown.queueStates
-local queueEvents = {"mixdown.queueChanged", "mixdown.formatPresetsChanged", "project.changed", "project.reset"}
+local queueEvents = {"mixdown.queueChanged", "mixdown.formatPresetsChanged", "project.changed", "project.reset",
+	"settings.changed", "job.finished"}
 
 local function stateId(document)
 	return tonumber(tostring(document:GetAttribute("export-queue-state") or ""))
@@ -98,9 +99,13 @@ local function showQueue(document)
 end
 
 function mixdown.changed(document, event)
-	if event and event.target_element.id == "mixdown-queue-list" then return end
+	if event then
+		local id = event.target_element.id
+		if id == "mixdown-queue-list" or id == "mixdown-channel-search" or id == "mixdown-keep-open" or
+			id == "mixdown-recent-paths" then return end
+	end
 	local st = state(document)
-	if not st or st.busy or st.formatFilling then return end
+	if not st or st.busy or st.formatFilling or st.locationFilling then return end
 	if st.formatPreset and not same(st.formatPreset, mixdown.fileSettings(document)) then
 		st.formatPreset = nil
 		set(document, "mixdown-format-preset", "")
@@ -145,6 +150,7 @@ function mixdown.selectJob(document)
 			entry.projectSampleRate + 0.5)))
 	end
 	st.busy = false
+	mixdown.filterChannels(document)
 	for _, id in ipairs({"update", "remove"}) do enable(document, "mixdown-queue-" .. id, true) end
 	document:GetElementById("mixdown-queue-update"):SetClass("primary", false)
 	message(document, "")
@@ -193,6 +199,7 @@ function mixdown.loadQueue(document, project, channels)
 	states[mixdown.nextQueueState] = st
 	mixdown.useLocators(document)
 	mixdown.loadFormatOptions(document)
+	mixdown.loadGeneral(document)
 	st.follow = function(event)
 		if event.name == "project.reset" then document:Close()
 		elseif event.name == "mixdown.queueChanged" then
@@ -202,6 +209,9 @@ function mixdown.loadQueue(document, project, channels)
 			st.entries, st.selected, st.base = entries, nil, nil
 			showQueue(document)
 		elseif event.name == "mixdown.formatPresetsChanged" then mixdown.refreshFormatPresets(document)
+		elseif event.name == "job.finished" then mixdown.exportFinished(document, event.data.job)
+		elseif event.name == "settings.changed" then
+			if event.data.values["ui.mixdownRecentPaths"] ~= nil then mixdown.refreshPaths(document) end
 		elseif event.data.sampleRate and event.data.sampleRate ~= st.rate then
 			for _, key in ipairs({"start", "end"}) do
 				local value = tonumber(valueOf(document, "mixdown-" .. key))

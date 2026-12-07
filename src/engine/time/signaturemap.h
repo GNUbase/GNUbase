@@ -11,6 +11,8 @@ namespace gnubase::time
 {
 	// The MIDI display resolution: 120 display ticks per sixteenth note, 480 per quarter.
 	inline constexpr int g_defaultDisplayTicksPerSixteenth = 120;
+	inline constexpr int g_clickPatternAccents = 4;
+	inline constexpr int g_maxClickPatternClicks = 64;
 
 	struct TimeSignature
 	{
@@ -23,6 +25,9 @@ namespace gnubase::time
 	{
 		int64_t bar = 0; // zero-based
 		TimeSignature signature;
+		// Empty: inherit the project's pattern for this signature. Otherwise 1-64 accents, 0 for mute, 1-4 for sound.
+		// NOLINTNEXTLINE(readability-redundant-member-init): aggregate callers may omit this field, also with GCC
+		std::vector<uint8_t> clickPattern{};
 	};
 
 	inline bool operator==(const TimeSignature& a, const TimeSignature& b)
@@ -32,7 +37,7 @@ namespace gnubase::time
 
 	inline bool operator==(const SignatureChange& a, const SignatureChange& b)
 	{
-		return a.bar == b.bar && a.signature == b.signature;
+		return a.bar == b.bar && a.signature == b.signature && a.clickPattern == b.clickPattern;
 	}
 
 	// A zero-based musical position; formatBarsBeats shows it the way rulers do, starting at 1.1.1.0.
@@ -56,6 +61,8 @@ namespace gnubase::time
 
 		Ticks barStart(int64_t bar) const;
 		TimeSignature signatureAt(Ticks tick) const;
+		// The owning event's pattern, including before bar 0. No allocation; the map must outlive the reference.
+		const std::vector<uint8_t>& clickPatternAt(Ticks tick) const;
 
 		// The changes the map was made from.
 		std::vector<SignatureChange> changes() const;
@@ -75,6 +82,7 @@ namespace gnubase::time
 			Ticks start = 0;
 			Ticks barLength = 0;
 			TimeSignature signature;
+			std::vector<uint8_t> clickPattern;
 		};
 
 		std::vector<Section> m_sections;

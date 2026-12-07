@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/time/signaturemap.h"
 
+#include <algorithm>
 #include <stdexcept>
 
 namespace gnubase::time
@@ -36,7 +37,7 @@ namespace gnubase::time
 		std::vector<SignatureChange> changes;
 		changes.reserve(m_sections.size());
 		for (const Section& section : m_sections)
-			changes.push_back({section.bar, section.signature});
+			changes.push_back({section.bar, section.signature, section.clickPattern});
 		return changes;
 	}
 
@@ -51,6 +52,10 @@ namespace gnubase::time
 			const bool powerOfTwo = denominator >= 1 && denominator <= 16 && (denominator & (denominator - 1)) == 0;
 			if (change.signature.numerator < 1 || !powerOfTwo)
 				throw std::invalid_argument("invalid time signature");
+			if (change.clickPattern.size() > g_maxClickPatternClicks ||
+				std::any_of(change.clickPattern.begin(), change.clickPattern.end(),
+					[](uint8_t accent) { return accent > g_clickPatternAccents; }))
+				throw std::invalid_argument("invalid signature event click pattern");
 			Ticks start = 0;
 			if (!m_sections.empty())
 			{
@@ -59,8 +64,8 @@ namespace gnubase::time
 					throw std::invalid_argument("signature changes must be in increasing order");
 				start = previous.start + ((change.bar - previous.bar) * previous.barLength);
 			}
-			m_sections.push_back(
-				{change.bar, start, change.signature.numerator * beatLength(change.signature), change.signature});
+			m_sections.push_back({change.bar, start, change.signature.numerator * beatLength(change.signature),
+				change.signature, change.clickPattern});
 		}
 	}
 
@@ -72,6 +77,11 @@ namespace gnubase::time
 	TimeSignature SignatureMap::signatureAt(Ticks tick) const
 	{
 		return detail::lastAtOrBefore(m_sections, &Section::start, tick).signature;
+	}
+
+	const std::vector<uint8_t>& SignatureMap::clickPatternAt(Ticks tick) const
+	{
+		return detail::lastAtOrBefore(m_sections, &Section::start, tick).clickPattern;
 	}
 
 	BarsBeats SignatureMap::toBarsBeats(Ticks tick, int displayTicksPerSixteenth) const
