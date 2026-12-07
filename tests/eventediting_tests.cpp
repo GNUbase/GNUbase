@@ -2574,6 +2574,137 @@ TEST_CASE(
 	CHECK(range().end == 307170);
 }
 
+TEST_CASE("with the Audio Segment Editing modifier, the range tool encompasses audio segments", "[unit]")
+{
+	// Reference manual pp. 248, 285: Ctrl+Shift with the Range Selection tool, a click on an audio event selects the
+	// automatically detected segment under the mouse, and a drag from one segment to another encompasses them whole.
+	Fixture f;
+	const uint64_t audio = f.call("project.get").at("tracks")[0].at("id").get<uint64_t>();
+	const uint64_t clip = f.call("project.get").at("clips")[0].at("id").get<uint64_t>();
+	// The event plays from 2 to 2.5 seconds; hitpoints at clip frames 4800 and 14400 play at 2.1 and 2.3 seconds.
+	f.call("clip.setHitpoints",
+		{{"clip", clip},
+			{"hitpoints",
+				{{{"position", 4800}, {"peak", -6.0}, {"intensity", 1.0}},
+					{{"position", 14400}, {"peak", -6.0}, {"intensity", 1.0}}}}});
+	REQUIRE(f.waitUntil(
+		[&f]
+		{
+			const Json hitpoints = f.display.project().at("clips")[0].at("hitpoints");
+			return hitpoints.size() == 2 && hitpoints[0].at("active").get<bool>() &&
+				hitpoints[1].at("active").get<bool>();
+		}));
+	f.display.setTool(ui::Tool::RangeSelection);
+	const auto range = [&f] { return f.display.range().value_or(ui::RangeSelection{}); };
+	// A click at 2.2 seconds, inside the segment from 2.1 to 2.3: that segment.
+	f.click(220, 20, {"ctrl", "shift"});
+	REQUIRE(f.display.range().has_value());
+	CHECK(range().start == 100800);
+	CHECK(range().end == 110400);
+	CHECK(range().tracks == std::vector<uint64_t>{audio});
+	// At 2.05 seconds, the segment from the event's start to the first hitpoint.
+	f.click(205, 20, {"ctrl", "shift"});
+	CHECK(range().start == 96000);
+	CHECK(range().end == 100800);
+	// At 2.45 seconds, the last segment.
+	f.click(245, 20, {"ctrl", "shift"});
+	CHECK(range().start == 110400);
+	CHECK(range().end == 120000);
+	// A drag from 2.2 to 2.4 seconds encompasses the segments it passes whole.
+	f.drag(220, 20, 240, 20, {"ctrl", "shift"});
+	CHECK(range().start == 100800);
+	CHECK(range().end == 120000);
+	// Without the modifier, a click there is a range of no length, as before.
+	f.click(220, 20);
+	CHECK(range().start == 105600);
+	CHECK(range().end == 105600);
+}
+
+TEST_CASE(
+	"with the Audio Segment Editing modifier, dragging a range's start or end moves it to a segment's edge", "[unit]")
+{
+	// Reference manual p. 288: hold the modifier and drag the start or end of the selection range to extend or reduce
+	// it to the start or end of an audio segment.
+	Fixture f;
+	const uint64_t clip = f.call("project.get").at("clips")[0].at("id").get<uint64_t>();
+	f.call("clip.setHitpoints",
+		{{"clip", clip},
+			{"hitpoints",
+				{{{"position", 4800}, {"peak", -6.0}, {"intensity", 1.0}},
+					{{"position", 14400}, {"peak", -6.0}, {"intensity", 1.0}}}}});
+	REQUIRE(f.waitUntil([&f] { return f.display.project().at("clips")[0].at("hitpoints").size() == 2; }));
+	f.display.setTool(ui::Tool::RangeSelection);
+	const auto range = [&f] { return f.display.range().value_or(ui::RangeSelection{}); };
+	// A plain range from 2.1 to 2.4 seconds.
+	f.drag(210, 20, 240, 20);
+	REQUIRE(f.display.range().has_value());
+	CHECK(range().start == 100800);
+	CHECK(range().end == 115200);
+	// Drag its end from 2.4 to 2.5 seconds with the modifier: to the segment's end at 2.5.
+	f.drag(240, 20, 250, 20, {"ctrl", "shift"});
+	CHECK(range().start == 100800);
+	CHECK(range().end == 120000);
+	// Drag its start from 2.1 towards 2.02 seconds with the modifier: to the nearest segment's start, at 2.0.
+	f.drag(210, 20, 202, 20, {"ctrl", "shift"});
+	CHECK(range().start == 96000);
+	CHECK(range().end == 120000);
+}
+
+TEST_CASE("the volume handle at the top of a selection range drags the volume of the audio in it", "[unit]")
+{
+	// Reference manual p. 402: drag the event volume handle at the top of the selection range to change the volume
+	// of the audio segments in it; range.volumeCurve is the engine command for it.
+	Fixture f;
+	const uint64_t audio = f.call("project.get").at("tracks")[0].at("id").get<uint64_t>();
+	f.display.setTool(ui::Tool::RangeSelection);
+	Rml::Element* handle = f.document.QuerySelector(".range-selection .range-volume");
+	REQUIRE(handle != nullptr);
+	CHECK_FALSE(handle->IsClassSet("shown"));
+	// A range over the audio event, from 2.05 to 2.45 seconds, on the audio track only.
+	f.drag(205, 20, 245, 20);
+	const auto range = [&f] { return f.display.range().value_or(ui::RangeSelection{}); };
+	REQUIRE(f.display.range().has_value());
+	CHECK(range().start == 98400);
+	CHECK(range().end == 117600);
+	CHECK(range().tracks == std::vector<uint64_t>{audio});
+	CHECK(handle->IsClassSet("shown"));
+	// The handle at the top middle, at 2.25 seconds: a press there drags the volume, not the range's edge.
+	Rml::Element* readout = f.document.QuerySelector(".volume-readout");
+	REQUIRE(readout != nullptr);
+	f.automation.press(std::nullopt, f.at(225, 2), ui::MouseButton::Left);
+	f.automation.move(std::nullopt, f.at(225, 12));
+	f.step();
+	CHECK(readout->IsClassSet("shown"));
+	CHECK(readout->GetInnerRML() == "-6.0 dB (-6.0)"); // 10 dp down the 40 dp range, from 0 dB half way up
+	CHECK(range().start == 98400);                     // the range didn't move
+	CHECK(range().end == 117600);
+	f.automation.release(std::nullopt, f.at(225, 12), ui::MouseButton::Left);
+	f.step();
+	CHECK_FALSE(readout->IsClassSet("shown"));
+	// The audio in the range plays at -6 dB there: a curve from clip frame 2400 to 21600.
+	REQUIRE(f.waitUntil([&f] { return !f.audioEvents()[0].at("volumeCurve").empty(); }));
+	bool atStart = false;
+	bool atEnd = false;
+	const Json curve = f.audioEvents()[0].at("volumeCurve");
+	for (const Json& point : curve)
+	{
+		if (point.at("position") == 2400 && std::abs(point.at("volume").get<double>() + 6.0) < 0.1)
+			atStart = true;
+		if (point.at("position") == 21600 && std::abs(point.at("volume").get<double>() + 6.0) < 0.1)
+			atEnd = true;
+	}
+	CHECK(atStart);
+	CHECK(atEnd);
+	// One undo step.
+	f.call("history.undo");
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("volumeCurve").empty(); }));
+	// A range over the MIDI track only crosses no audio, so it shows no handle.
+	f.drag(205, 60, 245, 60);
+	REQUIRE(f.display.range().has_value());
+	CHECK(range().tracks == std::vector<uint64_t>{f.call("project.get").at("tracks")[1].at("id").get<uint64_t>()});
+	CHECK_FALSE(handle->IsClassSet("shown"));
+}
+
 TEST_CASE("a press runs the edits still waiting for a range's zero crossings after two seconds on the range as it is",
 	"[unit][slow]")
 {

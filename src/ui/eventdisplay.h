@@ -510,6 +510,7 @@ namespace gnubase::ui
 			Range,         // a selection range
 			RangeMove,     // the selection range's contents, or a copy of them, from m_dragRange
 			RangeEdge,     // m_rangeEdge of the selection range, from m_dragRange
+			RangeVolume,   // the volume handle at the top of the selection range (reference manual p. 402)
 			DrawPart,      // a new MIDI part
 			Comp,          // brings what it is released on to the front, or comps the range dragged on a lane
 			Play,          // auditions or scrubs until the mouse is released
@@ -872,6 +873,17 @@ namespace gnubase::ui
 		void volumeUp();
 		// .volume-readout beside the dragged control: the pressed event's volume and its change since the press.
 		void showVolumeReadout();
+		// The volume handle at the top of the selection range (reference manual p. 402): a square at the top edge's
+		// middle, shown while the range crosses audio on its tracks; dragging it sets the volume of the audio in
+		// the range with range.volumeCurve, as the event volume control does with audioEvent.set.
+		std::optional<std::pair<double, double>> rangeVolumeHandle() const; // its middle, dp in the event lanes
+		bool rangeVolumeDown(double x, double y);
+		// A move of the handle dy dp from the press, fine with Shift (reference manual p. 402).
+		void rangeVolumeMove(double dy, bool fine);
+		void rangeVolumeUp();
+		// The volume in dB the handle's drag gives the audio in the range, from the volume it had at the press.
+		double rangeDraggedVolume() const;
+		void showRangeVolumeReadout(); // .volume-readout at the handle, while it is dragged
 		// The mouse wheel lines over x and y dp in the event lanes, with editing.wheelEventVolumeAndFades: the volume
 		// of the audio event there, with Shift its fades (p. 382). Whether there was one.
 		bool wheelVolume(double x, double y, double lines, bool fades);
@@ -968,6 +980,15 @@ namespace gnubase::ui
 			Bottom,
 		};
 		RangeEdge rangeEdgeAt(double x, double y) const;
+		// The selection range's box in dp in the event lanes (left, top, right, bottom), when its tracks show; as
+		// showRange places m_rangeElement.
+		std::optional<EditorBox> rangeBox() const;
+		// The starts and ends of the audio segments on these tracks' lanes, in project samples: each audio event's
+		// start and end and its hitpoints that count where they play divide it into segments (reference manual
+		// p. 248).
+		std::vector<int64_t> segmentBoundaries(const std::vector<uint64_t>& tracks) const;
+		// Whether an audio event crosses the selection range on one of its tracks.
+		bool rangeHasAudio() const;
 		// Where a RangeMove drag to x and y dp has the range from, and a RangeEdge drag.
 		RangeSelection movedRange(const RangeSelection& from, double x, double y) const;
 		RangeSelection resizedRange(const RangeSelection& from, double x, double y) const;
@@ -1176,6 +1197,7 @@ namespace gnubase::ui
 		bool m_dragMoved = false;
 		double m_dragDy = 0.0;             // dp, dragging the event volume, a curve point or a crossfade
 		double m_volumeDy = 0.0;           // dp from the press to the mouse, dragging the event volume
+		double m_rangeVolumeBase = 0.0;    // dB the audio in the range plays at, at the press of its volume handle
 		std::optional<size_t> m_dragPoint; // the curve point dragged, none for a new one
 		std::optional<size_t> m_dragBend;  // the curve point whose bend to the next one a drag changes
 		bool m_curveRectangle = false;     // a drag off the points selects those in a rectangle (p. 400)
@@ -1252,6 +1274,7 @@ namespace gnubase::ui
 		std::map<std::string, std::string> m_toolModifiers;
 		bool m_modifiersKnown = false; // changed since they were asked for
 		Rml::Element* m_rangeElement = nullptr;
+		Rml::Element* m_rangeVolume = nullptr; // the volume handle at the top of the selection range, in it
 		Rml::Element* m_rectangle = nullptr;
 		std::vector<Rml::Element*> m_toolButtons;  // the document's
 		std::vector<Rml::Element*> m_stateButtons; // the toolbar's Deactivate All buttons (button[deactivate])
