@@ -1750,8 +1750,9 @@ TEST_CASE("the trim tool trims the notes' bars in the event display, one or alon
 
 	// With Ctrl (Cmd) the line is vertical at the press, cutting every note it crosses at the same time: the high
 	// note at nine twentieths of the bar; the low one's bar doesn't reach there.
-	f.app.ui().drag(f.window, f.point(f.xAt(high + " .list-event-lane", 0.45), f.middle(high + " .list-event-lane")),
-		f.point(f.xAt(low + " .list-event-lane", 0.45), f.middle(low + " .list-event-lane")), {"ctrl"});
+	f.app.ui().drag(f.window,
+		Fixture::point(f.xAt(high + " .list-event-lane", 0.45), f.middle(high + " .list-event-lane")),
+		Fixture::point(f.xAt(low + " .list-event-lane", 0.45), f.middle(low + " .list-event-lane")), {"ctrl"});
 	f.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(f.app.waitUntil([&] { return near(note(f.high).at("length").get<int64_t>(), 3 * g_quarter / 10); }));
 	CHECK(near(note(f.low).at("length").get<int64_t>(), g_quarter / 2));

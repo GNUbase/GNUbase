@@ -1989,31 +1989,37 @@ namespace gnubase::ui
 				cut(*m_pressed, m_pressedAt);
 		}
 		else if (Rml::Element* root = m_root.get(); root != nullptr)
+		{
 			if (Rml::Element* rows = root->QuerySelector(".list-editor-rows"); rows != nullptr)
 			{
 				// The rows among the children: the trim line itself is one of them while it is dragged.
-				std::vector<Rml::Element*> rowElements;
+				std::vector<int> rowIndices;
 				for (int i = 0; i < rows->GetNumChildren(); ++i)
-					if (Rml::Element* child = rows->GetChild(i); child->IsClassSet("list-row"))
-						rowElements.push_back(child);
+					if (rows->GetChild(i)->IsClassSet("list-row"))
+						rowIndices.push_back(i);
 				const Rml::Vector2f origin = rows->GetAbsoluteOffset(Rml::BoxArea::Border);
 				const float high = std::max(rows->GetBox().GetSize(Rml::BoxArea::Border).y, 1.0F);
-				const int count = static_cast<int>(rowElements.size());
-				const float from = (m_pressY - origin.y) / high * count;
-				const float to = (event.GetParameter("mouse_y", 0.0F) - origin.y) / high * count;
+				const int count = static_cast<int>(rowIndices.size());
+				const float shown = static_cast<float>(count);
+				const float from = (m_pressY - origin.y) / high * shown;
+				const float to = (event.GetParameter("mouse_y", 0.0F) - origin.y) / high * shown;
 				const bool vertical = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
 				const float endX = vertical ? m_pressX : event.GetParameter("mouse_x", 0.0F);
 				const int first = std::clamp(static_cast<int>(std::floor(std::min(from, to))), 0, count - 1);
 				const int last = std::clamp(static_cast<int>(std::floor(std::max(from, to))), 0, count - 1);
 				for (int i = first; i <= last; ++i)
 				{
-					const Row* row = rowOf(rowElements[static_cast<size_t>(i)]);
+					Rml::Element* element = rows->GetChild(rowIndices[static_cast<size_t>(i)]);
+					const Row* row = rowOf(element);
 					if (row == nullptr)
 						continue;
-					const float along = first == last ? 1.0F : std::clamp((i + 0.5F - from) / (to - from), 0.0F, 1.0F);
+					const float along = first == last
+						? 1.0F
+						: std::clamp((static_cast<float>(i) + 0.5F - from) / (to - from), 0.0F, 1.0F);
 					cut(*row, ticksAt(m_pressX + (along * (endX - m_pressX)), m_laneLeft, m_laneWidth));
 				}
 			}
+		}
 		edit(std::move(changes));
 	}
 
