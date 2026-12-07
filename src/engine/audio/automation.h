@@ -31,6 +31,8 @@ namespace gnubase::engine
 	// along curves in straight pieces of this length (and along straight ramps exactly), instrument parameters get
 	// their value at each of these frames, and MIDI controllers get theirs where their MIDI 1.0 value changes.
 	inline constexpr uint32_t g_automationInterval = 64;
+	// Send level events travel with the fader's events, below the strip's parameter ids.
+	inline constexpr uint32_t g_sendEvents = 128;
 
 	// From 0 to 1 as x goes from 0 to 1, bent by curve (-1 to 1): how a curve segment of automation ramps (see
 	// AutomationShape::Curve). (1 - e^(-kx)) / (1 - e^(-k)) with k = 6 * curve.
@@ -342,6 +344,7 @@ namespace gnubase::engine
 	struct ChannelState
 	{
 		AutomationPlayer automation;
+		std::array<ParameterRamp, g_maxSends> sendLevels;
 		StripSections sections;
 		std::shared_ptr<ChannelFader> fader = std::make_shared<ChannelFader>();
 		// An input or output bus's fader, as a linear gain: the bus node's BusStrip glides along it, and it keeps
@@ -407,6 +410,7 @@ namespace gnubase::engine
 			std::atomic<float> gain{-1.0f};
 			ObjectId destination = 0;
 			bool preFader = false;
+			bool on = false; // audio thread: whether the last processed block's send was switched on
 		};
 		std::array<std::array<SendGain, 2>, g_maxSends> sends;
 		uint64_t sendsProject = 0; // the command thread's: the project of the destinations (RenderSnapshot::opened)
@@ -521,6 +525,8 @@ namespace gnubase::engine
 			m_tap = std::move(tap);
 			m_tapFollowsMute = followMute;
 		}
+		// The source writes automated send gains before the send nodes read them.
+		void tapSendLevels(std::shared_ptr<PreFaderTap> levels) { m_sendLevels = std::move(levels); }
 		// Command thread, before the graph compiles: where the strip leaves its audio at point in every block, for an
 		// offline render. Source is for the strip that runs the source, the others for the one with the fader.
 		void tapRender(std::shared_ptr<PreFaderTap> tap, RenderPoint point)
@@ -604,7 +610,8 @@ namespace gnubase::engine
 		// The events of m_sourceEvents that the automation sent again in this block (AutomationPlayer::play), which a
 		// MIDI track's mute lets go before what it kept; no room on other strips (playsMidiTrack).
 		graph::EventBuffer m_sentAgain;
-		std::shared_ptr<PreFaderTap> m_tap;    // or none, without pre-fader sends
+		std::shared_ptr<PreFaderTap> m_tap; // or none, without pre-fader sends
+		std::shared_ptr<PreFaderTap> m_sendLevels;
 		bool m_tapFollowsMute = false;         // the fader's mute applies to m_tap
 		std::shared_ptr<PreFaderTap> m_render; // or none, while nothing renders from the channel
 		RenderPoint m_renderPoint = RenderPoint::Strip;
@@ -628,7 +635,8 @@ namespace gnubase::engine
 	{
 	public:
 		SendStrip(std::shared_ptr<ChannelState> state, int number, int slot, float gain,
-			std::shared_ptr<PreFaderTap> tap, bool fromSilence);
+			std::shared_ptr<PreFaderTap> tap, bool fromSilence, std::shared_ptr<PreFaderTap> levels = {},
+			bool on = false);
 
 		void process(const graph::ProcessContext& context) noexcept override;
 
@@ -639,6 +647,8 @@ namespace gnubase::engine
 		float m_gain = 0.0f;
 		std::shared_ptr<PreFaderTap> m_tap;
 		bool m_fromSilence = false; // audio thread: until the first block
+		std::shared_ptr<PreFaderTap> m_levels;
+		bool m_on = false;
 	};
 
 	// The processor of a VCA fader's meter node (graph::NodeKind::VcaMeter), which measures the sum of the outputs of

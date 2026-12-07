@@ -1670,7 +1670,23 @@ namespace gnubase::engine
 			// The send nodes come in the order of the channels and their sends, then those gliding out
 			// (graph::describe).
 			std::shared_ptr<PreFaderTap> tap;
-			const auto addSend = [&](size_t number, size_t slot, float gain, bool preFader, bool fromSilence)
+			std::shared_ptr<PreFaderTap> levels;
+			const auto automatedSend = [&channel](size_t number)
+			{
+				return std::any_of(channel.automation.begin(), channel.automation.end(),
+					[number](const RenderAutomationLane& lane)
+					{
+						return lane.target.type == AutomationTargetType::SendLevel && lane.target.number == number + 1;
+					});
+			};
+			if (std::any_of(channel.sends.begin(), channel.sends.end(), [&automatedSend](const RenderSend& send)
+					{ return automatedSend(static_cast<size_t>(send.number)); }))
+			{
+				levels = std::make_shared<PreFaderTap>(static_cast<int>(g_maxSends));
+				sourceStrip->tapSendLevels(levels);
+			}
+			const auto addSend =
+				[&](size_t number, size_t slot, float gain, bool preFader, bool fromSilence, bool on = false)
 			{
 				if (preFader && !tap)
 				{
@@ -1679,8 +1695,9 @@ namespace gnubase::engine
 				}
 				while (desc.nodes[sendNode].kind != graph::NodeKind::Send)
 					++sendNode;
-				desc.nodes[sendNode++].processor = std::make_shared<SendStrip>(state, static_cast<int>(number),
-					static_cast<int>(slot), gain, preFader ? tap : nullptr, fromSilence);
+				desc.nodes[sendNode++].processor =
+					std::make_shared<SendStrip>(state, static_cast<int>(number), static_cast<int>(slot), gain,
+						preFader ? tap : nullptr, fromSilence, on && automatedSend(number) ? levels : nullptr, on);
 			};
 			// A send keeps the gain slot that has its destination. A new destination takes the other slot, which
 			// isn't gliding out, and the send glides into it from silence once the channel played.
@@ -1708,7 +1725,7 @@ namespace gnubase::engine
 					}
 				// Mute Pre-Send when Mute (reference manual p. 1623) mutes pre-fader sends through the tap, which the
 				// fader's mute scales, from the mute button as from mute automation.
-				addSend(number, slot, send.gain, send.preFader, fromSilence);
+				addSend(number, slot, send.gain, send.preFader, fromSilence, send.on && !channel.quiet);
 				next[number][slot] = {destination, send.preFader};
 			}
 			for (const GoingSend& send : going)

@@ -112,8 +112,14 @@ namespace gnubase::engine
 				for (const processors::ParameterInfo& parameter : instrument->parameters)
 					parameters.push_back({{AutomationTargetType::Instrument, parameter.id, 0, 0, 0}, parameter});
 			if (channel.format != ChannelFormat::None)
+			{
 				for (const processors::ParameterInfo& parameter : stripParameters())
 					parameters.push_back({{AutomationTargetType::Strip, parameter.id, 0, 0, 0}, parameter});
+				for (uint8_t number = 1; number <= g_maxSends; ++number)
+					parameters.push_back({{AutomationTargetType::SendLevel, 0, number, 0, 0},
+						{0, "Send " + std::to_string(number) + " level", g_minChannelVolume, project.maxVolume, 0.0,
+							"dB", false, {}}});
+			}
 			// The MIDI effects in its MIDI insert and send slots.
 			for (uint8_t number = 0; number < 2 * midi::g_effectSlots; ++number)
 				if (const processors::BuiltinInfo* effect =
@@ -143,16 +149,17 @@ namespace gnubase::engine
 					*type != AutomationTargetType::PanLeft && *type != AutomationTargetType::PanRight &&
 					*type != AutomationTargetType::Mute && *type != AutomationTargetType::Instrument &&
 					*type != AutomationTargetType::Plugin && *type != AutomationTargetType::Strip &&
-					*type != AutomationTargetType::MidiEffect))
+					*type != AutomationTargetType::MidiEffect && *type != AutomationTargetType::SendLevel))
 				throw CommandError("target.type must be volume, pan, panLeft, panRight, mute, instrument, plugin, "
-								   "strip or midiEffect");
+								   "strip, midiEffect or sendLevel");
 			const bool plugin = *type == AutomationTargetType::Plugin;
 			const bool effect = *type == AutomationTargetType::MidiEffect;
+			const bool send = *type == AutomationTargetType::SendLevel;
 			const bool parameter =
 				*type == AutomationTargetType::Instrument || *type == AutomationTargetType::Strip || plugin || effect;
 			for (const auto& item : json.items())
 				require(item.key() == "type" || (item.key() == "parameter" && parameter) ||
-						(item.key() == "slot" && plugin) || (item.key() == "number" && effect),
+						(item.key() == "slot" && plugin) || (item.key() == "number" && (effect || send)),
 					"target." + item.key() + " doesn't belong to a " + json.at("type").get<std::string>() + " target");
 			AutomationTarget result;
 			result.type = *type;
@@ -173,6 +180,13 @@ namespace gnubase::engine
 				require(json.contains("number") && json.at("number").is_number_integer() &&
 						json.at("number").get<int64_t>() >= 0 && json.at("number").get<int64_t>() < 8,
 					"target.number must be a MIDI slot, 0 to 3 the inserts, 4 to 7 the sends");
+				result.number = json.at("number").get<uint8_t>();
+			}
+			if (send)
+			{
+				require(json.contains("number") && json.at("number").is_number_integer() &&
+						json.at("number").get<int64_t>() >= 1 && json.at("number").get<int64_t>() <= g_maxSends,
+					"target.number must be an audio send, 1 to 8");
 				result.number = json.at("number").get<uint8_t>();
 			}
 			return result;
@@ -224,6 +238,8 @@ namespace gnubase::engine
 			}
 			switch (parameter.target.type)
 			{
+			case AutomationTargetType::SendLevel:
+				return channel.sends[parameter.target.number - 1].level;
 			case AutomationTargetType::Volume:
 				return channel.volume;
 			case AutomationTargetType::Pan:
@@ -259,6 +275,9 @@ namespace gnubase::engine
 			}
 			switch (parameter.target.type)
 			{
+			case AutomationTargetType::SendLevel:
+				channel.sends[parameter.target.number - 1].level = value;
+				break;
 			case AutomationTargetType::Volume:
 				channel.volume = value;
 				break;
@@ -443,6 +462,8 @@ namespace gnubase::engine
 			for (const ChannelParameter& parameter : channelParameters(project, channel))
 			{
 				std::string group = "Channel";
+				if (parameter.target.type == AutomationTargetType::SendLevel)
+					group = "Sends";
 				if (parameter.target.type == AutomationTargetType::Instrument)
 					group = processors::findBuiltin(channel.instrument)->name;
 				else if (parameter.target.type == AutomationTargetType::Plugin)
@@ -893,8 +914,8 @@ namespace gnubase::engine
 			{{"type",
 				 {{"type", "string"},
 					 {"enum",
-						 {"volume", "pan", "panLeft", "panRight", "mute", "instrument", "plugin", "strip",
-							 "midiEffect"}}}},
+						 {"volume", "pan", "panLeft", "panRight", "mute", "instrument", "plugin", "strip", "midiEffect",
+							 "sendLevel"}}}},
 				{"parameter", {{"type", "integer"}, {"minimum", 0}, {"maximum", UINT32_MAX}}},
 				{"slot", {{"type", "integer"}, {"minimum", 0}}}, {"number", {{"type", "integer"}, {"minimum", 0}}}},
 			{"type"});
@@ -905,7 +926,8 @@ namespace gnubase::engine
 			{"parameter.list", 1,
 				"The automatable parameters of a channel: on channels with audio the fader's volume (in dB, up to the "
 				"project's maxVolume), pan, panLeft and panRight (-1 to 1, see channel.set) and mute (0 off, 1 on, the "
-				"channel's mute button), and on instrument tracks the parameters of their built-in instrument (see "
+				"channel's mute button), audio send levels (sendLevel, number 1-8, in dB), and on instrument tracks "
+				"the parameters of their built-in instrument (see "
 				"processor.list), then on channels with audio the channel strip's sections (targets of type strip: the "
 				"pre section's gain, phase and low and high cut, the equalizer's bypass and bands and the gate, "
 				"compressor and limiter, the values channel.set changes in pre, eq and strip; switches are 0 or 1, "
@@ -1054,8 +1076,8 @@ namespace gnubase::engine
 			{{"type",
 				 {{"type", "string"},
 					 {"enum",
-						 {"volume", "pan", "panLeft", "panRight", "mute", "instrument", "plugin", "strip",
-							 "midiEffect"}}}},
+						 {"volume", "pan", "panLeft", "panRight", "mute", "instrument", "plugin", "strip", "midiEffect",
+							 "sendLevel"}}}},
 				{"parameter", {{"type", "integer"}, {"minimum", 0}, {"maximum", UINT32_MAX}}},
 				{"slot", {{"type", "integer"}, {"minimum", 0}}}, {"number", {{"type", "integer"}, {"minimum", 0}}}},
 			{"type"});

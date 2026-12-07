@@ -2291,3 +2291,37 @@ TEST_CASE("every built-in plugin parameter is saved with a unit DAWproject allow
 	}
 	CHECK(slots == set.size());
 }
+
+TEST_CASE("audio send automation survives the DAWproject XML fallback", "[integration][send-automation]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json audio = run(client, "track.add", {{"type", "audio"}});
+	const Json effect = run(client, "track.add", {{"type", "effect"}}).at("channel").at("id");
+	run(client, "channel.set",
+		{{"channel", audio.at("channel").at("id")}, {"sends", {{{"send", 8}, {"destination", effect}, {"on", true}}}}});
+	const Json lane = run(client, "automationLane.add",
+		{{"track", audio.at("track").at("id")}, {"target", {{"type", "sendLevel"}, {"number", 8}}}})
+						  .at("lane")
+						  .at("id");
+	run(client, "automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", -12.0}, {"shape", "linear"}},
+					{{"position", 960}, {"value", -3.0}, {"shape", "step"}}}}});
+	const test::TempDir dir;
+	const std::string path = (dir.path() / "send-curve.dawproject").u8string();
+	run(client, "project.save", {{"path", path}});
+	auto entries = readZip(path);
+	REQUIRE(entries.erase("gnubase.json") == 1);
+	writeZip(path, entries);
+	run(client, "project.load", {{"path", path}});
+	const Json automation = run(client, "project.get").at("automation");
+	REQUIRE(automation.size() == 1);
+	// XML packs configured sends into consecutive slots; the curve follows the send's Volume parameter.
+	CHECK(automation.at(0).at("target") == Json{{"type", "sendLevel"}, {"number", 1}});
+	const Json& points = automation.at(0).at("points");
+	REQUIRE(points.size() == 2);
+	CHECK(std::abs(points.at(0).at("value").get<double>() + 12.0) < 1e-9);
+	CHECK(std::abs(points.at(1).at("value").get<double>() + 3.0) < 1e-9);
+}

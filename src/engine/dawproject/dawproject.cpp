@@ -885,7 +885,9 @@ namespace gnubase::engine
 					track.type == TrackType::Midi;
 				std::vector<const AutomationLane*> automation;
 				for (const auto& [id, lane] : m_project.automation)
-					if (lane.track == track.id && exportable(lane.target))
+					if (lane.track == track.id && exportable(lane.target) &&
+						(lane.target.type != AutomationTargetType::SendLevel ||
+							m_project.channels.at(track.channel).sends[lane.target.number - 1].destination != 0))
 						automation.push_back(&lane);
 				if (!events && automation.empty())
 					return;
@@ -921,7 +923,7 @@ namespace gnubase::engine
 				pugi::xml_node points = trackLanes.append_child("Points");
 				points.append_attribute("id") = xmlId("al", lane.id).c_str();
 				const char* unit = "normalized";
-				if (target.type == AutomationTargetType::Volume)
+				if (target.type == AutomationTargetType::Volume || target.type == AutomationTargetType::SendLevel)
 					unit = "linear";
 				if (!mute)
 					points.append_attribute("unit") = unit;
@@ -929,6 +931,10 @@ namespace gnubase::engine
 				const ObjectId channel = track.channel;
 				switch (target.type)
 				{
+				case AutomationTargetType::SendLevel:
+					element.append_attribute("parameter") =
+						(xmlId("cs", channel) + "_" + std::to_string(target.number) + "v").c_str();
+					break;
 				case AutomationTargetType::Volume:
 					element.append_attribute("parameter") = xmlId("cv", channel).c_str();
 					break;
@@ -966,7 +972,7 @@ namespace gnubase::engine
 				}
 				const auto value = [&target](double v)
 				{
-					if (target.type == AutomationTargetType::Volume)
+					if (target.type == AutomationTargetType::Volume || target.type == AutomationTargetType::SendLevel)
 						return volumeToGain(v);
 					return target.type == AutomationTargetType::Pan ? panToNormalized(v) : v;
 				};
@@ -1583,6 +1589,8 @@ namespace gnubase::engine
 					send.preFader = std::string(node.attribute("type").as_string("post")) == "pre";
 					send.on = node.child("Enable").attribute("value").as_bool(true);
 					const pugi::xml_node volume = node.child("Volume");
+					if (const pugi::xml_attribute id = volume.attribute("id"))
+						m_sendParameters[id.as_string()] = {channel.track, static_cast<uint8_t>(index + 1)};
 					const double value = finiteNumber(volume.attribute("value"), 1.0);
 					send.level = std::string(volume.attribute("unit").as_string("linear")) == "decibel"
 						? std::clamp(value, g_minChannelVolume, m_project.maxVolume)
@@ -1663,10 +1671,20 @@ namespace gnubase::engine
 				if (const pugi::xml_attribute parameter = target.attribute("parameter"))
 				{
 					const auto found = m_parameters.find(parameter.as_string());
-					if (found == m_parameters.end())
+					if (found != m_parameters.end())
+					{
+						track = found->second.first;
+						automated.type = found->second.second;
+					}
+					else if (const auto send = m_sendParameters.find(parameter.as_string());
+						send != m_sendParameters.end())
+					{
+						track = send->second.first;
+						automated.type = AutomationTargetType::SendLevel;
+						automated.number = send->second.second;
+					}
+					else
 						return;
-					track = found->second.first;
-					automated.type = found->second.second;
 				}
 				else
 				{
@@ -1729,6 +1747,7 @@ namespace gnubase::engine
 					switch (automated.type)
 					{
 					case AutomationTargetType::Volume:
+					case AutomationTargetType::SendLevel:
 						point.value = unit == "decibel" ? std::clamp(value, g_minChannelVolume, m_project.maxVolume)
 														: gainToVolume(value, m_project.maxVolume);
 						break;
@@ -2264,6 +2283,7 @@ namespace gnubase::engine
 			std::map<ObjectId, std::vector<ObjectId>> m_warpedCopies; // a file's clip -> the copies readWarps made
 			// project.xml parameter id -> the track whose channel has it, and which one it is
 			std::map<std::string, std::pair<ObjectId, AutomationTargetType>> m_parameters;
+			std::map<std::string, std::pair<ObjectId, uint8_t>> m_sendParameters;
 			std::map<std::string, std::string> m_resolved; // media path in project.xml -> path on disk
 			std::set<files::FileIdentity> m_extracted;     // the files this load extracted, for freeTarget
 		};
