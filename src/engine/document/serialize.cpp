@@ -2563,17 +2563,18 @@ namespace gnubase::engine
 				std::numeric_limits<time::Ticks>::max(), true);
 			return note;
 		}
-	}
 
-	// The channels a mixer view locks to a side of its fader section; files from before #542 have none.
-	std::vector<ObjectId> lockedIdsFromJson(const Json& view, const char* key)
-	{
-		std::vector<ObjectId> result;
-		if (const auto found = view.find(key); found != view.end() && found->is_array())
-			for (const Json& id : *found)
-				if (id.is_number_unsigned())
-					result.push_back(id.get<ObjectId>());
-		return result;
+		// The channels a mixer view locks to a side of its fader section; files from before #542 have none.
+		std::vector<ObjectId> lockedIdsFromJson(const Json& view, const char* key)
+		{
+			std::vector<ObjectId> result;
+			if (const auto found = view.find(key); found != view.end() && found->is_array())
+				for (const Json& id : *found)
+					if (id.is_number_unsigned())
+						result.push_back(id.get<ObjectId>());
+			return result;
+		}
+
 	}
 
 	Project projectFromJson(const Json& json)

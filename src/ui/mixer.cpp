@@ -97,7 +97,7 @@ namespace gnubase::ui
 		{
 			for (const Rml::Element* element = &target; element != nullptr; element = element->GetParentNode())
 			{
-				const std::string id = element->GetId();
+				const Rml::String& id = element->GetId();
 				if (id == "mixer-undo" || id == "mixer-redo")
 					return element;
 			}
