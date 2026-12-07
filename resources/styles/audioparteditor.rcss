@@ -199,3 +199,19 @@
 {
 	display: none;
 }
+
+/* Rectangle geometry comes from the pointer and the visible lanes. Themes supply its border and fill. */
+#audio-part-editor-window .ape-rectangle,
+#audio-part-editor-lower .ape-rectangle
+{
+	display: none;
+	position: absolute;
+	box-sizing: border-box;
+	pointer-events: none;
+}
+
+#audio-part-editor-window .ape-rectangle.shown,
+#audio-part-editor-lower .ape-rectangle.shown
+{
+	display: block;
+}
