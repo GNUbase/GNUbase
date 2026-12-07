@@ -5,6 +5,7 @@
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
 #include "engine/engine.h"
+#include "engine/metronome/metronomesettings.h"
 
 #include <algorithm>
 #include <string>
@@ -104,6 +105,8 @@ namespace gnubase::engine
 				found->signature = signature;
 			else
 				changes.push_back({bar, signature});
+			if (parameters.contains("clickPattern"))
+				findBar(changes, bar)->clickPattern = metronome::clickPatternFromJson(parameters.at("clickPattern"));
 			Json result = setSignatures(project, std::move(changes), context);
 			result["bar"] = bar;
 			return result;
@@ -133,6 +136,8 @@ namespace gnubase::engine
 					change.signature.numerator = checkedNumerator(item.at("numerator"));
 				if (item.contains("denominator"))
 					change.signature.denominator = checkedDenominator(item.at("denominator"));
+				if (item.contains("clickPattern"))
+					change.clickPattern = metronome::clickPatternFromJson(item.at("clickPattern"));
 			}
 			return setSignatures(project, std::move(changes), context);
 		}
@@ -154,8 +159,12 @@ namespace gnubase::engine
 	{
 		Json signatures = Json::array();
 		for (const time::SignatureChange& change : project.signatures.changes())
+		{
 			signatures.push_back({{"bar", change.bar}, {"numerator", change.signature.numerator},
 				{"denominator", change.signature.denominator}});
+			if (!change.clickPattern.empty())
+				signatures.back()["clickPattern"] = change.clickPattern;
+		}
 		return signatures;
 	}
 
@@ -165,7 +174,8 @@ namespace gnubase::engine
 		const Json valueSchema = {{"type", "integer"}};
 		const Json signaturesSchema = {{"type", "array"},
 			{"items",
-				objectSchema({{"bar", barSchema}, {"numerator", valueSchema}, {"denominator", valueSchema}},
+				objectSchema({{"bar", barSchema}, {"numerator", valueSchema}, {"denominator", valueSchema},
+								 {"clickPattern", metronome::clickPatternSchema()}},
 					{"bar", "numerator", "denominator"})}};
 		const Json result = {{"type", "object"}, {"properties", {{"signatures", signaturesSchema}, {"bar", barSchema}}},
 			{"required", {"signatures"}}};
@@ -177,9 +187,12 @@ namespace gnubase::engine
 				"there. The bars from there to the next event have that signature; a short first bar is a pickup "
 				"bar. Musical positions stay in ticks, so events, parts and markers keep theirs while the bars move "
 				"under them. Returns the bar and the project's signatures as project.get and signature.changed "
-				"report them. Refused while the signature track is locked (track.set lock).",
+				"report them. Optional clickPattern assigns 1-64 equal clicks per bar, accents 1-4 or 0 for mute; "
+				"an empty array inherits the project-wide pattern, and omitting it keeps an existing event's pattern. "
+				"The pattern belongs to this event until the next event, and is undoable with it. "
+				"Refused while the signature track is locked (track.set lock).",
 				objectSchema({{"bar", {{"type", {"integer", "string"}}}}, {"numerator", valueSchema},
-								 {"denominator", valueSchema}},
+								 {"denominator", valueSchema}, {"clickPattern", metronome::clickPatternSchema()}},
 					{"bar", "numerator", "denominator"}),
 				result, false},
 			addSignature);
@@ -187,12 +200,16 @@ namespace gnubase::engine
 			{"signature.set", 1,
 				"Changes time signature events, each named by its bar: to moves it to another bar (the first stays at "
 				"bar 0, and no two events share a bar), numerator and denominator change its signature. All changes "
-				"happen at once. Refused while the signature track is locked.",
+				"happen at once. clickPattern assigns 1-64 equal clicks per bar with accents 1-4 or 0 for mute; "
+				"an empty array resets the event to the project-wide pattern for its signature. Omitted fields stay. "
+				"Patterns move with their events; each command is one undo step. Refused while the signature track is "
+				"locked.",
 				objectSchema({{"events",
 								 {{"type", "array"},
 									 {"items",
 										 objectSchema({{"bar", barSchema}, {"to", barSchema},
-														  {"numerator", valueSchema}, {"denominator", valueSchema}},
+														  {"numerator", valueSchema}, {"denominator", valueSchema},
+														  {"clickPattern", metronome::clickPatternSchema()}},
 											 {"bar"})}}}},
 					{"events"}),
 				result, false},

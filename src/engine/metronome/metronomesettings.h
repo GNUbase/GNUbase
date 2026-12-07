@@ -16,8 +16,8 @@ namespace gnubase::engine::metronome
 	using ObjectId = uint64_t;
 
 	// Accents, from 1 (the sound of a bar's first beat) to 4. A pattern's clicks each use one of them, or none.
-	inline constexpr int g_accents = 4;
-	inline constexpr int g_maxClicks = 64; // clicks in a pattern
+	inline constexpr int g_accents = time::g_clickPatternAccents;
+	inline constexpr int g_maxClicks = time::g_maxClickPatternClicks; // clicks in a pattern
 	inline constexpr int g_maxCountInBars = 16;
 	inline constexpr double g_minLevel = -144.0; // dB, silence
 	inline constexpr double g_maxLevel = 6.0;
@@ -102,6 +102,9 @@ namespace gnubase::engine::metronome
 
 	// A click per beat: the first one with accent 1, the others with accent 2.
 	ClickPattern defaultPattern(time::TimeSignature signature);
+	// An event override, empty to inherit. Invalid JSON throws std::invalid_argument before narrowing accents.
+	Json clickPatternSchema();
+	std::vector<uint8_t> clickPatternFromJson(const Json& json);
 	// The signature's pattern in settings, or its default pattern.
 	ClickPattern patternFor(const MetronomeSettings& settings, time::TimeSignature signature);
 

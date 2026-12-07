@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The signature track and its time signature events (#156).
 #include "engine/document/rendersnapshot.h"
+#include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/time/signaturemap.h"
 #include "testutils/testutils.h"
@@ -66,6 +67,124 @@ namespace
 			changes.push_back(
 				{item.at("bar").get<int64_t>(), {item.at("numerator").get<int>(), item.at("denominator").get<int>()}});
 		return gnubase::time::SignatureMap(changes);
+	}
+}
+
+TEST_CASE("signature events own independent click patterns with one undo step per edit", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "signature.add", change(2, 4, 4));
+	const Json settings = run(client, "metronome.get");
+	const Json original = run(client, "project.get").at("signatures");
+	eventNames(client);
+	run(client, "signature.set", {{"events", {{{"bar", 2}, {"clickPattern", {1, 0, 4}}}}}});
+	CHECK(eventNames(client) == std::vector<std::string>{"signature.changed", "history.changed"});
+	const Json edited = run(client, "project.get").at("signatures");
+	CHECK(!edited[0].contains("clickPattern"));
+	CHECK(edited[1].at("clickPattern") == Json::array({1, 0, 4}));
+	CHECK(run(client, "metronome.get") == settings);
+	run(client, "history.undo");
+	CHECK(run(client, "project.get").at("signatures") == original);
+	run(client, "history.redo");
+	CHECK(run(client, "project.get").at("signatures") == edited);
+	// Copying a pattern to another event keeps independent values, even in the same signature.
+	run(client, "signature.set", {{"events", {{{"bar", 0}, {"clickPattern", edited[1].at("clickPattern")}}}}});
+	run(client, "signature.set", {{"events", {{{"bar", 2}, {"to", 3}, {"clickPattern", {2, 3}}}}}});
+	CHECK(run(client, "project.get").at("signatures")[0].at("clickPattern") == Json::array({1, 0, 4}));
+	CHECK(run(client, "project.get").at("signatures")[1].at("clickPattern") == Json::array({2, 3}));
+	run(client, "signature.set", {{"events", {{{"bar", 3}, {"clickPattern", Json::array()}}}}});
+	CHECK(!run(client, "project.get").at("signatures")[1].contains("clickPattern"));
+	// Project-wide settings remain outside undo and survive undoing the event's pattern reset.
+	run(client, "metronome.set", {{"audio", {{"level", -7.0}}}});
+	run(client, "history.undo");
+	CHECK(run(client, "project.get").at("signatures")[1].at("clickPattern") == Json::array({2, 3}));
+	CHECK(run(client, "metronome.get").at("audio").at("level") == -7.0);
+	run(client, "signature.remove", {{"bars", {3}}});
+	run(client, "history.undo");
+	CHECK(run(client, "project.get").at("signatures")[1].at("clickPattern") == Json::array({2, 3}));
+}
+
+TEST_CASE("signature event click patterns validate atomically and respect the track lock", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	Json added = change(2, 7, 8);
+	added["clickPattern"] = {1, 2, 0};
+	run(client, "signature.add", added);
+	const Json before = run(client, "project.get");
+	for (const Json& bad :
+		{Json({-1}), Json({5}), Json({256}), Json({1.5}), Json("123"), Json(std::vector<int>(65, 2))})
+	{
+		reject(client, "signature.set",
+			{{"events", {{{"bar", 0}, {"clickPattern", {4}}}, {{"bar", 2}, {"clickPattern", bad}}}}});
+		CHECK(run(client, "project.get") == before);
+	}
+	const ObjectId track = addTrack(client, {{"type", "signature"}});
+	run(client, "track.set", {{"track", track}, {"lock", true}});
+	CHECK_THAT(reject(client, "signature.set", {{"events", {{{"bar", 2}, {"clickPattern", {1}}}}}}),
+		ContainsSubstring("locked"));
+}
+
+TEST_CASE("signature event click patterns survive native files and Process Bars", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	Json first = change(0, 4, 4);
+	first["clickPattern"] = {1, 0, 4};
+	run(client, "signature.add", first);
+	Json later = change(2, 3, 4);
+	later["clickPattern"] = {2, 3};
+	run(client, "signature.add", later);
+	const Json before = run(client, "project.get").at("signatures");
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "patterns.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	CHECK(run(client, "project.get").at("signatures") == before);
+	run(client, "tempo.processBars",
+		{{"bar", 1}, {"bars", 1}, {"type", "insert"}, {"numerator", 5}, {"denominator", 4}});
+	const Json inserted = run(client, "project.get").at("signatures");
+	CHECK(inserted[0].at("clickPattern") == first.at("clickPattern"));
+	CHECK(!inserted[1].contains("clickPattern"));
+	CHECK(inserted[2].at("bar") == 2);
+	CHECK(inserted[2].at("clickPattern") == first.at("clickPattern"));
+	CHECK(inserted[3].at("bar") == 3);
+	CHECK(inserted[3].at("clickPattern") == later.at("clickPattern"));
+	run(client, "tempo.processBars",
+		{{"bar", 1}, {"bars", 1}, {"type", "delete"}, {"numerator", 4}, {"denominator", 4}});
+	CHECK(run(client, "project.get").at("signatures").back().at("clickPattern") == later.at("clickPattern"));
+	Json project = toJson(newProject());
+	for (const Json& bad : {Json({-1}), Json({256}), Json({1.5}), Json(std::vector<int>(65, 2))})
+	{
+		project["signatures"][0]["clickPattern"] = bad;
+		CHECK_THROWS(projectFromJson(project));
+	}
+}
+
+TEST_CASE("Process Bars keeps patterns on existing and restored signature events", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	Json first = change(0, 4, 4);
+	first["clickPattern"] = {1, 0, 4};
+	run(client, "signature.add", first);
+	Json later = change(3, 4, 4);
+	later["clickPattern"] = {2, 3};
+	run(client, "signature.add", later);
+	const Json before = run(client, "project.get").at("signatures");
+	for (const char* type : {"replace", "reinterpret"})
+	{
+		run(client, "tempo.processBars",
+			{{"bar", 0}, {"bars", 1}, {"type", type}, {"numerator", 3}, {"denominator", 4}});
+		const Json after = run(client, "project.get").at("signatures");
+		CHECK(after[0].at("clickPattern") == first.at("clickPattern"));
+		CHECK(after[1].at("bar") == 1);
+		CHECK(after[1].at("clickPattern") == first.at("clickPattern"));
+		CHECK(after.back().at("clickPattern") == later.at("clickPattern"));
+		run(client, "history.undo");
+		CHECK(run(client, "project.get").at("signatures") == before);
 	}
 }
 

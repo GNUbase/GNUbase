@@ -132,6 +132,31 @@ includes `default`, the selected pattern's name or null for the standard fallbac
 uses its named Default pattern until a different selection is made. Selection, replacement, rename and deletion use the
 same atomic library update, preserving concurrent edits.
 
+## Signature-event patterns
+
+Each time signature event can own a `clickPattern`: 1-64 equally spaced clicks per bar, each with accent 1-4 or 0 for
+silence (reference manual pp. 163, 322, 1468-1470). `signature.add` accepts it when adding or replacing an event, and
+`signature.set` accepts it for each event named by its bar. Leaving the field out preserves an existing event's pattern.
+An empty array resets that event to the project-wide pattern for its signature, or the standard one-click-per-beat
+pattern if there is none. Events with equal signatures can have different patterns.
+
+Event patterns are project data: editing them is one undo step per command, like other signature-event edits, and the
+signature track's lock protects them. Moving or removing an event moves or removes its pattern; undo restores both.
+Reading an event's `clickPattern` and assigning it to another copies the values independently. Project-wide metronome
+settings and patterns retain their existing non-undo behavior.
+
+Playback uses the owning event's pattern until the next event, which can inherit the project-wide pattern again. A
+count-in using Time Signature at Record Start repeats the pattern of the event in force at the recording start, even
+when pre-roll starts in a different event. A count-in using the project position follows each event on its project
+timeline; a custom-signature count-in keeps the project-wide pattern. Audition still plays only the dialog's draft
+settings.
+
+The native project entry saves nonempty event patterns with their signature events; older files inherit the project-wide
+pattern. The standard DAWproject signature points have no pattern field. Process Bars preserves patterns on events it
+moves and on the signature it restores after the changed range; a new event starts without an override, while changing
+an existing event's signature keeps its pattern. The immutable signature map retains the accent vectors, which the audio
+thread reads without allocation or locking.
+
 ## Transport pattern controls
 
 Show Click Pattern in the transport bar or panel's section setup to reveal its optional pattern field (reference manual
@@ -149,7 +174,9 @@ replacing the project closes it too. Existing click activation, sounds, routing 
 The controls cache metronome settings and use the transport's cached time maps, without full project reads on pattern or
 level edits. The compact layout fits a 1024x600 window and scrolls in shorter windows.
 
-Patterns per signature event and grid line emphasis from patterns remain for later slices of #101.
+The signature-event pattern editor and signature track pattern controls remain for a later slice of #101. The transport
+pattern editor still edits the project-wide pattern. Grid line emphasis also remains; its key-editor files overlap an
+open pull request.
 
 ## Checks
 
@@ -186,6 +213,12 @@ Default-pattern tests cover project and transport isolation, snapshotting all si
 templates, initial projects after restart, concurrent library changes, invalid selections, rename, replacement, removal
 and the standard fallback. The UI test selects, renames and deletes defaults at 1024x600 and 1024x684 and verifies the
 unchanged draft, persistence through Cancel and the patterns of a new project.
+
+Signature-event pattern tests cover independent values in equal signatures, one-step undo/redo, copying, moving,
+resetting and deleting events, preserved project-wide settings, atomic validation and Lock, native save/load and invalid
+files, and Process Bars. Audio tests check deterministic click frames across block sizes and equal-signature events,
+event inheritance, record-start count-ins with pre-roll, project-position count-ins and custom count-ins. The RT checker
+covers event-pattern playback and count-ins.
 
 ## Processing
 - The metronome is a built-in processor (`Metronome`), added to the graph as its last node, so that the switch turns the click on without a rebuild. Its mono output goes to the chosen output busses, its events to the destination instrument channel, so busses sum it in their fixed order like every other input.

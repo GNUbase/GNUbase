@@ -26,6 +26,7 @@ namespace gnubase::engine::metronome
 		int64_t barAt(time::Ticks tick) const { return signatures.toBarsBeats(tick).bar; }
 		time::Ticks barStart(int64_t bar) const { return signatures.barStart(bar); }
 		time::TimeSignature signatureAt(time::Ticks tick) const { return signatures.signatureAt(tick); }
+		const std::vector<uint8_t>* eventPatternAt(time::Ticks tick) const { return &signatures.clickPatternAt(tick); }
 		time::Samples toSamples(time::Ticks tick) const { return tempo.toSamples(tick, sampleRate); }
 		time::Ticks toTicks(time::Samples sample) const { return tempo.toTicks(sample, sampleRate); }
 	};
@@ -36,6 +37,7 @@ namespace gnubase::engine::metronome
 		double bpm = 120.0;
 		time::TimeSignature signature;
 		double sampleRate = 48000.0;
+		const std::vector<uint8_t>* eventPattern = nullptr; // a record-start count-in's owning event, if any
 
 		time::Ticks barLength() const
 		{
@@ -48,6 +50,7 @@ namespace gnubase::engine::metronome
 		}
 		time::Ticks barStart(int64_t bar) const { return bar * barLength(); }
 		time::TimeSignature signatureAt(time::Ticks /*tick*/) const { return signature; }
+		const std::vector<uint8_t>* eventPatternAt(time::Ticks /*tick*/) const { return eventPattern; }
 		time::Samples toSamples(time::Ticks tick) const
 		{
 			const double beats = static_cast<double>(tick) / static_cast<double>(time::g_ticksPerQuarter);
@@ -99,14 +102,20 @@ namespace gnubase::engine::metronome
 			const time::Ticks length = timeline.barStart(bar + 1) - start;
 			const time::TimeSignature signature = timeline.signatureAt(start);
 			const PatternTable::Entry* pattern = patterns.find(signature);
-			const int clicks = pattern != nullptr ? pattern->clicks : signature.numerator;
+			const std::vector<uint8_t>* eventPattern = timeline.eventPatternAt(start);
+			const bool hasOverride = eventPattern != nullptr && !eventPattern->empty();
+			int clicks = pattern != nullptr ? pattern->clicks : signature.numerator;
+			if (hasOverride)
+				clicks = static_cast<int>(eventPattern->size());
 			for (int k = 0; k < clicks; ++k)
 			{
 				const time::Samples at = timeline.toSamples(start + (length * k / clicks));
 				if (at >= end)
 					return;
 				int accent = k == 0 ? 1 : 2; // the default pattern
-				if (pattern != nullptr)
+				if (hasOverride)
+					accent = (*eventPattern)[static_cast<size_t>(k)];
+				else if (pattern != nullptr)
 					accent = pattern->accents[static_cast<size_t>(k)];
 				if (at >= begin && accent != 0)
 					click(at, accent);

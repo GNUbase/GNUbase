@@ -10,6 +10,7 @@
 #include "engine/document/linkgroups.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/trackvisibility.h"
+#include "engine/metronome/metronomesettings.h"
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/drummaps.h"
 #include "engine/midi/mpeinput.h"
@@ -1445,8 +1446,12 @@ namespace gnubase::engine
 			tracks.push_back(toJson(project.trackById.at(id)));
 		Json signatures = Json::array();
 		for (const time::SignatureChange& change : project.signatures.changes())
+		{
 			signatures.push_back({{"bar", change.bar}, {"numerator", change.signature.numerator},
 				{"denominator", change.signature.denominator}});
+			if (!change.clickPattern.empty())
+				signatures.back()["clickPattern"] = change.clickPattern;
+		}
 		Json json = {{"name", project.name}, {"sampleRate", project.sampleRate}, {"tempo", toJson(project.tempo)},
 			{"tempoTrackActive", project.tempoTrackActive}, {"tempoTrack", toJson(project.tempoTrack())},
 			{"fixedTempo", project.fixedTempo()}, {"signatures", signatures}, {"autoFades", toJson(project.autoFades)},
@@ -2579,7 +2584,8 @@ namespace gnubase::engine
 		std::vector<time::SignatureChange> signatures;
 		for (const Json& change : json.at("signatures"))
 			signatures.push_back({change.at("bar").get<int64_t>(),
-				{change.at("numerator").get<int>(), change.at("denominator").get<int>()}});
+				{change.at("numerator").get<int>(), change.at("denominator").get<int>()},
+				metronome::clickPatternFromJson(change.value("clickPattern", Json::array()))});
 		project.signatures = time::SignatureMap(signatures);
 		// Files from before fades have none of them.
 		project.autoFades = autoFadesFromJson(json.value("autoFades", Json::object()));
