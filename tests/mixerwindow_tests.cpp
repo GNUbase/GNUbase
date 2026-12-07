@@ -978,7 +978,7 @@ TEST_CASE("a mixer window's History tab lists the mixer parameter changes and un
 	{
 		const Json rows = elements(app, window, ".mixer-history-step");
 		REQUIRE(rows.size() == 2);
-		const int x = boxOf(rows[0], "x") + boxOf(rows[0], "width") / 2;
+		const int x = boxOf(rows[0], "x") + (boxOf(rows[0], "width") / 2);
 		app.ui().drag(window, {".mixer-history-grip", 0, std::nullopt}, point(x, boxOf(rows[0], "y") + 1));
 	}
 	REQUIRE(app.waitUntil([&] { return app.call("history.get").at("position") == 0; }));
@@ -991,7 +991,7 @@ TEST_CASE("a mixer window's History tab lists the mixer parameter changes and un
 	{
 		const Json rows = elements(app, window, ".mixer-history-step");
 		REQUIRE(rows.size() == 2);
-		const int x = boxOf(rows[1], "x") + boxOf(rows[1], "width") / 2;
+		const int x = boxOf(rows[1], "x") + (boxOf(rows[1], "width") / 2);
 		app.ui().drag(window, {".mixer-history-grip", 0, std::nullopt},
 			point(x, boxOf(rows[1], "y") + boxOf(rows[1], "height") - 1));
 	}

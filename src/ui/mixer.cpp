@@ -92,6 +92,18 @@ namespace gnubase::ui
 			return nullptr;
 		}
 
+		// The toolbar's Undo or Redo button the click landed on, also when it landed on the button's icon.
+		const Rml::Element* historyButton(const Rml::Element& target)
+		{
+			for (const Rml::Element* element = &target; element != nullptr; element = element->GetParentNode())
+			{
+				const std::string id = element->GetId();
+				if (id == "mixer-undo" || id == "mixer-redo")
+					return element;
+			}
+			return nullptr;
+		}
+
 		std::string trackType(const std::string& type)
 		{
 			return type == "folder" ? "group" : type;
@@ -1054,7 +1066,9 @@ namespace gnubase::ui
 			other.erase(id); // a channel is locked to one side only
 		}
 		else
+		{
 			same.erase(id);
+		}
 		sendView({{"lockedLeft", m_lockedLeft}, {"lockedRight", m_lockedRight}});
 	}
 
@@ -1111,10 +1125,11 @@ namespace gnubase::ui
 			m_historyMixer.push_back(static_cast<int>(i));
 			const Json& step = m_historySteps.at(i);
 			const bool isDone = static_cast<int>(i) < m_historyPosition;
-			std::string row = std::string(R"step(<div class="mixer-history-step )step") + (isDone ? "done" : "undone") +
-				R"step(" history-step=")step" + std::to_string(i + 1) + R"step("><span class="action">)step" +
-				encode(step.at("action").get<std::string>()) + R"step(</span><span class="time">)step" +
-				encode(step.at("time").get<std::string>().substr(11, 8)) + R"step(</span></div>)step";
+			const std::string row = std::string(R"step(<div class="mixer-history-step )step") +
+				(isDone ? "done" : "undone") + R"step(" history-step=")step" + std::to_string(i + 1) +
+				R"step("><span class="action">)step" + encode(step.at("action").get<std::string>()) +
+				R"step(</span><span class="time">)step" + encode(step.at("time").get<std::string>().substr(11, 8)) +
+				R"step(</span></div>)step";
 			(isDone ? doneRml : undoneRml) += row;
 		}
 		if (done->GetInnerRML() != doneRml)
@@ -1373,7 +1388,12 @@ namespace gnubase::ui
 			{
 				shown.push_back(&channel);
 				ids.push_back(channel.id);
-				sides.push_back(m_lockedLeft.count(channel.id) != 0 ? 1 : m_lockedRight.count(channel.id) != 0 ? 2 : 0);
+				int side = 0;
+				if (m_lockedLeft.count(channel.id) != 0)
+					side = 1;
+				else if (m_lockedRight.count(channel.id) != 0)
+					side = 2;
+				sides.push_back(side);
 			}
 		if (ids != m_shown || sides != m_shownSides)
 		{
@@ -3090,13 +3110,7 @@ namespace gnubase::ui
 			{
 				sendMenuClick(target->GetId() == "mixer-send-add-effect");
 			}
-			else if (Rml::Element* button = target->GetId() == "mixer-undo" || target->GetId() == "mixer-redo" ? target
-					: target->GetParentNode() != nullptr &&
-						(target->GetParentNode()->GetId() == "mixer-undo" ||
-							target->GetParentNode()->GetId() == "mixer-redo")
-					? target->GetParentNode()
-					: nullptr;
-				button != nullptr)
+			else if (const Rml::Element* button = historyButton(*target); button != nullptr)
 			{
 				// The mixer history's Undo and Redo (reference manual pp. 443-444, 450); the click may be on
 				// the button's icon.
@@ -3380,10 +3394,8 @@ namespace gnubase::ui
 			}
 			break;
 		case Rml::EventId::Dragstart:
-			historyDrag(event); // the History tab's line (reference manual pp. 443-444)
-			break;
 		case Rml::EventId::Drag:
-			historyDrag(event);
+			historyDrag(event); // the History tab's line (reference manual pp. 443-444)
 			break;
 		case Rml::EventId::Dragend:
 			if (m_historyDragging)
