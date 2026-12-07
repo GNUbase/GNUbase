@@ -261,8 +261,8 @@ namespace gnubase::ui
 					R"( channel=")" + std::to_string(entry.at("channel").get<uint64_t>()) +
 					R"(">Edit Instrument</button><button class="instrument-freeze" track=")" +
 					entry.at("track").dump() + R"(")" + std::string(entry.at("frozen").get<bool>() ? " checked" : "") +
-					std::string(entry.at("kind") == "rack" || instrument.empty() ? " disabled" : "") +
-					R"( title="Freeze/Unfreeze Track Instrument">Freeze</button><button class="instrument-inputs" channel=")" +
+					std::string(instrument.empty() && !entry.at("frozen").get<bool>() ? " disabled" : "") +
+					R"( title="Freeze/Unfreeze Instrument">Freeze</button><button class="instrument-inputs" channel=")" +
 					entry.at("channel").dump() +
 					R"(">Input Options</button><button class="instrument-add-midi" channel=")" +
 					std::to_string(entry.at("channel").get<uint64_t>()) + R"(">Add MIDI Track</button>)";

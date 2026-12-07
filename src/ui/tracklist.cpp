@@ -2960,12 +2960,13 @@ namespace gnubase::ui
 	void TrackList::freezeChannelSettings(Rml::Element* from, uint64_t track)
 	{
 		// Freeze Channel in the inspector and the mixer (reference manual pp. 220, 991-993) freezes the one track,
-		// whatever else is selected (p. 220), and only audio and instrument tracks freeze. The dialogs open in the
+		// whatever else is selected (p. 220); the rack also uses it for standalone returns. The dialogs open in the
 		// window of from, a mixer strip's element, or this list's own window for the inspector's button.
 		const auto found = m_index.find(track);
 		if (found == m_index.end())
 			return;
-		if (const std::string& type = m_tracks[found->second].type; type == "audio" || type == "instrument")
+		if (const std::string& type = m_tracks[found->second].type;
+			type == "audio" || type == "instrument" || type == "rackInstrument")
 			freezeTracks({track}, true, from != nullptr ? from->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>());
 	}
 

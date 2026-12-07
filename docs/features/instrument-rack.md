@@ -70,13 +70,21 @@ The input menu reads the rack's cached project. Channel-only steps update that c
 project read. Each rack window owns its menu and removes its event listeners and document elements when it closes.
 Per-instrument MIDI activity indication is still pending.
 
-Freeze on a track-instrument slot opens the existing Freeze Channel Options dialog in that rack's window (reference
-manual pp. 991–993). It targets that instrument independently of the project track-list selection. Tail Size, Include
-Inserts for Instrument Tracks, asynchronous progress/cancellation and the completed job's undo step use the existing
-[freeze workflow](render-in-place.md). The button is checked while the track's engine state is frozen; clicking it then
-opens Unfreeze Channel Options, including Keep/Delete Freeze Files. Cancel changes nothing, and external freeze,
-unfreeze and undo update the button. The current engine freezes audio and instrument tracks only, so standalone rack
-returns show a disabled Freeze button. Freezing those returns remains engine work.
+Freeze on a track-instrument or standalone-return slot opens the existing Freeze Channel Options dialog in that rack's
+window (reference manual pp. 991–993). It targets that instrument independently of the project track-list selection.
+Tail Size, Include Inserts for Instrument Tracks, asynchronous progress/cancellation and the completed job's undo step
+use the existing [freeze workflow](render-in-place.md). The button is checked while the engine state is frozen; clicking
+it then opens Unfreeze Channel Options, including Keep/Delete Freeze Files. Cancel changes nothing, and external freeze,
+unfreeze and undo update the button. An unloaded, unfrozen return disables Freeze.
+
+A return's freeze includes the notes routed through separate MIDI tracks' outputs and enabled MIDI sends, including
+their release tail. During the job those sources are protected by the existing render locks; cancellation removes its
+partial files without changing the document or history. The return then plays its freeze file instead of its instrument.
+With Include Inserts off, its pre section and inserts keep playing on the file, with their automation; with it on, those
+are rendered into the file. Fader, pan, EQ and sends remain live. Freeze turns off monitor and record enable on MIDI
+tracks routed directly to the return, as it does for track instruments. Native project saves preserve the return type
+and freeze file. Unfreezing and undo/redo restore the corresponding audio path. Render in place remains limited to audio
+and regular instrument tracks.
 
 ## Instrument control panels
 
@@ -185,9 +193,9 @@ this slice; #122, #123 and #195 remain open with partial work merged.
 
 Third-party instrument selection and native editors need instrument-hosting and editor commands that the current engine
 does not expose: `channel.set` accepts built-in instruments only, and the slot API accepts effects rather than
-instruments. Standalone-return freeze, user instrument preset browsing and saving, per-instrument MIDI activity,
-side-chaining and additional outputs also remain. Global quick-control defaults and remote focus remain separate from
-the track assignments exposed in the rack.
+instruments. User instrument preset browsing and saving, per-instrument MIDI activity, side-chaining and additional
+outputs also remain. Global quick-control defaults and remote focus remain separate from the track assignments exposed
+in the rack.
 
 ## Checks
 
@@ -251,6 +259,12 @@ project reads or history steps, renamed choices, removal and an empty replacemen
 The input-menu tests cover instrument tracks and returns in both rack windows at 1024×600 and 1024×684: direct routes,
 enabled MIDI sends, bypassed sends, escaped names, source selection, mute and solo, one-step undo, cached checked
 states, no added project reads for the channel controls, renamed sources, rerouting and removal. The rack freeze tests
-use both window layouts and sizes, verify the dialog opens in the rack's window, cancel without changing history, freeze
-only the chosen track with inserts excluded, follow completion and checked state, unfreeze, undo and the unsupported
-return's disabled control. Both sets drive the real app's automation API in Debug and Release.
+use both instrument types, window layouts and sizes, verify the dialog opens in the rack's window, cancel without
+changing history, freeze only the chosen instrument with inserts excluded, follow completion and checked state,
+unfreeze, undo and the unloaded return's disabled control. Both sets drive the real app's automation API in Debug and
+Release.
+
+The return regressions in `tests/renderinplace_tests.cpp` compare frozen and live audio, with inserts rendered or left
+live with their automation. They check saved-project restoration, MIDI output and send sources, the later send's release
+tail, source monitor/record flags, render locks, cancellation cleanup, one-step completion and undo/redo. Return event
+rendering remains outside this slice.
