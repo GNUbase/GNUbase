@@ -1330,6 +1330,73 @@ TEST_CASE("a new send levels tap chases automation consumed by the old strip", "
 	}
 }
 
+TEST_CASE("new send levels taps preserve an instrument's program and pointless controllers", "[unit][send-automation]")
+{
+	class InstrumentEvents : public graph::Processor
+	{
+	public:
+		void process(const graph::ProcessContext& context) noexcept override
+		{
+			for (const graph::ProcessEvent& event : context.eventsIn)
+				context.eventsOut.add(event);
+		}
+	};
+	const bool playing = GENERATE(false, true);
+	const bool initiallyTapped = GENERATE(false, true);
+	const bool emptyBlock = GENERATE(false, true);
+	CAPTURE(playing, initiallyTapped, emptyBlock);
+	constexpr uint32_t frames = 64;
+	RenderChannel channel;
+	channel.type = TrackType::Instrument;
+	channel.format = ChannelFormat::Stereo;
+	channel.instrument = "testSynth";
+	channel.program = 5;
+	channel.bank = 300;
+	channel.midiVolume = 90;
+	channel.midiPan = 20;
+	channel.sends.push_back({7, 0, 1.0f, false, -1, 1.0, true});
+	channel.automation = {{{AutomationTargetType::SendLevel, 0, 8, 0, 0}, {{0, 0.25, AutomationShape::Step, 0.0}}}};
+	auto state = std::make_shared<ChannelState>();
+	state->automation.setAutomation(channelAutomation(channel, 6.0));
+	const auto instrument = std::make_shared<InstrumentEvents>();
+	ChannelStrip first(state, instrument, {}, std::nullopt, false, StripPart::Source);
+	if (initiallyTapped)
+		first.tapSendLevels(std::make_shared<PreFaderTap>(static_cast<int>(g_maxSends)));
+	first.prepareFor(48000.0, frames);
+	std::array<std::array<float, frames>, 2> samples{};
+	float* const audio[] = {samples[0].data(), samples[1].data()};
+	const graph::EventBuffer in(graph::g_maxEventsPerBlock);
+	graph::EventBuffer out(graph::g_maxEventsPerBlock);
+	const graph::TransportSegment start{0, frames, 0};
+	first.process({audio, 2, frames, in, out, {playing, 0, playing ? &start : nullptr, playing ? 1U : 0U}});
+	const auto count = [&out](graph::ProcessEvent::Type type)
+	{
+		return std::count_if(
+			out.begin(), out.end(), [type](const graph::ProcessEvent& event) { return event.type == type; });
+	};
+	REQUIRE(count(graph::ProcessEvent::Type::Program) == 1);
+	REQUIRE(count(graph::ProcessEvent::Type::Controller) == 2);
+	auto levels = std::make_shared<PreFaderTap>(static_cast<int>(g_maxSends));
+	ChannelStrip second(state, instrument, {}, std::nullopt, false, StripPart::Source);
+	second.tapSendLevels(levels);
+	second.prepareFor(48000.0, frames);
+	out.clear();
+	const int64_t position = playing ? frames : 0;
+	if (emptyBlock)
+	{
+		second.process({audio, 2, 0, in, out, {playing, position, nullptr, 0}});
+		CHECK(count(graph::ProcessEvent::Type::Program) == 0);
+		CHECK(count(graph::ProcessEvent::Type::Controller) == 0);
+		out.clear();
+	}
+	const graph::TransportSegment next{0, frames, position};
+	second.process({audio, 2, frames, in, out, {playing, position, playing ? &next : nullptr, playing ? 1U : 0U}});
+	CHECK(count(graph::ProcessEvent::Type::Program) == 0);
+	CHECK(count(graph::ProcessEvent::Type::Controller) == 0);
+	for (uint32_t frame = 0; frame < frames; ++frame)
+		CHECK(levels->channel(7)[frame] == 0.25f);
+}
+
 TEST_CASE("MIDI controller ramps send only changes and leave room for notes", "[unit]")
 {
 	using Kind = PlayedLane::Kind;

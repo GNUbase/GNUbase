@@ -173,10 +173,12 @@ namespace gnubase::engine
 		// one at the sample where the values are sent again, a program or MIDI controller without points set in this
 		// block, or a MIDI lane's value that new points in this block changed. A MIDI track's strip sends what its mute
 		// kept after the values set again and before the new ones.
+		// chaseSendLevels: a newly attached tap needs the send levels again, without resending other parameters or
+		// MIDI.
 		void play(const graph::TransportBlock& transport, const std::vector<const void*>& processors,
 			const std::vector<ObjectId>& slots, graph::EventBuffer& source, graph::EventBuffer& fader,
 			graph::EventBuffer& plugins, uint32_t smoothing = 0, graph::EventBuffer* sentAgain = nullptr,
-			ObjectId midiOutput = 0) noexcept;
+			ObjectId midiOutput = 0, bool chaseSendLevels = false) noexcept;
 
 	private:
 		rt::SnapshotPublisher<ChannelAutomation> m_automation;
@@ -199,8 +201,8 @@ namespace gnubase::engine
 		// it is heard.
 		HeardAgain m_missed = HeardAgain::No;
 		uint64_t m_playedContent = 0; // the content (ChannelAutomation::content) played last
-		// The processors played for last: the source, the slots' plugins and the send levels tap, if any.
-		std::array<const void*, g_maxSlots + 2> m_processors{};
+		// The processors played for last: the source and the slots' plugins.
+		std::array<const void*, g_maxSlots + 1> m_processors{};
 		size_t m_processorCount = 0;
 		int64_t m_next = -1;      // where playback goes on without a jump; -1 while stopped
 		int64_t m_stoppedAt = -1; // the cursor while stopped
@@ -529,11 +531,8 @@ namespace gnubase::engine
 		// nodes read them. A new tap must get values again if the old graph already consumed the automation.
 		void tapSendLevels(std::shared_ptr<PreFaderTap> levels)
 		{
-			if (m_sendLevels)
-				m_processors.pop_back();
+			m_chaseSendLevels = m_chaseSendLevels || levels != m_sendLevels;
 			m_sendLevels = std::move(levels);
-			if (m_sendLevels)
-				m_processors.push_back(m_sendLevels.get());
 		}
 		// Command thread, before the graph compiles: where the strip leaves its audio at point in every block, for an
 		// offline render. Source is for the strip that runs the source, the others for the one with the fader.
@@ -608,7 +607,7 @@ namespace gnubase::engine
 		bool m_silent = false;
 		StripPart m_part = StripPart::Whole;
 		bool m_lookAhead = false;
-		std::vector<const void*> m_processors; // the source, the slots' plugins and the send levels tap, if any
+		std::vector<const void*> m_processors; // the source and the slots' plugins
 		std::vector<ObjectId> m_slots;         // the slots' ids
 		uint32_t m_smoothing = 0;              // g_faderSmoothing in frames
 		double m_sampleRate = 48000.0;
@@ -620,6 +619,7 @@ namespace gnubase::engine
 		graph::EventBuffer m_sentAgain;
 		std::shared_ptr<PreFaderTap> m_tap; // or none, without pre-fader sends
 		std::shared_ptr<PreFaderTap> m_sendLevels;
+		bool m_chaseSendLevels = false;        // a new tap's first nonempty block chases only send-level lanes
 		bool m_tapFollowsMute = false;         // the fader's mute applies to m_tap
 		std::shared_ptr<PreFaderTap> m_render; // or none, while nothing renders from the channel
 		RenderPoint m_renderPoint = RenderPoint::Strip;

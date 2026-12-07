@@ -692,7 +692,8 @@ namespace gnubase::engine
 
 	void AutomationPlayer::play(const graph::TransportBlock& transport, const std::vector<const void*>& processors,
 		const std::vector<ObjectId>& slots, graph::EventBuffer& source, graph::EventBuffer& fader,
-		graph::EventBuffer& plugins, uint32_t smoothing, graph::EventBuffer* sentAgain, ObjectId midiOutput) noexcept
+		graph::EventBuffer& plugins, uint32_t smoothing, graph::EventBuffer* sentAgain, ObjectId midiOutput,
+		bool chaseSendLevels) noexcept
 	{
 		const ChannelAutomation& automation = m_automation.acquire();
 		if (sentAgain != nullptr)
@@ -737,7 +738,7 @@ namespace gnubase::engine
 				return programChanged;
 			if (lane.kind == Kind::Midi && lane.points.empty())
 				return programChanged || lane.revision > heard;
-			return changed;
+			return changed || (chaseSendLevels && lane.target.type == AutomationTargetType::SendLevel);
 		};
 		// Not heard: a silent MIDI track, or an instrument track that is soloed out or disabled, whose sequencer may
 		// miss its parts' events too.
@@ -786,7 +787,7 @@ namespace gnubase::engine
 			// A stop where playback ended isn't a move, as for the sequencer and a MIDI track's mute: the values
 			// stay as playback left them, also those a part played.
 			const bool moved = transport.position != (m_next >= 0 ? m_next : m_stoppedAt);
-			if (changed || moved)
+			if (changed || moved || chaseSendLevels)
 				for (const PlayedLane& lane : automation.lanes)
 				{
 					if ((silent && midi(lane)) || !(moved || again(lane)) ||
@@ -1096,7 +1097,10 @@ namespace gnubase::engine
 		m_sourceEvents.nextSource();
 		m_state->pluginEvents.clear();
 		m_state->automation.play(context.transport, m_processors, m_slots, m_sourceEvents, m_faderEvents,
-			m_state->pluginEvents, m_smoothing, m_sentAgain.capacity() > 0 ? &m_sentAgain : nullptr, m_midiOutput);
+			m_state->pluginEvents, m_smoothing, m_sentAgain.capacity() > 0 ? &m_sentAgain : nullptr, m_midiOutput,
+			m_sendLevels && m_chaseSendLevels);
+		if (context.frames != 0)
+			m_chaseSendLevels = false;
 		if (m_sendLevels)
 		{
 			// The source runs before every send node, including when inserts separate it from the fader.
