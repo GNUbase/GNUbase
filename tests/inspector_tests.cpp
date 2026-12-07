@@ -1510,7 +1510,11 @@ TEST_CASE(
 	CHECK(options[1].at("text") == "Right");
 	CHECK(std::none_of(options.begin(), options.end(),
 		[](const Json& option) { return option.at("text") == "Wide" || option.at("text") == "Vox"; }));
-	CHECK(hasClass(window.app, ".inspector [section=inserts] .insert[slot=1] .insert-split", "unavailable"));
+	// An empty slot has no split row: the class hides it, and the DOM tree reports it invisible.
+	const std::string emptySplit = ".inspector [section=inserts] .insert[slot=1] .insert-split";
+	CHECK(hasClass(window.app, emptySplit, "unavailable"));
+	CHECK(element(window.app, emptySplit).at("visible") == false);
+	CHECK(element(window.app, row + " .insert-split").at("visible") == true);
 
 	// Turning the split on sends plugin.set with the two mono destinations, one per side, and the row shows it.
 	window.click(toggle);

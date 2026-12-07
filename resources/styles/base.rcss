@@ -2976,7 +2976,6 @@ splitter.column .splitter-grip-horizontal
    disables the lists while the split is off. */
 .insert .insert-split
 {
-	display: block;
 	padding-left: 8dp;
 }
 
