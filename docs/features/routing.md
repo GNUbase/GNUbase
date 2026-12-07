@@ -221,7 +221,9 @@ still silences it; changing its destination preserves the fade out of the old ro
 `parameter.set` and the inspector's and mixer's `channel.set` level edits record write passes through the existing
 Touch, Auto-Latch and Cross-Over modes (reference manual pp. 870-872). Send level lanes round-trip in the native project
 entry; configured sends also export and import their Volume automation in DAWproject XML. XML packs configured sends
-into consecutive slots, and their curves follow those slots.
+into consecutive slots, and their curves follow those slots. A new send-level tap chases the curve again even if the old
+graph already consumed its first value, including while stopped and on flat curves with an unchanged instrument or a
+group/effect channel without a source.
 
 ## Not yet
 
@@ -231,6 +233,9 @@ send controls and control-release punch-out. External devices (#1867) and Contro
 release and belong to milestone M19.
 
 ## Checks
+
+- `tests/automation_tests.cpp`: send-level tap handover after the old strip consumed new automation, on instrument,
+  group and effect channels, playing and stopped, with zero or stale ramps and with all insert slots occupied.
 
 - `tests/automationtracks_tests.cpp`: the parameter selector includes all eight sends and selects Send 8 level at
   1024x600 and 1024x684 in Debug and Release.

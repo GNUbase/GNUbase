@@ -199,8 +199,8 @@ namespace gnubase::engine
 		// it is heard.
 		HeardAgain m_missed = HeardAgain::No;
 		uint64_t m_playedContent = 0; // the content (ChannelAutomation::content) played last
-		// The processors played for last: the source and the slots' plugins.
-		std::array<const void*, g_maxSlots + 1> m_processors{};
+		// The processors played for last: the source, the slots' plugins and the send levels tap, if any.
+		std::array<const void*, g_maxSlots + 2> m_processors{};
 		size_t m_processorCount = 0;
 		int64_t m_next = -1;      // where playback goes on without a jump; -1 while stopped
 		int64_t m_stoppedAt = -1; // the cursor while stopped
@@ -525,8 +525,16 @@ namespace gnubase::engine
 			m_tap = std::move(tap);
 			m_tapFollowsMute = followMute;
 		}
-		// The source writes automated send gains before the send nodes read them.
-		void tapSendLevels(std::shared_ptr<PreFaderTap> levels) { m_sendLevels = std::move(levels); }
+		// Command thread, before the graph compiles: the source writes automated send gains here before the send
+		// nodes read them. A new tap must get values again if the old graph already consumed the automation.
+		void tapSendLevels(std::shared_ptr<PreFaderTap> levels)
+		{
+			if (m_sendLevels)
+				m_processors.pop_back();
+			m_sendLevels = std::move(levels);
+			if (m_sendLevels)
+				m_processors.push_back(m_sendLevels.get());
+		}
 		// Command thread, before the graph compiles: where the strip leaves its audio at point in every block, for an
 		// offline render. Source is for the strip that runs the source, the others for the one with the fader.
 		void tapRender(std::shared_ptr<PreFaderTap> tap, RenderPoint point)
@@ -600,7 +608,7 @@ namespace gnubase::engine
 		bool m_silent = false;
 		StripPart m_part = StripPart::Whole;
 		bool m_lookAhead = false;
-		std::vector<const void*> m_processors; // the source and the slots' plugins
+		std::vector<const void*> m_processors; // the source, the slots' plugins and the send levels tap, if any
 		std::vector<ObjectId> m_slots;         // the slots' ids
 		uint32_t m_smoothing = 0;              // g_faderSmoothing in frames
 		double m_sampleRate = 48000.0;

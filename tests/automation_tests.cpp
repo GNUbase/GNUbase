@@ -1273,6 +1273,63 @@ TEST_CASE("a new source processor gets every automation value again", "[unit]")
 	CHECK(source.size() == 1);
 }
 
+TEST_CASE("a new send levels tap chases automation consumed by the old strip", "[unit][send-automation]")
+{
+	const TrackType type = GENERATE(TrackType::Instrument, TrackType::Group, TrackType::Effect);
+	const bool playing = GENERATE(false, true);
+	const bool inserts = GENERATE(false, true);
+	CAPTURE(type, playing, inserts);
+	constexpr uint32_t frames = 64;
+	RenderChannel channel;
+	channel.type = type;
+	channel.format = ChannelFormat::Stereo;
+	std::shared_ptr<graph::Processor> instrument;
+	if (type == TrackType::Instrument)
+	{
+		channel.instrument = "testSynth";
+		instrument = processors::createBuiltin(channel.instrument);
+		instrument->prepareFor(48000.0, frames);
+	}
+	channel.sends.push_back({7, 0, 1.0f, false, -1, 1.0, true});
+	auto state = std::make_shared<ChannelState>();
+	const std::vector<const void*> plugins(inserts ? g_maxSlots : 0, nullptr);
+	std::vector<ObjectId> slots(plugins.size(), 1);
+	for (size_t i = 0; i < slots.size(); ++i)
+		slots[i] = i + 1;
+	ChannelStrip oldStrip(state, instrument, {}, std::nullopt, false, StripPart::Source, false, plugins, slots);
+	oldStrip.prepareFor(48000.0, frames);
+	std::array<std::array<float, frames>, 2> samples{};
+	float* const audio[] = {samples[0].data(), samples[1].data()};
+	const graph::EventBuffer in(graph::g_maxEventsPerBlock);
+	graph::EventBuffer out(graph::g_maxEventsPerBlock);
+	int64_t position = 0;
+	const auto process = [&](ChannelStrip& strip)
+	{
+		const graph::TransportSegment segment{0, frames, position};
+		const graph::TransportBlock transport{playing, position, playing ? &segment : nullptr, playing ? 1U : 0U};
+		out.clear();
+		strip.process({audio, 2, frames, in, out, transport});
+		if (playing)
+			position += frames;
+	};
+	// First attachment starts at zero; a later Read enable or destination assignment can leave stale ramps.
+	for (const double level : {0.25, 0.5})
+	{
+		state->sendLevels[7].set(level == 0.25 ? 0.0 : 0.75, 0);
+		channel.automation = {
+			{{AutomationTargetType::SendLevel, 0, 8, 0, 0}, {{0, level, AutomationShape::Step, 0.0}}}};
+		state->automation.setAutomation(channelAutomation(channel, 6.0));
+		process(oldStrip); // new automation is already played, but this graph has nowhere to keep its send events
+		auto levels = std::make_shared<PreFaderTap>(static_cast<int>(g_maxSends));
+		ChannelStrip newStrip(state, instrument, {}, std::nullopt, false, StripPart::Source, false, plugins, slots);
+		newStrip.tapSendLevels(levels);
+		newStrip.prepareFor(48000.0, frames);
+		process(newStrip); // same instrument (or no source), no start or locate, and no new curve points
+		for (uint32_t frame = 0; frame < frames; ++frame)
+			CHECK(levels->channel(7)[frame] == static_cast<float>(level));
+	}
+}
+
 TEST_CASE("MIDI controller ramps send only changes and leave room for notes", "[unit]")
 {
 	using Kind = PlayedLane::Kind;
