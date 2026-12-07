@@ -618,7 +618,7 @@ TEST_CASE("Map to Chord Track and Assign Voices to Notes change the notes", "[in
 		const Json& voicing = events.at(bar).at("pitches");
 		const auto found = std::find(voicing.begin(), voicing.end(), note.at("pitch").get<int>());
 		REQUIRE(found != voicing.end());
-		const int expected =
+		const auto expected =
 			std::clamp(static_cast<int>(voicing.size()) - 1 - static_cast<int>(found - voicing.begin()), 0, 3);
 		CHECK(note.at("voice").get<int>() == expected);
 	}

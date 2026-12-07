@@ -254,7 +254,7 @@ namespace gnubase::ui
 			if (track == nullptr)
 				return events;
 			for (const Json& event : chords->at("events"))
-				events.push_back({ticksOf(*track, event.at("position").get<int64_t>(), time), &event});
+				events.emplace_back(ticksOf(*track, event.at("position").get<int64_t>(), time), &event);
 			std::sort(events.begin(), events.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
 			return events;
 		}
@@ -277,7 +277,7 @@ namespace gnubase::ui
 			if (const auto chord = engine::midi::parseChord(event->value("chord", std::string()));
 				chord && chord->root >= 0)
 			{
-				const int step = ((pitch - chord->root) % 12 + 12) % 12;
+				const int step = (((pitch - chord->root) % 12) + 12) % 12;
 				for (const int interval : engine::midi::chordIntervals(*chord))
 					if (interval == step)
 						inChord = true;
@@ -285,12 +285,18 @@ namespace gnubase::ui
 			bool inScale = false;
 			if (const auto scale = engine::midi::parseScale(event->value("scale", std::string())); scale)
 			{
-				const int step = ((pitch - scale->root) % 12 + 12) % 12;
+				const int step = (((pitch - scale->root) % 12) + 12) % 12;
 				for (const int interval : engine::midi::scaleSteps(scale->type))
 					if (interval == step)
 						inScale = true;
 			}
-			return inChord ? (inScale ? 0 : 1) : (inScale ? 2 : 3);
+			if (inChord && inScale)
+				return 0;
+			if (inChord)
+				return 1;
+			if (inScale)
+				return 2;
+			return 3;
 		}
 
 		Json noteChange(uint64_t id)
