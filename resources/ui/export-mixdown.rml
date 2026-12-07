@@ -64,7 +64,8 @@
 			local rows = {}
 			local function add(id, name, main)
 				mixdown.channels[#mixdown.channels + 1] = id
-				rows[#rows + 1] = '<div class="field channel"><input type="checkbox" id="mixdown-channel-' .. id .. '"' ..
+				rows[#rows + 1] = '<div class="field channel" data-name="' .. escape(name) .. '">' ..
+					'<input type="checkbox" id="mixdown-channel-' .. id .. '"' ..
 					(main and " checked" or "") .. "/><span>" .. escape(name) .. "</span></div>"
 			end
 			for _, bus in ipairs(project.busses) do
@@ -87,8 +88,12 @@
 			end
 			document:GetElementById("mixdown-settings").inner_rml =
 				field("Name", '<input type="text" class="text" id="mixdown-name" value="' .. escape(name) .. '"/>') ..
-				field("Path", '<input type="text" class="text" id="mixdown-folder" value="' ..
-					escape(folder .. package.config:sub(1, 1) .. "Mixdown") .. '"/>') ..
+				field("Path", '<div class="path-control"><input type="text" class="text" id="mixdown-folder" value="' ..
+					escape(folder .. package.config:sub(1, 1) .. "Mixdown") .. '"/>' ..
+					'<button id="mixdown-browse-folder" onclick="ExportMixdown.browseFolder()">...</button></div>') ..
+				field("Recent Paths", '<div class="path-control"><select id="mixdown-recent-paths" ' ..
+					'onchange="ExportMixdown.selectRecentPath(document)"></select>' ..
+					'<button id="mixdown-clear-paths" onclick="ExportMixdown.clearPaths(document)">Clear</button></div>') ..
 				'<div class="section"></div>' ..
 				field("Start (samples)", '<input type="text" class="text" id="mixdown-start"/>') ..
 				field("End (samples)", '<input type="text" class="text" id="mixdown-end"/>') ..
@@ -117,15 +122,17 @@
 			end
 		end
 
-		-- Export: mixdown.export with what the dialog shows, then closes, unless it failed.
+		-- Export: mixdown.export with what the dialog shows; optionally keep the settings for another export.
 		function mixdown.export(document)
 			local parameters, problem = mixdown.parameters(document)
+			local result
 			if not problem then
-				local ok, failure = pcall(gnubase.mixdown.export, parameters)
-				problem = not ok and tostring(failure) or nil
+				local ok
+				ok, result = pcall(gnubase.mixdown.export, parameters)
+				problem = not ok and tostring(result) or nil
 			end
 			if problem == nil then
-				document:Close()
+				mixdown.exportAccepted(document, result)
 			else
 				document:GetElementById("mixdown-message").inner_rml = escape(problem)
 			end
@@ -133,14 +140,18 @@
 	</script>
 	<script src="export-queue.lua"/>
 	<script src="export-format.lua"/>
+	<script src="export-general.lua"/>
 </head>
 <body onload="ExportMixdown.load(document)" onunload="ExportMixdown.closeQueue(document)"
-	onchange="ExportMixdown.changed(document, event)">
+	onchange="ExportMixdown.changed(document, event)"
+	onmixdownfolderchosen="ExportMixdown.folderChosen(document, event)">
 	<dialog id="export-mixdown-dialog">
 		<div class="dialog-titlebar">Export Audio Mixdown</div>
 		<div class="content">
 			<div class="column">
 				<div>Channel Selection</div>
+				<input type="text" class="text" id="mixdown-channel-search" placeholder="Search channels"
+					onchange="ExportMixdown.filterChannels(document)"/>
 				<div id="mixdown-channels"></div>
 				<div id="mixdown-missing-channels"></div>
 			</div>
@@ -190,6 +201,10 @@
 				<button id="mixdown-queue-collapse" onclick="ExportMixdown.queueDetails(document, false)">Collapse All</button>
 				<button id="mixdown-queue-start" onclick="ExportMixdown.queueAction(document, 'Export')">Start Queue Export</button>
 			</div>
+		</div>
+		<div class="row location-actions">
+			<input type="checkbox" id="mixdown-keep-open"/><span>Keep Dialog Open</span>
+			<button id="mixdown-open-folder" onclick="ExportMixdown.openFolder(document)">Open Destination Folder</button>
 		</div>
 		<div class="row">
 			<div id="mixdown-message"></div>

@@ -418,6 +418,38 @@ namespace gnubase::ui
 							m_binding.send("project.saveTemplate", {{"name", name->GetValue()}}, done);
 					});
 			}});
+		keys.add({"file.chooseMixdownFolder", "Chooses the export mixdown folder in the calling window's dialog.",
+			[this](Window& window, Rml::Element*)
+			{
+				for (int i = 0; i < window.context().GetNumDocuments(); ++i)
+				{
+					Rml::Element* field = window.context().GetDocument(i)->GetElementById("mixdown-folder");
+					if (field == nullptr)
+						continue;
+					FileDialog dialog;
+					dialog.kind = FileDialogKind::Folder;
+					dialog.title = "Mixdown Folder";
+					dialog.parent = window.id();
+					dialog.location = std::filesystem::u8path(field->GetAttribute<Rml::String>("value", ""));
+					m_shell.showFileDialog(dialog,
+						[watched = field->GetObserverPtr()](const FileDialogResult& chosen)
+						{
+							Rml::Element* live = watched.get();
+							if (live == nullptr || live->GetOwnerDocument() == nullptr)
+								return;
+							if (!chosen.error.empty())
+							{
+								live->DispatchEvent("mixdownfolderchosen", {{"error", Rml::Variant(chosen.error)}});
+							}
+							else if (!chosen.files.empty())
+							{
+								live->SetAttribute("value", chosen.files.front().u8string());
+								live->DispatchEvent("mixdownfolderchosen", {});
+							}
+						});
+					return;
+				}
+			}});
 		keys.add({"file.backup",
 			"Backs the project up into a folder chosen in a file dialog, with the options of a dialog that follows.",
 			[this](Window& window, Rml::Element*)
