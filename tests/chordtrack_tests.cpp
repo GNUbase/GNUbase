@@ -614,7 +614,7 @@ TEST_CASE("Map to Chord Track and Assign Voices to Notes change the notes", "[in
 	REQUIRE(notes != nullptr);
 	for (const Json& note : *notes)
 	{
-		const size_t bar = static_cast<size_t>(note.at("position").get<int64_t>() / g_bar);
+		const auto bar = static_cast<size_t>(note.at("position").get<int64_t>() / g_bar);
 		const Json& voicing = events.at(bar).at("pitches");
 		const auto found = std::find(voicing.begin(), voicing.end(), note.at("pitch").get<int>());
 		REQUIRE(found != voicing.end());
