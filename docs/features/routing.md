@@ -232,6 +232,9 @@ release and belong to milestone M19.
 
 ## Checks
 
+- `tests/automationtracks_tests.cpp`: the parameter selector includes all eight sends and selects Send 8 level at
+  1024x600 and 1024x684 in Debug and Release.
+
 - `tests/routing_tests.cpp`: send-level parameter discovery and validation, native save/load, pre/post-fader automation
   with and without inserts at two block sizes, independent sends, unread lanes, virgin territory, Off, locate chase,
   destination changes and write passes through parameter and channel commands. `tests/dawproject_tests.cpp` covers send
