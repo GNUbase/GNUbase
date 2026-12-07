@@ -210,6 +210,7 @@ add_executable(gnubase-tests
 	signaturetrack_ui_tests.cpp
 	snap_tests.cpp
 	statusline_tests.cpp
+	stringtable_tests.cpp
 	streaming_tests.cpp
 	studiosetup_tests.cpp
 	stylerules_tests.cpp
