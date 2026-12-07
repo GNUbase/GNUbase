@@ -18,6 +18,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -184,6 +185,7 @@ TEST_CASE("automation tracks show and hide below their track, and the parameter 
 	// lane in the project until a tool draws on it, and so without an undo step (#1918).
 	const Json history = f.app.call("history.get");
 	const Json volume = f.showVolume();
+	f.app.ui().screenshot(f.app.main().id(), {});
 	CHECK(f.lanes().empty());
 	REQUIRE(f.display.unaddedLane(volume.get<uint64_t>()) != nullptr);
 	CHECK(f.display.unaddedLane(volume.get<uint64_t>())->at("target").at("type") == "volume");
@@ -205,8 +207,8 @@ TEST_CASE("automation tracks show and hide below their track, and the parameter 
 	f.app.ui().click(std::nullopt, {".automation-parameter", 1, std::nullopt}, ui::MouseButton::Left, 1, {});
 	f.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(hasClass(elements(f.app, "#automation-parameter-menu").at(0), "open"));
-	// The fader's five and the 41 of the channel strip's sections.
-	CHECK(elements(f.app, "#automation-parameter-menu menuitem.automation-target").size() == 5 + 41);
+	// The fader's five, the 41 of the channel strip's sections and the eight audio sends.
+	CHECK(elements(f.app, "#automation-parameter-menu menuitem.automation-target").size() == 5 + 41 + 8);
 	CHECK(elements(f.app, "#automation-parameter-menu menuitem.checked").at(0).value("text", "") == "Pan");
 	// The selector is taller than the window and opens at its top, where it stays while the search narrows it and
 	// when the search text goes again (#1665): it doesn't jump under its button.
@@ -224,7 +226,7 @@ TEST_CASE("automation tracks show and hide below their track, and the parameter 
 	for (int i = 0; i < 4; ++i)
 		f.app.ui().key(std::nullopt, "Backspace");
 	CHECK(top() == opened);
-	CHECK(elements(f.app, "#automation-parameter-menu menuitem.automation-target:not(.hidden)").size() == 5 + 41);
+	CHECK(elements(f.app, "#automation-parameter-menu menuitem.automation-target:not(.hidden)").size() == 5 + 41 + 8);
 	f.app.ui().text(std::nullopt, "LEFT");
 	CHECK(top() == opened);
 	CHECK(elements(f.app, "#automation-parameter-menu menuitem.automation-target:not(.hidden)").size() == 1);
@@ -302,6 +304,29 @@ TEST_CASE("automation tracks show and hide below their track, and the parameter 
 	REQUIRE(f.app.waitUntil([&] { return f.display.project().at("tracks").size() == 3; }));
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(elements(f.app, ".automation-row").empty());
+}
+
+TEST_CASE("the automation parameter selector offers audio send levels", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	CAPTURE(height);
+	Automation f;
+	f.app.shell().setBounds(f.app.main().id(), {0, 0, 1024, height});
+	f.app.ui().screenshot(f.app.main().id(), {});
+	f.showVolume();
+	f.click(".automation-parameter");
+	f.click("#automation-parameter-menu .automation-search");
+	f.app.ui().text(std::nullopt, "Send 8 level");
+	const std::string choice = "#automation-parameter-menu menuitem.automation-target:not(.hidden)";
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, choice).size() == 1; }));
+	f.click(choice);
+	REQUIRE(f.app.waitUntil(
+		[&] { return elements(f.app, ".automation-parameter").at(0).value("text", "") == "Send 8 level"; }));
+	REQUIRE(f.display.laneAutomation().size() == 2);
+	const Json* lane = f.display.unaddedLane(f.display.laneAutomation()[1]);
+	REQUIRE(lane != nullptr);
+	CHECK(lane->at("target") == Json{{"type", "sendLevel"}, {"number", 8}});
+	CHECK(f.lanes().empty()); // selecting a parameter creates no project data until points are drawn
 }
 
 TEST_CASE("showing automation records no undo step, and the first points add their lane in their undo step", "[ui]")
