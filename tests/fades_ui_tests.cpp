@@ -950,11 +950,11 @@ TEST_CASE("the crossfade editor's Equal Power mode disables the curve fields and
 
 	// The displays and fields show the quarter sines then, without the point drawn before: OK drops no curve the
 	// dialog still shows.
-	for (const char* display : {"#crossfade-in-display", "#crossfade-out-display"})
+	for (const char* shownDisplay : {"#crossfade-in-display", "#crossfade-out-display"})
 	{
-		INFO(display);
-		CHECK(attributes(app, display).at("shape") == "equalPower");
-		CHECK(shownPoints(app, display).empty());
+		INFO(shownDisplay);
+		CHECK(attributes(app, shownDisplay).at("shape") == "equalPower");
+		CHECK(shownPoints(app, shownDisplay).empty());
 	}
 	CHECK(attributes(app, "#crossfade-in-shape").at("value") == "equalPower");
 	CHECK(attributes(app, "#crossfade-out-shape").at("value") == "equalPower");
