@@ -435,7 +435,7 @@ TEST_CASE("a floating mixer keeps its owning window's section setup across reloa
 	CHECK(elements(app, window, pane + "[setup-section=sends]").size() == 1);
 
 	// The native component and the generic host both rebuild on live reload, including in Release tests.
-	Rml::Element* content = findElement(app, window, "#panel-content");
+	const Rml::Element* content = findElement(app, window, "#panel-content");
 	REQUIRE(content != nullptr);
 	Rml::ElementDocument* previous = content->GetOwnerDocument();
 	REQUIRE(previous != nullptr);
