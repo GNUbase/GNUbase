@@ -261,28 +261,31 @@ namespace gnubase::engine
 			{
 				changes.push_back({bar, signature});
 				if (!has(bar))
-					changes.push_back({bar + bars, atStart});
+					changes.push_back({bar + bars, atStart, map.clickPatternAt(start)});
 				for (const time::SignatureChange& change : old)
 					if (change.bar >= bar)
-						changes.push_back({change.bar + bars, change.signature});
+						changes.push_back({change.bar + bars, change.signature, change.clickPattern});
 				tempo = replaceTempo(project.tempoTrack(), start, start, bars * barLength(signature), 1.0);
 			}
 			else if (type == "delete")
 			{
 				if (!has(bar + bars))
-					changes.push_back({bar, atEnd});
+					changes.push_back({bar, atEnd, map.clickPatternAt(end)});
 				for (const time::SignatureChange& change : old)
 					if (change.bar >= bar + bars)
-						changes.push_back({change.bar - bars, change.signature});
+						changes.push_back({change.bar - bars, change.signature, change.clickPattern});
 				tempo = replaceTempo(project.tempoTrack(), start, end, 0, 1.0);
 			}
 			else
 			{
 				require(
 					type == "replace" || type == "reinterpret", "type must be insert, delete, replace or reinterpret");
-				changes.push_back({bar, signature});
+				time::SignatureChange replacement{bar, signature};
+				if (has(bar))
+					replacement.clickPattern = map.clickPatternAt(start);
+				changes.push_back(std::move(replacement));
 				if (!has(bar + bars))
-					changes.push_back({bar + bars, atEnd});
+					changes.push_back({bar + bars, atEnd, map.clickPatternAt(end)});
 				for (const time::SignatureChange& change : old)
 					if (change.bar >= bar + bars)
 						changes.push_back(change);
