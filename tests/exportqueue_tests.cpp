@@ -76,6 +76,8 @@ TEST_CASE("the export queue captures settings without a device or file writes", 
 	CHECK(settings.at("end") == 3001);
 	CHECK(settings.at("sampleRate") == 48000);
 	CHECK(settings.at("format") == "wav");
+	CHECK(settings.at("waveExtensible") == true);
+	CHECK(settings.at("rf64") == true);
 	CHECK(settings.at("sampleFormat") == "int24");
 	CHECK(settings.at("channelMode") == "interleaved");
 	CHECK(settings.at("conflicts") == "unique");

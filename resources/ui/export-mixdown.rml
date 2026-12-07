@@ -175,6 +175,15 @@
 				<option value="unique" selected>Unique File Names</option>
 				<option value="overwrite">Overwrite Existing Files</option>
 			</select></div>
+			<div class="field"><input type="checkbox" id="mixdown-no-extensible"/>
+				<span class="format-option-label">Don't Use Wave Extensible Format</span></div>
+			<div class="field"><input type="checkbox" id="mixdown-no-rf64"/>
+				<span class="format-option-label">Don't Use RF64-Compliant File Format</span></div>
+			<div class="field"><span class="label">FLAC Compression</span><select id="mixdown-flac-compression">
+				<option value="0">0 (fastest)</option><option value="1">1</option><option value="2">2</option>
+				<option value="3">3</option><option value="4">4</option><option value="5" selected>5 (default)</option>
+				<option value="6">6</option><option value="7">7</option><option value="8">8 (most compression)</option>
+			</select></div>
 			<div class="field"><span class="label">Broadcast Wave</span>
 				<input type="checkbox" id="mixdown-broadcast-wave"/></div>
 			<div class="field"><span class="label">Description</span>
