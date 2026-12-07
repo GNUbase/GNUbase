@@ -19,8 +19,9 @@
      spline, linear) says how the curve goes through them; a shape, chosen or from a preset or the default, drops
      them. OK sends the points shown (crossfade.set's points and outPoints). The mode chosen shows at once (p. 391):
      Equal Gain mirrors the fade in into the fade out's shape, Curve Type, display and points, so an edit of either
-     curve changes both; Equal Power disables the curve fields and displays, its curves being quarter sines; Custom
-     leaves each fade its own again. -->
+     curve changes both; Equal Power shows its quarter sines in both displays, without points, and disables the curve
+     fields and displays; Custom and Equal Gain show the curves again that Equal Power put aside, and Custom leaves
+     each fade its own again. -->
 <rml>
 <head>
 	<title>Crossfade</title>
@@ -203,18 +204,28 @@
 		end
 
 		-- An equal gain crossfade's curves mirror each other (p. 391): the side just changed gives the other its
-		-- mirror image and takes the other's again, so that a shape without a mirror (equal power) leaves both
-		-- with linear ones instead of a fade the crossfade can't have.
-		local function mirrorBoth(document, side)
+		-- mirror image, and an edit of either curve changes both. The side itself keeps what it shows, since giving
+		-- its display the attributes again would read them back and drop the point it is dragging. A shape without
+		-- a mirror (equal power) leaves both with linear ones instead of a fade the crossfade can't have.
+		local function mirrorOther(document, side)
 			local other = side == "in" and "out" or "in"
 			dialog.curves[other] = mirroredCurve(dialog.curves[side])
-			dialog.curves[side] = mirroredCurve(dialog.curves[other])
+			local both = mirroredShapes[dialog.curves[side].shape] == nil
+			if both then
+				dialog.curves[side].shape = "linear"
+				dialog.curves[side].points = nil
+				dialog.curves[other] = mirroredCurve(dialog.curves[side])
+			end
 			dialog.linking = true
-			setCurveFields(document, "in")
-			setCurveFields(document, "out")
+			if both then
+				setCurveFields(document, "in")
+			end
+			setCurveFields(document, other)
 			dialog.linking = false
-			dialog.showCurve(document, "in")
-			dialog.showCurve(document, "out")
+			dialog.showCurve(document, other)
+			if both then
+				dialog.showCurve(document, "in")
+			end
 		end
 
 		-- The mode chosen (p. 391): an equal gain crossfade mirrors its fade in, so the fade out's fields and display
@@ -237,8 +248,33 @@
 					end
 				end
 			end
-			if dialog.mode == "equalGain" then
-				mirrorBoth(document, "in")
+			if dialog.mode == "equalPower" then
+				-- The quarter sines, without points (crossfade.set): what the other modes showed waits aside, to
+				-- come back with them.
+				dialog.hiddenCurves = dialog.hiddenCurves or {["in"] = dialog.curves["in"], out = dialog.curves.out}
+				for _, side in ipairs({"in", "out"}) do
+					dialog.curves[side] = {shape = "equalPower", points = nil,
+						interpolation = dialog.curves[side].interpolation}
+					dialog.linking = true
+					setCurveFields(document, side)
+					dialog.linking = false
+					dialog.showCurve(document, side)
+				end
+			else
+				if dialog.hiddenCurves ~= nil then
+					dialog.curves["in"] = dialog.hiddenCurves["in"]
+					dialog.curves.out = dialog.hiddenCurves.out
+					dialog.hiddenCurves = nil
+					for _, side in ipairs({"in", "out"}) do
+						dialog.linking = true
+						setCurveFields(document, side)
+						dialog.linking = false
+						dialog.showCurve(document, side)
+					end
+				end
+				if dialog.mode == "equalGain" then
+					mirrorOther(document, "in")
+				end
 			end
 		end
 
@@ -277,7 +313,7 @@
 			curve.interpolation = valueOf(document, "crossfade-" .. side .. "-interpolation")
 			dialog.showCurve(document, side)
 			if dialog.mode == "equalGain" then
-				mirrorBoth(document, side)
+				mirrorOther(document, side)
 			else
 				linkCurve(document, side)
 			end
@@ -291,7 +327,7 @@
 			end
 			dialog.curves[side].points = #points > 0 and points or nil
 			if dialog.mode == "equalGain" then
-				mirrorBoth(document, side)
+				mirrorOther(document, side)
 			else
 				linkCurve(document, side)
 			end
@@ -337,6 +373,7 @@
 			dialog.remember("crossfade-out-length", outLength, crossfade.outLength)
 			-- The curves shown: the crossfade's shapes, and its points if it has any.
 			dialog.curves = nil
+			dialog.hiddenCurves = nil
 			local curves = {
 				["in"] = {shape = crossfade.shape, points = crossfade.points,
 					interpolation = crossfade.interpolation or "spline"},
@@ -451,6 +488,7 @@
 			document:GetElementById("crossfade-in-length"):SetAttribute("value", length)
 			document:GetElementById("crossfade-out-length"):SetAttribute("value", length)
 			dialog.linking = false
+			dialog.hiddenCurves = nil -- the settings' own curves, not what Equal Power put aside
 			dialog.applyMode(document)
 		end
 
