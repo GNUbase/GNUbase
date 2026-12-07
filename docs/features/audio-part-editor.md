@@ -55,8 +55,8 @@ hands them on and sends `event.*`, `audioEvent.set`, `audition.*` and `editor.se
   .ape-body                         scrolls vertically
     .ape-display
       .ape-lanes                    an .ape-lane[lane] per lane the events are on, and one more below
-      .ape-events                   an .ape-event[part][event][color] per event (.selected, .muted, .inactive outside the
-                                    part editing mode, .outside where its part hides it entirely)
+      .ape-events                   an .ape-event[part][event][color] per event (.selected, .muted, .inactive outside
+                                    the part editing mode, .outside where its part hides it entirely)
       .ape-waveforms                a waveform per event (ui::EventWaveforms, peaks.md)
       .ape-rectangle                the selection or mute rectangle; .shown while dragging
       .ape-event .ape-resize-handle[edge=start|end]  lower-corner resize hit regions
