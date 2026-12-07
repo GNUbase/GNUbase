@@ -385,4 +385,5 @@ it when the fit changed it, and fits only windows it draws.
 two floating panels sharing a set, a section added by a rebuilt component, redocking, and ordinary controls leaving the
 owner's zones alone. `tests/mixerwindow_tests.cpp` checks the real floating mixer: Send menus, setup actions and
 presets, new strips, live reload, redocking and the F3 window's independent layout. These mouse tests run at 1024x600
-and 1024x684 in Debug and Release. The existing floating-panel Tab test checks ordinary focus navigation.
+and 1024x684 in Debug and Release. The existing floating-panel Tab test checks ordinary focus navigation. Section
+documents discover definitions once before applying the shared layout; the apply loop does not repeat discovery.

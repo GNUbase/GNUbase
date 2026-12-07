@@ -1867,7 +1867,6 @@ namespace gnubase::ui
 			learnSections(attached, *document);
 		for (Rml::ElementDocument* document : documents)
 		{
-			learnSections(attached, *document);
 			applySections(window, attached, *document);
 			document->GetContext()->RequestNextUpdate(0);
 		}
