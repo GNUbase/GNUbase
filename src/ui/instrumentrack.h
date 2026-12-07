@@ -24,7 +24,8 @@ namespace gnubase::ui
 	public:
 		InstrumentRack(EngineBinding& binding, ProjectReads& reads, Rml::Element& element,
 			std::function<void()> addTrack, std::function<void()> addRack, std::function<void(uint64_t)> editInstrument,
-			std::function<void(uint64_t)> selectTrack, std::function<void(Rml::Element&, uint64_t)> freezeInstrument);
+			std::function<void(uint64_t)> selectTrack, std::function<void(Rml::Element&, uint64_t)> freezeInstrument,
+			std::function<void(Rml::Element&, uint64_t)> presetInstrument);
 		~InstrumentRack() override;
 		InstrumentRack(const InstrumentRack&) = delete;
 		InstrumentRack& operator=(const InstrumentRack&) = delete;
@@ -54,6 +55,7 @@ namespace gnubase::ui
 		std::function<void(uint64_t)> m_editInstrument;
 		std::function<void(uint64_t)> m_selectTrack;
 		std::function<void(Rml::Element&, uint64_t)> m_freezeInstrument;
+		std::function<void(Rml::Element&, uint64_t)> m_presetInstrument;
 		Rml::ObserverPtr<Rml::Element> m_view;
 		Rml::ObserverPtr<Rml::Element> m_menu;
 		Rml::ObserverPtr<Rml::Element> m_inputsMenu;

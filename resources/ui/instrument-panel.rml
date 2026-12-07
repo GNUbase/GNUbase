@@ -152,6 +152,10 @@
 				call(st, gnubase.history.transaction, {description = "Instrument Automation", commands = commands})
 			end
 		end
+		function panels.presets(document)
+			local st = state(document)
+			gnubase.ui.instrumentPresets{channel = st.channel.id, window = st.window}
+		end
 		function panels.copy(document)
 			local st = state(document)
 			local copied = {instrument = st.channel.instrument, values = {}}
@@ -229,12 +233,15 @@
 		<button id="instrument-read" onclick="InstrumentPanels.automation(document, 'read')">Read</button>
 		<button id="instrument-write" disabled title="Write enable for existing instrument automation lanes"
 			onclick="InstrumentPanels.automation(document, 'write')">Write</button>
+		<button id="instrument-preset-browser" onclick="InstrumentPanels.presets(document)">Presets</button>
 		<button id="instrument-functions" menu="instrument-settings-menu">Functions</button>
 		<select id="instrument-program" onchange="InstrumentPanels.program(document, element)"/>
 	</div>
 	<div id="instrument-parameters"/>
 	<p id="instrument-message"/>
 	<menu id="instrument-settings-menu">
+		<menuitem id="instrument-preset-menu-load" onclick="InstrumentPanels.presets(document)">Load Preset</menuitem>
+		<menuitem id="instrument-preset-menu-save" onclick="InstrumentPanels.presets(document)">Save Preset</menuitem>
 		<menuitem id="instrument-copy-ab" onclick="InstrumentPanels.copyBanks(document)">
 			Apply Current Settings to A and B</menuitem>
 		<menuitem id="instrument-copy" onclick="InstrumentPanels.copy(document)">Copy Parameter Settings</menuitem>
