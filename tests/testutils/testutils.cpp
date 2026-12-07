@@ -6,6 +6,7 @@
 #include <miniz.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -15,6 +16,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <variant>
 
@@ -25,6 +27,10 @@
 #else
 #include <sys/stat.h>
 #include <sys/wait.h>
+#endif
+#ifdef __APPLE__
+#include <fcntl.h>
+#include <sys/param.h>
 #endif
 
 namespace gnubase::test
@@ -270,6 +276,58 @@ namespace gnubase::test
 		return "the text differs from the golden file " + golden.string() +
 			" or it doesn't exist; actual text written to " + actualFile.string() +
 			". Run with GNUBASE_UPDATE_GOLDEN=1 to accept it.";
+	}
+
+	namespace
+	{
+		bool isOpen(const std::filesystem::path& file)
+		{
+#ifdef _WIN32
+			HANDLE handle =
+				CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+			if (handle == INVALID_HANDLE_VALUE)
+				return GetLastError() == ERROR_SHARING_VIOLATION;
+			CloseHandle(handle);
+			return false;
+#else
+			std::error_code error;
+			const std::filesystem::path wanted = std::filesystem::canonical(file, error);
+			if (error)
+				return false;
+#ifdef __APPLE__
+			const std::filesystem::path descriptors = "/dev/fd";
+#else
+			const std::filesystem::path descriptors = "/proc/self/fd";
+#endif
+			for (std::filesystem::directory_iterator it(descriptors, error), end; !error && it != end;
+				it.increment(error))
+			{
+#ifdef __APPLE__
+				std::array<char, MAXPATHLEN> path{};
+				if (fcntl(std::stoi(it->path().filename().string()), F_GETPATH, path.data()) == 0 &&
+					std::filesystem::path(path.data()) == wanted)
+					return true;
+#else
+				std::error_code unreadable; // the iterator's own descriptor may be gone by now
+				if (std::filesystem::read_symlink(it->path(), unreadable) == wanted)
+					return true;
+#endif
+			}
+			return false;
+#endif
+		}
+	}
+
+	bool waitUntilClosed(const std::filesystem::path& file, std::chrono::milliseconds timeout)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + timeout;
+		while (isOpen(file))
+		{
+			if (std::chrono::steady_clock::now() >= deadline)
+				return false;
+			std::this_thread::sleep_for(std::chrono::milliseconds(20));
+		}
+		return true;
 	}
 
 	std::string readText(const std::filesystem::path& file)

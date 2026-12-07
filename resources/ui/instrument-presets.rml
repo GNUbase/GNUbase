@@ -1,0 +1,80 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<rml>
+<head>
+	<title>Instrument Presets</title>
+	<script>
+		InstrumentPresets = {}
+		local browser = InstrumentPresets
+		local events = {"instrument.presetsChanged", "channel.changed", "track.removed", "project.reset"}
+		local function escape(value)
+			return tostring(value):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"})
+		end
+		local function message(document, text)
+			document:GetElementById("instrument-preset-message").inner_rml = escape(text)
+		end
+		local function refresh(document)
+			local ok, result = pcall(gnubase.instrument.presets, {channel = tonumber(document:GetAttribute("channel"))})
+			if not ok then message(document, result); return end
+			local st = browser.current
+			st.instrument, st.track = result.instrument, result.track
+			local select = document:GetElementById("instrument-preset-list")
+			local selected, options, found = select:GetAttribute("value"), {}, false
+			for _, preset in ipairs(result.presets) do
+				options[#options + 1] = '<option value="' .. escape(preset.name) .. '">' .. escape(preset.name) .. '</option>'
+				if preset.name == selected then found = true end
+			end
+			if #options == 0 then options[1] = '<option value="">No user presets</option>' end
+			select.inner_rml = table.concat(options)
+			select:SetAttribute("value", found and selected or (#result.presets > 0 and result.presets[1].name or ""))
+			local load = document:GetElementById("instrument-preset-load")
+			if #result.presets > 0 then load:RemoveAttribute("disabled") else load:SetAttribute("disabled", "") end
+			if result.readOnly then document:GetElementById("instrument-preset-save"):SetAttribute("disabled", "") end
+		end
+		function browser.open(document)
+			browser.current = {document = document}
+			refresh(document)
+			local st = browser.current
+			st.follow = function(event)
+				if event.name == "project.reset" or (event.name == "track.removed" and event.data.track == st.track)
+					or (event.name == "channel.changed" and event.data.channel.id == tonumber(document:GetAttribute("channel"))
+						and event.data.channel.instrument ~= st.instrument) then document:Close()
+				elseif event.name == "instrument.presetsChanged" then refresh(document) end
+			end
+			for _, name in ipairs(events) do gnubase.on(name, st.follow) end
+		end
+		function browser.close(document)
+			local st = browser.current
+			if st and st.document == document then
+				for _, name in ipairs(events) do gnubase.off(name, st.follow) end
+				browser.current = nil
+			end
+		end
+		function browser.save(document)
+			local ok, result = pcall(gnubase.instrument.savePreset, {
+				channel = tonumber(document:GetAttribute("channel")),
+				name = document:GetElementById("instrument-preset-name"):GetAttribute("value") or ""})
+			if not ok then message(document, result); return end
+			refresh(document)
+			message(document, #result.missing > 0 and ("Missing sample files: " .. table.concat(result.missing, ", ")) or "Saved")
+		end
+		function browser.load(document)
+			local ok, result = pcall(gnubase.instrument.loadPreset, {
+				channel = tonumber(document:GetAttribute("channel")),
+				name = document:GetElementById("instrument-preset-list"):GetAttribute("value") or ""})
+			if not ok then message(document, result); return end
+			document:Close()
+		end
+	</script>
+</head>
+<body onshow="InstrumentPresets.open(document)" onunload="InstrumentPresets.close(document)">
+	<dialog id="instrument-presets-dialog">
+		<div class="dialog-titlebar">Instrument Sound Presets</div>
+		<div class="preset-row"><label for="instrument-preset-list">User preset</label><select id="instrument-preset-list"/></div>
+		<div class="preset-row"><label for="instrument-preset-name">Save as</label><input id="instrument-preset-name" type="text"/></div>
+		<p id="instrument-preset-message"/>
+		<div class="preset-buttons"><button result="cancel">Cancel</button>
+			<button id="instrument-preset-save" onclick="InstrumentPresets.save(document)">Save</button>
+			<button id="instrument-preset-load" disabled class="primary" onclick="InstrumentPresets.load(document)">Load</button></div>
+	</dialog>
+</body>
+</rml>

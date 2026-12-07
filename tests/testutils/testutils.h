@@ -111,6 +111,11 @@ namespace gnubase::test
 	// The whole file, or an empty string if it cannot be read.
 	std::string readText(const std::filesystem::path& file);
 
+	// Waits up to timeout until this process no longer has the file open; whether it got there. Linux looks through
+	// /proc/self/fd, macOS asks each descriptor in /dev/fd for its path, and Windows opens the file without sharing,
+	// which also fails while another process has it open.
+	bool waitUntilClosed(const std::filesystem::path& file, std::chrono::milliseconds timeout = g_waitTimeout);
+
 	// The themes in <resources>/themes, by id, sorted: the folders with a theme.rcss, as ui::Themes finds them. Tests
 	// loop over them, so that a new theme is tested without edits.
 	std::vector<std::string> themes(const std::filesystem::path& resources);
