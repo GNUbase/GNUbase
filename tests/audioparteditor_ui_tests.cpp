@@ -14,6 +14,7 @@
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/ID.h>
 #include <RmlUi/Core/Input.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -407,6 +408,25 @@ namespace
 					pointOf(toolbar(at(0.0, 0))).y}};
 		}
 
+		std::string color(uint64_t id)
+		{
+			return elements(eventSelector(id)).at(0).at("attributes").value("color", std::string{});
+		}
+
+		bool ownBackground(uint64_t id)
+		{
+			return context().GetDocument(0)->QuerySelector(eventSelector(id))->GetLocalProperty("background-color") !=
+				nullptr;
+		}
+
+		void chooseColor(const std::string& value)
+		{
+			click(of(".ape-colors"));
+			const std::string item = "#ape-color-menu-window menuitem[color=\"" + value + "\"]";
+			REQUIRE(app.waitUntil([&] { return elements(item).at(0).value("visible", false); }));
+			click(of(item));
+		}
+
 		size_t steps() { return app.call("history.get").at("steps").size(); }
 
 		// The commands that ran, oldest first (engine.commandLog), by name.
@@ -434,6 +454,217 @@ namespace
 		uint64_t part = 0;
 		uint64_t other = 0; // addOtherPart()'s
 	};
+}
+
+TEST_CASE("audio part colors toolbar applies the palette to its selected event", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	CAPTURE(height);
+	Fixture f({1024, height});
+	f.open();
+	REQUIRE(f.elements(".ape-colors").size() == 1);
+	CHECK(f.elements(".ape-colors[disabled]").size() == 1);
+	f.click(of(eventSelector(f.first)));
+	f.selects({f.first});
+	REQUIRE(f.elements(".ape-colors[disabled]").empty());
+	const std::string chosen = f.app.call("project.get").at("colors").at(0).at("color").get<std::string>();
+	const size_t before = f.steps();
+	f.chooseColor(chosen);
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("color") == chosen; }));
+	CHECK(f.event(f.second).at("color").is_null());
+	CHECK(f.app.call("project.get").at("tracks").at(0).at("color").is_null());
+	CHECK(f.app.call("project.get").at("audioParts").at(0).at("color").is_null());
+	CHECK(f.steps() == before + 1);
+	f.selects({f.first});
+}
+
+TEST_CASE("audio part colors apply to several selected events including locked ones with undo", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.app.call("event.set", {{"events", {f.first}}, {"lock", true}});
+	f.open();
+	f.click(of(eventSelector(f.first)));
+	f.click(of(eventSelector(f.second)), 1, {"shift"});
+	f.selects({f.first, f.second});
+	const std::string chosen = f.app.call("project.get").at("colors").at(1).at("color").get<std::string>();
+	const size_t before = f.steps();
+	f.chooseColor(chosen);
+	REQUIRE(f.app.waitUntil([&] { return f.color(f.first) == chosen && f.color(f.second) == chosen; }));
+	CHECK(f.event(f.first).at("color") == chosen);
+	CHECK(f.event(f.second).at("color") == chosen);
+	CHECK(f.steps() == before + 1);
+	f.selects({f.first, f.second});
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.event(f.first).at("color").is_null() && f.event(f.second).at("color").is_null(); }));
+	f.app.call("history.redo");
+	REQUIRE(f.app.waitUntil([&] { return f.color(f.first) == chosen && f.color(f.second) == chosen; }));
+}
+
+TEST_CASE("audio part colors follow their track until overridden and reset follows it again", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.app.call("track.set", {{"track", f.track}, {"color", "#112233"}});
+	f.app.call("event.set", {{"events", {f.second}}, {"color", "#445566"}});
+	f.open();
+	CHECK(f.color(f.first) == "#112233");
+	CHECK(f.color(f.second) == "#445566");
+	f.app.call("track.set", {{"track", f.track}, {"color", "#778899"}});
+	REQUIRE(f.app.waitUntil([&] { return f.color(f.first) == "#778899"; }));
+	CHECK(f.color(f.second) == "#445566");
+	f.click(of(eventSelector(f.second)));
+	f.selects({f.second});
+	f.chooseColor("");
+	REQUIRE(f.app.waitUntil([&] { return f.color(f.second) == "#778899"; }));
+	CHECK(f.event(f.second).at("color").is_null());
+	f.click(f.at(0.75, 1));
+	f.selects({});
+	CHECK(f.ownBackground(f.second));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.color(f.second) == "#445566"; }));
+	f.app.call("history.redo");
+	REQUIRE(f.app.waitUntil([&] { return f.color(f.second) == "#778899"; }));
+	f.app.call("track.set", {{"track", f.track}, {"color", nullptr}});
+	REQUIRE(f.app.waitUntil([&] { return f.color(f.first).empty() && f.color(f.second).empty(); }));
+	CHECK(!f.ownBackground(f.first));
+	CHECK(!f.ownBackground(f.second));
+}
+
+TEST_CASE("audio part colors keep theme selection mute and inactive looks", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.app.call("track.set", {{"track", f.track}, {"color", "#112233"}});
+	f.app.call("event.set", {{"events", {f.first}}, {"color", "#445566"}});
+	f.app.call("event.set", {{"events", {f.second}}, {"mute", true}});
+	f.open();
+	CHECK(f.ownBackground(f.first));
+	CHECK(!f.ownBackground(f.second));
+	CHECK(f.color(f.second) == "#112233");
+	f.click(of(eventSelector(f.first)));
+	f.selects({f.first});
+	CHECK(f.color(f.first) == "#445566");
+	CHECK(!f.ownBackground(f.first));
+	f.click(f.at(0.75, 1));
+	f.selects({});
+	CHECK(f.ownBackground(f.first));
+	f.addOtherPart();
+	f.openParts({f.part, f.other});
+	f.editOtherPartOnly();
+	CHECK(!f.ownBackground(f.first));
+	CHECK(f.color(f.first) == "#445566");
+	CHECK(f.elements(".ape-colors[disabled]").size() == 1);
+}
+
+TEST_CASE("audio part colors switch between named colors and swatches without undo steps", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.app.call("project.set",
+		{{"colors",
+			{{{"name", "Warm <tone>"}, {"color", "#d04020"}}, {{"name", "Cool & blue"}, {"color", "#2050b0"}}}}});
+	f.open();
+	f.click(of(eventSelector(f.first)));
+	f.selects({f.first});
+	const size_t before = f.steps();
+	f.click(of(".ape-colors"));
+	const std::string menu = "#ape-color-menu-window";
+	const std::string item = menu + " menuitem[color=\"#d04020\"]";
+	REQUIRE(f.app.waitUntil([&] { return f.elements(item).at(0).value("visible", false); }));
+	CHECK(f.has(menu, "swatches"));
+	CHECK(f.elements(item).at(0).at("attributes").at("title") == "Warm <tone>");
+	f.app.call("settings.set", {{"key", "ui.selectColorsByName"}, {"value", true}});
+	REQUIRE(f.app.waitUntil([&] { return !f.has(menu, "swatches"); }));
+	CHECK(f.elements(item).at(0).at("text") == "Warm <tone>");
+	CHECK(!f.elements(item).at(0).at("attributes").contains("title"));
+	f.app.call("settings.set", {{"key", "ui.selectColorsByName"}, {"value", false}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(menu, "swatches"); }));
+	CHECK(f.steps() == before);
+}
+
+TEST_CASE("audio part colors refresh the open palette from the project's color set", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.open();
+	f.click(of(eventSelector(f.first)));
+	f.selects({f.first});
+	f.click(of(".ape-colors"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#ape-color-menu-window menuitem[color]").size() == 17; }));
+	f.app.call("project.set",
+		{{"colors", {{{"name", "One"}, {"color", "#123456"}}, {{"name", "Two"}, {"color", "#abcdef"}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#ape-color-menu-window menuitem[color]").size() == 3; }));
+	f.click(of("#ape-color-menu-window menuitem[color=\"#abcdef\"]"));
+	REQUIRE(f.app.waitUntil([&] { return f.color(f.first) == "#abcdef"; }));
+}
+
+TEST_CASE("audio part colors use the current editable selection when an open palette is clicked", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.addOtherPart();
+	f.openParts({f.part, f.other});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-event").size() == 3; }));
+	f.click(of(eventSelector(f.first)));
+	f.selects({f.first});
+	f.click(of(".ape-colors"));
+	const std::string chosen = f.app.call("project.get").at("colors").at(0).at("color").get<std::string>();
+	const std::string item = "#ape-color-menu-window menuitem[color=\"" + chosen + "\"]";
+	REQUIRE(f.app.waitUntil([&] { return f.elements(item).at(0).value("visible", false); }));
+	f.editOtherPartOnly();
+	const size_t before = f.steps();
+	f.click(of(item));
+	f.app.call("engine.version");
+	CHECK(f.event(f.first).at("color").is_null());
+	CHECK(f.app.call("project.get").at("tracks").at(0).at("color").is_null());
+	CHECK(f.steps() == before);
+	f.app.call("editor.set", {{"editor", "window"}, {"eventSelection", {f.third}}});
+	f.selects({f.third});
+	f.chooseColor(chosen);
+	f.knows(f.third, [&](const Json& event) { return event.at("color") == chosen; });
+	CHECK(f.event(f.first).at("color").is_null());
+}
+
+TEST_CASE("audio part colors palettes in the lower zone and editor window keep their selections", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.open();
+	f.click(of(eventSelector(f.first)));
+	f.selects({f.first});
+	f.app.keys().run("window.lowerZoneEditor", Json::object(), f.app.main(), nullptr);
+	f.app.call("editor.set", {{"editor", "lower"}, {"eventSelection", {f.second}}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json found = f.app.ui().dom(std::nullopt, "#lower-zone .ape-colors", 0).at("elements");
+			return found.size() == 1 && !found.at(0).at("attributes").contains("disabled");
+		}));
+	const std::string chosen = f.app.call("project.get").at("colors").at(0).at("color").get<std::string>();
+	f.app.ui().click(std::nullopt, of("#lower-zone .ape-colors"), ui::MouseButton::Left, 1, {});
+	const std::string item = "#ape-color-menu-lower menuitem[color=\"" + chosen + "\"]";
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.app.ui().dom(std::nullopt, item, 0).at("elements").at(0).value("visible", false); }));
+	f.app.ui().click(std::nullopt, of(item), ui::MouseButton::Left, 1, {});
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.second).at("color") == chosen; }));
+	CHECK(f.event(f.first).at("color").is_null());
+	f.selects({f.first});
+	CHECK(f.app.call("editor.get", {{"editor", "lower"}}).at("eventSelection") == Json::array({f.second}));
+	CHECK(f.app.ui().dom(std::nullopt, "#color-menu", 0).at("elements").size() == 1);
+}
+
+TEST_CASE("audio part colors remove their palette when the lower zone changes content", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.open();
+	const uint64_t midi = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t part =
+		f.app.call("midiPart.add", {{"track", midi}, {"position", 0}, {"length", time::g_ticksPerQuarter}})
+			.at("part")
+			.at("id")
+			.get<uint64_t>();
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", {f.part}}});
+	const auto count = [&] { return f.app.ui().dom(std::nullopt, "#ape-color-menu-lower", 0).at("elements").size(); };
+	REQUIRE(f.app.waitUntil([&] { return count() == 1; }));
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", {part}}});
+	REQUIRE(f.app.waitUntil([&] { return count() == 0; }));
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", {f.part}}});
+	REQUIRE(f.app.waitUntil([&] { return count() == 1; }));
 }
 
 TEST_CASE("audio part rectangle selects touched events on release in both directions", "[ui]")

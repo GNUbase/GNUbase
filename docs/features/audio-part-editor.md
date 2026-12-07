@@ -41,6 +41,7 @@ hands them on and sends `event.*`, `audioEvent.set`, `audition.*` and `editor.se
 .audio-part-editor[tool=objectSelection|erase|split|glue|mute|play|scrub]
   .toolbar.audio-part-editor-toolbar
     button.ape-tool[ape-tool]       the tools; .checked for the current one
+    button.ape-colors               Select Color for Selected Events; disabled without an editable selection
     button.ape-info-toggle          Show/Hide Info; .checked while the info line shows
     button.ape-nudge-settings       the Nudge Settings menu
     button.ape-nudge-toggle         the points that show or hide the six nudge buttons
@@ -54,7 +55,7 @@ hands them on and sends `event.*`, `audioEvent.set`, `audition.*` and `editor.se
   .ape-body                         scrolls vertically
     .ape-display
       .ape-lanes                    an .ape-lane[lane] per lane the events are on, and one more below
-      .ape-events                   an .ape-event[part][event] per event (.selected, .muted, .inactive outside the
+      .ape-events                   an .ape-event[part][event][color] per event (.selected, .muted, .inactive outside the
                                     part editing mode, .outside where its part hides it entirely)
       .ape-waveforms                a waveform per event (ui::EventWaveforms, peaks.md)
       .ape-rectangle                the selection or mute rectangle; .shown while dragging
@@ -157,6 +158,15 @@ than it, leaves that selection as it is.
   current event boxes and editing mode, including external changes during the drag. Escape, a replacement press after a
   lost release, leaving the window or choosing another tool cancels it. Finger panning scrolls the lanes and cancels the
   rectangle. Both editors have independent selections and gestures.
+- **Event colors** (pp. 697, 699 and reference manual pp. 114-115): Select Color for Selected Events opens the project's
+  color set through `ui::ColorMenu`. It offers swatches with named tooltips or a named list according to
+  `ui.selectColorsByName`, and follows that preference and changes to the project's palette. A color goes to the
+  currently selected editable events, including locked ones, with one `event.set` and undo step. Set Event Color to
+  Track clears their overrides so that later track color changes apply again. An event shows its own color or its
+  track's when it has no override; the effective color is also its `color` attribute. Selected, muted, inactive and
+  entirely out-of-part events keep the theme's highlighting and dimmed look, retaining their color data. The button is
+  disabled without an editable selection; it never falls back to changing project-window tracks or parts. The editor
+  window and lower zone have separate menus and selections. Palettes are removed with their editor content.
 - **Opening it** (p. 692): a double click on an audio part in the project window and Open/Close Editor (Mod+E,
   Return) with audio parts but no MIDI parts selected open it in the lower zone, or in the editor window with the
   preference Double-click opens Editor in a Window (p. 1603, [midi-editors.md](midi-editors.md)); the Audio menu's Open
@@ -171,11 +181,11 @@ The setup panes of the toolbar and the info line (p. 1575), which only the proje
 editors have so far ([docking.md](docking.md)); Solo Editor, Audition and Audition Loop, auto-scroll and Link Project
 and Lower Zone Editor Cursors; the Combine Selection, Range Selection, Draw (volume curves), Zoom, Comp and Time Warp
 tools; Show Part Borders, Activate Next Part and Previous Part and the search field of the Activate Part for Editing
-menu; nudge key commands; a Snap switch of its own, the snap and grid types and Snap to Zero Crossing; quantizing, event
-colors and the independent track loop; the toolbar's context menu; horizontal zoom and scrolling; the toolbox on a right
-click; shared copies of audio parts (audio parts have none yet). The waveforms follow a change of the window's size, not
-yet one of the lower zone's. Events of clips with real-time warping show and move as if unstretched: their length and
-the press's time in the clip don't follow the warp yet (#1293).
+menu; nudge key commands; a Snap switch of its own, the snap and grid types and Snap to Zero Crossing; quantizing and
+the independent track loop; the toolbar's context menu; horizontal zoom and scrolling; the toolbox on a right click;
+shared copies of audio parts (audio parts have none yet). The waveforms follow a change of the window's size, not yet
+one of the lower zone's. Events of clips with real-time warping show and move as if unstretched: their length and the
+press's time in the clip don't follow the warp yet (#1293).
 
 ## Checks
 
@@ -237,3 +247,11 @@ the press's time in the clip don't follow the warp yet (#1293).
   and lost releases, external splits and moves, one-step mute and undo, already muted events, deferred mute clicks,
   empty and inactive rectangles, independent lower-zone selection, part-clipped boxes, locked and muted selection,
   release over the toolbar, window resizing, wheel scrolling and touch panning.
+
+- `tests/audioparteditor_ui_tests.cpp` checks the color toolbar at small window sizes, disabling it without an editable
+  selection, coloring one or several events (including locked ones), undo/redo, track color inheritance, overrides and
+  reset, selection/mute/inactive theme priority, named and swatch palettes with escaped names and live preference
+  changes, replacing the open project's palette, a selection leaving the editing mode while the palette is open,
+  independent lower-zone/window selection and coexistence with the project-window palette, and removing/recreating the
+  palette when the lower zone changes content. `tests/color_tests.cpp` checks the shared color menu's project-window
+  behavior; `tests/stylerules_tests.cpp` allows only user-data background colors in the audio part editor.
