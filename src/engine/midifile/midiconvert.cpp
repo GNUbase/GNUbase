@@ -842,12 +842,30 @@ namespace gnubase::engine::midifile
 
 			time::SignatureMap map() const { return time::SignatureMap(m_changes); }
 
-			// Starts with the changes of bars that start before until.
+			// Native events keep their patterns and explicit boundaries, even when their signatures are equal.
+			// A restoration without a native event need not add a boundary when its pattern already holds.
+			void keep(Ticks at, time::SignatureChange change, bool nativeEvent = true)
+			{
+				const int64_t bar = barFrom(at);
+				time::SignatureChange& last = m_changes.back();
+				if (!nativeEvent && last.signature == change.signature && last.clickPattern == change.clickPattern)
+					return;
+				change.bar = bar;
+				if (bar == last.bar)
+				{
+					last = std::move(change);
+					return;
+				}
+				m_start += (bar - last.bar) * barLength(last.signature);
+				m_changes.push_back(std::move(change));
+			}
+
+			// Starts with the native events at or before until; an unchanged signature at until keeps its pattern.
 			void seed(const time::SignatureMap& bars, Ticks until)
 			{
 				for (const time::SignatureChange& change : bars.changes())
-					if (bars.barStart(change.bar) < until)
-						add(bars.barStart(change.bar), change.signature);
+					if (bars.barStart(change.bar) <= until)
+						keep(bars.barStart(change.bar), change);
 			}
 
 		private:
@@ -1052,10 +1070,12 @@ namespace gnubase::engine::midifile
 			std::any_of(projectBars.begin(), projectBars.end(), [&options](const time::SignatureChange& change)
 				{ return options.signatures.barStart(change.bar) > options.start; }))
 		{
-			bars.add(end, options.signatures.signatureAt(end));
+			const bool nativeEnd = std::any_of(projectBars.begin(), projectBars.end(),
+				[&](const time::SignatureChange& change) { return options.signatures.barStart(change.bar) == end; });
+			bars.keep(end, {0, options.signatures.signatureAt(end), options.signatures.clickPatternAt(end)}, nativeEnd);
 			for (const time::SignatureChange& change : projectBars)
 				if (const Ticks at = options.signatures.barStart(change.bar); at > end)
-					bars.add(at, change.signature);
+					bars.keep(at, change);
 		}
 		result.signatures = bars.map();
 

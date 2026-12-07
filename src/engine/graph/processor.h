@@ -33,6 +33,8 @@ namespace gnubase::engine::graph
 		double bpm = 120.0;
 		int numerator = 4;
 		int denominator = 4;
+		bool eventPattern = false; // record-start mode: repeat the signature event's click pattern
+		int64_t patternTick = 0;   // project tick where recording starts, independently of pre-roll
 	};
 
 	// Where a block plays in the project. While playing, the segments cover the block in order, after the frames that

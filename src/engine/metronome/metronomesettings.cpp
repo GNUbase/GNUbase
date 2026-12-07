@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 #include <tuple>
 #include <utility>
 
@@ -187,6 +188,19 @@ namespace gnubase::engine::metronome
 			a.countInBars == b.countInBars && a.countInSignature == b.countInSignature &&
 			a.customSignature == b.customSignature &&
 			std::equal(a.patterns.begin(), a.patterns.end(), b.patterns.begin(), b.patterns.end(), pattern);
+	}
+
+	Json clickPatternSchema()
+	{
+		return {{"type", "array"}, {"maxItems", g_maxClicks},
+			{"items", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_accents}}}};
+	}
+
+	std::vector<uint8_t> clickPatternFromJson(const Json& json)
+	{
+		if (const std::string problem = validate(json, clickPatternSchema(), "clickPattern"); !problem.empty())
+			throw std::invalid_argument(problem);
+		return json.get<std::vector<uint8_t>>();
 	}
 
 	ClickPattern defaultPattern(time::TimeSignature signature)

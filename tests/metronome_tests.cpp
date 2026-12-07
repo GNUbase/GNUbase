@@ -954,6 +954,54 @@ TEST_CASE("a count-in clicks its bars, then playback starts at the exact sample 
 	}
 }
 
+TEST_CASE("the click follows event-owned patterns across equal signatures and block boundaries", "[integration]")
+{
+	Session session(GENERATE(128, 257));
+	Client& client = session.client;
+	run(client, "metronome.setPattern", {{"numerator", 4}, {"denominator", 4}, {"accents", {1, 0}}});
+	run(client, "signature.add", {{"bar", 1}, {"numerator", 4}, {"denominator", 4}, {"clickPattern", {1, 4, 0}}});
+	run(client, "signature.add", {{"bar", 2}, {"numerator", 4}, {"denominator", 4}});
+	run(client, "signature.set", {{"events", {{{"bar", 0}, {"clickPattern", {1, 0, 2, 0}}}}}});
+	run(client, "transport.set", {{"metronome", true}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 96000}});
+	CHECK(framesOf(onsets(capture(client, 0, 96000))) == std::vector<int64_t>{0, 16000, 32000, 42667, 64000});
+}
+
+TEST_CASE("count-ins use event-owned patterns at record start or on the project timeline", "[integration]")
+{
+	Session session;
+	Client& client = session.client;
+	run(client, "signature.set", {{"events", {{{"bar", 0}, {"clickPattern", {1, 0}}}}}});
+	run(client, "signature.add", {{"bar", 1}, {"numerator", 4}, {"denominator", 4}, {"clickPattern", {1, 0, 4, 0}}});
+	run(client, "metronome.set", {{"countIn", {{"enabled", true}, {"bars", 2}}}});
+	SECTION("record start repeats its event's pattern even when pre-roll starts in another event")
+	{
+		run(client, "transport.locate", {{"position", 32000}});
+		run(client, "transport.set", {{"preRoll", true}, {"preRollAmount", 16000}});
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 64000}});
+		CHECK(framesOf(onsets(capture(client, 0, 64000))) == std::vector<int64_t>{0, 16000, 32000, 48000});
+	}
+	SECTION("project time follows each owning event")
+	{
+		run(client, "transport.locate", {{"position", 64000}});
+		run(client, "metronome.set", {{"countIn", {{"signature", "project"}}}});
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 64000}});
+		CHECK(framesOf(onsets(capture(client, 0, 64000))) == std::vector<int64_t>{0, 32000, 48000});
+	}
+	SECTION("a custom count-in keeps the project-wide pattern")
+	{
+		run(client, "transport.locate", {{"position", 32000}});
+		run(client, "metronome.set", {{"countIn", {{"signature", "custom"}}}});
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 64000}});
+		CHECK(framesOf(onsets(capture(client, 0, 64000))) ==
+			std::vector<int64_t>{0, 8000, 16000, 24000, 32000, 40000, 48000, 56000});
+	}
+}
+
 TEST_CASE("a count-in follows the tempo where recording starts, or the bars' own tempo", "[integration]")
 {
 	// 240 BPM (a beat is 4000 frames), 300 BPM from bar 2 (a beat is 3200 frames); bar 2 starts at 28000, bar 3 at
