@@ -10,7 +10,7 @@ local function pathKey(path)
 	return key:gsub("/+", "/"):gsub("/$", "")
 end
 
-function mixdown.browseFolder() gnubase.ui.command{command = "file.chooseMixdownFolder"} end
+function mixdown.browseFolder() gnubase.ui.chooseMixdownFolder() end
 
 function mixdown.refreshPaths(document)
 	local st = mixdown.queueState(document)
@@ -61,7 +61,7 @@ function mixdown.clearPaths(document)
 end
 
 function mixdown.openFolder(document)
-	local ok, failure = pcall(gnubase.ui.openExternally, {path = valueOf(document, "mixdown-folder")})
+	local ok, failure = pcall(gnubase.ui.openFolder, {path = valueOf(document, "mixdown-folder")})
 	document:GetElementById("mixdown-message").inner_rml = not ok and escape(failure) or ""
 end
 

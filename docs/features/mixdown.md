@@ -157,12 +157,15 @@ and export include this file. Unreadable preset entries are reported in `problem
   Open leaves it available for the next export (p. 1485), with Export Audio disabled until the job finishes, fails or is
   cancelled. A refused export keeps the settings and shows its reason. The render progress appears in a separate,
   nonmodal dialog with Cancel; editing stays available.
-- **File locations** (pp. 1481–1482). The Path field's browse button opens a native folder chooser. Cancelling leaves
-  the path unchanged, and an error appears in the dialog. Recent Paths lists previously browsed folders, newest first,
-  without duplicates or the default Mixdown folder. The user setting `ui.mixdownRecentPaths` persists these paths across
+- **File locations** (pp. 1481–1482). The Path field's browse button opens a native folder chooser through
+  `gnubase.ui.chooseMixdownFolder()`, a Lua helper in the calling document's window. Cancelling leaves the path
+  unchanged, and an error appears in the dialog. Recent Paths lists previously browsed folders, newest first, without
+  duplicates or the default Mixdown folder. The user setting `ui.mixdownRecentPaths` persists these paths across
   projects and restarts; Clear removes them. Selecting a recent path changes the destination without rearranging an open
-  selector. Open Destination Folder opens the displayed path through the operating system. A chooser whose dialog has
-  closed cannot change a newly opened project's dialog.
+  selector. Open Destination Folder uses `gnubase.ui.openFolder{path = folder}` to open only an existing directory
+  through the operating system. A file, missing path or inaccessible destination instead shows its reason in the dialog
+  without invoking the OS opener, including paths restored from queued jobs. A chooser whose dialog has closed cannot
+  change a newly opened project's dialog.
 - **Channel search** (p. 1480) filters the cached channel names without changing which channels are checked. Clearing
   the search restores the full list, including any missing channel references of a saved job. Searching and changing
   locations read no full project state.
@@ -282,6 +285,8 @@ Release.
 
 The general-option cases in `tests/mixdown_ui_tests.cpp` exercise the native folder chooser, cancellation and errors,
 recent-path ordering, deduplication, default-folder exclusion, persistence and clearing, opening the displayed folder,
-and a stale chooser after a project reset, in 1024×600 and 1024×684 windows. A held export checks Keep Dialog Open,
-progress cancellation and another export from the retained settings. Channel search preserves visible and hidden
-selections, including when adding a queued job, and makes no full project reads. These cases run in Debug and Release.
+and a stale chooser after a project reset, in 1024×600 and 1024×684 windows. Queued-job destinations naming files and
+missing folders never reach the OS opener and explain why; an existing folder opens and clears the error. The chooser is
+absent from the Key Commands list. A held export checks Keep Dialog Open, progress cancellation and another export from
+the retained settings. Channel search preserves visible and hidden selections, including when adding a queued job, and
+makes no full project reads. These cases run in Debug and Release.
