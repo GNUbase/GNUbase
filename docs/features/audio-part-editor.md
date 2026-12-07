@@ -57,6 +57,7 @@ hands them on and sends `event.*`, `audioEvent.set`, `audition.*` and `editor.se
       .ape-events                   an .ape-event[part][event] per event (.selected, .muted, .inactive outside the
                                     part editing mode, .outside where its part hides it entirely)
       .ape-waveforms                a waveform per event (ui::EventWaveforms, peaks.md)
+      .ape-rectangle                the selection or mute rectangle; .shown while dragging
       .ape-event .ape-resize-handle[edge=start|end]  lower-corner resize hit regions
 ```
 
@@ -111,7 +112,7 @@ than it, leaves that selection as it is.
 | Erase | A click deletes the event | p. 694 |
 | Split | A click splits the event at the snapped position; on a selected event, every selected event there | p. 695 |
 | Glue | A click glues the event to the one on its lane that continues it in the clip, as after a split; a click on an event that nothing continues does nothing, as the engine glues no other audio events in a part | |
-| Mute | A click mutes or unmutes the event | p. 695 |
+| Mute | A click mutes or unmutes the event on release; a rectangle mutes the editable events it touches in one undo step, leaving their selection and already muted events as they are | pp. 695, 699, 277 |
 | Play | Auditions the event's track (or the active part's) from the mouse until the release, up to the end of the event's part (or the active part) (`audition.start` with `end`, [audition.md](audition.md)) | pp. 695, 700 |
 | Scrub | A drag scrubs the track (`audition.scrub`) | p. 701 |
 
@@ -145,6 +146,17 @@ than it, leaves that selection as it is.
   leaving its editable parts cancels it. Corners are hidden on locked or inactive events, where the part clips the edge,
   and when an event is too narrow for separate edges. The sizing choice also applies to the nudge resize buttons;
   time-stretch sizing is not implemented.
+- **Rectangles** (p. 699, the Project window's selection and mute operations): a drag from an empty spot with Object
+  Selection selects every editable event whose visible box it touches. Shift or Ctrl/Cmd adds to the selection at the
+  press, including events already selected. Locked and muted events remain selectable. A plain empty press deselects as
+  before; a click or movement below the drag threshold creates no rectangle. Selection does not snap and adds no undo
+  step. Mute starts a rectangle from an empty spot or an editable event; a click toggles that event on release, and a
+  drag mutes the touched editable events with one `event.set`, without changing the selection. The rectangle is clipped
+  to the lanes' visible client area, also over the toolbar; hidden portions beyond a part border are not event boxes.
+  Its press stays at its time and lane position through renders, window resizing and wheel scrolling. Release uses the
+  current event boxes and editing mode, including external changes during the drag. Escape, a replacement press after a
+  lost release, leaving the window or choosing another tool cancels it. Finger panning scrolls the lanes and cancels the
+  rectangle. Both editors have independent selections and gestures.
 - **Opening it** (p. 692): a double click on an audio part in the project window and Open/Close Editor (Mod+E,
   Return) with audio parts but no MIDI parts selected open it in the lower zone, or in the editor window with the
   preference Double-click opens Editor in a Window (p. 1603, [midi-editors.md](midi-editors.md)); the Audio menu's Open
@@ -158,12 +170,12 @@ than it, leaves that selection as it is.
 The setup panes of the toolbar and the info line (p. 1575), which only the project window and the key, drum and in-place
 editors have so far ([docking.md](docking.md)); Solo Editor, Audition and Audition Loop, auto-scroll and Link Project
 and Lower Zone Editor Cursors; the Combine Selection, Range Selection, Draw (volume curves), Zoom, Comp and Time Warp
-tools; the selection rectangle; Show Part Borders, Activate Next Part and Previous Part and the search field of the
-Activate Part for Editing menu; nudge key commands; a Snap switch of its own, the snap and grid types and Snap to Zero
-Crossing; quantizing, event colors and the independent track loop; the toolbar's context menu; horizontal zoom and
-scrolling; the toolbox on a right click; shared copies of audio parts (audio parts have none yet). The waveforms follow
-a change of the window's size, not yet one of the lower zone's. Events of clips with real-time warping show and move as
-if unstretched: their length and the press's time in the clip don't follow the warp yet (#1293).
+tools; Show Part Borders, Activate Next Part and Previous Part and the search field of the Activate Part for Editing
+menu; nudge key commands; a Snap switch of its own, the snap and grid types and Snap to Zero Crossing; quantizing, event
+colors and the independent track loop; the toolbar's context menu; horizontal zoom and scrolling; the toolbox on a right
+click; shared copies of audio parts (audio parts have none yet). The waveforms follow a change of the window's size, not
+yet one of the lower zone's. Events of clips with real-time warping show and move as if unstretched: their length and
+the press's time in the clip don't follow the warp yet (#1293).
 
 ## Checks
 
@@ -219,3 +231,9 @@ if unstretched: their length and the press's time in the clip don't follow the w
   cancellation, external moves and removal during a drag, coalescing held preview requests and rejecting cancelled
   replies, waveform spans drawn before canvas checks, hidden corners for locked, narrow, inactive and clipped events,
   lower-zone sizing independent of the editor window, and nudge resize buttons using the chosen sizing mode.
+
+- `tests/audioparteditor_ui_tests.cpp` checks selection and mute rectangles in both directions and small windows, no
+  edits before release, Shift/Ctrl/Cmd addition, empty clicks and the drag threshold, part editing modes, cancellation
+  and lost releases, external splits and moves, one-step mute and undo, already muted events, deferred mute clicks,
+  empty and inactive rectangles, independent lower-zone selection, part-clipped boxes, locked and muted selection,
+  release over the toolbar, window resizing, wheel scrolling and touch panning.

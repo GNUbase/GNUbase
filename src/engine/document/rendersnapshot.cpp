@@ -515,6 +515,7 @@ namespace gnubase::engine
 			case AutomationTargetType::PanLeft:
 			case AutomationTargetType::PanRight:
 			case AutomationTargetType::Mute:
+			case AutomationTargetType::SendLevel:
 				return true;
 			default:
 				return false;
@@ -721,7 +722,8 @@ namespace gnubase::engine
 					played.push_back(gapAt(position));
 				// The fader's volume and the pre gain glide in a straight line of their linear gain.
 				double value = point->value;
-				if (lane.target.type == AutomationTargetType::Volume)
+				if (lane.target.type == AutomationTargetType::Volume ||
+					lane.target.type == AutomationTargetType::SendLevel)
 					value = volumeGain(point->value);
 				else if (lane.target == AutomationTarget{AutomationTargetType::Strip, StripParameter::PreGain, 0, 0, 0})
 					value = dsp::dbToGain(point->value);
@@ -1197,7 +1199,8 @@ namespace gnubase::engine
 				if (destination == channelIndex.end())
 					continue;
 				render.sends.push_back({static_cast<int>(s), destination->second,
-					sends[s].on ? static_cast<float>(volumeGain(sends[s].level)) : 0.0f, sends[s].preFader, child});
+					sends[s].on ? static_cast<float>(volumeGain(sends[s].level)) : 0.0f, sends[s].preFader, child,
+					volumeGain(sends[s].level), sends[s].on});
 				feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(
 					static_cast<size_t>(destination->second));
 			}

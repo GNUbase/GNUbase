@@ -436,6 +436,287 @@ namespace
 	};
 }
 
+TEST_CASE("audio part rectangle selects touched events on release in both directions", "[ui]")
+{
+	const bool reverse = GENERATE(false, true);
+	const int height = GENERATE(600, 684);
+	CAPTURE(reverse, height);
+	Fixture f({1024, height});
+	f.open();
+	REQUIRE(f.elements(".ape-rectangle").size() == 1);
+	const Json original = f.events();
+	const size_t before = f.steps();
+	const ui::Target from = reverse ? f.at(1.75, 0) : f.at(0.75, 1);
+	const ui::Target to = reverse ? f.at(1.25, 1) : f.at(1.25, 0);
+	f.press(from);
+	f.moveTo(to);
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	CHECK(f.selection().empty());
+	CHECK(f.events() == original);
+	const Json rectangle = f.box(".ape-rectangle");
+	CHECK(rectangle.at("width").get<double>() > 10.0);
+	CHECK(rectangle.at("height").get<double>() > 10.0);
+	f.release();
+	f.selects({f.second});
+	CHECK(!f.has(".ape-rectangle", "shown"));
+	CHECK(f.events() == original);
+	CHECK(f.steps() == before);
+}
+
+TEST_CASE("audio part rectangle modifiers add touched events without toggling existing ones", "[ui]")
+{
+	const std::string modifier = GENERATE("shift", "ctrl", "meta");
+	CAPTURE(modifier);
+	Fixture f({1024, 600});
+	f.open();
+	f.click(of(eventSelector(f.first)));
+	f.selects({f.first});
+	f.drag(f.at(0.75, 1), f.at(1.25, 0), {modifier});
+	f.selects({f.first, f.second});
+	f.drag(f.at(0.75, 1), f.at(0.25, 0), {modifier});
+	f.selects({f.first, f.second});
+}
+
+TEST_CASE("audio part rectangle keeps empty clicks and subthreshold movement as clicks", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.open();
+	f.click(of(eventSelector(f.second)));
+	f.selects({f.second});
+	f.click(f.at(0.75, 1), 1, {"shift"});
+	f.selects({f.second});
+	const ui::Target from = f.at(0.75, 1);
+	const ui::Point point = pointOf(from);
+	f.press(from);
+	f.moveTo({"", 0, ui::Point{point.x + 1, point.y + 1}});
+	CHECK(!f.has(".ape-rectangle", "shown"));
+	f.release();
+	f.selects({});
+}
+
+TEST_CASE("audio part rectangle only selects events in editable parts", "[ui]")
+{
+	const bool activeOnly = GENERATE(false, true);
+	Fixture f({1024, 600});
+	f.addOtherPart();
+	f.openParts({f.part, f.other});
+	if (activeOnly)
+		f.editOtherPartOnly();
+	else
+		REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-event").size() == 3; }));
+	f.drag(f.at(0.1, 1, 3.5), f.at(3.4, 0, 3.5));
+	f.selects(activeOnly ? std::vector<uint64_t>{f.third} : std::vector<uint64_t>{f.first, f.second, f.third});
+}
+
+TEST_CASE("audio part rectangle cancellation drops the unfinished selection", "[ui]")
+{
+	const std::string how = GENERATE("escape", "replacement", "leave");
+	CAPTURE(how);
+	Fixture f({1024, 600});
+	f.open();
+	f.click(of(eventSelector(f.first)));
+	f.selects({f.first});
+	const size_t before = f.steps();
+	f.press(f.at(0.75, 1), Rml::Input::KM_SHIFT);
+	f.moveTo(f.at(1.25, 0), Rml::Input::KM_SHIFT);
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	if (how == "escape")
+		f.app.ui().key(f.window, "Escape");
+	else if (how == "replacement")
+		f.press(f.spare()); // the earlier mouseup was lost
+	else
+		f.moveTo(f.outside());
+	f.release();
+	f.selects({f.first});
+	CHECK(!f.has(".ape-rectangle", "shown"));
+	CHECK(f.steps() == before);
+}
+
+TEST_CASE("audio part rectangle follows current event geometry after external changes", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.open();
+	f.press(f.at(0.75, 1));
+	f.moveTo(f.at(1.25, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	f.app.call("event.split", {{"events", {f.second}}, {"positions", {9 * g_second / 8}}});
+	uint64_t added = 0;
+	for (const Json& event : f.events())
+		if (event.at("id") != f.first && event.at("id") != f.second)
+			added = event.at("id").get<uint64_t>();
+	REQUIRE(added != 0);
+	f.app.call("event.move", {{"events", {f.second}}, {"delta", 3 * g_second / 5}});
+	f.knows(f.second, [](const Json& event) { return event.at("position") == 8 * g_second / 5; });
+	REQUIRE(f.app.waitUntil([&] { return f.elements(eventSelector(added)).size() == 1; }));
+	const size_t before = f.steps();
+	f.release();
+	f.selects({added});
+	CHECK(f.steps() == before);
+}
+
+TEST_CASE("audio part rectangle mute commits once and preserves already muted events and selection", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.app.call("event.set", {{"events", {f.second}}, {"mute", true}});
+	f.open();
+	f.click(of(eventSelector(f.first)));
+	f.selects({f.first});
+	f.tool("mute");
+	const size_t before = f.steps();
+	f.press(f.at(1.75, 1));
+	f.moveTo(f.at(0.25, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	CHECK(!f.event(f.first).at("mute").get<bool>());
+	CHECK(f.steps() == before);
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("mute") == true; }));
+	CHECK(f.event(f.second).at("mute") == true);
+	f.selects({f.first});
+	CHECK(f.steps() == before + 1);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("mute") == false; }));
+	CHECK(f.event(f.second).at("mute") == true);
+}
+
+TEST_CASE("audio part rectangle mute starts on an event and defers its click toggle until release", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.open();
+	f.tool("mute");
+	const size_t before = f.steps();
+	f.press(f.at(0.25, 0));
+	CHECK(f.event(f.first).at("mute") == false);
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("mute") == true; }));
+	f.press(f.at(0.25, 0));
+	f.moveTo(f.at(1.75, 1));
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.second).at("mute") == true; }));
+	CHECK(f.event(f.first).at("mute") == true);
+	CHECK(f.steps() == before + 2);
+}
+
+TEST_CASE("audio part rectangle mute skips inactive parts and empty rectangles add no undo step", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.addOtherPart();
+	f.openParts({f.part, f.other});
+	f.editOtherPartOnly();
+	f.tool("mute");
+	const size_t before = f.steps();
+	f.drag(f.at(0.1, 1, 3.5), f.at(3.4, 0, 3.5));
+	f.knows(f.third, [](const Json& event) { return event.at("mute") == true; });
+	CHECK(f.event(f.first).at("mute") == false);
+	CHECK(f.event(f.second).at("mute") == false);
+	CHECK(f.steps() == before + 1);
+	f.drag(f.at(0.1, 1, 3.5), f.at(3.4, 1, 3.5));
+	CHECK(f.steps() == before + 1);
+}
+
+TEST_CASE("audio part rectangle selection is independent in the lower zone", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.open();
+	f.click(of(eventSelector(f.first)));
+	f.selects({f.first});
+	f.app.keys().run("window.lowerZoneEditor", Json::object(), f.app.main(), nullptr);
+	const auto elements = [&](const std::string& selector)
+	{ return f.app.ui().dom(std::nullopt, "#lower-zone " + selector, 0).at("elements"); };
+	REQUIRE(f.app.waitUntil([&] { return elements(".ape-event").size() == 2; }));
+	const Json display = elements(".ape-display").at(0).at("box");
+	const auto at = [&](double seconds, int lane)
+	{
+		const Json row = elements(".ape-lane[lane=\"" + std::to_string(lane) + "\"]").at(0).at("box");
+		return ui::Target{"", 0,
+			ui::Point{static_cast<int>(std::lround(
+						  display.at("x").get<double>() + (seconds / 2.0 * display.at("width").get<double>()))),
+				static_cast<int>(std::lround(row.at("y").get<double>() + (row.at("height").get<double>() / 2.0)))}};
+	};
+	f.app.ui().drag(std::nullopt, at(0.75, 1), at(1.25, 0), {});
+	REQUIRE(f.app.waitUntil([&]
+		{ return f.app.call("editor.get", {{"editor", "lower"}}).at("eventSelection") == Json::array({f.second}); }));
+	f.selects({f.first});
+}
+
+TEST_CASE("audio part rectangle uses visible part-clipped boxes and selects locked and muted events", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.addOtherPart();
+	f.openParts({f.part, f.other});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-event").size() == 3; }));
+	f.app.call("event.resize", {{"events", {f.part}}, {"edge", "end"}, {"delta", -3 * g_second / 4}});
+	f.app.call("event.set", {{"events", {f.second}}, {"lock", true}, {"mute", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(eventSelector(f.second), "clipped-end"); }));
+	f.drag(f.at(1.4, 1, 3.5), f.at(1.3, 0, 3.5));
+	f.selects({}); // the hidden end of the source event is not a selectable box
+	f.drag(f.at(0.9, 1, 3.5), f.at(1.1, 0, 3.5));
+	f.selects({f.second});
+}
+
+TEST_CASE("audio part rectangle clamps to the lanes when released over the toolbar", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.open();
+	f.press(f.at(0.75, 1));
+	f.moveTo(f.toolbar(f.at(1.25, 0)));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	CHECK(f.box(".ape-rectangle").at("y").get<double>() >= f.box(".ape-body").at("y").get<double>());
+	f.release();
+	f.selects({f.second});
+}
+
+TEST_CASE("audio part rectangle survives wheel scrolling but touch panning cancels it", "[ui]")
+{
+	const bool touch = GENERATE(false, true);
+	Fixture f({1024, 600});
+	f.app.call("event.set", {{"events", {f.second}}, {"lane", 30}});
+	f.open();
+	const size_t before = f.steps();
+	const double top = f.box(".ape-lane[lane=\"0\"]").at("y").get<double>();
+	f.context().SetDefaultScrollBehavior(Rml::ScrollBehavior::Instant, 1.0F);
+	if (touch)
+	{
+		const ui::Point point = pointOf(f.at(0.75, 3));
+		f.context().ProcessTouchStart(
+			Rml::TouchList{Rml::Touch{1, {static_cast<float>(point.x), static_cast<float>(point.y)}}}, 0);
+		f.context().ProcessTouchMove(
+			Rml::TouchList{Rml::Touch{1, {static_cast<float>(point.x), static_cast<float>(point.y - 80)}}}, 0);
+		CHECK(!f.has(".ape-rectangle", "shown"));
+		f.context().ProcessTouchEnd(
+			Rml::TouchList{Rml::Touch{1, {static_cast<float>(point.x), static_cast<float>(point.y - 80)}}}, 0);
+	}
+	else
+	{
+		f.press(f.at(0.75, 3));
+		f.moveTo(f.at(0.25, 2));
+		REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+		f.context().ProcessMouseWheel(Rml::Vector2f(0.0F, 3.0F), 0);
+		CHECK(f.has(".ape-rectangle", "shown"));
+		f.release();
+	}
+	REQUIRE(f.app.waitUntil([&] { return f.box(".ape-lane[lane=\"0\"]").at("y").get<double>() <= top - 60.0; }));
+	f.selects({});
+	CHECK(f.steps() == before);
+}
+
+TEST_CASE("audio part rectangle keeps its content anchor when the window changes size", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.open();
+	f.press(f.at(0.75, 1));
+	f.moveTo(f.at(1.25, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	const double left = f.box(".ape-rectangle").at("x").get<double>();
+	const Rml::Vector2i dimensions = f.context().GetDimensions();
+	f.context().SetDimensions({dimensions.x - 160, dimensions.y});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const double resized = f.box(".ape-rectangle").at("x").get<double>();
+	CHECK(resized < left - 30.0);
+	CHECK(std::abs(resized - pointOf(f.at(0.75, 1)).x) < 2.5);
+	f.release();
+	f.selects({f.second});
+}
+
 TEST_CASE("audio part resize corners preview both edges without editing until release", "[ui]")
 {
 	const std::string edge = GENERATE("start", "end");

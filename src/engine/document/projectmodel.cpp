@@ -797,7 +797,7 @@ namespace gnubase::engine
 			if (!parsed.has_value())
 				throw CommandError(
 					"target.type must be volume, pan, panLeft, panRight, mute, instrument, plugin, strip, midiEffect, "
-					"controller, pitchBend, channelPressure or polyPressure");
+					"controller, pitchBend, channelPressure, polyPressure or sendLevel");
 			const AutomationTargetType type = *parsed;
 			AutomationTarget target;
 			target.type = type;
@@ -820,6 +820,13 @@ namespace gnubase::engine
 			};
 			switch (target.type)
 			{
+			case AutomationTargetType::SendLevel:
+				only({"number"});
+				require(channel.format != ChannelFormat::None, "only audio channels have audio sends");
+				require(json.contains("number"), "target.number is required");
+				requireRange(json.at("number").get<int64_t>(), 1, g_maxSends, "target.number");
+				target.number = json.at("number").get<uint8_t>();
+				break;
 			case AutomationTargetType::Volume:
 			case AutomationTargetType::Pan:
 			case AutomationTargetType::PanLeft:
@@ -956,6 +963,7 @@ namespace gnubase::engine
 			switch (lane.target.type)
 			{
 			case AutomationTargetType::Volume:
+			case AutomationTargetType::SendLevel:
 				return {g_minChannelVolume, project.maxVolume};
 			case AutomationTargetType::Pan:
 			case AutomationTargetType::PanLeft:
@@ -3879,7 +3887,8 @@ namespace gnubase::engine
 			// And volume automation (#961): the project's file checks it against the fader top.
 			for (auto& [id, lane] : project.automation)
 			{
-				if (lane.target.type != AutomationTargetType::Volume)
+				if (lane.target.type != AutomationTargetType::Volume &&
+					lane.target.type != AutomationTargetType::SendLevel)
 					continue;
 				bool lowered = false;
 				for (auto& [pointId, point] : lane.points)
@@ -3910,7 +3919,7 @@ namespace gnubase::engine
 		return objectSchema(
 			{{"type",
 				 enumSchema({"volume", "pan", "panLeft", "panRight", "mute", "instrument", "plugin", "strip",
-					 "controller", "pitchBend", "channelPressure", "midiEffect", "polyPressure"})},
+					 "controller", "pitchBend", "channelPressure", "midiEffect", "polyPressure", "sendLevel"})},
 				{"parameter", idSchema}, {"slot", idSchema}, {"number", idSchema}, {"channel", idSchema}},
 			{"type"});
 	}
@@ -4253,6 +4262,14 @@ namespace gnubase::engine
 			}
 			writeAutomationPoint(project, context, track->first, target, value, transport);
 		}
+		if (parameters.contains("sends"))
+			for (const Json& send : parameters.at("sends"))
+				if (send.contains("level"))
+				{
+					const auto number = send.at("send").get<uint8_t>();
+					writeAutomationPoint(project, context, track->first,
+						{AutomationTargetType::SendLevel, 0, number, 0, 0}, after.sends[number - 1].level, transport);
+				}
 	}
 
 	void ProjectModel::writeAutomationPoint(Project& project, CommandContext& context, ObjectId trackId,
@@ -5877,7 +5894,9 @@ namespace gnubase::engine
 				"an output, a send nor an input may lead back to the channel through other outputs, sends and "
 				"inputs, on or off, so routing never makes a loop; removing a destination's track clears the "
 				"destination and the inputs of the tracks that recorded from it. A send's level "
-				"and on glide over one audio block. A VCA track's channel has volume, mute, solo, soloDefeat, listen, "
+				"and on glide over one audio block. Level edits record sendLevel automation (number 1-8) while the "
+				"corresponding lane is write-enabled and playback runs. A VCA track's channel has volume, mute, solo, "
+				"soloDefeat, listen, "
 				"monitor and recordEnable only. On a channel in a link group (linkGroup.add) the changes the group "
 				"links go on to its other channels, the fader and the pan by as much as they moved, unless linked is "
 				"false; a VCA fader's buttons go on to the channels of the group it controls, all in the same undo "
@@ -5926,6 +5945,11 @@ namespace gnubase::engine
 				for (const char* key : {"volume", "pan", "panLeft", "panRight", "mute"})
 					if (parameters.contains(key))
 						recordTouchedParameter(project, channel, Json{{"type", key}});
+				if (parameters.contains("sends"))
+					for (const Json& send : parameters.at("sends"))
+						if (send.contains("level"))
+							recordTouchedParameter(
+								project, channel, {{"type", "sendLevel"}, {"number", send.at("send")}});
 				// A parameter change on a write-enabled lane while playback runs is written as a point of the
 				// lane's write pass (reference manual p. 871).
 				writeChangedChannelAutomation(project, context, parameters);
@@ -6276,6 +6300,7 @@ namespace gnubase::engine
 				"gets another effect); controller (target.number 0-127), pitchBend (0.5 is no bend), "
 				"channelPressure and polyPressure (target.number the pitch, 0-127), all 0 to 1, on MIDI and "
 				"instrument tracks, with target.channel 0-15 (default 0). "
+				"sendLevel is an audio send level in dB, with target.number 1-8. "
 				"A track has one lane per target. read (default true): the curve plays; without it, or without points, "
 				"the parameter keeps its static value. write (default false): parameter changes on the lane's target "
 				"while playback runs are written as points of a write pass at the project cursor (see automation.set's "
