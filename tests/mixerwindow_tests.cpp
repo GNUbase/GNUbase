@@ -858,6 +858,147 @@ TEST_CASE("each mixer window and the lower zone's mixer hide channels of their o
 	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(2) == nullptr; }));
 }
 
+TEST_CASE("a mixer window's Zones tab locks channels to the sides of its fader section", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added piano = addTrack(app, "instrument", "Piano");
+	const uint64_t input = bus(app, "input");
+	const uint64_t output = bus(app, "output");
+	const std::vector<uint64_t> all = {input, guitar.channel, piano.channel, output};
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window) == all; }));
+
+	// The Zones tab in the window's left zone (reference manual pp. 436-437, 443): a row per channel with a dot on
+	// each side.
+	ui::Docking& docking = app.appUi().docking();
+	docking.setVisible("mixer1", "left", true);
+	docking.showTab("mixer1Zones");
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, ".mixer-zone-item").size() == all.size(); }));
+	const std::string leftDot = ".mixer-zone-dot[zone-lock=left][zone-channel=" + std::to_string(input) + "]";
+	const std::string rightDot = ".mixer-zone-dot[zone-lock=right][zone-channel=" + std::to_string(input) + "]";
+	CHECK(!has(element(app, window, leftDot), "checked"));
+
+	// Locking the input bus to the left moves its strip there, out of the scrolling.
+	click(app, window, leftDot);
+	REQUIRE(
+		app.waitUntil([&] { return app.call("mixer.get", {{"mixer", "window1"}}).at("lockedLeft") == Json{input}; }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return strips(app, window, ".mixer-locked-zone[side=left]") == std::vector<uint64_t>{input} &&
+				strips(app, window, ".mixer-channels") == std::vector<uint64_t>{guitar.channel, piano.channel, output};
+		}));
+	CHECK(has(element(app, window, leftDot), "checked"));
+
+	// A locked channel is always shown, also while hidden (p. 443), and the lock is no visibility change to undo.
+	app.call("mixer.set", {{"mixer", "window1"}, {"hidden", {input}}});
+	REQUIRE(app.waitUntil([&] { return app.call("mixer.get", {{"mixer", "window1"}}).at("hidden").empty(); }));
+	REQUIRE(app.waitUntil([&] { return strips(app, window, ".mixer-locked-zone[side=left]").size() == 1; }));
+	app.call("mixer.set", {{"mixer", "window1"}, {"hidden", {guitar.channel}}});
+	app.call("mixer.undoVisibility", {{"mixer", "window1"}});
+	CHECK(app.call("mixer.get", {{"mixer", "window1"}}).at("lockedLeft") == Json{input});
+
+	// Locking a channel to the right moves it there; a channel is on one side only.
+	click(app, window, rightDot);
+	REQUIRE(
+		app.waitUntil([&] { return app.call("mixer.get", {{"mixer", "window1"}}).at("lockedRight") == Json{input}; }));
+	CHECK(app.call("mixer.get", {{"mixer", "window1"}}).at("lockedLeft").empty());
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return strips(app, window, ".mixer-locked-zone[side=right]") == std::vector<uint64_t>{input} &&
+				strips(app, window, ".mixer-channels").size() == 3;
+		}));
+
+	// Taking the lock off puts the strip back into the scrolling part; the channel hidden meanwhile stays hidden,
+	// and showing it again brings all four strips back in the mixer's order.
+	click(app, window, rightDot);
+	REQUIRE(app.waitUntil([&] { return app.call("mixer.get", {{"mixer", "window1"}}).at("lockedRight").empty(); }));
+	REQUIRE(app.waitUntil(
+		[&] { return strips(app, window) == std::vector<uint64_t>{guitar.channel, piano.channel, output}; }));
+	app.call("mixer.set", {{"mixer", "window1"}, {"hidden", Json::array()}});
+	REQUIRE(app.waitUntil([&] { return strips(app, window) == all; }));
+}
+
+TEST_CASE("a mixer window's History tab lists the mixer parameter changes and undoes and redoes them", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "audio", "A");
+	const Added b = addTrack(app, "audio", "B");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 4; })); // the input bus, A, B, the output bus
+
+	// Parameter changes in the mixer, and a track rename that is none.
+	app.call("channel.set", {{"channel", a.channel}, {"volume", -6.0}});
+	app.call("track.set", {{"track", b.track}, {"name", "B2"}});
+	app.call("channel.set", {{"channel", a.channel}, {"pan", 0.5}});
+	CHECK(app.call("history.get").at("position") == 5);
+
+	// The History tab in the window's left zone (reference manual pp. 443-444, 450): the two parameter changes, not
+	// the track rename.
+	ui::Docking& docking = app.appUi().docking();
+	docking.setVisible("mixer1", "left", true);
+	docking.showTab("mixer1History");
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, ".mixer-history-step").size() == 2; }));
+	for (const Json& row : elements(app, window, ".mixer-history-step"))
+	{
+		CHECK(row.at("text").get<std::string>().find("Change channel") != std::string::npos);
+		CHECK(has(row, "done"));
+	}
+	CHECK(elements(app, window, ".mixer-history-grip").size() == 1);
+
+	// The toolbar's Undo (pp. 443-444, 450) takes the last parameter change back; the tab shows it undone.
+	CHECK(!element(app, window, "#mixer-undo").at("attributes").contains("disabled"));
+	click(app, window, "#mixer-undo");
+	REQUIRE(app.waitUntil([&] { return app.call("history.get").at("position") == 4; }));
+	REQUIRE(app.waitUntil([&] { return has(elements(app, window, ".mixer-history-step")[1], "undone"); }));
+	CHECK(has(elements(app, window, ".mixer-history-step")[0], "done"));
+	CHECK(channelJson(app, a.channel).value("pan", 0.0) == 0.0);
+
+	// A click on the undone row redoes up to it (p. 443).
+	click(app, window, ".mixer-history-step", 1);
+	REQUIRE(app.waitUntil([&] { return app.call("history.get").at("position") == 5; }));
+	CHECK(channelJson(app, a.channel).value("pan", 0.0) == 0.5);
+
+	// Alt+Z undoes and Alt+Shift+Z redoes (p. 450).
+	app.ui().key(window, "Alt+Z");
+	REQUIRE(app.waitUntil([&] { return app.call("history.get").at("position") == 4; }));
+	app.ui().key(window, "Alt+Shift+Z");
+	REQUIRE(app.waitUntil([&] { return app.call("history.get").at("position") == 5; }));
+
+	// Dragging the line up above the first change undoes everything up to there (p. 443), and down below the last
+	// one redoes it all.
+	const auto point = [](int x, int y) { return ui::Target{"", 0, ui::Point{x, y}}; };
+	const auto boxOf = [](const Json& element, const char* key) { return element.at("box").at(key).get<int>(); };
+	{
+		const Json rows = elements(app, window, ".mixer-history-step");
+		REQUIRE(rows.size() == 2);
+		const int x = boxOf(rows[0], "x") + boxOf(rows[0], "width") / 2;
+		app.ui().drag(window, {".mixer-history-grip", 0, std::nullopt}, point(x, boxOf(rows[0], "y") + 1));
+	}
+	REQUIRE(app.waitUntil([&] { return app.call("history.get").at("position") == 0; }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json rows = elements(app, window, ".mixer-history-step");
+			return rows.size() == 2 && has(rows[0], "undone") && has(rows[1], "undone");
+		}));
+	{
+		const Json rows = elements(app, window, ".mixer-history-step");
+		REQUIRE(rows.size() == 2);
+		const int x = boxOf(rows[1], "x") + boxOf(rows[1], "width") / 2;
+		app.ui().drag(window, {".mixer-history-grip", 0, std::nullopt},
+			point(x, boxOf(rows[1], "y") + boxOf(rows[1], "height") - 1));
+	}
+	REQUIRE(app.waitUntil([&] { return app.call("history.get").at("position") == 5; }));
+	CHECK(channelJson(app, a.channel).value("pan", 0.0) == 0.5);
+}
+
 TEST_CASE("Find Track/Channel lists the channels, narrows them as typed and shows the one picked", "[ui]")
 {
 	test::UiApp app({1200, 700});

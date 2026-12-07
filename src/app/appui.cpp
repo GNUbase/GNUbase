@@ -2610,7 +2610,8 @@ namespace gnubase::app
 					m_docking.open("mixer");
 			}});
 		m_keys.bind({"Alt+F3", "window.lowerZoneMixer"});
-		// The mixer windows (pp. 437-462), each with the Visibility and Snapshots tabs in its left zone.
+		// The mixer windows (pp. 437-462), each with the Visibility, History and Snapshots tabs at the top of its left
+		// zone and the Zones tab at the bottom (p. 439).
 		for (int number = 1; number <= static_cast<int>(m_mixers.size()); ++number)
 		{
 			const std::string name = "mixer" + std::to_string(number);
@@ -2620,10 +2621,22 @@ namespace gnubase::app
 						found->showVisibility(element);
 					return std::shared_ptr<void>();
 				}});
+			m_docking.add({name + "History", "History", name, "left", [this, number](Rml::Element& element)
+				{
+					if (ui::Mixer* found = mixer(number))
+						found->showHistory(element);
+					return std::shared_ptr<void>();
+				}});
 			m_docking.add({name + "Snapshots", "Snapshots", name, "left", [this, number](Rml::Element& element)
 				{
 					if (ui::Mixer* found = mixer(number))
 						found->showSnapshots(element);
+					return std::shared_ptr<void>();
+				}});
+			m_docking.add({name + "Zones", "Zones", name, "left", [this, number](Rml::Element& element)
+				{
+					if (ui::Mixer* found = mixer(number))
+						found->showZones(element);
 					return std::shared_ptr<void>();
 				}});
 			m_keys.add({number == 1 ? std::string("window.mixer") : "window.mixer" + std::to_string(number),

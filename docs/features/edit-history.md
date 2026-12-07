@@ -61,6 +61,10 @@ shows it in a dialog from Edit > History; GNUbase shows it as the panel History 
   ([ui-engine-binding.md](ui-engine-binding.md)). Undo, redo, `history.join`,
   `history.set`, `history.describe`, a new or opened project and a transaction that another command runs (which may
   announce more after it) name no events, so clients read the project then.
+- **Mixer parameter changes.** Each step in `history.get` also says `mixer`, whether it changed mixer parameters (p.
+  450): volume, pan, routing, the pre section, EQ, the strip, sends, inserts or a bus's fader, that is, a change of
+  channels, slots or busses and nothing else. A mixer window's History tab lists those steps
+  ([mixer-window.md](mixer-window.md), pp. 443-444).
 - **Joining steps.** Each step has an id in `history.get`, growing with each new step. `history.join` with `after`, an
   id, and `action` joins the done steps whose id is greater into one step named action, so that a client's several
   commands are undone and redone at once: a user script is one undo step this way ([scripts.md](scripts.md)). Steps

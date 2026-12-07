@@ -430,6 +430,42 @@ TEST_CASE("the number of undo steps can be limited", "[unit]")
 	CHECK_THAT(reject(client, "history.set", {{"maxSteps", -1}}), ContainsSubstring("maxSteps"));
 }
 
+// The History tab of a mixer window (reference manual pp. 443-444, 450): the steps that changed mixer parameters.
+TEST_CASE("the history marks the steps that changed mixer parameters", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId track = addTrack(client);
+	const ObjectId channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+	ObjectId output = 0;
+	const Json project = run(client, "project.get");
+	for (const Json& bus : project.at("busses"))
+		if (bus.at("direction") == "output")
+			output = bus.at("id").get<ObjectId>();
+
+	run(client, "track.set", {{"track", track}, {"name", "Bass"}});       // no mixer parameter
+	run(client, "channel.set", {{"channel", channel}, {"volume", -3.0}}); // the fader
+	run(client, "bus.set", {{"bus", output}, {"volume", -6.0}});          // a bus's fader
+	run(client, "history.transaction",
+		{{"description", "Pan the channels"},
+			{"commands",
+				Json::array({Json{{"command", "channel.set"},
+					{"parameters", Json{{"channel", channel}, {"pan", 0.2}}}}})}}); // a transaction of them
+	const Json history = run(client, "history.get");
+	REQUIRE(history.at("steps").size() == 6);
+	CHECK(history.at("steps").at(0).at("mixer") == false);
+	CHECK(history.at("steps").at(1).at("mixer") == false);
+	CHECK(history.at("steps").at(2).at("mixer") == false);
+	CHECK(history.at("steps").at(3).at("mixer") == true);
+	CHECK(history.at("steps").at(4).at("mixer") == true);
+	CHECK(history.at("steps").at(5).at("mixer") == true);
+
+	// Undone and redone, the mark stays with its step.
+	run(client, "history.undo");
+	run(client, "history.redo");
+	CHECK(run(client, "history.get").at("steps").at(3).at("mixer") == true);
+}
+
 TEST_CASE("a transaction is one undo step and fails as a whole", "[unit]")
 {
 	Engine engine;

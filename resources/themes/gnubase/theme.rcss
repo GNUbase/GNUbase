@@ -1699,6 +1699,10 @@
 	{
 		background-color: #10dff2;
 	}
+	.mixer-history-line
+	{
+		background-color: #10dff2;
+	}
 	.transport-divider
 	{
 		background-color: #303754;

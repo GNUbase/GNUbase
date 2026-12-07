@@ -4846,6 +4846,7 @@ namespace gnubase::engine
 			{
 				HistoryStep& step = m_history.step(steps.size() - 1);
 				step.change = std::move(change);
+				step.mixer = mixerParameterChange(step.change);
 				step.movedTracks.insert(step.movedTracks.end(), m_movingTracks.begin(), m_movingTracks.end());
 				tieUnfrozenFiles(step.id);
 			}
@@ -4859,6 +4860,7 @@ namespace gnubase::engine
 			return;
 		}
 		HistoryStep step{std::move(action), now(), {}, std::move(change), std::move(merge)};
+		step.mixer = mixerParameterChange(step.change);
 		step.movedTracks = m_movingTracks;
 		m_history.record(std::move(step));
 		tieUnfrozenFiles(steps.back().id);
@@ -5065,8 +5067,11 @@ namespace gnubase::engine
 		}
 		std::optional<HistoryStep> joined;
 		if (!change.empty())
+		{
 			joined =
 				HistoryStep{context.parameters().at("action").get<std::string>(), now(), {}, std::move(change), {}};
+			joined->mixer = mixerParameterChange(joined->change);
+		}
 		if (joined)
 			for (size_t i = first; i < position; ++i)
 				joined->movedTracks.insert(
@@ -5093,16 +5098,18 @@ namespace gnubase::engine
 
 		addControl(engine,
 			{"history.get", 1,
-				"The undo history: every step with its id (growing with each new step), action, time (UTC) and "
-				"details, the position (steps before it are done, the ones after it can be redone) and the maximum "
-				"number of steps (0: no limit).",
+				"The undo history: every step with its id (growing with each new step), action, time (UTC), details "
+				"and "
+				"whether it changed mixer parameters (mixer, what a mixer's History tab lists, reference manual pp. "
+				"443-444, 450), the position (steps before it are done, the ones after it can be redone) and the "
+				"maximum number of steps (0: no limit).",
 				objectSchema({}), {{"type", "object"}}, true},
 			[this](CommandContext&)
 			{
 				Json steps = Json::array();
 				for (const HistoryStep& step : m_history.steps())
-					steps.push_back(
-						{{"id", step.id}, {"action", step.action}, {"time", step.time}, {"details", step.details}});
+					steps.push_back({{"id", step.id}, {"action", step.action}, {"time", step.time},
+						{"details", step.details}, {"mixer", step.mixer}});
 				return Json{{"position", m_history.position()}, {"maxSteps", m_history.maxSteps()}, {"steps", steps}};
 			});
 		addControl(engine,

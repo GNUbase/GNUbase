@@ -1274,7 +1274,7 @@ namespace gnubase::engine
 	Json toJson(const MixerView& view)
 	{
 		return {{"hidden", view.hidden}, {"hiddenTypes", view.hiddenTypes}, {"channelWidth", view.channelWidth},
-			{"sectionHeight", view.sectionHeight}};
+			{"sectionHeight", view.sectionHeight}, {"lockedLeft", view.lockedLeft}, {"lockedRight", view.lockedRight}};
 	}
 
 	Json toJson(const TrackVisibility& visibility)
@@ -3269,10 +3269,19 @@ namespace gnubase::engine
 		const Json mixers = json.value("mixers", Json::object()); // files from before #106 have none
 		const auto zoom = [](const Json& view, const char* key)   // before #542: none
 		{ return std::clamp(view.value(key, g_mixerZoomDefault), 1, g_mixerZoomSteps); };
+		const auto ids = [](const Json& view, const char* key) // before #542: none
+		{
+			std::vector<ObjectId> result;
+			if (const auto found = view.find(key); found != view.end() && found->is_array())
+				for (const Json& id : *found)
+					if (id.is_number_unsigned())
+						result.push_back(id.get<ObjectId>());
+			return result;
+		};
 		for (const auto& [name, view] : mixers.items())
 			project.mixers[name] = {view.value("hidden", std::vector<ObjectId>()),
 				view.value("hiddenTypes", std::vector<std::string>()), zoom(view, "channelWidth"),
-				zoom(view, "sectionHeight")};
+				zoom(view, "sectionHeight"), ids(view, "lockedLeft"), ids(view, "lockedRight")};
 		// Files from before #166 have none.
 		project.trackVisibility = trackVisibilityFromJson(json.value("trackVisibility", Json::object()));
 		project.trackLayout = trackLayoutFromJson(json.value("trackLayout", Json::object())); // before #491: none
