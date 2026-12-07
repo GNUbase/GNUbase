@@ -1146,13 +1146,20 @@ TEST_CASE("fine media.peaks queries keep the audio file open only while they com
 	const Json media = run(client, "media.add", {{"path", file.u8string()}}).at("media").at("id");
 	REQUIRE(test::waitForEvent(client, "media.peaksReady", nullptr, std::chrono::seconds(20)).has_value());
 	// The query reuses one reader, and the peak worker closes it: closing a file that Windows still writes back
-	// can take 100 ms, too long for the command thread.
-	for (int round = 0; round < 2; ++round)
+	// can take 100 ms, too long for the command thread. The last round removes the media file, so the reader's entry
+	// is gone from the cache and the worker releases its last reference.
+	for (int round = 0; round < 3; ++round)
 	{
 		for (const uint64_t start : {0, 5000, 100})
 			CHECK(run(client, "media.peaks", {{"media", media}, {"start", start}, {"frames", 1000}, {"pixels", 100}})
 					  .at("level") == 1);
-#ifdef _WIN32
+		if (round == 2)
+			run(client, "media.remove", {{"media", media}});
+#ifndef _WIN32
+		// Time for the worker to close the removed file's reader while the sanitizers watch.
+		if (round == 2)
+			std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+#else
 		// Only Windows tells whether a file is open: nobody else may have it open to open it without sharing.
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		bool closed = false;

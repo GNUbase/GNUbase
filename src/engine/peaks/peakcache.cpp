@@ -485,6 +485,8 @@ namespace gnubase::engine::peaks
 		{
 			Job job;
 			std::vector<std::unique_ptr<AudioFileReader>> unused;
+			// Their entries, which m_readers may have held last: freed only once their mutexes are unlocked.
+			std::vector<std::shared_ptr<Entry>> released;
 			{
 				std::unique_lock lock(m_mutex);
 				m_busy = false;
@@ -504,6 +506,7 @@ namespace gnubase::engine::peaks
 					if (readerLock && now - (*it)->readerUsed >= g_readerIdle)
 					{
 						unused.push_back(std::move((*it)->reader));
+						released.push_back(std::move(*it));
 						it = m_readers.erase(it);
 					}
 					else
@@ -518,7 +521,8 @@ namespace gnubase::engine::peaks
 					m_busy = true;
 				}
 			}
-			unused.clear(); // closes them outside the lock
+			unused.clear(); // closes them outside the locks
+			released.clear();
 			if (!job.entry)
 				continue;
 			// Once there is work, not at startup: a cache that is never used touches no folder.
