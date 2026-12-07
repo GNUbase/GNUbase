@@ -57,6 +57,7 @@ hands them on and sends `event.*`, `audioEvent.set`, `audition.*` and `editor.se
       .ape-events                   an .ape-event[part][event] per event (.selected, .muted, .inactive outside the
                                     part editing mode, .outside where its part hides it entirely)
       .ape-waveforms                a waveform per event (ui::EventWaveforms, peaks.md)
+      .ape-event .ape-resize-handle[edge=start|end]  lower-corner resize hit regions
 ```
 
 The display fits the shown parts' range into its width; each event shows what its part lets play of it, at its time on
@@ -133,6 +134,17 @@ than it, leaves that selection as it is.
   undo step. Musical steps stay in ticks across tempo changes, and Move Left stops the selection at the project start.
   The buttons are disabled without an editable selection. Settings follow changes from MCP, Lua or the other editor and
   add no undo step; successive local choices stay shown while their commands are unanswered.
+- **Mouse resizing** (p. 699, reference manual p. 265): the Object Selection tool resizes an editable event from either
+  lower corner. Its upper edge and centre still move it. A click on the active tool opens Normal Sizing and Sizing Moves
+  Contents; the window and lower-zone editor keep separate choices. The selected editable events resize together, or a
+  corner press selects its event alone first. Snap uses the existing quantize grid; with snap off the edge follows the
+  pointer. The engine's `event.previewResize` supplies the boxes and waveform content while dragging, including clip
+  limits, without changing audio or history. Requests coalesce to the latest pointer position and are asked again after
+  project changes; obsolete replies cannot revive a cancelled gesture. Release sends one `event.resize`, and the preview
+  remains until the project changes. Escape, a replacement press after a lost release, removing the pressed event or
+  leaving its editable parts cancels it. Corners are hidden on locked or inactive events, where the part clips the edge,
+  and when an event is too narrow for separate edges. The sizing choice also applies to the nudge resize buttons;
+  time-stretch sizing is not implemented.
 - **Opening it** (p. 692): a double click on an audio part in the project window and Open/Close Editor (Mod+E,
   Return) with audio parts but no MIDI parts selected open it in the lower zone, or in the editor window with the
   preference Double-click opens Editor in a Window (p. 1603, [midi-editors.md](midi-editors.md)); the Audio menu's Open
@@ -146,13 +158,12 @@ than it, leaves that selection as it is.
 The setup panes of the toolbar and the info line (p. 1575), which only the project window and the key, drum and in-place
 editors have so far ([docking.md](docking.md)); Solo Editor, Audition and Audition Loop, auto-scroll and Link Project
 and Lower Zone Editor Cursors; the Combine Selection, Range Selection, Draw (volume curves), Zoom, Comp and Time Warp
-tools; the selection rectangle and resizing events with the mouse; Show Part Borders, Activate Next Part and Previous
-Part and the search field of the Activate Part for Editing menu; nudge key commands; a Snap switch of its own, the snap
-and grid types and Snap to Zero Crossing; quantizing, event colors and the independent track loop; the toolbar's context
-menu; horizontal zoom and scrolling; the toolbox on a right click; shared copies of audio parts (audio parts have none
-yet). The waveforms follow a change of the window's size, not yet one of the lower zone's. Events of clips with real-
-time warping show and move as if unstretched: their length and the press's time in the clip don't follow the warp yet
-(#1293).
+tools; the selection rectangle; Show Part Borders, Activate Next Part and Previous Part and the search field of the
+Activate Part for Editing menu; nudge key commands; a Snap switch of its own, the snap and grid types and Snap to Zero
+Crossing; quantizing, event colors and the independent track loop; the toolbar's context menu; horizontal zoom and
+scrolling; the toolbox on a right click; shared copies of audio parts (audio parts have none yet). The waveforms follow
+a change of the window's size, not yet one of the lower zone's. Events of clips with real-time warping show and move as
+if unstretched: their length and the press's time in the clip don't follow the warp yet (#1293).
 
 ## Checks
 
@@ -202,3 +213,9 @@ time warping show and move as if unstretched: their length and the press's time 
   selection, each button with snap off and undo, independent sample steps, settings changed through the engine, both
   links and changing the linked snap grid, musical steps across a tempo change and a left move stopping at the project
   start, and successive settings choices while the engine is held.
+
+- `tests/audioparteditor_ui_tests.cpp` checks mouse resizing at 1024 by 600 and 1024 by 684, both edges and sizing
+  modes, live previews without undo steps, snap off, multi-selection and clip limits, undo, Escape and lost-release
+  cancellation, external moves and removal during a drag, coalescing held preview requests and rejecting cancelled
+  replies, waveform spans drawn before canvas checks, hidden corners for locked, narrow, inactive and clipped events,
+  lower-zone sizing independent of the editor window, and nudge resize buttons using the chosen sizing mode.

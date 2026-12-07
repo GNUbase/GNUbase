@@ -80,6 +80,7 @@ namespace gnubase::ui
 			int64_t offset = 0; // in the clip, its samples
 			int64_t length = 0;
 			double rate = 0.0; // the clip's samples per second
+			bool locked = false;
 		};
 
 		// A part the editor shows: its time in seconds and track, and whether the editing mode reaches it.
@@ -98,6 +99,8 @@ namespace gnubase::ui
 			Move,         // in time and across lanes
 			MoveVertical, // with Ctrl: across lanes only, or a click that toggles the event's selection (p. 699)
 			Audition,     // the play or scrub tool
+			ResizeStart,
+			ResizeEnd,
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -120,6 +123,13 @@ namespace gnubase::ui
 		void moveAgain(bool layout);
 		void release(Rml::Event& event);
 		void doubleClick(Rml::Event& event);
+		bool resizing() const;
+		void clearResize();
+		engine::Json resizeParameters(Rml::Vector2f mouse) const;
+		void resizeAgain();
+		void askResize();
+		void renderResize();
+		void makeSizingMenu();
 
 		void render();
 		void renderEvents(Rml::Element& events);
@@ -206,6 +216,17 @@ namespace gnubase::ui
 		uint64_t m_auditioned = 0;                 // the track the play or scrub tool auditions
 		Rml::ObserverPtr<Rml::Element> m_document; // whose resize fits the waveforms to the display again
 		Rml::ObserverPtr<Rml::Element> m_listened; // the document listen() hears a gesture's mouse in
+		Rml::ObserverPtr<Rml::Element> m_sizingMenu;
+		std::string m_sizingMode = "normal";
+		double m_resizeGrab = 0.0; // seconds from the pressed edge to the pointer
+		engine::Json m_resizeWanted = engine::Json::object();
+		engine::Json m_resizeAsked = engine::Json::object();
+		engine::Json m_resizePreview = engine::Json::object();
+		uint64_t m_resizeEpoch = 0; // rejects replies after cancellation or a newer gesture
+		uint64_t m_projectVersion = 0;
+		uint64_t m_resizeVersion = 0;
+		bool m_resizePending = false;
+		bool m_resizeCommitted = false;
 	};
 
 	const char* audioPartToolName(AudioPartTool tool);

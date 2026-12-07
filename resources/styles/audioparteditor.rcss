@@ -156,3 +156,46 @@
 	padding: 2dp 0;
 	pointer-events: none;
 }
+
+/* Resize hit regions belong only to these editor instances. The upper half remains an event move target. */
+#audio-part-editor-window .ape-resize-handle,
+#audio-part-editor-lower .ape-resize-handle
+{
+	display: none;
+	position: absolute;
+	bottom: 0;
+	width: 6dp;
+	height: 50%;
+	cursor: ew-resize;
+	drag: drag;
+}
+
+#audio-part-editor-window .ape-resize-handle[edge=start],
+#audio-part-editor-lower .ape-resize-handle[edge=start]
+{
+	left: 0;
+}
+
+#audio-part-editor-window .ape-resize-handle[edge=end],
+#audio-part-editor-lower .ape-resize-handle[edge=end]
+{
+	right: 0;
+}
+
+#audio-part-editor-window[tool=objectSelection] .ape-resize-handle,
+#audio-part-editor-lower[tool=objectSelection] .ape-resize-handle
+{
+	display: block;
+}
+
+#audio-part-editor-window .ape-event.locked .ape-resize-handle,
+#audio-part-editor-lower .ape-event.locked .ape-resize-handle,
+#audio-part-editor-window .ape-event.narrow .ape-resize-handle,
+#audio-part-editor-lower .ape-event.narrow .ape-resize-handle,
+#audio-part-editor-window .ape-event.clipped-start .ape-resize-handle[edge=start],
+#audio-part-editor-lower .ape-event.clipped-start .ape-resize-handle[edge=start],
+#audio-part-editor-window .ape-event.clipped-end .ape-resize-handle[edge=end],
+#audio-part-editor-lower .ape-event.clipped-end .ape-resize-handle[edge=end]
+{
+	display: none;
+}
