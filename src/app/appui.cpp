@@ -495,6 +495,21 @@ namespace gnubase::app
 
 	void AppUi::addInstruments()
 	{
+		const auto presets = [this](ui::Window& window, uint64_t channel)
+		{ openOnce(window, "instrument-presets.rml", m_instrumentPresets, {{"channel", std::to_string(channel)}}); };
+		m_lua.addFunction("ui.instrumentPresets",
+			[this, presets](const engine::Json& parameters)
+			{
+				const auto channel = parameters.at("channel").get<uint64_t>();
+				const auto window = parameters.at("window").get<ui::WindowId>();
+				m_shell.post(
+					[this, presets, channel, window]
+					{
+						if (ui::Window* found = m_shell.find(window))
+							presets(*found, channel);
+					});
+				return engine::Json::object();
+			});
 		m_lua.addFunction("ui.editInstrument",
 			[this](const engine::Json& parameters)
 			{
@@ -502,7 +517,7 @@ namespace gnubase::app
 				m_shell.post([this, channel] { openInstrumentPanel(channel); });
 				return engine::Json::object();
 			});
-		m_docking.add({"instruments", "Instruments", "project", "right", [this](Rml::Element& element)
+		m_docking.add({"instruments", "Instruments", "project", "right", [this, presets](Rml::Element& element)
 			{
 				return std::make_shared<ui::InstrumentRack>(
 					m_binding, m_projectReads, element,
@@ -534,6 +549,15 @@ namespace gnubase::app
 							{
 								if (m_trackList && from)
 									m_trackList->freezeChannelSettings(from.get(), track);
+							});
+					},
+					[this, presets](Rml::Element&, uint64_t channel)
+					{
+						m_shell.post(
+							[this, presets, channel]
+							{
+								ui::Window* window = m_docking.windowOf("instruments");
+								presets(window != nullptr ? *window : m_main, channel);
 							});
 					});
 			}});
