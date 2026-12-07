@@ -162,11 +162,13 @@ and Down transpose the selected notes by a semitone, with Shift by an octave, an
 (p. 1214): the key commands `keyEditor.transposeUp`, `keyEditor.transposeDown`, `keyEditor.transposeOctaveUp`,
 `keyEditor.transposeOctaveDown` and `keyEditor.delete` ([key-commands.md](key-commands.md), #679), which the Key
 Commands dialog binds to other keys. Shift+M and Shift+U (`edit.mute` and `edit.unmute`, pp. 1139, 1243, #2342) mute
-and unmute the selected notes, the notes of several parts in one undo step, dimmed as with the mute tool. Holding Up
-or Down goes on transposing on the OS's key repeats, each from the pitches the engine has, however fast they come
-(#2109). With step input on, Right and Left (`keyEditor.stepRight`, `keyEditor.stepLeft`) send `editor.step`
-(p. 1220); with it off they select the next or previous event as elsewhere. In the lower zone they come before the
-project window's keys, so Delete deletes the notes, not the project window's selected events.
+and unmute the selected notes, the notes of several parts in one undo step, dimmed as with the mute tool, and so do the
+Edit > Mute and Edit > Unmute items of the editor window's and of the project window's menu bars while the note display
+has the focus, which runs a menu bar item in the zone of the element that had it ([main-menu.md](main-menu.md)). Holding
+Up or Down goes on transposing on the OS's key repeats, each from the pitches the engine has, however fast they come
+(#2109). With step input on, Right and Left (`keyEditor.stepRight`, `keyEditor.stepLeft`) send `editor.step` (p. 1220);
+with it off they select the next or previous event as elsewhere. In the lower zone they come before the project window's
+keys, so Delete deletes the notes, not the project window's selected events.
 
 | Tool | Gesture | Reference |
 |---|---|---|
@@ -285,8 +287,10 @@ the toolbar (#132) and the Length section's functions (#133); the key editor's c
   Alt), split and glue tools, the trim tool dragged across a chord showing its line and trimming each note where the line
   crosses its row, and with Alt and Ctrl the notes' starts at one time, in one undo step, and the split tool splitting the selected notes of two parts at one position in one undo
   step; the mute tool muting and unmuting the note clicked and the notes a rectangle touches, dimmed, in one undo
-  step; Shift+M and Shift+U muting and unmuting the selected notes of two parts, dimmed, each in one undo step
-  (#2342); Sizing Applies Time Stretch from the object selection tool's menu stretching the selected notes with their
+  step; Shift+M and Shift+U muting and unmuting the selected notes of two parts, dimmed, each in one undo step, and
+  the same from the editor window's menu bar and from the project window's Edit > Mute with the lower zone's key
+  editor focused, which mutes its notes, not the project window's selected part (#2342); Sizing Applies Time Stretch
+  from the object selection tool's menu stretching the selected notes with their
   expression and selected controllers at the end, in one undo step, then with a Stretch Curve as a ritardando, and at the start over two parts, shown while
   dragging, notes that touch still touching, and nothing moving where a note would land before its part's start; each
   gesture's undo step named the same over notes of one part and of two, also the drumstick's delete drag

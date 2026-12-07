@@ -276,6 +276,10 @@ namespace gnubase::ui
 		engine::midi::StretchSpan timeStretch(bool end, int64_t dt) const;
 		bool stretching(Gesture gesture) const;
 		void stretch(bool end, int64_t dt);
+		// Sets the given notes' mute through note.set, one command per part, as a single undo step; muteFor gives the
+		// mute state each note gets. The mute tool and Edit > Mute/Unmute (#2342) share it, so their note.set steps
+		// and the step's undo name are written once.
+		void setNotesMute(const std::vector<const Note*>& notes, std::function<bool(const Note&)> muteFor);
 		// Mutes the unmuted notes and unmutes the muted ones, in one undo step (the mute tool, p. 1139).
 		void toggleMute(const std::vector<const Note*>& notes);
 		// The trim tool's line from the press to the mouse, with Ctrl (Cmd) vertical, while it is dragged, and its
