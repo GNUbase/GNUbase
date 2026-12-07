@@ -247,9 +247,9 @@ namespace gnubase::ui
 			if (Rml::Element* list = dialog.GetElementById("hub-lists"))
 			{
 				std::vector<std::string> texts;
-				\1texts.reserve(rows.size());
-				\1for(const std::string& row : rows)
-\1 texts.push_back(hubListText(row));
+				texts.reserve(rows.size());
+				for (const std::string& row : rows)
+					texts.push_back(hubListText(row));
 				list->SetInnerRML(listItems(texts, rows));
 				size_t row = 0;
 				for (; row < rows.size(); ++row)
@@ -806,1007 +806,1012 @@ namespace gnubase::ui
 					"result=\"location\">Open</button></div>";
 			}
 		}
-	}
-	if (Rml::Element* container = dialog.GetElementById("start-columns"))
-		container->SetInnerRML(columns);
-	std::vector<std::string> files;
-	for (const Json& item : templates)
-	{
-		m_templates.push_back(item.at("name").get<std::string>());
-		files.push_back(item.at("file").get<std::string>());
-	}
-	if (Rml::Element* list = dialog.GetElementById("start-templates"))
-		list->SetInnerRML(listItems(m_templates, files));
-	std::vector<std::string> names;
-	for (const Json& item : recent)
-		if (item.at("exists").get<bool>())
+		if (Rml::Element* container = dialog.GetElementById("start-columns"))
+			container->SetInnerRML(columns);
+		std::vector<std::string> files;
+		for (const Json& item : templates)
 		{
-			m_recent.push_back(item.at("file").get<std::string>());
-			names.push_back(item.at("name").get<std::string>());
+			m_templates.push_back(item.at("name").get<std::string>());
+			files.push_back(item.at("file").get<std::string>());
 		}
-	if (Rml::Element* list = dialog.GetElementById("start-recent"))
-		list->SetInnerRML(listItems(names, m_recent, m_hub.value("hub.showFilePaths", false)));
-	for (const auto& [location, id] : locationColumns)
-	{
-		std::vector<std::string> projects;
-		names.clear();
-		for (const Json& item : inLocations)
-			if (item.at("location").get<std::string>() == location)
+		if (Rml::Element* list = dialog.GetElementById("start-templates"))
+			list->SetInnerRML(listItems(m_templates, files));
+		std::vector<std::string> names;
+		for (const Json& item : recent)
+			if (item.at("exists").get<bool>())
 			{
-				projects.push_back(item.at("file").get<std::string>());
+				m_recent.push_back(item.at("file").get<std::string>());
 				names.push_back(item.at("name").get<std::string>());
 			}
-		if (Rml::Element* list = dialog.GetElementById(id))
-			list->SetInnerRML(listItems(names, projects, m_hub.value("hub.showFilePaths", false)));
-	}
-	showHubFields(dialog, m_hub);
-	if (Rml::Element* location = dialog.GetElementById("start-location"))
-		location->SetClass("hidden", !m_hub.value("hub.showProjectLocation", false));
-}
-
-void ProjectFiles::showAudioDriver(Rml::ElementDocument& dialog, const Json& devices, const Json& current)
-{
-	m_audioDevices.clear();
-	int backends = 0;
-	for (const Json& backend : devices.at("backends"))
-		if (backend.contains("devices"))
-			++backends;
-	std::string options;
-	for (const Json& backend : devices.at("backends"))
-	{
-		const std::string backendName = backend.at("name").get<std::string>();
-		for (const Json& device : backend.value("devices", Json::array()))
+		if (Rml::Element* list = dialog.GetElementById("start-recent"))
+			list->SetInnerRML(listItems(names, m_recent, m_hub.value("hub.showFilePaths", false)));
+		for (const auto& [location, id] : locationColumns)
 		{
-			const std::string name =
-				device.at("name").get<std::string>() + (backends > 1 ? " (" + backendName + ")" : "");
-			m_audioDevices.emplace_back(backendName, device.at("id").get<std::string>());
-			options += "<option value=\"" + std::to_string(m_audioDevices.size() - 1) + "\">" +
-				Rml::StringUtilities::EncodeRml(name) + "</option>";
-		}
-	}
-	if (Rml::Element* select = dialog.GetElementById("hub-audio-driver"))
-		select->SetInnerRML(options);
-	selectAudioDriver(dialog, current);
-}
-
-void ProjectFiles::selectAudioDriver(Rml::ElementDocument& dialog, const Json& current)
-{
-	// audio.get's device is the device's info, with its id, its backend and whether its driver has a control
-	// panel; null without a device.
-	const Json& device = current.at("device");
-	m_audioDevice = device.is_object()
-		? std::pair{device.value("backend", std::string()), device.value("id", std::string())}
-		: std::pair<std::string, std::string>{};
-	for (size_t i = 0; i < m_audioDevices.size(); ++i)
-		if (m_audioDevices[i] == m_audioDevice)
-		{
-			if (Rml::Element* select = dialog.GetElementById("hub-audio-driver"))
-				select->SetAttribute("value", std::to_string(i));
-			break;
-		}
-	if (Rml::Element* panel = dialog.GetElementById("hub-control-panel"))
-	{
-		if (device.is_object() && device.value("controlPanel", false))
-			panel->RemoveAttribute("disabled");
-		else
-			panel->SetAttribute("disabled", "");
-	}
-}
-
-void ProjectFiles::setAudioDriver(Rml::ElementDocument& dialog, const Rml::Element* select)
-{
-	const auto value = select->GetAttribute<Rml::String>("value", "");
-	if (value.empty())
-		return;
-	const auto index = static_cast<size_t>(std::stoul(value));
-	if (index >= m_audioDevices.size() || m_audioDevices[index] == m_audioDevice)
-		return;
-	const auto& [backend, device] = m_audioDevices[index];
-	const WindowId id = windowOf(m_shell, dialog);
-	m_binding.send("audio.setDevice", {{"backend", backend}, {"device", device}, {"remember", true}},
-		[this, shown = dialog.GetObserverPtr(), id](const engine::Result& result)
-		{
-			if (!result.ok())
-				showError(id, result.error);
-			// The device that runs now, which audio.setDevice may have replaced by a fallback.
-			m_binding.send("audio.get", Json::object(),
-				[this, shown](const engine::Result& current)
+			std::vector<std::string> projects;
+			names.clear();
+			for (const Json& item : inLocations)
+				if (item.at("location").get<std::string>() == location)
 				{
-					if (auto* document = dynamic_cast<Rml::ElementDocument*>(shown.get());
-						document != nullptr && current.ok())
-						selectAudioDriver(*document, current.value);
-				});
-		});
-}
-
-void ProjectFiles::createProject(Window& window, const Json& parameters)
-{
-	const auto create = [this, parameters](Window& window, const std::filesystem::path& folder)
-	{
-		unlessUnsaved(window,
-			[this, parameters, folder, id = window.id(), done = reportFailure(window)]
-			{
-				std::error_code error;
-				std::filesystem::create_directories(folder, error);
-				if (error)
-				{
-					showError(id, "The project folder " + folder.u8string() + " can't be made: " + error.message());
-					return;
+					projects.push_back(item.at("file").get<std::string>());
+					names.push_back(item.at("name").get<std::string>());
 				}
-				m_binding.send("project.new", parameters,
-					[this, folder, done](const engine::Result& result)
+			if (Rml::Element* list = dialog.GetElementById(id))
+				list->SetInnerRML(listItems(names, projects, m_hub.value("hub.showFilePaths", false)));
+		}
+		showHubFields(dialog, m_hub);
+		if (Rml::Element* location = dialog.GetElementById("start-location"))
+			location->SetClass("hidden", !m_hub.value("hub.showProjectLocation", false));
+	}
+
+	void ProjectFiles::showAudioDriver(Rml::ElementDocument& dialog, const Json& devices, const Json& current)
+	{
+		m_audioDevices.clear();
+		int backends = 0;
+		for (const Json& backend : devices.at("backends"))
+			if (backend.contains("devices"))
+				++backends;
+		std::string options;
+		for (const Json& backend : devices.at("backends"))
+		{
+			const std::string backendName = backend.at("name").get<std::string>();
+			for (const Json& device : backend.value("devices", Json::array()))
+			{
+				const std::string name =
+					device.at("name").get<std::string>() + (backends > 1 ? " (" + backendName + ")" : "");
+				m_audioDevices.emplace_back(backendName, device.at("id").get<std::string>());
+				options += "<option value=\"" + std::to_string(m_audioDevices.size() - 1) + "\">" +
+					Rml::StringUtilities::EncodeRml(name) + "</option>";
+			}
+		}
+		if (Rml::Element* select = dialog.GetElementById("hub-audio-driver"))
+			select->SetInnerRML(options);
+		selectAudioDriver(dialog, current);
+	}
+
+	void ProjectFiles::selectAudioDriver(Rml::ElementDocument& dialog, const Json& current)
+	{
+		// audio.get's device is the device's info, with its id, its backend and whether its driver has a control
+		// panel; null without a device.
+		const Json& device = current.at("device");
+		m_audioDevice = device.is_object()
+			? std::pair{device.value("backend", std::string()), device.value("id", std::string())}
+			: std::pair<std::string, std::string>{};
+		for (size_t i = 0; i < m_audioDevices.size(); ++i)
+			if (m_audioDevices[i] == m_audioDevice)
+			{
+				if (Rml::Element* select = dialog.GetElementById("hub-audio-driver"))
+					select->SetAttribute("value", std::to_string(i));
+				break;
+			}
+		if (Rml::Element* panel = dialog.GetElementById("hub-control-panel"))
+		{
+			if (device.is_object() && device.value("controlPanel", false))
+				panel->RemoveAttribute("disabled");
+			else
+				panel->SetAttribute("disabled", "");
+		}
+	}
+
+	void ProjectFiles::setAudioDriver(Rml::ElementDocument& dialog, const Rml::Element* select)
+	{
+		const auto value = select->GetAttribute<Rml::String>("value", "");
+		if (value.empty())
+			return;
+		const auto index = static_cast<size_t>(std::stoul(value));
+		if (index >= m_audioDevices.size() || m_audioDevices[index] == m_audioDevice)
+			return;
+		const auto& [backend, device] = m_audioDevices[index];
+		const WindowId id = windowOf(m_shell, dialog);
+		m_binding.send("audio.setDevice", {{"backend", backend}, {"device", device}, {"remember", true}},
+			[this, shown = dialog.GetObserverPtr(), id](const engine::Result& result)
+			{
+				if (!result.ok())
+					showError(id, result.error);
+				// The device that runs now, which audio.setDevice may have replaced by a fallback.
+				m_binding.send("audio.get", Json::object(),
+					[this, shown](const engine::Result& current)
 					{
-						done(result);
-						if (result.ok())
-							m_newProjectFolder = folder;
+						if (auto* document = dynamic_cast<Rml::ElementDocument*>(shown.get());
+							document != nullptr && current.ok())
+							selectAudioDriver(*document, current.value);
 					});
 			});
-	};
-	if (const std::filesystem::path folder = defaultProjectFolder(m_hub); !folder.empty())
-	{
-		create(window, folder);
-		return;
 	}
-	// Asks for the project folder (reference manual p. 120); Cancel goes back to the start screen.
-	FileDialog dialog;
-	dialog.kind = FileDialogKind::Folder;
-	dialog.title = "Select Project Folder";
-	dialog.parent = window.id();
-	dialog.location = std::filesystem::u8path(m_hub.value("hub.defaultLocation", std::string()));
-	m_shell.showFileDialog(dialog,
-		[this, create, id = window.id()](const FileDialogResult& chosen)
-		{
-			Window* window = m_shell.find(id);
-			if (window == nullptr)
-				return;
-			if (!chosen.error.empty())
-				showError(id, chosen.error);
-			if (chosen.files.empty())
-				reopenStartScreen(id);
-			else
-				create(*window, chosen.files.front());
-		});
-}
 
-void ProjectFiles::openHubSettings(Window& window)
-{
-	openDialog(
-		window.id(), "hub-settings.rml",
-		[this](Rml::ElementDocument* dialog)
+	void ProjectFiles::createProject(Window& window, const Json& parameters)
+	{
+		const auto create = [this, parameters](Window& window, const std::filesystem::path& folder)
 		{
-			if (dialog == nullptr)
-				return;
-			dialog->AddEventListener(Rml::EventId::Click, this);
-			const Rml::ObserverPtr<Rml::Element> shown = dialog->GetObserverPtr();
-			m_binding.send("settings.list", Json::object(),
-				[shown](const engine::Result& settings)
+			unlessUnsaved(window,
+				[this, parameters, folder, id = window.id(), done = reportFailure(window)]
 				{
-					if (auto* document = dynamic_cast<Rml::ElementDocument*>(shown.get());
-						document != nullptr && settings.ok())
+					std::error_code error;
+					std::filesystem::create_directories(folder, error);
+					if (error)
 					{
-						const Json hub = hubSettings(settings.value);
-						showHubFields(*document, hub);
-						showHubLists(*document, projectsPageOrder(hub));
+						showError(id, "The project folder " + folder.u8string() + " can't be made: " + error.message());
+						return;
 					}
+					m_binding.send("project.new", parameters,
+						[this, folder, done](const engine::Result& result)
+						{
+							done(result);
+							if (result.ok())
+								m_newProjectFolder = folder;
+						});
 				});
-		},
-		[this, id = window.id(), done = reportFailure(window)](Rml::ElementDocument& dialog, const std::string& result)
+		};
+		if (const std::filesystem::path folder = defaultProjectFolder(m_hub); !folder.empty())
 		{
-			Json fields = Json::object();
-			if (result == "ok")
+			create(window, folder);
+			return;
+		}
+		// Asks for the project folder (reference manual p. 120); Cancel goes back to the start screen.
+		FileDialog dialog;
+		dialog.kind = FileDialogKind::Folder;
+		dialog.title = "Select Project Folder";
+		dialog.parent = window.id();
+		dialog.location = std::filesystem::u8path(m_hub.value("hub.defaultLocation", std::string()));
+		m_shell.showFileDialog(dialog,
+			[this, create, id = window.id()](const FileDialogResult& chosen)
 			{
-				fields = hubFields(dialog);
-				const std::vector<std::string> rows = hubList(dialog, "hub-lists");
-				fields["hub.projectsPageOrder"] = Json(rows);
-				fields["hub.userLocations"] = Json(hubLocations(rows));
+				Window* window = m_shell.find(id);
+				if (window == nullptr)
+					return;
+				if (!chosen.error.empty())
+					showError(id, chosen.error);
+				if (chosen.files.empty())
+					reopenStartScreen(id);
+				else
+					create(*window, chosen.files.front());
+			});
+	}
+
+	void ProjectFiles::openHubSettings(Window& window)
+	{
+		openDialog(
+			window.id(), "hub-settings.rml",
+			[this](Rml::ElementDocument* dialog)
+			{
+				if (dialog == nullptr)
+					return;
+				dialog->AddEventListener(Rml::EventId::Click, this);
+				const Rml::ObserverPtr<Rml::Element> shown = dialog->GetObserverPtr();
+				m_binding.send("settings.list", Json::object(),
+					[shown](const engine::Result& settings)
+					{
+						if (auto* document = dynamic_cast<Rml::ElementDocument*>(shown.get());
+							document != nullptr && settings.ok())
+						{
+							const Json hub = hubSettings(settings.value);
+							showHubFields(*document, hub);
+							showHubLists(*document, projectsPageOrder(hub));
+						}
+					});
+			},
+			[this, id = window.id(), done = reportFailure(window)](
+				Rml::ElementDocument& dialog, const std::string& result)
+			{
+				Json fields = Json::object();
+				if (result == "ok")
+				{
+					fields = hubFields(dialog);
+					const std::vector<std::string> rows = hubList(dialog, "hub-lists");
+					fields["hub.projectsPageOrder"] = Json(rows);
+					fields["hub.userLocations"] = Json(hubLocations(rows));
+				}
+				for (const auto& [key, value] : fields.items())
+					m_binding.send("settings.set", {{"key", key}, {"value", value}}, done);
+				reopenStartScreen(id);
+			});
+	}
+
+	void ProjectFiles::browseDefaultLocation(Rml::ElementDocument& dialog)
+	{
+		auto* field = dynamic_cast<Rml::ElementFormControl*>(dialog.GetElementById("hub-default-location"));
+		if (field == nullptr)
+			return;
+		FileDialog browse;
+		browse.kind = FileDialogKind::Folder;
+		browse.title = "Default Location";
+		browse.location = std::filesystem::u8path(field->GetValue());
+		browse.parent = windowOf(m_shell, dialog);
+		m_shell.showFileDialog(browse,
+			[shown = field->GetObserverPtr()](const FileDialogResult& chosen)
+			{
+				if (auto* field = dynamic_cast<Rml::ElementFormControl*>(shown.get());
+					field != nullptr && !chosen.files.empty())
+					field->SetValue(chosen.files.front().u8string());
+			});
+	}
+
+	void ProjectFiles::addUserLocation(Rml::ElementDocument& dialog)
+	{
+		FileDialog add;
+		add.kind = FileDialogKind::Folder;
+		add.title = "Add User Location";
+		add.parent = windowOf(m_shell, dialog);
+		m_shell.showFileDialog(add,
+			[shown = dialog.GetObserverPtr()](const FileDialogResult& chosen)
+			{
+				auto* document = dynamic_cast<Rml::ElementDocument*>(shown.get());
+				if (document == nullptr || chosen.files.empty())
+					return;
+				std::vector<std::string> rows = hubList(*document, "hub-lists");
+				const std::string location = chosen.files.front().u8string();
+				if (std::find(rows.begin(), rows.end(), location) == rows.end())
+					rows.push_back(location);
+				showHubLists(*document, rows, location);
+			});
+	}
+
+	void ProjectFiles::backup(Window& window, const std::string& folder)
+	{
+		// The name starts as the engine's default name for the backup (project.location); left as it is, or empty,
+		// the engine names the backup on its own.
+		m_binding.send("project.location", Json::object(),
+			[this, id = window.id(), folder](const engine::Result& location)
+			{
+				if (Window* asked = m_shell.find(id); asked != nullptr && location.ok())
+					askBackupOptions(*asked, folder, location.value.at("name").get<std::string>());
+			});
+	}
+
+	void ProjectFiles::askBackupOptions(Window& window, const std::string& folder, const std::string& name)
+	{
+		openDialog(
+			window.id(), "backup-project.rml",
+			[name](Rml::ElementDocument* dialog)
+			{
+				if (auto* field = dialog != nullptr
+						? dynamic_cast<Rml::ElementFormControl*>(dialog->GetElementById("backup-name"))
+						: nullptr)
+					field->SetValue(name);
+			},
+			[this, id = window.id(), folder, name](Rml::ElementDocument& options, const std::string& result)
+			{
+				if (result != "ok")
+					return;
+				const auto checked = [&options](const char* option)
+				{
+					const Rml::Element* element = options.GetElementById(option);
+					return element != nullptr && element->HasAttribute("checked");
+				};
+				Json parameters = {{"folder", folder}, {"activate", !checked("backup-keep-active")},
+					{"minimize", checked("backup-minimize")}, {"currentVersionsOnly", checked("backup-offline")},
+					{"removeUnused", checked("backup-remove-unused")}, {"skipVideo", checked("backup-skip-video")},
+					{"skipMixdown", checked("backup-skip-mixdown")}};
+				if (auto* field = dynamic_cast<Rml::ElementFormControl*>(options.GetElementById("backup-name")))
+					if (const Rml::String typed = field->GetValue(); !typed.empty() && typed != name)
+						parameters["name"] = typed;
+				m_binding.send("project.backup", parameters,
+					[this, id](const engine::Result& started) { backupStarted(id, started); });
+			});
+	}
+
+	void ProjectFiles::backupStarted(WindowId window, const engine::Result& result)
+	{
+		if (!result.ok())
+		{
+			showError(window, result.error);
+			return;
+		}
+		// Its window may have gone since OK, such as a panel's own window: its progress shows in the main window
+		// instead, so that it doesn't run unseen (#1372). The refusal above shows there too (openWaiting).
+		if (const Window* main = mainWindow(); m_shell.find(window) == nullptr && main != nullptr)
+			window = main->id();
+		const Json& job = result.value.at("job");
+		const auto id = job.at("id").get<uint64_t>();
+		Backup& backup = m_backups[id];
+		backup.window = window;
+		backup.rendering = job.at("kind") != "project.backup";
+		backup.started = Rml::GetSystemInterface()->GetElapsedTime();
+		// The progress isn't one of the dialogs that take turns (openDialog): while the backup runs, the other project
+		// dialogs still open, over it, and quitting closes them, not the backup (#1001). Each window shows one backup's
+		// progress at a time, so that a backup asked for in another window meanwhile shows its own (#1109). Closed
+		// before the backup ended, by Cancel or otherwise, or gone with its window, it stops it (ProcessEvent), so that
+		// no backup runs on unseen with its outcome nowhere to show (#1206); the backup may end before job.cancel
+		// comes.
+		const bool showing = std::any_of(m_backups.begin(), m_backups.end(),
+			[window](const auto& other) { return other.second.window == window && other.second.progress; });
+		if (Rml::ElementDocument* dialog = showing && !backup.rendering
+				? nullptr
+				: loadDialog(window, backup.rendering ? "render-progress.rml" : "backup-progress.rml"))
+		{
+			backup.progress = dialog->GetObserverPtr();
+			if (backup.rendering)
+			{
+				dialog->Show(Rml::ModalFlag::None);
+				dialog->SetAttribute("job", id);
+				if (job.at("kind") == "event.closeGaps")
+				{
+					if (Rml::Element* title = dialog->QuerySelector(".dialog-titlebar"))
+						title->SetInnerRML("Close Gaps (Time Stretch)");
+					if (Rml::Element* message = dialog->GetElementById("render-progress-message"))
+						message->SetInnerRML("Please wait until the gaps are closed before editing the project.");
+				}
 			}
-			for (const auto& [key, value] : fields.items())
-				m_binding.send("settings.set", {{"key", key}, {"value", value}}, done);
-			reopenStartScreen(id);
-		});
-}
-
-void ProjectFiles::browseDefaultLocation(Rml::ElementDocument& dialog)
-{
-	auto* field = dynamic_cast<Rml::ElementFormControl*>(dialog.GetElementById("hub-default-location"));
-	if (field == nullptr)
-		return;
-	FileDialog browse;
-	browse.kind = FileDialogKind::Folder;
-	browse.title = "Default Location";
-	browse.location = std::filesystem::u8path(field->GetValue());
-	browse.parent = windowOf(m_shell, dialog);
-	m_shell.showFileDialog(browse,
-		[shown = field->GetObserverPtr()](const FileDialogResult& chosen)
-		{
-			if (auto* field = dynamic_cast<Rml::ElementFormControl*>(shown.get());
-				field != nullptr && !chosen.files.empty())
-				field->SetValue(chosen.files.front().u8string());
-		});
-}
-
-void ProjectFiles::addUserLocation(Rml::ElementDocument& dialog)
-{
-	FileDialog add;
-	add.kind = FileDialogKind::Folder;
-	add.title = "Add User Location";
-	add.parent = windowOf(m_shell, dialog);
-	m_shell.showFileDialog(add,
-		[shown = dialog.GetObserverPtr()](const FileDialogResult& chosen)
-		{
-			auto* document = dynamic_cast<Rml::ElementDocument*>(shown.get());
-			if (document == nullptr || chosen.files.empty())
-				return;
-			std::vector<std::string> rows = hubList(*document, "hub-lists");
-			const std::string location = chosen.files.front().u8string();
-			if (std::find(rows.begin(), rows.end(), location) == rows.end())
-				rows.push_back(location);
-			showHubLists(*document, rows, location);
-		});
-}
-
-void ProjectFiles::backup(Window& window, const std::string& folder)
-{
-	// The name starts as the engine's default name for the backup (project.location); left as it is, or empty,
-	// the engine names the backup on its own.
-	m_binding.send("project.location", Json::object(),
-		[this, id = window.id(), folder](const engine::Result& location)
-		{
-			if (Window* asked = m_shell.find(id); asked != nullptr && location.ok())
-				askBackupOptions(*asked, folder, location.value.at("name").get<std::string>());
-		});
-}
-
-void ProjectFiles::askBackupOptions(Window& window, const std::string& folder, const std::string& name)
-{
-	openDialog(
-		window.id(), "backup-project.rml",
-		[name](Rml::ElementDocument* dialog)
-		{
-			if (auto* field = dialog != nullptr
-					? dynamic_cast<Rml::ElementFormControl*>(dialog->GetElementById("backup-name"))
-					: nullptr)
-				field->SetValue(name);
-		},
-		[this, id = window.id(), folder, name](Rml::ElementDocument& options, const std::string& result)
-		{
-			if (result != "ok")
-				return;
-			const auto checked = [&options](const char* option)
+			dialog->AddEventListener(Rml::EventId::Unload, this);
+			if (Rml::Element* bar = dialog->GetElementById(backup.rendering ? "render-progress" : "backup-progress"))
+				bar->SetAttribute("value", job.at("progress").get<double>());
+		}
+		// The job may have ended before its command's result came: job.get tells. Its progress is older than that of a
+		// job.progress that came meanwhile, which the engine may send before the answer (#2172).
+		m_binding.send("job.get", {{"job", id}},
+			[this, id](const engine::Result& state)
 			{
-				const Rml::Element* element = options.GetElementById(option);
-				return element != nullptr && element->HasAttribute("checked");
-			};
-			Json parameters = {{"folder", folder}, {"activate", !checked("backup-keep-active")},
-				{"minimize", checked("backup-minimize")}, {"currentVersionsOnly", checked("backup-offline")},
-				{"removeUnused", checked("backup-remove-unused")}, {"skipVideo", checked("backup-skip-video")},
-				{"skipMixdown", checked("backup-skip-mixdown")}};
-			if (auto* field = dynamic_cast<Rml::ElementFormControl*>(options.GetElementById("backup-name")))
-				if (const Rml::String typed = field->GetValue(); !typed.empty() && typed != name)
-					parameters["name"] = typed;
-			m_binding.send("project.backup", parameters,
-				[this, id](const engine::Result& started) { backupStarted(id, started); });
-		});
-}
-
-void ProjectFiles::backupStarted(WindowId window, const engine::Result& result)
-{
-	if (!result.ok())
-	{
-		showError(window, result.error);
-		return;
+				if (!state.ok())
+					return;
+				const Json& job = state.value.at("job");
+				if (job.at("state") != "running")
+					backupEnded(job);
+				else if (const auto found = m_backups.find(id); found != m_backups.end() && !found->second.progressed)
+					backupProgress(id, job.at("progress").get<double>(), job.at("detail").get<std::string>());
+			});
 	}
-	// Its window may have gone since OK, such as a panel's own window: its progress shows in the main window
-	// instead, so that it doesn't run unseen (#1372). The refusal above shows there too (openWaiting).
-	if (const Window* main = mainWindow(); m_shell.find(window) == nullptr && main != nullptr)
-		window = main->id();
-	const Json& job = result.value.at("job");
-	const auto id = job.at("id").get<uint64_t>();
-	Backup& backup = m_backups[id];
-	backup.window = window;
-	backup.rendering = job.at("kind") != "project.backup";
-	backup.started = Rml::GetSystemInterface()->GetElapsedTime();
-	// The progress isn't one of the dialogs that take turns (openDialog): while the backup runs, the other project
-	// dialogs still open, over it, and quitting closes them, not the backup (#1001). Each window shows one backup's
-	// progress at a time, so that a backup asked for in another window meanwhile shows its own (#1109). Closed
-	// before the backup ended, by Cancel or otherwise, or gone with its window, it stops it (ProcessEvent), so that
-	// no backup runs on unseen with its outcome nowhere to show (#1206); the backup may end before job.cancel
-	// comes.
-	const bool showing = std::any_of(m_backups.begin(), m_backups.end(),
-		[window](const auto& other) { return other.second.window == window && other.second.progress; });
-	if (Rml::ElementDocument* dialog = showing && !backup.rendering
-			? nullptr
-			: loadDialog(window, backup.rendering ? "render-progress.rml" : "backup-progress.rml"))
+
+	void ProjectFiles::backupProgress(uint64_t job, double progress, const std::string& detail)
 	{
-		backup.progress = dialog->GetObserverPtr();
-		if (backup.rendering)
+		const auto backup = m_backups.find(job);
+		if (backup == m_backups.end())
+			return;
+		backup->second.progressed = true;
+		auto* dialog = dynamic_cast<Rml::ElementDocument*>(backup->second.progress.get());
+		if (dialog == nullptr)
+			return;
+		if (Rml::Element* bar =
+				dialog->GetElementById(backup->second.rendering ? "render-progress" : "backup-progress"))
+			bar->SetAttribute("value", progress);
+		if (Rml::Element* file =
+				dialog->GetElementById(backup->second.rendering ? "render-progress-file" : "backup-progress-file"))
+			file->SetInnerRML(Rml::StringUtilities::EncodeRml(detail));
+		if (Rml::Element* time = dialog->GetElementById("render-progress-time"))
 		{
-			dialog->Show(Rml::ModalFlag::None);
-			dialog->SetAttribute("job", id);
-			if (job.at("kind") == "event.closeGaps")
+			std::string text = "Estimating remaining time...";
+			if (progress >= 1.0)
 			{
-				if (Rml::Element* title = dialog->QuerySelector(".dialog-titlebar"))
-					title->SetInnerRML("Close Gaps (Time Stretch)");
-				if (Rml::Element* message = dialog->GetElementById("render-progress-message"))
-					message->SetInnerRML("Please wait until the gaps are closed before editing the project.");
+				text = "Finalizing export...";
 			}
+			else if (progress > 0.0)
+			{
+				const double elapsed =
+					std::max(0.0, Rml::GetSystemInterface()->GetElapsedTime() - backup->second.started);
+				const double seconds = std::ceil(elapsed * (1.0 - progress) / progress);
+				text = Rml::CreateString("Estimated remaining: %.0f s", seconds);
+			}
+			time->SetInnerRML(text);
 		}
-		dialog->AddEventListener(Rml::EventId::Unload, this);
-		if (Rml::Element* bar = dialog->GetElementById(backup.rendering ? "render-progress" : "backup-progress"))
-			bar->SetAttribute("value", job.at("progress").get<double>());
 	}
-	// The job may have ended before its command's result came: job.get tells. Its progress is older than that of a
-	// job.progress that came meanwhile, which the engine may send before the answer (#2172).
-	m_binding.send("job.get", {{"job", id}},
-		[this, id](const engine::Result& state)
-		{
-			if (!state.ok())
-				return;
-			const Json& job = state.value.at("job");
-			if (job.at("state") != "running")
-				backupEnded(job);
-			else if (const auto found = m_backups.find(id); found != m_backups.end() && !found->second.progressed)
-				backupProgress(id, job.at("progress").get<double>(), job.at("detail").get<std::string>());
-		});
-}
 
-void ProjectFiles::backupProgress(uint64_t job, double progress, const std::string& detail)
-{
-	const auto backup = m_backups.find(job);
-	if (backup == m_backups.end())
-		return;
-	backup->second.progressed = true;
-	auto* dialog = dynamic_cast<Rml::ElementDocument*>(backup->second.progress.get());
-	if (dialog == nullptr)
-		return;
-	if (Rml::Element* bar = dialog->GetElementById(backup->second.rendering ? "render-progress" : "backup-progress"))
-		bar->SetAttribute("value", progress);
-	if (Rml::Element* file =
-			dialog->GetElementById(backup->second.rendering ? "render-progress-file" : "backup-progress-file"))
-		file->SetInnerRML(Rml::StringUtilities::EncodeRml(detail));
-	if (Rml::Element* time = dialog->GetElementById("render-progress-time"))
+	void ProjectFiles::backupEnded(const Json& job)
 	{
-		std::string text = "Estimating remaining time...";
-		if (progress >= 1.0)
-		{
-			text = "Finalizing export...";
-		}
-		else if (progress > 0.0)
-		{
-			const double elapsed = std::max(0.0, Rml::GetSystemInterface()->GetElapsedTime() - backup->second.started);
-			const double seconds = std::ceil(elapsed * (1.0 - progress) / progress);
-			text = Rml::CreateString("Estimated remaining: %.0f s", seconds);
-		}
-		time->SetInnerRML(text);
-	}
-}
-
-void ProjectFiles::backupEnded(const Json& job)
-{
-	const auto id = job.at("id").get<uint64_t>();
-	const auto found = m_backups.find(id);
-	if (found == m_backups.end())
-		return; // another client's, or reported already
-	// Its window may have gone meanwhile, such as a panel's own window with a backup that ran without progress
-	// there: its errors show in the main window then, as every error does (openWaiting, #1206).
-	const WindowId window = found->second.window;
-	auto* progress = dynamic_cast<Rml::ElementDocument*>(found->second.progress.get());
-	m_backups.erase(found);
-	if (progress != nullptr)
-	{
-		progress->RemoveEventListener(g_dialogCloseEvent, this);
-		progress->RemoveEventListener(Rml::EventId::Unload, this);
-		ui::closeDialog(*progress, g_backupDone);
-	}
-	// A backup runs as a job, so most of its failures come after project.backup returned. So do the files it
-	// couldn't read, and the reason why a backup that was to be opened wasn't, such as an edit while the job ran.
-	const Json& state = job.at("state");
-	if (state == "failed")
-	{
-		// The event display reports Close Gaps failures in its edit-refused notification.
-		if (job.at("kind") != "event.closeGaps")
-			showError(window, job.at("error").get<std::string>());
-		return;
-	}
-	if (state != "done")
-		return; // cancelled: as the user asked
-	if (job.at("kind") != "project.backup")
-		return;
-	const Json& result = job.at("result");
-	std::string problems;
-	if (const Json& missing = result.at("missing"); !missing.empty())
-	{
-		// A freeze file that several tracks play is listed once for each: files count by path, so that two of the
-		// same name in different folders are two (#1001), and show by name, as the Mixdown folder's folders that
-		// couldn't be listed do, which count as folders (#1109).
-		std::set<std::string> files;
-		std::set<std::string> folders;
-		for (const Json& entry : missing)
-			(entry.value("folder", false) ? folders : files).insert(entry.at("path").get<std::string>());
-		const auto counted = [](size_t count, const char* what)
-		{ return count == 0 ? std::string() : std::to_string(count) + " " + what + (count == 1 ? "" : "s"); };
-		const std::string fileCount = counted(files.size(), "file");
-		const std::string folderCount = counted(folders.size(), "folder");
-		std::string list;
-		for (const std::set<std::string>* paths : {&files, &folders})
-			for (const std::string& path : *paths)
-				list += (list.empty() ? "" : ", ") + std::filesystem::u8path(path).filename().u8string();
-		problems = "The project was backed up without " + fileCount +
-			(fileCount.empty() || folderCount.empty() ? "" : " and ") + folderCount +
-			" that couldn't be read: " + list + ".";
-	}
-	if (const Json& activation = result.value("activationError", Json()); activation.is_string())
-		problems += (problems.empty() ? "" : " ") + activation.get<std::string>();
-	if (!problems.empty())
-		showError(window, problems);
-}
-
-bool ProjectFiles::cancelBackupOf(Rml::Element* progress)
-{
-	if (progress == nullptr)
-		return false; // a backup without progress has none to match (#1372)
-	for (auto& backup : m_backups)
-		if (backup.second.progress.get() == progress)
+		const auto id = job.at("id").get<uint64_t>();
+		const auto found = m_backups.find(id);
+		if (found == m_backups.end())
+			return; // another client's, or reported already
+		// Its window may have gone meanwhile, such as a panel's own window with a backup that ran without progress
+		// there: its errors show in the main window then, as every error does (openWaiting, #1206).
+		const WindowId window = found->second.window;
+		auto* progress = dynamic_cast<Rml::ElementDocument*>(found->second.progress.get());
+		m_backups.erase(found);
+		if (progress != nullptr)
 		{
 			progress->RemoveEventListener(g_dialogCloseEvent, this);
 			progress->RemoveEventListener(Rml::EventId::Unload, this);
-			backup.second.progress.reset();
-			m_binding.send("job.cancel", {{"job", backup.first}}, [](const engine::Result&) {});
-			return true;
+			ui::closeDialog(*progress, g_backupDone);
 		}
-	return false;
-}
-
-void ProjectFiles::openDialog(WindowId window, const char* file, Shown shown, Closed closed, bool wait)
-{
-	// A failed auto save's error came on its own, not from what the user does: it makes way for the dialog of
-	// something the user does, such as a failed save or the unsaved changes question, and shows again later.
-	if (m_dialog && m_autoSaveErrorOpen)
-		closeDialog(g_replaced);
-	if (!wait && (m_dialog || !m_waitingDialogs.empty()))
-	{
-		if (shown)
-			shown(nullptr);
-		return;
+		// A backup runs as a job, so most of its failures come after project.backup returned. So do the files it
+		// couldn't read, and the reason why a backup that was to be opened wasn't, such as an edit while the job ran.
+		const Json& state = job.at("state");
+		if (state == "failed")
+		{
+			// The event display reports Close Gaps failures in its edit-refused notification.
+			if (job.at("kind") != "event.closeGaps")
+				showError(window, job.at("error").get<std::string>());
+			return;
+		}
+		if (state != "done")
+			return; // cancelled: as the user asked
+		if (job.at("kind") != "project.backup")
+			return;
+		const Json& result = job.at("result");
+		std::string problems;
+		if (const Json& missing = result.at("missing"); !missing.empty())
+		{
+			// A freeze file that several tracks play is listed once for each: files count by path, so that two of the
+			// same name in different folders are two (#1001), and show by name, as the Mixdown folder's folders that
+			// couldn't be listed do, which count as folders (#1109).
+			std::set<std::string> files;
+			std::set<std::string> folders;
+			for (const Json& entry : missing)
+				(entry.value("folder", false) ? folders : files).insert(entry.at("path").get<std::string>());
+			const auto counted = [](size_t count, const char* what)
+			{ return count == 0 ? std::string() : std::to_string(count) + " " + what + (count == 1 ? "" : "s"); };
+			const std::string fileCount = counted(files.size(), "file");
+			const std::string folderCount = counted(folders.size(), "folder");
+			std::string list;
+			for (const std::set<std::string>* paths : {&files, &folders})
+				for (const std::string& path : *paths)
+					list += (list.empty() ? "" : ", ") + std::filesystem::u8path(path).filename().u8string();
+			problems = "The project was backed up without " + fileCount +
+				(fileCount.empty() || folderCount.empty() ? "" : " and ") + folderCount +
+				" that couldn't be read: " + list + ".";
+		}
+		if (const Json& activation = result.value("activationError", Json()); activation.is_string())
+			problems += (problems.empty() ? "" : " ") + activation.get<std::string>();
+		if (!problems.empty())
+			showError(window, problems);
 	}
-	// One at a time, and the others wait, so that nothing the user is to answer or learn is dropped (#485).
-	const bool error = std::string_view(file) == g_errorDialog;
-	m_waitingDialogs.push_back({window, file, error, error || std::string_view(file) == g_replaceFileDialog,
-		std::move(shown), std::move(closed)});
-	openWaiting();
-}
 
-void ProjectFiles::openWaiting()
-{
-	while (!m_dialog && !m_waitingDialogs.empty())
+	bool ProjectFiles::cancelBackupOf(Rml::Element* progress)
 	{
-		WaitingDialog next = std::move(m_waitingDialogs.front());
-		m_waitingDialogs.pop_front();
-		Rml::ElementDocument* dialog = loadDialog(next.window, next.file);
-		// An error or notice whose window went while it waited still shows, in the main window instead, so that
-		// the failed save it reports isn't taken for done (#985), and so does the question before Save As replaces
-		// a file, so that the save the user asked for isn't dropped without a word (#798).
-		if (dialog == nullptr && next.mainIfGone)
-			if (const Window* main = mainWindow(); main != nullptr)
-				dialog = loadDialog(main->id(), next.file);
+		if (progress == nullptr)
+			return false; // a backup without progress has none to match (#1372)
+		for (auto& backup : m_backups)
+			if (backup.second.progress.get() == progress)
+			{
+				progress->RemoveEventListener(g_dialogCloseEvent, this);
+				progress->RemoveEventListener(Rml::EventId::Unload, this);
+				backup.second.progress.reset();
+				m_binding.send("job.cancel", {{"job", backup.first}}, [](const engine::Result&) {});
+				return true;
+			}
+		return false;
+	}
+
+	void ProjectFiles::openDialog(WindowId window, const char* file, Shown shown, Closed closed, bool wait)
+	{
+		// A failed auto save's error came on its own, not from what the user does: it makes way for the dialog of
+		// something the user does, such as a failed save or the unsaved changes question, and shows again later.
+		if (m_dialog && m_autoSaveErrorOpen)
+			closeDialog(g_replaced);
+		if (!wait && (m_dialog || !m_waitingDialogs.empty()))
+		{
+			if (shown)
+				shown(nullptr);
+			return;
+		}
+		// One at a time, and the others wait, so that nothing the user is to answer or learn is dropped (#485).
+		const bool error = std::string_view(file) == g_errorDialog;
+		m_waitingDialogs.push_back({window, file, error, error || std::string_view(file) == g_replaceFileDialog,
+			std::move(shown), std::move(closed)});
+		openWaiting();
+	}
+
+	void ProjectFiles::openWaiting()
+	{
+		while (!m_dialog && !m_waitingDialogs.empty())
+		{
+			WaitingDialog next = std::move(m_waitingDialogs.front());
+			m_waitingDialogs.pop_front();
+			Rml::ElementDocument* dialog = loadDialog(next.window, next.file);
+			// An error or notice whose window went while it waited still shows, in the main window instead, so that
+			// the failed save it reports isn't taken for done (#985), and so does the question before Save As replaces
+			// a file, so that the save the user asked for isn't dropped without a word (#798).
+			if (dialog == nullptr && next.mainIfGone)
+				if (const Window* main = mainWindow(); main != nullptr)
+					dialog = loadDialog(main->id(), next.file);
+			if (dialog == nullptr)
+			{
+				if (next.shown)
+					next.shown(nullptr);
+				continue;
+			}
+			// Closed or gone with its window, it makes way for the next one.
+			dialog->AddEventListener(Rml::EventId::Unload, this);
+			m_dialog = dialog->GetObserverPtr();
+			m_closed = std::move(next.closed);
+			m_autoSaveErrorOpen = false;
+			if (next.shown)
+				next.shown(dialog);
+		}
+	}
+
+	Rml::ElementDocument* ProjectFiles::loadDialog(WindowId window, const char* file)
+	{
+		const Window* shown = m_shell.find(window);
+		const std::filesystem::path path = m_folder / file;
+		Rml::ElementDocument* dialog =
+			shown != nullptr ? shown->context().LoadDocument(path.generic_u8string()) : nullptr;
 		if (dialog == nullptr)
 		{
-			if (next.shown)
-				next.shown(nullptr);
-			continue;
+			if (shown != nullptr)
+				logging::warning("Cannot open the dialog {}", path.u8string());
+			return nullptr;
 		}
-		// Closed or gone with its window, it makes way for the next one.
-		dialog->AddEventListener(Rml::EventId::Unload, this);
-		m_dialog = dialog->GetObserverPtr();
-		m_closed = std::move(next.closed);
-		m_autoSaveErrorOpen = false;
-		if (next.shown)
-			next.shown(dialog);
+		dialog->AddEventListener(g_dialogCloseEvent, this);
+		dialog->Show(Rml::ModalFlag::Modal);
+		return dialog;
 	}
-}
 
-Rml::ElementDocument* ProjectFiles::loadDialog(WindowId window, const char* file)
-{
-	const Window* shown = m_shell.find(window);
-	const std::filesystem::path path = m_folder / file;
-	Rml::ElementDocument* dialog = shown != nullptr ? shown->context().LoadDocument(path.generic_u8string()) : nullptr;
-	if (dialog == nullptr)
+	// Double clicks in the start screen, which create from a template or open a recent project, every dialog's close
+	// event and unloading, and the dialogs that keep a failed auto save's error away hiding or unloading.
+	void ProjectFiles::ProcessEvent(Rml::Event& event)
 	{
-		if (shown != nullptr)
-			logging::warning("Cannot open the dialog {}", path.u8string());
+		if (event.GetId() == Rml::EventId::Unload && cancelBackupOf(event.GetCurrentElement()))
+			return;
+		if (event.GetId() == Rml::EventId::Hide || event.GetId() == Rml::EventId::Unload)
+		{
+			// A document that unloads mustn't keep this as a listener: RmlUi releases the document at the context's
+			// next update and calls OnDetach on its listeners then, which may be after the teardown (#985).
+			if (event.GetId() == Rml::EventId::Unload)
+				event.GetCurrentElement()->RemoveEventListener(Rml::EventId::Unload, this);
+			// The dialog is still in its context while it unloads.
+			m_shell.post(
+				[this]
+				{
+					openWaiting();
+					showWaitingError();
+				});
+			return;
+		}
+		auto* dialog = dynamic_cast<Rml::ElementDocument*>(event.GetCurrentElement());
+		if (dialog == nullptr)
+			return;
+		if (event.GetId() == Rml::EventId::Click)
+		{
+			const Rml::Element* target = event.GetTargetElement();
+			if (inside(target, "hub-browse"))
+				browseDefaultLocation(*dialog);
+			else if (inside(target, "hub-add-location"))
+				addUserLocation(*dialog);
+			else if (inside(target, "hub-control-panel"))
+				m_binding.send("audio.controlPanel", Json::object(),
+					[this, id = windowOf(m_shell, *dialog)](const engine::Result& result)
+					{
+						if (!result.ok())
+							showError(id, result.error);
+					});
+			for (const char* button : {"hub-remove-location", "hub-move-up", "hub-move-down"})
+				if (inside(target, button))
+					editHubLists(*dialog, button);
+			// Show in File Explorer shows the row's file in its folder; the start screen stays open.
+			for (const auto& [item, list] : g_revealItems)
+				if (inside(target, item))
+				{
+					const std::string file =
+						std::string_view(list).empty() ? selectedLocationFile(*dialog) : selectedFile(*dialog, list);
+					if (!file.empty() && m_reveal)
+						m_reveal(std::filesystem::u8path(file));
+				}
+			return;
+		}
+		// The start screen's Audio Driver select: audio.setDevice for the device it chose.
+		if (event.GetId() == Rml::EventId::Change)
+		{
+			const Rml::Element* target = event.GetTargetElement();
+			if (target != nullptr && target->GetId() == "hub-audio-driver")
+				setAudioDriver(*dialog, target);
+			return;
+		}
+		if (event.GetId() == Rml::EventId::Mousedown)
+		{
+			if (event.GetParameter("button", 0) == 1)
+				selectForMenu(*dialog, event.GetTargetElement());
+			return;
+		}
+		// A double click on a row of the start screen's lists, or Enter while a list has the focus, does what the
+		// list's button does; nothing while the list has no selected row, as the button would close the start screen
+		// and do nothing.
+		const auto key = event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN);
+		if (event.GetId() == Rml::EventId::Dblclick ||
+			(event.GetId() == Rml::EventId::Keydown &&
+				(key == Rml::Input::KI_RETURN || key == Rml::Input::KI_NUMPADENTER)))
+		{
+			const Rml::Element* target = event.GetTargetElement();
+			Rml::Element* button = nullptr;
+			if (inside(target, "start-templates") && !selected(*dialog, "start-templates", m_templates).empty())
+			{
+				button = dialog->GetElementById("create-template");
+			}
+			else if (inside(target, "start-recent") && !selected(*dialog, "start-recent", m_recent).empty())
+			{
+				button = dialog->GetElementById("open-recent");
+			}
+			else
+			{
+				Rml::ElementList views;
+				locationLists(*dialog, views);
+				for (Rml::Element* view : views)
+					if (inside(target, view->GetId().c_str()) && !selectedLocationFile(*dialog, view).empty())
+						button = dialog->QuerySelector("button.open-location");
+			}
+			if (button != nullptr)
+				button->Click();
+			return;
+		}
+		if (event.GetType() != g_dialogCloseEvent)
+			return;
+		const auto result = event.GetParameter<Rml::String>("result", "");
+		// A backup's progress that closes before the backup ended (backupEnded closes it unheard).
+		if (cancelBackupOf(dialog))
+			return;
+		dialog->RemoveEventListener(Rml::EventId::Dblclick, this);
+		dialog->RemoveEventListener(Rml::EventId::Keydown, this);
+		dialog->RemoveEventListener(Rml::EventId::Mousedown, this);
+		dialog->RemoveEventListener(Rml::EventId::Click, this);
+		dialog->RemoveEventListener(Rml::EventId::Change, this);
+		dialog->RemoveEventListener(g_dialogCloseEvent, this);
+		m_dialog.reset();
+		m_autoSaveErrorOpen = false;
+		// Before the document closes, so that the callback can read its fields; m_dialog is free for another dialog.
+		const Closed closed = std::move(m_closed);
+		closed(*dialog, result);
+	}
+
+	void ProjectFiles::readLocation()
+	{
+		m_binding.send("project.location", Json::object(),
+			[this](const engine::Result& result)
+			{
+				if (result.ok())
+					takeLocation(result.value);
+			});
+	}
+
+	void ProjectFiles::takeLocation(const Json& location)
+	{
+		const auto field = [&location](const char* key)
+		{
+			const Json& value = location.at(key);
+			return value.is_string() ? value.get<std::string>() : std::string();
+		};
+		m_file = field("file");
+		m_autoSaveOf = field("autoSaveOf");
+	}
+
+	std::function<void(const engine::Result&)> ProjectFiles::reportFailure(Window& window)
+	{
+		return [this, id = window.id()](const engine::Result& result)
+		{
+			if (!result.ok())
+				showError(id, result.error);
+			else if (const std::string missing = missingMedia(result.value); !missing.empty())
+				showNotice(id, "Missing Media Files", missing);
+		};
+	}
+
+	void ProjectFiles::showError(WindowId window, const std::string& error)
+	{
+		logging::warning("Project handling: {}", error);
+		openError(window, error, false);
+	}
+
+	void ProjectFiles::showNotice(WindowId window, const std::string& title, const std::string& message)
+	{
+		// The dialog that asked may still be closing.
+		m_shell.post(
+			// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's std::string; out of memory only
+			[this, window, title, message]
+			{
+				openDialog(
+					window, g_errorDialog,
+					[title, message](Rml::ElementDocument* dialog)
+					{
+						if (dialog == nullptr)
+							return;
+						if (Rml::Element* heading = dialog->GetElementById("project-error-title"))
+							heading->SetInnerRML(Rml::StringUtilities::EncodeRml(title));
+						if (Rml::Element* text = dialog->GetElementById("project-error-message"))
+							text->SetInnerRML(Rml::StringUtilities::EncodeRml(message));
+					},
+					[](Rml::ElementDocument&, const std::string&) {});
+			});
+	}
+
+	void ProjectFiles::openError(WindowId window, const std::string& error, bool autoSave, uint64_t failure)
+	{
+		// The dialog that asked may still be closing.
+		m_shell.post(
+			// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's std::string; out of memory only
+			[this, window, error, autoSave, failure, worked = m_autoSaveWorked]
+			{
+				if (autoSave && worked != m_autoSaveWorked)
+					return; // an auto save succeeded or the project was saved or opened since it failed
+				// An error that waited for a dialog opens a step after the dialog closed, which may be after a newer
+				// failure's error opened (#859).
+				if (autoSave && failure != m_autoSaveFailures)
+					return;
+				const Window* showing = m_shell.find(window);
+				// A failed auto save's error doesn't open over another modal dialog, such as the fade editor, which the
+				// user works in: it waits until that closed. The project dialog that is open (m_dialog) is left to
+				// openDialog, where an auto save's error makes way or else shows at the next failure.
+				if (autoSave && showing != nullptr && otherModalOpen(showing->context(), m_dialog.get()))
+				{
+					waitForDialogs(showing->context(), window, error, failure);
+					return;
+				}
+				// Any other error waits for the project dialog that is open.
+				openDialog(
+					window, g_errorDialog,
+					[this, error, autoSave](Rml::ElementDocument* dialog)
+					{
+						if (dialog == nullptr)
+							return; // an auto save's error shows at the next failure instead
+						if (Rml::Element* message = dialog->GetElementById("project-error-message"))
+							message->SetInnerRML(Rml::StringUtilities::EncodeRml(error));
+						if (autoSave)
+						{
+							m_autoSaveFailureShown = true;
+							m_autoSaveErrorOpen = true;
+							dropWaitingError(); // an older one
+						}
+					},
+					[this, autoSave](Rml::ElementDocument&, const std::string& result)
+					{
+						// Shown again at the next failure if another dialog took its place.
+						if (autoSave && result == g_replaced)
+							m_autoSaveFailureShown = false;
+					},
+					!autoSave);
+			});
+	}
+
+	void ProjectFiles::waitForDialogs(
+		Rml::Context& context, WindowId window, const std::string& error, uint64_t failure)
+	{
+		dropWaitingError();
+		m_waitingError = WaitingError{window, error, failure};
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+		{
+			Rml::ElementDocument* document = context.GetDocument(i);
+			if (document == m_dialog.get() || !document->IsModal())
+				continue;
+			document->AddEventListener(Rml::EventId::Hide, this);
+			document->AddEventListener(Rml::EventId::Unload, this);
+			m_keptAwayBy.push_back(document->GetObserverPtr());
+		}
+	}
+
+	void ProjectFiles::showWaitingError()
+	{
+		if (!m_waitingError)
+			return;
+		const WaitingError waiting = std::move(*m_waitingError);
+		dropWaitingError();
+		openError(waiting.window, waiting.error, true, waiting.failure);
+	}
+
+	void ProjectFiles::autoSaveWorks()
+	{
+		++m_autoSaveWorked;
+		dropWaitingError();
+	}
+
+	void ProjectFiles::dropWaitingError()
+	{
+		m_waitingError.reset();
+		for (const Rml::ObserverPtr<Rml::Element>& dialog : m_keptAwayBy)
+			if (Rml::Element* document = dialog.get())
+			{
+				document->RemoveEventListener(Rml::EventId::Hide, this);
+				document->RemoveEventListener(Rml::EventId::Unload, this);
+			}
+		m_keptAwayBy.clear();
+	}
+
+	void ProjectFiles::closeDialog(const std::string& result)
+	{
+		// As its buttons close it, so that it closes once (ui::closeDialog).
+		if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_dialog.get()))
+			ui::closeDialog(*dialog, result);
+	}
+
+	Window* ProjectFiles::mainWindow()
+	{
+		for (Window* window : m_shell.windows())
+			if (window->main())
+				return window;
 		return nullptr;
 	}
-	dialog->AddEventListener(g_dialogCloseEvent, this);
-	dialog->Show(Rml::ModalFlag::Modal);
-	return dialog;
-}
 
-// Double clicks in the start screen, which create from a template or open a recent project, every dialog's close
-// event and unloading, and the dialogs that keep a failed auto save's error away hiding or unloading.
-void ProjectFiles::ProcessEvent(Rml::Event& event)
-{
-	if (event.GetId() == Rml::EventId::Unload && cancelBackupOf(event.GetCurrentElement()))
-		return;
-	if (event.GetId() == Rml::EventId::Hide || event.GetId() == Rml::EventId::Unload)
+	void ProjectFiles::autoSaveFailed(const Json& failure)
 	{
-		// A document that unloads mustn't keep this as a listener: RmlUi releases the document at the context's
-		// next update and calls OnDetach on its listeners then, which may be after the teardown (#985).
-		if (event.GetId() == Rml::EventId::Unload)
-			event.GetCurrentElement()->RemoveEventListener(Rml::EventId::Unload, this);
-		// The dialog is still in its context while it unloads.
-		m_shell.post(
-			[this]
+		// The engine logged the failure already, if it was new.
+		if (!failure.value("repeated", false))
+			m_autoSaveFailureShown = false;
+		if (m_autoSaveFailureShown)
+			return;
+		++m_autoSaveFailures;
+		if (const Window* main = mainWindow(); main != nullptr)
+			openError(main->id(), "The project can't be auto saved: " + failure.at("error").get<std::string>(), true,
+				m_autoSaveFailures);
+	}
+
+	void ProjectFiles::unlessUnsaved(
+		Window& window, std::function<void()> action, std::function<void(Rml::ElementDocument*)> asked)
+	{
+		endTyping(m_shell); // a note being typed is a change too
+		const uint64_t question = ++m_questions;
+		m_binding.send("project.revision", Json::object(),
+			[this, question, id = window.id(), action = std::move(action), asked = std::move(asked)](
+				const engine::Result& result)
 			{
-				openWaiting();
-				showWaitingError();
-			});
-		return;
-	}
-	auto* dialog = dynamic_cast<Rml::ElementDocument*>(event.GetCurrentElement());
-	if (dialog == nullptr)
-		return;
-	if (event.GetId() == Rml::EventId::Click)
-	{
-		const Rml::Element* target = event.GetTargetElement();
-		if (inside(target, "hub-browse"))
-			browseDefaultLocation(*dialog);
-		else if (inside(target, "hub-add-location"))
-			addUserLocation(*dialog);
-		else if (inside(target, "hub-control-panel"))
-			m_binding.send("audio.controlPanel", Json::object(),
-				[this, id = windowOf(m_shell, *dialog)](const engine::Result& result)
+				if (!result.ok() || !result.value.at("modified").get<bool>())
 				{
-					if (!result.ok())
-						showError(id, result.error);
-				});
-		for (const char* button : {"hub-remove-location", "hub-move-up", "hub-move-down"})
-			if (inside(target, button))
-				editHubLists(*dialog, button);
-		// Show in File Explorer shows the row's file in its folder; the start screen stays open.
-		for (const auto& [item, list] : g_revealItems)
-			if (inside(target, item))
-			{
-				const std::string file =
-					std::string_view(list).empty() ? selectedLocationFile(*dialog) : selectedFile(*dialog, list);
-				if (!file.empty() && m_reveal)
-					m_reveal(std::filesystem::u8path(file));
-			}
-		return;
-	}
-	// The start screen's Audio Driver select: audio.setDevice for the device it chose.
-	if (event.GetId() == Rml::EventId::Change)
-	{
-		const Rml::Element* target = event.GetTargetElement();
-		if (target != nullptr && target->GetId() == "hub-audio-driver")
-			setAudioDriver(*dialog, target);
-		return;
-	}
-	if (event.GetId() == Rml::EventId::Mousedown)
-	{
-		if (event.GetParameter("button", 0) == 1)
-			selectForMenu(*dialog, event.GetTargetElement());
-		return;
-	}
-	// A double click on a row of the start screen's lists, or Enter while a list has the focus, does what the
-	// list's button does; nothing while the list has no selected row, as the button would close the start screen
-	// and do nothing.
-	const auto key = event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN);
-	if (event.GetId() == Rml::EventId::Dblclick ||
-		(event.GetId() == Rml::EventId::Keydown && (key == Rml::Input::KI_RETURN || key == Rml::Input::KI_NUMPADENTER)))
-	{
-		const Rml::Element* target = event.GetTargetElement();
-		Rml::Element* button = nullptr;
-		if (inside(target, "start-templates") && !selected(*dialog, "start-templates", m_templates).empty())
-		{
-			button = dialog->GetElementById("create-template");
-		}
-		else if (inside(target, "start-recent") && !selected(*dialog, "start-recent", m_recent).empty())
-		{
-			button = dialog->GetElementById("open-recent");
-		}
-		else
-		{
-			Rml::ElementList views;
-			locationLists(*dialog, views);
-			for (Rml::Element* view : views)
-				if (inside(target, view->GetId().c_str()) && !selectedLocationFile(*dialog, view).empty())
-					button = dialog->QuerySelector("button.open-location");
-		}
-		if (button != nullptr)
-			button->Click();
-		return;
-	}
-	if (event.GetType() != g_dialogCloseEvent)
-		return;
-	const auto result = event.GetParameter<Rml::String>("result", "");
-	// A backup's progress that closes before the backup ended (backupEnded closes it unheard).
-	if (cancelBackupOf(dialog))
-		return;
-	dialog->RemoveEventListener(Rml::EventId::Dblclick, this);
-	dialog->RemoveEventListener(Rml::EventId::Keydown, this);
-	dialog->RemoveEventListener(Rml::EventId::Mousedown, this);
-	dialog->RemoveEventListener(Rml::EventId::Click, this);
-	dialog->RemoveEventListener(Rml::EventId::Change, this);
-	dialog->RemoveEventListener(g_dialogCloseEvent, this);
-	m_dialog.reset();
-	m_autoSaveErrorOpen = false;
-	// Before the document closes, so that the callback can read its fields; m_dialog is free for another dialog.
-	const Closed closed = std::move(m_closed);
-	closed(*dialog, result);
-}
-
-void ProjectFiles::readLocation()
-{
-	m_binding.send("project.location", Json::object(),
-		[this](const engine::Result& result)
-		{
-			if (result.ok())
-				takeLocation(result.value);
-		});
-}
-
-void ProjectFiles::takeLocation(const Json& location)
-{
-	const auto field = [&location](const char* key)
-	{
-		const Json& value = location.at(key);
-		return value.is_string() ? value.get<std::string>() : std::string();
-	};
-	m_file = field("file");
-	m_autoSaveOf = field("autoSaveOf");
-}
-
-std::function<void(const engine::Result&)> ProjectFiles::reportFailure(Window& window)
-{
-	return [this, id = window.id()](const engine::Result& result)
-	{
-		if (!result.ok())
-			showError(id, result.error);
-		else if (const std::string missing = missingMedia(result.value); !missing.empty())
-			showNotice(id, "Missing Media Files", missing);
-	};
-}
-
-void ProjectFiles::showError(WindowId window, const std::string& error)
-{
-	logging::warning("Project handling: {}", error);
-	openError(window, error, false);
-}
-
-void ProjectFiles::showNotice(WindowId window, const std::string& title, const std::string& message)
-{
-	// The dialog that asked may still be closing.
-	m_shell.post(
-		// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's std::string; out of memory only
-		[this, window, title, message]
-		{
-			openDialog(
-				window, g_errorDialog,
-				[title, message](Rml::ElementDocument* dialog)
-				{
-					if (dialog == nullptr)
-						return;
-					if (Rml::Element* heading = dialog->GetElementById("project-error-title"))
-						heading->SetInnerRML(Rml::StringUtilities::EncodeRml(title));
-					if (Rml::Element* text = dialog->GetElementById("project-error-message"))
-						text->SetInnerRML(Rml::StringUtilities::EncodeRml(message));
-				},
-				[](Rml::ElementDocument&, const std::string&) {});
-		});
-}
-
-void ProjectFiles::openError(WindowId window, const std::string& error, bool autoSave, uint64_t failure)
-{
-	// The dialog that asked may still be closing.
-	m_shell.post(
-		// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's std::string; out of memory only
-		[this, window, error, autoSave, failure, worked = m_autoSaveWorked]
-		{
-			if (autoSave && worked != m_autoSaveWorked)
-				return; // an auto save succeeded or the project was saved or opened since it failed
-			// An error that waited for a dialog opens a step after the dialog closed, which may be after a newer
-			// failure's error opened (#859).
-			if (autoSave && failure != m_autoSaveFailures)
-				return;
-			const Window* showing = m_shell.find(window);
-			// A failed auto save's error doesn't open over another modal dialog, such as the fade editor, which the
-			// user works in: it waits until that closed. The project dialog that is open (m_dialog) is left to
-			// openDialog, where an auto save's error makes way or else shows at the next failure.
-			if (autoSave && showing != nullptr && otherModalOpen(showing->context(), m_dialog.get()))
-			{
-				waitForDialogs(showing->context(), window, error, failure);
-				return;
-			}
-			// Any other error waits for the project dialog that is open.
-			openDialog(
-				window, g_errorDialog,
-				[this, error, autoSave](Rml::ElementDocument* dialog)
-				{
-					if (dialog == nullptr)
-						return; // an auto save's error shows at the next failure instead
-					if (Rml::Element* message = dialog->GetElementById("project-error-message"))
-						message->SetInnerRML(Rml::StringUtilities::EncodeRml(error));
-					if (autoSave)
+					if (asked)
+						asked(nullptr);
+					action();
+					return;
+				}
+				// The dialog that asked may still be closing. The question waits for a project dialog that is open.
+				m_shell.post(
+					[this, question, id, action, asked]
 					{
-						m_autoSaveFailureShown = true;
-						m_autoSaveErrorOpen = true;
-						dropWaitingError(); // an older one
-					}
-				},
-				[this, autoSave](Rml::ElementDocument&, const std::string& result)
-				{
-					// Shown again at the next failure if another dialog took its place.
-					if (autoSave && result == g_replaced)
-						m_autoSaveFailureShown = false;
-				},
-				!autoSave);
-		});
-}
-
-void ProjectFiles::waitForDialogs(Rml::Context& context, WindowId window, const std::string& error, uint64_t failure)
-{
-	dropWaitingError();
-	m_waitingError = WaitingError{window, error, failure};
-	for (int i = 0; i < context.GetNumDocuments(); ++i)
-	{
-		Rml::ElementDocument* document = context.GetDocument(i);
-		if (document == m_dialog.get() || !document->IsModal())
-			continue;
-		document->AddEventListener(Rml::EventId::Hide, this);
-		document->AddEventListener(Rml::EventId::Unload, this);
-		m_keptAwayBy.push_back(document->GetObserverPtr());
-	}
-}
-
-void ProjectFiles::showWaitingError()
-{
-	if (!m_waitingError)
-		return;
-	const WaitingError waiting = std::move(*m_waitingError);
-	dropWaitingError();
-	openError(waiting.window, waiting.error, true, waiting.failure);
-}
-
-void ProjectFiles::autoSaveWorks()
-{
-	++m_autoSaveWorked;
-	dropWaitingError();
-}
-
-void ProjectFiles::dropWaitingError()
-{
-	m_waitingError.reset();
-	for (const Rml::ObserverPtr<Rml::Element>& dialog : m_keptAwayBy)
-		if (Rml::Element* document = dialog.get())
-		{
-			document->RemoveEventListener(Rml::EventId::Hide, this);
-			document->RemoveEventListener(Rml::EventId::Unload, this);
-		}
-	m_keptAwayBy.clear();
-}
-
-void ProjectFiles::closeDialog(const std::string& result)
-{
-	// As its buttons close it, so that it closes once (ui::closeDialog).
-	if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_dialog.get()))
-		ui::closeDialog(*dialog, result);
-}
-
-Window* ProjectFiles::mainWindow()
-{
-	for (Window* window : m_shell.windows())
-		if (window->main())
-			return window;
-	return nullptr;
-}
-
-void ProjectFiles::autoSaveFailed(const Json& failure)
-{
-	// The engine logged the failure already, if it was new.
-	if (!failure.value("repeated", false))
-		m_autoSaveFailureShown = false;
-	if (m_autoSaveFailureShown)
-		return;
-	++m_autoSaveFailures;
-	if (const Window* main = mainWindow(); main != nullptr)
-		openError(main->id(), "The project can't be auto saved: " + failure.at("error").get<std::string>(), true,
-			m_autoSaveFailures);
-}
-
-void ProjectFiles::unlessUnsaved(
-	Window& window, std::function<void()> action, std::function<void(Rml::ElementDocument*)> asked)
-{
-	endTyping(m_shell); // a note being typed is a change too
-	const uint64_t question = ++m_questions;
-	m_binding.send("project.revision", Json::object(),
-		[this, question, id = window.id(), action = std::move(action), asked = std::move(asked)](
-			const engine::Result& result)
-		{
-			if (!result.ok() || !result.value.at("modified").get<bool>())
-			{
-				if (asked)
-					asked(nullptr);
-				action();
-				return;
-			}
-			// The dialog that asked may still be closing. The question waits for a project dialog that is open.
-			m_shell.post(
-				[this, question, id, action, asked]
-				{
-					if (question != m_questions)
-					{
-						// A newer question came, such as a quit's while this one was still coming: this one
-						// doesn't open, and its action doesn't run (#985).
-						if (asked)
-							asked(nullptr);
-						return;
-					}
-					openDialog(
-						id, "discard-changes.rml",
-						[this, action, asked](Rml::ElementDocument* opened)
+						if (question != m_questions)
 						{
-							if (opened == nullptr)
-							{
-								if (asked)
-									asked(nullptr);
-								return;
-							}
-							// asked hears of the question as it shows, not once the engine answered the second
-							// look below: the user can answer it meanwhile, and a quit request after that Cancel
-							// asks again instead of finding the quit question still coming (#1454).
+							// A newer question came, such as a quit's while this one was still coming: this one
+							// doesn't open, and its action doesn't run (#985).
 							if (asked)
-								asked(opened);
-							// The question may have waited: the project can have been saved meanwhile, so ask
-							// the engine again now that it opens, and run the action at once if there is nothing
-							// left to discard (#985).
-							const Rml::ObserverPtr<Rml::Element> shown = opened->GetObserverPtr();
-							m_binding.send("project.revision", Json::object(),
-								[this, shown, action](const engine::Result& result)
+								asked(nullptr);
+							return;
+						}
+						openDialog(
+							id, "discard-changes.rml",
+							[this, action, asked](Rml::ElementDocument* opened)
+							{
+								if (opened == nullptr)
 								{
-									auto* opened = dynamic_cast<Rml::ElementDocument*>(shown.get());
-									// answered or gone with its window while the engine was asked
-									if (opened == nullptr || opened != m_dialog.get())
-										return;
-									if (result.ok() && !result.value.at("modified").get<bool>())
+									if (asked)
+										asked(nullptr);
+									return;
+								}
+								// asked hears of the question as it shows, not once the engine answered the second
+								// look below: the user can answer it meanwhile, and a quit request after that Cancel
+								// asks again instead of finding the quit question still coming (#1454).
+								if (asked)
+									asked(opened);
+								// The question may have waited: the project can have been saved meanwhile, so ask
+								// the engine again now that it opens, and run the action at once if there is nothing
+								// left to discard (#985).
+								const Rml::ObserverPtr<Rml::Element> shown = opened->GetObserverPtr();
+								m_binding.send("project.revision", Json::object(),
+									[this, shown, action](const engine::Result& result)
 									{
-										ui::closeDialog(*opened, "cancel");
-										action();
-									}
-								});
-						},
-						[action](Rml::ElementDocument&, const std::string& answer)
-						{
-							if (answer == "ok")
-								action();
-						});
-				});
-		});
-}
-
-void ProjectFiles::quit(Window& window)
-{
-	// SDL follows the main window's close request with its own quit request when that is the last window, and
-	// the user may ask again while the question is open: the question that is coming or open answers them all.
-	// A question that was answered, or went with its window, is no longer the open dialog: the request asks again.
-	if (m_quitting)
-		return;
-	if (m_quitQuestion.get() != nullptr && m_quitQuestion.get() == m_dialog.get())
-	{
-		// The request seems ignored when the question is in a window that is minimized, behind others or on
-		// another monitor: bring it to the front (#615, #688).
-		m_shell.raise(m_quitQuestionWindow);
-		return;
+										auto* opened = dynamic_cast<Rml::ElementDocument*>(shown.get());
+										// answered or gone with its window while the engine was asked
+										if (opened == nullptr || opened != m_dialog.get())
+											return;
+										if (result.ok() && !result.value.at("modified").get<bool>())
+										{
+											ui::closeDialog(*opened, "cancel");
+											action();
+										}
+									});
+							},
+							[action](Rml::ElementDocument&, const std::string& answer)
+							{
+								if (answer == "ok")
+									action();
+							});
+					});
+			});
 	}
-	// A dialog that is open, such as the start screen, would keep the question from opening: quitting cancels it,
-	// and a dialog that the start screen's menu opened doesn't open the start screen again (reopenStartScreen).
-	m_quitting = true;
-	closeDialog("cancel");
-	// The questions and start screens that wait for it go too, so that the quit question is next instead of one
-	// of them: their asked hears that they won't open, and an error stays, as what it says may bear on the
-	// answer (#985).
-	for (auto waiting = m_waitingDialogs.begin(); waiting != m_waitingDialogs.end();)
+
+	void ProjectFiles::quit(Window& window)
 	{
-		if (waiting->error)
+		// SDL follows the main window's close request with its own quit request when that is the last window, and
+		// the user may ask again while the question is open: the question that is coming or open answers them all.
+		// A question that was answered, or went with its window, is no longer the open dialog: the request asks again.
+		if (m_quitting)
+			return;
+		if (m_quitQuestion.get() != nullptr && m_quitQuestion.get() == m_dialog.get())
 		{
-			++waiting;
-			continue;
+			// The request seems ignored when the question is in a window that is minimized, behind others or on
+			// another monitor: bring it to the front (#615, #688).
+			m_shell.raise(m_quitQuestionWindow);
+			return;
 		}
-		if (waiting->shown)
-			waiting->shown(nullptr);
-		waiting = m_waitingDialogs.erase(waiting);
-	}
-	m_quitting = true; // again: the asked of a question that went may have cleared it
-	// Quitting closes every window, so it waits until the event that asked for it is done with them.
-	unlessUnsaved(
-		window, [this] { m_shell.post([this] { m_shell.quit(); }); },
-		[this, id = window.id()](Rml::ElementDocument* question)
+		// A dialog that is open, such as the start screen, would keep the question from opening: quitting cancels it,
+		// and a dialog that the start screen's menu opened doesn't open the start screen again (reopenStartScreen).
+		m_quitting = true;
+		closeDialog("cancel");
+		// The questions and start screens that wait for it go too, so that the quit question is next instead of one
+		// of them: their asked hears that they won't open, and an error stays, as what it says may bear on the
+		// answer (#985).
+		for (auto waiting = m_waitingDialogs.begin(); waiting != m_waitingDialogs.end();)
 		{
-			m_quitting = false;
-			m_quitQuestion = question != nullptr ? question->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>();
-			m_quitQuestionWindow = id;
-			// A quit request from the OS finds the window minimized or behind others: the user sees the question.
-			if (question != nullptr)
-				m_shell.raise(id);
-		});
-}
-
-void ProjectFiles::open(Window& window)
-{
-	FileDialog dialog;
-	dialog.title = "Open Project";
-	dialog.filters = projectFilters();
-	dialog.parent = window.id();
-	if (!m_file.empty())
-		dialog.location = std::filesystem::u8path(m_file).parent_path();
-	m_shell.showFileDialog(dialog,
-		[this, id = window.id()](const FileDialogResult& chosen)
-		{
-			Window* window = m_shell.find(id);
-			if (chosen.files.empty() || window == nullptr)
-				return;
-			const std::string file = chosen.files.front().u8string();
-			unlessUnsaved(*window, [this, file, done = reportFailure(*window)]
-				{ m_binding.send("project.load", {{"path", file}}, done); });
-		});
-}
-
-void ProjectFiles::openFile(Window& window, const std::string& file)
-{
-	unlessUnsaved(
-		window, [this, file, done = reportFailure(window)] { m_binding.send("project.load", {{"path", file}}, done); });
-}
-
-void ProjectFiles::saveAs(Window& window)
-{
-	endTyping(m_shell);
-	FileDialog dialog;
-	dialog.kind = FileDialogKind::Save;
-	dialog.title = "Save Project As";
-	dialog.filters = projectFilters();
-	dialog.parent = window.id();
-	// A project opened from an auto save proposes the project file it was made of, which the OS's dialog asks
-	// before it replaces.
-	if (!m_file.empty())
-		dialog.location = std::filesystem::u8path(m_file);
-	else if (!m_autoSaveOf.empty())
-		dialog.location = std::filesystem::u8path(m_autoSaveOf);
-	else if (!m_newProjectFolder.empty()) // named after its project folder
-		dialog.location = withProjectExtension(m_newProjectFolder / m_newProjectFolder.filename());
-	else
-		dialog.location = "Untitled.dawproject";
-	m_shell.showFileDialog(dialog,
-		[this, id = window.id(), done = reportFailure(window)](const FileDialogResult& chosen)
-		{
-			if (chosen.files.empty())
-				return;
-			const std::filesystem::path& named = chosen.files.front();
-			const std::filesystem::path file = withProjectExtension(named);
-			const Json save = {{"path", file.u8string()}};
-			// The dialog asked before it replaces the file it named, but not about the file that GNUbase makes of
-			// that name, such as Song.dawproject for "Song." or "Song", as the dialogs of Linux check the name as
-			// typed (#798).
-			std::error_code error;
-			if (file == named || !std::filesystem::exists(file, error))
+			if (waiting->error)
 			{
-				m_binding.send("project.save", save, done);
-				return;
+				++waiting;
+				continue;
 			}
-			openDialog(
-				id, g_replaceFileDialog,
-				// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's std::filesystem::path; out of memory only
-				[file](Rml::ElementDocument* dialog)
+			if (waiting->shown)
+				waiting->shown(nullptr);
+			waiting = m_waitingDialogs.erase(waiting);
+		}
+		m_quitting = true; // again: the asked of a question that went may have cleared it
+		// Quitting closes every window, so it waits until the event that asked for it is done with them.
+		unlessUnsaved(
+			window, [this] { m_shell.post([this] { m_shell.quit(); }); },
+			[this, id = window.id()](Rml::ElementDocument* question)
+			{
+				m_quitting = false;
+				m_quitQuestion = question != nullptr ? question->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>();
+				m_quitQuestionWindow = id;
+				// A quit request from the OS finds the window minimized or behind others: the user sees the question.
+				if (question != nullptr)
+					m_shell.raise(id);
+			});
+	}
+
+	void ProjectFiles::open(Window& window)
+	{
+		FileDialog dialog;
+		dialog.title = "Open Project";
+		dialog.filters = projectFilters();
+		dialog.parent = window.id();
+		if (!m_file.empty())
+			dialog.location = std::filesystem::u8path(m_file).parent_path();
+		m_shell.showFileDialog(dialog,
+			[this, id = window.id()](const FileDialogResult& chosen)
+			{
+				Window* window = m_shell.find(id);
+				if (chosen.files.empty() || window == nullptr)
+					return;
+				const std::string file = chosen.files.front().u8string();
+				unlessUnsaved(*window, [this, file, done = reportFailure(*window)]
+					{ m_binding.send("project.load", {{"path", file}}, done); });
+			});
+	}
+
+	void ProjectFiles::openFile(Window& window, const std::string& file)
+	{
+		unlessUnsaved(window,
+			[this, file, done = reportFailure(window)] { m_binding.send("project.load", {{"path", file}}, done); });
+	}
+
+	void ProjectFiles::saveAs(Window& window)
+	{
+		endTyping(m_shell);
+		FileDialog dialog;
+		dialog.kind = FileDialogKind::Save;
+		dialog.title = "Save Project As";
+		dialog.filters = projectFilters();
+		dialog.parent = window.id();
+		// A project opened from an auto save proposes the project file it was made of, which the OS's dialog asks
+		// before it replaces.
+		if (!m_file.empty())
+			dialog.location = std::filesystem::u8path(m_file);
+		else if (!m_autoSaveOf.empty())
+			dialog.location = std::filesystem::u8path(m_autoSaveOf);
+		else if (!m_newProjectFolder.empty()) // named after its project folder
+			dialog.location = withProjectExtension(m_newProjectFolder / m_newProjectFolder.filename());
+		else
+			dialog.location = "Untitled.dawproject";
+		m_shell.showFileDialog(dialog,
+			[this, id = window.id(), done = reportFailure(window)](const FileDialogResult& chosen)
+			{
+				if (chosen.files.empty())
+					return;
+				const std::filesystem::path& named = chosen.files.front();
+				const std::filesystem::path file = withProjectExtension(named);
+				const Json save = {{"path", file.u8string()}};
+				// The dialog asked before it replaces the file it named, but not about the file that GNUbase makes of
+				// that name, such as Song.dawproject for "Song." or "Song", as the dialogs of Linux check the name as
+				// typed (#798).
+				std::error_code error;
+				if (file == named || !std::filesystem::exists(file, error))
 				{
-					if (Rml::Element* message =
-							dialog != nullptr ? dialog->GetElementById("replace-file-message") : nullptr)
-						message->SetInnerRML(Rml::StringUtilities::EncodeRml(
-							file.filename().u8string() + " already exists. Replace it?"));
-				},
-				// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's copy of the Json; out of memory only
-				[this, save, done](Rml::ElementDocument&, const std::string& result)
-				{
-					if (result == "ok")
-						m_binding.send("project.save", save, done);
-				});
-		});
-}
+					m_binding.send("project.save", save, done);
+					return;
+				}
+				openDialog(
+					id, g_replaceFileDialog,
+					// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's std::filesystem::path; out of memory only
+					[file](Rml::ElementDocument* dialog)
+					{
+						if (Rml::Element* message =
+								dialog != nullptr ? dialog->GetElementById("replace-file-message") : nullptr)
+							message->SetInnerRML(Rml::StringUtilities::EncodeRml(
+								file.filename().u8string() + " already exists. Replace it?"));
+					},
+					// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's copy of the Json; out of memory only
+					[this, save, done](Rml::ElementDocument&, const std::string& result)
+					{
+						if (result == "ok")
+							m_binding.send("project.save", save, done);
+					});
+			});
+	}
 }
