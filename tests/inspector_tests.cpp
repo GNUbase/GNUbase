@@ -1471,6 +1471,110 @@ TEST_CASE("the inspector's Inserts section selects effects with search and favor
 	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, "#inspector-insert-menu", "open"); }));
 }
 
+TEST_CASE(
+	"the inspector's insert rows split a slot's stereo output to two mono tracks and choose their destinations", "[ui]")
+{
+	Window window;
+	const uint64_t vox = window.addTrack({{"type", "audio"}, {"name", "Vox"}});
+	const uint64_t left = window.addTrack({{"type", "group"}, {"name", "Left"}, {"format", "mono"}});
+	const uint64_t right = window.addTrack({{"type", "audio"}, {"name", "Right"}, {"format", "mono"}});
+	window.addTrack({{"type", "audio"}, {"name", "Wide"}}); // stereo: no split destination
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 4; }));
+	window.list.select({vox});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Vox"));
+	const Json voxChannel = window.channel(vox).at("id");
+	const Json leftChannel = window.channel(left).at("id");
+	const Json rightChannel = window.channel(right).at("id");
+	const Json slot =
+		window.call("plugin.insert", {{"channel", voxChannel}, {"plugin", "builtin:gainPan"}}).at("slot").at("id");
+	const auto listed = [&] { return window.call("plugin.list", {{"channel", voxChannel}}).at("slots"); };
+	REQUIRE(window.app.waitUntil([&] { return listed().size() == 1; }));
+	const std::string row = ".inspector [section=inserts] .insert[slot=0]";
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, row, "empty"); }));
+	const std::string toggle = row + " button[control=inserts-0-split]";
+	const std::string leftSelect = row + " select[control=inserts-0-split-left]";
+	const std::string rightSelect = row + " select[control=inserts-0-split-right]";
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, toggle).size() == 1; }));
+
+	// Off by default: the toggle is unchecked, the row has no split, and the destination lists are disabled. They
+	// offer the project's mono tracks only, not the stereo ones and not the slot's own channel; an empty slot's row
+	// has none at all.
+	CHECK(!hasClass(window.app, row, "split"));
+	CHECK(!element(window.app, toggle).at("attributes").contains("checked"));
+	CHECK(element(window.app, leftSelect).at("attributes").contains("disabled"));
+	const Json options = test::selectOptions(window.app, leftSelect);
+	REQUIRE(options.size() == 2);
+	CHECK(options[0].at("value") == leftChannel.dump());
+	CHECK(options[0].at("text") == "Left");
+	CHECK(options[1].at("value") == rightChannel.dump());
+	CHECK(options[1].at("text") == "Right");
+	CHECK(std::none_of(options.begin(), options.end(),
+		[](const Json& option) { return option.at("text") == "Wide" || option.at("text") == "Vox"; }));
+	// An empty slot has no split row: the class hides it, and the DOM tree reports it invisible.
+	const std::string emptySplit = ".inspector [section=inserts] .insert[slot=1] .insert-split";
+	CHECK(hasClass(window.app, emptySplit, "unavailable"));
+	CHECK(element(window.app, emptySplit).at("visible") == false);
+	CHECK(element(window.app, row + " .insert-split").at("visible") == true);
+
+	// Turning the split on sends plugin.set with the two mono destinations, one per side, and the row shows it.
+	window.click(toggle);
+	REQUIRE(window.app.waitUntil([&] { return listed()[0].contains("split"); }));
+	CHECK(listed()[0].at("split") == Json{{"left", leftChannel}, {"right", rightChannel}});
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, row, "split"); }));
+	CHECK(element(window.app, toggle).at("attributes").contains("checked"));
+	CHECK(!element(window.app, leftSelect).at("attributes").contains("disabled"));
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return test::selectedOption(window.app, leftSelect) == "Left" &&
+				test::selectedOption(window.app, rightSelect) == "Right";
+		}));
+
+	// Choosing another destination for one side keeps the other; both sides may go to one track, which then carries
+	// their sum.
+	window.choose(rightSelect, leftChannel.dump());
+	REQUIRE(window.app.waitUntil(
+		[&] { return listed()[0].at("split") == Json{{"left", leftChannel}, {"right", leftChannel}}; }));
+	REQUIRE(window.app.waitUntil([&] { return test::selectedOption(window.app, rightSelect) == "Left"; }));
+	window.choose(leftSelect, rightChannel.dump());
+	REQUIRE(window.app.waitUntil(
+		[&] { return listed()[0].at("split") == Json{{"left", rightChannel}, {"right", leftChannel}}; }));
+	REQUIRE(window.app.waitUntil([&] { return test::selectedOption(window.app, leftSelect) == "Right"; }));
+
+	// Turning the split off sends split null: the slot's own stereo output plays on its channel again.
+	window.click(toggle);
+	REQUIRE(window.app.waitUntil([&] { return !listed()[0].contains("split"); }));
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, row, "split"); }));
+	CHECK(!element(window.app, toggle).at("attributes").contains("checked"));
+	CHECK(element(window.app, leftSelect).at("attributes").contains("disabled"));
+
+	// A destination whose audio would come back to the slot's channel leaves the lists: Vox records the Left track,
+	// so its audio comes back to it.
+	window.call("channel.set", {{"channel", voxChannel}, {"input", leftChannel}});
+	REQUIRE(window.app.waitUntil([&] { return test::selectOptions(window.app, leftSelect).size() == 1; }));
+	CHECK(test::selectOptions(window.app, leftSelect)[0].at("value") == rightChannel.dump());
+	window.call("channel.set", {{"channel", voxChannel}, {"input", 0}});
+	REQUIRE(window.app.waitUntil([&] { return test::selectOptions(window.app, leftSelect).size() == 2; }));
+
+	// Each change is one undo step.
+	const int64_t position = window.historyPosition();
+	window.click(toggle);
+	REQUIRE(window.app.waitUntil([&] { return listed()[0].contains("split"); }));
+	CHECK(window.historyPosition() == position + 1);
+	window.call("history.undo");
+	REQUIRE(window.app.waitUntil([&] { return !listed()[0].contains("split"); }));
+	window.call("history.redo");
+	REQUIRE(window.app.waitUntil([&] { return listed()[0].contains("split"); }));
+
+	// A removed destination turns the split off, and the row follows.
+	window.call("plugin.set", {{"slot", slot}, {"split", {{"left", leftChannel}, {"right", rightChannel}}}});
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, row, "split"); }));
+	window.call("track.remove", {{"track", left}});
+	REQUIRE(window.app.waitUntil([&] { return !listed()[0].contains("split"); }));
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, row, "split"); }));
+	CHECK(!element(window.app, toggle).at("attributes").contains("checked"));
+}
+
 TEST_CASE("the inspector's insert effect selector leaves out the effects the plugin manager doesn't offer, while a "
 		  "loaded slot keeps its name and panel",
 	"[ui]")

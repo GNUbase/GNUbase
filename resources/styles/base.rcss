@@ -1677,6 +1677,24 @@ meter .meter-peak
 	display: block;
 }
 
+/* The volume handle at the top of the selection range (docs/features/volume-curves.md, reference manual p. 402): a
+   square straddling the range's top edge, at its middle; code shows it while the range crosses audio on its tracks. */
+.event-display .range-selection .range-volume
+{
+	display: none;
+	position: absolute;
+	top: -4dp;
+	left: 50%;
+	margin-left: -4dp;
+	width: 8dp;
+	height: 8dp;
+}
+
+.event-display .range-selection .range-volume.shown
+{
+	display: block;
+}
+
 .event-display.cross-hair .event-area:hover .cross-hair-vertical,
 .event-display.cross-hair .event-area:hover .cross-hair-horizontal
 {
@@ -2970,6 +2988,27 @@ splitter.column .splitter-grip-horizontal
 .insert.open .insert-panel
 {
 	display: block;
+}
+
+/* A loaded slot's split row (#638, docs/features/plugin-slots.md): the switch that routes the slot's stereo output to
+   two mono tracks and the two destination lists, one per side. The code hides the row while the slot is empty, and
+   disables the lists while the split is off. */
+.insert .insert-split
+{
+	padding-left: 8dp;
+}
+
+.insert .insert-split .inspector-label
+{
+	width: 12dp;
+	text-align: center;
+}
+
+.insert .insert-split .insert-split-on
+{
+	flex-shrink: 0;
+	width: 44dp;
+	margin-right: 4dp;
 }
 
 /* The effect selector's search field (docs/features/inspector.md), and its favorite star on an item's right. */

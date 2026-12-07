@@ -873,6 +873,10 @@
 		border-color: #f1f4ff;
 		background-color: #f1f4ff33;
 	}
+	.event-display .range-selection .range-volume
+	{
+		background-color: #10dff2;
+	}
 	.event-display .tool-rectangle
 	{
 		border-width: 1dp;
@@ -1230,6 +1234,12 @@
 	{
 		border-width: 2dp;
 		border-color: #10dff2;
+	}
+	#audio-part-editor-window .ape-rectangle, #audio-part-editor-lower .ape-rectangle
+	{
+		border-width: 1dp;
+		border-color: #10dff2;
+		background-color: #10dff21a;
 	}
 	.ape-display
 	{

@@ -1022,6 +1022,7 @@ namespace gnubase::engine
 		MidiEffect,      // a parameter of the MIDI effect in one of the channel's MIDI slots, in its range: number and
 						 // parameter
 		PolyPressure,    // number (the pitch) and channel; 0 to 1
+		SendLevel,       // number: audio send 1-8; level in dB
 	};
 
 	struct AutomationTarget

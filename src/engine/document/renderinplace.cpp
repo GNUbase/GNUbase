@@ -276,7 +276,9 @@ namespace gnubase::engine
 			require(track != project.trackById.end(), "there is no track " + std::to_string(id));
 			require(track->second.type == TrackType::Audio || track->second.type == TrackType::Instrument ||
 					(allowRack && track->second.type == TrackType::RackInstrument),
-				"only audio and instrument tracks render; track " + std::to_string(id) + " is neither");
+				(allowRack ? "only audio tracks, instrument tracks and standalone rack returns freeze/unfreeze; track "
+						   : "only audio and instrument tracks render; track ") +
+					std::to_string(id) + " is unsupported");
 			return track->second;
 		}
 

@@ -1260,7 +1260,8 @@ TEST_CASE("freezing refuses what it can't freeze", "[integration]")
 	const Session::Track audio = project.addTrack("Ramp");
 	const auto midi = run(project.client, "track.add", {{"type", "midi"}}).at("track").at("id").get<ObjectId>();
 	const auto empty = run(project.client, "track.add", {{"type", "audio"}}).at("track").at("id").get<ObjectId>();
-	CHECK_THAT(reject(project.client, "track.freeze", {{"tracks", {midi}}}), ContainsSubstring("audio and instrument"));
+	CHECK_THAT(
+		reject(project.client, "track.freeze", {{"tracks", {midi}}}), ContainsSubstring("standalone rack returns"));
 	CHECK_THAT(reject(project.client, "track.freeze", {{"tracks", {empty}}}), ContainsSubstring("nothing"));
 	CHECK_THAT(
 		reject(project.client, "track.freeze", {{"tracks", {audio.track, audio.track}}}), ContainsSubstring("twice"));
@@ -2810,4 +2811,13 @@ TEST_CASE("complete signal path rendering follows child destinations and protect
 	for (const Json& channel : channels)
 		if (channel.at("track") == result.at("tracks").at(0))
 			CHECK(channel.at("output") == mainBus(project));
+}
+
+TEST_CASE("freeze refusals include standalone returns among the supported track types", "[unit]")
+{
+	Session session;
+	const std::string command = GENERATE("track.freeze", "track.unfreeze");
+	const Json midi = run(session.client, "track.add", {{"type", "midi"}});
+	CHECK_THAT(reject(session.client, command, {{"tracks", {midi.at("track").at("id")}}}),
+		ContainsSubstring("standalone rack returns"));
 }

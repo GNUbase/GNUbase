@@ -101,6 +101,8 @@ namespace gnubase::ui
 			Audition,     // the play or scrub tool
 			ResizeStart,
 			ResizeEnd,
+			SelectRectangle,
+			MuteRectangle,
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -123,6 +125,11 @@ namespace gnubase::ui
 		void moveAgain(bool layout);
 		void release(Rml::Event& event);
 		void doubleClick(Rml::Event& event);
+		bool rectangleGesture() const;
+		void startRectangle(bool mute, bool add);
+		std::pair<Rml::Vector2f, Rml::Vector2f> rectangleBounds() const;
+		void renderRectangle();
+		void releaseRectangle(Rml::Event& event);
 		bool resizing() const;
 		void clearResize();
 		engine::Json resizeParameters(Rml::Vector2f mouse) const;
@@ -227,6 +234,8 @@ namespace gnubase::ui
 		uint64_t m_resizeVersion = 0;
 		bool m_resizePending = false;
 		bool m_resizeCommitted = false;
+		std::pair<double, double> m_rectangleStart; // seconds and dp down the lanes, before scrolling
+		std::vector<uint64_t> m_rectangleBase;      // the selection a rectangle with Shift or Ctrl adds to
 	};
 
 	const char* audioPartToolName(AudioPartTool tool);

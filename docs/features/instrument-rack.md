@@ -110,7 +110,7 @@ Each rack slot also offers its built-in factory programs (reference manual p. 98
 static parameters, including defaults for parameters the program omits; edited values show No Program. Selecting that
 placeholder changes nothing. Programs apply to the selected A/B bank in one undo step and keep an inactive instrument
 inactive. The rack and open panel follow program loads, parameter edits and undo from other clients. Instruments without
-factory programs disable the selector. User preset browsing and saving remain separate work.
+factory programs disable the selector. User sound presets are separate from these factory programs.
 
 A/B in either view switches between two parameter settings. B starts as a copy of A on the first switch. Parameter edits
 and factory programs affect the selected bank; switching restores the other bank's parameter values. Functions > Apply
@@ -145,6 +145,35 @@ Panels follow track renames and instrument replacements, and close when their tr
 project is replaced. Each panel reads the project once when opened, then follows channel, track and automation events.
 Channel level changes update its cached channel without reading the full project. Closing a panel removes its event
 subscriptions, and different instruments have independent windows and controls.
+
+## User sound presets
+
+Presets on a rack slot or in its generic panel opens Instrument Sound Presets in that window (reference manual pp.
+988–990). The panel Functions/context menu also offers Load Preset and Save Preset, which open the same browser. The
+browser lists the user's compatible presets by name. Save as stores the current sound under the entered name, replacing
+that name; Load applies the selected sound and closes the browser, and Cancel closes it without changing the sound.
+Saving adds no undo step; loading is one undo step. Missing sample files are named after saving. An unloaded slot
+disables Presets. Removing the target or replacing its instrument/project closes the browser. The docked rack, floating
+rack and panel share the same library.
+
+`instrument.savePreset` takes `channel` and `name`. It stores the current instrument parameter values, a sampler's
+sample and drum pads with their names, settings and samples as `Instrument Presets/<name>.dawproject` in the settings
+folder. Sample media is embedded through the same file and clip-copying helpers as track presets. Missing media remains
+referenced and is returned in `missing`; the result also names `file`. The preset contains the current sound,
+independently of whether its source is a regular instrument track or a standalone return.
+
+`instrument.presets` lists readable presets with `name`, `file` and `instrument`, sorted by file name. Optional
+`channel` limits it to that loaded instrument and returns its `track` and `instrument`; without it these are 0 and
+empty. Unreadable files are skipped, and `readOnly` is true without a settings folder. Saving announces
+`instrument.presetsChanged` with `name`, which refreshes an open browser. The browser uses these small queries and
+introduces no full project reads on level-only steps.
+
+`instrument.loadPreset` takes `channel` and `name` and requires the same loaded built-in instrument. It applies the
+parameter values to the current A/B bank and imports the sample and pads, reusing matching pool clips and media. Sample
+and pad assignments are shared between the banks, as in the existing model. Track names, channel settings and inserts,
+routing, activation, automation, quick-control assignments and the other bank's parameters stay as they are. Native
+project and undo state keep the imported sound. Instrument presets differ from track presets, which also contain channel
+and track settings.
 
 ## Standalone instruments in the engine
 
@@ -191,11 +220,15 @@ lane and creating lanes on first write remain, as does automation recording thro
 controls, which currently set static values. The automation engine, its write modes and the automation panel are outside
 this slice; #122, #123 and #195 remain open with partial work merged.
 
-Third-party instrument selection and native editors need instrument-hosting and editor commands that the current engine
-does not expose: `channel.set` accepts built-in instruments only, and the slot API accepts effects rather than
-instruments. User instrument preset browsing and saving, per-instrument MIDI activity, side-chaining and additional
-outputs also remain. Global quick-control defaults and remote focus remain separate from the track assignments exposed
-in the rack.
+Third-party instrument selection and native editors are waiting on M05 plugin core (#64–#76, #282, #283) and are outside
+the first-release delegation. The current engine accepts built-in instruments in `channel.set` and effects in the slot
+API.
+
+Per-instrument MIDI activity remains. Current built-in instruments expose one output and no side-chain input, so the
+conditional Activate Outputs and Side-Chaining controls (reference manual pp. 987–988) do not apply to them; support for
+those controls on future hosted instruments waits on M05. Global quick-control defaults and remote focus remain separate
+from the track assignments exposed in the rack. Instrument preset defaults, attributes and library rename/removal
+controls are not provided by this slice.
 
 ## Checks
 
@@ -268,3 +301,11 @@ The return regressions in `tests/renderinplace_tests.cpp` compare frozen and liv
 live with their automation. They check saved-project restoration, MIDI output and send sources, the later send's release
 tail, source monitor/record flags, render locks, cancellation cleanup, one-step completion and undo/redo. Return event
 rendering remains outside this slice.
+
+The sound-preset tests in `tests/instrumentpresets_tests.cpp` cover saving without document/history edits, persistence
+across engine restarts, track-to-return and return-to-track loading, preservation of channel settings/activation/A/B
+state, one-step undo/redo, invalid names and incompatible instruments, embedded sampler/drum assets after removing the
+source file, and pool reuse on repeated loading. Separate docked-rack, floating-rack and panel UI tests save and load at
+1024×600 and 1024×684 in Debug and Release, check undo and count full project reads during level-only changes.
+`tests/renderinplace_tests.cpp` checks that freeze/unfreeze refusal messages name standalone rack returns, while
+render-in-place retains its existing restriction.

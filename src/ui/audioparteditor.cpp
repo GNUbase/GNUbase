@@ -157,7 +157,7 @@ namespace gnubase::ui
 			R"(<button class="ape-ruler-format ruler-format icon-only" title="Ruler Time Format">)"
 			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
 			R"(<div class="ape-body"><div class="ape-display"><div class="ape-lanes"/>)"
-			R"(<div class="ape-events"/><div class="ape-waveforms"/></div></div>)");
+			R"(<div class="ape-events"/><div class="ape-waveforms"/><div class="ape-rectangle"/></div></div>)");
 		if (Rml::Element* waves = root.QuerySelector(".ape-waveforms"))
 			m_waveforms = std::make_unique<EventWaveforms>(m_binding, *waves);
 		for (const Rml::EventId event : g_events)
@@ -249,6 +249,8 @@ namespace gnubase::ui
 
 	void AudioPartEditor::setTool(AudioPartTool tool)
 	{
+		if (tool != m_tool && rectangleGesture())
+			cancel();
 		m_tool = tool;
 		Rml::Element* root = m_root.get();
 		if (root == nullptr)
@@ -586,6 +588,7 @@ namespace gnubase::ui
 		renderNudge();
 		resizeAgain();
 		renderResize();
+		renderRectangle();
 		if (Rml::Context* context = root->GetContext())
 			context->RequestNextUpdate(0);
 	}
@@ -669,6 +672,120 @@ namespace gnubase::ui
 	TimeFormat AudioPartEditor::rulerFormat() const
 	{
 		return m_rulerFormat.value_or(m_primaryFormat.value_or(TimeFormat::BarsBeats));
+	}
+
+	bool AudioPartEditor::rectangleGesture() const
+	{
+		return m_gesture == Gesture::SelectRectangle || m_gesture == Gesture::MuteRectangle;
+	}
+
+	void AudioPartEditor::startRectangle(bool mute, bool add)
+	{
+		Rml::Element* display = m_root->QuerySelector(".ape-display");
+		if (display == nullptr)
+			return;
+		m_gesture = mute ? Gesture::MuteRectangle : Gesture::SelectRectangle;
+		m_rectangleBase = add ? m_selection : std::vector<uint64_t>{};
+		m_rectangleStart = {at(m_pressedMouse).first,
+			(m_pressedMouse.y - display->GetAbsoluteOffset(Rml::BoxArea::Padding).y) / dpRatio()};
+		m_draggedTo = m_pressedMouse;
+	}
+
+	// The press follows the content through layout and scroll changes. Both corners are clipped to the lanes' client
+	// area, so that a rectangle selects only the visible boxes, including what the part lets play of an event.
+	std::pair<Rml::Vector2f, Rml::Vector2f> AudioPartEditor::rectangleBounds() const
+	{
+		Rml::Element* root = m_root.get();
+		Rml::Element* display = root != nullptr ? root->QuerySelector(".ape-display") : nullptr;
+		Rml::Element* body = root != nullptr ? root->QuerySelector(".ape-body") : nullptr;
+		if (display == nullptr || body == nullptr)
+			return {};
+		const Rml::Vector2f origin = display->GetAbsoluteOffset(Rml::BoxArea::Padding);
+		const Rml::Vector2f size = display->GetBox().GetSize(Rml::BoxArea::Padding);
+		const Rml::Vector2f client = body->GetAbsoluteOffset(Rml::BoxArea::Padding);
+		const Rml::Vector2f from(std::max(origin.x, client.x), std::max(origin.y, client.y));
+		const Rml::Vector2f to(std::max(from.x, std::min(origin.x + size.x, client.x + body->GetClientWidth())),
+			std::max(from.y, std::min(origin.y + size.y, client.y + body->GetClientHeight())));
+		const float x0 =
+			std::clamp(origin.x + (static_cast<float>((m_rectangleStart.first - m_from) / (m_to - m_from)) * size.x),
+				from.x, to.x);
+		const float y0 = std::clamp(origin.y + (static_cast<float>(m_rectangleStart.second) * dpRatio()), from.y, to.y);
+		const float x1 = std::clamp(m_draggedTo.x, from.x, to.x);
+		const float y1 = std::clamp(m_draggedTo.y, from.y, to.y);
+		return {{std::min(x0, x1), std::min(y0, y1)}, {std::max(x0, x1), std::max(y0, y1)}};
+	}
+
+	void AudioPartEditor::renderRectangle()
+	{
+		Rml::Element* root = m_root.get();
+		Rml::Element* display = root != nullptr ? root->QuerySelector(".ape-display") : nullptr;
+		Rml::Element* rectangle = display != nullptr ? display->QuerySelector(".ape-rectangle") : nullptr;
+		if (rectangle == nullptr)
+			return;
+		const bool shown = rectangleGesture() && m_dragged;
+		setClass(rectangle, "shown", shown);
+		if (!shown)
+			return;
+		const auto [from, to] = rectangleBounds();
+		const Rml::Vector2f origin = display->GetAbsoluteOffset(Rml::BoxArea::Padding);
+		rectangle->SetProperty(Rml::PropertyId::Left, dp((from.x - origin.x) / dpRatio()));
+		rectangle->SetProperty(Rml::PropertyId::Top, dp((from.y - origin.y) / dpRatio()));
+		rectangle->SetProperty(Rml::PropertyId::Width, dp((to.x - from.x) / dpRatio()));
+		rectangle->SetProperty(Rml::PropertyId::Height, dp((to.y - from.y) / dpRatio()));
+	}
+
+	void AudioPartEditor::releaseRectangle(Rml::Event& event)
+	{
+		const bool mute = m_gesture == Gesture::MuteRectangle;
+		const bool moved = dragged(event);
+		m_draggedTo = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
+		const auto [from, to] = rectangleBounds();
+		listen(false);
+		m_gesture = Gesture::None;
+		renderRectangle();
+		if (!moved)
+		{
+			// A click still toggles the pressed event's mute. A drag mutes everything touched (p. 277), including
+			// events already muted, without changing the selection. The click uses the event as it is now.
+			if (mute && m_pressed)
+			{
+				const uint64_t id = m_pressed->id;
+				for (const Event& each : m_events)
+					if (each.id == id && each.editable)
+						edit("Mute",
+							Json::array({{{"command", "event.set"},
+								{"parameters", {{"events", {each.id}}, {"mute", !each.mute}}}}}));
+			}
+			return;
+		}
+		std::vector<uint64_t> ids;
+		Rml::ElementList elements;
+		m_root->QuerySelectorAll(elements, ".ape-event");
+		for (Rml::Element* element : elements)
+		{
+			const uint64_t id = idAttribute(*element, "event");
+			const auto found =
+				std::find_if(m_events.cbegin(), m_events.cend(), [id](const Event& each) { return each.id == id; });
+			if (found == m_events.cend() || !found->editable)
+				continue;
+			const Rml::Vector2f corner = element->GetAbsoluteOffset(Rml::BoxArea::Border);
+			const Rml::Vector2f size = element->GetBox().GetSize(Rml::BoxArea::Border);
+			const bool touched =
+				corner.x < to.x && corner.x + size.x > from.x && corner.y < to.y && corner.y + size.y > from.y;
+			if (touched ||
+				(!mute && std::find(m_rectangleBase.begin(), m_rectangleBase.end(), id) != m_rectangleBase.end()))
+				ids.push_back(id);
+		}
+		if (mute)
+		{
+			if (!ids.empty())
+				edit("Mute",
+					Json::array({{{"command", "event.set"}, {"parameters", {{"events", ids}, {"mute", true}}}}}));
+		}
+		else
+		{
+			select(std::move(ids));
+		}
 	}
 
 	bool AudioPartEditor::resizing() const
@@ -1198,6 +1315,26 @@ namespace gnubase::ui
 			}
 			press(event);
 			break;
+		case Rml::EventId::Mousemove:
+			if (rectangleGesture())
+			{
+				// RmlUi clears :active when a finger pan becomes a scroll. No drag element captures empty lanes,
+				// so touch scrolling stays available there, and does not commit a rectangle when the finger lifts.
+				if (!m_root->IsPseudoClassSet("active"))
+				{
+					cancel();
+				}
+				else if (dragged(event))
+				{
+					m_draggedTo = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
+					renderRectangle();
+				}
+			}
+			break;
+		case Rml::EventId::Mouseout:
+			if (rectangleGesture() && target == m_document.get())
+				cancel();
+			break;
 		case Rml::EventId::Drag:
 			drag(event);
 			break;
@@ -1279,10 +1416,11 @@ namespace gnubase::ui
 			{
 				moveAgain(false);
 				resizeAgain();
+				renderRectangle();
 			}
 			break;
 		case Rml::EventId::Keydown:
-			if (resizing() && event.GetParameter("key_identifier", 0) == Rml::Input::KI_ESCAPE)
+			if ((resizing() || rectangleGesture()) && event.GetParameter("key_identifier", 0) == Rml::Input::KI_ESCAPE)
 			{
 				cancel();
 				render();
@@ -1312,12 +1450,15 @@ namespace gnubase::ui
 	{
 		listen(false);
 		const Gesture gesture = std::exchange(m_gesture, Gesture::None);
+		const bool rectangle = gesture == Gesture::SelectRectangle || gesture == Gesture::MuteRectangle;
+		renderRectangle();
+		m_rectangleBase.clear();
 		const bool sized = gesture == Gesture::ResizeStart || gesture == Gesture::ResizeEnd;
 		if (sized || m_resizeCommitted)
 			clearResize();
 		if (gesture == Gesture::Audition)
 			m_binding.send("audition.stop");
-		return sized || gesture == Gesture::Move || gesture == Gesture::MoveVertical;
+		return rectangle || sized || gesture == Gesture::Move || gesture == Gesture::MoveVertical;
 	}
 
 	void AudioPartEditor::listen(bool document)
@@ -1327,6 +1468,8 @@ namespace gnubase::ui
 			listened->RemoveEventListener(Rml::EventId::Mouseup, this);
 			listened->RemoveEventListener(Rml::EventId::Mousedown, this, true);
 			listened->RemoveEventListener(Rml::EventId::Keydown, this, true);
+			listened->RemoveEventListener(Rml::EventId::Mousemove, this, true);
+			listened->RemoveEventListener(Rml::EventId::Mouseout, this);
 		}
 		m_listened.reset();
 		if (const Rml::Element* root = m_root.get(); document && root != nullptr)
@@ -1336,6 +1479,8 @@ namespace gnubase::ui
 				// In the capture phase: before the press reaches the root or anything else in the document.
 				owner->AddEventListener(Rml::EventId::Mousedown, this, true);
 				owner->AddEventListener(Rml::EventId::Keydown, this, true);
+				owner->AddEventListener(Rml::EventId::Mousemove, this, true);
+				owner->AddEventListener(Rml::EventId::Mouseout, this);
 				m_listened = owner->GetObserverPtr();
 			}
 	}
@@ -1352,7 +1497,8 @@ namespace gnubase::ui
 		m_pressedMouse = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
 		m_dragged = false;
 		const Event* pressed = eventOf(target);
-		if (pressed != nullptr && !pressed->editable)
+		const bool inactive = pressed != nullptr && !pressed->editable;
+		if (inactive)
 			pressed = nullptr;
 		m_pressed.reset();
 		if (pressed != nullptr)
@@ -1380,6 +1526,8 @@ namespace gnubase::ui
 		case AudioPartTool::ObjectSelection:
 			if (pressed == nullptr)
 			{
+				if (!inactive)
+					startRectangle(false, shift || ctrl);
 				if (!shift && !ctrl)
 					select({}); // a click in the empty display deselects
 				return;
@@ -1449,10 +1597,8 @@ namespace gnubase::ui
 			return;
 		}
 		case AudioPartTool::Mute:
-			if (pressed != nullptr)
-				edit("Mute",
-					Json::array({{{"command", "event.set"},
-						{"parameters", {{"events", {pressed->id}}, {"mute", !pressed->mute}}}}}));
+			if (!inactive)
+				startRectangle(true, false);
 			return;
 		case AudioPartTool::Play:
 		case AudioPartTool::Scrub:
@@ -1529,6 +1675,11 @@ namespace gnubase::ui
 
 	void AudioPartEditor::release(Rml::Event& event)
 	{
+		if (rectangleGesture())
+		{
+			releaseRectangle(event);
+			return;
+		}
 		if (resizing())
 		{
 			const Json parameters =

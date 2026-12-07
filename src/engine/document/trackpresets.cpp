@@ -1166,10 +1166,162 @@ namespace gnubase::engine
 			for (const ObjectId slot : channel.slots)
 				context.emit("plugin.added", {{"slot", model.describeSlot(project, slot)}});
 		}
+		const Channel& instrumentChannel(const Project& project, const Json& parameters)
+		{
+			const ObjectId id = parameters.at("channel").get<ObjectId>();
+			const auto channel = project.channels.find(id);
+			require(channel != project.channels.end(), "no channel " + std::to_string(id));
+			const auto track = project.trackById.find(channel->second.track);
+			require(track != project.trackById.end() && hostsInstrument(track->second.type) &&
+					!channel->second.instrument.empty(),
+				"channel has no loaded instrument");
+			return channel->second;
+		}
+
+		fs::path instrumentPresetFile(const Engine& engine, const std::string& name)
+		{
+			const std::string problem = fileNameProblem(name);
+			require(problem.empty(), problem);
+			require(!engine.settingsDirectory().empty(), "there is no settings folder to keep instrument presets in");
+			return engine.settingsDirectory() / "Instrument Presets" / fs::u8path(name + g_extension);
+		}
+
+		const Channel& presetInstrument(const Project& preset)
+		{
+			require(preset.tracks.size() == 1, "not a single instrument preset");
+			const Track& track = preset.trackById.at(preset.tracks.front());
+			require(hostsInstrument(track.type) && track.channel != 0, "not an instrument preset");
+			const Channel& channel = preset.channels.at(track.channel);
+			require(!channel.instrument.empty(), "preset has no instrument");
+			return channel;
+		}
+
+		// Instrument presets use the same embedded-media format and clip copying as track presets, but carry only
+		// the instrument's current sound. Channel settings, routing, activation and the other A/B bank stay put.
+		void registerInstrumentPresets(ProjectModel& model, Engine& engine)
+		{
+			const Json id = {{"type", "integer"}};
+			const Json string = {{"type", "string"}};
+			const Json channelAndName = objectSchema({{"channel", id}, {"name", string}}, {"channel", "name"});
+			engine.registerCommand(
+				{"instrument.savePreset", 1,
+					"Saves the loaded built-in instrument's current parameter values, sampler sample and drum pads "
+					"as a named user sound preset (reference manual pp. 988-990), replacing that name. Embeds sample "
+					"media in a DAWproject file in Instrument Presets in the settings folder; missing files are "
+					"reported. Includes neither channel/track settings nor activation, automation or the other A/B "
+					"bank. Changes no project or history. Announces instrument.presetsChanged with name.",
+					channelAndName,
+					objectSchema(
+						{{"file", string}, {"missing", {{"type", "array"}, {"items", string}}}}, {"file", "missing"}),
+					false},
+				[&model, &engine](CommandContext& context)
+				{
+					const auto name = context.parameters().at("name").get<std::string>();
+					const fs::path file = instrumentPresetFile(engine, name);
+					const Channel& original = instrumentChannel(model.project(), context.parameters());
+					Project source = model.project();
+					Channel channel;
+					channel.id = original.id;
+					channel.track = original.track;
+					channel.format = original.format;
+					channel.instrument = original.instrument;
+					channel.instrumentParameters = original.instrumentParameters;
+					channel.sample = original.sample;
+					channel.pads = original.pads;
+					Track track;
+					track.id = original.track;
+					track.channel = original.id;
+					track.type = TrackType::Instrument;
+					track.name = original.instrument;
+					source.trackById[track.id] = track;
+					source.tracks = {track.id};
+					source.channels[channel.id] = std::move(channel);
+					source.busses.clear();
+					Json missing = save(tracksFile(source, {track.id}, {false, true, false}), file, true);
+					context.emit("instrument.presetsChanged", {{"name", name}});
+					return Json{{"file", file.u8string()}, {"missing", std::move(missing)}};
+				});
+			engine.registerCommand(
+				{"instrument.presets", 1,
+					"Lists readable user instrument sound presets by name with file and instrument. Optional channel "
+					"filters to that loaded instrument and returns its track and instrument; without it track is 0 "
+					"and instrument empty. Unreadable files are skipped. readOnly is true without a settings folder.",
+					objectSchema({{"channel", id}}),
+					objectSchema({{"presets", {{"type", "array"}}}, {"instrument", string}, {"track", id},
+									 {"readOnly", {{"type", "boolean"}}}},
+						{"presets", "instrument", "track", "readOnly"}),
+					true},
+				[&model, &engine](CommandContext& context)
+				{
+					const Channel* channel = context.parameters().contains("channel")
+						? &instrumentChannel(model.project(), context.parameters())
+						: nullptr;
+					const std::string instrument = channel != nullptr ? channel->instrument : std::string();
+					std::vector<fs::path> files;
+					std::error_code error;
+					if (!engine.settingsDirectory().empty())
+						for (const auto& entry :
+							fs::directory_iterator(engine.settingsDirectory() / "Instrument Presets", error))
+							if (entry.path().extension() == g_extension && entry.is_regular_file(error))
+								files.push_back(entry.path());
+					std::sort(files.begin(), files.end());
+					Json presets = Json::array();
+					for (const fs::path& file : files)
+						try
+						{
+							const Project preset = load(file, false);
+							const Channel& sound = presetInstrument(preset);
+							if (instrument.empty() || sound.instrument == instrument)
+								presets.push_back({{"name", file.stem().u8string()}, {"file", file.u8string()},
+									{"instrument", sound.instrument}});
+						}
+						catch (const std::exception&)
+						{
+							continue; // unrelated or unreadable files are not offered
+						}
+					return Json{{"presets", std::move(presets)}, {"instrument", instrument},
+						{"track", channel != nullptr ? channel->track : 0},
+						{"readOnly", engine.settingsDirectory().empty()}};
+				});
+			model.addEdit(engine,
+				{"instrument.loadPreset", 1,
+					"Loads a user sound preset into a track instrument or rack return with the same built-in "
+					"instrument (reference manual pp. 988-990). Replaces current parameter values and shared sample "
+					"and drum pad assignments, importing embedded media into the pool. Leaves channel settings, "
+					"routing, activation, automation and the other A/B bank unchanged. One undo step; returns channel. "
+					"Emits channel.changed and the imported pool/media/clip events.",
+					channelAndName, objectSchema({{"channel", id}}, {"channel"}), false},
+				"Load instrument preset",
+				[&model, &engine](Project& project, CommandContext& context)
+				{
+					const ObjectId channelId = instrumentChannel(project, context.parameters()).id;
+					const auto name = context.parameters().at("name").get<std::string>();
+					const fs::path file = instrumentPresetFile(engine, name);
+					std::error_code error;
+					require(fs::is_regular_file(file, error), "there is no instrument preset " + name);
+					const Project preset = load(file);
+					const Channel& sound = presetInstrument(preset);
+					Channel& channel = project.channels.at(channelId);
+					require(channel.instrument == sound.instrument, "preset belongs to another instrument");
+					const Project before = project;
+					TrackCopier copier(preset, project, {}, 0, nullptr);
+					channel.instrumentParameters = sound.instrumentParameters;
+					channel.sample = copier.clip(sound.sample, samplerPoolFolder);
+					channel.pads = sound.pads;
+					for (auto& [pad, drum] : channel.pads)
+						drum.sample = copier.clip(drum.sample, drumPoolFolder);
+					if (channel.instrument == "drumMachine")
+						syncDrumLanes(project, channel, context);
+					model.announceChange(before, project, context);
+					return Json{{"channel", channelId}};
+				});
+		}
+
 	}
 
 	void registerTrackPresetCommands(ProjectModel& model, Engine& engine)
 	{
+		registerInstrumentPresets(model, engine);
 		const Json idSchema = {{"type", "integer"}};
 		const Json idsSchema = {{"type", "array"}, {"items", idSchema}, {"minItems", 1}};
 		const Json stringSchema = {{"type", "string"}};

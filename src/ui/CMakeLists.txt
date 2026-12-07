@@ -125,6 +125,8 @@ add_library(gnubase-ui STATIC
 	signaturetrack.h
 	statusline.cpp
 	statusline.h
+	stringtable.cpp
+	stringtable.h
 	tempotrack.cpp
 	tempotrack.h
 	themes.cpp

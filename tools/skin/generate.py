@@ -986,6 +986,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # The tools (docs/features/tools.md): the selection range and the rectangle a tool drags
         (".event-display .range-selection", {"border-width": f"{widths['hairline']}dp", "border-color": c["text"],
                                              "background-color": c["text"] + "33"}),
+        # The volume handle at the top of the selection range (docs/features/volume-curves.md, reference manual
+        # p. 402)
+        (".event-display .range-selection .range-volume", {"background-color": c["accent"]}),
         (".event-display .tool-rectangle", {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"],
                                             "background-color": c["accent"] + "1a"}),
         # The list editor's event display (docs/features/list-editor.md): the selection rectangle the object selection
@@ -1140,6 +1143,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # The audio part editor (docs/features/audio-part-editor.md): lines between the lanes, the events, selected
         # ones in the second accent, and muted ones, those outside the part editing mode and those their part hides
         # entirely dimmed
+        ("#audio-part-editor-window .ape-rectangle, #audio-part-editor-lower .ape-rectangle",
+         {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"],
+          "background-color": c["accent"] + "1a"}),
         (".ape-display", {"background-color": c["surface"]}),
         (".ape-lane", {"border-bottom-width": f"{widths['hairline']}px",
                        "border-bottom-color": mix(c["surface"], c["border"], .5)}),
