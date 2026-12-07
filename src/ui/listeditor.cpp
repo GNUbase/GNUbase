@@ -3,6 +3,8 @@
 
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/chords.h"
+#include "engine/midi/functions.h"
+#include "engine/midi/harmony.h"
 #include "engine/midi/midivalues.h"
 #include "engine/midi/quantizesettings.h"
 #include "engine/time/tempomap.h"
@@ -27,6 +29,7 @@
 #include <filesystem>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 namespace gnubase::ui
 {
@@ -90,13 +93,15 @@ namespace gnubase::ui
 		}};
 
 		// The Event Colors menu's schemes (pp. 1133-1134), as editor.set's eventColors names them.
-		constexpr std::array<std::pair<const char*, const char*>, 6> g_eventColors = {{
+		constexpr std::array<std::pair<const char*, const char*>, 8> g_eventColors = {{
 			{"velocity", "Velocity"},
 			{"pitch", "Pitch"},
 			{"channel", "Channel"},
 			{"part", "Part"},
 			{"gridMatch", "Grid Match"},
 			{"soundSlot", "Sound Slot"},
+			{"voice", "Voice"},
+			{"scaleChords", "Scale/Chords"},
 		}};
 
 		// The Focus menu (p. 1250).
@@ -188,6 +193,61 @@ namespace gnubase::ui
 			if (track.value("timeBase", std::string("musical")) == "linear")
 				return time.tempo.toTicks(value, time.sampleRate);
 			return value;
+		}
+
+		// The chord track's chord events, by position in project ticks, for the Event Colors' Scale/Chords scheme
+		// (pp. 1133, 1205-1207): each event's position as its track's time base converts it.
+		std::vector<std::pair<int64_t, const Json*>> chordEventsOf(const Json& project, const TimeContext& time)
+		{
+			std::vector<std::pair<int64_t, const Json*>> events;
+			const auto chords = project.find("chords");
+			if (chords == project.end())
+				return events;
+			const Json* track = nullptr;
+			const uint64_t trackId = chords->value("track", uint64_t{0});
+			for (const Json& item : project.at("tracks"))
+				if (item.at("id").get<uint64_t>() == trackId)
+					track = &item;
+			if (track == nullptr)
+				return events;
+			for (const Json& event : chords->at("events"))
+				events.push_back({ticksOf(*track, event.at("position").get<int64_t>(), time), &event});
+			std::sort(events.begin(), events.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+			return events;
+		}
+
+		// The Scale/Chords scheme's index of a pitch at a position (pp. 1133, 1205-1207), in the chord event playing
+		// there, as the Scale Assistant's Use Chord Track takes the current chord and scale: 0 in the chord and the
+		// scale, 1 in the chord only, 2 in the scale only, 3 in neither.
+		size_t scaleChordsIndex(int pitch, int64_t at, const std::vector<std::pair<int64_t, const Json*>>& chords)
+		{
+			const Json* event = nullptr;
+			for (const auto& [position, item] : chords)
+			{
+				if (position > at)
+					break;
+				event = item;
+			}
+			if (event == nullptr)
+				return 3;
+			bool inChord = false;
+			if (const auto chord = engine::midi::parseChord(event->value("chord", std::string()));
+				chord && chord->root >= 0)
+			{
+				const int step = ((pitch - chord->root) % 12 + 12) % 12;
+				for (const int interval : engine::midi::chordIntervals(*chord))
+					if (interval == step)
+						inChord = true;
+			}
+			bool inScale = false;
+			if (const auto scale = engine::midi::parseScale(event->value("scale", std::string())); scale)
+			{
+				const int step = ((pitch - scale->root) % 12 + 12) % 12;
+				for (const int interval : engine::midi::scaleSteps(scale->type))
+					if (interval == step)
+						inScale = true;
+			}
+			return inChord ? (inScale ? 0 : 1) : (inScale ? 2 : 3);
 		}
 
 		// Controller values and pressure in MIDI 1.0's 0-127, pitch bend in -8192 to 8191, and back.
@@ -428,6 +488,7 @@ namespace gnubase::ui
 		for (const Json& track : m_project.at("tracks"))
 			tracks[track.at("id").get<uint64_t>()] = &track;
 		const Json& editable = m_view.at("editable");
+		const std::vector<std::pair<int64_t, const Json*>> chords = chordEventsOf(m_project, time);
 		for (const Json& id : m_view.at("parts"))
 			for (const Json& part : m_project.at("midiParts"))
 			{
@@ -455,6 +516,7 @@ namespace gnubase::ui
 					row.value = note.at("velocity").get<double>();
 					row.release = note.at("releaseVelocity").get<double>();
 					row.channel = note.at("channel").get<int>();
+					row.voice = note.value("voice", -1);
 					row.articulations = note.value("articulations", std::vector<std::string>());
 					row.muted = note.value("mute", false);
 					row.unknown = unknownArticulations(map, row.articulations, "attribute");
@@ -484,7 +546,7 @@ namespace gnubase::ui
 					row.editable = item.editable;
 					m_rows.push_back(row);
 				}
-				eventColors(part, track, map, first);
+				eventColors(part, track, map, first, chords);
 			}
 		// In playback order (p. 1251): by time, notes first.
 		std::stable_sort(m_rows.begin(), m_rows.end(),
@@ -1433,7 +1495,8 @@ namespace gnubase::ui
 		render();
 	}
 
-	void ListEditor::eventColors(const Json& part, const Json& track, const Json* map, size_t first)
+	void ListEditor::eventColors(const Json& part, const Json& track, const Json* map, size_t first,
+		const std::vector<std::pair<int64_t, const Json*>>& chords)
 	{
 		const std::string colors = m_view.value("eventColors", std::string("velocity"));
 		if (colors == "part")
@@ -1483,6 +1546,16 @@ namespace gnubase::ui
 				// On the grid, the color of the cell within its bar; off it, the palette's last color (p. 1133).
 				const auto cell = gridMatchCell(row.start, gridTicks, m_time, static_cast<int64_t>(scheme->size()) - 1);
 				index = cell.has_value() ? static_cast<size_t>(*cell) : static_cast<size_t>(scheme->size() - 1);
+			}
+			else if (colors == "voice" && row.isNote())
+			{
+				if (row.voice < 0)
+					continue; // no voice assigned: the style sheets' color
+				index = static_cast<size_t>(row.voice);
+			}
+			else if (colors == "scaleChords" && row.isNote())
+			{
+				index = scaleChordsIndex(row.number, row.start, chords);
 			}
 			if (index.has_value() && *index < scheme->size())
 				row.color = scheme->at(*index).get<std::string>();

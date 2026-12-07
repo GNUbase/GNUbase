@@ -865,7 +865,8 @@ namespace gnubase::engine
 		std::optional<QuantizeOrigin> origin;                // set while the note is quantized
 		double probability = 1.0;                            // 0-1, the chance that it plays (#128)
 		double velocityVariance = 0.0; // -1 to 1, how far playback varies the velocity, up or down (#128)
-		bool mute = false;             // doesn't play (#679, reference manual p. 1139)
+		int8_t voice = -1; // -1: none assigned; else 0 soprano to 3 bass, as midi::voiceNames (#553, p. 1342)
+		bool mute = false; // doesn't play (#679, reference manual p. 1139)
 		// The attributes of the track's articulation map that the note has, by name (#175)
 		std::vector<std::string> articulations;
 		// Those of its attributes that are muted (#1684, reference manual p. 1289): they select no sound slot.
@@ -2239,9 +2240,11 @@ namespace gnubase::engine
 	inline bool operator==(const Note& a, const Note& b)
 	{
 		return std::tie(a.id, a.position, a.length, a.pitch, a.velocity, a.channel, a.releaseVelocity, a.origin,
-				   a.probability, a.velocityVariance, a.mute, a.articulations, a.mutedArticulations, a.expressions) ==
+				   a.probability, a.velocityVariance, a.voice, a.mute, a.articulations, a.mutedArticulations,
+				   a.expressions) ==
 			std::tie(b.id, b.position, b.length, b.pitch, b.velocity, b.channel, b.releaseVelocity, b.origin,
-				b.probability, b.velocityVariance, b.mute, b.articulations, b.mutedArticulations, b.expressions);
+				b.probability, b.velocityVariance, b.voice, b.mute, b.articulations, b.mutedArticulations,
+				b.expressions);
 	}
 
 	inline bool operator==(const Controller& a, const Controller& b)

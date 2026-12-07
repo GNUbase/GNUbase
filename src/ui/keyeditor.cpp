@@ -6,6 +6,7 @@
 #include "engine/midi/chords.h"
 #include "engine/midi/controllerlanes.h"
 #include "engine/midi/functions.h"
+#include "engine/midi/harmony.h"
 #include "engine/midi/quantizesettings.h"
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
@@ -235,6 +236,61 @@ namespace gnubase::ui
 			if (track.value("timeBase", std::string("musical")) == "linear")
 				return time.tempo.toTicks(value, time.sampleRate);
 			return value;
+		}
+
+		// The chord track's chord events, by position in project ticks, for the Event Colors' Scale/Chords scheme
+		// (pp. 1133, 1205-1207): each event's position as its track's time base converts it.
+		std::vector<std::pair<int64_t, const Json*>> chordEventsOf(const Json& project, const TimeContext& time)
+		{
+			std::vector<std::pair<int64_t, const Json*>> events;
+			const auto chords = project.find("chords");
+			if (chords == project.end())
+				return events;
+			const Json* track = nullptr;
+			const uint64_t trackId = chords->value("track", uint64_t{0});
+			for (const Json& item : project.at("tracks"))
+				if (item.at("id").get<uint64_t>() == trackId)
+					track = &item;
+			if (track == nullptr)
+				return events;
+			for (const Json& event : chords->at("events"))
+				events.push_back({ticksOf(*track, event.at("position").get<int64_t>(), time), &event});
+			std::sort(events.begin(), events.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+			return events;
+		}
+
+		// The Scale/Chords scheme's index of a pitch at a position (pp. 1133, 1205-1207), in the chord event playing
+		// there, as the Scale Assistant's Use Chord Track takes the current chord and scale: 0 in the chord and the
+		// scale, 1 in the chord only, 2 in the scale only, 3 in neither.
+		size_t scaleChordsIndex(int pitch, int64_t at, const std::vector<std::pair<int64_t, const Json*>>& chords)
+		{
+			const Json* event = nullptr;
+			for (const auto& [position, item] : chords)
+			{
+				if (position > at)
+					break;
+				event = item;
+			}
+			if (event == nullptr)
+				return 3;
+			bool inChord = false;
+			if (const auto chord = engine::midi::parseChord(event->value("chord", std::string()));
+				chord && chord->root >= 0)
+			{
+				const int step = ((pitch - chord->root) % 12 + 12) % 12;
+				for (const int interval : engine::midi::chordIntervals(*chord))
+					if (interval == step)
+						inChord = true;
+			}
+			bool inScale = false;
+			if (const auto scale = engine::midi::parseScale(event->value("scale", std::string())); scale)
+			{
+				const int step = ((pitch - scale->root) % 12 + 12) % 12;
+				for (const int interval : engine::midi::scaleSteps(scale->type))
+					if (interval == step)
+						inScale = true;
+			}
+			return inChord ? (inScale ? 0 : 1) : (inScale ? 2 : 3);
 		}
 
 		Json noteChange(uint64_t id)
@@ -495,6 +551,8 @@ namespace gnubase::ui
 			R"(<menuitem type="toggle" event-colors="part">Part</menuitem>)"
 			R"(<menuitem type="toggle" event-colors="gridMatch">Grid Match</menuitem>)"
 			R"(<menuitem type="toggle" event-colors="soundSlot">Sound Slot</menuitem>)"
+			R"(<menuitem type="toggle" event-colors="voice">Voice</menuitem>)"
+			R"(<menuitem type="toggle" event-colors="scaleChords">Scale/Chords</menuitem>)"
 			R"(<menuitem event-colors-setup="">Setup...</menuitem></menu>)" +
 			// The toolbar's and the info line's setup panes.
 			setupPane("key-toolbar-setup" + m_menuSuffix, kind + "Toolbar") +
@@ -739,6 +797,7 @@ namespace gnubase::ui
 		if (const auto found = m_project.find("articulationMaps"); found != m_project.end())
 			for (const Json& map : *found)
 				maps[map.at("id").get<uint64_t>()] = &map;
+		const std::vector<std::pair<int64_t, const Json*>> chords = chordEventsOf(m_project, time);
 		for (const Json& id : m_view.at("parts"))
 			for (const Json& part : m_project.at("midiParts"))
 			{
@@ -751,7 +810,7 @@ namespace gnubase::ui
 					ticksOf(track, position + part.at("length").get<int64_t>(), time),
 					std::find(editable.begin(), editable.end(), id) != editable.end()};
 				m_parts.push_back(item);
-				noteColors(colors, part, track, item.start, time, maps);
+				noteColors(colors, part, track, item.start, time, maps, chords);
 				if (const auto found = setups.find(track.value("channel", uint64_t{0})); found != setups.end())
 				{
 					for (const Json& type : found->second.value("hidden", Json::array()))
@@ -1051,9 +1110,12 @@ namespace gnubase::ui
 	// or else its track's; gridMatch, the color ui.eventColors gives the note's grid position, the cell within its
 	// bar when it starts on the quantize grid, or the palette's last color when it starts off it, so that notes that
 	// don't start at the same grid position differ (p. 1133); soundSlot, the color of the slot of its track's
-	// articulation map that each note plays.
+	// articulation map that each note plays; voice, the color ui.eventColors gives the note's assigned voice (none
+	// keeps the style sheets' color); scaleChords, the color ui.eventColors gives whether the note matches the chord
+	// event playing at its start, its scale, both or neither (pp. 1205-1207).
 	void KeyEditor::noteColors(const std::string& colors, const Json& part, const Json& track, int64_t partStart,
-		const TimeContext& time, const std::map<uint64_t, const Json*>& maps)
+		const TimeContext& time, const std::map<uint64_t, const Json*>& maps,
+		const std::vector<std::pair<int64_t, const Json*>>& chords)
 	{
 		const auto id = part.at("id").get<uint64_t>();
 		if (const auto scheme = m_schemeColors.find(colors); scheme != m_schemeColors.end())
@@ -1075,6 +1137,18 @@ namespace gnubase::ui
 					const int64_t start = partStart + note.at("position").get<int64_t>();
 					const auto cell = gridMatchCell(start, grid, time, static_cast<int64_t>(scheme->size()) - 1);
 					index = cell.has_value() ? static_cast<size_t>(*cell) : static_cast<size_t>(scheme->size() - 1);
+				}
+				else if (colors == "voice")
+				{
+					const int voice = note.value("voice", -1);
+					if (voice < 0)
+						continue; // no voice assigned: the style sheets' color
+					index = static_cast<size_t>(voice);
+				}
+				else if (colors == "scaleChords")
+				{
+					const int64_t start = partStart + note.at("position").get<int64_t>();
+					index = scaleChordsIndex(note.at("pitch").get<int>(), start, chords);
 				}
 				if (index < scheme->size())
 					m_noteColors[{id, note.at("id").get<uint64_t>()}] = scheme->at(index).get<std::string>();

@@ -593,9 +593,11 @@ TEST_CASE("Map to Chord Track and Assign Voices to Notes change the notes", "[in
 	CHECK(song.pitches() == inD);
 	run(client, "history.undo");
 	CHECK(song.pitches() == triads());
-	// Assign Voices: each note to the nearest pitch of the chord's voicing.
+	// Assign Voices: each note to the nearest pitch of the chord's voicing, with that voicing's voice assigned,
+	// soprano (0) for the highest to bass (3) for the lowest (p. 1342).
 	run(client, "chord.setTrack", {{"adaptiveVoicings", false}});
-	run(client, "chord.assignVoices", {{"parts", {song.part}}});
+	const Json assigned = run(client, "chord.assignVoices", {{"parts", {song.part}}});
+	CHECK(assigned.at("notes").size() == 12);
 	const Bars voiced = song.pitches();
 	const Json events = run(client, "chord.get").at("events");
 	for (size_t bar = 0; bar < voiced.size(); ++bar)
@@ -604,6 +606,22 @@ TEST_CASE("Map to Chord Track and Assign Voices to Notes change the notes", "[in
 			const Json& voicing = events[bar].at("pitches");
 			CHECK(std::find(voicing.begin(), voicing.end(), pitch) != voicing.end());
 		}
+	const Json project = run(client, "project.get");
+	const Json* notes = nullptr;
+	for (const Json& p : project.at("midiParts"))
+		if (p.at("id") == song.part)
+			notes = &p.at("notes");
+	REQUIRE(notes != nullptr);
+	for (const Json& note : *notes)
+	{
+		const size_t bar = static_cast<size_t>(note.at("position").get<int64_t>() / g_bar);
+		const Json& voicing = events.at(bar).at("pitches");
+		const auto found = std::find(voicing.begin(), voicing.end(), note.at("pitch").get<int>());
+		REQUIRE(found != voicing.end());
+		const int expected =
+			std::clamp(static_cast<int>(voicing.size()) - 1 - static_cast<int>(found - voicing.begin()), 0, 3);
+		CHECK(note.at("voice").get<int>() == expected);
+	}
 }
 
 TEST_CASE("chord events from audio events", "[integration]")

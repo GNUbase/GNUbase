@@ -774,8 +774,8 @@ namespace gnubase::engine
 		const Json idSchema = {{"type", "integer"}};
 		const Json boolean = {{"type", "boolean"}};
 		const Json gridTypeSchema = {{"type", "string"}, {"enum", {"quantize", "zoom", "drumMap"}}};
-		const Json eventColorsSchema = {
-			{"type", "string"}, {"enum", {"velocity", "pitch", "channel", "part", "gridMatch", "soundSlot"}}};
+		const Json eventColorsSchema = {{"type", "string"},
+			{"enum", {"velocity", "pitch", "channel", "part", "gridMatch", "soundSlot", "voice", "scaleChords"}}};
 		const Json visibleSoundsSchema = {{"type", "string"}, {"enum", {"all", "withEvents", "inUse"}}};
 		const Json expressionTypeSchema = {{"type", "string"}, {"enum", g_pointExpressionNames}};
 		const Json selectionSchema = {{"type", "array"},
