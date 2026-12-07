@@ -155,7 +155,7 @@ namespace
 			info.name = "Test device";
 			return {info};
 		}
-		std::unique_ptr<gnubase::audio::Device> open(const gnubase::audio::DeviceConfig&) override
+		std::unique_ptr<gnubase::audio::Device> open(const gnubase::audio::DeviceConfig& /*config*/) override
 		{
 			return std::make_unique<TestDevice>(gnubase::audio::DeviceFormat{}, 0);
 		}
