@@ -169,8 +169,8 @@ namespace gnubase::engine
 			else
 				stretches.push_back({from, to, value});
 		}
-		// Whether [from, to] lies within one stretch; the stretch x lies strictly inside, if any; whether the
-		// trim holds one value from x on (x within a stretch, at its start).
+		// Whether [from, to] lies within one stretch; the stretch x lies strictly inside, if any; the end of the
+		// stretch x lies in, where the trim holds one value from x on (x within a stretch, at its start).
 		const auto withinStretch = [&](int64_t from, int64_t to)
 		{
 			return std::any_of(
@@ -183,16 +183,12 @@ namespace gnubase::engine
 					return &s;
 			return nullptr;
 		};
-		const auto holdsFrom = [&](int64_t x)
+		const auto stretchEndAt = [&](int64_t x) -> std::optional<int64_t>
 		{
-			return std::any_of(
-				stretches.begin(), stretches.end(), [&](const Stretch& s) { return s.from <= x && x < s.to; });
-		};
-		const auto curvePointAt = [&](int64_t position) -> const AutomationPoint*
-		{
-			const auto it = std::lower_bound(curve.begin(), curve.end(), position,
-				[](const AutomationPoint* point, int64_t x) { return point->position.value < x; });
-			return it != curve.end() && (*it)->position.value == position ? *it : nullptr;
+			for (const Stretch& s : stretches)
+				if (s.from <= x && x < s.to)
+					return s.to;
+			return std::nullopt;
 		};
 		// A bent segment of either curve becomes eight straight pieces where the trim varies between the
 		// positions; where it holds one value, the curve keeps its bend.
@@ -226,21 +222,27 @@ namespace gnubase::engine
 			const Sample original = sample(curve, position, false, virginTerritory);
 			if (!original.at)
 				continue; // in a gap: trim changes only existing automation
-			// A point of the curve strictly inside a stretch where the trim holds one value keeps its point as
-			// it is, shifted by that value.
+			// Every lane point at a position strictly inside a stretch where the trim holds one value keeps
+			// its point as it is, shifted by that value; where the lane has no point, the stretch adds nothing.
 			if (const Stretch* stretch = stretchInside(position))
-				if (const AutomationPoint* point = curvePointAt(position))
+			{
+				const auto firstAtPos = std::lower_bound(curve.begin(), curve.end(), position,
+					[](const AutomationPoint* point, int64_t x) { return point->position.value < x; });
+				const auto after = std::upper_bound(curve.begin(), curve.end(), position,
+					[](int64_t x, const AutomationPoint* point) { return x < point->position.value; });
+				if (firstAtPos != curve.end() && (*firstAtPos)->position.value == position)
 				{
-					copy(*point, stretch->value);
+					for (auto it = firstAtPos; it != after; ++it)
+						copy(**it, stretch->value);
 					// A bent segment the stretch ends in keeps its bend up to there: the same curve, scaled
 					// to that part.
-					const auto next = std::upper_bound(curve.begin(), curve.end(), position,
-						[](int64_t x, const AutomationPoint* p) { return x < p->position.value; });
-					if (point->shape == AutomationShape::Curve && next != curve.end() &&
-						(*next)->position.value > stretch->to)
-						result.back().curve *= fraction(*point, **next, stretch->to);
-					continue;
+					const AutomationPoint& lastAtPos = **std::prev(after);
+					if (lastAtPos.shape == AutomationShape::Curve && after != curve.end() &&
+						(*after)->position.value > stretch->to)
+						result.back().curve *= fraction(lastAtPos, **after, stretch->to);
 				}
+				continue;
+			}
 			const Sample offset = sample(offsets, position, true, false);
 			const double at = *original.at + offset.at.value_or(0.0);
 			// Where either curve jumps, the result arrives at the value from before first, unless it holds a step's.
@@ -253,10 +255,11 @@ namespace gnubase::engine
 			const bool steps = original.shape == AutomationShape::Step && offset.shape == AutomationShape::Step;
 			AutomationShape shape = steps ? AutomationShape::Step : AutomationShape::Linear;
 			double bend = 0.0;
-			if (position == last || holdsFrom(position))
+			if (position == last || stretchEndAt(position).has_value())
 			{
 				// From here on the trim holds one value: the segment from here keeps its shape, a point here
-				// its own, and a bent segment the rest of its bend.
+				// its own, and a bent segment the part of its bend up to whichever comes first, the stretch's
+				// end or the lane's next point.
 				shape = original.shape;
 				const auto next = std::upper_bound(curve.begin(), curve.end(), position,
 					[](int64_t x, const AutomationPoint* point) { return x < point->position.value; });
@@ -264,13 +267,18 @@ namespace gnubase::engine
 				{
 					const AutomationPoint& from = **std::prev(next);
 					if (from.position.value == position)
-					{
 						shape = from.shape;
-						bend = from.curve;
-					}
-					else if (shape == AutomationShape::Curve)
+					if (shape == AutomationShape::Curve)
 					{
-						bend = from.curve * (1.0 - fraction(from, **next, position));
+						if (next == curve.end())
+							bend = from.curve; // the lane's last point: its own bend
+						else
+						{
+							const std::optional<int64_t> stretchEnd = stretchEndAt(position);
+							const int64_t end =
+								std::min(stretchEnd.value_or((*next)->position.value), (*next)->position.value);
+							bend = from.curve * (fraction(from, **next, end) - fraction(from, **next, position));
+						}
 					}
 				}
 			}

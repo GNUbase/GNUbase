@@ -149,17 +149,18 @@ panner's, the instruments', the plugins', the MIDI effects' and the channel stri
   mode, the right locator in cycle mode punching out there with and without it, touch returning over the return time,
   and punching out leaving out a repeated point; `parameter.set` writing a channel strip parameter and the volume;
   `removeSpikes` and `reducePoints` on their own.
-- `tests/automationtrim_tests.cpp`: write passes in trim mode with the dummy device running: in latch mode a ramp keeps
-  its shape, moved by the change from the write to the punch out and itself again after it, touch returns to the curve
-  at the punch out, cross-over punches out where the change crosses the curve, Fill to Start trims the curve from the
-  project start, the curve outside the pass keeps its points (a bent segment before the punch in, a linear last point
-  after the punch out), Fill Loop with the right locator inside the pass keeps the trim up to the punch out, with the
-  locators before the punch in or after it the curve between the pass and the loop range keeps its points as they are (a
-  bent segment there keeps its shape, bend and id), Fill Gaps has no effect, a pan lane writes as usual, and a lane
-  without points gets none; `trimmedCurve` adds a trim curve's steps to a ramp with jumps where they are, keeps gaps and
-  terminators, cuts a bent segment into eight pieces where the trim varies, keeps the points with their ids and the
-  bends of the segments it cuts wherever the trim holds one value between its points, trims nothing outside the curve
-  with virgin territory and clamps to the range.
+- - `tests/automationtrim_tests.cpp`: write passes in trim mode with the dummy device running: in latch mode a ramp
+  keeps its shape, moved by the change from the write to the punch out and itself again after it, touch returns to the
+  curve at the punch out, cross-over punches out where the change crosses the curve, Fill to Start trims the curve from
+  the project start, the curve outside the pass keeps its points (a bent segment before the punch in, a linear last
+  point after the punch out), Fill Loop with the right locator inside the pass keeps the trim up to the punch out, with
+  the locators before the punch in or after it the curve between the pass and the loop range keeps its points as they
+  are (a bent segment there keeps its shape, bend and id), Fill Gaps has no effect, a pan lane writes as usual, and a
+  lane without points gets none; `trimmedCurve` adds a trim curve's steps to a ramp with jumps where they are, keeps
+  gaps and terminators, cuts a bent segment into eight pieces where the trim varies, keeps the points with their ids and
+  the bends of the segments it cuts wherever the trim holds one value between its points (both points of a jump at one
+  position, and no point where a merged stretch has none), trims nothing outside the curve with virgin territory and
+  clamps to the range.
 
 - `tests/automation_tests.cpp`: mute lanes
 as step curves that override the button; switching between the button and mute automation lets no audio through at block

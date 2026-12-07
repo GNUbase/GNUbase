@@ -245,8 +245,13 @@ TEST_CASE("trim mode shifts the previous curve by the change while the pass runs
 		REQUIRE(waitPast(pass.client, 14400));
 		run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
 		const std::vector<Written> points = pass.points();
-		CHECK(valueAt(points, 9600) == -3.0);
-		// Raised by 3 dB from the left locator up to the punch out, where the step itself comes back.
+		// Raised by 3 dB from the left locator up to the punch out, where the step itself comes back: the point
+		// at 0 holds the trimmed value as a step, so the curve is -3 dB from there up to the punch out, and no
+		// point is added where the trim holds that one value and the lane has none.
+		const auto trimmed = std::find_if(points.begin(), points.end(),
+			[](const Written& point) { return point.position == 0 && point.value == -3.0; });
+		REQUIRE(trimmed != points.end());
+		CHECK(trimmed->shape == "step");
 		REQUIRE(points.size() >= 2);
 		const int64_t punchOut = points[points.size() - 2].position;
 		CHECK(punchOut > 9600);
@@ -459,17 +464,18 @@ TEST_CASE("trimmedCurve adds a trim curve to an automation curve", "[unit]")
 		CHECK(result[3].value == Approx(-6.0));
 		CHECK(result[3].shape == AutomationShape::Curve);
 		CHECK(result[3].curve == Approx(0.5 * 1500.0 / 4000.0));
-		// The segment the stretch ends in resumes its bend at 2500, and again at the trim's last point.
+		// The segment from 2500 goes to the stretch's end at 3500, so its bend covers only that part of the
+		// original segment, and again at the trim's last point.
 		CHECK(result[5].position.value == 2500);
 		CHECK(result[5].shape == AutomationShape::Curve);
-		CHECK(result[5].curve == Approx(0.5 * 2500.0 / 4000.0));
+		CHECK(result[5].curve == Approx(0.5 * 1000.0 / 4000.0));
 		CHECK(result[7].position.value == 3500);
 		CHECK(result[7].shape == AutomationShape::Curve);
 		CHECK(result[7].curve == Approx(0.5 * 1500.0 / 4000.0));
 		CHECK(result[8].id == 3); // after the trim's last point: as it is, shifted by its last value
 		CHECK(result[8].position.value == 5000);
 		CHECK(result[8].value == Approx(-16.0));
-		// The kept bend plays the original's part of the segment, shifted by the trim there.
+		// The kept bends play the original's parts of the segment, shifted by the trim there.
 		const auto played = [](double from, double to, double bend, double t)
 		{
 			const double k = 6.0 * bend;
@@ -478,6 +484,49 @@ TEST_CASE("trimmedCurve adds a trim curve to an automation curve", "[unit]")
 		CHECK(result[5].value == Approx(played(-8.0, -20.0, 0.5, 1500.0 / 4000.0)));
 		CHECK(played(result[3].value, result[4].value, result[3].curve, 0.5) ==
 			Approx(played(-8.0, -20.0, 0.5, 1500.0 / 4000.0 * 0.5) + 2.0));
+		CHECK(played(result[5].value, result[6].value, result[5].curve, 0.5) ==
+			Approx(played(-8.0, -20.0, 0.5, 1500.0 / 4000.0 + 0.5 * 1000.0 / 4000.0)));
+	}
+
+	SECTION("a jump at one position inside a stretch keeps both lane points with their ids")
+	{
+		const auto points = curve({point(0, -6.0, AutomationShape::Linear), point(1000, -10.0, AutomationShape::Linear),
+			point(1000, -14.0, AutomationShape::Step), point(5000, -20.0, AutomationShape::Linear)});
+		// Trimmed by a constant 2 from 500 to 3000.
+		const auto trim = curve({point(500, 2.0, AutomationShape::Step), point(3000, 2.0, AutomationShape::Step),
+			point(3000, 0.0, AutomationShape::Step)});
+		const std::vector<AutomationPoint> result = trimmedCurve(points, trim, false, -144.0, 6.0);
+		REQUIRE(result.size() == 7);
+		// Both points at 1000 keep their ids, shifted by 2.
+		CHECK(result[3].position.value == 1000);
+		CHECK(result[3].id == 2);
+		CHECK(result[3].value == Approx(-8.0));
+		CHECK(result[3].shape == AutomationShape::Linear);
+		CHECK(result[4].position.value == 1000);
+		CHECK(result[4].id == 3);
+		CHECK(result[4].value == Approx(-12.0));
+		CHECK(result[4].shape == AutomationShape::Step);
+	}
+
+	SECTION("a merged stretch over a bent segment adds no point where the lane has none")
+	{
+		AutomationPoint bent = point(1000, -8.0, AutomationShape::Curve);
+		bent.curve = 0.5;
+		const auto points =
+			curve({point(0, -6.0, AutomationShape::Linear), bent, point(5000, -20.0, AutomationShape::Linear)});
+		// Two trim segments holding the same value 2, merged into one stretch from 500 to 3000.
+		const auto trim = curve({point(500, 2.0, AutomationShape::Step), point(1500, 2.0, AutomationShape::Step),
+			point(3000, 0.0, AutomationShape::Step)});
+		const std::vector<AutomationPoint> result = trimmedCurve(points, trim, false, -144.0, 6.0);
+		REQUIRE(result.size() == 7);
+		// The bent segment's point keeps its id, and its bend scaled to the part up to the stretch's end.
+		CHECK(result[3].position.value == 1000);
+		CHECK(result[3].id == 2);
+		CHECK(result[3].shape == AutomationShape::Curve);
+		CHECK(result[3].curve == Approx(0.5 * 2000.0 / 4000.0));
+		// The trim's point at 1500, inside the merged stretch where the lane has no point, adds nothing.
+		CHECK(std::none_of(
+			result.begin(), result.end(), [](const AutomationPoint& point) { return point.position.value == 1500; }));
 	}
 
 	SECTION("outside the trim's points the curve keeps its points, and bent segments the trim cuts keep their bend")
