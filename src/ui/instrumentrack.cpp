@@ -55,10 +55,12 @@ namespace gnubase::ui
 
 	InstrumentRack::InstrumentRack(EngineBinding& binding, ProjectReads& reads, Rml::Element& element,
 		std::function<void()> addTrack, std::function<void()> addRack, std::function<void(uint64_t)> editInstrument,
-		std::function<void(uint64_t)> selectTrack, std::function<void(Rml::Element&, uint64_t)> freezeInstrument)
+		std::function<void(uint64_t)> selectTrack, std::function<void(Rml::Element&, uint64_t)> freezeInstrument,
+		std::function<void(Rml::Element&, uint64_t)> presetInstrument)
 		: m_binding(binding), m_reads(reads), m_addTrack(std::move(addTrack)), m_addRack(std::move(addRack)),
 		  m_editInstrument(std::move(editInstrument)), m_selectTrack(std::move(selectTrack)),
-		  m_freezeInstrument(std::move(freezeInstrument)), m_stepOwner(binding.stepOwner("instrument rack"))
+		  m_freezeInstrument(std::move(freezeInstrument)), m_presetInstrument(std::move(presetInstrument)),
+		  m_stepOwner(binding.stepOwner("instrument rack"))
 	{
 		element.SetInnerRML(R"(<div id="instrument-rack" class="instrument-rack" contextmenu="instrument-rack-menu">)"
 							R"(<div class="toolbar">)"
@@ -259,8 +261,10 @@ namespace gnubase::ui
 					R"(" title="Switch between A/B settings">)" + (entry.at("settingsB").get<bool>() ? "B" : "A") +
 					R"(</button><button class="instrument-edit")" + std::string(instrument.empty() ? " disabled" : "") +
 					R"( channel=")" + std::to_string(entry.at("channel").get<uint64_t>()) +
-					R"(">Edit Instrument</button><button class="instrument-freeze" track=")" +
-					entry.at("track").dump() + R"(")" + std::string(entry.at("frozen").get<bool>() ? " checked" : "") +
+					R"(">Edit Instrument</button><button class="instrument-presets")" +
+					std::string(instrument.empty() ? " disabled" : "") + R"( channel=")" + entry.at("channel").dump() +
+					R"(">Presets</button><button class="instrument-freeze" track=")" + entry.at("track").dump() +
+					R"(")" + std::string(entry.at("frozen").get<bool>() ? " checked" : "") +
 					std::string(instrument.empty() && !entry.at("frozen").get<bool>() ? " disabled" : "") +
 					R"( title="Freeze/Unfreeze Instrument">Freeze</button><button class="instrument-inputs" channel=")" +
 					entry.at("channel").dump() +
@@ -622,6 +626,11 @@ namespace gnubase::ui
 			button = button->GetParentNode();
 		if (button == nullptr)
 			return;
+		if (button->IsClassSet("instrument-presets"))
+		{
+			m_presetInstrument(*button, button->GetAttribute<uint64_t>("channel", 0));
+			return;
+		}
 		if (button->IsClassSet("instrument-inputs"))
 		{
 			m_inputsFor = button->GetAttribute<uint64_t>("channel", 0);
