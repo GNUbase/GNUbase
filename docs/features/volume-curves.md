@@ -56,3 +56,6 @@ the modifier moves that edge to the nearest segment's start or end (p. 288).
   dragged volume, one undo step; a click without a drag changes nothing. `tests/eventediting_tests.cpp`: a click on
   each segment with the modifier, a drag across segments, an edge dragged to a segment's start or end, and the handle
   dragged with its readout, the curve it leaves in the range, its undo, and no handle on a range over no audio.
+
+Not yet: while the range handle is dragged, the volume lines and waveforms follow it only when the release's
+project read lands; the event volume control's drag does follow them live.
