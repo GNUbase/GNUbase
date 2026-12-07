@@ -217,13 +217,19 @@ namespace
 			return track;
 		}
 
-		// A test synth playing three notes, on a linear instrument track.
-		Track addSynth()
+		// A test synth playing three notes, on a linear instrument track or a return fed by a linear MIDI track.
+		Track addSynth(const std::string& type = "instrument")
 		{
 			const Json added = run(client, "track.add",
-				{{"type", "instrument"}, {"timeBase", "linear"}, {"instrument", "testSynth"}, {"name", "Synth"}});
+				{{"type", type}, {"timeBase", "linear"}, {"instrument", "testSynth"}, {"name", "Synth"}});
 			const Track track{added.at("track").at("id").get<ObjectId>(), added.at("channel").at("id").get<ObjectId>()};
-			const Json part = run(client, "midiPart.add", {{"track", track.track}, {"position", 0}, {"length", 48000}});
+			const ObjectId source = type == "rackInstrument"
+				? run(client, "track.add", {{"type", "midi"}, {"timeBase", "linear"}, {"output", track.channel}})
+					  .at("track")
+					  .at("id")
+					  .get<ObjectId>()
+				: track.track;
+			const Json part = run(client, "midiPart.add", {{"track", source}, {"position", 0}, {"length", 48000}});
 			// A quarter note is 24000 samples at 120 BPM.
 			constexpr int64_t sixteenth = 1720320 / 4;
 			run(client, "note.add",
@@ -355,10 +361,11 @@ TEST_CASE("mixdown.export renders a channel from a point inside its strip", "[in
 
 TEST_CASE("a frozen track null-tests against the live render", "[integration]")
 {
+	const std::string type = GENERATE("instrument", "rackInstrument");
 	Session project;
 	const Session::Track audio = project.addTrack("Ramp");
 	project.insertGain(audio.channel, -6.0);
-	const Session::Track synth = project.addSynth();
+	const Session::Track synth = project.addSynth(type);
 	project.insertGain(synth.channel, 3.0);
 	run(project.client, "channel.set", {{"channel", audio.channel}, {"volume", -3.0}, {"pan", 0.25}});
 	run(project.client, "channel.set",
@@ -402,12 +409,13 @@ TEST_CASE("a frozen track null-tests against the live render", "[integration]")
 
 TEST_CASE("an instrument track frozen without its inserts plays them on its freeze file", "[integration]")
 {
+	const std::string type = GENERATE("instrument", "rackInstrument");
 	// Include Inserts for Instrument Tracks off (reference manual p. 992): the freeze file holds the instrument, and
 	// the track's slots still play, on the file. An audio track's file holds its slots in any case.
 	Session project;
 	const Session::Track audio = project.addTrack("Ramp");
 	project.insertGain(audio.channel, -6.0);
-	const Session::Track synth = project.addSynth();
+	const Session::Track synth = project.addSynth(type);
 	const ObjectId slot = project.insertGain(synth.channel, 3.0);
 	run(project.client, "channel.set", {{"channel", synth.channel}, {"pre", {{"gain", -2.0}}}});
 	run(project.client, "audio.render", {{"frames", 4096}});
@@ -447,13 +455,96 @@ TEST_CASE("an instrument track frozen without its inserts plays them on its free
 	CHECK(project.track(synth.track).at("frozen").at("inserts") == false);
 	CHECK(project.slotNodes() == 1);
 
-	// Only an instrument track can be frozen without its inserts: a file that says so of an audio track doesn't load.
+	// Only an instrument can freeze without its inserts: a file that says so of an audio track doesn't load.
 	Json saved = run(project.client, "project.get");
 	CHECK_NOTHROW(projectFromJson(saved));
 	for (Json& track : saved.at("tracks"))
 		if (track.at("id") == audio.track)
 			track.at("frozen")["inserts"] = false;
 	CHECK_THROWS_AS(projectFromJson(saved), std::invalid_argument);
+}
+
+TEST_CASE("a standalone rack return freezes its routed MIDI and restores its saved freeze", "[integration]")
+{
+	Session session;
+	const auto instrument = session.addSynth("rackInstrument");
+	const Json initial = run(session.client, "project.get");
+	const Json sourceTrack = initial.at("midiParts").at(0).at("track");
+	const auto source = std::find_if(initial.at("channels").begin(), initial.at("channels").end(),
+		[&](const Json& channel) { return channel.at("track") == sourceTrack; });
+	REQUIRE(source != initial.at("channels").end());
+	const Json sourceChannel = source->at("id");
+	run(session.client, "channel.set", {{"channel", sourceChannel}, {"monitor", true}, {"recordEnable", true}});
+	const Json send = run(session.client, "track.add", {{"type", "midi"}, {"timeBase", "linear"}});
+	const Json part = run(
+		session.client, "midiPart.add", {{"track", send.at("track").at("id")}, {"position", 36000}, {"length", 12000}})
+						  .at("part")
+						  .at("id");
+	const Json note = run(session.client, "note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", 430080}, {"pitch", 48}, {"velocity", 0.7}}}}})
+						  .at("notes")
+						  .at(0)
+						  .at("id");
+	run(session.client, "channel.set",
+		{{"channel", send.at("channel").at("id")},
+			{"midiSends",
+				{{"slots", {{{"effect", "chordGenerator"}, {"on", true}, {"output", instrument.channel}}}}}}});
+	const auto live = session.mainMix();
+	REQUIRE(peakOf(live) > 0.1f);
+	const Json before = run(session.client, "project.get");
+	const Json history = run(session.client, "history.get").at("position");
+	const bool cancel = GENERATE(false, true);
+	const Json finished = gnubase::test::whileHeld(session.engine, session.client, "track.freeze",
+		{{"tracks", {instrument.track}}, {"tail", 1}},
+		[&](uint64_t job)
+		{
+			const Json locks = run(session.client, "track.renderLocks").at("locks");
+			REQUIRE(locks.size() == 1);
+			const auto& tracks = locks.at(0).at("tracks");
+			CHECK(std::find(tracks.begin(), tracks.end(), sourceTrack) != tracks.end());
+			CHECK(std::find(tracks.begin(), tracks.end(), send.at("track").at("id")) != tracks.end());
+			CHECK_THAT(reject(session.client, "note.set", {{"part", part}, {"notes", {{{"id", note}, {"pitch", 50}}}}}),
+				ContainsSubstring("being rendered"));
+			CHECK_THAT(reject(session.client, "track.remove", {{"track", instrument.track}}),
+				ContainsSubstring("being rendered"));
+			if (cancel)
+				run(session.client, "job.cancel", {{"job", job}});
+		});
+	CHECK(run(session.client, "track.renderLocks").at("locks").empty());
+	if (cancel)
+	{
+		CHECK(finished.at("state") == "cancelled");
+		CHECK(run(session.client, "project.get") == before);
+		CHECK(run(session.client, "history.get").at("position") == history);
+		CHECK(fs::directory_iterator(session.media.path() / "Freeze") == fs::directory_iterator{});
+		return;
+	}
+	REQUIRE(finished.at("state") == "done");
+	CHECK(run(session.client, "history.get").at("position").get<int>() == history.get<int>() + 1);
+	const Json freeze = session.track(instrument.track).at("frozen");
+	CHECK(freeze.at("length").get<int64_t>() >= 42000 + 2400); // the later note arrives through a send
+	CHECK(session.buttons(sourceChannel.get<ObjectId>()) == std::pair{false, false});
+	CHECK_THAT(reject(session.client, "channel.set", {{"channel", sourceChannel}, {"monitor", true}}),
+		ContainsSubstring("frozen"));
+	const auto frozen = session.mainMix();
+	CHECK(firstDifference(frozen, live) == -1);
+	const fs::path file = session.folder.path() / "frozen-return.dawproject";
+	run(session.client, "project.save", {{"path", file.u8string()}});
+	run(session.client, "project.load", {{"path", file.u8string()}});
+	CHECK(session.track(instrument.track).at("type") == "rackInstrument");
+	CHECK(session.track(instrument.track).at("frozen").at("length") == freeze.at("length"));
+	CHECK(firstDifference(session.mainMix(), live) == -1);
+	run(session.client, "track.unfreeze", {{"tracks", {instrument.track}}, {"deleteFiles", false}});
+	CHECK(session.track(instrument.track).at("frozen").is_null());
+	CHECK(firstDifference(session.mainMix(), live) == -1);
+	run(session.client, "history.undo");
+	CHECK(!session.track(instrument.track).at("frozen").is_null());
+	CHECK(firstDifference(session.mainMix(), frozen) == -1);
+	run(session.client, "history.redo");
+	CHECK(session.track(instrument.track).at("frozen").is_null());
+	// This slice enables return freeze, without adding return event selection to render in place.
+	CHECK_THAT(reject(session.client, "track.renderInPlace", {{"tracks", {instrument.track}}}),
+		ContainsSubstring("only audio and instrument tracks"));
 }
 
 TEST_CASE("undo brings back the freeze file that was frozen then", "[integration]")

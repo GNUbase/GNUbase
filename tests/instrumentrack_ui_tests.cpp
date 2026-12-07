@@ -972,17 +972,21 @@ TEST_CASE("rack freeze controls use the existing dialogs in their own window for
 {
 	const int height = GENERATE(600, 684);
 	const bool floating = GENERATE(false, true);
+	const char* type = GENERATE("instrument", "rackInstrument");
 	test::UiApp app({1024, height});
 	app.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
 	app.call("settings.set", {{"key", "render.freezeTail"}, {"value", 0.0}});
-	const Json synth = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const Json synth = app.call("track.add", {{"type", type}, {"instrument", "testSynth"}});
+	const Json source = std::string(type) == "rackInstrument"
+		? app.call("track.add", {{"type", "midi"}, {"output", synth.at("channel").at("id")}})
+		: synth;
 	const Json part =
-		app.call("midiPart.add", {{"track", synth.at("track").at("id")}, {"position", 0}, {"length", 430080}});
+		app.call("midiPart.add", {{"track", source.at("track").at("id")}, {"position", 0}, {"length", 430080}});
 	app.call("note.add",
 		{{"part", part.at("part").at("id")},
 			{"notes", {{{"position", 0}, {"length", 430080}, {"pitch", 60}, {"velocity", 0.8}}}}});
 	const Json other = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
-	const Json rack = app.call("track.add", {{"type", "rackInstrument"}, {"instrument", "testSynth"}});
+	const Json rack = app.call("track.add", {{"type", "rackInstrument"}});
 	const test::TempDir dir;
 	app.call("project.save", {{"path", (dir.path() / "rack-freeze.dawproject").u8string()}});
 	open(app);
@@ -995,6 +999,7 @@ TEST_CASE("rack freeze controls use the existing dialogs in their own window for
 		rackWindow != nullptr ? std::optional<ui::WindowId>(rackWindow->id()) : std::nullopt;
 	const std::string freeze = row(synth) + " .instrument-freeze";
 	REQUIRE(app.waitUntil([&] { return elements(app, freeze, window).size() == 1; }));
+	REQUIRE(!elements(app, freeze, window)[0].at("attributes").contains("disabled"));
 	CHECK(elements(app, row(rack) + " .instrument-freeze", window)[0].at("attributes").contains("disabled"));
 	const auto frozen = [&](const Json& track)
 	{

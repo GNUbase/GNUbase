@@ -2649,9 +2649,9 @@ namespace gnubase::engine
 				track.frozen = Freeze{frozen.at("path").get<std::string>(), frozen.at("sampleRate").get<double>(),
 					frozen.at("channels").get<int>(), frozen.at("length").get<time::Samples>(),
 					frozen.value("inserts", true)}; // and before #760 with them
-				if ((track.type != TrackType::Audio && track.type != TrackType::Instrument) ||
-					(!track.frozen->inserts && track.type != TrackType::Instrument) ||
-					!(track.frozen->sampleRate > 0.0) || track.frozen->channels < 1 || track.frozen->length < 0)
+				if ((track.type != TrackType::Audio && !hostsInstrument(track.type)) ||
+					(!track.frozen->inserts && !hostsInstrument(track.type)) || !(track.frozen->sampleRate > 0.0) ||
+					track.frozen->channels < 1 || track.frozen->length < 0)
 					throw std::invalid_argument("track " + std::to_string(track.id) + " can't be frozen like that");
 			}
 			if (const Json autoFades = item.value("autoFades", Json()); !autoFades.is_null())

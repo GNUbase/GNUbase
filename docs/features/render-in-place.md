@@ -62,16 +62,16 @@ sample a 24-bit file doesn't hold as silence, or at the range's end.
 
 ## Freeze
 
-- **`track.freeze`** renders each audio and instrument track from the project's start to the end of its last event or
-  note (on an instrument track also those of the MIDI tracks that play it through their output or a MIDI send) at
-  `inserts`, with a tail of up to 30 s by default, into a 32-bit float WAV file named after the track in the `Freeze`
-  folder next to the project file (p. 220), or for a project without a file in the folder its recordings go to. Then the
-  track is frozen: `Track::frozen` holds the file, its sample rate, channels and length, saved in the project's GNUbase
-  entry. One undo step.
-- **`includeInserts: false`** (Include Inserts for Instrument Tracks off, p. 992) renders an instrument track at
-  `source`: the file holds the instrument only, and `frozen.inserts` is false. The frozen track then plays its pre
-  section and plugin slots on the file, with their automation, so they stay editable and the track null-tests against
-  the live render (tested). An audio track's file holds its slots in any case.
+- **`track.freeze`** renders each audio track, instrument track and standalone rack return from the project's start to
+  the end of its last event or note (on an instrument track or return also those of the MIDI tracks that play it through
+  their output or a MIDI send) at `inserts`, with a tail of up to 30 s by default, into a 32-bit float WAV file named
+  after the track in the `Freeze` folder next to the project file (p. 220), or for a project without a file in the
+  folder its recordings go to. Then the track is frozen: `Track::frozen` holds the file, its sample rate, channels and
+  length, saved in the project's GNUbase entry. One undo step.
+- **`includeInserts: false`** (Include Inserts for Instrument Tracks off, p. 992) renders a track instrument or rack
+  return at `source`: the file holds the instrument only, and `frozen.inserts` is false. The frozen track then plays its
+  pre section and plugin slots on the file, with their automation, so they stay editable and the track null-tests
+  against the live render (tested). An audio track's file holds its slots in any case.
 - **A frozen track** (`compile` in `rendersnapshot.cpp`) plays its file from the project's start as an audio track's
   event, with the media file and event ids of its channel and track, instead of its events, parts and instrument,
   without its plugin slots, its pre section (both only if the file holds them) and auto fades, and without the
@@ -80,9 +80,9 @@ sample a 24-bit file doesn't hold as silence, or at the range's end.
   against the live render: the test renders a project with a frozen audio track and an instrument track, each with an
   insert and strip settings, and compares it with the live render, before freezing and after unfreezing.
 - **A frozen track neither monitors nor records** (p. 220: its controls are locked): its input would play past the
-  freeze file, and its takes wouldn't play. Nor do the MIDI tracks that play a frozen instrument track, whose notes
-  the freeze file plays (`lockedByFreeze` in `renderinplace.h`). Freezing turns their monitor and record enable
-  buttons off in the same step, `channel.set` refuses to turn them on or to route a MIDI track with them on to a
+  freeze file, and its takes wouldn't play. Nor do the MIDI tracks that play a frozen instrument track or rack return,
+  whose notes the freeze file plays (`lockedByFreeze` in `renderinplace.h`). Freezing turns their monitor and record
+  enable buttons off in the same step, `channel.set` refuses to turn them on or to route a MIDI track with them on to a
   frozen instrument track, the channels of their link groups or VCA faders don't pass them on to them, and a project
   file that has them on loads with them off.
 - **`track.unfreeze`** plays the events, instrument and slots again; the freeze files stay, so freezing and
@@ -227,9 +227,11 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   A click opens the same Freeze Channel Options or Unfreeze Channel Options dialog as the menu command, for the one
   track: the inspector's for the shown track, the active one whatever else is selected (p. 220), in the project window,
   and the strip's for its own track in the mixer's window.
-- The instrument rack's Freeze button uses the same dialogs and progress for its track instrument, in the docked or
-  floating rack's window, independently of track-list selection ([instrument-rack.md](instrument-rack.md)). It follows
-  the track's frozen state and undo. Standalone rack returns are not accepted by the engine's freeze command yet.
+- The instrument rack's Freeze button uses the same dialogs and progress for track instruments and standalone returns,
+  in the docked or floating rack's window, independently of track-list selection
+  ([instrument-rack.md](instrument-rack.md)). It follows the track's frozen state and undo. Both types use the same
+  routed MIDI sources, render locks, file persistence and unfreeze workflow; `track.renderInPlace` still accepts only
+  audio and regular instrument tracks.
 
 - Render renders what the event display selects (pp. 1474-1477): the selected audio events, audio parts and MIDI parts
   on audio and instrument tracks (`events`, each on its own track); without them, the selection range on its audio and
@@ -302,3 +304,8 @@ direct MIDI routing, checking that the send parts get their files and remain aud
 
 `tests/instrumentrack_ui_tests.cpp` checks the rack's freeze and unfreeze entry point at compact window sizes in Debug
 and Release, including cancellation, the inserts option, the target track, dialog ownership and checked state with undo.
+
+The standalone-return freeze regressions also cover routed MIDI outputs and sends, the later send note and its release
+tail, source monitor/record flags, protected input edits during a held job, cancellation without document/history
+changes or leftover files, saved-project restoration and undo/redo. The null tests with and without inserts run for both
+instrument types.

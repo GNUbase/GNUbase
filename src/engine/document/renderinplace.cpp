@@ -270,11 +270,12 @@ namespace gnubase::engine
 			return path;
 		}
 
-		const Track& renderable(const Project& project, ObjectId id)
+		const Track& renderable(const Project& project, ObjectId id, bool allowRack = false)
 		{
 			const auto track = project.trackById.find(id);
 			require(track != project.trackById.end(), "there is no track " + std::to_string(id));
-			require(track->second.type == TrackType::Audio || track->second.type == TrackType::Instrument,
+			require(track->second.type == TrackType::Audio || track->second.type == TrackType::Instrument ||
+					(allowRack && track->second.type == TrackType::RackInstrument),
 				"only audio and instrument tracks render; track " + std::to_string(id) + " is neither");
 			return track->second;
 		}
@@ -784,7 +785,8 @@ namespace gnubase::engine
 
 		engine.registerCommand(
 			{"track.freeze", 2,
-				"Freezes audio and instrument tracks (reference manual pp. 219-220): renders what each plays after its "
+				"Freezes audio tracks, instrument tracks and standalone rack returns (reference manual pp. 219-220, "
+				"991-993): renders what each plays after its "
 				"plugin slots, before the strip's other sections (the instrument, the events, the pre section and the "
 				"inserts), offline from the project's start to the end of its last event or note, with up to tail "
 				"seconds more (0 to 60, default 30) that end after the last sample a 24-bit file doesn't hold as "
@@ -796,9 +798,11 @@ namespace gnubase::engine
 				"automation. Its monitor and record enable buttons go off, and those of the MIDI tracks that play it, "
 				"and can't be turned on while it is frozen (see channel.set). Renders as mixdown.export does, and is "
 				"refused when it is, for a frozen or disabled track and for one with nothing to play. One undo step. "
-				"includeInserts false (Include Inserts for Instrument Tracks, p. 992; default true) renders an "
-				"instrument track's instrument only, before its pre section and slots, which then still play on the "
-				"file with their automation (the track's frozen.inserts is false); an audio track's file holds them in "
+				"Notes routed through MIDI outputs and sends count for instrument tracks and rack returns. "
+				"includeInserts false (Include Inserts for Instrument Tracks, p. 992; default true) renders a track "
+				"instrument or rack return's instrument only, before its pre section and slots, which then still play "
+				"on the file with their automation (the track's frozen.inserts is false); an audio track's file holds "
+				"them in "
 				"any case. Returns a cancellable background job; its result holds the tracks. Affected tracks are "
 				"locked until the job applies the freeze as one undo step, fails or is cancelled.",
 				{{"type", "object"}, {"additionalProperties", false},
@@ -817,7 +821,7 @@ namespace gnubase::engine
 				std::vector<Span> spans;
 				for (const ObjectId id : tracks)
 				{
-					const Track& track = renderable(project, id);
+					const Track& track = renderable(project, id, true);
 					require(!track.frozen, track.name + " is frozen already");
 					require(track.enabled, track.name + " is disabled");
 					spans.push_back(spanOf(snapshot, track.channel));
@@ -836,7 +840,7 @@ namespace gnubase::engine
 					render->work.push_back(engine.prepareMixdown(
 						{{"folder", folder.u8string()}, {"name", fileNameOf(track)}, {"channels", {track.channel}},
 							{"start", 0}, {"end", spans[i].end},
-							{"point", inserts || track.type != TrackType::Instrument ? "inserts" : "source"},
+							{"point", inserts || !hostsInstrument(track.type) ? "inserts" : "source"},
 							{"tail", seconds}, {"sampleFormat", "float32"}},
 						unsoloed.project));
 				}
@@ -860,7 +864,7 @@ namespace gnubase::engine
 				const std::vector<ObjectId> tracks = trackList(context.parameters());
 				for (const ObjectId id : tracks)
 				{
-					const Track& track = renderable(project, id);
+					const Track& track = renderable(project, id, true);
 					require(track.frozen.has_value(), track.name + " isn't frozen");
 				}
 				Json result = Json::array();
@@ -1241,7 +1245,7 @@ namespace gnubase::engine
 						const Channel& channel = project.channels.at(track.channel);
 						track.frozen = Freeze{files[i].at("path").get<std::string>(), project.sampleRate,
 							channelCount(channel.format), files[i].at("frames").get<time::Samples>(),
-							track.type != TrackType::Instrument || parameters.value("includeInserts", true)};
+							!hostsInstrument(track.type) || parameters.value("includeInserts", true)};
 						result.push_back(toJson(track));
 						context.emit("track.changed", {{"track", result.back()}});
 					}
