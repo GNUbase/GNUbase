@@ -909,13 +909,14 @@ namespace gnubase::ui
 	{
 		if (!m_range)
 			return false;
-		for (const Shown& shown : m_events)
-			if (shown.audio && shown.lane < m_laneTracks.size() &&
-				std::find(m_range->tracks.begin(), m_range->tracks.end(), m_laneTracks[shown.lane]) !=
+		return std::any_of(m_events.begin(), m_events.end(),
+			[this](const Shown& shown)
+			{
+				return shown.audio && shown.lane < m_laneTracks.size() &&
+					std::find(m_range->tracks.begin(), m_range->tracks.end(), m_laneTracks[shown.lane]) !=
 					m_range->tracks.end() &&
-				samples(shown.start) < m_range->end && samples(shown.end) > m_range->start)
-				return true;
-		return false;
+					samples(shown.start) < m_range->end && samples(shown.end) > m_range->start;
+			});
 	}
 
 	RangeSelection EventDisplay::movedRange(const RangeSelection& from, double x, double y) const

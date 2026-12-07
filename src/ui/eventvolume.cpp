@@ -221,7 +221,8 @@ namespace gnubase::ui
 				if (fades != m_fades.end() && fades->second.timeRate > 0.0 && !fades->second.curve.empty())
 				{
 					const double at = static_cast<double>(m_range->start) / m_time.sampleRate;
-					const double position = fades->second.offset + ((at - shown.start) * fades->second.timeRate);
+					const double position =
+						static_cast<double>(fades->second.offset) + ((at - shown.start) * fades->second.timeRate);
 					m_rangeVolumeBase =
 						engine::volumeDb(engine::curveGain(engine::gainPoints(fades->second.curve), position));
 				}
@@ -240,8 +241,8 @@ namespace gnubase::ui
 			return m_rangeVolumeBase;
 		// As the event volume control: the drag's dy dp over the range's height, from where the handle was pressed.
 		const double height = box->bottom - box->top;
-		const double fraction =
-			std::clamp(gain(m_rangeVolumeBase) / g_volumeLineTop - (height > 0.0 ? m_dragDy / height : 0.0), 0.0, 1.0);
+		const double fraction = std::clamp(
+			(gain(m_rangeVolumeBase) / g_volumeLineTop) - (height > 0.0 ? m_dragDy / height : 0.0), 0.0, 1.0);
 		return std::clamp(
 			engine::volumeDb(fraction * g_volumeLineTop), engine::g_minEventVolume, engine::g_maxEventVolume);
 	}
