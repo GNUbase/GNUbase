@@ -190,172 +190,204 @@ TEST_CASE("a mixer owns its send menu without document scripts", "[ui]")
 	CHECK(document.GetElementById("mixer-send-slot-menu") == nullptr);
 }
 
-TEST_CASE("mixer send context menus set positions and add effects to their own send", "[ui]")
+namespace
 {
-	const int height = GENERATE(600, 684);
-	const std::string view = GENERATE("project", "mixer", "settings", "floating");
-	CAPTURE(height, view);
-	const test::TempDir logs;
-	const auto logFile = logs.path() / "send-menu.log";
-	const logging::Session session(logFile);
-	test::UiApp app({1024, height});
-	app.appUi().showProject();
-	app.setDpRatio(1.0F);
-	const Added source = addTrack(app, "audio", "Source");
-	const Added other = addTrack(app, "audio", "Other");
-	const Added effect = addTrack(app, "effect", "Existing Effect");
-	app.call("channel.set",
-		{{"channel", source.channel}, {"sends", {{{"send", 8}, {"destination", effect.channel}, {"level", -12.0}}}}});
-	const Json original = channelJson(app, source.channel).at("sends");
-	if (view != "settings")
-		// Keep all four send controls on one row without asking for a window wider than CI's screens.
-		app.call("mixer.set", {{"mixer", view == "mixer" ? "window1" : "lower"}, {"channelWidth", 5}});
-	Window window;
-	if (view == "mixer")
+	// Each view has a test case of its own, since each run starts the app: all eight runs in one test case took 240 to
+	// 300 s under the sanitizers on slower runners, and ctest stops a test at 300 s.
+	void checkSendMenus(const std::string& view)
 	{
-		window = openMixer(app, 1);
-	}
-	else if (view == "settings")
-	{
-		REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, strip(source.channel)).size() == 1; }));
-		app.appUi().trackList()->select({source.track});
-		app.keys().run("window.channelSettings", Json::object(), app.main(), nullptr);
-		REQUIRE(app.waitUntil([&] { return app.appUi().channelSettings() != nullptr; }));
-		window = app.appUi().channelSettingsWindow();
-	}
-	else if (view == "floating")
-	{
-		app.appUi().docking().setFloating("mixer", true);
-		const ui::Window* detached = app.appUi().docking().windowOf("mixer");
-		REQUIRE(detached != nullptr);
-		window = detached->id();
-		app.shell().setBounds(*window, {0, 0, 1024, height});
-	}
-	else
-	{
-		app.appUi().docking().open("mixer");
-		app.appUi().docking().setSize("project", "lower", height - 160);
-	}
-	const std::string section = strip(source.channel) + " [section=sends]";
-	REQUIRE(app.waitUntil([&] { return elements(app, window, section).size() == 1; }));
-	if (view != "settings")
-		REQUIRE(app.waitUntil([&]
-			{ return element(app, window, ".mixer-channels").at("attributes").value("channel-width", "") == "5"; }));
-	click(app, window, "#mixer-layout");
-	if (has(element(app, window, section), "hidden"))
-		click(app, window, "#mixer-layout-pane [setup-section=sends]");
-	for (const char* hidden : {"pre", "eq", "strip"})
-	{
-		const std::string selector = strip(source.channel) + " [section=" + hidden + "]";
-		if (!has(element(app, window, selector), "hidden"))
-			click(app, window, std::string("#mixer-layout-pane [setup-section=") + hidden + "]");
-	}
-	app.ui().key(window, "Escape");
-	const auto control = [&](const char* field)
-	{ return strip(source.channel) + " [param=\"sends.8." + field + "\"]"; };
-	const auto openMenu = [&](const char* field)
-	{
-		const bool pre = channelJson(app, source.channel).at("sends")[7].at("preFader").get<bool>();
-		REQUIRE(app.waitUntil(
-			[&] { return element(app, window, control("preFader")).at("attributes").contains("checked") == pre; }));
-		// Automation scrolls the eighth send into view, including in the shorter project lower zone.
-		app.ui().click(window, {control(field), 0, std::nullopt}, ui::MouseButton::Right, 1, {});
-		INFO(test::readText(logFile));
-		REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-send-slot-menu.open").size() == 1; }));
-	};
-	const auto send = [&] { return channelJson(app, source.channel).at("sends")[7]; };
-	const auto history = [&] { return app.call("history.get").at("position").get<int64_t>(); };
-	openMenu("destination");
-	CHECK(element(app, window, "#mixer-send-position").at("text") == "Move to Pre-Fader");
-	// The named position stays explicit when another client changes the send while the menu is open.
-	app.call("channel.set", {{"channel", source.channel}, {"sends", {{{"send", 8}, {"preFader", true}}}}});
-	REQUIRE(
-		app.waitUntil([&] { return element(app, window, control("preFader")).at("attributes").contains("checked"); }));
-	const int64_t before = history();
-	click(app, window, "#mixer-send-position");
-	CHECK(history() == before);
-	CHECK(send().at("preFader") == true);
-	app.call("history.undo");
-	REQUIRE(app.waitUntil([&] { return send().at("preFader") == false; }));
-	openMenu("on");
-	click(app, window, "#mixer-send-position");
-	REQUIRE(app.waitUntil([&] { return send().at("preFader") == true; }));
-	CHECK(send().at("on") == false);
-	openMenu("preFader");
-	CHECK(element(app, window, "#mixer-send-position").at("text") == "Move to Post-Fader");
-	click(app, window, "#mixer-send-position");
-	REQUIRE(app.waitUntil([&] { return send().at("preFader") == false; }));
-	app.call("history.undo");
-	CHECK(send().at("preFader") == true);
-	app.call("history.undo");
-	CHECK(channelJson(app, source.channel).at("sends") == original);
-	openMenu("level");
-	click(app, window, "#mixer-send-add-effect");
-	REQUIRE(app.waitUntil([&] { return elements(app, window, "#add-track-dialog").size() == 1; }));
-	click(app, window, "#add-track-confirm");
-	REQUIRE(app.waitUntil([&] { return send().at("destination") != effect.channel; }));
-	CHECK(send().at("destination") != 0);
-	CHECK(send().at("on") == true);
-	CHECK(channelJson(app, source.channel).at("sends")[0] == original[0]);
-	CHECK(channelJson(app, other.channel).at("sends")[7].at("destination") == 0);
-	const std::string added = std::to_string(send().at("destination").get<uint64_t>());
-	REQUIRE(app.waitUntil(
-		[&] { return element(app, window, control("destination")).at("attributes").value("value", "") == added; }));
-	app.call("history.undo");
-	CHECK(channelJson(app, source.channel).at("sends") == original);
-	REQUIRE(app.waitUntil(
-		[&]
+		const int height = GENERATE(600, 684);
+		CAPTURE(height, view);
+		const test::TempDir logs;
+		const auto logFile = logs.path() / "send-menu.log";
+		const logging::Session session(logFile);
+		test::UiApp app({1024, height});
+		app.appUi().showProject();
+		app.setDpRatio(1.0F);
+		const Added source = addTrack(app, "audio", "Source");
+		const Added other = addTrack(app, "audio", "Other");
+		const Added effect = addTrack(app, "effect", "Existing Effect");
+		app.call("channel.set",
+			{{"channel", source.channel},
+				{"sends", {{{"send", 8}, {"destination", effect.channel}, {"level", -12.0}}}}});
+		const Json original = channelJson(app, source.channel).at("sends");
+		if (view != "settings")
+			// Keep all four send controls on one row without asking for a window wider than CI's screens.
+			app.call("mixer.set", {{"mixer", view == "mixer" ? "window1" : "lower"}, {"channelWidth", 5}});
+		Window window;
+		if (view == "mixer")
 		{
-			return element(app, window, control("destination")).at("attributes").value("value", "") ==
-				std::to_string(effect.channel);
-		}));
-	if (view == "project")
-	{
-		// A reset can reuse the same channel ids and keep the same strip list. The old menu must not edit it.
-		openMenu("destination");
-		app.call("project.new");
-		const Added replacement = addTrack(app, "audio", "Source");
-		addTrack(app, "audio", "Other");
-		addTrack(app, "effect", "Existing Effect");
-		REQUIRE(replacement.channel == source.channel);
-		REQUIRE(app.waitUntil(
-			[&] { return element(app, window, control("destination")).at("attributes").value("value", "") == "0"; }));
-		const int64_t reset = history();
-		click(app, window, "#mixer-send-position");
-		CHECK(history() == reset);
-		CHECK(send().at("preFader") == false);
-		app.call("mixer.set", {{"mixer", "lower"}, {"channelWidth", 5}});
-		REQUIRE(app.waitUntil([&]
-			{ return element(app, window, ".mixer-channels").at("attributes").value("channel-width", "") == "5"; }));
-	}
-	openMenu("destination");
-	app.call("track.remove", {{"track", source.track}});
-	REQUIRE(app.waitUntil([&] { return elements(app, window, strip(source.channel)).empty(); }));
-	const int64_t removed = history();
-	click(app, window, "#mixer-send-position");
-	CHECK(history() == removed);
-	CHECK(channelJson(app, other.channel).at("sends")[7].at("preFader") == false);
-	if (window)
-	{
-		if (view == "floating")
+			window = openMixer(app, 1);
+		}
+		else if (view == "settings")
 		{
-			click(app, window, "#dock");
-			REQUIRE(app.waitUntil([&] { return app.appUi().docking().windowOf("mixer") == nullptr; }));
+			REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, strip(source.channel)).size() == 1; }));
+			app.appUi().trackList()->select({source.track});
+			app.keys().run("window.channelSettings", Json::object(), app.main(), nullptr);
+			REQUIRE(app.waitUntil([&] { return app.appUi().channelSettings() != nullptr; }));
+			window = app.appUi().channelSettingsWindow();
+		}
+		else if (view == "floating")
+		{
+			app.appUi().docking().setFloating("mixer", true);
+			const ui::Window* detached = app.appUi().docking().windowOf("mixer");
+			REQUIRE(detached != nullptr);
+			window = detached->id();
+			app.shell().setBounds(*window, {0, 0, 1024, height});
 		}
 		else
 		{
-			REQUIRE(app.waitUntil([&] { return !elements(app, std::nullopt, ".mixer-channel[type=audio]").empty(); }));
-			app.shell().close(*window);
+			app.appUi().docking().open("mixer");
+			app.appUi().docking().setSize("project", "lower", height - 160);
 		}
-		app.call("project.new");
-		REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, ".mixer-channel[type=audio]").empty(); }));
+		const std::string section = strip(source.channel) + " [section=sends]";
+		REQUIRE(app.waitUntil([&] { return elements(app, window, section).size() == 1; }));
+		if (view != "settings")
+			REQUIRE(app.waitUntil(
+				[&]
+				{
+					return element(app, window, ".mixer-channels").at("attributes").value("channel-width", "") == "5";
+				}));
+		click(app, window, "#mixer-layout");
+		if (has(element(app, window, section), "hidden"))
+			click(app, window, "#mixer-layout-pane [setup-section=sends]");
+		for (const char* hidden : {"pre", "eq", "strip"})
+		{
+			const std::string selector = strip(source.channel) + " [section=" + hidden + "]";
+			if (!has(element(app, window, selector), "hidden"))
+				click(app, window, std::string("#mixer-layout-pane [setup-section=") + hidden + "]");
+		}
+		app.ui().key(window, "Escape");
+		const auto control = [&](const char* field)
+		{ return strip(source.channel) + " [param=\"sends.8." + field + "\"]"; };
+		const auto openMenu = [&](const char* field)
+		{
+			const bool pre = channelJson(app, source.channel).at("sends")[7].at("preFader").get<bool>();
+			REQUIRE(app.waitUntil(
+				[&] { return element(app, window, control("preFader")).at("attributes").contains("checked") == pre; }));
+			// Automation scrolls the eighth send into view, including in the shorter project lower zone.
+			app.ui().click(window, {control(field), 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+			INFO(test::readText(logFile));
+			REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-send-slot-menu.open").size() == 1; }));
+		};
+		const auto send = [&] { return channelJson(app, source.channel).at("sends")[7]; };
+		const auto history = [&] { return app.call("history.get").at("position").get<int64_t>(); };
+		openMenu("destination");
+		CHECK(element(app, window, "#mixer-send-position").at("text") == "Move to Pre-Fader");
+		// The named position stays explicit when another client changes the send while the menu is open.
+		app.call("channel.set", {{"channel", source.channel}, {"sends", {{{"send", 8}, {"preFader", true}}}}});
+		REQUIRE(app.waitUntil(
+			[&] { return element(app, window, control("preFader")).at("attributes").contains("checked"); }));
+		const int64_t before = history();
+		click(app, window, "#mixer-send-position");
+		CHECK(history() == before);
+		CHECK(send().at("preFader") == true);
+		app.call("history.undo");
+		REQUIRE(app.waitUntil([&] { return send().at("preFader") == false; }));
+		openMenu("on");
+		click(app, window, "#mixer-send-position");
+		REQUIRE(app.waitUntil([&] { return send().at("preFader") == true; }));
+		CHECK(send().at("on") == false);
+		openMenu("preFader");
+		CHECK(element(app, window, "#mixer-send-position").at("text") == "Move to Post-Fader");
+		click(app, window, "#mixer-send-position");
+		REQUIRE(app.waitUntil([&] { return send().at("preFader") == false; }));
+		app.call("history.undo");
+		CHECK(send().at("preFader") == true);
+		app.call("history.undo");
+		CHECK(channelJson(app, source.channel).at("sends") == original);
+		openMenu("level");
+		click(app, window, "#mixer-send-add-effect");
+		REQUIRE(app.waitUntil([&] { return elements(app, window, "#add-track-dialog").size() == 1; }));
+		click(app, window, "#add-track-confirm");
+		REQUIRE(app.waitUntil([&] { return send().at("destination") != effect.channel; }));
+		CHECK(send().at("destination") != 0);
+		CHECK(send().at("on") == true);
+		CHECK(channelJson(app, source.channel).at("sends")[0] == original[0]);
+		CHECK(channelJson(app, other.channel).at("sends")[7].at("destination") == 0);
+		const std::string added = std::to_string(send().at("destination").get<uint64_t>());
+		REQUIRE(app.waitUntil(
+			[&] { return element(app, window, control("destination")).at("attributes").value("value", "") == added; }));
+		app.call("history.undo");
+		CHECK(channelJson(app, source.channel).at("sends") == original);
+		REQUIRE(app.waitUntil(
+			[&]
+			{
+				return element(app, window, control("destination")).at("attributes").value("value", "") ==
+					std::to_string(effect.channel);
+			}));
+		if (view == "project")
+		{
+			// A reset can reuse the same channel ids and keep the same strip list. The old menu must not edit it.
+			openMenu("destination");
+			app.call("project.new");
+			const Added replacement = addTrack(app, "audio", "Source");
+			addTrack(app, "audio", "Other");
+			addTrack(app, "effect", "Existing Effect");
+			REQUIRE(replacement.channel == source.channel);
+			REQUIRE(app.waitUntil([&]
+				{ return element(app, window, control("destination")).at("attributes").value("value", "") == "0"; }));
+			const int64_t reset = history();
+			click(app, window, "#mixer-send-position");
+			CHECK(history() == reset);
+			CHECK(send().at("preFader") == false);
+			app.call("mixer.set", {{"mixer", "lower"}, {"channelWidth", 5}});
+			REQUIRE(app.waitUntil(
+				[&]
+				{
+					return element(app, window, ".mixer-channels").at("attributes").value("channel-width", "") == "5";
+				}));
+		}
+		openMenu("destination");
+		app.call("track.remove", {{"track", source.track}});
+		REQUIRE(app.waitUntil([&] { return elements(app, window, strip(source.channel)).empty(); }));
+		const int64_t removed = history();
+		click(app, window, "#mixer-send-position");
+		CHECK(history() == removed);
+		CHECK(channelJson(app, other.channel).at("sends")[7].at("preFader") == false);
+		if (window)
+		{
+			if (view == "floating")
+			{
+				click(app, window, "#dock");
+				REQUIRE(app.waitUntil([&] { return app.appUi().docking().windowOf("mixer") == nullptr; }));
+			}
+			else
+			{
+				REQUIRE(
+					app.waitUntil([&] { return !elements(app, std::nullopt, ".mixer-channel[type=audio]").empty(); }));
+				app.shell().close(*window);
+			}
+			app.call("project.new");
+			REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, ".mixer-channel[type=audio]").empty(); }));
+		}
+		logging::flush();
+		const std::string log = test::readText(logFile);
+		INFO(log);
+		CHECK(log.find("XML parse error") == std::string::npos);
+		CHECK(log.find("mismatched") == std::string::npos);
+		CHECK(log.find("error   RmlUi:") == std::string::npos);
 	}
-	logging::flush();
-	const std::string log = test::readText(logFile);
-	INFO(log);
-	CHECK(log.find("XML parse error") == std::string::npos);
-	CHECK(log.find("mismatched") == std::string::npos);
-	CHECK(log.find("error   RmlUi:") == std::string::npos);
+}
+
+TEST_CASE("mixer send context menus in the lower zone set positions and add effects to their own send", "[ui]")
+{
+	checkSendMenus("project");
+}
+
+TEST_CASE("mixer send context menus in the mixer window set positions and add effects to their own send", "[ui]")
+{
+	checkSendMenus("mixer");
+}
+
+TEST_CASE("mixer send context menus in channel settings set positions and add effects to their own send", "[ui]")
+{
+	checkSendMenus("settings");
+}
+
+TEST_CASE("mixer send context menus in a floating mixer set positions and add effects to their own send", "[ui]")
+{
+	checkSendMenus("floating");
 }
 
 TEST_CASE("a floating mixer keeps its owning window's section setup across reload and redocking", "[ui]")
