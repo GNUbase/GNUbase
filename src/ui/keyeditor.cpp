@@ -3035,6 +3035,23 @@ namespace gnubase::ui
 		edit("Change notes", std::move(commands)); // the name of note.set's step (#2014)
 	}
 
+	// Edit > Mute and Unmute (edit.mute and edit.unmute, reference manual pp. 1139, 1243): the selected notes of every
+	// part, in one undo step named as note.set's. Nothing is selected, no note is changed.
+	void KeyEditor::setMute(bool mute)
+	{
+		std::map<uint64_t, Json> changes;
+		for (const Note* note : selectedNotes())
+		{
+			Json change = noteChange(note->id);
+			change["mute"] = mute;
+			changes[note->part].push_back(std::move(change));
+		}
+		Json commands = Json::array();
+		for (auto& [part, each] : changes)
+			commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", std::move(each)}}}});
+		edit("Change notes", std::move(commands));
+	}
+
 	void KeyEditor::placeTrimLine(const Rml::Event& event)
 	{
 		Rml::Element* grid = m_root.get()->QuerySelector(".key-editor-grid");

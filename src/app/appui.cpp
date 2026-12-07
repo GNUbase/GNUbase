@@ -1394,45 +1394,18 @@ namespace gnubase::app
 		{
 			m_keys.add({command.id, command.description,
 				[this, id = std::string(command.id)](ui::Window& window, Rml::Element* zone)
-				{
-					if (runAudioFunction(id, window, zone))
-						return;
-					if (window.id() == m_sampleEditor.window && m_sampleEditor.editor &&
-						ui::SampleEditor::isProcessCommand(id))
-					{
-						m_sampleEditor.editor->process(id.substr(5));
-						return;
-					}
-					// Delete removes the selected markers, time signature or arranger events, which the project
-					// window selects instead of events.
-					if (id == "edit.delete" && m_markerLines && m_markerLines->removeSelected())
-						return;
-					if (id == "edit.delete" && m_signatureLane && m_signatureLane->row().removeSelected())
-						return;
-					if (id == "edit.delete" && m_arrangerLane && m_arrangerLane->removeSelected())
-						return;
-					if (m_eventDisplay)
-						m_eventDisplay->actions().at(id)();
-				}});
+				{ runProjectCommand(id, window, zone); }});
 			// Those that only edit the selection range wait for one, and paste for something copied
 			// (EventDisplay::canRun).
-			m_keys.enableWhen(command.id,
-				[this, id = std::string(command.id)](ui::Window& window, Rml::Element* zone)
-				{
-					if ((id == "audio.detectSilence" || id == "audio.spectrumAnalyzer" || id == "audio.statistics") &&
-						poolAudioTarget(window, zone))
-					{
-						const auto pool = m_pool.lock();
-						return pool && !pool->analysisClips().empty();
-					}
-					if (window.id() == m_sampleEditor.window && m_sampleEditor.editor &&
-						ui::SampleEditor::isProcessCommand(id))
-						return m_sampleEditor.editor->canProcess();
-					return m_eventDisplay != nullptr && m_eventDisplay->canRun(id);
-				});
+			m_keys.enableWhen(command.id, [this, id = std::string(command.id)](ui::Window& window, Rml::Element* zone)
+				{ return projectCommandEnabled(id, window, zone); });
 			if (command.keys != nullptr)
 			{
 				m_keys.bind({command.keys, command.id, engine::Json::object(), "project"});
+				// Mute and Unmute also run from the key editor's focus zone, so their keys work in the editor window
+				// too (#2342); the handler and enableWhen above act on the focused key editor's selected notes.
+				if (std::string(command.id) == "edit.mute" || std::string(command.id) == "edit.unmute")
+					m_keys.bind({command.keys, command.id, engine::Json::object(), "keyEditor"});
 				if (ui::SampleEditor::isProcessCommand(command.id))
 				{
 					const std::string sampleCommand = "sampleEditor." + std::string(command.id).substr(5);
@@ -3807,6 +3780,53 @@ namespace gnubase::app
 		}
 		document->Show(Rml::ModalFlag::Modal);
 		return *document;
+	}
+
+	void AppUi::runProjectCommand(const std::string& id, ui::Window& window, Rml::Element* zone)
+	{
+		if (runAudioFunction(id, window, zone))
+			return;
+		if (window.id() == m_sampleEditor.window && m_sampleEditor.editor && ui::SampleEditor::isProcessCommand(id))
+		{
+			m_sampleEditor.editor->process(id.substr(5));
+			return;
+		}
+		// Delete removes the selected markers, time signature or arranger events, which the project
+		// window selects instead of events.
+		if (id == "edit.delete" && m_markerLines && m_markerLines->removeSelected())
+			return;
+		if (id == "edit.delete" && m_signatureLane && m_signatureLane->row().removeSelected())
+			return;
+		if (id == "edit.delete" && m_arrangerLane && m_arrangerLane->removeSelected())
+			return;
+		// Mute and Unmute act on the selected notes of the focused key editor, drum editor or in-place
+		// editor (reference manual pp. 1139, 1243), before the project window's selected events.
+		if (id == "edit.mute" || id == "edit.unmute")
+			if (ui::KeyEditor* keys = keyEditorOf(zone))
+			{
+				keys->setMute(id == "edit.mute");
+				return;
+			}
+		if (m_eventDisplay)
+			m_eventDisplay->actions().at(id)();
+	}
+
+	bool AppUi::projectCommandEnabled(const std::string& id, ui::Window& window, Rml::Element* zone)
+	{
+		if ((id == "audio.detectSilence" || id == "audio.spectrumAnalyzer" || id == "audio.statistics") &&
+			poolAudioTarget(window, zone))
+		{
+			const auto pool = m_pool.lock();
+			return pool && !pool->analysisClips().empty();
+		}
+		if (window.id() == m_sampleEditor.window && m_sampleEditor.editor && ui::SampleEditor::isProcessCommand(id))
+			return m_sampleEditor.editor->canProcess();
+		// A focused key editor with a selection enables Mute and Unmute for its notes (#2342), the project
+		// window's selected events otherwise.
+		if (id == "edit.mute" || id == "edit.unmute")
+			if (const ui::KeyEditor* keys = keyEditorOf(zone))
+				return keys->hasSelection();
+		return m_eventDisplay != nullptr && m_eventDisplay->canRun(id);
 	}
 
 	bool AppUi::runAudioFunction(const std::string& command, ui::Window& window, Rml::Element* zone)

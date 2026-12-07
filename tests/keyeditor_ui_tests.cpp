@@ -2131,6 +2131,72 @@ TEST_CASE("Up and Down transpose the selected notes, Delete and Backspace delete
 	CHECK(f.note(ids[1]).at("pitch") == 64);
 }
 
+TEST_CASE("Mute and Unmute as key commands mute and unmute the selected notes of several parts", "[ui]")
+{
+	// Reference manual pp. 1139, 1243: edit.mute and edit.unmute set the selected notes' mute through note.set, the
+	// notes of several parts in one undo step, as key commands of the key editor's focus zone (#2342).
+	Fixture f;
+	const std::vector<uint64_t> ids =
+		f.add({{0, 60, g_quarter}, {g_quarter, 64, g_quarter}, {2 * g_quarter, 67, g_quarter}});
+	// A note of a second part, selected with the first part's: both parts' notes go as one undo step.
+	const uint64_t track = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t second = f.app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", g_bar}})
+								.at("part")
+								.at("id")
+								.get<uint64_t>();
+	const uint64_t otherId =
+		f.app
+			.call("note.add",
+				{{"part", second},
+					{"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 63}, {"velocity", 0.5}}}}})
+			.at("notes")
+			.at(0)
+			.at("id")
+			.get<uint64_t>();
+	f.app.call("editor.open", {{"editor", "window"}, {"parts", {f.part, second}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 4; }));
+	f.scroll(63);
+	const std::vector<uint64_t> all = {ids[0], ids[1], ids[2], otherId};
+	const auto muted = [&](uint64_t id)
+	{
+		const Json project = f.app.call("project.get");
+		for (const Json& part : project.at("midiParts"))
+			for (const Json& note : part.at("notes"))
+				if (note.at("id").get<uint64_t>() == id)
+					return note.value("mute", false);
+		return false;
+	};
+	const auto anyMuted = [&] { return std::any_of(all.begin(), all.end(), [&](uint64_t id) { return muted(id); }); };
+	const auto allMuted = [&] { return std::all_of(all.begin(), all.end(), [&](uint64_t id) { return muted(id); }); };
+	// Selects the four notes: a click on the empty grid deselects, and a shift click toggles a note in the selection,
+	// so the selection starts from the empty grid's click.
+	const auto selectAll = [&]
+	{
+		f.click(f.at(2, 61));
+		f.click(of(noteSelector(ids[0])));
+		for (const uint64_t id : {ids[1], ids[2], otherId})
+			f.click(of(noteSelector(id)), 1, {"shift"});
+		REQUIRE(f.app.waitUntil([&] { return f.selection().size() == 4; }));
+	};
+	// Shift+M mutes the selected notes of both parts, dimmed, in one undo step.
+	selectAll();
+	f.app.ui().key(f.window, "Shift+M");
+	REQUIRE(f.app.waitUntil([&] { return allMuted() && f.has(noteSelector(ids[0]), "muted"); }));
+	CHECK(f.has(noteSelector(otherId), "muted"));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return !anyMuted(); })); // the mute was one undo step
+
+	// Muted again, Shift+U unmutes them, also in one undo step.
+	selectAll();
+	f.app.ui().key(f.window, "Shift+M");
+	REQUIRE(f.app.waitUntil(allMuted));
+	selectAll();
+	f.app.ui().key(f.window, "Shift+U");
+	REQUIRE(f.app.waitUntil([&] { return !anyMuted() && !f.has(noteSelector(ids[0]), "muted"); }));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil(allMuted)); // the unmute was one undo step
+}
+
 TEST_CASE("Right and Left Arrow move the step input cursor while step input is on", "[ui]")
 {
 	// Reference manual p. 1220: key commands of the key editor's focus zone (#679).

@@ -141,6 +141,9 @@ namespace gnubase::ui
 		// Copies the selected notes to the lane clipboard (keyEditor.copy, Mod+C in the note display), so that pasting
 		// on a controller lane makes modulation of them (reference manual p. 1180).
 		void copySelected();
+		// Mutes or unmutes the selected notes (edit.mute and edit.unmute, reference manual pp. 1139, 1243), the notes
+		// of several parts in one undo step named as note.set's.
+		void setMute(bool mute);
 		// Whether any notes are selected, for key commands that need a selection (keyEditor.copy).
 		bool hasSelection() const { return !m_selection.empty(); }
 		// Right and Left Arrow in step input (keyEditor.stepRight and stepLeft, p. 1220): moves the step input cursor
