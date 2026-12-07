@@ -158,8 +158,8 @@ namespace gnubase::ui
 		// eventColors. Velocity and pitch color notes, by the colors ui.eventColors gives their velocity range of 16
 		// and pitch class; channel every event with a channel by its channel's; part every event in the part's own
 		// color or else its track's; soundSlot notes in the color of the slot of the track's map that they play;
-		// voice notes in their assigned voice's; scaleChords every event by whether it matches the chord event
-		// playing at its start, its scale, both or neither.
+		// voice notes in their assigned voice's; scaleChords the notes by whether they match the chord event
+		// playing at their start, its scale, both or neither.
 		void eventColors(const engine::Json& part, const engine::Json& track, const engine::Json* map, size_t first,
 			const std::vector<std::pair<int64_t, const engine::Json*>>& chords);
 		// The menu's Setup: the scheme's setup dialog, event-colors.rml.
