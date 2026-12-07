@@ -74,6 +74,7 @@ namespace gnubase::ui
 			{"dragDrop.sharedCopy", "alt+shift"},
 			{"erase.deleteLaterEvents", "alt"},
 			{"glue.glueAllFollowing", "alt"},
+			{"range.audioSegmentEditing", "ctrl+shift"},
 			{"range.selectFullVertical", "alt+shift"},
 			{"select.setCursorPosition", "alt+shift"},
 			{"select.splitEvent", "alt"},
@@ -304,15 +305,24 @@ namespace gnubase::ui
 			if (!m_selection.empty())
 				select({});
 			{
+				// The volume handle at the top of the range (reference manual p. 402), before its edges, which a
+				// press at the top would otherwise drag.
+				if (rangeVolumeDown(x, y))
+					return true;
 				// A press in the range on one of its tracks drags its contents (reference manual p. 291). With Shift a
 				// press adds to the range, but a drag in it selects a new range (reference manual p. 288): a Shift
-				// double click there still adds the event's range.
+				// double click there still adds the event's range. With the Audio Segment Editing modifier, a press
+				// on the start or end edge drags it to segment edges instead (p. 288).
 				const int64_t at = samples(m_view.start + (x * m_view.scale));
 				const bool inRange = lane && m_range && m_range->start <= at && at < m_range->end &&
 					std::find(m_range->tracks.begin(), m_range->tracks.end(), m_laneTracks[*lane]) !=
 						m_range->tracks.end();
 				const bool shift = m_pressed.find("shift") != std::string::npos;
-				if (const RangeEdge edge = shift ? RangeEdge::None : rangeEdgeAt(x, y); edge != RangeEdge::None)
+				const bool segment = modifiers("range.audioSegmentEditing");
+				RangeEdge edge = rangeEdgeAt(x, y);
+				if (shift && (!segment || (edge != RangeEdge::Start && edge != RangeEdge::End)))
+					edge = RangeEdge::None;
+				if (edge != RangeEdge::None)
 				{
 					m_dragRange = m_range;
 					m_rangeEdge = edge;
@@ -643,6 +653,9 @@ namespace gnubase::ui
 			}
 			zeroCrossRange();
 			break;
+		case Drag::RangeVolume:
+			rangeVolumeUp();
+			break;
 		case Drag::DrawPart:
 		{
 			const std::optional<size_t> lane = visibleLaneAt(m_pressY);
@@ -816,10 +829,10 @@ namespace gnubase::ui
 		return true;
 	}
 
-	EventDisplay::RangeEdge EventDisplay::rangeEdgeAt(double x, double y) const
+	std::optional<EventDisplay::EditorBox> EventDisplay::rangeBox() const
 	{
 		if (!m_range || m_range->tracks.empty())
-			return RangeEdge::None;
+			return std::nullopt;
 		const RangeSelection& range = *m_range;
 		// Its box: from its top track's first lane to its bottom track's last.
 		const auto first =
@@ -827,14 +840,24 @@ namespace gnubase::ui
 		const auto last =
 			std::find_first_of(m_laneTracks.rbegin(), m_laneTracks.rend(), range.tracks.begin(), range.tracks.end());
 		if (first == m_laneTracks.end())
-			return RangeEdge::None;
+			return std::nullopt;
 		const double top = m_laneTops[static_cast<size_t>(first - m_laneTracks.begin())] - m_view.top;
 		const double bottom =
 			m_laneTops[m_laneTracks.size() - static_cast<size_t>(last - m_laneTracks.rbegin())] - m_view.top;
 		const auto across = [this](int64_t sample)
 		{ return ((static_cast<double>(sample) / m_time.sampleRate) - m_view.start) / m_view.scale; };
-		const double left = across(range.start);
-		const double right = across(range.end);
+		return EditorBox{0, across(range.start), top, across(range.end), bottom};
+	}
+
+	EventDisplay::RangeEdge EventDisplay::rangeEdgeAt(double x, double y) const
+	{
+		const std::optional<EditorBox> box = rangeBox();
+		if (!box)
+			return RangeEdge::None;
+		const double left = box->left;
+		const double right = box->right;
+		const double top = box->top;
+		const double bottom = box->bottom;
 		if (x < left || x > right || y < top || y > bottom)
 			return RangeEdge::None;
 		// As an event's, only where it's wide or high enough to have edges.
@@ -862,6 +885,37 @@ namespace gnubase::ui
 			if (std::find(order.begin(), order.end(), track) == order.end())
 				order.push_back(track);
 		return order;
+	}
+
+	std::vector<int64_t> EventDisplay::segmentBoundaries(const std::vector<uint64_t>& tracks) const
+	{
+		std::vector<int64_t> boundaries;
+		for (const Shown& shown : m_events)
+		{
+			if (!shown.audio || shown.lane >= m_laneTracks.size() ||
+				std::find(tracks.begin(), tracks.end(), m_laneTracks[shown.lane]) == tracks.end())
+				continue;
+			boundaries.push_back(samples(shown.start));
+			boundaries.push_back(samples(shown.end));
+			for (const double at : shown.hitpoints)
+				boundaries.push_back(samples(at));
+		}
+		std::sort(boundaries.begin(), boundaries.end());
+		boundaries.erase(std::unique(boundaries.begin(), boundaries.end()), boundaries.end());
+		return boundaries;
+	}
+
+	bool EventDisplay::rangeHasAudio() const
+	{
+		if (!m_range)
+			return false;
+		for (const Shown& shown : m_events)
+			if (shown.audio && shown.lane < m_laneTracks.size() &&
+				std::find(m_range->tracks.begin(), m_range->tracks.end(), m_laneTracks[shown.lane]) !=
+					m_range->tracks.end() &&
+				samples(shown.start) < m_range->end && samples(shown.end) > m_range->start)
+				return true;
+		return false;
 	}
 
 	RangeSelection EventDisplay::movedRange(const RangeSelection& from, double x, double y) const
@@ -899,10 +953,16 @@ namespace gnubase::ui
 		RangeSelection range = from;
 		if (m_rangeEdge == RangeEdge::Start || m_rangeEdge == RangeEdge::End)
 		{
-			// The edge follows the mouse across, snapped; past the other edge it becomes that one (p. 288).
+			// The edge follows the mouse across, snapped; past the other edge it becomes that one (p. 288). With the
+			// Audio Segment Editing modifier, it goes to the nearest segment's start or end instead (p. 288).
 			const bool start = m_rangeEdge == RangeEdge::Start;
 			const double edge = static_cast<double>(start ? from.start : from.end) / m_time.sampleRate;
-			const int64_t to = std::max<int64_t>(0, samples(snapped(edge + ((x - m_pressX) * m_view.scale), edge)));
+			const int64_t dragged = std::max<int64_t>(0, samples(edge + ((x - m_pressX) * m_view.scale)));
+			int64_t to = std::max<int64_t>(0, samples(snapped(edge + ((x - m_pressX) * m_view.scale), edge)));
+			if (modifiers("range.audioSegmentEditing"))
+				if (const std::vector<int64_t> boundaries = segmentBoundaries(from.tracks); !boundaries.empty())
+					to = *std::min_element(boundaries.begin(), boundaries.end(),
+						[dragged](int64_t a, int64_t b) { return std::abs(a - dragged) < std::abs(b - dragged); });
 			const int64_t other = start ? from.end : from.start;
 			range.start = std::min(to, other);
 			range.end = std::max(to, other);
@@ -937,7 +997,9 @@ namespace gnubase::ui
 	}
 
 	// From where the drag started to x and y, snapped (reference manual p. 287); with Select Full Vertical on every
-	// track, with Shift added to the range the drag started with.
+	// track, with Shift added to the range the drag started with. With the Audio Segment Editing modifier, the range
+	// encompasses whole audio segments instead (p. 285): its start goes to the start of the segment the press is in,
+	// its end to the end of the one the mouse is in.
 	void EventDisplay::setRangeFrom(double x, double y)
 	{
 		if (m_laneTracks.empty())
@@ -955,6 +1017,24 @@ namespace gnubase::ui
 			return time::toSamples(
 				snapAt(m_view.start + (dpX * m_view.scale), std::nullopt), m_time.tempo, m_time.sampleRate);
 		};
+		if (modifiers("range.audioSegmentEditing"))
+		{
+			std::vector<uint64_t> tracks;
+			for (size_t i = first; i <= last && i < m_laneTracks.size(); ++i)
+				if (tracks.empty() || tracks.back() != m_laneTracks[i])
+					tracks.push_back(m_laneTracks[i]);
+			if (const std::vector<int64_t> boundaries = segmentBoundaries(tracks); !boundaries.empty())
+			{
+				const int64_t press = samples(m_view.start + (m_pressX * m_view.scale));
+				const int64_t here = samples(m_view.start + (x * m_view.scale));
+				const auto below = std::upper_bound(boundaries.begin(), boundaries.end(), press);
+				const int64_t from = below == boundaries.begin() ? boundaries.front() : *std::prev(below);
+				const auto above = std::upper_bound(boundaries.begin(), boundaries.end(), here);
+				const int64_t to = above == boundaries.end() ? boundaries.back() : *above;
+				setRange(joined(m_laneTracks, m_rangeBase, std::min(from, to), std::max(from, to), first, last));
+				return;
+			}
+		}
 		setRange(joined(
 			m_laneTracks, m_rangeBase, std::min(at(m_pressX), at(x)), std::max(at(m_pressX), at(x)), first, last));
 	}
@@ -1052,6 +1132,8 @@ namespace gnubase::ui
 			}
 		}
 		m_rangeElement->SetClass("shown", visible);
+		// The volume handle at the top of the range shows while the range crosses audio on its tracks (p. 402).
+		m_rangeVolume->SetClass("shown", visible && rangeHasAudio());
 		m_root->SetAttribute("range", ends);
 		m_root->SetAttribute("range-tracks", tracks);
 	}

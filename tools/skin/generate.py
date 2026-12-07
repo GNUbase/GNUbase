@@ -986,6 +986,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # The tools (docs/features/tools.md): the selection range and the rectangle a tool drags
         (".event-display .range-selection", {"border-width": f"{widths['hairline']}dp", "border-color": c["text"],
                                              "background-color": c["text"] + "33"}),
+        # The volume handle at the top of the selection range (docs/features/volume-curves.md, reference manual
+        # p. 402)
+        (".event-display .range-selection .range-volume", {"background-color": c["accent"]}),
         (".event-display .tool-rectangle", {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"],
                                             "background-color": c["accent"] + "1a"}),
         # The list editor's event display (docs/features/list-editor.md): the selection rectangle the object selection

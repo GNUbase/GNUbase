@@ -1351,6 +1351,11 @@ namespace gnubase::ui
 			volumeMove(dy, event.GetParameter<int>("shift_key", 0) != 0);
 			return;
 		}
+		if (m_drag == Drag::RangeVolume)
+		{
+			rangeVolumeMove(dy, event.GetParameter<int>("shift_key", 0) != 0);
+			return;
+		}
 		if (m_drag == Drag::FadeIn || m_drag == Drag::FadeOut)
 		{
 			m_dragDx = dx;
@@ -1485,8 +1490,8 @@ namespace gnubase::ui
 			}
 		}
 		if (drag == Drag::Rectangle || drag == Drag::Range || drag == Drag::RangeMove || drag == Drag::RangeEdge ||
-			drag == Drag::DrawPart || drag == Drag::Comp || drag == Drag::Play || drag == Drag::Click ||
-			drag == Drag::VolumePoint || drag == Drag::CurveEditor || drag == Drag::TimeWarp)
+			drag == Drag::RangeVolume || drag == Drag::DrawPart || drag == Drag::Comp || drag == Drag::Play ||
+			drag == Drag::Click || drag == Drag::VolumePoint || drag == Drag::CurveEditor || drag == Drag::TimeWarp)
 		{
 			toolUp(dpFrom(*m_lanes, event.GetParameter<float>("mouse_x", 0.0F)),
 				(event.GetParameter<float>("mouse_y", 0.0F) - m_lanes->GetAbsoluteTop()) / dpRatio());

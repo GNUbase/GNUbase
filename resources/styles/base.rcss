@@ -1676,6 +1676,24 @@ meter .meter-peak
 	display: block;
 }
 
+/* The volume handle at the top of the selection range (docs/features/volume-curves.md, reference manual p. 402): a
+   square straddling the range's top edge, at its middle; code shows it while the range crosses audio on its tracks. */
+.event-display .range-selection .range-volume
+{
+	display: none;
+	position: absolute;
+	top: -4dp;
+	left: 50%;
+	margin-left: -4dp;
+	width: 8dp;
+	height: 8dp;
+}
+
+.event-display .range-selection .range-volume.shown
+{
+	display: block;
+}
+
 .event-display.cross-hair .event-area:hover .cross-hair-vertical,
 .event-display.cross-hair .event-area:hover .cross-hair-horizontal
 {
