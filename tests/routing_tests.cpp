@@ -187,18 +187,20 @@ TEST_CASE("audio send automation plays sample accurate ramps and returns to the 
 			};
 			const size_t piece = frame / 64 * 64;
 			const double fraction = static_cast<double>(frame - piece) / 64.0;
-			const double ramp = bend(piece) + (bend(piece + 64) - bend(piece)) * fraction;
-			return gain(-6.0) +
-				(pre ? 1.0 : gain(-6.0)) *
-				(frame < 256          ? gain(-6.0) + (1.0 - gain(-6.0)) * ramp
-						: frame < 511 ? 1.0
-									  : gain(-18.0));
+			const double ramp = bend(piece) + ((bend(piece + 64) - bend(piece)) * fraction);
+			double level = gain(-18.0);
+			if (frame < 256)
+				level = gain(-6.0) + ((1.0 - gain(-6.0)) * ramp);
+			else if (frame < 511)
+				level = 1.0;
+			return gain(-6.0) + ((pre ? 1.0 : gain(-6.0)) * level);
 		});
 	run(mixer.client, "automationLane.set", {{"lane", lane}, {"read", false}});
 	run(mixer.client, "audio.render", {{"frames", 300}});
 	const std::vector<float> output = mixer.output(1000);
+	const double staticGain = gain(-6.0) + ((pre ? 1.0 : gain(-6.0)) * gain(-12.0));
 	for (size_t frame = 700 + static_cast<size_t>(blockSize); frame < output.size(); ++frame)
-		CHECK(std::abs(output[frame] - sine()[frame] * (gain(-6.0) + (pre ? 1.0 : gain(-6.0)) * gain(-12.0))) < 1e-6);
+		CHECK(std::abs(output[frame] - (sine()[frame] * staticGain)) < 1e-6);
 }
 
 TEST_CASE("audio send automation records parameter and channel edits in write passes", "[integration][send-automation]")
@@ -286,8 +288,10 @@ TEST_CASE("audio send automation chases a locate and keeps playing across a dest
 	run(mixer.client, "audio.render", {{"frames", 64}});
 	const std::vector<float> output = mixer.output(512);
 	for (size_t frame = 448; frame < 512; ++frame)
-		CHECK(std::abs(output[frame] - sine()[frame] * (1.0 + gain(-12.0) * static_cast<double>(frame - 447) / 64.0)) <
-			1e-6);
+	{
+		const double sendGain = gain(-12.0) * (static_cast<double>(frame - 447) / 64.0);
+		CHECK(std::abs(output[frame] - (sine()[frame] * (1.0 + sendGain))) < 1e-6);
+	}
 }
 
 namespace

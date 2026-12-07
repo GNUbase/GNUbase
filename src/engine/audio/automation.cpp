@@ -1100,7 +1100,7 @@ namespace gnubase::engine
 		if (m_sendLevels)
 		{
 			// The source runs before every send node, including when inserts separate it from the fader.
-			auto event = m_faderEvents.begin();
+			const auto* event = m_faderEvents.begin();
 			for (uint32_t frame = 0; frame < context.frames; ++frame)
 			{
 				for (; event != m_faderEvents.end() && event->offset <= frame; ++event)

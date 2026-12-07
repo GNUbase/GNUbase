@@ -1684,7 +1684,9 @@ namespace gnubase::engine
 						automated.number = send->second.second;
 					}
 					else
+					{
 						return;
+					}
 				}
 				else
 				{

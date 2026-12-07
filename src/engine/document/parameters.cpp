@@ -185,7 +185,8 @@ namespace gnubase::engine
 			if (send)
 			{
 				require(json.contains("number") && json.at("number").is_number_integer() &&
-						json.at("number").get<int64_t>() >= 1 && json.at("number").get<int64_t>() <= g_maxSends,
+						json.at("number").get<int64_t>() >= 1 &&
+						json.at("number").get<int64_t>() <= static_cast<int64_t>(g_maxSends),
 					"target.number must be an audio send, 1 to 8");
 				result.number = json.at("number").get<uint8_t>();
 			}
