@@ -485,7 +485,7 @@ TEST_CASE("trimmedCurve adds a trim curve to an automation curve", "[unit]")
 		CHECK(played(result[3].value, result[4].value, result[3].curve, 0.5) ==
 			Approx(played(-8.0, -20.0, 0.5, 1500.0 / 4000.0 * 0.5) + 2.0));
 		CHECK(played(result[5].value, result[6].value, result[5].curve, 0.5) ==
-			Approx(played(-8.0, -20.0, 0.5, 1500.0 / 4000.0 + 0.5 * 1000.0 / 4000.0)));
+			Approx(played(-8.0, -20.0, 0.5, (1500.0 / 4000.0) + (0.5 * 1000.0 / 4000.0))));
 	}
 
 	SECTION("a jump at one position inside a stretch keeps both lane points with their ids")

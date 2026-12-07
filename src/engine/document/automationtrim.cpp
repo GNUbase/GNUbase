@@ -271,7 +271,9 @@ namespace gnubase::engine
 					if (shape == AutomationShape::Curve)
 					{
 						if (next == curve.end())
+						{
 							bend = from.curve; // the lane's last point: its own bend
+						}
 						else
 						{
 							const std::optional<int64_t> stretchEnd = stretchEndAt(position);
