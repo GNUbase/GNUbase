@@ -521,7 +521,7 @@ namespace gnubase::engine::settings
 				{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxParameterNumber}}}};
 			Format result;
 			result.name = "settings";
-			result.version = 2;
+			result.version = 3;
 			result.definitions = {
 				{"audio.autoMonitoring",
 					"When record-enabled audio tracks monitor their input, besides the monitor button: manual never, "
@@ -1091,13 +1091,15 @@ namespace gnubase::engine::settings
 					"hub.defaultLocation and hub.projectFolderName.",
 					Json{{"type", "boolean"}}, false},
 				{"hub.userLocations",
-					"The user locations: folders where the user keeps projects, in the order the start screen lists "
-					"their projects (project.inLocations).",
+					"The user locations: folders where the user keeps projects, whose projects the start screen lists "
+					"in a list of their own each (project.inLocations).",
 					Json{{"type", "array"}, {"items", {{"type", "string"}}}}, Json::array()},
-				{"hub.templateOrder",
-					"The project templates by name in the order the start screen lists them (project.templates), "
-					"before the others by name: the Hub Settings' Move Up and Move Down.",
-					Json{{"type", "array"}, {"items", {{"type", "string"}}}}, Json::array()},
+				{"hub.projectsPageOrder",
+					"The lists of the Projects page (the start screen) in the order they show: \"templates\", "
+					"\"recent\" and each user location of hub.userLocations by its path. The Hub Settings' Move Up "
+					"and Move Down. Lists that aren't in it show after them, the two fixed ones first, then the user "
+					"locations in hub.userLocations.",
+					Json{{"type", "array"}, {"items", {{"type", "string"}}}}, Json::array({"templates", "recent"})},
 				{"project.autoSave",
 					"Saves a copy of a project with unsaved changes every project.autoSaveInterval minutes into the "
 					"folder Auto Saves of its project folder (see project.autoSave).",
@@ -1596,13 +1598,18 @@ namespace gnubase::engine::settings
 					definition.schema["additionalProperties"] = {
 						{"type", "object"}, {"properties", thresholds}, {"additionalProperties", false}};
 			// From version 1 on, ui.eventColors has the gridMatch palette; an older file's value gets the default
-			// one, keeping the colors the user chose for the other schemes (#553).
-			result.migrations = {{1, [gridMatchColors](Json& values)
-				{
-					if (const auto colors = values.find("ui.eventColors");
-						colors != values.end() && colors->is_object() && !colors->contains("gridMatch"))
-						(*colors)["gridMatch"] = gridMatchColors;
-				}}};
+			// one, keeping the colors the user chose for the other schemes (#553). Version 3 drops hub.templateOrder,
+			// which the Hub Settings' Move Up and Move Down replaced with the order of the Projects page's lists
+			// (hub.projectsPageOrder, #200).
+			result.migrations = {
+				{1,
+					[gridMatchColors](Json& values)
+					{
+						if (const auto colors = values.find("ui.eventColors");
+							colors != values.end() && colors->is_object() && !colors->contains("gridMatch"))
+							(*colors)["gridMatch"] = gridMatchColors;
+					}},
+				{2, [](Json& values) { values.erase("hub.templateOrder"); }}};
 			return result;
 		}();
 		return format;

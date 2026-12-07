@@ -803,7 +803,7 @@ TEST_CASE("an older ui.eventColors without the gridMatch palette migrates with t
 	CHECK(colors.at("channel") == defaults.at("channel"));
 	CHECK(colors.at("gridMatch") == defaults.at("gridMatch")); // the default palette added
 	CHECK(colors.at("gridMatch").size() == 17);
-	CHECK(readJson(file).at("version") == 2); // saved at the current version
+	CHECK(readJson(file).at("version") == settings::userFormat().version); // saved at the current version
 	CHECK(readJson(file).at("values").at("ui.eventColors").at("gridMatch") == defaults.at("gridMatch"));
 	CHECK(fs::exists(dir.path() / "settings.v1.json")); // the old file kept, for going back to an older GNUbase
 }

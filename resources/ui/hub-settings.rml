@@ -2,12 +2,11 @@
 <!-- The Hub Settings dialog (docs/features/project-files.md, reference manual pp. 124-125): ui::ProjectFiles opens it
      with the start screen's Hub Settings button, fills its fields from the hub.* user settings and, when it closes
      with OK, sets them. Browse... (#hub-browse) asks for the Default Location in a folder dialog without closing it.
-     #hub-recent lists the recent projects (project.recent), #hub-templates the templates (project.templates) and
-     #hub-locations the user locations (hub.userLocations), whose projects the start screen lists: Add User Location
-     asks for a folder, Remove User Location acts on the selected user location, and Move Up and Move Down on the
-     selected row of the list that has one (a row selected in one list, with a click, a key or Add User Location,
-     leaves the others without one). OK sends project.orderRecent and sets hub.templateOrder and hub.userLocations in
-     the lists' order. The recent projects whose files are gone aren't listed, as on the start screen.
+     #hub-lists lists the lists of the Projects page (the start screen): Recent Projects, Project Templates and each
+     user location, in the order hub.projectsPageOrder gives. Add User Location asks for a folder and adds it at the
+     end, unless it is in the list already, and selects it; Remove User Location takes the selected user location
+     away; Move Up and Move Down move the selected row (pp. 124-125). OK sets hub.projectsPageOrder and
+     hub.userLocations in the rows' order, with the other hub settings.
      The start screen has the Project Location fields too, under the same ids. -->
 <rml>
 <head>
@@ -108,9 +107,7 @@
 		</div>
 		<h2>Projects and User Locations</h2>
 		<div class="row locations">
-			<div class="hub-list">Recent Projects<listview id="hub-recent"/></div>
-			<div class="hub-list">Project Templates<listview id="hub-templates"/></div>
-			<div class="hub-list">User Locations<listview id="hub-locations"/></div>
+			<div class="hub-list">Lists on the Projects Page<listview id="hub-lists"/></div>
 			<div class="location-buttons">
 				<button id="hub-add-location">Add User Location...</button>
 				<button id="hub-remove-location">Remove User Location</button>
