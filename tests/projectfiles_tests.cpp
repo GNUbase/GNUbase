@@ -2976,7 +2976,7 @@ TEST_CASE("the start screen's Audio Driver select doesn't choose a device when t
 	{
 		size_t count = 0;
 		const Json log = app.call("engine.commandLog");
-		const Json commands = log.at("commands");
+		const Json& commands = log.at("commands");
 		for (const Json& entry : commands)
 			if (entry.at("command") == "audio.setDevice")
 				++count;
@@ -2990,10 +2990,10 @@ TEST_CASE("the start screen's Audio Driver select doesn't choose a device when t
 	const auto value = [&app]
 	{ return elements(app, "#hub-audio-driver").at(0).at("attributes").value("value", std::string("unset")); };
 	const auto options = [&app] { return test::selectOptions(app, "#hub-audio-driver").size(); };
-	REQUIRE(app.waitUntil([&] { return options() == 3 && value() == ""; }));
+	REQUIRE(app.waitUntil([&] { return options() == 3 && value().empty(); }));
 	for (int i = 0; i < 5; ++i) // let the drop-down update, which picks the first option when none is selected
 		app.shell().step(std::chrono::milliseconds(0));
-	CHECK(value() == "");
+	CHECK(value().empty());
 	CHECK(setDeviceCalls() == before);
 	CHECK(app.call("settings.get", {{"key", "audio.backend"}}).at("value") == backendBefore);
 	CHECK(app.call("settings.get", {{"key", "audio.device"}}).at("value") == deviceBefore);
