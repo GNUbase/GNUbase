@@ -14,10 +14,12 @@ are in `tests/channelformat_tests.cpp` and `tests/converttracks_ui_tests.cpp`. F
   it, named after the track and the speaker ("Guitar L", "Guitar R"). The new tracks are `track.duplicate` copies of the
   source, so they get its channel settings, inserts, sends and automation, but their audio parts are their own, not
   shared copies of the source's; a split stereo track's are panned hard left and right, the others' to the center. Each
-  event of the copy plays its channel of the file: the file is split into mono WAV files named after it and the speaker
-  ("take-L.wav") in `Split` in the project's media folder, once per file, and each clip gets a copy per channel with its
-  fades, regions, hitpoints and warp. A mono file plays on the first two tracks as it is (p. 210), and a file with fewer
-  channels than the track has no event on the other tracks. When the source track is routed to an output bus, a group or
+  event of the copy plays its channel of the file: the file is split into mono WAV files in `Split` in the project's
+  media folder, once per file, named after it and the speaker with `nameFormat` between the two — dash ("take-L.wav",
+  the default), underscore ("take_L.wav"), dot ("take.L.wav") or space ("take L.wav"), the same choices as
+  `audioFile.import`'s Name Format (#477) — and each clip gets a copy per channel with its fades, regions, hitpoints and
+  warp. A mono file plays on the first two tracks as it is (p. 210), and a file with fewer channels than the track has
+  no event on the other tracks. When the source track is routed to an output bus, a group or
   an effect channel that has child busses, each new track is routed to its channel's child bus instead of the stereo
   hard left and right or the center pan (p. 210): panned to the center on a mono child bus, hard to its channel's side
   on a stereo one (left for the child's first parent channel, right for its second), and left on the source's output
@@ -39,16 +41,20 @@ are in `tests/channelformat_tests.cpp` and `tests/converttracks_ui_tests.cpp`. F
   topmost one's volume, curve, phase and fades and the file keeps the samples as they are (p. 211).
 - Both take the source tracks as `tracks` or, without them, every multichannel (split) or mono (merge) audio track that
   isn't frozen, and `source`: `keep` (default), `mute` or `delete` the source tracks, the dialogs' Keep, Mute and Delete
-  Source Tracks. Each is one undo step made of the commands a client would send (`track.duplicate`, `channel.set`,
+  Source Tracks, or `newProject`, the dialogs' Create New Project (pp. 210, 212): the command then opens a new project,
+  without a file, that contains only the resulting tracks and the folders they are in — every other track goes, with
+  the clips and media files only they used (`pool.removeUnused`) — as `project.new` does, so its history starts empty
+  and the command records no undo step; the files stay where they were written and the new project refers to them until
+  it is saved. Each is one undo step made of the commands a client would send (`track.duplicate`, `channel.set`,
   `media.add`, `audioEvent.add`, ...), so it emits their events. The files are written on the command thread, as
   `audioFile.import` splits files, so the project must be saved; a command that fails removes what it wrote, and undo
   keeps the files for redo.
 - **Dialogs.** Project > Convert Tracks (pp. 209-212) opens them: the menu items `project.convertSplitToMono` and
   `project.convertMergeToMultiChannel` open `resources/ui/split-to-mono.rml` and
   `resources/ui/merge-to-multichannel.rml`, whose Source Tracks (all multichannel or mono tracks, or the selected ones),
-  Options (Keep, Mute or Delete Source Tracks) and the merge dialog's Destination Format (the multichannel formats,
-  stereo first) send `track.splitToMono` and `track.mergeToMultiChannel`; a refusal, such as a selection that doesn't
-  fill the format, shows in the dialog.
-- **Not yet:** the dialogs' Create New Project option and the split dialog's Split File Name Format; taking the left
-  side of a stereo input when a track switches to mono (it gets the mixdown of both, as every stereo-to-mono conversion
-  does).
+  Options (Keep, Mute or Delete Source Tracks, Create New Project), the split dialog's Split File Name Format (p. 210,
+  `nameFormat`, the same choices as the import's Name Format) and the merge dialog's Destination Format (the
+  multichannel formats, stereo first) send `track.splitToMono` and `track.mergeToMultiChannel`; a refusal, such as a
+  selection that doesn't fill the format, shows in the dialog.
+- **Not yet:** taking the left side of a stereo input when a track switches to mono (it gets the mixdown of both, as
+  every stereo-to-mono conversion does).

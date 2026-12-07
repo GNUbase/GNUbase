@@ -2,7 +2,8 @@
 <!-- The merge mono to multi-channel dialog (reference manual pp. 211-212, docs/features/multichannel-tracks.md):
      app::AppUi opens it (the UI command project.convertMergeToMultiChannel, Project > Convert Tracks > Mono to
      Multi-Channel). Its Lua fills the destination formats from track.mergeToMultiChannel's schema, sends it with the
-     selected tracks when Selected Tracks is on, and shows the engine's refusal in the dialog. -->
+     selected tracks when Selected Tracks is on and Create New Project as source newProject, and shows the engine's
+     refusal in the dialog. -->
 <rml>
 <head>
 	<title>Merge Mono to Multi-Channel</title>
@@ -101,7 +102,8 @@
 			end
 			parameters.format = tostring(document:GetElementById("destination-format"):GetAttribute("value") or "stereo")
 			parameters.source = checked(document, "source-mute") and "mute"
-				or checked(document, "source-delete") and "delete" or "keep"
+				or checked(document, "source-delete") and "delete"
+				or checked(document, "source-newproject") and "newProject" or "keep"
 			local ok, result = pcall(gnubase.track.mergeToMultiChannel, parameters)
 			if not ok then
 				document:GetElementById("merge-message").inner_rml = escape(result)
@@ -138,6 +140,10 @@
 			<div class="row">
 				<input type="radio" id="source-delete" name="source"/>
 				<label for="source-delete">Delete Source Tracks</label>
+			</div>
+			<div class="row">
+				<input type="radio" id="source-newproject" name="source"/>
+				<label for="source-newproject">Create New Project</label>
 			</div>
 		</div>
 		<div class="section">

@@ -219,3 +219,88 @@ TEST_CASE("Project > Convert Tracks opens the split and merge dialogs, which con
 	click(app, std::nullopt, "#merge-to-multichannel-dialog button[result=\"cancel\"]");
 	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#merge-to-multichannel-dialog").empty(); }));
 }
+
+TEST_CASE("the Convert Tracks dialogs' Create New Project and the split dialog's Split File Name Format", "[ui]")
+{
+	test::UiApp app({1000, 500});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	app.call("project.save", {{"path", (dir.path() / "Song.dawproject").u8string()}});
+	// A stereo track with a stereo file on it, so that the split writes files whose names the format chooses.
+	const auto file = dir.path() / "guitar.wav";
+	test::writeWav(file, {std::vector<float>(9600, 0.25f), 2, 48000});
+	const Json media = app.call("media.add", {{"path", file.u8string()}}).at("media").at("id");
+	const Json clip = app.call("clip.add", {{"media", media}}).at("clip").at("id");
+	const Json guitar = app.call("track.add", {{"type", "audio"}, {"name", "Guitar"}, {"format", "stereo"}});
+	app.call(
+		"audioEvent.add", {{"track", guitar.at("track").at("id")}, {"clip", clip}, {"position", 0}, {"length", 4800}});
+	app.call("track.add", {{"type", "audio"}, {"name", "Bass"}, {"format", "stereo"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#track-list listitem").size() == 2; }));
+	const auto splitFiles = [&app]
+	{
+		std::vector<std::string> names;
+		const Json project = app.call("project.get");
+		for (const Json& item : project.at("media"))
+		{
+			const std::string path = item.at("path").get<std::string>();
+			if (path.find("Split") != std::string::npos)
+				names.push_back(std::filesystem::path(path).filename().u8string());
+		}
+		return names;
+	};
+
+	// The Split File Name Format (reference manual p. 210) starts at dash and names the split files with the chosen
+	// separator, as the import's Name Format does.
+	const uint64_t guitarTrack = guitar.at("track").at("id").get<uint64_t>();
+	app.appUi().trackList()->select({guitarTrack});
+	REQUIRE(app.waitUntil([&] { return app.appUi().trackList()->selection() == std::vector<uint64_t>{guitarTrack}; }));
+	app.keys().run("project.convertSplitToMono", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#split-to-mono-dialog").size() == 1; }));
+	CHECK(test::selectOptions(app, "#split-name-format").size() == 4);
+	CHECK(element(app, std::nullopt, "#split-name-format").at("attributes").at("value") == "dash");
+	click(app, std::nullopt, "#split-name-format");
+	app.ui().key(std::nullopt, "Down");
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, std::nullopt, "#split-name-format");
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, std::nullopt, "#split-name-format").at("attributes").at("value") == "underscore"; }));
+	click(app, std::nullopt, "#source-selected");
+	click(app, std::nullopt, "#split-ok");
+	REQUIRE(app.waitUntil(
+		[&] { return trackNames(app) == std::vector<std::string>{"Guitar", "Guitar L", "Guitar R", "Bass"}; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#split-to-mono-dialog").empty(); }));
+	CHECK(splitFiles() == std::vector<std::string>{"guitar_L.wav", "guitar_R.wav"});
+
+	// Create New Project (reference manual pp. 210, 212): a new project, without a file, with only the resulting
+	// tracks; the split files stay where they were written.
+	app.appUi().trackList()->select({guitarTrack});
+	REQUIRE(app.waitUntil([&] { return app.appUi().trackList()->selection() == std::vector<uint64_t>{guitarTrack}; }));
+	app.keys().run("project.convertSplitToMono", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#split-to-mono-dialog").size() == 1; }));
+	click(app, std::nullopt, "#source-selected");
+	click(app, std::nullopt, "#source-newproject");
+	click(app, std::nullopt, "#split-ok");
+	REQUIRE(app.waitUntil([&] { return trackNames(app) == std::vector<std::string>{"Guitar L", "Guitar R"}; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#split-to-mono-dialog").empty(); }));
+	CHECK(app.call("project.location").at("file").is_null());
+	// The dialog starts at dash again, so this split wrote guitar-L.wav and guitar-R.wav, and the new project plays
+	// them; the underscore files of the first split went with the tracks that used only them.
+	CHECK(splitFiles() == std::vector<std::string>{"guitar-L.wav", "guitar-R.wav"});
+
+	// The merge dialog's Create New Project: save the new project first, so that the merge can write its file, and
+	// merge the two mono tracks into a new project with only the merged track.
+	app.call("project.save", {{"path", (dir.path() / "Song2.dawproject").u8string()}, {"embedMedia", false}});
+	app.appUi().trackList()->select({trackNamed(app, "Guitar L"), trackNamed(app, "Guitar R")});
+	REQUIRE(app.waitUntil([&] { return app.appUi().trackList()->selection().size() == 2; }));
+	app.keys().run("project.convertMergeToMultiChannel", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#merge-to-multichannel-dialog").size() == 1; }));
+	click(app, std::nullopt, "#source-selected");
+	click(app, std::nullopt, "#source-newproject");
+	click(app, std::nullopt, "#merge-ok");
+	REQUIRE(app.waitUntil([&] { return trackNames(app) == std::vector<std::string>{"Guitar"}; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#merge-to-multichannel-dialog").empty(); }));
+	CHECK(app.call("project.location").at("file").is_null());
+	const Json project = app.call("project.get");
+	REQUIRE(project.at("tracks").size() == 1);
+	CHECK(project.at("tracks").at(0).at("name") == "Guitar");
+}

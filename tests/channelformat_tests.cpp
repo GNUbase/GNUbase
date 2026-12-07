@@ -493,6 +493,90 @@ TEST_CASE("track.splitToMono gives a mono file on a multichannel track to its fi
 		ContainsSubstring("multichannel"));
 }
 
+TEST_CASE("track.splitToMono names the split files as nameFormat says", "[integration]")
+{
+	MultiChannel song;
+	const Json guitar = song.track("Guitar", "stereo", song.clip("guitar", 2));
+	const Json track = guitar.at("track").at("id");
+	// What each new track's event plays: the media file of its clip.
+	const auto splitPaths = [&song](const Json& result)
+	{
+		std::vector<std::string> paths;
+		for (const Json& id : result.at("tracks"))
+		{
+			const Json events = song.eventsOn(id);
+			REQUIRE(events.size() == 1);
+			const Json media = song.get("clips", events[0].at("clip")).at("media");
+			paths.push_back(song.get("media", media).at("path").get<std::string>());
+		}
+		return paths;
+	};
+
+	// The default is dash (take-L.wav), as audioFile.import's Name Format.
+	Json result = run(song.client, "track.splitToMono", {{"tracks", {track}}});
+	CHECK(splitPaths(result) ==
+		std::vector<std::string>{
+			(song.media / "Split" / "guitar-L.wav").u8string(), (song.media / "Split" / "guitar-R.wav").u8string()});
+	run(song.client, "history.undo");
+
+	for (const auto& [format, separator] :
+		std::vector<std::pair<std::string, std::string>>{{"underscore", "_"}, {"dot", "."}, {"space", " "}})
+	{
+		INFO(format);
+		result = run(song.client, "track.splitToMono", {{"tracks", {track}}, {"nameFormat", format}});
+		CHECK(splitPaths(result) ==
+			std::vector<std::string>{(song.media / "Split" / ("guitar" + separator + "L.wav")).u8string(),
+				(song.media / "Split" / ("guitar" + separator + "R.wav")).u8string()});
+		run(song.client, "history.undo");
+	}
+}
+
+TEST_CASE(
+	"track.splitToMono and track.mergeToMultiChannel with newProject open a new project with only the resulting tracks",
+	"[integration]")
+{
+	MultiChannel song;
+	const Json guitar = song.track("Guitar", "stereo", song.clip("guitar", 2));
+	song.track("Mono", "mono", song.clip("other", 1));
+	const Json result =
+		run(song.client, "track.splitToMono", {{"tracks", {guitar.at("track").at("id")}}, {"source", "newProject"}});
+	REQUIRE(result.at("tracks").size() == 2);
+	// The new project has only the resulting tracks, and no file.
+	CHECK(song.topTracks() == std::vector<Json>{"Guitar L", "Guitar R"});
+	CHECK(run(song.client, "project.location").at("file").is_null());
+	// The split files are where they were written in the old project's media folder, and the new project plays them.
+	for (size_t c = 0; c < 2; ++c)
+	{
+		INFO(c);
+		const Json events = song.eventsOn(result.at("tracks")[c]);
+		REQUIRE(events.size() == 1);
+		const Json media = song.get("clips", events[0].at("clip")).at("media");
+		CHECK(song.get("media", media).at("path") ==
+			(song.media / "Split" / (c == 0 ? "guitar-L.wav" : "guitar-R.wav")).u8string());
+	}
+	// The clips and media files only the removed tracks used are gone from the pool.
+	const Json project = run(song.client, "project.get");
+	CHECK(project.at("clips").size() == 2);
+	CHECK(project.at("media").size() == 2);
+	// The new project's history starts empty.
+	CHECK_THAT(reject(song.client, "history.undo", Json::object()), ContainsSubstring("nothing to undo"));
+
+	// Merging into a new project leaves only the merged track.
+	MultiChannel song2;
+	const Json left = song2.track("Vox_L", "mono", song2.clip("left", 1));
+	const Json right = song2.track("Vox_R", "mono", song2.clip("right", 1));
+	song2.track("Click", "mono", song2.clip("click", 1));
+	const Json merged = run(song2.client, "track.mergeToMultiChannel",
+		{{"tracks", {left.at("track").at("id"), right.at("track").at("id")}}, {"source", "newProject"}});
+	REQUIRE(merged.at("tracks").size() == 1);
+	CHECK(song2.topTracks() == std::vector<Json>{"Vox"});
+	CHECK(run(song2.client, "project.location").at("file").is_null());
+	const Json events = song2.eventsOn(merged.at("tracks")[0]);
+	REQUIRE(events.size() == 1);
+	const Json media = song2.get("clips", events[0].at("clip")).at("media");
+	CHECK(song2.get("media", media).at("path") == (song2.media / "Merge" / "Vox.wav").u8string());
+}
+
 TEST_CASE("track.mergeToMultiChannel merges mono tracks into multichannel tracks", "[integration]")
 {
 	MultiChannel song;
