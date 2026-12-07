@@ -433,7 +433,7 @@ TEST_CASE("trimmedCurve adds a trim curve to an automation curve", "[unit]")
 		CHECK(result[2].position.value == 100);
 		CHECK(result[2].shape == AutomationShape::Linear);
 		CHECK(result[9].position.value == 800);
-		CHECK(result[9].value == Approx(-12.0 + 1.0 + 4.0 * 800.0 / 1500.0)); // the trim there: 1 + 4 * 800/1500
+		CHECK(result[9].value == Approx(-12.0 + 1.0 + (4.0 * 800.0 / 1500.0))); // the trim there: 1 + 4 * 800/1500
 		CHECK(result[9].terminator);
 		CHECK(result[10].position.value == 2000);
 		CHECK(result[10].value == -15.0);
