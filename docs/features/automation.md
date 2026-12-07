@@ -7,36 +7,36 @@ its own.
 
 - **Automation** (#120) lives in lanes (`AutomationLane`): one per track and target, with a read flag and points. A
 target is the channel's `volume`, `pan` or the combined panner's `panLeft` and `panRight` ([mixer.md](mixer.md)), its
-`mute` button on tracks with audio channels and on MIDI tracks, a parameter of the track's built-in `instrument` (on a
-MIDI track, of the instrument it plays, below), a
-parameter of the built-in `plugin` in one of the channel's slots (`slot` and `parameter`, as `parameter.list` names
-them), a parameter of the channel `strip`'s sections on tracks with audio channels (`parameter`: the pre section, the
-equalizer, the gate, the compressor and the limiter, [channel-strip.md](channel-strip.md)), a parameter of the
-`midiEffect` in one of the MIDI insert or send slots of MIDI and instrument tracks (`number`, 0 to 3 the inserts and 4
-to 7 the sends, and `parameter`, [midi-effects.md](midi-effects.md)), or a MIDI `controller` (number and channel),
-`pitchBend`, `channelPressure` or `polyPressure` (number: the pitch, and channel; #637, which the reference lacks) on
-MIDI and instrument tracks. A point has a position in its track's time base, a value
-in the target's unit (dB for volume, -1 to 1 for the pans, 0 or 1 for mute, the parameter's range, 0 to 1 for MIDI) and
-the shape of the segment that starts at it: `step` holds the value, `linear` ramps to the next point, `curve` bends the
-ramp by `curve` (-1 to 1). As the reference manual describes (p. 870: ramp curves for continuous parameters, step curves
-for on/off ones), mute and the stepped parameters of instruments, plugins, MIDI effects and the channel strip (its
-switches, cut slopes and EQ band types; `parameter.list`, where mute is a parameter too) have step curves: their points
-are always steps with whole values. A mute lane that plays overrides the mute button, which mutes again when the lane
-stops reading or has no points; solo works as before. A file's points of mute and stepped-parameter lanes (from builds
-before #621, other applications or changed by hand) load as steps with whole values. A built-in plugin's lanes have the
-values set for its parameters as static values, and for parameters not set those of the plugin's state, so its state
-keeps the values it holds (the reference manual, p. 872: a parameter without automation keeps its value). A plugin's
-lanes go with it when it is removed or moves to another channel, and stay when it moves to another slot of its channel
-(the reference manual, p. 872), in the same undo step; a duplicated track's lanes automate the copies of its plugins.
-Plugins other than the built-in ones are automated once they report their parameters (#283). Like the track's events,
-points are in ticks on musical tracks, so automation follows the tempo map, and in samples on linear ones, so it keeps
-its time when the tempo changes; switching the time base or the sample rate keeps their time. Points at one position
-play in the order they were added: the last one is the value from there on, which makes jumps. Before the first point a
-lane has the first point's value and after the last point the last one's, unless the project uses virgin territory; a
-terminator point ends the curve up to the next point ([virgin-territory.md](virgin-territory.md), #124). With
-`automation.set` `followsEvents` (a setting, off by default, not part of the project or undo) moving an audio event or a
-MIDI part moves the points in its range with it and replaces the points where it lands, in the same undo step. Besides
-`read`, a lane has `write`, `suspendRead` and `suspendWrite` (below, #122).
+`mute` button on tracks with audio channels and on MIDI tracks, an audio send level (`sendLevel`, `number` 1-8, in dB;
+[routing.md](routing.md)), a parameter of the track's built-in `instrument` (on a MIDI track, of the instrument it
+plays, below), a parameter of the built-in `plugin` in one of the channel's slots (`slot` and `parameter`, as
+`parameter.list` names them), a parameter of the channel `strip`'s sections on tracks with audio channels (`parameter`:
+the pre section, the equalizer, the gate, the compressor and the limiter, [channel-strip.md](channel-strip.md)), a
+parameter of the `midiEffect` in one of the MIDI insert or send slots of MIDI and instrument tracks (`number`, 0 to 3
+the inserts and 4 to 7 the sends, and `parameter`, [midi-effects.md](midi-effects.md)), or a MIDI `controller` (number
+and channel), `pitchBend`, `channelPressure` or `polyPressure` (number: the pitch, and channel; #637, which the
+reference lacks) on MIDI and instrument tracks. A point has a position in its track's time base, a value in the target's
+unit (dB for volume, -1 to 1 for the pans, 0 or 1 for mute, the parameter's range, 0 to 1 for MIDI) and the shape of the
+segment that starts at it: `step` holds the value, `linear` ramps to the next point, `curve` bends the ramp by `curve`
+(-1 to 1). As the reference manual describes (p. 870: ramp curves for continuous parameters, step curves for on/off
+ones), mute and the stepped parameters of instruments, plugins, MIDI effects and the channel strip (its switches, cut
+slopes and EQ band types; `parameter.list`, where mute is a parameter too) have step curves: their points are always
+steps with whole values. A mute lane that plays overrides the mute button, which mutes again when the lane stops reading
+or has no points; solo works as before. A file's points of mute and stepped-parameter lanes (from builds before #621,
+other applications or changed by hand) load as steps with whole values. A built-in plugin's lanes have the values set
+for its parameters as static values, and for parameters not set those of the plugin's state, so its state keeps the
+values it holds (the reference manual, p. 872: a parameter without automation keeps its value). A plugin's lanes go with
+it when it is removed or moves to another channel, and stay when it moves to another slot of its channel (the reference
+manual, p. 872), in the same undo step; a duplicated track's lanes automate the copies of its plugins. Plugins other
+than the built-in ones are automated once they report their parameters (#283). Like the track's events, points are in
+ticks on musical tracks, so automation follows the tempo map, and in samples on linear ones, so it keeps its time when
+the tempo changes; switching the time base or the sample rate keeps their time. Points at one position play in the order
+they were added: the last one is the value from there on, which makes jumps. Before the first point a lane has the first
+point's value and after the last point the last one's, unless the project uses virgin territory; a terminator point ends
+the curve up to the next point ([virgin-territory.md](virgin-territory.md), #124). With `automation.set` `followsEvents`
+(a setting, off by default, not part of the project or undo) moving an audio event or a MIDI part moves the points in
+its range with it and replaces the points where it lands, in the same undo step. Besides `read`, a lane has `write`,
+`suspendRead` and `suspendWrite` (below, #122).
 
 - **A MIDI track's instrument lanes** (#639, which the reference lacks: there the instrument's own track or rack return
 has them). A MIDI track routed to an instrument track or a rack return (`channel.set` `output`) has `instrument` lanes
@@ -127,7 +127,11 @@ instrument.
 
 ## DAWproject
 
-- In DAWproject, automation of volume, pan, mute and MIDI controllers (poly pressure as the `polyPressure` expression with its `key`) is written as track-level `Points`: volume as a linear gain, pan normalized, curves as eight linear pieces, steps as `hold`, mute as `BoolPoint`s of the channel's `Mute` parameter. Reading `project.xml` takes them back, mute's points as steps (also `RealPoint`s, rounded). The combined panner's, the instruments', the plugins', the MIDI effects' and the channel strip's lanes stay in GNUbase's entry.
+- In DAWproject, automation of volume, configured audio send levels, pan, mute and MIDI controllers (poly pressure as
+the `polyPressure` expression with its `key`) is written as track-level `Points`: volume and send levels as linear
+gains, pan normalized, curves as eight linear pieces, steps as `hold`, mute as `BoolPoint`s of the channel's `Mute`
+parameter. Reading `project.xml` takes them back, mute's points as steps (also `RealPoint`s, rounded). The combined
+panner's, the instruments', the plugins', the MIDI effects' and the channel strip's lanes stay in GNUbase's entry.
 
 ## Checks
 - `tests/automation_tests.cpp`: write passes through the engine API with the dummy device running: gestures per write

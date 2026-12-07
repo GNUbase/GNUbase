@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Sends to group and effect channels, and routing that never closes a loop (#108, docs/features/routing.md).
 #include "engine/document/document.h"
+#include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "testutils/heldjob.h"
+#include "testutils/testutils.h"
 #include "testutils/ticks.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -140,6 +142,160 @@ namespace
 	{
 		checkGain(output, [constant](size_t) { return constant; });
 	}
+
+}
+
+TEST_CASE("audio send automation plays sample accurate ramps and returns to the static level",
+	"[integration][send-automation]")
+{
+	const int blockSize = GENERATE(64, 127);
+	const bool pre = GENERATE(false, true);
+	const bool insert = GENERATE(false, true);
+	const bool curved = GENERATE(false, true);
+	Sends mixer(blockSize);
+	run(mixer.client, "track.set", {{"track", mixer.trackId}, {"timeBase", "linear"}});
+	mixer.set({{"volume", -6.0}});
+	if (insert)
+	{
+		const Json slot = run(mixer.client, "plugin.insert", {{"channel", mixer.track}, {"plugin", "builtin:gainPan"}})
+							  .at("slot")
+							  .at("id");
+		gnubase::test::waitForPlugin(mixer.client, slot);
+	}
+	run(mixer.client, "channel.set",
+		sends(mixer.track,
+			{{{"send", 8}, {"destination", mixer.effect}, {"on", true}, {"level", -12.0}, {"preFader", pre}}}));
+	const Json lane = run(mixer.client, "automationLane.add",
+		{{"track", mixer.trackId}, {"target", {{"type", "sendLevel"}, {"number", 8}}}})
+						  .at("lane")
+						  .at("id");
+	run(mixer.client, "automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", -6.0}, {"shape", curved ? "curve" : "linear"}, {"curve", 0.6}},
+					{{"position", 256}, {"value", 0.0}, {"shape", "step"}},
+					{{"position", 511}, {"value", -18.0}, {"shape", "step"}}}}});
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 700}});
+	checkGain(mixer.output(700),
+		[curved, pre](size_t frame)
+		{
+			const auto bend = [curved](size_t at)
+			{
+				const double x = static_cast<double>(at) / 256.0;
+				return curved ? (1.0 - std::exp(-3.6 * x)) / (1.0 - std::exp(-3.6)) : x;
+			};
+			const size_t piece = frame / 64 * 64;
+			const double fraction = static_cast<double>(frame - piece) / 64.0;
+			const double ramp = bend(piece) + ((bend(piece + 64) - bend(piece)) * fraction);
+			double level = gain(-18.0);
+			if (frame < 256)
+				level = gain(-6.0) + ((1.0 - gain(-6.0)) * ramp);
+			else if (frame < 511)
+				level = 1.0;
+			return gain(-6.0) + ((pre ? 1.0 : gain(-6.0)) * level);
+		});
+	run(mixer.client, "automationLane.set", {{"lane", lane}, {"read", false}});
+	run(mixer.client, "audio.render", {{"frames", 300}});
+	const std::vector<float> output = mixer.output(1000);
+	const double staticGain = gain(-6.0) + ((pre ? 1.0 : gain(-6.0)) * gain(-12.0));
+	for (size_t frame = 700 + static_cast<size_t>(blockSize); frame < output.size(); ++frame)
+		CHECK(std::abs(output[frame] - (sine()[frame] * staticGain)) < 1e-6);
+}
+
+TEST_CASE("audio send automation records parameter and channel edits in write passes", "[integration][send-automation]")
+{
+	const std::string mode = GENERATE("touch", "latch", "crossover");
+	Sends mixer;
+	const Json target = {{"type", "sendLevel"}, {"number", 1}};
+	const Json lane =
+		run(mixer.client, "automationLane.add", {{"track", mixer.trackId}, {"target", target}, {"write", true}})
+			.at("lane")
+			.at("id");
+	run(mixer.client, "automation.set", {{"writeMode", mode}});
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 64}});
+	run(mixer.client, "parameter.set", {{"channel", mixer.track}, {"target", target}, {"value", -3.0}});
+	run(mixer.client, "audio.render", {{"frames", 64}});
+	run(mixer.client, "parameter.set", {{"channel", mixer.track}, {"target", {{"type", "pan"}}}, {"value", 0.2}});
+	run(mixer.client, "channel.set", sends(mixer.track, {{{"send", 1}, {"level", -9.0}}}));
+	CHECK(run(mixer.client, "automation.touched").at("touched").at(0).at("target") == target);
+	run(mixer.client, "audio.render", {{"frames", 64}});
+	run(mixer.client, "automation.punchOut", {{"lane", lane}});
+	const Json lanes = run(mixer.client, "automationLane.list", {{"track", mixer.trackId}}).at("lanes");
+	REQUIRE(lanes.size() == 1);
+	const Json& points = lanes.at(0).at("points");
+	CHECK(std::any_of(points.begin(), points.end(), [](const Json& p) { return p.at("value") == -3.0; }));
+	CHECK(std::any_of(points.begin(), points.end(), [](const Json& p) { return p.at("value") == -9.0; }));
+	CHECK(run(mixer.client, "automation.get").at("writingLanes").empty());
+}
+
+TEST_CASE("audio send automation keeps independent sends and respects On and virgin territory",
+	"[integration][send-automation]")
+{
+	const int blockSize = GENERATE(64, 127);
+	Sends mixer(blockSize);
+	run(mixer.client, "track.set", {{"track", mixer.trackId}, {"timeBase", "linear"}});
+	run(mixer.client, "automation.set", {{"virginTerritory", true}});
+	mixer.set({{"sends",
+		{{{"send", 1}, {"destination", mixer.effect}, {"on", true}, {"level", -12.0}},
+			{{"send", 8}, {"destination", mixer.effect}, {"on", false}, {"level", -9.0}}}}});
+	const auto add = [&](int number, double level)
+	{
+		const Json lane = run(mixer.client, "automationLane.add",
+			{{"track", mixer.trackId}, {"target", {{"type", "sendLevel"}, {"number", number}}}})
+							  .at("lane")
+							  .at("id");
+		run(mixer.client, "automationPoint.add",
+			{{"lane", lane},
+				{"points",
+					{{{"position", 256}, {"value", level}, {"shape", "step"}},
+						{{"position", 511}, {"value", level}, {"terminator", true}}}}});
+	};
+	add(1, -6.0);
+	add(8, 0.0); // Off must still silence this send, even while its lane reads unity gain.
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 700}});
+	checkGain(mixer.output(700), [](size_t frame) { return 1.0 + gain(frame >= 256 && frame < 511 ? -6.0 : -12.0); });
+}
+
+TEST_CASE("audio send automation chases a locate and keeps playing across a destination change",
+	"[integration][send-automation]")
+{
+	Sends mixer;
+	run(mixer.client, "track.set", {{"track", mixer.trackId}, {"timeBase", "linear"}});
+	mixer.set({{"sends", {{{"send", 1}, {"destination", mixer.effect}, {"on", true}}}}});
+	const Json lane = run(mixer.client, "automationLane.add",
+		{{"track", mixer.trackId}, {"target", {{"type", "sendLevel"}, {"number", 1}}}})
+						  .at("lane")
+						  .at("id");
+	run(mixer.client, "automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", -6.0}, {"shape", "step"}},
+					{{"position", 512}, {"value", -12.0}, {"shape", "step"}}}}});
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 128}});
+	run(mixer.client, "transport.locate", {{"position", 600}});
+	run(mixer.client, "audio.render", {{"frames", 128}});
+	const ObjectId effect = channelOf(run(mixer.client, "track.add", {{"type", "effect"}}));
+	mixer.set({{"sends", {{{"send", 1}, {"destination", effect}}}}});
+	run(mixer.client, "audio.render", {{"frames", 128}});
+	checkGain(mixer.output(384), [](size_t frame) { return 1.0 + gain(frame < 128 ? -6.0 : -12.0); });
+	mixer.set({{"sends", {{{"send", 1}, {"on", false}}}}});
+	run(mixer.client, "audio.render", {{"frames", 64}});
+	mixer.set({{"sends", {{{"send", 1}, {"on", true}}}}});
+	run(mixer.client, "audio.render", {{"frames", 64}});
+	const std::vector<float> output = mixer.output(512);
+	for (size_t frame = 448; frame < 512; ++frame)
+	{
+		const double sendGain = gain(-12.0) * (static_cast<double>(frame - 447) / 64.0);
+		CHECK(std::abs(output[frame] - (sine()[frame] * (1.0 + sendGain))) < 1e-6);
+	}
+}
+
+namespace
+{
 
 	// The strips whose pre-fader tap mute automation mutes: a stereo channel's; that of a channel with a plugin slot,
 	// whose fader runs in a node of its own (StripPart::Fader); and a mono channel's, whose panner places it on the
@@ -1015,4 +1171,52 @@ TEST_CASE("group and effect tracks go into the project's Group and FX folders", 
 	run(client, "history.undo");
 	const Json undone = run(client, "project.get").at("tracks");
 	CHECK(std::none_of(undone.begin(), undone.end(), [](const Json& track) { return track.at("name") == "FX"; }));
+}
+
+TEST_CASE(
+	"audio send levels are discoverable automation targets and survive project files", "[integration][send-automation]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const Json track = added.at("track").at("id");
+	const Json channel = added.at("channel").at("id");
+	const Json target = {{"type", "sendLevel"}, {"number", 8}};
+	run(client, "project.set", {{"maxVolume", 12.0}});
+	const Json parameters = run(client, "parameter.list", {{"channel", channel}}).at("parameters");
+	CHECK(std::count_if(parameters.begin(), parameters.end(),
+			  [](const Json& item) { return item.at("target").at("type") == "sendLevel"; }) == 8);
+	run(client, "parameter.set", {{"channel", channel}, {"target", target}, {"text", "-12 dB"}});
+	CHECK(
+		run(client, "parameter.get", {{"channel", channel}, {"target", target}}).at("parameter").at("value") == -12.0);
+	const Json lane = run(client, "automationLane.add", {{"track", track}, {"target", target}}).at("lane").at("id");
+	run(client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", -6.0}}}}});
+	run(client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 1000}, {"value", 12.0}}}}});
+	run(client, "project.set", {{"maxVolume", 6.0}});
+	const Json lowered = run(client, "automationLane.list", {{"track", track}}).at("lanes").at(0).at("points");
+	CHECK(lowered.at(1).at("value") == 6.0);
+	const Json targets = run(client, "automationLane.targets", {{"track", track}}).at("targets");
+	const auto found = std::find_if(
+		targets.begin(), targets.end(), [&target](const Json& item) { return item.at("target") == target; });
+	REQUIRE(found != targets.end());
+	CHECK(found->at("group") == "Sends");
+	CHECK(found->at("lane") == lane);
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "send-automation.dawproject").u8string();
+	const Json before = run(client, "project.get");
+	run(client, "project.save", {{"path", path}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", path}});
+	CHECK(run(client, "project.get") == before);
+	Json invalidFile = before;
+	invalidFile.at("automation").at(0).at("target")["number"] = 9;
+	CHECK_THROWS(projectFromJson(invalidFile));
+	for (const int number : {0, 9})
+	{
+		const Json invalid = {{"type", "sendLevel"}, {"number", number}};
+		CHECK(!client.call("automationLane.add", {{"track", track}, {"target", invalid}}).ok());
+		CHECK(!client.call("parameter.get", {{"channel", channel}, {"target", invalid}}).ok());
+	}
+	const Json midi = run(client, "track.add", {{"type", "midi"}});
+	CHECK(!client.call("automationLane.add", {{"track", midi.at("track").at("id")}, {"target", target}}).ok());
 }
