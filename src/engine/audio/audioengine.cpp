@@ -950,6 +950,8 @@ namespace gnubase::engine
 			program->instruments.emplace_back(channel, instrument.channel);
 			for (const auto& entry : instrument.sends)
 				program->midiSendTaps.push_back(entry.second);
+			for (const auto& entry : instrument.soundTaps)
+				program->soundTaps.push_back(entry.second);
 		}
 		attachPorts(snapshot, *program, generation);
 		for (const auto& [channel, sequencer] : program->sequencers)
@@ -1028,6 +1030,16 @@ namespace gnubase::engine
 		return device->second;
 	}
 
+	uint32_t AudioEngine::soundOutputId(const std::string& output)
+	{
+		if (isPortSoundOutput(output))
+			return static_cast<uint32_t>(m_midi.outputSlot(output) + 1);
+		const auto [found, inserted] =
+			m_soundOutputIds.try_emplace(output, static_cast<uint32_t>(m_soundOutputIds.size()) + 1);
+		(void)inserted;
+		return g_instrumentOutputBase + found->second;
+	}
+
 	void AudioEngine::attachPorts(const RenderSnapshot& snapshot, Program& program, uint64_t generation)
 	{
 		// A channel that comes back to its port before its release ran keeps its notes there.
@@ -1068,8 +1080,9 @@ namespace gnubase::engine
 			const std::string own = midiOutputPort(channel);
 			attach(channel.id, node, own, nullptr, {});
 			if (const auto sounds = m_soundPorts.find(channel.id); sounds != m_soundPorts.end())
-				for (const std::string& port : channel.soundPorts)
-					attach(channel.id, node, port, sounds->second, static_cast<uint32_t>(m_midi.outputSlot(port) + 1));
+				for (const std::string& output : channel.soundOutputs)
+					if (isPortSoundOutput(output))
+						attach(channel.id, node, output, sounds->second, soundOutputId(output));
 			for (size_t s = 0; s < channel.midiSends.slots.size(); ++s)
 			{
 				const midi::EffectSlot& send = channel.midiSends.slots[s];
@@ -1230,6 +1243,19 @@ namespace gnubase::engine
 				routed[channel.id] = &channel;
 			}
 
+		// What the drum sounds of each MIDI or instrument channel play on an output of their own is taken out of
+		// the channel's events in every block, for a MIDI output port (attachPorts) or a SoundTap to another
+		// instrument (below). The buffers last across graphs while the channel has sound outputs, so a SoundTap
+		// that stays keeps reading the one its channel's strip fills.
+		std::map<ObjectId, std::shared_ptr<SoundPortEvents>> soundEvents;
+		for (const RenderChannel& channel : snapshot.channels)
+			if (!channel.soundOutputs.empty())
+			{
+				const auto kept = m_soundPorts.find(channel.id);
+				soundEvents.emplace(
+					channel.id, kept != m_soundPorts.end() ? kept->second : std::make_shared<SoundPortEvents>());
+			}
+
 		// A MIDI or instrument track's chase is told by its automation when the track is heard again after playback
 		// moved while it was silent, or ran while it was soloed out or disabled (AutomationPlayer::heardAgain). The
 		// channel's state is there from the graph before, which had the track while it wasn't heard.
@@ -1273,13 +1299,12 @@ namespace gnubase::engine
 			sequence->preControllers = channel.preControllers;
 			sequence->preCompiled = channel.preCompiled;
 			// Resolve snapshot-local output indices on the command thread. Slots never change, so a sounding note
-			// keeps its destination even when a new map has a different list of ports.
+			// keeps its destination even when a new map has a different list of outputs.
 			const auto resolve = [this, &channel](auto& events)
 			{
 				for (auto& event : events)
 					if (event.output > 0)
-						event.output =
-							static_cast<uint32_t>(m_midi.outputSlot(channel.soundPorts.at(event.output - 1)) + 1);
+						event.output = soundOutputId(channel.soundOutputs.at(event.output - 1));
 			};
 			resolve(sequence->notes);
 			resolve(sequence->preNotes);
@@ -1379,6 +1404,9 @@ namespace gnubase::engine
 					sampler->setModulationValues(channel.instrumentParameters);
 				instrument.sources = from;
 				processor = instrument.channel;
+				// Its drum sounds on an output of their own leave for it before its instrument gets them.
+				if (const auto sounds = soundEvents.find(channel.id); sounds != soundEvents.end())
+					instrument.channel->playsSoundPorts(sounds->second);
 				instruments[channel.id] = instrument;
 			}
 			const int source = sourceNode(channel.id);
@@ -1445,10 +1473,59 @@ namespace gnubase::engine
 				if (now->second.sends.count(key) == 0)
 					m_releases.push_back({id, key.first, old.channel, nullptr, tap, nullptr, key.second, generation});
 		}
+
+		// The drum sounds' ways to other instrument tracks, in the order of their nodes (graph::describe). A sound
+		// keeps its way while it plays to the same instrument; one that goes leaves its notes to end there.
+		size_t soundNode = 0;
+		for (const RenderChannel& channel : snapshot.channels)
+		{
+			const auto sounds = soundEvents.find(channel.id);
+			if (sounds == soundEvents.end())
+				continue;
+			std::vector<ObjectId> targets;
+			for (const std::string& output : channel.soundOutputs)
+			{
+				const ObjectId target = instrumentSoundOutput(output);
+				if (target == 0 || std::find(targets.begin(), targets.end(), target) != targets.end())
+					continue;
+				const auto found = std::find_if(snapshot.channels.begin(), snapshot.channels.end(),
+					[target](const RenderChannel& candidate)
+					{ return candidate.id == target && candidate.type == TrackType::Instrument; });
+				if (found == snapshot.channels.end())
+					continue;
+				targets.push_back(target);
+				while (desc.nodes[soundNode].kind != graph::NodeKind::SoundOutput)
+					++soundNode;
+				const uint32_t id = soundOutputId(output);
+				auto tap = std::make_shared<SoundTap>(sounds->second, id);
+				const auto old = m_instruments.find(target);
+				if (old != m_instruments.end() && old->second.channel == instruments.at(target).channel)
+					if (const auto kept = old->second.soundTaps.find({channel.id, id});
+						kept != old->second.soundTaps.end())
+						tap = kept->second;
+				instruments.at(target).soundTaps[{channel.id, id}] = tap;
+				desc.nodes[soundNode++].processor = tap;
+			}
+		}
+		for (const auto& [id, old] : m_instruments)
+		{
+			const auto now = instruments.find(id);
+			if (now == instruments.end() || now->second.channel != old.channel)
+				continue;
+			for (const auto& [key, tap] : old.soundTaps)
+				if (now->second.soundTaps.count(key) == 0)
+				{
+					PendingRelease release{id, key.first, old.channel, nullptr, nullptr, nullptr, 0, generation};
+					release.departedSound = tap;
+					release.soundOutput = key.second;
+					m_releases.push_back(std::move(release));
+				}
+		}
 		m_sequencers = std::move(sequencers);
 		m_inputTransformers = std::move(transformers);
 		m_instruments = std::move(instruments);
 		m_portSends = std::move(portSends);
+		m_soundPorts = std::move(soundEvents);
 		m_opened = snapshot.opened;
 		updateSamples();
 	}
@@ -1561,7 +1638,6 @@ namespace gnubase::engine
 		const RenderSnapshot& snapshot, graph::GraphDesc& desc, const std::vector<GoingSend>& going)
 	{
 		std::map<ObjectId, std::shared_ptr<ChannelState>> states;
-		m_soundPorts.clear();
 		const size_t firstChannel = snapshot.busses.size();
 		std::map<ObjectId, size_t> slotNodes;
 		for (size_t n = 0; n < desc.nodes.size(); ++n)
@@ -1657,11 +1733,8 @@ namespace gnubase::engine
 					: 0;
 				sourceStrip->playsMidiTrack(midiOutput);
 				if (channel.type == TrackType::Midi)
-				{
-					auto sounds = std::make_shared<SoundPortEvents>();
-					sourceStrip->playsSoundPorts(sounds);
-					m_soundPorts.emplace(channel.id, std::move(sounds));
-				}
+					if (const auto sounds = m_soundPorts.find(channel.id); sounds != m_soundPorts.end())
+						sourceStrip->playsSoundPorts(sounds->second);
 			}
 			if (const auto tap = m_renderTaps.find(channel.id); tap != m_renderTaps.end())
 				(tap->second.point == RenderPoint::Source ? sourceStrip : fader)
@@ -1984,6 +2057,8 @@ namespace gnubase::engine
 				return true;
 			if (pending.departedSend)
 				return instrument->second.sends.count({pending.source, pending.sendSlot}) != 0;
+			if (pending.departedSound)
+				return instrument->second.soundTaps.count({pending.source, pending.soundOutput}) != 0;
 			if (pending.departedClick)
 				return m_clickChannel == pending.channel;
 			return instrument->second.sources.count(pending.source) != 0;
@@ -1995,6 +2070,7 @@ namespace gnubase::engine
 		for (const PendingRelease& pending : m_releases)
 		{
 			Release release{pending.channel, pending.departed, pending.departedSend, pending.departedClick, {}, {}, {}};
+			release.departedSound = pending.departedSound;
 			const Instrument& instrument = m_instruments.at(pending.instrument);
 			for (const ObjectId source : instrument.sources)
 			{
@@ -2007,6 +2083,8 @@ namespace gnubase::engine
 			}
 			for (const auto& entry : instrument.sends)
 				release.stayingSends.push_back(entry.second);
+			for (const auto& entry : instrument.soundTaps)
+				release.stayingSounds.push_back(entry.second);
 			result.push_back(std::move(release));
 		}
 		return result;
@@ -2035,14 +2113,17 @@ namespace gnubase::engine
 			}
 			for (const Release& release : program.releases)
 				if (release.departedSend)
-					release.channel->releaseNotesOf(
-						*release.departedSend, release.staying, release.stayingSends, release.passed);
+					release.channel->releaseNotesOf(*release.departedSend, release.staying, release.stayingSends,
+						release.passed, release.stayingSounds);
+				else if (release.departedSound)
+					release.channel->releaseNotesOf(*release.departedSound, release.staying, release.stayingSends,
+						release.passed, release.stayingSounds);
 				else if (release.departedClick)
-					release.channel->releaseNotesOf(
-						*release.departedClick, release.staying, release.stayingSends, release.passed);
+					release.channel->releaseNotesOf(*release.departedClick, release.staying, release.stayingSends,
+						release.passed, release.stayingSounds);
 				else
-					release.channel->releaseNotesOf(
-						*release.departed, release.staying, release.stayingSends, release.passed);
+					release.channel->releaseNotesOf(*release.departed, release.staying, release.stayingSends,
+						release.passed, release.stayingSounds);
 			for (size_t i = 0; i < program.sequencers.size(); ++i)
 				program.sequencers[i].second->playOn(program.destinations[i]);
 			m_started.store(program.generation, std::memory_order_release);
@@ -2092,6 +2173,8 @@ namespace gnubase::engine
 			for (const auto& entry : program.instruments)
 				(*entry.second).reset();
 			for (const auto& tap : program.midiSendTaps)
+				tap->forget();
+			for (const auto& tap : program.soundTaps)
 				tap->forget();
 			for (const auto& state : program.midiStates)
 			{

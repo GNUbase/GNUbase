@@ -18,6 +18,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -1494,13 +1495,37 @@ namespace gnubase::engine
 		uint8_t iNote = 0;    // the note played in that becomes this pitch
 		uint8_t oNote = 0;    // the note that plays
 		int channel = -1;     // 0-15, the MIDI channel it plays on; -1: Any, the note's
-		std::string output;   // the MIDI output it plays on; empty: the track's (Default)
+		std::string output;   // what it plays on instead of the track's output; empty: the track's (Default)
 	};
 
 	inline bool operator==(const DrumSound& a, const DrumSound& b)
 	{
 		return std::tie(a.name, a.snap, a.mute, a.iNote, a.oNote, a.channel, a.output) ==
 			std::tie(b.name, b.snap, b.mute, b.iNote, b.oNote, b.channel, b.output);
+	}
+
+	// Whether a drum sound's output names a MIDI output port: its key in midi.portSettings (backend/out/id), which
+	// always has "/out/", rather than an instrument.
+	inline bool isPortSoundOutput(const std::string& output)
+	{
+		return output.find("/out/") != std::string::npos;
+	}
+
+	// The instrument track's channel that a drum sound's output names, as its decimal id (the reference's Output
+	// choices include instruments, p. 1238); 0 for a MIDI output port or Default.
+	inline ObjectId instrumentSoundOutput(const std::string& output)
+	{
+		if (output.empty() || isPortSoundOutput(output))
+			return 0;
+		try
+		{
+			const unsigned long long id = std::stoull(output);
+			return id <= std::numeric_limits<ObjectId>::max() ? static_cast<ObjectId>(id) : 0;
+		}
+		catch (const std::exception&)
+		{
+			return 0;
+		}
 	}
 
 	inline constexpr int g_drumSounds = 128;

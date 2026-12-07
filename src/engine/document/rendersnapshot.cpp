@@ -243,9 +243,10 @@ namespace gnubase::engine
 		{
 			if (sound == nullptr)
 				return 0;
-			const auto found = std::find(channel.soundPorts.begin(), channel.soundPorts.end(), sound->output);
-			return found == channel.soundPorts.end() ? 0
-													 : static_cast<uint32_t>(found - channel.soundPorts.begin() + 1);
+			const auto found = std::find(channel.soundOutputs.begin(), channel.soundOutputs.end(), sound->output);
+			return found == channel.soundOutputs.end()
+				? 0
+				: static_cast<uint32_t>(found - channel.soundOutputs.begin() + 1);
 		}
 
 		// Adds a part's notes and controllers, cut at the part's end, the notes as the chord track maps them if the
@@ -1106,12 +1107,20 @@ namespace gnubase::engine
 				// What comes in through the I-notes plays only the sounds that Solo Instrument solos (p. 1223), the
 				// drum editor's auditions (drumSounds) every sound that isn't muted.
 				const std::bitset<g_drumSounds> soloed = soloedSounds(project, track.id);
-				if (track.type == TrackType::Midi)
+				// The sounds' own outputs, on a MIDI and on an instrument track alike: a port of their own, or another
+				// instrument than the track's. One that names the track's own output would play there anyway.
+				if (track.type == TrackType::Midi || render.type == TrackType::Instrument)
 					for (const DrumSound& sound : map->sounds)
-						if (!sound.mute && !sound.output.empty() && sound.output != channel.midiPort &&
-							std::find(render.soundPorts.begin(), render.soundPorts.end(), sound.output) ==
-								render.soundPorts.end())
-							render.soundPorts.push_back(sound.output);
+					{
+						const ObjectId instrument = instrumentSoundOutput(sound.output);
+						const bool own = instrument != 0 &&
+							(instrument == channel.output ||
+								(render.type == TrackType::Instrument && instrument == channel.id));
+						if (!sound.mute && !sound.output.empty() && !own && sound.output != channel.midiPort &&
+							std::find(render.soundOutputs.begin(), render.soundOutputs.end(), sound.output) ==
+								render.soundOutputs.end())
+							render.soundOutputs.push_back(sound.output);
+					}
 				const auto plays = [&render](const DrumSound& sound, bool mute)
 				{
 					render.drumInput.push_back(
@@ -1306,7 +1315,7 @@ namespace gnubase::engine
 				continue;
 			RenderChannel unmodified;
 			unmodified.expressionBypass = channel.expressionBypass;
-			unmodified.soundPorts = channel.soundPorts;
+			unmodified.soundOutputs = channel.soundOutputs;
 			compilePart(project, id, compiled, follower(part.track), unmodified, nullptr);
 			channel.preNotes.insert(channel.preNotes.end(), unmodified.notes.begin(), unmodified.notes.end());
 			channel.preExpressions.insert(

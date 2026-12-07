@@ -234,6 +234,8 @@ namespace gnubase::engine
 			std::vector<std::shared_ptr<MidiSendTap>> stayingSends; // the other tracks' MIDI sends still playing there
 			// The notes the staying tracks' strips let through, in their order (InstrumentChannel::PassedNotes).
 			std::vector<InstrumentChannel::PassedNotes> passed;
+			std::shared_ptr<SoundTap> departedSound;              // or a drum sound that played there and goes
+			std::vector<std::shared_ptr<SoundTap>> stayingSounds; // the drum sounds still playing there
 		};
 
 		// What the audio thread runs: the graph and its links to the device, and the releases to do before its first
@@ -290,6 +292,7 @@ namespace gnubase::engine
 			MidiTap::Instruments instruments;                       // for midi.capture
 			std::vector<std::shared_ptr<ChannelState>> midiStates;  // the strips' held notes and deferred controllers
 			std::vector<std::shared_ptr<MidiSendTap>> midiSendTaps; // instrument sends' held notes
+			std::vector<std::shared_ptr<SoundTap>> soundTaps;       // drum sounds' held notes on other instruments
 			// The MIDI channels that play to a MIDI output port: their node, the port's slot and the notes they hold
 			// there (MidiPorts::send), in the order of the channels.
 			std::vector<PortOutput> midiOutputs;
@@ -324,7 +327,9 @@ namespace gnubase::engine
 			std::shared_ptr<MidiSendTap> departedSend;           // or the MIDI send of source's channel that left it
 			std::shared_ptr<metronome::Metronome> departedClick; // or the MIDI click, which left it
 			size_t sendSlot = 0;
-			uint64_t generation = 0; // the first program that has it
+			uint64_t generation = 0;                 // the first program that has it
+			std::shared_ptr<SoundTap> departedSound; // or the drum sound of source's channel that left it
+			uint32_t soundOutput = 0;                // the sound output the departed drum sound played on
 		};
 
 		Json mixdown(const Json& parameters, const Json& project, JobContext* job, MixdownFiles* batch = nullptr);
@@ -371,6 +376,10 @@ namespace gnubase::engine
 		// The MIDI channels of the program that play to MIDI output ports, and the releases of those that left one.
 		void attachPorts(const RenderSnapshot& snapshot, Program& program, uint64_t generation);
 		std::string midiOutputPort(const RenderChannel& channel) const;
+		// Command thread: the stable event output index of a drum sound's output (RenderChannel::soundOutputs): a
+		// MIDI output port's slot plus one, or g_instrumentOutputBase plus an instrument output's index, which the
+		// keys keep for good.
+		uint32_t soundOutputId(const std::string& output);
 		Json devices() const;
 		Json ports() const;                                    // audio.ports
 		Json setPort(Engine& engine, CommandContext& context); // audio.setPort
@@ -610,6 +619,8 @@ namespace gnubase::engine
 			std::set<ObjectId> sources; // the MIDI channels routed to it
 			// The MIDI sends of other tracks that play to it, by channel and slot.
 			std::map<std::pair<ObjectId, size_t>, std::shared_ptr<MidiSendTap>> sends;
+			// The drum sounds of other tracks that play to it, by channel and their resolved output index.
+			std::map<std::pair<ObjectId, uint32_t>, std::shared_ptr<SoundTap>> soundTaps;
 			std::shared_ptr<InstrumentChannel> channel;
 			// A sampler or drum machine, which loads its samples when they change.
 			std::shared_ptr<processors::SamplePlayer> player;
@@ -645,8 +656,14 @@ namespace gnubase::engine
 			std::shared_ptr<ChannelState> state; // the send's MIDI mute, independent of the track's main output
 		};
 		std::map<std::pair<ObjectId, size_t>, PortSend> m_portSends;
-		// The newest program's MIDI tracks whose drum sounds play on MIDI output ports of their own, by channel.
+		// The newest program's MIDI and instrument tracks whose drum sounds play on outputs of their own, by channel.
 		std::map<ObjectId, std::shared_ptr<SoundPortEvents>> m_soundPorts;
+		// The stable event output indices of the drum sound outputs that name an instrument, by their text: a MIDI
+		// output port's index is its port slot plus one below g_instrumentOutputBase, an instrument's is the base plus
+		// its index here. Command thread only; the keys keep their indices for good, so a sounding note keeps its
+		// destination when a map changes.
+		static constexpr uint32_t g_instrumentOutputBase = 0x40000000u;
+		std::map<std::string, uint32_t> m_soundOutputIds;
 		uint64_t m_instrumentSerial = 0; // the last InstrumentChannel::serial given, counting up from 1
 
 		// The metronome lasts across rebuilds; its sounds are compiled again only when they change.
