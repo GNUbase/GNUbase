@@ -1034,3 +1034,91 @@ TEST_CASE("rack freeze controls use the existing dialogs in their own window for
 	app.call("history.undo");
 	REQUIRE(app.waitUntil([&] { return elements(app, freeze + ".checked", window).size() == 1; }));
 }
+
+namespace
+{
+	void soundPresetUi(int view, int height)
+	{
+		test::UiApp app({1024, height});
+		const Json synth =
+			app.call("track.add", {{"type", view == 2 ? "instrument" : "rackInstrument"}, {"instrument", "testSynth"}});
+		const Json channel = synth.at("channel").at("id");
+		const Json target = {{"type", "instrument"}, {"parameter", 0}};
+		app.call("parameter.set", {{"channel", channel}, {"target", target}, {"value", 0.3}});
+		open(app);
+		std::optional<ui::WindowId> window;
+		std::string browser = row(synth) + " .instrument-presets";
+		if (view == 1)
+		{
+			app.keys().run("window.instruments", Json::object(), app.main(), nullptr);
+			REQUIRE(app.waitUntil([&] { return app.appUi().docking().windowOf("instruments") != nullptr; }));
+			const ui::Window* rack = app.appUi().docking().windowOf("instruments");
+			REQUIRE(rack != nullptr);
+			window = rack->id();
+		}
+		else if (view == 2)
+		{
+			window = edit(app, synth);
+			browser = "#instrument-preset-browser";
+		}
+		REQUIRE(app.waitUntil([&] { return elements(app, browser, window).size() == 1; }));
+		click(app, browser, window);
+		REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog", window).size() == 1; }));
+		const Json position = app.call("history.get").at("position");
+		click(app, "#instrument-preset-name", window);
+		app.ui().text(window, "Saved & tone");
+		click(app, "#instrument-preset-save", window);
+		REQUIRE(app.waitUntil([&] { return app.call("instrument.presets").at("presets").size() == 1; }));
+		CHECK(app.call("history.get").at("position") == position);
+		click(app, "#instrument-presets-dialog button[result=cancel]", window);
+		REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog", window).empty(); }));
+		app.call("parameter.set", {{"channel", channel}, {"target", target}, {"value", 0.7}});
+		if (view == 2)
+		{
+			click(app, "#instrument-functions", window);
+			click(app, "#instrument-preset-menu-load", window);
+		}
+		else
+		{
+			click(app, browser, window);
+		}
+		REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog", window).size() == 1; }));
+		const Json choices = test::selectOptions(app, "#instrument-preset-list", window);
+		REQUIRE(choices.size() == 1);
+		CHECK(choices.at(0).at("text") == "Saved & tone");
+		ui::EngineBinding& binding = app.appUi().binding();
+		REQUIRE(app.waitUntil([&] { return binding.waiting() == 0; }));
+		size_t reads = 0;
+		const ui::Subscription counted = binding.onResult("project.get", [&](const engine::Result&) { ++reads; });
+		app.call("channel.set", {{"channel", channel}, {"volume", -12}});
+		const int before = app.call("history.get").at("position").get<int>();
+		click(app, "#instrument-preset-load", window);
+		REQUIRE(app.waitUntil(
+			[&]
+			{
+				return app.call("parameter.get", {{"channel", channel}, {"target", target}})
+						   .at("parameter")
+						   .at("value") == 0.3;
+			}));
+		CHECK(app.call("history.get").at("position").get<int>() == before + 1);
+		REQUIRE(app.waitUntil([&] { return binding.waiting() == 0; }));
+		CHECK(reads == 0);
+		app.call("history.undo");
+		CHECK(app.call("parameter.get", {{"channel", channel}, {"target", target}}).at("parameter").at("value") == 0.7);
+	}
+}
+
+TEST_CASE("the docked rack saves and loads user instrument sound presets", "[ui]")
+{
+	soundPresetUi(0, GENERATE(600, 684));
+}
+
+TEST_CASE("the floating rack saves and loads user instrument sound presets", "[ui]")
+{
+	soundPresetUi(1, GENERATE(600, 684));
+}
+
+TEST_CASE("the instrument panel saves and loads user instrument sound presets", "[ui]")
+{
+	soundPresetUi(2, GENERATE(600, 684));
+}

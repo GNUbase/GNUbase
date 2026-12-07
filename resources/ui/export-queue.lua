@@ -51,7 +51,10 @@ function mixdown.parameters(document)
 	parameters.sampleRate = tonumber(valueOf(document, "mixdown-sample-rate"))
 	parameters.dither = checked(document, "mixdown-dither")
 	parameters.normalize = checked(document, "mixdown-normalize") and tonumber(valueOf(document, "mixdown-peak")) or nil
-	parameters.broadcastWave = mixdown.fileSettings(document).broadcastWave
+	local fileSettings = mixdown.fileSettings(document)
+	for _, key in ipairs({"broadcastWave", "waveExtensible", "rf64", "flacCompression"}) do
+		parameters[key] = fileSettings[key]
+	end
 	parameters.conflicts = valueOf(document, "mixdown-conflicts")
 	parameters.channels = {}
 	for _, id in ipairs(st.channels) do

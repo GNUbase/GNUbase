@@ -159,3 +159,8 @@
 {
 	display: none;
 }
+
+#export-mixdown-dialog .format-option-label
+{
+	margin-left: 6dp;
+}
