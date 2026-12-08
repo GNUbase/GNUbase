@@ -52,6 +52,16 @@ namespace
 		return element(app, selector).value("attributes", Json::object()).contains("checked");
 	}
 
+	Json attributes(test::UiApp& app, const std::string& selector)
+	{
+		return element(app, selector).value("attributes", Json::object());
+	}
+
+	bool disabled(test::UiApp& app, const std::string& selector)
+	{
+		return attributes(app, selector).contains("disabled");
+	}
+
 	void click(test::UiApp& app, const std::string& selector)
 	{
 		app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
@@ -71,6 +81,15 @@ namespace
 		click(app, select);
 		for (int i = 0; i < down; ++i)
 			app.ui().key(std::nullopt, "Down");
+		click(app, select);
+	}
+
+	// As choose, upwards.
+	void chooseUp(test::UiApp& app, const std::string& select, int up)
+	{
+		click(app, select);
+		for (int i = 0; i < up; ++i)
+			app.ui().key(std::nullopt, "Up");
 		click(app, select);
 	}
 
@@ -833,6 +852,168 @@ TEST_CASE("the crossfade editor's displays draw the fade out's and the fade in's
 	crossfade = eventOf(app, events.second).at("crossfade");
 	CHECK_FALSE(crossfade.contains("points"));
 	CHECK_FALSE(crossfade.contains("outPoints"));
+}
+
+TEST_CASE(
+	"the crossfade editor's Equal Gain mode mirrors the fade in's curve in the fade out's fields and display", "[ui]")
+{
+	// Reference manual p. 391: equal gain adjusts the curves so that their sum stays the same, so the fade out plays
+	// the fade in's curve backwards, and an edit of either curve changes both.
+	test::UiApp app({900, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const Events events(app);
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
+	app.call("event.crossfade", {{"events", {events.first, events.second}}});
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	display.select({events.first, events.second});
+	run(app, "audio.crossfade", "#crossfade-editor");
+	CHECK(element(app, "#crossfade-mode").at("value") == "equalGain");
+
+	// Exponential's mirror image is logarithmic, and an edit of the fade out's shape changes the fade in's back.
+	choose(app, "#crossfade-in-shape", 1); // Exponential
+	CHECK(element(app, "#crossfade-out-shape").at("value") == "logarithmic");
+	choose(app, "#crossfade-out-shape", 1); // S-Curve
+	CHECK(element(app, "#crossfade-in-shape").at("value") == "sCurve");
+
+	// A shape without a mirror, Equal Power's, leaves both curves linear, whichever field it is chosen in: the
+	// dialog shows what OK gives.
+	choose(app, "#crossfade-out-shape", 1); // Equal Power
+	for (const char* control : {"#crossfade-in-shape", "#crossfade-out-shape"})
+	{
+		INFO(control);
+		CHECK(attributes(app, control).at("value") == "linear");
+	}
+	for (const char* shownDisplay : {"#crossfade-in-display", "#crossfade-out-display"})
+	{
+		INFO(shownDisplay);
+		CHECK(attributes(app, shownDisplay).at("shape") == "linear");
+	}
+	choose(app, "#crossfade-in-shape", 3); // S-Curve again
+	CHECK(element(app, "#crossfade-out-shape").at("value") == "sCurve");
+
+	// A point drawn in the fade in's display is in the fade out's too, at 1 - position and 1 - gain.
+	app.ui().click(std::nullopt, pointIn(app, "#crossfade-in-display", 0.25, 0.8), ui::MouseButton::Left, 1, {});
+	REQUIRE(shownPoints(app, "#crossfade-out-display").size() == 1);
+	CHECK(near(shownPoints(app, "#crossfade-out-display").at(0), 0.75, 0.2));
+	click(app, "#crossfade-ok");
+	closes(app, "#crossfade-editor");
+	Json crossfade = eventOf(app, events.second).at("crossfade");
+	CHECK(crossfade.at("shape") == "sCurve");
+	CHECK(crossfade.at("outShape") == "sCurve");
+	REQUIRE(crossfade.at("points").size() == 1);
+	CHECK(near(crossfade.at("points").at(0), 0.25, 0.8));
+	REQUIRE(crossfade.at("outPoints").size() == 1);
+	CHECK(near(crossfade.at("outPoints").at(0), 0.75, 0.2));
+
+	// And a point drawn in the fade out's display is in the fade in's, mirrored back.
+	run(app, "audio.crossfade", "#crossfade-editor");
+	app.ui().click(std::nullopt, pointIn(app, "#crossfade-out-display", 0.75, 0.5), ui::MouseButton::Left, 1, {});
+	REQUIRE(shownPoints(app, "#crossfade-in-display").size() == 2);
+	CHECK(near(shownPoints(app, "#crossfade-in-display").at(1), 0.75, 0.5));
+
+	// A point dragged in the fade in's display moves there and in the fade out's, mirrored: the display gives the
+	// drag that moves it the point it drew.
+	app.ui().drag(std::nullopt, pointIn(app, "#crossfade-in-display", 0.25, 0.8),
+		pointIn(app, "#crossfade-in-display", 0.4, 0.6));
+	REQUIRE(shownPoints(app, "#crossfade-in-display").size() == 2);
+	CHECK(near(shownPoints(app, "#crossfade-in-display").at(0), 0.4, 0.6));
+	REQUIRE(shownPoints(app, "#crossfade-out-display").size() == 2);
+	CHECK(near(shownPoints(app, "#crossfade-out-display").at(0), 0.25, 0.5));
+	CHECK(near(shownPoints(app, "#crossfade-out-display").at(1), 0.6, 0.4));
+
+	// A drag out of the display removes the point, and the fade out's, mirrored, goes with it.
+	app.ui().drag(std::nullopt, pointIn(app, "#crossfade-in-display", 0.4, 0.6),
+		pointIn(app, "#crossfade-in-display", 0.5, -0.5));
+	REQUIRE(shownPoints(app, "#crossfade-in-display").size() == 1);
+	CHECK(near(shownPoints(app, "#crossfade-in-display").at(0), 0.75, 0.5));
+	REQUIRE(shownPoints(app, "#crossfade-out-display").size() == 1);
+	CHECK(near(shownPoints(app, "#crossfade-out-display").at(0), 0.25, 0.5));
+	// And the fade out's point dragged out of its display leaves both without points: its display draws the curve
+	// backwards, so its point at 0.25 is at three quarters of the way across.
+	app.ui().drag(std::nullopt, pointIn(app, "#crossfade-out-display", 0.75, 0.5),
+		pointIn(app, "#crossfade-out-display", 0.5, -0.5));
+	CHECK(shownPoints(app, "#crossfade-in-display").empty());
+	CHECK(shownPoints(app, "#crossfade-out-display").empty());
+
+	click(app, "#crossfade-ok");
+	closes(app, "#crossfade-editor");
+	crossfade = eventOf(app, events.second).at("crossfade");
+	CHECK(crossfade.at("shape") == "sCurve");
+	CHECK_FALSE(crossfade.contains("points"));
+	CHECK_FALSE(crossfade.contains("outPoints"));
+}
+
+TEST_CASE("the crossfade editor's Equal Power mode disables the curve fields and displays", "[ui]")
+{
+	// Reference manual p. 391: equal power crossfades' curves can't be reshaped; OK drops the points shown.
+	test::UiApp app({900, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const Events events(app);
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
+	app.call("event.crossfade", {{"events", {events.first, events.second}}});
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	display.select({events.first, events.second});
+	run(app, "audio.crossfade", "#crossfade-editor");
+	app.ui().click(std::nullopt, pointIn(app, "#crossfade-in-display", 0.5, 0.8), ui::MouseButton::Left, 1, {});
+	REQUIRE(shownPoints(app, "#crossfade-in-display").size() == 1);
+	choose(app, "#crossfade-mode", 1); // Equal Power
+	for (const char* control : {"#crossfade-in-shape", "#crossfade-out-shape", "#crossfade-in-interpolation",
+			 "#crossfade-out-interpolation", "#crossfade-in-display", "#crossfade-out-display"})
+	{
+		INFO(control);
+		CHECK(disabled(app, control));
+	}
+
+	// The displays and fields show the quarter sines then, without the point drawn before: OK drops no curve the
+	// dialog still shows.
+	for (const char* shownDisplay : {"#crossfade-in-display", "#crossfade-out-display"})
+	{
+		INFO(shownDisplay);
+		CHECK(attributes(app, shownDisplay).at("shape") == "equalPower");
+		CHECK(shownPoints(app, shownDisplay).empty());
+	}
+	CHECK(attributes(app, "#crossfade-in-shape").at("value") == "equalPower");
+	CHECK(attributes(app, "#crossfade-out-shape").at("value") == "equalPower");
+
+	// The displays take no clicks, so no point is added.
+	app.ui().click(std::nullopt, pointIn(app, "#crossfade-in-display", 0.2, 0.2), ui::MouseButton::Left, 1, {});
+	CHECK(shownPoints(app, "#crossfade-in-display").empty());
+
+	// Custom shows the curves put aside again, the point among them, and Equal Power hides them again.
+	choose(app, "#crossfade-mode", 1); // Custom
+	REQUIRE(shownPoints(app, "#crossfade-in-display").size() == 1);
+	CHECK(near(shownPoints(app, "#crossfade-in-display").at(0), 0.5, 0.8));
+	CHECK(attributes(app, "#crossfade-in-display").at("shape") == "linear");
+	CHECK(attributes(app, "#crossfade-in-shape").at("value") == "linear");
+	chooseUp(app, "#crossfade-mode", 1); // Equal Power again
+	CHECK(disabled(app, "#crossfade-in-shape"));
+	CHECK(shownPoints(app, "#crossfade-in-display").empty());
+
+	click(app, "#crossfade-ok");
+	closes(app, "#crossfade-editor");
+	Json crossfade = eventOf(app, events.second).at("crossfade");
+	CHECK(crossfade.at("mode") == "equalPower");
+	CHECK(crossfade.at("shape") == "equalPower");
+	CHECK(crossfade.at("outShape") == "equalPower");
+	CHECK_FALSE(crossfade.contains("points"));
+	CHECK_FALSE(crossfade.contains("outPoints"));
+
+	// Custom again: the fields and displays take edits, and OK sends the points drawn.
+	run(app, "audio.crossfade", "#crossfade-editor");
+	CHECK(disabled(app, "#crossfade-in-shape"));
+	CHECK(attributes(app, "#crossfade-in-display").at("shape") == "equalPower");
+	CHECK(shownPoints(app, "#crossfade-in-display").empty());
+	choose(app, "#crossfade-mode", 1); // Custom
+	CHECK_FALSE(disabled(app, "#crossfade-in-shape"));
+	CHECK_FALSE(disabled(app, "#crossfade-in-display"));
+	app.ui().click(std::nullopt, pointIn(app, "#crossfade-in-display", 0.5, 0.8), ui::MouseButton::Left, 1, {});
+	REQUIRE(shownPoints(app, "#crossfade-in-display").size() == 1);
+	click(app, "#crossfade-ok");
+	closes(app, "#crossfade-editor");
+	crossfade = eventOf(app, events.second).at("crossfade");
+	CHECK(crossfade.at("mode") == "custom");
+	REQUIRE(crossfade.at("points").size() == 1);
+	CHECK(near(crossfade.at("points").at(0), 0.5, 0.8));
 }
 
 TEST_CASE("the crossfade editor's Nudge buttons move the crossfade's area or the audio fading in", "[ui]")

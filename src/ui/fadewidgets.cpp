@@ -70,7 +70,8 @@ namespace gnubase::ui
 		// name as audioEvent.setFades takes it) or its points (points, see parsePoints) and interpolation, the points
 		// as handles. A press on a point grabs it, elsewhere it adds one there; a drag moves it between its neighbours,
 		// and a release outside the display removes it. Each change sets points and sends a "change" event with them
-		// as "value". The curve and the handles are <curve> elements, which the themes style.
+		// as "value". A disabled display takes no edits. The curve and the handles are <curve> elements, which the
+		// themes style.
 		class FadeDisplay final : public Rml::Element
 		{
 		public:
@@ -204,6 +205,13 @@ namespace gnubase::ui
 
 			void listen(Rml::Event& event)
 			{
+				// A disabled display takes no edits (the crossfade editor's equal power mode).
+				if (HasAttribute("disabled"))
+				{
+					m_grabbed.reset();
+					m_outside = false;
+					return;
+				}
 				if (event == Rml::EventId::Mousedown && event.GetParameter("button", 0) == 0)
 				{
 					press(event);

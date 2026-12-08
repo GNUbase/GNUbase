@@ -835,6 +835,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         ("part-contents", {"color": c["text"], "stroke-color": c["textMuted"],
                            "stroke-width": f"{widths['hairline']}dp"}),
         ("curve", {"stroke-color": c["accent2"], "stroke-width": f"{widths['focus']}dp"}),
+        # A fade display that takes no edits, as the crossfade editor's equal power mode has it (docs/features/
+        # widgets.md), in the muted color.
+        ("fadedisplay[disabled] curve", {"color": c["textMuted"], "stroke-color": c["textMuted"]}),
         ("ruler", {"color": c["textMuted"], "stroke-color": c["border"], "stroke-width": f"{widths['hairline']}dp",
                    "font-size": f"{sizes['small']}dp"}),
         # The event display (docs/features/event-display.md): overview line, ruler, lanes and cursors
