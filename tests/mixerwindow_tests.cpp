@@ -965,29 +965,58 @@ TEST_CASE("a mixer window's History tab lists the mixer parameter changes and un
 	REQUIRE(app.waitUntil([&] { return app.call("history.get").at("position") == 5; }));
 	CHECK(channelJson(app, a.channel).value("pan", 0.0) == 0.5);
 
-	// Alt+Z undoes and Alt+Shift+Z redoes (p. 450).
+	// Alt+Z undoes and Alt+Shift+Z redoes the last parameter change (p. 450).
 	app.ui().key(window, "Alt+Z");
 	REQUIRE(app.waitUntil([&] { return app.call("history.get").at("position") == 4; }));
 	app.ui().key(window, "Alt+Shift+Z");
 	REQUIRE(app.waitUntil([&] { return app.call("history.get").at("position") == 5; }));
 
-	// Dragging the line up above the first change undoes everything up to there (p. 443), and down below the last
-	// one redoes it all.
-	const auto point = [](int x, int y) { return ui::Target{"", 0, ui::Point{x, y}}; };
-	const auto boxOf = [](const Json& element, const char* key) { return element.at("box").at(key).get<int>(); };
+	// A change that is no mixer parameter change comes on top: the mixer's Undo and Redo are disabled then, and
+	// Alt+Z leaves the change alone.
+	app.call("track.set", {{"track", b.track}, {"name", "B3"}});
+	REQUIRE(app.waitUntil([&] { return app.call("history.get").at("position") == 6; }));
+	const auto trackName = [&]
 	{
-		const Json rows = elements(app, window, ".mixer-history-step");
-		REQUIRE(rows.size() == 2);
-		const int x = boxOf(rows[0], "x") + (boxOf(rows[0], "width") / 2);
-		app.ui().drag(window, {".mixer-history-grip", 0, std::nullopt}, point(x, boxOf(rows[0], "y") + 1));
-	}
-	REQUIRE(app.waitUntil([&] { return app.call("history.get").at("position") == 0; }));
+		const Json project = app.call("project.get");
+		for (const Json& each : project.at("tracks"))
+			if (each.at("id").get<uint64_t>() == b.track)
+				return each.at("name").get<std::string>();
+		return std::string();
+	};
 	REQUIRE(app.waitUntil(
 		[&]
 		{
-			const Json rows = elements(app, window, ".mixer-history-step");
-			return rows.size() == 2 && has(rows[0], "undone") && has(rows[1], "undone");
+			return element(app, window, "#mixer-undo").at("attributes").contains("disabled") &&
+				element(app, window, "#mixer-redo").at("attributes").contains("disabled");
 		}));
+	app.ui().key(window, "Alt+Z");
+	app.ui().key(window, "Alt+Shift+Z");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(app.call("history.get").at("position") == 6);
+	CHECK(trackName() == "B3");
+
+	// A jump in the tab never crosses a step it doesn't list: clicking the first row would undo the rename too, so
+	// nothing moves.
+	click(app, window, ".mixer-history-step", 0);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(app.call("history.get").at("position") == 6);
+	CHECK(trackName() == "B3");
+
+	// With the rename undone by the plain undo, the mixer's Undo is enabled again and Alt+Z takes the last parameter
+	// change back.
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return app.call("history.get").at("position") == 5; }));
+	REQUIRE(app.waitUntil([&] { return !element(app, window, "#mixer-undo").at("attributes").contains("disabled"); }));
+	app.ui().key(window, "Alt+Z");
+	REQUIRE(app.waitUntil([&] { return app.call("history.get").at("position") == 4; }));
+	// The tab's own state follows, so that a drag counts from the position it shows.
+	REQUIRE(app.waitUntil([&] { return has(elements(app, window, ".mixer-history-step")[1], "undone"); }));
+	CHECK(channelJson(app, a.channel).value("pan", 0.0) == 0.0);
+
+	// Dragging the line down below the last change redoes it (p. 443); up above the first one would cross the track
+	// rename and the track adds, so it is refused.
+	const auto point = [](int x, int y) { return ui::Target{"", 0, ui::Point{x, y}}; };
+	const auto boxOf = [](const Json& element, const char* key) { return element.at("box").at(key).get<int>(); };
 	{
 		const Json rows = elements(app, window, ".mixer-history-step");
 		REQUIRE(rows.size() == 2);
@@ -997,6 +1026,20 @@ TEST_CASE("a mixer window's History tab lists the mixer parameter changes and un
 	}
 	REQUIRE(app.waitUntil([&] { return app.call("history.get").at("position") == 5; }));
 	CHECK(channelJson(app, a.channel).value("pan", 0.0) == 0.5);
+	{
+		const Json rows = elements(app, window, ".mixer-history-step");
+		REQUIRE(rows.size() == 2);
+		const int x = boxOf(rows[0], "x") + (boxOf(rows[0], "width") / 2);
+		app.ui().drag(window, {".mixer-history-grip", 0, std::nullopt}, point(x, boxOf(rows[0], "y") + 1));
+	}
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(app.call("history.get").at("position") == 5);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json rows = elements(app, window, ".mixer-history-step");
+			return rows.size() == 2 && has(rows[0], "done") && has(rows[1], "done");
+		}));
 }
 
 TEST_CASE("Find Track/Channel lists the channels, narrows them as typed and shows the one picked", "[ui]")

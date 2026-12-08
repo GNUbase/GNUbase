@@ -64,7 +64,9 @@ shows it in a dialog from Edit > History; GNUbase shows it as the panel History 
 - **Mixer parameter changes.** Each step in `history.get` also says `mixer`, whether it changed mixer parameters (p.
   450): volume, pan, routing, the pre section, EQ, the strip, sends, inserts or a bus's fader, that is, a change of
   channels, slots or busses and nothing else. A mixer window's History tab lists those steps
-  ([mixer-window.md](mixer-window.md), pp. 443-444).
+  ([mixer-window.md](mixer-window.md), pp. 443-444), and `mixer.undo` and `mixer.redo` move only such steps, like the
+  tab's and the mixer toolbar's Undo and Redo (pp. 443-444, 450): they refuse a jump that would cross a step with no
+  `mixer`, so they never undo another client's event edit.
 - **Joining steps.** Each step has an id in `history.get`, growing with each new step. `history.join` with `after`, an
   id, and `action` joins the done steps whose id is greater into one step named action, so that a client's several
   commands are undone and redone at once: a user script is one undo step this way ([scripts.md](scripts.md)). Steps
@@ -78,7 +80,8 @@ shows it in a dialog from Edit > History; GNUbase shows it as the panel History 
 - **Not yet:** the maximum number of undo steps in the preferences (p. 112), which `history.set` already sets; and a
   wider default for the panel, whose zone the user sizes with its splitter.
 - **Tests:** `tests/history_tests.cpp` checks merged transactions: one undo step per key, none after another step or an
-  undo, and none for a gesture that ends where it started; and joined steps: one undo and one redo for three steps,
+  undo, none for a gesture that ends where it started, and `mixer.undo` and `mixer.redo` moving only steps with `mixer`
+  and refusing the ones that would cross a step without it; and joined steps: one undo and one redo for three steps,
   none for steps that end where they started, undone steps kept, and the steps found by id after the oldest were
   dropped. `tests/historypanel_tests.cpp` opens the panel through its UI
   command in the app's project window and drives it with `ui::Automation`: it lists the steps with their action, time

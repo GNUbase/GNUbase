@@ -214,9 +214,10 @@ namespace gnubase::ui
 			// Edit
 			{"Mod+Z", "history.undo"},
 			{"Mod+Shift+Z", "history.redo"},
-			// The mixer's Undo and Redo of its parameter changes (reference manual p. 450).
-			{"Alt+Z", "history.undo"},
-			{"Alt+Shift+Z", "history.redo"},
+			// The mixer's Undo and Redo of its parameter changes (reference manual p. 450): they move only steps
+			// that changed mixer parameters, unlike Mod+Z and Mod+Shift+Z.
+			{"Alt+Z", "mixer.undo"},
+			{"Alt+Shift+Z", "mixer.redo"},
 		};
 		// To Marker 1 to 9: Shift with a digit, and from 3 on the keypad's digits too.
 		for (int number = 1; number <= 9; ++number)

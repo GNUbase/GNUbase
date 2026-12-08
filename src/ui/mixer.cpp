@@ -812,8 +812,7 @@ namespace gnubase::ui
 					}
 					else
 					{
-						showHistoryButtons(!changed.data.at("undo").is_null(), !changed.data.at("redo").is_null());
-						requestHistory();
+						requestHistory(); // its answer enables the Undo and Redo if the adjacent step is a mixer's
 					}
 					const std::vector<engine::Event> steps = m_channelSteps.settle(
 						changed, {"channel.changed", "bus.changed", "bus.volume.changed", "bus.sections.changed"});
@@ -938,15 +937,7 @@ namespace gnubase::ui
 		{
 			requestView();
 			// The toolbar's Undo and Redo start as the history says (reference manual pp. 443-444, 450).
-			m_binding.send("history.get", Json::object(),
-				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
-				{
-					if (!alive.expired() && result.ok())
-					{
-						const int position = result.value.at("position").get<int>();
-						showHistoryButtons(position > 0, position < static_cast<int>(result.value.at("steps").size()));
-					}
-				});
+			requestHistory();
 		}
 		requestProject();
 	}
@@ -1096,8 +1087,6 @@ namespace gnubase::ui
 
 	void Mixer::requestHistory()
 	{
-		if (m_history == nullptr)
-			return;
 		m_binding.send("history.get", Json::object(),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
@@ -1108,13 +1097,19 @@ namespace gnubase::ui
 
 	void Mixer::showHistoryList(const Json& history)
 	{
+		m_historySteps = history.at("steps");
+		m_historyPosition = history.at("position").get<int>();
+		// The toolbar's Undo and Redo are enabled only when the step next to the position changed mixer parameters
+		// (reference manual pp. 443-444, 450).
+		showHistoryButtons(m_historyPosition > 0 &&
+				m_historySteps.at(static_cast<size_t>(m_historyPosition - 1)).at("mixer").get<bool>(),
+			m_historyPosition < static_cast<int>(m_historySteps.size()) &&
+				m_historySteps.at(static_cast<size_t>(m_historyPosition)).at("mixer").get<bool>());
 		Rml::Element* element = m_history.get();
 		Rml::Element* done = element != nullptr ? element->QuerySelector(".mixer-history-done") : nullptr;
 		Rml::Element* undone = element != nullptr ? element->QuerySelector(".mixer-history-undone") : nullptr;
 		if (done == nullptr || undone == nullptr)
 			return;
-		m_historySteps = history.at("steps");
-		m_historyPosition = history.at("position").get<int>();
 		m_historyMixer.clear();
 		std::string doneRml;
 		std::string undoneRml;
@@ -1142,9 +1137,16 @@ namespace gnubase::ui
 	{
 		if (position < 0 || position > static_cast<int>(m_historySteps.size()) || position == m_historyPosition)
 			return;
+		// A jump never crosses a step the tab doesn't list (reference manual pp. 443-444): the mixer's undo and
+		// redo refuse those, and so does the tab before it sends.
+		const int from = std::min(position, m_historyPosition);
+		const int to = std::max(position, m_historyPosition);
+		for (int i = from; i < to; ++i)
+			if (!m_historySteps.at(static_cast<size_t>(i)).at("mixer").get<bool>())
+				return;
 		const int steps = position - m_historyPosition;
 		m_historyPosition = position; // so that a second click before the answer counts from here
-		m_binding.send(steps < 0 ? "history.undo" : "history.redo", {{"steps", std::abs(steps)}},
+		m_binding.send(steps < 0 ? "mixer.undo" : "mixer.redo", {{"steps", std::abs(steps)}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (!alive.expired() && !result.ok())
@@ -3115,7 +3117,7 @@ namespace gnubase::ui
 				// The mixer history's Undo and Redo (reference manual pp. 443-444, 450); the click may be on
 				// the button's icon.
 				if (!button->HasAttribute("disabled"))
-					m_binding.send(button->GetId() == "mixer-undo" ? "history.undo" : "history.redo");
+					m_binding.send(button->GetId() == "mixer-undo" ? "mixer.undo" : "mixer.redo");
 			}
 			else if (m_history && event.GetCurrentElement() == m_history.get())
 			{

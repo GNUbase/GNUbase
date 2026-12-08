@@ -65,7 +65,8 @@ control's last step answered, its strip shows the engine's value; a refused one 
     #mixer-filter            Set Channel Type Filter, menu #mixer-filter-menu; .checked while a type is hidden
     #mixer-agents            Set Channel Visibility Agents, menu #mixer-agents-menu
     #mixer-find              Find Track/Channel, the selector #mixer-find-menu
-    #mixer-undo, #mixer-redo  the history's Undo and Redo (pp. 443-444, 450), disabled while there is none
+    #mixer-undo, #mixer-redo  the mixer's Undo and Redo (pp. 443-444, 450), disabled unless the step next to the
+                             position changed mixer parameters
     #mixer-save-snapshot     Save Mixer Snapshot, and #mixer-snapshot-functions with its menu #mixer-snapshot-menu
                              (mixer-snapshots.md)
     button[zoom]             the zoom palette: width-, width+, height-, height+, disabled at the ends
@@ -146,9 +147,11 @@ control's last step answered, its strip shows the engine's value; a refused one 
   steps that changed mixer parameters (`history.get`'s `mixer`, [edit-history.md](edit-history.md)), each a row
   (`.mixer-history-step[history-step=<position>]`, `.done` or `.undone`) with its action and time. The line between the
   done and the undone ones (`.mixer-history-grip` with `.mixer-history-line`) is dragged up to undo and down to redo,
-  and a click on a row undoes or redoes up to it; each is one `history.undo` or `history.redo` with `steps`. The
-  toolbar's Undo and Redo (`#mixer-undo`, `#mixer-redo`) send them, disabled while there is none, and Alt+Z and
-  Alt+Shift+Z run them (p. 450). The history is not saved with the project.
+  and a click on a row undoes or redoes up to it; each is one `mixer.undo` or `mixer.redo` with `steps`, which the engine
+  refuses when a step in between changed no mixer parameters, so a jump never crosses a step the tab doesn't list.
+  The toolbar's Undo and Redo (`#mixer-undo`, `#mixer-redo`) send `mixer.undo` and `mixer.redo`, disabled unless the
+  step next to the position changed mixer parameters, and Alt+Z and Alt+Shift+Z run them (p. 450). The history is not
+  saved with the project.
 - **Functions menu** (pp. 461-462): Copy First Selected Channel's Settings (`channel.copySettings` of the leftmost
   selected channel with settings) and Paste Settings to Selected Channels (`channel.pasteSettings` on the selected
   ones), which leave out MIDI and VCA channels and busses and are disabled while no such channel is selected; Zoom, the
@@ -288,8 +291,9 @@ places are kept in `ui.layout` and workspaces ([workspaces.md](workspaces.md)).
 - `tests/mixerwindow_tests.cpp` drives the app with `ui::Automation`: the Zones tab in a window's left zone locks a
   channel to the left or right of the fader section, where its strip stays out of the scrolling and shown while
   hidden, and takes the lock off again; the History tab lists the mixer parameter changes with the line between the
-  done and the undone ones, a click on a row and a drag of the line undo and redo up to there, and the toolbar's Undo
-  and Redo with Alt+Z and Alt+Shift+Z work; F3 opens a mixer window with the busses and the
+  done and the undone ones, a click on a row and a drag of the line undo and redo up to there without ever crossing a
+  step the tab doesn't list, and the toolbar's Undo and Redo with Alt+Z and Alt+Shift+Z move only mixer parameter
+  changes, disabled while the adjacent step is none; F3 opens a mixer window with the busses and the
   channels in the track list's order and closes it again; tracks added, renamed, moved and removed by the engine show at
   once; the fader, the dB text and the mute and solo buttons both ways; two windows, the Visibility tab and the type
   filter hiding channels in one window only, Show All Channels and undoing and redoing it, and `mixer.set` from the
