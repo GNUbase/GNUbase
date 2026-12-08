@@ -3646,6 +3646,8 @@ namespace gnubase::engine
 					note.probability = unitValue(item, "probability", name);
 				note.velocityVariance = item.value("velocityVariance", 0.0);
 				require(std::abs(note.velocityVariance) <= 1.0, name + ".velocityVariance must be -1 to 1");
+				requireRange(item.value("voice", int64_t{-1}), -1, 3, name + ".voice");
+				note.voice = static_cast<int8_t>(item.value("voice", -1));
 				note.mute = item.value("mute", false);
 				note.articulations = item.value("articulations", std::vector<std::string>());
 				note.mutedArticulations = mutedArticulationsFrom(item, note, name);
@@ -6147,20 +6149,22 @@ namespace gnubase::engine
 				objectSchema({{"part", idSchema}}, {"part"}), noResult, false},
 			removeMidiPart);
 
-		const Json note =
-			objectSchema({{"position", integerSchema}, {"length", integerSchema}, {"pitch", integerSchema},
-							 {"velocity", numberSchema}, {"releaseVelocity", numberSchema}, {"channel", integerSchema},
-							 {"probability", numberSchema}, {"velocityVariance", numberSchema}, {"mute", booleanSchema},
-							 {"articulations", arraySchema(stringSchema)},
-							 {"mutedArticulations", arraySchema(stringSchema)}, {"expressions", expressionsSchema()}},
-				{"position", "length", "pitch", "velocity"});
+		const Json note = objectSchema(
+			{{"position", integerSchema}, {"length", integerSchema}, {"pitch", integerSchema},
+				{"velocity", numberSchema}, {"releaseVelocity", numberSchema}, {"channel", integerSchema},
+				{"probability", numberSchema}, {"velocityVariance", numberSchema}, {"voice", integerSchema},
+				{"mute", booleanSchema}, {"articulations", arraySchema(stringSchema)},
+				{"mutedArticulations", arraySchema(stringSchema)}, {"expressions", expressionsSchema()}},
+			{"position", "length", "pitch", "velocity"});
 		add(engine,
 			{"note.add", 1,
 				"Adds notes to a MIDI part: position from the part's start and length in ticks, each at most the "
 				"longest project's end (see audioEvent.add), pitch 0-127, velocity 0-1, release (note-off) velocity "
 				"0-1 (default 0.5), MIDI channel 0-15 (default 0), play probability 0-1, the chance that the note "
 				"plays (default 1), and velocity variance -1 to 1, the share by which playback raises (positive) or "
-				"lowers (negative) its velocity at most (default 0); mute, true for a note that doesn't play (the mute "
+				"lowers (negative) its velocity at most (default 0); voice, -1 for none (the default) or 0 soprano to "
+				"3 bass, the voice of the chord track's voicing that Assign Voices to Notes gives the note (p. 1342); "
+				"mute, true for a note that doesn't play (the mute "
 				"tool's, default false). articulations are the attributes of the track's articulation map "
 				"(articulationMap.add) that the note has, by name, and mutedArticulations those of them that are "
 				"muted, as the mute tool mutes them: they select no sound slot. expressions are its per-note "

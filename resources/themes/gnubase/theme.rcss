@@ -873,6 +873,10 @@
 		border-color: #f1f4ff;
 		background-color: #f1f4ff33;
 	}
+	.event-display .range-selection .range-volume
+	{
+		background-color: #10dff2;
+	}
 	.event-display .tool-rectangle
 	{
 		border-width: 1dp;

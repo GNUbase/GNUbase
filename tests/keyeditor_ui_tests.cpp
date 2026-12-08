@@ -3438,7 +3438,8 @@ TEST_CASE("the event colors menu colors notes by velocity, pitch, channel or gri
 {
 	// Velocity, the scheme at first, Pitch, Channel and Grid Match (reference manual pp. 1133-1136): each note in the
 	// color of its velocity's range, its pitch class, its channel or its grid position, the cell within its bar when
-	// it starts on the quantize grid, the palette's last color when it starts off it (ui.eventColors). Setup opens the
+	// it starts on the quantize grid, the palette's last color when it starts off it, its assigned voice, or whether
+	// it matches the chord event playing at its start, its scale, both or neither (ui.eventColors). Setup opens the
 	// scheme's dialog of colors, whose OK keeps the picker's changes and Cancel drops them; Part and Sound Slot have
 	// no Setup. There is no Default.
 	Fixture f;
@@ -3537,6 +3538,59 @@ TEST_CASE("the event colors menu colors notes by velocity, pitch, channel or gri
 	changed["gridMatch"][1] = "#101010";
 	CHECK(f.app.call("settings.get", {{"key", "ui.eventColors"}}).at("value") == changed);
 	CHECK(color(ids[0]) == colors.at("gridMatch").at(0));
+
+	// Voice (p. 1133): a note in the color of its assigned voice (soprano 0 to bass 3), one without a voice in the
+	// style sheets'. Voice's setup: a color per voice; the picker recolors the selected one, and OK keeps it.
+	f.app.call("note.set",
+		{{"part", f.part},
+			{"notes",
+				{{{"id", ids[0]}, {"voice", 0}}, {{"id", ids[1]}, {"voice", 3}}, {{"id", ids[2]}, {"voice", 1}}}}});
+	choose("[event-colors=voice]");
+	REQUIRE(f.app.waitUntil([&] { return color(ids[0]) == colors.at("voice").at(0); }));
+	CHECK(color(ids[1]) == colors.at("voice").at(3));
+	CHECK(color(ids[2]) == colors.at("voice").at(1));
+	CHECK(color(ids[3]).empty()); // no voice assigned
+	CHECK(f.view().at("eventColors") == "voice");
+	choose("[event-colors-setup]");
+	REQUIRE(f.app.waitUntil(open));
+	CHECK(f.elements("#event-colors-dialog .dialog-titlebar").at(0).value("text", "") == "Voice Colors Setup");
+	REQUIRE(f.elements("#event-colors-list > listitem").size() == 4);
+	f.click(of("#event-colors-list > listitem[value=\"2\"]"));
+	recolor("#0a0b0c");
+	f.click(of("#event-colors-ok"));
+	REQUIRE(f.app.waitUntil([&] { return !open(); }));
+	REQUIRE(f.app.waitUntil([&] { return color(ids[2]) == "#0a0b0c"; }));
+	changed["voice"][1] = "#0a0b0c";
+	CHECK(f.app.call("settings.get", {{"key", "ui.eventColors"}}).at("value") == changed);
+
+	// Scale/Chords (pp. 1133, 1205-1207): a note in the color of whether it matches the chord event playing at its
+	// start, its scale, both or neither, as the Scale Assistant's Use Chord Track takes the current chord and scale.
+	// Here a C major chord over a C minor scale: C in both, C# in neither, D in the scale only, E in the chord only.
+	f.app.call("chord.add", {{"position", 0}, {"chord", "C"}});
+	f.app.call("chord.add", {{"position", 0}, {"scale", "C minor"}});
+	f.app.call("chord.setTrack", {{"automaticScales", false}});
+	choose("[event-colors=scaleChords]");
+	REQUIRE(f.app.waitUntil([&] { return color(ids[0]) == colors.at("scaleChords").at(0); })); // C
+	CHECK(color(ids[1]) == colors.at("scaleChords").at(3));                                    // C#: in neither
+	CHECK(color(ids[2]) == colors.at("scaleChords").at(2));                                    // D: in the scale only
+	CHECK(color(ids[3]) == colors.at("scaleChords").at(2)); // D#: in the scale only, C minor's third
+	CHECK(color(ids[4]) == colors.at("scaleChords").at(1)); // E: in the chord only
+	CHECK(color(ids[5]) == colors.at("scaleChords").at(2)); // F: in the scale only
+	CHECK(f.view().at("eventColors") == "scaleChords");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.elements("#key-event-colors-menu menuitem[event-colors-setup][disabled]").empty()); // it has a setup
+	// Its setup: four colors; Cancel drops the picker's change.
+	choose("[event-colors-setup]");
+	REQUIRE(f.app.waitUntil(open));
+	CHECK(
+		f.elements("#event-colors-dialog .dialog-titlebar").at(0).value("text", "") == "Chord and Scale Colors Setup");
+	REQUIRE(f.elements("#event-colors-list > listitem").size() == 4);
+	f.click(of("#event-colors-list > listitem[value=\"4\"]"));
+	recolor("#0d0e0f");
+	f.click(of("#event-colors-cancel"));
+	REQUIRE(f.app.waitUntil([&] { return !open(); }));
+	CHECK(f.app.call("settings.get", {{"key", "ui.eventColors"}}).at("value") == changed);
+	CHECK(color(ids[1]) == colors.at("scaleChords").at(3));
 
 	// Part has no setup.
 	choose("[event-colors=part]");

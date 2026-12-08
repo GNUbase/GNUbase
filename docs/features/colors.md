@@ -98,18 +98,23 @@ its track's.
   color when it starts off it, so that a chord's notes that don't start at the same grid position get different
   colors (p. 1133); `soundSlot`, in the color of
   the sound slot of its track's articulation map that it plays (`midi::soundSlots`,
-  [articulation-maps.md](articulation-maps.md)). There is no item for the style sheets' colors, as in the reference.
-  Notes without such a color, selected notes and those of parts that aren't editable keep the style sheets' look. A
-  colored note has the color as `background-color` and in its attribute `color`. The menu's Setup (disabled for Part
-  and Sound Slot, p. 1134) opens the scheme's setup dialog, `resources/ui/event-colors.rml` (Velocity, Pitch, Channel
-  or Grid Colors Setup, pp. 1134-1136): a row per color with its swatch and what it is for, and the color picker for
-  the selected one; OK sets `ui.eventColors`, which the editors follow at once, and Cancel drops the changes. The
-  colors are the user's, not the project's.
+  [articulation-maps.md](articulation-maps.md)); `voice`, in the color `ui.eventColors` gives the note's assigned
+  voice, 0 soprano (the highest) to 3 bass (`note.set` `voice`, which `chord.assignVoices` gives the notes, p. 1342;
+  a note without one keeps the style sheets' color); `scaleChords`, in the color `ui.eventColors` gives whether the
+  note matches the chord event playing at its start, its scale, both or neither (4 colors), as the Scale Assistant's
+  Use Chord Track takes the current chord and scale (pp. 1205-1207). There is no item for the style sheets' colors,
+  as in the reference. Notes without such a color, selected notes and those of parts that aren't editable keep the
+  style sheets' look. A colored note has the color as `background-color` and in its attribute `color`. The menu's
+  Setup (disabled for Part and Sound Slot, p. 1134) opens the scheme's setup dialog, `resources/ui/event-colors.rml`
+  (Velocity, Pitch, Channel, Grid, Voice or Chord and Scale Colors Setup, pp. 1134-1136): a row per color with its
+  swatch and what it is for, and the color picker for the selected one; OK sets `ui.eventColors`, which the editors
+  follow at once, and Cancel drops the changes. The colors are the user's, not the project's.
 - **The list editor's Event Colors** (pp. 1133-1134, 1249, 1255): its toolbar's `#list-event-colors` opens
   `#list-event-colors-menu` with the same schemes and Setup, on the same `eventColors` of its view, and colors the
   events in its event display (`.list-event`): Velocity and Pitch the notes, Channel every event with a channel (all
   but SysEx and directions), Part every event, Grid Match every event by its grid position in the bar or off the
-  grid, Sound Slot the notes.
+  grid, Sound Slot the notes, Voice the notes by their assigned voice, Scale/Chords the notes by whether they match
+  the chord event playing at their start, its scale, both or neither.
   Selected and muted events and those of parts that aren't editable keep the style sheets' look; a colored one has
   the color as `background-color` and in its attribute `color`.
 - **Colorize Tracks and Channels** (pp. 1621-1622): user settings on the preferences' Track & Channel Colors page.
@@ -129,8 +134,9 @@ its track's.
 
 ## Not yet
 
-The Event Colors menu's Voice and Scale/Chords with their Setup dialogs (pp. 1134-1136; Voice needs notes with voices,
-and Scale/Chords the key editor's Scale Assistant).
+The key editor's Scale Assistant (the editor scale, pp. 1205-1207): Scale/Chords takes the current chord and scale
+from the chord track (Use Chord Track) until it exists. Note voices on the key editor's info line after Assign Voices
+to Notes (p. 1342): the voices are assigned and stored on the notes, shown only in the Voice event colors.
 
 ## Checks
 
@@ -158,19 +164,28 @@ and Scale/Chords the key editor's Scale Assistant).
   Brightness, and the tint following the track's color.
 - `tests/keyeditor_tests.cpp`: `eventColors` as view state, Velocity at first, Grid Match and the others, refused
   values; `ui.eventColors`, its sizes and refused colors; `tests/keyeditor_ui_tests.cpp`: the Event Colors menu's
-  Velocity, Pitch, Channel, Grid Match and Part, no Default, a selected note keeping its look, the drum and in-place
-  editors' menus and the notes of a part that isn't editable keeping their look; the Channel, Pitch and Grid Match
-  setup dialogs, OK keeping a recolored channel, grid position or pitch class and Cancel dropping a change, Part and
+  Velocity, Pitch, Channel, Grid Match, Voice and Scale/Chords and Part, no Default, a selected note keeping its
+  look, the drum and in-place
+  editors' menus and the notes of a part that isn't editable keeping their look; the Channel, Pitch, Grid Match,
+  Voice and Chord and Scale setup dialogs, OK keeping a recolored channel, grid position, pitch class or voice and
+  Cancel dropping a change, Part and
   Sound Slot without Setup and Velocity with it again, and Grid Match coloring notes on the grid by their position
-  in the bar and notes a tick off it in the palette's last color, so that two notes one tick apart differ;
+  in the bar and notes a tick off it in the palette's last color, so that two notes one tick apart differ; Voice
+  coloring a note by its assigned voice, one without a voice uncolored; Scale/Chords coloring a note by whether it
+  matches the chord event playing at its start, its scale, both or neither;
   `tests/timeformat_tests.cpp`: the grid counted from each bar's start as quantize's does, so a downbeat after a
   7/8 bar is on the grid; `tests/color_tests.cpp`: the list editor's menu, Velocity and
-  Pitch coloring notes, Channel, Part and Grid Match controller events too, a selected event keeping its look, Setup
+  Pitch coloring notes, Channel, Part and Grid Match controller events too, Voice and Scale/Chords the notes only,
+  a selected event keeping its look, Setup
   disabled for Part and opening Channel Colors Setup, and a changed `ui.eventColors` followed at once;
   `tests/articulationmaps_ui_tests.cpp`: Sound Slot, a slot without a color, and the slot following a note's attributes.
 - `tests/settings_tests.cpp`: a version 1 settings file whose `ui.eventColors` has the velocity, pitch and channel
-  palettes only migrates with the user's colors kept and the default `gridMatch` palette added, and every earlier
+  palettes only migrates with the user's colors kept and the default `gridMatch` palette added, a version 2 file
+  without the `voice` and `scaleChords` palettes migrates the same way, and every earlier
   version's file in `tests/data/settings` still loads.
+- `tests/midiedit_tests.cpp`: `note.set` `voice` -1 to 3, refused outside that.
+- `tests/chordtrack_tests.cpp`: Assign Voices to Notes moving each note to the nearest pitch of the chord's voicing
+  and assigning it that voicing's voice, soprano for the highest to bass for the lowest.
 - `tests/eventediting_tests.cpp`: the color tool coloring an event and the selection, Alt taking an event's own
   color, its track's, or none from a track with the default color, the wheel's steps and Ctrl asking for the pane.
 - `tests/canvas_tests.cpp`: an event with a color of its own is filled with it, outlined by `stroke-color`, or by

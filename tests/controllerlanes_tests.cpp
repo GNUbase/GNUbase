@@ -156,6 +156,19 @@ TEST_CASE("play probability and velocity variance are saved with the project", "
 	(void)ids;
 }
 
+TEST_CASE("a note's voice is saved with the project", "[integration]")
+{
+	const test::TempDir dir;
+	Fixture f;
+	const std::vector<uint64_t> ids = f.notes({0, g_sixteenth});
+	f.call("note.set", {{"part", f.part}, {"notes", {{{"id", ids[0]}, {"voice", 2}}}}}); // the second has no voice
+	const std::string file = (dir.path() / "song.dawproject").u8string();
+	f.call("project.save", {{"path", file}});
+	f.call("project.load", {{"path", file}});
+	CHECK(f.note(ids[0]).at("voice").get<int>() == 2);
+	CHECK(f.note(ids[1]).value("voice", -1) == -1); // no voice: left out of the JSON, still none
+}
+
 TEST_CASE("playback leaves out notes by their probability and varies velocities, the same on every playback", "[unit]")
 {
 	Fixture f;

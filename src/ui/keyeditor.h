@@ -360,7 +360,8 @@ namespace gnubase::ui
 		void showSchemeColors(const engine::Json& colors); // ui.eventColors, and the notes in them
 		void openColorsSetup(); // the Event Colors menu's Setup (pp. 1134-1136): resources/ui/event-colors.rml
 		void noteColors(const std::string& colors, const engine::Json& part, const engine::Json& track,
-			int64_t partStart, const TimeContext& time, const std::map<uint64_t, const engine::Json*>& maps);
+			int64_t partStart, const TimeContext& time, const std::map<uint64_t, const engine::Json*>& maps,
+			const std::vector<std::pair<int64_t, const engine::Json*>>& chords);
 
 		// The note display's point under the mouse: project ticks and pitch.
 		std::pair<double, int> at(const Rml::Event& event) const;
@@ -454,8 +455,8 @@ namespace gnubase::ui
 		// The notes' colors that the Event Colors menu chooses (pp. 1133-1134), by part and note: none for the style
 		// sheets' color.
 		std::map<std::pair<uint64_t, uint64_t>, std::string> m_noteColors;
-		engine::Json m_schemeColors = engine::Json::object(); // ui.eventColors: velocity, pitch and channel colors
-		std::string m_expressionRml;                          // the expression editor's lines as last set
+		engine::Json m_schemeColors = engine::Json::object();           // ui.eventColors: the schemes' color palettes
+		std::string m_expressionRml;                                    // the expression editor's lines as last set
 		std::set<std::pair<uint64_t, std::string>> m_hiddenExpressions; // by part, as its track's setup hides them
 		// By part and expression, the Parameter Colors of its track's setup (#2120).
 		std::map<std::pair<uint64_t, std::string>, std::string> m_expressionColors;

@@ -143,9 +143,10 @@ namespace gnubase::engine::settings
 			const Json keys = {{"type", "string"},
 				{"enum", {"", "ctrl", "alt", "shift", "ctrl+alt", "ctrl+shift", "alt+shift", "ctrl+alt+shift"}}};
 			Json properties = Json::object();
-			for (const char* action : {"dragDrop.copy", "dragDrop.sharedCopy", "erase.deleteLaterEvents",
-					 "glue.glueAllFollowing", "range.selectFullVertical", "select.setCursorPosition",
-					 "select.splitEvent", "sizeObjects.disableSnapping", "split.splitRepeated"})
+			for (const char* action :
+				{"dragDrop.copy", "dragDrop.sharedCopy", "erase.deleteLaterEvents", "glue.glueAllFollowing",
+					"range.audioSegmentEditing", "range.selectFullVertical", "select.setCursorPosition",
+					"select.splitEvent", "sizeObjects.disableSnapping", "split.splitRepeated"})
 				properties[action] = keys;
 			return {{"type", "object"}, {"properties", properties}, {"additionalProperties", false}};
 		}
@@ -197,9 +198,10 @@ namespace gnubase::engine::settings
 			};
 			return {{"type", "object"},
 				{"properties",
-					{{"velocity", colors(8)}, {"pitch", colors(12)}, {"channel", colors(16)},
-						{"gridMatch", colors(17)}}},
-				{"required", {"velocity", "pitch", "channel", "gridMatch"}}, {"additionalProperties", false}};
+					{{"velocity", colors(8)}, {"pitch", colors(12)}, {"channel", colors(16)}, {"gridMatch", colors(17)},
+						{"voice", colors(4)}, {"scaleChords", colors(4)}}},
+				{"required", {"velocity", "pitch", "channel", "gridMatch", "voice", "scaleChords"}},
+				{"additionalProperties", false}};
 		}
 
 		// The gridMatch palette's default: 16 colors for the grid positions in a bar, then one for notes off the
@@ -208,6 +210,20 @@ namespace gnubase::engine::settings
 		{
 			return {"#e63838", "#e67638", "#e6a038", "#d6d638", "#a8e638", "#6ee638", "#38e660", "#38e6a0", "#38e6d6",
 				"#38a8e6", "#3860e6", "#5a38e6", "#8c38e6", "#c038e6", "#e638a8", "#e63860", "#808080"};
+		}
+
+		// The voice palette's default: one color per voice, soprano (the highest) to bass (p. 1133). The migration
+		// from version 2 adds it and the scaleChords one to an older ui.eventColors (#553).
+		Json defaultVoice()
+		{
+			return {"#e64545", "#45e6a9", "#45a9e6", "#c045e6"};
+		}
+
+		// The scaleChords palette's default: a note in the current chord and scale, in the chord only, in the scale
+		// only, in neither (pp. 1133-1136).
+		Json defaultScaleChords()
+		{
+			return {"#38e638", "#38a8e6", "#e6a038", "#808080"};
 		}
 
 		Json markerColumnsSchema()
@@ -517,11 +533,13 @@ namespace gnubase::engine::settings
 						{"length", {{"type", "number"}, {"minimum", 0}}}}},
 				{"required", {"shape", "length"}}, {"additionalProperties", false}};
 			const Json gridMatchColors = defaultGridMatch();
+			const Json voiceColors = defaultVoice();
+			const Json scaleChordsColors = defaultScaleChords();
 			const Json parameterNumbers = {
 				{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxParameterNumber}}}};
 			Format result;
 			result.name = "settings";
-			result.version = 2;
+			result.version = 3;
 			result.definitions = {
 				{"audio.autoMonitoring",
 					"When record-enabled audio tracks monitor their input, besides the monitor button: manual never, "
@@ -1161,7 +1179,9 @@ namespace gnubase::engine::settings
 					"manual pp. 1133-1136): velocity, 8 colors for the velocities 0-15 up to 112-127; pitch, 12 for "
 					"the "
 					"pitch classes from C; channel, 16 for the MIDI channels from 1; gridMatch, 17 for the quantize "
-					"grid's positions in a bar (16, around at the end) and, last, notes off the grid (p. 1133). "
+					"grid's positions in a bar (16, around at the end) and, last, notes off the grid (p. 1133); voice, "
+					"4 for the note voices, soprano (the highest) to bass; scaleChords, 4 for a note in the current "
+					"chord and scale, in the chord only, in the scale only and in neither. "
 					"Colors are #rrggbb.",
 					eventColorsSchema(),
 					Json{{"velocity",
@@ -1173,7 +1193,7 @@ namespace gnubase::engine::settings
 							{"#e64545", "#e68145", "#e6bd45", "#d1e645", "#95e645", "#59e645", "#45e66d", "#45e6a9",
 								"#45e6e6", "#45a9e6", "#456de6", "#5945e6", "#9545e6", "#d145e6", "#e645bd",
 								"#e64581"}},
-						{"gridMatch", gridMatchColors}}},
+						{"gridMatch", gridMatchColors}, {"voice", voiceColors}, {"scaleChords", scaleChordsColors}}},
 				{"ui.folderData",
 					"When folder tracks show the events and parts of the tracks inside them as data blocks in the "
 					"event display: always, never, or hideWhenExpanded (only while the folder is folded).",
@@ -1380,7 +1400,8 @@ namespace gnubase::engine::settings
 					"The modifier keys of the project window's tools, by action (docs/features/tools.md), each ctrl "
 					"(Cmd on macOS), alt and shift joined with +, or empty for none: dragDrop.copy (default alt), "
 					"dragDrop.sharedCopy (alt+shift), erase.deleteLaterEvents (alt), glue.glueAllFollowing (alt), "
-					"range.selectFullVertical (alt+shift), select.setCursorPosition (alt+shift), select.splitEvent "
+					"range.audioSegmentEditing (ctrl+shift), range.selectFullVertical (alt+shift), "
+					"select.setCursorPosition (alt+shift), select.splitEvent "
 					"(alt), sizeObjects.disableSnapping (ctrl) and split.splitRepeated (alt). What it leaves out has "
 					"its default.",
 					toolModifiersSchema(), Json::object(), true},
@@ -1596,13 +1617,27 @@ namespace gnubase::engine::settings
 					definition.schema["additionalProperties"] = {
 						{"type", "object"}, {"properties", thresholds}, {"additionalProperties", false}};
 			// From version 1 on, ui.eventColors has the gridMatch palette; an older file's value gets the default
-			// one, keeping the colors the user chose for the other schemes (#553).
-			result.migrations = {{1, [gridMatchColors](Json& values)
-				{
-					if (const auto colors = values.find("ui.eventColors");
-						colors != values.end() && colors->is_object() && !colors->contains("gridMatch"))
-						(*colors)["gridMatch"] = gridMatchColors;
-				}}};
+			// one, keeping the colors the user chose for the other schemes (#553). From version 2 on, it also has
+			// the voice and scaleChords palettes, added the same way.
+			result.migrations = {
+				{1,
+					[gridMatchColors](Json& values)
+					{
+						if (const auto colors = values.find("ui.eventColors");
+							colors != values.end() && colors->is_object() && !colors->contains("gridMatch"))
+							(*colors)["gridMatch"] = gridMatchColors;
+					}},
+				{2, [voiceColors, scaleChordsColors](Json& values)
+					{
+						if (const auto colors = values.find("ui.eventColors");
+							colors != values.end() && colors->is_object())
+						{
+							if (!colors->contains("voice"))
+								(*colors)["voice"] = voiceColors;
+							if (!colors->contains("scaleChords"))
+								(*colors)["scaleChords"] = scaleChordsColors;
+						}
+					}}};
 			return result;
 		}();
 		return format;

@@ -1061,10 +1061,10 @@ namespace gnubase::engine
 			});
 		const Json partsResult = {
 			{"type", "object"}, {"properties", {{"notes", {{"type", "array"}}}}}, {"required", {"notes"}}};
-		// Changes the pitches of parts' notes: each note's new pitch, by its position (ticks) and pitch. Returns the
-		// notes changed.
+		// Changes the pitches of parts' notes: each note's new pitch and voice (-1: leave it), by its position
+		// (ticks) and pitch. Returns the notes changed.
 		const auto repitch = [this](Project& project, CommandContext& context, const Json& parameters,
-								 const std::function<int(time::Ticks, int, ObjectId)>& pitchOf)
+								 const std::function<std::pair<int, int>(time::Ticks, int, ObjectId)>& pitchOf)
 		{
 			require(parameters.contains("parts"), "give parts");
 			require(chordTrack(project) != nullptr, "the project has no chord track");
@@ -1078,9 +1078,14 @@ namespace gnubase::engine
 				Json notes = Json::array();
 				for (const auto& [noteId, note] : part.notes)
 				{
-					const int pitch = std::clamp(pitchOf(start + note.position, note.pitch, id), 0, 127);
-					if (pitch != note.pitch)
-						notes.push_back({{"id", noteId}, {"pitch", pitch}});
+					const auto [pitch, voice] = pitchOf(start + note.position, note.pitch, id);
+					const int moved = std::clamp(pitch, 0, 127);
+					if (moved == note.pitch && (voice < 0 || voice == note.voice))
+						continue;
+					Json change = {{"id", noteId}, {"pitch", moved}};
+					if (voice >= 0)
+						change["voice"] = voice;
+					notes.push_back(std::move(change));
 				}
 				if (notes.empty())
 					continue;
@@ -1126,15 +1131,18 @@ namespace gnubase::engine
 						const midi::Harmony* toHarmony = harmonyAt(to, at);
 						if (fromHarmony == nullptr)
 							fromHarmony = &sources.at(part).front().second;
-						return toHarmony == nullptr ? pitch : midi::followPitch(pitch, mode, *fromHarmony, *toHarmony);
+						const int mapped =
+							toHarmony == nullptr ? pitch : midi::followPitch(pitch, mode, *fromHarmony, *toHarmony);
+						return std::pair<int, int>{mapped, -1};
 					});
 			});
 		add(engine,
 			{"chord.assignVoices", 1,
 				"Assign Voices to Notes (reference manual p. 1342): moves each note of MIDI parts to the nearest pitch "
-				"of the voicing of the chord event playing at its start (the lower one on a tie), so the notes play "
-				"the chord track's voices. Notes before the first chord event and over undefined chords stay. Returns "
-				"the notes changed.",
+				"of the voicing of the chord event playing at its start (the lower one on a tie) and assigns it that "
+				"voicing's voice, 0 soprano (the highest) to 3 bass (the lowest), so the notes play the chord track's "
+				"voices. Notes before the first chord event and over undefined chords stay. Returns the notes "
+				"changed.",
 				objectSchema({{"parts", idsSchema}}, {"parts"}), partsResult, false},
 			[repitch](Project& project, CommandContext& context)
 			{
@@ -1144,12 +1152,17 @@ namespace gnubase::engine
 					{
 						const midi::Harmony* harmony = harmonyAt(progression, at);
 						if (harmony == nullptr || harmony->voicing.empty())
-							return pitch;
+							return std::pair<int, int>{pitch, -1};
 						int nearest = harmony->voicing.front();
 						for (const int voice : harmony->voicing)
 							if (std::abs(voice - pitch) < std::abs(nearest - pitch))
 								nearest = voice;
-						return nearest;
+						// The voicing runs from the lowest up, so its top is the soprano (midi::voiceNames).
+						const auto found = std::find(harmony->voicing.begin(), harmony->voicing.end(), nearest);
+						const int count = static_cast<int>(harmony->voicing.size());
+						const int position =
+							found == harmony->voicing.end() ? 0 : static_cast<int>(found - harmony->voicing.begin());
+						return std::pair<int, int>{nearest, std::clamp(count - 1 - position, 0, 3)};
 					});
 			});
 		add(engine,

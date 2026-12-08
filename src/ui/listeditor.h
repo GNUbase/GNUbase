@@ -70,6 +70,7 @@ namespace gnubase::ui
 			double value = 0.0;   // 0-1: velocity, controller value, pressure, bend
 			double release = 0.5; // notes: release velocity
 			int channel = 0;
+			int voice = -1;                         // notes: the assigned voice, -1 none (#553, p. 1342)
 			std::optional<int> bank;                // program changes: the bank select, 0 to 16383
 			std::vector<int> data;                  // SysEx
 			std::string articulation;               // a direction's name (#1112)
@@ -164,8 +165,11 @@ namespace gnubase::ui
 		// The Event Colors menu (pp. 1133-1134, 1249): the colors of the part's rows from first on in the view's
 		// eventColors. Velocity and pitch color notes, by the colors ui.eventColors gives their velocity range of 16
 		// and pitch class; channel every event with a channel by its channel's; part every event in the part's own
-		// color or else its track's; soundSlot notes in the color of the slot of the track's map that they play.
-		void eventColors(const engine::Json& part, const engine::Json& track, const engine::Json* map, size_t first);
+		// color or else its track's; soundSlot notes in the color of the slot of the track's map that they play;
+		// voice notes in their assigned voice's; scaleChords the notes by whether they match the chord event
+		// playing at their start, its scale, both or neither.
+		void eventColors(const engine::Json& part, const engine::Json& track, const engine::Json* map, size_t first,
+			const std::vector<std::pair<int64_t, const engine::Json*>>& chords);
 		// The menu's Setup: the scheme's setup dialog, event-colors.rml.
 		void openColorsSetup();
 		// The MIDI SysEx Editor (sysex-editor.rml, p. 1258) of a SysEx event, from a click on its Attributes column.

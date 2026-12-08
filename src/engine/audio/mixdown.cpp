@@ -64,6 +64,9 @@ namespace gnubase::engine
 			bool overwrite = false;
 			std::optional<BroadcastInfo> broadcast;
 			std::string channelMode = "interleaved";
+			bool waveExtensible = true;
+			bool rf64 = true;
+			int flacCompression = 5;
 		};
 
 		struct PreparedMixdown
@@ -226,7 +229,8 @@ namespace gnubase::engine
 		{
 			Json properties = Json::object();
 			const Json exportProperties = mixdownParameters().at("properties");
-			for (const char* key : {"format", "sampleRate", "sampleFormat", "channelMode", "broadcastWave"})
+			for (const char* key : {"format", "sampleRate", "sampleFormat", "channelMode", "broadcastWave",
+					 "waveExtensible", "rf64", "flacCompression"})
 				properties[key] = exportProperties.at(key);
 			return {{"type", "object"}, {"additionalProperties", false}, {"properties", properties},
 				{"required", {"format", "sampleRate", "sampleFormat", "channelMode"}}};
@@ -278,7 +282,8 @@ namespace gnubase::engine
 				{"mixdown.formatPresets", 1,
 					"Lists the user's mixdown file format presets (reference manual pp. 1501-1502), each with name, "
 					"factory (false), and settings: format, sampleRate, sampleFormat, channelMode and optional "
-					"broadcastWave metadata as mixdown.export takes them. Apply a preset by passing its settings to "
+					"broadcastWave metadata and WAV/FLAC options as mixdown.export takes them. Apply a preset by "
+					"passing its settings to "
 					"mixdown.export with the wanted name, folder, channels and range. Presets belong to the user and "
 					"active profile, not to a project. file is their settings file (null in memory), readOnly whether "
 					"it is protected, and problems reports unreadable entries, which stay in the file.",
@@ -294,7 +299,8 @@ namespace gnubase::engine
 					"Saves settings as the mixdown file format preset named name, replacing one of that name. "
 					"Requires format, sampleRate, sampleFormat and channelMode; optional broadcastWave metadata is "
 					"WAV-only. Does not capture paths, ranges, channels, normalize or dither and does not change the "
-					"project or start a render. Emits mixdown.formatPresetsChanged with the user's preset names.",
+					"project or start a render. WAV compatibility and FLAC compression options are included. "
+					"Emits mixdown.formatPresetsChanged with the user's preset names.",
 					object({{"name", name}, {"settings", formatPresetSchema()}}, {"name", "settings"}),
 					object({{"preset", presetSchema}}, {"preset"}), false},
 				[presets](CommandContext& context)
@@ -367,6 +373,15 @@ namespace gnubase::engine
 			}
 			result.overwrite = parameters.value("conflicts", std::string("unique")) == "overwrite";
 			result.channelMode = parameters.value("channelMode", std::string("interleaved"));
+			require(result.format == AudioFormat::Wav ||
+					(!parameters.contains("waveExtensible") && !parameters.contains("rf64")),
+				"waveExtensible and rf64 apply only to WAV files");
+			require(result.format == AudioFormat::Flac || !parameters.contains("flacCompression"),
+				"flacCompression applies only to FLAC files");
+			result.waveExtensible = parameters.value("waveExtensible", true);
+			result.rf64 = parameters.value("rf64", true);
+			result.flacCompression = parameters.value("flacCompression", 5);
+			require(result.flacCompression >= 0 && result.flacCompression <= 8, "flacCompression must be from 0 to 8");
 			if (const auto chunk = parameters.find("broadcastWave"); chunk != parameters.end())
 			{
 				require(result.format == AudioFormat::Wav, "a Broadcast Wave chunk goes into WAV files only");
@@ -455,6 +470,9 @@ namespace gnubase::engine
 			options.sampleRate = format.sampleRate;
 			options.channels = target.channels;
 			options.broadcast = format.broadcast;
+			options.waveExtensible = format.waveExtensible;
+			options.rf64 = format.rf64 ? Rf64::Auto : Rf64::Never;
+			options.flacCompression = format.flacCompression;
 			target.ready =
 				createFreeFile(target.path.parent_path(), fs::u8path(target.path.filename().u8string() + ".writing"));
 			const std::unique_ptr<AudioFileWriter> writer = AudioFileWriter::create(target.ready.u8string(), options);
@@ -990,6 +1008,8 @@ namespace gnubase::engine
 					"start": {"type": "integer", "minimum": 0}, "end": {"type": "integer", "minimum": 0},
 					"format": {"type": "string", "enum": ["wav", "aiff", "flac"]},
 					"channelMode": {"type": "string", "enum": ["interleaved", "split", "mono", "leftRight"]},
+					"waveExtensible": {"type": "boolean"}, "rf64": {"type": "boolean"},
+					"flacCompression": {"type": "integer", "minimum": 0, "maximum": 8},
 					"sampleFormat": {"type": "string", "enum": ["int16", "int24", "int32", "float32", "float64"]},
 					"sampleRate": {"type": "number"}, "dither": {"type": "boolean"}, "normalize": {"type": "number"},
 					"conflicts": {"type": "string", "enum": ["unique", "overwrite"]},
@@ -1017,7 +1037,11 @@ namespace gnubase::engine
 				"channels (output busses and audio, instrument, group and effect channels, after their fader and "
 				"panner; default: the main mix) puts out into a file of its own in folder, which is created if "
 				"needed. The file is called name, or name - <channel name> for several channels, with the format's "
-				"extension. format: wav (the default), aiff or flac. sampleFormat: int16, int24 (the default), int32, "
+				"extension. WAV-only waveExtensible (default true) allows extensible headers for multichannel files; "
+				"false uses a plain PCM/float header. WAV-only rf64 (default true) allows files larger than 4 GB; "
+				"false fails and cleans up an export that would exceed that limit. FLAC-only flacCompression is "
+				"0 to 8 (default 5), trading encoding work for compression without changing samples. "
+				"format: wav (the default), aiff or flac. sampleFormat: int16, int24 (the default), int32, "
 				"float32 or float64; AIFF takes the integer ones, FLAC int16 and int24. "
 				"channelMode: interleaved (the default) keeps all speakers in one file; split writes a mono file per "
 				"speaker, suffixed -L, -R, -LFE and so on, and each file result includes its speaker. mono sums stereo "

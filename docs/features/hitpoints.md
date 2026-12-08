@@ -190,6 +190,10 @@ the event, as in the sample editor's display, at least 4 dp apart, so that a fla
 They are `.event-display .hitpoint` markers with their `.hitpoint-line` and `.hitpoint-handle`;
 `resources/styles/base.rcss` lays them out and the themes color them.
 
+The hitpoints that count also divide an audio event into its automatically detected audio segments (p. 248), which
+the range selection tool selects ranges around with the Audio Segment Editing modifier
+([volume-curves.md](volume-curves.md), pp. 285, 288, 402).
+
 ## Not yet
 
 The Beats filter, which needs the clip's musical definition, and the MIDI notes' destination Project Clipboard. The

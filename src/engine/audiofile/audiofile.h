@@ -149,6 +149,8 @@ namespace gnubase::engine
 		Rf64 rf64 = Rf64::Auto;                 // WAV only
 		std::optional<BroadcastInfo> broadcast; // WAV only
 		std::optional<FileText> text;           // WAV and AIFF
+		bool waveExtensible = true;             // WAV: use extensible headers for more than two channels
+		int flacCompression = 5;                // FLAC: 0 (fastest) to 8 (most compression)
 	};
 
 	// Writes an audio file from 32-bit float sample frames with the channels interleaved. Integer formats round and

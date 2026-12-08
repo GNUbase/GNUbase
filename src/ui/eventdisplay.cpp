@@ -135,6 +135,7 @@ namespace gnubase::ui
 		m_editor = &add(*m_area, "div", "automation-editor");
 		m_curveEditor = &add(*m_area, "div", "volume-curve-editor");
 		m_rangeElement = &add(*m_area, "div", "range-selection");
+		m_rangeVolume = &add(*m_rangeElement, "div", "range-volume");
 		m_rectangle = &add(*m_area, "div", "tool-rectangle");
 		m_crossVertical = &add(*m_area, "div", "cross-hair-vertical");
 		m_crossHorizontal = &add(*m_area, "div", "cross-hair-horizontal");
@@ -2047,6 +2048,7 @@ namespace gnubase::ui
 		case Drag::Range:
 		case Drag::RangeMove:
 		case Drag::RangeEdge:
+		case Drag::RangeVolume:
 		case Drag::DrawPart:
 		case Drag::Comp:
 		case Drag::Play:

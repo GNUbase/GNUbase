@@ -113,6 +113,7 @@ namespace gnubase::engine
 				require(note.probability >= 0.0 && note.probability <= 1.0, name + ".probability must be 0 to 1");
 				note.velocityVariance = item.value("velocityVariance", note.velocityVariance);
 				require(std::abs(note.velocityVariance) <= 1.0, name + ".velocityVariance must be -1 to 1");
+				note.voice = integer(item, "voice", note.voice, -1, 3, name);
 				note.mute = item.value("mute", note.mute);
 				note.articulations = item.value("articulations", note.articulations);
 				note.mutedArticulations = mutedArticulationsFrom(item, note, name);
@@ -674,7 +675,8 @@ namespace gnubase::engine
 			{"note.set", 1,
 				"Changes notes of a MIDI part: each change names a note by id and gives what changes, position and "
 				"length in ticks (each at most the longest project's end, see audioEvent.add), pitch 0-127, velocity "
-				"0-1, release velocity 0-1, MIDI channel 0-15, play probability 0-1, velocity variance -1 to 1, mute "
+				"0-1, release velocity 0-1, MIDI channel 0-15, play probability 0-1, velocity variance -1 to 1, "
+				"voice -1 (none) to 3 (bass), mute "
 				"(a muted note doesn't play), articulations, the attributes it has, mutedArticulations, those of them "
 				"that are muted (an attribute that goes is no longer muted), or expressions, which replace its "
 				"expression points (see note.add). "
@@ -683,7 +685,7 @@ namespace gnubase::engine
 				changesSchema("notes",
 					{{"position", integer}, {"length", integer}, {"pitch", integer}, {"velocity", number},
 						{"releaseVelocity", number}, {"channel", integer}, {"probability", number},
-						{"velocityVariance", number}, {"mute", {{"type", "boolean"}}},
+						{"velocityVariance", number}, {"voice", integer}, {"mute", {{"type", "boolean"}}},
 						{"articulations", {{"type", "array"}, {"items", {{"type", "string"}}}}},
 						{"mutedArticulations", {{"type", "array"}, {"items", {{"type", "string"}}}}},
 						{"expressions", expressionsSchema()}}),

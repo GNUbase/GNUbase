@@ -106,6 +106,11 @@ namespace gnubase::ui
 
 	void EventDisplay::showVolumeReadout()
 	{
+		if (m_drag == Drag::RangeVolume)
+		{
+			showRangeVolumeReadout();
+			return;
+		}
 		const auto shown = std::find_if(
 			m_events.begin(), m_events.end(), [this](const Shown& each) { return each.id == m_dragEvent; });
 		const std::optional<double> fader = shown != m_events.end() ? faderOf(*shown) : std::nullopt;
@@ -185,6 +190,101 @@ namespace gnubase::ui
 		if (!commands.empty())
 			edit("history.transaction", {{"description", "Change event volume"}, {"commands", std::move(commands)}});
 		showFades();
+	}
+
+	std::optional<std::pair<double, double>> EventDisplay::rangeVolumeHandle() const
+	{
+		const std::optional<EditorBox> box = rangeBox();
+		if (!box || !rangeHasAudio())
+			return std::nullopt;
+		// At the top edge's middle.
+		return std::make_pair((box->left + box->right) / 2.0, box->top);
+	}
+
+	bool EventDisplay::rangeVolumeDown(double x, double y)
+	{
+		const std::optional<std::pair<double, double>> handle = rangeVolumeHandle();
+		if (!handle || std::abs(x - handle->first) > g_handleSize || std::abs(y - handle->second) > g_handleSize)
+			return false;
+		// The volume the audio in the range plays at now: the curve of the first event crossing it, at the range's
+		// start, or 0 dB where it has none.
+		m_rangeVolumeBase = 0.0;
+		if (m_range)
+			for (const Shown& shown : m_events)
+			{
+				if (!shown.audio || shown.lane >= m_laneTracks.size() ||
+					std::find(m_range->tracks.begin(), m_range->tracks.end(), m_laneTracks[shown.lane]) ==
+						m_range->tracks.end() ||
+					samples(shown.start) >= m_range->end || samples(shown.end) <= m_range->start)
+					continue;
+				const auto fades = m_fades.find(shown.id);
+				if (fades != m_fades.end() && fades->second.timeRate > 0.0 && !fades->second.curve.empty())
+				{
+					const double at = static_cast<double>(m_range->start) / m_time.sampleRate;
+					const double position =
+						static_cast<double>(fades->second.offset) + ((at - shown.start) * fades->second.timeRate);
+					m_rangeVolumeBase =
+						engine::volumeDb(engine::curveGain(engine::gainPoints(fades->second.curve), position));
+				}
+				break;
+			}
+		m_drag = Drag::RangeVolume;
+		m_dragDy = 0.0;
+		m_volumeDy = 0.0;
+		return true;
+	}
+
+	double EventDisplay::rangeDraggedVolume() const
+	{
+		const std::optional<EditorBox> box = rangeBox();
+		if (m_drag != Drag::RangeVolume || !box)
+			return m_rangeVolumeBase;
+		// As the event volume control: the drag's dy dp over the range's height, from where the handle was pressed.
+		const double height = box->bottom - box->top;
+		const double fraction = std::clamp(
+			(gain(m_rangeVolumeBase) / g_volumeLineTop) - (height > 0.0 ? m_dragDy / height : 0.0), 0.0, 1.0);
+		return std::clamp(
+			engine::volumeDb(fraction * g_volumeLineTop), engine::g_minEventVolume, engine::g_maxEventVolume);
+	}
+
+	void EventDisplay::rangeVolumeMove(double dy, bool fine)
+	{
+		// From where the handle is, so that pressing or letting go of Shift doesn't make it jump (p. 402).
+		m_dragDy += (dy - m_volumeDy) * (fine ? g_fineVolume : 1.0);
+		m_volumeDy = dy;
+		showVolumeReadout();
+	}
+
+	void EventDisplay::showRangeVolumeReadout()
+	{
+		const std::optional<std::pair<double, double>> handle = rangeVolumeHandle();
+		const bool dragging = m_drag == Drag::RangeVolume && m_dragMoved && handle.has_value();
+		m_volumeReadout->SetClass("shown", dragging);
+		if (!dragging)
+			return;
+		const double volume = rangeDraggedVolume();
+		std::array<char, 48> text{};
+		std::snprintf(text.data(), text.size(), "%.1f dB (%+.1f)", volume, volume - m_rangeVolumeBase);
+		m_volumeReadout->SetInnerRML(text.data());
+		const auto left = static_cast<float>(handle->first + g_handleSize);
+		const auto top = static_cast<float>(handle->second - g_handleSize);
+		m_volumeReadout->SetProperty(Rml::PropertyId::Left, Rml::Property(left, Rml::Unit::DP));
+		m_volumeReadout->SetProperty(Rml::PropertyId::Top, Rml::Property(top, Rml::Unit::DP));
+	}
+
+	void EventDisplay::rangeVolumeUp()
+	{
+		const bool moved = m_dragMoved;
+		const double volume = rangeDraggedVolume();
+		const std::optional<RangeSelection> range = m_range;
+		m_drag = Drag::None;
+		m_dragDy = 0.0;
+		m_volumeDy = 0.0;
+		// One undo step, as the event volume control's release: range.volumeCurve on the range (p. 402).
+		if (moved && range && volume != m_rangeVolumeBase)
+			edit("range.volumeCurve",
+				{{"start", range->start}, {"end", range->end}, {"tracks", range->tracks}, {"volume", volume}});
+		showVolumeReadout();
 	}
 
 	std::optional<size_t> EventDisplay::curvePointAt(const Shown& shown, double x, double y) const

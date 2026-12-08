@@ -205,7 +205,8 @@ lies in the range, cut at its edges (`range.set`); off, every event and part the
 with `whole`). The manual describes only the preference on. Dragging the range's contents and Duplicate cut at the edges
 either way, and the nudges move the range, not its contents (p. 290).
 
-Not yet: the range in the editors (it comes with its ticket).
+Not yet: the range in the editors (it comes with its ticket), and the Edit > Select commands that enlarge or reduce
+the range or move it to the next or previous hitpoint or audio segment (p. 286).
 
 ## Checks
 

@@ -9,11 +9,14 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <filesystem>
 #include <regex>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace
@@ -38,9 +41,9 @@ namespace
 	// <event-lanes> draws (docs/features/canvas.md), not a style property.
 	std::set<std::string> dataColors(const std::filesystem::path& file)
 	{
-		static const std::set<std::string> files = {"colorwidgets.cpp", "colormenu.cpp", "controllerlanes.cpp",
-			"drummachinepanel.cpp", "event-colors.rml", "infoline.cpp", "inspector.cpp", "keyeditor.cpp",
-			"listeditor.cpp", "metercolors.cpp", "mixer.cpp", "project-colors.rml", "tracklist.cpp"};
+		static const std::set<std::string> files = {"audioparteditor.cpp", "colorwidgets.cpp", "colormenu.cpp",
+			"controllerlanes.cpp", "drummachinepanel.cpp", "event-colors.rml", "infoline.cpp", "inspector.cpp",
+			"keyeditor.cpp", "listeditor.cpp", "metercolors.cpp", "mixer.cpp", "project-colors.rml", "tracklist.cpp"};
 		if (files.count(file.filename().string()) != 0)
 			return {"background-color"};
 		return {};
@@ -61,7 +64,9 @@ namespace
 
 	// Where the code sets a style property other than geometry, as "line N: <what>". Code in C++ calls
 	// Element::SetProperty with a property name or id, or sets the style attribute; Lua scripts use RmlUi's Lua
-	// API, element.style.<name>, element.style["<name>"], SetProperty and SetAttribute.
+	// API, element.style.<name>, element.style["<name>"], SetProperty and SetAttribute. The patterns run over the
+	// whole text, not line by line, so a call that clang-format wraps after its parenthesis is read in full; a finding
+	// is reported at the line where the call starts.
 	std::vector<std::string> styleViolations(const std::string& code, const std::set<std::string>& colors = {})
 	{
 		static const std::regex setProperty(
@@ -69,48 +74,50 @@ namespace
 		static const std::regex luaStyle(
 			R"re(\.style\s*(?:\.\s*([a-zA-Z_]+)|\[\s*["']([a-zA-Z-]+)["']\s*\])\s*=[^=])re");
 		static const std::regex styleAttribute(R"re(SetAttribute\s*\(\s*["']style["'])re");
+		static const std::regex space(R"(\s+)");
 
-		std::vector<std::string> found;
-		size_t lineNumber = 0;
-		size_t start = 0;
-		while (start <= code.size())
+		std::vector<std::pair<std::ptrdiff_t, std::string>> found;
+		const auto report = [&](const std::smatch& match, const std::string& what)
+		{ found.emplace_back(match.position(0), what); };
+		const auto allowed = [&](const std::string& property)
+		{ return geometry().count(property) != 0 || colors.count(property) != 0; };
+
+		for (std::sregex_iterator it(code.begin(), code.end(), setProperty), last; it != last; ++it)
 		{
-			size_t end = code.find('\n', start);
-			if (end == std::string::npos)
-				end = code.size();
-			const std::string line = code.substr(start, end - start);
-			++lineNumber;
-			const auto report = [&](const std::string& what)
-			{ found.push_back("line " + std::to_string(lineNumber) + ": " + what); };
-
-			for (std::sregex_iterator it(line.begin(), line.end(), setProperty), last; it != last; ++it)
+			const std::smatch& match = *it;
+			if (match[1].matched || match[2].matched)
 			{
-				const std::smatch& match = *it;
-				if (match[1].matched || match[2].matched)
-				{
-					const std::string property = match[1].matched ? match[1].str() : propertyName(match[2].str());
-					if (geometry().count(property) == 0 && colors.count(property) == 0)
-						report("sets the style property " + property);
-				}
-				else
-				{
-					report("sets a style property it doesn't name: " + match[3].str());
-				}
+				const std::string property = match[1].matched ? match[1].str() : propertyName(match[2].str());
+				if (!allowed(property))
+					report(match, "sets the style property " + property);
 			}
-			for (std::sregex_iterator it(line.begin(), line.end(), luaStyle), last; it != last; ++it)
+			else
 			{
-				std::string property = (*it)[1].matched ? (*it)[1].str() : (*it)[2].str();
-				for (char& c : property)
-					if (c == '_')
-						c = '-';
-				if (geometry().count(property) == 0 && colors.count(property) == 0)
-					report("sets the style property " + property);
+				// The argument on one line, however it is wrapped.
+				const std::string argument = std::regex_replace(match[3].str(), space, " ");
+				report(match, "sets a style property it doesn't name: " + argument);
 			}
-			if (std::regex_search(line, styleAttribute))
-				report("sets the style attribute");
-			start = end + 1;
 		}
-		return found;
+		for (std::sregex_iterator it(code.begin(), code.end(), luaStyle), last; it != last; ++it)
+		{
+			std::string property = (*it)[1].matched ? (*it)[1].str() : (*it)[2].str();
+			for (char& c : property)
+				if (c == '_')
+					c = '-';
+			if (!allowed(property))
+				report(*it, "sets the style property " + property);
+		}
+		for (std::sregex_iterator it(code.begin(), code.end(), styleAttribute), last; it != last; ++it)
+			report(*it, "sets the style attribute");
+
+		std::sort(found.begin(), found.end());
+		std::vector<std::string> result;
+		for (const auto& [position, what] : found)
+		{
+			const auto line = std::count(code.begin(), code.begin() + position, '\n') + 1;
+			result.push_back("line " + std::to_string(line) + ": " + what);
+		}
+		return result;
 	}
 
 	// The files in the folder and below with one of the extensions.
@@ -158,6 +165,35 @@ TEST_CASE("the style check finds code that sets a style property, but allows geo
 
 	// Colors that are data, where a file may show them.
 	CHECK(styleViolations(R"code(swatch->SetProperty("background-color", picked);)code", {"background-color"}).empty());
+}
+
+TEST_CASE("the style check reads calls that clang-format wraps over several lines", "[unit]")
+{
+	// Found at the line where the call starts, by name or id, and the attribute too.
+	CHECK(styleViolations("int a;\nelement->SetProperty(\n\t\"color\",\n\tRml::Property(red));") ==
+		std::vector<std::string>{"line 2: sets the style property color"});
+	CHECK(styleViolations("box->SetProperty(\n\tRml::PropertyId::BorderTopWidth, Rml::Property(1, Rml::Unit::PX));") ==
+		std::vector<std::string>{"line 1: sets the style property border-top-width"});
+	CHECK(styleViolations("e->SetAttribute(\n\t\"style\", \"padding: 4dp\");") ==
+		std::vector<std::string>{"line 1: sets the style attribute"});
+	CHECK(styleViolations("element.style\n\t.font_size = '13dp'") ==
+		std::vector<std::string>{"line 1: sets the style property font-size"});
+	CHECK(styleViolations("e->SetProperty(\n\tname,\n\tvalue);") ==
+		std::vector<std::string>{"line 1: sets a style property it doesn't name: name"});
+	// Several findings in the order of the text.
+	CHECK(
+		styleViolations("e->SetAttribute(\"style\", s);\nelement.style.color = c\ne->SetProperty(\n\"margin\", m);") ==
+		std::vector<std::string>{"line 1: sets the style attribute", "line 2: sets the style property color",
+			"line 3: sets the style property margin"});
+
+	// Geometry and colors that are data stay allowed when wrapped.
+	CHECK(
+		styleViolations("event->SetProperty(\n\tRml::PropertyId::Left,\n\tRml::Property(x, Rml::Unit::DP));").empty());
+	CHECK(styleViolations("fader->SetProperty(\n\t\"transform\", \"translateY(12dp)\");").empty());
+	CHECK(styleViolations("swatch->SetProperty(\n\t\"background-color\",\n\tpicked);", {"background-color"}).empty());
+	CHECK(styleViolations("swatch->SetProperty(\n\t\"background-color\",\n\tpicked);") ==
+		std::vector<std::string>{"line 1: sets the style property background-color"});
+	CHECK(styleViolations("if element.style.color\n\t== 'red' then end").empty());
 }
 
 TEST_CASE("GNUbase's C++ and Lua code style elements through classes, never through style properties", "[unit]")
