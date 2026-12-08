@@ -15,9 +15,9 @@ modified and aren't saved, and a new or loaded project closes the editors.
 
 | Command | What it does | Reference |
 |---|---|---|
-| `editor.get` | The view: `open`, `parts`, `activePart`, `activeTrack`, `editingMode`, `editable`, `keepContents`, `globalTracks`, `content` (`key`, `list` ([list-editor.md](list-editor.md)), `drum` ([drum-editor.md](drum-editor.md)), `pattern` ([pattern-editor.md](pattern-editor.md)) or `audioPart`), the key editor's selection and step and MIDI input ([key-editor.md](key-editor.md)), `controllerSelection`, the selected controller events of the list editor and the controller lanes ([controller-lanes.md](controller-lanes.md)), and the audio part editor's `eventSelection` ([audio-part-editor.md](audio-part-editor.md)) | |
+| `editor.get` | The view: `open`, `parts`, `activePart`, `activeTrack`, `editingMode`, `editable`, `keepContents`, `globalTracks`, `content` (`key`, `list` ([list-editor.md](list-editor.md)), `drum` ([drum-editor.md](drum-editor.md)), `pattern` ([pattern-editor.md](pattern-editor.md)) or `audioPart`), the key editor's selection and step and MIDI input ([key-editor.md](key-editor.md)), `controllerSelection`, the selected controller events of the list editor and the controller lanes ([controller-lanes.md](controller-lanes.md)), and the audio part editor's `eventSelection` ([audio-part-editor.md](audio-part-editor.md)), and `timeFormat`, the editor's ruler time format (below) | |
 | `editor.open` | Opens the editor with MIDI parts or audio parts, such as those selected in the project window; `activePart`, by default the first | pp. 692, 1189 |
-| `editor.set` | Changes an open editor's parts and active part or track, and any editor's editing mode, Keep Editor Contents and global tracks | pp. 1142-1156 |
+| `editor.set` | Changes an open editor's parts and active part or track, and any editor's editing mode, Keep Editor Contents, global tracks and ruler time format | pp. 1142-1156 |
 | `editor.close` | Closes it: no parts, Keep Editor Contents off | p. 1153 |
 
 Each emits `editor.changed` with the view, and so does a change of the project that changes an open editor's parts or
@@ -37,6 +37,11 @@ orders them anew (`track.move`, a part move), or a new or loaded project (#625),
 - **Global tracks** (pp. 1144-1146): the tempo, signature, chord, ruler, arranger, marker and transpose tracks the editor
   window shows above its events, in the track
   list's order. The lower zone's editor has none, as in the reference.
+- **Ruler time format** (pp. 1132, 69, #2345): `timeFormat` is the editor's ruler time format: `project`, which follows
+  the project's primary time format (`project.setTimeFormat`), or one of `barsBeats`, `seconds`, `timecode`, `samples`
+  and `userFrames`. Each editor has its own, and closing it keeps it. The editor's ruler and the times it shows and
+  takes, such as the list editor's columns and status line ([list-editor.md](list-editor.md)) and the key editor's
+  info line ([key-editor.md](key-editor.md)), are in it.
 
 ## In the UI
 

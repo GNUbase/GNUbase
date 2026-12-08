@@ -241,7 +241,8 @@ namespace gnubase::ui
 	}
 
 	// An in-place editor's changed view (p. 1259): the one whose selection changed last shows its notes. An empty
-	// selection or a closing editor gives the info line back to what was selected before.
+	// selection or a closing editor gives the info line back to what was selected before. Its timeFormat too, which
+	// the notes' Start, End and Length show in (pp. 1132, 1199).
 	void InfoLine::followEditor(const Json& view)
 	{
 		const std::string name = view.value("editor", std::string());
@@ -251,12 +252,21 @@ namespace gnubase::ui
 		if (!view.value("open", false))
 		{
 			m_viewSelections.erase(name);
+			m_viewFormats.erase(name);
 			if (leaves)
 			{
 				m_showsNotes = false;
 				m_notesDirty = true;
 			}
 			return;
+		}
+		const std::string format = view.value("timeFormat", std::string("project"));
+		const auto lastFormat = m_viewFormats.find(name);
+		if (lastFormat == m_viewFormats.end() || lastFormat->second != format)
+		{
+			m_viewFormats[name] = format;
+			if (m_noteView == name)
+				m_notesDirty = true;
 		}
 		const Json selection = view.value("selection", Json::array());
 		const auto last = m_viewSelections.find(name);
@@ -1106,8 +1116,15 @@ namespace gnubase::ui
 				{"commands", std::move(commands)}});
 	}
 
-	// The first selected note of an in-place editor, as its own info line shows it (pp. 1199, 1259): positions in
-	// bars and beats, the pitch as a name, the velocities 0-127 and the channel 1-16.
+	TimeFormat InfoLine::noteFormat() const
+	{
+		const auto found = m_viewFormats.find(m_noteView);
+		const Json view = {{"timeFormat", found != m_viewFormats.end() ? found->second : std::string("project")}};
+		return editorTimeFormat(view, m_display.project());
+	}
+
+	// The first selected note of an in-place editor, as its own info line shows it (pp. 1199, 1259): positions in the
+	// editor's ruler time format, the pitch as a name, the velocities 0-127 and the channel 1-16.
 	void InfoLine::showNotes()
 	{
 		Rml::Element& root = *m_root.get();
@@ -1120,11 +1137,11 @@ namespace gnubase::ui
 		setLabel(root, "start", "Start");
 		const Note& first = m_notes.front();
 		const TimeContext context = projectTime(m_display.project());
+		const TimeFormat format = noteFormat();
 		const double start = context.tempo.toSeconds(first.start);
 		const double end = context.tempo.toSeconds(first.start + first.length);
-		const std::map<std::string, std::string> texts = {{"start", formatTime(TimeFormat::BarsBeats, start, context)},
-			{"end", formatTime(TimeFormat::BarsBeats, end, context)},
-			{"length", formatLength(TimeFormat::BarsBeats, start, end, context)},
+		const std::map<std::string, std::string> texts = {{"start", formatTime(format, start, context)},
+			{"end", formatTime(format, end, context)}, {"length", formatLength(format, start, end, context)},
 			{"pitch", engine::midi::pitchName(first.pitch)},
 			{"releaseVelocity", std::to_string(std::lround(first.releaseVelocity * g_maxVelocity))},
 			{"channel", std::to_string(first.channel + 1)}};
@@ -1201,7 +1218,7 @@ namespace gnubase::ui
 		std::optional<int64_t> typed; // the value typed, which an absolute take gives every note
 		if (field == "start" || field == "end")
 		{
-			const std::optional<double> seconds = parseTime(TimeFormat::BarsBeats, text, context);
+			const std::optional<double> seconds = parseTime(noteFormat(), text, context);
 			if (!seconds)
 			{
 				show(); // the value that holds
@@ -1213,7 +1230,7 @@ namespace gnubase::ui
 		else if (field == "length")
 		{
 			const double start = context.tempo.toSeconds(first.start);
-			const std::optional<double> seconds = parseLength(TimeFormat::BarsBeats, text, start, context);
+			const std::optional<double> seconds = parseLength(noteFormat(), text, start, context);
 			if (!seconds)
 			{
 				show();

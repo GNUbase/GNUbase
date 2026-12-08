@@ -34,8 +34,9 @@ namespace gnubase::ui
 	// time and its value as a bar in the value display, and under them the status line (Mouse Time Position, Current
 	// Chord Display); the filters bar, the value display and the status line as the view's showFilters,
 	// showValueDisplay and showStatusLine say.
-	// The ruler over the event display shows the stretch it shows, which the zoom tool, the wheel and a drag in the
-	// ruler zoom and scroll.
+	// The ruler over the event display shows the stretch it shows, in the view's time format (editor.set timeFormat,
+	// pp. 1132, 69): the arrow button at its right end and a right click in it open its time format menu, which the
+	// zoom tool, the wheel and a drag in the ruler zoom and scroll.
 	// show() gives it the project and the engine's editor view whenever they change; the selection is the view's
 	// (editor.set selection and controllerSelection), and every edit goes to the engine as note.* and controller.*
 	// commands, those of several parts in one history.transaction. The auditioning column points at the event at the

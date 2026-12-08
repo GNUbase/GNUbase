@@ -46,7 +46,10 @@ which returns the first message of a .syx file at `path` (from its first F0 to t
     #list-focus                     the Focus menu #list-focus-menu (menuitem[focus=none|type|subtype|channel])
     button.list-filter[event-type]  the event type options; .checked while the type is hidden
   .list-row.list-editor-header      the columns' names, and over the event display ruler.list-ruler, its start and
-                                    end the stretch the event display shows, in quarter notes
+                                    end the stretch the event display shows, in quarter notes, its format the view's
+                                    timeFormat; button.list-ruler-format at its right end, menu
+                                    #list-ruler-format-menu (menuitem[list-format], [checked] for the current one),
+                                    which a right click in the ruler (its contextmenu) opens too
   .list-editor-body                 scrolls vertically
     .list-editor-rows               a .list-row[part][note|controller][type] per event shown (.selected, .inactive
                                     outside the part editing mode, .muted for a muted note or direction, .at-cursor
@@ -77,16 +80,15 @@ value bars' width; `listeditor.rcss` lays the columns out and the themes color t
 | SysEx | | | | | the bytes in hexadecimal; a click opens the MIDI SysEx Editor |
 | Articulation | | | | | the direction's name, with (Reset) for a reset |
 
-Start, end and length are in bars and beats; end and length only for notes. The channel is 1-16, SysEx and
-directions (Articulation, [articulation-maps.md](articulation-maps.md)) have none. A program change's bank select,
-which the reference manual's list leaves out (p. 1253), is in its Main Value: typed for a selected one, every selected
-program change takes it, by as much where both have a bank, with Ctrl (Cmd) the same, at most 16383; typed empty, the
-banks go. A note's Attributes are its
-attributes of the track's articulation map, names separated by commas; typed, they replace them, and typed empty, they
-go (p. 1291). A direction's name can be typed there too; the Insert Event Type menu has no Articulation, as a
-direction needs a name: the Articulations lane draws them. A click on the column opens the pop-up menu of the map's
-attributes or directions under it (#1658, p. 1291), a right click at the mouse, and a warning sign shows names the map
-doesn't have (#1580).
+Start, end and length are in the ruler's time format (below), and are typed in it; end and length only for notes. The
+channel is 1-16, SysEx and directions (Articulation, [articulation-maps.md](articulation-maps.md)) have none. A program
+change's bank select, which the reference manual's list leaves out (p. 1253), is in its Main Value: typed for a selected
+one, every selected program change takes it, by as much where both have a bank, with Ctrl (Cmd) the same, at most 16383;
+typed empty, the banks go. A note's Attributes are its attributes of the track's articulation map, names separated by
+commas; typed, they replace them, and typed empty, they go (p. 1291). A direction's name can be typed there too; the
+Insert Event Type menu has no Articulation, as a direction needs a name: the Articulations lane draws them. A click on
+the column opens the pop-up menu of the map's attributes or directions under it (#1658, p. 1291), a right click at the
+mouse, and a warning sign shows names the map doesn't have (#1580).
 
 - **Event list** (pp. 1251-1252, 1254). A click on a row selects its event, Ctrl (Cmd) or Shift and a click adds or
   removes it, a click in the empty rest deselects; a click also activates the event's part, as `MidiEditor` handles
@@ -142,18 +144,22 @@ doesn't have (#1580).
 - **Delete and Backspace** (pp. 1255, 1258) delete the selected events, those of several parts in one undo step, while
   the list, the event display or the value display has the keyboard focus, as a press there gives it: the list editor
   takes them before the key commands. While a value is typed they edit its text.
-- **Ruler, zoom and scrolling** (pp. 101, 1243, #719). The ruler over the event display shows its bars and beats, in the
-  project's signatures and bar offset; it counts in quarter notes, as the event display's time axis is linear in ticks
-  (a `<ruler>` with `start` and `end`, [canvas.md](canvas.md)). The event display shows the editor's parts' whole range
-  at first, and zooms and scrolls as the project window does ([event-display.md](event-display.md)): the zoom tool zooms
-  in by 2 around a click in it, with Alt (Opt) out; Ctrl (Cmd) and the wheel over it or the ruler zoom around the mouse,
-  1.25 per line, and Shift and the wheel scroll a tenth of what shows per line; a drag down in the ruler's lower half
-  zooms in, up out, 2 per 40 dp, around where it started, which stays under the mouse as it goes across, so that a drag
-  sideways scrolls. It shows at least a sixteenth note and at most the parts' range, and stays within it as the parts
-  change. A zoom or scroll step only moves the events and sets the ruler; the rows stay. The zoom is the editor's own,
-  like the project window's: no engine state, and the MCP UI tools reach it with the mouse. The body always shows its
-  vertical scrollbar, and the header keeps the scrollbar's room without showing one, so that the ruler lies exactly over
-  the rows' event display.
+- **Ruler, zoom and scrolling** (pp. 101, 1243, #719). The ruler over the event display shows its stretch in the view's
+  ruler time format (#2345, pp. 1132, 69): `editor.set timeFormat`, `project` to follow the project's primary time
+  format, else one of bars and beats, seconds, timecode, samples or user frames, in the project's signatures, bar
+  offset, frame rate and sample rate. The arrow button at its right end (button.list-ruler-format) and a right click in
+  it open its time format menu (#list-ruler-format-menu); an item chosen with Ctrl (Cmd) also sets the project's primary
+  time format for all windows (p. 69). The ruler counts in quarter notes, as the event display's time axis is linear in
+  ticks (a `<ruler>` with `start` and `end`, [canvas.md](canvas.md)). The event display shows the editor's parts' whole
+  range at first, and zooms and scrolls as the project window does ([event-display.md](event-display.md)): the zoom tool
+  zooms in by 2 around a click in it, with Alt (Opt) out; Ctrl (Cmd) and the wheel over it or the ruler zoom around the
+  mouse, 1.25 per line, and Shift and the wheel scroll a tenth of what shows per line; a drag down in the ruler's lower
+  half zooms in, up out, 2 per 40 dp, around where it started, which stays under the mouse as it goes across, so that a
+  drag sideways scrolls. It shows at least a sixteenth note and at most the parts' range, and stays within it as the
+  parts change. A zoom or scroll step only moves the events and sets the ruler; the rows stay. The zoom is the editor's
+  own, like the project window's: no engine state, and the MCP UI tools reach it with the mouse. The body always shows
+  its vertical scrollbar, and the header keeps the scrollbar's room without showing one, so that the ruler lies exactly
+  over the rows' event display.
 - **Value display** (pp. 1252, 1255): a press and a drag set the value of every event they cross from the mouse's
   place in the bar, in one undo step; a velocity is at least 1. While the drag goes on only the bars change, and the
   rows are built once per project and view the editor is given, with the project's time context read once for them.
@@ -183,7 +189,7 @@ doesn't have (#1580).
   keeps its filters; without the value display the event display takes its room, under the ruler too, whose columns
   are as wide as the rows'.
 - **Status line** (p. 1250, #719), under the toolbar: Mouse Time Position, where the mouse is over the event display or
-  the ruler, unsnapped, in bars and beats as the ruler counts; and Current Chord Display, the chord that the notes of
+  the ruler, unsnapped, in the ruler's time format; and Current Chord Display, the chord that the notes of
   the editor's parts sounding at the project cursor make (`engine::midi::recognizeChord`, as the inspector's Chord
   Type), empty where they make none, also while playing. It works only while it shows.
 - **Open List Editor** (`editor.openList`, Mod+G in the project window and MIDI > Open List Editor, p. 1243) opens the
@@ -203,27 +209,32 @@ of their own for the key and list editors, which share the editor window.
 
 ## Checks
 
-- `tests/listeditor_tests.cpp`: an editor's content, given to `editor.open` and `editor.set`, kept when an open editor
-  opens other parts, back to the key editor once closed, also after `editor.set` gave the closed editor one, and refused
-  when unknown; the selected controller events as view state of the editable parts, each once, refused for events that
-  don't exist or parts that aren't editable, leaving with removed events, a change of the editing mode and closing;
-  `midiFile.readSysex` reading a .syx file's first message, past bytes before it, and refusing a file without one,
-  `midiFile.writeSysex` writing a message that it reads back, and refusing one without its F0 and F7.
-- `tests/listeditor_ui_tests.cpp` drives the app with `ui::Automation`: Open List Editor (its key and menu item) lists a
-  note and a controller event of each type in playback order, with their columns, the events at their time and the
-  velocity as a bar, and once closed Open/Close Editor opens the key editor; registered and assignable events listed
-  with their parameter number and data entry, hidden by the filters bar, drawn from the Insert Event Type menu and their
-  subtype and value typed; typing values for two selected notes keeps their distance, with Ctrl sets the same value, a
-  pitch typed as a name, a start that sorts the list again and a pitch bend; the filters hiding a type, Ctrl showing one
-  type and all again, and the Focus menu's subtype and channel; the draw tool drawing a controller event and a note, the
-  erase tool, moving a note in the event display and a drag in the value display; a move, a draw and a value display
-  drag released outside the list editor and past the window's edge, each with its effect, also a move with a Focus
-  filter on, and ones whose mouseup never comes, ended by the next press without it, and a value display drag whose
-  release was lost ended as the mouse leaves the window; a touch pan over the type column scrolling the list; a draw
-  dragged in the event display being a multiple of the length quantize's length; a typed end, length, channel and
-  release velocity, a value with spaces around it, a pitch name in lower case and a velocity of 0 that stays 1; the
-  Insert Velocity and Length Quantize controls and the note the draw tool then draws; a typed value for notes of two
-  parts in one undo step; a value display drag across two rows in one undo step that builds no time context while it
+- `tests/listeditor_tests.cpp`: the ruler time format as view state of each editor, `project` at first, set by
+  `editor.set` to each format and refused when unknown, kept on closing, no undo step; an editor's content, given to
+  `editor.open` and `editor.set`, kept when an open editor opens other parts, back to the key editor once closed, also
+  after `editor.set` gave the closed editor one, and refused when unknown; the selected controller events as view state
+  of the editable parts, each once, refused for events that don't exist or parts that aren't editable, leaving with
+  removed events, a change of the editing mode and closing; `midiFile.readSysex` reading a .syx file's first message,
+  past bytes before it, and refusing a file without one, `midiFile.writeSysex` writing a message that it reads back, and
+  refusing one without its F0 and F7.
+- `tests/listeditor_ui_tests.cpp` drives the app with `ui::Automation`: the ruler time format menu's arrow button and a
+  right click in the ruler opening it, an item setting the view's `timeFormat` (with Ctrl (Cmd) the project's primary
+  time format too), the ruler's `format`, the columns and the status line's Mouse Time Position showing it and a typed
+  start taking it, and `editor.set` back to `project` following `project.setTimeFormat`; Open List Editor (its key and
+  menu item) lists a note and a controller event of each type in playback order, with their columns, the events at their
+  time and the velocity as a bar, and once closed Open/Close Editor opens the key editor; registered and assignable
+  events listed with their parameter number and data entry, hidden by the filters bar, drawn from the Insert Event Type
+  menu and their subtype and value typed; typing values for two selected notes keeps their distance, with Ctrl sets the
+  same value, a pitch typed as a name, a start that sorts the list again and a pitch bend; the filters hiding a type,
+  Ctrl showing one type and all again, and the Focus menu's subtype and channel; the draw tool drawing a controller
+  event and a note, the erase tool, moving a note in the event display and a drag in the value display; a move, a draw
+  and a value display drag released outside the list editor and past the window's edge, each with its effect, also a
+  move with a Focus filter on, and ones whose mouseup never comes, ended by the next press without it, and a value
+  display drag whose release was lost ended as the mouse leaves the window; a touch pan over the type column scrolling
+  the list; a draw dragged in the event display being a multiple of the length quantize's length; a typed end, length,
+  channel and release velocity, a value with spaces around it, a pitch name in lower case and a velocity of 0 that stays
+  1; the Insert Velocity and Length Quantize controls and the note the draw tool then draws; a typed value for notes of
+  two parts in one undo step; a value display drag across two rows in one undo step that builds no time context while it
   goes on; a Shift-click's selection staying while the view of the click before it comes in, and a press whose selection
   the engine refuses showing the view's selection again; a move of two selected events that would take one before its
   part's start moving nothing, and one that moves both; the erase tool erasing in the event display; Focus on Event

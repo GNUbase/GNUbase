@@ -648,6 +648,19 @@ namespace gnubase::ui
 				showToolbox();
 			});
 		m_subscriptions.push_back(m_binding.on("midi.changed", [this](const engine::Event&) { askPorts(); }));
+		// The project's primary time format (project.setTimeFormat, project.changed): the info line follows it while
+		// the view's timeFormat is "project" (pp. 69, 1132, 1199).
+		m_subscriptions.push_back(m_binding.on("project.changed",
+			[this](const engine::Event& event)
+			{
+				if (!event.data.contains("timeFormat"))
+					return;
+				const std::string format = event.data.at("timeFormat").get<std::string>();
+				if (m_project.value("timeFormat", std::string()) == format)
+					return;
+				m_project["timeFormat"] = format;
+				show(m_project, m_view, m_read);
+			}));
 		// The drum sound list follows the drum maps as they change from anywhere (MCP, Lua, the setup): the events
 		// carry the map, so the list shows a change without waiting for a project read.
 		for (const char* name : {"drumMap.added", "drumMap.changed", "drumMap.removed"})
@@ -1964,8 +1977,8 @@ namespace gnubase::ui
 		return points;
 	}
 
-	// The info line (p. 1199): the first selected note's start, end and length in bars and beats, pitch, velocities
-	// 0-127 and channel 1-16; .multiple with several notes selected.
+	// The info line (p. 1199): the first selected note's start, end and length in the ruler's time format, pitch,
+	// velocities 0-127 and channel 1-16; .multiple with several notes selected.
 	void KeyEditor::renderInfo()
 	{
 		Rml::Element* line = m_root.get()->QuerySelector(".key-editor-info");
@@ -1978,11 +1991,11 @@ namespace gnubase::ui
 			return;
 		const Note& first = *notes.front();
 		const TimeContext time = projectTime(m_project);
+		const TimeFormat format = editorTimeFormat(m_view, m_project); // the ruler's format (pp. 1132, 1199)
 		const double start = time.tempo.toSeconds(first.start);
 		const double end = time.tempo.toSeconds(first.start + first.length);
-		const std::map<std::string, std::string> texts = {{"start", formatTime(TimeFormat::BarsBeats, start, time)},
-			{"end", formatTime(TimeFormat::BarsBeats, end, time)},
-			{"length", formatLength(TimeFormat::BarsBeats, start, end, time)},
+		const std::map<std::string, std::string> texts = {{"start", formatTime(format, start, time)},
+			{"end", formatTime(format, end, time)}, {"length", formatLength(format, start, end, time)},
 			{"pitch", engine::midi::pitchName(first.pitch)},
 			{"velocity", std::to_string(std::lround(first.velocity * g_maxVelocity))},
 			{"releaseVelocity", std::to_string(std::lround(first.releaseVelocity * g_maxVelocity))},
@@ -2295,12 +2308,13 @@ namespace gnubase::ui
 		}
 		const Note& first = *notes.front();
 		const TimeContext time = projectTime(m_project);
+		const TimeFormat format = editorTimeFormat(m_view, m_project); // the ruler's format (pp. 1132, 1199)
 		const double start = time.tempo.toSeconds(first.start);
 		std::optional<int64_t> delta;
 		const char* key = nullptr;
 		if (field == "start" || field == "end")
 		{
-			if (const std::optional<double> seconds = parseTime(TimeFormat::BarsBeats, text, time))
+			if (const std::optional<double> seconds = parseTime(format, text, time))
 			{
 				const int64_t typed = time.tempo.toTicks(*seconds);
 				delta = typed - (field == "start" ? first.start : first.start + first.length);
@@ -2309,7 +2323,7 @@ namespace gnubase::ui
 		}
 		else if (field == "length")
 		{
-			if (const std::optional<double> seconds = parseLength(TimeFormat::BarsBeats, text, start, time))
+			if (const std::optional<double> seconds = parseLength(format, text, start, time))
 			{
 				delta = time.tempo.toTicks(start + *seconds) - first.start - first.length;
 				key = "length";

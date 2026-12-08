@@ -51,6 +51,10 @@ namespace gnubase::ui
 	// readTimeContext); building one walks the project's JSON and costs what its tempo and signature maps do.
 	TimeContext projectTime(const engine::Json& project);
 
+	// The time format an editor view shows its ruler's and its times in (reference manual pp. 1132, 69): the view's
+	// timeFormat (editor.set), or the project's primary time format (project.get's timeFormat) while it is "project".
+	TimeFormat editorTimeFormat(const engine::Json& view, const engine::Json& project);
+
 	// The Event Colors' Grid Match (reference manual p. 1133): where a position lies on a grid of grid ticks, as its
 	// cell's index within its bar, around at cells — or nothing when the position is off the grid, for the palette's
 	// last color. The grid counts from each bar's start, as quantize's does (midi/quantize.cpp).

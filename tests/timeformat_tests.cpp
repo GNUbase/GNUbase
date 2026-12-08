@@ -355,3 +355,16 @@ TEST_CASE("the event colors' Grid Match counts the grid from each bar's start, a
 	// A bad grid leaves every position off the grid.
 	CHECK(!ui::gridMatchCell(0, 0, context, 16).has_value());
 }
+
+TEST_CASE("an editor view's ruler time format follows the project's while it is \"project\"", "[unit]")
+{
+	// editor.set's timeFormat (reference manual pp. 1132, 69): the view's own, or the project's primary time format
+	// (project.get's timeFormat) while it is "project".
+	const engine::Json project = {{"timeFormat", "timecode"}};
+	CHECK(ui::editorTimeFormat({{"timeFormat", "project"}}, project) == ui::TimeFormat::Timecode);
+	CHECK(ui::editorTimeFormat({{"timeFormat", "samples"}}, project) == ui::TimeFormat::Samples);
+	CHECK(ui::editorTimeFormat(engine::Json::object(), {{"timeFormat", "userFrames"}}) == ui::TimeFormat::UserFrames);
+	// An unknown name in the view falls back to the project's, and none in the project to bars and beats.
+	CHECK(ui::editorTimeFormat({{"timeFormat", "bars"}}, project) == ui::TimeFormat::Timecode);
+	CHECK(ui::editorTimeFormat({{"timeFormat", "project"}}, engine::Json::object()) == ui::TimeFormat::BarsBeats);
+}

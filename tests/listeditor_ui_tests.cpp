@@ -780,6 +780,71 @@ TEST_CASE("the status line shows the mouse's time position and the chord at the 
 	REQUIRE(f.app.waitUntil([&] { return status("chord").empty(); }));
 }
 
+TEST_CASE("the ruler time format menu sets the times the ruler, the columns and the status line show and take", "[ui]")
+{
+	Fixture f;
+	const auto ruler = [&] { return f.elements(".list-editor-header ruler.list-ruler").at(0).at("attributes"); };
+	const auto status = [&](const std::string& field)
+	{
+		const Json found = f.elements(".list-editor-status .status-field[status=" + field + "]");
+		return found.empty() ? std::string() : found.at(0).value("text", "");
+	};
+	// At first the ruler follows the project's primary time format (pp. 69, 1132): bars and beats.
+	CHECK(ruler().value("format", "") == "barsBeats");
+	CHECK(ruler().value("contextmenu", "") == "list-ruler-format-menu");
+	CHECK(f.cell(row("note", f.low), "start") == "1.1.1.0");
+	CHECK(f.elements("#list-ruler-format-menu menuitem[list-format=barsBeats]")
+			.at(0)
+			.at("attributes")
+			.contains("checked"));
+
+	// The arrow button at the ruler's right end opens the menu, and so does a right click in the ruler (p. 69).
+	f.click(of(".list-ruler-format"));
+	CHECK(f.has("#list-ruler-format-menu", "open"));
+	f.app.ui().click(f.window, of(".list-editor-header .list-ruler"), ui::MouseButton::Right, 1, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.has("#list-ruler-format-menu", "open"));
+	// Seconds gives the editor its own format (p. 1132).
+	f.click(of("#list-ruler-format-menu menuitem[list-format=seconds]"));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("timeFormat") == "seconds"; }));
+	REQUIRE(f.app.waitUntil([&] { return ruler().value("format", "") == "seconds"; }));
+	CHECK(
+		f.elements("#list-ruler-format-menu menuitem[list-format=seconds]").at(0).at("attributes").contains("checked"));
+	// The columns show the ruler's format (p. 1251): a quarter at 120 BPM is half a second.
+	CHECK(f.cell(row("note", f.low), "start") == "0:00:00.000");
+	CHECK(f.cell(row("note", f.high), "start") == "0:00:00.500");
+	CHECK(f.cell(row("note", f.high), "end") == "0:00:01.000");
+	CHECK(f.cell(row("note", f.high), "length") == "0:00:00.500");
+
+	// The status line's Mouse Time Position follows too (p. 1250): half the bar shown, two quarters.
+	f.click(of("#list-layout"));
+	f.click(of("#list-layout-menu menuitem[layout=showStatusLine]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".list-editor-status").at(0).at("visible").get<bool>(); }));
+	f.app.ui().move(f.window, f.at(".list-filler .list-event-lane", 0.5));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(status("mouse") == "0:00:01.000");
+
+	// A start typed in the format moves the event (p. 1251).
+	f.type(row("note", f.high) + " textdisplay[field=start]", "0:00:01.500");
+	REQUIRE(f.app.waitUntil([&] { return f.event("notes", f.high).at("position") == 3 * g_quarter; }));
+	REQUIRE(f.app.waitUntil([&] { return f.cell(row("note", f.high), "start") == "0:00:01.500"; }));
+
+	// The engine API sets the format too; "project" follows the project's primary time format again (p. 69).
+	f.app.call("editor.set", {{"editor", "window"}, {"timeFormat", "project"}});
+	REQUIRE(f.app.waitUntil([&] { return ruler().value("format", "") == "barsBeats"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.cell(row("note", f.high), "start") == "1.4.1.0"; }));
+	f.app.call("project.setTimeFormat", {{"timeFormat", "samples"}});
+	REQUIRE(f.app.waitUntil([&] { return ruler().value("format", "") == "samples"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.cell(row("note", f.high), "start") == "72000"; })); // 1.5 s at 48000 Hz
+
+	// With Ctrl (Cmd) the menu sets the project's primary time format too, for all windows (p. 69).
+	f.click(of(".list-ruler-format"));
+	f.click(of("#list-ruler-format-menu menuitem[list-format=timecode]"), 1, {"ctrl"});
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("project.get").at("timeFormat") == "timecode"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("timeFormat") == "timecode"; }));
+	REQUIRE(f.app.waitUntil([&] { return ruler().value("format", "") == "timecode"; }));
+}
+
 TEST_CASE("the list editor draws, erases and moves events and edits values in the value display", "[ui]")
 {
 	Fixture f;

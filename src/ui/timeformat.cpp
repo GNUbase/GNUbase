@@ -312,6 +312,15 @@ namespace gnubase::ui
 		return std::nullopt;
 	}
 
+	TimeFormat editorTimeFormat(const engine::Json& view, const engine::Json& project)
+	{
+		const std::string name = view.value("timeFormat", std::string("project"));
+		if (name != "project")
+			if (const std::optional<TimeFormat> format = timeFormatFromName(name))
+				return *format;
+		return timeFormatFromName(project.value("timeFormat", std::string())).value_or(TimeFormat::BarsBeats);
+	}
+
 	namespace
 	{
 		// The project setup's frame rate, start time and bar offset; the defaults for a project without them.
