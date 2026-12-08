@@ -254,13 +254,13 @@ namespace gnubase::engine::midi
 		// transform of their values or positions, as the editor's handle the user dragged does.
 		Json transformControllers(Project& project, CommandContext& context)
 		{
-			static const std::array<const char*, 9> g_modes = {"tiltLeft", "compressLeft", "scaleVertical",
+			static const std::array<const char*, 9> modes = {"tiltLeft", "compressLeft", "scaleVertical",
 				"moveVertical", "compressRight", "tiltRight", "stretch", "scaleAbsolute", "scaleRelative"};
 			const Json& parameters = context.parameters();
 			MidiPart& part = findPart(project, parameters);
 			const std::vector<ObjectId> ids = namedControllers(part, parameters);
 			const std::string mode = parameters.at("mode").get<std::string>();
-			require(std::find(g_modes.begin(), g_modes.end(), mode) != g_modes.end(),
+			require(std::find(modes.begin(), modes.end(), mode) != modes.end(),
 				"mode must be one of tiltLeft, compressLeft, scaleVertical, moveVertical, compressRight, tiltRight, "
 				"stretch, scaleAbsolute and scaleRelative");
 			const int64_t from = parameters.at("from").get<int64_t>();
@@ -272,14 +272,20 @@ namespace gnubase::engine::midi
 			if (moves)
 			{
 				if (mode == "compressLeft")
+				{
 					require(delta < 1.0, "delta must be less than 1 for compressLeft");
+				}
 				else
+				{
 					require(delta > -1.0, "delta must be more than -1 for a mode that moves events");
+				}
 			}
 			const time::Ticks length = lengthInTicks(project, part);
 			// Playback leaves out events from the part's end on.
 			require(to < length, "to must lie before the part's end, " + std::to_string(length) + " ticks");
-			const double width = static_cast<double>(to - from);
+			const double rangeFrom = static_cast<double>(from);
+			const double rangeTo = static_cast<double>(to);
+			const auto width = static_cast<double>(to - from);
 			std::vector<Controller*> events;
 			events.reserve(ids.size());
 			double lowest = 1.0;
@@ -297,19 +303,24 @@ namespace gnubase::engine::midi
 			Json changed = Json::array();
 			for (Controller* event : events)
 			{
+				const double at = static_cast<double>(event->position);
 				// Where the event lies in the range, 0 at its start to 1 at its end; one outside takes the edge's.
-				const double x = width > 0.0 ? std::clamp((event->position - from) / width, 0.0, 1.0) : 0.0;
+				const double x = width > 0.0 ? std::clamp((at - rangeFrom) / width, 0.0, 1.0) : 0.0;
 				if (moves)
 				{
 					double position = 0.0;
 					if (mode == "compressLeft") // the left part scales toward the range's end as the drag goes right
-						position = to - ((to - event->position) * (1.0 - delta));
+					{
+						position = rangeTo - ((rangeTo - at) * (1.0 - delta));
+					}
 					else if (mode == "compressRight") // the right part scales around the range's start
-						position = from + ((event->position - from) * (1.0 + delta));
+					{
+						position = rangeFrom + ((at - rangeFrom) * (1.0 + delta));
+					}
 					else // stretch: around the middle
 					{
-						const double middle = (from + to) / 2.0;
-						position = middle + ((event->position - middle) * (1.0 + delta));
+						const double middle = (rangeFrom + rangeTo) / 2.0;
+						position = middle + ((at - middle) * (1.0 + delta));
 					}
 					const time::Ticks moved = std::llround(position);
 					require(moved >= 0 && moved < length,
@@ -320,27 +331,32 @@ namespace gnubase::engine::midi
 				else
 				{
 					const double value = normalizedValue(*event);
-					double result = value;
-					if (mode == "moveVertical")
-						result = value + delta;
-					else if (mode == "scaleVertical")
-						result = value * (1.0 + delta);
-					else if (mode == "scaleAbsolute") // around the absolute center, 0.5
-						result = 0.5 + ((value - 0.5) * (1.0 + delta));
-					else if (mode == "scaleRelative") // around the events' own center
+					const double result = [&]
 					{
-						const double center = (lowest + highest) / 2.0;
-						result = center + ((value - center) * (1.0 + delta));
-					}
-					else if (mode == "tiltLeft") // the left part tilts most
-						result = value + (delta * (1.0 - x));
-					else // tiltRight: the right part tilts most
-						result = value + (delta * x);
+						if (mode == "moveVertical")
+							return value + delta;
+						if (mode == "scaleVertical")
+							return value * (1.0 + delta);
+						if (mode == "scaleAbsolute") // around the absolute center, 0.5
+							return 0.5 + ((value - 0.5) * (1.0 + delta));
+						if (mode == "scaleRelative") // around the events' own center
+						{
+							const double center = (lowest + highest) / 2.0;
+							return center + ((value - center) * (1.0 + delta));
+						}
+						if (mode == "tiltLeft") // the left part tilts most
+							return value + (delta * (1.0 - x));
+						return value + (delta * x); // tiltRight: the right part tilts most
+					}();
 					const double clamped = std::clamp(result, 0.0, 1.0);
 					if (event->type == ControllerType::Program)
+					{
 						event->number = static_cast<uint8_t>(std::lround(clamped * 127.0));
+					}
 					else
+					{
 						event->value = static_cast<uint32_t>(std::llround(clamped * g_maxControllerValue));
+					}
 				}
 				changed.push_back(toJson(*event));
 			}

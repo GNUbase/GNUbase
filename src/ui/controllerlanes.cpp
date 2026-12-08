@@ -1441,7 +1441,9 @@ namespace gnubase::ui
 					placeItems(); // shows the rectangle
 				}
 				else if (!notes && !m_snapOff)
+				{
 					setView({{"controllerSelection", Json::array()}});
+				}
 				return;
 			}
 			Item& pressed = *m_pressed;
@@ -1794,11 +1796,14 @@ namespace gnubase::ui
 		const Lane& lane = m_lanes[m_editor->first];
 		if (isNoteLane(lane.type) || lane.type == "articulations")
 			return false;
-		for (const Item& item : items(lane))
-			if (item.editable && item.start >= m_editor->second.from && item.start <= m_editor->second.to &&
-				m_controllerSelection.count({item.part, item.id}) != 0)
-				return true;
-		return false;
+		const Rectangle& rect = m_editor->second;
+		const std::vector<Item> laneItems = items(lane);
+		return std::any_of(laneItems.begin(), laneItems.end(),
+			[this, &rect](const Item& item)
+			{
+				return item.editable && item.start >= rect.from && item.start <= rect.to &&
+					m_controllerSelection.count({item.part, item.id}) != 0;
+			});
 	}
 
 	// A drag of one of the controller event editor's smart controls (p. 1187) sends controller.transform for the

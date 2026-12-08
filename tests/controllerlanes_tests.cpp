@@ -545,14 +545,14 @@ TEST_CASE("controller.transform applies the controller event editor's smart cont
 
 	// Scale Vertically multiplies every value, Scale Around Absolute Center scales around 0.5, Scale Around Relative
 	// Center around the events' own center.
-	const auto was = [](int i) { return (i == 3 ? 1.0 : 0.5 + 0.2 * i) * 0.5; }; // after the tilts, halved
+	const auto was = [](int i) { return (i == 3 ? 1.0 : (0.5 + (0.2 * i))) * 0.5; }; // after the tilts, halved
 	transform("scaleVertical", 0, 3 * g_quarter, -0.5, all);
 	for (int i = 0; i < 4; ++i)
 		CHECK(valueAt(static_cast<int64_t>(i) * g_quarter) == Approx(was(i)).margin(1e-9));
 	transform("scaleAbsolute", 0, 3 * g_quarter, 1.0, all);
 	for (int i = 0; i < 4; ++i)
 		CHECK(valueAt(static_cast<int64_t>(i) * g_quarter) ==
-			Approx(std::clamp(0.5 + (was(i) - 0.5) * 2.0, 0.0, 1.0)).margin(1e-9));
+			Approx(std::clamp(0.5 + ((was(i) - 0.5) * 2.0), 0.0, 1.0)).margin(1e-9));
 	transform("scaleRelative", 0, 3 * g_quarter, -1.0, all); // every value to their center, (0 + 0.5) / 2
 	for (const Json& event : f.controllers())
 		if (event.value("number", -1) == 7)

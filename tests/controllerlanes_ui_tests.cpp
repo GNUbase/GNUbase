@@ -1824,8 +1824,8 @@ TEST_CASE(
 	const size_t scaling = f.steps();
 	const Json right = f.box(".controller-event-editor .smart-handle.edge-right");
 	const ui::Target fromRight{"", 0,
-		ui::Point{static_cast<int>(std::lround(right.at("x").get<double>() + right.at("width").get<double>() / 2)),
-			static_cast<int>(std::lround(right.at("y").get<double>() + right.at("height").get<double>() / 2))}};
+		ui::Point{static_cast<int>(std::lround(right.at("x").get<double>() + (right.at("width").get<double>() / 2))),
+			static_cast<int>(std::lround(right.at("y").get<double>() + (right.at("height").get<double>() / 2)))}};
 	f.drag(fromRight, f.at(0, 12, 0.9));
 	REQUIRE(f.app.waitUntil([&] { return f.controllers()[0].at("value").get<double>() < 0.28; }));
 	CHECK(f.controllers()[0].at("value").get<double>() == Approx(0.22).margin(0.05)); // 0.5 + (0.3 - 0.5) * 1.4
@@ -1840,12 +1840,12 @@ TEST_CASE(
 	const size_t stretching = f.steps();
 	const Json bottom = f.box(".controller-event-editor .smart-handle.edge-bottom");
 	const ui::Target fromBottom{"", 0,
-		ui::Point{static_cast<int>(std::lround(bottom.at("x").get<double>() + bottom.at("width").get<double>() / 2)),
-			static_cast<int>(std::lround(bottom.at("y").get<double>() + bottom.at("height").get<double>() / 2))}};
+		ui::Point{static_cast<int>(std::lround(bottom.at("x").get<double>() + (bottom.at("width").get<double>() / 2))),
+			static_cast<int>(std::lround(bottom.at("y").get<double>() + (bottom.at("height").get<double>() / 2)))}};
 	f.drag(fromBottom, f.at(0, 8.5, 0.0));
 	REQUIRE(f.app.waitUntil([&] { return f.controllers()[0].at("position").get<int64_t>() < 2 * g_sixteenth; }));
 	const auto stretched = [](int sixteenths)
-	{ return std::llround(g_sixteenth * (6.5 + (sixteenths - 6.5) * 13.0 / 11.0)); };
+	{ return std::llround(g_sixteenth * (6.5 + (((sixteenths - 6.5) * 13.0) / 11.0))); };
 	const std::vector<int64_t> positions = {f.controllers()[0].at("position").get<int64_t>(),
 		f.controllers()[1].at("position").get<int64_t>(), f.controllers()[2].at("position").get<int64_t>(),
 		f.controllers()[3].at("position").get<int64_t>()};
@@ -1864,8 +1864,8 @@ TEST_CASE(
 	const int64_t leftmost = f.controllers()[0].at("position").get<int64_t>();
 	const Json corner = f.box(".controller-event-editor .smart-handle.corner-left");
 	const ui::Target fromCorner{"", 0,
-		ui::Point{static_cast<int>(std::lround(corner.at("x").get<double>() + corner.at("width").get<double>() / 2)),
-			static_cast<int>(std::lround(corner.at("y").get<double>() + corner.at("height").get<double>() / 2))}};
+		ui::Point{static_cast<int>(std::lround(corner.at("x").get<double>() + (corner.at("width").get<double>() / 2))),
+			static_cast<int>(std::lround(corner.at("y").get<double>() + (corner.at("height").get<double>() / 2)))}};
 	f.app.ui().drag(f.window, fromCorner, f.at(0, 3, 1.0), {"alt"});
 	f.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(f.app.waitUntil([&] { return f.controllers()[0].at("position").get<int64_t>() > leftmost; }));
