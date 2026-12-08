@@ -197,6 +197,21 @@
 	cursor: tool-draw;
 }
 
+.key-editor[tool=rangeSelection] .key-editor-grid
+{
+	cursor: tool-range;
+}
+
+.key-editor[tool=zoom] .key-editor-grid
+{
+	cursor: tool-zoom;
+}
+
+.key-editor[tool=timeWarp] .key-editor-grid
+{
+	cursor: tool-timewarp;
+}
+
 .key-editor[tool=line] .key-editor-grid
 {
 	cursor: tool-line;
@@ -299,12 +314,24 @@
 	pointer-events: none;
 }
 
+/* The range selection tool's selection range (pp. 285-289): a band across the whole note display from its start to
+   its end, which code places in percent of the grid and shows with .shown while a range exists; the themes draw it. */
+.key-editor-grid .key-editor-range
+{
+	display: none;
+	position: absolute;
+	box-sizing: border-box;
+	pointer-events: none;
+	top: 0;
+	height: 100%;
+}
+
 .key-editor-trim-line
 {
 	transform-origin: 0 0;
 }
 
-.key-editor-grid .tool-rectangle.shown, .key-editor-trim-line.shown
+.key-editor-grid .tool-rectangle.shown, .key-editor-grid .key-editor-range.shown, .key-editor-trim-line.shown
 {
 	display: block;
 }

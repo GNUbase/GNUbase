@@ -1711,6 +1711,113 @@ TEST_CASE("the mute tool mutes and unmutes the note clicked or the notes a recta
 	REQUIRE(f.app.waitUntil([&] { return !muted(ids[1]) && muted(ids[2]); }));
 }
 
+TEST_CASE("the range selection tool selects the notes in its time range", "[ui]")
+{
+	// Reference manual pp. 285-289: a drag makes a selection range across the note display, which selects all note
+	// events in the time range; a click defines the range's start, of length zero.
+	Fixture f;
+	const std::vector<uint64_t> ids =
+		f.add({{0, 60, g_quarter}, {g_quarter, 62, g_quarter}, {2 * g_quarter, 64, g_quarter}});
+	f.tool("rangeSelection");
+	f.drag(f.at(1, 60), f.at(7, 64));
+	REQUIRE(f.app.waitUntil([&] { return f.selection().size() == 2; }));
+	CHECK(f.selection() == std::vector<uint64_t>{ids[0], ids[1]}); // the note at 8/16 starts after the range's end
+	REQUIRE(f.app.waitUntil([&] { return !f.view().at("range").is_null(); }));
+	CHECK(f.view().at("range").at("start").get<int64_t>() == g_sixteenth);
+	CHECK(f.view().at("range").at("end").get<int64_t>() == 7 * g_sixteenth);
+	// The range band spans the whole note display from its start to its end.
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-editor-range", "shown"); }));
+	const Json grid = f.box(".key-editor-grid");
+	const Json band = f.box(".key-editor-range");
+	const double width = grid.at("width").get<double>();
+	CHECK(band.at("y").get<double>() == grid.at("y").get<double>());
+	CHECK(band.at("height").get<double>() == grid.at("height").get<double>());
+	CHECK(std::abs(band.at("x").get<double>() - (grid.at("x").get<double>() + (width / 16.0))) <= 1.5);
+	CHECK(std::abs(band.at("width").get<double>() - (6.0 / 16.0 * width)) <= 1.5);
+	// A click defines the range's start, of length zero: the note at it is selected, the range shows.
+	f.click(f.at(5, 62));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return f.view().at("range").at("start").get<int64_t>() == 5 * g_sixteenth &&
+				f.view().at("range").at("end").get<int64_t>() == 5 * g_sixteenth;
+		}));
+	CHECK(f.selection() == std::vector<uint64_t>{ids[1]});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-editor-range", "shown"); }));
+	// Another tool keeps the range and its selection.
+	f.tool("objectSelection");
+	CHECK(f.view().at("range").at("start").get<int64_t>() == 5 * g_sixteenth);
+	CHECK(f.has(".key-editor-range", "shown"));
+	CHECK(f.selection() == std::vector<uint64_t>{ids[1]});
+}
+
+TEST_CASE("the zoom tool zooms the note display in and out around the click", "[ui]")
+{
+	// Reference manual pp. 101, 1193: a click with the zoom tool zooms in one step around it, with Alt (Opt) out.
+	Fixture f;
+	const std::vector<uint64_t> ids = f.add({{0, 60, g_quarter}, {g_quarter, 64, g_quarter}});
+	f.settle();
+	const Json grid = f.box(".key-editor-grid");
+	const double width = grid.at("width").get<double>();
+	const auto shown = [&] { return f.box(noteSelector(ids[0])).at("width").get<double>(); };
+	CHECK(std::abs(shown() - (width / 4.0)) <= 1.5); // the bar fits the width: a quarter is a quarter of it
+	f.tool("zoom");
+	// A click at 8/16 (the middle) zooms in by 2 around it, which stays at the middle: the window is 4/16 to 12/16,
+	// so that the note at 4/16 starts at the grid's left edge and spans half the width.
+	f.click(f.at(8, 60));
+	REQUIRE(f.app.waitUntil(
+		[&] { return std::abs(f.box(noteSelector(ids[1])).at("width").get<double>() - (width / 2.0)) <= 1.5; }));
+	CHECK(std::abs(f.box(noteSelector(ids[1])).at("x").get<double>() - grid.at("x").get<double>()) <= 1.5);
+	CHECK(std::abs(shown() - (width / 2.0)) <= 1.5); // the note at 0 is half a width left of the grid
+	// The zoom stays as the engine answers an edit: selecting a note shows the project again.
+	f.tool("objectSelection");
+	f.click(of(noteSelector(ids[1])));
+	REQUIRE(f.app.waitUntil([&] { return f.selection() == std::vector<uint64_t>{ids[1]}; }));
+	CHECK(std::abs(f.box(noteSelector(ids[1])).at("width").get<double>() - (width / 2.0)) <= 1.5);
+	// With Alt the click zooms out, back to the whole bar, and no further.
+	f.tool("zoom");
+	f.click(f.at(8, 60), 1, {"Alt"});
+	REQUIRE(f.app.waitUntil([&] { return std::abs(shown() - (width / 4.0)) <= 1.5; }));
+	f.click(f.at(8, 60), 1, {"Alt"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(std::abs(shown() - (width / 4.0)) <= 1.5);
+	// Zooming in stops at a sixteenth note: four clicks at 8/16 leave one sixteenth around it, so that the quarter
+	// note spans four widths, and a fifth click changes nothing.
+	for (int i = 0; i < 4; ++i)
+		f.click(f.at(8, 60));
+	REQUIRE(f.app.waitUntil([&] { return std::abs(shown() - (4.0 * width)) <= 1.5; }));
+	f.click(f.at(8, 60));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(std::abs(shown() - (4.0 * width)) <= 1.5);
+}
+
+TEST_CASE("the time warp tool adjusts a musical position to the time the mouse is released at", "[ui]")
+{
+	// Reference manual pp. 1193, 1465-1466: a drag with the time warp tool makes the musical position pressed play at
+	// the time of the release (tempo.warp), in one undo step; a click warps nothing.
+	Fixture f;
+	f.app.call("project.set", {{"tempoTrackActive", true}});
+	const std::vector<uint64_t> ids = f.add({{0, 60, g_quarter}, {g_quarter, 62, g_quarter}});
+	const auto bpm = [&]
+	{
+		const Json tempo = f.app.call("project.get").at("tempoTrack");
+		REQUIRE(!tempo.empty());
+		return tempo.at(0).at("bpm").get<double>();
+	};
+	CHECK(std::abs(bpm() - 120.0) < 1e-6);
+	f.tool("timeWarp");
+	f.click(f.at(2, 60)); // a click warps nothing
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(std::abs(bpm() - 120.0) < 1e-6);
+	// A drag from 4/16 (a quarter, 24000 samples at 120 BPM) to 12/16 (three quarters, 72000 samples) makes the
+	// tempo about 40 BPM: the release's time is not snapped, so the pixel under the mouse counts.
+	f.drag(f.at(4, 60), f.at(12, 60));
+	REQUIRE(f.app.waitUntil([&] { return std::abs(bpm() - 40.0) < 0.1; }));
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Time Warp");
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return std::abs(bpm() - 120.0) < 1e-6; }));
+}
+
 TEST_CASE("the trim tool dragged across several notes trims them along its line, with Ctrl a vertical one", "[ui]")
 {
 	Fixture f;
@@ -1995,7 +2102,7 @@ TEST_CASE("a right click in the note display opens the toolbox, by the setting a
 	CHECK(!toolbox());
 	rightClick(f.at(8, 70), {"shift"});
 	REQUIRE(toolbox());
-	CHECK(f.elements("#key-editor-toolbox > menuitem").size() == 8); // with the mute tool (#1684)
+	CHECK(f.elements("#key-editor-toolbox > menuitem").size() == 11); // with the range, zoom and time warp tools (#679)
 	CHECK(f.elements("#key-editor-toolbox > menuitem[checked]").at(0).at("attributes").at("key-tool") ==
 		"objectSelection");
 	// A tool in it chooses the tool, as the toolbar does, and closes it.
@@ -3210,11 +3317,11 @@ TEST_CASE("the lower zone's key editor at its default size gives the note displa
 {
 	// The lower zone at its default 240 dp, with the Velocity lane and the footer below the note display: the lanes
 	// give way first, down to their footer, and their list scrolls (#1775). The window is 1024 x 768 pixels, as large
-	// as CI's Linux screen lets it be: at a dp ratio of 1 the toolbar is two rows, the note display the larger part of
-	// the editor, and in a lower zone of 400 dp the lanes keep their whole height; at 1.5, 683 x 512 dp, the toolbar
-	// wraps to three rows and leaves less than the note display's 40% and the lanes, so the lanes are down to their
-	// footer. At 2, 512 x 384 dp, it would wrap to five rows, but stays at three, hiding the items that don't fit
-	// (#2169), so the editor keeps the lanes' footer and part of the note display.
+	// as CI's Linux screen lets it be: at a dp ratio of 1 the toolbar wraps to three rows with its eleven tools, the
+	// note display gets what the lanes' footer leaves of the rest, and in a lower zone of 400 dp the lanes keep their
+	// whole height; at 1.5, 683 x 512 dp, the toolbar stays at three rows, hiding the items that don't fit, so the
+	// lanes are down to their footer. At 2, 512 x 384 dp, it would wrap to more rows, but stays at three, hiding the
+	// items that don't fit (#2169), so the editor keeps the lanes' footer and part of the note display.
 	for (const float ratio : {1.0F, 1.5F, 2.0F})
 	{
 		INFO("dp ratio " << ratio);
@@ -3246,13 +3353,13 @@ TEST_CASE("the lower zone's key editor at its default size gives the note displa
 		const double room =
 			editor - height(".key-editor-toolbar") - height(".key-editor-info") - height(".editor-parts");
 		INFO("editor " << editor << ", note display " << body << ", controller lanes " << lanes << ", room " << room);
-		// Three rows of buttons at most, below the toolbar's 4 dp padding; at 2 Indicate Transpositions, the last item,
-		// is below them, the tools in them.
+		// Three rows of buttons at most, below the toolbar's 4 dp padding; from a dp ratio of 1.5 on, Indicate
+		// Transpositions, the last item, is below them, the tools in them.
 		CHECK(height(".key-editor-toolbar") <= px(76) + 0.5);
 		const auto inRows = [&box, &bottom](const std::string& item)
 		{ return bottom(item) <= bottom(".key-editor-toolbar") + 0.5 && box(item).at("height").get<double>() > 0; };
 		CHECK(inRows(".key-tool[key-tool=objectSelection]"));
-		CHECK(inRows(".key-input[setting=indicateTranspositions]") == (ratio < 2.0F));
+		CHECK(inRows(".key-input[setting=indicateTranspositions]") == (ratio < 1.5F));
 		// The note display has its 40%, or the lanes are down to their footer and it has the rest.
 		CHECK(std::abs(body + lanes - room) <= 1.0);
 		CHECK(((body >= (0.4 * editor) - 1.0) || (lanes <= px(22) + 0.5)));
@@ -3266,14 +3373,18 @@ TEST_CASE("the lower zone's key editor at its default size gives the note displa
 			CHECK(lanes <= px(22) + 0.5);
 			continue;
 		}
-		CHECK(body >= editor / 3);
+		// With the toolbar's three rows, the lanes are down to their footer and the note display gets the rest, still
+		// more than the lanes.
+		CHECK(lanes <= px(22) + 0.5);
 		CHECK(body > lanes);
+		CHECK(body >= room - px(22) - 1.0);
 
 		f.app.appUi().docking().setSize("project", "lower", 400.0);
 		REQUIRE(f.app.waitUntil([&] { return height(".key-editor") > editor + px(100); }));
 		settle();
-		CHECK(height(".controller-lane") >= px(64) - 0.5);
-		CHECK(height(".controller-lane-list") >= px(64) - 0.5);
+		// The toolbar's third row of tools leaves the lanes a little less than their 64 dp; their list scrolls.
+		CHECK(height(".controller-lane") >= px(62) - 0.5);
+		CHECK(height(".controller-lane-list") >= px(62) - 0.5);
 		CHECK(bottom(".controller-lanes-footer") <= bottom(".key-editor") + 0.5);
 	}
 }

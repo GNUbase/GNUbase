@@ -13,6 +13,7 @@ saved, and a new project closes the editors.
 | View field | What it is | Reference |
 |---|---|---|
 | `selection` | The selected notes, each `{part, note}`, of the editable parts; removed notes and parts leave it, closing the editor clears it | p. 1199 |
+| `range` | The Range Selection tool's selection range, `{start, end}` in project ticks from the project start, or null; closing the editor clears it | pp. 285-289 |
 | `stepInput`, `midiInput` | What `editor.input` does with notes played | pp. 1219-1220 |
 | `stepPosition` | The step input cursor, project ticks; turning step input on puts it at the active part's start | p. 1220 |
 | `moveInsert`, `recordPitch`, `recordVelocity`, `recordReleaseVelocity`, `keepNotes` | The Step/MIDI Input section's switches | p. 1197 |
@@ -73,7 +74,7 @@ zone's. It shows the project and the editor view as `MidiEditor` hands them on a
 the edits of several parts go in one `history.transaction`.
 
 ```
-.key-editor[tool=objectSelection|draw|line|erase|trim|split|glue|mute][sizing=normal|timeStretch]
+.key-editor[tool=objectSelection|rangeSelection|draw|line|erase|trim|split|glue|mute|zoom|timeWarp][sizing=normal|timeStretch]
   .toolbar.key-editor-toolbar         its sections (.toolbar-section[section]) of the set keyEditorToolbar,
                                       drumEditorToolbar or inPlaceToolbar, context menu #key-toolbar-setup (below);
                                       its items wrap onto three rows at most; the rest is hidden, the last first
@@ -111,8 +112,9 @@ the edits of several parts go in one `history.transaction`.
                                       per note (.selected, .inactive outside the part editing mode, .drawing,
                                       .muted);
                                       .key-editor-step-cursor (.off while step input is off); .tool-rectangle, the
-                                      object selection tool's selection rectangle, and .key-editor-trim-line, the
-                                      trim tool's line, .shown while dragged
+                                      object selection tool's selection rectangle, .key-editor-range, the range
+                                      selection tool's range, and .key-editor-trim-line, the
+                                      trim tool's line, .shown while dragged or, the range, while it exists
                                       with Show Note Expression Data a .key-expression-step per point in a .key-note
                                       (steps narrower than a pixel joined; the lines take no mouse events);
       .key-expression-editor          the expression editor (.off while closed): button.key-expression-type (Parameter
@@ -128,10 +130,11 @@ the edits of several parts go in one `history.transaction`.
                                       inspector has no Chord Editing, p. 1232)
 ```
 
-The note display fits the shown parts' range into its width; each pitch is a row of the height `keyeditor.rcss` gives
-it, highest at the top, and it first scrolls to the middle of the notes, after the first layout that gives the note
-display its size (`fitLines`, after its window's update). Code places the notes, parts and the cursor in percent of the
-grid. Positions snap to the project's quantize grid; Ctrl (Cmd) turns snapping off.
+The note display fits the shown parts' range into its width, or the stretch of it the horizontal zoom shows (the Zoom
+tool below); each pitch is a row of the height `keyeditor.rcss` gives it, highest at the top, and it first scrolls to
+the middle of the notes, after the first layout that gives the note display its size (`fitLines`, after its window's
+update). Code places the notes, parts, cursor and range in percent of the grid. Positions snap to the project's
+quantize grid; Ctrl (Cmd) turns snapping off.
 
 The keyboard beside the grid is a piano keyboard (p. 1204), as high as the grid's rows. Each black key is exactly its
 pitch's row and narrower than the white keys, drawn over them at the left. The 7 white keys of an octave span the
@@ -180,6 +183,9 @@ keys, so Delete deletes the notes, not the project window's selected events.
 | Split | A click splits the note at the snapped position; on a selected note, every selected note there (`note.split`: the rests keep the notes' values and their expression from the cut on; as with the notes that `event.split` cuts with `splitNotes`, both pieces lose their quantize origin, so `quantize.reset` no longer moves them) | p. 1215 |
 | Glue | A click glues the note to the next one of its pitch; the first one's values stay, the next one's expression joins its own (`note.glue`) | p. 1215 |
 | Mute | A click mutes the note, or unmutes a muted one; a drag from the empty grid draws a rectangle, as the object selection tool's, and at the release toggles the mute of each note it touches, the notes of several parts in one undo step; it selects nothing. A muted note (the note field `mute`, which `note.add` and `note.set` take) doesn't play and is dimmed (`.key-note.muted`), without its event color. On the Articulations lane, a click mutes a direction or attribute, or unmutes it ([articulation-maps.md](articulation-maps.md), #1684) | pp. 1139, 1193, 1289 |
+| Range Selection | A drag in the note display makes the selection range: a band across its whole height from the snapped press to the snapped mouse, which at the release goes to the view's `range` and selects every note intersecting it; a click defines the range's start, of length zero, and selects the notes at it. It selects nothing else, and another tool keeps the range | pp. 285-289, 1137 |
+| Zoom | A click zooms the note display in by 2 around it, with Alt (Opt) out. The zoom shows a stretch of the parts' range (the in-place editor's given one) at least a sixteenth note long, from where, and keeps it as the parts change; the notes, parts, cursor, range and lanes are placed in it | pp. 101, 1193 |
+| Time Warp | A drag makes the musical position the press snapped to play at the time under the release, as `tempo.warp` in Warp Grid mode, one undo step "Time Warp"; a click warps nothing. Needs tempo track mode | pp. 1193, 1465-1466 |
 
 - **Undo steps.** A gesture sends each part's `note.*` command, the commands of several parts in one
   `history.transaction` named as the engine names the lone command's step, so that the step has the same name either
@@ -239,16 +245,19 @@ keys, so Delete deletes the notes, not the project window's selected events.
 
 ## Not yet
 
-The Range Selection, Zoom and Time Warp tools; the nudge buttons, Solo Editor, Record in Editor, pitch visibility,
-the Scale Assistant, the status line and Set up Window Layout; horizontal zoom and scrolling; the key at the mouse's
-pitch lit while the mouse moves in the note display (p. 1204); drum map names in the key editor and articulation
-names; Add to Chord Track, Match with Chord Track, Create Chord Events and the chord insert tools; quantizing from
-the toolbar (#132) and the Length section's functions (#133); the key editor's context menu.
+The nudge buttons, Solo Editor, Record in Editor, pitch visibility, the Scale Assistant, the status line and Set up
+Window Layout; horizontal scrolling (the Zoom tool zooms, the wheel, the sliders and the scrollbars come later); the
+key at the mouse's pitch lit while the mouse moves in the note display (p. 1204); drum map names in the key editor and
+articulation names; Add to Chord Track, Match with Chord Track, Create Chord Events and the chord insert tools;
+quantizing from the toolbar (#132) and the Length section's functions (#133); the key editor's context menu; editing
+selection ranges (moving, resizing and splitting the notes at their edges, pp. 287-288) and the info line's Range
+Start, Range End and Range Length (p. 1199).
 
 ## Checks
 
 - `tests/keyeditor_tests.cpp`: the selection as view state of the editable parts, refused for notes that don't exist
-  or parts that aren't editable, leaving with removed notes and with closing; step input of notes and chords with
+  or parts that aren't editable, leaving with removed notes and with closing; the selection range as view state, null
+  and refused starts, cleared on closing; step input of notes and chords with
   the length quantize, the quantize grid's step, the insert velocity, a rest by moving the cursor, one undo step,
   replacing and keeping existing notes, Move Insert Mode (also by a note longer than a step) and a cursor outside the
   part, the channel of a note that stays and notes ending at the part's end; MIDI input with and without Record Pitch,
@@ -287,7 +296,12 @@ the toolbar (#132) and the Length section's functions (#133); the key editor's c
   Alt), split and glue tools, the trim tool dragged across a chord showing its line and trimming each note where the line
   crosses its row, and with Alt and Ctrl the notes' starts at one time, in one undo step, and the split tool splitting the selected notes of two parts at one position in one undo
   step; the mute tool muting and unmuting the note clicked and the notes a rectangle touches, dimmed, in one undo
-  step; Shift+M and Shift+U muting and unmuting the selected notes of two parts, dimmed, each in one undo step, and
+  step; the range selection tool making a range on a drag and selecting the notes intersecting it, the band across
+  the whole note display, a click's zero-length range selecting the note at it, and the range and selection kept over
+  another tool; the zoom tool zooming in by 2 around the click and with Alt out, clamped at the whole range and at a
+  sixteenth note, kept as an edit shows the project again; the time warp tool warping the pressed musical position to
+  the release's time on a drag, in one undo step, and nothing on a click; Shift+M and Shift+U muting and unmuting the
+  selected notes of two parts, dimmed, each in one undo step, and
   the same from the editor window's menu bar and from the project window's Edit > Mute with the lower zone's key
   editor focused, which mutes its notes, not the project window's selected part (#2342); Sizing Applies Time Stretch
   from the object selection tool's menu stretching the selected notes with their

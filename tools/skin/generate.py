@@ -1084,6 +1084,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".key-editor-velocity", {"color": c["text"]}),
         (".key-editor-grid .tool-rectangle", {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"],
                                               "background-color": c["accent"] + "1a"}),
+        (".key-editor-grid .key-editor-range", {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"],
+                                                 "background-color": c["accent"] + "1a"}),
         (".key-editor-trim-line", {"height": f"{widths['hairline']}dp", "background-color": c["accent"]}),
         (".key-editor-step-cursor", {"background-color": c["accent"]}),
         # Per-note expression (docs/features/note-expression.md): its steps as lines over the notes and in the
