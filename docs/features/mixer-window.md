@@ -15,6 +15,11 @@ and panners' engine side is in [mixer.md](mixer.md).
   `src/engine/document/mixerviews.h`). `mixer.set` changes what it is given and emits `mixer.changed` with the view;
   it refuses ids that are neither a channel nor a bus. `mixer.get` leaves out channels that have gone since. As in the
   reference, the lower zone's mixer and the windows don't follow each other's visibility (p. 442).
+- **Zones** (pp. 436-437, 443): a view also has `lockedLeft` and `lockedRight`, the channels and busses the Zones tab
+  locked to the left or right of the fader section, by id, sorted and once each, a channel on one side only.
+  `mixer.set` changes what it is given; locked channels are always displayed, so `mixer.get` leaves them out of
+  `hidden` as well, and leaves out ones that have gone. Like the zoom, they are settings, not undo steps: Undo
+  Visibility Change neither counts nor takes them back.
 - **Zoom** (p. 448, #542): a view also has the zoom palette's `channelWidth` and `sectionHeight`, steps from 1 (the
   narrowest strips, the lowest sections) to 5 (`g_mixerZoomSteps`), 2 by default, which `mixer.set` changes and
   `mixer.changed` brings like the rest. They aren't visibility changes: Undo Visibility Change neither counts nor
@@ -60,14 +65,18 @@ control's last step answered, its strip shows the engine's value; a refused one 
     #mixer-filter            Set Channel Type Filter, menu #mixer-filter-menu; .checked while a type is hidden
     #mixer-agents            Set Channel Visibility Agents, menu #mixer-agents-menu
     #mixer-find              Find Track/Channel, the selector #mixer-find-menu
+    #mixer-undo, #mixer-redo  the mixer's Undo and Redo (pp. 443-444, 450), disabled unless the step next to the
+                             position changed mixer parameters
     #mixer-save-snapshot     Save Mixer Snapshot, and #mixer-snapshot-functions with its menu #mixer-snapshot-menu
                              (mixer-snapshots.md)
     button[zoom]             the zoom palette: width-, width+, height-, height+, disabled at the ends
     #mixer-functions         Functions Menu, menu #mixer-functions-menu
     #mixer-left-zone         Show/Hide Left Zone (windows only)
     #mixer-layout            Set up Window Layout, the setup pane #mixer-layout-pane
-  .mixer-channels[channel-width][section-height]   the fader section, scrolled sideways, with the zoom steps
-    .mixer-channel[sections=channel][channel=<id>][type=<type>]   a strip per channel it shows
+  .mixer-fader-section
+    .mixer-locked-zone[side=left]    the strips the Zones tab locked to the left of the fader section
+    .mixer-channels[channel-width][section-height]   the fader section, scrolled sideways, with the zoom steps
+      .mixer-channel[sections=channel][channel=<id>][type=<type>]   a strip per channel it shows
       .mixer-top                     the top row: .mixer-channel-name[color] (the track's color, .colored while it has
                                    one, .bright on a bright color) and on an audio or instrument track
                                    button[control=freeze] (Freeze Channel, .checked while the track is frozen)
@@ -129,6 +138,20 @@ control's last step answered, its strip shows the engine's value; a refused one 
   `channel-width` and `section-height` attributes, and the style sheet (`resources/styles/mixer.rcss`) sizes the strips
   (56 to 160dp wide) and the picture and notepad sections by them. A button is disabled at its end. The channel
   settings window has no zoom.
+- **Zones tab** (pp. 436-437, 443): in a window, the left zone's Zones tab (`Mixer::showZones`) lists every channel of
+  the project, each a row (`.mixer-zone-item`) with a dot on each side (`.mixer-zone-dot[zone-lock=left|right]
+  [zone-channel=<id>]`, `.checked` while the channel is locked to that side). A click on a dot sends `mixer.set`
+  `lockedLeft` or `lockedRight` for its mixer. A locked strip sits in the `.mixer-locked-zone` at that edge of the
+  fader section, out of the scrolling, and is always shown, also while hidden or of a filtered type.
+- **History tab** (pp. 443-444, 450): in a window, the left zone's History tab (`Mixer::showHistory`) lists the undo
+  steps that changed mixer parameters (`history.get`'s `mixer`, [edit-history.md](edit-history.md)), each a row
+  (`.mixer-history-step[history-step=<position>]`, `.done` or `.undone`) with its action and time. The line between the
+  done and the undone ones (`.mixer-history-grip` with `.mixer-history-line`) is dragged up to undo and down to redo,
+  and a click on a row undoes or redoes up to it; each is one `mixer.undo` or `mixer.redo` with `steps`, which the engine
+  refuses when a step in between changed no mixer parameters, so a jump never crosses a step the tab doesn't list.
+  The toolbar's Undo and Redo (`#mixer-undo`, `#mixer-redo`) send `mixer.undo` and `mixer.redo`, disabled unless the
+  step next to the position changed mixer parameters, and Alt+Z and Alt+Shift+Z run them (p. 450). The history is not
+  saved with the project.
 - **Functions menu** (pp. 461-462): Copy First Selected Channel's Settings (`channel.copySettings` of the leftmost
   selected channel with settings) and Paste Settings to Selected Channels (`channel.pasteSettings` on the selected
   ones), which leave out MIDI and VCA channels and busses and are disabled while no such channel is selected; Zoom, the
@@ -203,8 +226,10 @@ control's last step answered, its strip shows the engine's value; a refused one 
   with the mixer. `window.mixer` (F3, Studio > Mixer) opens the first one in a window of its own, or closes it;
   `window.mixer2` to `window.mixer4` (Studio > Mixer 2 to 4) the others, each with its own view and layout. Like every
   window, each opens on any monitor and renders at its monitor's scale (architecture.md, "UI shell"). The left zone
-  has the Visibility tab, a panel (`mixer1Visibility` to `mixer4Visibility`) of the docking system, and the Snapshots
-  tab (`mixer1Snapshots` to `mixer4Snapshots`, [mixer-snapshots.md](mixer-snapshots.md)); Tab moves the
+  has the Visibility, History and Snapshots tabs at the top of its left zone (`mixer1Visibility` to
+  `mixer4Visibility`, `mixer1History` to `mixer4History`, `mixer1Snapshots` to `mixer4Snapshots`,
+  [mixer-snapshots.md](mixer-snapshots.md)) and the Zones tab at the bottom (`mixer1Zones` to `mixer4Zones`, p. 439);
+  Tab moves the
   focus between the zones (focus zones `left` and `mixer`); in a window of its own, it opens and closes with its mixer
   window. A window the user closes lets go of its mixer.
 - **The lower zone's mixer** (pp. 434–436): the project window's Mixer panel, with the view `lower`.
@@ -242,7 +267,7 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 
 ## Not yet
 
-The Zones tab (locking channels to the left and right), the History tab and the right zone; the channel overview, the
+The right zone; the channel overview, the
 meter bridge and the inserts section (#113); channel visibility configurations, linking mixers
 ([link-groups.md](link-groups.md) links channels), the zoom palette's Set Number of Channels and the transport buttons
 of the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and
@@ -255,13 +280,20 @@ places are kept in `ui.layout` and workspaces ([workspaces.md](workspaces.md)).
 
 - `tests/mixerviews_tests.cpp`: each mixer's hidden channels and types, sorted and in the filter's order, kept per
   mixer, refused for unknown ids, types and mixers, not undo steps, without channels that are gone, and saved and
-  loaded; each mixer's zoom steps, refused outside 1 to 5, kept by Undo Visibility Change and saved; each mixer's last
+  loaded; each mixer's zoom steps, refused outside 1 to 5, kept by Undo Visibility Change and saved; each mixer's
+  Zones tab's locks, sorted and once each, on one side only, refused for unknown ids, always shown also while hidden,
+  kept by Undo Visibility Change, without channels that are gone, and saved and loaded; each mixer's last
   ten visibility changes undone and redone, without the sets that change nothing, and the track list's changes to the
   lower mixer undone one at a time; the agents showing the channels of the tracks with parts anywhere, at the cursor and
   between the locators, and those connected to a channel; notes and pictures as undo steps, copied with a track, saved
   and loaded; a picture embedded in the file and extracted next to it once the original is gone, kept by
   `media.cleanup`, and referred to relative to the file when not embedded, so it loads from a folder that moved.
-- `tests/mixerwindow_tests.cpp` drives the app with `ui::Automation`: F3 opens a mixer window with the busses and the
+- `tests/mixerwindow_tests.cpp` drives the app with `ui::Automation`: the Zones tab in a window's left zone locks a
+  channel to the left or right of the fader section, where its strip stays out of the scrolling and shown while
+  hidden, and takes the lock off again; the History tab lists the mixer parameter changes with the line between the
+  done and the undone ones, a click on a row and a drag of the line undo and redo up to there without ever crossing a
+  step the tab doesn't list, and the toolbar's Undo and Redo with Alt+Z and Alt+Shift+Z move only mixer parameter
+  changes, disabled while the adjacent step is none; F3 opens a mixer window with the busses and the
   channels in the track list's order and closes it again; tracks added, renamed, moved and removed by the engine show at
   once; the fader, the dB text and the mute and solo buttons both ways; two windows, the Visibility tab and the type
   filter hiding channels in one window only, Show All Channels and undoing and redoing it, and `mixer.set` from the

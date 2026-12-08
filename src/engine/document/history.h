@@ -120,9 +120,16 @@ namespace gnubase::engine
 		ProjectChange change;
 		std::string merge; // a transaction's merge key: later transactions with the same key join this step
 		uint64_t id = 0;   // given by History::record, growing with each step
+		// Whether it changed mixer parameters (volume, pan, routing, the pre section, EQ, the strip, sends, inserts or
+		// a bus's fader, reference manual p. 450): what a mixer's History tab lists (pp. 443-444).
+		bool mixer = false;
 		// NOLINTNEXTLINE(readability-redundant-member-init): aggregate callers may omit this field, also with GCC
 		std::vector<ObjectId> movedTracks{}; // explicit track moves, including moves within one folder
 	};
+
+	// Whether a change is a mixer parameter change (reference manual p. 450): a change of channels, slots or busses
+	// and nothing else, so that what a track, an event or an automation lane changed is no mixer parameter change.
+	bool mixerParameterChange(const ProjectChange& change);
 
 	// The steps before position() are done; the ones after it were undone and can be redone.
 	class History

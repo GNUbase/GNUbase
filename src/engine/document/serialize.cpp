@@ -1280,7 +1280,7 @@ namespace gnubase::engine
 	Json toJson(const MixerView& view)
 	{
 		return {{"hidden", view.hidden}, {"hiddenTypes", view.hiddenTypes}, {"channelWidth", view.channelWidth},
-			{"sectionHeight", view.sectionHeight}};
+			{"sectionHeight", view.sectionHeight}, {"lockedLeft", view.lockedLeft}, {"lockedRight", view.lockedRight}};
 	}
 
 	Json toJson(const TrackVisibility& visibility)
@@ -2576,6 +2576,18 @@ namespace gnubase::engine
 				std::numeric_limits<time::Ticks>::max(), true);
 			return note;
 		}
+
+		// The channels a mixer view locks to a side of its fader section; files from before #542 have none.
+		std::vector<ObjectId> lockedIdsFromJson(const Json& view, const char* key)
+		{
+			std::vector<ObjectId> result;
+			if (const auto found = view.find(key); found != view.end() && found->is_array())
+				for (const Json& id : *found)
+					if (id.is_number_unsigned())
+						result.push_back(id.get<ObjectId>());
+			return result;
+		}
+
 	}
 
 	Project projectFromJson(const Json& json)
@@ -3285,7 +3297,8 @@ namespace gnubase::engine
 		for (const auto& [name, view] : mixers.items())
 			project.mixers[name] = {view.value("hidden", std::vector<ObjectId>()),
 				view.value("hiddenTypes", std::vector<std::string>()), zoom(view, "channelWidth"),
-				zoom(view, "sectionHeight")};
+				zoom(view, "sectionHeight"), lockedIdsFromJson(view, "lockedLeft"),
+				lockedIdsFromJson(view, "lockedRight")};
 		// Files from before #166 have none.
 		project.trackVisibility = trackVisibilityFromJson(json.value("trackVisibility", Json::object()));
 		project.trackLayout = trackLayoutFromJson(json.value("trackLayout", Json::object())); // before #491: none

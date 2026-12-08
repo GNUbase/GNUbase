@@ -173,6 +173,14 @@ namespace gnubase::ui
 		void showVisibility(Rml::Element& element);
 		// Fills an element with the Snapshots tab (MixerSnapshots::showTab, reference manual p. 444).
 		void showSnapshots(Rml::Element& element);
+		// Fills an element with the Zones tab (reference manual pp. 436-437, 443): a row per channel of the project
+		// with a dot on each side, checked while the channel is locked to that side of the fader section, where it
+		// stays out of the scrolling. It shows nothing more once the element goes.
+		void showZones(Rml::Element& element);
+		// Fills an element with the History tab (reference manual pp. 443-444, 450): the undo steps that changed
+		// mixer parameters, with the line between the done and the undone ones, which a click on a row or a drag of
+		// the line moves, undoing or redoing up to there. It shows nothing more once the element goes.
+		void showHistory(Rml::Element& element);
 
 		// The ids of the channels the strips show, in order.
 		std::vector<uint64_t> shown() const { return m_shown; }
@@ -191,8 +199,21 @@ namespace gnubase::ui
 		// engine's value again.
 		std::function<void(const engine::Result&)> whenAnswered(std::string what, uint64_t channel);
 		void requestView();
-		// The view from mixer.get or mixer.changed: what it hides and its zoom.
+		// The view from mixer.get or mixer.changed: what it hides, its zoom and its Zones tab's locks.
 		void showView(const engine::Json& view);
+		// The Zones tab (reference manual pp. 436-437, 443): showZones fills its element, showZonesList the rows,
+		// and setLocked sends a dot's mixer.set.
+		void showZonesList();
+		void setLocked(uint64_t id, const std::string& side, bool locked);
+		// The History tab (reference manual pp. 443-444, 450): requestHistory reads history.get, showHistoryList the
+		// mixer parameter changes, historyJump undoes or redoes up to a position, historyDrag moves the line while
+		// it is dragged, and showHistoryButtons enables the toolbar's Undo and Redo.
+		void requestHistory();
+		void showHistoryList(const engine::Json& history);
+		void historyJump(int position);
+		void placeHistory(int to); // while the line is dragged: the rows move across it, the line stays
+		void historyDrag(const Rml::Event& event);
+		void showHistoryButtons(bool undo, bool redo);
 		// The zoom palette (reference manual p. 448): width+, width-, height+ or height- a step, with mixer.set;
 		// showZoom gives the fader section the steps (channel-width, section-height), which the style sheets size, and
 		// disables the palette's buttons and the Functions menu's Zoom items at the ends.
@@ -300,9 +321,14 @@ namespace gnubase::ui
 		const std::string m_stepOwner; // begins the whats of its steps (EngineBinding::stepOwner)
 		Docking& m_docking;
 		Rml::ObserverPtr<Rml::Element> m_root;
-		Rml::ObserverPtr<Rml::Element> m_strips;             // the fader section
+		Rml::ObserverPtr<Rml::Element> m_strips;             // the fader section's scrolled part
+		Rml::ObserverPtr<Rml::Element> m_faderSection;       // the fader section with its locked zones
+		Rml::ObserverPtr<Rml::Element> m_zoneLeft;           // the strips locked to its left (the Zones tab)
+		Rml::ObserverPtr<Rml::Element> m_zoneRight;          // and to its right
 		Rml::ObserverPtr<Rml::Element> m_filter;             // the channel type filter's button
 		Rml::ObserverPtr<Rml::Element> m_visibility;         // the Visibility tab's element
+		Rml::ObserverPtr<Rml::Element> m_zones;              // the Zones tab's element
+		Rml::ObserverPtr<Rml::Element> m_history;            // the History tab's element
 		Rml::ObserverPtr<Rml::Element> m_window;             // its context's root, which every mouseup reaches
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus; // in the document's body
 		Rml::ObserverPtr<Rml::Element> m_sendSource;         // the send row whose menu opened, while it still exists
@@ -322,7 +348,20 @@ namespace gnubase::ui
 		std::set<std::string> m_hiddenTypes;
 		int m_channelWidth = engine::g_mixerZoomDefault; // the zoom palette's steps
 		int m_sectionHeight = engine::g_mixerZoomDefault;
+		std::set<uint64_t> m_lockedLeft; // the Zones tab's locks (reference manual pp. 436-437, 443)
+		std::set<uint64_t> m_lockedRight;
 		std::vector<uint64_t> m_shown;
+		std::vector<int>
+			m_shownSides; // each shown channel's place: 0 in the scrolled part, 1 or 2 locked left or right
+		// The History tab (reference manual pp. 443-444, 450): the undo steps, their position, and while its line is
+		// dragged where it is, the mouse's last y and the rows' middles in the list's content.
+		engine::Json m_historySteps = engine::Json::array();
+		int m_historyPosition = 0;
+		std::vector<int> m_historyMixer; // each mixer parameter change's index in m_historySteps
+		bool m_historyDragging = false;
+		int m_historyDragTo = 0;
+		float m_historyMouse = 0.0F;
+		std::vector<float> m_historyMiddles;
 		std::map<uint64_t, Rml::Element*> m_stripOf; // by channel id, while m_strips lives
 		MeterReader& m_meterReader;
 		std::shared_ptr<std::vector<uint64_t>> m_metered; // the channels whose strips have meters

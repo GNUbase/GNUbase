@@ -27,13 +27,25 @@ namespace gnubase::engine
 				throw CommandError(message);
 		}
 
-		// The view as the project keeps it, without the channels and busses that are gone.
+		// The view as the project keeps it, without the channels and busses that are gone. The Zones tab's locked
+		// channels are always displayed (reference manual p. 443), so they leave hidden too.
 		Json viewJson(const Project& project, const std::string& mixer)
 		{
 			const auto found = project.mixers.find(mixer);
 			MixerView view = found != project.mixers.end() ? found->second : MixerView();
-			view.hidden.erase(std::remove_if(view.hidden.begin(), view.hidden.end(),
-								  [&project](ObjectId id) { return mixerChannelType(project, id).empty(); }),
+			const auto gone = [&project](ObjectId id) { return mixerChannelType(project, id).empty(); };
+			view.hidden.erase(std::remove_if(view.hidden.begin(), view.hidden.end(), gone), view.hidden.end());
+			view.lockedLeft.erase(
+				std::remove_if(view.lockedLeft.begin(), view.lockedLeft.end(), gone), view.lockedLeft.end());
+			view.lockedRight.erase(
+				std::remove_if(view.lockedRight.begin(), view.lockedRight.end(), gone), view.lockedRight.end());
+			view.hidden.erase(
+				std::remove_if(view.hidden.begin(), view.hidden.end(),
+					[&view](ObjectId id)
+					{
+						return std::find(view.lockedLeft.begin(), view.lockedLeft.end(), id) != view.lockedLeft.end() ||
+							std::find(view.lockedRight.begin(), view.lockedRight.end(), id) != view.lockedRight.end();
+					}),
 				view.hidden.end());
 			Json json = toJson(view);
 			json["mixer"] = mixer;
@@ -238,18 +250,23 @@ namespace gnubase::engine
 		const Json typesSchema = {{"type", "array"}, {"items", typeSchema}};
 		const Json zoomSchema = {{"type", "integer"}, {"minimum", 1}, {"maximum", g_mixerZoomSteps}};
 		const Json viewProperties = {{"mixer", mixerSchema}, {"hidden", hiddenSchema}, {"hiddenTypes", typesSchema},
-			{"channelWidth", zoomSchema}, {"sectionHeight", zoomSchema}};
+			{"channelWidth", zoomSchema}, {"sectionHeight", zoomSchema}, {"lockedLeft", hiddenSchema},
+			{"lockedRight", hiddenSchema}};
 		const Json viewSchema = {{"type", "object"}, {"properties", viewProperties},
-			{"required", {"mixer", "hidden", "hiddenTypes", "channelWidth", "sectionHeight"}}};
+			{"required",
+				{"mixer", "hidden", "hiddenTypes", "channelWidth", "sectionHeight", "lockedLeft", "lockedRight"}}};
 		const std::string viewText =
 			"mixer: lower (the mixer in the project window's lower zone) or window1 to window4 (the mixer windows). "
 			"hidden: the channels and busses (by id) it doesn't show. hiddenTypes: the channel types its filter hides: "
 			"input, audio, instrument, midi, group (also folders' group channels), effect, vca and output. "
 			"channelWidth and sectionHeight: its zoom palette's steps (reference manual p. 448), from 1 (the narrowest "
 			"strips, the lowest sections) to " +
-			std::to_string(g_mixerZoomSteps) + ", " + std::to_string(g_mixerZoomDefault) + " by default.";
+			std::to_string(g_mixerZoomSteps) + ", " + std::to_string(g_mixerZoomDefault) +
+			" by default. "
+			"lockedLeft and lockedRight: the Zones tab's channels locked to the left or right of the fader section "
+			"(reference manual pp. 436-437, 443), by id: always shown, and left out of the scrolling.";
 
-		engine.registerCommand({"mixer.get", 1, "What a mixer hides and its zoom. " + viewText,
+		engine.registerCommand({"mixer.get", 1, "What a mixer hides, its zoom and its Zones tab's locks. " + viewText,
 								   {{"type", "object"}, {"properties", {{"mixer", mixerSchema}}},
 									   {"required", {"mixer"}}, {"additionalProperties", false}},
 								   viewSchema, true},
@@ -258,7 +275,7 @@ namespace gnubase::engine
 
 		model.addEdit(engine,
 			{"mixer.set", 1,
-				"Changes what a mixer hides and its zoom; what isn't given stays. " + viewText +
+				"Changes what a mixer hides, its zoom and its Zones tab's locks; what isn't given stays. " + viewText +
 					" Each mixer has its own; they are settings, not undo steps, saved with the project. Emits "
 					"mixer.changed with the mixer's view.",
 				{{"type", "object"}, {"properties", viewProperties}, {"required", {"mixer"}},
@@ -290,6 +307,29 @@ namespace gnubase::engine
 						if (std::find(given.begin(), given.end(), type) != given.end())
 							view.hiddenTypes.emplace_back(type);
 				}
+				// The Zones tab's locks (reference manual pp. 436-437, 443): channels and busses by id, sorted and
+				// once each, and a channel on one side only.
+				const auto setLocked = [&project](std::vector<ObjectId>& target, const Json& given)
+				{
+					auto locked = given.get<std::vector<ObjectId>>();
+					for (const ObjectId id : locked)
+						require(!mixerChannelType(project, id).empty(),
+							"no channel or bus " + std::to_string(id) + " in the project");
+					std::sort(locked.begin(), locked.end());
+					locked.erase(std::unique(locked.begin(), locked.end()), locked.end());
+					target = std::move(locked);
+				};
+				if (parameters.contains("lockedLeft"))
+					setLocked(view.lockedLeft, parameters.at("lockedLeft"));
+				if (parameters.contains("lockedRight"))
+					setLocked(view.lockedRight, parameters.at("lockedRight"));
+				view.lockedRight.erase(std::remove_if(view.lockedRight.begin(), view.lockedRight.end(),
+										   [&view](ObjectId id)
+										   {
+											   return std::find(view.lockedLeft.begin(), view.lockedLeft.end(), id) !=
+												   view.lockedLeft.end();
+										   }),
+					view.lockedRight.end());
 				view.channelWidth = parameters.value("channelWidth", view.channelWidth);
 				view.sectionHeight = parameters.value("sectionHeight", view.sectionHeight);
 				Json result = announce(project, mixer, context);

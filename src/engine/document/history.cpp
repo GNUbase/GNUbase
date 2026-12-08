@@ -376,4 +376,27 @@ namespace gnubase::engine
 		if (m_steps.size() > m_maxSteps)
 			m_steps.resize(m_maxSteps);
 	}
+
+	bool mixerParameterChange(const ProjectChange& change)
+	{
+		// Anything but a channel, a slot or the busses changed: a track, an event or part, an automation lane, a
+		// marker or another object, so no mixer parameter change.
+		if (!change.tracks.empty() || !change.media.empty() || !change.clips.empty() || !change.poolFolders.empty() ||
+			!change.audioEvents.empty() || !change.audioParts.empty() || !change.midiParts.empty() ||
+			!change.markers.empty() || !change.automation.empty() || !change.linkGroups.empty() ||
+			!change.drumMaps.empty() || !change.articulationMaps.empty() || !change.patterns.empty())
+			return false;
+		if (!change.channels.empty() || !change.slots.empty())
+			return true; // volume, pan, routing, the pre section, EQ, the strip, sends and inserts
+		if (change.settingsBefore && change.settingsAfter)
+		{
+			// A bus's fader changes the settings' busses and nothing else.
+			ProjectSettings before = *change.settingsBefore;
+			ProjectSettings after = *change.settingsAfter;
+			before.busses.clear();
+			after.busses.clear();
+			return before == after;
+		}
+		return false;
+	}
 }

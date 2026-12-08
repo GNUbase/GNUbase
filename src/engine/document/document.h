@@ -1748,6 +1748,10 @@ namespace gnubase::engine
 		std::vector<std::string> hiddenTypes; // from g_mixerChannelTypes
 		int channelWidth = g_mixerZoomDefault;
 		int sectionHeight = g_mixerZoomDefault;
+		// The Zones tab's channels locked to the left or right of the fader section (reference manual pp. 436-437,
+		// 443): always shown, and left out of the scrolling.
+		std::vector<ObjectId> lockedLeft;
+		std::vector<ObjectId> lockedRight;
 	};
 
 	// A channel's or bus's settings in a mixer snapshot (#542, docs/features/mixer-snapshots.md): its id, fader, pan,

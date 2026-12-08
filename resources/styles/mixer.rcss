@@ -45,6 +45,23 @@ menu input.mixer-find-search
 	overflow-y: hidden;
 }
 
+/* The fader section (reference manual pp. 436-437, 443): the strips the Zones tab locked to its left or right stay
+   at that edge, out of the scrolling; the others scroll between them. */
+.mixer-fader-section
+{
+	position: relative;
+	flex: 1 1 0;
+	display: flex;
+	overflow: hidden;
+}
+
+.mixer-locked-zone
+{
+	display: flex;
+	flex: 0 0 auto;
+	overflow: hidden;
+}
+
 /* The line where a drag of channels drops them, between the strips (reference manual p. 496). Its color is the
    theme's, in the theme's style sheet. */
 .mixer-drop-line
@@ -74,62 +91,62 @@ menu input.mixer-find-search
 
 /* The zoom palette's steps (reference manual p. 448), 2 by default: the strips' width (channel-width) and the
    sections' heights (section-height) of the fader section. */
-.mixer-channels[channel-width=1] .mixer-channel
+[channel-width=1] .mixer-channel
 {
 	width: 56dp;
 }
 
-.mixer-channels[channel-width=3] .mixer-channel
+[channel-width=3] .mixer-channel
 {
 	width: 100dp;
 }
 
-.mixer-channels[channel-width=4] .mixer-channel
+[channel-width=4] .mixer-channel
 {
 	width: 128dp;
 }
 
-.mixer-channels[channel-width=5] .mixer-channel
+[channel-width=5] .mixer-channel
 {
 	width: 160dp;
 }
 
-.mixer-channels[section-height=1] .mixer-picture
+[section-height=1] .mixer-picture
 {
 	height: 36dp;
 }
 
-.mixer-channels[section-height=1] .mixer-notes textarea
+[section-height=1] .mixer-notes textarea
 {
 	height: 40dp;
 }
 
-.mixer-channels[section-height=3] .mixer-picture
+[section-height=3] .mixer-picture
 {
 	height: 76dp;
 }
 
-.mixer-channels[section-height=3] .mixer-notes textarea
+[section-height=3] .mixer-notes textarea
 {
 	height: 96dp;
 }
 
-.mixer-channels[section-height=4] .mixer-picture
+[section-height=4] .mixer-picture
 {
 	height: 104dp;
 }
 
-.mixer-channels[section-height=4] .mixer-notes textarea
+[section-height=4] .mixer-notes textarea
 {
 	height: 132dp;
 }
 
-.mixer-channels[section-height=5] .mixer-picture
+[section-height=5] .mixer-picture
 {
 	height: 140dp;
 }
 
-.mixer-channels[section-height=5] .mixer-notes textarea
+[section-height=5] .mixer-notes textarea
 {
 	height: 176dp;
 }
@@ -168,7 +185,7 @@ menu input.mixer-find-search
 	display: none;
 }
 
-.mixer-channels.link-groups .mixer-link
+.link-groups .mixer-link
 {
 	display: block;
 	flex-shrink: 0;
@@ -421,6 +438,85 @@ menu input.mixer-find-search
 	display: block;
 	margin-bottom: 2dp;
 	text-align: left;
+}
+
+/* The Zones tab (reference manual pp. 436-437, 443): a row per channel with a dot on each side, checked while the
+   channel is locked to that side of the fader section. */
+.mixer-zones
+{
+	display: flex;
+	flex-direction: column;
+	padding: 4dp;
+	overflow-y: auto;
+}
+
+.mixer-zone-item
+{
+	display: flex;
+	align-items: center;
+	margin-bottom: 2dp;
+}
+
+.mixer-zone-item .mixer-zone-name
+{
+	flex: 1 1 auto;
+	overflow: hidden;
+	white-space: nowrap;
+	text-align: left;
+}
+
+.mixer-zone-dot
+{
+	flex: 0 0 auto;
+	width: 10dp;
+	height: 10dp;
+	margin: 0 4dp;
+	padding: 0;
+	border-radius: 5dp;
+}
+
+/* The History tab (reference manual pp. 443-444, 450): the mixer parameter changes of the undo history, the done
+   ones over the line, the undone ones under it. The line is in a grip that is dragged up to undo and down to redo. */
+.mixer-history-list
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	overflow-y: auto;
+}
+
+.mixer-history-step
+{
+	padding: 2dp 4dp;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.mixer-history-step .time
+{
+	margin-left: 6dp;
+}
+
+.mixer-history-step.undone
+{
+	opacity: 0.6;
+}
+
+.mixer-history-grip
+{
+	position: relative;
+	padding: 3dp 0;
+	margin: -3dp 0;
+	drag: drag;
+	cursor: ns-resize;
+	focus: none;
+}
+
+.mixer-history-line
+{
+	height: 2dp;
 }
 
 /* The Snapshots tab (docs/features/mixer-snapshots.md): Recall Snapshot, the list, whose row shows a field instead of

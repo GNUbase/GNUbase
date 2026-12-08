@@ -92,6 +92,18 @@ namespace gnubase::ui
 			return nullptr;
 		}
 
+		// The toolbar's Undo or Redo button the click landed on, also when it landed on the button's icon.
+		const Rml::Element* historyButton(const Rml::Element& target)
+		{
+			for (const Rml::Element* element = &target; element != nullptr; element = element->GetParentNode())
+			{
+				const Rml::String& id = element->GetId();
+				if (id == "mixer-undo" || id == "mixer-redo")
+					return element;
+			}
+			return nullptr;
+		}
+
 		std::string trackType(const std::string& type)
 		{
 			return type == "folder" ? "group" : type;
@@ -643,6 +655,11 @@ namespace gnubase::ui
 			  R"(<svg class="icon" src="../icons/general-search.svg"/></button>)";
 		if (!settings)
 		{
+			// The mixer history's Undo and Redo (reference manual pp. 443-444, 450).
+			rml += R"(<button id="mixer-undo" class="icon-only" title="Undo Mixer Parameter Change" disabled="">)"
+				   R"(<svg class="icon" src="../icons/general-undo.svg"/></button>)"
+				   R"(<button id="mixer-redo" class="icon-only" title="Redo Mixer Parameter Change" disabled="">)"
+				   R"(<svg class="icon" src="../icons/general-redo.svg"/></button>)";
 			for (const auto& [state, label] : g_states)
 			{
 				std::string title = state;
@@ -674,11 +691,14 @@ namespace gnubase::ui
 		if (m_kind == MixerKind::Window)
 			rml += R"(<button id="mixer-left-zone" type="toggle" toggle="left" class="icon-only" )"
 				   R"(title="Show/Hide Left Zone"><svg class="icon" src="../icons/layout-left-zone.svg"/></button>)";
-		rml += R"(<button id="mixer-layout" menu="mixer-layout-pane" class="icon-only" title="Set up Window Layout">)"
-			   R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
-			   R"(<div class="mixer-channels")" +
+		rml +=
+			R"(<button id="mixer-layout" menu="mixer-layout-pane" class="icon-only" title="Set up Window Layout">)"
+			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
+			// The fader section (reference manual pp. 436-437, 443): the strips locked to its left or right by the
+			// Zones tab stay at that edge, the others scroll between them.
+			R"(<div class="mixer-fader-section"><div class="mixer-locked-zone" side="left"/><div class="mixer-channels")" +
 			std::string(settings ? "" : R"( contextmenu="mixer-channels-menu")") +
-			R"("><div class="mixer-drop-line"/></div></div>)";
+			R"("><div class="mixer-drop-line"/></div><div class="mixer-locked-zone" side="right"/></div></div>)";
 		root.SetInnerRML(rml);
 		if (!settings)
 			m_snapshots = std::make_unique<MixerSnapshots>(
@@ -686,6 +706,9 @@ namespace gnubase::ui
 				{ return std::vector<uint64_t>(m_selected.begin(), m_selected.end()); }, m_actions.snapshotRecall);
 		m_strips = root.QuerySelector(".mixer-channels")->GetObserverPtr();
 		m_dropLine = root.QuerySelector(".mixer-drop-line")->GetObserverPtr();
+		m_faderSection = root.QuerySelector(".mixer-fader-section")->GetObserverPtr();
+		m_zoneLeft = root.QuerySelector(".mixer-locked-zone[side=left]")->GetObserverPtr();
+		m_zoneRight = root.QuerySelector(".mixer-locked-zone[side=right]")->GetObserverPtr();
 		if (Rml::Element* filter = root.QuerySelector("#mixer-filter"))
 			m_filter = filter->GetObserverPtr();
 
@@ -794,8 +817,17 @@ namespace gnubase::ui
 			m_subscriptions.push_back(m_binding.on(event,
 				[this, reset = std::string(event) == "project.reset"](const engine::Event& changed)
 				{
+					// The History tab and the toolbar's Undo and Redo (reference manual pp. 443-444, 450).
 					if (reset)
+					{
 						m_sendSource.reset(); // a new project may reuse the same channel ids and rows
+						showHistoryButtons(false, false);
+						requestHistory();
+					}
+					else
+					{
+						requestHistory(); // its answer enables the Undo and Redo if the adjacent step is a mixer's
+					}
 					const std::vector<engine::Event> steps = m_channelSteps.settle(
 						changed, {"channel.changed", "bus.changed", "bus.volume.changed", "bus.sections.changed"});
 					if (changedOnly(
@@ -916,7 +948,11 @@ namespace gnubase::ui
 			m_root.get(), [this] { return readMeters(); },
 			[this](const std::vector<std::vector<std::string>>& shown) { showMeters(shown); }));
 		if (!settings)
+		{
 			requestView();
+			// The toolbar's Undo and Redo start as the history says (reference manual pp. 443-444, 450).
+			requestHistory();
+		}
 		requestProject();
 	}
 
@@ -950,6 +986,15 @@ namespace gnubase::ui
 			visibility->RemoveEventListener(Rml::EventId::Change, this);
 			visibility->RemoveEventListener(Rml::EventId::Click, this);
 		}
+		if (Rml::Element* zones = m_zones.get())
+			zones->RemoveEventListener(Rml::EventId::Change, this);
+		if (Rml::Element* history = m_history.get())
+		{
+			history->RemoveEventListener(Rml::EventId::Click, this);
+			history->RemoveEventListener(Rml::EventId::Dragstart, this);
+			history->RemoveEventListener(Rml::EventId::Drag, this);
+			history->RemoveEventListener(Rml::EventId::Dragend, this);
+		}
 		for (const Rml::ObserverPtr<Rml::Element>& menu : m_menus)
 			if (Rml::Element* element = menu.get())
 			{
@@ -980,6 +1025,227 @@ namespace gnubase::ui
 	{
 		if (m_snapshots)
 			m_snapshots->showTab(element);
+	}
+
+	void Mixer::showZones(Rml::Element& element)
+	{
+		if (Rml::Element* old = m_zones.get())
+			old->RemoveEventListener(Rml::EventId::Change, this);
+		m_zones = element.GetObserverPtr();
+		element.SetInnerRML(R"(<div class="mixer-zones"/>)");
+		element.AddEventListener(Rml::EventId::Change, this);
+		showZonesList();
+	}
+
+	void Mixer::showZonesList()
+	{
+		Rml::Element* element = m_zones.get();
+		Rml::Element* list = element != nullptr ? element->QuerySelector(".mixer-zones") : nullptr;
+		if (list == nullptr)
+			return;
+		std::string rml;
+		for (const MixerChannel& channel : m_channels)
+		{
+			const bool left = m_lockedLeft.count(channel.id) != 0;
+			const bool right = m_lockedRight.count(channel.id) != 0;
+			rml +=
+				R"zone(<div class="mixer-zone-item"><button type="toggle" class="mixer-zone-dot" zone-channel=")zone" +
+				std::to_string(channel.id) + R"zone(" zone-lock="left" title="Lock to Left of Fader Section")zone" +
+				std::string(left ? R"zone( checked="")zone" : "") +
+				R"zone(></button><span class="mixer-zone-name">)zone" + encode(channel.name) +
+				R"zone(</span><button type="toggle" class="mixer-zone-dot" zone-channel=")zone" +
+				std::to_string(channel.id) + R"zone(" zone-lock="right" title="Lock to Right of Fader Section")zone" +
+				std::string(right ? R"zone( checked="")zone" : "") + R"zone(></button></div>)zone";
+		}
+		if (list->GetInnerRML() != rml)
+			list->SetInnerRML(rml);
+	}
+
+	void Mixer::setLocked(uint64_t id, const std::string& side, bool locked)
+	{
+		std::set<uint64_t>& same = side == "left" ? m_lockedLeft : m_lockedRight;
+		std::set<uint64_t>& other = side == "left" ? m_lockedRight : m_lockedLeft;
+		if (locked)
+		{
+			same.insert(id);
+			other.erase(id); // a channel is locked to one side only
+		}
+		else
+		{
+			same.erase(id);
+		}
+		sendView({{"lockedLeft", m_lockedLeft}, {"lockedRight", m_lockedRight}});
+	}
+
+	void Mixer::showHistory(Rml::Element& element)
+	{
+		if (Rml::Element* old = m_history.get())
+		{
+			old->RemoveEventListener(Rml::EventId::Click, this);
+			old->RemoveEventListener(Rml::EventId::Dragstart, this);
+			old->RemoveEventListener(Rml::EventId::Drag, this);
+			old->RemoveEventListener(Rml::EventId::Dragend, this);
+		}
+		m_history = element.GetObserverPtr();
+		element.SetInnerRML(
+			R"hist(<div class="mixer-history-list" dragscroll="dragscroll"><div class="mixer-history-done"/>)"
+							R"hist(<div class="mixer-history-grip" title="Undo/Redo up to here">)"
+							R"hist(<div class="mixer-history-line"/></div><div class="mixer-history-undone"/>)"
+							R"hist(</div>)hist");
+		element.AddEventListener(Rml::EventId::Click, this);
+		element.AddEventListener(Rml::EventId::Dragstart, this);
+		element.AddEventListener(Rml::EventId::Drag, this);
+		element.AddEventListener(Rml::EventId::Dragend, this);
+		requestHistory();
+	}
+
+	void Mixer::requestHistory()
+	{
+		m_binding.send("history.get", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+					showHistoryList(result.value);
+			});
+	}
+
+	void Mixer::showHistoryList(const Json& history)
+	{
+		m_historySteps = history.at("steps");
+		m_historyPosition = history.at("position").get<int>();
+		// The toolbar's Undo and Redo are enabled only when the step next to the position changed mixer parameters
+		// (reference manual pp. 443-444, 450).
+		showHistoryButtons(m_historyPosition > 0 &&
+				m_historySteps.at(static_cast<size_t>(m_historyPosition - 1)).at("mixer").get<bool>(),
+			m_historyPosition < static_cast<int>(m_historySteps.size()) &&
+				m_historySteps.at(static_cast<size_t>(m_historyPosition)).at("mixer").get<bool>());
+		Rml::Element* element = m_history.get();
+		Rml::Element* done = element != nullptr ? element->QuerySelector(".mixer-history-done") : nullptr;
+		Rml::Element* undone = element != nullptr ? element->QuerySelector(".mixer-history-undone") : nullptr;
+		if (done == nullptr || undone == nullptr)
+			return;
+		m_historyMixer.clear();
+		std::string doneRml;
+		std::string undoneRml;
+		for (size_t i = 0; i < m_historySteps.size(); ++i)
+		{
+			if (!m_historySteps.at(i).at("mixer").get<bool>())
+				continue;
+			m_historyMixer.push_back(static_cast<int>(i));
+			const Json& step = m_historySteps.at(i);
+			const bool isDone = static_cast<int>(i) < m_historyPosition;
+			const std::string row = std::string(R"step(<div class="mixer-history-step )step") +
+				(isDone ? "done" : "undone") + R"step(" history-step=")step" + std::to_string(i + 1) +
+				R"step("><span class="action">)step" + encode(step.at("action").get<std::string>()) +
+				R"step(</span><span class="time">)step" + encode(step.at("time").get<std::string>().substr(11, 8)) +
+				R"step(</span></div>)step";
+			(isDone ? doneRml : undoneRml) += row;
+		}
+		if (done->GetInnerRML() != doneRml)
+			done->SetInnerRML(doneRml);
+		if (undone->GetInnerRML() != undoneRml)
+			undone->SetInnerRML(undoneRml);
+	}
+
+	void Mixer::historyJump(int position)
+	{
+		if (position < 0 || position > static_cast<int>(m_historySteps.size()) || position == m_historyPosition)
+			return;
+		// A jump never crosses a step the tab doesn't list (reference manual pp. 443-444): the mixer's undo and
+		// redo refuse those, and so does the tab before it sends.
+		const int from = std::min(position, m_historyPosition);
+		const int to = std::max(position, m_historyPosition);
+		for (int i = from; i < to; ++i)
+			if (!m_historySteps.at(static_cast<size_t>(i)).at("mixer").get<bool>())
+				return;
+		const int steps = position - m_historyPosition;
+		m_historyPosition = position; // so that a second click before the answer counts from here
+		m_binding.send(steps < 0 ? "mixer.undo" : "mixer.redo", {{"steps", std::abs(steps)}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && !result.ok())
+					requestHistory(); // e.g. another client changed the history meanwhile: show it as it is
+			});
+	}
+
+	void Mixer::placeHistory(int to)
+	{
+		// While the line is dragged, the rows move across it: the first to stay done, the rest undone. The line
+		// itself stays where it is in the document, so that the drag goes on.
+		Rml::Element* element = m_history.get();
+		Rml::Element* done = element != nullptr ? element->QuerySelector(".mixer-history-done") : nullptr;
+		Rml::Element* undone = element != nullptr ? element->QuerySelector(".mixer-history-undone") : nullptr;
+		if (done == nullptr || undone == nullptr)
+			return;
+		while (done->GetNumChildren() < to && undone->GetNumChildren() > 0)
+		{
+			Rml::ElementPtr row = undone->RemoveChild(undone->GetFirstChild());
+			row->SetClass("done", true);
+			row->SetClass("undone", false);
+			done->AppendChild(std::move(row));
+		}
+		while (done->GetNumChildren() > to && done->GetNumChildren() > 0)
+		{
+			Rml::ElementPtr row = done->RemoveChild(done->GetFirstChild());
+			row->SetClass("done", false);
+			row->SetClass("undone", true);
+			undone->InsertBefore(std::move(row), undone->GetFirstChild());
+		}
+	}
+
+	void Mixer::historyDrag(const Rml::Event& event)
+	{
+		Rml::Element* element = m_history.get();
+		Rml::Element* list = element != nullptr ? element->QuerySelector(".mixer-history-list") : nullptr;
+		if (list == nullptr)
+			return;
+		if (event == Rml::EventId::Dragstart)
+		{
+			// In the list's content, so that the rows' middles stay where they are when it scrolls.
+			const float scrolled = list->GetScrollTop();
+			m_historyMiddles.clear();
+			Rml::ElementList rows;
+			list->QuerySelectorAll(rows, ".mixer-history-step");
+			for (Rml::Element* row : rows)
+				m_historyMiddles.push_back(row->GetAbsoluteOffset(Rml::BoxArea::Border).y +
+					(row->GetBox().GetSize(Rml::BoxArea::Border).y / 2.0F) + scrolled);
+			m_historyDragging = true;
+			m_historyDragTo = static_cast<int>(std::count_if(
+				m_historyMixer.begin(), m_historyMixer.end(), [this](int index) { return index < m_historyPosition; }));
+			m_historyMouse = event.GetParameter("mouse_y", 0.0F);
+		}
+		else if (event == Rml::EventId::Drag && m_historyDragging)
+		{
+			// Past the list's top or bottom edge, the list scrolls (dragscroll), and the line follows.
+			m_historyMouse = event.GetParameter("mouse_y", 0.0F);
+			const float mouse = m_historyMouse + list->GetScrollTop();
+			const auto to = static_cast<int>(std::count_if(
+				m_historyMiddles.begin(), m_historyMiddles.end(), [mouse](float middle) { return middle < mouse; }));
+			if (to != m_historyDragTo)
+			{
+				m_historyDragTo = to;
+				placeHistory(to);
+			}
+		}
+		else if (event == Rml::EventId::Dragend && m_historyDragging)
+		{
+			m_historyDragging = false;
+			// The line went after the mixer parameter change it is below: everything up to that step is done.
+			const int position =
+				m_historyDragTo == 0 ? 0 : m_historyMixer.at(static_cast<size_t>(m_historyDragTo - 1)) + 1;
+			historyJump(position);
+		}
+	}
+
+	void Mixer::showHistoryButtons(bool undo, bool redo)
+	{
+		Rml::Element* root = m_root.get();
+		if (root == nullptr)
+			return;
+		if (Rml::Element* button = root->QuerySelector("#mixer-undo"))
+			setEnabled(*button, undo);
+		if (Rml::Element* button = root->QuerySelector("#mixer-redo"))
+			setEnabled(*button, redo);
 	}
 
 	// ponytail: reads the whole project after every change but the channels' (#1881), as the event display does.
@@ -1041,6 +1307,8 @@ namespace gnubase::ui
 		m_hiddenTypes = view.at("hiddenTypes").get<std::set<std::string>>();
 		m_channelWidth = view.at("channelWidth").get<int>();
 		m_sectionHeight = view.at("sectionHeight").get<int>();
+		m_lockedLeft = view.at("lockedLeft").get<std::set<uint64_t>>();
+		m_lockedRight = view.at("lockedRight").get<std::set<uint64_t>>();
 		showZoom();
 		show();
 	}
@@ -1062,11 +1330,18 @@ namespace gnubase::ui
 		Rml::Element* strips = m_strips.get();
 		if (strips == nullptr || m_kind == MixerKind::ChannelSettings)
 			return;
-		// The style sheets give each step its width and heights.
+		// The style sheets give each step its width and heights, also to the Zones tab's locked strips, which the
+		// fader section carries the steps for.
 		strips->SetAttribute("channel-width", m_channelWidth);
 		strips->SetAttribute("section-height", m_sectionHeight);
+		if (Rml::Element* section = m_faderSection.get())
+		{
+			section->SetAttribute("channel-width", m_channelWidth);
+			section->SetAttribute("section-height", m_sectionHeight);
+		}
 		Rml::ElementList items;
-		strips->GetParentNode()->QuerySelectorAll(items, "[zoom]"); // the toolbar's
+		if (Rml::Element* root = m_root.get())
+			root->QuerySelectorAll(items, ".mixer-toolbar [zoom]"); // the toolbar's
 		Rml::ElementList menuItems;
 		if (Rml::Element* functions = menu("mixer-functions-menu"))
 			functions->QuerySelectorAll(menuItems, "[zoom]");
@@ -1118,27 +1393,55 @@ namespace gnubase::ui
 			return;
 		std::vector<const MixerChannel*> shown;
 		std::vector<uint64_t> ids;
+		std::vector<int> sides; // each shown channel's place: 0 in the scrolled part, 1 or 2 locked left or right
 		const bool settings = m_kind == MixerKind::ChannelSettings;
+		// A channel the Zones tab locked to either side of the fader section is always shown (reference manual
+		// p. 443), also while hidden or of a filtered type.
+		const auto locked = [this](uint64_t id) { return m_lockedLeft.count(id) != 0 || m_lockedRight.count(id) != 0; };
 		for (const MixerChannel& channel : m_channels)
-			if (settings ? channel.track == m_track && m_track != 0
-						 : m_hidden.count(channel.id) == 0 && m_hiddenTypes.count(channel.type) == 0)
+			if (settings
+					? channel.track == m_track && m_track != 0
+					: locked(channel.id) || (m_hidden.count(channel.id) == 0 && m_hiddenTypes.count(channel.type) == 0))
 			{
 				shown.push_back(&channel);
 				ids.push_back(channel.id);
+				int side = 0;
+				if (m_lockedLeft.count(channel.id) != 0)
+					side = 1;
+				else if (m_lockedRight.count(channel.id) != 0)
+					side = 2;
+				sides.push_back(side);
 			}
-		if (ids != m_shown)
+		if (ids != m_shown || sides != m_shownSides)
 		{
 			m_shown = ids;
+			m_shownSides = sides;
 			buildStrips(shown);
 		}
 		for (const MixerChannel* channel : shown)
 			updateStrip(*m_stripOf.at(channel->id), *channel);
-		// A channel that went leaves the selection; the strips show which are selected.
+		// A channel that went leaves the selection and the locks; the strips show which are selected.
 		for (auto i = m_selected.begin(); i != m_selected.end();)
 		{
 			if (std::none_of(
 					m_channels.begin(), m_channels.end(), [id = *i](const MixerChannel& c) { return c.id == id; }))
 				i = m_selected.erase(i);
+			else
+				++i;
+		}
+		for (auto i = m_lockedLeft.begin(); i != m_lockedLeft.end();)
+		{
+			if (std::none_of(
+					m_channels.begin(), m_channels.end(), [id = *i](const MixerChannel& c) { return c.id == id; }))
+				i = m_lockedLeft.erase(i);
+			else
+				++i;
+		}
+		for (auto i = m_lockedRight.begin(); i != m_lockedRight.end();)
+		{
+			if (std::none_of(
+					m_channels.begin(), m_channels.end(), [id = *i](const MixerChannel& c) { return c.id == id; }))
+				i = m_lockedRight.erase(i);
 			else
 				++i;
 		}
@@ -1148,6 +1451,8 @@ namespace gnubase::ui
 
 		// Every strip has the display line while the project has a link group (reference manual p. 458).
 		m_strips->SetClass("link-groups", !m_project.value("linkGroups", Json::array()).empty());
+		if (Rml::Element* section = m_faderSection.get())
+			section->SetClass("link-groups", !m_project.value("linkGroups", Json::array()).empty());
 		if (Rml::Element* filter = m_filter.get())
 			filter->SetClass("checked", !m_hiddenTypes.empty()); // the button shows that a type is hidden
 		showStates();
@@ -1156,6 +1461,7 @@ namespace gnubase::ui
 				if (Rml::Element* item = menu->QuerySelector(std::string("[channel-type=") + type + "]"))
 					setChecked(*item, m_hiddenTypes.count(type) == 0);
 		showVisibilityList();
+		showZonesList();
 		scrollToRevealed();
 		showLatencies();
 		requestLatencies();
@@ -1196,14 +1502,19 @@ namespace gnubase::ui
 	void Mixer::buildStrips(const std::vector<const MixerChannel*>& strips)
 	{
 		leaveNotes();
-		Rml::Element& container = *m_strips.get();
+		Rml::Element& scrolled = *m_strips.get();
+		Rml::Element* zones[2] = {m_zoneLeft.get(), m_zoneRight.get()};
 		const Rml::Element* line = m_dropLine.get(); // the drop line stays
-		for (int i = container.GetNumChildren() - 1; i >= 0; --i)
-			if (Rml::Element* child = container.GetChild(i); child != line)
-				container.RemoveChild(child);
+		for (Rml::Element* zone : zones)
+			if (zone != nullptr)
+				while (zone->GetNumChildren() > 0)
+					zone->RemoveChild(zone->GetFirstChild());
+		for (int i = scrolled.GetNumChildren() - 1; i >= 0; --i)
+			if (Rml::Element* child = scrolled.GetChild(i); child != line)
+				scrolled.RemoveChild(child);
 		m_stripOf.clear();
 		m_metered->clear();
-		Rml::ElementDocument* document = container.GetOwnerDocument();
+		Rml::ElementDocument* document = scrolled.GetOwnerDocument();
 		for (const MixerChannel* channel : strips)
 		{
 			const bool audio = channel->channel != nullptr && channel->channel->at("format") != "none";
@@ -1293,7 +1604,17 @@ namespace gnubase::ui
 					   R"(<span class="mixer-latency-value" title="Channel Latency"/>)"
 					   R"(<button class="mixer-latency-overview" latency-overview="" )"
 					   R"(title="Open Channel Latency Overview">Overview</button></div>)";
-			Rml::Element* strip = container.AppendChild(document->CreateElement("div"));
+			Rml::Element* container = &scrolled;
+			if (m_kind != MixerKind::ChannelSettings)
+			{
+				// A strip the Zones tab locked goes to that side of the fader section (reference manual pp. 436-437,
+				// 443), out of the scrolling.
+				if (m_lockedLeft.count(channel->id) != 0 && zones[0] != nullptr)
+					container = zones[0];
+				else if (m_lockedRight.count(channel->id) != 0 && zones[1] != nullptr)
+					container = zones[1];
+			}
+			Rml::Element* strip = container->AppendChild(document->CreateElement("div"));
 			strip->SetClass("mixer-channel", true);
 			strip->SetAttribute("sections", "channel");
 			strip->SetAttribute("channel", std::to_string(channel->id));
@@ -1308,7 +1629,10 @@ namespace gnubase::ui
 				control->SetAttribute("contextmenu", "mixer-send-slot-menu");
 			m_stripOf[channel->id] = strip;
 		}
-		m_docking.arrangeSections(container);
+		m_docking.arrangeSections(scrolled);
+		for (Rml::Element* zone : zones)
+			if (zone != nullptr)
+				m_docking.arrangeSections(*zone);
 		showMeters(readMeters()); // the watch shows only what changes
 	}
 
@@ -1423,8 +1747,8 @@ namespace gnubase::ui
 				return;
 			m_handles = handles;
 			Rml::ElementList meters;
-			if (m_strips)
-				m_strips->QuerySelectorAll(meters, ".mixer-meter meter");
+			if (m_faderSection) // the locked strips are outside the scrolled part
+				m_faderSection->QuerySelectorAll(meters, ".mixer-meter meter");
 			for (Rml::Element* meter : meters)
 			{
 				if (m_handles.empty())
@@ -2203,8 +2527,10 @@ namespace gnubase::ui
 			return;
 		}
 		Rml::Element& target = *strip->second;
-		const float left = target.GetAbsoluteLeft() - m_strips->GetAbsoluteLeft() + m_strips->GetScrollLeft() +
+		float left = target.GetAbsoluteLeft() - m_strips->GetAbsoluteLeft() + m_strips->GetScrollLeft() +
 			(after ? target.GetOffsetWidth() : 0.0F);
+		// A strip locked to a side of the fader section is outside the scrolled part: the line stays at its edge.
+		left = std::clamp(left, 0.0F, m_strips->GetOffsetWidth());
 		line->SetProperty(Rml::PropertyId::Left, Rml::Property(left, Rml::Unit::PX));
 		line->SetClass("shown", true);
 		m_dropTarget = onto;
@@ -2671,6 +2997,13 @@ namespace gnubase::ui
 			{
 				setHidden(idAttribute(*target, "visibility"), !event.GetParameter("value", true));
 			}
+			else if (target->HasAttribute("zone-lock"))
+			{
+				// The Zones tab's dot (reference manual pp. 436-437, 443): lock the channel to that side of the
+				// fader section, or take it off.
+				setLocked(idAttribute(*target, "zone-channel"), attribute(*target, "zone-lock"),
+					event.GetParameter("value", true));
+			}
 			else if (target->IsClassSet("mixer-find-search"))
 			{
 				find(event.GetParameter<Rml::String>("value", ""));
@@ -2793,6 +3126,20 @@ namespace gnubase::ui
 			if (target->GetId() == "mixer-send-position" || target->GetId() == "mixer-send-add-effect")
 			{
 				sendMenuClick(target->GetId() == "mixer-send-add-effect");
+			}
+			else if (const Rml::Element* button = historyButton(*target); button != nullptr)
+			{
+				// The mixer history's Undo and Redo (reference manual pp. 443-444, 450); the click may be on
+				// the button's icon.
+				if (!button->HasAttribute("disabled"))
+					m_binding.send(button->GetId() == "mixer-undo" ? "mixer.undo" : "mixer.redo");
+			}
+			else if (m_history && event.GetCurrentElement() == m_history.get())
+			{
+				// The History tab: a click on a row undoes or redoes up to it (reference manual pp. 443-444).
+				if (const Rml::Element* row = closest(target, "mixer-history-step", m_history.get()))
+					historyJump(
+						attribute(*row, "history-step").empty() ? 0 : std::stoi(attribute(*row, "history-step")));
 			}
 			else if (m_visibility && event.GetCurrentElement() == m_visibility.get())
 			{
@@ -2981,7 +3328,7 @@ namespace gnubase::ui
 						select(id, false, false);
 				}
 			}
-			else if (button == 0 && m_strips && m_strips->Contains(target))
+			else if (button == 0 && m_faderSection && m_faderSection->Contains(target))
 			{
 				m_pressed = 0;
 				m_selected.clear(); // a click in the fader section outside the strips
@@ -3020,7 +3367,7 @@ namespace gnubase::ui
 			if (m_dragged == 0)
 				break;
 			// The green line where the dragged channels go (reference manual p. 496).
-			if (const Rml::Element* strip = closest(target, "mixer-channel", m_strips.get()))
+			if (const Rml::Element* strip = closest(target, "mixer-channel", m_faderSection.get()))
 			{
 				const uint64_t onto = idAttribute(*strip, "channel");
 				if (onto != m_dragged)
@@ -3063,7 +3410,13 @@ namespace gnubase::ui
 				event.StopPropagation();
 			}
 			break;
+		case Rml::EventId::Dragstart:
+		case Rml::EventId::Drag:
+			historyDrag(event); // the History tab's line (reference manual pp. 443-444)
+			break;
 		case Rml::EventId::Dragend:
+			if (m_historyDragging)
+				historyDrag(event);
 			// The fader may show a value that came during the drag now.
 			for (const Rml::Element* up = target; up != nullptr && up != m_root.get(); up = up->GetParentNode())
 				if (up->GetTagName() == "fader")

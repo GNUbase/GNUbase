@@ -66,7 +66,7 @@ TEST_CASE("each mixer hides channels and channel types of its own, saved with th
 				changes.push_back(event.data);
 		});
 	const Json none = {{"mixer", "lower"}, {"hidden", Json::array()}, {"hiddenTypes", Json::array()},
-		{"channelWidth", 2}, {"sectionHeight", 2}};
+		{"channelWidth", 2}, {"sectionHeight", 2}, {"lockedLeft", Json::array()}, {"lockedRight", Json::array()}};
 	CHECK(f.view("lower") == none);
 	const uint64_t audio = f.track("audio").first;
 	const uint64_t groupChannel = f.track("group").second;
@@ -81,7 +81,7 @@ TEST_CASE("each mixer hides channels and channel types of its own, saved with th
 		{{"mixer", "window1"}, {"hidden", {groupChannel, input, groupChannel}}, {"hiddenTypes", {"output", "midi"}}});
 	CHECK(set ==
 		Json{{"mixer", "window1"}, {"hidden", {input, groupChannel}}, {"hiddenTypes", {"midi", "output"}},
-			{"channelWidth", 2}, {"sectionHeight", 2}});
+			{"channelWidth", 2}, {"sectionHeight", 2}, {"lockedLeft", Json::array()}, {"lockedRight", Json::array()}});
 	CHECK(f.view("window1") == set);
 	CHECK(f.view("lower") == none); // the others keep theirs
 	CHECK(f.call("mixer.set", {{"mixer", "window1"}, {"hiddenTypes", {"audio"}}}).at("hidden") ==
@@ -111,7 +111,7 @@ TEST_CASE("each mixer hides channels and channel types of its own, saved with th
 	f.call("project.load", {{"path", file}});
 	CHECK(f.view("window1") ==
 		Json{{"mixer", "window1"}, {"hidden", {input, groupChannel}}, {"hiddenTypes", {"audio"}}, {"channelWidth", 2},
-			{"sectionHeight", 2}});
+			{"sectionHeight", 2}, {"lockedLeft", Json::array()}, {"lockedRight", Json::array()}});
 }
 
 // The zoom palette (reference manual p. 448): each mixer's channel width and section height, in steps.
@@ -166,6 +166,61 @@ TEST_CASE(
 	view = f.view("window1");
 	CHECK(view.at("channelWidth") == 3);
 	CHECK(view.at("sectionHeight") == 1);
+}
+
+// The Zones tab (reference manual pp. 436-437, 443): each mixer locks channels to the left or right of its fader
+// section, always shown there and left out of the scrolling.
+TEST_CASE("each mixer locks channels to the left or right of its fader section, saved with the project", "[unit]")
+{
+	Fixture f;
+	const uint64_t guitar = f.track("audio").second;
+	const uint64_t piano = f.track("instrument").second;
+	uint64_t input = 0;
+	const Json project = f.call("project.get");
+	for (const Json& bus : project.at("busses"))
+		if (bus.at("direction") == "input")
+			input = bus.at("id").get<uint64_t>();
+
+	// Locked by id, sorted and once each, a channel on one side only; unknown ids refused.
+	Json view = f.call(
+		"mixer.set", {{"mixer", "window1"}, {"lockedLeft", {piano, guitar, piano}}, {"lockedRight", {input, guitar}}});
+	CHECK(view.at("lockedLeft") == Json{guitar, piano});
+	CHECK(view.at("lockedRight") == Json{input});    // the guitar went to the left
+	CHECK(f.view("lower").at("lockedLeft").empty()); // the others keep theirs
+	CHECK_THAT(
+		f.fails("mixer.set", {{"mixer", "window1"}, {"lockedLeft", {guitar + 1000}}}), ContainsSubstring("no channel"));
+	CHECK(f.call("project.get").at("mixers").at("window1").at("lockedLeft") == Json{guitar, piano});
+
+	// A locked channel is always displayed (p. 443), also while hidden.
+	f.call("mixer.set", {{"mixer", "window1"}, {"hidden", {guitar, piano}}});
+	view = f.view("window1");
+	CHECK(view.at("hidden").empty());
+	CHECK(view.at("lockedLeft") == Json{guitar, piano});
+
+	// A channel that went leaves the locks, and a lock is no visibility change to undo.
+	f.call("history.undo"); // takes back the piano track
+	view = f.view("window1");
+	CHECK(view.at("lockedLeft") == Json{guitar});
+	CHECK(view.at("lockedRight") == Json{input});
+	f.call("history.redo");
+	f.call("mixer.set", {{"mixer", "window1"}, {"hidden", {piano}}});
+	f.call("mixer.set", {{"mixer", "window1"}, {"lockedLeft", {guitar}}});
+	view = f.call("mixer.undoVisibility", {{"mixer", "window1"}});
+	CHECK(view.at("hidden") == Json{piano}); // of the undone {guitar, piano}, the locked guitar is always displayed
+	CHECK(view.at("lockedLeft") == Json{guitar}); // Undo Visibility Change keeps the lock
+	CHECK(f.call("mixer.redoVisibility", {{"mixer", "window1"}}).at("hidden") == Json{piano});
+
+	// Saved with the project and loaded again.
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "zones.dawproject").u8string();
+	f.call("project.save", {{"path", file}});
+	f.call("project.new");
+	CHECK(f.view("window1").at("lockedLeft").empty());
+	f.call("project.load", {{"path", file}});
+	view = f.view("window1");
+	CHECK(view.at("lockedLeft") == Json{guitar});
+	CHECK(view.at("lockedRight") == Json{input});
+	CHECK(view.at("hidden") == Json{piano});
 }
 
 TEST_CASE("channels have notes and tracks a picture, as undo steps saved with the project", "[unit]")
