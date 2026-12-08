@@ -45,6 +45,11 @@ reference manual pp. 164, 404-413).
   playback starts at its first step. A triggered event that loops where playback starts is kept. While playing,
   `transport.play` ends a Repeat Forever loop, going on with the next step or past the chain if the looping step is
   the last one (p. 407).
+- A turn of the chain while playing is a transport jump for automation write passes as a locate is: they punch out
+  where playback was, unless Continue Writing on Transport Jump is on ([automation.md](automation.md), p. 894).
+  `transport.get`'s `arrangerJumps` counts the turns (`arrangerJumpFrom` is where the last one jumped from), as `laps`
+  counts the cycle's jumps, and `arranger.goToStep` and `arranger.trigger` while playing punch the running passes out
+  at once, where playback was.
 - **Jump mode** (pp. 411-412): `arranger.goToStep` (the chain list, Previous and Next Chain Step, First and Last Repeat)
   and `arranger.trigger` (an event from the events list, by its id or with `number` the Nth in timeline order, which
   then loops until another one is chosen) take over at once while stopped or with the jump mode `none`, through a

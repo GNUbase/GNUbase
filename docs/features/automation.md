@@ -63,7 +63,8 @@ instrument.
   `write` is the write status a W button shows: off, enabled, or writing. The pass starts where the control is first
   touched, replaces the lane's points from there on as it writes them ("if you draw over existing events, a new curve is
   created", p. 872), and brings back the points past its end. It ends at a punch out: the control released in touch
-  mode (`channel.set` and `parameter.set` say the control was released with `released`, the mouse button up),
+  mode (`channel.set` and `parameter.set` say the control was released with `released`, the mouse button up; in latch
+  and cross-over mode a release doesn't end the pass, it only lets go of the control),
   `automation.punchOut` (Write clicked while automation is written), write turned off or the lane's `suspendWrite`
   set (`automationLane.set`), playback stopped (every transport command ends the running passes when it leaves the
   transport stopped), or in cross-over mode when a written value crosses the previous curve, which the pass's first
@@ -74,16 +75,19 @@ instrument.
   with return to start. The cursor reaching the right locator in cycle mode punches a pass out at the right locator:
   the audio thread counts the cycle's jumps (`transport.get`'s `laps`), a pass keeps the count of its last write, and
   its next write, punch out or transport command that finds the count changed ends it at the right locator, in
-  whatever lap the cursor is by then. After such a punch out the control is still held, and the lane writes nothing
-  until it is released (`channel.set`'s or `parameter.set`'s `released`, or `automation.punchOut`) or playback stops,
-  as the Settings page's Continue Writing on Transport Jump describes (p. 894): the block is only for a control held
-  across the jump, and in latch and cross-over mode a release doesn't punch a running pass out, so a control released
-  in one cycle lap and touched again in the next writes there. A jump of the arranger chain while playing
-  (`arranger.goToStep`, the chain's own turns) is no transport jump: a running pass neither punches out nor is
-  blocked, and goes on writing where playback jumped to, also before its punch in (p. 894). With
-  `automation.set`'s `continueOnTransportJump` a locate doesn't punch out: the pass ends
-  where playback was keeping the last value, without the fill options, and the lane writes on at the new position, so
-  that every lap of a cycle can be a pass of its own; forward and rewind still punch out.
+  whatever lap the cursor is by then. A jump of the arranger chain while playing (`arranger.goToStep`,
+  `arranger.trigger`, and the chain's own turns, which the audio thread applies like the cycle's laps and
+  `transport.get`'s `arrangerJumps` counts, with `arrangerJumpFrom` where each turn jumped from) is a transport jump
+  the same way (p. 894 names the arranger functions next to cycle mode): the running passes punch out where playback
+  was, and the next write that finds the count changed ends them there. After such a punch out the lane writes nothing
+  until the control is released (`channel.set`'s or `parameter.set`'s `released`, or `automation.punchOut`) or playback
+  stops, as the Settings page's Continue Writing on Transport Jump describes (p. 894) — but only while the control is
+  held across the jump: a pass records whether its control is held (every write holds it; a release in latch or
+  cross-over mode lets go without punching the pass out), and a jump blocks only a held pass, so a control released in
+  one cycle lap and touched again in the next, or released before a ruler click and touched again after it, writes
+  there. With `automation.set`'s `continueOnTransportJump` a locate or an arranger jump ends the pass where playback
+  was keeping the last value, without the fill options, and the lane writes on at the new position, so that every lap
+  of a cycle or step of a chain can be a pass of its own; forward and rewind still punch out.
 
 - **Write modes** (`automation.set`'s `writeMode`, a setting like `followsEvents`, default latch; reference manual pp.
   885-887) say how a pass ends at a punch out: touch returns the parameter to the previously set value (a point at the
@@ -152,10 +156,12 @@ panner's, the instruments', the plugins', the MIDI effects' and the channel stri
   to the project end, in latch and in touch mode), loop and gaps, a suspended lane not reading, and the lane's flags
   round-tripping through the project file; a locate punching out where playback was and the lane writing again only
   after the release, which `channel.set`'s and `parameter.set`'s `released` sends: in latch and cross-over mode it
-  lifts the block without punching a running pass out, in touch mode it is the punch out, and a control released in one
-  cycle lap and touched again in the next writes there; an arranger jump while playing (`arranger.goToStep` and the
-  chain's own turns) is no transport jump, so the pass goes on writing where playback jumped to, also before its punch
-  in; with `continueOnTransportJump` writing on at the new position after a locate, rewind punching out per the write
+  lifts the block without punching a running pass out, in touch mode it is the punch out, and a control released before
+  the jump — in one cycle lap, or before a ruler click — lets the next touch write, in latch and in cross-over mode;
+  an arranger jump while playing (`arranger.goToStep` and the chain's own turn) is a transport jump like a locate:
+  with `continueOnTransportJump` off the pass punches out where playback was and a held control is blocked until its
+  release, with it on the pass ends keeping the last value and writing goes on at the new position; with
+  `continueOnTransportJump` writing on at the new position after a locate, rewind punching out per the write
   mode, the right locator in cycle mode punching out there with and without it, touch returning over the return time,
   and punching out leaving out a repeated point; `parameter.set` writing a channel strip parameter and the volume;
   `removeSpikes` and `reducePoints` on their own.

@@ -4323,12 +4323,15 @@ namespace gnubase::engine
 		if (pass->second.active)
 		{
 			// In touch mode the release is the punch out (p. 885); in latch and cross-over mode a release must not
-			// punch the pass out, so there is nothing to end here.
+			// punch the pass out, so the pass goes on, but its control is no longer held: a jump from here blocks
+			// only passes whose control is held (p. 894).
 			const AutomationWriteMode mode = lane->target.type == AutomationTargetType::Mute
 				? AutomationWriteMode::Latch
 				: m_automationSettings.writeMode;
 			if (mode == AutomationWriteMode::Touch)
 				punchOutLane(project, context, *lane, pass->second, context.call("transport.get"));
+			else
+				pass->second.held = false;
 		}
 		else if (pass->second.blocked)
 		{
@@ -4345,15 +4348,18 @@ namespace gnubase::engine
 		const Track& track = project.trackById.at(trackId);
 		const int64_t at = cursorInBase(project, track, transport);
 		const bool playing = transport.at("playing").get<bool>();
-		// The cycle jumped since the pass's last write: playback reached the right locator, where the pass punched
-		// out (reference manual p. 885). Unless Continue Writing on Transport Jump is on, the lane writes nothing more
-		// until the control is released (p. 894); with it, this write starts a pass in the new lap.
+		// The cycle jumped or the arranger chain turned since the pass's last write: playback jumped, where the pass
+		// punched out (reference manual pp. 885, 894). Unless Continue Writing on Transport Jump is on, a lane whose
+		// control is still held writes nothing more until the control is released (p. 894); with it, or with the
+		// control released before the jump, this write starts a pass where playback went.
 		const auto laps = transport.at("laps").get<uint64_t>();
-		if (const auto running = m_automationPasses.find(lane->id);
-			playing && running != m_automationPasses.end() && running->second.active && running->second.lap != laps)
+		const auto arrangerJumps = transport.at("arrangerJumps").get<uint64_t>();
+		if (const auto running = m_automationPasses.find(lane->id); playing && running != m_automationPasses.end() &&
+			running->second.active && (running->second.lap != laps || running->second.arrangerJumps != arrangerJumps))
 		{
+			const bool held = running->second.held; // the control's state across the jump
 			punchOutLane(project, context, *lane, running->second, transport);
-			if (!m_automationSettings.continueOnTransportJump)
+			if (!m_automationSettings.continueOnTransportJump && held)
 			{
 				m_automationPasses[lane->id].blocked = true;
 				return;
@@ -4369,6 +4375,7 @@ namespace gnubase::engine
 				punchOutLane(project, context, *lane, pass, transport);
 			return;
 		}
+		pass.held = true; // this write is a touch: the control is held
 		// Trim mode (p. 888) writes the change to the curve of a previous pass, on volume lanes. It changes only
 		// existing automation: where the lane has no curve, or a gap, nothing is written.
 		const bool trims =
@@ -4436,6 +4443,7 @@ namespace gnubase::engine
 		pass.lastAt = at;
 		pass.lastValue = written;
 		pass.lap = laps;
+		pass.arrangerJumps = arrangerJumps;
 		context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
 		if (crossed)
 			punchOutLane(project, context, *lane, pass, transport);
@@ -4453,10 +4461,14 @@ namespace gnubase::engine
 			return time::rebase({time::TimeBase::Linear, samples}, track.timeBase, project.tempo, project.sampleRate)
 				.value;
 		};
-		// Where the pass punches out: at the cursor, or at the right locator if the cycle jumped since the pass's
-		// last write, as it punches out there (reference manual p. 885).
-		const auto linear = transport.at("laps").get<uint64_t>() != pass.lap ? transport.at("right").get<int64_t>()
-																			 : transport.at("position").get<int64_t>();
+		// Where the pass punches out: at the cursor, at the right locator if the cycle jumped since the pass's last
+		// write, or where the arranger's turn jumped from if the chain turned since (as it punches out where playback
+		// was, reference manual pp. 885, 894).
+		int64_t linear = transport.at("position").get<int64_t>();
+		if (transport.at("laps").get<uint64_t>() != pass.lap)
+			linear = transport.at("right").get<int64_t>();
+		else if (transport.at("arrangerJumps").get<uint64_t>() != pass.arrangerJumps)
+			linear = transport.at("arrangerJumpFrom").get<int64_t>();
 		const int64_t at = inBase(linear);
 		{
 			// The points the pass wrote lose their spikes and what the curve doesn't need (p. 894). The tolerance
@@ -4673,7 +4685,13 @@ namespace gnubase::engine
 			if (pass.active)
 				running.push_back(id);
 		for (const ObjectId id : running)
-			punchOutLane(project, context, project.automation.at(id), m_automationPasses.at(id), transport, held);
+		{
+			// The pass ends keeping the last value, without the fill options, only where its own control is still
+			// held, and playback jumped with Continue Writing on Transport Jump.
+			const bool passHeld = m_automationPasses.at(id).held;
+			punchOutLane(
+				project, context, project.automation.at(id), m_automationPasses.at(id), transport, held && passHeld);
+		}
 		return running;
 	}
 
@@ -4696,7 +4714,11 @@ namespace gnubase::engine
 		if (m_automationPasses.empty())
 			return;
 		const bool stopped = !transport.at("playing").get<bool>();
-		const bool jumped = command == "transport.locate" && before.at("playing").get<bool>() && !stopped;
+		// A locate while playing, and an arranger jump while playing (arranger.goToStep, arranger.trigger), are
+		// transport jumps for write passes (reference manual p. 894 names the arranger functions next to cycle mode).
+		const bool arrangerJump = command == "arranger.goToStep" || command == "arranger.trigger";
+		const bool jumped =
+			(command == "transport.locate" || arrangerJump) && before.at("playing").get<bool>() && !stopped;
 		if (!stopped && !jumped)
 			return;
 		// Playback stopped, or jumped: every running write pass punches out where playback was, not where the
@@ -4713,14 +4735,20 @@ namespace gnubase::engine
 		}
 		else
 		{
-			// Forward and rewind (a locate by seconds) punch out, and so does a locate, unless Continue Writing on
-			// Transport Jump is on: then the control is still held, and the lane writes on at the new position
-			// (p. 894). Otherwise the lanes write nothing more until the control is released.
+			// Forward and rewind (a locate by seconds) punch out, and so does a locate or an arranger jump, unless
+			// Continue Writing on Transport Jump is on: then the control is still held, and the lane writes on at
+			// the new position (p. 894). Otherwise only a lane whose control is held across the jump writes nothing
+			// more until the control is released; one released before the jump writes on from the next touch.
 			const bool continues = m_automationSettings.continueOnTransportJump;
+			std::map<ObjectId, bool> held; // the running passes' controls, before the punch out erases them
+			for (const auto& [id, pass] : m_automationPasses)
+				if (pass.active)
+					held[id] = pass.held;
 			ended = punchOutPasses(m_project, context, where, continues && !context.parameters().contains("by"));
 			if (!continues)
-				for (const ObjectId id : ended)
-					m_automationPasses[id].blocked = true;
+				for (const auto& [id, passHeld] : held)
+					if (passHeld)
+						m_automationPasses[id].blocked = true;
 		}
 		if (!ended.empty())
 		{
