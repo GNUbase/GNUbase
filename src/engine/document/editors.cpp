@@ -59,6 +59,8 @@ namespace gnubase::engine
 			std::vector<ObjectId> globalTracks;
 			// The key editor (#127): the selected notes, each a part and a note of it, and step and MIDI input.
 			std::vector<std::pair<ObjectId, ObjectId>> selection;
+			// The Range Selection tool's selection range, start and end in project ticks, or none (pp. 285-289).
+			std::optional<std::pair<time::Ticks, time::Ticks>> range;
 			bool stepInput = false;
 			bool midiInput = false;
 			time::Ticks stepPosition = 0; // the step input cursor, project ticks
@@ -469,11 +471,16 @@ namespace gnubase::engine
 			Json controllerSelection = Json::array();
 			for (const auto& [part, controller] : view.controllerSelection)
 				controllerSelection.push_back({{"part", part}, {"controller", controller}});
+			Json range = Json::object();
+			if (view.range)
+				range = {{"start", view.range->first}, {"end", view.range->second}};
+			else
+				range = nullptr;
 			return {{"editor", editor}, {"open", view.open}, {"parts", view.parts}, {"activePart", view.activePart},
 				{"activeTrack", activeTrack}, {"editable", editable}, {"editingMode", view.editingMode},
 				{"keepContents", view.keepContents}, {"globalTracks", view.globalTracks}, {"selection", selection},
-				{"stepInput", view.stepInput}, {"midiInput", view.midiInput}, {"stepPosition", view.stepPosition},
-				{"moveInsert", view.moveInsert}, {"recordPitch", view.recordPitch},
+				{"range", range}, {"stepInput", view.stepInput}, {"midiInput", view.midiInput},
+				{"stepPosition", view.stepPosition}, {"moveInsert", view.moveInsert}, {"recordPitch", view.recordPitch},
 				{"recordVelocity", view.recordVelocity}, {"recordReleaseVelocity", view.recordReleaseVelocity},
 				{"keepNotes", view.keepNotes}, {"insertVelocity", view.insertVelocity},
 				{"lengthQuantize", view.lengthQuantize}, {"content", view.content},
@@ -544,6 +551,7 @@ namespace gnubase::engine
 			view.activePart = 0;
 			view.keepContents = false;
 			view.selection.clear();
+			view.range.reset();
 			view.controllerSelection.clear();
 			view.eventSelection.clear();
 			view.content = "key";
@@ -801,18 +809,22 @@ namespace gnubase::engine
 			{"items",
 				{{"type", "object"}, {"additionalProperties", false}, {"required", {"part", "controller"}},
 					{"properties", {{"part", idSchema}, {"controller", idSchema}}}}}};
+		// The Range Selection tool's range (pp. 285-289): {start, end} in project ticks, or null for none.
+		const Json rangeSchema = {{"type", {"object", "null"}},
+			{"properties", {{"start", idSchema}, {"end", idSchema}}}, {"required", {"start", "end"}},
+			{"additionalProperties", false}};
 		const Json keyEditorSchema = {{"content", contentSchema}, {"controllerSelection", controllerSelectionSchema},
-			{"eventSelection", idsSchema}, {"selection", selectionSchema}, {"stepInput", boolean},
-			{"midiInput", boolean}, {"stepPosition", idSchema}, {"moveInsert", boolean}, {"recordPitch", boolean},
-			{"recordVelocity", boolean}, {"recordReleaseVelocity", boolean}, {"keepNotes", boolean},
-			{"insertVelocity", {{"type", "number"}}}, {"lengthQuantize", {{"type", "string"}}}, {"lanes", lanesSchema},
-			{"showLanes", boolean}, {"soundSlotsLane", boolean}, {"collapsedGroups", groupsSchema},
-			{"autoSelectControllers", boolean}, {"pitchVisibility", boolean}, {"reverseSounds", boolean},
-			{"visibleSounds", visibleSoundsSchema}, {"soloInstrument", boolean}, {"showNoteLength", boolean},
-			{"gridType", gridTypeSchema}, {"showExpression", boolean}, {"expressionDoubleClick", boolean},
-			{"expressionType", expressionTypeSchema}, {"acousticFeedback", boolean}, {"eventColors", eventColorsSchema},
-			{"indicateTranspositions", boolean}, {"showFilters", boolean}, {"showValueDisplay", boolean},
-			{"showStatusLine", boolean}};
+			{"eventSelection", idsSchema}, {"selection", selectionSchema}, {"range", rangeSchema},
+			{"stepInput", boolean}, {"midiInput", boolean}, {"stepPosition", idSchema}, {"moveInsert", boolean},
+			{"recordPitch", boolean}, {"recordVelocity", boolean}, {"recordReleaseVelocity", boolean},
+			{"keepNotes", boolean}, {"insertVelocity", {{"type", "number"}}}, {"lengthQuantize", {{"type", "string"}}},
+			{"lanes", lanesSchema}, {"showLanes", boolean}, {"soundSlotsLane", boolean},
+			{"collapsedGroups", groupsSchema}, {"autoSelectControllers", boolean}, {"pitchVisibility", boolean},
+			{"reverseSounds", boolean}, {"visibleSounds", visibleSoundsSchema}, {"soloInstrument", boolean},
+			{"showNoteLength", boolean}, {"gridType", gridTypeSchema}, {"showExpression", boolean},
+			{"expressionDoubleClick", boolean}, {"expressionType", expressionTypeSchema}, {"acousticFeedback", boolean},
+			{"eventColors", eventColorsSchema}, {"indicateTranspositions", boolean}, {"showFilters", boolean},
+			{"showValueDisplay", boolean}, {"showStatusLine", boolean}};
 		Json viewSchema = {{"type", "object"},
 			{"properties",
 				{{"editor", editorSchema}, {"open", {{"type", "boolean"}}}, {"parts", idsSchema},
@@ -820,13 +832,14 @@ namespace gnubase::engine
 					{"editingMode", modeSchema}, {"keepContents", {{"type", "boolean"}}}, {"globalTracks", idsSchema}}},
 			{"required",
 				{"editor", "open", "parts", "activePart", "activeTrack", "editable", "editingMode", "keepContents",
-					"globalTracks", "selection", "stepInput", "midiInput", "stepPosition", "moveInsert", "recordPitch",
-					"recordVelocity", "recordReleaseVelocity", "keepNotes", "insertVelocity", "lengthQuantize",
-					"content", "pitchVisibility", "reverseSounds", "visibleSounds", "soundsInUse", "soundNames",
-					"soloInstrument", "showNoteLength", "gridType", "lanes", "showLanes", "soundSlotsLane",
-					"collapsedGroups", "autoSelectControllers", "controllerSelection", "eventSelection",
-					"showExpression", "expressionDoubleClick", "expressionType", "acousticFeedback", "eventColors",
-					"indicateTranspositions", "transpositions", "showFilters", "showValueDisplay", "showStatusLine"}}};
+					"globalTracks", "selection", "range", "stepInput", "midiInput", "stepPosition", "moveInsert",
+					"recordPitch", "recordVelocity", "recordReleaseVelocity", "keepNotes", "insertVelocity",
+					"lengthQuantize", "content", "pitchVisibility", "reverseSounds", "visibleSounds", "soundsInUse",
+					"soundNames", "soloInstrument", "showNoteLength", "gridType", "lanes", "showLanes",
+					"soundSlotsLane", "collapsedGroups", "autoSelectControllers", "controllerSelection",
+					"eventSelection", "showExpression", "expressionDoubleClick", "expressionType", "acousticFeedback",
+					"eventColors", "indicateTranspositions", "transpositions", "showFilters", "showValueDisplay",
+					"showStatusLine"}}};
 		viewSchema["properties"].update(keyEditorSchema);
 		viewSchema["properties"]["soundsInUse"] = {{"type", {"array", "null"}}, {"items", idSchema}};
 		const Json integer = {{"type", "integer"}};
@@ -850,7 +863,9 @@ namespace gnubase::engine
 			"shows above its events. The key editor's (pp. 1189-1220): "
 			"selection, the selected notes, each {part, note}, of the editable parts, with articulations, the "
 			"attributes selected of it on the Articulations lane, where not all are: some of the note's own, and a "
-			"note whose attributes selected all go is no longer selected; stepInput and midiInput, what "
+			"note whose attributes selected all go is no longer selected; range, the selection range the Range "
+			"Selection tool makes, {start, end} in project ticks from the project start, or null (pp. 285-289); "
+			"stepInput and midiInput, what "
 			"editor.input does with notes played; stepPosition, the step input cursor in project ticks; moveInsert, "
 			"recordPitch, recordVelocity, recordReleaseVelocity and keepNotes, how they go in; insertVelocity (0-1), "
 			"the velocity of drawn notes and of input that doesn't record it; lengthQuantize, the length of new notes, "
@@ -1007,7 +1022,8 @@ namespace gnubase::engine
 				"selection replaces the selected notes, of the "
 				"editable MIDI parts, controllerSelection the selected controller events and eventSelection the "
 				"selected "
-				"audio events of the editable audio parts. content and the key editor's "
+				"audio events of the editable audio parts, range the selection range the Range Selection tool makes, "
+				"{start, end} in project ticks, or null for none (pp. 285-289). content and the key editor's "
 				"settings apply to any editor; turning stepInput on puts the step input cursor at the active part's "
 				"start unless stepPosition is given. lanes replaces the controller lanes. With autoSelectControllers "
 				"on, a new selection of notes, or turning it on, selects the controller events in the notes' ranges "
@@ -1016,16 +1032,16 @@ namespace gnubase::engine
 				editorOnly({{"parts", idsSchema}, {"exclusive", {{"type", "boolean"}}}, {"showTracks", idsSchema},
 					{"hideTracks", idsSchema}, {"activeTrack", idSchema}, {"activePart", idSchema},
 					{"editingMode", modeSchema}, {"keepContents", {{"type", "boolean"}}}, {"globalTracks", idsSchema},
-					{"selection", selectionSchema}, {"stepInput", boolean}, {"midiInput", boolean},
-					{"stepPosition", idSchema}, {"moveInsert", boolean}, {"recordPitch", boolean},
-					{"recordVelocity", boolean}, {"recordReleaseVelocity", boolean}, {"keepNotes", boolean},
-					{"insertVelocity", {{"type", "number"}}}, {"lengthQuantize", {{"type", "string"}}},
-					{"content", contentSchema}, {"pitchVisibility", boolean}, {"reverseSounds", boolean},
-					{"visibleSounds", visibleSoundsSchema}, {"soloInstrument", boolean}, {"showNoteLength", boolean},
-					{"gridType", gridTypeSchema}, {"lanes", lanesSchema}, {"showLanes", boolean},
-					{"soundSlotsLane", boolean}, {"collapsedGroups", groupsSchema}, {"autoSelectControllers", boolean},
-					{"controllerSelection", controllerSelectionSchema}, {"eventSelection", idsSchema},
-					{"showExpression", boolean}, {"expressionDoubleClick", boolean},
+					{"selection", selectionSchema}, {"range", rangeSchema}, {"stepInput", boolean},
+					{"midiInput", boolean}, {"stepPosition", idSchema}, {"moveInsert", boolean},
+					{"recordPitch", boolean}, {"recordVelocity", boolean}, {"recordReleaseVelocity", boolean},
+					{"keepNotes", boolean}, {"insertVelocity", {{"type", "number"}}},
+					{"lengthQuantize", {{"type", "string"}}}, {"content", contentSchema}, {"pitchVisibility", boolean},
+					{"reverseSounds", boolean}, {"visibleSounds", visibleSoundsSchema}, {"soloInstrument", boolean},
+					{"showNoteLength", boolean}, {"gridType", gridTypeSchema}, {"lanes", lanesSchema},
+					{"showLanes", boolean}, {"soundSlotsLane", boolean}, {"collapsedGroups", groupsSchema},
+					{"autoSelectControllers", boolean}, {"controllerSelection", controllerSelectionSchema},
+					{"eventSelection", idsSchema}, {"showExpression", boolean}, {"expressionDoubleClick", boolean},
 					{"expressionType", expressionTypeSchema}, {"acousticFeedback", boolean},
 					{"eventColors", eventColorsSchema}, {"indicateTranspositions", boolean}, {"showFilters", boolean},
 					{"showValueDisplay", boolean}, {"showStatusLine", boolean}}),
@@ -1129,6 +1145,23 @@ namespace gnubase::engine
 					}
 				};
 				select("selection", "note", &MidiPart::notes, view.selection);
+				// The Range Selection tool's range (pp. 285-289): a start and an end in project ticks, or null for
+				// no range.
+				if (parameters.contains("range"))
+				{
+					if (parameters.at("range").is_null())
+					{
+						view.range.reset();
+					}
+					else
+					{
+						const auto start = parameters.at("range").at("start").get<time::Ticks>();
+						const auto end = parameters.at("range").at("end").get<time::Ticks>();
+						require(start >= 0 && end >= start,
+							"range must have a start before its end, both from the project start");
+						view.range = std::make_pair(start, end);
+					}
+				}
 				// The attributes selected of a note: some of its own, each once (#1762, #1799); the schema refuses
 				// none.
 				if (parameters.contains("selection"))
