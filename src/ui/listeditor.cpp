@@ -1997,26 +1997,30 @@ namespace gnubase::ui
 				for (int i = 0; i < rows->GetNumChildren(); ++i)
 					if (rows->GetChild(i)->IsClassSet("list-row"))
 						rowIndices.push_back(i);
-				const Rml::Vector2f origin = rows->GetAbsoluteOffset(Rml::BoxArea::Border);
-				const float high = std::max(rows->GetBox().GetSize(Rml::BoxArea::Border).y, 1.0F);
 				const int count = static_cast<int>(rowIndices.size());
-				const auto shown = static_cast<float>(count);
-				const float from = (m_pressY - origin.y) / high * shown;
-				const float to = (event.GetParameter("mouse_y", 0.0F) - origin.y) / high * shown;
-				const bool vertical = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
-				const float endX = vertical ? m_pressX : event.GetParameter("mouse_x", 0.0F);
-				const int first = std::clamp(static_cast<int>(std::floor(std::min(from, to))), 0, count - 1);
-				const int last = std::clamp(static_cast<int>(std::floor(std::max(from, to))), 0, count - 1);
-				for (int i = first; i <= last; ++i)
+				if (count > 0)
 				{
-					Rml::Element* element = rows->GetChild(rowIndices[static_cast<size_t>(i)]);
-					const Row* row = rowOf(element);
-					if (row == nullptr)
-						continue;
-					const float along = first == last
-						? 1.0F
-						: std::clamp((static_cast<float>(i) + 0.5F - from) / (to - from), 0.0F, 1.0F);
-					cut(*row, ticksAt(m_pressX + (along * (endX - m_pressX)), m_laneLeft, m_laneWidth));
+					const Rml::Vector2f origin = rows->GetAbsoluteOffset(Rml::BoxArea::Border);
+					const float high = std::max(rows->GetBox().GetSize(Rml::BoxArea::Border).y, 1.0F);
+					const auto shown = static_cast<float>(count);
+					const float from = (m_pressY - origin.y) / high * shown;
+					const float to = (event.GetParameter("mouse_y", 0.0F) - origin.y) / high * shown;
+					const bool vertical =
+						event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+					const float endX = vertical ? m_pressX : event.GetParameter("mouse_x", 0.0F);
+					const int first = std::clamp(static_cast<int>(std::floor(std::min(from, to))), 0, count - 1);
+					const int last = std::clamp(static_cast<int>(std::floor(std::max(from, to))), 0, count - 1);
+					for (int i = first; i <= last; ++i)
+					{
+						Rml::Element* element = rows->GetChild(rowIndices[static_cast<size_t>(i)]);
+						const Row* row = rowOf(element);
+						if (row == nullptr)
+							continue;
+						const float along = first == last
+							? 1.0F
+							: std::clamp((static_cast<float>(i) + 0.5F - from) / (to - from), 0.0F, 1.0F);
+						cut(*row, ticksAt(m_pressX + (along * (endX - m_pressX)), m_laneLeft, m_laneWidth));
+					}
 				}
 			}
 		}
