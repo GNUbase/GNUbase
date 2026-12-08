@@ -481,7 +481,8 @@ namespace gnubase::engine
 		return isSendDestination(project, source);
 	}
 
-	bool midiSendLoops(const Project& project, ObjectId channel, ObjectId to)
+	bool midiEventLoops(const Project& project, ObjectId channel, ObjectId to,
+		const std::set<std::pair<ObjectId, ObjectId>>& ignored)
 	{
 		std::vector<ObjectId> pending{to};
 		std::set<ObjectId> seen;
@@ -495,8 +496,23 @@ namespace gnubase::engine
 			if (!seen.insert(next).second || found == project.channels.end())
 				continue;
 			for (const midi::EffectSlot& slot : found->second.midiSends.slots)
-				if (slot.output != 0)
+				if (slot.output != 0 && !ignored.count({next, slot.output}))
 					pending.push_back(slot.output);
+			// The drum sounds' instrument outputs of the map the channel's track uses: like a send's output, each
+			// makes an event edge to the instrument. One that names the channel's own output plays there anyway and
+			// makes no edge, so it can't close a loop; a muted sound's makes none either.
+			const auto track = std::find_if(project.trackById.begin(), project.trackById.end(),
+				[next](const auto& entry) { return entry.second.channel == next; });
+			if (track != project.trackById.end())
+				if (const DrumMap* map = midi::drumMapOf(project, track->first))
+					for (const DrumSound& sound : map->sounds)
+					{
+						const ObjectId instrument = instrumentSoundOutput(sound.output);
+						if (instrument != 0 && !sound.mute && instrument != found->second.output &&
+							!(track->second.type == TrackType::Instrument && instrument == next) &&
+							!ignored.count({next, instrument}))
+							pending.push_back(instrument);
+					}
 		}
 		return false;
 	}
