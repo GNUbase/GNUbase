@@ -1386,6 +1386,77 @@ TEST_CASE("an instrument track's drum sound plays on another instrument", "[inte
 	CHECK(setup.waitForDrums(0).empty());
 }
 
+namespace
+{
+	// Two instrument tracks, each with a part of one note, both with the note probe.
+	std::pair<ObjectId, ObjectId> twoInstrumentTracks(Setup& setup, int pitchA, int pitchB)
+	{
+		const Json addedA = run(setup.client, "track.add", {{"type", "instrument"}});
+		const ObjectId trackA = addedA.at("track").at("id").get<ObjectId>();
+		const ObjectId a = addedA.at("channel").at("id").get<ObjectId>();
+		run(setup.client, "channel.set", {{"channel", a}, {"instrument", "noteProbe"}});
+		const Json addedB = run(setup.client, "track.add", {{"type", "instrument"}});
+		const ObjectId trackB = addedB.at("track").at("id").get<ObjectId>();
+		const ObjectId b = addedB.at("channel").at("id").get<ObjectId>();
+		run(setup.client, "channel.set", {{"channel", b}, {"instrument", "noteProbe"}});
+		for (const auto& [track, pitch] : std::vector<std::pair<ObjectId, int>>{{trackA, pitchA}, {trackB, pitchB}})
+		{
+			const ObjectId part =
+				run(setup.client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * g_quarter}})
+					.at("part")
+					.at("id")
+					.get<ObjectId>();
+			run(setup.client, "note.add",
+				{{"part", part},
+					{"notes", {{{"position", 0}, {"length", g_quarter / 16}, {"pitch", pitch}, {"velocity", 0.5}}}}});
+		}
+		return {a, b};
+	}
+}
+
+TEST_CASE(
+	"two instrument tracks whose drum sounds play on each other still get a graph and play one way", "[integration]")
+{
+	Setup setup;
+	const auto [a, b] = twoInstrumentTracks(setup, 36, 38);
+	// Each track's map sends one sound to the other instrument: an event loop, of which the snapshot leaves out
+	// one way, so that the graph still builds.
+	drumMap(setup, a, {{{"pitch", 36}, {"output", std::to_string(b)}}});
+	drumMap(setup, b, {{{"pitch", 38}, {"output", std::to_string(a)}}});
+	run(setup.client, "audio.render", {{"frames", 64}}); // the new graph
+	run(setup.client, "midi.capture", {{"start", true}});
+	run(setup.client, "transport.play");
+	run(setup.client, "audio.render", {{"frames", 4096}});
+	const auto played = playedByChannel(setup.client);
+	// The first track's output is the one left out: its note stays on its own instrument, the second's plays on
+	// the first.
+	CHECK(played.at(a) == Messages{{0x90, 38}, {0x90, 36}, {0x80, 38}, {0x80, 36}});
+	CHECK(played.count(b) == 0);
+}
+
+TEST_CASE("a MIDI send back through a drum sound's instrument output makes no cycle", "[integration]")
+{
+	Setup setup;
+	const auto [a, b] = twoInstrumentTracks(setup, 36, 38);
+	// B's MIDI send to A, before any drum output: allowed.
+	const Json send = {{"effect", "transformer"}, {"output", a}};
+	run(setup.client, "channel.set", {{"channel", b}, {"midiSends", {{"slots", {send}}}}});
+	// A's drum sound now plays on B: the send would come back through that output, so the snapshot leaves the
+	// send out, and setting it now is refused.
+	drumMap(setup, a, {{{"pitch", 36}, {"output", std::to_string(b)}}});
+	run(setup.client, "audio.render", {{"frames", 64}}); // the new graph: no cycle
+	CHECK_THAT(reject(setup.client, "channel.set", {{"channel", b}, {"midiSends", {{"slots", {send}}}}}),
+		ContainsSubstring("loop"));
+	run(setup.client, "midi.capture", {{"start", true}});
+	run(setup.client, "transport.play");
+	run(setup.client, "audio.render", {{"frames", 4096}});
+	const auto played = playedByChannel(setup.client);
+	// Both the send and the drum output are left out: A's note stays on A, and B's note plays on B once as its
+	// own and once more as the left-out send's effect on its own output, but reaches neither instrument twice.
+	CHECK(played.at(a) == Messages{{0x90, 36}, {0x80, 36}});
+	CHECK(played.at(b) == Messages{{0x90, 38}, {0x90, 38}, {0x80, 38}, {0x80, 38}});
+}
+
 TEST_CASE("a live drum sound keeps its transposed output and ends there after a map edit", "[integration]")
 {
 	Setup setup;

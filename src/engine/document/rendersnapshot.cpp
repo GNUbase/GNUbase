@@ -1021,6 +1021,9 @@ namespace gnubase::engine
 
 		std::map<ObjectId, int> channelIndex;
 		std::map<ObjectId, int> trackChannel;
+		// The event edges (channel, instrument output) already left out below because they would close a loop, so
+		// that the loop check of a later channel's outputs doesn't follow them (midiEventLoops).
+		std::set<std::pair<ObjectId, ObjectId>> ignoredLoops;
 		for (const ObjectId trackId : project.trackOrder())
 		{
 			const Track& track = project.trackById.at(trackId);
@@ -1116,10 +1119,19 @@ namespace gnubase::engine
 						const bool own = instrument != 0 &&
 							(instrument == channel.output ||
 								(render.type == TrackType::Instrument && instrument == channel.id));
-						if (!sound.mute && !sound.output.empty() && !own && sound.output != channel.midiPort &&
-							std::find(render.soundOutputs.begin(), render.soundOutputs.end(), sound.output) ==
+						if (sound.mute || sound.output.empty() || own || sound.output == channel.midiPort ||
+							std::find(render.soundOutputs.begin(), render.soundOutputs.end(), sound.output) !=
 								render.soundOutputs.end())
-							render.soundOutputs.push_back(sound.output);
+							continue;
+						// Leave out an instrument output that would close an event loop, as the MIDI sends below do:
+						// a map is shared between tracks and changes on its own, so another track's map or a send
+						// can close a loop with this one. One way of a pair stays, in the tracks' order.
+						if (instrument != 0 && midiEventLoops(project, render.id, instrument, ignoredLoops))
+						{
+							ignoredLoops.insert({render.id, instrument});
+							continue;
+						}
+						render.soundOutputs.push_back(sound.output);
 					}
 				const auto plays = [&render](const DrumSound& sound, bool mute)
 				{
@@ -1187,7 +1199,7 @@ namespace gnubase::engine
 				if (const auto target = channelIndex.find(render.midiSends.slots[s].output);
 					target != channelIndex.end() && target->second != own &&
 					snapshot->channels[static_cast<size_t>(target->second)].type == TrackType::Instrument &&
-					!midiSendLoops(project, render.id, target->first))
+					!midiEventLoops(project, render.id, target->first))
 				{
 					render.midiSendOutputs[s] = target->second;
 					// A MIDI track plays into the instrument it sends notes to, as into its output: solo keeps the

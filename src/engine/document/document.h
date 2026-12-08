@@ -2073,9 +2073,12 @@ namespace gnubase::engine
 		return rack.slots[number % midi::g_effectSlots];
 	}
 
-	// Whether a MIDI send from a channel to another one (midi::EffectSlot::output) would come back to it: whether
-	// channel is to or is reached from it through the outputs of MIDI sends.
-	bool midiSendLoops(const Project& project, ObjectId channel, ObjectId to);
+	// Whether MIDI events a channel sends to another one would come back to it: whether channel is to, or is reached
+	// from it through the outputs of MIDI sends (midi::EffectSlot::output) and of the drum sounds of the map its
+	// track uses (DrumSound::output naming an instrument). ignored: edges (from, to) to leave out of the walk, as
+	// ones the render snapshot already left out.
+	bool midiEventLoops(const Project& project, ObjectId channel, ObjectId to,
+		const std::set<std::pair<ObjectId, ObjectId>>& ignored = {});
 
 	// Whether audio from a channel to another one, through an output, a send, a slot's split output or an input, would
 	// come back to it: whether channel is to or is reached from it through outputs, the destinations of sends, on or
