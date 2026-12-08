@@ -1856,7 +1856,7 @@ TEST_CASE(
 			const Json area = f.box(Fixture::area(0));
 			const Json step = f.box(Fixture::area(0) + " .controller-step");
 			return step.at("x").get<double>() >
-				area.at("x").get<double>() + (3.0 / 16.0) * area.at("width").get<double>();
+				area.at("x").get<double>() + ((3.0 / 16.0) * area.at("width").get<double>());
 		}));
 
 	// The lower border stretches the curve horizontally around the range's middle, and the editor's range stretches

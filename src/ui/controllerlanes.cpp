@@ -1844,19 +1844,21 @@ namespace gnubase::ui
 		{
 			// The range moves with the drag as its edges would: Compress Left its start, Compress Right its end,
 			// Stretch both around the middle.
+			const auto from = static_cast<double>(rect.from);
+			const auto to = static_cast<double>(rect.to);
 			if (m_smart == "compressLeft")
 			{
-				rect.from = std::llround(rect.from + delta * width);
+				rect.from = std::llround(from + (delta * width));
 			}
 			else if (m_smart == "compressRight")
 			{
-				rect.to = std::llround(rect.to + delta * width);
+				rect.to = std::llround(to + (delta * width));
 			}
 			else
 			{
-				const double middle = (rect.from + rect.to) / 2.0;
-				rect.from = std::llround(middle + ((rect.from - middle) * (1.0 + delta)));
-				rect.to = std::llround(middle + ((rect.to - middle) * (1.0 + delta)));
+				const double middle = (from + to) / 2.0;
+				rect.from = std::llround(middle + ((from - middle) * (1.0 + delta)));
+				rect.to = std::llround(middle + ((to - middle) * (1.0 + delta)));
 			}
 			placeItems(); // moves the editor's frame with the range
 		}
