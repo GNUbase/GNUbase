@@ -172,6 +172,10 @@ namespace gnubase::engine
 		// audio thread counts a jump before it publishes the cursor after it: read after position(), it is at least
 		// as new.
 		uint64_t laps() const { return m_laps.load(std::memory_order_acquire); }
+		// Any thread: how often the arranger chain turned while playing so far, counted on the same way; and where
+		// the last turn jumped from, so a write pass can punch out where playback was (reference manual p. 894).
+		uint64_t arrangerJumps() const { return m_arrangerJumps.load(std::memory_order_acquire); }
+		time::Samples arrangerJumpFrom() const { return m_arrangerJumpFrom.load(std::memory_order_acquire); }
 
 		// Any thread but the audio thread (the cue thread reads it while a device runs): the cursor, where the last
 		// locate goes until the audio thread has applied it, then as of the last block.
@@ -278,6 +282,10 @@ namespace gnubase::engine
 		std::atomic<uint8_t> m_state{0};
 		std::atomic<uint64_t> m_changes{0};
 		std::atomic<uint64_t> m_laps{0}; // laps()
+		// Written by the audio thread, before it publishes the cursor after an arranger turn: arrangerJumps() and
+		// arrangerJumpFrom().
+		std::atomic<uint64_t> m_arrangerJumps{0};
+		std::atomic<time::Samples> m_arrangerJumpFrom{-1};
 		// Written by the audio thread: m_arranger packed, with the generation of the plan its step and section
 		// indices walk, so a reader never pairs the state with another plan (arrangerAndGeneration()).
 		rt::SeqLockPair<int64_t, int64_t> m_arrangerShared;

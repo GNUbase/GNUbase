@@ -104,12 +104,13 @@ namespace gnubase::engine
 				"midiCycleRecordMode": {"type": "string",
 					"enum": ["mix", "overwrite", "keepLast", "stacked", "mixStacked"]},
 				"lockRecord": {"type": "boolean"}, "recordWaiting": {"type": "boolean"}, "laps": {"type": "integer"},
+				"arrangerJumps": {"type": "integer"}, "arrangerJumpFrom": {"type": "integer"},
 				"arranger": {"type": "object", "properties": {"step": {"type": "integer"},
 					"repeat": {"type": "integer"}, "event": {"type": "integer"}}}},
 			"required": ["playing", "recording", "countingIn", "position", "start", "left", "right", "cycle", "startMode",
 				"returnToStart", "punchIn", "punchOut", "preRoll", "preRollAmount", "postRoll", "postRollAmount",
 				"metronome", "audioRecordMode", "midiRecordMode", "midiCycleRecordMode", "lockRecord", "recordWaiting",
-				"laps", "arranger"]})");
+				"laps", "arrangerJumps", "arrangerJumpFrom", "arranger"]})");
 		}
 
 		Json noParameters()
@@ -3972,6 +3973,8 @@ namespace gnubase::engine
 			{"midiCycleRecordMode", g_midiCycleRecordModes.at(static_cast<size_t>(settings.midiCycleRecordMode))},
 			{"lockRecord", settings.lockRecord}, {"recordWaiting", m_transport.recordWaits()},
 			{"laps", m_transport.laps()}, // after the position: at least as new (a braced list runs in order)
+			{"arrangerJumps", m_transport.arrangerJumps()}, // the arranger turns while playing, counted on the same way
+			{"arrangerJumpFrom", m_transport.arrangerJumpFrom()}, // where the last turn jumped from, -1 before one
 			{"arranger", arrangerStatus()}};
 	}
 
@@ -3991,7 +3994,7 @@ namespace gnubase::engine
 		return {{"step", state.step}, {"repeat", state.repeat}, {"event", event}};
 	}
 
-	void AudioEngine::arrange(const ArrangerState& state)
+	bool AudioEngine::arrange(const ArrangerState& state)
 	{
 		// The plan travels with the request on this thread, so the state arrives with the events its indices mean
 		// and the generation it walks: a later plan change finds the state again, and the cue thread knows which plan
@@ -4002,24 +4005,30 @@ namespace gnubase::engine
 		if (m_transport.playing() && plan->jump != ArrangerJump::None)
 		{
 			sent(m_transport.arrange(state, true, plan.get()));
-			return;
+			return false; // queued for the next jump point: the audio thread counts the jump when it comes
 		}
 		locate({{"position", plan->sections.at(static_cast<size_t>(section)).start}});
 		sent(m_transport.arrange(state, false, plan.get()));
+		return true; // applied at once
 	}
 
 	void AudioEngine::registerArrangerCommands(Engine& engine)
 	{
 		const auto command = [this, &engine](const char* name, const char* description, const char* parameters,
-								 std::function<void(const Json&)> handle)
+								 std::function<bool(const Json&)> handle)
 		{
 			engine.registerCommand({name, 1, description, Json::parse(parameters), transportSchema(), false},
-				[this, handle = std::move(handle)](CommandContext& context)
+				[this, command = std::string(name), handle = std::move(handle)](CommandContext& context)
 				{
-					handle(context.parameters());
+					const Json before = m_transportHook ? transportStatus() : Json();
+					const bool atOnce = handle(context.parameters());
 					m_announcedArranger = m_transport.arranger();
 					Json result = transportStatus();
 					context.emit("transport.changed", result);
+					// An arranger jump that applied at once while playing punches running write passes out, as a
+					// locate does (p. 894); one queued for a jump point is counted when the audio thread turns.
+					if (m_transportHook && atOnce)
+						m_transportHook(context, command, before, result);
 					return result;
 				});
 		};
@@ -4027,7 +4036,9 @@ namespace gnubase::engine
 			"Arranger mode: plays the active chain from a step (0 for the first) and repeat (default 0): at once while "
 			"stopped (the cursor goes to the step's event) or with the jump mode none, otherwise at the next jump "
 			"point of the event playing (arranger.setMode jumpMode). Previous and Next Chain Step, First and Last "
-			"Repeat, and a click in the chain list do this. Returns the transport's state.",
+			"Repeat, and a click in the chain list do this. While playing, the jump is a transport jump for automation "
+			"write passes: they punch out where playback was, unless Continue Writing on Transport Jump is on "
+			"(reference manual p. 894). Returns the transport's state.",
 			R"({"type": "object", "additionalProperties": false, "required": ["step"],
 				"properties": {"step": {"type": "integer"}, "repeat": {"type": "integer"}}})",
 			[this](const Json& parameters)
@@ -4042,13 +4053,15 @@ namespace gnubase::engine
 				const ArrangerPlanStep& step = plan.steps.at(static_cast<size_t>(state.step));
 				require(state.repeat >= 0 && (step.mode == ArrangerRepeat::Forever || state.repeat < step.repeats),
 					"step " + std::to_string(state.step) + " has " + std::to_string(step.repeats) + " repeats");
-				arrange(state);
+				return arrange(state);
 			});
 		command("arranger.trigger",
 			"Arranger mode, Jump Mode: plays an arranger event (event, its id, or number, 1 for the first in timeline "
 			"order, as the key commands Trigger Arranger Event 1 to 9 name them) in a loop until another one is "
 			"triggered or a step is chosen with arranger.goToStep: at once while stopped or with the jump mode none, "
-			"otherwise at the next jump point of the event playing. Returns the transport's state.",
+			"otherwise at the next jump point of the event playing. While playing, the jump is a transport jump for "
+			"automation write passes, as arranger.goToStep's is (reference manual p. 894). Returns the transport's "
+			"state.",
 			R"({"type": "object", "additionalProperties": false, "minProperties": 1,
 				"properties": {"event": {"type": "integer"}, "number": {"type": "integer"}}})",
 			[this](const Json& parameters)
@@ -4081,7 +4094,7 @@ namespace gnubase::engine
 					require(found != plan.sections.end(), "no arranger event " + std::to_string(id));
 					state.section = static_cast<int32_t>(found - plan.sections.begin());
 				}
-				arrange(state);
+				return arrange(state);
 			});
 	}
 
@@ -4487,7 +4500,9 @@ namespace gnubase::engine
 				"waits for where it starts, the end of the pre-roll or the punch in at the left locator; meanwhile "
 				"recording is false, and transport.toggle with record cancels it. laps: how often cycle playback "
 				"jumped from the right locator to the left one so far, counted on: a write pass that sees it change "
-				"has reached the right locator (reference manual p. 885).",
+				"has reached the right locator (reference manual p. 885). arrangerJumps: how often the arranger chain "
+				"turned while playing so far, counted on the same way, with arrangerJumpFrom, where the last turn "
+				"jumped from: a write pass that sees it change punches out where playback was (p. 894).",
 				noParameters(), transportSchema(), true},
 			[this](CommandContext&) { return transportStatus(); });
 	}

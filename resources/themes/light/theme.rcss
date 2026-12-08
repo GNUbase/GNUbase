@@ -495,6 +495,11 @@
 		stroke-color: #6554c0;
 		stroke-width: 2dp;
 	}
+	fadedisplay[disabled] curve
+	{
+		color: #566273;
+		stroke-color: #566273;
+	}
 	ruler
 	{
 		color: #566273;
