@@ -137,6 +137,8 @@ namespace gnubase::engine
 		void treatSource(ProjectModel& model, Project& project, ObjectId track, CommandContext& context)
 		{
 			const std::string source = context.parameters().value("source", std::string("keep"));
+			if (source == "newProject")
+				return; // Create New Project: the sources go with the project the command opens at the end
 			if (source == "mute")
 				model.runEdit("channel.set", project,
 					{{"channel", project.trackById.at(track).channel}, {"mute", true}}, context);
@@ -171,9 +173,36 @@ namespace gnubase::engine
 			return copy;
 		}
 
-		// Writes a mono file of each channel of a media file into folder and adds them to the project.
+		// Create New Project (reference manual pp. 210, 212): opens a new project, without a file, that contains
+		// only the resulting tracks and the folders they are in; every other track goes, with the clips and media
+		// files only they used. The files the command wrote stay where they are, and the new project refers to them
+		// until it is saved. The command records no undo step: the new project's history starts empty.
+		void openNewProject(ProjectModel& model, Project& project, const Json& added, CommandContext& context)
+		{
+			std::set<ObjectId> keep; // the resulting tracks, and the folders above them
+			for (const Json& id : added)
+			{
+				ObjectId track = id.get<ObjectId>();
+				while (track != 0 && keep.insert(track).second)
+					track = project.trackById.at(track).parent;
+			}
+			std::vector<ObjectId> all;
+			all.reserve(project.trackById.size());
+			for (const auto& [id, track] : project.trackById)
+				all.push_back(id);
+			for (const ObjectId id : all)
+				if (keep.count(id) == 0 && project.trackById.find(id) != project.trackById.end())
+					model.runEdit("track.remove", project, {{"track", id}}, context); // a folder takes its subtree
+			model.runEdit("pool.removeUnused", project, Json::object(), context);
+			model.openUnsaved(project, context);
+			context.markProjectOpened();
+		}
+
+		// Writes a mono file of each channel of a media file into folder and adds them to the project. Their names
+		// are the file's stem, the separator of nameFormat and the channel's name (take-L.wav).
 		std::vector<ObjectId> splitFile(ProjectModel& model, Project& project, const MediaFile& media,
-			const fs::path& folder, std::vector<std::string>& written, CommandContext& context)
+			const fs::path& folder, const std::string& separator, std::vector<std::string>& written,
+			CommandContext& context)
 		{
 			std::set<std::string> taken = takenNames(folder);
 			const std::string stem = fs::u8path(media.path).stem().u8string();
@@ -182,7 +211,7 @@ namespace gnubase::engine
 			{
 				for (int c = 0; c < media.channels; ++c)
 				{
-					const auto name = fs::u8path(stem + "-" + splitChannelName(media.channels, c) + ".wav");
+					const auto name = fs::u8path(stem + separator + splitChannelName(media.channels, c) + ".wav");
 					outputs.push_back(createFreeFile(folder, name, taken).u8string());
 					written.push_back(outputs.back());
 				}
@@ -205,6 +234,7 @@ namespace gnubase::engine
 		Json splitToMono(ProjectModel& model, Project& project, CommandContext& context)
 		{
 			const std::vector<ObjectId> tracks = sourceTracks(project, context.parameters(), false);
+			const std::string separator = splitSeparator(context.parameters().value("nameFormat", std::string("dash")));
 			const fs::path folder = writeFolder(model, "Split");
 			std::map<ObjectId, std::vector<ObjectId>> splitMedia;    // a media file's mono files
 			std::map<std::pair<ObjectId, int>, ObjectId> splitClips; // a clip's per channel
@@ -257,8 +287,12 @@ namespace gnubase::engine
 						// and right (reference manual p. 210), the others to the center.
 						if (route == 0 && format == ChannelFormat::Stereo)
 							pan = c == 0 ? -1.0 : 1.0;
-						const ObjectId copy = copyAs(
-							model, project, id, source.name + " " + speaker, ChannelFormat::Mono, pan, route, context);
+						// The new track's name: the source's, the separator of nameFormat and the speaker.
+						std::string copyName = source.name;
+						copyName += separator;
+						copyName += speaker;
+						const ObjectId copy =
+							copyAs(model, project, id, copyName, ChannelFormat::Mono, pan, route, context);
 						copies[static_cast<size_t>(c)] = copy;
 						std::vector<ObjectId> gone;
 						for (auto& [eventId, event] : project.audioEvents)
@@ -275,7 +309,7 @@ namespace gnubase::engine
 								continue;
 							auto& mono = splitMedia[media.id];
 							if (mono.empty())
-								mono = splitFile(model, project, media, folder, written, context);
+								mono = splitFile(model, project, media, folder, separator, written, context);
 							ObjectId& split = splitClips[{clip.id, c}];
 							if (split == 0)
 							{
@@ -297,6 +331,8 @@ namespace gnubase::engine
 						added.push_back(copy);
 					treatSource(model, project, id, context);
 				}
+				if (context.parameters().value("source", std::string("keep")) == "newProject")
+					openNewProject(model, project, added, context);
 			}
 			catch (...)
 			{
@@ -526,6 +562,8 @@ namespace gnubase::engine
 					for (const ObjectId id : group)
 						treatSource(model, project, id, context);
 				}
+				if (context.parameters().value("source", std::string("keep")) == "newProject")
+					openNewProject(model, project, added, context);
 			}
 			catch (const AudioFileError& problem)
 			{
@@ -545,7 +583,8 @@ namespace gnubase::engine
 	{
 		const Json id = {{"type", "integer"}};
 		const Json tracks = {{"type", "array"}, {"items", id}, {"minItems", 1}};
-		const Json source = {{"type", "string"}, {"enum", {"keep", "mute", "delete"}}};
+		const Json source = {{"type", "string"}, {"enum", {"keep", "mute", "delete", "newProject"}}};
+		const Json nameFormat = {{"type", "string"}, {"enum", {"dash", "underscore", "dot", "space"}}};
 		const Json result = {{"type", "object"}, {"properties", {{"tracks", {{"type", "array"}, {"items", id}}}}},
 			{"required", {"tracks"}}};
 		const auto schema = [](Json properties, std::vector<std::string> required)
@@ -554,9 +593,12 @@ namespace gnubase::engine
 				{"additionalProperties", false}};
 		};
 		const std::string options =
-			" source is what happens to the source tracks: keep (default), mute or delete them. The files go into a "
-			"folder in the project's media folder, so the project must be saved; undo keeps them for redo. One undo "
-			"step. Returns the new tracks from top to bottom.";
+			" source is what happens to the source tracks: keep (default), mute or delete them, or newProject to "
+			"open a new project that contains only the resulting tracks, without a file (the dialogs' Create New "
+			"Project, reference manual pp. 210, 212); with newProject, the files stay where they were written and the "
+			"new project refers to them until it is saved. The files go into a folder in the project's media folder, "
+			"so the project must be saved; undo keeps them for redo. One undo step, none with newProject. Returns "
+			"the new tracks from top to bottom.";
 
 		model.addEdit(engine,
 			{"channel.switchMonoStereo", 1,
@@ -591,18 +633,20 @@ namespace gnubase::engine
 		model.addEdit(engine,
 			{"track.splitToMono", 1,
 				"Multi-Channel to Mono (reference manual pp. 209-211): puts each channel of multichannel audio tracks "
-				"on a mono track of its own below it, named after it and the speaker (\"Guitar L\"). tracks are the "
+				"on a mono track of its own below it, named after it and the speaker with nameFormat between them "
+				"(\"Guitar-L\" with the default dash). tracks are the "
 				"tracks to split; without them, every multichannel audio track that isn't frozen. The new tracks are "
 				"copies of the track with its channel settings, events and automation; a split stereo track's are "
 				"panned hard left and right, the others' to the center. When the source track is routed to an output "
 				"bus, a group or an effect channel with child busses, each new track is routed to its channel's child "
 				"bus instead, panned to the center on a mono child bus and hard to its side on a stereo one; a child "
 				"bus with more channels leaves it unrouted. Each event plays its channel of the file, "
-				"written as a mono WAV file per channel (\"take-L.wav\") into Split. A mono file plays on the first "
-				"two "
+				"written as a mono WAV file per channel into Split, named after the file and the channel with "
+				"nameFormat between them as well: dash (take-L.wav, the default), underscore (take_L.wav), dot "
+				"(take.L.wav) or space (take L.wav), as audioFile.import's. A mono file plays on the first two "
 				"tracks as it is; a file with fewer channels than the track has no event on the other tracks." +
 					options,
-				schema({{"tracks", tracks}, {"source", source}}, {}), result, false},
+				schema({{"tracks", tracks}, {"nameFormat", nameFormat}, {"source", source}}, {}), result, false},
 			"Split Multi-Channel to Mono",
 			[&model](Project& project, CommandContext& context) { return splitToMono(model, project, context); });
 		Json formats = {{"type", "string"}, {"enum", formatNames()}};
