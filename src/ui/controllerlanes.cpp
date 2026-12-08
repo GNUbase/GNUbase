@@ -448,6 +448,9 @@ namespace gnubase::ui
 		const bool changed = tool != m_tool;
 		m_tool = std::move(tool);
 		m_lineMode = std::move(lineMode);
+		// The controller event editor's smart controls (p. 1187) go with the object selection tool.
+		if (changed && m_tool != "objectSelection" && m_editor)
+			closeEditor();
 		if (changed)
 			render(); // the directions' arrows are the object selection tool's
 	}
@@ -514,6 +517,9 @@ namespace gnubase::ui
 			for (const Json& lane : m_view.value("lanes", Json::array()))
 				m_lanes.push_back({lane.at("type").get<std::string>(), lane.value("number", 0)});
 		}
+		// The controller event editor (p. 1187) stays only while its lane still has selected events in its range.
+		if (m_editor && !editorValid())
+			m_editor.reset();
 		render();
 	}
 
@@ -687,6 +693,19 @@ namespace gnubase::ui
 					(item.selected ? " selected" : "") + (item.editable ? "" : " inactive") + R"(" part=")" +
 					std::to_string(item.part) + (notes ? R"(" note=")" : R"(" controller=")") +
 					std::to_string(item.id) + R"("/>)";
+			// The selection rectangle a drag on the lane draws, and the controller event editor that opens over it
+			// (p. 1187), with its smart controls' handles: the upper left corner tilts or, with Alt (Opt), compresses
+			// the left part, the upper right corner the right part, the middle of the upper border scales vertically,
+			// the rest of the upper border moves vertically, the lower border stretches and the middle of the right
+			// border scales around the center, relatively with Alt (Opt). Code places and shows them in placeItems.
+			rml += R"(<div class="controller-range"/><div class="controller-event-editor" smart-editor="1">)"
+				   R"(<div class="smart-handle edge-top" smart="moveVertical"/>)"
+				   R"(<div class="smart-handle edge-bottom" smart="stretch"/>)"
+				   R"(<div class="smart-handle edge-right" smart="scaleAbsolute"/>)"
+				   R"(<div class="smart-handle corner-left" smart="tiltLeft"/>)"
+				   R"(<div class="smart-handle corner-top" smart="scaleVertical"/>)"
+				   R"(<div class="smart-handle corner-right" smart="tiltRight"/>)"
+				   R"(</div>)";
 			rml += "</div></div>";
 		}
 		Rml::Element* list = root->QuerySelector(".controller-lane-list");
@@ -795,6 +814,29 @@ namespace gnubase::ui
 				else
 					element->RemoveProperty(Rml::PropertyId::Width);
 				element->SetProperty(Rml::PropertyId::Height, percent(std::clamp(item.value, 0.0, 1.0) * 100.0));
+			}
+			// The selection rectangle being dragged and the controller event editor, where they are on this lane.
+			const auto place = [&at](Rml::Element* element, const Rectangle& rect, const char* shownClass)
+			{
+				if (element == nullptr)
+					return;
+				setClass(element, shownClass, true);
+				element->SetProperty(Rml::PropertyId::Left, percent(at(rect.from) * 100.0));
+				element->SetProperty(Rml::PropertyId::Width, percent((at(rect.to) - at(rect.from)) * 100.0));
+				element->SetProperty(Rml::PropertyId::Top, percent((1.0 - rect.valueTo) * 100.0));
+				element->SetProperty(Rml::PropertyId::Height, percent((rect.valueTo - rect.valueFrom) * 100.0));
+			};
+			if (Rml::Element* laneArea =
+					list->QuerySelector(".controller-lane-area[lane=\"" + std::to_string(i) + "\"]"))
+			{
+				if (m_range && m_range->first == i)
+					place(laneArea->QuerySelector(".controller-range"), m_range->second, "shown");
+				else
+					setClass(laneArea->QuerySelector(".controller-range"), "shown", false);
+				if (m_editor && m_editor->first == i)
+					place(laneArea->QuerySelector(".controller-event-editor"), m_editor->second, "open");
+				else
+					setClass(laneArea->QuerySelector(".controller-event-editor"), "open", false);
 			}
 		}
 	}
@@ -1312,6 +1354,11 @@ namespace gnubase::ui
 	{
 		listen(false);
 		endFeedback();
+		if (m_range)
+		{
+			m_range.reset();
+			placeItems(); // hides the selection rectangle
+		}
 		m_gesture = Gesture::None;
 	}
 
@@ -1362,11 +1409,38 @@ namespace gnubase::ui
 		if (notes && !m_pressed)
 			m_pressed = noteNear(shown, m_pressedAt.first);
 		m_painted.clear();
+		// A press on the controller event editor's frame keeps it open; a press anywhere else on the lanes closes it.
+		const Rml::Element* editor = withAttribute(event.GetTargetElement(), "smart-editor", m_root.get());
+		if (m_editor && editor == nullptr)
+			closeEditor();
 		if (m_tool == "objectSelection")
 		{
+			// A press on one of the editor's smart controls drags it (p. 1187); Alt (Opt) chooses the control's
+			// other mode, as the manual has it.
+			if (const Rml::Element* handle = withAttribute(event.GetTargetElement(), "smart", m_root.get()))
+			{
+				if (m_editor && m_editor->first == m_lane && editor != nullptr)
+				{
+					m_smart = smartMode(attribute(*handle, "smart"), event.GetParameter("alt_key", 0) != 0);
+					m_smartAt = m_pressedAt;
+					m_gesture = Gesture::Smart;
+				}
+				return;
+			}
+			if (editor != nullptr)
+				return;
 			if (!m_pressed)
 			{
-				if (!notes && !shift && !m_snapOff)
+				if (!notes && !shift)
+				{
+					// A drag from beside the events draws the selection rectangle, which opens the controller event
+					// editor on release (p. 1187); a click beside the events deselects them.
+					const int64_t atTicks = std::llround(m_pressedAt.first);
+					m_range = {{m_lane, {atTicks, atTicks, m_pressedAt.second, m_pressedAt.second}}};
+					m_gesture = Gesture::Range;
+					placeItems(); // shows the rectangle
+				}
+				else if (!notes && !m_snapOff)
 					setView({{"controllerSelection", Json::array()}});
 				return;
 			}
@@ -1419,6 +1493,17 @@ namespace gnubase::ui
 			m_painted.emplace_back(std::llround(ticks), value);
 			if (m_lane < m_lanes.size())
 				feedback(noteNear(m_lanes[m_lane], ticks), value);
+		}
+		else if (m_gesture == Gesture::Range && m_range && m_range->first == m_lane)
+		{
+			// The rectangle grows from where the press was to where the mouse is.
+			const auto [ticks, value] = at(event, m_lane);
+			Rectangle& rect = m_range->second;
+			rect.from = std::llround(std::min(m_pressedAt.first, ticks));
+			rect.to = std::llround(std::max(m_pressedAt.first, ticks));
+			rect.valueFrom = std::min(m_pressedAt.second, value);
+			rect.valueTo = std::max(m_pressedAt.second, value);
+			placeItems();
 		}
 	}
 
@@ -1478,6 +1563,14 @@ namespace gnubase::ui
 		{
 			m_painted.emplace_back(std::llround(end.first), end.second);
 			finishPaint(m_lane);
+		}
+		else if (gesture == Gesture::Range)
+		{
+			finishRange(m_lane, end, m_snapOff);
+		}
+		else if (gesture == Gesture::Smart)
+		{
+			finishSmart(m_lane, end);
 		}
 		else
 		{
@@ -1642,6 +1735,118 @@ namespace gnubase::ui
 		}
 		commands.push_back({{"command", "controller.line"}, {"parameters", std::move(parameters)}});
 		edit("Draw controller line", std::move(commands));
+	}
+
+	// A drag from beside the events drew the selection rectangle (p. 1187): the lane's editable events inside it
+	// become the controller selection, and with any of them the controller event editor opens over the rectangle. A
+	// click beside the events deselects them.
+	void ControllerLanes::finishRange(size_t lane, const std::pair<double, double>& end, bool snapOff)
+	{
+		std::optional<Rectangle> rect;
+		if (m_range && m_range->first == lane)
+			rect = m_range->second;
+		m_range.reset();
+		placeItems(); // hides the rectangle
+		if (!rect || lane >= m_lanes.size())
+			return;
+		rect->from = std::llround(std::min(static_cast<double>(rect->from), end.first));
+		rect->to = std::llround(std::max(static_cast<double>(rect->to), end.first));
+		rect->valueFrom = std::min(rect->valueFrom, end.second);
+		rect->valueTo = std::max(rect->valueTo, end.second);
+		if (rect->from == rect->to && rect->valueFrom == rect->valueTo)
+		{
+			// A click beside the events, which deselects them.
+			if (!snapOff)
+				setView({{"controllerSelection", Json::array()}});
+			return;
+		}
+		// The edges snap to the quantize grid, as the line tool's do.
+		rect->from = snap(static_cast<double>(rect->from), snapOff);
+		rect->to = snap(static_cast<double>(rect->to), snapOff);
+		Json selection = Json::array();
+		for (const Item& item : items(m_lanes[lane]))
+			if (item.editable && item.start >= rect->from && item.start <= rect->to && item.value >= rect->valueFrom &&
+				item.value <= rect->valueTo)
+				selection.push_back({{"part", item.part}, {"controller", item.id}});
+		setView({{"controllerSelection", selection}});
+		if (!selection.empty())
+			openEditor(lane, *rect);
+	}
+
+	void ControllerLanes::openEditor(size_t lane, const Rectangle& rectangle)
+	{
+		m_editor = {{lane, rectangle}};
+		placeItems();
+	}
+
+	void ControllerLanes::closeEditor()
+	{
+		if (!m_editor)
+			return;
+		m_editor.reset();
+		placeItems();
+	}
+
+	bool ControllerLanes::editorValid() const
+	{
+		if (!m_editor || m_editor->first >= m_lanes.size())
+			return false;
+		const Lane& lane = m_lanes[m_editor->first];
+		if (isNoteLane(lane.type) || lane.type == "articulations")
+			return false;
+		for (const Item& item : items(lane))
+			if (item.editable && item.start >= m_editor->second.from && item.start <= m_editor->second.to &&
+				m_controllerSelection.count({item.part, item.id}) != 0)
+				return true;
+		return false;
+	}
+
+	// A drag of one of the controller event editor's smart controls (p. 1187) sends controller.transform for the
+	// selected events of the editor's range, one command per part in one undo step. The drag's delta is in value units
+	// for the controls that change values, and as a share of the range's width for those that move events.
+	void ControllerLanes::finishSmart(size_t lane, const std::pair<double, double>& end)
+	{
+		if (!m_editor || m_editor->first != lane || lane >= m_lanes.size())
+			return;
+		const Rectangle& rect = m_editor->second;
+		const Lane& shown = m_lanes[lane];
+		const bool moves = m_smart == "compressLeft" || m_smart == "compressRight" || m_smart == "stretch";
+		const double width = std::max<double>(static_cast<double>(rect.to - rect.from), 1.0);
+		const double delta = moves ? (end.first - m_smartAt.first) / width : end.second - m_smartAt.second;
+		std::map<uint64_t, Json> perPart;
+		for (const Item& item : items(shown))
+		{
+			if (!item.editable || item.start < rect.from || item.start > rect.to ||
+				m_controllerSelection.count({item.part, item.id}) == 0)
+				continue;
+			if (m_partIndex.find(item.part) == m_partIndex.end())
+				continue;
+			perPart[item.part].push_back(item.id);
+		}
+		Json commands = Json::array();
+		for (auto& [part, ids] : perPart)
+		{
+			const Part& shownPart = m_parts[m_partIndex.at(part)];
+			// The range in the part's own ticks, kept inside it.
+			const int64_t from = std::max(rect.from, shownPart.start) - shownPart.start;
+			const int64_t to = std::min(rect.to, shownPart.end - 1) - shownPart.start;
+			commands.push_back({{"command", "controller.transform"},
+				{"parameters",
+					{{"part", part}, {"controllers", ids}, {"mode", m_smart}, {"from", from}, {"to", to},
+						{"delta", delta}}}});
+		}
+		edit("Edit controller events", std::move(commands));
+	}
+
+	std::string ControllerLanes::smartMode(const std::string& handle, bool alt)
+	{
+		if (handle == "tiltLeft")
+			return alt ? "compressLeft" : "tiltLeft";
+		if (handle == "tiltRight")
+			return alt ? "compressRight" : "tiltRight";
+		if (handle == "scaleAbsolute")
+			return alt ? "scaleRelative" : "scaleAbsolute";
+		return handle;
 	}
 
 	const Json* ControllerLanes::laneMap() const

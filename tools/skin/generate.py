@@ -1140,6 +1140,12 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".articulation-item.muted.inactive", {"background-color": mix(c["surface"], c["textMuted"], .12)}),
         # The lane with the keyboard focus (#1658, #1688, p. 100) framed in the accent, as the docking zones are
         (".controller-lane-frame", {"border-width": f"{widths['focus']}dp", "border-color": c["accent"]}),
+        # The selection rectangle on a lane and the controller event editor that opens over it (p. 1187), framed in
+        # the accents, the rectangle filled faintly, its smart controls' handles in the second accent
+        (".controller-range", {"border-width": f"{widths['hairline']}px", "border-color": c["accent"],
+                               "background-color": c["accent"] + "1a"}),
+        (".controller-event-editor", {"border-width": f"{widths['hairline']}px", "border-color": c["accent2"]}),
+        (".smart-handle", {"background-color": c["accent2"]}),
         # The audio part editor (docs/features/audio-part-editor.md): lines between the lanes, the events, selected
         # ones in the second accent, and muted ones, those outside the part editing mode and those their part hides
         # entirely dimmed

@@ -479,6 +479,158 @@ TEST_CASE("controller.line stays in the part and refuses lines of too many event
 	CHECK(f.call("controller.line", line(ticks, 65535, 1)).at("controllers").size() == 65536);
 }
 
+TEST_CASE("controller.transform applies the controller event editor's smart controls to a range's events", "[unit]")
+{
+	Fixture f;
+	// CC7 events at the quarters, values 0.2 to 0.8; a CC1 event and a SysEx one stay out of the transforms.
+	const Json added = f.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 0}, {"number", 7}, {"value", 0.2}},
+					{{"position", g_quarter}, {"number", 7}, {"value", 0.4}},
+					{{"position", 2 * g_quarter}, {"number", 7}, {"value", 0.6}},
+					{{"position", 3 * g_quarter}, {"number", 7}, {"value", 0.8}},
+					{{"position", g_quarter}, {"number", 1}, {"value", 0.9}},
+					{{"position", g_quarter}, {"type", "sysEx"}, {"data", {0xF0, 0x7E, 0xF7}}}}}});
+	std::vector<uint64_t> ids;
+	uint64_t sysEx = 0;
+	for (const Json& event : added.at("controllers"))
+		if (event.at("type") == "sysEx")
+			sysEx = event.at("id").get<uint64_t>();
+		else if (event.value("number", -1) == 7)
+			ids.push_back(event.at("id").get<uint64_t>());
+	REQUIRE(ids.size() == 4);
+	const auto valueAt = [&](int64_t position)
+	{
+		for (const Json& event : f.controllers())
+			if (event.value("number", -1) == 7 && event.at("position") == position)
+				return event.at("value").get<double>();
+		return -1.0;
+	};
+	const auto positionOf = [&](uint64_t id)
+	{
+		for (const Json& event : f.controllers())
+			if (event.at("id") == id)
+				return event.at("position").get<int64_t>();
+		return int64_t{-1};
+	};
+	const auto transform = [&](const std::string& mode, int64_t from, int64_t to, double delta, const Json& named)
+	{
+		return f.call("controller.transform",
+			{{"part", f.part}, {"controllers", named}, {"mode", mode}, {"from", from}, {"to", to}, {"delta", delta}});
+	};
+	const Json all = Json(ids);
+
+	// Move Vertically adds the drag to every value in the range; the CC1 and SysEx events stay.
+	CHECK(transform("moveVertical", 0, 2 * g_quarter, 0.1, all).at("controllers").size() == 4);
+	CHECK(valueAt(0) == Approx(0.3));
+	CHECK(valueAt(g_quarter) == Approx(0.5));
+	CHECK(valueAt(2 * g_quarter) == Approx(0.7));
+	CHECK(valueAt(3 * g_quarter) == Approx(0.9)); // outside the range keeps its value
+	for (const Json& event : f.controllers())
+		if (event.value("number", -1) == 1)
+			CHECK(event.at("value").get<double>() == Approx(0.9));
+
+	// Tilt Left moves the left part most, Tilt Right the right part most; an event past the range takes the edge's x.
+	transform("tiltLeft", 0, 2 * g_quarter, 0.2, all);
+	CHECK(valueAt(0) == Approx(0.5));
+	CHECK(valueAt(g_quarter) == Approx(0.6));
+	CHECK(valueAt(2 * g_quarter) == Approx(0.7));
+	CHECK(valueAt(3 * g_quarter) == Approx(0.9));
+	transform("tiltRight", 0, 2 * g_quarter, 0.2, all);
+	CHECK(valueAt(0) == Approx(0.5));
+	CHECK(valueAt(g_quarter) == Approx(0.7));
+	CHECK(valueAt(2 * g_quarter) == Approx(0.9));
+	CHECK(valueAt(3 * g_quarter) == Approx(1.0)); // 0.9 + 0.2 * 1, clamped
+
+	// Scale Vertically multiplies every value, Scale Around Absolute Center scales around 0.5, Scale Around Relative
+	// Center around the events' own center.
+	const auto was = [](int i) { return (i == 3 ? 1.0 : 0.5 + 0.2 * i) * 0.5; }; // after the tilts, halved
+	transform("scaleVertical", 0, 3 * g_quarter, -0.5, all);
+	for (int i = 0; i < 4; ++i)
+		CHECK(valueAt(static_cast<int64_t>(i) * g_quarter) == Approx(was(i)).margin(1e-9));
+	transform("scaleAbsolute", 0, 3 * g_quarter, 1.0, all);
+	for (int i = 0; i < 4; ++i)
+		CHECK(valueAt(static_cast<int64_t>(i) * g_quarter) ==
+			Approx(std::clamp(0.5 + (was(i) - 0.5) * 2.0, 0.0, 1.0)).margin(1e-9));
+	transform("scaleRelative", 0, 3 * g_quarter, -1.0, all); // every value to their center, (0 + 0.5) / 2
+	for (const Json& event : f.controllers())
+		if (event.value("number", -1) == 7)
+			CHECK(event.at("value").get<double>() == Approx(0.25).margin(1e-9));
+
+	// Stretch scales the positions around the range's middle, Compress Left around its end, Compress Right around
+	// its start.
+	transform("stretch", 0, 2 * g_quarter, -0.2, all); // middle g_quarter, distances * 0.8 around it
+	CHECK(positionOf(ids[0]) == std::llround(g_quarter * 0.2));
+	CHECK(positionOf(ids[1]) == g_quarter);
+	CHECK(positionOf(ids[2]) == std::llround(g_quarter * 1.8));
+	CHECK(positionOf(ids[3]) == std::llround(g_quarter * 2.6));
+	transform("compressLeft", 0, 2 * g_quarter, 0.5, all); // toward 2 * g_quarter, distances * 0.5
+	CHECK(positionOf(ids[0]) == std::llround(g_quarter * 1.1));
+	CHECK(positionOf(ids[2]) == std::llround(g_quarter * 1.9));
+	transform("compressRight", 0, 2 * g_quarter, 0.5, Json::array({ids[0], ids[1], ids[2]})); // around 0, * 1.5
+	CHECK(positionOf(ids[0]) == std::llround(g_quarter * 1.65));
+	CHECK(positionOf(ids[1]) == std::llround(g_quarter * 2.25));
+	CHECK(positionOf(ids[2]) == std::llround(g_quarter * 2.85));
+
+	// A program change's 0-1 is program 0-127.
+	const Json programs = f.call("controller.add",
+		{{"part", f.part}, {"controllers", {{{"position", 0}, {"type", "program"}, {"number", 10}}}}});
+	const uint64_t program = programs.at("controllers").at(0).at("id").get<uint64_t>();
+	transform("moveVertical", 0, g_quarter, 0.25, Json::array({program}));
+	for (const Json& event : f.controllers())
+		if (event.at("id") == program)
+			CHECK(event.at("number") == 42); // (10 / 127 + 0.25) * 127, rounded
+
+	// One undo step brings the last transform back.
+	f.call("history.undo");
+	for (const Json& event : f.controllers())
+		if (event.at("id") == program)
+			CHECK(event.at("number") == 10);
+
+	// The refusals.
+	CHECK_THAT(
+		f.fails("controller.transform",
+			{{"part", f.part}, {"controllers", all}, {"mode", "nope"}, {"from", 0}, {"to", g_quarter}, {"delta", 0.1}}),
+		ContainsSubstring("mode must be one of"));
+	CHECK_THAT(f.fails("controller.transform",
+				   {{"part", f.part}, {"controllers", all}, {"mode", "moveVertical"}, {"from", -1}, {"to", g_quarter},
+					   {"delta", 0.1}}),
+		ContainsSubstring("from must not be negative"));
+	CHECK_THAT(f.fails("controller.transform",
+				   {{"part", f.part}, {"controllers", all}, {"mode", "moveVertical"}, {"from", g_quarter}, {"to", 0},
+					   {"delta", 0.1}}),
+		ContainsSubstring("to must not be before from"));
+	CHECK_THAT(f.fails("controller.transform",
+				   {{"part", f.part}, {"controllers", all}, {"mode", "moveVertical"}, {"from", 0}, {"to", g_bar},
+					   {"delta", 0.1}}),
+		ContainsSubstring("part's end"));
+	CHECK_THAT(f.fails("controller.transform",
+				   {{"part", f.part}, {"controllers", all}, {"mode", "stretch"}, {"from", 0}, {"to", g_quarter},
+					   {"delta", -1.0}}),
+		ContainsSubstring("more than -1"));
+	CHECK_THAT(f.fails("controller.transform",
+				   {{"part", f.part}, {"controllers", all}, {"mode", "compressLeft"}, {"from", 0}, {"to", g_quarter},
+					   {"delta", 1.0}}),
+		ContainsSubstring("less than 1"));
+	CHECK_THAT(f.fails("controller.transform",
+				   {{"part", f.part}, {"controllers", all}, {"mode", "stretch"}, {"from", 0}, {"to", g_quarter},
+					   {"delta", 1.0}}),
+		ContainsSubstring("outside the part"));
+	CHECK_THAT(f.fails("controller.transform",
+				   {{"part", f.part}, {"controllers", Json::array({sysEx})}, {"mode", "moveVertical"}, {"from", 0},
+					   {"to", g_quarter}, {"delta", 0.1}}),
+		ContainsSubstring("can't be transformed"));
+	CHECK_THAT(f.fails("controller.transform",
+				   {{"part", f.part}, {"controllers", Json::array({sysEx + 1000})}, {"mode", "moveVertical"},
+					   {"from", 0}, {"to", g_quarter}, {"delta", 0.1}}),
+		ContainsSubstring("no controller"));
+	CHECK_THAT(f.fails("controller.transform",
+				   {{"part", f.part}, {"controllers", Json::array()}, {"mode", "moveVertical"}, {"from", 0},
+					   {"to", g_quarter}, {"delta", 0.1}}),
+		ContainsSubstring("must not be empty"));
+}
+
 TEST_CASE("controller.line on a note lane changes the notes in its range", "[unit]")
 {
 	Fixture f;

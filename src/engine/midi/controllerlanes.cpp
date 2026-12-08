@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The controller lanes' commands (#128, reference manual pp. 1157-1188): note.apply, the controller lane context
 // menu's Apply MIDI Play Probability and Apply MIDI Velocity Variance (pp. 1171, 1173), controller.line, the line
-// tool's modes on a lane (p. 1186), and controller.copy, controller.cut and controller.paste, the lane context menu's
-// Cut, Copy, Paste and Paste at Origin (p. 1160), which also pastes copied notes as modulation (p. 1180). Like every
-// command that changes the project, each is one undo step and changes nothing if it fails.
+// tool's modes on a lane (p. 1186), controller.transform, the controller event editor's smart controls (p. 1187), and
+// controller.copy, controller.cut and controller.paste, the lane context menu's Cut, Copy, Paste and Paste at Origin
+// (p. 1160), which also pastes copied notes as modulation (p. 1180). Like every command that changes the project, each
+// is one undo step and changes nothing if it fails.
 #include "engine/midi/controllerlanes.h"
 
 #include "engine/document/projectmodel.h"
@@ -241,6 +242,110 @@ namespace gnubase::engine::midi
 			require(events <= g_maxLineEvents,
 				"the line would add more than " + std::to_string(g_maxLineEvents) + " events: use a larger density");
 			return lineOnControllers(project, part, lane, shape, density, context);
+		}
+
+		// An event's value from 0 to 1, or -1 for one that has none to convert: SysEx and articulation events.
+		double normalizedValue(const Controller& controller);
+
+		// The controller events the parameters name, each of the part's.
+		std::vector<ObjectId> namedControllers(const MidiPart& part, const Json& parameters);
+
+		// The controller event editor's smart controls (p. 1187) over the named events of a range of the part: one
+		// transform of their values or positions, as the editor's handle the user dragged does.
+		Json transformControllers(Project& project, CommandContext& context)
+		{
+			static const std::array<const char*, 9> g_modes = {"tiltLeft", "compressLeft", "scaleVertical",
+				"moveVertical", "compressRight", "tiltRight", "stretch", "scaleAbsolute", "scaleRelative"};
+			const Json& parameters = context.parameters();
+			MidiPart& part = findPart(project, parameters);
+			const std::vector<ObjectId> ids = namedControllers(part, parameters);
+			const std::string mode = parameters.at("mode").get<std::string>();
+			require(std::find(g_modes.begin(), g_modes.end(), mode) != g_modes.end(),
+				"mode must be one of tiltLeft, compressLeft, scaleVertical, moveVertical, compressRight, tiltRight, "
+				"stretch, scaleAbsolute and scaleRelative");
+			const int64_t from = parameters.at("from").get<int64_t>();
+			const int64_t to = parameters.at("to").get<int64_t>();
+			require(from >= 0, "from must not be negative");
+			require(to >= from, "to must not be before from");
+			const double delta = parameters.at("delta").get<double>();
+			const bool moves = mode == "compressLeft" || mode == "compressRight" || mode == "stretch";
+			if (moves)
+			{
+				if (mode == "compressLeft")
+					require(delta < 1.0, "delta must be less than 1 for compressLeft");
+				else
+					require(delta > -1.0, "delta must be more than -1 for a mode that moves events");
+			}
+			const time::Ticks length = lengthInTicks(project, part);
+			// Playback leaves out events from the part's end on.
+			require(to < length, "to must lie before the part's end, " + std::to_string(length) + " ticks");
+			const double width = static_cast<double>(to - from);
+			std::vector<Controller*> events;
+			events.reserve(ids.size());
+			double lowest = 1.0;
+			double highest = 0.0;
+			for (const ObjectId id : ids)
+			{
+				Controller& event = part.controllers.at(id);
+				require(event.type != ControllerType::SysEx && event.type != ControllerType::Articulation,
+					"a SysEx or articulation event can't be transformed");
+				events.push_back(&event);
+				const double value = normalizedValue(event);
+				lowest = std::min(lowest, value);
+				highest = std::max(highest, value);
+			}
+			Json changed = Json::array();
+			for (Controller* event : events)
+			{
+				// Where the event lies in the range, 0 at its start to 1 at its end; one outside takes the edge's.
+				const double x = width > 0.0 ? std::clamp((event->position - from) / width, 0.0, 1.0) : 0.0;
+				if (moves)
+				{
+					double position = 0.0;
+					if (mode == "compressLeft") // the left part scales toward the range's end as the drag goes right
+						position = to - ((to - event->position) * (1.0 - delta));
+					else if (mode == "compressRight") // the right part scales around the range's start
+						position = from + ((event->position - from) * (1.0 + delta));
+					else // stretch: around the middle
+					{
+						const double middle = (from + to) / 2.0;
+						position = middle + ((event->position - middle) * (1.0 + delta));
+					}
+					const time::Ticks moved = std::llround(position);
+					require(moved >= 0 && moved < length,
+						"the mode would move an event outside the part, to " + std::to_string(moved) + " of " +
+							std::to_string(length) + " ticks");
+					event->position = moved;
+				}
+				else
+				{
+					const double value = normalizedValue(*event);
+					double result = value;
+					if (mode == "moveVertical")
+						result = value + delta;
+					else if (mode == "scaleVertical")
+						result = value * (1.0 + delta);
+					else if (mode == "scaleAbsolute") // around the absolute center, 0.5
+						result = 0.5 + ((value - 0.5) * (1.0 + delta));
+					else if (mode == "scaleRelative") // around the events' own center
+					{
+						const double center = (lowest + highest) / 2.0;
+						result = center + ((value - center) * (1.0 + delta));
+					}
+					else if (mode == "tiltLeft") // the left part tilts most
+						result = value + (delta * (1.0 - x));
+					else // tiltRight: the right part tilts most
+						result = value + (delta * x);
+					const double clamped = std::clamp(result, 0.0, 1.0);
+					if (event->type == ControllerType::Program)
+						event->number = static_cast<uint8_t>(std::lround(clamped * 127.0));
+					else
+						event->value = static_cast<uint32_t>(std::llround(clamped * g_maxControllerValue));
+				}
+				changed.push_back(toJson(*event));
+			}
+			context.emit("controller.changed", {{"part", part.id}, {"controllers", changed}});
+			return {{"controllers", changed}};
 		}
 
 		// The controller events the parameters name, each of the part's.
@@ -621,6 +726,35 @@ namespace gnubase::engine::midi
 						{{"notes", {{"type", "array"}}}, {"controllers", {{"type", "array"}}}, {"removed", ids}}}},
 				false},
 			"Draw controller line", drawLine);
+
+		const Json transformModes = {{"type", "string"},
+			{"enum",
+				{"tiltLeft", "compressLeft", "scaleVertical", "moveVertical", "compressRight", "tiltRight", "stretch",
+					"scaleAbsolute", "scaleRelative"}}};
+		model.addEdit(engine,
+			{"controller.transform", 1,
+				"Applies one of the controller event editor's smart controls (reference manual p. 1187) to the "
+				"controller events named, all of the part's, in a range of it: controllers names them by id; from and "
+				"to are the range's start and end in ticks from the part's start, to before the part's end; delta is "
+				"the drag, in value units (0-1) for the modes that change values and as a share of the range's width "
+				"for those that move events. mode tiltLeft adds delta * (1 - x) to each event's value, x its position "
+				"in the range from 0 to 1, so the left part tilts most; tiltRight adds delta * x; moveVertical adds "
+				"delta to every value; scaleVertical multiplies every value by 1 + delta; scaleAbsolute scales around "
+				"0.5; scaleRelative around the named events' own center, their lowest and highest values' middle. "
+				"compressLeft moves the left part of the curve toward the range's end as the drag goes right, "
+				"compressRight moves the right part away from the range's start as the drag goes right, and stretch "
+				"scales the whole range around its middle, each by delta in position; an "
+				"event that would leave the part refuses the command. Values clamp to 0-1; a program change's 0-1 "
+				"is program 0-127. One undo step. Returns the events changed.",
+				{{"type", "object"}, {"additionalProperties", false},
+					{"required", {"part", "controllers", "mode", "from", "to", "delta"}},
+					{"properties",
+						{{"part", integer}, {"controllers", ids}, {"mode", transformModes}, {"from", integer},
+							{"to", integer}, {"delta", {{"type", "number"}}}}}},
+				{{"type", "object"}, {"required", {"controllers"}},
+					{"properties", {{"controllers", {{"type", "array"}}}}}},
+				false},
+			"Edit controller events", transformControllers);
 
 		const Json controllerIds = {{"type", "array"}, {"items", integer}};
 		const Json laneSchema = {{"type", "object"}, {"additionalProperties", false}, {"required", {"type"}},

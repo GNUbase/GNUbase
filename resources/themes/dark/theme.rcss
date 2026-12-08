@@ -1233,6 +1233,21 @@
 		border-width: 2dp;
 		border-color: #5ea7b3;
 	}
+	.controller-range
+	{
+		border-width: 1px;
+		border-color: #5ea7b3;
+		background-color: #5ea7b31a;
+	}
+	.controller-event-editor
+	{
+		border-width: 1px;
+		border-color: #7896bd;
+	}
+	.smart-handle
+	{
+		background-color: #7896bd;
+	}
 	#audio-part-editor-window .ape-rectangle, #audio-part-editor-lower .ape-rectangle
 	{
 		border-width: 1dp;

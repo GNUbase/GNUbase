@@ -39,7 +39,8 @@ namespace gnubase::ui
 	// lane's name opens, to add lanes and remove that one (reference manual p. 1261); and buttons for the Create
 	// Controller Lane
 	// and Controller Lane Setup menus, with the lane presets of the user setting ui.controllerLanePresets. The key
-	// editor's tool edits the lanes: Object Selection selects controller events and drags values, Draw paints values
+	// editor's tool edits the lanes: Object Selection selects controller events and drags values, and drags a selection
+	// rectangle on a lane that opens the controller event editor with its smart controls (p. 1187), Draw paints values
 	// and events, Erase removes events, Line draws in its mode with controller.line. The context menu that a right
 	// click below a lane's name opens also cuts, copies and pastes the selected events, with controller.cut,
 	// controller.copy and controller.paste (reference manual p. 1160). Every edit goes to the engine.
@@ -121,6 +122,18 @@ namespace gnubase::ui
 			Value, // drags the values of the pressed item, and of the selected ones with it
 			Paint, // paints values or events
 			Line,  // draws a line in the line tool's mode
+			Range, // drags the selection rectangle on a lane, which opens the controller event editor (p. 1187)
+			Smart, // drags one of the controller event editor's smart controls (p. 1187)
+		};
+
+		// A rectangle on a lane: positions in project ticks and values from 0 to 1, the lane's bottom to its top. The
+		// selection rectangle a drag draws, and the range the controller event editor works on.
+		struct Rectangle
+		{
+			int64_t from = 0;
+			int64_t to = 0;
+			double valueFrom = 0.0;
+			double valueTo = 1.0;
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -201,6 +214,20 @@ namespace gnubase::ui
 		void finishValue(size_t lane, double value);
 		void finishPaint(size_t lane);
 		void finishLine(size_t lane, const std::pair<double, double>& end, bool snapOff);
+		// A drag from beside the events drew the selection rectangle (p. 1187): the lane's events inside it become the
+		// controller selection, and with any of them the controller event editor opens over the rectangle. A click
+		// beside the events deselects them.
+		void finishRange(size_t lane, const std::pair<double, double>& end, bool snapOff);
+		void openEditor(size_t lane, const Rectangle& rectangle);
+		void closeEditor();
+		// Whether the controller event editor still has selected events of its lane in its range: the selection or the
+		// lanes may have changed under it.
+		bool editorValid() const;
+		// A drag of one of the editor's smart controls sends controller.transform for the selected events of the
+		// editor's range, one command per part in one undo step.
+		void finishSmart(size_t lane, const std::pair<double, double>& end);
+		// The smart control a handle of the editor stands for, with Alt (Opt) as the manual has it (p. 1187).
+		static std::string smartMode(const std::string& handle, bool alt);
 
 		EngineBinding& m_binding;
 		Rml::ObserverPtr<Rml::Element> m_root;
@@ -251,6 +278,11 @@ namespace gnubase::ui
 		std::optional<Item> m_pressed;
 		bool m_snapOff = false;
 		std::vector<std::pair<int64_t, double>> m_painted; // positions and values, as painted
+		// The selection rectangle being dragged, by lane, and the controller event editor's lane and range (p. 1187).
+		std::optional<std::pair<size_t, Rectangle>> m_range;
+		std::optional<std::pair<size_t, Rectangle>> m_editor;
+		std::string m_smart;                 // the smart control being dragged
+		std::pair<double, double> m_smartAt; // where its drag started: ticks and value
 		std::function<void(std::optional<int>, int)> m_feedback;
 		std::optional<std::pair<int, int>> m_sounding; // the pitch and velocity the feedback plays
 	};
