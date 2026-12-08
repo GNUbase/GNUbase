@@ -311,6 +311,12 @@ namespace gnubase::engine
 		// The project the commands run on, and the lane clipboard of the controller lanes (#128): controller.copy,
 		// controller.cut, note.copy and range.copy set it. Only on the command thread.
 		Project& project() { return m_project; }
+		// Opens project as the project now, without a file, clearing the undo history and announcing project.reset,
+		// as project.new does with an empty project: for a command that creates a new project out of the current
+		// one, such as the Convert Tracks dialogs' Create New Project (#169). The command that calls this marks its
+		// context with CommandContext::markProjectOpened, so that addEdit records no undo step for it. Only on the
+		// command thread.
+		void openUnsaved(Project project, CommandContext& context) { opened(std::move(project), {}, context); }
 		const std::shared_ptr<const LaneClipboard>& laneClipboard() const { return m_laneClipboard; }
 		void setLaneClipboard(std::shared_ptr<const LaneClipboard> clipboard)
 		{

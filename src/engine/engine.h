@@ -176,6 +176,17 @@ namespace gnubase::engine
 				m_unrecorded = true;
 		}
 		bool unrecorded() const { return m_unrecorded; }
+		// For a command registered with ProjectModel::addEdit that replaced the project with a new one, opening it
+		// as project.new does: the new project publishes and clears the undo history itself, so the command records
+		// no undo step of its own. Inside another command, the outer one decides.
+		void markProjectOpened()
+		{
+			if (m_outer != nullptr)
+				m_outer->markProjectOpened();
+			else
+				m_opened = true;
+		}
+		bool projectOpened() const { return m_opened; }
 		// Engine-posted work can finish its own jobs; clients cannot invoke those completion handlers.
 		bool internal() const { return m_outer != nullptr ? m_outer->internal() : m_internal; }
 		bool nested() const { return m_outer != nullptr; }
@@ -210,6 +221,7 @@ namespace gnubase::engine
 		bool m_internal = false;
 		bool m_unchanged = false;    // markUnchanged
 		bool m_unrecorded = false;   // markUnrecorded
+		bool m_opened = false;       // markProjectOpened
 		bool m_unlogged = false;     // leaveOutOfLog
 		bool m_quietFailure = false; // failQuietly
 	};

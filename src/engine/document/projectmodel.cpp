@@ -4813,6 +4813,8 @@ namespace gnubase::engine
 				try
 				{
 					result = handler(m_project, context);
+					if (context.projectOpened())
+						return result; // the handler opened a new project, which published and cleared the history
 					if (context.unchanged())
 						return result;
 					syncSharedParts(sharedPartsOf(before), m_project, context);
