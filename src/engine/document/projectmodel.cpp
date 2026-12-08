@@ -2620,7 +2620,7 @@ namespace gnubase::engine
 							(target != project.channels.end() &&
 								hostsInstrument(project.trackById.at(target->second.track).type)),
 						"a MIDI send's output must be an instrument track's channel, or 0 for the track's output");
-					require(slot.output == 0 || !midiSendLoops(project, changed.id, slot.output),
+					require(slot.output == 0 || !midiEventLoops(project, changed.id, slot.output),
 						"sending channel " + idText(changed.id) + "'s MIDI to " + idText(slot.output) +
 							" would make a loop");
 				}

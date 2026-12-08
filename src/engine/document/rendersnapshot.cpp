@@ -243,9 +243,10 @@ namespace gnubase::engine
 		{
 			if (sound == nullptr)
 				return 0;
-			const auto found = std::find(channel.soundPorts.begin(), channel.soundPorts.end(), sound->output);
-			return found == channel.soundPorts.end() ? 0
-													 : static_cast<uint32_t>(found - channel.soundPorts.begin() + 1);
+			const auto found = std::find(channel.soundOutputs.begin(), channel.soundOutputs.end(), sound->output);
+			return found == channel.soundOutputs.end()
+				? 0
+				: static_cast<uint32_t>(found - channel.soundOutputs.begin() + 1);
 		}
 
 		// Adds a part's notes and controllers, cut at the part's end, the notes as the chord track maps them if the
@@ -1020,6 +1021,9 @@ namespace gnubase::engine
 
 		std::map<ObjectId, int> channelIndex;
 		std::map<ObjectId, int> trackChannel;
+		// The event edges (channel, instrument output) already left out below because they would close a loop, so
+		// that the loop check of a later channel's outputs doesn't follow them (midiEventLoops).
+		std::set<std::pair<ObjectId, ObjectId>> ignoredLoops;
 		for (const ObjectId trackId : project.trackOrder())
 		{
 			const Track& track = project.trackById.at(trackId);
@@ -1106,12 +1110,29 @@ namespace gnubase::engine
 				// What comes in through the I-notes plays only the sounds that Solo Instrument solos (p. 1223), the
 				// drum editor's auditions (drumSounds) every sound that isn't muted.
 				const std::bitset<g_drumSounds> soloed = soloedSounds(project, track.id);
-				if (track.type == TrackType::Midi)
+				// The sounds' own outputs, on a MIDI and on an instrument track alike: a port of their own, or another
+				// instrument than the track's. One that names the track's own output would play there anyway.
+				if (track.type == TrackType::Midi || render.type == TrackType::Instrument)
 					for (const DrumSound& sound : map->sounds)
-						if (!sound.mute && !sound.output.empty() && sound.output != channel.midiPort &&
-							std::find(render.soundPorts.begin(), render.soundPorts.end(), sound.output) ==
-								render.soundPorts.end())
-							render.soundPorts.push_back(sound.output);
+					{
+						const ObjectId instrument = instrumentSoundOutput(sound.output);
+						const bool own = instrument != 0 &&
+							(instrument == channel.output ||
+								(render.type == TrackType::Instrument && instrument == channel.id));
+						if (sound.mute || sound.output.empty() || own || sound.output == channel.midiPort ||
+							std::find(render.soundOutputs.begin(), render.soundOutputs.end(), sound.output) !=
+								render.soundOutputs.end())
+							continue;
+						// Leave out an instrument output that would close an event loop, as the MIDI sends below do:
+						// a map is shared between tracks and changes on its own, so another track's map or a send
+						// can close a loop with this one. One way of a pair stays, in the tracks' order.
+						if (instrument != 0 && midiEventLoops(project, render.id, instrument, ignoredLoops))
+						{
+							ignoredLoops.insert({render.id, instrument});
+							continue;
+						}
+						render.soundOutputs.push_back(sound.output);
+					}
 				const auto plays = [&render](const DrumSound& sound, bool mute)
 				{
 					render.drumInput.push_back(
@@ -1178,7 +1199,7 @@ namespace gnubase::engine
 				if (const auto target = channelIndex.find(render.midiSends.slots[s].output);
 					target != channelIndex.end() && target->second != own &&
 					snapshot->channels[static_cast<size_t>(target->second)].type == TrackType::Instrument &&
-					!midiSendLoops(project, render.id, target->first))
+					!midiEventLoops(project, render.id, target->first))
 				{
 					render.midiSendOutputs[s] = target->second;
 					// A MIDI track plays into the instrument it sends notes to, as into its output: solo keeps the
@@ -1306,7 +1327,7 @@ namespace gnubase::engine
 				continue;
 			RenderChannel unmodified;
 			unmodified.expressionBypass = channel.expressionBypass;
-			unmodified.soundPorts = channel.soundPorts;
+			unmodified.soundOutputs = channel.soundOutputs;
 			compilePart(project, id, compiled, follower(part.track), unmodified, nullptr);
 			channel.preNotes.insert(channel.preNotes.end(), unmodified.notes.begin(), unmodified.notes.end());
 			channel.preExpressions.insert(

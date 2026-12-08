@@ -38,6 +38,7 @@ namespace gnubase::engine::graph
 		Listen,        // a channel's way to the listen bus, which glides it in and out
 		Send,          // a channel's send to a group or effect channel: its share of the channel's audio
 		MidiSend,      // a MIDI send's way to another instrument track: what the send's effect plays there
+		SoundOutput,   // a drum sound's way to another instrument track: what the channel took out for it there
 		VcaMeter,      // a VCA fader's meter: the sum of its channels' outputs, which goes nowhere
 	};
 
