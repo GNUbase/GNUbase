@@ -405,8 +405,9 @@ namespace gnubase::engine
 		void registerTransportCommands(Engine& engine);
 		void registerArrangerCommands(Engine& engine); // arranger.goToStep and arranger.trigger (#167)
 		// Arranger playback: makes state the one playing, from the start of its step or event, or while playing with a
-		// jump mode lets it take over at the next jump point.
-		void arrange(const ArrangerState& state);
+		// jump mode lets it take over at the next jump point. Returns whether it applied at once (while stopped or
+		// with the jump mode none), not queued for a jump point.
+		bool arrange(const ArrangerState& state);
 		void registerAnalysisCommands(Engine& engine); // analysiscommands.cpp
 		void registerMeterCommands(Engine& engine);    // metercommands.cpp
 		void registerMixdownCommands(Engine& engine);  // mixdown.cpp

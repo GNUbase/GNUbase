@@ -966,26 +966,50 @@ namespace gnubase::engine
 				"is false; a plugin's parameter in one of its slots goes on to the same slot of the others, by as much "
 				"as it moved, when the group links the inserts; all in the same undo step. While playback runs, a "
 				"change of a parameter whose automation lane has write on is written as a point of the lane's write "
-				"pass (see automationLane.set and automation.set). Returns the parameter.",
+				"pass (see automationLane.set and automation.set). With released (default false) and no value or "
+				"text, the command only says that the control was released (the mouse button up): a lane that a "
+				"locate or a cycle jump punched out while its control was held writes again from the next touch, "
+				"and in touch mode the release is the punch out of a running pass (reference manual p. 894). Returns "
+				"the parameter.",
 				objectSchema({{"channel", idSchema}, {"target", targetSchema}, {"value", {{"type", "number"}}},
-								 {"text", {{"type", "string"}}}, {"linked", {{"type", "boolean"}}}},
+								 {"text", {{"type", "string"}}}, {"linked", {{"type", "boolean"}}},
+								 {"released", {{"type", "boolean"}}}},
 					{"channel", "target"}),
 				parameterResult, false},
 			[this](Project& project, CommandContext& context)
 			{
-				Json result = setParameter(project, context, *this);
-				touchParameter(project, context); // the last touched parameter (automation.touched)
-				// A change on a write-enabled lane while playback runs is written as a point of the lane's write
-				// pass, as channel.set's are (reference manual p. 871): instrument, plugin, strip and MIDI effect
-				// parameters too.
 				const Json& parameters = context.parameters();
-				const Channel& channel = project.channels.at(parameters.at("channel").get<ObjectId>());
-				const bool writes = !m_automationPasses.empty() ||
-					std::any_of(project.automation.begin(), project.automation.end(),
-						[](const auto& lane) { return lane.second.write; });
-				if (writes && project.trackById.count(channel.track) != 0)
-					writeAutomationPoint(project, context, channel.track, target(parameters.at("target")),
-						result.at("parameter").at("value").get<double>(), context.call("transport.get"));
+				const bool released = parameters.value("released", false);
+				Json result;
+				if (parameters.contains("value") || parameters.contains("text"))
+				{
+					result = setParameter(project, context, *this);
+					touchParameter(project, context); // the last touched parameter (automation.touched)
+					// A change on a write-enabled lane while playback runs is written as a point of the lane's write
+					// pass, as channel.set's are (reference manual p. 871): instrument, plugin, strip and MIDI effect
+					// parameters too.
+					const Channel& channel = project.channels.at(parameters.at("channel").get<ObjectId>());
+					const bool writes = !m_automationPasses.empty() ||
+						std::any_of(project.automation.begin(), project.automation.end(),
+							[](const auto& lane) { return lane.second.write; });
+					if (writes && project.trackById.count(channel.track) != 0)
+						writeAutomationPoint(project, context, channel.track, target(parameters.at("target")),
+							result.at("parameter").at("value").get<double>(), context.call("transport.get"));
+				}
+				else
+				{
+					require(released, "give a value or text, or released");
+					const Channel& channel = findChannel(project, parameters);
+					const ChannelParameter parameter = findParameter(project, channel, target(parameters.at("target")));
+					result = {{"parameter", describe(project, channel, parameter)}};
+				}
+				// The control released (released: the mouse button up): a lane a jump punched out while its
+				// control was held writes again from the next touch, and in touch mode the release punches a
+				// running pass out (p. 894).
+				if (released)
+					releaseAutomationLane(project, context,
+						project.channels.at(parameters.at("channel").get<ObjectId>()).track,
+						target(parameters.at("target")));
 				return result;
 			});
 		add(engine,
