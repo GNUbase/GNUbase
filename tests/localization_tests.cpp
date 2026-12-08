@@ -164,7 +164,8 @@ TEST_CASE("Lua localization returns English text and visible unknown ids and val
 		end
 		assert(not pcall(gnubase.ui.translate, {id="common.save", typo=true}))
 		assert(not pcall(gnubase.ui.translate, {id="common.save", arguments={unused="x"}}))
-	)", "localization");
+	)",
+		"localization");
 	INFO(error.value_or(""));
 	CHECK(!error.has_value());
 }

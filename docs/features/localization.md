@@ -49,9 +49,9 @@ RML, Lua and C++; the script console is the first migrated surface. The rest of 
   implemented in this slice.
 - **First migrated surface.** The script console's window and document titles, its menu label, toolbar labels and
   tooltips, Lua-created Run/Edit buttons and empty-list messages use the table. Script names, code, output and runtime
-  diagnostics stay as supplied. `data-i18n-user` marks these user-data subtrees for the pseudo audit. Its stylesheet
-  is `resources/styles/script-console.rcss`, scoped to `#script-console`. Other menus, windows, dialogs and engine
-  error presentation still need migration, so the ticket's app-wide acceptance criterion remains open.
+  diagnostics stay as supplied. `data-i18n-user` marks these user-data subtrees for the pseudo audit. Other menus,
+  windows, dialogs and engine error presentation still need migration, so the ticket's acceptance criterion, a
+  pseudo-localized UI without hard-coded text, remains open.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments,
   Unicode and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count,
   pseudo-localized plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing
