@@ -43,6 +43,20 @@ key editor's tools edit; lane presets, the line tool's modes and Auto Select Con
   density default to the quantize grid. `to` lies before the part's end, since playback leaves out events from there
   on. One undo step.
 
+- **`controller.transform`** (p. 1187) applies one of the controller event editor's smart controls to controller
+  events of a range of a part, as the handle the user dragged in the editor does: `controllers` names the events by
+  id, and every one of them must lie between `from` and `to`, the range's start and end in ticks from the part's start,
+  which may themselves lie outside the part, as the range only says where each event lies in it. `delta` is the drag,
+  in value units for the modes that change values and as a share of the range's width for those that move events.
+  `mode` is `tiltLeft` (adds delta * (1 - x) to each event's value, x its position in the range from 0 to 1, so the
+  left part tilts most), `tiltRight` (delta * x), `moveVertical`, `scaleVertical` (every value times 1 + delta),
+  `scaleAbsolute` (around 0.5), `scaleRelative` (around `center`, 0-1, given, or without it the named events' own
+  center, their lowest and highest values' middle), or a position mode: `compressLeft` (the left part of the curve
+  toward the range's end as the drag goes right), `compressRight` (the right part away from the range's start) and
+  `stretch` (around the middle). Values clamp to 0-1, a program change's 0-1 is program 0-127. One undo step "Edit
+  controller events". A SysEx or articulation event, a named event outside the range, and an event a position mode
+  would move outside the part refuse the command.
+
 **Editor views** (`src/engine/document/editors.cpp`) have the lanes, view state like the rest of a view:
 
 | View field | What it is | Reference |
@@ -119,13 +133,26 @@ part, or else channel 0.
 
 | Tool | On a lane | Reference |
 |---|---|---|
-| Object Selection | A click selects a controller event, Shift or Ctrl (Cmd) and a click adds or removes it, a click beside the events deselects them; a drag moves the value of the event or bar pressed, and of all selected ones with a selected one | pp. 1166, 1181 |
+| Object Selection | A click selects a controller event, Shift or Ctrl (Cmd) and a click adds or removes it, a click beside the events deselects them; a drag moves the value of the event or bar pressed, and of all selected ones with a selected one; a drag from beside the events draws the selection rectangle, which opens the controller event editor (p. 1187) | pp. 1166, 1181, 1187 |
 | Draw | Paints: on a note lane the notes from the cell of the quantize grid where it started to where it ended take the value painted there, on a controller lane an event at every length quantize step, replacing those there (Ctrl: only where the mouse went) | pp. 1166, 1180 |
 | Erase | A click removes the controller event | |
 | Line | `controller.line` in its mode from where the drag started to where it ended, snapped to the quantize grid; the grid is the period, the length quantize the density; on a note lane for the selected notes of the part, or all; Paint paints like the draw tool. A second click on the tool's button opens `#key-line-menu` with the modes | p. 1186 |
 
 - **Auto Select Controllers** is a button of the key editor's toolbar (`.key-input[setting=autoSelectControllers]`).
   Selected controller events move with the notes that the object selection tool moves (p. 1188).
+- **The selection rectangle and the controller event editor** (p. 1187): with the Object Selection tool, a drag from
+  beside the events on a controller lane draws a rectangle whose edges snap to the quantize grid. On release it
+  selects the lane's editable events inside it, by position in its horizontal span and value in its vertical one, and
+  with any of them selected opens the controller event editor over the rectangle: a frame with the nine smart controls
+  as handles, the upper left corner tilting the left part of the curve or, with Alt (Opt), compressing it toward the
+  range's end, the upper right corner the right part the same way, the middle of the upper border scaling the curve
+  vertically, the rest of the upper border moving it vertically, the lower border stretching it horizontally, and the
+  middle of the right border scaling it around the center, relatively with Alt (Opt). A drag of a handle sends
+  `controller.transform` for the selected events of the editor's range, one command per part in one undo step
+  "Edit controller events", every part with the editor's whole range in its own ticks and one center, so that the
+  curve goes on over the parts' border; the position modes also move the editor's range with the drag, Compress Left
+  its start, Compress Right its end and Stretch both, so that the events they move stay inside it. The editor closes
+  when a press lands outside it or the tool changes.
 - **A right click below a lane's name** (p. 1261) opens `#controller-lane-context-menu` at the mouse: the lane types,
   named controllers and the Continuous Controllers to add a lane, Remove This Lane of the lane it opened for, and Cut,
   Copy, Paste and Paste at Origin (p. 1160) for the selected controller events, which paste on that lane at the project
@@ -153,17 +180,17 @@ part, or else channel 0.
 
 ## Not yet
 
-The controller event editor and its smart controls (p. 1187); ramps and curves between controller events and Type of New
-Controller Events (pp. 1159, 1181); the pitchbend lane's semitone grid, Grid Settings and Snap Pitchbend Events (pp.
-1173-1176); SysEx and dynamics lanes, and the Dynamics Mapping Setup (pp. 1177-1179); recording RPN and NRPN input as
-registered and assignable controller events, MIDI file import turning parameter number and data entry sequences into
-them, and the rule editor and MIDI effects seeing them; the poly pressure lane's pitch menu and editing its events with
-Ctrl+Alt (pp. 1179-1180); the rhombus for controllers with automation and the value at the project cursor (pp. 1161,
-1166); the divider between the note display and the lanes (p. 1158); a channel per lane; a velocity variance and play
-probability chosen anew on each cycle pass; MIDI file export, Merge MIDI in Loop and Freeze MIDI Modifiers applying
-them; the line tool's modifier keys and its use in the note display; the selection rectangle on lanes; the info line for
-controller events. The drum editor ([drum-editor.md](drum-editor.md)) and the in-place editor
-([in-place-editor.md](in-place-editor.md)) have the key editor's lanes.
+Ramps and curves between controller events and Type of New Controller Events (pp. 1159, 1181); the pitchbend lane's
+semitone grid, Grid Settings and Snap Pitchbend Events (pp. 1173-1176); SysEx and dynamics lanes, and the Dynamics
+Mapping Setup (pp. 1177-1179); recording RPN and NRPN input as registered and assignable controller events, MIDI file
+import turning parameter number and data entry sequences into them, and the rule editor and MIDI effects seeing
+them; the poly pressure lane's pitch menu and editing its events with Ctrl+Alt (pp. 1179-1180); the rhombus for
+controllers with automation and the value at the project cursor (pp. 1161, 1166); the divider between the note display
+and the lanes (p. 1158); a channel per lane; a velocity variance and play probability chosen anew on each cycle pass;
+MIDI file export, Merge MIDI in Loop and Freeze MIDI Modifiers applying them; the line tool's modifier keys and its use
+in the note display; the info line for controller events. The drum editor
+([drum-editor.md](drum-editor.md)) and the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key
+editor's lanes.
 
 ## Checks
 
@@ -180,7 +207,10 @@ controller events. The drum editor ([drum-editor.md](drum-editor.md)) and the in
   the lane's events in the pasted span, one undo step, and their refusals; `controller.paste` into the part at the
   project cursor; one `controller.cut` over two parts, and pasting at origin after the source part moved or was removed;
   `note.copy` and pasting the notes as modulation, also what `range.copy` copied; `controller.line` refusing positions
-  at or past the part's end, also on a linear track, and lines of more than 65536 events; `note.apply` in a shared copy;
+  at or past the part's end, also on a linear track, and lines of more than 65536 events; `controller.transform`'s nine
+  smart controls over a range's events, on a program change lane, one undo step, and their refusals;
+  `controller.transform` over two adjacent parts with the whole range per part, one center given, and a named event
+  outside the range refused; `note.apply` in a shared copy;
   the views' lanes, `showLanes`, `controllerSelection` and Auto Select Controllers; `soundSlotsLane` and
   `collapsedGroups`.
 - `tests/controllerlanes_ui_tests.cpp` drives the app with `ui::Automation`: the lane-type buttons inside their headers
@@ -195,7 +225,11 @@ controller events. The drum editor ([drum-editor.md](drum-editor.md)) and the in
   selected events of two parts, and pasting notes copied with Mod+C in the note display as modulation; the line tool and
   painting on a lane whose events are on another channel; drags released outside the lanes and over another document of
   the window, and never released (#864); a right release and press during a value drag ending nothing; the line tool
-  released left of the part and over the toolbar; a value drag over the selected notes of two parts as one undo step;
+  released left of the part and over the toolbar; a value drag over the selected notes of two parts as one undo step; a
+  selection rectangle on a lane selecting the events inside it and opening the controller event editor, its smart
+  controls' handle drags (also with Alt) editing the events as one undo step each, a control after a stretch still
+  reaching the event the stretch moved, Shift and a click beside the events keeping the selection, and a click beside
+  them deselecting them without an editor;
   the same undo names over one part and two for value drags and painting on all four note lanes, controller value drags,
   adding attributes and deleting attributes, directions or both on the Articulations lane, and controller painting and
   lines with and without events to replace; a poly pressure lane with two selected notes; with Acoustic Feedback, a

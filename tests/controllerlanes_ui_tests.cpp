@@ -1782,3 +1782,109 @@ TEST_CASE("the lane context menu cuts and pastes the events of two parts in one 
 	std::sort(positions.begin(), positions.end());
 	CHECK(positions == std::vector<int64_t>{0, g_quarter, 2 * g_quarter, 3 * g_quarter});
 }
+
+TEST_CASE(
+	"a selection rectangle on a lane opens the controller event editor, whose smart controls edit the events", "[ui]")
+{
+	Fixture f;
+	// A CC7 lane with events at the sixteenths 2, 5, 8 and 11, values 0.3 to 0.9.
+	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 7}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(0)).size() == 1; }));
+	f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 2 * g_sixteenth}, {"number", 7}, {"value", 0.3}},
+					{{"position", 5 * g_sixteenth}, {"number", 7}, {"value", 0.5}},
+					{{"position", 8 * g_sixteenth}, {"number", 7}, {"value", 0.7}},
+					{{"position", 11 * g_sixteenth}, {"number", 7}, {"value", 0.9}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(0) + " .controller-step").size() == 4; }));
+
+	// A click on an event selects it, Shift and a click beside the events keeps the selection, a click beside them
+	// deselects them, without an editor (p. 1187).
+	f.tool("objectSelection");
+	f.click(f.at(0, 5.5, 0.2));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("controllerSelection").size() == 1; }));
+	f.click(f.at(0, 14, 0.95), {"shift"});
+	CHECK(f.view().at("controllerSelection").size() == 1);
+	f.click(f.at(0, 14, 0.95));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("controllerSelection").empty(); }));
+	CHECK(!f.visible(".controller-event-editor"));
+
+	// A drag from beside the events draws the selection rectangle, which selects the events inside it and opens the
+	// controller event editor over the rectangle.
+	f.drag(f.at(0, 1, 1.0), f.at(0, 12, 0.0));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("controllerSelection").size() == 4; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-step.selected").size() == 4; }));
+	REQUIRE(f.app.waitUntil([&] { return f.visible(".controller-event-editor"); }));
+	const Json areaBox = f.box(Fixture::area(0));
+	const Json editorBox = f.box(".controller-event-editor");
+	CHECK(editorBox.at("x").get<double>() ==
+		Approx(areaBox.at("x").get<double>() + (areaBox.at("width").get<double>() / 16.0)).margin(2));
+	CHECK(editorBox.at("width").get<double>() == Approx(areaBox.at("width").get<double>() * 11.0 / 16.0).margin(2));
+
+	// The middle of the editor's right border scales the curve around the absolute center, 0.5 (p. 1187): dragging
+	// it up by 0.4 scales every value around 0.5 by 1.4. One undo step.
+	const size_t scaling = f.steps();
+	const Json right = f.box(".controller-event-editor .smart-handle.edge-right");
+	const ui::Target fromRight{"", 0,
+		ui::Point{static_cast<int>(std::lround(right.at("x").get<double>() + (right.at("width").get<double>() / 2))),
+			static_cast<int>(std::lround(right.at("y").get<double>() + (right.at("height").get<double>() / 2)))}};
+	f.drag(fromRight, f.at(0, 12, 0.9));
+	REQUIRE(f.app.waitUntil([&] { return f.controllers()[0].at("value").get<double>() < 0.28; }));
+	CHECK(f.controllers()[0].at("value").get<double>() == Approx(0.22).margin(0.05)); // 0.5 + (0.3 - 0.5) * 1.4
+	CHECK(f.controllers()[1].at("value").get<double>() == Approx(0.5).margin(0.05));
+	CHECK(f.controllers()[2].at("value").get<double>() == Approx(0.78).margin(0.05));
+	CHECK(f.controllers()[3].at("value").get<double>() == Approx(1.0).margin(0.05)); // 1.06, clamped
+	f.expectStep(scaling, "Edit controller events");
+	CHECK(f.visible(".controller-event-editor")); // the editor stays open over the selection
+
+	// Alt (Opt) on the upper left corner compresses the left part of the curve toward the range's end: a drag right
+	// by two sixteenths moves every event right, and the editor's range starts where the corner went.
+	const size_t compressing = f.steps();
+	const Json corner = f.box(".controller-event-editor .smart-handle.corner-left");
+	const ui::Target fromCorner{"", 0,
+		ui::Point{static_cast<int>(std::lround(corner.at("x").get<double>() + (corner.at("width").get<double>() / 2))),
+			static_cast<int>(std::lround(corner.at("y").get<double>() + (corner.at("height").get<double>() / 2)))}};
+	f.app.ui().drag(f.window, fromCorner, f.at(0, 3, 1.0), {"alt"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.controllers()[0].at("position").get<int64_t>() > 3 * g_sixteenth; }));
+	f.expectStep(compressing, "Edit controller events");
+	// Wait for the lanes to show the compressed positions before stretching again.
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json area = f.box(Fixture::area(0));
+			const Json step = f.box(Fixture::area(0) + " .controller-step");
+			return step.at("x").get<double>() >
+				area.at("x").get<double>() + ((3.0 / 16.0) * area.at("width").get<double>());
+		}));
+
+	// The lower border stretches the curve horizontally around the range's middle, and the editor's range stretches
+	// with it: the event that the stretch moves out of the old range is still in the editor's.
+	const size_t stretching = f.steps();
+	const Json bottom = f.box(".controller-event-editor .smart-handle.edge-bottom");
+	const ui::Target fromBottom{"", 0,
+		ui::Point{static_cast<int>(std::lround(bottom.at("x").get<double>() + (bottom.at("width").get<double>() / 2))),
+			static_cast<int>(std::lround(bottom.at("y").get<double>() + (bottom.at("height").get<double>() / 2)))}};
+	f.drag(fromBottom, f.at(0, 11.5, 0.0));
+	REQUIRE(f.app.waitUntil([&] { return f.controllers()[0].at("position").get<int64_t>() < 3 * g_sixteenth; }));
+	f.expectStep(stretching, "Edit controller events");
+
+	// The upper border moves the whole curve vertically, the event the stretch moved included: all four selected
+	// events change, one undo step.
+	const size_t moving = f.steps();
+	const std::vector<double> before = {f.controllers()[0].at("value").get<double>(),
+		f.controllers()[1].at("value").get<double>(), f.controllers()[2].at("value").get<double>(),
+		f.controllers()[3].at("value").get<double>()};
+	const Json top = f.box(".controller-event-editor .smart-handle.edge-top");
+	CHECK(top.at("width").get<double>() > 20); // the whole upper border, not the middle handle on it
+	f.drag(f.at(0, 4, 0.98), f.at(0, 4, 0.6)); // off the middle, where the scale-vertical handle is
+	REQUIRE(f.app.waitUntil([&] { return f.controllers()[0].at("value").get<double>() < before[0] - 0.2; }));
+	for (size_t i = 0; i < 4; ++i)
+	{
+		INFO("event " << i);
+		CHECK(f.controllers()[i].at("value").get<double>() < before[i]);
+	}
+	CHECK(f.controllers()[0].at("value").get<double>() < 0.05); // 0.22 moved down by the drag, clamped at 0
+	f.expectStep(moving, "Edit controller events");
+}
