@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The event colors setup dialogs (#553, docs/features/colors.md, reference manual pp. 1134-1136): the colors of the
-     MIDI editors' Event Colors scheme in the document's attribute scheme, velocity, pitch, channel or gridMatch, which
-     ui::KeyEditor opens from the menu's Setup. Its Lua edits a copy of the user setting ui.eventColors: a row per
-     color with its swatch and what it is for, the color picker for the selected one; OK sets the setting, Cancel
-     drops the changes. The swatches show the colors, which are user data: background-color from Lua
-     (tests/stylerules_tests.cpp). -->
+     MIDI editors' Event Colors scheme in the document's attribute scheme, velocity, pitch, channel, gridMatch, voice
+     or scaleChords, which ui::KeyEditor and ui::ListEditor open from the menu's Setup. Its Lua edits a copy of the user
+     setting ui.eventColors: a row per color with its swatch and what it is for, the color picker for the selected one;
+     OK sets the setting, Cancel drops the changes. The swatches show the colors, which are user data: background-color
+     from Lua (tests/stylerules_tests.cpp). -->
 <rml>
 <head>
 	<title>Event Colors Setup</title>
@@ -48,8 +48,10 @@
 		local dialog = EventColors
 
 		local titles = {velocity = "Velocity Colors Setup", pitch = "Pitch Colors Setup", channel = "Channel Colors Setup",
-			gridMatch = "Grid Colors Setup"}
+			gridMatch = "Grid Colors Setup", voice = "Voice Colors Setup", scaleChords = "Chord and Scale Colors Setup"}
 		local pitches = {"C", "C#/Db", "D", "D#/Eb", "E", "F", "F#/Gb", "G", "G#/Ab", "A", "A#/Bb", "B"}
+		local voices = {"Soprano", "Alto", "Tenor", "Bass"} -- midi::voiceNames, the highest voice first
+		local scaleChords = {"In Chord and Scale", "In Chord Only", "In Scale Only", "In Neither"}
 		local all = {} -- ui.eventColors as the dialog edits it
 		local scheme = "velocity"
 		local selected = 1
@@ -65,6 +67,10 @@
 					return "Off the grid"
 				end
 				return "Grid position " .. index .. " of " .. (#all[scheme] - 1) .. " in the bar"
+			elseif scheme == "voice" then
+				return voices[index]
+			elseif scheme == "scaleChords" then
+				return scaleChords[index]
 			end
 			return "Channel " .. index
 		end

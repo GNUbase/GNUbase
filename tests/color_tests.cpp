@@ -1243,8 +1243,9 @@ TEST_CASE("the list editor colors its events through its event colors menu", "[u
 {
 	// The list editor has the Event Colors menu too (reference manual pp. 1133-1134, 1249, 1255): the events in its
 	// event display in the scheme's colors. Velocity and pitch color the notes, channel every event with a channel,
-	// part every event, grid match every event by its grid position in the bar or off the grid; selected events and
-	// those of parts that aren't editable keep the style sheets' look.
+	// part every event, grid match every event by its grid position in the bar or off the grid, voice the notes by
+	// their assigned voice, scale/chords the notes by whether they match the chord event playing at their start;
+	// selected events and those of parts that aren't editable keep the style sheets' look.
 	ProjectWindow window;
 	test::UiApp& app = window.app;
 	const auto track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
@@ -1331,6 +1332,26 @@ TEST_CASE("the list editor colors its events through its event colors menu", "[u
 	CHECK(color("note", off) != color("note", note)); // one tick apart, different colors
 	CHECK(scheme() == "gridMatch");
 	CHECK(elements("#list-event-colors-menu menuitem[event-colors=gridMatch][checked]").size() == 1);
+
+	// Voice (p. 1133): a note in its assigned voice's color; a controller event keeps the style sheets'.
+	app.call("note.set", {{"part", part}, {"notes", {{{"id", note}, {"voice", 2}}}}});
+	choose("[event-colors=voice]");
+	REQUIRE(app.waitUntil([&] { return color("note", note) == colors.at("voice").at(2); }));
+	CHECK(color("controller", controller).empty());
+	CHECK(scheme() == "voice");
+	CHECK(elements("#list-event-colors-menu menuitem[event-colors=voice][checked]").size() == 1);
+
+	// Scale/Chords (pp. 1133, 1205-1207): a note in the color of whether it matches the chord event playing at its
+	// start, its scale, both or neither, as the Scale Assistant's Use Chord Track takes them. Here a C major chord
+	// over a C minor scale: the note, D, is in the scale only.
+	app.call("chord.add", {{"position", 0}, {"chord", "C"}});
+	app.call("chord.add", {{"position", 0}, {"scale", "C minor"}});
+	app.call("chord.setTrack", {{"automaticScales", false}});
+	choose("[event-colors=scaleChords]");
+	REQUIRE(app.waitUntil([&] { return color("note", note) == colors.at("scaleChords").at(2); }));
+	CHECK(color("controller", controller).empty()); // not a note
+	CHECK(scheme() == "scaleChords");
+	CHECK(elements("#list-event-colors-menu menuitem[event-colors=scaleChords][checked]").size() == 1);
 
 	// Part: every event in its part's color, its own or else its track's, as background-color.
 	choose("[event-colors=part]");
