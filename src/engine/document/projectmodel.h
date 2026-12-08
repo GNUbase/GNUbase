@@ -475,12 +475,22 @@ namespace gnubase::engine
 			std::map<ObjectId, AutomationPoint> trimCurve;
 			double lastTrim = 0.0; // the last change written
 			// Punched out by a jump of playback (p. 894): the control is still held, and the lane writes nothing until
-			// it is released (automation.punchOut) or playback stops. Not active then.
+			// it is released (channel.set's or parameter.set's released, or automation.punchOut) or playback stops.
+			// Not active then.
 			bool blocked = false;
 		};
 		std::map<ObjectId, AutomationPass> m_automationPasses;
 		// Writes the parameters channel.set changed as points of their lanes' write passes, if the lanes write.
 		void writeChangedChannelAutomation(Project& project, CommandContext& context, const Json& parameters);
+		// Releases the control of one of a track's lanes (the mouse button up, channel.set's and parameter.set's
+		// released): a lane that a jump punched out while its control was held writes again from the next touch,
+		// and in touch mode the release is the punch out of a running pass; in latch and cross-over mode it doesn't
+		// punch a running pass out (reference manual pp. 885, 894).
+		void releaseAutomationLane(
+			Project& project, CommandContext& context, ObjectId track, const AutomationTarget& target);
+		// Releases the controls channel.set names (volume, pan, panLeft, panRight, mute, sends' levels), or all of
+		// the channel's track's lanes when it names none.
+		void releaseChangedChannelAutomation(Project& project, CommandContext& context, const Json& parameters);
 		// Writes one parameter change as a point of its lane's write pass at the project cursor, starting the pass if
 		// none runs; punches out if playback doesn't run. A pass the cycle jumped out of since its last write punches
 		// out at the right locator first (reference manual p. 885), and then, as a lane a locate punched out, the lane

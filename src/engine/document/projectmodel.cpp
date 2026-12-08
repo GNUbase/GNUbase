@@ -4207,8 +4207,8 @@ namespace gnubase::engine
 	// control released in Touch mode, Write clicked off or the lane's writing suspended, playback stopped, located,
 	// forwarded or rewound (transportCommandRan), the right locator reached in cycle mode (a lap of transport.get
 	// since the pass's last write), or in Cross-Over mode when the value crosses the previous curve. After a jump
-	// the lane is blocked until the control is released or playback stops, unless Continue Writing on Transport Jump
-	// is on (p. 894).
+	// the lane is blocked until the control is released (channel.set's or parameter.set's released) or playback
+	// stops, unless Continue Writing on Transport Jump is on (p. 894).
 
 	void ProjectModel::writeChangedChannelAutomation(Project& project, CommandContext& context, const Json& parameters)
 	{
@@ -4270,6 +4270,70 @@ namespace gnubase::engine
 					writeAutomationPoint(project, context, track->first,
 						{AutomationTargetType::SendLevel, 0, number, 0, 0}, after.sends[number - 1].level, transport);
 				}
+	}
+
+	void ProjectModel::releaseChangedChannelAutomation(
+		Project& project, CommandContext& context, const Json& parameters)
+	{
+		if (m_automationPasses.empty())
+			return;
+		const ObjectId channelId = parameters.at("channel").get<ObjectId>();
+		const auto channel = project.channels.find(channelId);
+		if (channel == project.channels.end())
+			return;
+		const auto track = project.trackById.find(channel->second.track);
+		if (track == project.trackById.end())
+			return;
+		bool any = false;
+		const std::pair<const char*, AutomationTargetType> targets[] = {{"volume", AutomationTargetType::Volume},
+			{"pan", AutomationTargetType::Pan}, {"panLeft", AutomationTargetType::PanLeft},
+			{"panRight", AutomationTargetType::PanRight}, {"mute", AutomationTargetType::Mute}};
+		for (const auto& [key, type] : targets)
+			if (parameters.contains(key))
+			{
+				any = true;
+				AutomationTarget target;
+				target.type = type;
+				releaseAutomationLane(project, context, track->first, target);
+			}
+		if (parameters.contains("sends"))
+			for (const Json& send : parameters.at("sends"))
+				if (send.contains("level"))
+				{
+					any = true;
+					const auto number = send.at("send").get<uint8_t>();
+					releaseAutomationLane(
+						project, context, track->first, {AutomationTargetType::SendLevel, 0, number, 0, 0});
+				}
+		if (!any) // no parameter named: every control of the channel was released
+			for (const auto& [id, lane] : project.automation)
+				if (lane.track == track->first)
+					releaseAutomationLane(project, context, track->first, lane.target);
+	}
+
+	void ProjectModel::releaseAutomationLane(
+		Project& project, CommandContext& context, ObjectId trackId, const AutomationTarget& target)
+	{
+		AutomationLane* lane = laneOf(project, trackId, target);
+		if (lane == nullptr)
+			return;
+		const auto pass = m_automationPasses.find(lane->id);
+		if (pass == m_automationPasses.end())
+			return;
+		if (pass->second.active)
+		{
+			// In touch mode the release is the punch out (p. 885); in latch and cross-over mode a release must not
+			// punch the pass out, so there is nothing to end here.
+			const AutomationWriteMode mode = lane->target.type == AutomationTargetType::Mute
+				? AutomationWriteMode::Latch
+				: m_automationSettings.writeMode;
+			if (mode == AutomationWriteMode::Touch)
+				punchOutLane(project, context, *lane, pass->second, context.call("transport.get"));
+		}
+		else if (pass->second.blocked)
+		{
+			m_automationPasses.erase(pass); // the control is no longer held across the jump
+		}
 	}
 
 	void ProjectModel::writeAutomationPoint(Project& project, CommandContext& context, ObjectId trackId,
@@ -5900,7 +5964,10 @@ namespace gnubase::engine
 				"monitor and recordEnable only. On a channel in a link group (linkGroup.add) the changes the group "
 				"links go on to its other channels, the fader and the pan by as much as they moved, unless linked is "
 				"false; a VCA fader's buttons go on to the channels of the group it controls, all in the same undo "
-				"step.",
+				"step. With released (default false) the command also says that the control of the parameters it "
+				"sets was released (the mouse button up): a lane that a locate or a cycle jump punched out while its "
+				"control was held writes again from the next touch, and in touch mode the release is the punch out of "
+				"a running pass (reference manual p. 894).",
 				objectSchema(
 					{{"channel", idSchema}, {"format", formats}, {"channels", integerSchema}, {"input", idSchema},
 						{"output", idSchema}, {"instrument", stringSchema},
@@ -5913,8 +5980,9 @@ namespace gnubase::engine
 						{"monitor", booleanSchema}, {"recordEnable", booleanSchema}, {"midiInput", stringSchema},
 						{"mute", booleanSchema}, {"solo", booleanSchema}, {"exclusive", booleanSchema},
 						{"soloDefeat", booleanSchema}, {"listen", booleanSchema}, {"notes", stringSchema},
-						{"linked", booleanSchema}, {"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]},
-						{"modifiers", {{"type", "object"}}}, {"midiInserts", {{"type", "object"}}},
+						{"linked", booleanSchema}, {"released", booleanSchema}, {"pre", sections[0]},
+						{"eq", sections[1]}, {"strip", sections[2]}, {"modifiers", {{"type", "object"}}},
+						{"midiInserts", {{"type", "object"}}},
 						{"midiSends",
 							{{"type", "object"},
 								{"properties",
@@ -5953,6 +6021,11 @@ namespace gnubase::engine
 				// A parameter change on a write-enabled lane while playback runs is written as a point of the
 				// lane's write pass (reference manual p. 871).
 				writeChangedChannelAutomation(project, context, parameters);
+				// The control released (released: the mouse button up): a lane a jump punched out while its
+				// control was held writes again from the next touch, and in touch mode the release punches a
+				// running pass out (p. 894).
+				if (parameters.value("released", false))
+					releaseChangedChannelAutomation(project, context, parameters);
 				return result;
 			});
 
@@ -6545,7 +6618,8 @@ namespace gnubase::engine
 				"crossover mode the last value is kept, and with virgin territory a pass that ends inside a gap ends "
 				"with a terminator point (reference manual pp. 885-887, 881). This is the control released in touch "
 				"mode, or Write clicked while automation is written (p. 885); it also lets a lane write again that a "
-				"locate or the cycle punched out while its control was held. Passes also punch out when playback "
+				"locate or the cycle punched out while its control was held, as the released of channel.set and "
+				"parameter.set does on the mouse button up. Passes also punch out when playback "
 				"stops, rewinds or forwards (transport.locate by seconds), locates elsewhere unless "
 				"continueOnTransportJump is on, or reaches the right locator in cycle mode. One undo step. Returns the "
 				"lanes that were punched out.",

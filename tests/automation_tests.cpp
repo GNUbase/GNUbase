@@ -5057,6 +5057,193 @@ TEST_CASE("a stop with return to start punches out where playback was (p. 885)",
 	CHECK(points[3].position == 96000);
 }
 
+TEST_CASE(
+	"a released control lifts the block a jump left, without punching a running pass out (p. 894)", "[integration]")
+{
+	SECTION("latch: the release lets a lane a locate punched out write again")
+	{
+		WritePass pass; // the default write mode is latch
+		pass.previousCurve();
+		REQUIRE(waitPast(pass.client, 4800));
+		pass.write(-3.0);
+		REQUIRE(waitPast(pass.client, 9600));
+		run(pass.client, "transport.locate", {{"position", 0}});
+		CHECK(!writing(pass.client, pass.lane));
+		pass.write(-12.0); // the control is still held: the lane writes nothing
+		CHECK(!writing(pass.client, pass.lane));
+		// The control released (the mouse button up): the block goes, and the release punches nothing out.
+		run(pass.client, "channel.set", {{"channel", pass.channel}, {"volume", -12.0}, {"released", true}});
+		CHECK(!writing(pass.client, pass.lane));
+		pass.write(-9.0); // touched again after the jump
+		CHECK(writing(pass.client, pass.lane));
+		CHECK(pointWith(writtenPoints(pass.client, pass.track, pass.lane), -9.0) != nullptr);
+	}
+
+	SECTION("latch: a release doesn't punch a running pass out")
+	{
+		WritePass pass;
+		REQUIRE(waitPast(pass.client, 4800));
+		pass.write(-3.0);
+		REQUIRE(waitPast(pass.client, 9600));
+		run(pass.client, "channel.set", {{"channel", pass.channel}, {"released", true}});
+		CHECK(writing(pass.client, pass.lane)); // the pass goes on in latch mode
+		REQUIRE(waitPast(pass.client, 14400));
+		pass.write(0.0);
+		CHECK(writing(pass.client, pass.lane));
+		CHECK(pointWith(writtenPoints(pass.client, pass.track, pass.lane), 0.0) != nullptr);
+	}
+
+	SECTION("cross-over: a release doesn't punch a running pass out either")
+	{
+		WritePass pass;
+		run(pass.client, "automation.set", {{"writeMode", "crossover"}});
+		REQUIRE(waitPast(pass.client, 4800));
+		pass.write(-3.0);
+		REQUIRE(waitPast(pass.client, 9600));
+		run(pass.client, "channel.set", {{"channel", pass.channel}, {"volume", -3.0}, {"released", true}});
+		CHECK(writing(pass.client, pass.lane));
+		REQUIRE(waitPast(pass.client, 14400));
+		pass.write(0.0);
+		CHECK(pointWith(writtenPoints(pass.client, pass.track, pass.lane), 0.0) != nullptr);
+	}
+
+	SECTION("touch: the release is the punch out")
+	{
+		WritePass pass;
+		pass.previousCurve();
+		run(pass.client, "automation.set", {{"writeMode", "touch"}});
+		REQUIRE(waitPast(pass.client, 4800));
+		pass.write(-3.0);
+		REQUIRE(waitPast(pass.client, 9600));
+		run(pass.client, "channel.set", {{"channel", pass.channel}, {"released", true}});
+		CHECK(!writing(pass.client, pass.lane));
+		const std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
+		REQUIRE(points.size() == 4);
+		CHECK(points[1].value == -3.0);
+		CHECK(points[2].position > 9600); // the punch out where the control was released
+		CHECK(points[2].value == -6.0);   // back to the previously set value
+		CHECK(points[2].shape == "step");
+		CHECK(points[3].position == 96000);
+	}
+
+	SECTION("parameter.set released lifts the block of the parameter's lane")
+	{
+		WritePass pass;
+		const ObjectId gain =
+			idOf(run(pass.client, "automationLane.add",
+					 {{"track", pass.track}, {"target", {{"type", "strip"}, {"parameter", 0}}}, {"write", true}}),
+				"lane");
+		REQUIRE(waitPast(pass.client, 4800));
+		run(pass.client, "parameter.set",
+			{{"channel", pass.channel}, {"target", {{"type", "strip"}, {"parameter", 0}}}, {"value", 6.0}});
+		CHECK(writing(pass.client, gain));
+		REQUIRE(waitPast(pass.client, 9600));
+		run(pass.client, "transport.locate", {{"position", 0}});
+		CHECK(!writing(pass.client, gain));
+		run(pass.client, "parameter.set",
+			{{"channel", pass.channel}, {"target", {{"type", "strip"}, {"parameter", 0}}}, {"released", true}});
+		run(pass.client, "parameter.set",
+			{{"channel", pass.channel}, {"target", {{"type", "strip"}, {"parameter", 0}}}, {"value", 3.0}});
+		CHECK(writing(pass.client, gain));
+		CHECK(pointWith(writtenPoints(pass.client, pass.track, gain), 3.0) != nullptr);
+	}
+
+	SECTION("the cycle's jump: released in one lap, touched again in the next writes there")
+	{
+		WritePass pass;
+		run(pass.client, "transport.set", {{"left", 0}, {"right", 48000}, {"cycle", true}});
+		REQUIRE(waitIn(pass.client, 6000, 18000));
+		pass.write(-3.0);
+		const auto laps = run(pass.client, "transport.get").at("laps").get<uint64_t>();
+		REQUIRE(waitLap(pass.client, laps));       // the cycle jumped: punched out, blocked
+		REQUIRE(waitIn(pass.client, 6000, 18000)); // the next lap
+		pass.write(-12.0);                         // still held: nothing
+		CHECK(!writing(pass.client, pass.lane));
+		run(pass.client, "channel.set", {{"channel", pass.channel}, {"released", true}});
+		pass.write(-9.0); // touched again in the new lap
+		CHECK(writing(pass.client, pass.lane));
+		CHECK(pointWith(writtenPoints(pass.client, pass.track, pass.lane), -9.0) != nullptr);
+	}
+}
+
+TEST_CASE("an arranger jump while playing is no transport jump for a write pass (p. 894)", "[integration]")
+{
+	Engine engine;
+	Client client{engine};
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const ObjectId track = idOf(run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}), "track");
+	const ObjectId channel = channelOf(client, track);
+	run(client, "channel.set", {{"channel", channel}, {"volume", -12.0}});
+	const ObjectId lane =
+		idOf(run(client, "automationLane.add", {{"track", track}, {"target", {{"type", "volume"}}}, {"write", true}}),
+			"lane");
+	// Two arranger events of one second each, with a gap between them: A 0..48000, B 96000..144000.
+	const ObjectId a = idOf(run(client, "arranger.add", {{"position", 0}, {"end", 48000}}), "event");
+	const ObjectId b = idOf(run(client, "arranger.add", {{"position", 96000}, {"end", 144000}}), "event");
+	run(client, "arranger.setChain", {{"steps", {{{"event", a}}, {{"event", b}}}}});
+	run(client, "arranger.setMode", {{"mode", true}, {"jumpMode", "none"}});
+	run(client, "audio.start");
+	run(client, "transport.play"); // arranger mode: plays the chain from its first step
+
+	SECTION("arranger.goToStep while playing: the pass neither punches out nor is blocked")
+	{
+		REQUIRE(waitIn(client, 4800, 40000)); // playing the first step's event
+		run(client, "channel.set", {{"channel", channel}, {"volume", -3.0}});
+		CHECK(writing(client, lane));
+		run(client, "arranger.goToStep", {{"step", 1}}); // jump mode none: at once to the second step
+		CHECK(writing(client, lane));                    // no punch out at the arranger's jump
+		REQUIRE(waitIn(client, 100000, 140000));
+		run(client, "channel.set", {{"channel", channel}, {"volume", -12.0}});
+		CHECK(writing(client, lane)); // not blocked either: it writes where playback jumped to
+		const std::vector<Written> points = writtenPoints(client, track, lane);
+		REQUIRE(points.size() == 2);
+		CHECK(points[0].position >= 4800);
+		CHECK(points[0].position < 48000); // in the first event
+		CHECK(points[0].value == -3.0);
+		CHECK(points[1].position >= 96000); // in the second one, where playback jumped to
+		CHECK(points[1].value == -12.0);
+	}
+
+	SECTION("the chain's own turn to the next step: the pass goes on writing there")
+	{
+		REQUIRE(waitIn(client, 4800, 40000));
+		run(client, "channel.set", {{"channel", channel}, {"volume", -3.0}});
+		CHECK(writing(client, lane));
+		REQUIRE(waitIn(client, 100000, 140000)); // the first event ended: the chain turned to the second
+		CHECK(writing(client, lane));
+		run(client, "channel.set", {{"channel", channel}, {"volume", -12.0}});
+		CHECK(writing(client, lane));
+		const std::vector<Written> points = writtenPoints(client, track, lane);
+		REQUIRE(points.size() == 2);
+		CHECK(points[0].position < 48000);
+		CHECK(points[0].value == -3.0);
+		CHECK(points[1].position >= 96000);
+		CHECK(points[1].value == -12.0);
+	}
+
+	SECTION("a jump back goes on writing before the pass's punch in")
+	{
+		REQUIRE(waitIn(client, 4800, 40000));
+		run(client, "arranger.goToStep", {{"step", 1}});
+		REQUIRE(waitIn(client, 100000, 140000));
+		run(client, "channel.set", {{"channel", channel}, {"volume", -3.0}}); // the pass's punch in, in B
+		CHECK(writing(client, lane));
+		run(client, "arranger.goToStep", {{"step", 0}}); // back to the first event, before the punch in
+		REQUIRE(waitIn(client, 4800, 40000));
+		run(client, "channel.set", {{"channel", channel}, {"volume", -12.0}});
+		CHECK(writing(client, lane));
+		const std::vector<Written> points = writtenPoints(client, track, lane);
+		REQUIRE(points.size() == 2);
+		CHECK(points[0].position >= 4800);
+		CHECK(points[0].position < 48000); // where playback jumped back to, before the punch in
+		CHECK(points[0].value == -12.0);
+		CHECK(points[1].position >= 96000);
+		CHECK(points[1].value == -3.0);
+	}
+
+	run(client, "transport.stop");
+}
+
 TEST_CASE("punching out applies spike detection in milliseconds (p. 894)", "[integration][realtime]")
 {
 	// A wall-clock deadline: the first -20 is only a spike if the writes around it land within 200 ms.

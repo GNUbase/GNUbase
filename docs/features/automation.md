@@ -62,8 +62,9 @@ instrument.
   that command's undo step. `automation.get`'s `writingLanes` lists the lanes a write pass of which runs now, which with
   `write` is the write status a W button shows: off, enabled, or writing. The pass starts where the control is first
   touched, replaces the lane's points from there on as it writes them ("if you draw over existing events, a new curve is
-  created", p. 872), and brings back the points past its end. It ends at a punch out: `automation.punchOut` (the control
-  released in touch mode, or Write clicked while automation is written), write turned off or the lane's `suspendWrite`
+  created", p. 872), and brings back the points past its end. It ends at a punch out: the control released in touch
+  mode (`channel.set` and `parameter.set` say the control was released with `released`, the mouse button up),
+  `automation.punchOut` (Write clicked while automation is written), write turned off or the lane's `suspendWrite`
   set (`automationLane.set`), playback stopped (every transport command ends the running passes when it leaves the
   transport stopped), or in cross-over mode when a written value crosses the previous curve, which the pass's first
   write never does. `suspendRead` suspends the reading: the lane doesn't play while it is set, whatever `read` says.
@@ -74,8 +75,13 @@ instrument.
   the audio thread counts the cycle's jumps (`transport.get`'s `laps`), a pass keeps the count of its last write, and
   its next write, punch out or transport command that finds the count changed ends it at the right locator, in
   whatever lap the cursor is by then. After such a punch out the control is still held, and the lane writes nothing
-  until it is released (`automation.punchOut`) or playback stops, as the Settings page's Continue Writing on Transport
-  Jump describes (p. 894). With `automation.set`'s `continueOnTransportJump` a locate doesn't punch out: the pass ends
+  until it is released (`channel.set`'s or `parameter.set`'s `released`, or `automation.punchOut`) or playback stops,
+  as the Settings page's Continue Writing on Transport Jump describes (p. 894): the block is only for a control held
+  across the jump, and in latch and cross-over mode a release doesn't punch a running pass out, so a control released
+  in one cycle lap and touched again in the next writes there. A jump of the arranger chain while playing
+  (`arranger.goToStep`, the chain's own turns) is no transport jump: a running pass neither punches out nor is
+  blocked, and goes on writing where playback jumped to, also before its punch in (p. 894). With
+  `automation.set`'s `continueOnTransportJump` a locate doesn't punch out: the pass ends
   where playback was keeping the last value, without the fill options, and the lane writes on at the new position, so
   that every lap of a cycle can be a pass of its own; forward and rewind still punch out.
 
@@ -145,7 +151,11 @@ panner's, the instruments', the plugins', the MIDI effects' and the channel stri
   point with virgin territory, the fill options to punch, to start, to end (overwriting the old curve from the punch out
   to the project end, in latch and in touch mode), loop and gaps, a suspended lane not reading, and the lane's flags
   round-tripping through the project file; a locate punching out where playback was and the lane writing again only
-  after the release, with `continueOnTransportJump` writing on at the new position, rewind punching out per the write
+  after the release, which `channel.set`'s and `parameter.set`'s `released` sends: in latch and cross-over mode it
+  lifts the block without punching a running pass out, in touch mode it is the punch out, and a control released in one
+  cycle lap and touched again in the next writes there; an arranger jump while playing (`arranger.goToStep` and the
+  chain's own turns) is no transport jump, so the pass goes on writing where playback jumped to, also before its punch
+  in; with `continueOnTransportJump` writing on at the new position after a locate, rewind punching out per the write
   mode, the right locator in cycle mode punching out there with and without it, touch returning over the return time,
   and punching out leaving out a repeated point; `parameter.set` writing a channel strip parameter and the volume;
   `removeSpikes` and `reducePoints` on their own.
