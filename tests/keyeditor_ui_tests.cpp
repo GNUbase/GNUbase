@@ -3317,11 +3317,11 @@ TEST_CASE("the lower zone's key editor at its default size gives the note displa
 {
 	// The lower zone at its default 240 dp, with the Velocity lane and the footer below the note display: the lanes
 	// give way first, down to their footer, and their list scrolls (#1775). The window is 1024 x 768 pixels, as large
-	// as CI's Linux screen lets it be: at a dp ratio of 1 the toolbar wraps to three rows with its eleven tools, the
-	// note display gets what the lanes' footer leaves of the rest, and in a lower zone of 400 dp the lanes keep their
-	// whole height; at 1.5, 683 x 512 dp, the toolbar stays at three rows, hiding the items that don't fit, so the
-	// lanes are down to their footer. At 2, 512 x 384 dp, it would wrap to more rows, but stays at three, hiding the
-	// items that don't fit (#2169), so the editor keeps the lanes' footer and part of the note display.
+	// as CI's Linux screen lets it be: at a dp ratio of 1 the toolbar is two rows, the note display the larger part of
+	// the editor, and in a lower zone of 400 dp the lanes keep their whole height; at 1.5, 683 x 512 dp, the toolbar
+	// wraps to three rows and leaves less than the note display's 40% and the lanes, so the lanes are down to their
+	// footer. At 2, 512 x 384 dp, it would wrap to five rows, but stays at three, hiding the items that don't fit
+	// (#2169), so the editor keeps the lanes' footer and part of the note display.
 	for (const float ratio : {1.0F, 1.5F, 2.0F})
 	{
 		INFO("dp ratio " << ratio);
@@ -3353,13 +3353,13 @@ TEST_CASE("the lower zone's key editor at its default size gives the note displa
 		const double room =
 			editor - height(".key-editor-toolbar") - height(".key-editor-info") - height(".editor-parts");
 		INFO("editor " << editor << ", note display " << body << ", controller lanes " << lanes << ", room " << room);
-		// Three rows of buttons at most, below the toolbar's 4 dp padding; from a dp ratio of 1.5 on, Indicate
-		// Transpositions, the last item, is below them, the tools in them.
+		// Three rows of buttons at most, below the toolbar's 4 dp padding; at 2 Indicate Transpositions, the last item,
+		// is below them, the tools in them.
 		CHECK(height(".key-editor-toolbar") <= px(76) + 0.5);
 		const auto inRows = [&box, &bottom](const std::string& item)
 		{ return bottom(item) <= bottom(".key-editor-toolbar") + 0.5 && box(item).at("height").get<double>() > 0; };
 		CHECK(inRows(".key-tool[key-tool=objectSelection]"));
-		CHECK(inRows(".key-input[setting=indicateTranspositions]") == (ratio < 1.5F));
+		CHECK(inRows(".key-input[setting=indicateTranspositions]") == (ratio < 2.0F));
 		// The note display has its 40%, or the lanes are down to their footer and it has the rest.
 		CHECK(std::abs(body + lanes - room) <= 1.0);
 		CHECK(((body >= (0.4 * editor) - 1.0) || (lanes <= px(22) + 0.5)));
@@ -3373,18 +3373,14 @@ TEST_CASE("the lower zone's key editor at its default size gives the note displa
 			CHECK(lanes <= px(22) + 0.5);
 			continue;
 		}
-		// With the toolbar's three rows, the lanes are down to their footer and the note display gets the rest, still
-		// more than the lanes.
-		CHECK(lanes <= px(22) + 0.5);
+		CHECK(body >= editor / 3);
 		CHECK(body > lanes);
-		CHECK(body >= room - px(22) - 1.0);
 
 		f.app.appUi().docking().setSize("project", "lower", 400.0);
 		REQUIRE(f.app.waitUntil([&] { return height(".key-editor") > editor + px(100); }));
 		settle();
-		// The toolbar's third row of tools leaves the lanes a little less than their 64 dp; their list scrolls.
-		CHECK(height(".controller-lane") >= px(62) - 0.5);
-		CHECK(height(".controller-lane-list") >= px(62) - 0.5);
+		CHECK(height(".controller-lane") >= px(64) - 0.5);
+		CHECK(height(".controller-lane-list") >= px(64) - 0.5);
 		CHECK(bottom(".controller-lanes-footer") <= bottom(".key-editor") + 0.5);
 	}
 }

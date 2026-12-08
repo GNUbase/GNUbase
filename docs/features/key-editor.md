@@ -79,7 +79,9 @@ the edits of several parts go in one `history.transaction`.
                                       drumEditorToolbar or inPlaceToolbar, context menu #key-toolbar-setup (below);
                                       its items wrap onto three rows at most; the rest is hidden, the last first
                                       (#2169) (the in-place editor's shows them all)
-    button.key-tool[key-tool]         the tools; .checked for the current one; the chosen line tool opens
+    button.key-tool[key-tool]         the tools, as icon-only buttons with their titles, as the project window's
+                                      toolbar shows them (the drum editor's draw button keeps its Drumstick
+                                      label); .checked for the current one; the chosen line tool opens
                                       #key-line-menu with its modes (controller-lanes.md), the chosen object
                                       selection tool #key-select-menu with Normal Sizing and Sizing Applies Time
                                       Stretch (menuitem[sizing])
@@ -122,7 +124,7 @@ the edits of several parts go in one `history.transaction`.
                                       selected notes' .key-expression-step, which take no mouse events either
                                       (note-expression.md)
   .controller-lanes                   the controller lanes (controller-lanes.md)
-#key-editor-toolbox                   menu.toolbox with a menuitem[key-tool] per tool, [checked] for the current one
+#key-editor-toolbox                   menu.toolbox with a menuitem[key-tool] per tool, as icons with their titles, [checked] for the current one
 .editor-chord-editing                 the inspector's Chord Editing section: .editor-chord-type (the chord's name),
                                       button.editor-chord[chord] and button.editor-voicing[voicing]; in the
                                       project window's left zone's Editor tab for the lower zone's editor, .empty

@@ -76,8 +76,10 @@ namespace gnubase::ui
 		}};
 		constexpr std::array<const char*, 11> g_toolTitles = {"Object Selection", "Range Selection", "Draw", "Line",
 			"Erase", "Trim", "Split", "Glue", "Mute", "Zoom", "Time Warp"};
-		constexpr std::array<const char*, 11> g_toolLabels = {
-			"Select", "Range", "Draw", "Line", "Erase", "Trim", "Split", "Glue", "Mute", "Zoom", "Warp"};
+		// The tools' icons (resources/icons), as the project window's toolbar shows them. The drum editor's draw
+		// button keeps its Drumstick label instead: there is no icon for it.
+		constexpr std::array<const char*, 11> g_toolIcons = {"tool-pointer", "tool-range", "tool-draw", "tool-line",
+			"tool-erase", "tool-trim", "tool-split", "tool-glue", "tool-mute", "tool-zoom", "tool-timewarp"};
 		// The line tool's modes (p. 1186), its menu's.
 		constexpr std::array<std::pair<const char*, const char*>, 6> g_lineModes = {{
 			{"line", "Line"},
@@ -374,11 +376,15 @@ namespace gnubase::ui
 		: m_binding(binding), m_root(root.GetObserverPtr()), m_name(std::move(view)),
 		  m_menuSuffix(menuIdSuffix(m_name)), m_drum(drum)
 	{
-		// The tools' buttons and the toolbox's items. The in-place editor is the project window's timeline in its
-		// track's row (p. 1259) and zooms only vertically, from its keyboard (p. 1261): no Zoom tool there.
+		// The tools' buttons and the toolbox's items: icons with their titles, as the project window's toolbar and
+		// toolbox show them, so that the toolbar fits its rows at a small window (#2169). The drum editor's draw
+		// button keeps its Drumstick label: there is no icon for it. The in-place editor is the project window's
+		// timeline in its track's row (p. 1259) and zooms only vertically, from its keyboard (p. 1261): no Zoom
+		// tool there.
 		const bool inPlace = m_name.rfind("inPlace:", 0) == 0;
-		const auto toolsRml = [drum, inPlace](const char* tag, const char* attributes)
+		const auto toolsRml = [drum, inPlace](bool button)
 		{
+			const char* tag = button ? "button" : "menuitem";
 			std::string rml;
 			for (size_t i = 0; i < g_tools.size(); ++i)
 			{
@@ -386,14 +392,20 @@ namespace gnubase::ui
 					continue;
 				if (drum && !drumTool(g_tools[i].first))
 					continue;
-				const char* label = drum && g_tools[i].first == KeyTool::Draw ? "Drumstick" : g_toolLabels[i];
-				const char* title = drum && g_tools[i].first == KeyTool::Draw ? "Drumstick" : g_toolTitles[i];
-				rml += std::string("<") + tag + attributes + R"( key-tool=")" + g_tools[i].second + R"(" title=")" +
-					title + R"(">)" + label + "</" + tag + ">";
+				const bool drumstick = drum && g_tools[i].first == KeyTool::Draw;
+				const char* title = drumstick ? "Drumstick" : g_toolTitles[i];
+				const std::string classes = button ? "key-tool" : "";
+				if (drumstick)
+					rml += std::string("<") + tag + R"( class=")" + classes + R"(" key-tool=")" + g_tools[i].second +
+						R"(" title=")" + title + R"(">Drumstick</)" + tag + ">";
+				else
+					rml += std::string("<") + tag + R"( class=")" + classes + (button ? " icon-only" : "") +
+						R"(" key-tool=")" + g_tools[i].second + R"(" title=")" + title + R"(">)" +
+						R"(<svg class="icon" src="../icons/)" + g_toolIcons[i] + R"(.svg"/></)" + tag + ">";
 			}
 			return rml;
 		};
-		const std::string tools = toolsRml("button", R"( class="key-tool")");
+		const std::string tools = toolsRml(true);
 		std::string transpose;
 		for (const Transpose& each : g_transpose)
 			transpose += R"(<button class="key-transpose" semitones=")" + std::to_string(each.semitones) +
@@ -534,7 +546,7 @@ namespace gnubase::ui
 		for (const auto& [mode, label] : g_lineModes)
 			modes += std::string(R"(<menuitem type="toggle" line-mode=")") + mode + R"(">)" + label + "</menuitem>";
 		// The toolbox: the toolbar's tools, as its buttons show them.
-		const std::string toolbox = toolsRml("menuitem", "");
+		const std::string toolbox = toolsRml(false);
 		// The expression editor's Parameter Selection (p. 1309).
 		std::string expressions;
 		for (size_t i = 0; i < engine::g_pointExpressionNames.size(); ++i)
@@ -2381,10 +2393,12 @@ namespace gnubase::ui
 
 	void KeyEditor::toolbar(Rml::Element& target)
 	{
-		if (target.HasAttribute("key-tool"))
+		// A click on a tool's icon lands on the svg inside the button or the toolbox's menuitem: the element with the
+		// attribute is the one above it.
+		if (const Rml::Element* tool = withAttribute(&target, "key-tool", m_root.get()); tool != nullptr)
 		{
-			if (const std::optional<KeyTool> tool = keyToolFromName(attribute(target, "key-tool")))
-				setTool(*tool);
+			if (const std::optional<KeyTool> chosen = keyToolFromName(attribute(*tool, "key-tool")))
+				setTool(*chosen);
 		}
 		else if (target.HasAttribute("semitones"))
 		{
